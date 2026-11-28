@@ -254,8 +254,7 @@ public:
             if (st.divisionId == static_cast<Id>(ka.destDivision) && n++ < 12)
               list += (list.empty() ? "" : ", ") + st.name + (proc.stopEngaged(st.stopId) ? " [drawn]" : " [in]") +
                       (st.playable ? "" : " [not playable]") + (st.control ? " [control]" : "");
-          std::printf("NET   its division's stops: %s
-", list.empty() ? "none" : list.c_str());
+          std::printf("NET   its division's stops: %s\n", list.empty() ? "none" : list.c_str());
         }
       }
     }
