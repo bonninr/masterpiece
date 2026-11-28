@@ -3725,11 +3725,14 @@ void MasterpieceEditor::timerCallback() {
                            .replace("%2", juce::String((seq.frame() - 1) % perLevel + 1)),
                        juce::dontSendNotification);
   else
+    // No frame chosen yet: a dash, never frame 0's shown number (-01).
     stepFrame_.setText(last == 0 && seq.frame() == 0
                            ? TRANS("No frames")
                            : TRANS("Frame %1 / %2")
-                                 .replace("%1", juce::String::formatted(
-                                                    "%03d", PlayerCombinations::shownNumber(seq.frame())))
+                                 .replace("%1", seq.frame() == 0
+                                                    ? juce::String("-")
+                                                    : juce::String::formatted(
+                                                          "%03d", PlayerCombinations::shownNumber(seq.frame())))
                                  .replace("%2", juce::String::formatted(
                                                     "%03d", PlayerCombinations::shownNumber(
                                                                 juce::jmax(last, seq.frame())))),
@@ -3749,7 +3752,9 @@ void MasterpieceEditor::timerCallback() {
       stepFrame_.setText(levels && seq.frame() >= 1
                              ? juce::String((seq.frame() - 1) / perLevel + 1) + "." +
                                    juce::String((seq.frame() - 1) % perLevel + 1)
-                             : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),
+                             : seq.frame() == 0
+                                   ? juce::String("-")
+                                   : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),
                          juce::dontSendNotification);
     }
   }
