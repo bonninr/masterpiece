@@ -198,6 +198,8 @@ public:
       int dead = 0, unsampled = 0;
       std::set<Id> divs;
       std::string deadList;
+      std::vector<int> silent;
+      int liveLo = 128, liveHi = -1;
       for (int k = 0; k < count; ++k) {
         const int note = first + k;
         const Asked a = press(kid, note);
@@ -206,9 +208,19 @@ public:
         const auto d = divisionsOf(a);
         divs.insert(d.begin(), d.end());
         if (a.pipes.empty()) {
-          ++dead;
-          if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
+          silent.push_back(note);
+        } else {
+          liveLo = std::min(liveLo, note);
+          liveHi = std::max(liveHi, note);
         }
+      }
+      // A keyboard that states no compass was pressed over a guessed range:
+      // silent keys past its first and last sounding ones are off its compass,
+      // not dead.
+      for (int note : silent) {
+        if (kb.numKeys <= 0 && liveHi >= liveLo && (note < liveLo || note > liveHi)) continue;
+        ++dead;
+        if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
       }
       deadKeys += dead;
       unsampledAsks += unsampled;
