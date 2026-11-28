@@ -102,6 +102,7 @@ public:
     // ---- every sample the definition names
     if (const char* out = std::getenv("MP_PROBE_SAMPLES"); out != nullptr && *out != 0) {
       std::ofstream f(out, std::ios::app);  // one archive can hold several definitions
+      f << "#\t" << juce::File(definition).getFileName().toStdString() << '\n';
       std::set<std::string> seen;
       for (const auto& [rid, rank] : m.ranks)
         for (const auto& p : rank.pipes)
