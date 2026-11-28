@@ -749,7 +749,7 @@ countries: cz
 "This organ" = "Tyto varhany"
 "its publisher" = "jeho vydavatele"
 "A licence is needed for these samples" = "Tyto vzorky vyžadují licenci"
-"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Settings menu." = "%1 vyžaduje ke svým vzorkům licenci od svého vydavatele. Masterpiece tuto licenci nemůže ověřit.\n\nVzorky načtěte, jen pokud vám vaše licence od %2 dovoluje hrát tuto sadu v tomto programu. Vaše odpověď se uloží pro tyto varhany a lze ji vzít zpět v nabídce Nastavení."
+"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Organ menu, Licence accepted." = "%1 vyžaduje ke svým vzorkům licenci od svého vydavatele. Masterpiece tuto licenci nemůže ověřit.\n\nVzorky načtěte, jen pokud vám vaše licence od %2 dovoluje hrát tuto sadu v tomto programu. Vaše odpověď se uloží pro tyto varhany a lze ji vzít zpět v nabídce Varhany, Licence přijata."
 "%1, from %2," = "%1, od %2,"
 "Load the samples" = "Načíst vzorky"
 "These packages hold several organs: choose one" = "Tyto balíčky obsahují několik varhan: zvolte jedny"

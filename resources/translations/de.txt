@@ -749,7 +749,7 @@ countries: de at ch li lu
 "This organ" = "Diese Orgel"
 "its publisher" = "ihrem Herausgeber"
 "A licence is needed for these samples" = "Für diese Samples ist eine Lizenz nötig"
-"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Settings menu." = "%1 erfordert eine Lizenz seines Herausgebers, um die Samples zu verwenden. Masterpiece kann diese Lizenz nicht prüfen.\n\nLaden Sie die Samples nur, wenn Ihre Lizenz von %2 es Ihnen erlaubt, dieses Set in diesem Programm zu spielen. Ihre Antwort wird für diese Orgel gespeichert und kann im Menü „Einstellungen“ zurückgenommen werden."
+"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Organ menu, Licence accepted." = "%1 erfordert eine Lizenz seines Herausgebers, um die Samples zu verwenden. Masterpiece kann diese Lizenz nicht prüfen.\n\nLaden Sie die Samples nur, wenn Ihre Lizenz von %2 es Ihnen erlaubt, dieses Set in diesem Programm zu spielen. Ihre Antwort wird für diese Orgel gespeichert und kann im Menü „Orgel“ unter „Lizenz akzeptiert“ zurückgenommen werden."
 "%1, from %2," = "%1, von %2,"
 "Load the samples" = "Samples laden"
 "These packages hold several organs: choose one" = "Diese Pakete enthalten mehrere Orgeln: Wählen Sie eine"

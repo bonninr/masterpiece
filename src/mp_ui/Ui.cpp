@@ -1821,7 +1821,7 @@ void MasterpieceEditor::askLicenceQuestion(const juce::String& organName, const 
             "Masterpiece cannot check that licence.\n\n"
             "Load its samples only if your licence from %2 allows you to play this set "
             "in this program. Your answer is saved for this organ and can be withdrawn "
-            "from the Settings menu.")
+            "from the Organ menu, Licence accepted.")
           .replace("%1", who.isEmpty() ? organ : TRANS("%1, from %2,").replace("%1", organ).replace("%2", who))
           .replace("%2", from),
       juce::MessageBoxIconType::QuestionIcon, this);

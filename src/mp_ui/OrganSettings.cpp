@@ -567,7 +567,6 @@ void StopsLoadPanel::refreshFigures() {
     everything.push_back(id);
   }
   const int64_t all = bytesOfAll(everything);
-  for (const auto& p : perspectives_) p.size->setText(megabytes(bytesOfAll(p.samples)), juce::dontSendNotification);
   for (const auto& r : rows_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   for (const auto& r : ranks_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   // The ranks the load reads, worked out as the load works it out
@@ -591,6 +590,21 @@ void StopsLoadPanel::refreshFigures() {
     for (Id id : proc_.samplesOfRanks(read)) readFiles.insert(readAs(id));
     for (Id id : proc_.samplesOfRanks(skipped))
       if (const Id first = readAs(id); readFiles.insert(first).second) total -= bytesOf(first);
+  }
+
+  // Each perspective: what it costs whole, and, when ranks of it are left
+  // out one by one (Load only shown ranks), the part of it that loads.
+  for (const auto& p : perspectives_) {
+    const int64_t whole = bytesOfAll(p.samples);
+    juce::String size = megabytes(whole);
+    if (p.toggle->getToggleState() && (!plan.onlyRanks.empty() || plan.readsNothing)) {
+      std::vector<Id> loads;
+      for (Id rankId : p.ranks)
+        if (plan.onlyRanks.count(rankId) != 0) loads.push_back(rankId);
+      const int64_t part = loads.size() == p.ranks.size() ? whole : bytesOfAll(proc_.samplesOfRanks(loads));
+      if (part != whole) size = TRANS("%1 of %2").replace("%1", megabytes(part)).replace("%2", size);
+    }
+    p.size->setText(size, juce::dontSendNotification);
   }
 
   const int64_t limit = proc_.memoryLimitBytes();

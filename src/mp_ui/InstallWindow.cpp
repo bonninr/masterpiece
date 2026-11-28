@@ -508,9 +508,10 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error) {
   // The organs this install put in place, to open now or later from Open.
   justInstalled_.clear();
   const auto organs = proc_.installedOrgans();
-  juce::StringArray names;
+  juce::StringArray names, parts;
   for (auto& r : rows_) {
     if (!r.act) continue;
+    if (!r.offered.name.empty()) parts.addIfNotAlreadyThere(utf8(r.offered.name));
     if (r.offered.kind == InstallComponent::Kind::Organ) {
       names.add(utf8(r.offered.name));
       const juce::File at = root().getChildFile(utf8(r.offered.id));
@@ -527,9 +528,13 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error) {
     smallFilesOwned_ = false;
   }
   status_.setColour(juce::Label::textColourId, kGood);
-  status_.setText(names.isEmpty() ? TRANS("Installed.")
-                                  : TRANS("Installed: %1. It is listed in Open, under Installed.")
-                                        .replace("%1", names.joinIntoString(", ")),
+  // A package with no definition Masterpiece reads (an encrypted .hbx, or
+  // sample packages for another organ) still says what came in.
+  status_.setText(!names.isEmpty() ? TRANS("Installed: %1. It is listed in Open, under Installed.")
+                                         .replace("%1", names.joinIntoString(", "))
+                  : parts.isEmpty() ? TRANS("Installed.")
+                                    : TRANS("Installed: %1. No organ definition Masterpiece opens came with it.")
+                                          .replace("%1", parts.joinIntoString(", ")),
                   juce::dontSendNotification);
   if (!justInstalled_.isEmpty()) {
     openButton_.setButtonText(TRANS("Open %1").replace("%1", justInstalled_[0].getFileNameWithoutExtension()));

@@ -5765,8 +5765,11 @@ void MixerPanel::faderMidiMenu(Fader& f) {
 }
 
 void MixerPanel::timerCallback() {
-  // The engine measures only while the strips are on screen.
-  const bool showing = isShowing();
+  // The engine measures only while the strips are on screen: here, or in a
+  // tab's own window, which stays up while Organ settings is minimised.
+  bool showing = isShowing();
+  for (const auto& w : stripWindows_)
+    if (w != nullptr && w->isShowing()) showing = true;
   proc_.setStripMeters(showing);
   if (!showing || proc_.organLoading()) return;
   for (auto* list : {&pairFaders_, &divisionFaders_, &groupFaders_, &mixFaders_})
