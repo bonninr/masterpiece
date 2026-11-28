@@ -235,6 +235,10 @@ public:
   // -- the licensed samples are left out, as before (#164: asking after the
   // load and then loading again read the organ twice).
   std::function<bool(const std::string& organ, const std::string& publisher)> licenceAsker;
+  // Told of every pipe a key, a coupler or a pallet asks to sound, on the
+  // audio thread, before its samples are looked at: a set loaded without
+  // samples still shows where each key goes. Unset in the application.
+  std::function<void(Id rankId, const Pipe& pipe, int midiNote)> pipeAsked;
   // Asked on the loading thread for a package a composite plays that is not
   // in the organ's folder, the folders in it or beside it (#289, #522): the
   // player may point to its archive, or the folder that holds it, and the

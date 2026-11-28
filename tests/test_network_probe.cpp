@@ -1,0 +1,224 @@
+// The switch network of a real set, without its samples: every key, every
+// coupler, every pipe a key asks for. Runs only when MP_PROBE_ODF names a
+// definition:
+//
+//   MP_PROBE_ODF=/path/Organ.Organ_Hauptwerk_xml mp_tests --only probe.network
+//
+// The set loads graphics-only (no audio read), every stop is drawn, and each
+// key is pressed while pipeAsked records the pipes it reaches. Lines start
+// with "NET " so a run over many sets can be gathered. MP_PROBE_SAMPLES names
+// a file for every sample the definition names (package, file), to check
+// against the archive's listing.
+#ifdef MP_TEST_HAS_AUDIO
+
+#include "MpTest.h"
+#include "../src/mp_audio/MasterpieceProcessor.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace {
+
+using mp::Id;
+using mp::test::Category;
+
+struct Asked {
+  std::set<Id> pipes, ranks;
+  int unsampled = 0;  // pipes with no attack sample defined
+};
+
+class NetworkProbe final : public mp::test::Test {
+public:
+  NetworkProbe() : Test("probe.network", Category::Functional) {}
+  void run() override {
+    const char* path = std::getenv("MP_PROBE_ODF");
+    if (path == nullptr || *path == 0) return;
+    mp::MasterpieceProcessor proc;
+    juce::AudioBuffer<float> buf{2, 256};
+    const auto block = [&](const juce::MidiBuffer& m = {}) {
+      buf.clear();
+      juce::MidiBuffer copy(m);
+      proc.processBlock(buf, copy);
+    };
+    const auto blocks = [&](int n) {
+      for (int i = 0; i < n; ++i) block();
+    };
+    proc.prepareToPlay(48000.0, 256);
+    const auto loaded = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true);
+    MP_CHECK(loaded.ok, std::string("the set loads: ") + path + " " + loaded.error);
+    if (!loaded.ok) return;
+    blocks(200);
+    const auto& m = proc.organModel();
+
+    // ---- inventory
+    std::map<Id, Id> divisionOfRank;
+    for (const auto& [sid, st] : m.stops) {
+      for (const auto& sr : st.ranks) divisionOfRank.emplace(sr.rankId, st.divisionId);
+      for (Id r : st.palletRanks) divisionOfRank.emplace(r, st.divisionId);
+    }
+    int tremulants = 0, couplers = 0, conditioned = 0;
+    for (const auto& ka : m.keyActions)
+      if (ka.conditionSwitchId != 0) ++conditioned;
+    int pipes = 0, emptyPipes = 0;
+    for (const auto& [rid, rank] : m.ranks)
+      for (const auto& p : rank.pipes) {
+        ++pipes;
+        bool any = false;
+        for (const auto& l : p.layers) any = any || !l.attacks.empty();
+        if (!any) ++emptyPipes;
+      }
+    (void)tremulants;
+    (void)couplers;
+    std::printf("NET inventory: %zu keyboards, %zu divisions, %zu stops, %zu ranks, %d pipes (%d without an attack "
+                "sample), %zu switches, %zu key actions (%d on a switch)\n",
+                m.keyboards.size(), m.divisions.size(), m.stops.size(), m.ranks.size(), pipes, emptyPipes,
+                m.switches.size(), m.keyActions.size(), conditioned);
+
+    // ---- every sample the definition names
+    if (const char* out = std::getenv("MP_PROBE_SAMPLES"); out != nullptr && *out != 0) {
+      std::ofstream f(out);
+      std::set<std::string> seen;
+      for (const auto& [rid, rank] : m.ranks)
+        for (const auto& p : rank.pipes)
+          for (const auto& l : p.layers) {
+            for (const auto& a : l.attacks)
+              if (seen.insert(a.sample.packageId + "\t" + a.sample.fileName).second)
+                f << a.sample.packageId << '\t' << a.sample.fileName << '\n';
+            for (const auto& r : l.releases)
+              if (seen.insert(r.sample.packageId + "\t" + r.sample.fileName).second)
+                f << r.sample.packageId << '\t' << r.sample.fileName << '\n';
+          }
+      std::printf("NET samples named: %zu\n", seen.size());
+    }
+
+    // ---- recording
+    Asked asked;
+    proc.pipeAsked = [&](Id rankId, const mp::Pipe& pipe, int) {
+      asked.pipes.insert(pipe.pipeId);
+      asked.ranks.insert(rankId);
+      bool any = false;
+      for (const auto& l : pipe.layers) any = any || !l.attacks.empty();
+      if (!any) ++asked.unsampled;
+    };
+    const auto press = [&](Id keyboard, int note) {
+      proc.clearChannelAssignments();
+      proc.setKeyboardForChannel(1, keyboard);
+      asked = {};
+      juce::MidiBuffer down;
+      down.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
+      block(down);
+      blocks(4);
+      Asked got = asked;
+      juce::MidiBuffer up;
+      up.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+      block(up);
+      blocks(4);
+      return got;
+    };
+    const auto divisionsOf = [&](const Asked& a) {
+      std::set<Id> d;
+      for (Id r : a.ranks) {
+        const auto it = divisionOfRank.find(r);
+        d.insert(it != divisionOfRank.end() ? it->second : 0);
+      }
+      return d;
+    };
+    const auto names = [&](const std::set<Id>& divs) {
+      std::string s;
+      for (Id d : divs) {
+        const auto it = m.divisions.find(d);
+        s += (s.empty() ? "" : ", ") + (it != m.divisions.end() ? it->second.name : "?" + std::to_string(d));
+      }
+      return s.empty() ? std::string("nothing") : s;
+    };
+    const auto switchName = [&](Id sw) {
+      const auto it = m.switches.find(sw);
+      return it != m.switches.end() ? it->second.name : std::to_string(sw);
+    };
+    const auto setCondition = [&](Id sw, bool on) {
+      proc.setSwitchEngaged(proc.playerSwitchFor(sw), on);
+      proc.setSwitchEngaged(sw, on);
+      blocks(3);
+    };
+
+    // Every stop drawn, every coupler off.
+    for (const auto& s : proc.stopList())
+      if (s.playable && !s.control) proc.setStopEngaged(s.stopId, true);
+    std::set<Id> conditionSwitches;
+    for (const auto& ka : m.keyActions)
+      if (ka.conditionSwitchId != 0) conditionSwitches.insert(ka.conditionSwitchId);
+    for (const auto& ka : m.keyActions)
+      if (ka.conditionSwitchId != 0) setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+    blocks(20);
+
+    // ---- every key of every keyboard, couplers off
+    int deadKeys = 0, unsampledAsks = 0, keysPressed = 0;
+    for (const auto& [kid, kb] : m.keyboards) {
+      if (!kb.accessibleForInput || kb.numKeys <= 0) continue;
+      int dead = 0, unsampled = 0;
+      std::set<Id> divs;
+      std::string deadList;
+      for (int k = 0; k < kb.numKeys; ++k) {
+        const int note = kb.firstMidiNote + k;
+        const Asked a = press(kid, note);
+        ++keysPressed;
+        unsampled += a.unsampled;
+        const auto d = divisionsOf(a);
+        divs.insert(d.begin(), d.end());
+        if (a.pipes.empty()) {
+          ++dead;
+          if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
+        }
+      }
+      deadKeys += dead;
+      unsampledAsks += unsampled;
+      std::printf("NET keyboard %s (%d keys from %d): reaches %s; keys asking no pipe %d%s%s; pipes asked "
+                  "without a sample %d\n",
+                  kb.name.c_str(), kb.numKeys, kb.firstMidiNote, names(divs).c_str(), dead,
+                  dead > 0 ? " e.g. " : "", deadList.c_str(), unsampled);
+    }
+
+    // ---- every coupler, one at a time, on the middle key of its source
+    int silentCouplers = 0, tested = 0;
+    for (const auto& ka : m.keyActions) {
+      if (ka.conditionSwitchId == 0) continue;
+      Id kb = static_cast<Id>(ka.sourceKeyboard);
+      if (kb == 0 || m.keyboards.count(kb) == 0) continue;
+      const auto& keyboard = m.keyboards.at(kb);
+      const int note = ka.numKeys > 0 ? ka.firstSourceNote + ka.numKeys / 2
+                                      : keyboard.firstMidiNote + keyboard.numKeys / 2;
+      const Asked off = press(kb, note);
+      setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
+      const Asked on = press(kb, note);
+      setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+      const Asked after = press(kb, note);
+      ++tested;
+      std::set<Id> gained;
+      for (Id d : divisionsOf(on))
+        if (divisionsOf(off).count(d) == 0) gained.insert(d);
+      const bool adds = on.pipes.size() > off.pipes.size();
+      const bool resets = after.pipes == off.pipes;
+      const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
+                                                 : "division " + names({static_cast<Id>(ka.destDivision)});
+      std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s\n",
+                  switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
+                  ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
+                  off.pipes.size(), on.pipes.size(), names(gained).c_str(), adds ? "" : "  <-- NO EFFECT",
+                  resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
+      if (!adds) ++silentCouplers;
+    }
+    std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
+                "actions, %d with no effect\n",
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers);
+  }
+};
+static NetworkProbe g_networkProbe;
+
+}  // namespace
+
+#endif

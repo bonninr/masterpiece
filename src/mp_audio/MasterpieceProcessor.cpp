@@ -5934,6 +5934,7 @@ bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
 bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
                                            int midiNote, int velocity,
                                            uint64_t noteId, bool once) {
+  if (pipeAsked) pipeAsked(rankId, pipe, midiNote);
   bool anyStarted = false;
   for (const auto& layer : pipe.layers) {
     NoteStrike strike;
