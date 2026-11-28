@@ -745,7 +745,7 @@ countries: nl be sr
 "This organ" = "Dit orgel"
 "its publisher" = "zijn uitgever"
 "A licence is needed for these samples" = "Voor deze samples is een licentie nodig"
-"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Settings menu." = "%1 vereist een licentie van zijn uitgever om de samples te gebruiken. Masterpiece kan die licentie niet controleren.\n\nLaad de samples alleen als je licentie van %2 je toestaat deze set in dit programma te spelen. Je antwoord wordt voor dit orgel opgeslagen en kan worden ingetrokken via het menu Instellingen."
+"%1 requires a licence from its publisher to use its samples. Masterpiece cannot check that licence.\n\nLoad its samples only if your licence from %2 allows you to play this set in this program. Your answer is saved for this organ and can be withdrawn from the Organ menu, Licence accepted." = "%1 vereist een licentie van zijn uitgever om de samples te gebruiken. Masterpiece kan die licentie niet controleren.\n\nLaad de samples alleen als je licentie van %2 je toestaat deze set in dit programma te spelen. Je antwoord wordt voor dit orgel opgeslagen en kan worden ingetrokken via het menu Orgel, Licentie geaccepteerd."
 "%1, from %2," = "%1, van %2,"
 "Load the samples" = "Samples laden"
 "These packages hold several organs: choose one" = "Deze pakketten bevatten meerdere orgels: kies er een"

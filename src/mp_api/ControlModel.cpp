@@ -208,7 +208,10 @@ void ControlModel::rebuild() {
       const Stop& stop = m.stops.at(static_cast<Id>(it->second));
       e.division = divisionIndex(static_cast<int64_t>(stop.divisionId));
       e.available = !proc_.stopLocked(stop.stopId);
-      if (e.name.empty()) e.name = stop.name;
+      // A stop's switch is named as the stop, as the stop list names it: the
+      // switch's own name can be an internal one, as Friesach's
+      // "DelayedStop: 12" for its Principal 8'.
+      if (!stop.name.empty()) e.name = readable(stop.name);
     }
     switchIndex_[id] = static_cast<int>(switches_.size());
     switches_.push_back(std::move(e));

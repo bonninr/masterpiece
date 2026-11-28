@@ -1,0 +1,2 @@
+# src/mp_ui/InstallWindow.cpp
+"Installed: %1. No organ definition Masterpiece opens came with it." = "Installato: %1. Non contiene alcuna definizione d’organo che Masterpiece apra."

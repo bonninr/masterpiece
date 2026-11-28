@@ -52,6 +52,23 @@ public:
     return kMobile ? juce::LookAndFeel_V4::getPopupMenuFont().withHeight(20.0f)
                    : juce::LookAndFeel_V4::getPopupMenuFont();
   }
+  // A toggle in a radio group (one choice of several, as the display mode)
+  // draws a round mark with a dot; a plain toggle keeps the square tick box.
+  void drawTickBox(juce::Graphics& g, juce::Component& component, float x, float y, float w, float h,
+                   bool ticked, bool isEnabled, bool highlighted, bool down) override {
+    auto* toggle = dynamic_cast<juce::Button*>(&component);
+    if (toggle == nullptr || toggle->getRadioGroupId() == 0) {
+      juce::LookAndFeel_V4::drawTickBox(g, component, x, y, w, h, ticked, isEnabled, highlighted, down);
+      return;
+    }
+    const juce::Rectangle<float> ring(x, y, w, h);
+    g.setColour(component.findColour(juce::ToggleButton::tickDisabledColourId));
+    g.drawEllipse(ring.reduced(0.5f), 1.0f);
+    if (ticked) {
+      g.setColour(component.findColour(juce::ToggleButton::tickColourId));
+      g.fillEllipse(ring.reduced(w * 0.28f));
+    }
+  }
 };
 
 std::unique_ptr<TouchLook> touchLook;
