@@ -101,7 +101,7 @@ public:
 
     // ---- every sample the definition names
     if (const char* out = std::getenv("MP_PROBE_SAMPLES"); out != nullptr && *out != 0) {
-      std::ofstream f(out);
+      std::ofstream f(out, std::ios::app);  // one archive can hold several definitions
       std::set<std::string> seen;
       for (const auto& [rid, rank] : m.ranks)
         for (const auto& p : rank.pipes)
@@ -218,7 +218,7 @@ public:
     }
 
     // ---- every coupler, one at a time, on the middle key of its source
-    int silentCouplers = 0, tested = 0;
+    int silentCouplers = 0, tested = 0, emptyTargets = 0;
     for (const auto& ka : m.keyActions) {
       if (ka.conditionSwitchId == 0) continue;
       Id kb = static_cast<Id>(ka.sourceKeyboard);
@@ -236,15 +236,23 @@ public:
       for (Id d : divisionsOf(on))
         if (divisionsOf(off).count(d) == 0) gained.insert(d);
       const bool adds = on.pipes.size() > off.pipes.size();
+      // A coupler into a division with nothing shipped to play (a demo's
+      // missing stops) has nothing to add: noted, not flagged.
+      bool targetEmpty = !ka.destIsKeyboard;
+      if (targetEmpty)
+        for (const auto& st : proc.stopList())
+          if (st.divisionId == static_cast<Id>(ka.destDivision) && st.playable && !st.control) targetEmpty = false;
+      if (!adds && targetEmpty) ++emptyTargets;
       const bool resets = after.pipes == off.pipes;
       const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
                                                  : "division " + names(std::set<Id>{static_cast<Id>(ka.destDivision)});
       std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s\n",
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
-                  off.pipes.size(), on.pipes.size(), names(gained).c_str(), adds ? "" : "  <-- NO EFFECT",
+                  off.pipes.size(), on.pipes.size(), names(gained).c_str(),
+                  adds ? "" : (targetEmpty ? "  (target division ships nothing to play)" : "  <-- NO EFFECT"),
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
-      if (!adds) {
+      if (!adds && !targetEmpty) {
         ++silentCouplers;
         // What the division it couples to has to sound: its stops, drawn or not.
         if (!ka.destIsKeyboard) {
@@ -259,8 +267,8 @@ public:
       }
     }
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers);
+                "actions, %d with no effect, %d into divisions with nothing to play\n",
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets);
   }
 };
 static NetworkProbe g_networkProbe;
