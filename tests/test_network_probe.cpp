@@ -46,8 +46,7 @@ public:
       mp::MasterpieceProcessor opener;
       juce::String error;
       const auto found = opener.openPackagedOrgan(juce::File(juce::String::fromUTF8(rar)), error);
-      std::printf("NET archive %s: %d definitions%s%s
-", rar, found.size(), error.isEmpty() ? "" : ", ",
+      std::printf("NET archive %s: %d definitions%s%s\n", rar, found.size(), error.isEmpty() ? "" : ", ",
                   error.toRawUTF8());
       MP_CHECK(!found.isEmpty(), std::string("the archive opens: ") + rar + " " + error.toStdString());
       for (const auto& f : found) definitions.push_back(f);
@@ -57,8 +56,7 @@ public:
 
   void probe(const std::string& definition) {
     const char* path = definition.c_str();
-    std::printf("NET definition %s
-", path);
+    std::printf("NET definition %s\n", path);
     mp::MasterpieceProcessor proc;
     juce::AudioBuffer<float> buf{2, 256};
     const auto block = [&](const juce::MidiBuffer& m = {}) {
@@ -225,7 +223,7 @@ public:
       const bool adds = on.pipes.size() > off.pipes.size();
       const bool resets = after.pipes == off.pipes;
       const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
-                                                 : "division " + names({static_cast<Id>(ka.destDivision)});
+                                                 : "division " + names(std::set<Id>{static_cast<Id>(ka.destDivision)});
       std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s\n",
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
