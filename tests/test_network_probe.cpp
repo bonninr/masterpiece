@@ -17,6 +17,7 @@
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -177,13 +178,27 @@ public:
 
     // ---- every key of every keyboard, couplers off
     int deadKeys = 0, unsampledAsks = 0, keysPressed = 0;
+    // A keyboard's keys: its own count, or, where the definition lists them
+    // key by key and leaves the count out, the span its key actions carry.
+    const auto keyRange = [&](Id kid, const mp::Keyboard& kb) {
+      if (kb.numKeys > 0) return std::make_pair(kb.firstMidiNote, kb.numKeys);
+      int lo = 128, hi = -1;
+      for (const auto& ka : m.keyActions)
+        if (static_cast<Id>(ka.sourceKeyboard) == kid && ka.numKeys > 0) {
+          lo = std::min(lo, ka.firstSourceNote);
+          hi = std::max(hi, ka.firstSourceNote + ka.numKeys - 1);
+        }
+      if (hi < lo) return std::make_pair(36, 61);
+      return std::make_pair(lo, hi - lo + 1);
+    };
     for (const auto& [kid, kb] : m.keyboards) {
-      if (!kb.accessibleForInput || kb.numKeys <= 0) continue;
+      if (!kb.accessibleForInput) continue;
+      const auto [first, count] = keyRange(kid, kb);
       int dead = 0, unsampled = 0;
       std::set<Id> divs;
       std::string deadList;
-      for (int k = 0; k < kb.numKeys; ++k) {
-        const int note = kb.firstMidiNote + k;
+      for (int k = 0; k < count; ++k) {
+        const int note = first + k;
         const Asked a = press(kid, note);
         ++keysPressed;
         unsampled += a.unsampled;
@@ -209,8 +224,8 @@ public:
       Id kb = static_cast<Id>(ka.sourceKeyboard);
       if (kb == 0 || m.keyboards.count(kb) == 0) continue;
       const auto& keyboard = m.keyboards.at(kb);
-      const int note = ka.numKeys > 0 ? ka.firstSourceNote + ka.numKeys / 2
-                                      : keyboard.firstMidiNote + keyboard.numKeys / 2;
+      const auto [kbFirst, kbCount] = keyRange(kb, keyboard);
+      const int note = ka.numKeys > 0 ? ka.firstSourceNote + ka.numKeys / 2 : kbFirst + kbCount / 2;
       const Asked off = press(kb, note);
       setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
       const Asked on = press(kb, note);
@@ -229,7 +244,20 @@ public:
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
                   off.pipes.size(), on.pipes.size(), names(gained).c_str(), adds ? "" : "  <-- NO EFFECT",
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
-      if (!adds) ++silentCouplers;
+      if (!adds) {
+        ++silentCouplers;
+        // What the division it couples to has to sound: its stops, drawn or not.
+        if (!ka.destIsKeyboard) {
+          std::string list;
+          int n = 0;
+          for (const auto& st : proc.stopList())
+            if (st.divisionId == static_cast<Id>(ka.destDivision) && n++ < 12)
+              list += (list.empty() ? "" : ", ") + st.name + (proc.stopEngaged(st.stopId) ? " [drawn]" : " [in]") +
+                      (st.playable ? "" : " [not playable]") + (st.control ? " [control]" : "");
+          std::printf("NET   its division's stops: %s
+", list.empty() ? "none" : list.c_str());
+        }
+      }
     }
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect\n",
