@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -298,7 +299,8 @@ bool isGrandOrgueDefinition(const std::string& path) {
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
 }
 
-GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot) {
+GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
+                                             bool headerOnly) {
   GrandOrgueImportReport rep;
   std::string text = rawText;
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
@@ -332,6 +334,14 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     // is elsewhere, not a gain on every pipe.
     const double trim = levelDb(ini, "Organ");
     if (trim != 0.0) Emitter::set(g, "AudioOut_AmplitudeLevelAdjustDecibels", trim);
+  }
+  // Asked only who the organ is: the same _General row, nothing after it.
+  if (headerOnly) {
+    std::ostringstream xml;
+    out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
+    rep.xml = xml.str();
+    rep.ok = true;
+    return rep;
   }
   const double organCents = centsAt(ini, "Organ");
 
@@ -1315,6 +1325,20 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     const std::string kStock = "stock:";
     auto isStock = [&](const std::string& f) { return f.rfind(kStock, 0) == 0; };
     std::map<std::string, std::pair<int, int>> sizes;
+    // A folder that is not there holds none of its images: asked once, not
+    // once per image. A loose .organ copied without its set names a thousand
+    // bitmaps in folders it does not have, and on a slow disk each failed
+    // open took a tenth of a second.
+    std::map<std::string, bool> folderThere;
+    auto inFolderThere = [&](const std::string& full) {
+      const auto slash = full.find_last_of('/');
+      if (slash == std::string::npos) return true;
+      const std::string dir = full.substr(0, slash);
+      const auto it = folderThere.find(dir);
+      if (it != folderThere.end()) return it->second;
+      std::error_code ec;
+      return folderThere[dir] = std::filesystem::is_directory(pathOf(dir), ec);
+    };
     auto sizeOf = [&](const std::string& file) -> std::pair<int, int> {
       const auto it = sizes.find(file);
       if (it != sizes.end()) return it->second;
@@ -1326,7 +1350,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       } else if (!root.empty()) {
         std::string rel = file;
         std::replace(rel.begin(), rel.end(), '\\', '/');
-        wh = imageSize(root + "/" + rel);
+        const std::string full = root + "/" + rel;
+        if (inFolderThere(full)) wh = imageSize(full);
       }
       return sizes[file] = wh;
     };
@@ -2218,7 +2243,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   return rep;
 }
 
-GrandOrgueImportReport convertGrandOrgue(const std::string& path) {
+GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly) {
   std::ifstream f(pathOf(path), std::ios::binary);
   if (!f) {
     GrandOrgueImportReport rep;
@@ -2228,7 +2253,8 @@ GrandOrgueImportReport convertGrandOrgue(const std::string& path) {
   std::ostringstream ss;
   ss << f.rdbuf();
   const auto slash = path.find_last_of("/\\");
-  return convertGrandOrgueText(ss.str(), slash == std::string::npos ? "." : path.substr(0, slash));
+  return convertGrandOrgueText(ss.str(), slash == std::string::npos ? "." : path.substr(0, slash),
+                               headerOnly);
 }
 
 }  // namespace mp

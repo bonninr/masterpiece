@@ -412,7 +412,7 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
   // A GrandOrgue definition is converted to the equivalent definition in
   // memory and loaded as that; nothing past this point knows the difference.
   if (isGrandOrgueDefinition(odfPath)) {
-    const GrandOrgueImportReport go = convertGrandOrgue(odfPath);
+    const GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly);
     if (!go.ok) {
       outDiag.errors.emplace_back(go.error);
       return false;
