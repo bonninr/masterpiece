@@ -3,7 +3,10 @@
 // definition:
 //
 //   MP_PROBE_ODF=/path/Organ.Organ_Hauptwerk_xml mp_tests --only probe.network
+//   MP_PROBE_ARCHIVE=/path/01_Organ.CompPkg.Hauptwerk.rar mp_tests --only probe.network
 //
+// An archive is opened as the player opens one, straight from its RAR, and
+// every definition in it is probed in turn.
 // The set loads graphics-only (no audio read), every stop is drawn, and each
 // key is pressed while pipeAsked records the pipes it reaches. Lines start
 // with "NET " so a run over many sets can be gathered. MP_PROBE_SAMPLES names
@@ -36,8 +39,26 @@ class NetworkProbe final : public mp::test::Test {
 public:
   NetworkProbe() : Test("probe.network", Category::Functional) {}
   void run() override {
-    const char* path = std::getenv("MP_PROBE_ODF");
-    if (path == nullptr || *path == 0) return;
+    std::vector<juce::File> definitions;
+    if (const char* odf = std::getenv("MP_PROBE_ODF"); odf != nullptr && *odf != 0)
+      definitions.push_back(juce::File(juce::String::fromUTF8(odf)));
+    if (const char* rar = std::getenv("MP_PROBE_ARCHIVE"); rar != nullptr && *rar != 0) {
+      mp::MasterpieceProcessor opener;
+      juce::String error;
+      const auto found = opener.openPackagedOrgan(juce::File(juce::String::fromUTF8(rar)), error);
+      std::printf("NET archive %s: %d definitions%s%s
+", rar, found.size(), error.isEmpty() ? "" : ", ",
+                  error.toRawUTF8());
+      MP_CHECK(!found.isEmpty(), std::string("the archive opens: ") + rar + " " + error.toStdString());
+      for (const auto& f : found) definitions.push_back(f);
+    }
+    for (const auto& f : definitions) probe(f.getFullPathName().toStdString());
+  }
+
+  void probe(const std::string& definition) {
+    const char* path = definition.c_str();
+    std::printf("NET definition %s
+", path);
     mp::MasterpieceProcessor proc;
     juce::AudioBuffer<float> buf{2, 256};
     const auto block = [&](const juce::MidiBuffer& m = {}) {
