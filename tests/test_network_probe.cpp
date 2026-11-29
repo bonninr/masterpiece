@@ -277,6 +277,38 @@ public:
       if (hi < lo) return std::make_pair(36, 61);
       return std::make_pair(lo, hi - lo + 1);
     };
+    // A key the set switches off on purpose: an option switch (a compass
+    // selection, a short octave) gates the wires from it. Each switch that
+    // gates a wire, moved in turn: the one that makes the key sound, or 0.
+    std::set<Id> gateSwitches;
+    for (const auto& l : m.switchLinkages)
+      if (l.conditionSwitchId != 0) {
+        const Id g = proc.playerSwitchFor(l.conditionSwitchId);
+        const auto it = m.switches.find(g);
+        if (it != m.switches.end() && it->second.latching) gateSwitches.insert(g);
+      }
+    std::map<std::pair<Id, int>, std::pair<Id, std::set<Id>>> keyGates;  // (keyboard, key) -> gate, ranks it brings
+    const auto gateFor = [&](Id kid, int key) -> const std::pair<Id, std::set<Id>>& {
+      const auto k = std::make_pair(kid, key);
+      if (const auto it = keyGates.find(k); it != keyGates.end()) return it->second;
+      std::pair<Id, std::set<Id>> found{0, {}};
+      int tried = 0;
+      for (Id g : gateSwitches) {
+        if (++tried > 400) break;
+        const bool was = proc.switchEngaged(g);
+        setCondition(g, !was);
+        blocks(5);
+        const Asked a = press(kid, key);
+        setCondition(g, was);
+        blocks(5);
+        if (!a.ranks.empty()) {
+          found = {g, a.ranks};
+          break;
+        }
+      }
+      return keyGates[k] = found;
+    };
+    int keysGated = 0;
     // Whether each keyboard, every stop drawn, reaches a division at all.
     std::map<Id, bool> keyboardSounds;
     std::set<Id> heardOnKeys;  // ranks some key sounds, every stop drawn
@@ -310,6 +342,12 @@ public:
       // not dead.
       for (int note : silent) {
         if (kb.numKeys <= 0 && liveHi >= liveLo && (note < liveLo || note > liveHi)) continue;
+        if (const auto& g = gateFor(kid, note); g.first != 0) {
+          if (++keysGated <= 5)
+            std::printf("NET   %s, key %d: plays only with %s %s, an option of the set\n", kb.name.c_str(), note,
+                        switchName(g.first).c_str(), proc.switchEngaged(g.first) ? "off" : "on");
+          continue;
+        }
         ++dead;
         if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
       }
@@ -422,7 +460,8 @@ public:
               if (rankHoles <= 5)
                 std::printf("NET   %s, key %d: rank %s has no pipe for it in the definition\n", kb.name.c_str(), key,
                             rankName.c_str());
-            } else if (!below.empty() && !above.empty() && !(leftOut(key, key - 1) && leftOut(key, key + 1))) {
+            } else if (!below.empty() && !above.empty() && !(leftOut(key, key - 1) && leftOut(key, key + 1)) &&
+                       !gateFor(kid, key).second.count(r)) {
               ++rankGaps;
               if (rankGaps <= 20)
                 std::printf("NET   rank gap: %s, key %d sounds nothing of rank %s, both neighbours do  <-- RANK GAP\n",
@@ -824,6 +863,9 @@ public:
     const auto disengages = [](int a) { return a == 2 || a == 7; };
     std::map<Id, std::vector<const mp::SwitchLinkage*>> wiresInto;
     std::set<Id> keepsWhatItDid;  // destinations of a toggle or of a push-in wire
+    // A control's stage switch follows the control, and a control may move
+    // on its own (a wind model, a pipe-coupling level): not the move's to undo.
+    for (const auto& st : m.controlStageSwitches) keepsWhatItDid.insert(st.controlledSwitchId);
     for (const auto& l : m.switchLinkages) {
       wiresInto[l.destSwitchId].push_back(&l);
       if (l.engageAction == 3 || l.engageAction == 2 || l.engageAction == 7 || !latching(l.sourceSwitchId) ||
@@ -1055,11 +1097,11 @@ public:
                 stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
                 controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps (%d holes in the set); %d stops "
+                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
                 "alternate takes wrong; %d swell boxes not following\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps, rankHoles,
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps, rankHoles, keysGated,
                 stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
                 combosWrong, combosStray, alternatesWrong, alternatesTested, boxesStuck);
   }
