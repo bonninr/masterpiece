@@ -371,7 +371,7 @@ public:
       }
       return keyGates[k] = found;
     };
-    int keysGated = 0;
+    int keysGated = 0, emptyManuals = 0;
     // Whether each keyboard, every stop drawn, reaches a division at all.
     std::map<Id, bool> keyboardSounds;
     std::set<Id> heardOnKeys;  // ranks some key sounds, every stop drawn
@@ -416,6 +416,25 @@ public:
         if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
       }
       keyboardSounds[kid] = std::any_of(divs.begin(), divs.end(), [](Id d) { return d != 0; });
+      // A manual silent on every key whose own divisions have no stop shipped
+      // to play: a demo's empty manual (Munich's Auxiliarwerk), not dead keys.
+      if (dead > 0 && dead == count) {
+        std::set<Id> ownDivs;
+        if (kb.primaryDivisionHint != 0) ownDivs.insert(kb.primaryDivisionHint);
+        for (const auto& ka : m.keyActions)
+          if (static_cast<Id>(ka.sourceKeyboard) == kid && ka.conditionSwitchId == 0 && !ka.destIsKeyboard)
+            ownDivs.insert(static_cast<Id>(ka.destDivision));
+        bool shipsNothing = !ownDivs.empty();
+        for (const auto& st : proc.stopList())
+          if (ownDivs.count(st.divisionId) && st.playable && !st.control) shipsNothing = false;
+        if (shipsNothing) {
+          std::printf("NET   %s: its divisions (%s) ship no stop to play, a demo's empty manual\n", kb.name.c_str(),
+                      names(ownDivs).c_str());
+          ++emptyManuals;
+          dead = 0;
+          deadList.clear();
+        }
+      }
       deadKeys += dead;
       unsampledAsks += unsampled;
       std::printf("NET keyboard %s (%d keys from %d): reaches %s; keys asking no pipe %d%s%s; pipes asked "
@@ -797,13 +816,16 @@ public:
       if (!s.playable || s.control) continue;
       const auto st = m.stops.find(s.stopId);
       if (st == m.stops.end()) continue;
+      // A rank the stop's own switch plays (a drawstop's clicks, a blower that
+      // runs while drawn: Klais-Ziegler's Blower) sounds on no key.
       std::set<Id> own;
       for (const auto& sr : st->second.ranks) {
+        if (sr.actionType == mp::StopRankEntry::kStopSwitch) continue;
         own.insert(sr.rankId);
         if (sr.alternateRankId != 0) own.insert(sr.alternateRankId);  // a tremulant take
       }
       for (Id r : st->second.palletRanks) own.insert(r);
-      if (std::all_of(own.begin(), own.end(), isNoise)) continue;
+      if (own.empty() || std::all_of(own.begin(), own.end(), isNoise)) continue;
       // A stop whose ranks hold one or two pipes that no key sounds: a blower,
       // a tremulant's noise, a swell box's bang. Its switch plays it, not a key.
       const auto offKeysUnpitched = [&](Id r) {
@@ -1050,12 +1072,31 @@ public:
     };
     // The state once nothing moves for half a second: a delay node, a
     // timed relay, lands after its time (up to 4 s).
+    // A switch that moves on its own (Munich's RandomGen, a random generator
+    // for the wind) never settles: found first, watched for 3 s with nothing
+    // touched, and left out of the wait and of every undo check.
+    std::set<Id> restless;
+    const auto sameBut = [&](const std::map<Id, bool>& a, const std::map<Id, bool>& b) {
+      for (const auto& [id, on] : a)
+        if (!restless.count(id) && b.at(id) != on) return false;
+      return true;
+    };
+    {
+      auto st = snapshot();
+      for (int i = 0; i < 30; ++i) {
+        blocks(19);
+        auto next = snapshot();
+        for (const auto& [id, on] : next)
+          if (st.at(id) != on) restless.insert(id);
+        st = std::move(next);
+      }
+    }
     const auto settled = [&] {
       auto st = snapshot();
       for (int i = 0, still = 0; i < 40 && still < 5; ++i) {
         blocks(19);  // 0.1 s
         auto next = snapshot();
-        still = next == st ? still + 1 : 0;
+        still = sameBut(next, st) ? still + 1 : 0;
         st = std::move(next);
       }
       return st;
@@ -1109,7 +1150,6 @@ public:
                       switchName(moved).c_str(), to ? "engaged" : "released", on, switchName(group.front()).c_str());
       }
     };
-    std::set<Id> restless;
     for (Id sw : touched) {
       const auto start = settled();
       const bool was = start.at(sw);
@@ -1121,9 +1161,8 @@ public:
       checkSettled(sw, was, moved, back);
       ++movesTried;
       if (groupOf.count(sw)) continue;
-      // A switch that moves on its own (Munich's RandomGen, a random
-      // generator for the wind) is watched for a while with nothing touched:
-      // one that changes is left out of every later undo check.
+      // A switch left changed is watched once more with nothing touched: one
+      // that changes then is restless too (one slower than the first watch).
       const auto leftChanged = [&] {
         std::vector<Id> ids;
         for (const auto& [id, on] : back)
@@ -1287,12 +1326,12 @@ public:
                 "draw nothing, %d drawn with another switch as well, %d coupler or tremulant noises; %d stop-moving controls, %d not undone\n",
                 stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
                 controlsLossy);
-    std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
+    std::printf("NET summary: %d keys pressed, %d ask no pipe (%d empty demo manuals), %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect, %d into divisions with nothing to play, %d heard only beside or without other couplers; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
                 "alternate takes wrong; %d swell boxes not following\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, coveredCouplers, wrongPitch, rankGaps, rankHoles, keysGated,
+                keysPressed, deadKeys, emptyManuals, unsampledAsks, tested, silentCouplers, emptyTargets, coveredCouplers, wrongPitch, rankGaps, rankHoles, keysGated,
                 stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
                 combosWrong, combosStray, alternatesWrong, alternatesTested, boxesStuck);
   }
