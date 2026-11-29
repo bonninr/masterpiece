@@ -1459,6 +1459,58 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     outModel.switchLinkages.push_back(l);
   });
 
+  // ---- A keyboard's division, from where its keys are wired ----
+  // Version 3 of the format names no division on a keyboard row: its keys
+  // reach their division only through their switches, key switch to division
+  // input (Cembalo Mietke). Taken for a keyboard of no division, the manual
+  // played every division at once and a coupler onto it reached none. A
+  // keyboard with no hint and no plain key action of its own whose keys all
+  // follow, unconditionally, the inputs of one division has that division.
+  if (!outModel.keyboardKeys.empty() && !outModel.divisionInputs.empty()) {
+    std::unordered_map<Id, Id> divisionOfInput;
+    for (const auto& in : outModel.divisionInputs) divisionOfInput.emplace(in.switchId, in.divisionId);
+    std::unordered_map<Id, std::vector<Id>> follows;
+    for (const auto& l : outModel.switchLinkages)
+      if (l.conditionSwitchId == 0 && l.sourceWhenEngaged && (l.engageAction == 1 || l.engageAction == 4) &&
+          l.sourceSwitchId != l.destSwitchId)
+        follows[l.sourceSwitchId].push_back(l.destSwitchId);
+    std::unordered_set<Id> ownFlow;
+    for (const auto& ka : outModel.keyActions)
+      if (ka.conditionSwitchId == 0) ownFlow.insert(static_cast<Id>(ka.sourceKeyboard));
+    std::unordered_map<Id, std::set<Id>> reachedBy;  // keyboard -> divisions its keys reach
+    std::unordered_set<Id> partly;                   // keyboards with a key reaching none
+    for (const auto& [keySwitch, key] : outModel.keyboardKeys) {
+      const Id kb = static_cast<Id>(key.keyboardId);
+      const auto kit = outModel.keyboards.find(kb);
+      if (kit == outModel.keyboards.end() || kit->second.primaryDivisionHint != 0 || ownFlow.count(kb)) continue;
+      std::set<Id> reached;
+      std::vector<Id> todo{keySwitch};
+      std::unordered_set<Id> seen{keySwitch};
+      while (!todo.empty() && seen.size() < 256) {
+        const Id at = todo.back();
+        todo.pop_back();
+        if (const auto in = divisionOfInput.find(at); in != divisionOfInput.end()) {
+          reached.insert(in->second);
+          continue;
+        }
+        if (const auto f = follows.find(at); f != follows.end())
+          for (Id to : f->second)
+            if (seen.insert(to).second) todo.push_back(to);
+      }
+      if (reached.empty()) partly.insert(kb);
+      reachedBy[kb].insert(reached.begin(), reached.end());
+    }
+    for (const auto& [kb, divisions] : reachedBy) {
+      if (divisions.size() != 1 || partly.count(kb)) continue;
+      const Id division = *divisions.begin();
+      const auto d = outModel.divisions.find(division);
+      if (d == outModel.divisions.end()) continue;
+      outModel.keyboards[kb].primaryDivisionHint = division;
+      if (std::find(d->second.keyboardIds.begin(), d->second.keyboardIds.end(), kb) == d->second.keyboardIds.end())
+        d->second.keyboardIds.push_back(kb);
+    }
+  }
+
   // ---- SwitchExclusiveSelectGroupElement: radio groups of switches (#814) ----
   {
     std::map<Id, std::vector<Id>> groups;
