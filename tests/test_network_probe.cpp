@@ -178,10 +178,12 @@ public:
     std::set<Id> conditionSwitches;
     for (const auto& ka : m.keyActions)
       if (ka.conditionSwitchId != 0) conditionSwitches.insert(ka.conditionSwitchId);
-    // Couplers off is every switch disengaged: an edge live while its switch
-    // is disengaged is a unison, playing until its Unison Off is drawn.
-    for (Id sw : conditionSwitches) setCondition(sw, false);
+    // Couplers as the organ loads them: an edge live while its switch is
+    // disengaged is a unison, playing until its Unison Off is drawn, and a
+    // selector pair (Norrfjarden's Eb/D#) has one side engaged.
     blocks(20);
+    std::map<Id, bool> asLoaded;
+    for (Id sw : conditionSwitches) asLoaded[sw] = proc.switchEngaged(sw);
 
     // ---- every key of every keyboard, couplers off
     int deadKeys = 0, unsampledAsks = 0, keysPressed = 0;
@@ -315,7 +317,8 @@ public:
           std::printf("NET   its division's stops: %s\n", list.empty() ? "none" : list.c_str());
         }
       }
-      setCondition(ka.conditionSwitchId, false);
+      for (const auto& [sw, on] : asLoaded)
+        if (proc.switchEngaged(sw) != on) setCondition(sw, on);
     }
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect, %d into divisions with nothing to play\n",
