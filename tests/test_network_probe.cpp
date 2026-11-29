@@ -541,7 +541,7 @@ public:
     }
 
     // ---- every coupler, one at a time, on the middle key of its source
-    int silentCouplers = 0, tested = 0, emptyTargets = 0;
+    int silentCouplers = 0, tested = 0, emptyTargets = 0, coveredCouplers = 0;
     for (const auto& ka : m.keyActions) {
       if (ka.conditionSwitchId == 0) continue;
       Id kb = static_cast<Id>(ka.sourceKeyboard);
@@ -561,7 +561,30 @@ public:
       std::set<Id> gained;
       for (Id d : divisionsOf(on))
         if (divisionsOf(off).count(d) == 0) gained.insert(d);
-      const bool adds = on.pipes.size() > off.pipes.size();
+      bool adds = on.pipes.size() > off.pipes.size();
+      // Silent with the other couplers as loaded: another one already
+      // reaching the same pipes (a melody coupler beside its unison) hides
+      // it. Pressed again with every other switched key action out, it must
+      // add something of its own.
+      bool coveredByOthers = false;
+      if (!adds) {
+        std::vector<std::pair<Id, bool>> others;
+        for (const auto& other : m.keyActions)
+          if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
+            others.emplace_back(other.conditionSwitchId, proc.switchEngaged(other.conditionSwitchId));
+        for (const auto& other : m.keyActions)
+          if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
+            setCondition(other.conditionSwitchId, !other.conditionWhenEngaged);
+        setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+        const Asked aloneOff = press(kb, note);
+        setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
+        const Asked aloneOn = press(kb, note);
+        setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+        for (const auto& [sw, was] : others)
+          if (proc.switchEngaged(sw) != was) setCondition(sw, was);
+        if (aloneOn.pipes.size() > aloneOff.pipes.size()) adds = coveredByOthers = true;
+      }
+      if (coveredByOthers) ++coveredCouplers;
       // A coupler into a division with nothing shipped to play (a demo's
       // missing stops) has nothing to add: noted, not flagged.
       bool targetEmpty = !ka.destIsKeyboard;
@@ -578,10 +601,11 @@ public:
       const bool resets = after.pipes == off.pipes;
       const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
                                                  : "division " + names(std::set<Id>{static_cast<Id>(ka.destDivision)});
-      std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s\n",
+      std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s%s\n",
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
                   off.pipes.size(), on.pipes.size(), names(gained).c_str(),
+                  coveredByOthers ? "  (adds its own with the other couplers off; the others reach the same pipes)" : "",
                   adds ? "" : (targetEmpty ? "  (target ships nothing to play)" : "  <-- NO EFFECT"),
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
       if (!adds && !targetEmpty) {
@@ -1161,11 +1185,11 @@ public:
                 stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
                 controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
+                "actions, %d with no effect, %d into divisions with nothing to play, %d reaching only what others reach; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
                 "alternate takes wrong; %d swell boxes not following\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps, rankHoles, keysGated,
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, coveredCouplers, wrongPitch, rankGaps, rankHoles, keysGated,
                 stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
                 combosWrong, combosStray, alternatesWrong, alternatesTested, boxesStuck);
   }
