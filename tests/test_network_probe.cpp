@@ -197,6 +197,8 @@ public:
       if (hi < lo) return std::make_pair(36, 61);
       return std::make_pair(lo, hi - lo + 1);
     };
+    // Whether each keyboard, every stop drawn, reaches a division at all.
+    std::map<Id, bool> keyboardSounds;
     for (const auto& [kid, kb] : m.keyboards) {
       if (!kb.accessibleForInput) continue;
       const auto [first, count] = keyRange(kid, kb);
@@ -227,6 +229,7 @@ public:
         ++dead;
         if (dead <= 6) deadList += (deadList.empty() ? "" : " ") + std::to_string(note);
       }
+      keyboardSounds[kid] = std::any_of(divs.begin(), divs.end(), [](Id d) { return d != 0; });
       deadKeys += dead;
       unsampledAsks += unsampled;
       std::printf("NET keyboard %s (%d keys from %d): reaches %s; keys asking no pipe %d%s%s; pipes asked "
@@ -262,6 +265,12 @@ public:
       if (targetEmpty)
         for (const auto& st : proc.stopList())
           if (st.divisionId == static_cast<Id>(ka.destDivision) && st.playable && !st.control) targetEmpty = false;
+      // A coupler onto a keyboard that reaches no division of its own, all
+      // stops drawn: a demo's manual shipped without its stops.
+      if (ka.destIsKeyboard) {
+        const auto ks = keyboardSounds.find(static_cast<Id>(ka.destKeyboard));
+        targetEmpty = ks != keyboardSounds.end() && !ks->second;
+      }
       if (!adds && targetEmpty) ++emptyTargets;
       const bool resets = after.pipes == off.pipes;
       const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
@@ -270,7 +279,7 @@ public:
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
                   off.pipes.size(), on.pipes.size(), names(gained).c_str(),
-                  adds ? "" : (targetEmpty ? "  (target division ships nothing to play)" : "  <-- NO EFFECT"),
+                  adds ? "" : (targetEmpty ? "  (target ships nothing to play)" : "  <-- NO EFFECT"),
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
       if (!adds && !targetEmpty) {
         ++silentCouplers;
