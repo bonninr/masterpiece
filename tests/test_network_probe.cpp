@@ -341,7 +341,30 @@ public:
             ++keys;
             notes.insert(jt->second.begin(), jt->second.end());
           }
-        return keys >= 4 && notes.size() <= 2;
+        if (keys >= 4 && notes.size() <= 2) return true;
+        // Or scattered: noise samples dealt out over the keys (Large Dutch's
+        // key action), on half its keys or more out of line with both
+        // neighbours. A rank with a wrong pipe or two stays pitched.
+        int keyed = 0, off = 0;
+        for (const auto& [key, rn] : notesByKey) {
+          const auto jt = rn.find(r);
+          if (jt == rn.end()) continue;
+          bool fits = false, hasNeighbour = false;
+          for (int nb : {key - 1, key + 1}) {
+            const auto kt = notesByKey.find(nb);
+            if (kt == notesByKey.end()) continue;
+            const auto lt = kt->second.find(r);
+            if (lt == kt->second.end()) continue;
+            hasNeighbour = true;
+            for (int a : jt->second)
+              for (int b : lt->second)
+                if (((a - key) - (b - nb)) % 12 == 0) fits = true;
+          }
+          if (!hasNeighbour) continue;
+          ++keyed;
+          if (!fits) ++off;
+        }
+        return keyed >= 8 && off * 2 >= keyed;
       };
       // The key actions from this keyboard that carry a key: a window of keys
       // each, or all of them.
