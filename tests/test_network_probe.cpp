@@ -198,7 +198,10 @@ public:
     // ---- every release on its own pipe's note
     // A release taken from another note sounds that note when the key comes
     // up. Compared with the pipe's own attack, in the same layer.
-    int releasesChecked = 0, releasesOff = 0;
+    int releasesChecked = 0, releasesOff = 0, releasesRetuned = 0;
+    // Rank -> the pipes (by note) with a release of another note, for a tally
+    // past the first twenty lines.
+    std::map<std::string, std::set<int>> releasesOffByRank;
     for (const auto& [rid, rank] : m.ranks)
       for (const auto& p : rank.pipes)
         for (const auto& l : p.layers) {
@@ -214,6 +217,33 @@ public:
             if (attack < 0) continue;
             if (rel < 0 || r.sample.fileName == l.attacks.front().sample.fileName) continue;
             ++releasesChecked;
+            // A release recorded on another note whose pitch the set declares
+            // is retuned to the attack by the engine (the two recorded pitches
+            // rescale it): the right note, played from a neighbour's take
+            // (Swieta Lipka's extension pipes, both attack and release
+            // borrowed). Counted, not flagged.
+            if (rel != attack) {
+              // The pitch the engine gives each one, by the set's own method;
+              // a pitch "in the file" (code 1) read here from the file's name,
+              // the WAV itself not being opened.
+              const auto pitchOf = [&](const mp::SampleRef& s) {
+                mp::SamplePitchInputs in;
+                in.methodCode = s.pitchMethodCode;
+                in.exactHz = s.pitchHz;
+                in.normalMidiNote = s.midiNote;
+                in.rankBasePitch64ftHarmonicNum = s.rankBasePitch64ftHarmonicNum;
+                in.fileName = s.fileName;
+                if (s.pitchMethodCode == 1) in.fileMidiNote = fileNote(s);
+                return mp::resolveSamplePitch(in, 440.0, m.basePitchHz).hz;
+              };
+              const double aHz = pitchOf(at), rHz = pitchOf(r.sample);
+              if (aHz > 0.0 && rHz > 0.0 &&
+                  std::abs(12.0 * std::log2(aHz / rHz) - static_cast<double>(attack - rel)) < 0.5) {
+                ++releasesRetuned;
+                continue;
+              }
+            }
+            if (rel != attack) releasesOffByRank[rank.name].insert(p.midiNote);
             if (rel != attack && ++releasesOff <= 20)
               std::printf("NET   release of another note: rank %s, pipe %d: attack %s (note %d), release %s (note %d)"
                           "  <-- RELEASE NOTE\n",
@@ -221,7 +251,14 @@ public:
                           r.sample.fileName.c_str(), rel);
           }
         }
-    std::printf("NET releases: %d checked against their attack, %d on another note\n", releasesChecked, releasesOff);
+    std::printf("NET releases: %d checked against their attack, %d on another note (%d more recorded on another "
+                "note and retuned by the pitch the set declares)\n",
+                releasesChecked, releasesOff, releasesRetuned);
+    for (const auto& [name, notes] : releasesOffByRank) {
+      std::string list;
+      for (int n : notes) list += (list.empty() ? "" : " ") + std::to_string(n);
+      std::printf("NET   releases of another note in rank %s: pipes %s\n", name.c_str(), list.c_str());
+    }
     std::printf("NET inventory: %zu keyboards, %zu divisions, %zu stops, %zu ranks, %d pipes (%d without an attack "
                 "sample), %zu switches, %zu key actions (%d on a switch)\n",
                 m.keyboards.size(), m.divisions.size(), m.stops.size(), m.ranks.size(), pipes, emptyPipes,
@@ -371,7 +408,7 @@ public:
       }
       return keyGates[k] = found;
     };
-    int keysGated = 0, emptyManuals = 0;
+    int keysGated = 0, emptyManuals = 0, keysPastPipework = 0;
     // Whether each keyboard, every stop drawn, reaches a division at all.
     std::map<Id, bool> keyboardSounds;
     std::set<Id> heardOnKeys;  // ranks some key sounds, every stop drawn
@@ -403,8 +440,33 @@ public:
       // A keyboard that states no compass was pressed over a guessed range:
       // silent keys past its first and last sounding ones are off its compass,
       // not dead.
+      // Keys past the pipework: silent at the top or the bottom of a manual
+      // that accepts more keys than its ranks reach (Obervellach's GrandOrgue
+      // manuals take 58 keys, their ranks end four below). Said so only when
+      // every rank the manual sounds has given every note it holds: a range
+      // lost along the way leaves notes of some rank unheard.
+      bool pipeworkUsedUp = liveHi >= liveLo;
+      {
+        std::map<Id, std::set<int>> heard;
+        for (const auto& [key, rn] : notesByKey)
+          for (const auto& [r, ns] : rn) heard[r].insert(ns.begin(), ns.end());
+        for (const auto& [r, ns] : heard) {
+          const auto it = m.ranks.find(r);
+          if (it == m.ranks.end()) continue;
+          for (const auto& pp : it->second.pipes) {
+            const int n = pipeNote(pp);
+            if (n >= 0 && !ns.count(n)) pipeworkUsedUp = false;
+          }
+        }
+      }
+      int pastPipes = 0;
       for (int note : silent) {
         if (kb.numKeys <= 0 && liveHi >= liveLo && (note < liveLo || note > liveHi)) continue;
+        if (pipeworkUsedUp && (note < liveLo || note > liveHi)) {
+          ++pastPipes;
+          ++keysPastPipework;
+          continue;
+        }
         if (const auto& g = gateFor(kid, note, static_cast<int>(silent.size()) == count); g.first != 0) {
           if (++keysGated <= 5)
             std::printf("NET   %s, key %d: plays only with %s %s, %s\n", kb.name.c_str(), note,
@@ -812,10 +874,17 @@ public:
     };
     int stopsTested = 0, stopsSilent = 0, stopsForeign = 0, stopsStuck = 0, knobsDead = 0;
     retireAll();
+    int stopsLocked = 0;
     for (const auto& s : stops) {
       if (!s.playable || s.control) continue;
       const auto st = m.stops.find(s.stopId);
       if (st == m.stops.end()) continue;
+      // A demo's locked stop (Chorzow's Pedal 16' and 8' stops): held in on
+      // purpose, it draws nothing.
+      if (proc.stopLocked(s.stopId)) {
+        ++stopsLocked;
+        continue;
+      }
       // A rank the stop's own switch plays (a drawstop's clicks, a blower that
       // runs while drawn: Klais-Ziegler's Blower) sounds on no key.
       std::set<Id> own;
@@ -826,6 +895,15 @@ public:
       }
       for (Id r : st->second.palletRanks) own.insert(r);
       if (own.empty() || std::all_of(own.begin(), own.end(), isNoise)) continue;
+      // A stop whose ranks hold no pipe at all: a demo that ships the knob
+      // and not the pipework (Chorzow's Pedal 16' and 8' stops).
+      if (std::all_of(own.begin(), own.end(), [&](Id r) {
+            const auto it = m.ranks.find(r);
+            return it == m.ranks.end() || it->second.pipes.empty();
+          })) {
+        ++stopsLocked;
+        continue;
+      }
       // A stop whose ranks hold one or two pipes that no key sounds: a blower,
       // a tremulant's noise, a swell box's bang. Its switch plays it, not a key.
       const auto offKeysUnpitched = [&](Id r) {
@@ -1322,6 +1400,7 @@ public:
     std::printf("NET swell boxes: %d moved by their shoe, %d not following\n", boxesTested, boxesStuck);
     retireAll();
 
+    std::printf("NET stops: %d locked in the demo or shipped without pipes, left out\n", stopsLocked);
     std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
                 "draw nothing, %d drawn with another switch as well, %d coupler or tremulant noises; %d stop-moving controls, %d not undone\n",
                 stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
