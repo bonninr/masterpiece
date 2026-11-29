@@ -18,6 +18,7 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -34,7 +35,35 @@ using mp::test::Category;
 struct Asked {
   std::set<Id> pipes, ranks;
   int unsampled = 0;  // pipes with no attack sample defined
+  std::map<Id, std::set<int>> rankNotes;  // per rank, the notes its samples sound
 };
+
+// The note a sample was taken at, by what the set says of it: the declared
+// note or pitch where the definition gives one, else the number its file name
+// starts with ("060-C.wav"). -1 where nothing says.
+int sampleNote(const mp::SampleRef& s) {
+  if (s.pitchMethodCode == 3 && s.midiNote >= 0) return s.midiNote;
+  if (s.pitchMethodCode == 4 && s.pitchHz > 0.0)
+    return static_cast<int>(std::lround(69.0 + 12.0 * std::log2(s.pitchHz / 440.0)));
+  std::string name = s.fileName;
+  for (char& c : name)
+    if (c == '\\') c = '/';
+  if (const auto slash = name.rfind('/'); slash != std::string::npos) name = name.substr(slash + 1);
+  size_t i = 0;
+  while (i < name.size() && name[i] >= '0' && name[i] <= '9') ++i;
+  if (i > 0 && i <= 3) return std::atoi(name.substr(0, i).c_str());
+  if (s.midiNote >= 0) return s.midiNote;
+  return -1;
+}
+
+// The note a pipe sounds: the one the definition gives it, which the engine
+// tunes its sample to. A composite may lend one sample to several pipes
+// (Large Dutch's pedal tops), so the file's own note is not the pipe's.
+int pipeNote(const mp::Pipe& pipe) {
+  for (const auto& l : pipe.layers)
+    if (!l.attacks.empty()) return pipe.midiNote;
+  return -1;
+}
 
 class NetworkProbe final : public mp::test::Test {
 public:
@@ -72,6 +101,14 @@ public:
     // and without it a chord never settles for a melody or bass coupler.
     proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
+    // The couplers Masterpiece adds (pairs, octaves, bass and melody) are
+    // real switches once offered, so the coupler pass checks them as well.
+    // MP_PROBE_EXTRAS=0 leaves them out, to probe the set as it ships.
+    const char* extras = std::getenv("MP_PROBE_EXTRAS");
+    const bool withExtras = extras == nullptr || std::string(extras) != "0";
+    proc.setProgramCouplers(withExtras);
+    proc.setBassCouplers(withExtras);
+    std::printf("NET program couplers: %s\n", withExtras ? "on" : "off");
     const auto loaded = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true);
     MP_CHECK(loaded.ok, std::string("the set loads: ") + path + " " + loaded.error);
     if (!loaded.ok) return;
@@ -97,6 +134,29 @@ public:
       }
     (void)tremulants;
     (void)couplers;
+
+    // ---- every release on its own pipe's note
+    // A release taken from another note sounds that note when the key comes
+    // up. Compared with the pipe's own attack, in the same layer.
+    int releasesChecked = 0, releasesOff = 0;
+    for (const auto& [rid, rank] : m.ranks)
+      for (const auto& p : rank.pipes)
+        for (const auto& l : p.layers) {
+          if (l.attacks.empty()) continue;
+          const int attack = sampleNote(l.attacks.front().sample);
+          if (attack < 0) continue;
+          for (const auto& r : l.releases) {
+            const int rel = sampleNote(r.sample);
+            if (rel < 0 || r.sample.fileName == l.attacks.front().sample.fileName) continue;
+            ++releasesChecked;
+            if (rel != attack && ++releasesOff <= 20)
+              std::printf("NET   release of another note: rank %s, pipe %d: attack %s (note %d), release %s (note %d)"
+                          "  <-- RELEASE NOTE\n",
+                          rank.name.c_str(), p.midiNote, l.attacks.front().sample.fileName.c_str(), attack,
+                          r.sample.fileName.c_str(), rel);
+          }
+        }
+    std::printf("NET releases: %d checked against their attack, %d on another note\n", releasesChecked, releasesOff);
     std::printf("NET inventory: %zu keyboards, %zu divisions, %zu stops, %zu ranks, %d pipes (%d without an attack "
                 "sample), %zu switches, %zu key actions (%d on a switch)\n",
                 m.keyboards.size(), m.divisions.size(), m.stops.size(), m.ranks.size(), pipes, emptyPipes,
@@ -128,6 +188,7 @@ public:
       bool any = false;
       for (const auto& l : pipe.layers) any = any || !l.attacks.empty();
       if (!any) ++asked.unsampled;
+      if (const int n = pipeNote(pipe); n >= 0) asked.rankNotes[rankId].insert(n);
     };
     const auto press = [&](Id keyboard, int note) {
       proc.clearChannelAssignments();
@@ -186,7 +247,7 @@ public:
     for (Id sw : conditionSwitches) asLoaded[sw] = proc.switchEngaged(sw);
 
     // ---- every key of every keyboard, couplers off
-    int deadKeys = 0, unsampledAsks = 0, keysPressed = 0;
+    int deadKeys = 0, unsampledAsks = 0, keysPressed = 0, wrongPitch = 0, rankGaps = 0;
     // A keyboard's keys: its own count, or, where the definition lists them
     // key by key and leaves the count out, the span its key actions carry.
     const auto keyRange = [&](Id kid, const mp::Keyboard& kb) {
@@ -210,9 +271,11 @@ public:
       std::string deadList;
       std::vector<int> silent;
       int liveLo = 128, liveHi = -1;
+      std::map<int, std::map<Id, std::set<int>>> notesByKey;  // key -> rank -> sample notes
       for (int k = 0; k < count; ++k) {
         const int note = first + k;
         const Asked a = press(kid, note);
+        notesByKey[note] = a.rankNotes;
         ++keysPressed;
         unsampled += a.unsampled;
         const auto d = divisionsOf(a);
@@ -239,6 +302,82 @@ public:
                   "without a sample %d\n",
                   kb.name.c_str(), kb.numKeys, kb.firstMidiNote, names(divs).c_str(), dead,
                   dead > 0 ? " e.g. " : "", deadList.c_str(), unsampled);
+
+      // ---- the right pipe for each key, rank by rank
+      // Within a rank the sample a key sounds moves with the key: a semitone a
+      // key. A key whose sample sits off that line by anything but whole
+      // octaves (a mixture's break) sounds the wrong note; a rank that sounds
+      // on both neighbours of a key and not on it has lost that key (#683).
+      std::set<Id> ranksSeen;
+      for (const auto& [key, rn] : notesByKey)
+        for (const auto& [r, ns] : rn) ranksSeen.insert(r);
+      // A rank that sounds one or two notes across many keys is unpitched:
+      // key action, blower, a bell or drum. Its pitch does not follow the key.
+      const auto unpitched = [&](Id r) {
+        if (const auto it = m.ranks.find(r); it != m.ranks.end() && (it->second.isNoise || it->second.noiseEffect))
+          return true;
+        std::set<int> notes;
+        int keys = 0;
+        for (const auto& [key, rn] : notesByKey)
+          if (const auto jt = rn.find(r); jt != rn.end()) {
+            ++keys;
+            notes.insert(jt->second.begin(), jt->second.end());
+          }
+        return keys >= 4 && notes.size() <= 2;
+      };
+      const auto rankCount = [&](int key) {
+        const auto it = notesByKey.find(key);
+        return it == notesByKey.end() ? -1 : static_cast<int>(it->second.size());
+      };
+      for (Id r : ranksSeen) {
+        if (unpitched(r)) continue;
+        const auto rankName = [&] {
+          const auto it = m.ranks.find(r);
+          return it != m.ranks.end() ? it->second.name : std::to_string(r);
+        }();
+        const auto offsets = [&](int key) {
+          std::set<int> o;
+          const auto it = notesByKey.find(key);
+          if (it == notesByKey.end()) return o;
+          const auto jt = it->second.find(r);
+          if (jt == it->second.end()) return o;
+          for (int n : jt->second) o.insert(n - key);
+          return o;
+        };
+        for (const auto& [key, rn] : notesByKey) {
+          const auto here = offsets(key), below = offsets(key - 1), above = offsets(key + 1);
+          if (here.empty()) {
+            // A key that hands the rank over to another (a split, a
+            // subsemitone) keeps as many ranks as its neighbours: no loss.
+            const int n = rankCount(key);
+            if (!below.empty() && !above.empty() && n < rankCount(key - 1) && n < rankCount(key + 1)) {
+              ++rankGaps;
+              if (rankGaps <= 20)
+                std::printf("NET   rank gap: %s, key %d sounds nothing of rank %s, both neighbours do  <-- RANK GAP\n",
+                            kb.name.c_str(), key, rankName.c_str());
+            }
+            continue;
+          }
+          const auto fits = [](int o, const std::set<int>& ref) {
+            for (int x : ref)
+              if ((o - x) % 12 == 0) return true;
+            return false;
+          };
+          for (int o : here) {
+            const bool okBelow = below.empty() || fits(o, below);
+            const bool okAbove = above.empty() || fits(o, above);
+            if (below.empty() && above.empty()) continue;
+            if (!okBelow && !okAbove) {
+              ++wrongPitch;
+              if (wrongPitch <= 20)
+                std::printf("NET   wrong pitch: %s, key %d sounds sample note %d of rank %s (neighbours at %+d)  "
+                            "<-- WRONG PITCH\n",
+                            kb.name.c_str(), key, key + o, rankName.c_str(),
+                            below.empty() ? *above.begin() : *below.begin());
+            }
+          }
+        }
+      }
     }
 
     // ---- every coupler, one at a time, on the middle key of its source
@@ -320,9 +459,310 @@ public:
       for (const auto& [sw, on] : asLoaded)
         if (proc.switchEngaged(sw) != on) setCondition(sw, on);
     }
+
+    // ---- every stop on its own, drawn the way a player draws it
+    // Through its knob, so every switch, linkage and pallet between the knob
+    // and the pipes is on the way. Drawn alone, a stop's own ranks sound on
+    // some key; pushed in, none of them does. A stop lit and silent, one that
+    // sounds another stop's ranks, or one that keeps sounding once retired
+    // breaks one of these, whatever the wiring that caused it.
+    const auto stops = proc.stopList();
+    const auto retireAll = [&] {
+      for (const auto& s : stops) {
+        if (const Id knob = proc.stopKnobFor(s.stopId); knob != 0) proc.setSwitchEngaged(knob, false);
+        proc.setStopEngaged(s.stopId, false);
+      }
+      blocks(10);
+    };
+    const auto isNoise = [&](Id r) {
+      const auto it = m.ranks.find(r);
+      return it != m.ranks.end() && (it->second.isNoise || it->second.noiseEffect);
+    };
+    // The keys tried for a stop: low, middle and high on each keyboard.
+    std::vector<std::pair<Id, int>> tryKeys;
+    for (const auto& [kid, kb] : m.keyboards) {
+      if (!kb.accessibleForInput) continue;
+      const auto [first, count] = keyRange(kid, kb);
+      for (int k : {first + 5, first + count / 2, first + count - 6})
+        if (k >= first && k < first + count) tryKeys.emplace_back(kid, k);
+    }
+    // Every key of every keyboard, for a stop the three keys missed: a
+    // short-compass or single-pipe stop.
+    std::vector<std::pair<Id, int>> allKeys;
+    for (const auto& [kid, kb] : m.keyboards) {
+      if (!kb.accessibleForInput) continue;
+      const auto [first, count] = keyRange(kid, kb);
+      for (int k = first; k < first + count; ++k) allKeys.emplace_back(kid, k);
+    }
+    // The stops each rank belongs to: a rank sounds rightly while one of them is drawn.
+    std::map<Id, std::set<Id>> stopsOfRank;
+    for (const auto& [sid, stp] : m.stops) {
+      for (const auto& sr : stp.ranks) {
+        stopsOfRank[sr.rankId].insert(sid);
+        if (sr.alternateRankId != 0) stopsOfRank[sr.alternateRankId].insert(sid);
+      }
+      for (Id r : stp.palletRanks) stopsOfRank[r].insert(sid);
+    }
+    const auto ownerDrawn = [&](Id r) {
+      const auto it = stopsOfRank.find(r);
+      if (it == stopsOfRank.end()) return false;
+      for (Id sid : it->second)
+        if (proc.stopEngaged(sid)) return true;
+      return false;
+    };
+    int stopsTested = 0, stopsSilent = 0, stopsForeign = 0, stopsStuck = 0, knobsDead = 0;
+    retireAll();
+    for (const auto& s : stops) {
+      if (!s.playable || s.control) continue;
+      const auto st = m.stops.find(s.stopId);
+      if (st == m.stops.end()) continue;
+      std::set<Id> own;
+      for (const auto& sr : st->second.ranks) {
+        own.insert(sr.rankId);
+        if (sr.alternateRankId != 0) own.insert(sr.alternateRankId);  // a tremulant take
+      }
+      for (Id r : st->second.palletRanks) own.insert(r);
+      if (std::all_of(own.begin(), own.end(), isNoise)) continue;
+      ++stopsTested;
+      const Id knob = proc.stopKnobFor(s.stopId);
+      if (knob != 0) proc.setSwitchEngaged(knob, true); else proc.setStopEngaged(s.stopId, true);
+      blocks(10);
+      if (!proc.stopEngaged(s.stopId)) {
+        ++knobsDead;
+        std::printf("NET   stop %s: its knob %lld engaged and the stop is not drawn  <-- KNOB DOES NOT DRAW\n",
+                    s.name.c_str(), static_cast<long long>(knob));
+      }
+      bool sounds = false;
+      std::set<Id> foreign;
+      std::vector<std::pair<Id, int>> soundingKeys = tryKeys;
+      const auto tryOn = [&](const std::vector<std::pair<Id, int>>& keys, bool stopAtFirst) {
+        for (const auto& [kid, key] : keys) {
+          const Asked a = press(kid, key);
+          bool here = false;
+          for (Id r : a.ranks) {
+            if (own.count(r)) here = true;
+            else if (!isNoise(r) && !ownerDrawn(r)) foreign.insert(r);
+          }
+          if (here && stopAtFirst) {
+            soundingKeys.emplace_back(kid, key);
+            sounds = true;
+            return;
+          }
+          sounds = sounds || here;
+        }
+      };
+      tryOn(tryKeys, false);
+      if (!sounds) tryOn(allKeys, true);
+      if (!sounds) {
+        ++stopsSilent;
+        std::printf("NET   stop %s: drawn alone, none of its ranks sounds on any keyboard  <-- STOP SILENT\n",
+                    s.name.c_str());
+      }
+      if (!foreign.empty()) {
+        ++stopsForeign;
+        std::string list;
+        for (Id r : foreign) {
+          const auto it = m.ranks.find(r);
+          list += (list.empty() ? "" : ", ") + (it != m.ranks.end() ? it->second.name : std::to_string(r));
+        }
+        std::printf("NET   stop %s: drawn alone, ranks of other stops sound too: %s  <-- STOP SOUNDS OTHERS\n",
+                    s.name.c_str(), list.c_str());
+      }
+      if (knob != 0) proc.setSwitchEngaged(knob, false); else proc.setStopEngaged(s.stopId, false);
+      blocks(10);
+      bool still = proc.stopEngaged(s.stopId);
+      for (const auto& [kid, key] : soundingKeys) {
+        const Asked a = press(kid, key);
+        for (Id r : a.ranks)
+          if (own.count(r) && !ownerDrawn(r)) still = true;
+      }
+      if (still) {
+        ++stopsStuck;
+        std::printf("NET   stop %s: retired, it still sounds or stays drawn  <-- STOP STAYS ON\n", s.name.c_str());
+      }
+    }
+
+    // ---- every control that moves stops, there and back
+    // A crescendo, or any shoe whose positions draw stops, takes the stops
+    // the player drew as its starting point: swept to the top and back to
+    // where it was, it leaves exactly those drawn. A third of the stops are
+    // drawn first, as a player's own registration.
+    int controlsTested = 0, controlsLossy = 0;
+    const auto drawnSet = [&] {
+      std::set<Id> d;
+      for (const auto& s : stops)
+        if (proc.stopEngaged(s.stopId)) d.insert(s.stopId);
+      return d;
+    };
+    for (const auto& [cid, cc] : m.continuousControls) {
+      if (proc.playerControlFor(cid) != cid) continue;
+      retireAll();
+      int i = 0;
+      for (const auto& s : stops)
+        if (s.playable && !s.control && i++ % 3 == 0) {
+          if (const Id knob = proc.stopKnobFor(s.stopId); knob != 0) proc.setSwitchEngaged(knob, true);
+          else proc.setStopEngaged(s.stopId, true);
+        }
+      blocks(10);
+      const int start = proc.continuousControlValue(cid);
+      const auto before = drawnSet();
+      bool moved = false;
+      for (int v = start; v <= 127; v += 4) {
+        proc.setControlValue(cid, v);
+        blocks(2);
+        moved = moved || drawnSet() != before;
+      }
+      proc.setControlValue(cid, 127);
+      blocks(2);
+      moved = moved || drawnSet() != before;
+      for (int v = 127; v >= start; v -= 4) {
+        proc.setControlValue(cid, v);
+        blocks(2);
+      }
+      proc.setControlValue(cid, start);
+      blocks(10);
+      if (!moved) continue;  // a shoe that draws nothing: an expression pedal
+      ++controlsTested;
+      const auto after = drawnSet();
+      if (after != before) {
+        ++controlsLossy;
+        std::string lost, gained;
+        for (Id s : before)
+          if (!after.count(s)) lost += (lost.empty() ? "" : ", ") + m.stops.at(s).name;
+        for (Id s : after)
+          if (!before.count(s)) gained += (gained.empty() ? "" : ", ") + m.stops.at(s).name;
+        std::printf("NET   control %lld: up and back, the registration changed; lost: %s; gained: %s  "
+                    "<-- CONTROL NOT UNDONE\n",
+                    static_cast<long long>(cid), lost.empty() ? "none" : lost.c_str(),
+                    gained.empty() ? "none" : gained.c_str());
+      }
+    }
+    retireAll();
+
+    // ---- every switch the player touches, moved and moved back
+    // What the definition promises of its wiring, whatever the route:
+    // - a plain follow wire (1/2, 4/7, or 7/4 inverted), ungated, from a
+    //   latching switch, leaves its destination as its source says once the
+    //   move has settled, OR-ed with the other follow wires into it;
+    // - an exclusive group holds one member at most;
+    // - a latching switch moved and moved back leaves every switch where it
+    //   was, outside the groups, toggles and push-in wires that by design
+    //   keep what they did.
+    const auto engages = [](int a) { return a == 1 || a == 4; };
+    const auto disengages = [](int a) { return a == 2 || a == 7; };
+    const auto latching = [&](Id sw) {
+      const auto it = m.switches.find(sw);
+      return it != m.switches.end() && it->second.latching;
+    };
+    std::map<Id, std::vector<const mp::SwitchLinkage*>> wiresInto;
+    std::set<Id> keepsWhatItDid;  // destinations of a toggle or of a push-in wire
+    for (const auto& l : m.switchLinkages) {
+      wiresInto[l.destSwitchId].push_back(&l);
+      if (l.engageAction == 3 || l.engageAction == 2 || l.engageAction == 7 || !latching(l.sourceSwitchId) ||
+          l.conditionSwitchId != 0)
+        keepsWhatItDid.insert(l.destSwitchId);
+    }
+    std::map<Id, size_t> groupOf;
+    for (size_t g = 0; g < m.exclusiveGroups.size(); ++g)
+      for (Id id : m.exclusiveGroups[g]) groupOf.emplace(id, g);
+    // Destinations whose every wire is a plain, ungated follow from a latching switch.
+    std::set<Id> followers;
+    for (const auto& [dest, wires] : wiresInto) {
+      bool plain = !groupOf.count(dest);
+      for (const auto* l : wires) {
+        const bool follow = engages(l->engageAction) && disengages(l->disengageAction);
+        const bool invert = disengages(l->engageAction) && engages(l->disengageAction) && l->engageAction == 7;
+        plain = plain && (follow || invert) && l->conditionSwitchId == 0 && latching(l->sourceSwitchId);
+      }
+      if (plain) followers.insert(dest);
+    }
+    const auto snapshot = [&] {
+      std::map<Id, bool> st;
+      for (const auto& [id, sw] : m.switches) st[id] = proc.switchEngaged(id);
+      return st;
+    };
+    // The switches a player moves: on the console, latching, their own player switch.
+    std::vector<Id> touched;
+    for (const auto& [id, sw] : m.switches)
+      if (sw.latching && sw.clickable && sw.dispInstanceId != 0 && proc.playerSwitchFor(id) == id)
+        touched.push_back(id);
+    if (touched.empty())  // a definition with no console drawn: the switches no wire drives
+      for (const auto& [id, sw] : m.switches)
+        if (sw.latching && !wiresInto.count(id) && proc.playerSwitchFor(id) == id) touched.push_back(id);
+    int movesTried = 0, followsWrong = 0, groupsBroken = 0, movesNotUndone = 0;
+    const auto checkSettled = [&](Id moved, bool to, const std::map<Id, bool>& before, const std::map<Id, bool>& now) {
+      std::set<Id> changed;
+      for (const auto& [id, on] : now)
+        if (before.at(id) != on) changed.insert(id);
+      for (Id dest : followers) {
+        const auto& wires = wiresInto.at(dest);
+        bool touchedHere = false, want = false;
+        for (const auto* l : wires) {
+          touchedHere = touchedHere || changed.count(l->sourceSwitchId);
+          const bool fires = now.at(l->sourceSwitchId) == l->sourceWhenEngaged;
+          want = want || engages(fires ? l->engageAction : l->disengageAction);
+        }
+        if (!touchedHere || dest == moved || now.at(dest) == want) continue;
+        if (++followsWrong <= 20) {
+          std::string from;
+          for (const auto* l : wires)
+            from += (from.empty() ? "" : ", ") + switchName(l->sourceSwitchId) + (now.at(l->sourceSwitchId) ? " on" : " off");
+          std::printf("NET   %s %s: %s is %s, its wires (%s) say %s  <-- FOLLOW WRONG\n", switchName(moved).c_str(),
+                      to ? "engaged" : "released", switchName(dest).c_str(), now.at(dest) ? "on" : "off",
+                      from.c_str(), want ? "on" : "off");
+        }
+      }
+      for (const auto& group : m.exclusiveGroups) {
+        int on = 0;
+        for (Id id : group)
+          if (now.count(id) && now.at(id)) ++on;
+        if (on > 1 && ++groupsBroken <= 20)
+          std::printf("NET   %s %s: %d members of the exclusive group of %s are on  <-- GROUP BROKEN\n",
+                      switchName(moved).c_str(), to ? "engaged" : "released", on, switchName(group.front()).c_str());
+      }
+    };
+    for (Id sw : touched) {
+      const auto start = snapshot();
+      const bool was = start.at(sw);
+      proc.setSwitchEngaged(sw, !was);
+      blocks(3);
+      const auto moved = snapshot();
+      checkSettled(sw, !was, start, moved);
+      proc.setSwitchEngaged(sw, was);
+      blocks(3);
+      const auto back = snapshot();
+      checkSettled(sw, was, moved, back);
+      ++movesTried;
+      if (groupOf.count(sw)) continue;
+      std::string diff;
+      int n = 0;
+      for (const auto& [id, on] : back)
+        if (start.at(id) != on && !keepsWhatItDid.count(id) && !groupOf.count(id) && n++ < 6)
+          diff += (diff.empty() ? "" : ", ") + switchName(id) + (on ? " now on" : " now off");
+      if (n > 0) {
+        ++movesNotUndone;
+        if (movesNotUndone <= 20)
+          std::printf("NET   %s moved and moved back: %d switches left changed: %s  <-- MOVE NOT UNDONE\n",
+                      switchName(sw).c_str(), n, diff.c_str());
+        for (const auto& [id, on] : start)
+          if (proc.switchEngaged(id) != on) proc.setSwitchEngaged(id, on);
+        blocks(3);
+      }
+    }
+    std::printf("NET switches: %d moved and moved back, %d follow wires wrong, %d exclusive groups broken, %d moves "
+                "not undone (%zu follower switches checked)\n",
+                movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size());
+    retireAll();
+
+    std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
+                "draw nothing; %d stop-moving controls, %d not undone\n",
+                stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, controlsTested, controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect, %d into divisions with nothing to play\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets);
+                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps; %d stops "
+                "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
+                "undone, %d controls not undone\n",
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps,
+                stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy);
   }
 };
 static NetworkProbe g_networkProbe;
