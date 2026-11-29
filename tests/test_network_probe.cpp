@@ -126,6 +126,55 @@ public:
     blocks(200);
     const auto& m = proc.organModel();
 
+    // MP_PROBE_MOVE=<switch name> MP_PROBE_WATCH=<part of names>: press one
+    // switch as a player does and print the watched switches block by block.
+    if (const char* mv = std::getenv("MP_PROBE_MOVE"); mv != nullptr && *mv != 0) {
+      const std::string watch = std::getenv("MP_PROBE_WATCH") != nullptr ? std::getenv("MP_PROBE_WATCH") : "";
+      Id moved = 0;
+      std::vector<Id> watched;
+      for (const auto& [id, sw] : m.switches) {
+        if (sw.name == mv) moved = id;
+        if (!watch.empty() && ("|" + watch + "|").find("|" + sw.name + "|") != std::string::npos) watched.push_back(id);
+      }
+      std::sort(watched.begin(), watched.end());
+      const auto line = [&](const char* when) {
+        std::string s;
+        for (Id w : watched) s += (proc.switchEngaged(w) ? "1" : "0");
+        std::printf("NET trace %-8s %s\n", when, s.c_str());
+      };
+      for (Id w : watched) {
+        const auto& sw = m.switches.at(w);
+        std::printf("NET watch %lld %s latching %d\n", static_cast<long long>(w), sw.name.c_str(), sw.latching ? 1 : 0);
+        for (const auto& l : m.switchLinkages)
+          if (l.destSwitchId == w)
+            std::printf("NET   wire from %lld (%s) if %d, cond %lld if %d, actions %d/%d\n",
+                        static_cast<long long>(l.sourceSwitchId),
+                        m.switches.count(l.sourceSwitchId) ? m.switches.at(l.sourceSwitchId).name.c_str() : "?",
+                        l.sourceWhenEngaged ? 1 : 0, static_cast<long long>(l.conditionSwitchId),
+                        l.conditionWhenEngaged ? 1 : 0, l.engageAction, l.disengageAction);
+      }
+      if (const char* direct = std::getenv("MP_PROBE_DIRECT"); direct != nullptr && *direct != 0)
+        for (const auto& [id, sw] : m.switches)
+          if (sw.name == direct) {
+            proc.setSwitchEngaged(id, !proc.switchEngaged(id));
+            blocks(5);
+            line("direct");
+            proc.setSwitchEngaged(id, !proc.switchEngaged(id));
+            blocks(5);
+            line("back");
+          }
+      std::printf("NET move %lld %s, latching %d, now %d\n", static_cast<long long>(moved), mv,
+                  m.switches.count(moved) ? m.switches.at(moved).latching : -1, proc.switchEngaged(moved) ? 1 : 0);
+      line("before");
+      proc.setSwitchEngaged(moved, !proc.switchEngaged(moved));
+      line("set");
+      for (int i = 1; i <= 10; ++i) {
+        blocks(i < 5 ? 1 : 20);
+        line(("blk" + std::to_string(i)).c_str());
+      }
+      return;
+    }
+
     // ---- inventory
     std::map<Id, Id> divisionOfRank;
     for (const auto& [sid, st] : m.stops) {
@@ -911,7 +960,12 @@ public:
     if (touched.empty())  // a definition with no console drawn: the switches no wire drives
       for (const auto& [id, sw] : m.switches)
         if (sw.latching && !wiresInto.count(id) && proc.playerSwitchFor(id) == id) touched.push_back(id);
-    int movesTried = 0, followsWrong = 0, groupsBroken = 0, movesNotUndone = 0;
+    int movesTried = 0, followsWrong = 0, groupsBroken = 0, movesNotUndone = 0, followsHeld = 0;
+    // A demo's stop with no pipes is held in, whatever its wiring says: its
+    // switch stays off so a tutti or a crescendo cannot draw a silent stop.
+    std::set<Id> heldIn;
+    for (const auto& [sid, stp] : m.stops)
+      if (proc.stopLocked(sid) && stp.controllingSwitchId != 0) heldIn.insert(stp.controllingSwitchId);
     const auto checkSettled = [&](Id moved, bool to, const std::map<Id, bool>& before, const std::map<Id, bool>& now) {
       std::set<Id> changed;
       for (const auto& [id, on] : now)
@@ -925,6 +979,10 @@ public:
           want = want || engages(fires ? l->engageAction : l->disengageAction);
         }
         if (!touchedHere || dest == moved || now.at(dest) == want) continue;
+        if (want && heldIn.count(dest)) {
+          ++followsHeld;
+          continue;
+        }
         if (++followsWrong <= 20) {
           std::string from;
           for (const auto* l : wires)
@@ -970,8 +1028,8 @@ public:
       }
     }
     std::printf("NET switches: %d moved and moved back, %d follow wires wrong, %d exclusive groups broken, %d moves "
-                "not undone (%zu follower switches checked)\n",
-                movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size());
+                "not undone (%zu follower switches checked; %d follows of a demo's held-in stop)\n",
+                movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size(), followsHeld);
     // ---- every combination the definition ships, recalled from its piston
     // Each element's switch set opposite first, so recall has to move it:
     // after the press it holds the stored state (flipped where the element
