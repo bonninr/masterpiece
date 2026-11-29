@@ -618,6 +618,25 @@ public:
           if (!fits) ++off;
         }
         if (keyed >= 8 && off * 2 >= keyed) return true;
+        // Or shuffled: a pitched rank's notes rise with the key, so going up
+        // the keys its sample note falls only at a wrong pipe. A rank whose
+        // note falls on a third of the steps or more does not follow the keys
+        // (Lutheran Fehervar's pedal key action, 32 noises dealt out).
+        {
+          int steps = 0, falls = 0, prevKey = -1, prevNote = -1;
+          for (const auto& [key, rn] : notesByKey) {
+            const auto jt = rn.find(r);
+            if (jt == rn.end() || jt->second.empty()) continue;
+            const int note = *jt->second.begin() - key;
+            if (prevKey == key - 1) {
+              ++steps;
+              if (note < prevNote && (prevNote - note) % 12 != 0) ++falls;
+            }
+            prevKey = key;
+            prevNote = note;
+          }
+          if (steps >= 8 && falls * 3 >= steps) return true;
+        }
         // Or one sample over a run of keys: a noise recorded once for a group
         // of keys (Dluga Koscielna's key action, note 43 on keys 37 to 44), on
         // half its keys or more the same note as both neighbour keys. A rank
