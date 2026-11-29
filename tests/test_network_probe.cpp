@@ -336,8 +336,26 @@ public:
     };
 
     // Every stop drawn, every coupler off.
+    const auto drawAll = [&] {
+      for (const auto& s : proc.stopList())
+        if (s.playable && !s.control) proc.setStopEngaged(s.stopId, true);
+    };
+    drawAll();
+    blocks(5);
+    // Stops another one's drawing pushes back in: drawstops wired to cancel
+    // each other (Cembalo Mietke's Pleno and its single registers). A manual
+    // left with none of its own drawn is tried with each of them.
+    std::vector<Id> pushedOff;
     for (const auto& s : proc.stopList())
-      if (s.playable && !s.control) proc.setStopEngaged(s.stopId, true);
+      if (s.playable && !s.control && !proc.stopEngaged(s.stopId)) pushedOff.push_back(s.stopId);
+    if (!pushedOff.empty()) {
+      std::string list;
+      for (const auto& s : proc.stopList())
+        if (std::find(pushedOff.begin(), pushedOff.end(), s.stopId) != pushedOff.end())
+          list += (list.empty() ? "" : ", ") + s.name;
+      std::printf("NET drawn together: %zu stops pushed off by others drawn after them: %s\n", pushedOff.size(),
+                  list.c_str());
+    }
     std::set<Id> conditionSwitches;
     for (const auto& ka : m.keyActions)
       if (ka.conditionSwitchId != 0) conditionSwitches.insert(ka.conditionSwitchId);
@@ -345,6 +363,34 @@ public:
     // disengaged is a unison, playing until its Unison Off is drawn, and a
     // selector pair (Norrfjarden's Eb/D#) has one side engaged.
     blocks(20);
+    // MP_PROBE_PRESS=<keyboard>:<note>[:<switch name>]: the pipes one key asks
+    // for, every stop drawn, and again with the named switch moved.
+    if (const char* pr = std::getenv("MP_PROBE_PRESS"); pr != nullptr && *pr != 0) {
+      const std::string spec = pr;
+      const auto c1 = spec.find(':');
+      const auto c2 = spec.find(':', c1 + 1);
+      const Id kid = std::atoll(spec.substr(0, c1).c_str());
+      const int note = std::atoi(spec.substr(c1 + 1, c2 - c1 - 1).c_str());
+      for (const auto& s : proc.stopList())
+        std::printf("NET stop %lld %s, division %lld: %s\n", static_cast<long long>(s.stopId), s.name.c_str(),
+                    static_cast<long long>(s.divisionId), proc.stopEngaged(s.stopId) ? "drawn" : "off");
+      const auto show = [&](const char* when) {
+        const Asked a = press(kid, note);
+        std::string r;
+        for (Id x : a.ranks) r += " " + std::to_string(x);
+        std::printf("NET press %s: %zu pipes, ranks%s\n", when, a.pipes.size(), r.c_str());
+      };
+      show("as drawn");
+      if (c2 != std::string::npos)
+        for (const auto& [id, sw] : m.switches)
+          if (sw.name == spec.substr(c2 + 1)) {
+            setCondition(id, !proc.switchEngaged(id));
+            blocks(5);
+            std::printf("NET moved %lld, now %d\n", static_cast<long long>(id), proc.switchEngaged(id) ? 1 : 0);
+            show("moved");
+          }
+      return;
+    }
     std::map<Id, bool> asLoaded;
     for (Id sw : conditionSwitches) asLoaded[sw] = proc.switchEngaged(sw);
 
@@ -421,6 +467,26 @@ public:
       std::vector<int> silent;
       int liveLo = 128, liveHi = -1;
       std::map<int, std::map<Id, std::set<int>>> notesByKey;  // key -> rank -> sample notes
+      // Silent in the middle with every stop drawn, while stops were pushed
+      // off: drawn again one at a time until the manual speaks.
+      bool redrawn = false;
+      if (!pushedOff.empty() && press(kid, first + count / 2).pipes.empty())
+        for (Id st : pushedOff) {
+          proc.setStopEngaged(st, true);
+          blocks(5);
+          if (!press(kid, first + count / 2).pipes.empty()) {
+            std::printf("NET   %s: silent with every stop drawn, plays with %s drawn again\n", kb.name.c_str(),
+                        [&] {
+                          for (const auto& s : proc.stopList())
+                            if (s.stopId == st) return s.name;
+                          return std::to_string(st);
+                        }().c_str());
+            redrawn = true;
+            break;
+          }
+          drawAll();
+          blocks(5);
+        }
       for (int k = 0; k < count; ++k) {
         const int note = first + k;
         const Asked a = press(kid, note);
@@ -503,6 +569,10 @@ public:
                   "without a sample %d\n",
                   kb.name.c_str(), kb.numKeys, kb.firstMidiNote, names(divs).c_str(), dead,
                   dead > 0 ? " e.g. " : "", deadList.c_str(), unsampled);
+      if (redrawn) {
+        drawAll();
+        blocks(5);
+      }
 
       // ---- the right pipe for each key, rank by rank
       // Within a rank the sample a key sounds moves with the key: a semitone a
@@ -760,7 +830,8 @@ public:
       }
       if (!adds && targetEmpty) ++emptyTargets;
       const bool resets = after.pipes == off.pipes;
-      const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
+      const std::string dest = ka.destIsKeyboard
+                                   ? "keyboard " + (m.keyboards.count(static_cast<Id>(ka.destKeyboard)) ? m.keyboards.at(static_cast<Id>(ka.destKeyboard)).name : std::to_string(ka.destKeyboard))
                                                  : "division " + names(std::set<Id>{static_cast<Id>(ka.destDivision)});
       const std::string fromNote =
           playedFrom != 0 ? "  (adds when played from " + m.keyboards.at(playedFrom).name + ")" : "";
