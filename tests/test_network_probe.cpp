@@ -329,20 +329,34 @@ public:
     // A key the set switches off on purpose: an option switch (a compass
     // selection, a short octave) gates the wires from it. Each switch that
     // gates a wire, moved in turn: the one that makes the key sound, or 0.
-    std::set<Id> gateSwitches;
-    for (const auto& l : m.switchLinkages)
-      if (l.conditionSwitchId != 0) {
-        const Id g = proc.playerSwitchFor(l.conditionSwitchId);
+    // The couplers come first: a coupling manual (Oloron's Accoupleur) plays
+    // nothing until one of its couplers into a division is drawn.
+    std::vector<Id> gateSwitches;
+    std::set<Id> couplerGates;
+    {
+      std::set<Id> seen;
+      const auto addGate = [&](Id sw, bool coupler) {
+        const Id g = proc.playerSwitchFor(sw);
         const auto it = m.switches.find(g);
-        if (it != m.switches.end() && it->second.latching) gateSwitches.insert(g);
-      }
+        if (it == m.switches.end() || !it->second.latching || !seen.insert(g).second) return;
+        gateSwitches.push_back(g);
+        if (coupler) couplerGates.insert(g);
+      };
+      for (const auto& ka : m.keyActions)
+        if (ka.conditionSwitchId != 0) addGate(ka.conditionSwitchId, true);
+      for (const auto& l : m.switchLinkages)
+        if (l.conditionSwitchId != 0) addGate(l.conditionSwitchId, false);
+    }
     std::map<std::pair<Id, int>, std::pair<Id, std::set<Id>>> keyGates;  // (keyboard, key) -> gate, ranks it brings
-    const auto gateFor = [&](Id kid, int key) -> const std::pair<Id, std::set<Id>>& {
-      const auto k = std::make_pair(kid, key);
+    // Couplers count as gates only for a keyboard silent on every key: on a
+    // manual that plays, a coupler carrying a dead key elsewhere would hide it.
+    const auto gateFor = [&](Id kid, int key, bool couplersToo = false) -> const std::pair<Id, std::set<Id>>& {
+      const auto k = std::make_pair(kid, couplersToo ? -key - 1 : key);
       if (const auto it = keyGates.find(k); it != keyGates.end()) return it->second;
       std::pair<Id, std::set<Id>> found{0, {}};
       int tried = 0;
       for (Id g : gateSwitches) {
+        if (!couplersToo && couplerGates.count(g)) continue;
         if (++tried > 400) break;
         const bool was = proc.switchEngaged(g);
         setCondition(g, !was);
@@ -391,10 +405,11 @@ public:
       // not dead.
       for (int note : silent) {
         if (kb.numKeys <= 0 && liveHi >= liveLo && (note < liveLo || note > liveHi)) continue;
-        if (const auto& g = gateFor(kid, note); g.first != 0) {
+        if (const auto& g = gateFor(kid, note, static_cast<int>(silent.size()) == count); g.first != 0) {
           if (++keysGated <= 5)
-            std::printf("NET   %s, key %d: plays only with %s %s, an option of the set\n", kb.name.c_str(), note,
-                        switchName(g.first).c_str(), proc.switchEngaged(g.first) ? "off" : "on");
+            std::printf("NET   %s, key %d: plays only with %s %s, %s\n", kb.name.c_str(), note,
+                        switchName(g.first).c_str(), proc.switchEngaged(g.first) ? "off" : "on",
+                        couplerGates.count(g.first) ? "a coupler of this coupling manual" : "an option of the set");
           continue;
         }
         ++dead;
@@ -452,6 +467,25 @@ public:
           if (!fits) ++off;
         }
         if (keyed >= 8 && off * 2 >= keyed) return true;
+        // Or one sample over a run of keys: a noise recorded once for a group
+        // of keys (Dluga Koscielna's key action, note 43 on keys 37 to 44), on
+        // half its keys or more the same note as a neighbour key.
+        int shared = 0;
+        for (const auto& [key, rn] : notesByKey) {
+          const auto jt = rn.find(r);
+          if (jt == rn.end()) continue;
+          bool same = false;
+          for (int nb : {key - 1, key + 1}) {
+            const auto kt = notesByKey.find(nb);
+            if (kt == notesByKey.end()) continue;
+            const auto lt = kt->second.find(r);
+            if (lt == kt->second.end()) continue;
+            for (int a : jt->second)
+              if (lt->second.count(a)) same = true;
+          }
+          if (same) ++shared;
+        }
+        if (keys >= 4 && shared * 2 >= keys) return true;
         // Or several samples a key from one rank: a key action's noises.
         int many = 0;
         for (const auto& [key, rn] : notesByKey)
@@ -569,7 +603,7 @@ public:
       // A source keyboard no player presses (an internal coupling manual such
       // as Oloron's Accoupleur, fed by the manuals) is reached through the
       // keyboards a player does press: tried from each of them.
-      bool coveredByOthers = false;
+      bool coveredByOthers = false, needsOthers = false;
       Id playedFrom = 0;
       if (!adds) {
         const auto addsFrom = [&](Id entry) {
@@ -603,11 +637,25 @@ public:
               if (e != kb) playedFrom = e;
               break;
             }
+          // Or a coupler on a coupling manual, heard only once one of the
+          // manual's couplers into a division is drawn (Oloron's Octave
+          // Grave on the Accoupleur): every other switched key action in.
+          if (!adds) {
+            for (const auto& other : m.keyActions)
+              if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
+                setCondition(other.conditionSwitchId, other.conditionWhenEngaged);
+            for (Id e : entries)
+              if (addsFrom(e)) {
+                adds = needsOthers = true;
+                if (e != kb) playedFrom = e;
+                break;
+              }
+          }
           for (const auto& [sw, was] : others)
             if (proc.switchEngaged(sw) != was) setCondition(sw, was);
         }
       }
-      if (coveredByOthers) ++coveredCouplers;
+      if (coveredByOthers || needsOthers) ++coveredCouplers;
       // A coupler into a division with nothing shipped to play (a demo's
       // missing stops) has nothing to add: noted, not flagged.
       bool targetEmpty = !ka.destIsKeyboard;
@@ -635,7 +683,9 @@ public:
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
                   off.pipes.size(), on.pipes.size(), names(gained).c_str(), fromNote.c_str(),
-                  coveredByOthers ? "  (adds its own with the other couplers off; the others reach the same pipes)" : "",
+                  coveredByOthers ? "  (adds its own with the other couplers off; the others reach the same pipes)"
+                  : needsOthers   ? "  (adds with the other couplers on: a coupler of a coupling manual)"
+                                  : "",
                   adds ? "" : (targetEmpty ? "  (target ships nothing to play)" : "  <-- NO EFFECT"),
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
       if (!adds && !targetEmpty) {
@@ -1055,6 +1105,7 @@ public:
                       switchName(moved).c_str(), to ? "engaged" : "released", on, switchName(group.front()).c_str());
       }
     };
+    std::set<Id> restless;
     for (Id sw : touched) {
       const auto start = settled();
       const bool was = start.at(sw);
@@ -1066,11 +1117,29 @@ public:
       checkSettled(sw, was, moved, back);
       ++movesTried;
       if (groupOf.count(sw)) continue;
+      // A switch that moves on its own (Munich's RandomGen, a random
+      // generator for the wind) is watched for a while with nothing touched:
+      // one that changes is left out of every later undo check.
+      const auto leftChanged = [&] {
+        std::vector<Id> ids;
+        for (const auto& [id, on] : back)
+          if (start.at(id) != on && !keepsWhatItDid.count(id) && !groupOf.count(id) && !restless.count(id))
+            ids.push_back(id);
+        return ids;
+      };
+      if (!leftChanged().empty()) {
+        auto before = settled();
+        for (int i = 0; i < 10; ++i) {
+          const auto later = settled();
+          for (const auto& [id, on] : later)
+            if (before.count(id) && before.at(id) != on) restless.insert(id);
+          before = later;
+        }
+      }
       std::string diff;
       int n = 0;
-      for (const auto& [id, on] : back)
-        if (start.at(id) != on && !keepsWhatItDid.count(id) && !groupOf.count(id) && n++ < 6)
-          diff += (diff.empty() ? "" : ", ") + switchName(id) + (on ? " now on" : " now off");
+      for (Id id : leftChanged())
+        if (n++ < 6) diff += (diff.empty() ? "" : ", ") + switchName(id) + (back.at(id) ? " now on" : " now off");
       if (n > 0) {
         ++movesNotUndone;
         if (movesNotUndone <= 20)
@@ -1082,8 +1151,8 @@ public:
       }
     }
     std::printf("NET switches: %d moved and moved back, %d follow wires wrong, %d exclusive groups broken, %d moves "
-                "not undone (%zu follower switches checked; %d follows of a demo's held-in stop)\n",
-                movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size(), followsHeld);
+                "not undone (%zu follower switches checked; %d follows of a demo's held-in stop; %zu switches moving on their own)\n",
+                movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size(), followsHeld, restless.size());
     // ---- every combination the definition ships, recalled from its piston
     // Each element's switch set opposite first, so recall has to move it:
     // after the press it holds the stored state (flipped where the element
@@ -1215,7 +1284,7 @@ public:
                 stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
                 controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect, %d into divisions with nothing to play, %d reaching only what others reach; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
+                "actions, %d with no effect, %d into divisions with nothing to play, %d heard only beside or without other couplers; %d wrong pitches, %d rank gaps (%d holes in the set, %d keys an option switches off); %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
                 "alternate takes wrong; %d swell boxes not following\n",
