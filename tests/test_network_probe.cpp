@@ -178,8 +178,9 @@ public:
     std::set<Id> conditionSwitches;
     for (const auto& ka : m.keyActions)
       if (ka.conditionSwitchId != 0) conditionSwitches.insert(ka.conditionSwitchId);
-    for (const auto& ka : m.keyActions)
-      if (ka.conditionSwitchId != 0) setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+    // Couplers off is every switch disengaged: an edge live while its switch
+    // is disengaged is a unison, playing until its Unison Off is drawn.
+    for (Id sw : conditionSwitches) setCondition(sw, false);
     blocks(20);
 
     // ---- every key of every keyboard, couplers off
@@ -247,6 +248,7 @@ public:
       const auto& keyboard = m.keyboards.at(kb);
       const auto [kbFirst, kbCount] = keyRange(kb, keyboard);
       const int note = ka.numKeys > 0 ? ka.firstSourceNote + ka.numKeys / 2 : kbFirst + kbCount / 2;
+      setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
       const Asked off = press(kb, note);
       setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
       const Id playerSw = proc.playerSwitchFor(ka.conditionSwitchId);
@@ -313,6 +315,7 @@ public:
           std::printf("NET   its division's stops: %s\n", list.empty() ? "none" : list.c_str());
         }
       }
+      setCondition(ka.conditionSwitchId, false);
     }
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect, %d into divisions with nothing to play\n",
