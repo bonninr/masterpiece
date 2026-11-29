@@ -56,6 +56,17 @@ int sampleNote(const mp::SampleRef& s) {
   return -1;
 }
 
+// The number a sample's file name starts with ("060-C.wav"), or -1.
+int fileNote(const mp::SampleRef& s) {
+  std::string name = s.fileName;
+  for (char& c : name)
+    if (c == '\\') c = '/';
+  if (const auto slash = name.rfind('/'); slash != std::string::npos) name = name.substr(slash + 1);
+  size_t i = 0;
+  while (i < name.size() && name[i] >= '0' && name[i] <= '9') ++i;
+  return i > 0 && i <= 3 ? std::atoi(name.substr(0, i).c_str()) : -1;
+}
+
 // The note a pipe sounds: the one the definition gives it, which the engine
 // tunes its sample to. A composite may lend one sample to several pipes
 // (Large Dutch's pedal tops), so the file's own note is not the pipe's.
@@ -143,10 +154,15 @@ public:
       for (const auto& p : rank.pipes)
         for (const auto& l : p.layers) {
           if (l.attacks.empty()) continue;
-          const int attack = sampleNote(l.attacks.front().sample);
-          if (attack < 0) continue;
+          const auto& at = l.attacks.front().sample;
           for (const auto& r : l.releases) {
-            const int rel = sampleNote(r.sample);
+            // Like with like: both file names where both carry a number, else
+            // what the set declares of each. A 4' rank files its pipes under
+            // the key (038) and may declare the pitch it sounds (50).
+            const bool byName = fileNote(at) >= 0 && fileNote(r.sample) >= 0;
+            const int attack = byName ? fileNote(at) : sampleNote(at);
+            const int rel = byName ? fileNote(r.sample) : sampleNote(r.sample);
+            if (attack < 0) continue;
             if (rel < 0 || r.sample.fileName == l.attacks.front().sample.fileName) continue;
             ++releasesChecked;
             if (rel != attack && ++releasesOff <= 20)
