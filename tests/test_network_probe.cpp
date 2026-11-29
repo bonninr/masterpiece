@@ -469,21 +469,25 @@ public:
         if (keyed >= 8 && off * 2 >= keyed) return true;
         // Or one sample over a run of keys: a noise recorded once for a group
         // of keys (Dluga Koscielna's key action, note 43 on keys 37 to 44), on
-        // half its keys or more the same note as a neighbour key.
+        // half its keys or more the same note as both neighbour keys. A rank
+        // sampled every second or third note and repitched stays pitched.
         int shared = 0;
         for (const auto& [key, rn] : notesByKey) {
           const auto jt = rn.find(r);
           if (jt == rn.end()) continue;
-          bool same = false;
+          int same = 0;
           for (int nb : {key - 1, key + 1}) {
             const auto kt = notesByKey.find(nb);
             if (kt == notesByKey.end()) continue;
             const auto lt = kt->second.find(r);
             if (lt == kt->second.end()) continue;
             for (int a : jt->second)
-              if (lt->second.count(a)) same = true;
+              if (lt->second.count(a)) {
+                ++same;
+                break;
+              }
           }
-          if (same) ++shared;
+          if (same == 2) ++shared;
         }
         if (keys >= 4 && shared * 2 >= keys) return true;
         // Or several samples a key from one rank: a key action's noises.
