@@ -1035,6 +1035,12 @@ public:
       }
       for (const auto& [id, on] : want) proc.setSwitchEngaged(id, !on);
       const auto before = settled();
+      // A trigger already in (a crescendo's step switch at rest) fires on its
+      // next way in: let it out first.
+      if (proc.switchEngaged(piston)) {
+        proc.setSwitchEngaged(piston, false);
+        blocks(3);
+      }
       proc.setSwitchEngaged(piston, true);  // pressed, as on the console
       blocks(3);
       if (proc.switchEngaged(piston)) proc.setSwitchEngaged(piston, false);
