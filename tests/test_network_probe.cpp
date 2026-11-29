@@ -895,9 +895,13 @@ public:
       }
       for (Id r : st->second.palletRanks) own.insert(r);
       if (own.empty() || std::all_of(own.begin(), own.end(), isNoise)) continue;
-      // A stop whose ranks hold no pipe at all: a demo that ships the knob
-      // and not the pipework (Chorzow's Pedal 16' and 8' stops).
-      if (std::all_of(own.begin(), own.end(), [&](Id r) {
+      // A stop whose own ranks hold no pipe at all: a demo that ships the
+      // knob and not the pipework (Chorzow's Pedal 16' and 8' stops). Its
+      // pallet ranks, the key action's noise, are no pipework of its own.
+      std::set<Id> speaking;
+      for (const auto& sr : st->second.ranks)
+        if (sr.actionType != mp::StopRankEntry::kStopSwitch) speaking.insert(sr.rankId);
+      if (!speaking.empty() && std::all_of(speaking.begin(), speaking.end(), [&](Id r) {
             const auto it = m.ranks.find(r);
             return it == m.ranks.end() || it->second.pipes.empty();
           })) {
@@ -994,6 +998,23 @@ public:
         ++stopsSilent;
         std::printf("NET   stop %s: drawn alone, none of its ranks sounds on any keyboard  <-- STOP SILENT\n",
                     s.name.c_str());
+        std::string ranks;
+        for (Id r : own) {
+          const auto it = m.ranks.find(r);
+          int sampled = 0;
+          if (it != m.ranks.end())
+            for (const auto& pp : it->second.pipes)
+              for (const auto& l : pp.layers)
+                if (!l.attacks.empty()) {
+                  ++sampled;
+                  break;
+                }
+          ranks += (ranks.empty() ? "" : ", ") + std::to_string(r) + " (" +
+                   std::to_string(it != m.ranks.end() ? it->second.pipes.size() : 0) + " pipes, " +
+                   std::to_string(sampled) + " with an attack)";
+        }
+        std::printf("NET     its ranks: %s; knob %lld %s\n", ranks.c_str(),
+                    static_cast<long long>(proc.stopKnobFor(s.stopId)), proc.stopEngaged(s.stopId) ? "drawn" : "in");
       }
       if (!foreign.empty()) {
         ++stopsForeign;
