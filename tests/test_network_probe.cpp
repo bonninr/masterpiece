@@ -566,23 +566,46 @@ public:
       // reaching the same pipes (a melody coupler beside its unison) hides
       // it. Pressed again with every other switched key action out, it must
       // add something of its own.
+      // A source keyboard no player presses (an internal coupling manual such
+      // as Oloron's Accoupleur, fed by the manuals) is reached through the
+      // keyboards a player does press: tried from each of them.
       bool coveredByOthers = false;
+      Id playedFrom = 0;
       if (!adds) {
-        std::vector<std::pair<Id, bool>> others;
-        for (const auto& other : m.keyActions)
-          if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
-            others.emplace_back(other.conditionSwitchId, proc.switchEngaged(other.conditionSwitchId));
-        for (const auto& other : m.keyActions)
-          if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
-            setCondition(other.conditionSwitchId, !other.conditionWhenEngaged);
-        setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
-        const Asked aloneOff = press(kb, note);
-        setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
-        const Asked aloneOn = press(kb, note);
-        setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
-        for (const auto& [sw, was] : others)
-          if (proc.switchEngaged(sw) != was) setCondition(sw, was);
-        if (aloneOn.pipes.size() > aloneOff.pipes.size()) adds = coveredByOthers = true;
+        const auto addsFrom = [&](Id entry) {
+          setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+          const Asked o = press(entry, note);
+          setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
+          const Asked n = press(entry, note);
+          setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+          return n.pipes.size() > o.pipes.size();
+        };
+        std::vector<Id> entries{kb};
+        for (const auto& [k, sounds] : keyboardSounds)
+          if (sounds && k != kb) entries.push_back(k);
+        for (Id e : entries)
+          if (e != kb && addsFrom(e)) {
+            adds = true;
+            playedFrom = e;
+            break;
+          }
+        if (!adds) {
+          std::vector<std::pair<Id, bool>> others;
+          for (const auto& other : m.keyActions)
+            if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
+              others.emplace_back(other.conditionSwitchId, proc.switchEngaged(other.conditionSwitchId));
+          for (const auto& other : m.keyActions)
+            if (other.conditionSwitchId != 0 && other.conditionSwitchId != ka.conditionSwitchId)
+              setCondition(other.conditionSwitchId, !other.conditionWhenEngaged);
+          for (Id e : entries)
+            if (addsFrom(e)) {
+              adds = coveredByOthers = true;
+              if (e != kb) playedFrom = e;
+              break;
+            }
+          for (const auto& [sw, was] : others)
+            if (proc.switchEngaged(sw) != was) setCondition(sw, was);
+        }
       }
       if (coveredByOthers) ++coveredCouplers;
       // A coupler into a division with nothing shipped to play (a demo's
@@ -593,18 +616,25 @@ public:
           if (st.divisionId == static_cast<Id>(ka.destDivision) && st.playable && !st.control) targetEmpty = false;
       // A coupler onto a keyboard that reaches no division of its own, all
       // stops drawn: a demo's manual shipped without its stops.
+      // A keyboard no player presses (St Maximin's fifth, behind a demo's
+      // empty fourth manual) is pressed here directly at the note it gets.
       if (ka.destIsKeyboard) {
         const auto ks = keyboardSounds.find(static_cast<Id>(ka.destKeyboard));
-        targetEmpty = ks != keyboardSounds.end() && !ks->second;
+        if (ks != keyboardSounds.end())
+          targetEmpty = !ks->second;
+        else if (!adds)
+          targetEmpty = press(static_cast<Id>(ka.destKeyboard), note + ka.midiIncrement).pipes.empty();
       }
       if (!adds && targetEmpty) ++emptyTargets;
       const bool resets = after.pipes == off.pipes;
       const std::string dest = ka.destIsKeyboard ? "keyboard " + std::to_string(ka.destKeyboard)
                                                  : "division " + names(std::set<Id>{static_cast<Id>(ka.destDivision)});
-      std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s%s\n",
+      const std::string fromNote =
+          playedFrom != 0 ? "  (adds when played from " + m.keyboards.at(playedFrom).name + ")" : "";
+      std::printf("NET coupler %s: keyboard %s to %s%s, key %d: pipes %zu off, %zu on (+%s)%s%s%s%s%s\n",
                   switchName(ka.conditionSwitchId).c_str(), keyboard.name.c_str(), dest.c_str(),
                   ka.midiIncrement != 0 ? (" at " + std::to_string(ka.midiIncrement)).c_str() : "", note,
-                  off.pipes.size(), on.pipes.size(), names(gained).c_str(),
+                  off.pipes.size(), on.pipes.size(), names(gained).c_str(), fromNote.c_str(),
                   coveredByOthers ? "  (adds its own with the other couplers off; the others reach the same pipes)" : "",
                   adds ? "" : (targetEmpty ? "  (target ships nothing to play)" : "  <-- NO EFFECT"),
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
