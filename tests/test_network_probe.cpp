@@ -263,7 +263,7 @@ public:
     for (Id sw : conditionSwitches) asLoaded[sw] = proc.switchEngaged(sw);
 
     // ---- every key of every keyboard, couplers off
-    int deadKeys = 0, unsampledAsks = 0, keysPressed = 0, wrongPitch = 0, rankGaps = 0;
+    int deadKeys = 0, unsampledAsks = 0, keysPressed = 0, wrongPitch = 0, rankGaps = 0, rankHoles = 0;
     // A keyboard's keys: its own count, or, where the definition lists them
     // key by key and leaves the count out, the span its key actions carry.
     const auto keyRange = [&](Id kid, const mp::Keyboard& kb) {
@@ -402,7 +402,22 @@ public:
             // A key the definition's own key actions leave out, where they
             // carry both neighbours (Norrfjarden's couplers skip the split
             // keys of its subsemitone manuals): as designed.
-            if (!below.empty() && !above.empty() && !(leftOut(key, key - 1) && leftOut(key, key + 1))) {
+            // The set's own hole: no pipe for that note in the rank at all
+            // (a GrandOrgue DUMMY, a pipe the recording left out).
+            const auto holds = [&](int note) {
+              const auto it = m.ranks.find(r);
+              if (it == m.ranks.end()) return false;
+              for (const auto& pp : it->second.pipes)
+                if (pp.midiNote == note) return true;
+              return false;
+            };
+            const bool setHole = !below.empty() && !holds(key + *below.begin());
+            if (!below.empty() && !above.empty() && setHole) {
+              ++rankHoles;
+              if (rankHoles <= 5)
+                std::printf("NET   %s, key %d: rank %s has no pipe for it in the definition\n", kb.name.c_str(), key,
+                            rankName.c_str());
+            } else if (!below.empty() && !above.empty() && !(leftOut(key, key - 1) && leftOut(key, key + 1))) {
               ++rankGaps;
               if (rankGaps <= 20)
                 std::printf("NET   rank gap: %s, key %d sounds nothing of rank %s, both neighbours do  <-- RANK GAP\n",
@@ -562,7 +577,11 @@ public:
         if (proc.stopEngaged(sid)) return true;
       return false;
     };
-    int alternatesTested = 0, alternatesWrong = 0;
+    int alternatesTested = 0, alternatesWrong = 0, stopsGated = 0;
+    const auto latching = [&](Id sw) {
+      const auto it = m.switches.find(sw);
+      return it != m.switches.end() && it->second.latching;
+    };
     int stopsTested = 0, stopsSilent = 0, stopsForeign = 0, stopsStuck = 0, knobsDead = 0;
     retireAll();
     for (const auto& s : stops) {
@@ -591,6 +610,41 @@ public:
       const Id knob = proc.stopKnobFor(s.stopId);
       if (knob != 0) proc.setSwitchEngaged(knob, true); else proc.setStopEngaged(s.stopId, true);
       blocks(10);
+      // A stop gated by more than its knob (a tremmed take that draws only
+      // with its tremulant, a stop that needs the wind): each switch the
+      // wiring feeds it from, moved in turn, until the stop draws.
+      std::vector<std::pair<Id, bool>> gatesMoved;
+      if (!proc.stopEngaged(s.stopId) && st->second.controllingSwitchId != 0) {
+        std::set<Id> seen{st->second.controllingSwitchId}, gates;
+        std::vector<std::pair<Id, int>> todo{{st->second.controllingSwitchId, 0}};
+        while (!todo.empty()) {
+          const auto [id, depth] = todo.back();
+          todo.pop_back();
+          for (const auto& l : m.switchLinkages) {
+            if (l.destSwitchId != id) continue;
+            for (Id up : {l.sourceSwitchId, l.conditionSwitchId}) {
+              if (up == 0 || up == knob || !seen.insert(up).second) continue;
+              if (proc.playerSwitchFor(up) == up && latching(up)) gates.insert(up);
+              if (depth < 4) todo.push_back({up, depth + 1});
+            }
+          }
+        }
+        for (Id g : gates) {
+          if (proc.stopEngaged(s.stopId)) break;
+          const bool was = proc.switchEngaged(g);
+          setCondition(g, !was);
+          blocks(10);
+          if (proc.stopEngaged(s.stopId)) gatesMoved.emplace_back(g, was);
+          else setCondition(g, was);
+        }
+        if (!gatesMoved.empty()) {
+          std::string list;
+          for (const auto& [g, was] : gatesMoved)
+            list += (list.empty() ? "" : ", ") + switchName(g) + (was ? " off" : " on");
+          ++stopsGated;
+          if (stopsGated <= 5) std::printf("NET   stop %s: draws with %s as well as its knob\n", s.name.c_str(), list.c_str());
+        }
+      }
       if (!proc.stopEngaged(s.stopId)) {
         ++knobsDead;
         std::printf("NET   stop %s: its knob %lld engaged and the stop is not drawn  <-- KNOB DOES NOT DRAW\n",
@@ -666,6 +720,8 @@ public:
         setCondition(sr.alternateSwitchId, was);
       }
       if (knob != 0) proc.setSwitchEngaged(knob, false); else proc.setStopEngaged(s.stopId, false);
+      blocks(10);
+      for (const auto& [g, was] : gatesMoved) setCondition(g, was);
       blocks(10);
       bool still = proc.stopEngaged(s.stopId);
       for (const auto& [kid, key] : soundingKeys) {
@@ -747,10 +803,6 @@ public:
     //   keep what they did.
     const auto engages = [](int a) { return a == 1 || a == 4; };
     const auto disengages = [](int a) { return a == 2 || a == 7; };
-    const auto latching = [&](Id sw) {
-      const auto it = m.switches.find(sw);
-      return it != m.switches.end() && it->second.latching;
-    };
     std::map<Id, std::vector<const mp::SwitchLinkage*>> wiresInto;
     std::set<Id> keepsWhatItDid;  // destinations of a toggle or of a push-in wire
     for (const auto& l : m.switchLinkages) {
@@ -980,14 +1032,15 @@ public:
     retireAll();
 
     std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
-                "draw nothing; %d stop-moving controls, %d not undone\n",
-                stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, controlsTested, controlsLossy);
+                "draw nothing, %d drawn with another switch as well; %d stop-moving controls, %d not undone\n",
+                stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, controlsTested,
+                controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
-                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps; %d stops "
+                "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps (%d holes in the set); %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
                 "alternate takes wrong; %d swell boxes not following\n",
-                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps,
+                keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps, rankHoles,
                 stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
                 combosWrong, combosStray, alternatesWrong, alternatesTested, boxesStuck);
   }
