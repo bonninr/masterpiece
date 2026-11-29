@@ -68,6 +68,9 @@ public:
     const auto blocks = [&](int n) {
       for (int i = 0; i < n; ++i) block();
     };
+    // As a host does: the block size is what the processor's clock counts in,
+    // and without it a chord never settles for a melody or bass coupler.
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
     const auto loaded = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true);
     MP_CHECK(loaded.ok, std::string("the set loads: ") + path + " " + loaded.error);
@@ -133,7 +136,9 @@ public:
       juce::MidiBuffer down;
       down.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
       block(down);
-      blocks(4);
+      // Past the 25 ms a chord takes to settle, when a melody or bass coupler
+      // learns its key is the top or the bottom one.
+      blocks(10);
       Asked got = asked;
       juce::MidiBuffer up;
       up.addEvent(juce::MidiMessage::noteOff(1, note), 0);
@@ -241,6 +246,8 @@ public:
       const int note = ka.numKeys > 0 ? ka.firstSourceNote + ka.numKeys / 2 : kbFirst + kbCount / 2;
       const Asked off = press(kb, note);
       setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
+      const Id playerSw = proc.playerSwitchFor(ka.conditionSwitchId);
+      const bool switchHeld = proc.switchEngaged(ka.conditionSwitchId) == ka.conditionWhenEngaged;
       const Asked on = press(kb, note);
       setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
       const Asked after = press(kb, note);
@@ -267,6 +274,25 @@ public:
                   resets ? "" : "  <-- DIFFERENT AFTER OFF", on.unsampled > 0 ? "  <-- UNSAMPLED PIPES" : "");
       if (!adds && !targetEmpty) {
         ++silentCouplers;
+        std::printf("NET   its switch %lld (player's %lld, %s), type %d, keys %d from %d: %s\n",
+                    static_cast<long long>(ka.conditionSwitchId), static_cast<long long>(playerSw),
+                    switchName(playerSw).c_str(), ka.actionType, ka.numKeys, ka.firstSourceNote,
+                    switchHeld ? "held as set" : "did not stay as set");
+        // MP_PROBE_TRACE: the key pressed again with the coupler on, and the
+        // processor's own account of where it went.
+        if (std::getenv("MP_PROBE_TRACE") != nullptr) {
+          struct Out final : juce::Logger {
+            void logMessage(const juce::String& m) override { std::printf("NET   trace: %s\n", m.toRawUTF8()); }
+          } out;
+          auto* before = juce::Logger::getCurrentLogger();
+          juce::Logger::setCurrentLogger(&out);
+          setCondition(ka.conditionSwitchId, ka.conditionWhenEngaged);
+          proc.setMidiLogging(true);
+          press(kb, note);
+          proc.setMidiLogging(false);
+          setCondition(ka.conditionSwitchId, !ka.conditionWhenEngaged);
+          juce::Logger::setCurrentLogger(before);
+        }
         // What the division it couples to has to sound: its stops, drawn or not.
         if (!ka.destIsKeyboard) {
           std::string list;
