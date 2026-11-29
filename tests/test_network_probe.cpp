@@ -916,6 +916,28 @@ public:
     std::printf("NET combinations: %d recalled, %d not recalling their elements, %d moving others, %d with no "
                 "piston of their own\n",
                 combosTried, combosWrong, combosStray, combosNoPiston);
+    // ---- every swell box follows the shoe the player moves
+    // The shoe that feeds the box's control, closed and then open: the box's
+    // own control moves with it, whatever linkages lie between.
+    int boxesTested = 0, boxesStuck = 0;
+    for (const auto& [eid, box] : m.enclosures) {
+      if (box.continuousControlId == 0) continue;
+      const Id shoe = proc.playerControlFor(box.continuousControlId);
+      if (shoe == 0) continue;
+      const int start = proc.continuousControlValue(shoe);
+      const auto at = [&](int v) {
+        proc.setControlValue(shoe, v);
+        blocks(400);  // past a shutter's inertia (about 2 s)
+        return proc.continuousControlValue(box.continuousControlId);
+      };
+      const int closed = at(0), open = at(127);
+      at(start);
+      ++boxesTested;
+      if (closed == open && ++boxesStuck <= 20)
+        std::printf("NET   swell box %s: shoe %lld closed and open, the box stays at %d  <-- BOX DOES NOT FOLLOW\n",
+                    box.name.c_str(), static_cast<long long>(shoe), closed);
+    }
+    std::printf("NET swell boxes: %d moved by their shoe, %d not following\n", boxesTested, boxesStuck);
     retireAll();
 
     std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
@@ -925,10 +947,10 @@ public:
                 "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps; %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
                 "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
-                "alternate takes wrong\n",
+                "alternate takes wrong; %d swell boxes not following\n",
                 keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps,
                 stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
-                combosWrong, combosStray, alternatesWrong, alternatesTested);
+                combosWrong, combosStray, alternatesWrong, alternatesTested, boxesStuck);
   }
 };
 static NetworkProbe g_networkProbe;
