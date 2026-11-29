@@ -1,0 +1,6 @@
+"%1 plays no manual on channel %2: set its channel in Settings > MIDI" = "%1 non suona nessuna tastiera sul canale %2: impostane il canale in Impostazioni > MIDI"
+"A MIDI device" = "Un dispositivo MIDI"
+"Keyboard channels" = "Canali delle tastiere"
+"A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and so on, as filled in below.\n\nDone keeps these channels for every organ without its own. Also in Settings > MIDI." = "Un dispositivo MIDI suona una tastiera solo quando ha un canale impostato. Fino alla versione 0.9 ogni tastiera suonava sul canale proprio dell'organo: la pedaliera sull'1, la prima tastiera sul 2 e così via, come riportato sotto.\n\nFatto mantiene questi canali per ogni organo senza canali propri. Anche in Impostazioni > MIDI."
+"Not now" = "Non ora"
+"MIDI keyboards" = "Tastiere MIDI"

@@ -904,6 +904,13 @@ public:
     // and a modal dialog over the console would defeat both.
     if (!guiOnly && mp::ui::WizardPanel::isFirstRun(*proc_))
       win_->showWizard(*proc_);
+    // An installation from before a MIDI device played only what is set for
+    // it (#942): its console has played no manual since. Its channels are
+    // asked for once, filled in as the organs numbered them up to 0.9.
+    else if (!guiOnly && mp::ui::WizardPanel::needsKeyboardStep(*proc_)) {
+      proc_->setConsoleAsked();
+      win_->showWizard(*proc_, true);
+    }
     // No organ to open: straight to Open, its search box taking the keys
     // (#1271). Only with something to choose from: with no favourite and no
     // installed organ the Open window is a file dialog, which is not a thing
@@ -1380,8 +1387,8 @@ private:
       if (!modal) organSettings_ = dialog;
     }
 
-    void showWizard(mp::MasterpieceProcessor& proc) {
-      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_);
+    void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
+      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
       panel->setSize(560, 520);
       // Opening the organ is the application's business: the file dialog and
       // what happens after a load both live out here.
@@ -1389,7 +1396,7 @@ private:
       panel->onLoadOrgan = [this](const juce::File& organ) { editor_->loadOrgan(organ); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
-      opts.dialogTitle = TRANS("Welcome to Masterpiece");
+      opts.dialogTitle = keyboardsOnly ? TRANS("MIDI keyboards") : TRANS("Welcome to Masterpiece");
       opts.dialogBackgroundColour = juce::Colour(0xff15171c);
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;

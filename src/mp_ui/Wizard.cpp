@@ -74,9 +74,17 @@ bool WizardPanel::isFirstRun(const MasterpieceProcessor& proc) {
   return !proc.globalSettingsFile().existsAsFile();
 }
 
+bool WizardPanel::needsKeyboardStep(const MasterpieceProcessor& proc) {
+  if (isFirstRun(proc) || proc.consoleAsked() || !proc.defaultConsole().empty()) return false;
+  // ALSA's own "Midi Through" port is on every Linux system and is no keyboard.
+  for (const auto& in : juce::MidiInput::getAvailableDevices())
+    if (proc.midiInputEnabled(in.name) && !in.name.startsWithIgnoreCase("Midi Through")) return true;
+  return false;
+}
+
 WizardPanel::WizardPanel(MasterpieceProcessor& proc,
-                         juce::AudioDeviceManager& devices)
-    : proc_(proc), devices_(devices) {
+                         juce::AudioDeviceManager& devices, bool keyboardsOnly)
+    : keyboardsOnly_(keyboardsOnly), proc_(proc), devices_(devices) {
   auto style = [](juce::Label& l, float size, juce::Colour colour) {
     l.setColour(juce::Label::textColourId, colour);
     l.setFont(juce::Font(juce::FontOptions(size)));
@@ -133,7 +141,9 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     box.addItem("-", 1);
     for (int c = 1; c <= 16; ++c) box.addItem(juce::String(c), c + 1);
     const auto it = def.find(role);
-    box.setSelectedId(it == def.end() ? 1 : it->second + 1, juce::dontSendNotification);
+    // Keyboards only: the channels each keyboard played on up to 0.9, kept on Done.
+    box.setSelectedId(it != def.end() ? it->second + 1 : keyboardsOnly_ ? role + 2 : 1,
+                      juce::dontSendNotification);
     box.onChange = [this, role, &box] {
       proc_.setDefaultConsoleChannel(role, box.getSelectedId() - 1);
       showRoleDevices();
@@ -189,16 +199,30 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   back_.onClick = [this] { showStep(step_ - 1); };
   addAndMakeVisible(next_);
   next_.onClick = [this] {
-    if (step_ + 1 >= kSteps) finish(testSound_.getToggleState());
+    if (keyboardsOnly_) keepChannels();
+    if (keyboardsOnly_ || step_ + 1 >= kSteps) finish(testSound_.getToggleState() && !keyboardsOnly_);
     else showStep(step_ + 1);
   };
   addAndMakeVisible(skip_);
   // Skipping is a first-class answer. A player who knows their rig should not
   // have to click through three screens to reach an organ. The Test Sound
   // box keeps its say: ticked on a phone or tablet, the organ is made anyway.
-  skip_.onClick = [this] { finish(testSound_.getToggleState()); };
+  skip_.onClick = [this] { finish(testSound_.getToggleState() && !keyboardsOnly_); };
+  if (keyboardsOnly_) {
+    back_.setVisible(false);
+    progress_.setVisible(false);
+    skip_.setButtonText(TRANS("Not now"));
+  }
 
-  showStep(0);
+  showStep(keyboardsOnly_ ? 2 : 0);
+}
+
+void WizardPanel::keepChannels() {
+  for (int role = 0; role < kRoles; ++role)
+    if (const int channel = roleChannels_[static_cast<size_t>(role)].getSelectedId() - 1; channel >= 1)
+      proc_.setDefaultConsoleChannel(role, channel);
+  // The organ loaded now plays by them too, unless it has its own.
+  proc_.applyDefaultConsoleNow();
 }
 
 void WizardPanel::showStep(int step) {
@@ -237,6 +261,18 @@ void WizardPanel::showStep(int step) {
     case 2:
       // The devices there are now: one ticked a moment ago is listed too.
       showRoleDevices();
+      if (keyboardsOnly_) {
+        title_.setText(TRANS("Keyboard channels"), juce::dontSendNotification);
+        body_.setText(
+            TRANS("A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each "
+                  "keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and "
+                  "so on, as filled in below.\n\nDone keeps these channels for every organ without its own. "
+                  "Also in Settings > MIDI."),
+            juce::dontSendNotification);
+        next_.setButtonText(TRANS("Done"));
+        resized();
+        return;
+      }
       title_.setText(TRANS("MIDI configuration"), juce::dontSendNotification);
       body_.setText(
           TRANS("MIDI channel and device of the pedal and each manual, for every organ without "
@@ -274,13 +310,16 @@ void WizardPanel::showRoleDevices() {
     const auto dev = devices.find(role);
     ManualDialog::fillDeviceBox(device, proc_, dev == devices.end() ? std::string() : dev->second);
     // The box opens once the keyboard has a channel.
-    device.setEnabled(def.count(role) != 0);
+    device.setEnabled(def.count(role) != 0 || roleChannels_[static_cast<size_t>(role)].getSelectedId() > 1);
   }
 }
 
 void WizardPanel::finish(bool testSound) {
   // Writing the defaults is what makes this a first run that has happened.
-  proc_.saveGlobalDefaults();
+  // An installation set up here has been asked for its channels.
+  // Keyboards only: the defaults stay as the player left them.
+  proc_.setConsoleAsked();
+  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
   if (onFinished) onFinished();
   // Held here: closing the dialog deletes this panel.
   auto load = onLoadOrgan;
