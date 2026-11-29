@@ -263,6 +263,7 @@ public:
     };
     // Whether each keyboard, every stop drawn, reaches a division at all.
     std::map<Id, bool> keyboardSounds;
+    std::set<Id> heardOnKeys;  // ranks some key sounds, every stop drawn
     for (const auto& [kid, kb] : m.keyboards) {
       if (!kb.accessibleForInput) continue;
       const auto [first, count] = keyRange(kid, kb);
@@ -276,6 +277,7 @@ public:
         const int note = first + k;
         const Asked a = press(kid, note);
         notesByKey[note] = a.rankNotes;
+        heardOnKeys.insert(a.ranks.begin(), a.ranks.end());
         ++keysPressed;
         unsampled += a.unsampled;
         const auto d = divisionsOf(a);
@@ -325,9 +327,20 @@ public:
           }
         return keys >= 4 && notes.size() <= 2;
       };
-      const auto rankCount = [&](int key) {
-        const auto it = notesByKey.find(key);
-        return it == notesByKey.end() ? -1 : static_cast<int>(it->second.size());
+      // The key actions from this keyboard that carry a key: a window of keys
+      // each, or all of them.
+      const auto carrying = [&](int key) {
+        std::set<size_t> c;
+        for (size_t i = 0; i < m.keyActions.size(); ++i) {
+          const auto& ka = m.keyActions[i];
+          if (static_cast<Id>(ka.sourceKeyboard) != kid) continue;
+          if (ka.numKeys == 0 || (key >= ka.firstSourceNote && key < ka.firstSourceNote + ka.numKeys)) c.insert(i);
+        }
+        return c;
+      };
+      const auto leftOut = [&](int key, int neighbour) {
+        const auto here = carrying(key), there = carrying(neighbour);
+        return !std::includes(here.begin(), here.end(), there.begin(), there.end());
       };
       for (Id r : ranksSeen) {
         if (unpitched(r)) continue;
@@ -347,10 +360,10 @@ public:
         for (const auto& [key, rn] : notesByKey) {
           const auto here = offsets(key), below = offsets(key - 1), above = offsets(key + 1);
           if (here.empty()) {
-            // A key that hands the rank over to another (a split, a
-            // subsemitone) keeps as many ranks as its neighbours: no loss.
-            const int n = rankCount(key);
-            if (!below.empty() && !above.empty() && n < rankCount(key - 1) && n < rankCount(key + 1)) {
+            // A key the definition's own key actions leave out, where they
+            // carry both neighbours (Norrfjarden's couplers skip the split
+            // keys of its subsemitone manuals): as designed.
+            if (!below.empty() && !above.empty() && !(leftOut(key, key - 1) && leftOut(key, key + 1))) {
               ++rankGaps;
               if (rankGaps <= 20)
                 std::printf("NET   rank gap: %s, key %d sounds nothing of rank %s, both neighbours do  <-- RANK GAP\n",
@@ -510,6 +523,7 @@ public:
         if (proc.stopEngaged(sid)) return true;
       return false;
     };
+    int alternatesTested = 0, alternatesWrong = 0;
     int stopsTested = 0, stopsSilent = 0, stopsForeign = 0, stopsStuck = 0, knobsDead = 0;
     retireAll();
     for (const auto& s : stops) {
@@ -523,6 +537,17 @@ public:
       }
       for (Id r : st->second.palletRanks) own.insert(r);
       if (std::all_of(own.begin(), own.end(), isNoise)) continue;
+      // A stop whose ranks hold one or two pipes that no key sounds: a blower,
+      // a tremulant's noise, a swell box's bang. Its switch plays it, not a key.
+      const auto offKeysUnpitched = [&](Id r) {
+        if (heardOnKeys.count(r)) return false;
+        const auto it = m.ranks.find(r);
+        if (it == m.ranks.end()) return true;
+        std::set<int> notes;
+        for (const auto& pp : it->second.pipes) notes.insert(pp.midiNote);
+        return notes.size() <= 2;
+      };
+      if (std::all_of(own.begin(), own.end(), offKeysUnpitched)) continue;
       ++stopsTested;
       const Id knob = proc.stopKnobFor(s.stopId);
       if (knob != 0) proc.setSwitchEngaged(knob, true); else proc.setStopEngaged(s.stopId, true);
@@ -535,12 +560,16 @@ public:
       bool sounds = false;
       std::set<Id> foreign;
       std::vector<std::pair<Id, int>> soundingKeys = tryKeys;
+      std::map<Id, std::pair<Id, int>> hitKey;  // rank -> the first key it sounded on
       const auto tryOn = [&](const std::vector<std::pair<Id, int>>& keys, bool stopAtFirst) {
         for (const auto& [kid, key] : keys) {
           const Asked a = press(kid, key);
           bool here = false;
           for (Id r : a.ranks) {
-            if (own.count(r)) here = true;
+            if (own.count(r)) {
+              here = true;
+              hitKey.emplace(r, std::make_pair(kid, key));
+            }
             else if (!isNoise(r) && !ownerDrawn(r)) foreign.insert(r);
           }
           if (here && stopAtFirst) {
@@ -567,6 +596,35 @@ public:
         }
         std::printf("NET   stop %s: drawn alone, ranks of other stops sound too: %s  <-- STOP SOUNDS OTHERS\n",
                     s.name.c_str(), list.c_str());
+      }
+      // A rank with a second take (a wave tremulant's recording): its switch
+      // swaps one for the other on the key, and back.
+      for (const auto& sr : st->second.ranks) {
+        if (sr.alternateRankId == 0 || sr.alternateSwitchId == 0) continue;
+        auto hk = hitKey.find(sr.rankId);
+        if (hk == hitKey.end()) hk = hitKey.find(sr.alternateRankId);
+        if (hk == hitKey.end()) continue;
+        const auto [kid, key] = hk->second;
+        const bool was = proc.switchEngaged(sr.alternateSwitchId);
+        const auto plays = [&](bool on) {
+          setCondition(sr.alternateSwitchId, on);
+          blocks(10);
+          const Asked a = press(kid, key);
+          return std::make_pair(a.ranks.count(sr.rankId) != 0, a.ranks.count(sr.alternateRankId) != 0);
+        };
+        const auto off = plays(false), on = plays(true), back = plays(false);
+        ++alternatesTested;
+        const bool right = off.first && !off.second && on.second && !on.first && back == off;
+        if (!right && ++alternatesWrong <= 20)
+          std::printf("NET   stop %s: rank %s and its take %s under %s: off plays %s, on plays %s, off again %s  "
+                      "<-- ALTERNATE WRONG\n",
+                      s.name.c_str(), m.ranks.count(sr.rankId) ? m.ranks.at(sr.rankId).name.c_str() : "?",
+                      m.ranks.count(sr.alternateRankId) ? m.ranks.at(sr.alternateRankId).name.c_str() : "?",
+                      switchName(sr.alternateSwitchId).c_str(),
+                      off.first ? (off.second ? "both" : "rank") : (off.second ? "take" : "none"),
+                      on.first ? (on.second ? "both" : "rank") : (on.second ? "take" : "none"),
+                      back.first ? (back.second ? "both" : "rank") : (back.second ? "take" : "none"));
+        setCondition(sr.alternateSwitchId, was);
       }
       if (knob != 0) proc.setSwitchEngaged(knob, false); else proc.setStopEngaged(s.stopId, false);
       blocks(10);
@@ -681,6 +739,18 @@ public:
       for (const auto& [id, sw] : m.switches) st[id] = proc.switchEngaged(id);
       return st;
     };
+    // The state once nothing moves for half a second: a delay node, a
+    // timed relay, lands after its time (up to 4 s).
+    const auto settled = [&] {
+      auto st = snapshot();
+      for (int i = 0, still = 0; i < 40 && still < 5; ++i) {
+        blocks(19);  // 0.1 s
+        auto next = snapshot();
+        still = next == st ? still + 1 : 0;
+        st = std::move(next);
+      }
+      return st;
+    };
     // The switches a player moves: on the console, latching, their own player switch.
     std::vector<Id> touched;
     for (const auto& [id, sw] : m.switches)
@@ -722,15 +792,13 @@ public:
       }
     };
     for (Id sw : touched) {
-      const auto start = snapshot();
+      const auto start = settled();
       const bool was = start.at(sw);
       proc.setSwitchEngaged(sw, !was);
-      blocks(3);
-      const auto moved = snapshot();
+      const auto moved = settled();
       checkSettled(sw, !was, start, moved);
       proc.setSwitchEngaged(sw, was);
-      blocks(3);
-      const auto back = snapshot();
+      const auto back = settled();
       checkSettled(sw, was, moved, back);
       ++movesTried;
       if (groupOf.count(sw)) continue;
@@ -752,6 +820,102 @@ public:
     std::printf("NET switches: %d moved and moved back, %d follow wires wrong, %d exclusive groups broken, %d moves "
                 "not undone (%zu follower switches checked)\n",
                 movesTried, followsWrong, groupsBroken, movesNotUndone, followers.size());
+    // ---- every combination the definition ships, recalled from its piston
+    // Each element's switch set opposite first, so recall has to move it:
+    // after the press it holds the stored state (flipped where the element
+    // says), within what the piston may engage or disengage, and nothing
+    // outside its elements moves but what their wires and groups drive.
+    // What a switch can move: the wires it drives or gates, the control
+    // linkages it gates, and through those controls their stage switches (a
+    // stop's delay node, a crescendo's steps).
+    using Node = std::pair<char, Id>;  // 's' switch, 'c' control
+    std::map<Node, std::set<Node>> edges;
+    for (const auto& l : m.switchLinkages) {
+      edges[{'s', l.sourceSwitchId}].insert({'s', l.destSwitchId});
+      if (l.conditionSwitchId != 0) edges[{'s', l.conditionSwitchId}].insert({'s', l.destSwitchId});
+    }
+    for (const auto& l : m.controlLinkages) {
+      edges[{'c', l.sourceControlId}].insert({'c', l.destControlId});
+      if (l.conditionSwitchId != 0) edges[{'s', l.conditionSwitchId}].insert({'c', l.destControlId});
+    }
+    for (const auto& st : m.controlStageSwitches) edges[{'c', st.controlId}].insert({'s', st.controlledSwitchId});
+    for (const auto& g : m.exclusiveGroups)
+      for (Id a : g)
+        for (Id b : g)
+          if (a != b) edges[{'s', a}].insert({'s', b});
+    const auto reachedFrom = [&](const std::set<Id>& roots) {
+      std::set<Node> seen;
+      std::vector<Node> todo;
+      for (Id r : roots)
+        if (seen.insert({'s', r}).second) todo.push_back({'s', r});
+      while (!todo.empty()) {
+        const Node n = todo.back();
+        todo.pop_back();
+        if (const auto it = edges.find(n); it != edges.end())
+          for (const Node& x : it->second)
+            if (seen.insert(x).second) todo.push_back(x);
+      }
+      std::set<Id> sw;
+      for (const auto& [kind, id] : seen)
+        if (kind == 's') sw.insert(id);
+      return sw;
+    };
+    int combosTried = 0, combosWrong = 0, combosStray = 0, combosNoPiston = 0;
+    for (const auto& [cid, combo] : m.combinations) {
+      if (combo.type == 1 || combo.elements.empty()) continue;  // master capture: no registration
+      std::map<Id, bool> want;
+      std::map<Id, int> uses;
+      for (const auto& e : combo.elements) ++uses[e.controlledSwitchId];
+      for (const auto& e : combo.elements) {
+        if (uses[e.controlledSwitchId] > 1) continue;
+        bool on = e.memorySwitchId != 0 ? proc.switchEngaged(e.memorySwitchId) : e.storedEngaged;
+        if (e.invertWhenActivating) on = !on;
+        if ((on && !combo.canEngage) || (!on && !combo.canDisengage)) continue;
+        want[e.controlledSwitchId] = on;
+      }
+      if (want.empty()) continue;
+      Id piston = 0;
+      for (const auto& [id, sw] : m.switches)
+        if (proc.combinations().combinationForSwitch(id) == cid) { piston = id; break; }
+      if (piston == 0) {  // reached only from the combinations window or a sequencer
+        ++combosNoPiston;
+        continue;
+      }
+      for (const auto& [id, on] : want) proc.setSwitchEngaged(id, !on);
+      const auto before = settled();
+      proc.setSwitchEngaged(piston, true);  // pressed, as on the console
+      blocks(3);
+      if (proc.switchEngaged(piston)) proc.setSwitchEngaged(piston, false);
+      const auto after = settled();
+      ++combosTried;
+      std::string wrong;
+      int nWrong = 0;
+      for (const auto& [id, on] : want)
+        if (after.at(id) != on && nWrong++ < 6)
+          wrong += (wrong.empty() ? "" : ", ") + switchName(id) + (on ? " stays off" : " stays on");
+      if (nWrong > 0 && ++combosWrong <= 20)
+        std::printf("NET   combination %s (type %d%s): %d elements not recalled: %s  <-- COMBINATION NOT RECALLED\n",
+                    combo.name.c_str(), combo.type, "", nWrong, wrong.c_str());
+      std::set<Id> roots;
+      for (const auto& e : combo.elements) {
+        roots.insert(e.controlledSwitchId);
+        if (e.memorySwitchId != 0) roots.insert(e.memorySwitchId);
+      }
+      if (piston != 0) roots.insert(piston);
+      const auto reach = reachedFrom(roots);
+      std::string stray;
+      int nStray = 0;
+      for (const auto& [id, on] : after)
+        if (before.at(id) != on && !reach.count(id) && nStray++ < 6)
+          stray += (stray.empty() ? "" : ", ") + switchName(id) + (on ? " on" : " off");
+      if (nStray > 0 && ++combosStray <= 20)
+        std::printf("NET   combination %s (type %d): %d switches outside its elements moved: %s  <-- COMBINATION "
+                    "MOVES OTHERS\n",
+                    combo.name.c_str(), combo.type, nStray, stray.c_str());
+    }
+    std::printf("NET combinations: %d recalled, %d not recalling their elements, %d moving others, %d with no "
+                "piston of their own\n",
+                combosTried, combosWrong, combosStray, combosNoPiston);
     retireAll();
 
     std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
@@ -760,9 +924,11 @@ public:
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps; %d stops "
                 "silent, %d sounding others, %d staying on; %d follow wires wrong, %d groups broken, %d moves not "
-                "undone, %d controls not undone\n",
+                "undone, %d controls not undone; %d combinations not recalled, %d moving others; %d of %d "
+                "alternate takes wrong\n",
                 keysPressed, deadKeys, unsampledAsks, tested, silentCouplers, emptyTargets, wrongPitch, rankGaps,
-                stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy);
+                stopsSilent, stopsForeign, stopsStuck, followsWrong, groupsBroken, movesNotUndone, controlsLossy,
+                combosWrong, combosStray, alternatesWrong, alternatesTested);
   }
 };
 static NetworkProbe g_networkProbe;
