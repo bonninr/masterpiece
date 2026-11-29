@@ -364,7 +364,12 @@ public:
           ++keyed;
           if (!fits) ++off;
         }
-        return keyed >= 8 && off * 2 >= keyed;
+        if (keyed >= 8 && off * 2 >= keyed) return true;
+        // Or several samples a key from one rank: a key action's noises.
+        int many = 0;
+        for (const auto& [key, rn] : notesByKey)
+          if (const auto jt = rn.find(r); jt != rn.end() && jt->second.size() > 1) ++many;
+        return keys >= 4 && many * 4 >= keys;
       };
       // The key actions from this keyboard that carry a key: a window of keys
       // each, or all of them.
@@ -577,7 +582,15 @@ public:
         if (proc.stopEngaged(sid)) return true;
       return false;
     };
-    int alternatesTested = 0, alternatesWrong = 0, stopsGated = 0;
+    int alternatesTested = 0, alternatesWrong = 0, stopsGated = 0, stopsEffect = 0;
+    std::set<Id> effectKnobs;
+    for (const auto& ka : m.keyActions)
+      if (ka.conditionSwitchId != 0) effectKnobs.insert(proc.playerSwitchFor(ka.conditionSwitchId));
+    for (const auto& [did, div] : m.divisions)
+      for (const auto& ka : div.keyActions)
+        if (ka.conditionSwitchId != 0) effectKnobs.insert(proc.playerSwitchFor(ka.conditionSwitchId));
+    for (const auto& [tid, t] : m.tremulants)
+      if (t.controllingSwitchId != 0) effectKnobs.insert(proc.playerSwitchFor(t.controllingSwitchId));
     const auto latching = [&](Id sw) {
       const auto it = m.switches.find(sw);
       return it != m.switches.end() && it->second.latching;
@@ -606,6 +619,12 @@ public:
         return notes.size() <= 2;
       };
       if (std::all_of(own.begin(), own.end(), offKeysUnpitched)) continue;
+      // A stop on a coupler's or a tremulant's own knob: that knob's noise.
+      if (st->second.controllingSwitchId != 0 &&
+          effectKnobs.count(proc.playerSwitchFor(st->second.controllingSwitchId))) {
+        ++stopsEffect;
+        continue;
+      }
       ++stopsTested;
       const Id knob = proc.stopKnobFor(s.stopId);
       if (knob != 0) proc.setSwitchEngaged(knob, true); else proc.setStopEngaged(s.stopId, true);
@@ -1032,8 +1051,8 @@ public:
     retireAll();
 
     std::printf("NET stops: %d tested alone, %d silent, %d sounding other stops, %d staying on, %d knobs that "
-                "draw nothing, %d drawn with another switch as well; %d stop-moving controls, %d not undone\n",
-                stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, controlsTested,
+                "draw nothing, %d drawn with another switch as well, %d coupler or tremulant noises; %d stop-moving controls, %d not undone\n",
+                stopsTested, stopsSilent, stopsForeign, stopsStuck, knobsDead, stopsGated, stopsEffect, controlsTested,
                 controlsLossy);
     std::printf("NET summary: %d keys pressed, %d ask no pipe, %d pipe asks without a sample; %d switched key "
                 "actions, %d with no effect, %d into divisions with nothing to play; %d wrong pitches, %d rank gaps (%d holes in the set); %d stops "
