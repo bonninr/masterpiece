@@ -7395,8 +7395,27 @@ void MasterpieceProcessor::resetPlayerCombinations() {
       return it != model_.stops.end() && it->second.controllingSwitchId != 0 &&
              drawn(playerSwitchFor(it->second.controllingSwitchId));
     };
+  // A stop whose wiring leads to no knob is moved by the knob matched to it
+  // by name (stopKnob_). Friesach works every stop from an undrawn
+  // "DelayedStop: N" switch, set by a delay control; asked for its wiring
+  // alone, the registration took no stop at all, and no combination stored
+  // one (#1295).
+  std::unordered_map<Id, Id> knobOfStopSwitch;
+  for (const auto& [stopId, knob] : stopKnob_) {
+    const auto s = model_.stops.find(stopId);
+    if (s == model_.stops.end() || s->second.controllingSwitchId == 0) continue;
+    const Id sw = s->second.controllingSwitchId;
+    if (playerSwitchFor(sw) == sw) knobOfStopSwitch.emplace(sw, knob);
+  }
   auto elements = PlayerCombinations::collect(
-      model_, [this](Id sw) { return playerSwitchFor(sw); }, onConsole);
+      model_,
+      [this, &knobOfStopSwitch](Id sw) {
+        const Id player = playerSwitchFor(sw);
+        if (player != sw) return player;
+        const auto knob = knobOfStopSwitch.find(sw);
+        return knob == knobOfStopSwitch.end() ? sw : knob->second;
+      },
+      onConsole);
   auto divisions = PlayerCombinations::divisionsOf(model_, elements);
   registrationSwitches_.clear();
   registrationStops_.clear();

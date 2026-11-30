@@ -42,7 +42,8 @@ juce::File writeOrgan(const juce::File& root) {
   };
   const auto hidden = [](int id, const char* name) {
     return std::string("<Switch><SwitchID>") + std::to_string(id) + "</SwitchID><Name>" + name +
-           "</Name><Latching>Y</Latching><Clickable>N</Clickable></Switch>";
+           "</Name><Latching>Y</Latching><Clickable>N</Clickable>"
+           "<AccessibleForInput>N</AccessibleForInput></Switch>";
   };
   const auto stopRank = [](int stop) {
     return std::string("<StopRank><StopID>") + std::to_string(stop) +
@@ -127,6 +128,14 @@ public:
       MP_CHECK(proc.stopEngaged(903), "a drawstop known by its name still draws a stop nothing wires");
       proc.setSwitchEngaged(1103, false);
       MP_CHECK(!proc.stopEngaged(903), "and puts it back in");
+
+      // The stop belongs to the registration through that drawstop (#1295):
+      // a general cancel puts it in, as it does every stop a player draws.
+      proc.setSwitchEngaged(1103, true);
+      MP_CHECK(proc.stopEngaged(903), "the Bourdon drawn again");
+      proc.pressGeneralCancel();
+      MP_CHECK(!proc.stopEngaged(903) && !proc.switchEngaged(1103),
+               "a general cancel puts in a stop known by its drawstop's name");
       settings.deleteFile();
     }
     root.deleteRecursively();
