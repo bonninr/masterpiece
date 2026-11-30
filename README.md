@@ -51,57 +51,57 @@ and JUCE, licensed GPL-3.0-only.
 ## Features
 
 **Sample sets**
-- **Hauptwerk:** full and compact, read directly
-- **GrandOrgue:** `.organ` definitions converted on load, console included;
-  MIDI mappings, pistons and voicing read from GrandOrgue's settings file
+- **Hauptwerk:** reads full and compact definitions directly
+- **GrandOrgue:** converts `.organ` definitions on load, console included;
+  reads MIDI mappings, pistons and voicing from GrandOrgue's settings file
 - **jOrgan:** `.disposition` files with SoundFonts (`.sf2`, `.sfArk`) and skins
-- **Packages:** RAR 4 and 5 (solid, multi-part, multi-volume) and `.orgue` played
-  in place; patches and split sets read with their main archive
+- **Packages:** plays RAR 4 and 5 (solid, multi-part, multi-volume) and `.orgue`
+  in place; reads patches and split sets with their main archive
 - **Installer:** Open window with favourites, recent and installed organs;
   package installation with free space; component upgrades
 - **Samples:** WAV and WavPack at any rate; optional conversion to device rate
-- **Licensed sets:** loaded after licence confirmation
-- **Test organ:** audio and MIDI check before first install
+- **Licensed sets:** load once you confirm the licence
+- **Test organ:** checks audio and MIDI before the first install
 
 **Console**
 - **Artwork:** drawstops, keys, pedals, shoes, jamb pages; up to ten panels and several view sizes
 - **Switch network:** couplers, sub- and super-octaves, unison off, reversible
   pistons, crescendo and alternate ranks, all through set's own wiring
-- **Stop list:** grouped by division, for sets drawn across many jambs or shipped as text
-- **Windows:** any page in its own window, remembered per organ; Couplers, Tuner and Metronome windows
+- **Stop list:** stops by division, for sets with many jambs or a text-only console
+- **Windows:** any page in its own window, per organ; Couplers, Tuner and Metronome windows
 
 **Sound**
-- **Pipe model:** attack, crossfaded sustain loop, release chosen by key-hold time
-- **Wind model:** chests, bellows and valves solved as one system; pressure, pitch
-  and level following registration
+- **Pipe model:** attack, crossfaded sustain loop, release by key-hold time
+- **Wind model:** solves chests, bellows and valves as one system; pressure, pitch
+  and level follow the registration
 - **Tremulants:** per pipe and per chest
 - **Enclosures:** level and filter per box
 - **Voices:** Hermite interpolation; 725 voices a processor thread (at least
-  1,536); longest-fading releases stolen first
+  1,536); steals longest-fading releases first
 - **Vector engine:** AVX2, SSE2 or NEON, 3 to 5 times faster on 512 voices, on by default
 
 **Outputs and mixer**
-- **Outputs:** up to **64** outputs; ranks routed by division, by perspective or one by one
+- **Outputs:** up to **64**; routes ranks by division, by perspective or one by one
 - **Mixer:** fader, meter, mute and solo per division and output
 - **Tone:** Output EQ, Division EQ, crossover with typed frequencies (`80`, `1.2k`), speaker groups
 - **Rooms:** convolution reverb with an impulse response per output
 
 **Memory and loading**
 - **Sample formats:** 24-bit (bit-identical to the files), 20-bit or 16-bit;
-  stereo folded to mono on request
-- **Streaming:** release tails from disk through per-voice ring buffers;
-  first second or 25, 50 or 75% of each release kept in memory
-- **Partial loads:** stops, perspectives or single ranks left out, tremulant ranks with them
-- **Sample cache:** second load from one cache file
-- **Memory limit:** 80% of RAM by default; load stopped at the limit, with the setting to change
-- **Portable copy:** organ playable after removal of its installation files
+  folds stereo to mono on request
+- **Streaming:** streams release tails from disk through per-voice ring buffers;
+  keeps the first second or 25, 50 or 75% of each release in memory
+- **Partial loads:** leaves out stops, perspectives or single ranks, with their tremulant ranks
+- **Sample cache:** second load reads one cache file
+- **Memory limit:** 80% of RAM by default; load stops at the limit and names the setting to change
+- **Portable copy:** organ plays after you delete its installation files
 
 **Combinations and registration**
 - **Combinations:** generals in levels of 1 to 10, divisionals per manual,
   General Cancel, 999-frame sequencer, on any organ beside its own pistons
-- **Names:** named generals, divisionals and combination sets, saved per organ
-- **Crescendo:** **32** steps for organs lacking a staged crescendo
-- **Divisionals:** learned once, valid on every organ
+- **Names:** for generals, divisionals and combination sets, per organ
+- **Crescendo:** **32** steps for organs that lack a staged crescendo
+- **Divisionals:** learn once, play on every organ
 
 **Tuning**
 - **Temperaments:** organ's own, equal, Werckmeister III, Kirnberger III,
@@ -111,25 +111,25 @@ and JUCE, licensed GPL-3.0-only.
 - **Voicing:** level, tuning, EQ, pan and width per rank and per pipe, with A/B sets
 
 **MIDI and consoles**
-- **Inputs:** all at once, each mapped to a manual by channel; key range, transpose,
+- **Inputs:** all at once, each on a manual by channel; key range, transpose,
   velocity window, short octaves, debounce, split keyboards
 - **MIDI learn:** drawstops, pistons, shoes, pages, sequencer and transposer;
-  manual tabs learned in turn
-- **MIDI feedback:** lamps and displays fed back to the console;
+  learns a manual's tabs in turn
+- **MIDI feedback:** sends lamps and displays back to the console;
   jamb text over system exclusive; messages on organ load and unload
-- **Melody split:** top note of a chord as solo on its own manual
+- **Melody split:** plays the top note of a chord as solo on its own manual
 - **Virtual input:** on macOS and Linux
 
 **Recording and practice**
-- **Score player:** repeats, endings, D.C., D.S. and ornaments; jump marks; muted
-  staff for playing along; settings per score
-- **MIDI recording:** notes, stops and shoes, replayed through another registration
+- **Score player:** repeats, endings, D.C., D.S. and ornaments; jump marks; mutes
+  a staff for playing along; settings per score
+- **MIDI recording:** records notes, stops and shoes; replays them through another registration
 - **Audio recording:** alongside; metronome in the organ's own audio stream
 
 ## Limitations
 
-- **Encrypted samples:** `.hbw` and `.hbx` skipped, listed in the load report
-- **Divisional couplers:** GrandOrgue's skipped on import
+- **Encrypted samples:** Masterpiece skips `.hbw` and `.hbx` and lists them in the load report
+- **Divisional couplers:** the GrandOrgue import skips them
 
 ## Measured
 
