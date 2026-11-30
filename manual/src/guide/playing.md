@@ -254,7 +254,8 @@ for the pistons of a piece: one press, no looking.
   Combinations window **Frame 003 of 012**. The second number is the last frame
   that holds anything, or the current frame if that is higher. With no frame
   stored and none current the readouts read **No frames**; with stored frames
-  and none current the window shows **- of 012**.
+  and none current the top bar reads **Frame - / 012**, the large frame number
+  a dash, and the window **- of 012**.
 - Stepping forward stops at the last frame that holds anything, and stepping
   back stops at frame 000. It never wraps. The first step forward with no frame
   current goes to frame 000.

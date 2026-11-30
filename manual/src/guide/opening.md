@@ -102,6 +102,7 @@ For a layout that cannot be worked out from the path, the **Organ folder** row o
 - The organs folder: `Documents/Masterpiece/Organs` by default, on any drive. The first install asks where organs go before anything is written: **Organs folder: \<folder\> (\<free\> free)**, with **Install here** and **Choose a folder...**.
 - A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
 - At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
+- A package that brings no definition Masterpiece opens, such as an encrypted `.hbx` or sample packages for another organ: **Installed: \<package\>. No organ definition Masterpiece opens came with it.**
 - A package that is not an organ's: **This package cannot be installed: \<reason\>**, or **This package holds no organ to install.**
 
 **File > Uninstall organ...** lists what the organs folder holds (**Organs installed in the organs folder**), with the organs that need each package (**Needed by**), and removes what is ticked. The organ on the console is marked **On the console now**. The question **Remove N component(s), \<size\>, from \<folder\>? Removed files cannot be recovered.** comes first. Both items are absent on phones and tablets.

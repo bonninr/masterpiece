@@ -310,6 +310,10 @@ The wizard is a dialog of the standalone program. The plugins and the `--gui-onl
 
 To see the wizard again, close Masterpiece and remove or rename `settings.mpglobal`. The general settings start from their defaults at the next start.
 
+### MIDI keyboards after an upgrade
+
+Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and so on. From 0.10 a MIDI device plays a manual only once a channel is set for it. The first start after an upgrade, with a MIDI input open and no default channels set, shows a dialog titled **MIDI keyboards** once, with the single step **Keyboard channels**. Its boxes are filled in with the 0.9 channels. **Done** keeps them as the default channels of every organ with none of its own; **Not now** closes it with no change. The dialog does not return. The same choices are on **Settings > MIDI...**. The input `Midi Through` of Linux does not count as a keyboard.
+
 ### The first organ
 
 The first load of each organ opens **Organ settings** on the **Loading** tab before the samples are read, so the memory profile can be chosen. The organ's console is on screen in seconds, ahead of the samples, and the tab shows this organ's own stops with what each costs. Closing the window, with **Keep changes** or otherwise, starts the load. See [Opening an organ](opening.md) and [Memory, loading and streaming](memory.md).
