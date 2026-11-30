@@ -900,9 +900,15 @@ public:
       error_ = "its data does not decompress (damaged, or not all downloaded)";
       return false;
     }
+    inStep_ = true;
     return true;
   }
-  void skip() override {}
+  void skip() override {
+    // unarr decompresses a solid archive from its first file whenever a read
+    // follows a file left undecompressed. Once the stream is in step, passing
+    // a file decompresses it: each file costs its size once.
+    if (solid_ && inStep_ && !discard()) inStep_ = false;
+  }
   bool discard() override {
     // Each file of a non-solid archive starts afresh: the next header is
     // found without decompressing this one.
@@ -916,6 +922,7 @@ public:
       }
       left -= n;
     }
+    inStep_ = true;
     return true;
   }
   bool failed() const override { return ar_ == nullptr || !end_; }
@@ -926,6 +933,7 @@ private:
   ar_stream* stream_ = nullptr;
   ar_archive* ar_ = nullptr;
   bool solid_ = true;
+  bool inStep_ = false;  // solid stream decompressed up to the current file
   size_t size_ = 0;
   bool end_ = false;
   std::string error_;
