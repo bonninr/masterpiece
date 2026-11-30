@@ -3866,6 +3866,17 @@ void MasterpieceEditor::timerCallback() {
       live += ", " + TRANS("streamed releases fell behind %1x: turn off \"Stream releases from disk\" in Organ settings")
                          .replace("%1", juce::String(under));
   const auto now = juce::Time::getMillisecondCounter();
+  // A device's note that reached no manual, for eight seconds after the last
+  // one: a console nobody has set up is silent, and this says why.
+  {
+    const auto unplayed = proc_.lastUnplayedNote();
+    if (unplayed.count != unplayedSeen_) {
+      unplayedSeen_ = unplayed.count;
+      unplayedText_ = proc_.unplayedNoteText(unplayed);
+      unplayedUntil_ = now + 8000;
+    }
+    if (unplayedText_.isNotEmpty() && now < unplayedUntil_) live += "  |  " + unplayedText_;
+  }
   // The switch is on and the system said no: the log says so once, with its
   // answer, since the line written at the start only knew how it would ask.
   if (proc_.realtimeThreads() && !realtimeRefusalLogged_)

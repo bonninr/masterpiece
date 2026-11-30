@@ -3342,6 +3342,45 @@ public:
     proc.pushMidi(3, juce::MidiMessage::noteOff(2, 36));
     block({});
 
+    // The status line says so: a console that played on the organ's own
+    // channels up to 0.9 is silent until its channels are set. The device,
+    // its channel, and a count that moves with each such note.
+    {
+      const int keystation = proc.registerMidiDevice("Keystation 61");
+      const auto before = proc.lastUnplayedNote();
+      proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
+      for (int i = 0; i < 4; ++i) block({});
+      proc.pushMidi(keystation, juce::MidiMessage::noteOff(2, 36));
+      block({});
+      const auto after = proc.lastUnplayedNote();
+      MP_CHECK(after.count == before.count + 1 && after.deviceId == keystation && after.channel == 2,
+               "the note that played no manual is kept with its device and channel");
+      MP_CHECK(proc.unplayedNoteText(after) ==
+                   "Keystation 61 plays no manual on channel 2: set its channel in Settings > MIDI",
+               "and said with the device's name: " + proc.unplayedNoteText(after).toStdString());
+      // A note with no device, the on-screen keys, is not the console's.
+      juce::MidiBuffer screenOn, screenOff;
+      screenOn.addEvent(juce::MidiMessage::noteOn(9, 40, 0.8f), 0);
+      screenOff.addEvent(juce::MidiMessage::noteOff(9, 40), 0);
+      block(screenOn);
+      block(screenOff);
+      MP_CHECK(proc.lastUnplayedNote().count == after.count, "a note from no device is not counted");
+
+      // Channels set for the default console, as the keyboard step asked
+      // after an upgrade sets them, play the organ loaded now.
+      proc.setDefaultConsoleChannel(1, 2);  // the first manual's role, II here
+      proc.applyDefaultConsoleNow();
+      proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
+      for (int i = 0; i < 4; ++i) block({});
+      MP_CHECK(proc.voiceStats().activeVoices == 2,
+               "the device plays manual II once its channel is set, got " +
+                   std::to_string(proc.voiceStats().activeVoices) + " voices");
+      proc.pushMidi(keystation, juce::MidiMessage::noteOff(2, 36));
+      for (int i = 0; i < 400; ++i) block({});
+      proc.setDefaultConsoleChannel(1, 0);
+      proc.clearChannelAssignments();
+    }
+
     // And the same arriving from a device, the way a console delivers it,
     // once the player has chosen channel 2 for manual II: with no device
     // named, every device plays it.
@@ -17292,6 +17331,16 @@ public:
              "the pedal, set with no device, plays from either");
     MP_CHECK(proc.keyboardForChannel(2, one) == 0,
              "channel 2, the Great's own number, plays nothing from a device");
+
+    // An installation asked once for its keyboards' channels after an
+    // upgrade keeps that in the global file, and is not asked again.
+    proc.setConsoleAsked();
+    MP_CHECK(global.loadFileAsString().contains("consoleasked 1"), "the question asked is saved");
+    {
+      mp::MasterpieceProcessor fresh;
+      fresh.loadGlobalDefaults();
+      MP_CHECK(fresh.consoleAsked(), "and read back");
+    }
 
     proc.clearDefaultConsole();
     MP_CHECK(proc.defaultConsole().empty() && proc.defaultConsoleDevices().empty(),

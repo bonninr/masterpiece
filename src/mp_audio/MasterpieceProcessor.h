@@ -907,6 +907,18 @@ public:
   // saved for it starts from this; one with its own keeps them. Empty means
   // each organ uses its own default channels.
   const std::map<int, int>& defaultConsole() const { return defaultConsole_; }
+  // Whether the player has been asked for the default console's channels
+  // since a MIDI device plays only what is set for it (#942): an
+  // installation from before that never was, and its console went silent.
+  bool consoleAsked() const { return consoleAsked_; }
+  void setConsoleAsked() {
+    consoleAsked_ = true;
+    writeGlobalFile();
+  }
+  // The default console played by the organ loaded now, when it has no
+  // channels of its own: as a load does, so channels set while it plays
+  // need no reload. Nothing is saved for the organ.
+  void applyDefaultConsoleNow();
   // Takes the loaded organ's current assignment as the default, and saves it.
   void useChannelsAsDefaultConsole();
   void clearDefaultConsole();
@@ -1189,6 +1201,24 @@ public:
   // Fatar, channel 2", the device bound to it or that last played its
   // channel; "Great: channel 2" while no device has.
   juce::String keyboardSourceText(Id keyboardId) const;
+  // The last note from a MIDI device that reached no manual: no keyboard is
+  // set for its device and channel, here or in the default console (#942).
+  // Since 0.10 a device plays only what is set for it, and a console that
+  // played by the organ's own channels before is silent until it is set.
+  // `count` grows by one with each such note; 0 while none has come.
+  struct UnplayedNote {
+    int deviceId = 0;
+    int channel = 0;
+    uint32_t count = 0;
+  };
+  UnplayedNote lastUnplayedNote() const {
+    const uint32_t packed = unplayedNote_.load(std::memory_order_acquire);
+    return {static_cast<int>(packed >> 8), static_cast<int>(packed & 0xFF),
+            unplayedCount_.load(std::memory_order_acquire)};
+  }
+  // "Keystation 61 plays no manual on channel 3: set its channel in Settings
+  // > MIDI", for the status line.
+  juce::String unplayedNoteText(const UnplayedNote& note) const;
   bool showPlayedKeys() const { return showPlayedKeys_.load(std::memory_order_relaxed); }
   void setShowPlayedKeys(bool on) {
     showPlayedKeys_.store(on, std::memory_order_relaxed);
@@ -3128,6 +3158,7 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopSources_;
   bool stopSourcesEngaged(Id stopId) const;
   std::map<int, int> defaultConsole_;  // role -> channel
+  bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
   void applyDefaultConsole();
   // Switches that swap a stop's rank for its alternate and re-sound held
@@ -3720,6 +3751,8 @@ private:
   bool pistonsStayLit_ = false;
   std::atomic<bool> showPlayedKeys_{true};
   std::array<std::atomic<int>, 17> channelDevice_{};  // by channel 1..16, see lastDeviceOnChannel
+  std::atomic<uint32_t> unplayedNote_{0};   // device << 8 | channel, see lastUnplayedNote
+  std::atomic<uint32_t> unplayedCount_{0};
   std::atomic<bool> narrowStrips_{false};
   std::atomic<bool> smallPagesFill_{false};
   std::atomic<bool> rememberWindowPlaces_{true};

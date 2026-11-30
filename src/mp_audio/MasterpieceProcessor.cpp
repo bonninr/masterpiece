@@ -3753,6 +3753,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (bigFrameNumber_) text << "bigframenumber 1\n";
   if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)
     text << "midifeedbackvalues " << midiFeedbackOn_.load() << " " << midiFeedbackOff_.load() << "\n";
+  if (consoleAsked_) text << "consoleasked 1\n";
   for (const auto& [role, channel] : defaultConsole_) {
     text << "consolechannel " << role << " " << channel;
     // The device last: its name can hold spaces.
@@ -3924,6 +3925,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         if (device.isNotEmpty()) defaultConsoleDevice_[role] = device.toStdString();
         else defaultConsoleDevice_.erase(role);
       }
+    } else if (key == "consoleasked") {
+      consoleAsked_ = val.getIntValue() != 0;
     } else if (key == "language") {
       language_ = val.toLowerCase();
     } else if (key == "textsize") {
@@ -5105,6 +5108,14 @@ void MasterpieceProcessor::useChannelsAsDefaultConsole() {
   writeGlobalFile();
 }
 
+void MasterpieceProcessor::applyDefaultConsoleNow() {
+  const AudioLock audio(*this);
+  if (!midiMap_.keyboardBindings().empty()) return;
+  const bool dirty = midiMapDirty_.load(std::memory_order_acquire);
+  applyDefaultConsole();
+  midiMapDirty_.store(dirty, std::memory_order_release);
+}
+
 void MasterpieceProcessor::clearDefaultConsole() {
   defaultConsole_.clear();
   defaultConsoleDevice_.clear();
@@ -5519,6 +5530,15 @@ juce::String MasterpieceProcessor::keyboardSourceText(Id keyboardId) const {
   return TRANS("%1: channel %2").replace("%1", name).replace("%2", juce::String(channel));
 }
 
+juce::String MasterpieceProcessor::unplayedNoteText(const UnplayedNote& note) const {
+  if (note.count == 0) return {};
+  const auto dev = midiMap_.devices().displayName(note.deviceId);
+  const auto who = dev.empty() ? TRANS("A MIDI device") : juce::String::fromUTF8(dev.c_str());
+  return TRANS("%1 plays no manual on channel %2: set its channel in Settings > MIDI")
+      .replace("%1", who)
+      .replace("%2", juce::String(note.channel));
+}
+
 int MasterpieceProcessor::channelForKeyboard(Id keyboardId) const {
   // A drawn manual answers to the channel of the keyboard it stands for: the
   // player assigns channels to the keyboards they play, not to the pictures
@@ -5601,6 +5621,15 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
                                     ? " plays no manual: no keyboard is set for this device and channel"
                                       " in Settings > MIDI or Organ settings > MIDI"
                                     : " plays no manual: not set in Settings > MIDI, nor by the organ"));
+    // Said on the status line too: a console that played by the organ's own
+    // channels up to 0.9 is silent until its channels are set, and nothing
+    // on screen moved to say why.
+    if (noteDeviceId_ > 0 && noteDeviceId_ < (1 << 23) && channel >= 1 && channel <= 16 &&
+        !couplers_.inputKeyboards().empty()) {
+      unplayedNote_.store(static_cast<uint32_t>(noteDeviceId_) << 8 | static_cast<uint32_t>(channel),
+                          std::memory_order_release);
+      unplayedCount_.fetch_add(1, std::memory_order_acq_rel);
+    }
     return;
   }
   // A device's note moves through the manual's key map, as on the claimed

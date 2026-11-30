@@ -1,0 +1,6 @@
+"%1 plays no manual on channel %2: set its channel in Settings > MIDI" = "%1 nie gra na żadnym manuale na kanale %2: ustaw jego kanał w Ustawienia > MIDI"
+"A MIDI device" = "Urządzenie MIDI"
+"Keyboard channels" = "Kanały klawiatur"
+"A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and so on, as filled in below.\n\nDone keeps these channels for every organ without its own. Also in Settings > MIDI." = "Urządzenie MIDI gra na manuale dopiero, gdy ma ustawiony kanał. Do wersji 0.9 każda klawiatura grała na własnym kanale organów: pedał na 1, pierwszy manuał na 2 i tak dalej, jak wpisano poniżej.\n\nGotowe zachowuje te kanały dla organów bez własnych. Także w Ustawienia > MIDI."
+"Not now" = "Nie teraz"
+"MIDI keyboards" = "Klawiatury MIDI"

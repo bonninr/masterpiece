@@ -1,0 +1,6 @@
+"%1 plays no manual on channel %2: set its channel in Settings > MIDI" = "%1 nehraje na kanálu %2 žádný manuál: nastavte jeho kanál v Nastavení > MIDI"
+"A MIDI device" = "Zařízení MIDI"
+"Keyboard channels" = "Kanály klaviatur"
+"A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and so on, as filled in below.\n\nDone keeps these channels for every organ without its own. Also in Settings > MIDI." = "Zařízení MIDI hraje na manuál, až když je pro něj nastaven kanál. Do verze 0.9 hrála každá klaviatura na vlastním kanálu varhan: pedál na 1, první manuál na 2 a tak dále, jak je vyplněno níže.\n\nHotovo tyto kanály zachová pro všechny varhany bez vlastních. Také v Nastavení > MIDI."
+"Not now" = "Teď ne"
+"MIDI keyboards" = "Klaviatury MIDI"
