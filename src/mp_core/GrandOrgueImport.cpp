@@ -1453,6 +1453,11 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         const bool on = src != switchRows.end() &&
                         std::string(src->second.child("DefaultToEngaged").text().get()) == "Y";
         emitSwitch(id, "__mirror of " + std::to_string(switchId), on);
+        // A piston's second drawing springs back as the piston does: latched,
+        // Begard's "Appel d'anches" on a jamb stayed in after one press and
+        // held the console's piston in with it, so it recalled no more.
+        if (src != switchRows.end() && std::string(src->second.child("Latching").text().get()) == "N")
+          Emitter::yn(switchRows[id], "Latching", false);
         link(switchId, id, 0, true);
         link(id, switchId, 0, true);
         if (const auto rev = reversibleTarget.find(switchId); rev != reversibleTarget.end()) {

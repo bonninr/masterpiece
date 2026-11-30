@@ -500,6 +500,52 @@ public:
 };
 static ApiHelperSwitchesTest g_apiHelperSwitches;
 
+// A general drawn on the console and again on a panel: the second drawing
+// springs back as the piston does. Latched, Begard's "Appel d'anches" on its
+// jamb stayed in after one press, and the console's piston with it.
+class GoPistonMirrorTest final : public mp::test::Test {
+public:
+  GoPistonMirrorTest() : Test("functional.grandorgue.piston-mirror-springs-back", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=Mirrors\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfWindchestGroups=1\r\nNumberOfGenerals=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Displayed=Y\r\n"
+        "[General001]\r\nName=Appel\r\nDisplayed=Y\r\nProtected=Y\r\nNumberOfStops=1\r\nStopManual001=1\r\n"
+        "StopNumber001=1\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\nNumberOfGenerals=1\r\nGeneral001=001\r\n"
+        "[Panel001General001]\r\nPositionX=10\r\nPositionY=10\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-piston-mirror");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("mirrors.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const auto& model = proc.organModel();
+      int pistons = 0, latched = 0;
+      for (const auto& [id, sw] : model.switches)
+        if (id == 10001 || sw.name == "__mirror of 10001") {
+          ++pistons;
+          if (sw.latching) ++latched;
+        }
+      MP_CHECK(pistons == 2, "the piston is drawn twice, got " + std::to_string(pistons));
+      MP_CHECK(latched == 0, "neither drawing latches, " + std::to_string(latched) + " did");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoPistonMirrorTest g_goPistonMirror;
+
 // A switch every stop waits on is nobody's knob. Alessandria gates each stop
 // on its drawstop and the Blower, which is drawn on the simple jambs, and its
 // Tuba, which has no drawstop, on a hidden switch and the Blower. The stop
