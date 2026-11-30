@@ -74,7 +74,7 @@ and JUCE, licensed GPL-3.0-only.
 - **Pipe model:** attack, crossfaded sustain loop, release by key-hold time
 - **Wind model:** solves chests, bellows and valves as one system; pressure, pitch
   and level follow the registration
-- **Tremulants:** per pipe and per chest
+- **Tremulants:** recorded waveforms; rate and depth drift; per pipe and per chest
 - **Enclosures:** level and filter per box
 - **Voices:** Hermite interpolation; 725 voices a processor thread (at least
   1,536); steals longest-fading releases first
