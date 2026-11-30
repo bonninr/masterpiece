@@ -1,8 +1,9 @@
 <p align="center">
-  <img width="500" alt="Masterpiece, virtual pipe organ" src="screenshots/logo.png" />
+  <img width="800" alt="Jehmlich Organ Composit in Masterpiece" src="manual/src/images/console-composite.jpg" />
 </p>
+<p align="center"><sub><a href="https://hauptwerk-augustine.info/Jehmlich_composite.php">Jehmlich Organ Composit</a>, Augustine's Virtual Organs (<a href="https://hauptwerk-augustine.info/Completely_free_samples.php">free samples</a>)</sub></p>
 
-### Pipe organ sample player for Hauptwerk-format and GrandOrgue sample sets.
+### High-performance pipe organ sampler for Hauptwerk, GrandOrgue and jOrgan sample sets.
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/openpipesorg)
 
@@ -36,81 +37,93 @@ the plugins have archives of their own for Windows, macOS and Linux. The
 
 ---
 
-Masterpiece plays sampled pipe organs. It reads Hauptwerk-format sample sets
-and GrandOrgue organs, draws each instrument's own console, and plays it from
-the mouse, a MIDI keyboard or a full console. It is an independent
-implementation in C++20 and JUCE, licensed GPL-3.0-only.
+Masterpiece plays sampled pipe organs from Hauptwerk, GrandOrgue and jOrgan
+sample sets. It draws each instrument's own console and plays it from the
+mouse, a MIDI keyboard or a full console. Independent implementation in C++20
+and JUCE, licensed GPL-3.0-only.
 
-- Standalone application, VST3 and LV2 plugins, and an Audio Unit on macOS
-- Windows, macOS (Apple silicon and Intel), Linux, Raspberry Pi (64- and 32-bit),
-  Android and iPhone/iPad
-- Tested with more than 100 published sample sets, from a 9-register Flentrop
-  to Nancy's 65 stops on four manuals
+- **Formats:** standalone application, VST3 and LV2 plugins, Audio Unit on macOS
+- **Systems:** Windows, macOS (Apple silicon and Intel), Linux, Raspberry Pi
+  (64- and 32-bit), Android, iPhone and iPad
+- **Tested sets:** more than 100 published sample sets, from a 9-register
+  Flentrop to Nancy's 65 stops on four manuals; **55** jOrgan dispositions
 
 ## Features
 
 **Sample sets**
-- Hauptwerk-format definitions, full and compact, read directly
-- GrandOrgue `.organ` definitions, converted as they load, console included
-- Sets played straight from their packages: RAR 4 and 5 (solid, multi-part,
-  multi-volume) and GrandOrgue `.orgue`
-- WAV and WavPack samples, any rate; optional conversion to the device rate on load
-- Sets that require a publisher's licence load once you confirm you hold it
+- **Hauptwerk definitions:** full and compact, read directly
+- **GrandOrgue organs:** `.organ` definitions converted on load, console included;
+  MIDI mappings, pistons and voicing read from GrandOrgue's settings file
+- **jOrgan organs:** `.disposition` files with SoundFonts (`.sf2`, `.sfArk`) and skins
+- **Packages:** RAR 4 and 5 (solid, multi-part, multi-volume) and `.orgue` played
+  in place; patches and split sets read with their main archive
+- **Installer:** Open window with favourites, recent and installed organs;
+  package installation with free space; component upgrades
+- **Samples:** WAV and WavPack at any rate; optional conversion to the device rate
+- **Licensed sets:** loaded once the licence is confirmed
+- **Test Sound organ:** audio and MIDI check before a first install
 
 **Console**
-- The set's own artwork: drawstops, keys, pedals, shoes, jamb pages, several
-  console sizes where a set ships them
-- Couplers, sub- and super-octaves, unison off, reversible pistons, crescendo
-  and alternate ranks, all through the set's own switch network
-- A stop list grouped by division, for sets drawn across many jambs or shipped as text only
-- Any page in its own window, remembered per organ
+- **Set artwork:** drawstops, keys, pedals, shoes, jamb pages; up to ten panels and several view sizes
+- **Switch network:** couplers, sub- and super-octaves, unison off, reversible
+  pistons, crescendo and alternate ranks, all through the set's own wiring
+- **Stop list:** grouped by division, for sets drawn across many jambs or shipped as text
+- **Windows:** any page in its own window, remembered per organ; Couplers, Tuner and Metronome windows
 
 **Sound**
-- Attack, crossfaded sustain loop, and a release chosen by how long the key was
-  held, with a crossfade into it
-- Wind model: chests, bellows and valves solved as a system; a full registration
-  lowers the pressure, and pitch and level follow it
-- Tremulants per pipe and per chest; enclosures with level and filter per box
-- Hermite interpolation; 725 voices a processor thread (at least 1,536), stealing the longest-fading releases first
-- Vectorized engine, AVX2, SSE2 or NEON, 3 to 5 times faster on 512 voices,
-  on by default
+- **Pipe model:** attack, crossfaded sustain loop, release chosen by key-hold time
+- **Wind model:** chests, bellows and valves solved as one system; pressure, pitch
+  and level following the registration
+- **Tremulants and enclosures:** per pipe and per chest; level and filter per box
+- **Voices:** Hermite interpolation; 725 voices a processor thread (at least
+  1,536); longest-fading releases stolen first
+- **Vector engine:** AVX2, SSE2 or NEON, 3 to 5 times faster on 512 voices, on by default
+
+**Outputs and mixer**
+- **Channels:** up to **64** outputs; ranks routed by division, by perspective or one by one
+- **Mixer:** fader, meter, mute and solo per division and output
+- **Tone:** Output EQ, Division EQ, crossover with typed frequencies (`80`, `1.2k`), speaker groups
+- **Rooms:** convolution reverb with an impulse response per output
 
 **Memory and loading**
-- 24-bit resident (bit-identical to the files), 20-bit or 16-bit; stereo can be
-  folded to mono
-- Release tails streamed from disk through per-voice ring buffers; keep the
-  first second or 25, 50 or 75% of each release in memory
-- Leave out stops, perspectives or single ranks; left-out stops take their
-  tremulant ranks with them
-- Decoded sample cache: a second load reads one cache file
-- A memory limit, 80% of RAM by default; a load that reaches it stops and says what to change
-- Optionally keep an organ playable after its installation files are removed
+- **Resident formats:** 24-bit (bit-identical to the files), 20-bit or 16-bit;
+  stereo folded to mono on request
+- **Release streaming:** tails from disk through per-voice ring buffers; the
+  first second or 25, 50 or 75% of each release kept in memory
+- **Partial loads:** stops, perspectives or single ranks left out, tremulant ranks with them
+- **Sample cache:** a second load reads one cache file
+- **Memory limit:** 80% of RAM by default; a load that reaches it stops and names the setting to change
+- **Portable copy:** an organ kept playable after its installation files are removed
 
 **Combinations and registration**
-- Player's own generals (up to 100), divisionals per manual, general cancel,
-  and a 999-frame stepper, on any organ, beside the organ's own pistons
-- Named combination sets, saved per organ
-- Optional: Set turns off after storing a piston with the mouse
+- **Player's combinations:** generals in levels of 1 to 10, divisionals per manual,
+  General Cancel, a 999-frame sequencer, on any organ beside its own pistons
+- **Names:** named generals, divisionals and combination sets, saved per organ
+- **Player's crescendo:** **32** steps for organs lacking a staged crescendo
+- **Divisional pistons per manual:** learned once, valid on every organ
 
 **Tuning**
-- The organ's temperament, equal, or Werckmeister III, Kirnberger III,
+- **Temperaments:** the organ's own, equal, Werckmeister III, Kirnberger III,
   Vallotti, Young II, quarter-comma meantone, Pythagorean, Silbermann
   sixth-comma; Scala `.scl` files
-- Pitch in Hz (415, 440, 442 one click away); transposer ±12 semitones
-- Voicing: level and tuning per rank and per pipe, with A/B sets to compare
+- **Pitch:** in Hz (415, 440, 442 one click away); transposer ±12 semitones
+- **Voicing:** level, tuning, EQ, pan and width per rank and per pipe, with A/B sets
 
 **MIDI and consoles**
-- All inputs at once, each mapped to a manual by channel; key range, transpose,
+- **Inputs:** all at once, each mapped to a manual by channel; key range, transpose,
   velocity window, short octaves, debounce, split keyboards
-- MIDI learn for drawstops, pistons, shoes, pages, stepper and transposer;
-  MIDI out lights a console's drawstops
-- Jamb text displays over system exclusive
-- A virtual MIDI input on macOS and Linux
+- **MIDI learn:** drawstops, pistons, shoes, pages, sequencer and transposer;
+  a manual's tabs learned in turn
+- **MIDI outputs and console profiles:** lamps and displays fed back to the console;
+  jamb text over system exclusive; messages on organ load and unload
+- **Split-keyboard melody:** top note of a chord as a solo on its own manual
+- **Virtual input:** on macOS and Linux
 
 **Recording and practice**
-- MIDI recording of notes, stops and shoes, replayable through another registration
-- Audio recording alongside; metronome in the organ's own audio stream
-- Convolution reverb for sets recorded dry
+- **Score player:** repeats, endings, D.C., D.S. and ornaments; jump marks; a muted
+  staff to play yourself; settings per score
+- **MIDI recording:** notes, stops and shoes, replayed through another registration
+- **Audio recording:** alongside; metronome in the organ's own audio stream
 
 ## Limitations
 
