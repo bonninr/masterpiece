@@ -53,6 +53,7 @@
 #include <clocale>
 #include <ctime>
 #include <thread>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -15765,6 +15766,59 @@ public:
       MP_CHECK(withRear.size() == 4 && withRear.count("rear") && withRear.at("rear").size() == 5,
                "a Rear recorded for one division is a perspective of its own, got " +
                    std::to_string(withRear.size()));
+    }
+
+    // Sherborne (#1304): three mix sliders over the open divisions, and the
+    // Swell's ranks on a slider of their own per position, the mix through
+    // the swell box, under a tenth of the ranks each. The names carry their
+    // number, and "Main" names no position.
+    {
+      mp::OrganModel sm;
+      const char* positions[] = {"Close", "Main", "Surround"};
+      mp::Id next = 1;
+      auto rank = [&](int pos, const std::string& name, mp::Id control, mp::Stop& stop) {
+        mp::Rank r;
+        r.rankId = next++;
+        char number[8];
+        std::snprintf(number, sizeof number, "%03d. ", static_cast<int>(r.rankId));
+        r.name = number + std::string(positions[pos]) + ": " + name;
+        mp::Pipe pipe;
+        pipe.layers.emplace_back();
+        pipe.layers.back().ampScalingControlId = control;
+        r.pipes.push_back(pipe);
+        sm.ranks[r.rankId] = r;
+        mp::StopRankEntry e;
+        e.rankId = r.rankId;
+        stop.ranks.push_back(e);
+      };
+      for (int st = 0; st < 30; ++st) {
+        mp::Stop stop;
+        stop.stopId = st + 1;
+        const bool swell = st >= 26;
+        for (int p = 0; p < 3; ++p)
+          rank(p, (swell ? "Sw. Stop " : "Gt. Stop ") + std::to_string(st),
+               swell ? 930012 + p * 2 : 80002 + p, stop);
+        sm.stops[stop.stopId] = stop;
+      }
+      sm.continuousControls[80002].name = "Close Mix";
+      sm.continuousControls[80003].name = "Main Mix";
+      sm.continuousControls[80004].name = "Surround Mix";
+      const auto groups = mp::perspectivesOf(sm);
+      MP_CHECK(groups.size() == 3 && groups.count("close mix") && groups.count("main mix") &&
+                   groups.count("surround mix"),
+               "the three mix sliders keep their names, got " + std::to_string(groups.size()));
+      bool swellPlaced = groups.size() == 3;
+      for (const auto& [name, ranks] : groups) {
+        swellPlaced = swellPlaced && ranks.size() == 30;
+        for (mp::Id r : ranks) {
+          const std::string& rn = sm.ranks.at(r).name;
+          const std::string want = name.substr(0, name.find(' '));
+          std::string pos = rn.substr(5, rn.find(':') - 5);
+          for (char& c : pos) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          swellPlaced = swellPlaced && pos == want;
+        }
+      }
+      MP_CHECK(swellPlaced, "each Swell rank goes with its own position's mix");
     }
   }
 };
