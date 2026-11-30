@@ -61,7 +61,7 @@ and JUCE, licensed GPL-3.0-only.
   package installation with free space; component upgrades
 - **Samples:** WAV and WavPack at any rate; optional conversion to device rate
 - **Licensed sets:** load once you confirm the licence
-- **Test organ:** checks audio and MIDI before the first install
+- **Test organ:** simple synthetic organ, generated automatically, for audio and MIDI tests
 
 **Console**
 - **Artwork:** drawstops, keys, pedals, shoes, jamb pages; up to ten panels and several view sizes
