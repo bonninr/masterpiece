@@ -16,7 +16,7 @@ on:
   # Tags are built by release.yml. A build of dev is published as the rolling
   # prerelease by dev-latest.yml. A branch named preview/<name> is a test
   # build for players: it is built on each push and published as the
-  # prerelease 0.10.0-<name> by the preview job at the end.
+  # prerelease 0.11.0-<name> by the preview job at the end.
   push:
     branches: [main, dev, 'preview/**']
     paths-ignore:
@@ -1038,7 +1038,7 @@ jobs:
 
   # A preview branch's builds, at addresses that never change, as dev's are
   # in dev-latest.yml: preview/audio-routing becomes the prerelease
-  # 0.10.0-audio-routing, its files replaced on each push. Testers download
+  # 0.11.0-audio-routing, its files replaced on each push. Testers download
   # without signing in. A prerelease is never the latest release, so the
   # site and the update check stay on the tagged release.
   preview:
@@ -1057,7 +1057,7 @@ jobs:
 
       - name: Package
         run: |
-          TAG="0.10.0-${GITHUB_REF_NAME#preview/}"
+          TAG="0.11.0-${GITHUB_REF_NAME#preview/}"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           mkdir -p dist
           for d in artifacts/*/; do
