@@ -96,7 +96,9 @@ private:
   // The filter: rows whose name holds the text stay, the rest are hidden.
   bool shown(const juce::String& name) const;
   void applyFilter();
-  void setShownRanks(bool load);
+  // The ranks in the filtered list are loaded or left out; with onlyThese,
+  // every rank the filter hides is left out as well (#1207).
+  void setShownRanks(bool load, bool onlyThese = false);
   std::set<Id> ranksOut() const;
   void refreshFigures();
   void startEstimate();
@@ -117,7 +119,8 @@ private:
   std::vector<RankRow> ranks_;
   std::unique_ptr<juce::Label> ranksHeading_;
   juce::TextEditor filter_;
-  juce::TextButton loadShown_{TRANS("Load shown ranks")}, leaveShown_{TRANS("Leave out shown ranks")};
+  juce::TextButton onlyShown_{TRANS("Load only shown ranks")}, loadShown_{TRANS("Load shown ranks")},
+      leaveShown_{TRANS("Leave out shown ranks")};
   std::set<std::string> perspectivesOut() const;
 
   // About stops only: perspectives and ranks keep their own choices (#53).
@@ -137,12 +140,14 @@ private:
 // player's as they typed it.
 juce::String voicingEqPresetName(const VoicingEqPreset& p);
 
-// The organ's voicing EQ: ten octave bands and an output gain, off by
-// default, applied as the sliders move and saved with the organ. Above them,
-// the presets: the program's ten and the player's own.
+// The organ's voicing EQ: ten bands and an output gain, off by default,
+// applied as the sliders move and saved with the organ. Over each band's fader
+// two small knobs, its frequency and its width. Above them, the presets: the
+// program's ten and the player's own.
 class VoicingEqPanel : public juce::Component, private juce::Timer {
 public:
   explicit VoicingEqPanel(MasterpieceProcessor& p);
+  ~VoicingEqPanel() override;
   void resized() override;
   void paint(juce::Graphics& g) override;
 
@@ -165,10 +170,18 @@ private:
   juce::TextButton savePreset_{TRANS("Save as preset...")}, updatePreset_{TRANS("Update")},
       renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")};
   std::array<juce::Slider, VoicingEqSettings::kBands> bands_;
-  std::array<juce::Label, VoicingEqSettings::kBands> bandNames_;
+  // Each band's frequency and width, as small knobs over its fader.
+  std::array<juce::Slider, VoicingEqSettings::kBands> hz_, q_;
+  // The EQ the sliders and knobs show now.
+  VoicingEqSettings shown() const;
   juce::Slider gain_;
   juce::Label gainName_;
   juce::Rectangle<int> curveArea_;
+  // The live spectrum drawn under the curve, in dBFS per FFT bin, falling
+  // back slowly from its peaks. The tap is open while the tab is on screen.
+  void followSpectrum();
+  std::vector<float> spectrum_;
+  bool tapOpen_ = false;
   // The attack's emphasis: how much louder, or softer, each pipe begins,
   // and over how long it comes to its own level.
   juce::Label attackName_, attackOver_;
@@ -185,6 +198,9 @@ public:
   ~OrganSettingsWindow() override;
   void resized() override;
   void paint(juce::Graphics& g) override;
+  // Organ > Reverb opens the window on its tab.
+  void showTab(const juce::String& name);
+  juce::String currentTab() const { return tabs_.getCurrentTabName(); }
 
   // Run once the window has closed, on the message thread: an organ's first
   // load waits here for these choices.
@@ -199,6 +215,8 @@ private:
   void reloadOnClose();
   std::function<void()> reload_;
   bool reloadOnClose_ = false;
+  // Eight names in 780 pixels: each word kept whole, as in Settings.
+  TabNamesLook tabNamesLook_;
   juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
   EnginePanel engine_;
   // Tall enough for every row, the buttons and the whole note above them
@@ -214,6 +232,10 @@ private:
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first
   VoicingEqPanel eq_;
+  // The room: saved with this organ, so it is here with the rest of it
+  // (#637). Its combination sets are in the Combinations window (#853).
+  ReverbPanel reverb_;
+  std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 
 }  // namespace mp::ui

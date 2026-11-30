@@ -41,26 +41,8 @@ public:
     g.setColour(juce::Colour(0xffdfe6f0));
     g.setFont(13.0f);
 
-    const auto& b = list[static_cast<size_t>(row)];
-    juce::String text;
-    text << (b.deviceId == 0 ? juce::String(TRANS("Any device"))
-                             : juce::String(proc_.midiDevices().displayName(b.deviceId)));
-    text << "  "
-         << TRANS("ch %1").replace("%1", b.channel == 0 ? juce::String(TRANS("any"))
-                                                        : juce::String(b.channel));
-    text << "  "
-         << TRANS("keys %1 to %2")
-                .replace("%1", noteName(b.lowKey))
-                .replace("%2", noteName(b.highKey));
-    if (b.transpose != 0)
-      text << "  "
-           << TRANS("transposed %1")
-                  .replace("%1", juce::String(b.transpose > 0 ? "+" : "") + juce::String(b.transpose));
-    if (b.ignoreVelocity) text << "  " << TRANS("no velocity");
-    if (b.shortOctave) text << "  " << TRANS("short octave");
-    if (b.debounceMs > 0)
-      text << "  " << TRANS("debounce %1 ms").replace("%1", juce::String(b.debounceMs));
-    g.drawText(text, 6, 0, w - 12, h, juce::Justification::centredLeft, true);
+    g.drawText(ManualDialog::describeKeys(proc_, list[static_cast<size_t>(row)]), 6, 0, w - 12, h,
+               juce::Justification::centredLeft, true);
   }
 
   // Only the bindings for this manual, and their indices in the full list.
@@ -76,7 +58,91 @@ private:
   Id keyboardId_;
 };
 
+// A piston's row, the same in the Controls tab and in Organ settings.
+juce::String pistonText(const MidiBinding& b, const juce::String& manual, int channel) {
+  return MidiEventDialog::describeBinding(b) + "  " +
+         TRANS("brings the %1 to the keyboard on channel %2")
+             .replace("%1", manual)
+             .replace("%2", juce::String(channel));
+}
+
 } // namespace
+
+juce::String ManualDialog::describeKeys(const MasterpieceProcessor& p, const MidiMap::KeyboardBinding& b) {
+  juce::String text;
+  text << (b.deviceId == 0 ? juce::String(TRANS("Any device"))
+                           : juce::String(p.midiDevices().displayName(b.deviceId)));
+  text << "  "
+       << TRANS("ch %1").replace("%1", b.channel == 0 ? juce::String(TRANS("any"))
+                                                      : juce::String(b.channel));
+  text << "  "
+       << TRANS("keys %1 to %2")
+              .replace("%1", noteName(b.lowKey))
+              .replace("%2", noteName(b.highKey));
+  if (b.transpose != 0)
+    text << "  "
+         << TRANS("transposed %1")
+                .replace("%1", juce::String(b.transpose > 0 ? "+" : "") + juce::String(b.transpose));
+  if (b.ignoreVelocity) text << "  " << TRANS("no velocity");
+  if (b.shortOctave) text << "  " << TRANS("short octave");
+  if (b.debounceMs > 0)
+    text << "  " << TRANS("debounce %1 ms").replace("%1", juce::String(b.debounceMs));
+  return text;
+}
+
+juce::StringArray ManualDialog::describeManual(const MasterpieceProcessor& p, Id keyboardId) {
+  juce::StringArray lines;
+  for (const auto& b : p.midiMap().keyboardBindings())
+    if (b.keyboardId == keyboardId) lines.add(describeKeys(p, b));
+  // No row of the player's: in a plugin the host's MIDI plays it on the
+  // organ's own channel; in the program no MIDI device does (#942).
+  if (lines.isEmpty())
+    lines.add(p.inPlugin()
+                  ? TRANS("Default (channel %1)").replace("%1", juce::String(p.channelForKeyboard(keyboardId)))
+                  : TRANS("No MIDI device plays it"));
+  return lines;
+}
+
+namespace {
+constexpr int kAbsentDeviceItem = 1000;
+}
+
+void ManualDialog::fillDeviceBox(juce::ComboBox& box, const MasterpieceProcessor& p, const std::string& selected) {
+  box.clear(juce::dontSendNotification);
+  box.addItem(TRANS("Any device"), 1);
+  const auto& names = p.midiDevices().names();
+  int chosen = 1;
+  for (size_t i = 0; i < names.size(); ++i) {
+    const int id = static_cast<int>(i) + 2;
+    box.addItem(juce::String(p.midiDevices().displayName(static_cast<int>(i) + 1)), id);
+    if (names[i] == selected) chosen = id;
+  }
+  box.getProperties().remove("absent");
+  if (!selected.empty() && chosen == 1) {
+    box.addItem(TRANS("%1 (not connected)").replace("%1", juce::String(selected)), kAbsentDeviceItem);
+    box.getProperties().set("absent", juce::String(selected));
+    chosen = kAbsentDeviceItem;
+  }
+  box.setSelectedId(chosen, juce::dontSendNotification);
+}
+
+std::string ManualDialog::deviceInBox(const juce::ComboBox& box, const MasterpieceProcessor& p) {
+  const int id = box.getSelectedId();
+  if (id == kAbsentDeviceItem) return box.getProperties()["absent"].toString().toStdString();
+  const auto& names = p.midiDevices().names();
+  const int i = id - 2;
+  return i >= 0 && i < static_cast<int>(names.size()) ? names[static_cast<size_t>(i)] : std::string();
+}
+
+juce::StringArray ManualDialog::describePistons(const MasterpieceProcessor& p, Id keyboardId) {
+  juce::StringArray lines;
+  const juce::String manual(p.keyboardName(keyboardId));
+  for (int ch = 1; ch <= 16; ++ch)
+    for (const MidiBinding* b : p.midiMap().bindingsFor(MidiTargetKind::RouteKeyboard,
+                                                        routeKeyboardTarget(keyboardId, ch)))
+      lines.add(pistonText(*b, manual, ch));
+  return lines;
+}
 
 ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
     : proc_(p), keyboardId_(keyboardId) {
@@ -89,6 +155,10 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
   list_.setModel(model_.get());
   list_.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff141820));
   list_.setRowHeight(22);
+  addChildComponent(empty_);
+  empty_.setInterceptsMouseClicks(false, false);
+  empty_.setColour(juce::Label::textColourId, juce::Colour(0xff8b93a3));
+  empty_.setJustificationType(juce::Justification::topLeft);
 
   addAndMakeVisible(add_);
   add_.onClick = [this] { addBinding(); };
@@ -101,9 +171,11 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
     const int row = selected();
     if (row < 0 || row >= static_cast<int>(mine.size())) return;
     proc_.keepRouting();
-    proc_.midiMap().removeKeyboardBindingsFor(keyboardId_);
-    for (int i = 0; i < static_cast<int>(mine.size()); ++i)
-      if (i != row) proc_.midiMap().addKeyboardBinding(mine[static_cast<size_t>(i)]);
+    proc_.editMidiMap([&](MidiMap& map) {
+      map.removeKeyboardBindingsFor(keyboardId_);
+      for (int i = 0; i < static_cast<int>(mine.size()); ++i)
+        if (i != row) map.addKeyboardBinding(mine[static_cast<size_t>(i)]);
+    });
     proc_.saveMidiMap();
     rebuildList();
   };
@@ -114,7 +186,13 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
     // Learning a manual is two presses: the ends of the range. Anything in
     // between follows, and the transpose is worked out from where the organ's
     // own compass starts.
-    proc_.beginKeyboardLearn(keyboardId_);
+    // The selected row is the one filled. Pressed again while its learn
+    // waits, the button ends it.
+    if (proc_.keyboardLearning() == keyboardId_)
+      proc_.cancelKeyboardLearn();
+    else
+      proc_.beginKeyboardLearn(keyboardId_, selected());
+    timerCallback();
   };
 
   addAndMakeVisible(deviceLabel_);
@@ -185,7 +263,12 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
   startTimerHz(4);
 }
 
-ManualDialog::~ManualDialog() { stopTimer(); }
+ManualDialog::~ManualDialog() {
+  stopTimer();
+  // The learn is this window's: closed while it waits, it ends. Left waiting,
+  // the next two keys played anywhere became this manual's key range.
+  if (proc_.keyboardLearning() == keyboardId_) proc_.cancelKeyboardLearn();
+}
 
 int ManualDialog::selected() const { return list_.getSelectedRow(); }
 
@@ -208,7 +291,7 @@ void ManualDialog::addBinding() {
     b.highKey = it->second.firstMidiNote + it->second.numKeys - 1;
   }
   proc_.keepRouting();
-  proc_.midiMap().addKeyboardBinding(b);
+  proc_.editMidiMap([&](MidiMap& map) { map.addKeyboardBinding(b); });
   proc_.saveMidiMap();
   list_.updateContent();
   list_.selectRow(model_->getNumRows() - 1);
@@ -235,17 +318,34 @@ void ManualDialog::applyEdits() {
   b.debounceMs = static_cast<int>(debounce_.getValue());
 
   proc_.keepRouting();
-  proc_.midiMap().removeKeyboardBindingsFor(keyboardId_);
-  for (const auto& x : mine) proc_.midiMap().addKeyboardBinding(x);
+  proc_.editMidiMap([&](MidiMap& map) {
+    map.removeKeyboardBindingsFor(keyboardId_);
+    for (const auto& x : mine) map.addKeyboardBinding(x);
+  });
   proc_.saveMidiMap();
   list_.repaint();
 }
 
 void ManualDialog::timerCallback() {
+  // A learn ends on the MIDI side: the list shows its row as soon as it has.
+  const bool learning = proc_.keyboardLearning() == keyboardId_;
+  if (learning_ && !learning) {
+    const int row = selected();
+    list_.updateContent();
+    list_.selectRow(row >= 0 && row < model_->getNumRows() ? row : model_->getNumRows() - 1);
+    list_.repaint();
+  }
+  learning_ = learning;
+
   auto* bl = static_cast<BindingList*>(model_.get());
   const auto mine = bl->rows();
   const int row = selected();
   const bool has = row >= 0 && row < static_cast<int>(mine.size());
+  empty_.setVisible(mine.empty());
+  if (mine.empty()) {
+    const auto text = describeManual(proc_, keyboardId_)[0];
+    if (empty_.getText() != text) empty_.setText(text, juce::dontSendNotification);
+  }
 
   const std::initializer_list<juce::Component*> editable{
       &device_,   &channel_,   &lowKey_,      &highKey_,    &transpose_,
@@ -288,6 +388,7 @@ void ManualDialog::resized() {
 
   auto listArea = r.removeFromTop(110);
   list_.setBounds(listArea);
+  empty_.setBounds(listArea.reduced(2));
   r.removeFromTop(6);
   auto buttons = r.removeFromTop(kRow);
   add_.setBounds(buttons.removeFromLeft(80));
@@ -339,14 +440,16 @@ public:
       : proc_(p), keyboardId_(keyboardId),
         manual_(juce::String(p.keyboardName(keyboardId))) {
     addAndMakeVisible(title_);
-    title_.setText(TRANS("Pistons that bring the %1 to one of your keyboards").replace("%1", manual_),
+    title_.setText(TRANS("Controls that bring the %1 to one of your keyboards").replace("%1", manual_),
                    juce::dontSendNotification);
     title_.setFont(juce::FontOptions(16.0f));
     title_.setColour(juce::Label::textColourId, juce::Colour(0xffdfe6f0));
 
     addAndMakeVisible(list_);
-    list_.setColour(juce::Label::textColourId, juce::Colour(0xffdfe6f0));
-    list_.setJustificationType(juce::Justification::topLeft);
+    addAndMakeVisible(empty_);
+    empty_.setColour(juce::Label::textColourId, juce::Colour(0xffdfe6f0));
+    empty_.setJustificationType(juce::Justification::topLeft);
+    empty_.setText(TRANS("No controls yet."), juce::dontSendNotification);
 
     addAndMakeVisible(add_);
     add_.onClick = [this] { start(); };
@@ -367,10 +470,13 @@ public:
     note_.setColour(juce::Label::textColourId, juce::Colour(0xff8b93a3));
     note_.setJustificationType(juce::Justification::topLeft);
     note_.setFont(juce::FontOptions(12.0f));
-    note_.setText(TRANS("A piston here makes a keyboard play the %1, so a console with fewer "
+    // "Control", not "piston": any button, drawstop or tab of the console
+    // will do (#1271).
+    note_.setText(TRANS("A control here (a piston, a button, a drawstop or a tab) makes a keyboard play the %1, "
+                        "so a console with fewer "
                         "keyboards than the organ has manuals can reach all of them. Pressing "
                         "it lets go of any notes held on that keyboard first. Add one for each "
-                        "keyboard that should be able to play this manual.\n\nThe same button "
+                        "keyboard that should be able to play this manual.\n\nThe same control "
                         "added on several manuals steps the keyboard through them, one press at "
                         "a time. Settings, MIDI can make General Cancel put every keyboard back "
                         "where it started. Saved with this organ.")
@@ -399,29 +505,40 @@ public:
     r.removeFromTop(8);
     note_.setBounds(r.removeFromBottom(110));
     list_.setBounds(r);
+    empty_.setBounds(r.removeFromTop(kRow));
+    layoutRows();
   }
 
 private:
   enum class Step { Idle, Keyboard, Piston };
 
   void start() {
-    proc_.midiMap().cancelLearn();
     proc_.beginKeyPick();
     step_ = Step::Keyboard;
     refresh();
   }
 
+  // Whether the piston's own learn still waits: a learn begun elsewhere
+  // ends it.
+  bool pistonLearnWaits() const {
+    const auto& map = std::as_const(proc_).midiMap();
+    return proc_.midiCapture() == MidiCapture::MapLearn &&
+           map.learningKind() == MidiTargetKind::RouteKeyboard &&
+           map.learningTarget() == routeKeyboardTarget(keyboardId_, channel_);
+  }
+
   void stop() {
     if (step_ == Step::Keyboard) proc_.cancelKeyPick();
-    if (step_ == Step::Piston) proc_.midiMap().cancelLearn();
+    if (step_ == Step::Piston && pistonLearnWaits()) proc_.cancelLearn();
     step_ = Step::Idle;
     refresh();
   }
 
   void removeAll() {
-    for (int ch = 1; ch <= 16; ++ch)
-      proc_.midiMap().unbindTarget(MidiTargetKind::RouteKeyboard,
-                                   routeKeyboardTarget(keyboardId_, ch));
+    proc_.editMidiMap([this](MidiMap& map) {
+      for (int ch = 1; ch <= 16; ++ch)
+        map.unbindTarget(MidiTargetKind::RouteKeyboard, routeKeyboardTarget(keyboardId_, ch));
+    });
     proc_.saveMidiMap();
     refresh();
   }
@@ -432,46 +549,73 @@ private:
       if (channel_ <= 0) {
         step_ = Step::Idle;
       } else {
-        proc_.midiMap().beginLearnAs(MidiTargetKind::RouteKeyboard,
-                                     routeKeyboardTarget(keyboardId_, channel_),
-                                     tab_.getToggleState() ? MidiTrigger::Toggle
-                                                           : MidiTrigger::Momentary);
+        proc_.beginLearnAs(MidiTargetKind::RouteKeyboard,
+                           routeKeyboardTarget(keyboardId_, channel_),
+                           tab_.getToggleState() ? MidiTrigger::Toggle
+                                                 : MidiTrigger::Momentary);
         step_ = Step::Piston;
       }
       refresh();
-    } else if (step_ == Step::Piston && !proc_.midiMap().learning()) {
+    } else if (step_ == Step::Piston && !pistonLearnWaits()) {
       proc_.saveMidiMap();
       step_ = Step::Idle;
       refresh();
     }
   }
 
+  // A row per piston, each with its own X, as the MIDI window has (#565).
   void refresh() {
-    juce::String text;
-    int count = 0;
-    for (int ch = 1; ch <= 16; ++ch)
-      for (const MidiBinding* b : proc_.midiMap().bindingsFor(
-               MidiTargetKind::RouteKeyboard, routeKeyboardTarget(keyboardId_, ch))) {
-        text << (b->source.kind == MidiSourceKind::Note ? TRANS("Note %1") : TRANS("Controller %1"))
-                    .replace("%1", juce::String(b->source.number));
-        if (b->source.channel > 0) text << " " << TRANS("on channel %1").replace("%1", juce::String(b->source.channel));
-        text << "  "
-             << TRANS("brings the %1 to the keyboard on channel %2")
-                    .replace("%1", manual_)
-                    .replace("%2", juce::String(ch))
-             << "\n";
-        ++count;
+    rows_.clear();
+    for (int ch = 1; ch <= 16; ++ch) {
+      const Id target = routeKeyboardTarget(keyboardId_, ch);
+      for (const MidiBinding* b : proc_.midiMap().bindingsFor(MidiTargetKind::RouteKeyboard, target)) {
+        auto row = std::make_unique<PistonRow>();
+        row->text.setText(pistonText(*b, manual_, ch), juce::dontSendNotification);
+        row->remove.setTooltip(TRANS("Remove this control"));
+        row->remove.onClick = [this, source = b->source, target] {
+          proc_.editMidiMap([&](MidiMap& map) { map.unbindOne(source, MidiTargetKind::RouteKeyboard, target); });
+          proc_.saveMidiMap();
+          // The button is in the row being removed.
+          juce::MessageManager::callAsync([safe = juce::Component::SafePointer(this)] {
+            if (safe != nullptr) safe->refresh();
+          });
+        };
+        list_.addAndMakeVisible(*row);
+        rows_.push_back(std::move(row));
       }
-    list_.setText(count == 0 ? TRANS("No pistons yet.") : text, juce::dontSendNotification);
+    }
+    const int count = static_cast<int>(rows_.size());
+    empty_.setVisible(count == 0);
+    layoutRows();
     remove_.setEnabled(count > 0 && step_ == Step::Idle);
     add_.setEnabled(step_ == Step::Idle);
     cancel_.setVisible(step_ != Step::Idle);
     prompt_.setText(step_ == Step::Keyboard
                         ? TRANS("Play any key on the keyboard that should play the %1...").replace("%1", manual_)
                     : step_ == Step::Piston
-                        ? TRANS("Now press the piston (keyboard on channel %1)...").replace("%1", juce::String(channel_))
+                        ? TRANS("Now press the control (keyboard on channel %1)...").replace("%1", juce::String(channel_))
                         : juce::String(),
                     juce::dontSendNotification);
+  }
+
+  struct PistonRow : juce::Component {
+    PistonRow() {
+      addAndMakeVisible(text);
+      text.setColour(juce::Label::textColourId, juce::Colour(0xffdfe6f0));
+      addAndMakeVisible(remove);
+    }
+    void resized() override {
+      auto r = getLocalBounds().reduced(0, 2);
+      remove.setBounds(r.removeFromRight(28));
+      text.setBounds(r);
+    }
+    juce::Label text;
+    juce::TextButton remove{"X"};
+  };
+
+  void layoutRows() {
+    for (size_t i = 0; i < rows_.size(); ++i)
+      rows_[i]->setBounds(0, static_cast<int>(i) * kRow, list_.getWidth(), kRow);
   }
 
   MasterpieceProcessor& proc_;
@@ -479,23 +623,26 @@ private:
   juce::String manual_;
   Step step_ = Step::Idle;
   int channel_ = 0;
-  juce::Label title_, list_, prompt_, note_;
-  juce::TextButton add_{TRANS("Add a piston...")}, cancel_{TRANS("Cancel")}, remove_{TRANS("Remove all pistons")};
+  juce::Component list_;
+  std::vector<std::unique_ptr<PistonRow>> rows_;
+  juce::Label title_, empty_, prompt_, note_;
+  juce::TextButton add_{TRANS("Add a control...")}, cancel_{TRANS("Cancel")}, remove_{TRANS("Remove all controls")};
   juce::ToggleButton tab_{TRANS("It is a drawstop or tab: going on and going off both count")};
 };
 
 // GrandOrgue's shape: one window per manual, a tab per kind of thing.
 class ManualWindowContent : public juce::Component {
 public:
-  ManualWindowContent(MasterpieceProcessor& p, Id keyboardId)
+  ManualWindowContent(MasterpieceProcessor& p, Id keyboardId, ManualDialog::Tab first)
       : tabs_(juce::TabbedButtonBar::TabsAtTop) {
     addAndMakeVisible(tabs_);
     const auto bg = juce::Colour(0xff1b1e24);
     tabs_.addTab(TRANS("Keys"), bg, new ManualDialog(p, keyboardId), true);
-    tabs_.addTab(TRANS("Pistons"), bg, new ManualPistonsPanel(p, keyboardId), true);
+    tabs_.addTab(TRANS("Controls"), bg, new ManualPistonsPanel(p, keyboardId), true);
     tabs_.addTab(TRANS("Send"), bg,
                  MidiEventDialog::makeSendPanel(p, MidiTargetKind::Keyboard, keyboardId).release(),
                  true);
+    tabs_.setCurrentTabIndex(static_cast<int>(first));
   }
   void resized() override { tabs_.setBounds(getLocalBounds()); }
 
@@ -505,8 +652,8 @@ private:
 
 } // namespace
 
-void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId) {
-  auto content = std::make_unique<ManualWindowContent>(p, keyboardId);
+void ManualDialog::show(MasterpieceProcessor& p, Id keyboardId, Tab tab) {
+  auto content = std::make_unique<ManualWindowContent>(p, keyboardId, tab);
   content->setSize(600, 600);
   juce::DialogWindow::LaunchOptions o;
   o.content.setOwned(content.release());

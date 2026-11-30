@@ -33,6 +33,8 @@ public:
       MP_CHECK(!p.charge(40 * MB), "a charge that would leave less than the reserve stops the load");
       MP_CHECK(p.memoryLow.load() && p.overBudget.load() && p.isCancelled(),
                "and says it stopped for want of memory");
+      MP_CHECK(p.freeAtStop.load() == 120 * MB && p.askedAtStop.load() == 40 * MB,
+               "with the figures behind it: 120 MB free, 40 MB asked (#1277)");
     }
     {
       mp::LoadProgress p;
@@ -47,8 +49,11 @@ public:
       p.resetBudget(10 * MB);
       MP_CHECK(!p.charge(11 * MB) && p.overBudget.load() && !p.memoryLow.load(),
                "the ceiling still stops a load on its own, and says so");
+      MP_CHECK(p.freeAtStop.load() == -1 && p.askedAtStop.load() == 11 * MB,
+               "at the ceiling, no system figure: 11 MB asked");
       p.resetBudget(10 * MB);
-      MP_CHECK(!p.overBudget.load() && !p.memoryLow.load(), "and a new load starts clear");
+      MP_CHECK(!p.overBudget.load() && !p.memoryLow.load() && p.freeAtStop.load() == -1 && p.askedAtStop.load() == 0,
+               "and a new load starts clear");
     }
   }
 };
@@ -174,9 +179,12 @@ public:
     const juce::File odf = writeOrgan(root);
 
     // The player presses Cancel while the samples are read: what arrived
-    // before it is kept, and its keys sound.
+    // before it is kept, and its keys sound. The samples are read from their
+    // files: the cache is keyed to the definition's contents, the same at
+    // every run, and a cache written by an earlier run is read in one piece.
     {
       mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
       proc.prepareToPlay(48000.0, 256);
       int asked = 0;
       proc.memoryProbe = [&] {
@@ -199,6 +207,7 @@ public:
     // says why.
     {
       mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
       proc.prepareToPlay(48000.0, 256);
       int asked = 0;
       proc.memoryProbe = [&] { return ++asked < 4 ? int64_t{1} << 40 : int64_t{0}; };
@@ -206,17 +215,37 @@ public:
       MP_CHECK(r.ok && r.incomplete && r.memoryLow && r.outOfMemory && !r.stoppedByPlayer,
                "a load stopped for want of memory keeps what it read (" +
                    std::to_string(r.samples.loaded) + " of " + std::to_string(r.samples.wanted) + ")");
+      MP_CHECK(r.freeBytes == 0 && r.samplesBytes > 0 && r.limitBytes > 0 && r.voicesBytes > 0,
+               "and its figures: nothing free, " + std::to_string(r.samplesBytes) + " bytes of samples read, the voices " +
+                   std::to_string(r.voicesBytes) + " bytes of the limit (#1277)");
       proc.setStopEngaged(901, true);
       MP_CHECK(keysThatSound(proc) == r.samples.loaded, "and those keys sound");
       proc.releaseResources();
     }
-    // With memory to spare the whole organ loads, and nothing is said.
+    // With memory to spare the whole organ loads, and nothing is said. The
+    // cache on, whatever the machine's settings file says.
     {
       mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
       proc.prepareToPlay(48000.0, 256);
       proc.memoryProbe = [] { return int64_t{1} << 40; };
       const auto r = proc.loadOrgan(odf, 0, false);
       MP_CHECK(r.ok && !r.incomplete && r.samples.loaded == kPipes, "a load with room reads it all");
+      for (int i = 0; i < 500 && proc.sampleLibrary().cacheWriting(); ++i) juce::Thread::sleep(10);
+      proc.releaseResources();
+    }
+    // Again, from the cache that load wrote: the whole organ, and every
+    // sample asked for is there.
+    {
+      mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      proc.prepareToPlay(48000.0, 256);
+      proc.memoryProbe = [] { return int64_t{1} << 40; };
+      const auto r = proc.loadOrgan(odf, 0, false);
+      MP_CHECK(proc.sampleLibrary().cacheBytesRead() > 0, "the second load reads the cache");
+      MP_CHECK(r.ok && !r.incomplete && r.samples.loaded == kPipes && r.samples.wanted == kPipes,
+               "the cache holds the whole organ (" + std::to_string(r.samples.loaded) + " of " +
+                   std::to_string(r.samples.wanted) + ")");
       proc.releaseResources();
     }
     root.deleteRecursively();
@@ -250,8 +279,11 @@ public:
     const juce::File root =
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-watchdog-throw");
     const juce::File odf = writeOrgan(root);
+    // The samples are read from their files: the test before this one loaded
+    // the same organ, and its cache would be read in their place.
     {
       mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
       proc.prepareToPlay(48000.0, 256);
       int asked = 0;
       proc.memoryProbe = [&]() -> int64_t {
@@ -268,6 +300,7 @@ public:
     }
     {
       mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
       proc.prepareToPlay(48000.0, 256);
       int asked = 0;
       proc.memoryProbe = [&]() -> int64_t {

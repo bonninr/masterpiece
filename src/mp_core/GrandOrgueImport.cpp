@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -205,6 +206,16 @@ double centsAt(const Ini& ini, const std::string& section, const std::string& pr
          ini.real(section, prefix + "PitchCorrection", 0.0);
 }
 
+// How many [SwitchNNN] drive an object, read as GrandOrgue reads them: none
+// for Function=Input, the default; Switch001 alone for Not, whose SwitchCount
+// GrandOrgue never reads; SwitchCount for And, Or and the rest.
+int switchInputCount(const Ini& ini, const std::string& sec) {
+  const std::string fn = lower(ini.str(sec, "Function", "Input"));
+  if (fn == "input") return 0;
+  if (fn == "not") return 1;
+  return ini.num(sec, "SwitchCount", 1);
+}
+
 // The organ id, from the file itself: GrandOrgue declares none. FNV-1a over
 // the bytes, folded into the positive range a Hauptwerk id takes, and kept
 // clear of the small numbers real sets use.
@@ -288,7 +299,8 @@ bool isGrandOrgueDefinition(const std::string& path) {
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
 }
 
-GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot) {
+GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
+                                             bool headerOnly) {
   GrandOrgueImportReport rep;
   std::string text = rawText;
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
@@ -323,6 +335,14 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     const double trim = levelDb(ini, "Organ");
     if (trim != 0.0) Emitter::set(g, "AudioOut_AmplitudeLevelAdjustDecibels", trim);
   }
+  // Asked only who the organ is: the same _General row, nothing after it.
+  if (headerOnly) {
+    std::ostringstream xml;
+    out.doc.save(xml, "  ", pugi::format_indent, pugi::encoding_utf8);
+    rep.xml = xml.str();
+    rep.ok = true;
+    return rep;
+  }
   const double organCents = centsAt(ini, "Organ");
 
   // ---- windchest groups: which enclosures and tremulants reach a pipe ------
@@ -338,6 +358,22 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     chestDb[w] = levelDb(ini, sec);
     chestCents[w] = centsAt(ini, sec);
   }
+  // The definition's own voicing at each level, where it is not neutral: a
+  // GrandOrgue settings file stores the player's Amplitude, UserGain and
+  // Tuning as values, not as changes, and these are what they changed from.
+  auto voicingDefault = [&](const std::string& sec, const std::string& prefix) {
+    const double amp = ini.real(sec, prefix + "AmplitudeLevel", 100.0);
+    const double gain = ini.real(sec, prefix + "Gain", 0.0);
+    const double cents = ini.real(sec, prefix + "PitchTuning", 0.0);
+    if (amp == 100.0 && gain == 0.0 && cents == 0.0) return;
+    auto v = out.row("MasterpieceGrandOrgueVoicing");
+    Emitter::set(v, "Section", prefix.empty() ? sec : sec + "/" + prefix);
+    Emitter::set(v, "Amplitude", amp);
+    Emitter::set(v, "Gain", gain);
+    Emitter::set(v, "PitchTuning", cents);
+  };
+  voicingDefault("Organ", "");
+  for (int w = 1; w <= windchests; ++w) voicingDefault("WindchestGroup" + n3(w), "");
 
   // ---- samples, pipes, ranks ------------------------------------------------
   std::map<std::string, int> sampleIds;  // relative file -> SampleID
@@ -430,7 +466,24 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Emitter::set(g, "RankID", rankId);
       Emitter::set(g, "Name", ini.str(chestSec, "Name", chestSec));
     }
+    // A rank that takes no retuning holds a noise: a key or a drawstop
+    // moving, a shutter, the blower. It loads whole, its releases and every
+    // note, whatever the loading choices thin out (#1161).
+    if (!ini.yes(rankSec, "AcceptsRetuning", true)) {
+      auto n = out.row("MasterpieceNoiseEffect");
+      Emitter::set(n, "RankID", rankId);
+    }
     rankFirstMidi[rankId] = firstMidiOf(rankSec);
+    // Where a GrandOrgue settings file finds this rank and its pipes: by its
+    // section, its pipes by number from its first note.
+    {
+      auto g = out.row("MasterpieceGrandOrgueRank");
+      Emitter::set(g, "Section", rankSec);
+      Emitter::set(g, "RankID", rankId);
+      Emitter::set(g, "FirstMidi", firstMidiOf(rankSec));
+      Emitter::set(g, "Windchest", ini.num(rankSec, "WindchestGroup", 1));
+    }
+    if (tremulantTake == 0) voicingDefault(rankSec, "");
     const int count = ini.num(rankSec, "NumberOfLogicalPipes", 0);
     auto& ids = rankPipeIds[rankId];
     for (int p = 1; p <= count; ++p) {
@@ -444,6 +497,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       if (sec != rankSec) note("REF: pipes play the pipe they name as a pipe of their own");
       const int pipeId = nextPipeId++;
       ids.back() = pipeId;
+      if (tremulantTake == 0) voicingDefault(rankSec, "Pipe" + n3(p));
       // The pipe's place is in THIS rank, whatever it borrows: a REF pipe
       // takes the slot it is written in and only sounds like the pipe it
       // names. Its pitch is unaffected -- the sample is declared at this
@@ -473,6 +527,15 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       if (db != 0.0) Emitter::set(layer, "AmpLvl_LevelAdjustDecibels", db);
 
       const bool percussive = ini.yes(sec, key + "Percussive", rankPercussive);
+      // A percussive pipe is struck and plays its recording to the end, its
+      // loops unused. Its release sounds only where the pipe says it is
+      // independent: then letting go sounds it as a sound of its own, as
+      // GrandOrgue's key and stop action noises are written (#978).
+      // GrandOrgue plays no release for any other percussive pipe.
+      const bool independentRelease =
+          percussive && ini.yes(sec, key + "HasIndependentRelease", ini.yes(sec, "HasIndependentRelease", false));
+      if (percussive) Emitter::yn(layer, "MasterpiecePercussive", true);
+      if (independentRelease) Emitter::yn(layer, "MasterpieceIndependentRelease", true);
       // The attacks: the pipe's own file, then PipeNNNAttackNNN. A velocity
       // threshold in GrandOrgue is the lowest velocity an attack is used
       // for; in Hauptwerk it is the highest, so they are sorted and each one
@@ -556,14 +619,24 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         }
       }
       // Separate release files.
-      for (int r = 1; r <= ini.num(sec, key + "ReleaseCount", 0); ++r) {
+      for (int r = 1; r <= (percussive && !independentRelease ? 0 : ini.num(sec, key + "ReleaseCount", 0)); ++r) {
         const std::string pre = key + "Release" + n3(r);
         const std::string f = ini.str(sec, pre);
         if (f.empty() || !inThisTake(pre)) continue;
         auto rel = out.row("Pipe_SoundEngine01_ReleaseSample");
+        const int releaseSample = sampleFor(f, nominalHz);
         Emitter::set(rel, "UniqueID", nextUniqueId++);
         Emitter::set(rel, "LayerID", pipeId);
-        Emitter::set(rel, "SampleID", sampleFor(f, nominalHz));
+        Emitter::set(rel, "SampleID", releaseSample);
+        // The pipe's own recording named again as a release: GrandOrgue
+        // plays a release file from its release marker. From the head, the
+        // whole attack and sustain sounded again after the key was let go
+        // (Norrfjarden's long-press release, #834).
+        for (const auto& a : attacks)
+          if (sampleFor(a.file, nominalHz) == releaseSample) {
+            Emitter::set(rel, "LoadSampleRange_StartPositionTypeCode", 1);
+            break;
+          }
         Emitter::yn(rel, "PhaseAlignAutomatically", true);
         const int maxMs = ini.num(sec, pre + "MaxKeyPressTime", -1);
         if (maxMs >= 0) Emitter::set(rel, "ReleaseSelCriteria_LatestKeyReleaseTimeMs", maxMs);
@@ -605,6 +678,28 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   // function becomes a gate: a switch set by linkages, which re-evaluate when
   // any of their inputs moves. Several linkages into one switch are an Or.
   std::map<int, pugi::xml_node> switchRows;
+  // What a section of the .organ file became, for a GrandOrgue settings file
+  // that names its MIDI events by section (#865). 1 a switch, 2 a continuous
+  // control, 3 a keyboard.
+  auto goObject = [&](const std::string& sec, int kind, int id) {
+    auto o = out.row("MasterpieceGrandOrgueObject");
+    Emitter::set(o, "Section", sec);
+    Emitter::set(o, "Kind", kind);
+    Emitter::set(o, "ObjectID", id);
+  };
+  // GCState: what a general cancel does to a drawstop of its own, as
+  // GODrawstop::Reset reads it. 0, the default, puts it off; 1 draws it; -1
+  // leaves it alone, as a blower is. A drawstop worked by a Function is the
+  // function's, and its GCState is not read.
+  std::map<int, int> cancelStateOf;
+  auto readCancelState = [&](const std::string& sec, int id) {
+    const int state = std::clamp(ini.num(sec, "GCState", 0), -1, 1);
+    if (state == 0) return;
+    cancelStateOf[id] = state;
+    auto row = out.row("MasterpieceGeneralCancel");
+    Emitter::set(row, "SwitchID", id);
+    Emitter::set(row, "State", state);
+  };
   auto emitSwitch = [&](int id, const std::string& name, bool engaged) {
     auto sw = out.row("Switch");
     switchRows[id] = sw;
@@ -661,7 +756,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     return g;
   };
   auto functionOf = [&](const std::string& sec, std::vector<int>& in) {
-    const int n = ini.num(sec, "SwitchCount", 0);
+    const int n = switchInputCount(ini, sec);
     for (int i = 1; i <= n; ++i) in.push_back(kGoSwitchBase + ini.num(sec, "Switch" + n3(i), 0));
     return lower(ini.str(sec, "Function", "And"));
   };
@@ -669,9 +764,11 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   for (int n = 1; n <= switchCount; ++n) {
     const std::string sec = "Switch" + n3(n);
     emitSwitch(kGoSwitchBase + n, ini.str(sec, "Name", sec), ini.yes(sec, "DefaultToEngaged", false));
+    goObject(sec, 1, kGoSwitchBase + n);
     std::vector<int> in;
     const std::string fn = functionOf(sec, in);
     if (!in.empty()) link(gate(fn, in), kGoSwitchBase + n, 0, true);
+    else readCancelState(sec, kGoSwitchBase + n);
   }
   // The switch that controls an object: its own, or its function's gate.
   std::map<std::string, int> controlMemo;
@@ -681,12 +778,17 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     std::vector<int> in;
     const std::string fn = functionOf(sec, in);
     int id = ownId;
-    if (in.empty()) emitSwitch(ownId, ini.str(sec, "Name", sec), ini.yes(sec, "DefaultToEngaged", false));
-    else id = gate(fn, in);
+    if (in.empty()) {
+      emitSwitch(ownId, ini.str(sec, "Name", sec), ini.yes(sec, "DefaultToEngaged", false));
+      goObject(sec, 1, ownId);
+      readCancelState(sec, ownId);
+    } else {
+      id = gate(fn, in);
+    }
     controlMemo[lower(sec)] = id;
     return id;
   };
-  auto hasOwnSwitch = [&](const std::string& sec) { return ini.num(sec, "SwitchCount", 0) == 0; };
+  auto hasOwnSwitch = [&](const std::string& sec) { return switchInputCount(ini, sec) == 0; };
 
   // ---- tremulants, enclosures --------------------------------------------
   const int tremCount = ini.num("Organ", "NumberOfTremulants", 0);
@@ -721,6 +823,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     Emitter::set(en, "EnclosureID", kEnclosureBase + e);
     Emitter::set(en, "Name", ini.str(sec, "Name", sec));
     Emitter::set(en, "ShutterPositionContinuousControlID", kEnclosureControlBase + e);
+    goObject(sec, 2, kEnclosureControlBase + e);
   }
   // Every pipe on an enclosed or tremulated windchest group, now that the
   // pipes of the explicit ranks exist; a stop's own pipes add theirs below.
@@ -773,6 +876,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     info.firstMidi = firstAccessibleMidi - (firstAccessibleKey - 1);
     info.keys = ini.num(sec, "NumberOfLogicalKeys", ini.num(sec, "NumberOfAccessibleKeys", 61));
     manualInfo[m] = info;
+    goObject(sec, 3, info.kb);
     const std::string name = ini.str(sec, "Name", sec);
 
     auto div = out.row("Division");
@@ -787,6 +891,17 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     Emitter::set(kb, "Hint_PrimaryAssociatedDivisionID", info.kb);
     Emitter::set(kb, "KeyGen_NumberOfKeys", ini.num(sec, "NumberOfAccessibleKeys", info.keys));
     Emitter::set(kb, "KeyGen_MIDINoteNumberOfFirstKey", firstAccessibleMidi);
+    // MIDIKeyNNN: the key a MIDI note plays on this manual. A short or broken
+    // octave is written this way, the lowest notes sent to the keys they
+    // sound on a historic keyboard. Only the notes that move are kept.
+    std::string keyMap;
+    for (int n = 0; n < 128; ++n) {
+      const int key = ini.num(sec, "MIDIKey" + n3(n), n);
+      if (key == n) continue;
+      if (!keyMap.empty()) keyMap += ' ';
+      keyMap += std::to_string(n) + "=" + std::to_string(key);
+    }
+    if (!keyMap.empty()) Emitter::set(kb, "MasterpieceMidiKeyMap", keyMap.c_str());
   }
 
   for (const auto& [m, info] : manualInfo) {
@@ -989,11 +1104,26 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     const int n = ini.num("Manual" + n3(m), "Switch" + n3(k), 0);
     return n > 0 ? kGoSwitchBase + n : 0;
   };
+  // Each manual's own lists, by place: a GrandOrgue settings file names a
+  // divisional's stops, couplers, tremulants and switches by their place in
+  // the manual, and a general's by manual and place.
+  for (int m = hasPedals ? 0 : 1; m <= manualCount; ++m) {
+    const std::string msec = "Manual" + n3(m);
+    const auto place = [&](const char* what, int k, int sw) {
+      if (sw != 0) goObject(msec + "/" + what + n3(k), 1, sw);
+    };
+    for (int k = 1; k <= ini.num(msec, "NumberOfStops", 0); ++k) place("Stop", k, manualStopSwitch(m, k));
+    for (int k = 1; k <= ini.num(msec, "NumberOfCouplers", 0); ++k) place("Coupler", k, manualCouplerSwitch(m, k));
+    for (int k = 1; k <= ini.num(msec, "NumberOfTremulants", 0); ++k)
+      place("Tremulant", k, tremulantSwitch(ini.num(msec, "Tremulant" + n3(k), 0)));
+    for (int k = 1; k <= ini.num(msec, "NumberOfSwitches", 0); ++k) place("Switch", k, manualSwitch(m, k));
+  }
   int nextCombination = 1;
   auto combination = [&](const std::string& sec, int piston, const std::string& name,
                          const std::vector<std::pair<int, bool>>& elements) {
     emitSwitch(piston, name, false);
     Emitter::yn(switchRows[piston], "Latching", false);
+    goObject(sec, 1, piston);
     const int id = nextCombination++;
     auto c = out.row("Combination");
     Emitter::set(c, "CombinationID", id);
@@ -1065,6 +1195,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       }
       combination(sec, kDivisionalBase + m * 100 + d,
                   ini.str(sec, "Name", ini.str(msec, "Name", msec) + " " + std::to_string(d)), el);
+      // The manual it belongs to: a settings file names a divisional by its
+      // own section, and its stops by their place in this manual.
+      goObject(msec + "/" + sec, 1, kDivisionalBase + m * 100 + d);
       // Whose divisional it is, for the generated panel (#489).
       if (manualInfo.count(m) != 0)
         Emitter::set(out.lists["Combination"].last_child(), "DivisionID", manualInfo[m].kb);
@@ -1077,7 +1210,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   {
     std::set<int> seen;
     auto keep = [&](const std::string& sec, int sw) {
-      if (sw != 0 && ini.num(sec, "SwitchCount", 0) == 0 && ini.yes(sec, "StoreInGeneral", true) &&
+      if (sw != 0 && switchInputCount(ini, sec) == 0 && ini.yes(sec, "StoreInGeneral", true) &&
           seen.insert(sw).second)
         storable.push_back(sw);
     };
@@ -1091,6 +1224,17 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     for (int t = 1; t <= tremCount; ++t) keep("Tremulant" + n3(t), tremulantSwitch(t));
     for (int n = 1; n <= switchCount; ++n) keep("Switch" + n3(n), kGoSwitchBase + n);
   }
+  // A cancel as GrandOrgue's: every storable drawstop off, those whose
+  // GCState says draw it on, those that say leave it left out.
+  auto cancelled = [&] {
+    std::vector<std::pair<int, bool>> el;
+    for (int sw : storable) {
+      const auto it = cancelStateOf.find(sw);
+      const int state = it == cancelStateOf.end() ? 0 : it->second;
+      if (state >= 0) el.emplace_back(sw, state == 1);
+    }
+    return el;
+  };
   std::set<int> setterMade;
   auto setterControl = [&](const std::string& type) -> int {
     const std::string t = lower(type);
@@ -1103,9 +1247,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     }
     if (t == "gc") {
       if (setterMade.insert(kGeneralCancel).second) {
-        std::vector<std::pair<int, bool>> off;
-        for (int sw : storable) off.emplace_back(sw, false);
-        combination("GC", kGeneralCancel, "General cancel", off);
+        combination("GC", kGeneralCancel, "General cancel", cancelled());
         for (auto c : out.lists["Combination"].children("Combination"))
           if (c.child("ActivatingSwitchID").text().as_int() == kGeneralCancel) {
             c.child("CombinationTypeCode").text() = 6;
@@ -1119,11 +1261,11 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       const int n = std::atoi(t.c_str() + 7);
       const int id = kSetterGeneralBase + n;
       if (setterMade.insert(id).second) {
-        // Empty until set: nothing is stored on, so recalling one before it
-        // has been set clears the stops, as a fresh general does.
-        std::vector<std::pair<int, bool>> off;
-        for (int sw : storable) off.emplace_back(sw, false);
-        combination("General" + n3(n), id, "General " + std::to_string(n), off);
+        // Empty until set: recalling one before it has been set cancels, as
+        // a fresh general does, and leaves the blower alone. It is the
+        // player's to set: [General001] and on are the definition's preset
+        // generals, whose Protected says nothing about the setter's (#637).
+        combination("SetterGeneral" + n3(n), id, "General " + std::to_string(n), cancelled());
       }
       return id;
     }
@@ -1152,6 +1294,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     const int piston = kReversibleBase + r;
     emitSwitch(piston, ini.str(sec, "Name", "Reversible " + std::to_string(r)), false);
     Emitter::yn(switchRows[piston], "Latching", false);
+    goObject(sec, 1, piston);
     link(piston, target, 0, true, 3, 7);
     auto shown = out.row("MasterpieceSwitchDisplay");
     Emitter::set(shown, "SwitchID", piston);
@@ -1182,6 +1325,20 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     const std::string kStock = "stock:";
     auto isStock = [&](const std::string& f) { return f.rfind(kStock, 0) == 0; };
     std::map<std::string, std::pair<int, int>> sizes;
+    // A folder that is not there holds none of its images: asked once, not
+    // once per image. A loose .organ copied without its set names a thousand
+    // bitmaps in folders it does not have, and on a slow disk each failed
+    // open took a tenth of a second.
+    std::map<std::string, bool> folderThere;
+    auto inFolderThere = [&](const std::string& full) {
+      const auto slash = full.find_last_of('/');
+      if (slash == std::string::npos) return true;
+      const std::string dir = full.substr(0, slash);
+      const auto it = folderThere.find(dir);
+      if (it != folderThere.end()) return it->second;
+      std::error_code ec;
+      return folderThere[dir] = std::filesystem::is_directory(pathOf(dir), ec);
+    };
     auto sizeOf = [&](const std::string& file) -> std::pair<int, int> {
       const auto it = sizes.find(file);
       if (it != sizes.end()) return it->second;
@@ -1193,7 +1350,8 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       } else if (!root.empty()) {
         std::string rel = file;
         std::replace(rel.begin(), rel.end(), '\\', '/');
-        wh = imageSize(root + "/" + rel);
+        const std::string full = root + "/" + rel;
+        if (inFolderThere(full)) wh = imageSize(full);
       }
       return sizes[file] = wh;
     };
@@ -1593,7 +1751,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       int manual = -1;       // Kind::Manual
       int enclosure = 0;     // Kind::Enclosure
     };
-    auto isReadOnly = [&](const std::string& objectSec) { return ini.num(objectSec, "SwitchCount", 0) > 0; };
+    auto isReadOnly = [&](const std::string& objectSec) { return switchInputCount(ini, objectSec) > 0; };
     auto button = [&](const std::string& sec, const std::string& objectSec, int sw, bool piston) {
       Element e{Kind::Button, sec};
       e.switchId = sw;
@@ -2052,6 +2210,10 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       auto pg = out.row("DisplayPage");
       Emitter::set(pg, "PageID", page);
       Emitter::set(pg, "Name", pageName);
+      // The panel's own screen: GrandOrgue shows the panel at that size and
+      // clips what its images reach past it (#1220).
+      Emitter::set(pg, "MasterpieceScreenWidth", lay.m.screenW);
+      Emitter::set(pg, "MasterpieceScreenHeight", lay.m.screenH);
     };
 
     buildPanel(1, newFormat ? "Panel000" : "Organ", newFormat ? "Panel000" : "", true,
@@ -2081,7 +2243,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   return rep;
 }
 
-GrandOrgueImportReport convertGrandOrgue(const std::string& path) {
+GrandOrgueImportReport convertGrandOrgue(const std::string& path, bool headerOnly) {
   std::ifstream f(pathOf(path), std::ios::binary);
   if (!f) {
     GrandOrgueImportReport rep;
@@ -2091,7 +2253,8 @@ GrandOrgueImportReport convertGrandOrgue(const std::string& path) {
   std::ostringstream ss;
   ss << f.rdbuf();
   const auto slash = path.find_last_of("/\\");
-  return convertGrandOrgueText(ss.str(), slash == std::string::npos ? "." : path.substr(0, slash));
+  return convertGrandOrgueText(ss.str(), slash == std::string::npos ? "." : path.substr(0, slash),
+                               headerOnly);
 }
 
 }  // namespace mp

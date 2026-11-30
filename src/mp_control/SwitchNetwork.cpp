@@ -16,6 +16,9 @@ void SwitchNetwork::reset(const OrganModel& model) {
   conditionWork_.clear();
   ranAway_ = false;
   fired_.assign(links_.size(), 0);
+  groupOf_.clear();
+  for (size_t g = 0; g < model.exclusiveGroups.size(); ++g)
+    for (Id id : model.exclusiveGroups[g]) groupOf_.emplace(id, g);
 
   for (const SwitchLinkage& l : links_) {
     bySource_[l.sourceSwitchId].push_back(&l);
@@ -162,6 +165,14 @@ void SwitchNetwork::drain() {
     else engaged_.erase(id);
     changes_.emplace_back(id, want);
 
+    // An exclusive group: the switch just engaged releases the others.
+    if (want && !groupOf_.empty()) {
+      const auto g = groupOf_.find(id);
+      if (g != groupOf_.end())
+        for (Id other : model_->exclusiveGroups[g->second])
+          if (other != id && engaged_.count(other) != 0) work_.emplace_back(other, false);
+    }
+
     // Everything this switch can swing: the wires it drives, and the wires it
     // gates. Each is re-evaluated from its own source and condition, and
     // asserts only if its firing state just changed.
@@ -202,6 +213,22 @@ void SwitchNetwork::reevaluate(const SwitchLinkage& l, bool conditionMoved) {
   // after it, so the knob could never go from fully out back to halfway
   // (#546).
   if (!now && l.engageAction == 2 && l.disengageAction == 7) return;
+
+  // A momentary button that sets a latching switch (1/7) leaves it set when
+  // it springs back. Every such button in the sets at hand is a setter:
+  // "Reset to defaults", "Crescendo reset", "Appel anches", a divisional
+  // Piano or Forte, a mode selector. Releasing it with the 7 read as a
+  // disengage undid the press, so Saint-Jean-de-Luz's reset switched its
+  // "Blower start on load" off and the next load was silent (#1146). A
+  // momentary destination still follows the button: a piston's trigger has
+  // to let go to fire again.
+  if (!now && l.disengageAction == 7 && !conditionMoved && model_ != nullptr) {
+    const auto src = model_->switches.find(l.sourceSwitchId);
+    const auto dst = model_->switches.find(l.destSwitchId);
+    if (src != model_->switches.end() && !src->second.latching && dst != model_->switches.end() &&
+        dst->second.latching)
+      return;
+  }
 
   // A reversible piston: each press flips what it controls, and letting
   // go does nothing -- a toggle has no state of its own to undo. Every

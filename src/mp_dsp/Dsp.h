@@ -36,16 +36,24 @@ public:
   void prepare(const juce::dsp::ProcessSpec& spec);
   void reset(double sampleRate); // convenience wrapper over prepare()
 
-  // Waveform-sampled when the ODF provides a TremulantWaveform (M3), else the
-  // band-limited sine table below. Rate morphs engaged<->disengaged; depth
-  // envelopes in and out over the start/stop % ramps.
+  // The band-limited sine table below; a recorded waveform's shape is read at
+  // this LFO's phase by the processor (#805). Rate morphs
+  // engaged<->disengaged; depth envelopes in and out over the start/stop %
+  // ramps.
   float nextSample(const Tremulant& t, bool engaged, const EngineSwitch& sw);
   // Jump straight to the steady state for `engaged` (registration recall, or
   // starting a render with the tremulant already drawn).
   void snapTo(const Tremulant& t, bool engaged);
 
-  float currentDepth() const { return depthEnv_.getCurrentValue(); }
+  float currentDepth() const { return depthEnv_.getCurrentValue() * depthMul_; }
+  // The slow drift of the rate and the depth the set states (#806), moved on
+  // once a block before the block's samples. A tremulant without one never
+  // calls it, and its multipliers stay at exactly 1.
+  void drift(const Tremulant& t, int numFrames);
   double currentRateHz() const { return rateHz_.getCurrentValue(); }
+  // Where in its cycle the LFO is, one cycle per unit: what a recorded
+  // waveform's shape is read at (#805).
+  double phase01() const { return phase_ * (1.0 / 6.283185307179586); }
 
 private:
   static float depthRampSeconds(double percent);
@@ -56,6 +64,10 @@ private:
   juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> depthEnv_{0.0f};
   double lastStartPercent_ = -1.0, lastStopPercent_ = -1.0;
   bool lastEngaged_ = false;
+  RandomWalkState rateWalk_, depthWalk_;
+  bool walksStarted_ = false;
+  double rateMul_ = 1.0;
+  float depthMul_ = 1.0f;
 };
 
 // Swell-shade filter. A shelf whose corner morphs geometrically and whose
@@ -78,10 +90,8 @@ public:
   // Jump the smoother without a ramp (used when recalling a registration).
   void snapTo(double shutter01);
 
-  double smoothedShutter() const { return smoothShutter_.getCurrentValue(); }
   // The shelf's corner, in hertz, at the shutter's current position.
   double cutoffHz() const { return cutoffHz_; }
-  float gainLinear() const { return gain_.getCurrentValue(); }
 
 private:
   // Where one end of the shoe's travel puts the shelf, and which way round
@@ -105,13 +115,6 @@ private:
   double shelfHz_ = 0.0;
   double shelfDb_ = -1.0;
   bool shelfLowPass_ = false;
-};
-
-struct VoicingOverride {
-  double gainDb = 0.0;
-  double tuningCents = 0.0;
-  double brightnessDb = 0.0; // HarmonicShaping / VoicingEQ01 simplified in M1
-  double stereoBalance = 0.0;
 };
 
 } // namespace mp::dsp

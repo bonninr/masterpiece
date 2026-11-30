@@ -14,7 +14,11 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "AccessibleToggle.h"
 #include "CombinationsWindow.h"
+#include "CouplersWindow.h"
+#include "LearnInTurnWindow.h"
+#include "ConsoleProfileWindow.h"
 #include "SplitKeyboardWindow.h"
+#include "TunerWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
 #include "PageWindow.h"
@@ -93,6 +97,8 @@ public:
   void refresh();
   // The height the grid needs at a given width: the columns follow the width.
   int heightFor(int width) const;
+  // A stop's tile height, at the size chosen in View.
+  int stopHeight() const;
   void resized() override;
   void paint(juce::Graphics& g) override;
   // Put the keyboard focus on the first stop: where a player who cannot see
@@ -217,6 +223,8 @@ private:
   Row threshold_, ratio_, attack_, compressorRelease_, makeup_;
   juce::Label highPassLabel_;
   juce::ComboBox highPass_;
+  // The transfer curve beside the settings, with the level heard now on it.
+  std::unique_ptr<juce::Component> curve_;
   void apply();
   // The limiter's two settings are only in use while it is on.
   void updateLimiterControls();
@@ -260,9 +268,14 @@ public:
   // The status line lives along the bottom of the window, where it has the
   // whole width; the editor places it there.
   juce::Label& statusLabel() { return status_; }
-  // The fader at its narrowest: its 58-pixel readout and a track a hand can
-  // still set a level on.
-  static constexpr int kFaderMinWidth = 160;
+  // The fader's width before the meter beside it gives way: its 58-pixel
+  // readout and a track a hand can easily set a level on (#90).
+  static constexpr int kFaderComfortWidth = 160;
+  // The fader at its narrowest, once the meter has gone: the readout and a
+  // shorter track. Only the narrowest windows come down to it, where the six
+  // menus need the room to keep the band one row in every language; from a
+  // little wider the fader is as wide as it was.
+  static constexpr int kFaderMinWidth = 130;
   // The fader at its narrowest, with the bar's margins. Bypassing every
   // effect is set once, in Organ settings > Loading, and has no place here.
   static constexpr int kMinWidth = 8 + 6 + kFaderMinWidth;
@@ -281,7 +294,9 @@ private:
 // from the widths alone, so a test can lay it out in every language with no
 // window.
 constexpr int kTopBandHeight = 36;
-constexpr int kTuningWidth = 140;
+// The temperament button: its text is the temperament and the pitch, "Equal
+// 440", which a short name fits whole and a long one draws narrower.
+constexpr int kTuningWidth = 110;
 constexpr int kFrameWidth = 96;
 // Around a menu's name: the button's 2 px margin and the text's own inset
 // on each side, with a little air.
@@ -290,9 +305,11 @@ constexpr int kMenuPadding = 20;
 // narrower to fit, and past that shortened with an ellipsis: the row holds
 // whatever length a language gives a word.
 constexpr int kMenuMaxWidth = 88;
+// File, Organ, View, Settings, Window, Help.
+constexpr size_t kMenuCount = 6;
 
 struct TopBandLayout {
-  std::array<juce::Rectangle<int>, 5> menus;  // File, Organ, View, Settings, Help
+  std::array<juce::Rectangle<int>, kMenuCount> menus;  // File, Organ, View, Settings, Window, Help
   juce::Rectangle<int> bar;                   // the volume and the meter
   juce::Rectangle<int> setter, stepPrev, stepFrame, stepNext, tuning, save, panic;
   bool stacked = false;  // the menus and the bar took a row of their own
@@ -303,8 +320,8 @@ struct TopBandLayout {
 int textButtonTextWidth(juce::TextButton& b);
 
 // Takes the band's row, or two rows on a narrow window, from the top of
-// `area`. `menuText`: the five menu names' widths.
-TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, 5>& menuText, bool mobile);
+// `area`. `menuText`: the menu names' widths, in the order of `menus`.
+TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile);
 
 // The width a page tab gives the icon that opens the page in a window of its
 // own. A finger needs a wider target than a mouse: on phones and tablets the
@@ -327,7 +344,6 @@ class MasterpieceEditor : public juce::AudioProcessorEditor,
                           private juce::KeyListener {
 public:
   explicit MasterpieceEditor(MasterpieceProcessor& p);
-  MasterpieceProcessor& organProcessor() { return proc_; }
   ~MasterpieceEditor() override;
 
   void paint(juce::Graphics& g) override;
@@ -382,11 +398,74 @@ public:
   std::function<void()> onSettings;
   // The organ's own settings: how it is loaded and which stops.
   std::function<void()> onOrganSettings;
+  // Organ > a section: Organ settings, open on the tab of that name.
+  std::function<void(const juce::String& tab)> onOrganSettingsTab;
   // After Panic has silenced the notes: the application opens the MIDI inputs
   // again, for a keyboard that stopped sending (#637).
   std::function<void()> onPanic;
   // Settings > a section: the settings window, open on the tab of that name.
   std::function<void(const juce::String& tab)> onSettingsTab;
+  // View > Full screen: the application puts its window over the whole
+  // display without its title bar, or back where it was. Unset, on a phone
+  // or tablet and in a plug-in, the View menu does not offer it.
+  std::function<void(bool on)> onFullScreen;
+  // Full screen: the console alone. The menus and the top bar come over it
+  // while the mouse is at the top edge, with a button to leave; Escape and
+  // F11 leave too.
+  void setFullScreen(bool on);
+  bool fullScreen() const { return fullScreen_; }
+  // For tests: the band brought over the console, or taken away, as the
+  // mouse at the top edge does; and where the menus and the console are.
+  void showFullScreenBandForTest(bool on) {
+    fullScreenBand_ = on;
+    resized();
+  }
+  juce::Rectangle<int> fileMenuBoundsForTest() const { return fileMenu_.getBounds(); }
+  bool exitFullScreenShownForTest() const { return exitFullScreen_.isVisible(); }
+  bool pressKeyForTest(const juce::KeyPress& key) { return keyPressed(key, this); }
+  // For tests: the organ's panels read again, as a load does, and a
+  // detached panel's window (null while it is a tab).
+  void loadPanelsForTest() { loadPanels(); }
+  // For tests: View > New panel, and how many panels there are.
+  void addPanelForTest() { addPanel(); }
+  int panelCountForTest() const { return static_cast<int>(panels_.size()); }
+  juce::DocumentWindow* panelWindowForTest(int index) const {
+    return index >= 0 && index < static_cast<int>(panelWindows_.size())
+               ? panelWindows_[static_cast<size_t>(index)].get()
+               : nullptr;
+  }
+  juce::Rectangle<int> contentBoundsForTest() const {
+    return consoleView_.isVisible() ? consoleView_.getBounds() : jambView_.getBounds();
+  }
+  // What the main window shows. A console page, a panel and the score each
+  // have a tab; the stop list has none.
+  struct MainView {
+    enum class Kind { Console, StopList, Panel, Score };
+    Kind kind = Kind::Console;
+    int panel = -1;  // Kind::Panel: which panel
+    bool operator==(const MainView& o) const { return kind == o.kind && panel == o.panel; }
+  };
+  // For tests: the organ loaded in the processor taken in, as the end of a
+  // load does; the view; the tab strip; a tab pressed (a tab already the
+  // current one sends no change, as with the mouse); a View menu item; and
+  // what is drawn, read from the components: "console 0", "stop list",
+  // "panel 0", "score".
+  void organLoadedForTest() {
+    MasterpieceProcessor::LoadResult loaded;
+    loaded.ok = true;
+    finishLoad(proc_.loadedOrganFile(), true, loaded);
+  }
+  MainView viewForTest() const { return view_; }
+  int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
+  int tabCountForTest() const { return pageTabs_.getNumTabs(); }
+  bool tabStripShownForTest() const { return pageTabs_.isVisible(); }
+  void pressTabForTest(int tab) {
+    if (tab == pageTabs_.getCurrentTabIndex()) return;
+    pageTabs_.setCurrentTabIndex(tab, false);
+    changeListenerCallback(&pageTabs_);
+  }
+  void chooseViewItemForTest(int id);
+  juce::String drawnForTest() const;
   // Load the organ that is loaded now again, with whatever its settings say.
   void reloadOrgan();
   // File > Import and Export, Organ > Copy settings (SettingsBackup.cpp): the
@@ -404,6 +483,9 @@ public:
   void askForPackage(const juce::String& package, const juce::String& name, const juce::File& start,
                      std::function<void(const juce::String&)> answered);
   std::unique_ptr<juce::FileChooser> packageChooser_;
+  // The definition the console last drew: another one opens on its first
+  // page, the same one reloaded stays on the page it shows (#1138).
+  juce::File consoleOdf_;
   void askLicenceQuestion(const juce::String& organ, const juce::String& who,
                           std::function<void(bool)> answered);
   // Several organs in one set of packages -- a perspective each, or full and
@@ -420,17 +502,50 @@ private:
   // the rate its time-left estimate is taken from.
   double cacheSaveStartMs_ = 0.0;
   double cacheSaveStartFraction_ = 0.0;
+  // The last device note that reached no manual, as the status line says it.
+  uint32_t unplayedSeen_ = 0;
+  juce::String unplayedText_;
+  juce::uint32 unplayedUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
   // for on the top-level window, so a key reaches them whatever has focus,
   // unless that thing uses the key itself.
   bool keyPressed(const juce::KeyPress& key, juce::Component* origin) override;
   void parentHierarchyChanged() override;
   juce::Component::SafePointer<juce::Component> keyWindow_;
+  // A slider moved by the mouse wheel -- a touchpad's two-finger scroll --
+  // takes the keyboard, as a click on it does, so the arrow keys go on
+  // moving it rather than whatever had the keyboard before (#637). Listened
+  // for on the desktop: every window's sliders, settings and console alike.
+  struct WheelFocus final : juce::MouseListener {
+    void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails&) override;
+  } wheelFocus_;
+
+  bool fullScreen_ = false;
+  bool fullScreenBand_ = false;   // the band over the console, the mouse at the top
+  int fullScreenBandBottom_ = 0;  // where the band and the button under it end
+  int fullScreenAway_ = 0;        // checks the mouse has been away from the band
+  juce::TextButton exitFullScreen_{TRANS("Exit full screen")};
+  // Behind the band over the console, so the menus do not sit on the artwork.
+  struct BandBack final : juce::Component {
+    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+  } fullScreenBack_;
+  // Ten times a second while full screen: the mouse looked for at the top edge.
+  struct FullScreenWatch final : juce::Timer {
+    std::function<void()> tick;
+    void timerCallback() override { tick(); }
+  } fullScreenWatch_;
+  void watchFullScreenMouse();
 
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
   ConsoleView console_;
+  // The viewport shows this holder, the size of the scaled page; the console
+  // sits at its top-left with the page's transform, as in a page window. A
+  // viewport moves its viewed component itself, and with the console viewed
+  // directly a page whose drawing starts away from the origin kept the
+  // previous page's offset and was drawn pushed right and clipped (#1151).
+  juce::Component consoleHolder_;
   juce::Viewport consoleView_;
   // The room the console page is given in the window, for "Fit window to page".
   juce::Rectangle<int> consoleArea_;
@@ -456,15 +571,18 @@ private:
   void refreshPopOutIcons();
   // Three menus at the left, named in words (#276): File for organs and
   // recordings, View for what the window shows, Settings for the windows that
-  // change how things work.
+  // change how things work, Window for the tool windows beside the console
+  // (the couplers, the recorder, the metronome, the tuner, the split keyboard).
   juce::TextButton fileMenu_{TRANS("File")};
   juce::TextButton organMenu_{TRANS("Organ")};
   juce::TextButton viewMenu_{TRANS("View")};
   juce::TextButton settingsButton_{TRANS("Settings")};
+  juce::TextButton windowMenu_{TRANS("Window")};
   juce::TextButton helpMenu_{TRANS("Help")};
   void showFileMenu();
   void showOrganMenu();
   void showViewMenu();
+  void showWindowMenu();
   void showHelpMenu();
   void checkForUpdatesNow();
   void showAbout();
@@ -477,9 +595,11 @@ private:
   // by division, as buttons a screen reader can read. The key that opens it
   // is named in the View menu.
   void toggleStopList();
-  // Organ > Extra couplers: turns them on or off for this organ and loads it
-  // again; turned on, the stop list opens on them.
+  // The Couplers window's Extra couplers button: turns them on or off for
+  // this organ and loads it again.
   void toggleProgramCouplers();
+  // Its Bass and melody couplers button (#1242): the same, for those alone.
+  void toggleBassCouplers();
   // What shows the tooltips the controls carry. Without one, none of them ever
   // appeared. On the desktop rather than in the editor, so the combinations
   // window's are shown too. A dialog shows its own (DesktopTooltips).
@@ -494,7 +614,6 @@ private:
   std::vector<std::unique_ptr<PanelView>> panels_;
   std::vector<std::unique_ptr<PanelWindow>> panelWindows_;
   std::vector<int> panelTabs_;
-  int showingPanel_ = -1;
 #if MP_HAS_SCORE
   // The score panel: made when it is first opened from the View menu, then
   // kept for the session, a tab after the panels' or a window of its own.
@@ -503,7 +622,6 @@ private:
   std::unique_ptr<ScorePanel> score_;
   std::unique_ptr<juce::DocumentWindow> scoreWindow_;
   juce::Rectangle<int> scoreWindowBounds_;
-  bool showingScore_ = false;
   int scoreTab_ = -1;  // its tab, -1 while it has none
   void showScore();
   void setScoreDetached(bool detached);
@@ -511,16 +629,23 @@ private:
 
   void loadPanels();
   void savePanels();
+  // A detached panel's window place, written to the organ's panels on its
+  // own: the rest of the layout waits for Save.
+  void savePanelPlace(int index);
   void addPanel();
   void deletePanel(int index);
   // A panel's callbacks, for the place it has now.
   void wirePanel(int index);
   void setPanelDetached(int index, bool detached);
   void rebuildPageTabs();
-  // The panels part of the View menu: each panel, the console, and new,
-  // rename and delete. Item ids from 1000.
-  void addPanelItems(juce::PopupMenu& menu);
   void panelItemChosen(int id);
+
+public:
+  // The panels part of the View menu: each panel, the console, and new,
+  // rename and delete. Item ids from 1000. Public for its test.
+  void addPanelItems(juce::PopupMenu& menu);
+
+private:
   // A panel on screen: its tab, or its window brought to the front.
   void showPanel(int index);
   // The first panel and back to the console; a panel made if there is none.
@@ -529,9 +654,28 @@ private:
   // a settings dialog it took the console away while it recorded.
   std::unique_ptr<juce::DocumentWindow> recorderWindow_;
   void toggleRecorder();
+  std::unique_ptr<juce::DocumentWindow> tunerWindow_;
+  void toggleTuner();
+  // The metronome beside the console (#1180): stops and couplers stay at
+  // hand while it is open, which the Settings window holds back.
+  std::unique_ptr<juce::DocumentWindow> metronomeWindow_;
+  void showMetronome(bool show);
   // One keyboard playing the whole organ (#358).
   void toggleSplitKeyboard();
   std::unique_ptr<SplitKeyboardWindow> splitWindow_;
+  // The couplers in a window of their own (#722).
+  void toggleCouplers();
+  std::unique_ptr<CouplersWindow> couplersWindow_;
+  // The console's tabs learned one after another (#866).
+  void showLearnInTurn();
+  std::unique_ptr<LearnInTurnWindow> learnInTurn_;
+  // The console profile (#866): set up in its window, and offered to each
+  // organ as it opens.
+  void showConsoleProfile();
+  void showProfileMatches();
+  void offerConsoleProfile();
+  std::unique_ptr<ConsoleProfileWindow> consoleProfile_;
+  std::unique_ptr<ProfileMatchWindow> profileMatches_;
   void toggleCombinations();
   // Temperament, pitch and transposer. Labelled with what is in force, so the
   // panel behind it only has to open to change something.
@@ -572,17 +716,33 @@ private:
   // the combinations window -- and then a press lets capture go.
   juce::TextButton setter_{TRANS("Set")};
   FrameLabel stepFrame_;
+  juce::String frameTip_;  // its own tooltip, while the large number shows the whole line
   // The console already shows the organ's own manuals; a second giant
   // keyboard underneath is duplicate furniture, so it is off by default and
   // there for a machine with no MIDI console attached.
   bool showingKeyboard_ = false;
-  bool showingConsole_ = true;
-  // The plain stop list is on screen, over the console. An organ that ships
-  // no console artwork shows it anyway, and then this is never set.
-  bool showingStopList_ = false;
-  // Set by Organ > Extra couplers when it turns them on, for the load it
-  // starts: the stop list then opens on them.
-  bool showCouplersAfterLoad_ = false;
+  // What the main window shows, read by the layout and the View menu alike
+  // and changed only by setView(). Shown over a tab, the stop list keeps that
+  // tab in underList_ and goes back to it when it is hidden.
+  MainView view_;
+  MainView underList_;
+  // With nothing else chosen: the console, or the stop list of an organ that
+  // draws no console.
+  MainView baseView() const;
+  // The view itself when it can be shown in this window; the base view for a
+  // panel or the score in a window of its own, or one no longer there.
+  MainView showable(MainView view) const;
+  // The view a tab stands for, and the tab a view stands on (-1 for none).
+  MainView viewForTab(int tab) const;
+  int tabForView(const MainView& view) const;
+  // The one way the view changes: the tab strip is moved to match, without
+  // a change message, and the window is laid out again.
+  void setView(MainView view);
+  // The stop list shown over a tab of an organ that draws a console.
+  bool stopListOver() const { return view_.kind == MainView::Kind::StopList && console_.hasArtwork(); }
+  // One of the console's pages, counting from 0: under the stop list while
+  // it is shown, on screen otherwise.
+  void showPage(int page);
   // The expression shoes as a strip of faders down the side. Off by default:
   // it took 120px of console width permanently, and on a set that draws its
   // own shoes it was showing the same control twice. Kept because a set whose

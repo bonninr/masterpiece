@@ -21,6 +21,7 @@
 
 #include "CodmCompiler.h"
 #include "GrandOrgueImport.h"
+#include "mp_jorgan/JOrganImport.h"
 #include "Temperament.h"
 
 #include <pugixml.hpp>
@@ -37,6 +38,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <map>
+#include <set>
 #include <unordered_set>
 
 namespace mp {
@@ -56,11 +58,14 @@ const std::unordered_set<std::string>& knownTables() {
     "Division", "DivisionInput", "Keyboard", "KeyboardKey", "KeyImageSet",
     // stops / switches
     "Stop", "StopRank", "KeyAction", "Switch", "SwitchLinkage",
+    "SwitchExclusiveSelectGroup", "SwitchExclusiveSelectGroupElement",
     // display
     "DisplayPage", "ImageSet", "ImageSetElement", "ImageSetInstance",
     "TextInstance", "TextStyle",
     // Masterpiece's own, written by the GrandOrgue import
-    "MasterpieceRankWindchest", "MasterpieceSwitchDisplay",
+    "MasterpieceRankWindchest", "MasterpieceSwitchDisplay", "MasterpieceGrandOrgueObject",
+    "MasterpieceGrandOrgueRank", "MasterpieceGrandOrgueVoicing",
+    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect",
     // combinations
     "Combination", "CombinationElement",
     // physical modelling (parsed in M2/M3; recognised now so they don't warn)
@@ -347,6 +352,28 @@ void latchDrawstops(OrganModel& model, OdfDiagnostics& diag) {
     }
   }
   std::sort(latched.begin(), latched.end());
+
+  // A latched knob follows the stop switch it draws (#920). Pekela's knobs, one
+  // on each page, drive the stop switch with no link back: a momentary knob
+  // needs none, as it goes in by itself. Latched, it would stay out when a
+  // general cancel or a combination moves the stop switch, which is the one
+  // the combinations hold. A latching stop's knobs are wired both ways, and a
+  // link back gives a latched knob the same wiring.
+  const std::unordered_set<Id> isLatched(latched.begin(), latched.end());
+  std::set<std::pair<Id, Id>> linked;
+  for (const auto& l : model.switchLinkages) linked.insert({l.sourceSwitchId, l.destSwitchId});
+  std::vector<SwitchLinkage> back;
+  for (const auto& l : model.switchLinkages) {
+    const Id knob = l.sourceSwitchId, stop = l.destSwitchId;
+    if (isLatched.count(knob) == 0 || isLatched.count(stop) == 0 || !drawn(knob)) continue;
+    if (!l.sourceWhenEngaged || l.conditionSwitchId != 0 || l.engageAction != 1 || l.disengageAction != 2) continue;
+    if (!linked.insert({stop, knob}).second) continue;
+    SwitchLinkage follow;
+    follow.sourceSwitchId = stop;
+    follow.destSwitchId = knob;
+    back.push_back(follow);
+  }
+  model.switchLinkages.insert(model.switchLinkages.end(), back.begin(), back.end());
   diag.latchedDrawstops = std::move(latched);
 }
 
@@ -370,10 +397,22 @@ OdfType OdfLoader::detectType(const std::string& xmlHead, const std::string& fil
 bool OdfLoader::load(const std::string& odfPath, const Options& opts,
                      OrganModel& outModel, OdfDiagnostics& outDiag, ProgressFn progress) {
   (void)progress;
+  // A jOrgan disposition likewise, by the jOrgan module (src/mp_jorgan).
+  if (isJOrganDisposition(odfPath)) {
+    const JOrganImportReport j = convertJOrgan(odfPath, "", opts.headerOnly);
+    if (!j.ok) {
+      outDiag.errors.emplace_back(j.error);
+      return false;
+    }
+    for (const auto& n : j.notes) outDiag.warnings.emplace_back("jOrgan import: " + n);
+    const bool ok = loadFromXmlString(j.xml, odfPath, opts, outModel, outDiag);
+    outModel.everyKeyboardPlayable = true;
+    return ok;
+  }
   // A GrandOrgue definition is converted to the equivalent definition in
   // memory and loaded as that; nothing past this point knows the difference.
   if (isGrandOrgueDefinition(odfPath)) {
-    const GrandOrgueImportReport go = convertGrandOrgue(odfPath);
+    const GrandOrgueImportReport go = convertGrandOrgue(odfPath, opts.headerOnly);
     if (!go.ok) {
       outDiag.errors.emplace_back(go.error);
       return false;
@@ -382,6 +421,26 @@ bool OdfLoader::load(const std::string& odfPath, const Options& opts,
     const bool ok = loadFromXmlString(go.xml, odfPath, opts, outModel, outDiag);
     // Its keyboards are all manuals (#638).
     outModel.everyKeyboardPlayable = true;
+    // Its swell boxes follow GrandOrgue's level law (#774).
+    for (auto& [id, e] : outModel.enclosures) e.linearAmplitude = true;
+    // The pitch swings in proportion to the level: a pipe's level swing over
+    // the recorded waveform's own (tremulantAmpSwing) scales that waveform's
+    // pitch swing (tremulantPitchSwingSemitones). GrandOrgue's default 15%
+    // swings 8.4 cents, 6% swings 3.4.
+    if (opts.grandOrgueTremulantPitch)
+      for (auto& [pipeId, mod] : outModel.tremulantPipes)
+        mod.pitchDepthPct = 100.0 * std::pow(10.0, mod.ampDepthDb / 20.0);
+    // The shade filter a definition gets when its EnclosurePipe rows state
+    // nothing (the compact defaults): closed, 12 dB down from 1 kHz to
+    // 5.5 kHz; open, out of the way. The level stays GrandOrgue's.
+    if (opts.grandOrgueSwellFilter)
+      for (auto& [id, e] : outModel.enclosures) {
+        e.closedMaxHz = 1000.0;
+        e.closedMinHz = 5500.0;
+        e.closedShelfDb = 12.0;
+        e.openMaxHz = 200.0;
+        e.openMinHz = 15000.0;
+      }
     return ok;
   }
   std::ifstream f(pathOf(odfPath), std::ios::binary);
@@ -413,6 +472,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
   // is accepted as a degenerate single-table document.
   pugi::xml_node docEl = doc.document_element();
   pugi::xml_node odfRoot = docEl;
+  const bool formatFrom5 = docEl.attribute("FileFormatVersion").as_double() >= 5.0;
   const std::string docName = docEl.name();
   const std::string fileFormat = docEl.attribute("FileFormat").value();
   if (docName == "Hauptwerk" && fileFormat == "CustomOrgan")
@@ -493,6 +553,8 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       outModel.uniqueOrganId = fieldInt(row, "Identification_UniqueOrganID", "b", 0);
       outModel.organVersion = field(row, "Control_OrganVersion", "u");
       outModel.basePitchHz = fieldDouble(row, "AudioEngine_BasePitchHz", "n1", 440.0);
+      outModel.basePitchDeclared =
+          !trim(field(row, "AudioEngine_BasePitchHz", "n1")).empty() && outModel.basePitchHz > 0.0;
       // A zero here means "not stated", not "silence". The Barton theatre
       // consoles write 0, and taking it literally tuned every pipe to 0 Hz --
       // an organ that loads, draws and plays nothing audible.
@@ -548,12 +610,13 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     if (s.licenceRequired) outModel.hasLicensedSamples = true;
     s.pitchHz = fieldDouble(row, "Pitch_ExactSamplePitch", "g", 0.0);
     s.installationPackageId = fieldInt(row, "InstallationPackageID", "b", 0);
-    s.midiNote = fieldInt(row, "Pitch_NormalMIDINoteNumber", "f", -1);
+    s.midiNote = fieldInt(row, "Pitch_NormalMIDINoteNumber", "f", isCompact(row) ? 0 : -1);
     // Which of those fields the set means. Friesach declares code 1 on 11400
     // of its 12146 samples and leaves every pitch field empty, so a loader
     // that reads the fields and not the code learns nothing from it at all.
-    s.pitchMethodCode = fieldInt(row, "Pitch_SpecificationMethodCode", "d", -1);
-    s.rankBasePitch64ftHarmonicNum = fieldInt(row, "Pitch_RankBasePitch64ftHarmonicNum", "e", 8);
+    s.pitchMethodCode = fieldInt(row, "Pitch_SpecificationMethodCode", "d", isCompact(row) ? 1 : -1);
+    s.rankBasePitch64ftHarmonicNum =
+        fieldInt(row, "Pitch_RankBasePitch64ftHarmonicNum", "e", isCompact(row) ? 0 : 8);
     if (s.sampleId != 0) outModel.samples[s.sampleId] = s;
     if (s.encrypted) reportEncrypted(outModel, outDiag, s.fileName);
   });
@@ -629,6 +692,11 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     const std::string name = field(row, "Name", "b");
     if (rankId != 0 && !name.empty()) outModel.rankWindchests[rankId] = name;
   });
+  // A GrandOrgue set's noise effects: its ranks that take no retuning (#1161).
+  forEachRow(odfRoot, "MasterpieceNoiseEffect", [&](pugi::xml_node row) {
+    const auto it = outModel.ranks.find(fieldInt(row, "RankID", "a", 0));
+    if (it != outModel.ranks.end()) it->second.noiseEffect = true;
+  });
 
   // ---- M1.2: Pipe table (linked into ranks) ----
   // Count first: vectors must not reallocate after pipeById takes addresses.
@@ -643,14 +711,34 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     }
   }
   std::unordered_map<Id, Pipe*> pipeById;
+  // Per rank, its pipes on tuning scheme 4 and all its pipes (#1161).
+  std::unordered_map<Id, std::pair<size_t, size_t>> untunedPipes;
   forEachRow(odfRoot, "Pipe_SoundEngine01", [&](pugi::xml_node row) {
     Pipe p;
     p.pipeId = fieldInt(row, "PipeID", "a", 0);
     const Id rankId = fieldInt(row, "RankID", "b", 0);
+    {
+      auto& [untuned, all] = untunedPipes[rankId];
+      ++all;
+      if (fieldInt(row, "Pitch_Tempered_BaseTuningSchemeCode", "e", 1) == 4) ++untuned;
+    }
     p.midiNote = fieldInt(row, "NormalMIDINoteNumber", "d", 60);
     p.palletSwitchId = fieldInt(row, "ControllingPalletSwitchID", "c", 0);
     p.baseTuningDeviationCents =
         fieldDouble(row, "Pitch_Tempered_BaseTuningDeviation", "g", 0.0);
+    // The pipe's random tuning error under a temperament (#808): the largest
+    // error in percent of a semitone (cents) and in hertz, and the share of
+    // pipes that err by less. Both limits bound the error: a pipe with either
+    // at 0 stays in tune (#1050).
+    p.tuningErrorMaxCents = std::max(
+        0.0, fieldDouble(row, "Pitch_Tempered_RandomTuningError_MaxDetuningPctSemitones", "i", 0.0));
+    p.tuningErrorMaxHz = std::max(
+        0.0, fieldDouble(row, "Pitch_Tempered_RandomTuningError_MaxDetuningHz", "j", 0.0));
+    if (p.tuningErrorMaxCents > 0.0 && p.tuningErrorMaxHz > 0.0)
+      p.tuningErrorUnit = randomTuningUnit(
+          static_cast<uint64_t>(fieldInt(row, "PipeID", "a", 0)),
+          fieldInt(row, "Pitch_Tempered_RandomTuningError_IndexGeneratingProbabilityFn", "k", 4),
+          fieldDouble(row, "Pitch_Tempered_RandomTuningError_ProbPctOfDetuningByLessThanMax", "h", 99.0));
     // What this pipe does to the wind: where it draws from, where it exhausts
     // to, and how much it draws. The flow rate is the number that makes a
     // 32-foot reed sag the organ and a 2-foot flute not: on Nancy it varies by
@@ -684,6 +772,31 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     // out of tune means it.
     p.originalOrganPitchHz =
         fieldDouble(row, "Pitch_OriginalOrgan_PitchHz", "m", 0.0);
+    // The drift of this pipe's share of its tremulant (#806).
+    p.tremDepthRandom.on =
+        fieldBool(row, "TremulantDepthRandomisation_RandomiseTremDepth", "f1", false);
+    if (p.tremDepthRandom.on) {
+      p.tremDepthRandom.accel = fieldDouble(
+          row, "TremulantDepthRandomisation_PositiveAcceleratingCoeff", "g1", 0.0);
+      p.tremDepthRandom.damping = fieldDouble(
+          row, "TremulantDepthRandomisation_PositiveDampingCoeff", "h1", 0.0);
+      p.tremDepthRandom.fn = fieldInt(
+          row, "TremulantDepthRandomisation_IndexGeneratingProbabilityFn", "i1", 0);
+      p.tremDepthRandom.maxPct = fieldDouble(
+          row, "TremulantDepthRandomisation_MaxDepthFluctuationPct", "j1", 0.0);
+    }
+    // The drift of the air this pipe draws (#807): the same four figures.
+    p.windFlowRandom.on = fieldBool(row, "WindSupply_FlowRandomisation_RandomiseFlow", "a1", false);
+    if (p.windFlowRandom.on) {
+      p.windFlowRandom.accel = fieldDouble(
+          row, "WindSupply_FlowRandomisation_PositiveAcceleratingCoeff", "b1", 0.0);
+      p.windFlowRandom.damping = fieldDouble(
+          row, "WindSupply_FlowRandomisation_PositiveDampingCoeff", "c1", 0.0);
+      p.windFlowRandom.fn = fieldInt(
+          row, "WindSupply_FlowRandomisation_IndexGeneratingProbabilityFn", "d1", 0);
+      p.windFlowRandom.maxPct = fieldDouble(
+          row, "WindSupply_FlowRandomisation_MaxFlowFluctuationPct", "e1", 0.0);
+    }
     // M2: harmonicNum (f), original-organ pitch (l/m) feed the temperament solver.
     if (p.pipeId == 0) return;
     auto rankIt = outModel.ranks.find(rankId);
@@ -694,6 +807,14 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     rankIt->second.pipes.push_back(std::move(p));
     pipeById[p.pipeId] = &rankIt->second.pipes.back();
   });
+  // A rank whose every pipe is on tuning scheme 4 takes no tuning at all:
+  // the sets use it for their noises, the key and stop actions, the blower,
+  // the shutters, and for nothing that speaks. A noise effect (#1161).
+  for (const auto& [rankId, counts] : untunedPipes) {
+    if (counts.first == 0 || counts.first != counts.second) continue;
+    const auto it = outModel.ranks.find(rankId);
+    if (it != outModel.ranks.end()) it->second.noiseEffect = true;
+  }
 
   // ---- M1.2: Layer table (linked into pipes; reserve like pipes above) ----
   {
@@ -723,11 +844,17 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     layer.layerId = layerId;
     layer.gainDb = fieldDouble(row, "AmpLvl_LevelAdjustDecibels", "h", 0.0);
     layer.optimalChannel = fieldInt(row, "AudioOut_OptimalChannelFormatCode", "o1", 0);
+    if (layer.optimalChannel == 0)
+      layer.optimalChannel = fieldInt(row, "AudioOut_OptimalMemoryChannelFormatCode", nullptr, 0);
     layer.optimalResolution = fieldInt(row, "AudioOut_OptimalSampleResolutionCode", "p1", 0);
     // How the organ's own level sliders reach this layer. Every layer of a
     // real set names one.
     layer.ampScalingControlId =
         fieldInt(row, "AmpLvl_ScalingContinuousControlID", "s", 0);
+    layer.attackSelectControlId =
+        fieldInt(row, "Main_AttackSelCriteria_ContinuousControlID", "e", 0);
+    layer.releaseSelectControlId =
+        fieldInt(row, "Main_ReleaseSelCriteria_ContinuousControlID", "f", 0);
     layer.pitchControlId =
         fieldInt(row, "PitchLvl_IncrementingContinuousControlID", "a1", 0);
     layer.pitchSensitivityHzPerUnit = fieldDouble(
@@ -741,10 +868,34 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         row, "AmpLvl_VelocitySensitivityMaxAttenuationDecibels", "i", 0.0);
     layer.invertVelocitySens =
         fieldBool(row, "AmpLvl_InvertVelocitySensitivity", "j", false);
+    // Decibels up to version 4, a percentage from version 5: a compact row
+    // writes either in the same tag.
     layer.tremAmpDepthAdjustDb = fieldDouble(
-        row, "AmpLvl_TremulantModDepthAdjustDecibels", "p", 0.0);
+        row, "AmpLvl_TremulantModDepthAdjustDecibels", formatFrom5 ? nullptr : "p", 0.0);
+    layer.tremAmpDepthAdjustPct = fieldDouble(
+        row, "AmpLvl_TremulantModDepthAdjustPercent", formatFrom5 ? "p" : nullptr, 100.0);
     layer.tremPitchDepthAdjustPct = fieldDouble(
-        row, "PitchLvl_TremulantModDepthAdjustPercent", nullptr, 100.0);
+        row, "PitchLvl_TremulantModDepthAdjustPercent", "y", 100.0);
+    // The same trims for the wind model (#821), with the same change of unit
+    // at version 5.
+    layer.windAmpDepthAdjustDb = fieldDouble(
+        row, "AmpLvl_WindModelModDepthAdjustDecibels", formatFrom5 ? nullptr : "n", 0.0);
+    layer.windAmpDepthAdjustPct = fieldDouble(
+        row, "AmpLvl_WindModelModDepthAdjustPercent", formatFrom5 ? "n" : nullptr, 100.0);
+    layer.windPitchDepthAdjustPct = fieldDouble(
+        row, "PitchLvl_WindModelModDepthAdjustPercent", "x", 100.0);
+    // The layer's voicing EQ, a high shelf (#815).
+    layer.voicingShelfKHz = fieldDouble(row, "VoicingEQ01_TransitionFrequencyKHertz", "i1", 2.0);
+    layer.voicingShelfWidthPct = fieldDouble(
+        row, "VoicingEQ01_TransitionWidthAsPercentOfTransitionFrequency", "j1", 100.0);
+    layer.voicingShelfDb = fieldDouble(row, "VoicingEQ01_HighFrequencyBoostDecibels", "k1", 0.0);
+    // The level of the third and upper harmonics (#809).
+    layer.harmonicLevelDb =
+        fieldDouble(row, "HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels", "c1", 0.0);
+    // Masterpiece's own, written by the GrandOrgue import.
+    layer.percussive = fieldBool(row, "MasterpiecePercussive", nullptr, false);
+    layer.independentRelease =
+        layer.percussive && fieldBool(row, "MasterpieceIndependentRelease", nullptr, false);
     pipeIt->second->layers.push_back(std::move(layer));
     layerById[layerId] = &pipeIt->second->layers.back();
   });
@@ -778,7 +929,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     layerIt->second->attacks.push_back(std::move(attack));
     layerIt->second->loopCrossfadeMs =
         fieldDouble(row, "LoopCrossfadeLengthInSrcSampleMs", "k",
-                    layerIt->second->loopCrossfadeMs);
+                    isCompact(row) ? 80.0 : layerIt->second->loopCrossfadeMs);
   });
 
   // ---- M1.2: Release samples (coupled to the played attack per voice, M2.1) ----
@@ -885,6 +1036,26 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     k.accessibleForInput = fieldBool(row, "AccessibleForInput", "e", true);
     k.numKeys = fieldInt(row, "KeyGen_NumberOfKeys", "h", 0);
     k.firstMidiNote = fieldInt(row, "KeyGen_MIDINoteNumberOfFirstKey", "i", 0);
+    // A GrandOrgue manual's key map, as the import writes it: "note=key"
+    // pairs for the notes that play another key. A key off the manual's
+    // range plays nothing, as GrandOrgue's manual ignores it.
+    if (const std::string map = field(row, "MasterpieceMidiKeyMap"); !map.empty()) {
+      k.midiKeyMap.resize(128);
+      for (int n = 0; n < 128; ++n) k.midiKeyMap[static_cast<size_t>(n)] = static_cast<int16_t>(n);
+      std::istringstream in(map);
+      std::string pair;
+      while (in >> pair) {
+        const auto eq = pair.find('=');
+        if (eq == std::string::npos) continue;
+        const int note = std::atoi(pair.substr(0, eq).c_str());
+        const int key = std::atoi(pair.substr(eq + 1).c_str());
+        if (note < 0 || note > 127) continue;
+        const bool onManual = key >= 0 && key <= 127 &&
+                              (k.numKeys <= 0 ||
+                               (key >= k.firstMidiNote && key < k.firstMidiNote + k.numKeys));
+        k.midiKeyMap[static_cast<size_t>(note)] = static_cast<int16_t>(onManual ? key : -1);
+      }
+    }
     // Where the console draws this manual, if it draws it at all.
     k.keyImageSetId = fieldInt(row, "KeyGen_KeyImageSetID", "j", 0);
     k.displayPageId = fieldInt(row, "KeyGen_DisplayPageID", "k", 0);
@@ -985,12 +1156,14 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
   });
 
   // keyboard -> division links (Hint Primary/Second/ThirdAssociatedDivisionID).
+  // In a compact row y is the master couplers' assignment code, a small number
+  // that also reads as a division; the second hint is z.
   forEachRow(odfRoot, "Keyboard", [&](pugi::xml_node row) {
     const Id kbId = fieldInt(row, "KeyboardID", "a", 0);
     const Id hints[3] = {
       fieldInt(row, "Hint_PrimaryAssociatedDivisionID", "x", 0),
-      fieldInt(row, "Hint_SecondAssociatedDivisionID", "y", 0),
-      fieldInt(row, "Hint_ThirdAssociatedDivisionID", "z", 0),
+      fieldInt(row, "Hint_SecondAssociatedDivisionID", "z", 0),
+      fieldInt(row, "Hint_ThirdAssociatedDivisionID", nullptr, 0),
     };
     for (Id divId : hints) {
       if (divId == 0) continue;
@@ -1020,7 +1193,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     ka.destDivision = ka.destIsKeyboard ? 0 : destDiv;
     ka.conditionSwitchId = fieldInt(row, "ConditionSwitchID", "f", 0);
     ka.conditionWhenEngaged =
-        fieldBool(row, "ConditionSwitchLinkIfEngaged", "g", true);
+        fieldBool(row, "ConditionSwitchLinkIfEngaged", "g", !isCompact(row));
     ka.actionType = fieldInt(row, "ActionTypeCode", "h", 1);
     ka.effectCode = fieldInt(row, "ActionEffectCode", "i", 0);
     // The source window. NumberOfKeys is routinely written without the note
@@ -1083,6 +1256,11 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     e.alternateSwitchId = fieldInt(row, "SwitchIDToSwitchToAlternateRank", "m", 0);
     e.retriggerOnAlternate = fieldBool(
         row, "RetriggerNotesWhenSwitchingBetweenNormalAndAlternateRanks", "n", false);
+    // When the rank sounds: with the keys, or once as a key or the stop's
+    // own switch moves (#998). Hebron, Mascioni and Klais write their key and
+    // stop action noises this way.
+    e.actionType = fieldInt(row, "ActionTypeCode", "f", StopRankEntry::kKeys);
+    e.actionEffect = fieldInt(row, "ActionEffectCode", "g", StopRankEntry::kWhileEngaged);
     stopIt->second.ranks.push_back(e);
   });
 
@@ -1096,6 +1274,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     sw.asgnCode = fieldInt(row, "DefaultInputOutputSwitchAsgnCode", "c", 0);
     sw.rememberState = fieldBool(row, "RememberStateFromLastLoad", "f", false);
     sw.clickable = fieldBool(row, "Clickable", "i", !isCompact(row));
+    sw.accessibleForInput = fieldBool(row, "AccessibleForInput", "g", true);
     // [verified against the Nancy ODF] the console binding.
     sw.dispInstanceId = fieldInt(row, "Disp_ImageSetInstanceID", "k", 0);
     sw.dispIndexEngaged = fieldInt(row, "Disp_ImageSetIndexEngaged", "l", 0);
@@ -1110,6 +1289,45 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     const Id shown = fieldInt(row, "ShownSwitchID", "b", 0);
     if (it != outModel.switches.end() && outModel.switches.count(shown) != 0)
       it->second.dispShownSwitchId = shown;
+  });
+  // What a general cancel does to a switch, written by the GrandOrgue import
+  // from its GCState.
+  forEachRow(odfRoot, "MasterpieceGeneralCancel", [&](pugi::xml_node row) {
+    const auto it = outModel.switches.find(fieldInt(row, "SwitchID", "a", 0));
+    const int state = fieldInt(row, "State", "b", 0);
+    if (it != outModel.switches.end() && state >= -1 && state <= 1) it->second.cancelState = state;
+  });
+  // A GrandOrgue set's objects by section, for its MIDI settings (#865).
+  forEachRow(odfRoot, "MasterpieceGrandOrgueObject", [&](pugi::xml_node row) {
+    OrganModel::GrandOrgueObject object;
+    const int kind = fieldInt(row, "Kind", "b", 0);
+    object.id = fieldInt(row, "ObjectID", "c", 0);
+    if (kind < OrganModel::GrandOrgueObject::Switch || kind > OrganModel::GrandOrgueObject::Keyboard) return;
+    object.kind = static_cast<OrganModel::GrandOrgueObject::Kind>(kind);
+    std::string section = field(row, "Section", "a");
+    std::transform(section.begin(), section.end(), section.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (!section.empty()) outModel.grandOrgueObjects[section] = object;
+  });
+  const auto lowered = [](std::string t) {
+    std::transform(t.begin(), t.end(), t.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return t;
+  };
+  forEachRow(odfRoot, "MasterpieceGrandOrgueRank", [&](pugi::xml_node row) {
+    OrganModel::GrandOrgueRank r;
+    r.rankId = fieldInt(row, "RankID", nullptr, 0);
+    r.firstMidi = fieldInt(row, "FirstMidi", nullptr, 36);
+    r.windchest = fieldInt(row, "Windchest", nullptr, 1);
+    const std::string section = lowered(field(row, "Section", nullptr));
+    if (!section.empty() && r.rankId != 0) outModel.grandOrgueRanks[section].push_back(r);
+  });
+  forEachRow(odfRoot, "MasterpieceGrandOrgueVoicing", [&](pugi::xml_node row) {
+    OrganModel::GrandOrgueVoicing v;
+    v.amplitude = fieldDouble(row, "Amplitude", nullptr, 100.0);
+    v.gain = fieldDouble(row, "Gain", nullptr, 0.0);
+    v.pitchTuning = fieldDouble(row, "PitchTuning", nullptr, 0.0);
+    const std::string section = lowered(field(row, "Section", nullptr));
+    if (!section.empty()) outModel.grandOrgueVoicing[section] = v;
   });
 
   // ---- M3.1: the wind system. Compartments, the pipes between them, and
@@ -1141,6 +1359,13 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         fieldDouble(row, "Bellows_FrameBaseLengthMetres", "i", 0.0);
     wc.bellowsExtensionM =
         fieldDouble(row, "Bellows_MaximumExtensionMetres", "j", 0.0);
+    wc.bellowsGravityMassKg =
+        fieldDouble(row, "Bellows_MassOfMovingBoardActedOnByGravityKg", "n", 0.0);
+    wc.bellowsShapeCode = fieldInt(row, "Bellows_ShapeCode", "l", 1);
+    wc.bellowsHingeDistanceM =
+        fieldDouble(row, "Bellows_DistOfCenOfMassOfMvgBrdFromAxisIfDiagTypMetres", "q", 0.0);
+    wc.bellowsExtensionOutputControlId =
+        fieldInt(row, "Bellows_ExtensionOutputContinuousControlID", "e1", 0);
     // A finite compartment with no volume cannot hold air; treating it as
     // finite would divide by zero in the solver.
     if (!wc.infiniteVolume && wc.volumeM3 <= 0.0) wc.infiniteVolume = true;
@@ -1158,12 +1383,22 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     l.valveControlId =
         fieldInt(row, "ValveControllingContinuousControlID", "g", 0);
     l.valveOpenWhenEngaged =
-        fieldBool(row, "ValveOpenIfControllingSwitchEngaged", "f", true);
+        fieldBool(row, "ValveOpenIfControllingSwitchEngaged", "f", !isCompact(row));
     l.massFlowKgPerSec = fieldDouble(
         row, "MassFlowRateKilogramsPerSecAtReferencePressureDiff", "h", 0.0);
     l.refPressureInches =
         fieldDouble(row, "ReferencePressureDifferenceInches", "i", 1.0);
     if (l.refPressureInches <= 0.0) l.refPressureInches = 1.0;
+    // The drift of the air through it (#807).
+    l.flowRandom.on = fieldBool(row, "FlowRandomisation_RandomiseFlow", "j", false);
+    if (l.flowRandom.on) {
+      l.flowRandom.accel =
+          fieldDouble(row, "FlowRandomisation_PositiveAcceleratingCoeff", "k", 0.0);
+      l.flowRandom.damping = fieldDouble(row, "FlowRandomisation_PositiveDampingCoeff", "l", 0.0);
+      l.flowRandom.fn = fieldInt(row, "FlowRandomisation_IndexGeneratingProbabilityFn", "m", 0);
+      l.flowRandom.maxPct =
+          fieldDouble(row, "FlowRandomisation_MaxFlowFluctuationPct", "n", 0.0);
+    }
     for (Id id : {l.firstCompartmentId, l.secondCompartmentId})
       if (outModel.wind.count(id) == 0) outDiag.danglingIds.push_back(id);
     outModel.windLinks.push_back(l);
@@ -1223,6 +1458,75 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
 
     outModel.switchLinkages.push_back(l);
   });
+
+  // ---- A keyboard's division, from where its keys are wired ----
+  // Version 3 of the format names no division on a keyboard row: its keys
+  // reach their division only through their switches, key switch to division
+  // input (Cembalo Mietke). Taken for a keyboard of no division, the manual
+  // played every division at once and a coupler onto it reached none. A
+  // keyboard with no hint and no plain key action of its own whose keys all
+  // follow, unconditionally, the inputs of one division has that division.
+  if (!outModel.keyboardKeys.empty() && !outModel.divisionInputs.empty()) {
+    std::unordered_map<Id, Id> divisionOfInput;
+    for (const auto& in : outModel.divisionInputs) divisionOfInput.emplace(in.switchId, in.divisionId);
+    std::unordered_map<Id, std::vector<Id>> follows;
+    for (const auto& l : outModel.switchLinkages)
+      if (l.conditionSwitchId == 0 && l.sourceWhenEngaged && (l.engageAction == 1 || l.engageAction == 4) &&
+          l.sourceSwitchId != l.destSwitchId)
+        follows[l.sourceSwitchId].push_back(l.destSwitchId);
+    std::unordered_set<Id> ownFlow;
+    for (const auto& ka : outModel.keyActions)
+      if (ka.conditionSwitchId == 0) ownFlow.insert(static_cast<Id>(ka.sourceKeyboard));
+    std::unordered_map<Id, std::set<Id>> reachedBy;  // keyboard -> divisions its keys reach
+    std::unordered_set<Id> partly;                   // keyboards with a key reaching none
+    for (const auto& [keySwitch, key] : outModel.keyboardKeys) {
+      const Id kb = static_cast<Id>(key.keyboardId);
+      const auto kit = outModel.keyboards.find(kb);
+      if (kit == outModel.keyboards.end() || kit->second.primaryDivisionHint != 0 || ownFlow.count(kb)) continue;
+      std::set<Id> reached;
+      std::vector<Id> todo{keySwitch};
+      std::unordered_set<Id> seen{keySwitch};
+      while (!todo.empty() && seen.size() < 256) {
+        const Id at = todo.back();
+        todo.pop_back();
+        if (const auto in = divisionOfInput.find(at); in != divisionOfInput.end()) {
+          reached.insert(in->second);
+          continue;
+        }
+        if (const auto f = follows.find(at); f != follows.end())
+          for (Id to : f->second)
+            if (seen.insert(to).second) todo.push_back(to);
+      }
+      if (reached.empty()) partly.insert(kb);
+      reachedBy[kb].insert(reached.begin(), reached.end());
+    }
+    for (const auto& [kb, divisions] : reachedBy) {
+      if (divisions.size() != 1 || partly.count(kb)) continue;
+      const Id division = *divisions.begin();
+      const auto d = outModel.divisions.find(division);
+      if (d == outModel.divisions.end()) continue;
+      outModel.keyboards[kb].primaryDivisionHint = division;
+      if (std::find(d->second.keyboardIds.begin(), d->second.keyboardIds.end(), kb) == d->second.keyboardIds.end())
+        d->second.keyboardIds.push_back(kb);
+    }
+  }
+
+  // ---- SwitchExclusiveSelectGroupElement: radio groups of switches (#814) ----
+  {
+    std::map<Id, std::vector<Id>> groups;
+    forEachRow(odfRoot, "SwitchExclusiveSelectGroupElement", [&](pugi::xml_node row) {
+      const Id switchId = fieldInt(row, "SwitchID", "a", 0);
+      const Id groupId = fieldInt(row, "GroupID", "b", 0);
+      if (switchId == 0 || groupId == 0) return;
+      if (outModel.switches.count(switchId) == 0) {
+        outDiag.switchLinkageDangling.push_back(switchId);
+        return;
+      }
+      groups[groupId].push_back(switchId);
+    });
+    for (auto& [id, members] : groups)
+      if (members.size() > 1) outModel.exclusiveGroups.push_back(std::move(members));
+  }
 
   // ---- Stop -> Rank through Hint_PrimaryAssociatedRankID ----
   // A set — and every demo set that ships only part of its pipework — may
@@ -1385,6 +1689,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       return;
     }
     it->second.isNoise = true;
+    it->second.noiseEffect = true;
     it->second.noiseTriggerSwitchId = fieldInt(row, "TriggerSwitchID", "c", 0);
     if (it->second.noiseTriggerSwitchId != 0 &&
         outModel.switches.count(it->second.noiseTriggerSwitchId) == 0)
@@ -1512,6 +1817,11 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     l.invert = fieldBool(row, "InvertSourceControlValue", "j", false);
     l.increment = fieldDouble(row, "SourceControlValueIncrement", "k", 0.0);
     l.coefficient = fieldDouble(row, "SourceControlValueCoefficient", "l", 1.0);
+    l.linkType = fieldInt(row, "LinkTypeCode", "d", 1);
+    l.willisMsPerStep =
+        fieldDouble(row, "WillisTypeIncSpeedInMillisecondsPerStepWithOneStepDiff", "e", 0.0);
+    l.inertiaAccel = fieldDouble(row, "InertiaModelTypePositiveAcceleratingCoeff", "f", 0.0);
+    l.inertiaDamping = fieldDouble(row, "InertiaModelTypePositiveDampingCoeff", "g", 0.0);
     for (Id ref : {l.sourceControlId, l.destControlId})
       if (ref != 0 && outModel.continuousControls.count(ref) == 0)
         outDiag.danglingIds.push_back(ref);
@@ -1601,24 +1911,27 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       ++it->second.numShades;
       const Id pipeId = fieldInt(row, "PipeID", "b", 0);
       if (pipeId != 0) {
-        // A pipe named by two boxes is an authoring error; first wins and the
-        // conflict is reported rather than silently resolved.
+        // A pipe in two boxes stands in both, their levels multiplied: a
+        // GrandOrgue windchest group under a division box and a perspective
+        // master. The first box keeps the pipe's place; the others follow.
         const auto existing = outModel.pipeEnclosure.find(pipeId);
-        if (existing != outModel.pipeEnclosure.end() && existing->second != encId)
-          outDiag.warnings.emplace_back(
-              "Pipe " + std::to_string(pipeId) + " is enclosed by both " +
-              std::to_string(existing->second) + " and " + std::to_string(encId) +
-              "; keeping the first");
-        else
+        if (existing == outModel.pipeEnclosure.end()) {
           outModel.pipeEnclosure[pipeId] = encId;
+        } else if (existing->second != encId) {
+          auto& extra = outModel.pipeExtraEnclosures[pipeId];
+          const auto at = std::lower_bound(extra.begin(), extra.end(), encId);
+          if (at == extra.end() || *at != encId) extra.insert(at, encId);
+        }
       }
+      // A compact row leaves out whatever holds the format's default filter.
+      const bool compact = isCompact(row);
       std::array<double, 6> v{
-          fieldDouble(row, "FiltParamWhenClsd_OverallAttnDb", "c", 0.0),
-          fieldDouble(row, "FiltParamWhenClsd_MaxFreqHz", "d", 0.0),
-          fieldDouble(row, "FiltParamWhenClsd_MinFreqHz", "e", 0.0),
-          fieldDouble(row, "FiltParamWhenClsd_ExtraAttnAtMinDb", "f", 0.0),
-          fieldDouble(row, "FiltParamWhenOpen_MaxFreqHz", "g", 0.0),
-          fieldDouble(row, "FiltParamWhenOpen_MinFreqHz", "h", 0.0)};
+          fieldDouble(row, "FiltParamWhenClsd_OverallAttnDb", "c", compact ? 6.0 : 0.0),
+          fieldDouble(row, "FiltParamWhenClsd_MaxFreqHz", "d", compact ? 1000.0 : 0.0),
+          fieldDouble(row, "FiltParamWhenClsd_MinFreqHz", "e", compact ? 5500.0 : 0.0),
+          fieldDouble(row, "FiltParamWhenClsd_ExtraAttnAtMinDb", "f", compact ? 12.0 : 0.0),
+          fieldDouble(row, "FiltParamWhenOpen_MaxFreqHz", "g", compact ? 200.0 : 0.0),
+          fieldDouble(row, "FiltParamWhenOpen_MinFreqHz", "h", compact ? 15000.0 : 0.0)};
       if (v[1] > 0.0 || v[4] > 0.0)
         shadeParams[encId].push_back(v);
     });
@@ -1693,13 +2006,39 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     t.tremulantId = fieldInt(row, "TremulantID", "a", 0);
     t.name = field(row, "Name", "b");
     t.controllingSwitchId = fieldInt(row, "ControllingSwitchID", "c", 0);
-    t.engagedHz = fieldDouble(row, "FrequencyWhenEngagedHz", "d", t.engagedHz);
-    t.disengagedHz =
-        fieldDouble(row, "FrequencyWhenDisengagedHz", "e", t.disengagedHz);
+    // The format's tables give the engaged rate no compact default, and real
+    // compact rows leave it out (#822). Every such row writes 6.5 Hz for the
+    // disengaged rate, so 6.5 Hz keeps the tremulant at one speed.
+    t.engagedHz = fieldDouble(row, "FrequencyWhenEngagedHz", "d", isCompact(row) ? 6.5 : t.engagedHz);
+    t.disengagedHz = fieldDouble(row, "FrequencyWhenDisengagedHz", "e",
+                                 isCompact(row) ? 9.0 : t.disengagedHz);
     // StartRatePercent / StopRatePercent are how quickly the tremulant winds
     // up and down, which is what TremulantLfo::depthRampSeconds consumes.
     t.startPercent = fieldDouble(row, "StartRatePercent", "f", t.startPercent);
     t.stopPercent = fieldDouble(row, "StopRatePercent", "g", t.stopPercent);
+    // The slow drift of the rate and the depth (#806).
+    t.rateRandom.on = fieldBool(row, "FrequencyRandomisation_RandomiseFrequency", "h", false);
+    if (t.rateRandom.on) {
+      t.rateRandom.accel =
+          fieldDouble(row, "FrequencyRandomisation_PositiveAcceleratingCoeff", "i", 0.0);
+      t.rateRandom.damping =
+          fieldDouble(row, "FrequencyRandomisation_PositiveDampingCoeff", "j", 0.0);
+      t.rateRandom.fn =
+          fieldInt(row, "FrequencyRandomisation_IndexGeneratingProbabilityFn", "k", 0);
+      t.rateRandom.maxPct =
+          fieldDouble(row, "FrequencyRandomisation_MaxFreqFluctuationPct", "l", 0.0);
+    }
+    t.depthRandom.on = fieldBool(row, "DepthRandomisation_RandomiseDepth", "m", false);
+    if (t.depthRandom.on) {
+      t.depthRandom.accel =
+          fieldDouble(row, "DepthRandomisation_PositiveAcceleratingCoeff", "n", 0.0);
+      t.depthRandom.damping =
+          fieldDouble(row, "DepthRandomisation_PositiveDampingCoeff", "p", 0.0);
+      t.depthRandom.fn =
+          fieldInt(row, "DepthRandomisation_IndexGeneratingProbabilityFn", "q", 0);
+      t.depthRandom.maxPct =
+          fieldDouble(row, "DepthRandomisation_fMaxDepthFluctuationPct", "r", 0.0);
+    }
     // There is NO depth field on the Tremulant row. HW puts modulation depth on
     // TremulantWaveformPipe, per pipe (AmplitudeModDepthAdjustDecibels), which
     // is a different model from one depth per tremulant. Linked below.
@@ -1733,6 +2072,12 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     }
     if (waveformId == 0) return;
     tremOfWaveform[waveformId] = tremId;
+    TremulantWaveform& wave = outModel.tremulantWaveforms[waveformId];
+    wave.waveformId = waveformId;
+    wave.tremulantId = tremId;
+    wave.pitchAndFundamentalSampleId =
+        fieldInt(row, "PitchAndFundamentalWaveformSampleID", "d", 0);
+    wave.thirdHarmonicSampleId = fieldInt(row, "ThirdHarmonicWaveformSampleID", "e", 0);
     // The first waveform stands for the tremulant where one is wanted.
     if (!it->second.hasWaveform) {
       it->second.waveformId = waveformId;
@@ -1757,10 +2102,11 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       }
       TremulantPipeMod mod;
       mod.tremulantId = tremIt->second;
+      mod.waveformId = waveformId;
       mod.ampDepthDb =
           fieldDouble(row, "AmplitudeModDepthAdjustDecibels", "c", 0.0);
       mod.pitchDepthPct =
-          fieldDouble(row, "PitchModDepthAdjustPercent", "d", 0.0);
+          fieldDouble(row, "PitchModDepthAdjustPercent", "d", isCompact(row) ? 100.0 : 0.0);
       outModel.tremulantPipes[pipeId] = mod;
 
       // The strongest depth any pipe uses is the tremulant's nominal depth,
@@ -1863,6 +2209,8 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     DisplayPage page;
     page.pageId = fieldInt(row, "PageID", "a", 0);
     page.name = field(row, "Name", "b");
+    page.widthPx = fieldInt(row, "MasterpieceScreenWidth", nullptr, 0);
+    page.heightPx = fieldInt(row, "MasterpieceScreenHeight", nullptr, 0);
     if (page.pageId != 0) outModel.displayPages[page.pageId] = std::move(page);
   });
 
@@ -1941,6 +2289,35 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     pageIt->second.instances.push_back(std::move(inst));
   });
 
+  // A switch drawn with a click area of a pixel or two, on every layout, is a
+  // placeholder no player can hit. Hill's Great Mixture III is one drawstop
+  // over three ranks; the second and third rank each carry a clickable switch
+  // drawn as a one-pixel image. Taken for knobs, they stood in for the
+  // drawstop, and General Cancel, which knows only the drawstop, left them
+  // drawn (#832).
+  {
+    std::unordered_map<Id, const ImageSetInstance*> instances;
+    for (const auto& [pid, page] : outModel.displayPages)
+      for (const auto& inst : page.instances) instances.emplace(inst.instanceId, &inst);
+    auto tiny = [&outModel](Id setId) {
+      const auto it = outModel.imageSets.find(setId);
+      if (it == outModel.imageSets.end()) return false;
+      const ImageSet& s = it->second;
+      const int left = std::max(0, s.clickLeftPx), top = std::max(0, s.clickTopPx);
+      return (s.clickRightPx >= 0 && s.clickRightPx - left < 3) ||
+             (s.clickBottomPx >= 0 && s.clickBottomPx - top < 3);
+    };
+    for (auto& [sid, sw] : outModel.switches) {
+      if (sw.dispInstanceId == 0 || !sw.clickable) continue;
+      const auto it = instances.find(sw.dispInstanceId);
+      if (it == instances.end() || it->second->imageSetId == 0 || !tiny(it->second->imageSetId)) continue;
+      bool anyHittable = false;
+      for (const auto& alt : it->second->alternates)
+        if (alt.imageSetId != 0 && !tiny(alt.imageSetId)) anyHittable = true;
+      if (!anyHittable) sw.clickable = false;
+    }
+  }
+
   // ---- M1.4: TextInstance table ----
   forEachRow(odfRoot, "TextInstance", [&](pugi::xml_node row) {
     const Id pageId = fieldInt(row, "DisplayPageID", "e", 0);
@@ -1965,12 +2342,39 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       t.attachedInstanceId = 0;
     t.posRelativeToInstance =
         fieldBool(row, "PosRelativeToTopLeftOfImageSetInstance", "l", false);
+    // The other console layouts: text, style, position and box for each.
+    static constexpr const char* kAltText[3][6] = {
+        {"AlternateScreenLayout1_Text", "AlternateScreenLayout1_TextStyleID",
+         "AlternateScreenLayout1_XPosPixels", "AlternateScreenLayout1_YPosPixels",
+         "AlternateScreenLayout1_BoundingBoxWidthPixelsIfWordWrap",
+         "AlternateScreenLayout1_BoundingBoxHeightPixelsIfWordWrap"},
+        {"AlternateScreenLayout2_Text", "AlternateScreenLayout2_TextStyleID",
+         "AlternateScreenLayout2_XPosPixels", "AlternateScreenLayout2_YPosPixels",
+         "AlternateScreenLayout2_BoundingBoxWidthPixelsIfWordWrap",
+         "AlternateScreenLayout2_BoundingBoxHeightPixelsIfWordWrap"},
+        {"AlternateScreenLayout3_Text", "AlternateScreenLayout3_TextStyleID",
+         "AlternateScreenLayout3_XPosPixels", "AlternateScreenLayout3_YPosPixels",
+         "AlternateScreenLayout3_BoundingBoxWidthPixelsIfWordWrap",
+         "AlternateScreenLayout3_BoundingBoxHeightPixelsIfWordWrap"}};
+    static constexpr const char* kAltTextCodes[3][6] = {
+        {"m", "n", "p", "q", "r", "s"},
+        {"t", "u", "v", "w", "x", "y"},
+        {"z", "a1", "b1", "c1", "d1", "e1"}};
+    for (int a = 0; a < 3; ++a) {
+      auto& alt = t.alternates[a];
+      alt.text = field(row, kAltText[a][0], kAltTextCodes[a][0]);
+      alt.styleId = fieldInt(row, kAltText[a][1], kAltTextCodes[a][1], 0);
+      alt.xPx = fieldInt(row, kAltText[a][2], kAltTextCodes[a][2], 0);
+      alt.yPx = fieldInt(row, kAltText[a][3], kAltTextCodes[a][3], 0);
+      alt.boxWidthPx = fieldInt(row, kAltText[a][4], kAltTextCodes[a][4], 0);
+      alt.boxHeightPx = fieldInt(row, kAltText[a][5], kAltTextCodes[a][5], 0);
+    }
     pageIt->second.texts.push_back(std::move(t));
   });
 
   // ---- TextStyle: the font a TextInstance is drawn in ----
-  // Defaults follow Hauptwerk's own: Arial, 10 pixels, normal weight, black,
-  // centred horizontally and aligned to the top vertically.
+  // Defaults follow Hauptwerk's own: Arial, 10 pixels, normal weight, white,
+  // centred both ways.
   forEachRow(odfRoot, "TextStyle", [&](pugi::xml_node row) {
     TextStyle t;
     t.styleId = fieldInt(row, "StyleID", "a", 0);
@@ -2111,6 +2515,11 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     el.storedEngaged = fieldBool(row, "InitialStoredStateIsEngaged", "e", false);
     el.invertWhenActivating =
         fieldBool(row, "InvertStoredStateWhenActivating", "f", false);
+    el.memorySwitchId = fieldInt(row, "MemorySwitchID", "g", 0);
+    if (el.memorySwitchId != 0 && outModel.switches.count(el.memorySwitchId) == 0) {
+      outDiag.danglingIds.push_back(el.memorySwitchId);
+      el.memorySwitchId = 0;
+    }
     if (el.controlledSwitchId != 0 && outModel.switches.count(el.controlledSwitchId) == 0)
       outDiag.danglingIds.push_back(el.controlledSwitchId);
     if (el.capturedSwitchId != 0 && outModel.switches.count(el.capturedSwitchId) == 0)
@@ -2566,6 +2975,8 @@ std::string deriveOrganRoot(const std::string& odfPath) {
   const std::filesystem::path odf = pathOf(odfPath);
   // A GrandOrgue set's paths are relative to the .organ file's own folder.
   if (isGrandOrgueDefinition(odfPath)) return utf8Of(odf.parent_path());
+  // A jOrgan organ's samples are the WAV files its translation wrote.
+  if (isJOrganDisposition(odfPath)) return jorganWorkFolder(odfPath);
   const std::filesystem::path logicalRoot = organRootFrom(odf);
   if (hasInstallationPackages(logicalRoot)) return utf8Of(logicalRoot);
 

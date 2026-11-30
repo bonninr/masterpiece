@@ -12,6 +12,7 @@
 #include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_control/PedalCoupling.h"
 
+#include <optional>
 #include <string>
 
 namespace {
@@ -103,8 +104,12 @@ juce::File writeOrgan(const juce::File& root) {
       "<Keyboard><KeyboardID>702</KeyboardID><Name>II</Name><DefaultInputOutputKeyboardAsgnCode>1</DefaultInputOutputKeyboardAsgnCode>"
       "<Hint_PrimaryAssociatedDivisionID>802</Hint_PrimaryAssociatedDivisionID>"
       "<KeyGen_NumberOfKeys>32</KeyGen_NumberOfKeys><KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey></Keyboard>"
+      "<Keyboard><KeyboardID>703</KeyboardID><Name>III</Name><DefaultInputOutputKeyboardAsgnCode>3</DefaultInputOutputKeyboardAsgnCode>"
+      "<Hint_PrimaryAssociatedDivisionID>803</Hint_PrimaryAssociatedDivisionID>"
+      "<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys><KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey></Keyboard>"
       "</ObjectList><ObjectList ObjectType=\"Division\"><Division><DivisionID>801</DivisionID><Name>Hauptwerk</Name></Division>"
-      "<Division><DivisionID>802</DivisionID><Name>Basse</Name></Division></ObjectList>"
+      "<Division><DivisionID>802</DivisionID><Name>Basse</Name></Division>"
+      "<Division><DivisionID>803</DivisionID><Name>Positiv</Name></Division></ObjectList>"
       "<ObjectList ObjectType=\"KeyAction\">"
       "<KeyAction><SourceKeyboardID>701</SourceKeyboardID><DestIsKeyboardNotDivision>N</DestIsKeyboardNotDivision><DestDivisionID>801</DestDivisionID>"
       "<ActionTypeCode>1</ActionTypeCode><ActionEffectCode>1</ActionEffectCode><MIDINoteNumOfFirstSourceKey>36</MIDINoteNumOfFirstSourceKey><NumberOfKeys>61</NumberOfKeys></KeyAction>"
@@ -113,6 +118,7 @@ juce::File writeOrgan(const juce::File& root) {
       "</ObjectList><ObjectList ObjectType=\"Stop\">"
       "<Stop><StopID>901</StopID><Name>Principal</Name><DivisionID>801</DivisionID><ControllingSwitchID>1101</ControllingSwitchID></Stop>"
       "<Stop><StopID>902</StopID><Name>Subbass</Name><DivisionID>802</DivisionID><ControllingSwitchID>1102</ControllingSwitchID></Stop>"
+      "<Stop><StopID>903</StopID><Name>Gedackt</Name><DivisionID>803</DivisionID><ControllingSwitchID>1103</ControllingSwitchID></Stop>"
       "</ObjectList><ObjectList ObjectType=\"StopRank\">"
       "<StopRank><StopID>901</StopID><RankID>201</RankID><MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
       "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
@@ -121,6 +127,13 @@ juce::File writeOrgan(const juce::File& root) {
       "</ObjectList><ObjectList ObjectType=\"Switch\">"
       "<Switch><SwitchID>1101</SwitchID><Name>Principal</Name><Latching>Y</Latching></Switch>"
       "<Switch><SwitchID>1102</SwitchID><Name>Subbass</Name><Latching>Y</Latching></Switch>"
+      "<Switch><SwitchID>1103</SwitchID><Name>Gedackt</Name><Latching>Y</Latching></Switch>"
+      "<Switch><SwitchID>1106</SwitchID><Name>General Cancel</Name><Latching>N</Latching>"
+      "<DefaultInputOutputSwitchAsgnCode>900581</DefaultInputOutputSwitchAsgnCode></Switch>"
+      "<Switch><SwitchID>1107</SwitchID><Name>Next</Name><Latching>N</Latching>"
+      "<DefaultInputOutputSwitchAsgnCode>900366</DefaultInputOutputSwitchAsgnCode></Switch>"
+      "<Switch><SwitchID>1108</SwitchID><Name>Previous</Name><Latching>N</Latching>"
+      "<DefaultInputOutputSwitchAsgnCode>900369</DefaultInputOutputSwitchAsgnCode></Switch>"
       "</ObjectList></Hauptwerk>");
   return odf;
 }
@@ -149,6 +162,37 @@ public:
         proc.setStopEngaged(902, true);
       };
 
+      // #859: a computer key on the player's own pistons.
+      mp::KeyShortcut key;
+      key.key = "x";
+      proc.setObjectShortcuts(mp::MidiTargetKind::PlayerGeneralCancel, 0, {key});
+      drawBoth();
+      MP_CHECK(proc.applyKeyShortcut("x"), "the key is the piston's");
+      MP_CHECK(!proc.stopEngaged(901) && !proc.stopEngaged(902), "and clears the stops as General Cancel");
+      proc.clearObjectMapping(mp::MidiTargetKind::PlayerGeneralCancel, 0);
+      proc.setObjectShortcuts(mp::MidiTargetKind::Setter, 0, {key});
+      const bool setterWas = proc.captureMode();
+      proc.applyKeyShortcut("x");
+      MP_CHECK(proc.captureMode() != setterWas, "a key on the setter turns it over");
+      proc.applyKeyShortcut("x");
+      MP_CHECK(proc.captureMode() == setterWas, "and back");
+      proc.clearObjectMapping(mp::MidiTargetKind::Setter, 0);
+      MP_CHECK(!proc.applyKeyShortcut("x"), "a key let go of its piston does nothing");
+      // #778: buttons wired to the player's functions by their code alone.
+      drawBoth();
+      proc.setSwitchEngaged(1106, true);
+      MP_CHECK(!proc.stopEngaged(901) && !proc.stopEngaged(902), "the console's General Cancel clears the stops");
+      MP_CHECK(!proc.switchEngaged(1106), "and lets itself out");
+      proc.setCaptureMode(true);
+      const int firstFrame = proc.playerCombinations().frame();
+      proc.setSwitchEngaged(1107, true);
+      const int nextFrame = proc.playerCombinations().frame();
+      MP_CHECK(nextFrame == firstFrame + 1, "the console's Next moves the sequencer on");
+      proc.setSwitchEngaged(1107, true);
+      proc.setSwitchEngaged(1108, true);
+      MP_CHECK(proc.playerCombinations().frame() == nextFrame, "and Previous moves it back");
+      proc.setCaptureMode(false);
+
       // Off: the manual's piston is the manual's alone.
       proc.setPedalCombinationsCoupled(false);
       drawBoth();
@@ -175,6 +219,28 @@ public:
       MP_CHECK(pc.litDivisional(801) == 2 && pc.litDivisional(802) == 2, "and lights both");
       proc.pressDivisional(802, 1);
       MP_CHECK(pc.litDivisional(801) == 2, "the Pedal's own piston stays the Pedal's");
+
+      // The list of manuals: the Pedal goes with the one chosen (#838).
+      proc.setPedalManual(803);
+      MP_CHECK(proc.coupledDivisions().manual == 803, "the chosen manual");
+      proc.setStopEngaged(902, true);
+      proc.setStopEngaged(903, true);
+      proc.setCaptureMode(true);
+      proc.pressDivisional(803, 1);
+      proc.setCaptureMode(false);
+      MP_CHECK(pc.divisionalSet(803, 1) && pc.divisionalSet(802, 1), "Set stores the Pedal's with the chosen manual's");
+      proc.pressDivisionalCancel(801);
+      MP_CHECK(proc.stopEngaged(902), "the first manual's cancel leaves the Pedal now");
+      proc.pressDivisionalCancel(803);
+      MP_CHECK(!proc.stopEngaged(902) && !proc.stopEngaged(903), "the chosen manual's cancel takes it");
+      proc.setPedalManual(802);
+      MP_CHECK(proc.coupledDivisions().manual == 801, "the Pedal is no choice");
+      proc.setPedalManual(803);
+      proc.saveSettings();
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads again");
+      MP_CHECK(proc.coupledDivisions().manual == 803, "the choice is kept with the organ");
+      proc.setPedalManual(0);
+      MP_CHECK(proc.coupledDivisions().manual == 801, "and goes back to the manual worked out");
 
       // A console button toggles it.
       mp::MidiBinding b;
@@ -218,6 +284,85 @@ public:
   }
 };
 static PedalCouplingOrganTest g_organ;
+
+// A divisional stays lit until a stop of its own division moves; a stop moved
+// on another division leaves it lit and puts out only the general (#979).
+class DivisionalLampScopeTest final : public mp::test::Test {
+public:
+  DivisionalLampScopeTest() : Test("functional.control.divisional-lamp-scope", Category::Functional) {}
+
+  struct Keep {
+    juce::File file;
+    bool existed = false;
+    juce::MemoryBlock content;
+    explicit Keep(juce::File f) : file(std::move(f)) {
+      existed = file.existsAsFile();
+      if (existed) file.loadFileAsData(content);
+    }
+    ~Keep() {
+      if (existed) file.replaceWithData(content.getData(), content.getSize());
+      else file.deleteFile();
+    }
+  };
+
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-divisional-lamps");
+    const juce::File odf = writeOrgan(root);
+    // Put back after the processor has gone, whatever it saves on the way out.
+    Keep global(mp::dataFolder().getChildFile("settings.mpglobal"));
+    std::optional<Keep> settings, combinations;
+    {
+      mp::MasterpieceProcessor proc;
+      settings.emplace(proc.settingsFileFor(odf));
+      combinations.emplace(proc.combinationFileFor(odf));
+      combinations->file.deleteFile();
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      proc.setPedalCombinationsCoupled(false);
+      const auto& pc = proc.playerCombinations();
+
+      // Divisional 1 on the manual holds the Principal, on the Pedal the
+      // Subbass; general 1 holds both. Set is pressed for each: the player's
+      // "Set lets go after storing" may be on.
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(902, true);
+      proc.setCaptureMode(true);
+      proc.pressDivisional(801, 1);
+      proc.setCaptureMode(true);
+      proc.pressDivisional(802, 1);
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      MP_CHECK(pc.divisionalSet(801, 1) && pc.divisionalSet(802, 1) && pc.generalSet(1), "Set stores the three");
+
+      proc.pressGeneralCancel();
+      MP_CHECK(!proc.stopEngaged(901) && !proc.stopEngaged(902), "the general cancel pushes both in");
+      proc.pressDivisional(801, 1);
+      proc.pressDivisional(802, 1);
+      MP_CHECK(proc.stopEngaged(901) && proc.stopEngaged(902), "the two divisionals draw their stops");
+      MP_CHECK(pc.litDivisional(801) == 1 && pc.litDivisional(802) == 1, "and both light");
+
+      proc.setStopEngaged(902, false);
+      MP_CHECK(pc.litDivisional(802) == 0, "the Subbass pushed in by hand puts the Pedal's divisional out");
+      MP_CHECK(pc.litDivisional(801) == 1, "and leaves the manual's lit");
+      proc.setSwitchEngaged(1102, true);
+      MP_CHECK(proc.stopEngaged(902) && pc.litDivisional(801) == 1,
+               "the Subbass drawknob pulled leaves the manual's lit");
+
+      proc.setSwitchEngaged(1101, false);
+      MP_CHECK(!proc.stopEngaged(901) && pc.litDivisional(801) == 0,
+               "the Principal's drawknob puts the manual's out");
+
+      proc.pressGeneral(1);
+      MP_CHECK(pc.litGeneral() == 1, "the general lights");
+      proc.setStopEngaged(902, false);
+      MP_CHECK(pc.litGeneral() == 0, "any stop moved by hand puts the general out");
+    }
+    root.deleteRecursively();
+  }
+};
+static DivisionalLampScopeTest g_lampScope;
 
 }  // namespace
 

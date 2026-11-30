@@ -1,5 +1,7 @@
+#include "Mobile.h"
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
+#include "MixerStrip.h"
 #include "../mp_core/LoadPlan.h"
 
 #include <algorithm>
@@ -52,9 +54,12 @@ StopsLoadPanel::StopsLoadPanel(MasterpieceProcessor& p, std::function<void()> re
   filter_.setTextToShowWhenEmpty(TRANS("Filter, for example: Rear, tremmed, Pedal"), kTextDim);
   filter_.setTooltip(TRANS("Shows only the perspectives, stops and ranks whose name holds this text"));
   filter_.onTextChange = [this] { applyFilter(); };
-  for (auto* b : {&loadShown_, &leaveShown_}) addAndMakeVisible(*b);
+  for (auto* b : {&onlyShown_, &loadShown_, &leaveShown_}) addAndMakeVisible(*b);
+  onlyShown_.onClick = [this] { setShownRanks(true, true); };
   loadShown_.onClick = [this] { setShownRanks(true); };
   leaveShown_.onClick = [this] { setShownRanks(false); };
+  onlyShown_.setTooltip(TRANS("Load the ranks in the list as it is filtered now, and leave out every other rank"));
+  loadShown_.setTooltip(TRANS("Load every rank in the list as it is filtered now, as well as the ranks already chosen"));
   leaveShown_.setTooltip(TRANS("Leave out every rank in the list as it is filtered now"));
 
   addAndMakeVisible(viewport_);
@@ -307,17 +312,20 @@ void StopsLoadPanel::applyFilter() {
   for (auto& h : headings_) h.label->setVisible(!filtering);
   if (perspectivesHeading_ != nullptr) perspectivesHeading_->setVisible(!filtering);
   if (ranksHeading_ != nullptr) ranksHeading_->setVisible(anyRank);
+  // Only, unfiltered, would be every rank: the same as Load shown.
+  onlyShown_.setEnabled(anyRank && filtering);
   loadShown_.setEnabled(anyRank);
   leaveShown_.setEnabled(anyRank);
   resized();
 }
 
-void StopsLoadPanel::setShownRanks(bool load) {
+void StopsLoadPanel::setShownRanks(bool load, bool onlyThese) {
   std::set<Id> out = ranksOut();
   for (auto& r : ranks_) {
-    if (!r.toggle->isVisible()) continue;
-    r.own = load;
-    if (load) out.erase(r.rankId);
+    const bool shownNow = r.toggle->isVisible();
+    if (!shownNow && !onlyThese) continue;
+    r.own = shownNow ? load : false;
+    if (r.own) out.erase(r.rankId);
     else out.insert(r.rankId);
   }
   proc_.setExcludedRanks(std::move(out));
@@ -559,7 +567,6 @@ void StopsLoadPanel::refreshFigures() {
     everything.push_back(id);
   }
   const int64_t all = bytesOfAll(everything);
-  for (const auto& p : perspectives_) p.size->setText(megabytes(bytesOfAll(p.samples)), juce::dontSendNotification);
   for (const auto& r : rows_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   for (const auto& r : ranks_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   // The ranks the load reads, worked out as the load works it out
@@ -583,6 +590,21 @@ void StopsLoadPanel::refreshFigures() {
     for (Id id : proc_.samplesOfRanks(read)) readFiles.insert(readAs(id));
     for (Id id : proc_.samplesOfRanks(skipped))
       if (const Id first = readAs(id); readFiles.insert(first).second) total -= bytesOf(first);
+  }
+
+  // Each perspective: what it costs whole, and, when ranks of it are left
+  // out one by one (Load only shown ranks), the part of it that loads.
+  for (const auto& p : perspectives_) {
+    const int64_t whole = bytesOfAll(p.samples);
+    juce::String size = megabytes(whole);
+    if (p.toggle->getToggleState() && (!plan.onlyRanks.empty() || plan.readsNothing)) {
+      std::vector<Id> loads;
+      for (Id rankId : p.ranks)
+        if (plan.onlyRanks.count(rankId) != 0) loads.push_back(rankId);
+      const int64_t part = loads.size() == p.ranks.size() ? whole : bytesOfAll(proc_.samplesOfRanks(loads));
+      if (part != whole) size = TRANS("%1 of %2").replace("%1", megabytes(part)).replace("%2", size);
+    }
+    p.size->setText(size, juce::dontSendNotification);
   }
 
   const int64_t limit = proc_.memoryLimitBytes();
@@ -613,6 +635,8 @@ void StopsLoadPanel::resized() {
   leaveShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
   find.removeFromRight(6);
   loadShown_.setBounds(find.removeFromRight(140).reduced(0, 2));
+  find.removeFromRight(6);
+  onlyShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
   find.removeFromRight(6);
   filter_.setBounds(find.reduced(0, 2));
   r.removeFromTop(8);
@@ -758,25 +782,70 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     save_.setButtonText(TRANS("Save for this organ"));
     repaint(curveArea_);
   };
-  auto style = [this](juce::Slider& sl, juce::Label& name, const juce::String& text) {
+  auto style = [this](juce::Slider& sl, juce::Label* name, const juce::String& text) {
     sl.setSliderStyle(juce::Slider::LinearVertical);
-    sl.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 46, 18);
+    sl.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 18);
     sl.setRange(-VoicingEqSettings::kMaxDb, VoicingEqSettings::kMaxDb, 0.5);
     sl.setDoubleClickReturnValue(true, 0.0);
     sl.setTextValueSuffix(" dB");
-    sl.onValueChange = [this] { apply(); };
+    // A graphic EQ's faders: a tick every quarter of the range, 0 dB long.
+    const double m = VoicingEqSettings::kMaxDb;
+    styleFader(sl, {-m, -m * 0.75, -m * 0.5, -m * 0.25, 0.0, m * 0.25, m * 0.5, m * 0.75, m}, 0.0,
+               &sl == &gain_ ? fader::kMaster : fader::kChannel);
+    // A fader moved is heard: it turns the EQ on (#1069).
+    sl.onValueChange = [this] {
+      on_.setToggleState(true, juce::dontSendNotification);
+      apply();
+    };
     addAndMakeVisible(sl);
-    name.setText(text, juce::dontSendNotification);
-    name.setJustificationType(juce::Justification::centred);
-    name.setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
-    addAndMakeVisible(name);
+    if (name == nullptr) return;
+    name->setText(text, juce::dontSendNotification);
+    name->setJustificationType(juce::Justification::centred);
+    name->setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
+    addAndMakeVisible(*name);
   };
-  for (int i = 0; i < VoicingEqSettings::kBands; ++i) {
-    const double f = VoicingEqSettings::kFrequencies[static_cast<size_t>(i)];
-    style(bands_[static_cast<size_t>(i)], bandNames_[static_cast<size_t>(i)],
-          f >= 1000.0 ? juce::String(f / 1000.0, 0) + "k" : juce::String(f, f < 40 ? 1 : 0).upToFirstOccurrenceOf(".0", false, false));
+  // A small knob: a frequency or a width, double-click for the value it came
+  // with, the value in the box below it.
+  auto knob = [this](juce::Slider& k, double lo, double hi, double mid, double home, const juce::String& tip) {
+    k.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
+    k.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 16);
+    k.setLookAndFeel(&FaderLook::shared());
+    k.setColour(juce::Slider::thumbColourId, fader::kGroup);
+    k.setRange(lo, hi, 0.0);
+    k.setSkewFactorFromMidPoint(mid);
+    k.setDoubleClickReturnValue(true, home);
+    k.setTooltip(tip);
+    k.onValueChange = [this] {
+      on_.setToggleState(true, juce::dontSendNotification);
+      apply();
+    };
+    addAndMakeVisible(k);
+  };
+  for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i) {
+    style(bands_[i], nullptr, {});
+    auto& f = hz_[i];
+    knob(f, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz, 632.0, VoicingEqSettings::kFrequencies[i],
+         TRANS("The band's frequency. Double-click for the frequency it came with."));
+    f.textFromValueFunction = [](double v) {
+      if (v >= 1000.0) return juce::String(v / 1000.0, v >= 10000.0 ? 1 : 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + "k";
+      return juce::String(v, v < 100.0 ? 1 : 0).upToFirstOccurrenceOf(".0", false, false);
+    };
+    f.valueFromTextFunction = [](const juce::String& t) {
+      const auto s = t.trim().toLowerCase().removeCharacters(" hz");
+      return s.endsWithChar('k') ? s.dropLastCharacters(1).getDoubleValue() * 1000.0 : s.getDoubleValue();
+    };
+    auto& w = q_[i];
+    knob(w, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ, VoicingEqSettings::kDefaultQ,
+         VoicingEqSettings::kDefaultQ,
+         i == 0 || i + 1 == static_cast<size_t>(VoicingEqSettings::kBands)
+             ? TRANS("The shelf's slope as a Q: 1.4 the steepest, less a gentler slope. Double-click for 1.4.")
+             : TRANS("The band's width as a Q: more is narrower. Double-click for 1.4."));
+    w.textFromValueFunction = [](double v) { return "Q " + juce::String(v, 1); };
+    w.valueFromTextFunction = [](const juce::String& t) {
+      return t.trim().toLowerCase().removeCharacters("q ").getDoubleValue();
+    };
   }
-  style(gain_, gainName_, TRANS("Gain"));
+  style(gain_, &gainName_, TRANS("Gain"));
   for (auto* l : {&attackName_, &attackOver_}) {
     l->setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
     addAndMakeVisible(*l);
@@ -786,11 +855,13 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   attack_.setRange(-12.0, 12.0, 0.5);
   attack_.setTextValueSuffix(" dB");
   attack_.setDoubleClickReturnValue(true, 0.0);
+  styleFader(attack_, {-12.0, -6.0, 0.0, 6.0, 12.0}, 0.0);
   attack_.setTooltip(TRANS("Each pipe begins this much louder, or softer, and comes to its own level: "
                            "more or less chiff. 0 dB is off. Heard from the next note; saved with the organ."));
   attackMs_.setRange(5.0, 300.0, 1.0);
   attackMs_.setTextValueSuffix(" ms");
   attackMs_.setSkewFactorFromMidPoint(60.0);
+  styleFader(attackMs_, {5.0, 30.0, 60.0, 150.0, 300.0}, fader::kNoUnity);
   attackMs_.setTooltip(TRANS("How long the attack's emphasis lasts"));
   for (auto* sl : {&attack_, &attackMs_}) {
     sl->onValueChange = [this] {
@@ -799,15 +870,39 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     addAndMakeVisible(*sl);
   }
   showValues();
-  // A preset recalled from MIDI while the panel is open.
-  startTimerHz(4);
+  // A preset recalled from MIDI while the panel is open, and the spectrum.
+  startTimerHz(20);
+}
+
+VoicingEqPanel::~VoicingEqPanel() {
+  if (tapOpen_) proc_.spectrum().close();
+}
+
+void VoicingEqPanel::followSpectrum() {
+  const bool want = isShowing();
+  if (want != tapOpen_) {
+    tapOpen_ = want;
+    if (want) proc_.spectrum().open();
+    else proc_.spectrum().close();
+    spectrum_.clear();
+    repaint(curveArea_);
+  }
+  if (!tapOpen_) return;
+  const auto now = proc_.spectrum().spectrumDb();
+  if (spectrum_.size() != now.size()) spectrum_.assign(now.size(), -120.0f);
+  // Up at once, down 1.5 dB a frame: 30 dB a second at 20 frames.
+  for (size_t k = 0; k < now.size(); ++k) spectrum_[k] = std::max(now[k], spectrum_[k] - 1.5f);
+  repaint(curveArea_);
 }
 
 void VoicingEqPanel::showValues() {
   const auto& eq = proc_.voicingEq();
   on_.setToggleState(eq.on, juce::dontSendNotification);
-  for (size_t i = 0; i < bands_.size(); ++i)
+  for (size_t i = 0; i < bands_.size(); ++i) {
     bands_[i].setValue(eq.bandsDb[i], juce::dontSendNotification);
+    hz_[i].setValue(eq.hz[i], juce::dontSendNotification);
+    q_[i].setValue(eq.q[i], juce::dontSendNotification);
+  }
   gain_.setValue(eq.gainDb, juce::dontSendNotification);
   attack_.setValue(proc_.attackDb(), juce::dontSendNotification);
   attackMs_.setValue(proc_.attackMs(), juce::dontSendNotification);
@@ -815,12 +910,21 @@ void VoicingEqPanel::showValues() {
   seenChanges_ = proc_.voicingEqChanges();
 }
 
-void VoicingEqPanel::apply() {
+VoicingEqSettings VoicingEqPanel::shown() const {
   VoicingEqSettings eq;
   eq.on = on_.getToggleState();
-  for (size_t i = 0; i < bands_.size(); ++i) eq.bandsDb[i] = bands_[i].getValue();
+  for (size_t i = 0; i < bands_.size(); ++i) {
+    eq.bandsDb[i] = bands_[i].getValue();
+    eq.hz[i] = hz_[i].getValue();
+    eq.q[i] = q_[i].getValue();
+  }
   eq.gainDb = gain_.getValue();
-  proc_.setVoicingEq(eq);
+  return eq;
+}
+
+void VoicingEqPanel::apply() {
+  proc_.setVoicingEq(shown());
+  proc_.voicingEqEdited();
   seenChanges_ = proc_.voicingEqChanges();
   fillPresets();
   save_.setButtonText(TRANS("Save for this organ"));
@@ -857,6 +961,7 @@ void VoicingEqPanel::fillPresets() {
 }
 
 void VoicingEqPanel::timerCallback() {
+  followSpectrum();
   if (proc_.voicingEqChanges() == seenChanges_) return;
   showValues();
   repaint(curveArea_);
@@ -879,9 +984,9 @@ void VoicingEqPanel::askName(const juce::String& title, const juce::String& init
 // Learn a MIDI button for the preset chosen, or for the next and the previous
 // one; the mapping is the console's, the same on every organ.
 void VoicingEqPanel::presetMidiMenu() {
-  auto& map = proc_.midiMap();
+  const auto& map = std::as_const(proc_).midiMap();
   if (map.learning()) {
-    map.cancelLearn();
+    proc_.cancelLearn();
     return;
   }
   const int id = proc_.currentVoicingEqPreset() != 0 ? proc_.currentVoicingEqPreset() : proc_.lastVoicingEqPreset();
@@ -912,20 +1017,19 @@ void VoicingEqPanel::presetMidiMenu() {
     item += 10;
   }
   juce::Component::SafePointer<VoicingEqPanel> self(this);
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&midiPreset_),
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&midiPreset_),
                      [self, targets](int choice) {
                        if (self == nullptr || choice <= 0) return;
                        const auto& t = targets[static_cast<size_t>((choice - 1) / 10)];
-                       auto& m = self->proc_.midiMap();
                        switch ((choice - 1) % 10) {
                          case 0:
-                           m.beginLearnAs(t.kind, t.id, MidiTrigger::Momentary);
+                           self->proc_.beginLearnAs(t.kind, t.id, MidiTrigger::Momentary);
                            break;
                          case 1:
                            MidiEventDialog::show(self->proc_, t.kind, t.id, t.name);
                            break;
                          case 2:
-                           m.unbindTarget(t.kind, t.id);
+                           self->proc_.editMidiMap([&](MidiMap& map) { map.unbindTarget(t.kind, t.id); });
                            self->proc_.saveMidiMap();
                            break;
                          default:
@@ -960,17 +1064,21 @@ void VoicingEqPanel::resized() {
     attackOver_.setBounds(attackRow.removeFromLeft(44));
     attackMs_.setBounds(attackRow.reduced(2, 2));
   }
+  // Each band's column: its frequency knob, its width knob, then its fader.
   const int columns = VoicingEqSettings::kBands + 1;
   const int w = r.getWidth() / columns;
-  auto names = r.removeFromTop(20);
+  constexpr int kKnob = 40;  // a 24 px knob and its 16 px box
+  auto knobs = r.removeFromTop(2 * kKnob + 4);
   for (int i = 0; i < columns; ++i) {
     auto col = r.withX(r.getX() + i * w).withWidth(w);
-    auto name = names.withX(names.getX() + i * w).withWidth(w);
+    auto top = knobs.withX(knobs.getX() + i * w).withWidth(w);
     if (i < VoicingEqSettings::kBands) {
-      bandNames_[static_cast<size_t>(i)].setBounds(name);
+      hz_[static_cast<size_t>(i)].setBounds(top.removeFromTop(kKnob).reduced(2, 0));
+      top.removeFromTop(4);
+      q_[static_cast<size_t>(i)].setBounds(top.removeFromTop(kKnob).reduced(2, 0));
       bands_[static_cast<size_t>(i)].setBounds(col.reduced(2, 0));
     } else {
-      gainName_.setBounds(name);
+      gainName_.setBounds(top.removeFromBottom(20));
       gain_.setBounds(col.reduced(2, 0));
     }
   }
@@ -978,28 +1086,71 @@ void VoicingEqPanel::resized() {
 
 void VoicingEqPanel::paint(juce::Graphics& g) {
   g.fillAll(juce::Colour(0xff15171c));
-  // The resulting curve, 20 Hz to 20 kHz on a log scale, +-12 dB.
+  // 20 Hz to 20 kHz on a log scale, -96 dBFS at the bottom, 0 dBFS at the top.
+  // In blue the organ's spectrum before the EQ, each column the loudest bin
+  // under it; the light line the same spectrum after the EQ, the band's lift
+  // in green and its cut in orange between the two; where the spectrum is
+  // under -90 dBFS, from -90. With nothing sounding, the same around a flat
+  // line through the middle, on a scale of +-18 dB to the box.
   const auto a = curveArea_.toFloat();
   g.setColour(juce::Colour(0xff1f232b));
   g.fillRoundedRectangle(a, 4.0f);
-  g.setColour(juce::Colour(0xff3a4150));
-  g.drawHorizontalLine(juce::roundToInt(a.getCentreY()), a.getX(), a.getRight());
-  VoicingEqSettings eq;
-  eq.on = true;
-  for (size_t i = 0; i < bands_.size(); ++i) eq.bandsDb[i] = bands_[i].getValue();
-  eq.gainDb = gain_.getValue();
-  juce::Path curve;
-  const int n = 160;
-  for (int i = 0; i <= n; ++i) {
-    const double hz = 20.0 * std::pow(1000.0, static_cast<double>(i) / n);
-    const double db = juce::jlimit(-18.0, 18.0, VoicingEq::responseDb(eq, hz));
-    const float x = a.getX() + a.getWidth() * static_cast<float>(i) / n;
-    const float y = a.getCentreY() - static_cast<float>(db / 18.0) * a.getHeight() * 0.5f;
-    if (i == 0) curve.startNewSubPath(x, y);
-    else curve.lineTo(x, y);
+  const int columns = juce::jmax(2, juce::roundToInt(a.getWidth()));
+  std::vector<float> before(static_cast<size_t>(columns), -120.0f);
+  bool sounding = false;
+  if (!spectrum_.empty() && proc_.getSampleRate() > 0.0) {
+    const double binHz = proc_.getSampleRate() / mp::SpectrumTap::kFft;
+    for (int c = 0; c < columns; ++c) {
+      const double lo = 20.0 * std::pow(1000.0, static_cast<double>(c) / columns);
+      const double hi = 20.0 * std::pow(1000.0, static_cast<double>(c + 1) / columns);
+      size_t k0 = static_cast<size_t>(lo / binHz + 0.5);
+      size_t k1 = juce::jmax(k0, static_cast<size_t>(hi / binHz + 0.5));
+      float level = -120.0f;
+      for (size_t k = k0; k <= k1 && k < spectrum_.size(); ++k) level = juce::jmax(level, spectrum_[k]);
+      before[static_cast<size_t>(c)] = level;
+      sounding = sounding || level > -90.0f;
+    }
   }
-  g.setColour(on_.getToggleState() ? juce::Colour(0xffe0a050) : juce::Colour(0xff6a7180));
-  g.strokePath(curve, juce::PathStrokeType(2.0f));
+  const auto xOf = [&](int c) { return a.getX() + a.getWidth() * static_cast<float>(c) / (columns - 1); };
+  // Sounding, dBFS from -96 to 0; silent, dB from -18 to +18 about 0.
+  const float lo = sounding ? -96.0f : -18.0f, span = sounding ? 96.0f : 36.0f;
+  const auto yOf = [&](float db) { return a.getBottom() - juce::jlimit(0.0f, 1.0f, (db - lo) / span) * a.getHeight(); };
+  if (sounding) {
+    juce::Path area;
+    area.startNewSubPath(a.getX(), a.getBottom());
+    for (int c = 0; c < columns; ++c) area.lineTo(xOf(c), yOf(before[static_cast<size_t>(c)]));
+    area.lineTo(a.getRight(), a.getBottom());
+    area.closeSubPath();
+    g.setColour(juce::Colour(0x5550a0e0));
+    g.fillPath(area);
+    for (auto& b : before) b = juce::jmax(b, -90.0f);
+  } else {
+    std::fill(before.begin(), before.end(), 0.0f);
+    g.setColour(juce::Colour(0xff3a4150));
+    g.drawHorizontalLine(juce::roundToInt(yOf(0.0f)), a.getX(), a.getRight());
+  }
+  // The EQ's lift or cut in each column, and the spectrum it makes.
+  VoicingEqSettings eq = shown();
+  eq.on = true;
+  const bool on = on_.getToggleState();
+  const juce::Colour lift = on ? juce::Colour(0xa05cc46a) : juce::Colour(0x606a7180);
+  const juce::Colour cut = on ? juce::Colour(0xa0e0a050) : juce::Colour(0x606a7180);
+  juce::Path after;
+  for (int c = 0; c < columns; ++c) {
+    const double hz = 20.0 * std::pow(1000.0, (static_cast<double>(c) + 0.5) / columns);
+    const float delta = static_cast<float>(VoicingEq::responseDb(eq, hz));
+    const float from = before[static_cast<size_t>(c)];
+    const float yFrom = yOf(from), yTo = yOf(from + delta);
+    if (std::abs(yTo - yFrom) >= 0.5f) {
+      g.setColour(delta > 0.0f ? lift : cut);
+      g.fillRect(juce::Rectangle<float>(xOf(c), juce::jmin(yFrom, yTo), a.getWidth() / (columns - 1) + 0.5f,
+                                        std::abs(yTo - yFrom)));
+    }
+    if (c == 0) after.startNewSubPath(xOf(c), yTo);
+    else after.lineTo(xOf(c), yTo);
+  }
+  g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+  g.strokePath(after, juce::PathStrokeType(1.5f));
 }
 
 // -------------------------------------------------------- OrganSettingsWindow
@@ -1007,8 +1158,9 @@ void VoicingEqPanel::paint(juce::Graphics& g) {
 OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<void()> reload,
                                          juce::AudioDeviceManager* devices)
     : reload_(std::move(reload)), engine_(p), stops_(p, [this] { reloadOnClose(); }), outputs_(p), voicing_(p),
-      eq_(p) {
+      eq_(p), reverb_(p) {
   addAndMakeVisible(tabs_);
+  tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
   engine_.onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
   stops_.alsoPending = [this] { return engine_.changesPending(); };
@@ -1017,19 +1169,37 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
   tabs_.addTab(TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
   tabs_.addTab(TRANS("Outputs"), kBackground, &outputs_, false);
   tabs_.addTab(TRANS("Voicing"), kBackground, &voicing_, false);
-  tabs_.addTab(TRANS("Equalizer"), kBackground, &eq_, false);
+  tabs_.addTab(TRANS("Organ EQ"), kBackground, &eq_, false);
+  tabs_.addTab(TRANS("Reverb"), kBackground, &reverb_, false);
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Organ);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
     tabs_.addTab(TRANS("MIDI"), kBackground, midiScroll_.get(), false);
   }
-  // Wide enough for a keyboard's row on the MIDI tab at its full widths:
-  // name, channel, device and the range button (#493). The tabs scroll, so
+  help_ = std::make_unique<TabHelpButton>(
+      tabs_,
+      std::map<juce::String, juce::String>{
+          {TRANS("Loading"), "guide/organ-settings.html#loading"},
+          {TRANS("Stops, ranks and perspectives"), "guide/organ-settings.html#stops-ranks-and-perspectives"},
+          {TRANS("Outputs"), "guide/organ-settings.html#outputs"},
+          {TRANS("Voicing"), "guide/organ-settings.html#voicing"},
+          {TRANS("Organ EQ"), "guide/organ-settings.html#equalizer"},
+          {TRANS("Reverb"), "guide/audio.html#the-room"},
+          {TRANS("MIDI"), "guide/organ-settings.html#midi"}},
+      "guide/organ-settings.html");
+  addAndMakeVisible(*help_);
+  // Wide enough for a keyboard's row on the MIDI tab: name, what plays it and
+  // its MIDI window button (#493, #850). The tabs scroll, so
   // the height stays what a 720-pixel screen holds whole.
   setSize(780, 560);
 }
 
+void OrganSettingsWindow::showTab(const juce::String& name) {
+  if (const int i = tabs_.getTabNames().indexOf(name); i >= 0) tabs_.setCurrentTabIndex(i);
+}
+
 OrganSettingsWindow::~OrganSettingsWindow() {
+  tabs_.getTabbedButtonBar().setLookAndFeel(nullptr);
   // Posted, not called: the window is still being torn down here.
   if (onClosed) {
     juce::MessageManager::callAsync(std::move(onClosed));
@@ -1046,8 +1216,10 @@ OrganSettingsWindow::~OrganSettingsWindow() {
               .withTitle(TRANS("Rebuild the sample cache?"))
               .withMessage(TRANS("This changes the samples the cache holds. The organ is loaded again "
                                  "now, and its cache is built anew."))
-              .withButton(TRANS("Rebuild and load again"))
-              .withButton(TRANS("Back to settings")),
+              .withButton(juce::MessageBoxButtonOptions(TRANS("Rebuild and load again"), 1)
+                              .withPreferredAction())
+              .withButton(juce::MessageBoxButtonOptions(TRANS("Back to settings"), 0)
+                              .withRole(juce::MessageBoxButtonRole::cancel)),
           [reload, reopen](int result) {
             if (result == 1) {
               if (reload) reload();
@@ -1065,6 +1237,9 @@ void OrganSettingsWindow::reloadOnClose() {
 }
 
 void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
-void OrganSettingsWindow::resized() { tabs_.setBounds(getLocalBounds()); }
+void OrganSettingsWindow::resized() {
+  tabs_.setBounds(getLocalBounds());
+  if (help_ != nullptr) help_->place();
+}
 
 }  // namespace mp::ui

@@ -2,6 +2,9 @@
 
 #include "ObjectLabels.h"
 #include "Mobile.h"
+#include "../mp_audio/MidiPorts.h"
+
+#include <optional>
 
 namespace mp::ui {
 namespace {
@@ -39,6 +42,9 @@ juce::String objectName(const MasterpieceProcessor& p, MidiTargetKind kind, Id i
   return juce::String(p.keyboardName(id));
 }
 
+// The parameters, received (#921), sit past the controller's own forms.
+constexpr int kRpnItem = 7;
+constexpr int kNrpnItem = 8;
 void fillEvents(juce::ComboBox& box, bool sysEx = true) {
   box.addItem(TRANS("Note"), 1);
   box.addItem(TRANS("Controller"), 2);
@@ -49,14 +55,25 @@ int eventItem(MidiSourceKind k) {
   return k == MidiSourceKind::ControlChange   ? 2
          : k == MidiSourceKind::ProgramChange ? 3
          : k == MidiSourceKind::SysEx         ? 4
+         : k == MidiSourceKind::Rpn           ? kRpnItem
+         : k == MidiSourceKind::Nrpn          ? kNrpnItem
                                               : 1;
 }
+// A switch's controller at one value (#923): the controller, with the row's
+// exact-values flag.
+constexpr int kExactControllerItem = 5;
+// A switch carried by one bit of a controller (#924).
+constexpr int kBitControllerItem = 6;
 MidiSourceKind eventKind(int item) {
-  return item == 2 ? MidiSourceKind::ControlChange
+  return item == 2 || item == kExactControllerItem || item == kBitControllerItem
+             ? MidiSourceKind::ControlChange
                    : item == 3 ? MidiSourceKind::ProgramChange
                    : item == 4 ? MidiSourceKind::SysEx
+                   : item == kRpnItem  ? MidiSourceKind::Rpn
+                   : item == kNrpnItem ? MidiSourceKind::Nrpn
                                : MidiSourceKind::Note;
 }
+bool isParameter(MidiSourceKind k) { return k == MidiSourceKind::Rpn || k == MidiSourceKind::Nrpn; }
 
 // 128 numbers, named the way the event names them: a note by its pitch, a
 // program counted from 1 as every console's manual does.
@@ -65,11 +82,28 @@ constexpr int kAnyNoteItem = 1000;
 
 void fillNumbers(juce::ComboBox& box, MidiSourceKind kind, int selected, bool offerAnyNote = false) {
   box.clear(juce::dontSendNotification);
+  // A parameter's number, 0 to 16383, is typed or taken by Listen (#921).
+  box.setEditableText(isParameter(kind));
+  if (isParameter(kind)) {
+    const int n = juce::jlimit(0, 16383, selected);
+    box.addItem(juce::String(n), n + 1);
+    box.setSelectedId(n + 1, juce::dontSendNotification);
+    return;
+  }
   // A control set by a note's velocity can take it from every note (#199).
   if (kind == MidiSourceKind::Note && offerAnyNote) {
     box.addItem(TRANS("Any note"), kAnyNoteItem);
     if (selected == kAnyNote || selected == kAnyNoteItem - 1) {
       for (int n = 0; n < 128; ++n) box.addItem(noteName(n), n + 1);
+      box.setSelectedId(kAnyNoteItem, juce::dontSendNotification);
+      return;
+    }
+  }
+  // And from a range of programs, one program a step (#925).
+  if (kind == MidiSourceKind::ProgramChange && offerAnyNote) {
+    box.addItem(TRANS("Range of programs"), kAnyNoteItem);
+    if (selected == kProgramRange || selected == kAnyNoteItem - 1) {
+      for (int n = 0; n < 128; ++n) box.addItem(juce::String(n + 1), n + 1);
       box.setSelectedId(kAnyNoteItem, juce::dontSendNotification);
       return;
     }
@@ -85,6 +119,12 @@ void fillNumbers(juce::ComboBox& box, MidiSourceKind kind, int selected, bool of
                 : kind == MidiSourceKind::ProgramChange ? juce::String(n + 1)
                                                         : juce::String(n),
                 n + 1);
+  // A program in a bank (#1012), kept as it was learned or brought over.
+  if (kind == MidiSourceKind::ProgramChange && selected > 127) {
+    box.addItem(juce::String(programText(selected)), selected + 1);
+    box.setSelectedId(selected + 1, juce::dontSendNotification);
+    return;
+  }
   box.setSelectedId(juce::jlimit(0, 127, selected) + 1, juce::dontSendNotification);
 }
 
@@ -165,8 +205,23 @@ public:
     fillChannels(channel_, true);
     channel_.setSelectedId(b.source.channel + 1, juce::dontSendNotification);
     fillEvents(event_);
+    if (kind_ == MidiTargetKind::Switch) {
+      event_.addItem(TRANS("Controller, one value"), kExactControllerItem);
+      event_.addItem(TRANS("Controller, one bit"), kBitControllerItem);
+    } else if (MidiMap::isValuePiston(kind_)) {
+      // One controller, a value per piston, as a notation program sends a
+      // registration change (#1214).
+      event_.addItem(TRANS("Controller, one value"), kExactControllerItem);
+    }
+    event_.addItem(TRANS("RPN"), kRpnItem);
+    event_.addItem(TRANS("NRPN"), kNrpnItem);
     const bool set = b.source.kind != MidiSourceKind::None;
-    if (set) event_.setSelectedId(eventItem(b.source.kind), juce::dontSendNotification);
+    const bool cc = b.source.kind == MidiSourceKind::ControlChange;
+    if (set)
+      event_.setSelectedId(cc && b.bit >= 0          ? kBitControllerItem
+                           : cc && b.exactValues ? kExactControllerItem
+                                                 : eventItem(b.source.kind),
+                           juce::dontSendNotification);
     fillNumbers(number_, set ? b.source.kind : MidiSourceKind::Note, b.source.number,
                 kind_ == MidiTargetKind::ContinuousControl);
     if (!set) {
@@ -182,28 +237,38 @@ public:
     event_.onChange = [this] {
       fillNumbers(number_, eventKind(event_.getSelectedId()), number_.getSelectedId() - 1,
                   kind_ == MidiTargetKind::ContinuousControl);
+      if (pressable(kind_)) {
+        fillActions(read().trigger);
+        showValues();
+      }
       changed();
     };
 
-    if (kind == MidiTargetKind::Switch) {
-      action_.addItem(TRANS("Each press toggles"), 1);
-      action_.addItem(TRANS("Held while pressed"), 2);
-      action_.addItem(TRANS("Draws it"), 3);
-      action_.addItem(TRANS("Cancels it"), 4);
-    } else if (pressable(kind)) {
-      // A piston fires when pressed; the setter may also be worked by a
-      // button that toggles it, as its Learn menu offers.
-      action_.addItem(TRANS("Fires when pressed"), 2);
-      if (kind == MidiTargetKind::Setter) action_.addItem(TRANS("Each press toggles"), 1);
-    }
     if (pressable(kind)) {
-      action_.setSelectedId(b.trigger == MidiTrigger::Momentary     ? 2
-                            : b.trigger == MidiTrigger::EngageOnly    ? 3
-                            : b.trigger == MidiTrigger::DisengageOnly ? 4
-                                                                      : 1,
-                            juce::dontSendNotification);
+      fillActions(b.trigger);
       addAndMakeVisible(action_);
       action_.onChange = [this] { changed(); };
+      // The values a button sends for off and for on (#922): a console that
+      // sends 1 and 2, or 127 for off and 0 for on, as GrandOrgue's on/off
+      // events take them. A press counts from half-way between the two.
+      styleValue(low_, 0, 127);
+      styleValue(high_, 0, 127);
+      low_.setValue(b.lowValue, juce::dontSendNotification);
+      high_.setValue(b.highValue, juce::dontSendNotification);
+      low_.setTooltip(TRANS("The value your console sends for off"));
+      high_.setTooltip(TRANS("The value your console sends for on"));
+      for (juce::Slider* v : {&low_, &high_}) {
+        addAndMakeVisible(*v);
+        v->onValueChange = [this] { changed(); };
+      }
+      showValues();
+      // Contact chatter (#926): a second press within this time is dropped.
+      styleValue(debounce_, 0, 500);
+      debounce_.setValue(b.debounceMs, juce::dontSendNotification);
+      debounce_.setTooltip(TRANS("Milliseconds after a press in which a second press is ignored: for a "
+                                 "contact that bounces. 0 is off."));
+      addAndMakeVisible(debounce_);
+      debounce_.onValueChange = [this] { changed(); };
     } else {
       // A shoe's travel, closed to open: a console's pedal rarely sends the
       // whole 0..127 (#90 sent 55..127, so the box only half closed).
@@ -219,6 +284,7 @@ public:
       low_.onValueChange = [this] { changed(); };
       high_.onValueChange = [this] { changed(); };
       invert_.onClick = [this] { changed(); };
+      showProgramRange();
     }
     addAndMakeVisible(listen_);
     listen_.onClick = [this] { if (onListen) onListen(); };
@@ -229,10 +295,11 @@ public:
 
   static std::vector<std::pair<juce::String, int>> columns(MidiTargetKind kind) {
     if (pressable(kind))
-      return {{TRANS("Device"), 150}, {TRANS("Channel"), 64}, {TRANS("Event"), 116}, {TRANS("Number"), 96},
-              {TRANS("What it does"), 150}, {"", 84}, {"", 28}};
-    return {{TRANS("Device"), 150}, {TRANS("Channel"), 64}, {TRANS("Event"), 116}, {TRANS("Number"), 96},
-            {TRANS("Closed at"), 72}, {TRANS("Open at"), 72}, {"", 60}, {"", 84}, {"", 28}};
+      return {{TRANS("Device"), 120}, {TRANS("Channel"), 64}, {TRANS("Event"), 160}, {TRANS("Number"), 90},
+              {TRANS("What it does"), 140}, {TRANS("Off at"), 84}, {TRANS("On at"), 84},
+              {TRANS("Debounce ms"), 84}, {"", 84}, {"", 28}};
+    return {{TRANS("Device"), 150}, {TRANS("Channel"), 64}, {TRANS("Event"), 116}, {TRANS("Number"), 150},
+            {TRANS("Closed at"), 90}, {TRANS("Open at"), 90}, {"", 60}, {"", 84}, {"", 28}};
   }
 
   void resized() override {
@@ -242,6 +309,9 @@ public:
         {&event_, cols[2].second}, {&number_, cols[3].second}};
     if (pressable(kind_)) {
       cells.push_back({&action_, cols[4].second});
+      cells.push_back({&low_, cols[5].second});
+      cells.push_back({&high_, cols[6].second});
+      cells.push_back({&debounce_, cols[7].second});
     } else {
       cells.push_back({&low_, cols[4].second});
       cells.push_back({&high_, cols[5].second});
@@ -264,7 +334,11 @@ public:
     b.source.channel = juce::jmax(0, channel_.getSelectedId() - 1);
     if (event_.getSelectedId() > 0) {
       b.source.kind = eventKind(event_.getSelectedId());
+      b.exactValues = event_.getSelectedId() == kExactControllerItem;
+      b.bit = event_.getSelectedId() == kBitControllerItem ? juce::jlimit(0, 6, static_cast<int>(high_.getValue()))
+                                                           : -1;
       b.source.number = b.source.kind == MidiSourceKind::SysEx ? binding_.source.number
+                        : isParameter(b.source.kind) ? juce::jlimit(0, 16383, number_.getText().getIntValue())
                         : number_.getSelectedId() == kAnyNoteItem    ? kAnyNote
                                                                       : juce::jmax(0, number_.getSelectedId() - 1);
     }
@@ -273,7 +347,14 @@ public:
       b.trigger = a == 2   ? MidiTrigger::Momentary
                   : a == 3 ? MidiTrigger::EngageOnly
                   : a == 4 ? MidiTrigger::DisengageOnly
+                  : a == 5 ? MidiTrigger::ToggleBoth
                            : MidiTrigger::Toggle;
+      // On a bitfield row, On at holds the bit, and the values stay as they were.
+      if (b.bit < 0) {
+        b.lowValue = static_cast<int>(low_.getValue());
+        b.highValue = static_cast<int>(high_.getValue());
+      }
+      b.debounceMs = static_cast<int>(debounce_.getValue());
     } else {
       b.lowValue = static_cast<int>(low_.getValue());
       b.highValue = static_cast<int>(high_.getValue());
@@ -285,13 +366,82 @@ public:
 private:
   void changed() {
     binding_ = read();
+    if (!pressable(kind_)) showProgramRange();
     if (onChange) onChange();
+  }
+
+  // A program change or a system exclusive message carries no value to
+  // read on or off from.
+  // A bitfield row has a bit in place of its values: On at is the bit, 0 to
+  // 6, and the switch follows it, so there is nothing to choose for what the
+  // message does.
+  void showValues() {
+    const int e = event_.getSelectedId();
+    const bool bit = e == kBitControllerItem;
+    const bool values = e == 0 || eventKind(e) == MidiSourceKind::Note ||
+                        eventKind(e) == MidiSourceKind::ControlChange || eventKind(e) == MidiSourceKind::Rpn ||
+                        eventKind(e) == MidiSourceKind::Nrpn;
+    low_.setEnabled(values && !bit);
+    high_.setEnabled(values);
+    action_.setEnabled(!bit);
+    if (bit != showingBit_) {
+      showingBit_ = bit;
+      high_.setRange(0, bit ? 6 : 127, 1);
+      high_.setValue(bit ? juce::jmax(0, binding_.bit) : binding_.highValue, juce::dontSendNotification);
+      high_.setTooltip(bit ? TRANS("The bit of the controller that carries this switch, 0 for the lowest")
+                           : TRANS("The value your console sends for on"));
+    }
+  }
+  // A range of programs is counted from 1, as the Number box counts them,
+  // and its two ends are the first and the last program.
+  void showProgramRange() {
+    const bool programs = event_.getSelectedId() > 0 &&
+                          eventKind(event_.getSelectedId()) == MidiSourceKind::ProgramChange &&
+                          number_.getSelectedId() == kAnyNoteItem;
+    if (programs == showingPrograms_) return;
+    showingPrograms_ = programs;
+    for (auto* s : {&low_, &high_}) {
+      s->textFromValueFunction = [programs](double v) { return juce::String(static_cast<int>(v) + (programs ? 1 : 0)); };
+      s->valueFromTextFunction = [programs](const juce::String& t) { return t.getDoubleValue() - (programs ? 1 : 0); };
+      s->updateText();
+    }
+    low_.setTooltip(programs ? TRANS("The program that closes it") : juce::String());
+    high_.setTooltip(programs ? TRANS("The program that opens it fully") : juce::String());
+  }
+  bool showingPrograms_ = false;
+  bool showingBit_ = false;
+
+  // The ways this row's message can work its target. A switch held by a
+  // message with no release would stay drawn, so it toggles.
+  void fillActions(MidiTrigger t) {
+    const auto source = event_.getSelectedId() > 0 ? eventKind(event_.getSelectedId())
+                                                   : MidiSourceKind::None;
+    action_.clear(juce::dontSendNotification);
+    if (kind_ == MidiTargetKind::Switch) {
+      action_.addItem(TRANS("Toggle"), 1);
+      action_.addItem(TRANS("Press and release toggle"), 5);
+      if (MidiEventDialog::heldOffered(kind_, source)) action_.addItem(TRANS("While held"), 2);
+      action_.addItem(TRANS("Draw only"), 3);
+      action_.addItem(TRANS("Cancel only"), 4);
+    } else {
+      // A piston fires when pressed; the setter may also be worked by a
+      // button that toggles it, as its Learn menu offers.
+      action_.addItem(TRANS("Fires when pressed"), 2);
+      if (kind_ == MidiTargetKind::Setter) action_.addItem(TRANS("Toggle"), 1);
+    }
+    const int want = t == MidiTrigger::Momentary       ? 2
+                     : t == MidiTrigger::EngageOnly    ? 3
+                     : t == MidiTrigger::DisengageOnly ? 4
+                     : t == MidiTrigger::ToggleBoth    ? 5
+                                                       : 1;
+    action_.setSelectedId(action_.indexOfItemId(want) >= 0 ? want : action_.getItemId(0),
+                          juce::dontSendNotification);
   }
 
   MidiTargetKind kind_;
   MidiBinding binding_;
   juce::ComboBox device_, channel_, event_, number_, action_;
-  juce::Slider low_, high_;
+  juce::Slider low_, high_, debounce_;
   juce::ToggleButton invert_{TRANS("Invert")};
   juce::TextButton listen_{TRANS("Listen")}, delete_{"X"};
 };
@@ -309,9 +459,18 @@ public:
     viewport_.setScrollBarsShown(true, false);
     addAndMakeVisible(add_);
     add_.onClick = [this] { addRow(); };
+    // A tab moved on and then off fills its rows from both messages (#927).
+    if (kind == MidiTargetKind::Switch) {
+      addAndMakeVisible(pair_);
+      pair_.setTooltip(TRANS("Move the tab on, then off: the rows are filled from the two messages"));
+      pair_.onClick = [this] { listenPair(); };
+    }
     addAndMakeVisible(empty_);
     styleNote(empty_, TRANS("Nothing works this yet. Press New event, then press the button, pull the "
                             "drawstop or move the pedal on your console."));
+    addChildComponent(moved_);
+    moved_.setColour(juce::Label::textColourId, juce::Colours::orange);
+    moved_.setFont(juce::FontOptions(12.0f, juce::Font::bold));
     addAndMakeVisible(note_);
     styleNote(note_,
               kind == MidiTargetKind::Switch
@@ -334,7 +493,7 @@ public:
     startTimerHz(20);
   }
   ~ReceivePanel() override {
-    if (listening_ >= 0) proc_.cancelMidiListen();
+    if (listening_ >= 0 || pairListening_) proc_.cancelMidiListen();
   }
 
   void paint(juce::Graphics& g) override { g.fillAll(kBg); }
@@ -343,8 +502,12 @@ public:
     auto r = getLocalBounds().reduced(12);
     header_.setBounds(r.removeFromTop(20));
     note_.setBounds(r.removeFromBottom(64));
+    if (moved_.isVisible()) moved_.setBounds(r.removeFromBottom(20));
     r.removeFromBottom(6);
-    add_.setBounds(r.removeFromBottom(kRow + 2).removeFromLeft(140));
+    auto buttons = r.removeFromBottom(kRow + 2);
+    add_.setBounds(buttons.removeFromLeft(140));
+    buttons.removeFromLeft(kGap);
+    pair_.setBounds(buttons.removeFromLeft(200));
     r.removeFromBottom(6);
     viewport_.setBounds(r);
     empty_.setBounds(r.removeFromTop(48));
@@ -394,11 +557,31 @@ private:
     } else if (pressable(kind_)) {
       b.trigger = MidiTrigger::Momentary;
     }
+    if (pairListening_) stopListening();
     rows_.push_back(b);
     listening_ = static_cast<int>(rows_.size()) - 1;
-    proc_.midiMap().cancelLearn();
     proc_.beginMidiListen();
     rebuild();
+  }
+
+  void listenPair() {
+    if (pairListening_) {
+      stopListening();
+      return;
+    }
+    stopListening();
+    proc_.beginMidiListenPair();
+    pairListening_ = true;
+    showPairStep(0);
+  }
+
+  void showPairStep(int step) {
+    pairShown_ = step;
+    pair_.setButtonText(!pairListening_ ? TRANS("Learn on and off")
+                        : step == 0     ? TRANS("Move it on...")
+                                        : TRANS("Now move it off..."));
+    pair_.setColour(juce::TextButton::buttonColourId,
+                    pairListening_ ? juce::Colours::darkorange : juce::Colour(0xff2a2f38));
   }
 
   void listen(int row) {
@@ -406,7 +589,7 @@ private:
       stopListening();
       return;
     }
-    proc_.midiMap().cancelLearn();
+    if (pairListening_) stopListening();
     proc_.beginMidiListen();
     listening_ = row;
     for (size_t i = 0; i < rowViews_.size(); ++i)
@@ -414,6 +597,11 @@ private:
   }
 
   void stopListening() {
+    if (pairListening_) {
+      proc_.cancelMidiListen();
+      pairListening_ = false;
+      showPairStep(0);
+    }
     if (listening_ < 0) return;
     proc_.cancelMidiListen();
     listening_ = -1;
@@ -421,11 +609,38 @@ private:
   }
 
   void timerCallback() override {
+    if (pairListening_) {
+      MidiSource on, off;
+      int onValue = 0, offValue = 0;
+      if (proc_.takeHeardMidiPair(on, onValue, off, offValue)) {
+        pairListening_ = false;
+        showPairStep(0);
+        MidiBinding base;
+        const auto sw = proc_.organModel().switches.find(id_);
+        base.latching = sw == proc_.organModel().switches.end() || sw->second.latching;
+        for (const MidiBinding& b : MidiMap::bindingsForOnOff(base, on, onValue, off, offValue))
+          rows_.push_back(b);
+        commit();
+        rebuild();
+      } else if (!proc_.midiListening()) {
+        stopListening();
+      } else if (const int step = proc_.midiListenPairStep(); step != pairShown_) {
+        showPairStep(step);
+      }
+      return;
+    }
     if (listening_ < 0) return;
     MidiSource heard;
     int value = 0;
     if (proc_.takeHeardMidi(heard, value)) {
-      if (listening_ < static_cast<int>(rows_.size())) rows_[static_cast<size_t>(listening_)].source = heard;
+      if (listening_ < static_cast<int>(rows_.size())) {
+        auto& row = rows_[static_cast<size_t>(listening_)];
+        row.source = heard;
+        // A controller at one value takes the value it was pressed at.
+        if (row.exactValues && heard.kind == MidiSourceKind::ControlChange) row.highValue = value;
+        if (row.trigger == MidiTrigger::Momentary && !MidiEventDialog::heldOffered(kind_, heard.kind))
+          row.trigger = MidiTrigger::Toggle;
+      }
       listening_ = -1;
       commit();
       rebuild();
@@ -434,7 +649,22 @@ private:
     }
   }
 
-  void commit() { proc_.setObjectBindings(kind_, id_, rows_); }
+  // One message works one control: a message another control used moves
+  // here, and the line under the buttons names what lost it (#1012).
+  void commit() {
+    const auto displaced = proc_.setObjectBindings(kind_, id_, rows_);
+    if (displaced.empty()) return;
+    juce::StringArray names;
+    for (const auto& b : displaced) {
+      const auto name = MidiEventDialog::targetName(proc_, b.targetKind, b.targetId);
+      names.addIfNotAlreadyThere(name.isNotEmpty() ? name : TRANS("another control"));
+    }
+    moved_.setText(TRANS("Moved here from %1, which no longer answers it.")
+                       .replace("%1", names.joinIntoString(", ")),
+                   juce::dontSendNotification);
+    moved_.setVisible(true);
+    resized();
+  }
 
   MasterpieceProcessor& proc_;
   MidiTargetKind kind_;
@@ -442,174 +672,408 @@ private:
   std::vector<MidiBinding> rows_;
   std::vector<std::unique_ptr<ReceiveRow>> rowViews_;
   int listening_ = -1;
+  bool pairListening_ = false;
+  int pairShown_ = 0;
   Header header_;
   juce::Viewport viewport_;
   juce::Component list_;
   juce::TextButton add_{TRANS("New event")};
-  juce::Label empty_, note_;
+  juce::TextButton pair_{TRANS("Learn on and off")};
+  juce::Label empty_, note_, moved_;
 };
 
 // --------------------------------------------------------------------- Send
 
-class SendRow : public juce::Component {
+// GrandOrgue's Send tab: one event at a time in a form whose fields follow
+// the event chosen, the events listed beside it. The form shows the bytes the
+// event puts out, and two buttons send them, so a lamp's colour is checked
+// before it is played.
+
+// The kinds of event a send offers, as one list.
+enum SendEvent {
+  kSendNote = 1,
+  kSendNoteOff,
+  kSendController,
+  kSendProgram,
+  kSendRpn,
+  kSendNrpn,
+  kSendHex,
+  kSendLcd,
+  kSendText,
+};
+
+int sendEventOf(const MidiSend& s) {
+  switch (s.kind) {
+    case MidiSourceKind::Note: return s.noteOff ? kSendNoteOff : kSendNote;
+    case MidiSourceKind::ProgramChange: return kSendProgram;
+    case MidiSourceKind::SysEx:
+      return s.display == MidiDisplay::Lcd    ? kSendLcd
+             : s.display == MidiDisplay::Text ? kSendText
+                                              : kSendHex;
+    case MidiSourceKind::ControlChange:
+      return s.parameter == MidiParameter::Registered      ? kSendRpn
+             : s.parameter == MidiParameter::NonRegistered ? kSendNrpn
+                                                           : kSendController;
+    case MidiSourceKind::Rpn:
+    case MidiSourceKind::Nrpn:
+    case MidiSourceKind::None: break;
+  }
+  return kSendNote;
+}
+
+void applySendEvent(int event, MidiSend& s) {
+  s.noteOff = event == kSendNoteOff;
+  s.parameter = event == kSendRpn    ? MidiParameter::Registered
+                : event == kSendNrpn ? MidiParameter::NonRegistered
+                                     : MidiParameter::None;
+  const auto display = event == kSendLcd    ? MidiDisplay::Lcd
+                       : event == kSendText ? MidiDisplay::Text
+                                            : MidiDisplay::None;
+  // A display starts on its first id, showing the object's name.
+  if (display != s.display) s.number = s.low = s.high = 0;
+  s.display = display;
+  s.kind = event == kSendNote || event == kSendNoteOff      ? MidiSourceKind::Note
+           : event == kSendProgram                          ? MidiSourceKind::ProgramChange
+           : event == kSendHex || display != MidiDisplay::None ? MidiSourceKind::SysEx
+                                                            : MidiSourceKind::ControlChange;
+}
+
+juce::String describeSend(MidiTargetKind kind, const MidiSend& s) {
+  if (kind == MidiTargetKind::Keyboard) {
+    juce::String t = TRANS("Notes, ch %1").replace("%1", juce::String(s.channel));
+    if (s.number != 0) t << ", " << (s.number > 0 ? "+" : "") << juce::String(s.number);
+    return t;
+  }
+  juce::String what;
+  switch (sendEventOf(s)) {
+    case kSendHex: return TRANS("Hex messages");
+    case kSendLcd:
+    case kSendText: {
+      juce::String t = (s.display == MidiDisplay::Lcd ? TRANS("Display %1") : TRANS("Text display %1"))
+                           .replace("%1", juce::String(s.number));
+      return t + ", " + (s.showsValue() ? TRANS("its value") : TRANS("its name"));
+    }
+    case kSendProgram: what = TRANS("Program %1").replace("%1", juce::String(programText(s.number))); break;
+    case kSendRpn: what = TRANS("RPN %1").replace("%1", juce::String(s.number)); break;
+    case kSendNrpn: what = TRANS("NRPN %1").replace("%1", juce::String(s.number)); break;
+    case kSendController: what = TRANS("CC %1").replace("%1", juce::String(s.number)); break;
+    default: what = TRANS("Note %1").replace("%1", noteName(s.number)); break;
+  }
+  return what + ", " + TRANS("ch %1").replace("%1", juce::String(s.channel));
+}
+
+class SendForm : public juce::Component {
 public:
-  std::function<void()> onChange, onDelete;
+  std::function<void()> onChange;
+  // The bytes a state puts out, sent at once by the test buttons, with the
+  // output they go to.
+  std::function<void(const std::vector<uint8_t>&, const std::string&)> onTest;
 
-  SendRow(MidiTargetKind kind, const MidiSend& s) : kind_(kind), send_(s) {
-    // A system exclusive send is a whole message for each state, so only a
-    // switch, which has two states, offers it.
-    fillEvents(event_, kind == MidiTargetKind::Switch);
-    event_.setSelectedId(eventItem(s.kind), juce::dontSendNotification);
-    fillChannels(channel_, false);
-    channel_.setSelectedId(juce::jlimit(1, 16, s.channel) + 1, juce::dontSendNotification);
-    addAndMakeVisible(channel_);
-    channel_.onChange = [this] { changed(); };
-
-    if (kind == MidiTargetKind::Keyboard) {
-      // The keys go out as notes, moved by this much.
-      styleValue(transpose_, -48, 48);
-      transpose_.setValue(s.number, juce::dontSendNotification);
-      addAndMakeVisible(transpose_);
-      transpose_.onValueChange = [this] { changed(); };
-    } else {
-      fillNumbers(number_, s.kind, s.number);
-      addAndMakeVisible(event_);
-      addAndMakeVisible(number_);
+  // `outputs` are the labels of the MIDI outputs the system has; `receivedOutput`
+  // the one of the device the Receive tab listens to, or empty.
+  SendForm(MidiTargetKind kind, std::optional<MidiSource> received, std::string name,
+           juce::StringArray outputs, juce::String receivedOutput)
+      : kind_(kind), onOff_(MidiMap::sendsOnOff(kind)), received_(received), name_(std::move(name)),
+        outputs_(std::move(outputs)), receivedOutput_(std::move(receivedOutput)) {
+    device_.onChange = [this] { changed(); };
+    device_.setTooltip(TRANS("The MIDI output this event goes to: one console, or every MIDI output"));
+    if (kind_ != MidiTargetKind::Keyboard) {
+      event_.addItem(TRANS("Note"), kSendNote);
+      if (onOff_) event_.addItem(TRANS("Note, off as a Note Off (8n)"), kSendNoteOff);
+      event_.addItem(TRANS("Controller"), kSendController);
+      event_.addItem(TRANS("Program change"), kSendProgram);
+      event_.addItem(TRANS("RPN (registered parameter)"), kSendRpn);
+      event_.addItem(TRANS("NRPN (non-registered parameter)"), kSendNrpn);
+      // A hex send is a whole message for each state, so only a target with
+      // two states offers it.
+      if (onOff_) event_.addItem(TRANS("Hex messages, SysEx or any other"), kSendHex);
+      // A console's text displays, in the GrandOrgue messages: a stop's or a
+      // control's name, or a control's value.
+      if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl) {
+        event_.addItem(TRANS("Display, 32 characters"), kSendLcd);
+        event_.addItem(TRANS("Display, 16 characters"), kSendText);
+      }
       event_.onChange = [this] {
-        fillNumbers(number_, eventKind(event_.getSelectedId()), number_.getSelectedId() - 1);
-        showSysEx();
+        applySendEvent(event_.getSelectedId(), send_);
+        fillNumbers(number_, send_.kind, send_.number);
+        show();
         changed();
       };
-      number_.onChange = [this] { changed(); };
-      if (kind == MidiTargetKind::Switch) {
-        for (auto* e : {&sysExOn_, &sysExOff_}) {
-          addChildComponent(*e);
-          e->setTooltip(TRANS("MIDI messages in hex, one or several separated by commas: a system "
-                              "exclusive message F0 to F7, or any other, for example F0 7D 01 F7, "
-                              "B0 14 7F. Sent again after each load, so a controller's mode "
-                              "message reaches it every time."));
-          e->onReturnKey = e->onFocusLost = [this, e] { sysExEdited(*e); };
-        }
-        sysExOn_.setTextToShowWhenEmpty(TRANS("When on: hex messages"), juce::Colours::grey);
-        sysExOff_.setTextToShowWhenEmpty(TRANS("When off: none"), juce::Colours::grey);
-        sysExOn_.setText(juce::String(midiText(s.sysExOn)), juce::dontSendNotification);
-        sysExOff_.setText(juce::String(midiText(s.sysExOff)), juce::dontSendNotification);
-        // A program change sends the program in Number when on, and the one
-        // chosen here when off (#485).
-        offProgram_.addItem(TRANS("none"), 1);
-        for (int n = 0; n < 128; ++n) offProgram_.addItem(juce::String(n + 1), n + 2);
-        offProgram_.setSelectedId(s.offProgram < 0 ? 1 : juce::jmin(127, s.offProgram) + 2,
-                                  juce::dontSendNotification);
-        offProgram_.setTooltip(TRANS("The program sent when the switch goes off"));
-        addChildComponent(offProgram_);
-        offProgram_.onChange = [this] { changed(); };
-      }
-      // A switch: what it sends on and off, and "none" for a console that
-      // only wants to hear about the lamp coming on. A control: its range.
-      styleValue(high_, 0, 127);
-      styleValue(low_, kind == MidiTargetKind::Switch ? -1 : 0, 127);
-      low_.textFromValueFunction = [](double v) {
-        return v < 0 ? TRANS("none") : juce::String(static_cast<int>(v));
-      };
-      low_.valueFromTextFunction = [](const juce::String& t) {
-        return t.trim().equalsIgnoreCase("none") || t.trim().equalsIgnoreCase(TRANS("none")) ? -1.0
-                                                                                      : t.getDoubleValue();
-      };
-      high_.setValue(s.high, juce::dontSendNotification);
-      low_.setValue(s.low, juce::dontSendNotification);
-      low_.updateText();
-      addAndMakeVisible(high_);
-      addAndMakeVisible(low_);
-      high_.onValueChange = [this] { changed(); };
-      low_.onValueChange = [this] { changed(); };
     }
-    addAndMakeVisible(delete_);
-    delete_.setTooltip(TRANS("Remove this event"));
-    delete_.onClick = [this] { if (onDelete) onDelete(); };
-    showSysEx();
+    fillChannels(channel_, false);
+    channel_.onChange = [this] { changed(); };
+    number_.onChange = [this] { changed(); };
+    offProgram_.addItem(TRANS("none"), 1);
+    for (int n = 0; n < 128; ++n) offProgram_.addItem(juce::String(n + 1), n + 2);
+    offProgram_.onChange = [this] { changed(); };
+    shows_.addItem(TRANS("Its name"), 1);
+    shows_.addItem(TRANS("Its value, in per cent"), 2);
+    shows_.onChange = [this] { changed(); };
+
+    styleValue(parameter_, 0, 16383);
+    parameter_.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 56, kRow - 4);
+    styleValue(transpose_, -48, 48);
+    styleValue(high_, 0, 127);
+    styleValue(low_, onOff_ ? -1 : 0, 127);
+    low_.textFromValueFunction = [this](double v) {
+      if (kind_ == MidiTargetKind::Keyboard && v <= 0) return TRANS("as played");
+      return v < 0 ? TRANS("none") : juce::String(static_cast<int>(v));
+    };
+    low_.valueFromTextFunction = [](const juce::String& t) {
+      const auto s = t.trim();
+      return s.equalsIgnoreCase("none") || s.equalsIgnoreCase(TRANS("none")) ? -1.0
+             : s.equalsIgnoreCase(TRANS("as played"))                       ? 0.0
+                                                                            : s.getDoubleValue();
+    };
+    for (auto* s : {&parameter_, &transpose_, &high_, &low_}) s->onValueChange = [this] { changed(); };
+
+    for (auto* e : {&hexOn_, &hexOff_}) {
+      e->setTooltip(TRANS("MIDI messages in hex, one or several separated by commas: a system "
+                          "exclusive message F0 to F7, or any other, for example F0 7D 01 F7, "
+                          "B0 14 7F. Sent again after each load, so a controller's mode "
+                          "message reaches it every time."));
+      e->onReturnKey = e->onFocusLost = [this, e] { hexEdited(*e); };
+    }
+    hexOn_.setTextToShowWhenEmpty(TRANS("hex messages"), juce::Colours::grey);
+    hexOff_.setTextToShowWhenEmpty(TRANS("none"), juce::Colours::grey);
+
+    for (auto* l : {&deviceLabel_, &eventLabel_, &channelLabel_, &numberLabel_, &highLabel_, &lowLabel_, &bytesLabel_}) {
+      l->setColour(juce::Label::textColourId, kDim);
+      l->setJustificationType(juce::Justification::centredRight);
+      addChildComponent(*l);
+    }
+    deviceLabel_.setText(TRANS("Device"), juce::dontSendNotification);
+    eventLabel_.setText(TRANS("Event"), juce::dontSendNotification);
+    channelLabel_.setText(TRANS("Channel"), juce::dontSendNotification);
+    bytesLabel_.setText(TRANS("Sends"), juce::dontSendNotification);
+    bytes_.setColour(juce::Label::textColourId, kText);
+    bytes_.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 13.0f,
+                                     juce::Font::plain));
+    bytes_.setJustificationType(juce::Justification::topLeft);
+
+    for (juce::Component* c : std::initializer_list<juce::Component*>{
+             &device_, &event_, &channel_, &number_, &parameter_, &transpose_, &offProgram_, &shows_, &high_, &low_,
+             &hexOn_, &hexOff_, &bytes_, &copy_, &testOn_, &testOff_})
+      addChildComponent(*c);
+
+    copy_.setTooltip(TRANS("The event, channel and number this object answers to on the Receive "
+                           "tab: a lamp most often answers on the message that works it."));
+    copy_.onClick = [this] {
+      if (!received_) return;
+      MidiSend s = send_;
+      if (kind_ != MidiTargetKind::Keyboard) {
+        s.kind = received_->kind;
+        s.noteOff = false;
+        s.parameter = MidiParameter::None;
+        s.number = received_->number;
+      }
+      if (received_->channel > 0) s.channel = received_->channel;
+      if (receivedOutput_.isNotEmpty()) s.device = receivedOutput_.toStdString();
+      load(s);
+      changed();
+    };
+    testOn_.onClick = [this] { test(true); };
+    testOff_.onClick = [this] { test(false); };
+    testOn_.setTooltip(TRANS("Sends it now, to check the lamp or the fader"));
+    testOff_.setTooltip(TRANS("Sends it now, to check the lamp or the fader"));
+    const bool keys = kind_ == MidiTargetKind::Keyboard;
+    testOn_.setButtonText(keys ? TRANS("Send middle C") : onOff_ ? TRANS("Send on") : TRANS("Send open"));
+    testOff_.setButtonText(keys ? TRANS("Release it") : onOff_ ? TRANS("Send off") : TRANS("Send closed"));
   }
 
-  static std::vector<std::pair<juce::String, int>> columns(MidiTargetKind kind) {
-    if (kind == MidiTargetKind::Keyboard)
-      return {{TRANS("Channel"), 64}, {TRANS("Transpose"), 110}, {"", 28}};
-    if (kind == MidiTargetKind::Switch)
-      return {{TRANS("Event"), 116}, {TRANS("Channel"), 64}, {TRANS("Number"), 96}, {TRANS("When on"), 80},
-              {TRANS("When off"), 80}, {"", 28}};
-    return {{TRANS("Event"), 116}, {TRANS("Channel"), 64}, {TRANS("Number"), 96}, {TRANS("Closed"), 80},
-            {TRANS("Open"), 80}, {"", 28}};
+  void load(const MidiSend& s) {
+    send_ = s;
+    fillDevices();
+    if (kind_ != MidiTargetKind::Keyboard) event_.setSelectedId(sendEventOf(s), juce::dontSendNotification);
+    channel_.setSelectedId(juce::jlimit(1, 16, s.channel) + 1, juce::dontSendNotification);
+    fillNumbers(number_, s.kind, s.number);
+    parameter_.setValue(juce::jlimit(0, 16383, s.number), juce::dontSendNotification);
+    transpose_.setValue(s.number, juce::dontSendNotification);
+    // A program in a bank (#1012) is offered as it is.
+    if (s.offProgram > 127 && offProgram_.indexOfItemId(s.offProgram + 2) < 0)
+      offProgram_.addItem(juce::String(programText(s.offProgram)), s.offProgram + 2);
+    offProgram_.setSelectedId(s.offProgram < 0 ? 1 : s.offProgram + 2, juce::dontSendNotification);
+    shows_.setSelectedId(s.showsValue() ? 2 : 1, juce::dontSendNotification);
+    high_.setValue(s.high, juce::dontSendNotification);
+    low_.setValue(s.low, juce::dontSendNotification);
+    low_.updateText();
+    hexOn_.setText(juce::String(midiText(s.sysExOn)), juce::dontSendNotification);
+    hexOff_.setText(juce::String(midiText(s.sysExOff)), juce::dontSendNotification);
+    for (auto* e : {&hexOn_, &hexOff_}) e->removeColour(juce::TextEditor::outlineColourId);
+    show();
   }
+
+  MidiSend read() const { return send_; }
 
   void resized() override {
-    const auto cols = columns(kind_);
-    if (kind_ == MidiTargetKind::Keyboard)
-      layoutRow(getLocalBounds().reduced(0, 2),
-                {{&channel_, cols[0].second}, {&transpose_, cols[1].second},
-                 {&delete_, cols[2].second}});
-    else if (sysEx())
-      // The two messages take the channel and number columns, and the two
-      // value columns.
-      layoutRow(getLocalBounds().reduced(0, 2),
-                {{&event_, cols[0].second},
-                 {&sysExOn_, cols[1].second + kGap + cols[2].second},
-                 {&sysExOff_, cols[3].second + kGap + cols[4].second},
-                 {&delete_, cols[5].second}});
-    else
-      layoutRow(getLocalBounds().reduced(0, 2),
-                {{&event_, cols[0].second}, {&channel_, cols[1].second},
-                 {&number_, cols[2].second},
-                 {kind_ == MidiTargetKind::Switch ? &high_ : &low_, cols[3].second},
-                 {kind_ != MidiTargetKind::Switch ? static_cast<juce::Component*>(&high_)
-                  : programChange()               ? static_cast<juce::Component*>(&offProgram_)
-                                                  : static_cast<juce::Component*>(&low_),
-                  cols[4].second},
-                 {&delete_, cols[5].second}});
-  }
-
-  MidiSend read() const {
-    MidiSend s = send_;
-    s.channel = juce::jmax(1, channel_.getSelectedId() - 1);
-    if (kind_ == MidiTargetKind::Keyboard) {
-      s.kind = MidiSourceKind::Note;
-      s.number = static_cast<int>(transpose_.getValue());
+    auto r = getLocalBounds();
+    auto line = [&r]() {
+      auto l = r.removeFromTop(kRow);
+      r.removeFromTop(kGap);
+      return l;
+    };
+    auto put = [](juce::Rectangle<int> l, juce::Label& label, juce::Component& c, int width) {
+      label.setBounds(l.removeFromLeft(110));
+      l.removeFromLeft(kGap);
+      c.setBounds(width > 0 ? l.removeFromLeft(width) : l);
+      return l;
+    };
+    put(line(), deviceLabel_, device_, 0);
+    if (kind_ != MidiTargetKind::Keyboard) put(line(), eventLabel_, event_, 0);
+    if (hex()) {
+      put(line(), highLabel_, hexOn_, 0);
+      put(line(), lowLabel_, hexOff_, 0);
     } else {
-      s.kind = eventKind(event_.getSelectedId());
-      s.number = juce::jmax(0, number_.getSelectedId() - 1);
-      s.low = static_cast<int>(low_.getValue());
-      s.high = static_cast<int>(high_.getValue());
-      if (s.kind == MidiSourceKind::SysEx) {
-        // A message that does not read keeps the one before.
-        std::vector<uint8_t> bytes;
-        if (parseMidiText(sysExOn_.getText().toStdString(), bytes)) s.sysExOn = bytes;
-        if (parseMidiText(sysExOff_.getText().toStdString(), bytes)) s.sysExOff = bytes;
+      put(line(), channelLabel_, channel_, 80);
+      juce::Component& number = kind_ == MidiTargetKind::Keyboard ? static_cast<juce::Component&>(transpose_)
+                                : parameterSend() || display()   ? static_cast<juce::Component&>(parameter_)
+                                                                 : static_cast<juce::Component&>(number_);
+      if (numberLabel_.isVisible()) put(line(), numberLabel_, number, 140);
+      auto values = line();
+      if (highLabel_.isVisible()) {
+        juce::Component& high = programPair() ? static_cast<juce::Component&>(number_)
+                                : display()   ? static_cast<juce::Component&>(shows_)
+                                              : static_cast<juce::Component&>(high_);
+        values = put(values, highLabel_, high, display() ? 200 : 110);
       }
-      if (programChange()) s.offProgram = offProgram_.getSelectedId() - 2;
+      if (lowLabel_.isVisible()) {
+        values.removeFromLeft(kGap);
+        lowLabel_.setBounds(values.removeFromLeft(80));
+        values.removeFromLeft(kGap);
+        (programPair() ? static_cast<juce::Component&>(offProgram_) : low_).setBounds(values.removeFromLeft(110));
+      }
     }
-    return s;
+    auto b = r.removeFromTop(44);
+    bytesLabel_.setBounds(b.removeFromLeft(110).removeFromTop(kRow));
+    b.removeFromLeft(kGap);
+    bytes_.setBounds(b);
+    r.removeFromTop(kGap);
+    auto buttons = r.removeFromTop(kRow).withTrimmedLeft(110 + kGap);
+    copy_.setBounds(buttons.removeFromLeft(200));
+    buttons.removeFromLeft(kGap * 2);
+    testOn_.setBounds(buttons.removeFromLeft(120));
+    buttons.removeFromLeft(kGap);
+    testOff_.setBounds(buttons.removeFromLeft(120));
   }
 
 private:
-  bool sysEx() const {
-    return kind_ == MidiTargetKind::Switch && eventKind(event_.getSelectedId()) == MidiSourceKind::SysEx;
+  bool hex() const { return send_.kind == MidiSourceKind::SysEx && !display(); }
+  bool display() const { return send_.display != MidiDisplay::None; }
+  bool parameterSend() const {
+    return send_.kind == MidiSourceKind::ControlChange && send_.parameter != MidiParameter::None;
   }
-  bool programChange() const {
-    return kind_ == MidiTargetKind::Switch &&
-           eventKind(event_.getSelectedId()) == MidiSourceKind::ProgramChange;
+  // A program change on an on/off target sends one program when on and
+  // another when off: its two values are programs.
+  bool programPair() const { return onOff_ && send_.kind == MidiSourceKind::ProgramChange; }
+
+  // Every output, then each the system has, and the one this event names
+  // when it is not plugged in.
+  void fillDevices() {
+    device_.clear(juce::dontSendNotification);
+    deviceItems_ = outputs_;
+    const juce::String named = juce::String::fromUTF8(send_.device.c_str());
+    device_.addItem(TRANS("Every MIDI output"), 1);
+    for (int i = 0; i < deviceItems_.size(); ++i) device_.addItem(deviceItems_[i], i + 2);
+    if (named.isNotEmpty() && !deviceItems_.contains(named)) {
+      deviceItems_.add(named);
+      device_.addItem(TRANS("%1 (not connected)").replace("%1", named), deviceItems_.size() + 1);
+    }
+    device_.setSelectedId(named.isEmpty() ? 1 : deviceItems_.indexOf(named) + 2, juce::dontSendNotification);
   }
-  void showSysEx() {
-    if (kind_ != MidiTargetKind::Switch) return;
-    const bool on = sysEx(), program = programChange();
-    sysExOn_.setVisible(on);
-    sysExOff_.setVisible(on);
-    channel_.setVisible(!on);
-    number_.setVisible(!on);
-    // A program change has no values: its program is the number.
-    high_.setVisible(!on && !program);
-    low_.setVisible(!on && !program);
-    offProgram_.setVisible(program);
+
+  void show() {
+    const bool keys = kind_ == MidiTargetKind::Keyboard, h = hex();
+    deviceLabel_.setVisible(true);
+    device_.setVisible(true);
+    const bool program = send_.kind == MidiSourceKind::ProgramChange;
+    eventLabel_.setVisible(!keys);
+    event_.setVisible(!keys);
+    hexOn_.setVisible(h);
+    hexOff_.setVisible(h);
+    const bool d = display(), lcd = send_.display == MidiDisplay::Lcd;
+    channelLabel_.setVisible(!h && !d);
+    channel_.setVisible(!h && !d);
+    // The number: a note, controller or parameter; a manual's transpose; a
+    // display's id. A control sending programs sends them across its range,
+    // with no number.
+    const bool number = !h && !programPair() && !(program && !onOff_);
+    numberLabel_.setVisible(number);
+    number_.setVisible(!h && !d && !keys && !parameterSend() && (number || programPair()));
+    parameter_.setRange(0, d && !lcd ? 127 : 16383, 1);
+    parameter_.setVisible(!h && (parameterSend() || d));
+    transpose_.setVisible(keys);
+    numberLabel_.setText(keys                                      ? TRANS("Transpose")
+                         : d                                       ? TRANS("Display")
+                         : parameterSend()                         ? TRANS("Parameter")
+                         : send_.kind == MidiSourceKind::ControlChange ? TRANS("Controller")
+                                                                   : TRANS("Note"),
+                         juce::dontSendNotification);
+    // The values: on and off; closed and open; a manual's velocity; what a
+    // display shows, and in what colour. Only a control has a value to show.
+    highLabel_.setVisible(!keys && (!d || kind_ == MidiTargetKind::ContinuousControl));
+    high_.setVisible(!h && !d && !keys && !programPair());
+    shows_.setVisible(d && kind_ == MidiTargetKind::ContinuousControl);
+    lowLabel_.setVisible(!d || lcd);
+    low_.setRange(onOff_ && !d ? -1 : 0, 127, 1);
+    low_.setVisible(!h && !programPair() && (!d || lcd));
+    offProgram_.setVisible(programPair());
+    highLabel_.setText(d               ? TRANS("Shows")
+                       : programPair() ? TRANS("Program when on")
+                       : onOff_        ? TRANS("When on")
+                                       : TRANS("Open"),
+                       juce::dontSendNotification);
+    lowLabel_.setText(keys     ? TRANS("Velocity")
+                      : d      ? TRANS("Colour")
+                      : onOff_ ? TRANS("When off")
+                               : TRANS("Closed"),
+                      juce::dontSendNotification);
+    bytesLabel_.setVisible(true);
+    bytes_.setVisible(true);
+    copy_.setVisible(true);
+    copy_.setButtonText(TRANS("Copy the received event"));
+    copy_.setEnabled(received_.has_value() && !h && !d);
+    testOn_.setVisible(true);
+    testOff_.setVisible(true);
+    showBytes();
     resized();
   }
+
+  // The bytes a state sends, for the form and the test buttons.
+  std::vector<uint8_t> bytesFor(bool on) const {
+    if (kind_ == MidiTargetKind::Keyboard) {
+      RawMidi raw;
+      if (!MidiMap::keyMessage(send_, 60, 100, on, raw)) return {};
+      return {raw.bytes, raw.bytes + raw.size};
+    }
+    const int value = onOff_ ? (on ? 1 : 0) : (on ? 127 : 0);
+    if (display()) return MidiMap::displayBytes(send_, MidiMap::displayText(send_, name_, value));
+    return MidiMap::sendBytes(send_, value);
+  }
+
+  void showBytes() {
+    // A display's message shows its text as text: in hex it runs past the form.
+    const size_t head = send_.display == MidiDisplay::Lcd ? 6 : 4;
+    auto text = [this, head](const std::vector<uint8_t>& b) {
+      if (b.empty()) return TRANS("nothing");
+      if (!display() || b.size() <= head + 1) return juce::String(midiText(b));
+      const std::string chars(b.begin() + static_cast<long>(head), b.end() - 1);
+      const std::vector<uint8_t> prefix(b.begin(), b.begin() + static_cast<long>(head));
+      return juce::String(midiText(prefix)) + " \"" +
+             juce::String(chars).trimEnd() + "\" F7";
+    };
+    const bool keys = kind_ == MidiTargetKind::Keyboard;
+    juce::String on = keys ? TRANS("Middle C: %1") : onOff_ ? TRANS("When on: %1") : TRANS("Open: %1");
+    juce::String off = keys ? TRANS("Its release: %1") : onOff_ ? TRANS("When off: %1") : TRANS("Closed: %1");
+    bytes_.setText(on.replace("%1", text(bytesFor(true))) + "\n" + off.replace("%1", text(bytesFor(false))),
+                   juce::dontSendNotification);
+  }
+
+  void test(bool on) {
+    if (onTest) onTest(bytesFor(on), send_.device);
+  }
+
   // A message that does not read is outlined in red and left out.
-  void sysExEdited(juce::TextEditor& e) {
+  void hexEdited(juce::TextEditor& e) {
     std::vector<uint8_t> bytes;
     if (parseMidiText(e.getText().toStdString(), bytes)) {
       e.removeColour(juce::TextEditor::outlineColourId);
@@ -620,53 +1084,109 @@ private:
     e.repaint();
     changed();
   }
+
   void changed() {
-    send_ = read();
+    MidiSend s = send_;
+    const int device = device_.getSelectedId() - 2;
+    s.device = device >= 0 && device < deviceItems_.size() ? deviceItems_[device].toStdString() : std::string();
+    s.channel = juce::jmax(1, channel_.getSelectedId() - 1);
+    if (kind_ == MidiTargetKind::Keyboard) {
+      s.kind = MidiSourceKind::Note;
+      s.number = static_cast<int>(transpose_.getValue());
+      s.low = juce::jmax(0, static_cast<int>(low_.getValue()));
+    } else {
+      s.number = parameterSend() || display() ? static_cast<int>(parameter_.getValue())
+                                              : juce::jmax(0, number_.getSelectedId() - 1);
+      s.low = static_cast<int>(low_.getValue());
+      s.high = display() ? (kind_ == MidiTargetKind::ContinuousControl && shows_.getSelectedId() == 2 ? 1 : 0)
+                         : static_cast<int>(high_.getValue());
+      if (programPair()) s.offProgram = offProgram_.getSelectedId() - 2;
+      if (hex()) {
+        // A message that does not read keeps the one before.
+        std::vector<uint8_t> bytes;
+        if (parseMidiText(hexOn_.getText().toStdString(), bytes)) s.sysExOn = bytes;
+        if (parseMidiText(hexOff_.getText().toStdString(), bytes)) s.sysExOff = bytes;
+      }
+    }
+    send_ = s;
+    showBytes();
     if (onChange) onChange();
   }
 
   MidiTargetKind kind_;
+  bool onOff_;
+  std::optional<MidiSource> received_;
+  std::string name_;  // what a display of the object's name shows
+  juce::StringArray outputs_, deviceItems_;  // deviceItems_: the Device box's, from its id 2
+  juce::String receivedOutput_;
   MidiSend send_;
-  juce::TextEditor sysExOn_, sysExOff_;
-  juce::ComboBox event_, channel_, number_, offProgram_;
-  juce::Slider low_, high_, transpose_;
-  juce::TextButton delete_{"X"};
+  juce::Label deviceLabel_, eventLabel_, channelLabel_, numberLabel_, highLabel_, lowLabel_, bytesLabel_, bytes_;
+  juce::ComboBox device_, event_, channel_, number_, offProgram_, shows_;
+  juce::Slider parameter_, transpose_, high_, low_;
+  juce::TextEditor hexOn_, hexOff_;
+  juce::TextButton copy_, testOn_, testOff_;
 };
 
-// What the console is sent when this object changes.
-class SendPanel : public juce::Component, private juce::Timer {
+// What the console is sent when this object changes: its events listed on
+// the left, the one chosen in the form.
+class SendPanel : public juce::Component, private juce::ListBoxModel, private juce::Timer {
 public:
-  SendPanel(MasterpieceProcessor& p, MidiTargetKind kind, Id id) : proc_(p), kind_(kind), id_(id) {
+  SendPanel(MasterpieceProcessor& p, MidiTargetKind kind, Id id)
+      : proc_(p), kind_(kind), id_(id), receivedOutput_(receivedOutput(p, kind, id)),
+        form_(kind, received(p, kind, id), p.displayNameOf(kind, id),
+              midiPortLabels(juce::MidiOutput::getAvailableDevices()), receivedOutput_) {
     rows_ = p.midiMap().sendsFor(kind, id);
-    addAndMakeVisible(header_);
-    header_.set(SendRow::columns(kind));
-    addAndMakeVisible(viewport_);
-    viewport_.setViewedComponent(&list_, false);
-    viewport_.setScrollBarsShown(true, false);
-    addAndMakeVisible(add_);
+    list_.setModel(this);
+    list_.setRowHeight(kRow);
+    list_.setColour(juce::ListBox::backgroundColourId, kBg.brighter(0.06f));
+    addAndMakeVisible(list_);
+    addAndMakeVisible(form_);
+    form_.onChange = [this] {
+      if (selected_ < 0 || selected_ >= static_cast<int>(rows_.size())) return;
+      rows_[static_cast<size_t>(selected_)] = form_.read();
+      commit();
+      list_.repaintRow(selected_);
+      showOutput();
+    };
+    form_.onTest = [this](const std::vector<uint8_t>& bytes, const std::string& device) {
+      proc_.sendMidiNow(bytes, device);
+    };
+    for (auto* b : {&add_, &duplicate_, &delete_}) addAndMakeVisible(*b);
     add_.onClick = [this] {
       MidiSend s;
       if (kind_ == MidiTargetKind::ContinuousControl) s.kind = MidiSourceKind::ControlChange;
-      if (kind_ == MidiTargetKind::Keyboard) s.number = 0;
       // A lamp most often answers on the message that works the stop.
       if (const auto* b = proc_.midiMap().bindingFor(kind_, id_)) {
-        if (kind_ != MidiTargetKind::Keyboard) {
+        if (kind_ != MidiTargetKind::Keyboard && b->source.kind != MidiSourceKind::SysEx) {
           s.kind = b->source.kind;
           s.number = b->source.number;
+          // A console that toggles on one program change expects it back both ways.
+          if (s.kind == MidiSourceKind::ProgramChange && b->trigger == MidiTrigger::Toggle)
+            s.offProgram = s.number;
         }
         if (b->source.channel > 0) s.channel = b->source.channel;
+        // To the console it listens to, alone (#1001).
+        s.device = receivedOutput_.toStdString();
       }
-      rows_.push_back(s);
-      commit();
-      rebuild();
+      add(s);
     };
+    duplicate_.onClick = [this] {
+      if (selected_ >= 0) add(rows_[static_cast<size_t>(selected_)]);
+    };
+    delete_.onClick = [this] {
+      if (selected_ < 0) return;
+      rows_.erase(rows_.begin() + selected_);
+      commit();
+      select(juce::jmin(selected_, static_cast<int>(rows_.size()) - 1));
+    };
+    duplicate_.setTooltip(TRANS("A copy of this event, to send the same to a second lamp or device"));
     addAndMakeVisible(empty_);
-    styleNote(empty_, TRANS("Nothing is sent yet."));
+    styleNote(empty_, TRANS("Nothing is sent yet. New event adds one."));
     addAndMakeVisible(output_);
     output_.setColour(juce::Label::textColourId, kText);
     addAndMakeVisible(note_);
     styleNote(note_,
-              kind == MidiTargetKind::Switch
+              MidiMap::sendsOnOff(kind)
                   ? TRANS("Sent whenever this comes on or goes off, however it moved: by your "
                           "console, a piston, the crescendo or a click. For the lamp in a drawstop "
                           "or an LED by a piston. When off \"none\" sends nothing when it goes off. "
@@ -677,79 +1197,116 @@ public:
                           "with this organ.")
                   : TRANS("Sent whenever this moves, across Closed to Open: for a motorised fader, "
                           "or a display that shows the swell box. Saved with this organ."));
-    rebuild();
+    select(rows_.empty() ? -1 : 0);
     showOutput();
     startTimerHz(2);
   }
+
+  ~SendPanel() override { list_.setModel(nullptr); }
 
   void paint(juce::Graphics& g) override { g.fillAll(kBg); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
     output_.setBounds(r.removeFromTop(22));
-    r.removeFromTop(6);
-    header_.setBounds(r.removeFromTop(20));
+    r.removeFromTop(8);
     note_.setBounds(r.removeFromBottom(52));
     r.removeFromBottom(6);
-    add_.setBounds(r.removeFromBottom(kRow + 2).removeFromLeft(140));
-    r.removeFromBottom(6);
-    viewport_.setBounds(r);
-    empty_.setBounds(r.removeFromTop(30));
-    layoutList();
+    auto left = r.removeFromLeft(260);
+    r.removeFromLeft(12);
+    auto buttons = left.removeFromBottom(kRow);
+    left.removeFromBottom(kGap);
+    const int w = (buttons.getWidth() - 2 * kGap) / 3;
+    add_.setBounds(buttons.removeFromLeft(w));
+    buttons.removeFromLeft(kGap);
+    duplicate_.setBounds(buttons.removeFromLeft(w));
+    buttons.removeFromLeft(kGap);
+    delete_.setBounds(buttons);
+    list_.setBounds(left);
+    form_.setBounds(r);
+    empty_.setBounds(r.removeFromTop(40));
   }
 
 private:
+  static std::optional<MidiSource> received(MasterpieceProcessor& p, MidiTargetKind kind, Id id) {
+    const auto* b = p.midiMap().bindingFor(kind, id);
+    if (b == nullptr || b->source.kind == MidiSourceKind::SysEx || b->source.kind == MidiSourceKind::None)
+      return std::nullopt;
+    return b->source;
+  }
+  // The output of the device the Receive tab listens to, or empty.
+  static juce::String receivedOutput(MasterpieceProcessor& p, MidiTargetKind kind, Id id) {
+    const auto* b = p.midiMap().bindingFor(kind, id);
+    return b == nullptr ? juce::String() : p.outputLabelForInput(b->source.deviceId);
+  }
+
+  int getNumRows() override { return static_cast<int>(rows_.size()); }
+
+  void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
+    if (row < 0 || row >= static_cast<int>(rows_.size())) return;
+    if (selected) g.fillAll(juce::Colour(0xff2f4f7a));
+    g.setColour(kText);
+    g.setFont(juce::FontOptions(13.0f));
+    g.drawText(juce::String(row + 1) + ".  " + describeSend(kind_, rows_[static_cast<size_t>(row)]),
+               8, 0, w - 12, h, juce::Justification::centredLeft, true);
+  }
+
+  void selectedRowsChanged(int row) override {
+    if (row != selected_) select(row);
+  }
+
   void timerCallback() override { showOutput(); }
 
   void showOutput() {
-    const auto* out = proc_.midiOutput();
-    output_.setText(out != nullptr ? TRANS("Sent to %1").replace("%1", out->getName())
-                                   : TRANS("No MIDI output is chosen: choose one in Settings, MIDI."),
+    const auto open = proc_.openMidiOutputLabels();
+    const bool any = selected_ >= 0 && selected_ < static_cast<int>(rows_.size());
+    const juce::String device =
+        any ? juce::String::fromUTF8(rows_[static_cast<size_t>(selected_)].device.c_str()) : juce::String();
+    // The event's own output, or every one open.
+    const bool ready = device.isEmpty() ? !open.isEmpty() : proc_.midiOutputOpen(device.toStdString());
+    output_.setText(ready ? TRANS("Sent to %1").replace("%1", device.isEmpty() ? open.joinIntoString(", ") : device)
+                    : device.isEmpty()
+                        ? TRANS("No MIDI output is chosen: choose one in Settings, MIDI.")
+                        : TRANS("To send to %1, choose it in Settings, MIDI, MIDI output.").replace("%1", device),
                     juce::dontSendNotification);
-    output_.setColour(juce::Label::textColourId, out != nullptr ? kText : juce::Colours::orange);
+    output_.setColour(juce::Label::textColourId, ready ? kText : juce::Colours::orange);
   }
 
-  void layoutList() {
-    const int w = juce::jmax(100, viewport_.getMaximumVisibleWidth());
-    list_.setSize(w, static_cast<int>(rowViews_.size()) * kRow);
-    for (size_t i = 0; i < rowViews_.size(); ++i)
-      rowViews_[i]->setBounds(0, static_cast<int>(i) * kRow, w, kRow);
+  void add(const MidiSend& s) {
+    // Kept, and sent from its first change: an unset row goes nowhere.
+    rows_.push_back(s);
+    commit(true);
+    select(static_cast<int>(rows_.size()) - 1);
   }
 
-  void rebuild() {
-    rowViews_.clear();
-    for (size_t i = 0; i < rows_.size(); ++i) {
-      auto row = std::make_unique<SendRow>(kind_, rows_[i]);
-      SendRow* raw = row.get();
-      row->onChange = [this, i, raw] {
-        rows_[i] = raw->read();
-        commit();
-      };
-      row->onDelete = [this, i] {
-        rows_.erase(rows_.begin() + static_cast<long>(i));
-        commit();
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer(this)] {
-          if (safe != nullptr) safe->rebuild();
-        });
-      };
-      list_.addAndMakeVisible(*row);
-      rowViews_.push_back(std::move(row));
+  void select(int row) {
+    selected_ = row;
+    list_.updateContent();
+    const bool any = row >= 0 && row < static_cast<int>(rows_.size());
+    if (any) {
+      list_.selectRow(row, false, true);
+      form_.load(rows_[static_cast<size_t>(row)]);
+    } else {
+      list_.deselectAllRows();
     }
+    form_.setVisible(any);
     empty_.setVisible(rows_.empty());
-    layoutList();
+    duplicate_.setEnabled(any);
+    delete_.setEnabled(any);
+    list_.repaint();
   }
 
-  void commit() { proc_.setObjectSends(kind_, id_, rows_); }
+  void commit(bool quietNew = false) { proc_.setObjectSends(kind_, id_, rows_, quietNew); }
 
   MasterpieceProcessor& proc_;
   MidiTargetKind kind_;
   Id id_;
   std::vector<MidiSend> rows_;
-  std::vector<std::unique_ptr<SendRow>> rowViews_;
-  Header header_;
-  juce::Viewport viewport_;
-  juce::Component list_;
-  juce::TextButton add_{TRANS("New event")};
+  int selected_ = -1;
+  juce::ListBox list_;
+  juce::String receivedOutput_;  // before form_, which is given it
+  SendForm form_;
+  juce::TextButton add_{TRANS("New event")}, duplicate_{TRANS("Duplicate")}, delete_{TRANS("Delete")};
   juce::Label empty_, output_, note_;
 };
 
@@ -900,10 +1457,10 @@ public:
       : tabs_(juce::TabbedButtonBar::TabsAtTop) {
     addAndMakeVisible(tabs_);
     tabs_.addTab(TRANS("Receive"), kBg, new ReceivePanel(p, kind, id), true);
-    // The program's own buttons light nothing on a console, except the
-    // recorder's, whose lamps show it recording and playing.
-    if (kind == MidiTargetKind::Switch || kind == MidiTargetKind::RecorderRecord ||
-        kind == MidiTargetKind::RecorderPlay || !pressable(kind))
+    // Everything with a state a console can show: a stop, a control, a manual,
+    // and the program's buttons that light -- the generals, the divisionals,
+    // the setter, the recorder. A page turn has nothing to show.
+    if (MidiMap::hasSendState(kind))
       tabs_.addTab(TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
     tabs_.addTab(TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
   }
@@ -924,14 +1481,48 @@ juce::String MidiEventDialog::switchName(const OrganModel& m, Id id) {
   return TRANS("Switch %1").replace("%1", juce::String(static_cast<int>(id)));
 }
 
+bool MidiEventDialog::heldOffered(MidiTargetKind kind, MidiSourceKind source) {
+  return kind == MidiTargetKind::Switch && source != MidiSourceKind::ProgramChange &&
+         source != MidiSourceKind::SysEx;
+}
+
 juce::String MidiEventDialog::describeBinding(const MidiBinding& b) {
   juce::String what = b.source.kind == MidiSourceKind::Note            ? TRANS("Note %1")
                       : b.source.kind == MidiSourceKind::ProgramChange ? TRANS("Program %1")
                       : b.source.kind == MidiSourceKind::SysEx         ? TRANS("SysEx #%1")
+                      : b.source.kind == MidiSourceKind::Rpn           ? TRANS("RPN %1")
+                      : b.source.kind == MidiSourceKind::Nrpn          ? TRANS("NRPN %1")
                                                                        : TRANS("CC %1");
-  what = what.replace("%1", juce::String(b.source.number));
+  // A program received is named by its number as sent, with its bank when
+  // it has one (#1012).
+  const bool banked = b.source.kind == MidiSourceKind::ProgramChange && b.source.number > 127;
+  what = what.replace("%1", banked ? juce::String(programPart(b.source.number)) + " bank " +
+                                         juce::String(bankMsbPart(b.source.number)) + ":" +
+                                         juce::String(bankLsbPart(b.source.number))
+                                   : juce::String(b.source.number));
+  if (b.source.kind == MidiSourceKind::ProgramChange && b.source.number == kProgramRange)
+    what = TRANS("Programs %1 to %2")
+               .replace("%1", juce::String(std::min(b.lowValue, b.highValue) + 1))
+               .replace("%2", juce::String(std::max(b.lowValue, b.highValue) + 1));
   if (b.source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b.source.channel));
   return what;
+}
+
+juce::StringArray MidiEventDialog::sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id) {
+  juce::StringArray out;
+  for (const MidiSend& s : map.sendsFor(kind, id)) {
+    juce::String what = s.kind == MidiSourceKind::SysEx           ? TRANS("SysEx")
+                        : s.kind == MidiSourceKind::Note          ? TRANS("Note %1")
+                        : s.kind == MidiSourceKind::ProgramChange ? TRANS("Program %1")
+                                                                  : TRANS("CC %1");
+    what = what.replace("%1", s.kind == MidiSourceKind::ProgramChange ? juce::String(programText(s.number))
+                                                                      : juce::String(s.number));
+    if (s.kind != MidiSourceKind::SysEx) what << " " << TRANS("ch %1").replace("%1", juce::String(s.channel));
+    out.add(TRANS("Sends %1").replace("%1", what));
+  }
+  for (const KeyShortcut& k : map.shortcutsFor(kind, id))
+    out.add(TRANS("Key %1").replace("%1", juce::String::fromUTF8(k.key.c_str())));
+  return out;
 }
 
 juce::String MidiEventDialog::targetName(const MasterpieceProcessor& p, MidiTargetKind kind, Id id) {
@@ -941,7 +1532,9 @@ juce::String MidiEventDialog::targetName(const MasterpieceProcessor& p, MidiTarg
 void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
                            const juce::String& name) {
   auto content = std::make_unique<MidiEventContent>(p, kind, id);
-  content->setSize(pressable(kind) ? 760 : 840, 460);
+  // Wide enough for a switch's or a piston's row with its off and on values
+  // and its debounce time, and for a shoe's range of programs.
+  content->setSize(MidiMap::hasSendState(kind) || pressable(kind) ? 1040 : 760, 500);
   juce::DialogWindow::LaunchOptions o;
   o.content.setOwned(content.release());
   o.dialogTitle = (name.isNotEmpty() ? name : objectName(p, kind, id)) + " - MIDI";
@@ -949,6 +1542,134 @@ void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
   o.escapeKeyTriggersCloseButton = true;
   o.useNativeTitleBar = true;
   o.resizable = true;
+  launchDialog(o);
+}
+
+namespace {
+
+// The one-step learn (#1245): what the MIDI window's "Learn on and off" does,
+// on its own, with the lamp's send made from what was heard.
+class LearnOnOffContent final : public juce::Component, private juce::Timer {
+public:
+  LearnOnOffContent(MasterpieceProcessor& p, Id switchId) : proc_(p), id_(switchId) {
+    addAndMakeVisible(step_);
+    step_.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+    step_.setColour(juce::Label::textColourId, juce::Colours::white);
+    step_.setJustificationType(juce::Justification::centred);
+    addAndMakeVisible(note_);
+    note_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    note_.setJustificationType(juce::Justification::centredTop);
+    addAndMakeVisible(alsoSend_);
+    alsoSend_.setButtonText(TRANS("Also light the console's lamp with the same messages"));
+    alsoSend_.setTooltip(TRANS("Sends the console what it sent for this tab, so its lamp or magnet follows the stop. "
+                               "Kept for the next stops learned."));
+    alsoSend_.setToggleState(proc_.learnAlsoSends(), juce::dontSendNotification);
+    alsoSend_.onClick = [this] { proc_.setLearnAlsoSends(alsoSend_.getToggleState()); };
+    addAndMakeVisible(again_);
+    again_.onClick = [this] { start(); };
+    addAndMakeVisible(close_);
+    close_.onClick = [this] {
+      juce::Component::SafePointer<juce::DialogWindow> dw(findParentComponentOfClass<juce::DialogWindow>());
+      juce::MessageManager::callAsync([dw] {
+        if (dw != nullptr) dw->closeButtonPressed();
+      });
+    };
+    setSize(460, 210);
+    start();
+  }
+  ~LearnOnOffContent() override {
+    if (listening_) proc_.cancelMidiListen();
+  }
+
+  void resized() override {
+    auto r = getLocalBounds().reduced(14);
+    step_.setBounds(r.removeFromTop(30));
+    note_.setBounds(r.removeFromTop(64));
+    alsoSend_.setBounds(r.removeFromTop(28));
+    auto buttons = r.removeFromBottom(30);
+    close_.setBounds(buttons.removeFromRight(110));
+    buttons.removeFromRight(8);
+    again_.setBounds(buttons.removeFromRight(130));
+  }
+
+private:
+  void start() {
+    proc_.beginMidiListenPair();
+    listening_ = true;
+    shown_ = -1;
+    again_.setButtonText(TRANS("Learn again"));
+    again_.setEnabled(false);
+    note_.setText(TRANS("Move the stop on the console: on first, then off. The messages it sends are learned for "
+                        "this stop, in place of the ones it had."),
+                  juce::dontSendNotification);
+    startTimerHz(20);
+  }
+
+  void timerCallback() override {
+    MidiSource on, off;
+    int onValue = 0, offValue = 0;
+    if (proc_.takeHeardMidiPair(on, onValue, off, offValue)) {
+      listening_ = false;
+      stopTimer();
+      MidiBinding base;
+      const auto sw = proc_.organModel().switches.find(id_);
+      base.latching = sw == proc_.organModel().switches.end() || sw->second.latching;
+      const auto rows = MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+      proc_.setObjectBindings(MidiTargetKind::Switch, id_, rows);
+      juce::StringArray what;
+      for (const auto& b : rows) what.add(MidiEventDialog::describeBinding(b));
+      juce::String text = TRANS("Learned: %1").replace("%1", what.joinIntoString(", "));
+      if (alsoSend_.getToggleState()) {
+        // The send made from the pair replaces an earlier one made this way
+        // for the same messages; other sends stay.
+        const MidiSend made = MidiMap::sendForOnOff(MidiTargetKind::Switch, id_, on, onValue, off, offValue);
+        auto sends = proc_.midiMap().sendsFor(MidiTargetKind::Switch, id_);
+        sends.erase(std::remove_if(sends.begin(), sends.end(),
+                                   [&](const MidiSend& s) {
+                                     return s.kind == made.kind && s.channel == made.channel &&
+                                            s.number == made.number && s.sysExOn == made.sysExOn;
+                                   }),
+                    sends.end());
+        sends.push_back(made);
+        proc_.setObjectSends(MidiTargetKind::Switch, id_, sends);
+        text << "\n" << TRANS("The console is sent the same, to light its lamp.");
+      }
+      step_.setText(TRANS("Done"), juce::dontSendNotification);
+      note_.setText(text, juce::dontSendNotification);
+      again_.setEnabled(true);
+      return;
+    }
+    if (!proc_.midiListening()) {
+      listening_ = false;
+      stopTimer();
+      again_.setEnabled(true);
+      return;
+    }
+    if (const int step = proc_.midiListenPairStep(); step != shown_) {
+      shown_ = step;
+      step_.setText(step == 0 ? TRANS("Move it on...") : TRANS("Now move it off..."), juce::dontSendNotification);
+    }
+  }
+
+  MasterpieceProcessor& proc_;
+  Id id_;
+  bool listening_ = false;
+  int shown_ = -1;
+  juce::Label step_, note_;
+  juce::ToggleButton alsoSend_;
+  juce::TextButton again_, close_{TRANS("Close")};
+};
+
+}  // namespace
+
+void MidiEventDialog::showLearnOnOff(MasterpieceProcessor& p, Id switchId) {
+  juce::DialogWindow::LaunchOptions o;
+  o.content.setOwned(new LearnOnOffContent(p, switchId));
+  o.dialogTitle = objectName(p, MidiTargetKind::Switch, switchId) + " - " + TRANS("Learn on and off");
+  o.dialogBackgroundColour = kBg;
+  o.escapeKeyTriggersCloseButton = true;
+  o.useNativeTitleBar = true;
+  o.resizable = false;
   launchDialog(o);
 }
 

@@ -17,6 +17,7 @@
 
 #include "../../src/mp_audio/MasterpieceProcessor.h"
 #include "../../src/mp_audio/DataFolder.h"
+#include "../../src/mp_audio/MidiPorts.h"
 #include "../../src/mp_audio/SystemMemory.h"
 #include "../../src/mp_ui/Ui.h"
 #include "../../src/mp_ui/OrganSettings.h"
@@ -24,6 +25,8 @@
 #include "../../src/mp_ui/UpdateCheck.h"
 #include "../../src/mp_ui/Wizard.h"
 #include "JackMidi.h"
+#include "UsableDevices.h"
+#include "ProfileTraining.h"
 #include "../../src/mp_ui/Mobile.h"
 #include "../../src/mp_control/Registration.h"
 #if MP_ENABLE_API
@@ -32,8 +35,9 @@
 #include "../../src/mp_api/SysexTransport.h"
 #endif
 
-#if JUCE_LINUX
- #include <alsa/asoundlib.h>
+#if JUCE_WINDOWS
+// user32, which JUCE links: the main window made the active one at start.
+extern "C" __declspec(dllimport) int __stdcall SetForegroundWindow(void* hwnd);
 #endif
 
 namespace {
@@ -79,7 +83,7 @@ public:
       if (f.existsAsFile() && (ext == ".organ_hauptwerk_xml" || ext == ".customorgan_hauptwerk_xml" ||
                                name.endsWith(".organ.hauptwerk.xml") ||
                                name.endsWith(".customorgan.hauptwerk.xml") ||
-                               ext == ".organ" || ext == ".orgue" || ext == ".rar"))
+                               ext == ".organ" || ext == ".disposition" || ext == ".orgue" || ext == ".rar"))
         return f;
     }
     return {};
@@ -91,57 +95,6 @@ public:
     const auto f = organFileIn(juce::StringArray::fromTokens(commandLine, true));
     if (f != juce::File() && win_ != nullptr) win_->editor().loadOrgan(f, false);
   }
-
-  // A MIDI input's identifier where it names the same device in the next run:
-  // Windows' interface path (which includes the USB socket) and macOS's
-  // CoreMIDI id. Linux numbers its ports in the order the devices appear, so
-  // there the identifier is the USB socket of the card behind the port, with
-  // the port's number on that card. Android numbers its devices afresh.
-  static juce::String lastingIdentifier(const juce::MidiDeviceInfo& in) {
-   #if JUCE_WINDOWS || JUCE_MAC || JUCE_IOS
-    return in.identifier;
-   #elif JUCE_LINUX
-    return alsaUsbSocket(in.identifier);
-   #else
-    juce::ignoreUnused(in);
-    return {};
-   #endif
-  }
-
- #if JUCE_LINUX
-  // "usb-0000:00:1d.0-1.2.3/0" for port 0 of the USB device in socket 1.2.3,
-  // from the ALSA sequencer port JUCE names "client-port". Two keyboards of
-  // the same model, which have the same name and often the same serial
-  // number, are told apart by the socket each is plugged into, and keep it
-  // when they are plugged in again in another order. The socket is read from
-  // the card's long name, which the USB audio driver writes as
-  // "<product> at usb-<socket>, <speed>". A device that is not on USB, or a
-  // port that is not a card's, has none and is known by its name.
-  static juce::String alsaUsbSocket(const juce::String& juceId) {
-    const auto numbers = juce::StringArray::fromTokens(juceId, "-:", "");
-    if (numbers.size() < 2 || !numbers[0].containsOnly("0123456789") ||
-        !numbers[1].containsOnly("0123456789"))
-      return {};
-    snd_seq_t* seq = nullptr;
-    if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_INPUT, 0) < 0) return {};
-    snd_seq_client_info_t* info = nullptr;
-    snd_seq_client_info_alloca(&info);
-    int card = -1;
-    if (snd_seq_get_any_client_info(seq, numbers[0].getIntValue(), info) == 0)
-      card = snd_seq_client_info_get_card(info);
-    snd_seq_close(seq);
-    if (card < 0) return {};
-    char* longName = nullptr;
-    if (snd_card_get_longname(card, &longName) < 0 || longName == nullptr) return {};
-    const juce::String name(longName);
-    std::free(longName);
-    if (!name.contains(" at usb-")) return {};
-    const auto socket = name.fromFirstOccurrenceOf(" at usb-", false, false)
-                            .upToFirstOccurrenceOf(",", false, false)
-                            .trim();
-    return socket.isEmpty() ? juce::String() : "usb-" + socket + "/" + numbers[1];
-  }
- #endif
 
   void initialise(const juce::String& commandLine) override {
     // A shutdown or reboot ends the program with SIGTERM. Left to its default
@@ -168,10 +121,16 @@ public:
     //   --virtual-midi [n] publish a MIDI input port of our own
     //   --log <path>       write the load phase timings to a file
     //
-    // fromTokens(..., true) PRESERVES the quotes it split on, so every value
-    // taken from here is unquoted before use. Organ paths almost always
-    // contain spaces.
-    const auto args = juce::StringArray::fromTokens(commandLine, true);
+    // fromTokens(..., true) PRESERVES the quotes it split on, so every token
+    // is unquoted here, the options as well as their values: a launcher or a
+    // script that quotes every argument passes "--play-midi" with its quotes,
+    // and that has to read as --play-midi. Organ paths almost always contain
+    // spaces.
+    const auto args = [&commandLine] {
+      auto tokens = juce::StringArray::fromTokens(commandLine, true);
+      for (auto& t : tokens) t = t.unquoted();
+      return tokens;
+    }();
     // Say which build this is and stop. The window title carries it too, but
     // a player on a forum needs something they can copy.
     // What every option above and below does, for a player at a terminal
@@ -182,14 +141,15 @@ public:
           "\n"
           "Usage: Masterpiece [options] [organ file]\n"
           "\n"
-          "  <organ file>             an organ definition (.Organ_Hauptwerk_xml, .organ) or\n"
+          "  <organ file>             an organ definition (.Organ_Hauptwerk_xml, .organ,\n"
+          "                           .disposition) or\n"
           "                           package (.rar, .orgue) to open; the same as --odf\n"
           "  --odf <file>             open this organ\n"
           "  --gui-only               draw its console without reading any audio\n"
           "  --console-page <n>       show this console page once the organ is up (from 1)\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
-          "  --compress-samples <on|off>  hold samples compressed, lossless\n"
+          "  --compress-samples <light|medium|high|max|on|off>  hold samples compressed, lossless\n"
           "  --stream-releases <on|off>  stream release tails from disk\n"
           "  --preload-head <frames>  minimum head of every sample (0 = whole file)\n"
           "  --load-rate <Hz>         convert samples to this rate as they load\n"
@@ -211,6 +171,8 @@ public:
           "                           OrganInstallationPackages\n"
           "  --log-touches            log every press and what took it\n"
           "  --version                print the version and quit\n"
+          "  --train-profile          play a built-in exercise offline and quit\n"
+          "                           (the training run of a profile-guided build)\n"
           "  -h, --help               print this and quit\n";
       std::cout.flush();
       juce::JUCEApplication::getInstance()->setApplicationReturnValue(0);
@@ -220,6 +182,13 @@ public:
     if (args.contains("--version")) {
       std::cout << "Masterpiece " << MP_VERSION << std::endl;
       juce::JUCEApplication::getInstance()->setApplicationReturnValue(0);
+      quit();
+      return;
+    }
+    // The profile-guided build plays this exercise in the instrumented
+    // program, which is the only way MSVC's profile reaches the program.
+    if (args.contains("--train-profile")) {
+      juce::JUCEApplication::getInstance()->setApplicationReturnValue(mp::app::trainProfile());
       quit();
       return;
     }
@@ -277,12 +246,14 @@ public:
       touchLog_ = std::make_unique<TouchLog>();
       juce::Desktop::getInstance().addGlobalMouseListener(touchLog_.get());
     }
+    heldFinger_ = std::make_unique<HeldFingerOpensLists>();
+    juce::Desktop::getInstance().addGlobalMouseListener(heldFinger_.get());
 
     // Audio first: the device's real rate and block size are what the engine
     // must be prepared for, and asking for them before the organ loads means
     // the voice pool and DSP are sized once rather than twice.
     player_ = std::make_unique<juce::AudioProcessorPlayer>();
-    devices_ = std::make_unique<juce::AudioDeviceManager>();
+    devices_ = std::make_unique<UsableDeviceManager>();
     // The driver, rate and buffer a player chose are properties of the
     // machine, not of any organ, and re-choosing them every launch is the
     // kind of thing that makes a program feel unfinished. JUCE serialises
@@ -408,11 +379,21 @@ public:
     // The top bar's labels are translated as the window is made, so the
     // language comes first.
     proc_->applyChosenLanguage();
+    juce::Desktop::getInstance().setGlobalScaleFactor(static_cast<float>(proc_->textSizeSetting()) / 100.0f);
+    if (proc_->textFontSetting().isNotEmpty())
+      juce::LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName(proc_->textFontSetting());
     mp::ui::installTouchLook();
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);
     win_->setVisible(true);
+    // Shown in front of the other programs, with the keyboard focus (#1030):
+    // on Windows a window made visible stays behind whatever was active, and
+    // bringing it to the top does not make it the active one.
+    win_->toFront(true);
+#if JUCE_WINDOWS
+    if (void* hwnd = win_->getWindowHandle()) SetForegroundWindow(hwnd);
+#endif
     // A phone or tablet plays full screen, with the system's bars hidden
     // until a swipe from the edge brings them back. Not on iOS: kiosk mode
     // sizes the window to JUCE's display, which stays upright on a turned
@@ -442,9 +423,9 @@ public:
     proc_->loadGlobalDefaults();
     // The console's output, as the player left it: its lamps and displays
     // follow the organ from the start.
-    if (const auto out = proc_->midiOutputName(); out.isNotEmpty() && !proc_->openMidiOutput(out))
-      juce::Logger::writeToLog("midi: the output " + out + " is not connected; choose it again in "
-                               "Settings, MIDI once it is");
+    if (const auto outs = proc_->midiOutputNames(); !outs.isEmpty() && !proc_->openMidiOutputs(outs))
+      juce::Logger::writeToLog("midi: an output of " + outs.joinIntoString(", ") +
+                               " is not connected; choose it again in Settings, MIDI once it is");
     // Whether a newer version is out, once a day, ten seconds in: after the
     // window and well clear of an organ's load. Not for a scripted run.
     if (!args.contains("--play-midi") && !args.contains("--gui-only") && !args.contains("--draw-only") &&
@@ -487,7 +468,15 @@ public:
             juce::StringArray{"/bin/sh", "-c", "(sleep 5; systemctl poweroff) >/dev/null 2>&1 &"});
 #endif
       }
-      systemRequestedQuit();
+      quit();  // asked from afar: no favourites question on the screen
+    };
+    // A favourite organ chosen in the web console (#1097), opened once the
+    // request has been answered: the load holds the message thread a while.
+    proc_->onLoadOrganRequest = [this](const juce::File& organ) {
+      juce::Logger::writeToLog("control API: opening " + organ.getFileName());
+      juce::MessageManager::callAsync([this, organ] {
+        if (proc_ != nullptr && win_ != nullptr) win_->editor().loadOrgan(organ);
+      });
     };
     applyRemoteSettings();
 #endif
@@ -599,7 +588,7 @@ public:
             // and the usual reason to script this is to record more than one
             // thing on the same organ.
             juce::Logger::writeToLog("recital finished");
-            if (!stayOpen) juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            if (!stayOpen) juce::JUCEApplicationBase::quit();
             return;
           }
           const Take& t = (*list)[index];
@@ -770,7 +759,12 @@ public:
         proc_->overrideSetting("mono");
       } else if (args[i] == "--compress-samples" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
-        proc_->setCodeSamples(v == "on" || v == "1" || v == "true" || v == "yes");
+        mp::SplitRiceLevel level = mp::SplitRiceLevel::Medium;
+        const bool named = mp::splitRiceLevelFromName(v.toRawUTF8(), level);
+        const bool numbered = v.containsOnly("01234") && v.getIntValue() >= 1;
+        if (numbered) level = mp::levelFromCompressSetting(v.getIntValue());
+        proc_->setCodeSamples(named || numbered || v == "on" || v == "true" || v == "yes");
+        proc_->setCodeLevel(level);
         proc_->overrideSetting("compress");
       } else if (args[i] == "--cache" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
@@ -796,7 +790,7 @@ public:
          : proc_->sampleStorage() == mp::SampleStorage::Int24 ? "int24"
                                                               : "float32") +
         ", mono=" + (proc_->loadMono() ? "on" : "off") +
-        ", compressed=" + (proc_->codeSamples() ? "on" : "off") +
+        ", compressed=" + (!proc_->codeSamples() ? "off" : mp::splitRiceLevelName(proc_->codeLevel())) +
         ", rate=" + (proc_->loadSampleRate() > 0.0
                          ? juce::String(proc_->loadSampleRate(), 0)
                          : juce::String("as recorded")) +
@@ -910,6 +904,23 @@ public:
     // and a modal dialog over the console would defeat both.
     if (!guiOnly && mp::ui::WizardPanel::isFirstRun(*proc_))
       win_->showWizard(*proc_);
+    // An installation from before a MIDI device played only what is set for
+    // it (#942): its console has played no manual since. Its channels are
+    // asked for once, filled in as the organs numbered them up to 0.9.
+    else if (!guiOnly && mp::ui::WizardPanel::needsKeyboardStep(*proc_)) {
+      proc_->setConsoleAsked();
+      win_->showWizard(*proc_, true);
+    }
+    // No organ to open: straight to Open, its search box taking the keys
+    // (#1271). Only with something to choose from: with no favourite and no
+    // installed organ the Open window is a file dialog, which is not a thing
+    // to put up unasked.
+    else if (!guiOnly && !mp::ui::kMobile && odf == juce::File() &&
+             (!proc_->favourites().organs.used().empty() || !proc_->installedOrgans().isEmpty()))
+      juce::MessageManager::callAsync([this] {
+        if (win_ != nullptr && proc_ != nullptr && proc_->loadedOrganFile() == juce::File())
+          win_->editor().showOpenMenu();
+      });
   }
 
   // Beside the player's own data, with the organ settings and the MIDI maps.
@@ -984,6 +995,7 @@ public:
       proc_->onRemoteSettingsChanged = nullptr;
       proc_->remoteStatus = nullptr;
       proc_->onPowerRequest = nullptr;
+      proc_->onLoadOrganRequest = nullptr;
     }
     sysexOn_ = false;
     sysex_.reset();
@@ -991,6 +1003,7 @@ public:
     api_.reset();
 #endif
     if (touchLog_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(touchLog_.get());
+    if (heldFinger_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(heldFinger_.get());
     // The device state is written on the way out rather than on every change:
     // a player dragging a buffer-size slider would otherwise rewrite the file
     // once per pixel.
@@ -1001,8 +1014,12 @@ public:
         mp::writeTextFile(f, state->toString());
       }
 
-    // The main window's place, for the next start (#53).
-    if (win_) mp::writeTextFile(windowStateFile(), win_->getWindowStateAsString());
+    // The main window's place, for the next start (#53): where it was before
+    // full screen, if it is full screen now.
+    if (win_) {
+      win_->editor().setFullScreen(false);
+      mp::writeTextFile(windowStateFile(), win_->getWindowStateAsString());
+    }
 
     // The archive's take in progress, while the log can still say where.
     if (proc_) proc_->serviceArchive(true);
@@ -1053,7 +1070,30 @@ public:
     mp::ui::removeTouchLook();
   }
 
-  void systemRequestedQuit() override { quit(); }
+  // The window's close button, File > Quit and the system's own quit. An organ
+  // on no favourite slot is offered once before quitting (#1286): a player who
+  // only ever opens and quits never sees the Favourites list otherwise. Asked
+  // once per organ; any answer quits.
+  void systemRequestedQuit() override {
+    if (mp::ui::kMobile || !proc_ || quitAsked_ || !proc_->shouldOfferFavourite()) {
+      quit();
+      return;
+    }
+    quitAsked_ = true;
+    proc_->markFavouriteOffered();
+    const auto& organ = proc_->organModel().organName;
+    const auto name = organ.empty() ? proc_->loadedOrganFile().getFileNameWithoutExtension()
+                                    : juce::String::fromUTF8(organ.c_str());
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Add to the favourites?"),
+        TRANS("%1 is not among the favourites. A favourite opens from the Open window's list, or from a piston, "
+              "without looking for the organ again.")
+            .replace("%1", name),
+        TRANS("Add and quit"), TRANS("Quit"), win_.get(), juce::ModalCallbackFunction::create([this](int result) {
+          if (result == 1 && proc_) proc_->addCurrentOrganToFavourites();
+          quit();
+        }));
+  }
 
   // A phone or tablet ends a backgrounded app whenever it wants its memory,
   // without calling shutdown(): to the crash guard that looked like a crash,
@@ -1088,11 +1128,12 @@ private:
       if (quitSignalled == 0) return;
       stopTimer();
       juce::Logger::writeToLog("quit: asked by the system (signal)");
-      if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit();
+      juce::JUCEApplicationBase::quit();  // no favourites question: nobody is at the screen
     }
   };
   std::unique_ptr<QuitWatch> quitWatch_;
   bool loadStillRunning_ = false;
+  bool quitAsked_ = false;  // the favourites question is up: a second quit goes at once
   // An input the player wants and another program holds (Windows gives a MIDI
   // port to one program at a time) is opened as soon as it is free: before,
   // it stayed shut until Masterpiece was started again (#305).
@@ -1130,7 +1171,7 @@ private:
     else if (later && proc_->midiInputEnabled(in.name))
       juce::Logger::writeToLog("midi: " + in.name + " appeared and has been opened");
     auto route = std::make_unique<DeviceRoute>(
-        *this, proc_->registerMidiDevice(in.name, lastingIdentifier(in)));
+        *this, proc_->registerMidiDevice(in.name, mp::lastingMidiIdentifier(in)));
     devices_->addMidiInputDeviceCallback(in.identifier, route.get());
     routes_.push_back({in.identifier, std::move(route)});
   }
@@ -1145,6 +1186,7 @@ private:
       ed->onSettings = [this, &p] { showSettings(p); };
       ed->onSettingsTab = [this, &p](const juce::String& tab) { showSettings(p, {}, tab); };
       ed->onOrganSettings = [this, &p] { showOrganSettings(p); };
+      ed->onOrganSettingsTab = [this, &p](const juce::String& tab) { showOrganSettings(p, {}, tab); };
       // Each input the player has ticked is closed and opened again, as
       // unticking and ticking it in Settings > MIDI would (#637).
       ed->onPanic = [this, &p] {
@@ -1172,6 +1214,21 @@ private:
         setName("Masterpiece " MP_BUILD_LABEL " - " + name);
         if (onLoaded) onLoaded();
       };
+      // View > Full screen, on a desktop: the window over the whole display
+      // with no title bar, and back where it was.
+      if (!mp::ui::kMobile)
+        ed->onFullScreen = [this](bool on) {
+          if (on) {
+            setTitleBarHeight(0);
+            setResizable(false, false);
+            juce::Desktop::getInstance().setKioskModeComponent(this, false);
+          } else {
+            juce::Desktop::getInstance().setKioskModeComponent(nullptr, false);
+            setUsingNativeTitleBar(true);
+            setTitleBarHeight(26);
+            setResizable(true, true);
+          }
+        };
       editor_ = ed;
       // On a desktop the window takes the console's size. On a phone or
       // tablet the screen gives the size, and the console sits inside the
@@ -1191,7 +1248,11 @@ private:
         setBounds(mp::ui::screenBounds());
         sceneWatch_.startTimer(500);
         // Every panel, dialog, menu and alert in a layer over the console.
-        addAndMakeVisible(panelHost_);
+        // A layer beside the content component, placed by resized(), so it is
+        // added as a Component's child: ResizableWindow's own overload takes
+        // only a pointer, hides the reference one on some compilers, and
+        // asserts in a debug build that a child bypasses the content (#1201).
+        juce::Component::addAndMakeVisible(panelHost_);
         mp::ui::setPanelHost(&panelHost_);
        #else
         setBounds(mp::ui::screenArea());
@@ -1286,7 +1347,6 @@ private:
       auto panel = std::make_unique<mp::ui::SettingsWindow>(proc, &devices_);
       panel->onClosed = std::move(onClosed);
       if (tab.isNotEmpty()) panel->showTab(tab);
-      panel->setOrganLoader([this](const juce::File& f) { editor().loadOrgan(f, false); });
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
       opts.dialogTitle = TRANS("Settings");
@@ -1297,10 +1357,24 @@ private:
       mp::ui::launchDialog(opts);
     }
 
-    void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {}) {
+    void showOrganSettings(mp::MasterpieceProcessor& proc, std::function<void()> onClosed = {},
+                           const juce::String& tab = {}) {
+      // Open beside the console already: brought to the front, at the tab asked.
+      if (auto* open = organSettings_.getComponent(); open != nullptr && open->isVisible() && !onClosed) {
+        if (auto* panel = dynamic_cast<mp::ui::OrganSettingsWindow*>(open->getContentComponent());
+            panel != nullptr && tab.isNotEmpty())
+          panel->showTab(tab);
+        open->toFront(true);
+        return;
+      }
+      // Before an organ's first load the window decides how it loads, and
+      // the load waits for it to close: modal. Otherwise beside the console,
+      // so stops can be drawn and keys played while adjusting (#1091).
+      const bool modal = static_cast<bool>(onClosed);
       auto panel = std::make_unique<mp::ui::OrganSettingsWindow>(
           proc, [this] { editor_->reloadOrgan(); }, &devices_);
       panel->onClosed = std::move(onClosed);
+      if (tab.isNotEmpty()) panel->showTab(tab);
       panel->onReopen = [this, &proc] { showOrganSettings(proc); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
@@ -1309,18 +1383,20 @@ private:
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;
       opts.resizable = true;
-      mp::ui::launchDialog(opts);
+      auto* dialog = mp::ui::launchDialog(opts, modal);
+      if (!modal) organSettings_ = dialog;
     }
 
-    void showWizard(mp::MasterpieceProcessor& proc) {
-      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_);
+    void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
+      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
       panel->setSize(560, 520);
       // Opening the organ is the application's business: the file dialog and
       // what happens after a load both live out here.
       panel->onOpenOrgan = [this] { editor_->chooseAndLoadOrgan(); };
+      panel->onLoadOrgan = [this](const juce::File& organ) { editor_->loadOrgan(organ); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
-      opts.dialogTitle = TRANS("Welcome to Masterpiece");
+      opts.dialogTitle = keyboardsOnly ? TRANS("MIDI keyboards") : TRANS("Welcome to Masterpiece");
       opts.dialogBackgroundColour = juce::Colour(0xff15171c);
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;
@@ -1331,6 +1407,7 @@ private:
    private:
     juce::AudioDeviceManager& devices_;
     mp::ui::MasterpieceEditor* editor_ = nullptr;
+    juce::Component::SafePointer<juce::DialogWindow> organSettings_;
   };
 
   std::unique_ptr<mp::MasterpieceProcessor> proc_;
@@ -1469,10 +1546,28 @@ private:
       for (auto* c = e.eventComponent; c != nullptr; c = c->getParentComponent())
         chain << (chain.isEmpty() ? "" : " < ") << "'" << c->getName() << "' "
               << typeid(*c).name();
-      juce::Logger::writeToLog("touch: at " + e.getScreenPosition().toString() + " on " + chain);
+      juce::Logger::writeToLog("touch: at " + e.getScreenPosition().toString() + " by "
+                               + (e.source.isTouch() ? "touch" : e.source.isPen() ? "pen" : "mouse")
+                               + (e.mods.isPopupMenu() ? " (right button)" : "") + " on " + chain);
     }
   };
   std::unique_ptr<TouchLog> touchLog_;
+  // Touch screens on Windows: a finger that rests a moment arrives as a
+  // right click when it lifts, which is how a held finger opens the console's
+  // menus. A drop-down list ignores a right click, so a list held a little
+  // too long never opened (#1082). A held finger on a drop-down opens its
+  // list, in every window.
+  struct HeldFingerOpensLists final : juce::MouseListener {
+    void mouseUp(const juce::MouseEvent& e) override {
+      if (!e.source.isTouch() || !e.mods.isPopupMenu() || e.eventComponent == nullptr) return;
+      auto* box = dynamic_cast<juce::ComboBox*>(e.eventComponent);
+      if (box == nullptr) box = e.eventComponent->findParentComponentOfClass<juce::ComboBox>();
+      if (box == nullptr || !box->isEnabled() || box->isPopupActive()) return;
+      if (!box->getScreenBounds().contains(e.getScreenPosition())) return;
+      box->showPopup();
+    }
+  };
+  std::unique_ptr<HeldFingerOpensLists> heldFinger_;
   // Our own published port, where the platform allows one. The input holds a
   // pointer to its route, so the route is declared FIRST and therefore
   // destroyed last — the input goes away while its callback is still valid.

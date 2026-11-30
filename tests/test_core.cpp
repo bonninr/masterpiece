@@ -17,10 +17,12 @@
 #include "../src/mp_audio/AudioGraph.h"
 #include "../src/mp_audio/MixerConfig.h"
 #include "../src/mp_audio/VoicingSet.h"
+#include "../src/mp_audio/VoicingSelection.h"
 #include "../src/mp_audio/Favourites.h"
 #include "../src/mp_control/Control.h"
 #include "../src/mp_control/Registration.h"
 #include "../src/mp_control/MidiMap.h"
+#include "../src/mp_control/GrandOrgueMidi.h"
 #include "../src/mp_control/LcdPanel.h"
 #include "../src/mp_control/Combinations.h"
 
@@ -40,6 +42,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_audio/AudioRecorder.h"
 #include "../src/mp_audio/DataFolder.h"
+#include "../src/mp_audio/MidiPorts.h"
 #include "../src/mp_audio/SampleLibrary.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #endif
@@ -47,6 +50,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <clocale>
 #include <ctime>
 #include <thread>
 #include <cstdio>
@@ -56,6 +60,10 @@
 #include <sstream>
 #include <string>
 #include <unordered_set>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 using mp::test::Category;
 
@@ -136,6 +144,39 @@ public:
              "known-type ODF with unknown table must load (ADR-002)");
     MP_CHECK(!d.warnings.empty(),
              "unknown table must produce a warning, not silence");
+  }
+};
+
+// SwitchExclusiveSelectGroupElement rows become the model's groups (#814).
+class LoaderExclusiveGroupsTest final : public mp::test::Test {
+public:
+  LoaderExclusiveGroupsTest()
+    : Test("functional.odf.exclusive-switch-groups", Category::Functional) {}
+  void run() override {
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(
+                 "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                 "<ObjectList ObjectType=\"_General\"><_General>"
+                 "<Identification_UniqueOrganID>1</Identification_UniqueOrganID>"
+                 "</_General></ObjectList>"
+                 "<ObjectList ObjectType=\"Switch\">"
+                 "<o><a>1</a><b>A</b></o><o><a>2</a><b>B</b></o><o><a>3</a><b>C</b></o>"
+                 "<o><a>4</a><b>D</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"SwitchExclusiveSelectGroup\">"
+                 "<o><a>5</a><b>Group 5</b></o><o><a>6</a><b>Group 6</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"SwitchExclusiveSelectGroupElement\">"
+                 "<o><a>3</a><b>5</b></o><o><a>1</a><b>5</b></o><o><a>2</a><b>5</b></o>"
+                 "<o><a>4</a><b>6</b></o></ObjectList>"
+                 "</Hauptwerk>",
+                 "a.Organ_Hauptwerk_xml", o, m, d),
+             "loads");
+    MP_CHECK(m.exclusiveGroups.size() == 1, "a group of one switch is no group");
+    MP_CHECK((m.exclusiveGroups[0] == std::vector<mp::Id>{3, 1, 2}), "members in file order");
+    for (const auto& w : d.warnings)
+      MP_CHECK(w.find("SwitchExclusiveSelectGroup") == std::string::npos, "the tables are read now");
   }
 };
 
@@ -549,7 +590,7 @@ public:
       const float peak = r.peak;
       const auto file = dir.getChildFile("room-" + juce::String(peak, 2) + (r.dark ? "-dark" : "") + ".wav");
       writeRoom(file, peak, r.dark);
-      for (const float wet : {1.0f, 0.25f}) {
+      for (const float wet : {1.0f, 0.5f, 0.25f}) {
         mp::Convolver room;
         room.prepare({kRate, static_cast<juce::uint32>(kBlock), 2});
         MP_CHECK(room.loadImpulseResponse(file), "the room loads");
@@ -589,6 +630,12 @@ public:
           MP_CHECK(db > -2.0 && db < 2.0, "at full wet the room plays at the level of the sound: " +
                                               std::to_string(db) + " dB" + at);
         } else {
+          // Between dry and room the level holds: the room comes in as the
+          // dry goes out (#1053).
+          const double db = 20.0 * std::log10(level);
+          MP_CHECK(db > -1.0 && db < 1.0, "the level holds with the room mixed in: " + std::to_string(db) + " dB" + at);
+        }
+        if (wet == 0.25f) {
           // The default wet: from 50 to 150 ms after the sound stops, the
           // room is still sounding, within 24 dB of it.
           const double db = 20.0 * std::log10(tail);
@@ -887,7 +934,17 @@ public:
         "<o><a>1</a><b>hidden</b></o><o><a>2</a><b>drawn</b><i>Y</i></o>"
         "<o><a>3</a><b>cond</b></o></ObjectList>"
         "<ObjectList ObjectType=\"SwitchLinkage\"><o><a>1</a><b>2</b><c>3</c></o></ObjectList>"
+        "<ObjectList ObjectType=\"KeyAction\"><o><a>1</a><c>2</c></o>"
+        "<o><a>1</a><c>3</c><f>3</f></o><o><a>1</a><c>4</c><f>3</f><g>Y</g></o></ObjectList>"
+        "<ObjectList ObjectType=\"WindCompartment\"><o><a>1</a><c>Y</c><b>blower</b></o>"
+        "<o><a>2</a><b>chest</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"WindCompartmentLinkage\"><o><a>1</a><b>2</b><e>3</e></o>"
+        "<o><a>2</a><b>1</b><e>3</e><f>Y</f></o></ObjectList>"
         "<ObjectList ObjectType=\"KeyboardKey\"><o><a>1</a><b>1</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Division\"><o><a>1</a><b>Great</b></o>"
+        "<o><a>2</a><b>Swell</b></o><o><a>3</a><b>Pedal</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Keyboard\"><o><a>7</a><b>Pedal</b><x>3</x><y>1</y></o>"
+        "<o><a>8</a><b>Swell</b><x>2</x><z>3</z></o></ObjectList>"
         "<ObjectList ObjectType=\"DivisionInput\"><o><a>5</a><b>35059</b><c>59</c></o>"
         "<o><a>5</a><b>35060</b></o><o><a>5</a><b>35061</b><c>61</c></o></ObjectList>"
         "<ObjectList ObjectType=\"ContinuousControl\">"
@@ -905,7 +962,20 @@ public:
         "</ObjectList>"
         "<ObjectList ObjectType=\"Stop\"><o><a>5</a><b>voix celestes 8</b></o></ObjectList>"
         "<ObjectList ObjectType=\"StopRank\">"
-        "<o><a>5</a><d>50</d><m>2</m><p>56</p><n>Y</n></o></ObjectList></Hauptwerk>";
+        "<o><a>5</a><d>50</d><m>2</m><p>56</p><n>Y</n></o></ObjectList>"
+        "<ObjectList ObjectType=\"Rank\"><o><a>7</a><b>flute</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01\"><o><a>71</a><b>7</b></o>"
+        "<o><a>72</a><b>7</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\"><o><a>711</a><b>71</b></o>"
+        "<o><a>721</a><b>72</b><y>0</y></o></ObjectList>"
+        "<ObjectList ObjectType=\"Tremulant\"><o><a>9</a><b>trem</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"TremulantWaveform\"><o><a>90</a><c>9</c></o></ObjectList>"
+        "<ObjectList ObjectType=\"TremulantWaveformPipe\"><o><a>71</a><b>90</b></o>"
+        "<o><a>72</a><b>90</b><d>4.5e+1</d></o></ObjectList>"
+        "<ObjectList ObjectType=\"Enclosure\"><o><a>4</a><b>swell</b></o>"
+        "<o><a>6</a><b>level only</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"EnclosurePipe\"><o><a>4</a><b>71</b></o>"
+        "<o><a>6</a><b>72</b><f>0</f></o></ObjectList></Hauptwerk>";
     mp::OdfLoader l;
     mp::OdfLoader::Options o;
     mp::OrganModel m;
@@ -923,8 +993,20 @@ public:
     MP_CHECK(m.switchLinkages.size() == 1 && m.switchLinkages[0].conditionSwitchId == 3 &&
                  !m.switchLinkages[0].conditionWhenEngaged,
              "an absent condition sense is 'while disengaged'");
+    MP_CHECK(m.keyActions.size() == 3 && m.keyActions[0].conditionSwitchId == 0 &&
+                 m.keyActions[1].conditionSwitchId == 3 &&
+                 !m.keyActions[1].conditionWhenEngaged &&
+                 m.keyActions[2].conditionWhenEngaged,
+             "a key action with no sense written is live while its switch is off");
+    MP_CHECK(m.windLinks.size() == 2 && !m.windLinks[0].valveOpenWhenEngaged &&
+                 m.windLinks[1].valveOpenWhenEngaged,
+             "a wind valve with no sense written is open while its switch is off");
     MP_CHECK(m.keyboardKeys.count(1) && m.keyboardKeys.at(1).midiNote == 60,
              "a key with no note written is middle C, not dropped");
+    MP_CHECK(m.divisions.at(1).keyboardIds.empty(),
+             "a keyboard's master coupler code (y) names no division");
+    MP_CHECK(m.divisions.at(3).keyboardIds == std::vector<mp::Id>({7, 8}),
+             "a compact keyboard's second division hint is z");
     {
       std::map<mp::Id, int> inputNote;
       for (const auto& in : m.divisionInputs) inputNote[in.switchId] = in.midiNote;
@@ -951,6 +1033,26 @@ public:
     MP_CHECK(m.combinations.count(1537) && m.combinations.at(1537).activatingSwitchId == 100 &&
                  m.combinations.at(1537).isCancel(),
              "with no type written, the switch number stays the type, so a cancel cancels");
+    MP_CHECK(m.tremulantPipes.count(71) && m.tremulantPipes.at(71).pitchDepthPct == 100.0,
+             "a tremulant pipe with no pitch depth written moves at 100 percent");
+    MP_CHECK(m.tremulantPipes.count(72) && m.tremulantPipes.at(72).pitchDepthPct == 45.0,
+             "a pipe's written pitch depth is kept");
+    std::map<mp::Id, double> layerPitch;
+    if (m.ranks.count(7))
+      for (const auto& pipe : m.ranks.at(7).pipes)
+        for (const auto& layer : pipe.layers) layerPitch[layer.layerId] = layer.tremPitchDepthAdjustPct;
+    MP_CHECK(layerPitch.size() == 2 && layerPitch[711] == 100.0 && layerPitch[721] == 0.0,
+             "a layer's pitch depth is y, and leaving it out means 100 percent");
+    MP_CHECK(m.enclosures.count(4) && m.enclosures.at(4).filterParamsFromPipes &&
+                 m.enclosures.at(4).closedAttnDb == -6.0 &&
+                 m.enclosures.at(4).closedMaxHz == 1000.0 &&
+                 m.enclosures.at(4).closedMinHz == 5500.0 &&
+                 m.enclosures.at(4).closedShelfDb == 12.0 &&
+                 m.enclosures.at(4).openMaxHz == 200.0 &&
+                 m.enclosures.at(4).openMinHz == 15000.0,
+             "a swell row with no figures written takes the format's default filter");
+    MP_CHECK(m.enclosures.count(6) && m.enclosures.at(6).closedShelfDb == 0.0,
+             "a written shelf of 0 stays a box that moves only its level");
   }
 };
 static CompactDefaultsTest g_compactDefaults;
@@ -1100,9 +1202,15 @@ public:
         "<o><a>541</a><b>shutters</b></o>"
         "<o><a>542</a><b>shoe in</b><d>Y</d><f>1.27e+2</f><h>Y</h><i>Y</i><j>183</j></o>"
         "<o><a>543</a><b>shoe out</b><f>3e+1</f></o>"
+        "<o><a>550</a><b>jamb copy</b></o>"
+        "<o><a>551</a><b>pedal</b><h>Y</h><j>184</j></o>"
+        "<o><a>552</a><b>shutters 2</b></o>"
         "</ObjectList>"
         "<ObjectList ObjectType=\"Enclosure\"><o><a>210</a><b>Exp.1</b><c>541</c></o></ObjectList>"
         "<ObjectList ObjectType=\"ContinuousControlLinkage\">"
+        "<o><a>550</a><b>551</b><c>to pedal</c></o>"
+        "<o><a>551</a><b>550</b><c>to copy</c></o>"
+        "<o><a>551</a><b>552</b><c>shutters</c></o>"
         "<o><a>542</a><b>210</b><c>in</c></o>"
         "<o><a>210</a><b>543</b><c>out</c></o>"
         "<o><a>210</a><b>541</b><c>shutters</c><d>3</d></o>"
@@ -1125,6 +1233,16 @@ public:
     MP_CHECK(proc.playerControlFor(541) == 542,
              "the shutters are moved from the shoe drawn on the console");
     MP_CHECK(proc.playerControlFor(542) == 542, "the shoe is its own player control");
+    // Two controls that feed each other: both name the one drawn (#864).
+    MP_CHECK(proc.playerControlFor(551) == 551, "the drawn pedal of a two-way pair is its own player control");
+    MP_CHECK(proc.playerControlFor(550) == 551, "and its copy names it");
+    MP_CHECK(proc.playerControlFor(552) == 551, "and so do the shutters it drives");
+    proc.setContinuousControl(551, 50);
+    MP_CHECK(proc.continuousControlValue(550) == 50 && proc.continuousControlValue(552) == 50,
+             "the pedal moves its copy and the shutters");
+    proc.setContinuousControl(550, 60);
+    MP_CHECK(proc.continuousControlValue(551) == 60 && proc.continuousControlValue(552) == 60,
+             "the copy moves the pedal and the shutters");
     proc.setContinuousControl(542, 40);
     MP_CHECK(proc.continuousControlValue(541) == 40 &&
                  proc.continuousControlValue(543) == 40,
@@ -1147,7 +1265,8 @@ public:
 // #565: the same for a coupler that names a keyboard, the way Pinerolo's
 // couplers do: it reaches the division that keyboard plays, whose own keys
 // are wired through the switches as well. And for a program coupler, which
-// reaches a division the same way.
+// reaches a division the same way, the player's bass coupler among them: it
+// closes the pedal's input for the lowest key held (#862).
 class CoupledInputTest final : public mp::test::Test {
 public:
   CoupledInputTest()
@@ -1165,11 +1284,17 @@ public:
     } catch (const mp::test::Failure& f) {
       throw mp::test::Failure("a program coupler: " + f.what());
     }
+    try {
+      scenario(false, true, true);
+    } catch (const mp::test::Failure& f) {
+      throw mp::test::Failure("the program's bass coupler: " + f.what());
+    }
   }
 
-  void scenario(bool toKeyboard, bool program) {
+  void scenario(bool toKeyboard, bool program, bool bass = false) {
     const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                               .getChildFile(program ? "mp-coupled-input-pc"
+                               .getChildFile(bass ? "mp-coupled-input-bass"
+                                             : program ? "mp-coupled-input-pc"
                                              : toKeyboard ? "mp-coupled-input-kb" : "mp-coupled-input");
     dir.getChildFile("OrganDefinitions").createDirectory();
     const juce::File odf =
@@ -1265,18 +1390,25 @@ public:
     mp::MasterpieceProcessor proc;
     const juce::File settings = proc.settingsFileFor(odf);
     const bool hadSettings = settings.existsAsFile();
+    // The block size as a host reports it: the clock that settles a chord for
+    // the bass coupler counts in blocks.
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
     if (program) proc.setProgramCouplers(true);
     auto r = proc.loadOrgan(odf, 0, false);
     MP_CHECK(r.ok, "the two-manual organ loads");
     // The coupler under test: the organ's own, or the program's division I
-    // to division II at 8', which a key on manual II plays division I through.
+    // to division II at 8', which a key on manual II plays division I through,
+    // or its bass coupler from the pedal, division I, to division II.
     mp::Id coupler = 300;
     if (program) {
+      const int extreme = bass ? mp::CouplerMatrix::kLowestHeld : 0;
       coupler = 0;
       for (const auto& c : proc.programCouplerList())
-        if (c.srcDivision == 1 && c.destDivision == 2 && c.shift == 0) coupler = c.switchId;
-      MP_CHECK(coupler != 0, "the program offers division I to division II at 8'");
+        if (c.srcDivision == 1 && c.destDivision == 2 && c.shift == 0 && c.extreme == extreme)
+          coupler = c.switchId;
+      MP_CHECK(coupler != 0, bass ? "the program offers the bass coupler from the pedal to division II"
+                                  : "the program offers division I to division II at 8'");
     }
     // The stops are drawn: with nothing drawn there is no pipe to sound, and
     // the key flow is not consulted at all.
@@ -1287,6 +1419,13 @@ public:
     auto block = [&](juce::MidiBuffer m) {
       buf.clear();
       proc.processBlock(buf, m);
+      // A bass coupler takes the lowest key once the chord has settled, a
+      // few blocks on.
+      for (int i = 0; bass && i < 10; ++i) {
+        juce::MidiBuffer none;
+        buf.clear();
+        proc.processBlock(buf, none);
+      }
     };
     juce::MidiBuffer on;
     on.addEvent(juce::MidiMessage::noteOn(2, 60, 0.8f), 0);
@@ -1332,9 +1471,199 @@ public:
     // Every key released at once.
     block(on);
     MP_CHECK(proc.switchEngaged(900), "held again");
+    if (bass) {
+      // A lower key joins the chord: the bass moves to it, and the pedal's
+      // input at the key above lets go; that key let go, it is the bass again.
+      juce::MidiBuffer lowOn, lowOff;
+      lowOn.addEvent(juce::MidiMessage::noteOn(2, 48, 0.8f), 0);
+      lowOff.addEvent(juce::MidiMessage::noteOff(2, 48), 0);
+      block(lowOn);
+      MP_CHECK(!proc.switchEngaged(900), "a lower key held: the key above is no longer the bass");
+      block(lowOff);
+      MP_CHECK(proc.switchEngaged(900), "the lower key let go: the key above is the bass again");
+    }
     proc.releaseResources();
     MP_CHECK(!proc.switchEngaged(900), "the audio stopping lets the coupled input go");
 
+    if (!hadSettings) settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+
+// #1199: a coupler to a keyboard plays every division that keyboard's keys
+// play through the switches, not only the keyboard's own. Caen's G.O. keys
+// feed the G.O. and, beside it, the division of its reeds; the tirasse G.O.
+// brought the pedal the foundations and never the reeds. The reeds follow
+// their appel d'anches as the keys' own wiring has it: here a G.O. key reaches
+// the reeds only while the appel is drawn, and so does the tirasse.
+class CoupledReedsTest final : public mp::test::Test {
+public:
+  CoupledReedsTest() : Test("functional.control.coupled-reeds", Category::Functional) {}
+
+  void run() override {
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-coupled-reeds");
+    dir.getChildFile("OrganDefinitions").createDirectory();
+    const juce::File odf =
+        dir.getChildFile("OrganDefinitions").getChildFile("cr.Organ_Hauptwerk_xml");
+    auto link = [](int from, int to, int condition = 0) {
+      juce::String s = "<SwitchLinkage><SourceSwitchID>" + juce::String(from) +
+                       "</SourceSwitchID><DestSwitchID>" + juce::String(to) + "</DestSwitchID>";
+      if (condition != 0)
+        s << "<ConditionSwitchID>" << condition
+          << "</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>";
+      return s + "<EngageLinkActionCode>1</EngageLinkActionCode>"
+                 "<DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>";
+    };
+    odf.replaceWithText(
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><_General>"
+        "<Identification_UniqueOrganID>1</Identification_UniqueOrganID>"
+        "</_General></ObjectList>"
+        "<ObjectList ObjectType=\"Keyboard\">"
+        "<Keyboard><KeyboardID>1</KeyboardID><Name>1. Pedale</Name>"
+        "<DefaultInputOutputKeyboardAsgnCode>1</DefaultInputOutputKeyboardAsgnCode>"
+        "<KeyGen_NumberOfKeys>32</KeyGen_NumberOfKeys>"
+        "<KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey>"
+        "<Hint_PrimaryAssociatedDivisionID>1</Hint_PrimaryAssociatedDivisionID></Keyboard>"
+        "<Keyboard><KeyboardID>2</KeyboardID><Name>2. Grand-Orgue</Name>"
+        "<DefaultInputOutputKeyboardAsgnCode>2</DefaultInputOutputKeyboardAsgnCode>"
+        "<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys>"
+        "<KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey>"
+        "<Hint_PrimaryAssociatedDivisionID>2</Hint_PrimaryAssociatedDivisionID></Keyboard>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Division\">"
+        "<Division><DivisionID>1</DivisionID><Name>1. Pedale</Name></Division>"
+        "<Division><DivisionID>2</DivisionID><Name>2. Grand-Orgue</Name></Division>"
+        "<Division><DivisionID>3</DivisionID><Name>3. Grand-Orgue anches</Name></Division>"
+        "</ObjectList>"
+        // The stops name no rank: the pipework is wired through the switches.
+        "<ObjectList ObjectType=\"Stop\">"
+        "<Stop><StopID>1</StopID><Name>Soubasse 16</Name><DivisionID>1</DivisionID>"
+        "<ControllingSwitchID>21001</ControllingSwitchID></Stop>"
+        "<Stop><StopID>2</StopID><Name>Montre 8</Name><DivisionID>2</DivisionID>"
+        "<ControllingSwitchID>21002</ControllingSwitchID></Stop>"
+        "<Stop><StopID>3</StopID><Name>Bombarde 16</Name><DivisionID>3</DivisionID>"
+        "<ControllingSwitchID>21003</ControllingSwitchID></Stop>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Rank\">"
+        "<Rank><RankID>11</RankID><Name>Soubasse</Name></Rank>"
+        "<Rank><RankID>12</RankID><Name>Montre</Name></Rank>"
+        "<Rank><RankID>13</RankID><Name>Bombarde</Name></Rank>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01\">"
+        "<Pipe_SoundEngine01><PipeID>101</PipeID><RankID>11</RankID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber>"
+        "<ControllingPalletSwitchID>9001</ControllingPalletSwitchID></Pipe_SoundEngine01>"
+        "<Pipe_SoundEngine01><PipeID>102</PipeID><RankID>12</RankID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber>"
+        "<ControllingPalletSwitchID>9002</ControllingPalletSwitchID></Pipe_SoundEngine01>"
+        "<Pipe_SoundEngine01><PipeID>103</PipeID><RankID>13</RankID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber>"
+        "<ControllingPalletSwitchID>9003</ControllingPalletSwitchID></Pipe_SoundEngine01>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"KeyboardKey\">"
+        "<KeyboardKey><KeyboardID>2</KeyboardID><SwitchID>5001</SwitchID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber></KeyboardKey>"
+        "<KeyboardKey><KeyboardID>1</KeyboardID><SwitchID>5002</SwitchID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber></KeyboardKey>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"DivisionInput\">"
+        "<DivisionInput><DivisionID>1</DivisionID><SwitchID>900</SwitchID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber></DivisionInput>"
+        "<DivisionInput><DivisionID>2</DivisionID><SwitchID>800</SwitchID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber></DivisionInput>"
+        "<DivisionInput><DivisionID>3</DivisionID><SwitchID>700</SwitchID>"
+        "<NormalMIDINoteNumber>60</NormalMIDINoteNumber></DivisionInput>"
+        "</ObjectList>"
+        // The G.O. key feeds the foundations, and the reeds behind the appel
+        // d'anches (400); the pedal key feeds the pedal.
+        "<ObjectList ObjectType=\"SwitchLinkage\">" +
+        link(5001, 800) + link(5001, 700, 400) + link(5002, 900) + link(900, 9001) +
+        link(800, 9002) + link(700, 9003) +
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<Switch><SwitchID>21001</SwitchID><Name>Soubasse 16</Name><Latching>Y</Latching></Switch>"
+        "<Switch><SwitchID>21002</SwitchID><Name>Montre 8</Name><Latching>Y</Latching></Switch>"
+        "<Switch><SwitchID>21003</SwitchID><Name>Bombarde 16</Name><Latching>Y</Latching></Switch>"
+        "<Switch><SwitchID>300</SwitchID><Name>Tirasse G.O.</Name><Latching>Y</Latching></Switch>"
+        "<Switch><SwitchID>400</SwitchID><Name>Anches G.O.</Name><Latching>Y</Latching></Switch>"
+        "</ObjectList>"
+        // The tirasse: the pedal plays the G.O. keyboard while it is drawn.
+        "<ObjectList ObjectType=\"KeyAction\">"
+        "<KeyAction><SourceKeyboardID>1</SourceKeyboardID>"
+        "<DestIsKeyboardNotDivision>Y</DestIsKeyboardNotDivision><DestKeyboardID>2</DestKeyboardID>"
+        "<ActionTypeCode>1</ActionTypeCode>"
+        "<ConditionSwitchID>300</ConditionSwitchID>"
+        "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+        "<MIDINoteNumOfFirstSourceKey>36</MIDINoteNumOfFirstSourceKey>"
+        "<NumberOfKeys>32</NumberOfKeys></KeyAction>"
+        "</ObjectList></Hauptwerk>");
+
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(odf);
+    const bool hadSettings = settings.existsAsFile();
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    auto r = proc.loadOrgan(odf, 0, false);
+    MP_CHECK(r.ok, "the organ with a reeds division loads");
+    proc.setStopEngaged(1, true);
+    proc.setStopEngaged(2, true);
+    proc.setStopEngaged(3, true);
+
+    juce::AudioBuffer<float> buf(2, 256);
+    auto block = [&](juce::MidiBuffer m) {
+      buf.clear();
+      proc.processBlock(buf, m);
+    };
+    auto note = [](int channel, bool on) {
+      juce::MidiBuffer m;
+      m.addEvent(on ? juce::MidiMessage::noteOn(channel, 60, 0.8f)
+                    : juce::MidiMessage::noteOff(channel, 60),
+                 0);
+      return m;
+    };
+
+    // The G.O.'s own key, the appel drawn: foundations and reeds.
+    proc.setSwitchEngaged(400, true);
+    block(note(2, true));
+    MP_CHECK(proc.switchEngaged(800), "the G.O. key reaches its foundations");
+    MP_CHECK(proc.switchEngaged(700), "and, with the appel drawn, its reeds");
+    block(note(2, false));
+    for (int i = 0; i < 4; ++i) block({});
+    MP_CHECK(!proc.switchEngaged(800) && !proc.switchEngaged(700), "and lets both go");
+
+    // The tirasse drawn: the pedal key plays what a G.O. key plays.
+    proc.setSwitchEngaged(300, true);
+    block(note(1, true));
+    MP_CHECK(proc.switchEngaged(900), "the pedal key plays the pedal");
+    MP_CHECK(proc.switchEngaged(800), "the tirasse brings the G.O. foundations");
+    MP_CHECK(proc.switchEngaged(700), "and the G.O. reeds behind their drawn appel (#1199)");
+    MP_CHECK(proc.switchEngaged(9003), "so the reed's pallet opens");
+    block(note(1, false));
+    for (int i = 0; i < 4; ++i) block({});
+    MP_CHECK(!proc.switchEngaged(800) && !proc.switchEngaged(700),
+             "the pedal key let go: the coupled inputs open again");
+
+    // The appel retired: the tirasse brings the foundations only, as a G.O.
+    // key does.
+    proc.setSwitchEngaged(400, false);
+    block(note(1, true));
+    MP_CHECK(proc.switchEngaged(800), "without the appel the foundations still come");
+    MP_CHECK(!proc.switchEngaged(700), "and the reeds stay silent");
+    block(note(1, false));
+    for (int i = 0; i < 4; ++i) block({});
+
+    // The tirasse pushed in: the pedal key leaves the G.O. alone.
+    proc.setSwitchEngaged(400, true);
+    proc.setSwitchEngaged(300, false);
+    block(note(1, true));
+    MP_CHECK(proc.switchEngaged(900), "the pedal still plays the pedal");
+    MP_CHECK(!proc.switchEngaged(800) && !proc.switchEngaged(700),
+             "and nothing of the G.O. without the tirasse");
+    block(note(1, false));
+
+    proc.releaseResources();
     if (!hadSettings) settings.deleteFile();
     dir.deleteRecursively();
   }
@@ -1855,6 +2184,74 @@ public:
 };
 static ProgramCouplerTest g_programCoupler;
 
+// Program couplers on an organ whose keyboards name no division and reach
+// their own through a key action each, as Cracow's do (#1156).
+class ProgramCouplerUnhintedTest final : public mp::test::Test {
+public:
+  ProgramCouplerUnhintedTest()
+      : Test("functional.control.program-couplers-unhinted", Category::Functional) {}
+  void run() override {
+    mp::OrganModel m;
+    for (int d = 1; d <= 3; ++d) {
+      mp::Division div;
+      div.divisionId = d;
+      div.name = d == 1 ? "Ped" : (d == 2 ? "I Man" : "II Man");
+      m.divisions[d] = div;
+    }
+    for (int k = 1; k <= 3; ++k) {
+      mp::Keyboard kb;
+      kb.keyboardId = k;
+      kb.assignmentCode = k;
+      kb.numKeys = k == 1 ? 32 : 61;
+      kb.firstMidiNote = 36;
+      m.keyboards[k] = kb;
+      mp::KeyAction a;
+      a.sourceKeyboard = k;
+      a.destIsKeyboard = false;
+      a.destDivision = k;
+      a.actionType = 1;
+      m.keyActions.push_back(a);
+    }
+    // The organ's own coupler: II Man onto I Man while switch 500 is drawn.
+    {
+      mp::KeyAction a;
+      a.sourceKeyboard = 2;
+      a.destIsKeyboard = false;
+      a.destDivision = 3;
+      a.conditionSwitchId = 500;
+      a.actionType = 1;
+      m.keyActions.push_back(a);
+    }
+
+    mp::CouplerMatrix flow;
+    flow.reset(m);
+    MP_CHECK(flow.primaryDivisionFor(2) == 2 && flow.primaryDivisionFor(1) == 1,
+             "each keyboard's division is the one its key action reaches");
+    flow.setProgramCouplers({{600, 2, 3, 0}, {601, 1, 2, 0}, {602, 2, 3, 12}});
+
+    const auto reaches = [](const std::vector<mp::ExpandedNote>& v, int div, int note) {
+      for (const auto& n : v)
+        if (n.divisionId == div && n.midiNote == note) return true;
+      return false;
+    };
+    const std::unordered_set<mp::Id> nothing;
+    const auto alone = flow.expand(2, 60, 1.0f, nothing);
+    MP_CHECK(alone.size() == 1 && reaches(alone, 2, 60),
+             "with no program coupler drawn, a key sounds its own division only");
+    const auto at8 = flow.expand(2, 60, 1.0f, {600});
+    MP_CHECK(at8.size() == 2 && reaches(at8, 2, 60) && reaches(at8, 3, 60),
+             "II Man to I Man 8' sounds II Man from an I Man key");
+    const auto pedal = flow.expand(1, 48, 1.0f, {601});
+    MP_CHECK(pedal.size() == 2 && reaches(pedal, 1, 48) && reaches(pedal, 2, 48),
+             "I Man to Ped 8' sounds I Man from a pedal key");
+    const auto at4 = flow.expand(2, 60, 1.0f, {602});
+    MP_CHECK(at4.size() == 2 && reaches(at4, 3, 72), "at 4' an octave up");
+    const auto own = flow.expand(2, 60, 1.0f, {500});
+    MP_CHECK(own.size() == 2 && reaches(own, 3, 60), "the organ's own coupler works as it did");
+  }
+};
+static ProgramCouplerUnhintedTest g_programCouplerUnhinted;
+
 // Panic's last word (#276): every voice still sounding is released, whatever
 // note it belongs to, a note whose note-off never came included.
 class ReleaseAllTest final : public mp::test::Test {
@@ -1956,7 +2353,8 @@ public:
   // an octave down to an octave up, and the tone is short beside the render,
   // so every note goes round its loop many times.
   static std::vector<float> render(mp::VoiceEngine& eng, voicetest::Fixture& fx, mp::simd::Isa isa,
-                                   const mp::VoiceEngine::TremMod* trem = nullptr) {
+                                   const mp::VoiceEngine::TremMod* trem = nullptr,
+                                   double loopFadeMs = 0.0) {
     eng.prepare(48000.0, 32, 2);
     eng.setSimdIsa(isa);
     eng.setSampleProvider(fx.provider());
@@ -1969,6 +2367,7 @@ public:
       st.velocity = 80;
       st.ratio = ratios[n];
       st.gain = 0.1f;
+      st.loopCrossfadeMs = loopFadeMs;
       if (trem != nullptr) {
         st.tremIndex = 0;
         st.tremAmpDepth = 0.2f;
@@ -2042,6 +2441,21 @@ public:
             tremApart = std::max(tremApart, static_cast<double>(std::abs(at[i] - af[i])));
           }
 
+          // And a loop's fade on every pass, steady and under the tremulant.
+          // The side a loop earlier keeps a cursor of its own, whose rounding
+          // can differ from the per-frame path's in the last bit of a position.
+          mp::VoiceEngine plainLoop, fastLoop, plainLoopTrem, fastLoopTrem;
+          const std::vector<float> al = render(plainLoop, fx, mp::simd::Isa::None, nullptr, 20.0);
+          const std::vector<float> bl = render(fastLoop, fx, isa, nullptr, 20.0);
+          const std::vector<float> alt = render(plainLoopTrem, fx, mp::simd::Isa::None, &swing, 20.0);
+          const std::vector<float> blt = render(fastLoopTrem, fx, isa, &swing, 20.0);
+          double worstLoop = 0.0, loopApart = 0.0;
+          for (size_t i = 0; i < al.size() && i < bl.size(); ++i) {
+            worstLoop = std::max(worstLoop, static_cast<double>(std::abs(al[i] - bl[i])));
+            worstLoop = std::max(worstLoop, static_cast<double>(std::abs(alt[i] - blt[i])));
+            loopApart = std::max(loopApart, static_cast<double>(std::abs(al[i] - af[i])));
+          }
+
           double worst = 0.0, level = 0.0;
           for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
             worst = std::max(worst, static_cast<double>(std::abs(a[i] - b[i])));
@@ -2049,6 +2463,15 @@ public:
           }
           const std::string what = std::string(mp::simd::isaName(isa)) + " " + formats[format] +
                                    " " + std::to_string(channels) + "ch";
+          MP_CHECK(loopApart > 0.01, what + ": the loop's fade changes the sound");
+          MP_CHECK(worstLoop < 1e-5, what + ": the same loop fade either way (worst difference " +
+                                         std::to_string(worstLoop) + ")");
+          if (mp::simd::runSupports(isa, channels))
+            MP_CHECK(fastLoop.simdFrames() + 8000 > fastFade.simdFrames() &&
+                         fastLoopTrem.simdFrames() + 8000 > fastTrem.simdFrames(),
+                     what + ": a loop's fade goes to the vector code (" +
+                         std::to_string(fastLoop.simdFrames()) + " frames against " +
+                         std::to_string(fastFade.simdFrames()) + " without one)");
           MP_CHECK(plain.simdFrames() == 0, what + ": switched off, the vector code never runs");
           if (mp::simd::runSupports(isa, channels))
             MP_CHECK(fast.simdFrames() > 100000,
@@ -2513,6 +2936,142 @@ public:
   }
 };
 
+// A pipe's own share of its chest's movement (#821). Most sets trim it per
+// layer, a flue far below a reed; read as full, every rank on a chest sagged
+// alike, by as much as the most sensitive pipe on it.
+class WindDepthPerPipeTest final : public mp::test::Test {
+public:
+  WindDepthPerPipeTest() : Test("functional.voice.wind-depth-per-pipe", Category::Functional) {}
+  void run() override {
+    using WM = mp::VoiceEngine::WindMod;
+    WM sag;
+    sag.ampMul = 0.8f;
+    sag.pitchRatio = std::pow(2.0, -0.2 / 12.0);
+    const WM full = mp::VoiceEngine::windForPipe(sag, 1.0f, 1.0);
+    MP_CHECK(full.ampMul == sag.ampMul && full.pitchRatio == sag.pitchRatio,
+             "a pipe at full depth takes the chest's values untouched");
+    const WM quarter = mp::VoiceEngine::windForPipe(sag, 0.25f, 0.25);
+    MP_CHECK(std::fabs(quarter.ampMul - 0.95f) < 1e-6f, "a quarter of the level's movement");
+    MP_CHECK(std::fabs(12.0 * std::log2(quarter.pitchRatio) + 0.05) < 1e-9,
+             "a quarter of the pitch's movement, in cents");
+    WM empty;
+    empty.ampMul = 0.0f;
+    empty.supply = 0.0f;
+    MP_CHECK(mp::VoiceEngine::windForPipe(empty, 0.25f, 0.25).ampMul == 0.0f,
+             "an empty chest silences a pipe whatever its depth");
+    WM draining;
+    draining.supply = 0.5f;
+    draining.ampMul = 0.5f * 0.65f;
+    MP_CHECK(std::fabs(mp::VoiceEngine::windForPipe(draining, 0.0f, 1.0).ampMul - 0.5f) < 1e-6f,
+             "a draining chest still starves a pipe that ignores the pressure's movement");
+
+    // And in the engine: two pipes on one sagging chest, one at full depth
+    // and one at a quarter.
+    voicetest::Fixture fx;
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.windIndex = 0;
+    WM steady;
+    WM level;
+    level.ampMul = 0.8f;
+    const auto rmsWith = [&](const WM& wind, float depth) {
+      mp::VoiceEngine eng;
+      eng.prepare(48000.0, 512, 1);
+      eng.setSampleProvider(fx.provider());
+      eng.setWindMods(&wind, 1);
+      mp::VoiceStart s = st;
+      s.windAmpDepth = depth;
+      eng.startVoice(s, 1);
+      std::vector<float> out(512);
+      float* ch[1] = {out.data()};
+      eng.render(ch, 1, 512);
+      return voicetest::rms(out);
+    };
+    const double ref = rmsWith(steady, 1.0f);
+    const double fullDepth = rmsWith(level, 1.0f) / ref;
+    const double quarterDepth = rmsWith(level, 0.25f) / ref;
+    std::printf("    level on a chest at 0.8: full depth %.4f, quarter depth %.4f\n", fullDepth,
+                quarterDepth);
+    MP_CHECK(std::fabs(fullDepth - 0.8) < 1e-3, "a pipe at full depth follows the chest");
+    MP_CHECK(std::fabs(quarterDepth - 0.95) < 1e-3, "a pipe at a quarter takes a quarter of it");
+    MP_CHECK(rmsWith(steady, 0.25f) == ref, "a steady chest sounds the same at any depth");
+  }
+};
+static WindDepthPerPipeTest g_windDepthPerPipe;
+
+// A level that changes between blocks reaches a sounding pipe as a ramp
+// across the next block (#1121). Held for the block, it stepped at every
+// block boundary: a tremulant an organ makes with its wind crackled at the
+// block rate. A level that does not change leaves the pipe as it was.
+class BlockLevelRampTest final : public mp::test::Test {
+public:
+  BlockLevelRampTest() : Test("functional.voice.block-level-ramp", Category::Functional) {}
+  void run() override {
+    using WM = mp::VoiceEngine::WindMod;
+    voicetest::Fixture fx;
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.windIndex = 0;
+    constexpr int kBlock = 128;
+    WM steadyWind, movingWind;
+    mp::VoiceEngine steady, moving;
+    for (auto* e : {&steady, &moving}) {
+      e->prepare(48000.0, kBlock, 1);
+      e->setSampleProvider(fx.provider());
+      e->startVoice(st, 1);
+    }
+    steady.setWindMods(&steadyWind, 1);
+    moving.setWindMods(&movingWind, 1);
+    std::vector<float> a(kBlock), b(kBlock);
+    float* outA[1] = {a.data()};
+    float* outB[1] = {b.data()};
+    const auto block = [&] {
+      std::fill(a.begin(), a.end(), 0.0f);
+      std::fill(b.begin(), b.end(), 0.0f);
+      steady.render(outA, 1, kBlock);
+      moving.render(outB, 1, kBlock);
+    };
+    for (int i = 0; i < 4; ++i) {
+      block();
+      MP_CHECK(a == b, "an unchanged level sounds exactly as before");
+    }
+    // The chest falls to half between two blocks.
+    movingWind.ampMul = 0.5f;
+    block();
+    // The level the moving pipe had, frame by frame, from the steady one.
+    double first = -1.0, lastRatio = -1.0;
+    int read = 0;
+    for (int f = 0; f < kBlock; ++f) {
+      if (std::fabs(a[static_cast<size_t>(f)]) < 0.02f) continue;
+      const double r = b[static_cast<size_t>(f)] / a[static_cast<size_t>(f)];
+      const double want = 1.0 - 0.5 * f / kBlock;
+      MP_CHECK(std::fabs(r - want) < 0.01,
+               "frame " + std::to_string(f) + " at " + std::to_string(r) + ", the ramp at " + std::to_string(want));
+      if (first < 0.0) first = r;
+      lastRatio = r;
+      ++read;
+    }
+    std::printf("    level across the block after the chest fell to half: %.4f at first, %.4f at last (%d frames)\n",
+                first, lastRatio, read);
+    MP_CHECK(read > kBlock / 4, "enough frames read");
+    // The next block holds the new level.
+    block();
+    for (int f = 0; f < kBlock; ++f)
+      if (std::fabs(a[static_cast<size_t>(f)]) >= 0.02f)
+        MP_CHECK(std::fabs(b[static_cast<size_t>(f)] / a[static_cast<size_t>(f)] - 0.5) < 1e-4,
+                 "the level then holds at half");
+  }
+};
+static BlockLevelRampTest g_blockLevelRamp;
+
 #ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
 // Several consoles push MIDI from their own threads at once. Every press has
 // to reach the audio thread whole and exactly once: a slot read between a
@@ -2526,6 +3085,10 @@ public:
     proc.prepareToPlay(48000.0, 256);
     juce::AudioBuffer<float> buf(2, 256);
     juce::MidiBuffer none;
+    // The recorder takes a console's messages as they arrive, before anything
+    // routes them: a count of what came through the queue. (A console set to
+    // no keyboard lights no key, #942, so the drawn keys cannot count them.)
+    proc.recorder().startRecording();
     // Four consoles, a channel each, 96 keys apiece, all at the same time.
     std::vector<std::thread> consoles;
     for (int c = 0; c < 4; ++c)
@@ -2538,10 +3101,8 @@ public:
       buf.clear();
       proc.processBlock(buf, none);
     }
-    int arrived = 0;
-    for (int c = 0; c < 4; ++c)
-      for (int note = 16; note < 112; ++note)
-        if (proc.keyboardState().isNoteOn(c + 1, note)) ++arrived;
+    proc.recorder().stopRecording();
+    const int arrived = static_cast<int>(proc.recorder().eventCount());
     MP_CHECK(arrived == 4 * 96, "every press from every console arrives, got " +
                                     std::to_string(arrived) + " of 384");
     proc.releaseResources();
@@ -2770,9 +3331,65 @@ public:
     MP_CHECK(proc.voiceStats().activeVoices == 1,
              "manual I is still held after manual II's All Notes Off");
 
-    // And the same arriving from a device, the way a console delivers it.
+    // #942: a device nobody has set up plays no manual and lights no key, on
+    // the organ's own channel too. Many controllers send their pads as notes.
     proc.pushMidi(3, juce::MidiMessage::noteOn(2, 36, 0.8f));
+    for (int i = 0; i < 4; ++i) block({});
+    MP_CHECK(proc.voiceStats().activeVoices == 1 && !proc.keyDownOnKeyboard(702, 36) &&
+                 !proc.keyboardState().isNoteOn(2, 36),
+             "a device with no keyboard set for it plays nothing, got " +
+                 std::to_string(proc.voiceStats().activeVoices) + " voices");
+    proc.pushMidi(3, juce::MidiMessage::noteOff(2, 36));
     block({});
+
+    // The status line says so: a console that played on the organ's own
+    // channels up to 0.9 is silent until its channels are set. The device,
+    // its channel, and a count that moves with each such note.
+    {
+      const int keystation = proc.registerMidiDevice("Keystation 61");
+      const auto before = proc.lastUnplayedNote();
+      proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
+      for (int i = 0; i < 4; ++i) block({});
+      proc.pushMidi(keystation, juce::MidiMessage::noteOff(2, 36));
+      block({});
+      const auto after = proc.lastUnplayedNote();
+      MP_CHECK(after.count == before.count + 1 && after.deviceId == keystation && after.channel == 2,
+               "the note that played no manual is kept with its device and channel");
+      MP_CHECK(proc.unplayedNoteText(after) ==
+                   "Keystation 61 plays no manual on channel 2: set its channel in Settings > MIDI",
+               "and said with the device's name: " + proc.unplayedNoteText(after).toStdString());
+      // A note with no device, the on-screen keys, is not the console's.
+      juce::MidiBuffer screenOn, screenOff;
+      screenOn.addEvent(juce::MidiMessage::noteOn(9, 40, 0.8f), 0);
+      screenOff.addEvent(juce::MidiMessage::noteOff(9, 40), 0);
+      block(screenOn);
+      block(screenOff);
+      MP_CHECK(proc.lastUnplayedNote().count == after.count, "a note from no device is not counted");
+
+      // Channels set for the default console, as the keyboard step asked
+      // after an upgrade sets them, play the organ loaded now.
+      proc.setDefaultConsoleChannel(1, 2);  // the first manual's role, II here
+      proc.applyDefaultConsoleNow();
+      proc.pushMidi(keystation, juce::MidiMessage::noteOn(2, 36, 0.8f));
+      for (int i = 0; i < 4; ++i) block({});
+      MP_CHECK(proc.voiceStats().activeVoices == 2,
+               "the device plays manual II once its channel is set, got " +
+                   std::to_string(proc.voiceStats().activeVoices) + " voices");
+      proc.pushMidi(keystation, juce::MidiMessage::noteOff(2, 36));
+      for (int i = 0; i < 400; ++i) block({});
+      proc.setDefaultConsoleChannel(1, 0);
+      proc.clearChannelAssignments();
+    }
+
+    // And the same arriving from a device, the way a console delivers it,
+    // once the player has chosen channel 2 for manual II: with no device
+    // named, every device plays it.
+    proc.setKeyboardForChannel(2, 702);
+    proc.pushMidi(3, juce::MidiMessage::noteOn(2, 36, 0.8f));
+    for (int i = 0; i < 4; ++i) block({});
+    MP_CHECK(proc.voiceStats().activeVoices == 2,
+             "with channel 2 chosen for manual II, the device plays it, got " +
+                 std::to_string(proc.voiceStats().activeVoices) + " voices");
     proc.pushMidi(3, juce::MidiMessage::allNotesOff(2));
     for (int i = 0; i < 400; ++i) block({});
     MP_CHECK(proc.voiceStats().activeVoices == 1,
@@ -2867,6 +3484,29 @@ public:
     proc.pushMidi(6, juce::MidiMessage::noteOff(1, 40));
     block({});
     MP_CHECK(!proc.keyDownOnKeyboard(702, 40), "and goes dark when let go");
+
+    // #804: a key held on manual I lights manual II while II to I is drawn.
+    // Worked out every 33 ms of the block clock, which runs on the block size.
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    const auto lookedAt = [&block] {
+      for (int i = 0; i < 40; ++i) block({});
+    };
+    proc.pushMidi(5, juce::MidiMessage::noteOn(1, 43, 0.8f));
+    lookedAt();
+    MP_CHECK(proc.keyDownOnKeyboard(701, 43) && !proc.keyCoupledOnKeyboard(702, 43),
+             "with the coupler in, the key lights its own manual only");
+    proc.setSwitchEngaged(1103, true);
+    lookedAt();
+    MP_CHECK(proc.keyCoupledOnKeyboard(702, 43), "drawing the coupler lights the key on the coupled manual");
+    MP_CHECK(!proc.keyCoupledOnKeyboard(701, 43), "and the manual played counts as played");
+    proc.setShowPlayedKeys(false);
+    proc.pushMidi(5, juce::MidiMessage::noteOff(1, 43));
+    lookedAt();
+    MP_CHECK(proc.keyCoupledOnKeyboard(702, 43), "with the keys not shown, nothing is worked out");
+    proc.setShowPlayedKeys(true);
+    lookedAt();
+    MP_CHECK(!proc.keyCoupledOnKeyboard(702, 43), "and the coupled key goes dark with the key let go");
+    proc.setSwitchEngaged(1103, false);
     proc.pushMidi(5, juce::MidiMessage::noteOn(1, 41, 0.8f));
     block({});
     MP_CHECK(proc.keyDownOnKeyboard(701, 41) && !proc.keyDownOnKeyboard(702, 41),
@@ -3903,7 +4543,7 @@ public:
       mp::VoiceStart st;
       st.pipe = &fx.pipe;
       st.layer = &fx.pipe.layers[0];
-      st.loopCrossfadeFrames = crossfadeFrames;
+      st.loopCrossfadeMs = crossfadeFrames / 48.0;
       MP_CHECK(eng.startVoice(st, 1) >= 0, "voice started");
       // Long enough to wrap several times.
       std::vector<float> buf(4096, 0.0f);
@@ -3937,8 +4577,23 @@ public:
              "the crossfade holds level rather than dipping or bulging");
     for (float x : faded) MP_CHECK(std::isfinite(x), "crossfade stays finite");
 
-    // A crossfade longer than the material after the loop end must degrade
-    // gracefully: blend what exists, then stop, never read past the buffer.
+    // A file that stops on its loop's last frame has nothing after the loop:
+    // the fade runs on the frames before the start, and arrives all the same.
+    fx.attack.numFrames = 1900;
+    fx.attack.frames.resize(1900);
+    MP_CHECK(maxStep(renderWith(256)) < 0.1,
+             "a file that stops on its loop's end fades like any other");
+
+    // A few frames after the loop's end are no reason to stop half way.
+    fx.attack = discontinuous();
+    fx.attack.numFrames = 1910;
+    fx.attack.frames.resize(1910);
+    MP_CHECK(maxStep(renderWith(256)) < 0.1,
+             "a fade longer than what follows the loop has no step where that runs out");
+
+    // A crossfade longer than the loop, or than the frames before it, runs as
+    // far as they go, and never reads past the buffer.
+    fx.attack = discontinuous();
     const auto huge = renderWith(100000);
     for (float x : huge)
       MP_CHECK(std::isfinite(x) && std::fabs(x) < 4.0,
@@ -3952,12 +4607,246 @@ public:
     s2.pipe = &fx.pipe;
     s2.layer = &fx.pipe.layers[0];
     s2.oneShot = true;
-    s2.loopCrossfadeFrames = 256;
+    s2.loopCrossfadeMs = 5.0;
     const int idx = os.startVoice(s2, 1);
     MP_CHECK(idx >= 0 && !os.voice(idx).loops(),
              "a one-shot with a crossfade set still does not loop");
   }
 };
+
+// A compact tremulant row leaves out a disengaged rate of 9 Hz, and an engaged
+// rate of 6.5 Hz (#822).
+class CompactTremulantRateTest final : public mp::test::Test {
+public:
+  CompactTremulantRateTest()
+    : Test("functional.odf.compact-tremulant-rate", Category::Functional) {}
+  void run() override {
+    mp::OdfLoader l;
+    mp::OdfLoader::Options o;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    MP_CHECK(l.loadFromXmlString(
+                 "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                 "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Tremulant\">"
+                 "<o><a>1</a><b>left out</b><d>5.5e+0</d></o>"
+                 "<o><a>2</a><b>written</b><d>6.5e+0</d><e>4.5e+0</e></o>"
+                 "<Tremulant><TremulantID>3</TremulantID><Name>long</Name>"
+                 "<FrequencyWhenEngagedHz>6.5</FrequencyWhenEngagedHz></Tremulant>"
+                 "<o><a>4</a><b>no engaged rate</b><e>6.5e+0</e></o>"
+                 "<Tremulant><TremulantID>5</TremulantID><Name>long, no rate</Name></Tremulant>"
+                 "</ObjectList></Hauptwerk>",
+                 "a.Organ_Hauptwerk_xml", o, m, d),
+             "the definition loads");
+    MP_CHECK(m.tremulants.size() == 5, "all five tremulants are read");
+    MP_CHECK(m.tremulants.at(1).disengagedHz == 9.0, "no rate written means 9 Hz");
+    MP_CHECK(m.tremulants.at(2).disengagedHz == 4.5, "a written rate is kept");
+    MP_CHECK(m.tremulants.at(3).disengagedHz == 5.0, "a long-form row keeps its own default");
+    MP_CHECK(m.tremulants.at(4).engagedHz == 6.5 && m.tremulants.at(4).disengagedHz == 6.5,
+             "no engaged rate written means 6.5 Hz, one speed with the rate written");
+    MP_CHECK(m.tremulants.at(1).engagedHz == 5.5, "a written engaged rate is kept");
+    MP_CHECK(m.tremulants.at(5).engagedHz == 6.0, "a long-form row keeps its own engaged default");
+  }
+};
+static CompactTremulantRateTest g_compactTremulantRate;
+
+// The format's own version decides what a layer's tag p holds: decibels up to
+// version 4, a percentage from version 5, where 100 leaves the depth alone.
+class FormatVersionLayerDepthTest final : public mp::test::Test {
+public:
+  FormatVersionLayerDepthTest()
+    : Test("functional.odf.format-version-layer-depth", Category::Functional) {}
+
+  static std::map<mp::Id, mp::PipeLayer> layers(const std::string& rootAttributes) {
+    const std::string odf =
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\"" + rootAttributes + ">"
+        "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+        "<ObjectList ObjectType=\"Rank\"><o><a>7</a><b>flute</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01\"><o><a>71</a><b>7</b></o>"
+        "<o><a>72</a><b>7</b></o><o><a>73</a><b>7</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\"><o><a>711</a><b>71</b></o>"
+        "<o><a>721</a><b>72</b><n>4e+1</n><p>5e+1</p><x>2.5e+1</x></o>"
+        "<Pipe_SoundEngine01_Layer><LayerID>731</LayerID><PipeID>73</PipeID>"
+        "<AmpLvl_TremulantModDepthAdjustPercent>25</AmpLvl_TremulantModDepthAdjustPercent>"
+        "<AmpLvl_WindModelModDepthAdjustPercent>60</AmpLvl_WindModelModDepthAdjustPercent>"
+        "<AudioOut_OptimalMemoryChannelFormatCode>1</AudioOut_OptimalMemoryChannelFormatCode>"
+        "</Pipe_SoundEngine01_Layer></ObjectList></Hauptwerk>";
+    mp::OdfLoader l;
+    mp::OdfLoader::Options o;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    std::map<mp::Id, mp::PipeLayer> out;
+    if (l.loadFromXmlString(odf, "a.Organ_Hauptwerk_xml", o, m, d) && m.ranks.count(7))
+      for (const auto& pipe : m.ranks.at(7).pipes)
+        for (const auto& layer : pipe.layers) out[layer.layerId] = layer;
+    return out;
+  }
+
+  void run() override {
+    auto v5 = layers(" FileFormatVersion=\"5.00\"");
+    MP_CHECK(v5.size() == 3, "the version 5 definition loads");
+    MP_CHECK(v5[711].tremAmpDepthAdjustPct == 100.0 && v5[711].tremAmpDepthAdjustDb == 0.0,
+             "a version 5 layer with no depth written leaves the depth alone");
+    MP_CHECK(v5[721].tremAmpDepthAdjustPct == 50.0 && v5[721].tremAmpDepthAdjustDb == 0.0,
+             "tag p of a version 5 layer is a percentage");
+    MP_CHECK(v5[731].tremAmpDepthAdjustPct == 25.0 && v5[731].optimalChannel == 1,
+             "the long spellings of version 5 are read");
+    auto v7 = layers(" FileFormatVersion=\"7.00\"");
+    MP_CHECK(v7[721].tremAmpDepthAdjustPct == 50.0, "and so is it from version 7");
+
+    auto v4 = layers(" FileFormatVersion=\"4.20014\"");
+    MP_CHECK(v4[721].tremAmpDepthAdjustDb == 50.0 && v4[721].tremAmpDepthAdjustPct == 100.0,
+             "tag p of a version 4 layer stays in decibels");
+
+    // The wind model's trims (#821) change unit at the same version.
+    MP_CHECK(v5[711].windAmpDepthAdjustPct == 100.0 && v5[711].windAmpDepthAdjustDb == 0.0 &&
+                 v5[711].windPitchDepthAdjustPct == 100.0,
+             "a layer with no wind trim written takes all of the wind");
+    MP_CHECK(v5[721].windAmpDepthAdjustPct == 40.0 && v5[721].windAmpDepthAdjustDb == 0.0,
+             "tag n of a version 5 layer is a percentage");
+    MP_CHECK(v5[731].windAmpDepthAdjustPct == 60.0, "and so is its long spelling");
+    MP_CHECK(v4[721].windAmpDepthAdjustDb == 40.0 && v4[721].windAmpDepthAdjustPct == 100.0,
+             "tag n of a version 4 layer stays in decibels");
+    MP_CHECK(v5[721].windPitchDepthAdjustPct == 25.0 && v4[721].windPitchDepthAdjustPct == 25.0,
+             "tag x is a percentage of the wind's pitch in every version");
+    auto none = layers("");
+    MP_CHECK(none[721].tremAmpDepthAdjustDb == 50.0 && none[721].tremAmpDepthAdjustPct == 100.0,
+             "with no version stated, decibels");
+  }
+};
+static FormatVersionLayerDepthTest g_formatVersionLayerDepth;
+
+// A key let go inside a loop's fade: the sustain goes on under the release,
+// through the rest of its fade and over the seam, with no step on the way.
+class LoopCrossfadeReleaseTest final : public mp::test::Test {
+public:
+  LoopCrossfadeReleaseTest()
+    : Test("functional.voice.loop-crossfade-release", Category::Functional) {}
+  void run() override {
+    voicetest::Fixture fx;
+    fx.attack = LoopCrossfadeTest::discontinuous();
+    fx.pipe.layers[0].releases[0].releaseCrossfadeMs = 100.0;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4, 1, 4096);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.loopCrossfadeMs = 256 / 48.0;
+    MP_CHECK(eng.startVoice(st, 1) >= 0, "voice started");
+    // A hundred frames before the wrap, and so inside the last 256.
+    std::vector<float> all(1800, 0.0f);
+    float* out[1] = {all.data()};
+    eng.render(out, 1, 1800);
+    eng.noteOff(1, mp::NoteRelease{});
+    std::vector<float> rest(2400, 0.0f);
+    out[0] = rest.data();
+    eng.render(out, 1, 2400);
+    all.insert(all.end(), rest.begin(), rest.end());
+    MP_CHECK(LoopCrossfadeTest::maxStep(all) < 0.1,
+             "the sustain crosses its seam under the release with no step");
+  }
+};
+static LoopCrossfadeReleaseTest g_loopCrossfadeRelease;
+
+// A compact attack row leaves out a crossfade of 80 ms.
+class CompactLoopCrossfadeTest final : public mp::test::Test {
+public:
+  CompactLoopCrossfadeTest()
+    : Test("functional.odf.compact-loop-crossfade", Category::Functional) {}
+  void run() override {
+    mp::OdfLoader l;
+    mp::OdfLoader::Options o;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    MP_CHECK(l.loadFromXmlString(
+                 "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                 "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Sample\"><o><a>1</a><c>R/036-c.wav</c></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Rank\"><o><a>7</a><b>flute</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Pipe_SoundEngine01\"><o><a>71</a><b>7</b></o>"
+                 "<o><a>72</a><b>7</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\"><o><a>711</a><b>71</b></o>"
+                 "<o><a>721</a><b>72</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\">"
+                 "<o><a>1</a><b>711</b><c>1</c></o>"
+                 "<o><a>2</a><b>721</b><c>1</c><k>5</k></o></ObjectList></Hauptwerk>",
+                 "a.Organ_Hauptwerk_xml", o, m, d),
+             "the definition loads");
+    std::map<mp::Id, double> fade;
+    if (m.ranks.count(7))
+      for (const auto& pipe : m.ranks.at(7).pipes)
+        for (const auto& layer : pipe.layers) fade[layer.layerId] = layer.loopCrossfadeMs;
+    MP_CHECK(fade.size() == 2 && fade[711] == 80.0 && fade[721] == 5.0,
+             "no crossfade written means 80 ms, and a written one is kept");
+  }
+};
+static CompactLoopCrossfadeTest g_compactLoopCrossfade;
+
+// A file with several loops plays them all (#824): a held voice picks one at
+// random at each wrap, as GrandOrgue does, and the same notes pick the same
+// loops on every run. The buffer is a ramp, so a sample's value is its frame.
+class EveryLoopTest final : public mp::test::Test {
+public:
+  EveryLoopTest() : Test("functional.voice.every-loop", Category::Functional) {}
+  void run() override {
+    voicetest::Fixture fx;
+    constexpr int kFrames = 4000;
+    fx.attack.numChannels = 1;
+    fx.attack.sampleRate = 48000.0;
+    fx.attack.numFrames = kFrames;
+    fx.attack.frames.resize(kFrames);
+    for (int i = 0; i < kFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(i) / 10000.0f;
+    fx.attack.loopStart = 1000;
+    fx.attack.loopEnd = 3000;
+    fx.attack.allLoops = {{1000, 3000}, {1500, 2200}, {1200, 2600}};
+
+    auto render = [&]() {
+      mp::VoiceEngine eng;
+      eng.prepare(48000.0, 4, 1, 4096);
+      eng.setSampleProvider(fx.provider());
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      MP_CHECK(eng.startVoice(st, 1) >= 0, "voice started");
+      std::vector<float> buf(4096, 0.0f);
+      float* out[1] = {buf.data()};
+      std::vector<float> all;
+      for (int b = 0; b < 40; ++b) {
+        std::fill(buf.begin(), buf.end(), 0.0f);
+        eng.render(out, 1, 4096);
+        all.insert(all.end(), buf.begin(), buf.end());
+      }
+      return all;
+    };
+    const auto a = render();
+    // Where each pass ends and where the next begins, read off the ramp.
+    std::set<int> ends, starts;
+    for (size_t i = 1; i < a.size(); ++i)
+      if (a[i] < a[i - 1] - 0.01f) {
+        ends.insert(static_cast<int>(std::lround(a[i - 1] * 10000.0f)) / 100);
+        starts.insert(static_cast<int>(std::lround(a[i] * 10000.0f)) / 100);
+      }
+    MP_CHECK(ends.count(29) && ends.count(21) && ends.count(25),
+             "the voice reaches the end of every loop");
+    MP_CHECK(starts.count(10) && starts.count(15) && starts.count(12),
+             "the voice returns to the start of every loop");
+    for (float x : a)
+      MP_CHECK(x >= 0.0f && x < 0.31f, "the voice never reads past the longest loop");
+    MP_CHECK(render() == a, "the same notes pick the same loops on every run");
+
+    // One loop: the list is empty and the voice keeps its loop.
+    fx.attack.allLoops.clear();
+    const auto one = render();
+    std::set<int> oneStarts;
+    for (size_t i = 1; i < one.size(); ++i)
+      if (one[i] < one[i - 1] - 0.01f)
+        oneStarts.insert(static_cast<int>(std::lround(one[i] * 10000.0f)) / 100);
+    MP_CHECK(oneStarts.size() == 1 && oneStarts.count(10), "a single loop plays as before");
+  }
+};
+static EveryLoopTest g_everyLoop;
 
 // Detuning: an organ drifting out of tune, pipe by pipe. A set declares a
 // control per division and zone and a sensitivity per pipe, so the same
@@ -5984,12 +6873,15 @@ public:
     pc.generalCancel(out);
     MP_CHECK(out.size() == 6, "a general cancel, the whole registration -- never the blower");
 
-    // The stepper: frames of its own, held at both ends.
+    // The stepper: frames of its own, every one there from the start
+    // (#1245). An empty frame is stepped to and recalls nothing.
     out.clear();
-    MP_CHECK(!pc.stepNext(false, read, out), "an empty sequence cannot be stepped");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.empty(),
+             "an empty sequence steps to frame 1, which changes nothing");
+    MP_CHECK(pc.stepPrev(false, read, out) == false && pc.frame() == 1, "and is held at frame 1");
     drawn.clear();
     draw(K::Stop, 1);
-    MP_CHECK(pc.stepNext(true, read, out) && pc.frame() == 1, "with Set on, stepping captures");
+    MP_CHECK(pc.gotoFrame(1, true, read, out) && pc.frame() == 1, "with Set on, a frame captures");
     draw(K::Stop, 3);
     MP_CHECK(pc.stepNext(true, read, out) && pc.frame() == 2 && pc.lastUsedFrame() == 2,
              "and stepping on is how the sequence grows");
@@ -5997,10 +6889,10 @@ public:
     out.clear();
     MP_CHECK(pc.stepNext(false, read, out) && has(out, K::Stop, 3, true),
              "stepping forward recalls the next frame");
-    MP_CHECK(!pc.stepNext(false, read, out) && pc.frame() == 2,
-             "and does not run on past the last frame that holds anything");
-
-    MP_CHECK(pc.stepPrev(false, read, out) && pc.frame() == 1, "back to frame 1");
+    out.clear();
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.empty(),
+             "past the last frame set, an empty frame: its place is there, and the stops stay");
+    MP_CHECK(pc.gotoFrame(1, false, read, out) && pc.frame() == 1, "back to frame 1");
     MP_CHECK(pc.insertFrame() && pc.frame() == 1 && pc.frameSet(2) && pc.lastUsedFrame() == 3,
              "inserting copies the current frame into a new one after it, as GrandOrgue does");
     out.clear();
@@ -6381,6 +7273,102 @@ public:
     MP_CHECK(out.empty(),
              "falling further past 120 does nothing: that row only ever starts "
              "it, which is the whole point of two rows");
+
+    // --- rows sharing a threshold are one step (#1183) ---------------------
+    // Alessandria's load sequence: a control rising to 127 engages two init
+    // switches, one per blower, and each stays engaged.
+    mp::OrganModel initModel;
+    auto initRow = [](mp::Id control, int value, mp::Id sw) {
+      mp::ContinuousControlStageSwitch r;
+      r.controlId = control;
+      r.value = value;
+      r.controlledSwitchId = sw;
+      r.engageWhenIncreasing = true;
+      return r;
+    };
+    initModel.controlStageSwitches = {initRow(9002, 127, 109), initRow(9002, 127, 209)};
+    mp::StageSwitchBank init;
+    init.reset(initModel);
+    out.clear();
+    init.moveControl(9002, 0, 127, out);
+    std::unordered_map<mp::Id, bool> initState;
+    for (const auto& c : out) initState[c.switchId] = c.engage;
+    MP_CHECK(initState.size() == 2 && initState[109] && initState[209],
+             "both switches at one threshold stay engaged");
+
+    // A crescendo whose step engages two switches at once leaves both behind
+    // together at the next step.
+    mp::OrganModel pairModel;
+    pairModel.controlStageSwitches = {step(51, 10, 901), step(51, 10, 902), step(51, 20, 903)};
+    mp::StageSwitchBank pair;
+    pair.reset(pairModel);
+    out.clear();
+    pair.moveControl(51, 0, 10, out);
+    std::unordered_map<mp::Id, bool> pairState;
+    for (const auto& c : out) pairState[c.switchId] = c.engage;
+    MP_CHECK(pairState[901] && pairState[902], "a step of two switches engages both");
+    MP_CHECK(pair.currentStep(51) == 1, "and reads as the first step");
+    out.clear();
+    pair.moveControl(51, 10, 20, out);
+    pairState.clear();
+    for (const auto& c : out) pairState[c.switchId] = c.engage;
+    MP_CHECK(pairState.count(901) && !pairState[901] && pairState.count(902) && !pairState[902] && pairState[903],
+             "the next step leaves both behind");
+
+    // --- Düren's crescendo (#1274) -----------------------------------------
+    // Each step engages its switch on the way up and only releases it on the
+    // way down; the switch fires the step's combination (type 4), which sets
+    // every stop. Leaving a step on the way down must play the step below.
+    mp::OrganModel duren;
+    auto durenRow = [](int value, mp::Id sw) {
+      mp::ContinuousControlStageSwitch r;
+      r.controlId = 5;
+      r.value = value;
+      r.controlledSwitchId = sw;
+      r.engageWhenIncreasing = true;
+      r.disengageWhenDecreasing = true;
+      return r;
+    };
+    duren.controlStageSwitches = {durenRow(0, 700), durenRow(4, 701), durenRow(8, 702), durenRow(13, 703)};
+    for (mp::Id k = 0; k < 4; ++k) {
+      mp::Combination c;
+      c.combinationId = 1000 + k;
+      c.type = 4;
+      c.activatingSwitchId = 700 + k;
+      duren.combinations[c.combinationId] = c;
+    }
+    // A blower on the same kind of rows, firing nothing: left as it is.
+    mp::ContinuousControlStageSwitch blowerOn = durenRow(120, 99);
+    blowerOn.controlId = 9001;
+    duren.controlStageSwitches.push_back(blowerOn);
+    mp::StageSwitchBank cres;
+    cres.reset(duren);
+    out.clear();
+    cres.moveControl(5, 0, 13, out);
+    // Steps are counted from the row at 0, so 703 is the fourth.
+    MP_CHECK(lastEngaged(out) == 703 && cres.currentStep(5) == 4, "up to the last step, landing exactly on 13");
+    out.clear();
+    cres.moveControl(5, 13, 9, out);
+    std::unordered_map<mp::Id, bool> cresState;
+    for (const auto& c : out) cresState[c.switchId] = c.engage;
+    MP_CHECK(cresState.count(703) && !cresState[703], "leaving 13 downwards releases that step");
+    MP_CHECK(cresState[702], "and plays the one below again: " + std::to_string(out.size()) + " changes");
+    MP_CHECK(cres.currentStep(5) == 3, "which is the step now");
+    out.clear();
+    cres.moveControl(5, 9, 8, out);
+    MP_CHECK(out.empty(), "arriving on 8 from above is still that step");
+    out.clear();
+    cres.moveControl(5, 9, 0, out);
+    MP_CHECK(lastEngaged(out) == 700, "back to the start plays the first step's combination last");
+    out.clear();
+    cres.moveControl(5, 0, 6, out);
+    MP_CHECK(lastEngaged(out) == 701, "and forward again plays the next");
+    out.clear();
+    cres.moveControl(9001, 0, 127, out);
+    out.clear();
+    cres.moveControl(9001, 127, 0, out);
+    MP_CHECK(out.size() == 1 && out.front().switchId == 99 && !out.front().engage,
+             "a blower's release row stops it and fires nothing else");
   }
 };
 
@@ -6516,6 +7504,50 @@ public:
     MP_CHECK(!combos.captureMode(), "the setter starts out");
     combos.setCaptureMode(true);
     MP_CHECK(combos.captureMode(), "and can be held");
+
+    // --- memory switches: a crescendo page's cells (#1171, #1274) ----------
+    // A step whose element for stop 201 is held by cell 901: the cell shows
+    // the shipped state, and moving it changes what the step recalls.
+    mp::OrganModel cells = organ();
+    for (mp::Id id : {mp::Id{901}, mp::Id{902}}) {
+      mp::Switch s;
+      s.switchId = id;
+      cells.switches[id] = s;
+    }
+    mp::Combination step;
+    step.combinationId = 1001;
+    step.type = 4;
+    step.activatingSwitchId = 801;
+    step.allowsCapture = false;
+    mp::CombinationElement onCell;
+    onCell.combinationId = 1001;
+    onCell.controlledSwitchId = 201;
+    onCell.storedEngaged = true;
+    onCell.memorySwitchId = 901;
+    mp::CombinationElement offCell = onCell;
+    offCell.controlledSwitchId = 202;
+    offCell.storedEngaged = false;
+    offCell.memorySwitchId = 902;
+    step.elements = {onCell, offCell};
+    cells.combinations[step.combinationId] = step;
+    mp::CombinationSystem cres;
+    cres.reset(cells);
+    MP_CHECK(cres.isMemorySwitch(901) && !cres.isMemorySwitch(201), "the cells are known");
+    std::vector<mp::CombinationSystem::Change> shown;
+    cres.memoryStates(shown);
+    MP_CHECK(moves(shown, 901, true) && moves(shown, 902, false), "each cell shows its element as shipped");
+    MP_CHECK(cres.memoryMoved(902, true), "a cell clicked changes the step");
+    MP_CHECK(!cres.memoryMoved(902, true), "and the same state again changes nothing");
+    MP_CHECK(!cres.memoryMoved(201, true), "a switch that is no cell changes nothing");
+    changes.clear();
+    cres.recall(1001, changes);
+    MP_CHECK(moves(changes, 201, true) && moves(changes, 202, true), "the step now draws both");
+    mp::CombinationSystem cresBack;
+    cresBack.reset(cells);
+    MP_CHECK(cresBack.fromText(cres.toText()), "saved and read back");
+    shown.clear();
+    cresBack.memoryStatesOf(1001, shown);
+    MP_CHECK(moves(shown, 902, true), "with the cell as the player left it");
   }
 };
 
@@ -6560,6 +7592,31 @@ public:
       MP_CHECK(net.lastChanges().size() == 1, "one switch moved");
     }
 
+    // --- an exclusive group (#814): Burton-Hill's Matrix Swell 1/2/3 --------
+    // Knob 20 drives node 11; 11, 12 and 13 form a group, 12 engaged at load.
+    // Node 12 drives 30. Drawing the knob engages 11 and releases 12, and 30
+    // follows 12 out. Engaging 13 releases 11; a disengage moves no other.
+    {
+      mp::OrganModel m;
+      for (mp::Id id : {mp::Id{20}, mp::Id{11}, mp::Id{13}, mp::Id{30}}) addSwitch(m, id);
+      addSwitch(m, 12, true);
+      m.switchLinkages.push_back(wire(20, 11));
+      m.switchLinkages.push_back(wire(12, 30));
+      m.exclusiveGroups.push_back({11, 12, 13});
+      mp::SwitchNetwork net;
+      net.reset(m);
+      MP_CHECK(net.engaged(12) && net.engaged(30), "the default member and what it drives are in");
+      net.set(20, true);
+      MP_CHECK(net.engaged(11), "the knob engages its member");
+      MP_CHECK(!net.engaged(12), "and the member that was in is released");
+      MP_CHECK(!net.engaged(30), "with what it drives");
+      net.set(13, true);
+      MP_CHECK(net.engaged(13) && !net.engaged(11) && !net.engaged(12), "one member at a time");
+      net.set(13, false);
+      MP_CHECK(!net.engaged(11) && !net.engaged(12) && !net.engaged(13),
+               "releasing a member engages no other");
+    }
+
     // --- a 1/7 link gated by a pulse at load (Oloron, #263) -------------
     // "Enable Appels d'anches on load" (142) reaches the reed ventil (30)
     // while the load pulse (108) is on. The pulse ending leaves the ventil
@@ -6582,6 +7639,43 @@ public:
       net.set(108, true);
       net.set(142, false);
       MP_CHECK(!net.engaged(30), "a 7 still disengages when its own source lets go");
+    }
+
+    // --- a momentary setter with 1/7 and 2/7 (Saint-Jean-de-Luz, #1146) --
+    // "Reset to defaults" (151) springs back. Pressed, it draws "Blower start
+    // on load" (141) and pushes in "Extended keyboard compass" (111). Let go,
+    // both stay where it put them. A momentary trigger (300) on a 4/7 wire
+    // still follows the button, so the next press fires it again.
+    {
+      mp::OrganModel m;
+      for (mp::Id id : {mp::Id{151}, mp::Id{141}, mp::Id{111}, mp::Id{300}}) addSwitch(m, id);
+      m.switches[151].latching = false;
+      m.switches[300].latching = false;
+      m.switches[111].defaultEngaged = true;
+      auto set = wire(151, 141);
+      set.disengageAction = 7;
+      auto clear = wire(151, 111);
+      clear.engageAction = 2;
+      clear.disengageAction = 7;
+      auto trigger = wire(151, 300);
+      trigger.engageAction = 4;
+      trigger.disengageAction = 7;
+      m.switchLinkages.push_back(set);
+      m.switchLinkages.push_back(clear);
+      m.switchLinkages.push_back(trigger);
+      mp::SwitchNetwork net;
+      net.reset(m);
+      MP_CHECK(!net.engaged(141) && net.engaged(111), "the starting state");
+      net.set(151, true);
+      MP_CHECK(net.engaged(141) && !net.engaged(111) && net.engaged(300), "the press sets both and fires the trigger");
+      net.set(151, false);
+      MP_CHECK(net.engaged(141), "the release leaves the blower option drawn");
+      MP_CHECK(!net.engaged(111), "and the compass pushed in");
+      MP_CHECK(!net.engaged(300), "the momentary trigger lets go with the button");
+      net.set(141, false);
+      net.set(151, true);
+      net.set(151, false);
+      MP_CHECK(net.engaged(141), "a second press draws it again and it stays");
     }
 
     // --- the shape Lemmer actually uses --------------------------------
@@ -6907,6 +8001,48 @@ public:
       const auto silenced = flow.expand(2, 60, 1.0f, {503});
       MP_CHECK(!reaches(silenced, 2, 60),
                "and drawing the switch takes the division away");
+    }
+
+    // --- a unison off on a keyboard that names its division -----------------
+    // St. Davids' Swell has the hint and this row together, an octave coupler
+    // beside them, and a plain feed into a mirror keyboard with the same hint.
+    // The row decides.
+    {
+      auto m = organ();
+      auto off = edge(2, 2, 503);
+      off.conditionWhenEngaged = false;
+      m.keyActions.push_back(off);
+      m.keyActions.push_back(edge(2, 2, 504, 12));
+      mp::Keyboard mirror;
+      mirror.keyboardId = 131;
+      mirror.primaryDivisionHint = 2;
+      m.keyboards[131] = mirror;
+      mp::KeyAction toMirror;
+      toMirror.sourceKeyboard = 2;
+      toMirror.destIsKeyboard = true;
+      toMirror.destKeyboard = 131;
+      m.keyActions.push_back(toMirror);
+      mp::CouplerMatrix flow;
+      flow.reset(m);
+
+      MP_CHECK(reaches(flow.expand(2, 60, 1.0f, {}), 2, 60),
+               "the keyboard sounds its division with the Unison Off out");
+      MP_CHECK(flow.expand(2, 60, 1.0f, {503}).empty(),
+               "and nothing with the Unison Off drawn");
+      const auto octave = flow.expand(2, 60, 1.0f, {503, 504});
+      MP_CHECK(octave.size() == 1 && reaches(octave, 2, 72),
+               "the octave coupler still sounds with the Unison Off drawn");
+    }
+
+    // An octave coupler onto the same division leaves the hint in place: Klais
+    // and Goch write these with no row for the keyboard's own keys.
+    {
+      auto m = organ();
+      m.keyActions.push_back(edge(2, 2, 504, 12));
+      mp::CouplerMatrix flow;
+      flow.reset(m);
+      MP_CHECK(reaches(flow.expand(2, 60, 1.0f, {}), 2, 60),
+               "a keyboard with only an octave coupler still sounds its division");
     }
 
     // --- the key window ---------------------------------------------------
@@ -7412,15 +8548,30 @@ public:
                "at the top of the window it is full velocity - a console that "
                "never sends more than 100 still reaches the loudest layer");
 
-      // Tracker action: down or not down, and nothing in between.
+      // Tracker action: down or not down, and nothing in between. A new
+      // manual starts that way.
       mp::MidiMap t;
       auto tb = whole(1);
-      tb.ignoreVelocity = true;
+      MP_CHECK(tb.ignoreVelocity, "a new manual ignores velocity");
       t.addKeyboardBinding(tb);
       out.clear();
       t.matchKeyboards(0, 1, 60, 3, 0.0, out);
       MP_CHECK(!out.empty() && out.front().velocity == 127,
                "ignoring velocity reports full, not what the console sent");
+
+      // Turned off, the console's velocity comes through.
+      mp::MidiMap s;
+      auto sb = whole(1);
+      sb.ignoreVelocity = false;
+      s.addKeyboardBinding(sb);
+      out.clear();
+      s.matchKeyboards(0, 1, 60, 64, 0.0, out);
+      MP_CHECK(!out.empty() && out.front().velocity == 63,
+               "with velocity on, a half-way key reports half, scaled across 1 to 127");
+      mp::MidiMap sl;
+      MP_CHECK(sl.fromText(s.toText()) && sl.keyboardBindings().size() == 1 &&
+                   !sl.keyboardBindings().front().ignoreVelocity,
+               "a manual saved with velocity on stays on when read back");
 
       // An inverted window reverses the sense, which is how a
       // normally-closed key contact is read.
@@ -7987,32 +9138,6 @@ public:
 };
 
 #ifdef MP_TEST_HAS_SAMPLER
-class DiskTierClassifyTest final : public mp::test::Test {
-public:
-  DiskTierClassifyTest()
-    : Test("functional.sampler.disk-tier", Category::Functional) {}
-  void run() override {
-    MP_CHECK(mp::classifyTier(-1.0) == mp::DiskTier::Unknown,
-             "probe error -> Unknown");
-    MP_CHECK(mp::classifyTier(0.0) == mp::DiskTier::Unknown,
-             "zero throughput -> Unknown");
-    MP_CHECK(mp::classifyTier(120.0) == mp::DiskTier::Hdd,
-             "120 MB/s -> Hdd");
-    MP_CHECK(mp::classifyTier(500.0) == mp::DiskTier::SataSsd,
-             "500 MB/s -> SataSsd");
-    MP_CHECK(mp::classifyTier(3500.0) == mp::DiskTier::Nvme,
-             "3500 MB/s -> Nvme");
-    MP_CHECK(mp::headScaleForTier(mp::DiskTier::Nvme) == 100,
-             "NVMe keeps base heads");
-    MP_CHECK(mp::headScaleForTier(mp::DiskTier::SataSsd) == 200,
-             "SATA SSD doubles heads");
-    MP_CHECK(mp::headScaleForTier(mp::DiskTier::Hdd) == 400,
-             "HDD quadruples heads");
-    MP_CHECK(mp::headScaleForTier(mp::DiskTier::Unknown) == 200,
-             "Unknown tier is conservative (SATA-class heads)");
-  }
-};
-
 // The rings of streamed releases sized from what reading the organ's own
 // files costs (#548): short on a solid-state disk, long on a hard disk, and
 // long enough, by the reckoning, for the releases they are sized for.
@@ -8096,43 +9221,6 @@ public:
   }
 };
 
-class SampleHandleTest final : public mp::test::Test {
-public:
-  SampleHandleTest()
-    : Test("functional.sampler.sample-handle", Category::Functional) {}
-  void run() override {
-    std::string err;
-    mp::SampleHandle empty;
-    MP_CHECK(!empty.open("", err), "empty path must fail");
-    MP_CHECK(!err.empty(), "failure must explain itself");
-
-    err.clear();
-    mp::SampleHandle enc;
-    MP_CHECK(!enc.open("pipe.hbw", err),
-             "encrypted sample must be refused (ADR-003)");
-    MP_CHECK(err.find("encrypted") != std::string::npos,
-             "error must mention encryption");
-
-    err.clear();
-    mp::SampleHandle wav;
-    MP_CHECK(wav.open("pipe.wav", err), "plain WAV path accepted (M2 wires real mmap)");
-    MP_CHECK(err.empty(), "no error on plain WAV");
-    MP_CHECK(wav.isOpen(), "handle open after successful path validation");
-
-    err.clear();
-    mp::SampleHandle wv;
-    MP_CHECK(wv.open("pipe.wv", err),
-             "WavPack path accepted (ADR-011: HW-compatibility must)");
-    MP_CHECK(err.empty(), "no error on WavPack");
-    MP_CHECK(wv.isOpen(), "handle open for WavPack");
-
-    err.clear();
-    mp::SampleHandle other;
-    MP_CHECK(!other.open("pipe.flac", err),
-             "non-WAV/WavPack refused in v1 (ADR-011)");
-    MP_CHECK(!err.empty(), "refusal must explain itself");
-  }
-};
 #endif
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -8613,6 +9701,95 @@ class AudioRecorderTest final : public mp::test::Test {
     MP_CHECK(mag > 0.4f && mag <= 1.0f,
              "holding the signal, not silence");
 
+    dir.deleteRecursively();
+  }
+};
+
+// #1128: a recording held clicks the organ never played. The writer thread
+// had 0.68 s of room; when the disk or the scheduler held it up for longer,
+// the block in hand was dropped without a word, and the file jumped. Here the
+// writer's thread is held for a few seconds, the way a slow disk holds it,
+// while the audio keeps coming: every frame has to reach the file. Past the
+// room, what is lost is counted, so the file plus the count is always what
+// was handed over.
+class AudioRecorderStallTest final : public mp::test::Test {
+ public:
+  AudioRecorderStallTest()
+      : Test("functional.audio.recorder-rides-a-stall", Category::Functional) {}
+
+  // Sleeps once on the writer's thread, and says when it has begun.
+  struct Stall final : juce::TimeSliceClient {
+    int ms;
+    juce::WaitableEvent begun;
+    bool done = false;
+    explicit Stall(int m) : ms(m) {}
+    int useTimeSlice() override {
+      if (done) return 1000;
+      done = true;
+      begun.signal();
+      juce::Thread::sleep(ms);
+      return 1000;
+    }
+  };
+
+  static int64_t take(const juce::File& wav, int seconds, int stallMs, int64_t& lost) {
+    constexpr double kRate = 48000.0;
+    constexpr int kBlock = 480;
+    juce::AudioBuffer<float> buf(2, kBlock);
+    double phase = 0.0;
+    int64_t handed = 0;
+    {
+      mp::AudioRecorder rec;
+      if (!rec.start(wav, kRate, 2)) return -1;
+      Stall stall(stallMs);
+      rec.writerThread().addTimeSliceClient(&stall);
+      rec.writerThread().notify();
+      if (!stall.begun.wait(5000)) return -1;
+      for (int b = 0; b < seconds * 100; ++b) {
+        for (int i = 0; i < kBlock; ++i) {
+          const float s = 0.5f * static_cast<float>(std::sin(phase));
+          phase += 2.0 * juce::MathConstants<double>::pi * 440.0 / kRate;
+          buf.setSample(0, i, s);
+          buf.setSample(1, i, s);
+        }
+        rec.write(buf);
+        handed += kBlock;
+      }
+      rec.stop();
+      rec.writerThread().removeTimeSliceClient(&stall);
+      lost = rec.framesLost();
+    }
+    return handed;
+  }
+
+  static int64_t lengthOf(const juce::File& wav) {
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(fm.createReaderFor(wav));
+    return reader != nullptr ? reader->lengthInSamples : -1;
+  }
+
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                         .getChildFile("mp_rec_stall_test");
+    dir.createDirectory();
+    const auto wav = dir.getChildFile("take.wav");
+
+    int64_t lost = -1;
+    const int64_t handed = take(wav, 3, 3000, lost);
+    const int64_t got = lengthOf(wav);
+    MP_CHECK(got == handed,
+             "three seconds played while the writer is held all reach the file (" +
+                 std::to_string(got) + " of " + std::to_string(handed) + " frames)");
+    MP_CHECK(lost == 0, "and none is counted lost");
+
+    const int64_t handed2 = take(wav, 20, 3000, lost);
+    const int64_t got2 = lengthOf(wav);
+    MP_CHECK(got2 >= 0 && got2 + lost == handed2,
+             "past the room, the file and the frames counted lost add up to what was handed over (" +
+                 std::to_string(got2) + " + " + std::to_string(lost) + " of " +
+                 std::to_string(handed2) + ")");
+    MP_CHECK(lost > 0, "and twenty seconds against a held writer do lose some, counted");
     dir.deleteRecursively();
   }
 };
@@ -9433,7 +10610,8 @@ class VoiceSimdPerfTest final : public mp::test::Test {
 public:
   VoiceSimdPerfTest() : Test("perf.voice.polyphony-simd", Category::Perf) {}
 
-  static double realtime(mp::simd::Isa isa, voicetest::Fixture& fx, int voices) {
+  static double realtime(mp::simd::Isa isa, voicetest::Fixture& fx, int voices,
+                         double loopFadeMs = 0.0) {
     constexpr double kRate = 48000.0;
     constexpr int kBlock = 256, kBlocks = 400;
     mp::VoiceEngine eng;
@@ -9447,6 +10625,7 @@ public:
       st.velocity = 64 + (i % 60);
       st.ratio = 1.0 + 0.0005 * (i % 97);
       st.gain = 0.02f;
+      st.loopCrossfadeMs = loopFadeMs;
       eng.startVoice(st, static_cast<uint64_t>(i + 1));
     }
     std::vector<float> l(kBlock), r(kBlock);
@@ -9483,6 +10662,20 @@ public:
                     on / off);
         MP_CHECK(off > 0.0 && on > 0.0, "both ways rendered");
       }
+    }
+
+    // A loop's fade on every pass: 80 ms, which is what a compact definition
+    // means by writing none, over a bass loop and two treble loops.
+    if (units.empty()) return;
+    for (const int loopFrames : {48000, 4800, 2400}) {
+      voicetest::Fixture fx;
+      fx.attack = voicetest::makeTone(440.0, 48000.0, 4000 + loopFrames, 2);
+      fx.attack.loopStart = 4000;
+      const double hard = realtime(mp::simd::detect(), fx, 512);
+      const double faded = realtime(mp::simd::detect(), fx, 512, 80.0);
+      std::printf("        512 voices, %5d frame loop: %.1fx realtime hard, %.1fx with a fade (%.2fx)\n",
+                  loopFrames, hard, faded, faded / hard);
+      MP_CHECK(hard > 0.0 && faded > 0.0, "both ways rendered");
     }
   }
 };
@@ -9957,6 +11150,22 @@ public:
       MP_CHECK(std::abs(r.hz - want) < 1e-6, "harmonic 48 is six times 8 foot");
     }
 
+    // A note of 0 is the format's "no note": both spellings of a row write it,
+    // and read as a pitch it puts the sample at 8 Hz.
+    {
+      mp::SamplePitchInputs in;
+      in.methodCode = 1;
+      in.normalMidiNote = 0;
+      in.fileName = "R/069-A.wav";
+      const auto r = mp::resolveSamplePitch(in, a4);
+      MP_CHECK(r.route == mp::PitchRoute::Filename, "a note of 0 is no note: the name is next");
+      MP_CHECK(std::abs(r.hz - 440.0) < 1e-6, "and the name gives the pitch");
+      in.methodCode = 3;
+      in.fileName = "";
+      MP_CHECK(mp::resolveSamplePitch(in, a4).route == mp::PitchRoute::Unresolved,
+               "code 3 with a note of 0 has nothing to go on");
+    }
+
     // Code 0 says apply nothing, and codes 2 and 5 are tremulant waveforms.
     // All three must resolve to "no pitch", which the caller plays as it is --
     // NOT fall through to a neighbouring field.
@@ -10116,6 +11325,8 @@ public:
                  "<c>X</c><b>1</b></_General></ObjectList>"
                  "<ObjectList ObjectType=\"Sample\">"
                  "<o><a>7</a><c>R/036-c.wav</c><d>4</d><g>261.3</g></o>"
+                 "<o><a>8</a><c>R/037-c.wav</c></o>"
+                 "<o><a>9</a><c>R/038-d.wav</c><d>3</d><e>4</e><f>62</f></o>"
                  "</ObjectList></Hauptwerk>",
                  "a.Organ_Hauptwerk_xml", o, m2, d2),
              "the compact spelling must load too");
@@ -10123,6 +11334,14 @@ public:
     MP_CHECK(it2 != m2.samples.end(), "the compact sample row is registered");
     MP_CHECK(it2->second.pitchMethodCode == 4, "short code d is the method");
     MP_CHECK(std::abs(it2->second.pitchHz - 261.3) < 1e-9, "short code g is the Hz");
+    const auto bare = m2.samples.find(8);
+    MP_CHECK(bare != m2.samples.end() && bare->second.pitchMethodCode == 1 &&
+                 bare->second.midiNote == 0 && bare->second.rankBasePitch64ftHarmonicNum == 0,
+             "a compact row with no pitch fields says the pitch is in the file");
+    const auto full = m2.samples.find(9);
+    MP_CHECK(full != m2.samples.end() && full->second.pitchMethodCode == 3 &&
+                 full->second.midiNote == 62 && full->second.rankBasePitch64ftHarmonicNum == 4,
+             "the written pitch fields are kept");
   }
 };
 
@@ -10187,6 +11406,65 @@ public:
     claimOn(1, 2, 7);   // console 7 takes channel 1
     MP_CHECK(named.keyboardBindings().size() == 1,
              "any-console and a named console cannot share a channel");
+  }
+};
+
+// The saved MIDI map reads as a table: each kind of line has a heading that
+// names its fields, one name per field (#565, where a send line did not match
+// the binding heading above it). The headings are comments, so the file
+// still reads back to the same text.
+class MidiMapHeadingsTest final : public mp::test::Test {
+public:
+  MidiMapHeadingsTest() : Test("functional.midi.map-file-headings", Category::Functional) {}
+  void run() override {
+    mp::MidiMap map;
+    MP_CHECK(map.fromText("cc 1 11 control 1 0 0\n"
+                          "manual 2 1 36 96 0 1 127 0 0 0 any\n"
+                          "send switch 5 cc 1 20 0 127\n"
+                          "shortcut switch 5 1 F5\n"),
+             "a map with one line of each kind parses");
+    const std::string text = map.toText();
+
+    std::istringstream in(text);
+    std::string line, heading;
+    int rows = 0;
+    while (std::getline(in, line)) {
+      if (line.rfind("# <", 0) == 0 || line.rfind("# manual ", 0) == 0 ||
+          line.rfind("# send ", 0) == 0 || line.rfind("# shortcut ", 0) == 0) {
+        heading = line.substr(2);
+        continue;
+      }
+      if (line.empty() || line[0] == '#') continue;
+      ++rows;
+      std::istringstream fl(line);
+      std::vector<std::string> fields;
+      for (std::string f; fl >> f;) fields.push_back(f);
+      // Each <name> in a heading is one field, and one inside [ ] may be left
+      // out. A heading that starts with a word names its lines' tag, itself a
+      // field; the binding heading has none.
+      const bool tagged = !heading.empty() && heading[0] != '<';
+      size_t required = tagged ? 1 : 0, optional = 0;
+      int depth = 0;
+      for (char c : heading) {
+        if (c == '[') ++depth;
+        if (c == ']') --depth;
+        if (c == '<') (depth > 0 ? optional : required) += 1;
+      }
+      const std::string tag = tagged ? heading.substr(0, heading.find(' ')) : std::string();
+      MP_CHECK(!heading.empty() && !fields.empty() &&
+                   (tagged ? fields[0] == tag
+                           : fields[0] != "manual" && fields[0] != "send" && fields[0] != "shortcut"),
+               "line \"" + line + "\" sits under the heading of its own kind");
+      MP_CHECK(fields.size() >= required && fields.size() <= required + optional,
+               "line \"" + line + "\" has " + std::to_string(fields.size()) +
+                   " fields, its heading names " + std::to_string(required) + " to " +
+                   std::to_string(required + optional));
+    }
+    MP_CHECK(rows == 4, "four lines written, got " + std::to_string(rows));
+
+    mp::MidiMap again;
+    MP_CHECK(again.fromText(text) && again.toText() == text,
+             "the headed file reads back to the same text");
   }
 };
 
@@ -10344,6 +11622,71 @@ public:
              "the defaults are Hauptwerk's own");
   }
 };
+
+// A label on the set's other console layouts (#817): each layout gives its own
+// position and box, and may give its own text and style. A layout that gives
+// nothing leaves the label as the primary layout draws it.
+class DisplayTextLayoutsTest final : public mp::test::Test {
+public:
+  DisplayTextLayoutsTest()
+    : Test("functional.display.text-layouts", Category::Functional) {}
+  void run() override {
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(
+                 "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                 "<ObjectList ObjectType=\"_General\"><_General>"
+                 "<Identification_UniqueOrganID>1</Identification_UniqueOrganID>"
+                 "</_General></ObjectList>"
+                 "<ObjectList ObjectType=\"DisplayPage\">"
+                 "<DisplayPage><PageID>1</PageID><Name>Console</Name></DisplayPage>"
+                 "</ObjectList>"
+                 "<ObjectList ObjectType=\"TextInstance\">"
+                 // Long form: layout 1 moves the label and renames it.
+                 "<TextInstance><TextInstanceID>7</TextInstanceID>"
+                 "<Text>Bourdon 8</Text><TextStyleID>5</TextStyleID>"
+                 "<DisplayPageID>1</DisplayPageID>"
+                 "<XPosPixels>40</XPosPixels><YPosPixels>60</YPosPixels>"
+                 "<AlternateScreenLayout1_Text>Bdn 8</AlternateScreenLayout1_Text>"
+                 "<AlternateScreenLayout1_XPosPixels>400</AlternateScreenLayout1_XPosPixels>"
+                 "<AlternateScreenLayout1_YPosPixels>30</AlternateScreenLayout1_YPosPixels>"
+                 "</TextInstance></ObjectList>"
+                 // Compact form: layout 2 gives a style and a box, layout 3 a position.
+                 "<ObjectList ObjectType=\"TextInstance\">"
+                 "<o><a>8</a><d>Flute 4</d><e>1</e><f>10</f><g>20</g><c>5</c>"
+                 "<u>6</u><v>100</v><w>200</w><x>80</x><y>24</y>"
+                 "<b1>11</b1><c1>22</c1></o></ObjectList>"
+                 "</Hauptwerk>",
+                 "a.Organ_Hauptwerk_xml", o, m, d),
+             "an organ with labels on other layouts loads");
+
+    const auto page = m.displayPages.find(1);
+    MP_CHECK(page != m.displayPages.end() && page->second.texts.size() == 2, "both labels reach the page");
+    if (page == m.displayPages.end() || page->second.texts.size() != 2) return;
+    const auto& bourdon = page->second.texts[0];
+    MP_CHECK(bourdon.textFor(0) == "Bourdon 8" && bourdon.xFor(0) == 40 && bourdon.yFor(0) == 60,
+             "the primary layout keeps the primary text and place");
+    MP_CHECK(bourdon.hasLayout(1) && bourdon.textFor(1) == "Bdn 8" && bourdon.xFor(1) == 400 &&
+                 bourdon.yFor(1) == 30,
+             "layout 1 has its own text and place");
+    MP_CHECK(bourdon.styleFor(1) == 5, "a layout that names no style keeps the primary one");
+    MP_CHECK(!bourdon.hasLayout(2) && bourdon.textFor(2) == "Bourdon 8" && bourdon.xFor(2) == 40,
+             "a layout that gives nothing draws the label as the primary one does");
+
+    const auto& flute = page->second.texts[1];
+    MP_CHECK(flute.textFor(0) == "Flute 4" && flute.xFor(0) == 10 && flute.styleFor(0) == 5,
+             "the compact row reads its primary fields");
+    MP_CHECK(flute.hasLayout(2) && flute.styleFor(2) == 6 && flute.xFor(2) == 100 &&
+                 flute.yFor(2) == 200 && flute.boxWidthFor(2) == 80 && flute.boxHeightFor(2) == 24,
+             "compact layout 2: style, place and box");
+    MP_CHECK(flute.textFor(2) == "Flute 4", "a layout with no text of its own keeps the primary text");
+    MP_CHECK(flute.hasLayout(3) && flute.xFor(3) == 11 && flute.yFor(3) == 22,
+             "compact layout 3: place");
+  }
+};
+static DisplayTextLayoutsTest g_displayTextLayouts;
 
 class DisplayEmptyTest final : public mp::test::Test {
 public:
@@ -10801,6 +12144,80 @@ public:
 };
 static ReleaseDefaultLimitTest g_releaseDefaultLimit;
 
+// Rows chosen by a control are bands by ceiling. St. Maximin lists the two
+// tunings of a pipe in either order, so the first row that fits would miss the
+// low band on a pipe that lists the default first. A layer with no control
+// keeps file order.
+class ControlBandsTest final : public mp::test::Test {
+public:
+  ControlBandsTest() : Test("functional.matrix.control-bands", Category::Functional) {}
+  void run() override {
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    const std::string odf =
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+        "<ObjectList ObjectType=\"Rank\"><o><a>1</a><b>Mixture</b></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01\"><o><a>10</a><b>1</b><c>60</c></o>"
+        "<o><a>11</a><b>1</b><c>61</c></o></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">"
+        "<o><a>20</a><b>10</b><e>14</e><f>15</f></o>"
+        "<Pipe_SoundEngine01_Layer><LayerID>21</LayerID><PipeID>11</PipeID>"
+        "<Main_AttackSelCriteria_ContinuousControlID>16</Main_AttackSelCriteria_ContinuousControlID>"
+        "<Main_ReleaseSelCriteria_ContinuousControlID>17</Main_ReleaseSelCriteria_ContinuousControlID>"
+        "</Pipe_SoundEngine01_Layer></ObjectList></Hauptwerk>";
+    MP_CHECK(l.loadFromXmlString(odf, "c.Organ_Hauptwerk_xml", o, m, d), "the definition loads");
+    const auto& pipes = m.ranks[1].pipes;
+    MP_CHECK(pipes.size() == 2 && pipes[0].layers.size() == 1 && pipes[1].layers.size() == 1,
+             "both pipes keep their layer");
+    MP_CHECK(pipes[0].layers[0].attackSelectControlId == 14 &&
+                 pipes[0].layers[0].releaseSelectControlId == 15,
+             "a compact layer names its controls in e and f");
+    MP_CHECK(pipes[1].layers[0].attackSelectControlId == 16 &&
+                 pipes[1].layers[0].releaseSelectControlId == 17,
+             "a long layer names them in full");
+
+    mp::PipeLayer tuning;
+    tuning.attacks.resize(2);
+    tuning.attacks[1].ctsHigh = 50;
+    const auto attackAt = [](const mp::PipeLayer& layer, int value) {
+      return mp::selectAttack(layer, mp::NoteStrike{64, 1000, value});
+    };
+    MP_CHECK(attackAt(tuning, 126) == 0, "above the band sounds the default row");
+    MP_CHECK(attackAt(tuning, 1) == 1, "inside it sounds the low row, though listed second");
+    MP_CHECK(attackAt(tuning, 50) == 1, "a ceiling is inclusive");
+
+    mp::PipeLayer takes;
+    takes.attacks.resize(3);
+    takes.attacks[1].ctsHigh = 43;
+    takes.attacks[2].ctsHigh = 85;
+    MP_CHECK(attackAt(takes, 20) == 1 && attackAt(takes, 60) == 2 && attackAt(takes, 100) == 0,
+             "three takes, one for each band, as Nowa Ruda writes its noises");
+
+    mp::PipeLayer plain;
+    plain.attacks.resize(2);
+    MP_CHECK(mp::selectAttack(plain, mp::NoteStrike{}) == 0,
+             "with no control the first row that fits sounds");
+
+    mp::PipeLayer releases;
+    releases.releases.resize(2);
+    releases.releases[1].ctsHigh = 64;
+    mp::NoteRelease up;
+    up.ctsValue = 100;
+    MP_CHECK(mp::selectRelease(releases, up) == 0, "a release above the band takes the default");
+    up.ctsValue = 30;
+    MP_CHECK(mp::selectRelease(releases, up) == 1, "and inside it the low row");
+    releases.releases[0].holdTimeMsHigh = 300;
+    up.holdTimeMs = 100;
+    MP_CHECK(mp::selectRelease(releases, up) == 0, "the tighter hold time still comes first");
+    up.holdTimeMs = 500;
+    MP_CHECK(mp::selectRelease(releases, up) == 1, "and a long note leaves it behind");
+  }
+};
+static ControlBandsTest g_controlBands;
+
 class MatrixCoverageQueryTest final : public mp::test::Test {
 public:
   MatrixCoverageQueryTest()
@@ -10853,6 +12270,7 @@ static DisplayEmptyTest g_displayEmpty;
 static DisplayTextTest g_displayText;
 static MidiChannelExclusiveTest g_midiChannelExclusive;
 static MidiMapRepairTest g_midiMapRepair;
+static MidiMapHeadingsTest g_midiMapHeadings;
 static BasePitchZeroTest g_basePitchZero;
 static SamplePitchRouteTest g_samplePitchRoute;
 static SampleFileNameNoteTest g_sampleFileNameNote;
@@ -11065,6 +12483,149 @@ public:
   }
 };
 
+// The view of every pipe of a rank (#849): a drag draws a straight stroke
+// across the columns, and every pipe it passes takes its place on the line.
+class VoicingPipeStrokeTest final : public mp::test::Test {
+public:
+  VoicingPipeStrokeTest() : Test("functional.voicing.pipe-stroke", Category::Functional) {}
+
+  void run() override {
+    const std::vector<mp::Id> pipes{301, 302, 303, 304, 305};
+    mp::VoicingSet v;
+    mp::PipeVoicing tuned;
+    tuned.tuningCents = 4.0f;
+    v.setPipe(302, tuned);
+
+    // From the first pipe at -4 dB to the last at 0: the three between are
+    // on the line, though the mouse only reported the ends.
+    mp::drawPipeStroke(v, pipes, 0, -4.0f, 4, 0.0f, mp::VoicingField::Level);
+    MP_CHECK(v.pipe(301).gainDb == -4.0f && v.pipe(302).gainDb == -3.0f && v.pipe(303).gainDb == -2.0f &&
+                 v.pipe(304).gainDb == -1.0f,
+             "every pipe the stroke passes takes its place on the line");
+    MP_CHECK(v.pipes().count(305) == 0, "a pipe drawn to 0 stays unvoiced");
+    MP_CHECK(v.pipe(302).tuningCents == 4.0f, "the level drawn leaves the pipe's tuning alone");
+
+    // Right to left, as a drag back across the rank goes.
+    mp::drawPipeStroke(v, pipes, 3, 10.0f, 1, 0.0f, mp::VoicingField::Tuning);
+    MP_CHECK(v.pipe(304).tuningCents == 10.0f && v.pipe(303).tuningCents == 5.0f && v.pipe(302).tuningCents == 0.0f,
+             "a stroke drawn leftwards fills the same way");
+    MP_CHECK(v.pipe(301).tuningCents == 0.0f && v.pipe(305).tuningCents == 0.0f,
+             "the pipes beyond its ends are left as they were");
+    MP_CHECK(v.pipe(304).gainDb == -1.0f, "and the tuning drawn leaves the level alone");
+
+    // Tenths, the steps the sliders show.
+    mp::drawPipeStroke(v, pipes, 0, 0.0f, 2, 1.0f, mp::VoicingField::Level);
+    MP_CHECK(v.pipe(302).gainDb == 0.5f, "a value between lands on a tenth");
+    mp::drawPipeStroke(v, pipes, 0, 0.0f, 2, 0.22f, mp::VoicingField::Level);
+    MP_CHECK(std::abs(v.pipe(302).gainDb - 0.1f) < 1e-6f && std::abs(v.pipe(303).gainDb - 0.2f) < 1e-6f,
+             "a place between lands on its nearest tenth");
+
+    // One pipe, and the ends past the rank, as a drag off its edge reports.
+    mp::drawPipeStroke(v, pipes, 9, -2.0f, 9, -2.0f, mp::VoicingField::Level);
+    MP_CHECK(v.pipe(305).gainDb == -2.0f, "a place past the last pipe is the last pipe");
+    mp::drawPipeStroke(v, {}, 0, 1.0f, 3, 1.0f, mp::VoicingField::Level);
+    MP_CHECK(true, "a rank with no pipes takes no stroke");
+  }
+};
+
+// What a voicing change reaches (#848): a stop's, a division's or a chest's
+// ranks, and in them the whole rank, one pipe, or one side of the chest.
+class VoicingSelectionTest final : public mp::test::Test {
+public:
+  VoicingSelectionTest() : Test("functional.voicing.selection", Category::Functional) {}
+
+  void run() override {
+    mp::OrganModel m;
+    // Two ranks of four pipes, C to D#, on two chests; a third rank on the
+    // second chest alone.
+    for (const mp::Id r : {201, 202, 203}) {
+      mp::Rank rank;
+      rank.rankId = r;
+      for (int k = 0; k < 4; ++k) {
+        mp::Pipe p;
+        p.pipeId = r * 10 + k;
+        p.midiNote = 36 + k;
+        p.windSourceCompartmentId = r == 201 ? 1 : 2;
+        rank.pipes.push_back(p);
+      }
+      m.ranks[r] = rank;
+    }
+    m.wind[1].name = "Hoofdwerk";
+    m.wind[2].name = "Rugwerk";
+    m.divisions[801].name = "G";
+    m.divisions[802].name = "P";
+    auto stop = [&](mp::Id id, mp::Id division, std::vector<mp::Id> ranks) {
+      mp::Stop s;
+      s.stopId = id;
+      s.divisionId = division;
+      for (const mp::Id r : ranks) {
+        mp::StopRankEntry e;
+        e.rankId = r;
+        s.ranks.push_back(e);
+      }
+      m.stops[id] = s;
+    };
+    stop(901, 801, {202, 201, 202});
+    stop(902, 801, {203});
+    stop(903, 802, {999});
+
+    MP_CHECK((mp::ranksOfStop(m, 901) == std::vector<mp::Id>{202, 201}),
+             "a stop's ranks in its own order, each once");
+    MP_CHECK(mp::ranksOfStop(m, 903).empty(), "a rank the organ does not have is left out");
+    MP_CHECK((mp::ranksOfDivision(m, 801) == std::vector<mp::Id>{201, 202, 203}), "a division's ranks by id");
+    const auto chests = mp::windchestRanks(m);
+    MP_CHECK(chests.size() == 2 && (chests.at("Hoofdwerk") == std::vector<mp::Id>{201}) &&
+                 (chests.at("Rugwerk") == std::vector<mp::Id>{202, 203}),
+             "the chests by the compartments the pipes draw from");
+
+    mp::VoicingTarget t;
+    t.ranks = {201, 202};
+    t.scope = mp::VoicingScope::CSide;
+    MP_CHECK((mp::pipesOf(m, t) == std::vector<std::pair<mp::Id, mp::Id>>{{201, 2010}, {201, 2012}, {202, 2020}, {202, 2022}}),
+             "the C side is C and D of each rank");
+    t.scope = mp::VoicingScope::CSharpSide;
+    MP_CHECK(mp::pipesOf(m, t).size() == 4 && mp::pipesOf(m, t).front().second == 2011, "the C# side the others");
+    t.scope = mp::VoicingScope::Pipe;
+    t.note = 38;
+    MP_CHECK((mp::pipesOf(m, t) == std::vector<std::pair<mp::Id, mp::Id>>{{201, 2012}, {202, 2022}}),
+             "one pipe is the pipe at that note of each rank");
+
+    // A level for both ranks leaves their different tunings alone.
+    mp::VoicingSet v;
+    mp::PipeVoicing tuned;
+    tuned.tuningCents = 5.0f;
+    v.setRank(202, tuned);
+    t.scope = mp::VoicingScope::Rank;
+    mp::PipeVoicing level;
+    level.gainDb = -2.0f;
+    mp::setVoicing(v, m, t, level, mp::kVoicingLevel);
+    MP_CHECK(v.rank(201).gainDb == -2.0f && v.rank(202).gainDb == -2.0f, "every rank takes the level");
+    MP_CHECK(v.rank(201).tuningCents == 0.0f && v.rank(202).tuningCents == 5.0f, "and keeps its own tuning");
+    MP_CHECK(mp::shownVoicing(v, m, t).gainDb == -2.0f, "the sliders show the first rank");
+
+    // One side: every pipe on it, its level and its shelves (#1188); no pan.
+    t.scope = mp::VoicingScope::CSharpSide;
+    mp::PipeVoicing side;
+    side.gainDb = 1.5f;
+    side.brightnessDb = 6.0f;
+    side.balance = 0.5f;
+    mp::setVoicing(v, m, t, side, mp::kVoicingLevel | mp::kVoicingBrightness | mp::kVoicingPan);
+    MP_CHECK(v.pipe(2011).gainDb == 1.5f && v.pipe(2023).gainDb == 1.5f, "the C# pipes take the level");
+    MP_CHECK(v.pipe(2011).brightnessDb == 6.0f, "and a treble shelf of their own");
+    MP_CHECK(v.pipe(2011).balance == 0.0f, "a pipe takes no pan of its own");
+    MP_CHECK(v.pipes().count(2010) == 0 && v.pipes().count(2030) == 0, "the C pipes and the rank not chosen stay");
+
+    // A step keeps the group's shape.
+    MP_CHECK(mp::stepVoicing(v, m, t, mp::VoicingField::Level, -0.5f, 12.0f), "a step is taken");
+    MP_CHECK(v.pipe(2011).gainDb == 1.0f, "each pipe moves from where it stands");
+    t.scope = mp::VoicingScope::Rank;
+    MP_CHECK(mp::stepVoicing(v, m, t, mp::VoicingField::Tuning, 1.0f, 50.0f), "a step on the ranks");
+    MP_CHECK(v.rank(201).tuningCents == 1.0f && v.rank(202).tuningCents == 6.0f, "each rank from its own tuning");
+    t.ranks.clear();
+    MP_CHECK(!mp::stepVoicing(v, m, t, mp::VoicingField::Level, 0.5f, 12.0f), "nothing chosen takes no step");
+  }
+};
+
 // Favourites. A slot number is something a thumb piston can be mapped to; a
 // path is not. So the numbering is the feature, and the tests are about the
 // numbering holding still.
@@ -11107,6 +12668,31 @@ public:
     bank.set(9, {"A different name", "D:/organs/Cracow/y.xml"});
     MP_CHECK(bank.slotOf("D:/organs/Cracow/y.xml") == 5,
              "a duplicate target still resolves to the FIRST slot holding it");
+
+    // --- dragged into place, and sorted by use (#843) -------------------------
+    mp::FavouriteBank order;
+    order.set(1, {"a", "ta"});
+    order.set(3, {"b", "tb"});
+    order.set(9, {"c", "tc"});
+    MP_CHECK(order.moveToPlace(1, 2) && order.at(1).name == "b" && order.at(3).name == "c" && order.at(9).name == "a",
+             "dragged to the end, the first goes last and the others close up");
+    MP_CHECK(order.at(2).empty() && order.count() == 3, "and the gaps stay where they are");
+    MP_CHECK(order.moveToPlace(9, 0) && order.at(1).name == "a" && order.at(3).name == "b",
+             "dragged to the top, it comes back");
+    MP_CHECK(!order.moveToPlace(1, 0) && !order.moveToPlace(2, 0), "its own place or an empty slot moves nothing");
+    MP_CHECK(order.moveToPlace(3, 99) && order.at(9).name == "b", "a place past the end is the end");
+    order.markUsed("tc", 100);
+    order.markUsed("ta", 200);
+    order.markUsed("ta", 300);
+    order.markUsed("not here", 400);
+    MP_CHECK(order.ordered(mp::FavouriteSort::LastUsed) == std::vector<int>({1, 3, 9}),
+             "last used shows the latest first");
+    order.markUsed("tc", 500);
+    order.markUsed("tc", 600);
+    MP_CHECK(order.ordered(mp::FavouriteSort::LastUsed).front() == 3, "and follows a later opening");
+    MP_CHECK(order.ordered(mp::FavouriteSort::MostUsed).front() == 3 && order.at(3).uses == 3,
+             "most used counts the openings");
+    MP_CHECK(order.ordered(mp::FavouriteSort::Slot) == order.used(), "slot order is the slots");
 
     // --- full ---------------------------------------------------------------
     mp::FavouriteBank full;
@@ -11481,6 +13067,7 @@ public:
 static DetectTypeTest g_detect;
 static LoaderRejectsUnknownTest g_rejectUnknown;
 static LoaderToleranceTest g_tolerance;
+static LoaderExclusiveGroupsTest g_exclusiveGroups;
 static LoaderEmptyTableTest g_emptyTable;
 static LoaderUnreadFieldsTest g_unreadFields;
 static PalletSwitchTest g_palletSwitch;
@@ -11519,6 +13106,20 @@ public:
   }
 };
 static SmallPageScaleTest g_smallPageScale;
+
+// A text style's vertical alignment: 1 top, 2 bottom, 3 middle. A style that
+// writes 3 hung its text from the top of the box.
+class TextVerticalCodesTest final : public mp::test::Test {
+public:
+  TextVerticalCodesTest() : Test("functional.ui.text-vertical-codes", Category::Functional) {}
+  void run() override {
+    MP_CHECK(mp::ui::ConsoleView::textInMiddle(3), "3 is the middle");
+    MP_CHECK(mp::ui::ConsoleView::textInMiddle(0), "a style that writes none sits in the middle");
+    MP_CHECK(!mp::ui::ConsoleView::textInMiddle(1), "1 is the top");
+    MP_CHECK(!mp::ui::ConsoleView::textInMiddle(2), "2 is the bottom");
+  }
+};
+static TextVerticalCodesTest g_textVerticalCodes;
 static RecordConsoleTest g_recordConsole;
 static PlaybackStopReleasesTest g_playbackStopReleases;
 
@@ -11574,6 +13175,7 @@ static StartupSafetyTest g_startupSafety;
 static MidiQueueThreadsTest g_midiQueueThreads;
 static PlayerControlTest g_playerControl;
 static CoupledInputTest g_coupledInput;
+static CoupledReedsTest g_coupledReeds;
 static IrRateTest g_irRate;
 static RoomLevelTest g_roomLevel;
 #endif
@@ -11620,6 +13222,7 @@ static VoiceReleaseCrossfadeTest g_voiceReleaseCrossfade;
 static VoiceReleasePhaseAlignTest g_voiceReleasePhaseAlign;
 static VoiceEngineStealingTest g_voiceStealing;
 
+#ifdef MP_TEST_HAS_AUDIO
 // A larger polyphony is built when it is chosen (#320): the player who raised
 // it and played on heard the old pool, with no word that a reload was due.
 class PolyphonyAppliesAtOnceTest final : public mp::test::Test {
@@ -11644,6 +13247,7 @@ public:
   }
 };
 static PolyphonyAppliesAtOnceTest g_polyphonyAtOnce;
+#endif  // MP_TEST_HAS_AUDIO
 static VoiceRetriggerTest g_voiceRetrigger;
 static LoopCrossfadeTest g_loopCrossfade;
 static DetuningTest g_detuning;
@@ -11783,10 +13387,281 @@ public:
   }
 };
 static ExtremeCouplersTest g_extremeCouplers;
+
+// The player's bass and melody couplers (#722): program couplers that pass
+// only the lowest or the highest key held on the manual played, for an
+// organ whose definition has none.
+// The bass coupler's range (#1242): the lowest key held passes it only at
+// or below the chosen key; above it, a melody has no pedal.
+class BassRangeTest final : public mp::test::Test {
+public:
+  BassRangeTest() : Test("functional.control.bass-coupler-range", Category::Functional) {}
+  void run() override {
+    using M = mp::CouplerMatrix;
+    MP_CHECK(M::extremeOf(48, 48, 67, 0) == M::kLowestHeld, "whole keyboard: the lowest key is the bass");
+    MP_CHECK(M::extremeOf(48, 48, 67, 54) == M::kLowestHeld, "C3 held, range to F#3: the bass");
+    MP_CHECK(M::extremeOf(60, 60, 72, 54) == 0, "C4 the lowest held, range to F#3: no bass");
+    MP_CHECK(M::extremeOf(72, 60, 72, 54) == M::kHighestHeld, "the melody coupler is not limited");
+    MP_CHECK(M::extremeOf(54, 54, 54, 54) == (M::kLowestHeld | M::kHighestHeld), "the top key itself passes it");
+    mp::MasterpieceProcessor proc;
+    proc.setBassCouplerTop(55);
+    MP_CHECK(proc.bassCouplerTop() == 55, "the range is kept: " + std::to_string(proc.bassCouplerTop()));
+    proc.setBassCouplerTop(200);
+    MP_CHECK(proc.bassCouplerTop() == 127, "and held to a MIDI note");
+  }
+};
+static BassRangeTest g_bassRange;
+
+class ProgramExtremeCouplersTest final : public mp::test::Test {
+public:
+  ProgramExtremeCouplersTest()
+      : Test("functional.control.program-bass-melody-couplers", Category::Functional) {}
+  void run() override {
+    auto m = CouplerGraphTest::organ();
+    m.keyActions.push_back(CouplerGraphTest::edge(2, 1, /*condition*/ 500));  // Great to Pedal, not drawn
+    mp::CouplerMatrix flow;
+    flow.reset(m);
+    MP_CHECK(!flow.hasExtremeActions(), "the organ itself has none");
+    using M = mp::CouplerMatrix;
+    // Bass Pedal to Great, and Melody Swell to Great.
+    flow.setProgramCouplers({{700, 2, 1, 0, M::kLowestHeld}, {701, 2, 3, 0, M::kHighestHeld}});
+    MP_CHECK(flow.hasExtremeActions(), "the program's bass and melody couplers need the held keys");
+
+    const std::unordered_set<mp::Id> drawn{700, 701};
+    mp::KeyFlowScratch scratch;
+    auto reached = [&](int extreme, const std::unordered_set<mp::Id>& engaged) {
+      std::vector<mp::ExpandedNote> out;
+      flow.expandInto(2, 60, 1.0f, engaged, scratch, out, extreme);
+      return out;
+    };
+    auto middle = reached(0, drawn);
+    MP_CHECK(middle.size() == 1 && CouplerGraphTest::reaches(middle, 2, 60),
+             "a key in the middle of a chord plays the Great only");
+    auto bottom = reached(M::kLowestHeld, drawn);
+    MP_CHECK(CouplerGraphTest::reaches(bottom, 1, 60) && !CouplerGraphTest::reaches(bottom, 3, 60),
+             "the lowest key sounds the Pedal, and not the Swell");
+    auto top = reached(M::kHighestHeld, drawn);
+    MP_CHECK(CouplerGraphTest::reaches(top, 3, 60) && !CouplerGraphTest::reaches(top, 1, 60),
+             "the highest key sounds the Swell, and not the Pedal");
+    auto alone = reached(M::kLowestHeld | M::kHighestHeld, drawn);
+    MP_CHECK(CouplerGraphTest::reaches(alone, 1, 60) && CouplerGraphTest::reaches(alone, 3, 60),
+             "a key held alone is both");
+    MP_CHECK(reached(M::kLowestHeld | M::kHighestHeld, {}).size() == 1,
+             "neither acts while it is not drawn");
+
+    flow.setProgramCouplers({{702, 2, 3, 0, 0}});
+    MP_CHECK(!flow.hasExtremeActions(), "plain program couplers alone are not charged for the held keys");
+  }
+};
+static ProgramExtremeCouplersTest g_programExtremeCouplers;
 static DefaultKeyboardTest g_defaultKeyboard;
 static KeyboardBindingTest g_keyboardBinding;
 static LcdPanelTest g_lcdPanels;
 static MidiMapTest g_midiMap;
+
+// A switch's off and on values (#922): a console button that sends 1 for off
+// and 2 for on, and one that sends 127 for off and 0 for on.
+class MidiSwitchValuesTest final : public mp::test::Test {
+public:
+  MidiSwitchValuesTest() : Test("functional.midi.switch-on-off-values", Category::Functional) {}
+
+  void run() override {
+    mp::MidiMap map;
+    mp::MidiBinding small;
+    small.source = {mp::MidiSourceKind::ControlChange, 1, 20};
+    small.targetKind = mp::MidiTargetKind::Switch;
+    small.targetId = 5;
+    small.trigger = mp::MidiTrigger::Momentary;
+    small.latching = false;
+    small.lowValue = 1;
+    small.highValue = 2;
+    map.bind(small);
+    MP_CHECK(map.actionFor(small.source, 2).engage, "2 is on");
+    MP_CHECK(!map.actionFor(small.source, 1).engage, "1 is off");
+
+    mp::MidiBinding reversed = small;
+    reversed.source.number = 21;
+    reversed.targetId = 6;
+    reversed.lowValue = 127;
+    reversed.highValue = 0;
+    map.bind(reversed);
+    MP_CHECK(map.actionFor(reversed.source, 0).engage, "0 is on when on is the lower value");
+    MP_CHECK(!map.actionFor(reversed.source, 127).engage, "127 is off when off is the higher value");
+
+    mp::MidiBinding plain = small;
+    plain.source.number = 22;
+    plain.targetId = 7;
+    plain.lowValue = 0;
+    plain.highValue = 127;
+    map.bind(plain);
+    MP_CHECK(map.actionFor(plain.source, 64).engage && !map.actionFor(plain.source, 63).engage,
+             "the whole range still presses from half-way");
+
+    // The values are kept with the mapping.
+    mp::MidiMap back;
+    back.fromText(map.toText());
+    const auto rows = back.bindingsFor(mp::MidiTargetKind::Switch, 6);
+    MP_CHECK(rows.size() == 1 && rows.front()->lowValue == 127 && rows.front()->highValue == 0,
+             "the reversed pair survives saving");
+  }
+};
+static MidiSwitchValuesTest g_midiSwitchValues;
+// A stop's or a piston's debounce time (#926): a press that bounces within it
+// counts once, a press after it counts, and a held switch's release is never
+// dropped.
+class MidiEventDebounceTest final : public mp::test::Test {
+public:
+  MidiEventDebounceTest() : Test("functional.midi.event-debounce", Category::Functional) {}
+
+  void run() override {
+    mp::MidiMap map;
+    mp::MidiBinding tab;
+    tab.source = {mp::MidiSourceKind::Note, 1, 40};
+    tab.targetKind = mp::MidiTargetKind::Switch;
+    tab.targetId = 5;
+    tab.debounceMs = 30;
+    map.bind(tab);
+    MP_CHECK(map.actionFor(tab.source, 100, 1000.0).engage, "the first press draws the stop");
+    MP_CHECK(!map.actionFor(tab.source, 0, 1005.0).valid(), "its release does nothing, as for any toggle");
+    MP_CHECK(!map.actionFor(tab.source, 100, 1010.0).valid(), "a bounce 10 ms later is dropped");
+    const auto later = map.actionFor(tab.source, 100, 1100.0);
+    MP_CHECK(later.valid() && !later.engage, "a press 100 ms later cancels it");
+    MP_CHECK(map.actionFor(tab.source, 100, 1200.0).engage, "and the next draws it again");
+
+    mp::MidiBinding piston;
+    piston.source = {mp::MidiSourceKind::Note, 1, 41};
+    piston.targetKind = mp::MidiTargetKind::Switch;
+    piston.targetId = 6;
+    piston.trigger = mp::MidiTrigger::Momentary;
+    piston.latching = false;
+    piston.debounceMs = 30;
+    map.bind(piston);
+    MP_CHECK(map.actionFor(piston.source, 100, 2000.0).engage, "a held switch comes on");
+    const auto off = map.actionFor(piston.source, 0, 2005.0);
+    MP_CHECK(off.valid() && !off.engage, "and its quick release is kept");
+
+    mp::MidiBinding plain = tab;
+    plain.source.number = 42;
+    plain.targetId = 7;
+    plain.debounceMs = 0;
+    map.bind(plain);
+    MP_CHECK(map.actionFor(plain.source, 100, 3000.0).engage &&
+                 !map.actionFor(plain.source, 100, 3001.0).engage,
+             "without a debounce time every press counts");
+
+    mp::MidiMap back;
+    back.fromText(map.toText());
+    const auto rows = back.bindingsFor(mp::MidiTargetKind::Switch, 5);
+    MP_CHECK(rows.size() == 1 && rows.front()->debounceMs == 30, "the time survives saving");
+    const auto none = back.bindingsFor(mp::MidiTargetKind::Switch, 7);
+    MP_CHECK(none.size() == 1 && none.front()->debounceMs == 0, "and a row without one stays without");
+    MP_CHECK(map.toText().find(" | debounce=30") != std::string::npos, "written as a named option");
+  }
+};
+static MidiEventDebounceTest g_midiEventDebounce;
+
+// Switches worked by one value of a controller (#923): a console that sends
+// controller 20 with a value per tab.
+class MidiExactValuesTest final : public mp::test::Test {
+public:
+  MidiExactValuesTest() : Test("functional.midi.switch-one-value", Category::Functional) {}
+
+  static mp::MidiBinding tab(mp::Id id, int on) {
+    mp::MidiBinding b;
+    b.source = {mp::MidiSourceKind::ControlChange, 1, 20};
+    b.targetKind = mp::MidiTargetKind::Switch;
+    b.targetId = id;
+    b.exactValues = true;
+    b.lowValue = 0;
+    b.highValue = on;
+    return b;
+  }
+
+  void run() override {
+    mp::MidiMap map;
+    for (int v = 1; v <= 3; ++v) map.bind(tab(static_cast<mp::Id>(10 + v), v));
+    const mp::MidiSource cc20{mp::MidiSourceKind::ControlChange, 1, 20};
+
+    // Which switches a message engages: its own binding, then the others.
+    auto engaged = [&](int value) {
+      std::vector<mp::Id> out;
+      const auto a = map.actionFor(cc20, value);
+      if (a.valid() && !a.idle && a.engage) out.push_back(a.targetId);
+      if (a.alsoDrives != nullptr)
+        for (const auto& b : *a.alsoDrives) {
+          const auto more = map.switchAction(b, value);
+          if (more.valid() && more.engage) out.push_back(more.targetId);
+        }
+      return out;
+    };
+    MP_CHECK(engaged(2) == std::vector<mp::Id>{12}, "value 2 draws the second tab alone");
+    MP_CHECK(engaged(3) == std::vector<mp::Id>{13}, "value 3 draws the third alone");
+    MP_CHECK(engaged(7).empty(), "a value no tab has draws nothing");
+
+    // A held switch at exact values: on at one value, off at another.
+    mp::MidiMap held;
+    auto b = tab(20, 5);
+    b.lowValue = 6;
+    b.trigger = mp::MidiTrigger::Momentary;
+    b.latching = false;
+    held.bind(b);
+    MP_CHECK(held.actionFor(cc20, 5).engage, "5 draws it");
+    const auto off = held.actionFor(cc20, 6);
+    MP_CHECK(off.valid() && !off.engage, "6 cancels it");
+    MP_CHECK(!held.actionFor(cc20, 64).valid(), "64 is not its value, though it is past half-way");
+
+    mp::MidiMap back;
+    back.fromText(map.toText());
+    const auto rows = back.bindingsFor(mp::MidiTargetKind::Switch, 12);
+    MP_CHECK(rows.size() == 1 && rows.front()->exactValues && rows.front()->highValue == 2,
+             "a one-value row survives saving");
+  }
+};
+static MidiExactValuesTest g_midiExactValues;
+
+// Switches carried by the bits of one controller (#924).
+class MidiControllerBitsTest final : public mp::test::Test {
+public:
+  MidiControllerBitsTest() : Test("functional.midi.controller-bitfield", Category::Functional) {}
+
+  void run() override {
+    mp::MidiMap map;
+    const mp::MidiSource cc30{mp::MidiSourceKind::ControlChange, 2, 30};
+    for (int bit = 0; bit < 3; ++bit) {
+      mp::MidiBinding b;
+      b.source = cc30;
+      b.targetKind = mp::MidiTargetKind::Switch;
+      b.targetId = static_cast<mp::Id>(40 + bit);
+      b.bit = bit;
+      map.bind(b);
+    }
+    // Each switch and whether the message leaves it drawn.
+    auto states = [&](int value) {
+      std::vector<std::pair<mp::Id, bool>> out;
+      const auto a = map.actionFor(cc30, value);
+      if (a.valid() && !a.idle) out.push_back({a.targetId, a.engage});
+      if (a.alsoDrives != nullptr)
+        for (const auto& b : *a.alsoDrives) {
+          const auto more = map.switchAction(b, value);
+          if (more.valid()) out.push_back({more.targetId, more.engage});
+        }
+      std::sort(out.begin(), out.end());
+      return out;
+    };
+    using S = std::vector<std::pair<mp::Id, bool>>;
+    MP_CHECK(states(0b101) == S({{40, true}, {41, false}, {42, true}}), "5 draws the first and third");
+    MP_CHECK(states(0b010) == S({{40, false}, {41, true}, {42, false}}), "2 draws the second alone");
+    MP_CHECK(states(0) == S({{40, false}, {41, false}, {42, false}}), "0 cancels all three");
+
+    mp::MidiMap back;
+    back.fromText(map.toText());
+    const auto rows = back.bindingsFor(mp::MidiTargetKind::Switch, 42);
+    MP_CHECK(rows.size() == 1 && rows.front()->bit == 2, "the bit survives saving");
+    const auto plain = back.bindingsFor(mp::MidiTargetKind::Switch, 40);
+    MP_CHECK(plain.size() == 1 && plain.front()->bit == 0, "bit 0 too");
+  }
+};
+static MidiControllerBitsTest g_midiControllerBits;
 
 // One expression pedal for two swell boxes, and a shoe that only sends
 // 55..127 still closing its box (#90).
@@ -11919,18 +13794,19 @@ static TemperamentLibraryTest g_tempLibrary;
 static AudioOutTrimTest g_audioOutTrim;
 static MixerRoutingTest g_mixerRouting;
 static VoicingTest g_voicingSet;
+static VoicingPipeStrokeTest g_voicingPipeStroke;
+static VoicingSelectionTest g_voicingSelection;
 static FavouritesTest g_favourites;
 static RegistrationTest g_registration;
 static MixBusRenderTest g_mixBusRender;
 static FixturePipeworkTest g_fixturePipework;
 static MissingGeneralTest g_missingGeneral;
 #ifdef MP_TEST_HAS_SAMPLER
-static DiskTierClassifyTest g_diskTier;
 static RingFromDiskTest g_ringFromDisk;
-static SampleHandleTest g_sampleHandle;
 #endif
 #ifdef MP_TEST_HAS_AUDIO
 static AudioRecorderTest g_audioRecorder;
+static AudioRecorderStallTest g_audioRecorderStall;
 static MasterGainPersistenceTest g_masterGainPersistence;
 #endif
 #ifdef MP_TEST_HAS_DSP
@@ -12412,7 +14288,19 @@ public:
                    std::to_string(b->numFrames) + " frames)");
       float early = 0.0f, last = std::abs(b->sample(b->numFrames - 1, 0));
       for (int64_t f = 0; f < b->numFrames / 2; ++f) early = std::max(early, std::abs(b->sample(f, 0)));
-      MP_CHECK(early > 0.4f && last < 1.0e-3f, "it plays as recorded, then fades to silence at its end");
+      MP_CHECK(early > 0.4f && last < 1.0e-3f, "it starts as recorded and fades to silence at its end");
+      // The fade runs the whole length, a straight line in gain (#1149): the
+      // 0.5 tone is near 0.25 halfway, and near 0.375 a quarter in.
+      auto peakAround = [&](double at) {
+        const int64_t mid = static_cast<int64_t>(at * static_cast<double>(b->numFrames));
+        float p = 0.0f;
+        for (int64_t f = mid - 120; f < mid + 120; ++f) p = std::max(p, std::abs(b->sample(f, 0)));
+        return p;
+      };
+      const float half = peakAround(0.5), quarter = peakAround(0.25);
+      MP_CHECK(half > 0.22f && half < 0.28f && quarter > 0.34f && quarter < 0.41f,
+               "kept to " + std::to_string(ms) + " ms, it fades from its start: " + std::to_string(quarter) +
+                   " a quarter in, " + std::to_string(half) + " halfway");
     }
     root.deleteRecursively();
 
@@ -12545,8 +14433,289 @@ static ReleaseChoiceTest g_releaseChoice;
 static MemoryDefaultsTest g_memoryDefaults;
 static OpenTailPoolTest g_openTailPool;
 #endif
+// A GrandOrgue swell box moves its level evenly in amplitude between
+// AmpMinimumLevel and full (GOEnclosure::GetAttenuation), and its sets are
+// voiced to that. Measured on a box loaded from a GrandOrgue file (#774).
+class GrandOrgueSwellLawTest final : public mp::test::Test {
+public:
+  GrandOrgueSwellLawTest()
+    : Test("functional.dsp.grandorgue-swell-law", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / "mp_go_swell_law_4c1e";
+    fs::create_directories(dir, ec);
+    const fs::path file = dir / "swell.organ";
+    {
+      std::ofstream f(file, std::ios::binary);
+      f << "[Organ]\r\nChurchName=Swell\r\nHasPedals=N\r\n"
+           "NumberOfManuals=1\r\nNumberOfEnclosures=1\r\nNumberOfWindchestGroups=1\r\n"
+           "[Enclosure001]\r\nName=Swell\r\nAmpMinimumLevel=20\r\n"
+           "[WindchestGroup001]\r\nName=Main\r\nNumberOfEnclosures=1\r\nEnclosure001=1\r\n"
+           "[Manual001]\r\nName=Swell\r\nNumberOfLogicalKeys=2\r\n"
+           "FirstAccessibleKeyMIDINoteNumber=60\r\nNumberOfAccessibleKeys=2\r\nNumberOfStops=1\r\n"
+           "Stop001=1\r\n"
+           "[Stop001]\r\nName=Gedackt 8\r\nNumberOfLogicalPipes=2\r\nNumberOfAccessiblePipes=2\r\n"
+           "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=1\r\n"
+           "Pipe001=G\\060.wav\r\nPipe002=G\\061.wav\r\n";
+    }
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.load(file.string(), o, m, d), "the GrandOrgue file loads");
+    fs::remove_all(dir, ec);
+    MP_CHECK(m.enclosures.size() == 1, "one swell box");
+    if (m.enclosures.size() != 1) return;
+    const mp::Enclosure& e = m.enclosures.begin()->second;
+    MP_CHECK(e.linearAmplitude, "a GrandOrgue box follows GrandOrgue's law");
+
+    mp::EngineSwitch full;
+    const double open = EnclosureResponseTest::rmsAt(440.0, 1.0, e, full);
+    for (const int shoe : {0, 32, 64, 96}) {
+      const double want = 0.2 + 0.8 * shoe / 127.0;
+      const double got = EnclosureResponseTest::rmsAt(440.0, shoe / 127.0, e, full) / open;
+      MP_CHECK(std::fabs(got - want) < 0.01,
+               "shoe " + std::to_string(shoe) + ": " + std::to_string(got * 100.0) +
+                   " % of open, GrandOrgue gives " + std::to_string(want * 100.0) + " %");
+    }
+
+    // A box from the other format keeps its law, evenly in dB.
+    mp::Enclosure hw = e;
+    hw.linearAmplitude = false;
+    const double half = EnclosureResponseTest::rmsAt(440.0, 0.5, hw, full) / open;
+    MP_CHECK(std::fabs(20.0 * std::log10(half) - 0.5 * e.closedAttnDb) < 0.1,
+             "a box of the other format moves evenly in dB");
+  }
+};
+// A GrandOrgue set's tremulant pitch and swell filter, chosen per organ
+// (#833). Off, the set loads as GrandOrgue plays it: the tremulant moves the
+// level only and the box the level only. On, each tremulated pipe swings in
+// pitch in proportion to its level swing, and a closed box darkens the
+// treble while its level law stays GrandOrgue's.
+class GrandOrgueTremulantPitchSwellToneTest final : public mp::test::Test {
+public:
+  GrandOrgueTremulantPitchSwellToneTest()
+    : Test("functional.odf.grandorgue-tremulant-pitch-swell-tone", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const fs::path dir = fs::temp_directory_path(ec) / "mp_go_trem_swell_8d2a";
+    fs::create_directories(dir, ec);
+    const fs::path file = dir / "effects.organ";
+    {
+      std::ofstream f(file, std::ios::binary);
+      f << "[Organ]\r\nChurchName=Effects\r\nHasPedals=N\r\n"
+           "NumberOfManuals=1\r\nNumberOfEnclosures=1\r\nNumberOfTremulants=2\r\n"
+           "NumberOfWindchestGroups=2\r\n"
+           "[Enclosure001]\r\nName=Swell\r\nAmpMinimumLevel=20\r\n"
+           "[Tremulant001]\r\nName=Trem\r\nPeriod=200\r\nAmpModDepth=15\r\n"
+           "[Tremulant002]\r\nName=Gentle\r\nPeriod=200\r\nAmpModDepth=6\r\n"
+           "[WindchestGroup001]\r\nName=Swell\r\nNumberOfEnclosures=1\r\nEnclosure001=1\r\n"
+           "NumberOfTremulants=1\r\nTremulant001=1\r\n"
+           "[WindchestGroup002]\r\nName=Choir\r\nNumberOfTremulants=1\r\nTremulant001=2\r\n"
+           "[Manual001]\r\nName=Swell\r\nNumberOfLogicalKeys=2\r\n"
+           "FirstAccessibleKeyMIDINoteNumber=60\r\nNumberOfAccessibleKeys=2\r\nNumberOfStops=2\r\n"
+           "Stop001=1\r\nStop002=2\r\n"
+           "[Stop001]\r\nName=Gedackt 8\r\nNumberOfLogicalPipes=2\r\nNumberOfAccessiblePipes=2\r\n"
+           "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=1\r\n"
+           "Pipe001=G\\060.wav\r\nPipe002=G\\061.wav\r\n"
+           "[Stop002]\r\nName=Flute 4\r\nNumberOfLogicalPipes=2\r\nNumberOfAccessiblePipes=2\r\n"
+           "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=2\r\n"
+           "Pipe001=F\\072.wav\r\nPipe002=F\\073.wav\r\n";
+    }
+    mp::OdfLoader l;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options off;
+    mp::OrganModel plain;
+    MP_CHECK(l.load(file.string(), off, plain, d), "the GrandOrgue file loads");
+    mp::OdfLoader::Options on;
+    on.grandOrgueTremulantPitch = true;
+    on.grandOrgueSwellFilter = true;
+    mp::OrganModel shaped;
+    mp::OdfDiagnostics d2;
+    MP_CHECK(l.load(file.string(), on, shaped, d2), "the GrandOrgue file loads with both options");
+    fs::remove_all(dir, ec);
+    MP_CHECK(plain.tremulantPipes.size() == 4 && shaped.tremulantPipes.size() == 4,
+             "four tremulated pipes either way");
+    MP_CHECK(plain.enclosures.size() == 1 && shaped.enclosures.size() == 1, "one swell box either way");
+    if (plain.tremulantPipes.size() != 4 || shaped.enclosures.size() != 1 || plain.enclosures.size() != 1)
+      return;
+
+    for (const auto& [pipe, mod] : plain.tremulantPipes)
+      MP_CHECK(mod.pitchDepthPct == 0.0, "off: pipe " + std::to_string(pipe) + " swings in level only");
+    // Each stop's pipes, by their tremulant's depth: 15% is the recorded
+    // waveform's own swing, 6% is 40 % of it.
+    for (const auto& [pipe, mod] : shaped.tremulantPipes) {
+      const auto& trem = shaped.tremulants.at(mod.tremulantId);
+      const double want = trem.name == "Gentle" ? 40.0 : 100.0;
+      MP_CHECK(std::fabs(mod.pitchDepthPct - want) < 1e-6,
+               "on: " + trem.name + " pipe swings " + std::to_string(mod.pitchDepthPct) +
+                   " % of the waveform's pitch, want " + std::to_string(want));
+      MP_CHECK(mod.ampDepthDb == plain.tremulantPipes.at(pipe).ampDepthDb,
+               "on: the level swing stays the definition's");
+    }
+
+    const mp::Enclosure& a = plain.enclosures.begin()->second;
+    const mp::Enclosure& b = shaped.enclosures.begin()->second;
+    MP_CHECK(a.closedShelfDb == 0.0, "off: the box moves the level only");
+    MP_CHECK(b.closedShelfDb == 12.0 && b.closedMaxHz == 1000.0 && b.closedMinHz == 5500.0,
+             "on: the closed box shades 12 dB from 1 kHz to 5.5 kHz");
+    MP_CHECK(b.closedAttnDb == a.closedAttnDb && b.linearAmplitude,
+             "on: the level law stays GrandOrgue's");
+
+    // Measured through the box: closed, the treble falls further than the
+    // level alone takes it; open, nothing changes.
+    mp::EngineSwitch full;
+    const auto drop = [&full](const mp::Enclosure& e, double hz) {
+      return 20.0 * std::log10(EnclosureResponseTest::rmsAt(hz, 0.0, e, full) /
+                               EnclosureResponseTest::rmsAt(hz, 1.0, e, full));
+    };
+    const double levelOnly = drop(a, 4000.0);
+    const double shaded = drop(b, 4000.0);
+    MP_CHECK(shaded < levelOnly - 6.0,
+             "closed, 4 kHz falls " + std::to_string(-shaded) + " dB with the filter, " +
+                 std::to_string(-levelOnly) + " dB without");
+    const double openA = EnclosureResponseTest::rmsAt(4000.0, 1.0, a, full);
+    const double openB = EnclosureResponseTest::rmsAt(4000.0, 1.0, b, full);
+    MP_CHECK(std::fabs(20.0 * std::log10(openB / openA)) < 0.5,
+             "open, the filter leaves 4 kHz within 0.5 dB");
+  }
+};
+
 static DspFastPathTest g_dspFastPath;
 static EnclosureResponseTest g_encResponse;
+static GrandOrgueSwellLawTest g_grandOrgueSwellLaw;
+#ifdef MP_TEST_HAS_AUDIO
+// A GrandOrgue windchest group under two enclosures: a division's level and
+// a master level, as Alessandria's Sample set settings has one per
+// perspective. GrandOrgue multiplies them. Masterpiece kept the first box
+// and dropped the second, so the masters did nothing (#1214). A pipe under
+// one box sounds exactly as before.
+class StackedEnclosuresTest final : public mp::test::Test {
+public:
+  StackedEnclosuresTest() : Test("functional.dsp.stacked-enclosures", Category::Functional) {}
+
+  static double levelDb(mp::MasterpieceProcessor& proc, int channel, int note) {
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer on, off, none;
+    on.addEvent(juce::MidiMessage::noteOn(channel, note, 0.8f), 0);
+    off.addEvent(juce::MidiMessage::noteOff(channel, note), 0);
+    buf.clear();
+    proc.processBlock(buf, on);
+    double sum = 0.0;
+    long n = 0;
+    // Half a second for the shades' smoothing to settle, then a second measured.
+    for (int b = 0; b < 300; ++b) {
+      buf.clear();
+      proc.processBlock(buf, none);
+      if (b < 100) continue;
+      for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < 256; ++i) {
+          const double s = buf.getSample(c, i);
+          sum += s * s;
+          ++n;
+        }
+    }
+    buf.clear();
+    proc.processBlock(buf, off);
+    for (int b = 0; b < 400; ++b) {
+      buf.clear();
+      proc.processBlock(buf, none);
+    }
+    return 10.0 * std::log10(sum / std::max(1L, n) + 1e-30);
+  }
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-stacked-enclosures");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    // Two pipes a stop: GrandOrgue takes a stop of one pipe for an effect.
+    for (const char* name : {"060", "061", "062", "063"})
+      SampleLibraryTest::writeWav(dir.getChildFile("G").getChildFile(juce::String(name) + ".wav"), 48000, 1, 48000.0,
+                                  0, 48000);
+    const auto organ = dir.getChildFile("stacked.organ");
+    organ.replaceWithText(
+        "[Organ]\r\nChurchName=Stacked\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfEnclosures=3\r\n"
+        "NumberOfWindchestGroups=2\r\nNumberOfTremulants=0\r\nNumberOfGenerals=0\r\n"
+        "[Enclosure001]\r\nName=Division\r\nAmpMinimumLevel=1\r\n"
+        "[Enclosure002]\r\nName=Master\r\nAmpMinimumLevel=1\r\n"
+        "[Enclosure003]\r\nName=Swell\r\nAmpMinimumLevel=1\r\n"
+        "[WindchestGroup001]\r\nName=Stacked\r\nNumberOfEnclosures=2\r\nEnclosure001=1\r\nEnclosure002=2\r\n"
+        "NumberOfTremulants=0\r\n"
+        "[WindchestGroup002]\r\nName=Alone\r\nNumberOfEnclosures=1\r\nEnclosure001=3\r\nNumberOfTremulants=0\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=4\r\nFirstAccessibleKeyMIDINoteNumber=60\r\n"
+        "NumberOfAccessibleKeys=4\r\nNumberOfStops=2\r\nStop001=1\r\nStop002=2\r\n"
+        "[Stop001]\r\nName=Stacked\r\nNumberOfLogicalPipes=2\r\nNumberOfAccessiblePipes=2\r\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=1\r\nPipe001=G\\060.wav\r\nPipe002=G\\061.wav\r\n"
+        "[Stop002]\r\nName=Alone\r\nNumberOfLogicalPipes=2\r\nNumberOfAccessiblePipes=2\r\n"
+        "FirstAccessiblePipeLogicalKeyNumber=3\r\nWindchestGroup=2\r\nPipe001=G\\062.wav\r\nPipe002=G\\063.wav\r\n");
+
+    mp::MasterpieceProcessor proc;
+    proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+    proc.prepareToPlay(48000.0, 256);
+    const auto r = proc.loadOrgan(organ, 0, false);
+    MP_CHECK(r.ok && r.samples.loaded == 4, "the organ loads with its four pipes (" + std::to_string(r.samples.loaded) + ")");
+    const auto& m = proc.organModel();
+    MP_CHECK(m.pipeExtraEnclosures.size() == 2, "the stacked stop's two pipes stand in a second box, got " +
+                                                    std::to_string(m.pipeExtraEnclosures.size()));
+
+    mp::Id stacked = 0, alone = 0;
+    for (const auto& s : proc.stopList()) {
+      if (s.name == "Stacked") stacked = s.stopId;
+      if (s.name == "Alone") alone = s.stopId;
+    }
+    MP_CHECK(stacked != 0 && alone != 0, "both stops are there");
+    const int channel = proc.playableKeyboards().empty() ? 1 : proc.channelForKeyboard(proc.playableKeyboards().front());
+    // The GrandOrgue import gives box n the control 700 + n.
+    auto boxes = [&](int division, int master, int swell) {
+      proc.setControlValue(701, division);
+      proc.setControlValue(702, master);
+      proc.setControlValue(703, swell);
+    };
+    auto stackedAt = [&](int division, int master) {
+      boxes(division, master, 127);
+      proc.setStopEngaged(alone, false);
+      proc.setStopEngaged(stacked, true);
+      return levelDb(proc, channel, 60);
+    };
+    auto aloneAt = [&](int division, int master, int swell) {
+      boxes(division, master, swell);
+      proc.setStopEngaged(stacked, false);
+      proc.setStopEngaged(alone, true);
+      return levelDb(proc, channel, 62);
+    };
+    // GrandOrgue's law: the level moves evenly in amplitude, from 1 % shut.
+    auto law = [](int v) { return 20.0 * std::log10(0.01 + 0.99 * v / 127.0); };
+    auto near = [](double got, double want, double tol) { return std::fabs(got - want) < tol; };
+
+    const double open = stackedAt(127, 127);
+    MP_CHECK(open > -60.0, "the stacked pipe sounds: " + std::to_string(open) + " dB");
+    for (const int v : {96, 64, 32, 0}) {
+      const double master = stackedAt(127, v) - open;
+      MP_CHECK(near(master, law(v), 0.5), "the master at " + std::to_string(v) + ": " + std::to_string(master) +
+                                              " dB, GrandOrgue " + std::to_string(law(v)));
+      const double division = stackedAt(v, 127) - open;
+      MP_CHECK(near(division, law(v), 0.5), "the division at " + std::to_string(v) + ": " +
+                                                std::to_string(division) + " dB, GrandOrgue " +
+                                                std::to_string(law(v)));
+    }
+    const double both = stackedAt(64, 64) - open;
+    MP_CHECK(near(both, 2.0 * law(64), 0.7), "both at 64 multiply: " + std::to_string(both) + " dB, GrandOrgue " +
+                                                 std::to_string(2.0 * law(64)));
+
+    // The pipe under one box: the others leave it alone, its own still works.
+    const double aloneOpen = aloneAt(127, 127, 127);
+    MP_CHECK(aloneOpen > -60.0, "the other pipe sounds");
+    MP_CHECK(near(aloneAt(0, 0, 127), aloneOpen, 0.1), "the stacked boxes do not touch the other pipe");
+    MP_CHECK(near(aloneAt(127, 127, 0) - aloneOpen, law(0), 0.5), "its own box still shuts it");
+    dir.deleteRecursively();
+  }
+};
+static StackedEnclosuresTest g_stackedEnclosures;
+#endif
+static GrandOrgueTremulantPitchSwellToneTest g_grandOrgueTremulantPitchSwellTone;
 static EnclosureModulationTest g_encModulation;
 static TremulantRampTest g_tremRamp;
 #endif
@@ -12722,6 +14891,290 @@ public:
   }
 };
 static GrandOrgueImportTest g_grandOrgueImport;
+// #865: a player's MIDI settings from GrandOrgue's settings file for the same
+// organ. Each section names the object of the .organ file it belongs to; the
+// events with a binding here are taken, the others counted and left out, and
+// objects the file does not name keep their own bindings.
+class GrandOrgueMidiImportTest final : public mp::test::Test {
+public:
+  GrandOrgueMidiImportTest() : Test("functional.midi.grandorgue-import", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\nNumberOfEnclosures=1\n"
+        "NumberOfWindchestGroups=1\nNumberOfRanks=1\nNumberOfGenerals=2\n"
+        "[Enclosure001]\nName=Swell\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\n"
+        "WindchestGroup=1\nPipe001=P8.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=1\nNumberOfStops=2\nStop001=1\nStop002=2\n"
+        "[Stop001]\nName=Principal 8\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=1\n"
+        "[Stop002]\nName=Octave 4\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=1\n"
+        "[General001]\nName=Tutti\nNumberOfStops=1\nStopManual001=1\nStopNumber001=1\n"
+        "[General002]\nName=Piano\nNumberOfStops=0\n";
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, "conversion failed: " + rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "test.organ", o, m, d), "converted definition must load");
+    MP_CHECK(m.grandOrgueObjects.count("stop001") && m.grandOrgueObjects.count("manual001") &&
+                 m.grandOrgueObjects.count("enclosure001") && m.grandOrgueObjects.count("general002"),
+             "the import records the object each section became");
+    const mp::Id principal = m.grandOrgueObjects.at("stop001").id;
+    const mp::Id octave = m.grandOrgueObjects.at("stop002").id;
+    const mp::Id great = m.grandOrgueObjects.at("manual001").id;
+    const mp::Id swell = m.grandOrgueObjects.at("enclosure001").id;
+    const mp::Id piano = m.grandOrgueObjects.at("general002").id;
+
+    mp::MidiMap map;
+    map.devices().claim("Arduino Leonardo");
+    // A binding the file replaces, and one it leaves alone.
+    mp::MidiBinding old;
+    old.source = {mp::MidiSourceKind::Note, 1, 60, 0};
+    old.targetKind = mp::MidiTargetKind::Switch;
+    old.targetId = principal;
+    map.bind(old);
+    mp::MidiBinding kept;
+    kept.source = {mp::MidiSourceKind::Note, 1, 61, 0};
+    kept.targetKind = mp::MidiTargetKind::Switch;
+    kept.targetId = octave;
+    map.bind(kept);
+
+    // As GrandOrgue writes it: a byte-order mark, sorted keys, CR LF.
+    const std::string cmb =
+        "\xEF\xBB\xBF[Enclosure001]\r\nMIDIChannel001=1\r\nMIDIDevice001=Somewhere Else 20:0\r\n"
+        "MIDIEventType001=ControlChange\r\nMIDIKey001=7\r\nMIDILowerLimit001=127\r\n"
+        "MIDIUpperLimit001=0\r\nNumberOfMIDIEvents=1\r\n"
+        "[General002]\r\nMIDIChannel001=3\r\nMIDIEventType001=ProgramChange\r\nMIDIKey001=5\r\n"
+        "NumberOfMIDIEvents=1\r\n"
+        "[Manual001]\r\nMIDIChannel001=2\r\nMIDIDevice001=Origin61 CA3DC798:0\r\n"
+        "MIDIEventType001=Note\r\nMIDIKeyShift001=-12\r\nMIDILowerKey001=36\r\n"
+        "MIDILowerLimit001=1\r\nMIDIUpperKey001=96\r\nMIDIUpperLimit001=127\r\nNumberOfMIDIEvents=1\r\n"
+        "[Organ]\r\nChurchName=Test\r\n"
+        "[Stop001]\r\nMIDIChannel001=2\r\nMIDIChannel002=2\r\nMIDIChannel003=2\r\n"
+        "MIDIDevice001=winmm: Arduino Leonardo\r\nMIDIEventType001=Note\r\nMIDIEventType002=Note\r\n"
+        "MIDIEventType003=ControlChangeFixed\r\nMIDIKey001=90\r\nMIDIKey002=90\r\nMIDIKey003=20\r\n"
+        "MIDILowerLimit001=0\r\nMIDILowerLimit002=127\r\nMIDIUpperLimit001=1\r\nMIDIUpperLimit002=1\r\n"
+        "MIDISendChannel001=2\r\nMIDISendEventType001=Note\r\nMIDISendHighValue001=127\r\n"
+        "MIDISendKey001=90\r\nMIDISendLowValue001=0\r\nNumberOfMIDIEvents=3\r\n"
+        "NumberOfMIDISendEvents=1\r\nShortcutKey=65\r\n"
+        "[Stop099]\r\nMIDIEventType001=Note\r\nMIDIKey001=1\r\nNumberOfMIDIEvents=1\r\n";
+    const mp::GrandOrgueMidiReport r = mp::importGrandOrgueMidi(cmb, m, map);
+    MP_CHECK(r.ok && r.organName == "Test", "a GrandOrgue settings file, saved for Test");
+    MP_CHECK(r.bindings == 5 && r.keyboards == 1 && r.sends == 1,
+             "five events, one manual and one send taken: " + std::to_string(r.bindings) + " " +
+                 std::to_string(r.keyboards) + " " + std::to_string(r.sends));
+    MP_CHECK(r.leftOut == 0, "the reversed note and the one-value controller are taken too: " +
+                                 std::to_string(r.leftOut));
+    MP_CHECK(r.otherObjects == 1, "a section this organ does not have is counted");
+    MP_CHECK(r.shortcuts == 1, "a computer key shortcut is taken");
+    const auto keys = map.shortcutsForKey("A");
+    MP_CHECK(keys.size() == 1 && keys[0].targetKind == mp::MidiTargetKind::Switch && keys[0].targetId == principal,
+             "key A works the Principal");
+    MP_CHECK(r.anyDevice == 2, "two devices not known here are taken as any console");
+
+    // The stop follows note 90 on channel 2 from the Arduino, held as GrandOrgue holds it.
+    const int arduino = map.devices().lookup("Arduino Leonardo");
+    MP_CHECK(arduino != 0, "the known device is found");
+    const mp::MidiAction on = map.actionFor({mp::MidiSourceKind::Note, 2, 90, arduino}, 100);
+    MP_CHECK(on.valid() && on.targetId == principal && on.engage, "note 90 draws the stop");
+    const mp::MidiAction off = map.actionFor({mp::MidiSourceKind::Note, 2, 90, arduino}, 0);
+    MP_CHECK(off.valid() && !off.engage, "its release puts the stop in");
+    MP_CHECK(!map.actionFor({mp::MidiSourceKind::Note, 1, 60, 0}, 100).valid(),
+             "the stop's old binding is replaced");
+    MP_CHECK(map.actionFor({mp::MidiSourceKind::Note, 1, 61, 0}, 100).targetId == octave,
+             "a stop the file does not name keeps its binding");
+    const auto sends = map.sendsFor(mp::MidiTargetKind::Switch, principal);
+    MP_CHECK(sends.size() == 1 && sends[0].kind == mp::MidiSourceKind::Note && sends[0].channel == 2 &&
+                 sends[0].number == 90 && sends[0].high == 127 && sends[0].low == 0,
+             "its lamp is note 90 on channel 2");
+
+    // The swell, reversed: controller 7 at 0 is open.
+    const mp::MidiAction shoe = map.actionFor({mp::MidiSourceKind::ControlChange, 1, 7, 0}, 0);
+    MP_CHECK(shoe.valid() && shoe.kind == mp::MidiTargetKind::ContinuousControl && shoe.targetId == swell &&
+                 shoe.value == 127,
+             "controller 7 at 0 opens the swell");
+    // GrandOrgue counts programs from 1.
+    const mp::MidiAction pc = map.actionFor({mp::MidiSourceKind::ProgramChange, 3, 4, 0}, 127);
+    MP_CHECK(pc.valid() && pc.targetId == piano, "program 5 in GrandOrgue is program change 4");
+
+    MP_CHECK(map.keyboardBindings().size() == 1, "one manual binding");
+    const auto& k = map.keyboardBindings()[0];
+    MP_CHECK(k.keyboardId == great && k.channel == 2 && k.deviceId == 0 && k.lowKey == 36 &&
+                 k.highKey == 96 && k.transpose == -12,
+             "the Great on channel 2, keys 36 to 96, an octave down");
+
+    // Not a settings file.
+    mp::MidiMap untouched;
+    MP_CHECK(!mp::importGrandOrgueMidi("[Organ]\nChurchName=Test\n", m, untouched).ok,
+             "a file with no MIDI events is not taken");
+  }
+};
+static GrandOrgueMidiImportTest g_grandOrgueMidiImport;
+
+// A console that GrandOrgue drives by program changes in banks and by NRPN,
+// with GrandOrgue's own panel learned too (#1012): every event comes over.
+class GrandOrgueMidiPanelImportTest final : public mp::test::Test {
+public:
+  GrandOrgueMidiPanelImportTest() : Test("functional.midi.grandorgue-import-panel", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\nNumberOfEnclosures=1\n"
+        "NumberOfWindchestGroups=1\nNumberOfRanks=1\n"
+        "[Enclosure001]\nName=Swell\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\n"
+        "WindchestGroup=1\nPipe001=P8.wav\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=1\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=1\nNumberOfStops=3\nStop001=1\nStop002=2\nStop003=3\n"
+        "[Stop001]\nName=Principal 8\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=1\n"
+        "[Stop002]\nName=Octave 4\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=1\n"
+        "[Stop003]\nName=Mixture\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=1\n";
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, "conversion failed: " + rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "test.organ", o, m, d), "converted definition must load");
+    const mp::Id principal = m.grandOrgueObjects.at("stop001").id;
+    const mp::Id octave = m.grandOrgueObjects.at("stop002").id;
+    const mp::Id mixture = m.grandOrgueObjects.at("stop003").id;
+    const mp::Id swell = m.grandOrgueObjects.at("enclosure001").id;
+
+    // Program 21 in bank 8:0 is GrandOrgue's 131093.
+    const std::string cmb =
+        "[Stop001]\nMIDIChannel001=1\nMIDIChannel002=1\nMIDIEventType001=ProgramChange\n"
+        "MIDIEventType002=ProgramRange\nMIDIKey001=131093\nMIDILowerLimit002=131095\n"
+        "MIDIUpperLimit002=131094\nNumberOfMIDIEvents=2\n"
+        "MIDISendChannel001=1\nMIDISendEventType001=ProgramRange\nMIDISendLowValue001=131095\n"
+        "MIDISendHighValue001=131094\nNumberOfMIDISendEvents=1\n"
+        "[Stop002]\nMIDIChannel001=1\nMIDIChannel002=1\nMIDIEventType001=NRPNOn\nMIDIEventType002=NRPN\n"
+        "MIDIKey001=30\nMIDIKey002=31\nMIDILowerLimit002=0\nMIDIUpperLimit001=127\nMIDIUpperLimit002=127\n"
+        "NumberOfMIDIEvents=2\nMIDISendChannel001=1\nMIDISendEventType001=NRPN\nMIDISendKey001=31\n"
+        "MIDISendLowValue001=0\nMIDISendHighValue001=127\nNumberOfMIDISendEvents=1\n"
+        "[Stop003]\nMIDIChannel001=2\nMIDIEventType001=ControlChangeOnOff\nMIDIKey001=20\n"
+        "MIDILowerLimit001=0\nMIDIUpperLimit001=127\nNumberOfMIDIEvents=1\n"
+        "[Enclosure001]\nMIDIChannel001=1\nMIDIEventType001=NRPN\nMIDIKey001=25\nMIDILowerLimit001=0\n"
+        "MIDIUpperLimit001=127\nNumberOfMIDIEvents=1\nMIDISendChannel001=1\nMIDISendEventType001=NRPN\n"
+        "MIDISendKey001=25\nNumberOfMIDISendEvents=1\n"
+        "[SetterGC]\nMIDIChannel001=1\nMIDIEventType001=ProgramChange\nMIDIKey001=5\nNumberOfMIDIEvents=1\n"
+        "[MetronomeBPMP10]\nMIDIChannel001=1\nMIDIEventType001=NRPNOn\nMIDIKey001=40\n"
+        "MIDIUpperLimit001=127\nNumberOfMIDIEvents=1\n"
+        "[SetterMasterVolume]\nMIDIChannel001=1\nMIDIEventType001=ControlChange\nMIDIKey001=7\n"
+        "MIDILowerLimit001=0\nMIDIUpperLimit001=127\nNumberOfMIDIEvents=1\n"
+        "[SetterOn]\nMIDIChannel001=1\nMIDIEventType001=ProgramChange\nMIDIKey001=9\nNumberOfMIDIEvents=1\n"
+        "MIDISendChannel001=1\nMIDISendEventType001=ProgramRange\nMIDISendLowValue001=10\n"
+        "MIDISendHighValue001=11\nNumberOfMIDISendEvents=1\n"
+        "[MetronomeBPM]\nMIDISendEventType001=HWLCD\nMIDISendKey001=3\nMIDISendLowValue001=2\n"
+        "NumberOfMIDISendEvents=1\n"
+        "[SetterCurrent]\nShortcutKey=40\n"
+        "[Organ]\nChurchName=Test\n";
+    mp::MidiMap map;
+    const mp::GrandOrgueMidiReport r = mp::importGrandOrgueMidi(cmb, m, map);
+    MP_CHECK(r.ok, "a GrandOrgue settings file");
+    MP_CHECK(r.leftOut == 0 && r.otherObjects == 0,
+             "nothing left out: " + std::to_string(r.leftOut) + " " + std::to_string(r.otherObjects));
+    MP_CHECK(r.bindings == 9, "nine events taken: " + std::to_string(r.bindings));
+    MP_CHECK(r.shortcuts == 1, "one key taken");
+
+    using K = mp::MidiSourceKind;
+    const int bank8 = mp::bankedProgram(8, 0, 0);
+    // The program change toggles the Principal; the range's upper program
+    // draws it, its lower one cancels it.
+    const mp::MidiAction pc = map.actionFor({K::ProgramChange, 1, bank8 + 20, 0}, 127);
+    MP_CHECK(pc.valid() && pc.targetId == principal && pc.toggled, "program 21 in bank 8 toggles the Principal");
+    MP_CHECK(!map.actionFor({K::ProgramChange, 1, 20, 0}, 127).valid(), "program 21 in bank 0 is another button");
+    const mp::MidiAction draw = map.actionFor({K::ProgramChange, 1, bank8 + 21, 0}, 127);
+    MP_CHECK(draw.valid() && draw.targetId == principal && draw.engage && !draw.toggled, "program 22 draws it");
+    const mp::MidiAction cancel = map.actionFor({K::ProgramChange, 1, bank8 + 22, 0}, 127);
+    MP_CHECK(cancel.valid() && cancel.targetId == principal && !cancel.engage, "program 23 cancels it");
+    const auto principalSends = map.sendsFor(mp::MidiTargetKind::Switch, principal);
+    MP_CHECK(principalSends.size() == 1, "the Principal's lamp is taken");
+    if (principalSends.size() == 1) {
+      const std::vector<uint8_t> lit{0xB0, 0, 8, 0xB0, 32, 0, 0xC0, 21};
+      const std::vector<uint8_t> dark{0xB0, 0, 8, 0xB0, 32, 0, 0xC0, 22};
+      MP_CHECK(mp::MidiMap::sendBytes(principalSends[0], 1) == lit, "lit: bank 8:0, program 22");
+      MP_CHECK(mp::MidiMap::sendBytes(principalSends[0], 0) == dark, "dark: bank 8:0, program 23");
+    }
+
+    // NRPN 30 at 127 flips the Octave; NRPN 31 holds it.
+    const mp::MidiAction flip = map.actionFor({K::Nrpn, 1, 30, 0}, 127);
+    MP_CHECK(flip.valid() && flip.targetId == octave && flip.toggled, "NRPN 30 toggles the Octave");
+    const mp::MidiAction held = map.actionFor({K::Nrpn, 1, 31, 0}, 127);
+    MP_CHECK(held.valid() && held.targetId == octave && held.engage, "NRPN 31 at 127 draws it");
+    MP_CHECK(!map.actionFor({K::Nrpn, 1, 31, 0}, 0).engage, "NRPN 31 at 0 cancels it");
+    const auto octaveSends = map.sendsFor(mp::MidiTargetKind::Switch, octave);
+    MP_CHECK(octaveSends.size() == 1 && octaveSends[0].parameter == mp::MidiParameter::NonRegistered &&
+                 octaveSends[0].number == 31,
+             "the Octave's lamp is NRPN 31");
+
+    // Controller 20 at 127 and at 0 each flip the Mixture.
+    const mp::MidiAction down = map.actionFor({K::ControlChange, 2, 20, 0}, 127);
+    const mp::MidiAction up = map.actionFor({K::ControlChange, 2, 20, 0}, 0);
+    MP_CHECK(down.valid() && down.targetId == mixture && down.engage, "the press flips the Mixture on");
+    MP_CHECK(up.valid() && up.targetId == mixture && !up.engage, "the release flips it off");
+    MP_CHECK(!map.actionFor({K::ControlChange, 2, 20, 0}, 64).valid(), "a value between does nothing");
+
+    // The swell on NRPN 25.
+    const mp::MidiAction shoe = map.actionFor({K::Nrpn, 1, 25, 0}, 64);
+    MP_CHECK(shoe.valid() && shoe.targetId == swell && shoe.value == 64, "NRPN 25 moves the swell");
+
+    // GrandOrgue's panel.
+    const mp::MidiAction gc = map.actionFor({K::ProgramChange, 1, 4, 0}, 127);
+    MP_CHECK(gc.valid() && gc.kind == mp::MidiTargetKind::PlayerGeneralCancel, "program 5 is General Cancel");
+    const mp::MidiAction tempo = map.actionFor({K::Nrpn, 1, 40, 0}, 127);
+    MP_CHECK(tempo.valid() && tempo.kind == mp::MidiTargetKind::MetronomeTempo && tempo.targetId == 10,
+             "NRPN 40 is the metronome's +10");
+    const mp::MidiAction volume = map.actionFor({K::ControlChange, 1, 7, 0}, 100);
+    MP_CHECK(volume.valid() && volume.kind == mp::MidiTargetKind::MasterVolume && volume.value == 100,
+             "controller 7 is the master volume");
+    MP_CHECK(r.readyLampLit == "C0 0A" && r.readyLampDark == "C0 09",
+             "the On lamp becomes the ready lamp: " + r.readyLampLit + " / " + r.readyLampDark);
+    MP_CHECK(!map.actionFor({K::ProgramChange, 1, 8, 0}, 127).valid(), "the On lamp's receive works nothing");
+    const auto display = map.sendsFor(mp::MidiTargetKind::ConsoleDisplay, mp::kTextMetronomeTempo);
+    MP_CHECK(display.size() == 1 && display[0].display == mp::MidiDisplay::Lcd && display[0].number == 3 &&
+                 display[0].low == 2,
+             "the tempo display is LCD 3 in colour 2");
+    const auto keys = map.shortcutsForKey("cursor down");
+    MP_CHECK(keys.size() == 1 && keys[0].targetKind == mp::MidiTargetKind::StepperCurrent,
+             "the down arrow recalls the current frame");
+
+    // All of it saved and read back.
+    mp::MidiMap again;
+    MP_CHECK(again.fromText(map.toText()), "the map reads back");
+    MP_CHECK(again.actionFor({K::ProgramChange, 1, bank8 + 21, 0}, 127).engage, "the banked program survives");
+    MP_CHECK(again.actionFor({K::ControlChange, 2, 20, 0}, 127).valid() &&
+                 again.actionFor({K::ControlChange, 2, 20, 0}, 0).valid(),
+             "the press-and-release toggle survives");
+    MP_CHECK(again.shortcutsForKey("cursor down").size() == 1, "the key survives");
+    MP_CHECK(again.sendsFor(mp::MidiTargetKind::ConsoleDisplay, mp::kTextMetronomeTempo).size() == 1,
+             "the display survives");
+  }
+};
+static GrandOrgueMidiPanelImportTest g_grandOrgueMidiPanelImport;
+
+// GrandOrgue's key codes in the program's words.
+class GrandOrgueKeyNamesTest final : public mp::test::Test {
+public:
+  GrandOrgueKeyNamesTest() : Test("functional.midi.grandorgue-key-names", Category::Functional) {}
+  void run() override {
+    MP_CHECK(mp::grandOrgueKeyName(37) == "cursor left", "37 is the left arrow");
+    MP_CHECK(mp::grandOrgueKeyName(65) == "A", "65 is A");
+    MP_CHECK(mp::grandOrgueKeyName(116) == "F5", "116 is F5");
+    MP_CHECK(mp::grandOrgueKeyName(98) == "numpad 2", "98 is numpad 2");
+    MP_CHECK(mp::grandOrgueKeyName(32) == "spacebar", "32 is the space bar");
+    MP_CHECK(mp::grandOrgueKeyName(17).empty(), "a modifier alone is no key");
+  }
+};
+static GrandOrgueKeyNamesTest g_grandOrgueKeyNames;
 
 // A GrandOrgue set has no perspectives; its windchest groups stand in for
 // them in the stop list, by their own names (#136).
@@ -12829,6 +15282,125 @@ NumberOfAccessiblePipes=1
   }
 };
 static GrandOrgueInPackageTest g_grandOrgueInPackage;
+
+// A Not names its one input as Switch001 with no SwitchCount, which GrandOrgue
+// never reads for it. Norrfjarden's Eb/D# selector works this way: each Eb
+// coupler is the Not of the selector, each D# coupler the selector itself, so
+// exactly one of them sounds (#637).
+class GrandOrgueNotSwitchTest final : public mp::test::Test {
+public:
+  GrandOrgueNotSwitchTest() : Test("functional.odf.grandorgue-not-switch", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\nChurchName=T\nHasPedals=N\nNumberOfManuals=1\nNumberOfRanks=1\n"
+        "NumberOfSwitches=1\nNumberOfWindchestGroups=1\n"
+        "[WindchestGroup001]\nName=W\n"
+        "[Switch001]\nName=Eb/D# Selector Switch\nDefaultToEngaged=N\n"
+        "[Rank001]\nName=P\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\nPipe001=p.wav\n"
+        "[Manual001]\nName=I\nNumberOfLogicalKeys=1\nNumberOfAccessibleKeys=1\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=2\nStop001=1\nStop002=2\n"
+        "NumberOfCouplers=1\nCoupler001=1\n"
+        "[Stop001]\nName=Eb\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=1\n"
+        "Function=Not\nSwitch001=001\n"
+        "[Stop002]\nName=D#\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=1\n"
+        "Function=And\nSwitchCount=1\nSwitch001=001\n"
+        "[Coupler001]\nName=Eb Coupler\nFunction=Not\nSwitch001=001\nUnisonOff=N\n"
+        "DestinationManual=001\nDestinationKeyshift=12\n";
+    const auto rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "t.organ", o, m, d), "converted definition must load");
+    MP_CHECK(m.stops.count(2001) && m.stops.count(2002), "both stops are there");
+    const mp::Id eb = m.stops.at(2001).controllingSwitchId;
+    const mp::Id dis = m.stops.at(2002).controllingSwitchId;
+    MP_CHECK(eb != dis, "Eb and D# are driven by two different gates");
+    MP_CHECK(!m.stops.count(2501), "the Not coupler gets no drawstop of its own");
+    mp::SwitchNetwork net;
+    net.reset(m);
+    MP_CHECK(net.engaged(eb), "with the selector off, Eb sounds");
+    MP_CHECK(!net.engaged(dis), "and D# is silent");
+    net.set(8001, true);
+    MP_CHECK(!net.engaged(eb), "drawing the selector silences Eb");
+    MP_CHECK(net.engaged(dis), "and brings in D#");
+    net.set(8001, false);
+    MP_CHECK(net.engaged(eb) && !net.engaged(dis), "pushing it in again goes back to Eb");
+  }
+};
+static GrandOrgueNotSwitchTest g_grandOrgueNotSwitch;
+
+// A GrandOrgue set's GCState, as GODrawstop::Reset reads it: a general cancel
+// puts a drawstop off by default, draws it at 1 and leaves it alone at -1.
+// The blower is -1: a setter's GC or an unset general that put it off left
+// every stop silent.
+class GrandOrgueCancelStateTest final : public mp::test::Test {
+public:
+  GrandOrgueCancelStateTest() : Test("functional.control.grandorgue-gc-state", Category::Functional) {}
+  void run() override {
+    using PC = mp::PlayerCombinations;
+    const std::string organ =
+        "[Organ]\nChurchName=T\nHasPedals=N\nNumberOfManuals=1\nNumberOfRanks=1\n"
+        "NumberOfSwitches=1\nNumberOfWindchestGroups=1\nNumberOfSetterElements=2\n"
+        "[SetterElement001]\nType=GC\n[SetterElement002]\nType=General01\n"
+        "[WindchestGroup001]\nName=W\n"
+        "[Switch001]\nName=Wind\nDefaultToEngaged=Y\nGCState=-1\n"
+        "[Rank001]\nName=P\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=1\nPipe001=p.wav\n"
+        "[Manual001]\nName=I\nNumberOfLogicalKeys=1\nNumberOfAccessibleKeys=1\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=3\nStop001=1\nStop002=2\nStop003=3\n"
+        "[Stop001]\nName=Principal\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=1\n"
+        "[Stop002]\nName=Trompette\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=1\nGCState=-1\n"
+        "[Stop003]\nName=Bourdon\nNumberOfRanks=1\nRank001=1\nNumberOfAccessiblePipes=1\nGCState=1\n";
+    const auto rep = mp::convertGrandOrgueText(organ);
+    MP_CHECK(rep.ok, rep.error);
+    mp::OdfLoader l;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    mp::OdfLoader::Options o;
+    MP_CHECK(l.loadFromXmlString(rep.xml, "t.organ", o, m, d), "converted definition must load");
+    MP_CHECK(m.stops.count(2001) && m.stops.count(2002) && m.stops.count(2003), "the three stops are there");
+    if (!m.stops.count(2001) || !m.stops.count(2002) || !m.stops.count(2003)) return;
+    const mp::Id principal = m.stops.at(2001).controllingSwitchId;
+    const mp::Id trompette = m.stops.at(2002).controllingSwitchId;
+    const mp::Id bourdon = m.stops.at(2003).controllingSwitchId;
+    MP_CHECK(m.switches.at(8001).cancelState == -1, "the wind is left by a cancel");
+    MP_CHECK(m.switches.at(principal).cancelState == 0 && m.switches.at(trompette).cancelState == -1 &&
+                 m.switches.at(bourdon).cancelState == 1,
+             "each stop carries its GCState");
+
+    // The setter's GC and its unset general: the Principal off, the Bourdon
+    // drawn, the Trompette and the wind left out.
+    for (const char* name : {"General cancel", "General 1"}) {
+      const mp::Combination* combo = nullptr;
+      for (const auto& [id, c] : m.combinations)
+        if (c.name == name) combo = &c;
+      MP_CHECK(combo != nullptr, std::string(name) + " is made");
+      if (combo == nullptr) continue;
+      std::map<mp::Id, bool> stored;
+      for (const auto& e : combo->elements) stored[e.controlledSwitchId] = e.storedEngaged;
+      MP_CHECK(stored.count(principal) && !stored[principal], std::string(name) + ": the Principal off");
+      MP_CHECK(stored.count(bourdon) && stored[bourdon], std::string(name) + ": the Bourdon drawn");
+      MP_CHECK(!stored.count(trompette), std::string(name) + ": the Trompette left alone");
+      MP_CHECK(!stored.count(8001), std::string(name) + ": the wind left alone");
+    }
+
+    // The player's general cancel. Sanity: the Principal is an element and is
+    // put off, so the cancel reaches the stops at all.
+    const auto elements = PC::collect(m, nullptr);
+    PC pc;
+    pc.reset(elements, PC::divisionsOf(m, elements));
+    std::vector<PC::Change> out;
+    pc.generalCancel(out);
+    std::map<mp::Id, bool> moved;
+    for (const auto& c : out)
+      if (c.kind == PC::ElementKind::Stop) moved[c.id] = c.engage;
+    MP_CHECK(moved.count(2001) && !moved[2001], "the player's cancel puts the Principal off");
+    MP_CHECK(moved.count(2003) && moved[2003], "draws the Bourdon");
+    MP_CHECK(!moved.count(2002), "and leaves the Trompette alone");
+  }
+};
+static GrandOrgueCancelStateTest g_grandOrgueCancelState;
 
 // GrandOrgue switch logic, through the real switch network: a stop that is
 // the And of its drawstop and the blower sounds only while both are on, an
@@ -13007,6 +15579,8 @@ public:
     MP_CHECK(savaria.size() == 1, "another organ is not pulled in");
     MP_CHECK(mp::isOrganArchive("x.RAR") && !mp::isOrganArchive("x.Organ_Hauptwerk_xml"),
              "archives are known by extension");
+    MP_CHECK(mp::isOrganArchive("BartonSeriesv2.0.CompPkg_Hauptwerk_rar"),
+             "and a newer Hauptwerk package, \"_Hauptwerk_rar\" with no dot before the rar (#1243)");
     fs::remove_all(dir, ec);
   }
 };
@@ -13029,6 +15603,20 @@ public:
     MP_CHECK(mp::perspectiveOf("Front (Diffuse): HW Fagott 16 (tremmed)") == "front (diffuse)",
              "the prefix wins over the stop's own bracket");
     MP_CHECK(mp::perspectiveOf("HW: Principal 8").empty(), "a division before a colon is not one");
+    // More words, and a position word misspelt by one letter (Chemnitz).
+    MP_CHECK(mp::perspectiveOf("Principal 8 Room") == "room", "room");
+    MP_CHECK(mp::perspectiveOf("Hall: Gedackt 8") == "hall", "hall");
+    MP_CHECK(mp::perspectiveOf("Octave 4 (semidry)") == "semidry", "semidry");
+    MP_CHECK(mp::perspectiveOf("Octave 4 (semi-dry)") == "semi-dry", "semi-dry, as written");
+    MP_CHECK(mp::perspectiveOf("Hinten: Subbass 16") == "hinten", "German");
+    MP_CHECK(mp::perspectiveOf("Bourdon 8 lointain") == "lointain", "French");
+    MP_CHECK(mp::perspectiveOf("Difuse: 1. Principal 8") == "diffuse", "one letter missing");
+    MP_CHECK(mp::perspectiveOf("Direkt: 1. Principal 8") == "direct", "one letter changed");
+    MP_CHECK(mp::perspectiveOf("Principal 8 (Surrond)") == "surround", "in a bracket");
+    MP_CHECK(mp::perspectiveOf("Principal 8 Diffsue") == "diffuse", "two letters swapped");
+    MP_CHECK(mp::perspectiveOf("Front (Difuse): HW Fagott 16") == "front (diffuse)", "within a prefix");
+    MP_CHECK(mp::perspectiveOf("Cornet Mixte").empty(), "a short word a letter off is the stop's own");
+    MP_CHECK(mp::perspectiveOf("Dfiusee: Principal 8").empty(), "two letters off is no position");
 
     mp::OrganModel m;
     mp::Id id = 1;
@@ -13300,7 +15888,24 @@ public:
     k = mp::inspectArchive(put("zip.orgue", std::string("PK\x03\x04", 4) + std::string(40, '\0')));
     MP_CHECK(k.format == F::Zip, "a ZIP");
     k = mp::inspectArchive(put("junk.rar", std::string(100, 'x')));
-    MP_CHECK(k.format == F::Unknown, "not an archive at all");
+    MP_CHECK(k.format == F::Unknown && !k.unreadable, "not an archive at all");
+#ifndef _WIN32
+    // There, and refused: what Android 13 does to a shared file the app was
+    // never lent (#966). Said as a refusal, never as an unknown format. Root
+    // reads anything, so the check is for an ordinary user.
+    if (::geteuid() != 0) {
+      const std::string refused = put("refused.rar", rar4(0, 0));
+      ::chmod(refused.c_str(), 0);
+      k = mp::inspectArchive(refused);
+      MP_CHECK(k.unreadable, "a file the system will not open is said to be refused");
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(a.discover(refused, error) && !a.inspect(error) &&
+                   error.find("cannot be read") != std::string::npos,
+               "and the error says so: " + error);
+      ::chmod(refused.c_str(), 0644);
+    }
+#endif
     MP_CHECK(mp::inspectArchive((dir / "solid.rar").string()).describe().find("RAR 4, solid") == 0,
              "and it can say so in words");
 
@@ -13318,7 +15923,10 @@ public:
                  why("Split.part1.rar").find("7-Zip") != std::string::npos,
              "a solid RAR 4 split into volumes is refused, with what to do instead");
     MP_CHECK(why("locked.rar").find("password") != std::string::npos, "a password is named");
-    MP_CHECK(why("junk.rar").find("not a RAR") != std::string::npos, "junk is called junk");
+    // Text in place of an archive, as a download that saved a page: named as
+    // such (#1166); binary junk keeps "not a RAR" (download-reasons).
+    MP_CHECK(why("junk.rar").find("text saved under the package's name") != std::string::npos,
+             "junk text is called text");
     MP_CHECK(why("plain.rar") == "(opened)", "and a readable one passes");
 
     // --- volume sets, from their names ---
@@ -13710,6 +16318,183 @@ public:
 };
 static SolidRar4Test g_solidRar4;
 
+// A checksum error from libarchive on a RAR 4 archive that is not solid sends
+// the archive to unarr, once: libarchive's own RAR 4 decoding fails some
+// files that unarr reads whole (five of Dluga Koscielna's samples, in an
+// archive that tests sound). A file that is really damaged is still said, by
+// unarr's reading, and the files after it still arrive. libarchive checks the
+// checksum of compressed files only, so the damaged file here is compressed:
+// sixteen bytes in fifteen, taken from libarchive's own RAR test archive
+// (test_read_format_rar_unicode.rar), its header's checksum then changed.
+class Rar4ChecksumRetryTest final : public mp::test::Test {
+public:
+  Rar4ChecksumRetryTest() : Test("functional.archive.rar4-checksum-retry", Category::Functional) {}
+  using T = SolidRar4Test;
+  static std::string entry(const std::string& name, const std::string& data, uint32_t size, uint32_t crc,
+                           unsigned flags, char version, char method) {
+    return T::header(std::string("\x74", 1) + T::le(flags, 2) + T::le(32 + static_cast<uint32_t>(name.size()), 2) +
+                     T::le(static_cast<uint32_t>(data.size()), 4) + T::le(size, 4) + std::string("\x02", 1) +
+                     T::le(crc, 4) + T::le(0x5A2E0000u, 4) + std::string(1, version) + std::string(1, method) +
+                     T::le(static_cast<uint32_t>(name.size()), 2) + T::le(0x20, 4) + name) +
+           data;
+  }
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-rar4-checksum-retry";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::string packed("\x00\x90\xff\x10\x7f\xe4\xb9\xfc\x27\x83\x30\x3d\x2e\x1c\xd2", 15);
+    const std::string unpacked = std::string(15, 'a') + "\n";
+    const std::vector<std::string> names = {"OrganInstallationPackages\\000123\\pipe1.wav",
+                                            "OrganInstallationPackages\\000123\\pipe2.wav",
+                                            "OrganInstallationPackages\\000123\\pipe3.wav"};
+    const std::vector<std::string> contents = {T::pattern(1, 40000), unpacked, T::pattern(3, 20000)};
+    auto archive = [&](uint32_t pipe2Crc) {
+      std::string b("Rar!\x1a\x07\x00", 7);
+      b += T::header(std::string("\x73", 1) + T::le(0, 2) + T::le(13, 2) + std::string(6, '\0'));
+      b += entry(names[0], contents[0], 40000, T::crc32(contents[0]), 0x8000, '\x14', '\x30');
+      b += entry(names[1], packed, 16, pipe2Crc, 0x8020, '\x1d', '\x33');
+      b += entry(names[2], contents[2], 20000, T::crc32(contents[2]), 0x8000, '\x14', '\x30');
+      return b + T::header(std::string("\x7b", 1) + T::le(0x4000, 2) + T::le(7, 2));
+    };
+    MP_CHECK(T::crc32(unpacked) == 0x15b6d005u, "the compressed file's checksum is the fixture's");
+
+    auto readAll = [&](const std::string& fileName, uint32_t pipe2Crc, std::map<std::string, std::string>& got,
+                       std::string& error) {
+      const fs::path file = dir / fileName;
+      std::ofstream(file, std::ios::binary) << archive(pipe2Crc);
+      mp::OrganArchive a;
+      if (!(a.discover(file.string(), error) && a.inspect(error) && a.index(error))) return false;
+      std::unordered_set<std::string> wanted;
+      for (std::string path : names) {
+        std::replace(path.begin(), path.end(), '\\', '/');
+        wanted.insert(mp::OrganArchive::key(path));
+      }
+      a.read(0, wanted,
+             [&got](const std::string& k, std::vector<char>&& data) {
+               got[k] = std::string(data.begin(), data.end());
+               return true;
+             },
+             error);
+      return true;
+    };
+    auto whole = [&](const std::map<std::string, std::string>& got, size_t i) {
+      std::string path = names[i];
+      std::replace(path.begin(), path.end(), '\\', '/');
+      const auto it = got.find(mp::OrganArchive::key(path));
+      return it != got.end() && it->second == contents[i];
+    };
+
+    // The archive as it should be: every file arrives, the compressed one too.
+    {
+      std::map<std::string, std::string> got;
+      std::string error;
+      MP_CHECK(readAll("sound.rar", 0x15b6d005u, got, error), "sound: opened: " + error);
+      MP_CHECK(error.empty() && whole(got, 0) && whole(got, 1) && whole(got, 2),
+               "sound: the three files arrive whole: " + error);
+    }
+
+    // The compressed file's checksum wrong: libarchive fails it, unarr reads
+    // the archive again and fails it too, and it is said once, as damaged.
+    std::map<std::string, std::string> got;
+    std::string error;
+    MP_CHECK(readAll("onebad.rar", 0x15b6d005u ^ 0x00010000u, got, error), "damaged: opened: " + error);
+    MP_CHECK(error.find("pipe2.wav") != std::string::npos && error.find("damaged") != std::string::npos,
+             "damaged: the damaged file is said: " + error);
+    MP_CHECK(error.find("does not decompress") != std::string::npos,
+             "damaged: by the second reading, with unarr: " + error);
+    MP_CHECK(got.count(mp::OrganArchive::key("OrganInstallationPackages/000123/pipe2.wav")) == 0,
+             "damaged: and it is not delivered as if it were whole");
+    MP_CHECK(whole(got, 0) && whole(got, 2), "damaged: the files before and after it arrive whole");
+    MP_CHECK(error.find("pipe1.wav") == std::string::npos && error.find("pipe3.wav") == std::string::npos &&
+                 error.find('\n') == std::string::npos,
+             "damaged: only the damaged file is said, once: " + error);
+    fs::remove_all(dir, ec);
+  }
+};
+static Rar4ChecksumRetryTest g_rar4ChecksumRetry;
+
+// A RAR 4 package whose names are stored in Unicode, read in the C locale, as
+// a program started from the macOS Finder is (#565, Kdousov): every file is
+// listed and read, the one with an accent in its name too.
+class Rar4UnicodeNamesTest final : public mp::test::Test {
+public:
+  Rar4UnicodeNamesTest() : Test("functional.archive.rar4-unicode-names", Category::Functional) {}
+  using T = SolidRar4Test;
+  // The name as RAR 4 stores it with the Unicode flag: the ASCII form, a nul,
+  // then the UTF-16 form, every character as two bytes (flag bits 2).
+  static std::string unicodeName(const std::string& ascii, const std::u16string& wide) {
+    std::string out = ascii + std::string(1, '\0') + std::string(1, '\0');
+    for (size_t i = 0; i < wide.size(); i += 4) {
+      out += '\xaa';
+      for (size_t j = i; j < std::min(wide.size(), i + 4); ++j) {
+        out += static_cast<char>(wide[j] & 0xff);
+        out += static_cast<char>(wide[j] >> 8);
+      }
+    }
+    return out;
+  }
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-rar4-unicode-names";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    const std::u16string accented = u"OrganInstallationPackages\\000123\\Kdou\u0161ov.wav";
+    const std::string accentedUtf8 = "OrganInstallationPackages/000123/Kdou\xc5\xa1ov.wav";
+    const std::vector<std::string> data = {T::pattern(1, 3000), T::pattern(2, 2000), T::pattern(3, 1000)};
+    std::string b("Rar!\x1a\x07\x00", 7);
+    b += T::header(std::string("\x73", 1) + T::le(0, 2) + T::le(13, 2) + std::string(6, '\0'));
+    auto add = [&](const std::string& name, unsigned flags, const std::string& d) {
+      b += T::header(std::string("\x74", 1) + T::le(0x8000 | flags, 2) +
+                     T::le(32 + static_cast<uint32_t>(name.size()), 2) + T::le(static_cast<uint32_t>(d.size()), 4) +
+                     T::le(static_cast<uint32_t>(d.size()), 4) + std::string("\x02", 1) + T::le(T::crc32(d), 4) +
+                     T::le(0x5A2E0000u, 4) + std::string("\x14\x30", 2) +
+                     T::le(static_cast<uint32_t>(name.size()), 2) + T::le(0x20, 4) + name);
+      b += d;
+    };
+    add("OrganInstallationPackages\\000123\\before.wav", 0, data[0]);
+    add(unicodeName("OrganInstallationPackages\\000123\\Kdou_ov.wav", accented), 0x0200, data[1]);
+    add("OrganInstallationPackages\\000123\\after.wav", 0, data[2]);
+    b += T::header(std::string("\x7b", 1) + T::le(0x4000, 2) + T::le(7, 2));
+    const fs::path file = dir / "unicode.rar";
+    std::ofstream(file, std::ios::binary) << b;
+
+#ifndef _WIN32
+    const std::string was = std::setlocale(LC_CTYPE, nullptr);
+    std::setlocale(LC_CTYPE, "C");
+#endif
+    mp::OrganArchive a;
+    std::string error;
+    const bool indexed = a.discover(file.string(), error) && a.inspect(error) && a.index(error);
+    MP_CHECK(indexed, "the package is indexed: " + error);
+    const std::vector<std::string> names = {"OrganInstallationPackages/000123/before.wav", accentedUtf8,
+                                            "OrganInstallationPackages/000123/after.wav"};
+    std::unordered_set<std::string> wanted;
+    for (const auto& n : names) wanted.insert(mp::OrganArchive::key(n));
+    std::map<std::string, std::string> got;
+    if (indexed)
+      a.read(0, wanted,
+             [&got](const std::string& k, std::vector<char>&& d) {
+               got[k] = std::string(d.begin(), d.end());
+               return true;
+             },
+             error);
+#ifndef _WIN32
+    MP_CHECK(std::string(std::setlocale(LC_CTYPE, nullptr)) == "C", "the program's own locale is left as it was");
+    std::setlocale(LC_CTYPE, was.c_str());
+#endif
+    MP_CHECK(error.empty(), "read with no error: " + error);
+    for (size_t i = 0; i < names.size(); ++i) {
+      const auto it = got.find(mp::OrganArchive::key(names[i]));
+      MP_CHECK(it != got.end() && it->second == data[i], "arrives whole: " + names[i]);
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static Rar4UnicodeNamesTest g_rar4UnicodeNames;
+
 // A split RAR 4 set is listed volume by volume, side by side, from each
 // volume's own headers, and its small files unpacked from the volume each
 // begins in (#321: Ashton's 11 volumes, one after another, took 451 s to list
@@ -13911,6 +16696,67 @@ public:
   }
 };
 static MismatchedRar4Test g_mismatchedRar4;
+
+// A cancelled load stops the archive walk at the next file it passes, wanted
+// or not (#1139): with a few stops chosen, the next wanted sample in a solid
+// set can lie gigabytes on, and the load ran there before it heard the cancel.
+class ArchiveReadStopsTest final : public mp::test::Test {
+public:
+  ArchiveReadStopsTest() : Test("functional.archive.read-stops-between-files", Category::Functional) {}
+  using T = SolidRar4Test;
+  using S = SplitRar4Test;
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-read-stops";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    std::string files = S::whole("OrganDefinitions\\Set.Organ_Hauptwerk_xml", "<Hauptwerk>stops</Hauptwerk>\n") +
+                        S::whole("first.wav", T::pattern(3, 4000));
+    for (int i = 0; i < 6; ++i) files += S::whole("skipped" + std::to_string(i) + ".wav", T::pattern(4 + i, 4000));
+    files += S::whole("last.wav", T::pattern(11, 4000));
+    // One archive on its own: a main header without the volume flag.
+    std::ofstream(dir / "Set.rar", std::ios::binary)
+        << std::string("Rar!\x1a\x07\x00", 7) +
+               T::header(std::string("\x73", 1) + T::le(0, 2) + T::le(13, 2) + std::string(6, '\0')) + files +
+               T::header(std::string("\x7b", 1) + T::le(0x4000, 2) + T::le(7, 2));
+
+    mp::OrganArchive arc;
+    std::string error;
+    MP_CHECK(arc.discover((dir / "Set.rar").string(), error) && arc.inspect(error) && arc.index(error),
+             "the set is listed: " + error);
+    const std::unordered_set<std::string> wanted = {mp::OrganArchive::key("first.wav"),
+                                                    mp::OrganArchive::key("last.wav")};
+    std::vector<std::string> got;
+    auto deliver = [&got](const std::string& k, std::vector<char>&&) {
+      got.push_back(k);
+      return true;
+    };
+
+    // Not stopped: both wanted files arrive.
+    error.clear();
+    MP_CHECK(arc.read(0, wanted, deliver, error, [] { return false; }) && got.size() == 2,
+             "both files read when nothing stops the walk: " + error);
+
+    // Stopped once the first file is in: the walk ends among the skipped
+    // files, asked once for each file it passes.
+    got.clear();
+    error.clear();
+    int askedAfterStop = 0;
+    const bool read = arc.read(0, wanted, deliver, error, [&] {
+      if (got.empty()) return false;
+      ++askedAfterStop;
+      return true;
+    });
+    MP_CHECK(read && error.empty(), "a stopped walk is no error: " + error);
+    MP_CHECK(got == std::vector<std::string>({mp::OrganArchive::key("first.wav")}),
+             "the file past the skipped ones never arrives: " + std::to_string(got.size()) + " delivered");
+    MP_CHECK(askedAfterStop == 1, "the walk ends at the first file after the stop: asked " +
+                                      std::to_string(askedAfterStop) + " times after it");
+    fs::remove_all(dir, ec);
+  }
+};
+static ArchiveReadStopsTest g_archiveReadStops;
 
 // A volume of the right size with a bad stretch inside: its headers stop
 // making sense partway through. The files after that point are lost, and the
@@ -14367,6 +17213,48 @@ public:
 };
 static DrawstopLatchesTest g_drawstopLatches;
 
+// A latched knob follows its stop switch (#920). Pekela wires a momentary stop
+// with a knob on each page, both driving the stop switch and neither driven
+// back. The general cancel and the combinations move the stop switch; the
+// knobs go with it, on both pages.
+class LatchedKnobsFollowTest final : public mp::test::Test {
+public:
+  LatchedKnobsFollowTest() : Test("functional.switches.latched-knobs-follow", Category::Functional) {}
+  void run() override {
+    const std::string odf =
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<o><a>20</a><b>knob, first page</b><d>N</d><i>Y</i><k>1</k></o>"
+        "<o><a>23</a><b>knob, second page</b><d>N</d><i>Y</i><k>2</k></o>"
+        "<o><a>21</a><b>stop</b><d>N</d></o>"
+        "<o><a>22</a><b>node</b><d>N</d></o>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\">"
+        "<o><a>20</a><b>21</b></o><o><a>23</a><b>21</b></o><o><a>21</a><b>22</b></o>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Stop\"><o><a>1</a><b>one</b><d>22</d></o></ObjectList></Hauptwerk>";
+    mp::OdfLoader l;
+    mp::OdfLoader::Options o;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    MP_CHECK(l.loadFromXmlString(odf, "a.Organ_Hauptwerk_xml", o, m, d), "the definition loads");
+    MP_CHECK(d.latchedDrawstops == std::vector<mp::Id>({20, 21, 23}), "both knobs and the stop switch latch");
+    mp::SwitchNetwork net;
+    net.reset(m);
+    net.set(23, true);
+    MP_CHECK(net.engaged(21) && net.engaged(22), "the second page's knob draws the stop");
+    MP_CHECK(net.engaged(20), "and the first page shows it drawn");
+    net.set(21, false);  // a general cancel
+    MP_CHECK(!net.engaged(20) && !net.engaged(23) && !net.engaged(22), "a general cancel puts both knobs in");
+    net.set(21, true);  // a combination
+    MP_CHECK(net.engaged(20) && net.engaged(23) && net.engaged(22), "a combination draws both knobs");
+    net.set(20, false);
+    MP_CHECK(!net.engaged(21) && !net.engaged(23) && !net.engaged(22), "pushing a knob in takes the stop off");
+  }
+};
+static LatchedKnobsFollowTest g_latchedKnobsFollow;
+
 #ifdef MP_TEST_HAS_AUDIO
 // The player's own console: channels set on one organ, taken as the default,
 // are what an organ with nothing saved for it starts from -- by role, the
@@ -14420,10 +17308,45 @@ public:
     MP_CHECK(proc.channelForKeyboard(1) == 5 && proc.channelForKeyboard(2) == 1,
              "an organ with nothing saved starts from the default console");
 
-    proc.clearDefaultConsole();
-    MP_CHECK(proc.defaultConsole().empty(), "and the default can be cleared");
+    // #942: each role can name its device. Saved with the default, and an
+    // organ with nothing saved takes the first manual from that device alone.
+    const int one = proc.registerMidiDevice("Console One");
+    const int two = proc.registerMidiDevice("Console Two");
+    proc.setDefaultConsoleDevice(1, "Console Two");
+    MP_CHECK(global.loadFileAsString().contains("consolechannel 1 1 Console Two"),
+             "the device is saved after the channel, spaces and all");
+    {
+      mp::MasterpieceProcessor fresh;
+      fresh.loadGlobalDefaults();
+      MP_CHECK(fresh.defaultConsole().at(1) == 1 && fresh.defaultConsoleDevices().count(1) == 1 &&
+                   fresh.defaultConsoleDevices().at(1) == "Console Two" &&
+                   fresh.defaultConsoleDevices().count(0) == 0,
+               "and read back: the first manual from Console Two, the pedal from any device");
+    }
+    const juce::File c = organ(dir, "ConsoleC", 918273643);
+    MP_CHECK(proc.loadOrgan(c, 0, true).ok, "organ C loads");
+    MP_CHECK(proc.keyboardForChannel(1, two) == 2, "channel 1 of Console Two plays the first manual");
+    MP_CHECK(proc.keyboardForChannel(1, one) == 0, "channel 1 of Console One plays nothing");
+    MP_CHECK(proc.keyboardForChannel(5, one) == 1 && proc.keyboardForChannel(5, two) == 1,
+             "the pedal, set with no device, plays from either");
+    MP_CHECK(proc.keyboardForChannel(2, one) == 0,
+             "channel 2, the Great's own number, plays nothing from a device");
 
-    for (const auto& f : {a, b}) {
+    // An installation asked once for its keyboards' channels after an
+    // upgrade keeps that in the global file, and is not asked again.
+    proc.setConsoleAsked();
+    MP_CHECK(global.loadFileAsString().contains("consoleasked 1"), "the question asked is saved");
+    {
+      mp::MasterpieceProcessor fresh;
+      fresh.loadGlobalDefaults();
+      MP_CHECK(fresh.consoleAsked(), "and read back");
+    }
+
+    proc.clearDefaultConsole();
+    MP_CHECK(proc.defaultConsole().empty() && proc.defaultConsoleDevices().empty(),
+             "and the default can be cleared, devices too");
+
+    for (const auto& f : {a, b, c}) {
       proc.settingsFileFor(f).deleteFile();
       proc.midiMapFileFor(f).deleteFile();
     }
@@ -14548,6 +17471,74 @@ public:
   }
 };
 static DrawnKeyChannelTest g_drawnKeyChannels;
+
+// Learn from a key fills the row the player selected, and keeps that row's
+// velocity settings; the manual's other rows stay (#565). It used to replace
+// every row with the learned one.
+class KeyboardLearnRowTest final : public mp::test::Test {
+public:
+  KeyboardLearnRowTest() : Test("functional.midi.keyboard-learn-row", Category::Functional) {}
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                               .getChildFile("mp-keyboard-learn-row");
+    dir.createDirectory();
+    const juce::File odf = DefaultConsoleTest::organ(dir, "LearnRow", 918273652);
+    mp::MasterpieceProcessor proc;
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
+    proc.prepareToPlay(48000.0, 64);
+
+    mp::MidiMap::KeyboardBinding first;
+    first.keyboardId = 2;
+    first.channel = 3;
+    mp::MidiMap::KeyboardBinding second = first;
+    second.channel = 4;
+    second.lowVelocity = 10;
+    second.debounceMs = 7;
+    proc.midiMap().removeKeyboardBindingsFor(2);
+    proc.midiMap().addKeyboardBinding(first);
+    proc.midiMap().addKeyboardBinding(second);
+    MP_CHECK(proc.midiMap().keyboardBindingAt(2, 1) != nullptr &&
+                 proc.midiMap().keyboardBindingAt(2, 1)->channel == 4 &&
+                 proc.midiMap().keyboardBindingAt(2, 2) == nullptr &&
+                 proc.midiMap().keyboardBindingAt(2, -1) == nullptr,
+             "the rows are counted among this manual's");
+
+    auto press = [&](int channel, int note) {
+      juce::AudioBuffer<float> audio(2, 64);
+      juce::MidiBuffer midi;
+      midi.addEvent(juce::MidiMessage::noteOn(channel, note, 0.8f), 0);
+      proc.processBlock(audio, midi);
+    };
+    proc.beginKeyboardLearn(2, 1);
+    press(9, 48);
+    press(9, 72);
+    // Taken on the audio thread, written into the map on the message thread.
+    proc.serviceMidiRequests();
+    MP_CHECK(proc.keyboardLearning() == 0, "two presses finish the learn");
+    const auto* a = proc.midiMap().keyboardBindingAt(2, 0);
+    const auto* b = proc.midiMap().keyboardBindingAt(2, 1);
+    MP_CHECK(a != nullptr && a->channel == 3, "the first row stays");
+    MP_CHECK(b != nullptr && b->channel == 9 && b->lowKey == 48 && b->highKey == 72,
+             "the selected row takes the learned channel and keys");
+    MP_CHECK(b != nullptr && b->lowVelocity == 10 && b->debounceMs == 7,
+             "and keeps its velocity and debounce");
+
+    proc.beginKeyboardLearn(2);
+    press(5, 36);
+    press(5, 60);
+    proc.serviceMidiRequests();
+    MP_CHECK(proc.midiMap().keyboardBindingAt(2, 0) != nullptr &&
+                 proc.midiMap().keyboardBindingAt(2, 0)->channel == 5 &&
+                 proc.midiMap().keyboardBindingAt(2, 1) == nullptr,
+             "with no row selected, the learned row is the manual's only");
+    proc.releaseResources();
+
+    proc.settingsFileFor(odf).deleteFile();
+    proc.midiMapFileFor(odf).deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static KeyboardLearnRowTest g_keyboardLearnRow;
 #endif
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -14672,8 +17663,9 @@ public:
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
     const auto& pc = proc.playerCombinations();
 
-    MP_CHECK(!proc.stepperFirst() && !proc.stepperLast() && !proc.stepperJump(10) && pc.frame() == 0,
-             "an empty sequence has nowhere to go");
+    MP_CHECK(!proc.stepperLast() && pc.frame() == 0, "an empty sequence has no last frame");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 10, "but its frames are there: ten on from none is 009 (#1245)");
+    MP_CHECK(proc.stepperFirst() && pc.frame() == 1, "and first is 000");
 
     // Twenty-five frames, the stop drawn in the odd ones.
     proc.setCaptureMode(true);
@@ -14689,8 +17681,9 @@ public:
     MP_CHECK(!proc.stepperFirst(), "and stays there");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 25, "ten on from 21 stops at the last frame");
-    MP_CHECK(!proc.stepperJump(10) && pc.frame() == 25, "and goes no further");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
+             "ten on from 21 is 31, past the last frame set: empty, the stop stays drawn");
+    proc.stepperGoto(25);
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 15, "ten back from 25 is 15");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 5, "and 5");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "ten back from 5 stops at frame 1");
@@ -14699,10 +17692,10 @@ public:
     proc.stepperGoto(2);
     MP_CHECK(!proc.stopEngaged(901), "an even frame pushes the stop in");
 
-    // With Set on, a jump may run past the end: that is how a sequence grows.
+    // With Set on, a jump stores into the frame it lands on.
     proc.stepperLast();
     proc.setCaptureMode(true);
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 35, "with Set on, ten on from 25 is 35");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 35 && pc.lastUsedFrame() == 35, "with Set on, ten on from 25 stores 35");
     proc.setCaptureMode(false);
 
     // The new targets keep their names in a map file.
@@ -14714,7 +17707,7 @@ public:
 static SequencerJumpsTest g_sequencerJumps;
 
 // The digit buttons (#298), 0 to 9 as on GrandOrgue's setter: a frame of the
-// ten shown, and a digit past the last frame that holds anything goes nowhere.
+// ten shown, set or not (#1245).
 class SequencerDigitsTest final : public mp::test::Test {
 public:
   SequencerDigitsTest() : Test("functional.control.sequencer-digits", Category::Functional) {}
@@ -14727,7 +17720,7 @@ public:
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
     const auto& pc = proc.playerCombinations();
 
-    MP_CHECK(!proc.stepperDigit(3) && pc.frame() == 0, "an empty sequence has nowhere to go");
+    MP_CHECK(proc.stepperDigit(3) && pc.frame() == 4, "an empty sequence: digit 3 goes to 003, empty");
 
     proc.setCaptureMode(true);
     for (int f = 1; f <= 25; ++f) proc.stepperGoto(f);
@@ -14738,10 +17731,10 @@ public:
     // ten the current frame is among.
     MP_CHECK(proc.stepperGoto(1) && proc.stepperDigit(4) && pc.frame() == 5, "on 000, digit 4 goes to 004");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 1, "digit 0 goes to 000");
-    MP_CHECK(!proc.stepperDigit(0), "a digit for the frame already shown does nothing");
+    MP_CHECK(proc.stepperDigit(0) && pc.frame() == 1, "a digit for the frame already shown fires it again");
     MP_CHECK(proc.stepperGoto(15) && proc.stepperDigit(7) && pc.frame() == 18, "on 014, digit 7 goes to 017");
-    MP_CHECK(proc.stepperGoto(21) && !proc.stepperDigit(9) && pc.frame() == 21,
-             "on 020, digit 9 (029) is past the last frame that holds anything");
+    MP_CHECK(proc.stepperGoto(21) && proc.stepperDigit(9) && pc.frame() == 30 && pc.lastUsedFrame() == 25,
+             "on 020, digit 9 goes to 029, past the last frame set, storing nothing");
     proc.setCaptureMode(true);
     MP_CHECK(proc.stepperDigit(9) && pc.frame() == 30 && pc.lastUsedFrame() == 30,
              "with Set on, it stores there, and the sequence grows");
@@ -14750,6 +17743,43 @@ public:
   }
 };
 static SequencerDigitsTest g_sequencerDigits;
+
+// Levels of generals (#1246): the frames read eight at a time. The digits
+// pick a general of the level, the level buttons move eight, and the global
+// file keeps the choice.
+class SequencerLevelsTest final : public mp::test::Test {
+public:
+  SequencerLevelsTest() : Test("functional.control.sequencer-levels", Category::Functional) {}
+  void run() override {
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepCombinations(proc.combinationFileFor(odf));
+    keepCombinations.file.deleteFile();
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    const auto& pc = proc.playerCombinations();
+
+    MP_CHECK(proc.levelStep() == 10, "the sequencer reads ten frames to a level");
+    proc.setStepperLevels(true);
+    proc.setLevelSize(8);
+    MP_CHECK(proc.levelStep() == 8, "levels of eight generals");
+    MP_CHECK(proc.stepperDigit(7) && pc.frame() == 8, "the eighth general of level 1 is frame 8");
+    MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
+    MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
+    MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
+    proc.setLevelSize(40);
+    MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
+
+    proc.setLevelSize(6);
+    MP_CHECK(proc.saveGlobalDefaults(), "the global file is written");
+    mp::MasterpieceProcessor next;
+    next.loadGlobalDefaults();
+    MP_CHECK(next.stepperLevels() && next.levelSize() == 6, "levels of six come back");
+  }
+};
+static SequencerLevelsTest g_sequencerLevels;
 
 // A frame is stored into after Insert (a player's report): with Set on, the
 // digit of the frame shown stores into it, and so does the top bar's Set. The
@@ -14773,7 +17803,12 @@ public:
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 1 && pc.frameSet(1), "with Set on, digit 0 stores frame 000");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 1, "and stores into the frame shown again");
     proc.setCaptureMode(false);
-    MP_CHECK(!proc.stepperDigit(0), "with Set off, the digit of the frame shown does nothing");
+    // General Cancel, then the digit of the frame shown (#692): the frame
+    // comes back, as on GrandOrgue's setter and as any piston pressed again.
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.stopEngaged(901), "General Cancel pushes the stop in");
+    MP_CHECK(proc.stepperDigit(0) && pc.frame() == 1 && proc.stopEngaged(901),
+             "with Set off, the digit of the frame shown recalls it after General Cancel");
 
     // Insert copies the frame shown into a new one after it, as GrandOrgue does.
     MP_CHECK(proc.stepperInsertFrame() && pc.frame() == 1 && pc.lastUsedFrame() == 2,
@@ -14889,6 +17924,248 @@ public:
   }
 };
 static LearnNoiseFilterTest g_learnNoiseFilter;
+
+// Listen in the MIDI window (#565): a controller at 0 is a message, the one a
+// console sends for off; a Bank Select ahead of a program change is passed
+// over for the program change. A note let go is still no press.
+class MidiListenValuesTest final : public mp::test::Test {
+public:
+  MidiListenValuesTest() : Test("functional.midi.listen-zero-and-bank", Category::Functional) {}
+  void run() override {
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(false);
+    juce::AudioBuffer<float> buf(2, 256);
+    auto block = [&] {
+      juce::MidiBuffer none;
+      buf.clear();
+      proc.processBlock(buf, none);
+    };
+    mp::MidiSource heard;
+    int value = 0;
+
+    proc.beginMidiListen();
+    proc.pushMidi(1, juce::MidiMessage::controllerEvent(1, 20, 0));
+    block();
+    MP_CHECK(proc.takeHeardMidi(heard, value) && heard.kind == mp::MidiSourceKind::ControlChange &&
+                 heard.number == 20 && value == 0,
+             "a controller at 0 is heard");
+
+    proc.beginMidiListen();
+    proc.pushMidi(1, juce::MidiMessage::controllerEvent(1, 0, 1));
+    proc.pushMidi(1, juce::MidiMessage::controllerEvent(1, 32, 0));
+    proc.pushMidi(1, juce::MidiMessage::programChange(1, 5));
+    block();
+    // Heard with its bank (#1012): bank 1:0, program 5.
+    MP_CHECK(proc.takeHeardMidi(heard, value) && heard.kind == mp::MidiSourceKind::ProgramChange &&
+                 heard.number == mp::bankedProgram(1, 0, 5),
+             "the program change is heard with its bank, past the Bank Select ahead of it, got " +
+                 std::to_string(heard.number));
+
+    proc.beginMidiListen();
+    proc.pushMidi(1, juce::MidiMessage::noteOff(1, 60));
+    block();
+    MP_CHECK(!proc.takeHeardMidi(heard, value) && proc.midiListening(), "a note let go is not heard");
+    proc.cancelMidiListen();
+  }
+};
+static MidiListenValuesTest g_midiListenValues;
+
+// RPN and NRPN received (#921): a console that chooses a parameter with
+// controllers 99/98 and sends its data with controller 6 works a stop by that
+// parameter, Listen takes the parameter, and the binding is saved.
+class MidiParameterReceiveTest final : public mp::test::Test {
+public:
+  MidiParameterReceiveTest() : Test("functional.midi.rpn-nrpn-received", Category::Functional) {}
+  void run() override {
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(false);
+    juce::AudioBuffer<float> buf(2, 256);
+    auto nrpn = [&](int channel, int parameter, int data) {
+      juce::MidiBuffer m;
+      m.addEvent(juce::MidiMessage::controllerEvent(channel, 99, parameter >> 7), 0);
+      m.addEvent(juce::MidiMessage::controllerEvent(channel, 98, parameter & 127), 1);
+      m.addEvent(juce::MidiMessage::controllerEvent(channel, 6, data), 2);
+      buf.clear();
+      proc.processBlock(buf, m);
+    };
+
+    mp::MidiBinding tab;
+    tab.source.kind = mp::MidiSourceKind::Nrpn;
+    tab.source.channel = 4;
+    tab.source.number = 1000;
+    tab.targetKind = mp::MidiTargetKind::Switch;
+    tab.targetId = 1101;
+    tab.trigger = mp::MidiTrigger::Momentary;
+    proc.midiMap().bind(tab);
+    MP_CHECK(!proc.switchEngaged(1101), "the stop starts in");
+    nrpn(4, 1000, 127);
+    MP_CHECK(proc.switchEngaged(1101), "NRPN 1000 at 127 draws it");
+    nrpn(4, 1000, 0);
+    MP_CHECK(!proc.switchEngaged(1101), "and at 0 retires it");
+    nrpn(4, 1001, 127);
+    MP_CHECK(!proc.switchEngaged(1101), "another parameter leaves it");
+    nrpn(5, 1000, 127);
+    MP_CHECK(!proc.switchEngaged(1101), "so does the same parameter on another channel");
+
+    mp::MidiSource heard;
+    int value = 0;
+    proc.beginMidiListen();
+    nrpn(2, 300, 90);
+    MP_CHECK(proc.takeHeardMidi(heard, value) && heard.kind == mp::MidiSourceKind::Nrpn && heard.number == 300 &&
+                 heard.channel == 2 && value == 90,
+             "Listen takes the parameter, past the controllers that choose it");
+
+    // An RPN moves a shoe across its values, and both are saved.
+    mp::MidiMap map;
+    mp::MidiBinding shoe;
+    shoe.source.kind = mp::MidiSourceKind::Rpn;
+    shoe.source.channel = 1;
+    shoe.source.number = 5;
+    shoe.targetKind = mp::MidiTargetKind::ContinuousControl;
+    shoe.targetId = 998;
+    map.bind(shoe);
+    map.bind(tab);
+    mp::MidiMap reread;
+    MP_CHECK(reread.fromText(map.toText()), "the map reads back");
+    MP_CHECK(reread.actionFor(shoe.source, 64).value == 64 && reread.actionFor(tab.source, 127).engage,
+             "with the RPN shoe and the NRPN tab");
+    mp::MidiSource cc = shoe.source;
+    cc.kind = mp::MidiSourceKind::ControlChange;
+    MP_CHECK(!reread.actionFor(cc, 64).valid(), "controller 5 is a controller of its own");
+  }
+};
+static MidiParameterReceiveTest g_midiParameterReceive;
+
+// Learn on and off in the MIDI window (#927): a tab moved on and then off is
+// heard as two messages, and they become the rows that work the stop. One
+// controller at two values is one row that follows the tab; a note pressed
+// and let go is one held row; two messages are a draw row and a cancel row.
+class MidiListenPairTest final : public mp::test::Test {
+public:
+  MidiListenPairTest() : Test("functional.midi.listen-on-and-off", Category::Functional) {}
+  void run() override {
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(true);
+    juce::AudioBuffer<float> buf(2, 256);
+    auto blocks = [&](int n) {
+      for (int i = 0; i < n; ++i) {
+        juce::MidiBuffer none;
+        buf.clear();
+        proc.processBlock(buf, none);
+      }
+    };
+    mp::MidiSource on, off;
+    int onValue = 0, offValue = 0;
+
+    // A controller at 65 for on, sent twice, then 64 for off.
+    proc.beginMidiListenPair();
+    proc.pushMidi(2, juce::MidiMessage::controllerEvent(3, 21, 65));
+    blocks(1);
+    MP_CHECK(proc.midiListenPairStep() == 1 && !proc.takeHeardMidiPair(on, onValue, off, offValue),
+             "the on is heard, and the window waits for the off");
+    proc.pushMidi(2, juce::MidiMessage::controllerEvent(3, 21, 65));
+    proc.pushMidi(2, juce::MidiMessage::controllerEvent(3, 21, 64));
+    blocks(1);
+    MP_CHECK(proc.takeHeardMidiPair(on, onValue, off, offValue) && on == off && onValue == 65 &&
+                 offValue == 64 && !proc.midiListening(),
+             "the on sent again is passed over, and the off is heard");
+    mp::MidiBinding base;
+    base.targetKind = mp::MidiTargetKind::Switch;
+    base.targetId = 1;
+    auto rows = mp::MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+    MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Momentary && rows[0].highValue == 65 &&
+                 rows[0].lowValue == 64,
+             "one controller at two values is one row, on at 65 and off at 64");
+    mp::MidiMap map;
+    map.bind(rows[0]);
+    MP_CHECK(map.actionFor(on, 65).engage && map.actionFor(on, 65).valid() && !map.actionFor(on, 64).engage,
+             "65 draws the stop and 64 retires it");
+
+    // A key held through the noise filter, then let go.
+    proc.beginMidiListenPair();
+    proc.pushMidi(2, juce::MidiMessage::noteOn(1, 40, 0.8f));
+    blocks(60);
+    MP_CHECK(proc.midiListenPairStep() == 1, "the key is heard once held a quarter second");
+    proc.pushMidi(2, juce::MidiMessage::noteOff(1, 40));
+    blocks(1);
+    MP_CHECK(proc.takeHeardMidiPair(on, onValue, off, offValue) && on == off && on.number == 40 &&
+                 offValue == 0,
+             "and letting it go is the off");
+    rows = mp::MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+    MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Momentary, "a key is one held row");
+
+    // Two notes: one draws, the other cancels.
+    proc.setLearnNoiseFilter(false);
+    proc.beginMidiListenPair();
+    proc.pushMidi(2, juce::MidiMessage::noteOn(1, 50, 0.8f));
+    proc.pushMidi(2, juce::MidiMessage::noteOff(1, 50));
+    blocks(1);
+    MP_CHECK(proc.takeHeardMidiPair(on, onValue, off, offValue) && on == off,
+             "a button pressed and let go is a pair of one message");
+    proc.beginMidiListenPair();
+    proc.pushMidi(2, juce::MidiMessage::noteOn(1, 50, 0.8f));
+    blocks(1);
+    proc.pushMidi(2, juce::MidiMessage::noteOn(1, 51, 0.8f));
+    blocks(1);
+    MP_CHECK(proc.takeHeardMidiPair(on, onValue, off, offValue) && on.number == 50 && off.number == 51,
+             "two notes are heard as the on and the off");
+    rows = mp::MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+    MP_CHECK(rows.size() == 2 && rows[0].trigger == mp::MidiTrigger::EngageOnly &&
+                 rows[1].trigger == mp::MidiTrigger::DisengageOnly && rows[1].source.number == 51,
+             "two messages are a row that draws and a row that cancels");
+
+    // A controller that cancels with 0 on another number.
+    mp::MidiSource draw, cancel;
+    draw.kind = cancel.kind = mp::MidiSourceKind::ControlChange;
+    draw.channel = cancel.channel = 1;
+    draw.number = 30;
+    cancel.number = 31;
+    rows = mp::MidiMap::bindingsForOnOff(base, draw, 127, cancel, 0);
+    mp::MidiMap two;
+    for (const auto& r : rows) two.bind(r);
+    const auto a = two.actionFor(cancel, 0);
+    MP_CHECK(a.valid() && !a.engage, "a cancel sent as 0 still cancels");
+    MP_CHECK(two.actionFor(draw, 127).valid() && two.actionFor(draw, 127).engage, "and the draw draws");
+
+    // The lamp sent back (#1245): the same messages the tab sent. Two
+    // controllers go out whole, as a hex send; one note at two velocities is a
+    // note send at those velocities.
+    const auto both = mp::MidiMap::sendForOnOff(mp::MidiTargetKind::Switch, 7, draw, 127, cancel, 0);
+    MP_CHECK(both.kind == mp::MidiSourceKind::SysEx && both.targetId == 7 &&
+                 both.sysExOn == std::vector<uint8_t>({0xB0, 30, 127}) &&
+                 both.sysExOff == std::vector<uint8_t>({0xB0, 31, 0}),
+             "two controllers are sent back as they came, each whole");
+    MP_CHECK(mp::MidiMap::sendBytes(both, 1) == both.sysExOn && mp::MidiMap::sendBytes(both, 0) == both.sysExOff,
+             "the draw's message when the stop comes on, the cancel's when it goes off");
+    mp::MidiSource key;
+    key.kind = mp::MidiSourceKind::Note;
+    key.channel = 0;  // heard on any channel
+    key.number = 40;
+    const auto one = mp::MidiMap::sendForOnOff(mp::MidiTargetKind::Switch, 7, key, 100, key, 0);
+    MP_CHECK(one.kind == mp::MidiSourceKind::Note && one.number == 40 && one.channel == 1 && one.high == 100 &&
+                 one.low == 0,
+             "one note is sent back at its two velocities, on channel 1 when heard on any");
+  }
+};
+static MidiListenPairTest g_midiListenPair;
 // Save state (toolbar): the stops as the player left them are the organ's
 // starting state, and a new session brings them back.
 class SavedStateTest final : public mp::test::Test {
@@ -15087,6 +18364,167 @@ public:
   }
 };
 static CelesteDetuneTest g_celesteDetune;
+
+// A button that chooses between two attacks and two releases of a pipe, wired
+// as St. Maximin wires its tuning selector: one constant reaches the selector
+// through two conditional linkages, inverted while the button is in and plain
+// while it is out. The default rows come first, so only the ceilings reach the
+// others. A sounding note keeps its attack, and the release is read as the key
+// comes up.
+class AttackByControlTest final : public mp::test::Test {
+public:
+  AttackByControlTest() : Test("functional.audio.attack-by-control", Category::Functional) {}
+
+  void run() override {
+    const auto root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-attack-control");
+    root.deleteRecursively();
+    root.getChildFile("OrganDefinitions").createDirectory();
+    const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+    pkg.createDirectory();
+    juce::WavAudioFormat wav;
+    const auto tone = [&](const char* name, double hz) {
+      juce::StringPairArray meta;
+      meta.set("NumSampleLoops", "1");
+      meta.set("Loop0Start", "0");
+      meta.set("Loop0End", "47999");
+      std::unique_ptr<juce::FileOutputStream> os(pkg.getChildFile(name).createOutputStream());
+      std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
+      juce::AudioBuffer<float> b(1, 48000);
+      for (int i = 0; i < 48000; ++i)
+        b.setSample(0, i, 0.3f * static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * i / 48000.0)));
+      w->writeFromAudioSampleBuffer(b, 0, 48000);
+    };
+    tone("001-C.wav", 120.0);
+    tone("001-C_Trem.wav", 120.0);
+    tone("002-C.wav", 180.0);
+    tone("002-C_Rel.wav", 240.0);
+
+    const auto sample = [](int id, const char* file) {
+      return juce::String("<Sample><SampleID>") + juce::String(id) +
+             "</SampleID><InstallationPackageID>1</InstallationPackageID><SampleFilename>" + file +
+             "</SampleFilename><Pitch_SpecificationMethodCode>1</Pitch_SpecificationMethodCode>"
+             "<Pitch_ExactSamplePitch>130.81</Pitch_ExactSamplePitch></Sample>";
+    };
+    const juce::String closeAttack = "</Pipe_SoundEngine01_AttackSample>";
+    const juce::String closeRelease = "</Pipe_SoundEngine01_ReleaseSample>";
+    const juce::File fixture(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    const juce::String xml =
+        fixture.loadFileAsString()
+            .replaceFirstOccurrenceOf("<Sample>", sample(103, "002-C.wav") + sample(104, "002-C_Rel.wav") + "<Sample>")
+            .replaceFirstOccurrenceOf(
+                "<AmpLvl_LevelAdjustDecibels>0</AmpLvl_LevelAdjustDecibels>",
+                "<AmpLvl_LevelAdjustDecibels>0</AmpLvl_LevelAdjustDecibels>"
+                "<Main_AttackSelCriteria_ContinuousControlID>14</Main_AttackSelCriteria_ContinuousControlID>"
+                "<Main_ReleaseSelCriteria_ContinuousControlID>14</Main_ReleaseSelCriteria_ContinuousControlID>")
+            .replaceFirstOccurrenceOf(
+                closeAttack,
+                closeAttack + "<Pipe_SoundEngine01_AttackSample><UniqueID>502</UniqueID><LayerID>401</LayerID>"
+                              "<SampleID>103</SampleID><AttackSelCriteria_HighestCtsCtrlValue>50"
+                              "</AttackSelCriteria_HighestCtsCtrlValue>" + closeAttack)
+            .replaceFirstOccurrenceOf(
+                closeRelease,
+                closeRelease + "<Pipe_SoundEngine01_ReleaseSample><UniqueID>602</UniqueID><LayerID>401</LayerID>"
+                               "<SampleID>104</SampleID><ReleaseSelCriteria_HighestCtsCtrlValue>50"
+                               "</ReleaseSelCriteria_HighestCtsCtrlValue>"
+                               "<ReleaseCrossfadeLengthMs>10</ReleaseCrossfadeLengthMs>" + closeRelease)
+            .replaceFirstOccurrenceOf(
+                "<Switch>",
+                "<Switch><SwitchID>12997</SwitchID><Name>Tuning Selection</Name><Latching>Y</Latching>"
+                "<DefaultToEngaged>Y</DefaultToEngaged></Switch><Switch>")
+            .replaceFirstOccurrenceOf(
+                "<ObjectList ObjectType=\"DisplayPage\">",
+                "<ObjectList ObjectType=\"ContinuousControl\">"
+                "<ContinuousControl><ControlID>10</ControlID><Name>Constant</Name><DefaultValue>1</DefaultValue>"
+                "</ContinuousControl>"
+                "<ContinuousControl><ControlID>14</ControlID><Name>Selector</Name><DefaultValue>127</DefaultValue>"
+                "</ContinuousControl></ObjectList>"
+                "<ObjectList ObjectType=\"ContinuousControlLinkage\">"
+                "<ContinuousControlLinkage><SourceControlID>10</SourceControlID><DestControlID>14</DestControlID>"
+                "<Name>In</Name><ConditionSwitchID>12997</ConditionSwitchID>"
+                "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+                "<InvertSourceControlValue>Y</InvertSourceControlValue></ContinuousControlLinkage>"
+                "<ContinuousControlLinkage><SourceControlID>10</SourceControlID><DestControlID>14</DestControlID>"
+                "<Name>Out</Name><ConditionSwitchID>12997</ConditionSwitchID>"
+                "<ConditionSwitchLinkIfEngaged>N</ConditionSwitchLinkIfEngaged></ContinuousControlLinkage>"
+                "</ObjectList><ObjectList ObjectType=\"DisplayPage\">");
+    const auto odf = root.getChildFile("OrganDefinitions").getChildFile("selector.Organ_Hauptwerk_xml");
+    odf.replaceWithText(xml);
+
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+    proc.engageAllStops();
+    juce::AudioBuffer<float> buf(2, 256);
+    const auto idle = [&](int blocks) {
+      for (int b = 0; b < blocks; ++b) {
+        juce::MidiBuffer none;
+        proc.processBlock(buf, none);
+      }
+    };
+    const auto key = [&](bool down) {
+      juce::MidiBuffer m;
+      m.addEvent(down ? juce::MidiMessage::noteOn(1, 36, 0.8f) : juce::MidiMessage::noteOff(1, 36), 0);
+      proc.processBlock(buf, m);
+    };
+    const auto hz = [&] {
+      idle(8);  // past the attack, or the crossfade into a release
+      const int blocks = 80;
+      int crossings = 0;
+      float last = 0.0f;
+      for (int b = 0; b < blocks; ++b) {
+        idle(1);
+        for (int i = 0; i < 256; ++i) {
+          const float v = buf.getSample(0, i);
+          if ((last < 0.0f) != (v < 0.0f)) ++crossings;
+          last = v;
+        }
+      }
+      return crossings / 2.0 / (blocks * 256.0 / 48000.0);
+    };
+
+    idle(2);
+    MP_CHECK(proc.continuousControlValue(14) == 126,
+             "the button in gives the inverted constant, got " +
+                 std::to_string(proc.continuousControlValue(14)));
+    key(true);
+    const double in = hz();
+    MP_CHECK(in > 10.0, "the default attack sounds, at " + std::to_string(in) + " Hz");
+    proc.setSwitchEngaged(12997, false);
+    idle(2);
+    MP_CHECK(proc.continuousControlValue(14) == 1,
+             "the button out gives the constant itself, got " +
+                 std::to_string(proc.continuousControlValue(14)));
+    const double heldIn = hz();
+    MP_CHECK(std::abs(heldIn / in - 1.0) < 0.05,
+             "a sounding note keeps its attack, got " + std::to_string(heldIn) + " Hz");
+    key(false);
+    const double releaseLow = hz();
+    MP_CHECK(std::abs(releaseLow / in - 2.0) < 0.15,
+             "the key coming up reads the button, got " + std::to_string(releaseLow) + " Hz");
+    idle(800);  // the release plays out: a second at a quarter of the speed
+
+    key(true);
+    const double out = hz();
+    MP_CHECK(std::abs(out / in - 1.5) < 0.05,
+             "the button out sounds the other attack, got " + std::to_string(out) + " Hz against " +
+                 std::to_string(in) + " Hz");
+    proc.setSwitchEngaged(12997, true);
+    idle(2);
+    const double heldOut = hz();
+    MP_CHECK(std::abs(heldOut / out - 1.0) < 0.05,
+             "and that note keeps it, got " + std::to_string(heldOut) + " Hz");
+    key(false);
+    const double releaseTop = hz();
+    MP_CHECK(std::abs(releaseTop / in - 1.0) < 0.1,
+             "the button back in gives the default release, got " + std::to_string(releaseTop) + " Hz");
+
+    proc.releaseResources();
+    proc.settingsFileFor(odf).deleteFile();
+    root.deleteRecursively();
+  }
+};
+static AttackByControlTest g_attackByControl;
 // A setter and pistons drawn on the console and wired to the organ's own, as
 // Klais Szikszo does it (#248): its drawn Set (10068) and the Set the
 // combinations answer to (12) follow each other, and its drawn GC (10069)
@@ -15306,6 +18744,89 @@ public:
 };
 static GrandOrgueSetterLinkTest g_grandOrgueSetterLink;
 
+// GrandOrgue's setter generals take Set beside protected preset generals
+// (#637, item 35): the demo's [General001] to [General006] are protected
+// presets, and its setter's G1 to G10 are the player's to set.
+class GrandOrgueSetterGeneralsTest final : public mp::test::Test {
+public:
+  GrandOrgueSetterGeneralsTest()
+      : Test("functional.control.grandorgue-setter-generals", Category::Functional) {}
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                         .getChildFile("mp-go-setter-generals");
+    dir.deleteRecursively();
+    dir.getChildFile("pipes").createDirectory();
+    juce::WavAudioFormat wav;
+    for (int key = 36; key <= 38; ++key) {
+      const auto file = dir.getChildFile("pipes").getChildFile(juce::String(key) + ".wav");
+      std::unique_ptr<juce::FileOutputStream> os(file.createOutputStream());
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          wav.createWriterFor(os.release(), 48000.0, 1, 16, juce::StringPairArray(), 0));
+      juce::AudioBuffer<float> tone(1, 4800);
+      for (int i = 0; i < 4800; ++i) tone.setSample(0, i, 0.3f * std::sin(2.0 * 3.141592653589793 * 480.0 * i / 48000.0));
+      w->writeFromAudioSampleBuffer(tone, 0, 4800);
+    }
+    const juce::String organ =
+        "[Organ]\nChurchName=Setter generals\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\n"
+        "NumberOfGenerals=1\nNumberOfSetterElements=4\n"
+        "[General001]\nName=1\nProtected=Y\nNumberOfStops=1\nStopManual001=1\nStopNumber001=-1\n"
+        "[SetterElement001]\nType=Set\n[SetterElement002]\nType=GC\n"
+        "[SetterElement003]\nType=General01\n[SetterElement004]\nType=General02\n"
+        "[WindchestGroup001]\nName=Main\n"
+        "[Manual001]\nName=Manual\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=1\nStop001=1\n"
+        "[Stop001]\nName=Sine\nDisplayed=Y\nNumberOfLogicalPipes=3\nNumberOfAccessiblePipes=3\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nWindchestGroup=1\n"
+        "Pipe001=pipes/36.wav\nPipe002=pipes/37.wav\nPipe003=pipes/38.wav\n";
+    const auto odf = dir.getChildFile("setter-generals.organ");
+    odf.replaceWithText(organ);
+
+    mp::MasterpieceProcessor proc;
+    proc.combinationFileFor(odf).deleteFile();
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
+    const auto set = static_cast<mp::Id>(mp::kGrandOrgueSetterSwitch);
+    const auto gc = static_cast<mp::Id>(mp::kGrandOrgueGeneralCancelSwitch);
+    const mp::Id preset = 10001, g1 = 12001, g2 = 12002;
+    for (mp::Id sw : {set, gc, preset, g1, g2})
+      MP_CHECK(proc.organModel().switches.count(sw) == 1, "switch " + std::to_string(sw) + " is made");
+    mp::Id stop = 0;
+    for (const auto& [id, st] : proc.organModel().stops) stop = id;
+    auto press = [&](mp::Id sw) {
+      proc.setSwitchEngaged(sw, true);
+      proc.setSwitchEngaged(sw, false);
+    };
+
+    for (mp::Id g : {g1, g2}) {
+      const std::string name = g == g1 ? "G1" : "G2";
+      proc.setSwitchEngaged(gc, true);
+      proc.setSwitchEngaged(gc, false);
+      proc.engageAllStops();
+      MP_CHECK(proc.stopEngaged(stop), name + ": the stop is drawn");
+      proc.setSwitchEngaged(set, true);
+      press(g);
+      proc.setSwitchEngaged(set, false);
+      press(gc);
+      MP_CHECK(!proc.stopEngaged(stop), name + ": GC cancels it");
+      press(g);
+      MP_CHECK(proc.stopEngaged(stop), name + " set with Set recalls the stop");
+    }
+
+    // The protected preset keeps what the definition gives it.
+    proc.engageAllStops();
+    proc.setSwitchEngaged(set, true);
+    press(preset);
+    proc.setSwitchEngaged(set, false);
+    proc.engageAllStops();
+    press(preset);
+    MP_CHECK(!proc.stopEngaged(stop), "the protected preset still cancels the stop");
+
+    proc.settingsFileFor(odf).deleteFile();
+    proc.combinationFileFor(odf).deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static GrandOrgueSetterGeneralsTest g_grandOrgueSetterGenerals;
+
 // One console tab drawing two stops through the engine (#551): a CC learned
 // for both draws both, cancels both, and a held stop on it follows the tab.
 class SharedSwitchMessageEngineTest final : public mp::test::Test {
@@ -15355,14 +18876,17 @@ public:
       midi.addEvent(juce::MidiMessage::controllerEvent(1, cc, value), 0);
       proc.processBlock(buf, midi);
     };
+    // Each learn is written into the map by the message thread's service.
     for (size_t i = 0; i < 2; ++i) {
       proc.midiMap().beginLearnAs(mp::MidiTargetKind::Switch, sw(i), mp::MidiTrigger::Toggle);
       send(20, 127);
       send(20, 0);
+      proc.serviceMidiRequests();
     }
     proc.midiMap().beginLearnAs(mp::MidiTargetKind::Switch, sw(2), mp::MidiTrigger::Momentary);
     send(20, 127);
     send(20, 0);
+    proc.serviceMidiRequests();
     MP_CHECK(proc.midiMap().bindings().size() == 3, "one tab learned for three stops keeps all three");
 
     send(20, 127);
@@ -15391,8 +18915,130 @@ public:
   }
 };
 static SharedSwitchMessageEngineTest g_sharedSwitchMessageEngine;
+
+// One console piston for the same divisional on two manuals (#637): a CC
+// learned for the first divisional of each recalls both, a CC learned for
+// each cancel cancels both, and both stay learned after a reload.
+class SharedDivisionalMessageTest final : public mp::test::Test {
+public:
+  SharedDivisionalMessageTest() : Test("functional.midi.one-message-several-divisionals", Category::Functional) {}
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                         .getChildFile("mp-shared-divisional");
+    dir.deleteRecursively();
+    dir.getChildFile("pipes").createDirectory();
+    juce::WavAudioFormat wav;
+    for (int key = 36; key <= 38; ++key) {
+      const auto file = dir.getChildFile("pipes").getChildFile(juce::String(key) + ".wav");
+      std::unique_ptr<juce::FileOutputStream> os(file.createOutputStream());
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          wav.createWriterFor(os.release(), 48000.0, 1, 16, juce::StringPairArray(), 0));
+      juce::AudioBuffer<float> tone(1, 4800);
+      for (int i = 0; i < 4800; ++i) tone.setSample(0, i, 0.3f * std::sin(2.0 * 3.141592653589793 * 480.0 * i / 48000.0));
+      w->writeFromAudioSampleBuffer(tone, 0, 4800);
+    }
+    juce::String organ =
+        "[Organ]\nChurchName=SharedDivisional\nHasPedals=N\nNumberOfManuals=2\nNumberOfWindchestGroups=1\n"
+        "[WindchestGroup001]\nName=Main\n";
+    for (int m = 1; m <= 2; ++m)
+      organ << "[Manual00" << m << "]\nName=Manual " << m << "\nNumberOfLogicalKeys=3\nNumberOfAccessibleKeys=3\n"
+            << "FirstAccessibleKeyMIDINoteNumber=36\nNumberOfStops=1\nStop001=" << m << "\n";
+    for (int s = 1; s <= 2; ++s)
+      organ << "[Stop00" << s << "]\nName=Stop " << s << "\nDisplayed=Y\nNumberOfLogicalPipes=3\n"
+            << "NumberOfAccessiblePipes=3\nFirstAccessiblePipeLogicalKeyNumber=1\nWindchestGroup=1\n"
+            << "Pipe001=pipes/36.wav\nPipe002=pipes/37.wav\nPipe003=pipes/38.wav\n";
+    const auto odf = dir.getChildFile("shared-divisional.organ");
+    odf.replaceWithText(organ);
+
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+    std::vector<mp::Id> stops;
+    for (const auto& [id, st] : proc.organModel().stops) stops.push_back(id);
+    std::sort(stops.begin(), stops.end());
+    const auto& divisions = proc.playerCombinations().divisions();
+    MP_CHECK(stops.size() == 2 && divisions.size() == 2, "with two manuals of one stop each");
+    if (stops.size() != 2 || divisions.size() != 2) return;
+    const mp::Id first = divisions[0].divisionId, second = divisions[1].divisionId;
+    auto drawn = [&] { return int(proc.stopEngaged(stops[0])) + int(proc.stopEngaged(stops[1])); };
+
+    // Both stops stored in the first divisional of each manual.
+    proc.setStopEngaged(stops[0], true);
+    proc.setStopEngaged(stops[1], true);
+    proc.setCaptureMode(true);
+    proc.pressDivisional(first, 1);
+    proc.pressDivisional(second, 1);
+    proc.setCaptureMode(false);
+
+    juce::AudioBuffer<float> buf(2, 256);
+    auto send = [&](int cc, int value) {
+      juce::MidiBuffer midi;
+      midi.addEvent(juce::MidiMessage::controllerEvent(1, cc, value), 0);
+      proc.processBlock(buf, midi);
+    };
+    // Learned as the window's menu does it: the piston's message, once for each.
+    for (const mp::Id div : {first, second}) {
+      proc.midiMap().beginLearnAs(mp::MidiTargetKind::PlayerDivisional, mp::playerDivisionalTarget(div, 1),
+                                  mp::MidiTrigger::Momentary);
+      send(20, 127);
+      send(20, 0);
+      proc.serviceMidiRequests();  // the learn is written on the message thread
+      proc.midiMap().beginLearnAs(mp::MidiTargetKind::PlayerDivisionalCancel, div, mp::MidiTrigger::Momentary);
+      send(21, 127);
+      send(21, 0);
+      proc.serviceMidiRequests();
+    }
+    MP_CHECK(proc.midiMap().bindingsFor(mp::MidiTargetKind::PlayerDivisional, mp::playerDivisionalTarget(first, 1)).size() == 1 &&
+                 proc.midiMap().bindingsFor(mp::MidiTargetKind::PlayerDivisional, mp::playerDivisionalTarget(second, 1)).size() == 1,
+             "learning the second manual's divisional leaves the first one's mapping");
+    MP_CHECK(proc.midiMap().bindingsFor(mp::MidiTargetKind::PlayerDivisionalCancel, first).size() == 1 &&
+                 proc.midiMap().bindingsFor(mp::MidiTargetKind::PlayerDivisionalCancel, second).size() == 1,
+             "and the same for the cancels");
+
+    // Each divisional holds its own manual's stop only, so one alone draws one.
+    proc.setStopEngaged(stops[0], false);
+    proc.setStopEngaged(stops[1], false);
+    proc.pressDivisional(first, 1);
+    MP_CHECK(drawn() == 1, "one manual's divisional draws one stop");
+
+    send(21, 127);
+    send(21, 0);
+    MP_CHECK(drawn() == 0, "the shared cancel cancels it");
+    send(20, 127);
+    MP_CHECK(drawn() == 2, "the shared piston recalls both manuals");
+    send(20, 0);
+    MP_CHECK(drawn() == 2, "and its release changes nothing");
+    send(21, 127);
+    send(21, 0);
+    MP_CHECK(drawn() == 0, "the shared cancel cancels both");
+
+    // The same after saving and reading the mapping back.
+    proc.saveMidiMap();
+    proc.saveCombinationsIfDirty();
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads again");
+    send(20, 127);
+    send(20, 0);
+    MP_CHECK(drawn() == 2, "and the piston still recalls both");
+
+    // Clear mapping on one divisional leaves the piston on the other.
+    send(21, 127);
+    send(21, 0);
+    proc.midiMap().unbindTarget(mp::MidiTargetKind::PlayerDivisional, mp::playerDivisionalTarget(first, 1));
+    send(20, 127);
+    send(20, 0);
+    MP_CHECK(drawn() == 1 && proc.stopEngaged(stops[0]) != proc.stopEngaged(stops[1]),
+             "clearing one manual's mapping leaves the other manual's");
+
+    proc.midiMapFileFor(odf).deleteFile();
+    proc.settingsFileFor(odf).deleteFile();
+    proc.combinationFileFor(odf).deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static SharedDivisionalMessageTest g_sharedDivisionalMessage;
 #endif // MP_TEST_HAS_AUDIO
 
+#ifdef MP_TEST_HAS_AUDIO
 // A WavPack file's size in memory, from its own header (#219). The
 // GrandOrgue demo names its WavPack files ".wav", and the estimate read them
 // as plain audio: 212 MB for an organ that loads 1373 MB.
@@ -15459,6 +19105,7 @@ public:
   }
 };
 static ShapeAnyCaseTest g_shapeAnyCase;
+#endif  // MP_TEST_HAS_AUDIO
 
 // A temperament from a Scala file, the format tuning libraries publish.
 class ScalaTemperamentTest final : public mp::test::Test {
@@ -15507,6 +19154,7 @@ public:
   }
 };
 static ScalaTemperamentTest g_scalaTemperament;
+#ifdef MP_TEST_HAS_AUDIO
 
 // #55: a battery speaker sleeps after a few seconds of silence and swallows
 // the first notes while it wakes. With the option on, a 20 Hz tone at the
@@ -15947,6 +19595,7 @@ public:
   }
 };
 static PluginStateTest g_pluginState;
+#endif  // MP_TEST_HAS_AUDIO
 
 #ifdef MP_TEST_HAS_AUDIO
 // Issue #43: temperament, pitch and transposer, chosen by the player over the
@@ -16611,12 +20260,15 @@ public:
     MP_CHECK(proc.keyboardForChannel(11) == 702 && proc.keyboardForChannel(1) == 0,
              "the Pedal moved to 11 leaves channel 1");
 
-    // Placed for console 5 only: another console still finds it on its default.
+    // Placed for console 5 only: the on-screen keys still find it on its
+    // default. Console 6, set to nothing, plays nothing (#942).
     proc.clearChannelAssignments();
     proc.setKeyboardForChannel(12, 701, 5, false);
     MP_CHECK(proc.keyboardForChannel(12, 5) == 701, "console 5 plays Manual I on 12");
     MP_CHECK(proc.keyboardForChannel(2, 5) == 0, "and not on 2");
-    MP_CHECK(proc.keyboardForChannel(2, 6) == 701, "console 6 still plays it on 2");
+    MP_CHECK(proc.keyboardForChannel(2) == 701, "the on-screen keys still play it on 2");
+    MP_CHECK(proc.keyboardForChannel(2, 6) == 0 && proc.keyboardForChannel(12, 6) == 0,
+             "console 6, set to nothing, plays it on neither");
 
     if (had) settings.replaceWithText(kept);
     else settings.deleteFile();
@@ -16738,6 +20390,7 @@ public:
       juce::AudioBuffer<float> buf(2, 256);
       juce::MidiBuffer none;
       first.processBlock(buf, none);
+      first.serviceMidiRequests();  // the learn is written on the message thread
       MP_CHECK(!first.midiMap().learning(), "the piston is learned from the console");
       saved = first.midiMap().toText();
     }
@@ -17096,12 +20749,98 @@ public:
       MP_CHECK(proc.midiOutputName() == "A console that is not plugged in", "the output's name is kept");
       MP_CHECK(proc.midiFeedbackEnabled(), "and the echo to the console");
       MP_CHECK(proc.openMidiOutput({}) && proc.midiOutput() == nullptr, "None closes it");
+      // Two consoles, such as two pad controllers (#942): both names kept.
+      MP_CHECK(!proc.openMidiOutputs({"Pads left", "Pads right", "Pads left"}),
+               "ports that are not there do not open");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      proc.loadGlobalDefaults();
+      MP_CHECK(proc.midiOutputNames() == juce::StringArray({"Pads left", "Pads right"}),
+               "both outputs are kept, once each, in order");
+      proc.loadGlobalDefaults();
+      MP_CHECK(proc.midiOutputNames().size() == 2, "a second read adds none");
+      MP_CHECK(proc.openMidiOutputs({}) && proc.midiOutputNames().isEmpty(), "None closes them all");
     }
     if (had) global.replaceWithText(before);
     else global.deleteFile();
   }
 };
 static MidiOutputKeptTest g_midiOutputKept;
+
+// Two pad controllers of one model: Linux names their ports alike, and the
+// output menu listed one row for both, so only the first could be chosen
+// (#980). Each port gets a label of its own, by the USB socket it is plugged
+// into, and a choice saved by name still finds its port.
+class MidiOutputTwinsTest final : public mp::test::Test {
+public:
+  MidiOutputTwinsTest() : Test("functional.midi.output-twins", Category::Functional) {}
+  void run() override {
+    using Info = juce::MidiDeviceInfo;
+    // The sockets as the Linux identifier gives them, by ALSA port.
+    juce::StringPairArray sockets;
+    sockets.set("24-0", "usb-0000:00:1d.0-1.2/0");
+    sockets.set("24-1", "usb-0000:00:1d.0-1.2/1");
+    sockets.set("28-0", "usb-0000:00:1d.0-1.3/0");
+    sockets.set("28-1", "usb-0000:00:1d.0-1.3/1");
+    const auto lasting = [&](const Info& p) { return sockets.getValue(p.identifier, {}); };
+    juce::Array<Info> pads;
+    pads.add(Info("UM-ONE MIDI 1", "20-0"));
+    pads.add(Info("Launchpad Mini MK3 LPMiniMK3 DA", "24-0"));
+    pads.add(Info("Launchpad Mini MK3 LPMiniMK3 MI", "24-1"));
+    pads.add(Info("Launchpad Mini MK3 LPMiniMK3 DA", "28-0"));
+    pads.add(Info("Launchpad Mini MK3 LPMiniMK3 MI", "28-1"));
+    const auto labels = mp::midiPortLabels(pads, lasting);
+    MP_CHECK(labels == juce::StringArray({"UM-ONE MIDI 1", "Launchpad Mini MK3 LPMiniMK3 DA (USB 1.2)",
+                                          "Launchpad Mini MK3 LPMiniMK3 MI (USB 1.2)",
+                                          "Launchpad Mini MK3 LPMiniMK3 DA (USB 1.3)",
+                                          "Launchpad Mini MK3 LPMiniMK3 MI (USB 1.3)"}),
+             "each pad's ports are labelled with its socket; a port alone keeps its name: " +
+                 labels.joinIntoString(" | ").toStdString());
+
+    // Both pads chosen, by label.
+    MP_CHECK(mp::midiPortsForLabels({"Launchpad Mini MK3 LPMiniMK3 MI (USB 1.3)",
+                                     "Launchpad Mini MK3 LPMiniMK3 MI (USB 1.2)"},
+                                    pads, labels) == juce::Array<int>({4, 2}),
+             "two pads of one name are two choices");
+    // A choice saved by name before ports had labels takes a pad no label has.
+    MP_CHECK(mp::midiPortsForLabels({"Launchpad Mini MK3 LPMiniMK3 MI",
+                                     "Launchpad Mini MK3 LPMiniMK3 MI (USB 1.2)"},
+                                    pads, labels) == juce::Array<int>({4, 2}),
+             "a saved name finds the pad the label leaves");
+    MP_CHECK(mp::midiPortsForLabels({"Launchpad Mini MK3 LPMiniMK3 MI"}, pads, labels) ==
+                 juce::Array<int>({2}),
+             "a saved name alone finds the first pad");
+    MP_CHECK(mp::midiPortsForLabels({"A console that is not plugged in"}, pads, labels) ==
+                 juce::Array<int>({-1}),
+             "a port that is not there is not found");
+
+    // Without sockets the twins are numbered in the system's order.
+    const auto numbered = mp::midiPortLabels(pads, [](const Info&) { return juce::String(); });
+    MP_CHECK(numbered[2] == "Launchpad Mini MK3 LPMiniMK3 MI #1" &&
+                 numbered[4] == "Launchpad Mini MK3 LPMiniMK3 MI #2",
+             "twins with no socket are numbered: " + numbered.joinIntoString(" | ").toStdString());
+
+    // Windows numbers a second port of one name itself: the names stand.
+    juce::Array<Info> windows;
+    windows.add(Info("LPMiniMK3 MIDI", "\\\\?\\usb#a"));
+    windows.add(Info("LPMiniMK3 MIDI-2", "\\\\?\\usb#b"));
+    MP_CHECK(mp::midiPortLabels(windows, [](const Info& p) { return p.identifier; }) ==
+                 juce::StringArray({"LPMiniMK3 MIDI", "LPMiniMK3 MIDI-2"}),
+             "names that differ are their own labels");
+
+    // A device named like another's label still has a row of its own.
+    juce::Array<Info> odd;
+    odd.add(Info("Pads", "1-0"));
+    odd.add(Info("Pads", "2-0"));
+    odd.add(Info("Pads #2", "3-0"));
+    const auto oddLabels = mp::midiPortLabels(odd, [](const Info&) { return juce::String(); });
+    juce::StringArray unique(oddLabels);
+    unique.removeDuplicates(false);
+    MP_CHECK(unique.size() == 3, "no two rows read alike: " + oddLabels.joinIntoString(" | ").toStdString());
+  }
+};
+static MidiOutputTwinsTest g_midiOutputTwins;
 
 // A stop moved in the program lights its lamp on the console, as one moved
 // from the console does: a click on screen, the remote or a piston. The window
@@ -17195,6 +20934,93 @@ public:
 };
 static MidiLampFromProgramTest g_midiLampFromProgram;
 
+// A stop's name, or a control's value, sent to a console display in the
+// GrandOrgue messages (#928): F0 7D 01 for a 32-character display, F0 7D 19
+// for a 16-character one.
+class MidiDisplaySendTest final : public mp::test::Test {
+public:
+  MidiDisplaySendTest() : Test("functional.midi.display-send", Category::Functional) {}
+  void run() override {
+    mp::MidiSend lcd;
+    lcd.targetKind = mp::MidiTargetKind::Switch;
+    lcd.targetId = 1101;
+    lcd.kind = mp::MidiSourceKind::SysEx;
+    lcd.display = mp::MidiDisplay::Lcd;
+    lcd.number = 130;  // two bytes: 1, 2
+    lcd.low = 3;       // the colour
+    const auto bytes = mp::MidiMap::displayBytes(lcd, "Fl\xc3\xbbte 8");
+    const std::vector<uint8_t> head{0xF0, 0x7D, 0x01, 0x01, 0x02, 0x03, 'F', 'l', 'u', 't', 'e', ' ', '8', ' '};
+    MP_CHECK(bytes.size() == 39 && std::equal(head.begin(), head.end(), bytes.begin()) && bytes.back() == 0xF7 &&
+                 bytes[37] == ' ',
+             "a 32-character display: its id in two bytes, the colour, the name without its accent, padded");
+    MP_CHECK(mp::MidiMap::sendBytes(lcd, 1).empty(), "a display has no on and off messages of its own");
+
+    mp::MidiSend text = lcd;
+    text.display = mp::MidiDisplay::Text;
+    text.number = 5;
+    const auto shortOne = mp::MidiMap::displayBytes(text, "Principal 8 and something long");
+    MP_CHECK(shortOne.size() == 21 && shortOne[2] == 0x19 && shortOne[3] == 5 && shortOne[4] == 'P' &&
+                 shortOne[18] == 'd' && shortOne[19] == ' ' && shortOne[20] == 0xF7,
+             "a 16-character display: one id byte, the name cut at 16");
+
+    mp::MidiSend value = lcd;
+    value.targetKind = mp::MidiTargetKind::ContinuousControl;
+    value.targetId = 7;
+    value.high = 1;
+    MP_CHECK(mp::MidiMap::displayText(value, "Swell", 127) == "100 %" &&
+                 mp::MidiMap::displayText(value, "Swell", 64) == "50 %" &&
+                 mp::MidiMap::displayText(lcd, "Principal 8", 127) == "Principal 8",
+             "a value reads in per cent, a name as itself");
+
+    mp::MidiMap map;
+    map.setSendsFor(mp::MidiTargetKind::Switch, 1101, {lcd, text});
+    map.setSendsFor(mp::MidiTargetKind::ContinuousControl, 7, {value});
+    mp::MidiMap reread;
+    MP_CHECK(reread.fromText(map.toText()) &&
+                 (reread.sendsFor(mp::MidiTargetKind::Switch, 1101) == std::vector<mp::MidiSend>{lcd, text}) &&
+                 (reread.sendsFor(mp::MidiTargetKind::ContinuousControl, 7) == std::vector<mp::MidiSend>{value}),
+             "the displays are saved and read back");
+
+    // The processor writes the stop's name once, as the console starts over.
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    const juce::File global = mp::dataFolder().getChildFile("settings.mpglobal");
+    const bool had = global.existsAsFile();
+    const juce::String before = had ? global.loadFileAsString() : juce::String();
+    {
+      mp::MasterpieceProcessor proc;
+      proc.loadOrgan(odf, 0, false);
+      proc.prepareToPlay(48000.0, 256);
+      std::vector<std::vector<uint8_t>> sent;
+      proc.outgoingProbe = [&sent](const juce::MidiBuffer& b) {
+        for (const auto meta : b) {
+          const auto m = meta.getMessage();
+          sent.emplace_back(m.getRawData(), m.getRawData() + m.getRawDataSize());
+        }
+      };
+      juce::AudioBuffer<float> buf(2, 256);
+      auto block = [&] {
+        juce::MidiBuffer m;
+        buf.clear();
+        proc.processBlock(buf, m);
+      };
+      MP_CHECK(proc.displayNameOf(mp::MidiTargetKind::Switch, 1101) == "Principal 8", "a switch is named by its stop");
+      proc.midiMap().setSendsFor(mp::MidiTargetKind::Switch, 1101, {lcd});
+      block();
+      MP_CHECK(sent.size() == 1 && sent[0] == mp::MidiMap::displayBytes(lcd, "Principal 8"),
+               "the display shows the stop's name");
+      sent.clear();
+      proc.setSwitchEngaged(1101, true);
+      block();
+      MP_CHECK(sent.empty(), "drawing the stop leaves the display alone");
+      proc.outgoingProbe = nullptr;
+      proc.releaseResources();
+    }
+    if (had) global.replaceWithText(before);
+    else global.deleteFile();
+  }
+};
+static MidiDisplaySendTest g_midiDisplaySend;
+
 // A console's lamps show the organ that has just loaded: every stop learned on
 // the console sends its state once the load is done, so a lamp lit by the
 // organ before goes out, and a stop that comes up drawn is lit (#565).
@@ -17270,6 +21096,118 @@ public:
   }
 };
 static MidiLampsAtLoadTest g_midiLampsAtLoad;
+
+// A console lights its combination buttons too: the player's general that was
+// recalled last, and Set while it is held (#565). A pad learned for them is
+// lit and put out as the program moves, with no sends set up.
+class MidiPistonLampsTest final : public mp::test::Test {
+public:
+  MidiPistonLampsTest() : Test("functional.midi.piston-lamps", Category::Functional) {}
+  void run() override {
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    const juce::File global = mp::dataFolder().getChildFile("settings.mpglobal");
+    const bool had = global.existsAsFile();
+    const juce::String before = had ? global.loadFileAsString() : juce::String();
+    // General pistons are the console's, saved in its own map for every organ:
+    // left there, keys 40 and 41 would play no pipe in the tests after this.
+    PlayerPistonsProcessorTest::Keep keepConsoleMap(mp::MasterpieceProcessor::consoleMidiFile());
+    {
+      mp::MasterpieceProcessor proc;
+      proc.loadOrgan(odf, 0, false);
+      proc.prepareToPlay(48000.0, 256);
+      PlayerPistonsProcessorTest::Keep keepCombinations(proc.combinationFileFor(odf));
+      const juce::File map = proc.midiMapFileFor(odf);
+      const bool hadMap = map.existsAsFile();
+      const juce::String mapBefore = hadMap ? map.loadFileAsString() : juce::String();
+      std::vector<juce::MidiMessage> sent;
+      proc.outgoingProbe = [&sent](const juce::MidiBuffer& b) {
+        for (const auto meta : b) sent.push_back(meta.getMessage());
+      };
+      juce::AudioBuffer<float> buf(2, 256);
+      auto blocks = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+          juce::MidiBuffer m;
+          buf.clear();
+          proc.processBlock(buf, m);
+        }
+      };
+      // The last message for a pad: 1 lit, 0 out, -1 none.
+      auto note = [&sent](int number) {
+        int state = -1;
+        for (const auto& m : sent)
+          if (m.getChannel() == 1 && m.getNoteNumber() == number && (m.isNoteOn() || m.isNoteOff()))
+            state = m.isNoteOn() && m.getVelocity() > 0 ? 1 : 0;
+        return state;
+      };
+      auto controller = [&sent](int number) {
+        int state = -1;
+        for (const auto& m : sent)
+          if (m.isController() && m.getChannel() == 1 && m.getControllerNumber() == number)
+            state = m.getControllerValue() > 0 ? 1 : 0;
+        return state;
+      };
+      auto bind = [&proc](mp::MidiTargetKind kind, mp::Id id, mp::MidiSourceKind source, int number) {
+        mp::MidiBinding b;
+        b.source.kind = source;
+        b.source.channel = 1;
+        b.source.number = number;
+        b.targetKind = kind;
+        b.targetId = id;
+        proc.setObjectBindings(kind, id, {b});
+      };
+      bind(mp::MidiTargetKind::PlayerGeneral, 1, mp::MidiSourceKind::Note, 40);
+      bind(mp::MidiTargetKind::PlayerGeneral, 2, mp::MidiSourceKind::Note, 41);
+      bind(mp::MidiTargetKind::Setter, 0, mp::MidiSourceKind::ControlChange, 30);
+
+      blocks(2);
+      MP_CHECK(sent.empty(), "with feedback off, no lamps");
+      proc.setMidiFeedbackEnabled(true);
+      blocks(2);
+      MP_CHECK(note(40) == 0 && note(41) == 0 && controller(30) == 0,
+               "feedback on: every lamp sent, all out: " + std::to_string(sent.size()) + " message(s)");
+
+      sent.clear();
+      blocks(2);
+      MP_CHECK(sent.empty(), "and sent once");
+
+      proc.setCaptureMode(true);
+      blocks(2);
+      MP_CHECK(controller(30) == 1, "Set held: its lamp lit");
+      proc.setSwitchEngaged(1101, true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      proc.setSwitchEngaged(1101, false);
+      blocks(2);
+      MP_CHECK(controller(30) == 0, "Set let go: out");
+
+      sent.clear();
+      proc.pressGeneral(1);
+      blocks(2);
+      MP_CHECK(note(40) == 1 && note(41) == -1, "general 1 recalled: its lamp alone lit");
+
+      sent.clear();
+      proc.setSwitchEngaged(1101, false);
+      proc.setSwitchEngaged(1101, true);
+      blocks(2);
+      MP_CHECK(note(40) == 0, "a stop moved by hand: the general's lamp goes out");
+
+      sent.clear();
+      proc.loadOrgan(odf, 0, false);
+      blocks(2);
+      MP_CHECK(note(40) == 0 && note(41) == 0 && controller(30) == 0,
+               "after a load, every lamp again: " + std::to_string(sent.size()) + " message(s)");
+
+      proc.outgoingProbe = nullptr;
+      proc.releaseResources();
+      proc.settingsFileFor(odf).deleteFile();
+      if (hadMap) map.replaceWithText(mapBefore);
+      else map.deleteFile();
+    }
+    if (had) global.replaceWithText(before);
+    else global.deleteFile();
+  }
+};
+static MidiPistonLampsTest g_midiPistonLamps;
 
 // A Send row can be a system exclusive message, one for each state of the
 // switch. A pad grid that shows lamps only in its programmer layout gets that
@@ -17408,6 +21346,32 @@ public:
                "ahead of the lamps: mode at " + std::to_string(modeAt()) + ", lamp at " +
                    std::to_string(lampAt()));
 
+      // A load for the console only, as on an organ's first opening with
+      // Organ settings over it: the samples are still to come, so the load
+      // message waits for them and the ready lamp goes dark (#764).
+      auto loadMessageAt = [&sent] {
+        for (size_t i = 0; i < sent.size(); ++i)
+          if (sent[i].isSysEx() && sent[i].getSysExDataSize() == 2 && sent[i].getSysExData()[0] == 0x7D)
+            return static_cast<int>(i);
+        return -1;
+      };
+      auto readyLampSent = [&sent](int value) {
+        for (const auto& m : sent)
+          if (m.isController() && m.getControllerNumber() == 20 && m.getControllerValue() == value) return true;
+        return false;
+      };
+      sent.clear();
+      proc.loadOrgan(odf, 0, /*graphicsOnly=*/true);
+      blocks(2);
+      MP_CHECK(loadMessageAt() < 0, "a load for the console only sends no load message");
+      MP_CHECK(!readyLampSent(127) && readyLampSent(0), "and the ready lamp goes dark until the samples are in");
+      sent.clear();
+      proc.loadOrgan(odf, 0, false);
+      proc.setSwitchEngaged(1101, true);
+      blocks(2);
+      MP_CHECK(loadMessageAt() == 0, "the samples loaded, the load message is the first thing sent");
+      MP_CHECK(readyLampSent(127), "and the ready lamp lights");
+
       // The unload message: when the next organ loads, and as the program
       // quits. Nothing goes out while it is empty.
       MP_CHECK(!proc.setUnloadMessage("B0 15"), "a cut-off unload message is refused");
@@ -17416,6 +21380,19 @@ public:
       MP_CHECK(sent.empty(), "with no unload message, unloading sends nothing");
       MP_CHECK(proc.setUnloadMessage("b0 15 00") && proc.unloadMessage() == "B0 15 00",
                "the unload message is taken");
+      auto unloadSent = [&sent] {
+        for (const auto& m : sent)
+          if (m.isController() && m.getControllerNumber() == 21) return true;
+        return false;
+      };
+      sent.clear();
+      proc.loadOrgan(odf, 0, /*graphicsOnly=*/true);
+      MP_CHECK(unloadSent(), "a load for the console only unloads the organ that was playing");
+      blocks(2);
+      sent.clear();
+      proc.loadOrgan(odf, 0, false);
+      MP_CHECK(!unloadSent(), "and the load with samples after it sends no second unload message (#764)");
+      blocks(2);
       sent.clear();
       proc.loadOrgan(odf, 0, false);
       MP_CHECK(!sent.empty() && sent[0].isController() && sent[0].getControllerNumber() == 21 &&
@@ -17426,6 +21403,17 @@ public:
       proc.sendUnloadMessage();
       MP_CHECK(sent.size() == 1 && sent[0].isController() && sent[0].getControllerNumber() == 21,
                "and quitting sends it once");
+      // The test buttons beside the two messages: what the field holds goes
+      // out at once, nothing for text that is not whole messages.
+      sent.clear();
+      MP_CHECK(!proc.sendMidiNow("B0 15") && !proc.sendMidiNow("") && sent.empty(),
+               "a cut-off or empty message is not sent");
+      MP_CHECK(proc.sendMidiNow("f0 7d 01 f7, b0 15 7f") && sent.size() == 2 && sent[0].isSysEx() &&
+                   sent[1].isController() && sent[1].getControllerNumber() == 21 &&
+                   sent[1].getControllerValue() == 127,
+               "Send now sends both messages, in order");
+      MP_CHECK(proc.loadMessage() == "F0 7D 01 F7, B0 07 64" && proc.unloadMessage() == "B0 15 00",
+               "and leaves the stored messages as they were");
       proc.outgoingProbe = nullptr;
       proc.releaseResources();
       proc.settingsFileFor(odf).deleteFile();
@@ -17786,6 +21774,17 @@ public:
       MP_CHECK(!playable[2], "a stop with only its action noise is locked");
       MP_CHECK(!playable[3], "and so is one on the noises' switch");
 
+      // The ranks each stop reaches through its pallets (#1054, #1055): the
+      // Principal its rank, the Piccolo none, its noise being no pipework.
+      const auto& model = proc.organModel();
+      MP_CHECK(model.stops.at(1).palletRanks == std::vector<mp::Id>{7}, "the Principal reaches its rank");
+      MP_CHECK(model.stops.at(2).palletRanks.empty() && model.stops.at(3).palletRanks.empty(),
+               "a noise is no stop's rank");
+      MP_CHECK(mp::ranksOfStop(model, 1) == std::vector<mp::Id>{7}, "the voicing lists the Principal's rank");
+      MP_CHECK(proc.liveDivisionOfRank(proc.liveRankIndexOf(7)) == proc.liveDivisionIndexOf(1),
+               "and its division's fader reaches it");
+      MP_CHECK(proc.liveDivisionOfRank(proc.liveRankIndexOf(8)) == -1, "the noises answer to no division fader");
+
       proc.setSwitchEngaged(130, true);
       MP_CHECK(proc.stopEngaged(1) && proc.switchEngaged(101), "the Tutti draws the Principal");
       MP_CHECK(!proc.switchEngaged(102) && !proc.stopEngaged(2), "and leaves the locked Piccolo in");
@@ -17940,28 +21939,47 @@ public:
         "<Switch><SwitchID>101</SwitchID><Name>Principal 8</Name></Switch>"
         "<Switch><SwitchID>102</SwitchID><Name>Trumpet 8</Name></Switch>"
         "<Switch><SwitchID>103</SwitchID><Name>Bourdon 8</Name></Switch>"
+        "<Switch><SwitchID>104</SwitchID><Name>Ped + I</Name></Switch>"
+        "<Switch><SwitchID>105</SwitchID><Name>Coupler node</Name></Switch>"
+        "</ObjectList><ObjectList ObjectType=\"SwitchLinkage\">"
+        "<SwitchLinkage><SourceSwitchID>104</SourceSwitchID><DestSwitchID>105</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode>"
+        "<DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "</ObjectList><ObjectList ObjectType=\"KeyAction\">"
+        "<KeyAction><SourceKeyboardID>1</SourceKeyboardID>"
+        "<DestIsKeyboardNotDivision>N</DestIsKeyboardNotDivision><DestDivisionID>1</DestDivisionID>"
+        "<ActionTypeCode>1</ActionTypeCode><ConditionSwitchID>105</ConditionSwitchID>"
+        "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged></KeyAction>"
         "</ObjectList><ObjectList ObjectType=\"Stop\">" +
         stop(1, "Principal 8", 7) + stop(2, "Trumpet 8", 8) + stop(3, "Bourdon 8", 9) +
+        stop(4, "Ped + I", 10) +
         "</ObjectList><ObjectList ObjectType=\"StopRank\">"
         "<StopRank><StopID>1</StopID><RankID>7</RankID></StopRank>"
         "<StopRank><StopID>2</StopID><RankID>8</RankID></StopRank>"
         "<StopRank><StopID>3</StopID><RankID>9</RankID></StopRank>"
+        "<StopRank><StopID>4</StopID><RankID>10</RankID></StopRank>"
         "</ObjectList><ObjectList ObjectType=\"Sample\">"
         "<Sample><SampleID>71</SampleID><InstallationPackageID>2</InstallationPackageID>"
         "<SampleFilename>shipped.wav</SampleFilename></Sample>"
         "<Sample><SampleID>81</SampleID><InstallationPackageID>2</InstallationPackageID>"
         "<SampleFilename>Trumpet\\060.wav</SampleFilename></Sample>"
+        "<Sample><SampleID>91</SampleID><InstallationPackageID>2</InstallationPackageID>"
+        "<SampleFilename>Noise\\coupler.wav</SampleFilename></Sample>"
         "</ObjectList><ObjectList ObjectType=\"Rank\"><Rank><RankID>7</RankID><Name>Principal</Name></Rank>"
         "<Rank><RankID>8</RankID><Name>Trumpet</Name></Rank><Rank><RankID>9</RankID><Name>Bourdon</Name></Rank>"
+        "<Rank><RankID>10</RankID><Name>Coupler noise</Name></Rank>"
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01\">" +
-        pipe(701, 7) + pipe(801, 8) + pipe(901, 9) +
+        pipe(701, 7) + pipe(801, 8) + pipe(901, 9) + pipe(1001, 10) +
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">"
         "<Pipe_SoundEngine01_Layer><LayerID>7011</LayerID><PipeID>701</PipeID></Pipe_SoundEngine01_Layer>"
         "<Pipe_SoundEngine01_Layer><LayerID>8011</LayerID><PipeID>801</PipeID></Pipe_SoundEngine01_Layer>"
+        "<Pipe_SoundEngine01_Layer><LayerID>10011</LayerID><PipeID>1001</PipeID></Pipe_SoundEngine01_Layer>"
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\">"
         "<Pipe_SoundEngine01_AttackSample><UniqueID>1</UniqueID><LayerID>7011</LayerID><SampleID>71</SampleID>"
         "</Pipe_SoundEngine01_AttackSample>"
         "<Pipe_SoundEngine01_AttackSample><UniqueID>2</UniqueID><LayerID>8011</LayerID><SampleID>81</SampleID>"
+        "</Pipe_SoundEngine01_AttackSample>"
+        "<Pipe_SoundEngine01_AttackSample><UniqueID>3</UniqueID><LayerID>10011</LayerID><SampleID>91</SampleID>"
         "</Pipe_SoundEngine01_AttackSample>"
         "</ObjectList></Hauptwerk>";
     const juce::File file = defs.getChildFile("unshipped.Organ_Hauptwerk_xml");
@@ -17978,6 +21996,11 @@ public:
       MP_CHECK(playable[3], "a rank whose pipes name no sample is left as it was");
       const auto* why = proc.unavailableFor(102);
       MP_CHECK(why != nullptr && why->noPipes && why->stopId == 2, "the console names the unshipped stop");
+      // A coupler whose noise rank ships nothing still couples (#835).
+      MP_CHECK(playable[4], "a coupler stop with an unshipped noise rank stays available");
+      MP_CHECK(proc.unavailableFor(104) == nullptr, "its knob takes a click");
+      proc.setSwitchEngaged(104, true);
+      MP_CHECK(proc.switchEngaged(104) && proc.switchEngaged(105), "drawing it engages the coupler");
       settings.deleteFile();
     }
     root.deleteRecursively();
@@ -18410,6 +22433,9 @@ public:
     fs::remove(base / "Composite" / "joined-packages.txt");
     load({}, [&] { return std::string(); });
     MP_CHECK(asked == 2 && !unreported, "played without it when the player says so, and the package reported");
+    load({}, [&] { return std::string(); });
+    MP_CHECK(asked == 2, "and that answer is kept: not asked again");
+    MP_CHECK(fs::remove(base / "Composite" / "packages-played-without.txt"), "kept beside the organ");
 
     // Four levels below the folder beside the organ: further than the search goes.
     const fs::path installed = base / "Beside" / "deep" / "far" / "Installed";
@@ -18542,6 +22568,12 @@ public:
       proc.processBlock(buf, none);
     }
     MP_CHECK(proc.voiceStats().activeVoices == 1, "and the shipped pipe sounds");
+
+    // "Play without it" is kept for the organ: the next load asks nothing.
+    asked.clear();
+    const auto again = proc.loadOrgan(odfFile, 0, false);
+    proc.settingsFileFor(odfFile).deleteFile();
+    MP_CHECK(again.ok && asked.empty(), "played without once, the package is not asked for again");
     fs::remove_all(base, ec);
   }
 };
@@ -18911,6 +22943,66 @@ public:
 };
 static PathsOutsideAsciiTest g_pathsOutsideAscii;
 
+// Organs opened from their archives are unpacked beside the sample caches
+// when the player chose a folder for them, so the program's large files go
+// to one drive of the player's choice (#1166). A set unpacked before the
+// choice stays where it is, and is not unpacked a second time.
+class PackagedOnCacheDriveTest final : public mp::test::Test {
+public:
+  PackagedOnCacheDriveTest() : Test("functional.archive.packaged-on-cache-drive", Category::Functional) {}
+
+  void run() override {
+    const auto base =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-packaged-on-cache-drive");
+    base.deleteRecursively();
+    const auto data = base.getChildFile("data"), cache = base.getChildFile("cache");
+    data.createDirectory();
+    struct Restore {
+      juce::File previous, base;
+      ~Restore() {
+        mp::setDataFolder(previous);
+        base.deleteRecursively();
+      }
+    } restore{mp::dataFolder(), base};
+    mp::setDataFolder(data);
+
+    const juce::File minimal(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    const auto archive = base.getChildFile("Test.Organ.CompPkg.Hauptwerk.rar");
+    {
+      const auto bytes = SolidRar4Test::rar4(
+          {{"OrganDefinitions\\Test.Organ_Hauptwerk_xml", minimal.loadFileAsString().toStdString()}}, false);
+      archive.replaceWithData(bytes.data(), bytes.size());
+    }
+    auto openIn = [&](const juce::File& chosen) {
+      mp::MasterpieceProcessor proc;
+      proc.setCacheDirectory(chosen);
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(archive, error);
+      MP_CHECK(definitions.size() == 1, "the package opens: " + error.toStdString());
+      return definitions.isEmpty() ? juce::File() : definitions[0];
+    };
+
+    const auto first = openIn({});
+    MP_CHECK(first.isAChildOf(data.getChildFile("Packaged")),
+             "with no folder chosen, unpacked in the program's folder: " + first.getFullPathName().toStdString());
+
+    const auto again = openIn(cache);
+    MP_CHECK(again == first, "a folder chosen later leaves the set where it was: " +
+                                 again.getFullPathName().toStdString());
+
+    data.getChildFile("Packaged").deleteRecursively();
+    const auto moved = openIn(cache);
+    MP_CHECK(moved.isAChildOf(cache.getChildFile("Packaged")),
+             "a set unpacked now goes beside the caches: " + moved.getFullPathName().toStdString());
+
+    mp::MasterpieceProcessor proc;
+    proc.setCacheDirectory(cache);
+    MP_CHECK(proc.packagedRoots().size() == 2 && proc.packagedRoots()[0] == cache.getChildFile("Packaged"),
+             "both places are counted, the chosen one first");
+  }
+};
+static PackagedOnCacheDriveTest g_packagedOnCacheDrive;
+
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package
 // was unpacked into, and it names its samples from there. Opened from the
@@ -19197,6 +23289,81 @@ public:
   }
 };
 static AnyNoteVelocityTest g_anyNoteVelocity;
+
+// A range of programs moves a shoe or a crescendo (#925), one program a step:
+// the first program closes it, the last opens it fully, a program outside the
+// range leaves it alone, and a piston on one program beats the range.
+class ProgramChangeRangeTest final : public mp::test::Test {
+public:
+  ProgramChangeRangeTest() : Test("functional.midi.program-change-range", Category::Functional) {}
+  void run() override {
+    mp::MidiMap map;
+    mp::MidiBinding crescendo;
+    crescendo.source.kind = mp::MidiSourceKind::ProgramChange;
+    crescendo.source.channel = 5;
+    crescendo.source.number = mp::kProgramRange;
+    crescendo.targetKind = mp::MidiTargetKind::ContinuousControl;
+    crescendo.targetId = 998;
+    crescendo.lowValue = 20;   // program 21
+    crescendo.highValue = 52;  // program 53
+    map.bind(crescendo);
+    auto program = [](int n) {
+      mp::MidiSource s;
+      s.kind = mp::MidiSourceKind::ProgramChange;
+      s.channel = 5;
+      s.number = n;
+      return s;
+    };
+    auto a = map.actionFor(program(20), 127);
+    MP_CHECK(a.kind == mp::MidiTargetKind::ContinuousControl && a.targetId == 998 && a.value == 0,
+             "the first program of the range closes it");
+    MP_CHECK(map.actionFor(program(52), 127).value == 127, "the last opens it fully");
+    MP_CHECK(map.actionFor(program(36), 127).value == 63, "one half way along is half open");
+    MP_CHECK(!map.actionFor(program(19), 127).valid() && !map.actionFor(program(53), 127).valid(),
+             "a program outside the range leaves it where it is");
+    mp::MidiSource other = program(30);
+    other.channel = 6;
+    MP_CHECK(!map.actionFor(other, 127).valid(), "a program on another channel does nothing to it");
+
+    mp::MidiBinding piston;
+    piston.source = program(30);
+    piston.targetKind = mp::MidiTargetKind::Switch;
+    piston.targetId = 77;
+    map.bind(piston);
+    MP_CHECK(map.actionFor(program(30), 127).targetId == 77, "a piston on one program beats the range");
+    MP_CHECK(map.actionFor(program(31), 127).targetId == 998, "the rest of the range still moves it");
+
+    // A swell on the programs above, on the same channel.
+    mp::MidiBinding swell = crescendo;
+    swell.targetId = 997;
+    swell.lowValue = 60;
+    swell.highValue = 67;
+    map.bind(swell);
+    const mp::MidiSource high = program(67);
+    const auto b = map.actionFor(high, 127);
+    MP_CHECK(b.valid() && b.value < 0 && b.alsoDrives != nullptr && b.alsoDrives->size() == 1 &&
+                 mp::MidiMap::controlValue(b.alsoDrives->front(), high, 127) == 127,
+             "a program in the swell's range opens the swell and leaves the crescendo");
+    MP_CHECK(mp::MidiMap::controlValue(b.alsoDrives->front(), program(36), 127) < 0,
+             "a program in the crescendo's range leaves the swell");
+
+    // What a program does to one control: the first binding on the message,
+    // or one it also drives. -1 when it leaves the control where it is.
+    auto valueOf = [&](const mp::MidiMap& m, int n, mp::Id target) {
+      const auto act = m.actionFor(program(n), 127);
+      if (act.valid() && act.targetId == target) return act.value;
+      if (act.alsoDrives != nullptr)
+        for (const auto& more : *act.alsoDrives)
+          if (more.targetId == target) return mp::MidiMap::controlValue(more, program(n), 127);
+      return -1;
+    };
+    mp::MidiMap reread;
+    MP_CHECK(reread.fromText(map.toText()) && valueOf(reread, 52, 998) == 127 && valueOf(reread, 53, 998) < 0 &&
+                 valueOf(reread, 60, 997) == 0 && valueOf(reread, 60, 998) < 0,
+             "the ranges are saved and read back");
+  }
+};
+static ProgramChangeRangeTest g_programChangeRange;
 
 // Keys held while a manual button switches their keyboard sound on the new
 // manual, and let go of there they stop (#206): the struck-again notes were
@@ -20063,6 +24230,7 @@ public:
   }
 };
 static WindSteadySlowTest g_windSteadySlow;
+#ifdef MP_TEST_HAS_AUDIO
 
 // The faster engine is the player's to turn off: on by default (0.7.11), off
 // at once when asked, and the choice saved either way with the program's
@@ -20136,6 +24304,7 @@ public:
   }
 };
 static RealtimeThreadsDefaultTest g_realtimeThreadsDefault;
+#endif  // MP_TEST_HAS_AUDIO
 
 // How long a key was held decides which release a set's pipe plays: Nancy
 // records a release after short, medium and held notes (#120). Nothing
@@ -20242,6 +24411,126 @@ public:
   }
 };
 static VoicingEqTest g_voicingEq;
+
+#include "../src/mp_audio/VoicingEqPresets.h"
+
+// The bands' frequencies and widths. As they come they make the filters the
+// fixed bands made (Q 1.4 peaks, S = 1 shelves), coefficient for coefficient;
+// a band moved lifts its new frequency; a narrower band leaves its neighbour
+// more alone; the settings and preset lines carry them, and lines without them
+// read as they come.
+class VoicingEqParametricTest final : public mp::test::Test {
+public:
+  VoicingEqParametricTest() : Test("functional.audio.voicing-eq-parametric", Category::Functional) {}
+  void run() override {
+    constexpr double kRate = 48000.0, kPi = 3.14159265358979323846;
+    // The fixed bands' filters, as they were worked out before the bands moved.
+    auto fixed = [&](int band, double db) {
+      const double f = std::min(mp::VoicingEqSettings::kFrequencies[static_cast<size_t>(band)], kRate * 0.45);
+      const double A = std::pow(10.0, db / 40.0), w0 = 2.0 * kPi * f / kRate;
+      const double cw = std::cos(w0), sw = std::sin(w0);
+      double b0, b1, b2, a0, a1, a2;
+      if (band == 0 || band == mp::VoicingEqSettings::kBands - 1) {
+        const double alpha = sw / 2.0 * std::sqrt(2.0), sq = 2.0 * std::sqrt(A) * alpha;
+        if (band == 0) {
+          b0 = A * ((A + 1) - (A - 1) * cw + sq); b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+          b2 = A * ((A + 1) - (A - 1) * cw - sq); a0 = (A + 1) + (A - 1) * cw + sq;
+          a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - sq;
+        } else {
+          b0 = A * ((A + 1) + (A - 1) * cw + sq); b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+          b2 = A * ((A + 1) + (A - 1) * cw - sq); a0 = (A + 1) - (A - 1) * cw + sq;
+          a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - sq;
+        }
+      } else {
+        const double alpha = sw / (2.0 * 1.4);
+        b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A;
+        a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A;
+      }
+      return mp::VoicingEq::Biquad{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+    };
+    mp::VoicingEqSettings asCome;
+    bool same = true;
+    for (int b = 0; b < mp::VoicingEqSettings::kBands; ++b)
+      for (double db : {-12.0, -3.5, 4.0, 12.0}) {
+        const auto want = fixed(b, db);
+        const auto got = mp::VoicingEq::design(b, db, kRate, asCome.hz[static_cast<size_t>(b)],
+                                               asCome.q[static_cast<size_t>(b)]);
+        same = same && got.b0 == want.b0 && got.b1 == want.b1 && got.b2 == want.b2 && got.a1 == want.a1 &&
+               got.a2 == want.a2;
+      }
+    MP_CHECK(same, "the bands as they come make the fixed bands' filters exactly");
+    MP_CHECK(asCome.shapeAsDefault() && asCome.toLine() == "0 0 0 0 0 0 0 0 0 0 0 0",
+             "the line of an EQ as it comes has no frequencies or widths");
+
+    // A band moved: 1 kHz to 1.5 kHz, +12 dB there.
+    mp::VoicingEqSettings moved;
+    moved.on = true;
+    moved.bandsDb[5] = 12.0;
+    moved.hz[5] = 1500.0;
+    MP_CHECK(std::fabs(mp::VoicingEq::responseDb(moved, 1500.0) - 12.0) < 0.1,
+             "the moved band lifts 1.5 kHz by 12 dB, got " + std::to_string(mp::VoicingEq::responseDb(moved, 1500.0)));
+    MP_CHECK(mp::VoicingEq::responseDb(moved, 1000.0) < 10.0, "and 1 kHz less");
+
+    // Narrower: an octave away it lifts less.
+    mp::VoicingEqSettings wide, narrow;
+    wide.bandsDb[5] = narrow.bandsDb[5] = 12.0;
+    narrow.q[5] = 6.0;
+    const double wideAt2k = mp::VoicingEq::responseDb(wide, 2000.0);
+    const double narrowAt2k = mp::VoicingEq::responseDb(narrow, 2000.0);
+    MP_CHECK(narrowAt2k < wideAt2k - 1.0 && std::fabs(mp::VoicingEq::responseDb(narrow, 1000.0) - 12.0) < 0.1,
+             "Q 6 lifts 2 kHz less than Q 1.4 and 1 kHz the same: " + std::to_string(narrowAt2k) + " against " +
+                 std::to_string(wideAt2k));
+
+    // A gentler shelf: half the slope lifts less an octave above 31.5 Hz.
+    mp::VoicingEqSettings steep, gentle;
+    steep.bandsDb[0] = gentle.bandsDb[0] = 12.0;
+    gentle.q[0] = 0.7;
+    MP_CHECK(std::fabs(mp::VoicingEq::responseDb(gentle, 20.0) - mp::VoicingEq::responseDb(steep, 20.0)) < 3.0 &&
+                 mp::VoicingEq::responseDb(gentle, 125.0) > mp::VoicingEq::responseDb(steep, 125.0),
+             "a gentler shelf reaches further from its corner");
+
+    // The settings line carries them; an old line reads as they come.
+    mp::VoicingEqSettings saved = moved;
+    saved.q[2] = 3.25;
+    mp::VoicingEqSettings back;
+    MP_CHECK(back.fromLine(saved.toLine()) && back.hz[5] == 1500.0 && back.q[2] == 3.25 && back.sameShape(saved) &&
+                 back.bandsDb[5] == 12.0,
+             "the settings line reads back its frequencies and widths");
+    mp::VoicingEqSettings old;
+    old.hz[3] = 300.0;
+    MP_CHECK(old.fromLine("1 -2 0 0 0 0 0 4 0 0 0 0") && old.shapeAsDefault() && old.bandsDb[5] == 4.0,
+             "a line without them reads as the bands come");
+    mp::VoicingEqSettings far;
+    MP_CHECK(far.fromLine("1 0 0 0 0 0 0 0 0 0 0 0 5 63 125 250 500 1000 2000 4000 8000 99999 "
+                          "1.4 1.4 1.4 1.4 1.4 1.4 1.4 1.4 1.4 0") &&
+                 far.hz[0] == mp::VoicingEqSettings::kMinHz && far.hz[9] == mp::VoicingEqSettings::kMaxHz &&
+                 far.q[9] == mp::VoicingEqSettings::kMinQ,
+             "values out of range are brought in");
+
+    // A preset of the player's keeps them; the program's match only as they come.
+    mp::VoicingEqPresets presets;
+    const int id = presets.add("Moved", saved);
+    std::string text;
+    for (const auto& line : presets.toLines()) text += line + "\n";
+    mp::VoicingEqPresets read;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);) {
+      const auto space = line.find(' ');
+      const std::string key = line.substr(0, space), value = line.substr(space + 1);
+      if (key == "eqpreset") read.readLine(value);
+      else if (key == "eqpresetshape") read.readShapeLine(value);
+      else if (key == "eqpresetnext") read.readNext(std::stoi(value));
+    }
+    const auto* p = read.find(id);
+    MP_CHECK(p != nullptr && p->eq.sameShape(saved) && read.matching(saved) == id,
+             "a preset of the player's keeps its frequencies and widths");
+    mp::VoicingEqSettings flatMoved;
+    flatMoved.hz[4] = 600.0;
+    MP_CHECK(read.matching(flatMoved) == 0 && read.matching(mp::VoicingEqSettings{}) == 1,
+             "Flat matches only with the bands where they came");
+  }
+};
+static VoicingEqParametricTest g_voicingEqParametric;
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_ui/Panels.h"
 #include "../src/mp_ui/Settings.h"
@@ -20298,6 +24587,15 @@ public:
     MP_CHECK(name == "Nazard" && foot == "2 2/3'", "a fractional footage: " + name + " / " + foot);
     splitFootage("Mixtur IV", name, foot);
     MP_CHECK(name == "Mixtur" && foot == "IV", "a mixture's ranks: " + name + " / " + foot);
+    // A half stop's mark stays with its footage, on the footage's line (#1012).
+    splitFootage("Gedackt 8' D", name, foot);
+    MP_CHECK(name == "Gedackt" && foot == "8' D", "a half stop's mark: " + name + " / " + foot);
+    splitFootage("Cornet V (Discant)", name, foot);
+    MP_CHECK(name == "Cornet" && foot == "V (Discant)", "a mark in brackets: " + name + " / " + foot);
+    splitFootage("Bourdon 16 Bass", name, foot);
+    MP_CHECK(name == "Bourdon" && foot == "16 Bass", "a bass half: " + name + " / " + foot);
+    splitFootage("Flute 4' Octave", name, foot);
+    MP_CHECK(name == "Flute 4' Octave" && foot.empty(), "a word that is no half stop's mark keeps the name whole: " + name);
     splitFootage("Tremolo", name, foot);
     MP_CHECK(name == "Tremolo" && foot.empty(), "a name with no footage stays whole");
 
@@ -20437,6 +24735,22 @@ public:
     // the organ again: the organ's own settings are read at that load, and
     // the choice has to survive them as the other Loading choices do.
     MP_CHECK(proc.programCouplerList().empty(), "no program couplers until they are asked for");
+    // The bass and melody couplers alone (#1242): only couplers that carry
+    // the lowest or the highest key held, kept through a load.
+    proc.setBassCouplers(true);
+    proc.keepLoadingChoiceForSession();
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with the bass couplers");
+    const auto onlyBassMelody = [&proc] {
+      for (const auto& c : proc.programCouplerList())
+        if (c.extreme == 0) return false;
+      return true;
+    };
+    MP_CHECK(!proc.programCouplerList().empty() && onlyBassMelody(),
+             "the bass and melody couplers, and no pair coupler: " +
+                 std::to_string(proc.programCouplerList().size()));
+    proc.setBassCouplers(false);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads without them");
+    MP_CHECK(proc.programCouplerList().empty(), "turned off, the bass couplers are gone after the load");
     proc.setProgramCouplers(true);
     proc.keepLoadingChoiceForSession();
     MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads again");
@@ -21092,6 +25406,39 @@ public:
   }
 };
 static LanguageFilesTest g_languageFiles;
+
+// A language may come in parts: es.txt and any es.<topic>.txt beside it, so
+// two changes that each add strings write different files. The parts read as
+// one language, the main file first, and only the main file names a language.
+class LanguagePartsTest final : public mp::test::Test {
+public:
+  LanguagePartsTest() : Test("functional.i18n.language-parts", Category::Functional) {}
+  void run() override {
+    MP_CHECK(mp::languageOfFile("es.txt") == "es", "es.txt is Spanish");
+    MP_CHECK(mp::languageOfFile("es.reverb.txt") == "es", "es.reverb.txt is Spanish");
+    MP_CHECK(mp::languageOfFile("dir/de.midi-ports.txt") == "de", "a folder in the name is ignored");
+    MP_CHECK(mp::isMainLanguageFile("es.txt"), "es.txt is the main file");
+    MP_CHECK(!mp::isMainLanguageFile("es.reverb.txt"), "es.reverb.txt is a part");
+
+    const auto joined = mp::joinLanguageFiles(
+        "es", {{"es.zz.txt", "\"Late\" = \"Tarde\""},
+               {"de.txt", "language: Deutsch\n\"Settings\" = \"Einstellungen\"\n"},
+               {"es.aa.txt", "\"Early\" = \"Pronto\"\n"},
+               {"es.txt", juce::String::fromUTF8("language: Espa\xc3\xb1ol\ncountries: es\n\"Settings\" = \"Ajustes\"\n")}});
+    MP_CHECK(joined.startsWith("language:"), "the main file comes first");
+    MP_CHECK(joined.indexOf("Pronto") < joined.indexOf("Tarde"), "the parts follow in name order");
+    MP_CHECK(!joined.contains("Einstellungen"), "another language is left out");
+    juce::LocalisedStrings file(joined, false);
+    MP_CHECK(file.getLanguageName() == juce::String::fromUTF8("Espa\xc3\xb1ol"), "the language keeps its name");
+    MP_CHECK(file.translate("Settings") == "Ajustes" && file.translate("Early") == "Pronto" &&
+                 file.translate("Late") == "Tarde",
+             "every part's strings are read, a part without a final newline too");
+
+    for (const auto& l : mp::availableLanguages())
+      MP_CHECK(!l.code.containsChar('.'), "a part is never listed as a language: " + utf8(l.code));
+  }
+};
+static LanguagePartsTest g_languageParts;
 
 // Choosing a language makes TRANS() answer in it, a string the file lacks stays
 // English, and a placeholder survives the trip.

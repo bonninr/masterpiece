@@ -1,7 +1,10 @@
 #include "MidiMap.h"
+#include "LcdPanel.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstdio>
+#include <set>
 #include <sstream>
 
 namespace mp {
@@ -12,6 +15,7 @@ const char* triggerName(MidiTrigger t) {
     case MidiTrigger::Momentary: return "momentary";
     case MidiTrigger::EngageOnly: return "on";
     case MidiTrigger::DisengageOnly: return "off";
+    case MidiTrigger::ToggleBoth: return "toggle-both";
     case MidiTrigger::Toggle: break;
   }
   return "toggle";
@@ -44,6 +48,7 @@ MidiTrigger triggerFrom(const std::string& s) {
   if (s == "momentary") return MidiTrigger::Momentary;
   if (s == "on") return MidiTrigger::EngageOnly;
   if (s == "off") return MidiTrigger::DisengageOnly;
+  if (s == "toggle-both") return MidiTrigger::ToggleBoth;
   return MidiTrigger::Toggle;
 }
 
@@ -71,8 +76,18 @@ std::string sysExField(const std::vector<uint8_t>& bytes) {
 }
 
 std::string sysExFields(const MidiSend& s) {
-  if (s.kind != MidiSourceKind::SysEx) return {};
+  if (s.kind != MidiSourceKind::SysEx || s.display != MidiDisplay::None) return {};
   return " " + sysExField(s.sysExOn) + " " + sysExField(s.sysExOff);
+}
+
+// The options after a send's bar: its output, and a display's place on its
+// line when it has one (#1012).
+std::string sendOptions(const MidiSend& s) {
+  std::string o;
+  if (!s.device.empty()) o += " device=" + encodeName(s.device);
+  if (s.display != MidiDisplay::None && s.placed())
+    o += " start=" + std::to_string(s.start) + " length=" + std::to_string(s.length);
+  return o.empty() ? o : " |" + o;
 }
 
 bool readSysExField(const std::string& field, std::vector<uint8_t>& out) {
@@ -89,6 +104,8 @@ const char* kindName(MidiSourceKind k) {
     case MidiSourceKind::ControlChange: return "cc";
     case MidiSourceKind::ProgramChange: return "pgm";
     case MidiSourceKind::SysEx: return "sysex";
+    case MidiSourceKind::Rpn: return "rpn";
+    case MidiSourceKind::Nrpn: return "nrpn";
     case MidiSourceKind::None: break;
   }
   return "none";
@@ -99,7 +116,37 @@ MidiSourceKind sourceKindFrom(const std::string& s) {
   if (s == "cc") return MidiSourceKind::ControlChange;
   if (s == "pgm") return MidiSourceKind::ProgramChange;
   if (s == "sysex") return MidiSourceKind::SysEx;
+  if (s == "rpn") return MidiSourceKind::Rpn;
+  if (s == "nrpn") return MidiSourceKind::Nrpn;
   return MidiSourceKind::None;
+}
+
+// A send's message word: the four a binding uses, and three of its own for a
+// note that goes off with a Note Off and the two parameter controllers.
+const char* sendKindName(const MidiSend& s) {
+  if (s.kind == MidiSourceKind::Note && s.noteOff) return "noteoff";
+  if (s.kind == MidiSourceKind::ControlChange && s.parameter == MidiParameter::Registered) return "rpn";
+  if (s.kind == MidiSourceKind::ControlChange && s.parameter == MidiParameter::NonRegistered) return "nrpn";
+  if (s.display == MidiDisplay::Lcd) return "lcd";
+  if (s.display == MidiDisplay::Text) return "lcdtext";
+  return kindName(s.kind);
+}
+
+void readSendKind(const std::string& word, MidiSend& s) {
+  s.display = word == "lcd"       ? MidiDisplay::Lcd
+              : word == "lcdtext" ? MidiDisplay::Text
+                                  : MidiDisplay::None;
+  if (s.display != MidiDisplay::None) {
+    s.kind = MidiSourceKind::SysEx;
+    return;
+  }
+  s.noteOff = word == "noteoff";
+  s.parameter = word == "rpn"    ? MidiParameter::Registered
+                : word == "nrpn" ? MidiParameter::NonRegistered
+                                 : MidiParameter::None;
+  s.kind = s.noteOff                              ? MidiSourceKind::Note
+           : s.parameter != MidiParameter::None ? MidiSourceKind::ControlChange
+                                                : sourceKindFrom(word);
 }
 
 const char* targetName(MidiTargetKind k) {
@@ -139,11 +186,29 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::Temperament: return "temperament";
     case MidiTargetKind::ScorePageForward: return "score-page-forward";
     case MidiTargetKind::ScorePageBack: return "score-page-back";
+    case MidiTargetKind::ScoreCommand: return "score-command";
     case MidiTargetKind::RecorderRecord: return "recorder-record";
     case MidiTargetKind::RecorderPlay: return "recorder-play";
+    case MidiTargetKind::VoicingLevelDown: return "voicing-level-down";
+    case MidiTargetKind::VoicingLevelUp: return "voicing-level-up";
+    case MidiTargetKind::VoicingTuneDown: return "voicing-tune-down";
+    case MidiTargetKind::VoicingTuneUp: return "voicing-tune-up";
     case MidiTargetKind::RankLevel: return "rank-level";
     case MidiTargetKind::DivisionLevel: return "division-level";
     case MidiTargetKind::PairLevel: return "pair-level";
+    case MidiTargetKind::GroupLevel: return "group-level";
+    case MidiTargetKind::MixLevel: return "mix-level";
+    case MidiTargetKind::ReverbWet: return "reverb-wet";
+    case MidiTargetKind::StripMute: return "strip-mute";
+    case MidiTargetKind::StripSolo: return "strip-solo";
+    case MidiTargetKind::MasterVolume: return "master-volume";
+    case MidiTargetKind::MetronomeOn: return "metronome";
+    case MidiTargetKind::MetronomeTempo: return "metronome-tempo";
+    case MidiTargetKind::MetronomeBeats: return "metronome-beats";
+    case MidiTargetKind::PitchStep: return "pitch-step";
+    case MidiTargetKind::Panic: return "panic";
+    case MidiTargetKind::ConsoleDisplay: return "console-display";
+    case MidiTargetKind::StepperCurrent: return "stepper-current";
     case MidiTargetKind::None: break;
   }
   return "none";
@@ -185,11 +250,29 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "temperament") return MidiTargetKind::Temperament;
   if (s == "score-page-forward") return MidiTargetKind::ScorePageForward;
   if (s == "score-page-back") return MidiTargetKind::ScorePageBack;
+  if (s == "score-command") return MidiTargetKind::ScoreCommand;
   if (s == "recorder-record") return MidiTargetKind::RecorderRecord;
   if (s == "recorder-play") return MidiTargetKind::RecorderPlay;
+  if (s == "voicing-level-down") return MidiTargetKind::VoicingLevelDown;
+  if (s == "voicing-level-up") return MidiTargetKind::VoicingLevelUp;
+  if (s == "voicing-tune-down") return MidiTargetKind::VoicingTuneDown;
+  if (s == "voicing-tune-up") return MidiTargetKind::VoicingTuneUp;
   if (s == "rank-level") return MidiTargetKind::RankLevel;
   if (s == "division-level") return MidiTargetKind::DivisionLevel;
   if (s == "pair-level") return MidiTargetKind::PairLevel;
+  if (s == "group-level") return MidiTargetKind::GroupLevel;
+  if (s == "mix-level") return MidiTargetKind::MixLevel;
+  if (s == "reverb-wet") return MidiTargetKind::ReverbWet;
+  if (s == "strip-mute") return MidiTargetKind::StripMute;
+  if (s == "strip-solo") return MidiTargetKind::StripSolo;
+  if (s == "master-volume") return MidiTargetKind::MasterVolume;
+  if (s == "metronome") return MidiTargetKind::MetronomeOn;
+  if (s == "metronome-tempo") return MidiTargetKind::MetronomeTempo;
+  if (s == "metronome-beats") return MidiTargetKind::MetronomeBeats;
+  if (s == "pitch-step") return MidiTargetKind::PitchStep;
+  if (s == "panic") return MidiTargetKind::Panic;
+  if (s == "console-display") return MidiTargetKind::ConsoleDisplay;
+  if (s == "stepper-current") return MidiTargetKind::StepperCurrent;
   return MidiTargetKind::None;
 }
 
@@ -251,15 +334,41 @@ void MidiMap::bind(const MidiBinding& binding) {
   //
   // And a button learned for a second stop or coupler: one tab that draws
   // two stops together (#551).
+  //
+  // And a piston learned for a second divisional, or a second division's
+  // cancel: one console piston that sets several manuals at once (#637).
   const auto existing = bySource_.find(binding.source);
   const bool shares = isContinuousTarget(binding.targetKind) ||
                       binding.targetKind == MidiTargetKind::RouteKeyboard ||
-                      binding.targetKind == MidiTargetKind::Switch;
+                      binding.targetKind == MidiTargetKind::Switch ||
+                      binding.targetKind == MidiTargetKind::PlayerDivisional ||
+                      binding.targetKind == MidiTargetKind::PlayerDivisionalCancel;
   // The same target learned again: its binding changes, and whatever else
   // the message works keeps working.
   if (existing != bySource_.end() && existing->second.targetKind == binding.targetKind &&
       existing->second.targetId == binding.targetId) {
     existing->second = binding;
+    rebuildOrdered();
+    return;
+  }
+  // And pistons on one controller, a value each: value 1 the first general,
+  // value 2 the second, as a notation program sends them (#1214).
+  const bool byValue = binding.exactValues && isValuePiston(binding.targetKind) && existing != bySource_.end() &&
+                       existing->second.exactValues && isValuePiston(existing->second.targetKind);
+  if (byValue) {
+    auto& more = alsoDrives_[binding.source];
+    more.erase(std::remove_if(more.begin(), more.end(),
+                              [&](const MidiBinding& b) {
+                                return (b.targetKind == binding.targetKind && b.targetId == binding.targetId) ||
+                                       b.highValue == binding.highValue;
+                              }),
+               more.end());
+    // The value the first binding has is taken over, the first binding with it.
+    if (existing->second.highValue == binding.highValue) {
+      existing->second = binding;
+    } else {
+      more.push_back(binding);
+    }
     rebuildOrdered();
     return;
   }
@@ -285,6 +394,12 @@ void MidiMap::removeBindings(const std::function<bool(const MidiBinding&)>& pick
   for (auto it = alsoDrives_.begin(); it != alsoDrives_.end();) {
     auto& more = it->second;
     more.erase(std::remove_if(more.begin(), more.end(), pick), more.end());
+    // The first binding of a shared message gone, the next takes its place:
+    // the others it shared with are found through it.
+    if (!more.empty() && bySource_.find(it->first) == bySource_.end()) {
+      bySource_[it->first] = more.front();
+      more.erase(more.begin());
+    }
     it = more.empty() ? alsoDrives_.erase(it) : std::next(it);
   }
   rebuildOrdered();
@@ -307,11 +422,6 @@ bool MidiMap::replace(const MidiBinding& binding) {
         return true;
       }
   return false;
-}
-
-void MidiMap::unbind(const MidiSource& source) {
-  const bool any = bySource_.erase(source) > 0;
-  if (alsoDrives_.erase(source) > 0 || any) rebuildOrdered();
 }
 
 void MidiMap::unbindOne(const MidiSource& source, MidiTargetKind kind, Id targetId) {
@@ -378,7 +488,7 @@ const MidiBinding* MidiMap::bindingFor(MidiTargetKind kind, Id targetId) const {
   return nullptr;
 }
 
-MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
+MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs) const {
   // Most specific first. A mapping that names a device and a channel beats one
   // that names only a device, which beats one that names neither — so a player
   // can map their whole rig loosely and then pin one keyboard exactly, without
@@ -401,8 +511,60 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
       if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
       it = bySource_.find(probe);
     }
+  // A program in a bank, by its number alone, when nothing names its bank: a
+  // piston learned on a program before banks were read still answers it.
+  if (it == bySource_.end() && source.kind == MidiSourceKind::ProgramChange && source.number > 127)
+    for (int step = 0; step < steps && it == bySource_.end(); ++step) {
+      MidiSource probe = source;
+      probe.number = programPart(source.number);
+      if (step & 1) probe.channel = 0;
+      if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
+      it = bySource_.find(probe);
+    }
+  // And a program range, last: a piston on one program beats a shoe moved by
+  // all of them (#925).
+  if (it == bySource_.end() && source.kind == MidiSourceKind::ProgramChange)
+    for (int step = 0; step < steps && it == bySource_.end(); ++step) {
+      MidiSource probe = source;
+      probe.number = kProgramRange;
+      if (step & 1) probe.channel = 0;
+      if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
+      it = bySource_.find(probe);
+    }
   if (it == bySource_.end()) return {};
   const MidiBinding& b = it->second;
+
+  // Pistons on one controller, a value each: the piston whose value arrived
+  // fires, once, and every other value is nothing to them.
+  if (b.exactValues && isValuePiston(b.targetKind)) {
+    const MidiBinding* fired = b.highValue == value ? &b : nullptr;
+    if (fired == nullptr)
+      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+        for (const auto& other : more->second)
+          if (other.exactValues && other.highValue == value) {
+            fired = &other;
+            break;
+          }
+    if (fired == nullptr) return {};
+    MidiAction action;
+    action.kind = fired->targetKind;
+    action.targetId = fired->targetId;
+    return action;
+  }
+
+  // Contact chatter: a second press within the binding's debounce time is
+  // dropped, with every switch the message works. A held switch and a shoe
+  // follow every message, so they are left alone.
+  const bool held = b.trigger == MidiTrigger::Momentary &&
+                    (b.targetKind == MidiTargetKind::Switch || b.targetKind == MidiTargetKind::Setter);
+  if (b.debounceMs > 0 && timeMs >= 0.0 && !held && b.bit < 0 && b.targetKind != MidiTargetKind::ContinuousControl &&
+      b.targetKind != MidiTargetKind::Keyboard && (b.exactValues ? value == b.highValue : b.isOn(value))) {
+    auto [last, fresh] = pressLastMs_.try_emplace(it->first, timeMs);
+    if (!fresh) {
+      if (timeMs - last->second < b.debounceMs) return {};
+      last->second = timeMs;
+    }
+  }
 
   MidiAction action;
   action.kind = b.targetKind;
@@ -413,6 +575,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
     // kept under an id no switch can have.
     case MidiTargetKind::Setter:
     case MidiTargetKind::PedalCombinationsCoupled:
+    case MidiTargetKind::MetronomeOn:
       return switchAction(b, value);
     case MidiTargetKind::Switch: {
       // Each further switch on this message has its own trigger, so a
@@ -431,6 +594,10 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
     case MidiTargetKind::RankLevel:
     case MidiTargetKind::DivisionLevel:
     case MidiTargetKind::PairLevel:
+    case MidiTargetKind::GroupLevel:
+    case MidiTargetKind::MixLevel:
+    case MidiTargetKind::ReverbWet:
+    case MidiTargetKind::MasterVolume:
     case MidiTargetKind::ContinuousControl: {
       // A note sets a control by its velocity as it is struck (#199: the
       // swell written into a sequencer's part as note velocities). Its
@@ -442,9 +609,13 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
       }
       // Across the binding's own window, so a shoe that only travels 20..100
       // still reaches both ends of the swell.
-      action.value = controlValue(b, value);
+      // A program range gives -1 for a program outside it, and the control
+      // stays where it is; another control on the same programs may still
+      // take it.
+      action.value = controlValue(b, source, value);
       if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
         action.alsoDrives = &more->second;
+      if (action.value < 0 && action.alsoDrives == nullptr) return {};
       break;
     }
     case MidiTargetKind::Keyboard:
@@ -465,6 +636,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
     case MidiTargetKind::StepperForward10:
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperCurrent:
     case MidiTargetKind::ConsoleNextPage:
     case MidiTargetKind::ConsolePrevPage:
     case MidiTargetKind::ConsoleNextLayout:
@@ -477,19 +649,35 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
     case MidiTargetKind::TemperamentPrev:
     case MidiTargetKind::PlayerGeneral:
     case MidiTargetKind::PlayerGeneralCancel:
-    case MidiTargetKind::PlayerDivisional:
-    case MidiTargetKind::PlayerDivisionalCancel:
     case MidiTargetKind::VoicingEqPreset:
     case MidiTargetKind::VoicingEqPresetNext:
     case MidiTargetKind::VoicingEqPresetPrev:
     case MidiTargetKind::Temperament:
     case MidiTargetKind::ScorePageForward:
     case MidiTargetKind::ScorePageBack:
+    case MidiTargetKind::ScoreCommand:
     case MidiTargetKind::RecorderRecord:
     case MidiTargetKind::RecorderPlay:
+    case MidiTargetKind::VoicingLevelDown:
+    case MidiTargetKind::VoicingLevelUp:
+    case MidiTargetKind::VoicingTuneDown:
+    case MidiTargetKind::VoicingTuneUp:
+    case MidiTargetKind::StripMute:
+    case MidiTargetKind::StripSolo:
+    case MidiTargetKind::MetronomeTempo:
+    case MidiTargetKind::MetronomeBeats:
+    case MidiTargetKind::PitchStep:
+    case MidiTargetKind::Panic:
       // These fire on the press. Acting on the release too would move two
       // frames, or turn a page and turn it straight back -- exactly the
       // failure an organist would notice mid-piece and could not explain.
+      if (value <= 0) action.kind = MidiTargetKind::None;
+      break;
+    case MidiTargetKind::PlayerDivisional:
+    case MidiTargetKind::PlayerDivisionalCancel:
+      // On the press, with every other division's piston it is learned for.
+      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+        action.alsoDrives = &more->second;
       if (value <= 0) action.kind = MidiTargetKind::None;
       break;
     case MidiTargetKind::QuitProgram:
@@ -497,10 +685,48 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value) const {
       // The press and the release both: how long it is held is the point.
       action.engage = b.isOn(value);
       break;
+    case MidiTargetKind::ConsoleDisplay:  // sent only; nothing is received for it
     case MidiTargetKind::None:
       break;
   }
   return action;
+}
+
+std::vector<MidiBinding> MidiMap::bindingsForOnOff(const MidiBinding& base, const MidiSource& on,
+                                                   int onValue, const MidiSource& off, int offValue) {
+  MidiBinding b = base;
+  b.source = on;
+  if (on == off) {
+    // A controller at two values: on at the one, off at the other, in
+    // whichever direction the console sends them (#922).
+    if (on.kind == MidiSourceKind::ControlChange) {
+      b.lowValue = offValue;
+      b.highValue = onValue;
+      b.trigger = MidiTrigger::Momentary;
+    } else if (on.kind == MidiSourceKind::Note) {
+      // A key pressed for on and let go for off.
+      b.trigger = MidiTrigger::Momentary;
+    } else {
+      // A program or a system exclusive message sent for on and again for off.
+      b.trigger = MidiTrigger::Toggle;
+    }
+    return {b};
+  }
+  // A controller whose press is a low value counts it as on the other way
+  // round, so a cancel sent as 0 still cancels.
+  const auto pressAt = [](MidiBinding& row, int v) {
+    if (row.source.kind == MidiSourceKind::ControlChange && v < 64) {
+      row.lowValue = 127;
+      row.highValue = 0;
+    }
+  };
+  b.trigger = MidiTrigger::EngageOnly;
+  pressAt(b, onValue);
+  MidiBinding cancel = base;
+  cancel.source = off;
+  cancel.trigger = MidiTrigger::DisengageOnly;
+  pressAt(cancel, offValue);
+  return {b, cancel};
 }
 
 MidiAction MidiMap::switchAction(const MidiBinding& b, int value) const {
@@ -509,7 +735,15 @@ MidiAction MidiMap::switchAction(const MidiBinding& b, int value) const {
   action.targetId = b.targetId;
   // A console that sends 64 for a press, or whose button only travels part
   // of the range, still has to register.
-  const bool pressed = b.isOn(value);
+  // A bitfield's switch follows its bit, whatever the other bits do.
+  if (b.bit >= 0 && b.bit < 7) {
+    action.engage = ((value >> b.bit) & 1) != 0;
+    latchState_[b.targetId] = action.engage;
+    return action;
+  }
+  const bool pressed = b.exactValues ? value == b.highValue : b.isOn(value);
+  // On exact values, any value other than its own two is another switch's.
+  if (b.exactValues && !pressed && value != b.lowValue) return {};
   // A message that only ever engages, or only ever disengages. This is how
   // a console with separate "draw" and "cancel" messages per stop is
   // mapped, and it cannot be expressed by toggling.
@@ -517,6 +751,17 @@ MidiAction MidiMap::switchAction(const MidiBinding& b, int value) const {
     if (!pressed) return {};  // nothing to do on release
     action.engage = b.trigger == MidiTrigger::EngageOnly;
     latchState_[b.targetId] = action.engage;
+    return action;
+  }
+  // Both values a change: the on value, and the off value too.
+  if (b.trigger == MidiTrigger::ToggleBoth) {
+    const int lo = std::min(b.lowValue, b.highValue), hi = std::max(b.lowValue, b.highValue);
+    const bool edge = b.exactValues ? value == b.highValue || value == b.lowValue : value >= hi || value <= lo;
+    if (!edge) return {};
+    bool& state = latchState_[b.targetId];
+    state = !state;
+    action.engage = state;
+    action.toggled = true;
     return action;
   }
   if (b.trigger == MidiTrigger::Toggle) {
@@ -563,14 +808,18 @@ void MidiMap::cancelLearn() {
   learnTarget_ = 0;
 }
 
-bool MidiMap::learnFrom(const MidiSource& source) {
+bool MidiMap::learnTakes(const MidiSource& source) const {
   if (learnKind_ == MidiTargetKind::None) return false;
   if (source.kind == MidiSourceKind::None) return false;
   // A shoe or a level is moved by a controller. A key pressed while one is
   // armed is the player playing, not teaching: it plays, and the learn waits
   // for the pedal.
-  if (isContinuousTarget(learnKind_) && source.kind != MidiSourceKind::ControlChange)
-    return false;
+  return !isContinuousTarget(learnKind_) || source.kind == MidiSourceKind::ControlChange ||
+         source.kind == MidiSourceKind::Rpn || source.kind == MidiSourceKind::Nrpn;
+}
+
+bool MidiMap::learnFrom(const MidiSource& source) {
+  if (!learnTakes(source)) return false;
 
   // Learning normally replaces whatever that target had: a player re-touching
   // a stop and moving a different control means "use this one instead".
@@ -674,6 +923,8 @@ bool message(MidiSourceKind kind, int channel, int number, int value, RawMidi& o
       out = {{static_cast<uint8_t>(0xC0 | ch), clamp7(value), 0}, 2};
       return true;
     case MidiSourceKind::SysEx:  // received only; nothing is sent this way
+    case MidiSourceKind::Rpn:    // a send sets these through its parameter
+    case MidiSourceKind::Nrpn:
     case MidiSourceKind::None:
       break;
   }
@@ -681,6 +932,39 @@ bool message(MidiSourceKind kind, int channel, int number, int value, RawMidi& o
 }
 
 } // namespace
+
+MidiSend MidiMap::sendForOnOff(MidiTargetKind kind, Id targetId, const MidiSource& on, int onValue,
+                               const MidiSource& off, int offValue) {
+  MidiSend s;
+  s.targetKind = kind;
+  s.targetId = targetId;
+  // A message heard on any channel goes back on channel 1.
+  const auto channelOf = [](const MidiSource& m) { return m.channel >= 1 && m.channel <= 16 ? m.channel : 1; };
+  const bool oneMessage = on.kind == off.kind && channelOf(on) == channelOf(off) && on.number == off.number &&
+                          on.kind != MidiSourceKind::ProgramChange;
+  if (oneMessage && (on.kind == MidiSourceKind::Note || on.kind == MidiSourceKind::ControlChange)) {
+    s.kind = on.kind;
+    s.channel = channelOf(on);
+    s.number = on.number;
+    s.high = onValue;
+    s.low = offValue;
+    return s;
+  }
+  // Two messages, or a program change: each sent whole, as a hex send.
+  const auto bytes = [&](const MidiSource& m, int value) {
+    std::vector<uint8_t> out;
+    RawMidi raw;
+    const int v = m.kind == MidiSourceKind::ProgramChange ? m.number : value;
+    if (message(m.kind, channelOf(m), m.number, v, raw))
+      for (int i = 0; i < raw.size; ++i) out.push_back(raw.bytes[i]);
+    return out;
+  };
+  s.kind = MidiSourceKind::SysEx;
+  s.channel = channelOf(on);
+  s.sysExOn = bytes(on, onValue);
+  s.sysExOff = bytes(off, offValue);
+  return s;
+}
 
 size_t midiMessageLength(const std::vector<uint8_t>& bytes, size_t at) {
   if (at >= bytes.size() || bytes[at] < 0x80) return 0;
@@ -749,6 +1033,12 @@ std::string midiText(const std::vector<uint8_t>& bytes) {
   return s;
 }
 
+std::string programText(int number) {
+  std::string text = std::to_string(programPart(number) + 1);
+  if (number > 127) text += " bank " + std::to_string(bankMsbPart(number)) + ":" + std::to_string(bankLsbPart(number));
+  return text;
+}
+
 bool MidiMap::switchMessage(const MidiSend& s, bool on, RawMidi& out) {
   // A program change is a button that says which program: one when on, and
   // another when off if one is set (#485).
@@ -758,7 +1048,111 @@ bool MidiMap::switchMessage(const MidiSend& s, bool on, RawMidi& out) {
   }
   const int value = on ? s.high : s.low;
   if (value < 0) return false;
+  if (s.kind == MidiSourceKind::Note && s.noteOff && !on) {
+    out = {{static_cast<uint8_t>(0x80 | channelBits(s.channel)), clamp7(s.number), clamp7(value)}, 3};
+    return true;
+  }
   return message(s.kind, s.channel, s.number, value, out);
+}
+
+bool MidiMap::sendsOnOff(MidiTargetKind k) {
+  switch (k) {
+    case MidiTargetKind::Switch:
+    case MidiTargetKind::RecorderRecord:
+    case MidiTargetKind::RecorderPlay:
+    case MidiTargetKind::PlayerGeneral:
+    case MidiTargetKind::PlayerDivisional:
+    case MidiTargetKind::PlayerGeneralCancel:  // lit briefly at each press (#1058)
+    case MidiTargetKind::Setter:
+    case MidiTargetKind::PedalCombinationsCoupled:
+    case MidiTargetKind::MetronomeOn:
+    // The sequencer's digit whose frame is shown, as GrandOrgue lights it:
+    // 4 while frame 004, 014 or 024 is the current one (#1172).
+    case MidiTargetKind::StepperDigit:
+      return true;
+    default:
+      return false;
+  }
+}
+
+std::vector<uint8_t> MidiMap::sendBytes(const MidiSend& s, int state) {
+  std::vector<uint8_t> out;
+  const bool onOff = !isContinuousTarget(s.targetKind);
+  // A display takes its text from the object: displayBytes().
+  if (s.display != MidiDisplay::None) return out;
+  // A hex send holds a whole message for each state; a control has none.
+  if (s.kind == MidiSourceKind::SysEx) {
+    if (onOff) out = state != 0 ? s.sysExOn : s.sysExOff;
+    return out;
+  }
+  if (s.kind == MidiSourceKind::ControlChange && s.parameter != MidiParameter::None) {
+    int value;
+    if (onOff) {
+      value = state != 0 ? s.high : s.low;
+      if (value < 0) return out;
+    } else {
+      value = s.low + ((s.high - s.low) * clamp7(state)) / 127;
+    }
+    const auto cc = static_cast<uint8_t>(0xB0 | channelBits(s.channel));
+    const bool registered = s.parameter == MidiParameter::Registered;
+    const int p = std::clamp(s.number, 0, 16383);
+    out = {cc, static_cast<uint8_t>(registered ? 101 : 99), static_cast<uint8_t>((p >> 7) & 127),
+           cc, static_cast<uint8_t>(registered ? 100 : 98), static_cast<uint8_t>(p & 127),
+           cc, 6, clamp7(value)};
+    return out;
+  }
+  // A program: one when on, another when off if one is set (#485), or one
+  // across the send's window for a control. A program in a bank goes out
+  // after its bank select, as GrandOrgue sends it (#1012).
+  if (s.kind == MidiSourceKind::ProgramChange) {
+    const int p = onOff ? (state != 0 ? s.number : s.offProgram) : s.low + ((s.high - s.low) * clamp7(state)) / 127;
+    if (p < 0) return out;
+    const auto ch = channelBits(s.channel);
+    if (p > 127)
+      out = {static_cast<uint8_t>(0xB0 | ch), 0, static_cast<uint8_t>(bankMsbPart(p)),
+             static_cast<uint8_t>(0xB0 | ch), 32, static_cast<uint8_t>(bankLsbPart(p))};
+    out.push_back(static_cast<uint8_t>(0xC0 | ch));
+    out.push_back(static_cast<uint8_t>(programPart(p)));
+    return out;
+  }
+  RawMidi raw;
+  const bool made = onOff ? switchMessage(s, state != 0, raw) : controlMessage(s, state, raw);
+  if (made) out.assign(raw.bytes, raw.bytes + raw.size);
+  return out;
+}
+
+std::vector<uint8_t> MidiMap::displayBytes(const MidiSend& s, const std::string& utf8) {
+  std::string text = LcdPanels::toDisplayAscii(utf8);
+  const bool lcd = s.display == MidiDisplay::Lcd;
+  const size_t width = lcd ? 32 : 16;
+  text.resize(width, ' ');
+  std::vector<uint8_t> out{0xF0, 0x7D};
+  if (lcd) {
+    const int id = std::clamp(s.number, 0, 16383);
+    out.insert(out.end(), {0x01, static_cast<uint8_t>(id >> 7), static_cast<uint8_t>(id & 127), clamp7(s.low)});
+  } else {
+    out.insert(out.end(), {0x19, clamp7(s.number)});
+  }
+  for (char ch : text) out.push_back(static_cast<uint8_t>(ch & 0x7F));
+  out.push_back(0xF7);
+  return out;
+}
+
+std::string MidiMap::placeOnLine(const MidiSend& s, const std::string& utf8, std::string& line) {
+  const size_t width = s.display == MidiDisplay::Lcd ? 32 : 16;
+  line.resize(width, ' ');
+  const size_t start = static_cast<size_t>(std::clamp(s.start, 0, static_cast<int>(width) - 1));
+  const size_t room = width - start;
+  const size_t length = s.length > 0 ? std::min(static_cast<size_t>(s.length), room) : room;
+  std::string text = LcdPanels::toDisplayAscii(utf8);
+  text.resize(length, ' ');
+  line.replace(start, length, text);
+  return line;
+}
+
+std::string MidiMap::displayText(const MidiSend& s, const std::string& name, int value) {
+  if (!s.showsValue()) return name;
+  return std::to_string(clamp7(value) * 100 / 127) + " %";
 }
 
 bool MidiMap::controlMessage(const MidiSend& s, int value, RawMidi& out) {
@@ -772,6 +1166,7 @@ bool MidiMap::controlMessage(const MidiSend& s, int value, RawMidi& out) {
 bool MidiMap::keyMessage(const MidiSend& s, int note, int velocity, bool on, RawMidi& out) {
   const int n = note + s.number;
   if (n < 0 || n > 127) return false;
+  if (s.low > 0) velocity = s.low;
   if (on) return message(MidiSourceKind::Note, s.channel, n, velocity < 1 ? 1 : velocity, out);
   out = {{static_cast<uint8_t>(0x80 | channelBits(s.channel)), clamp7(n), 0}, 3};
   return true;
@@ -835,7 +1230,10 @@ int MidiMap::readDevice(const std::string& name, std::istream& rest) {
 std::string MidiMap::toText() const {
   std::ostringstream out;
   out << "# Masterpiece MIDI map\n";
-  out << "# <source> <channel> <number> <target> <id> <latching> <invert>\n";
+  // One heading per kind of line, naming every field, so the file reads as a
+  // table. The reader skips them.
+  out << "# <source> <channel> <number> <target> <id> <latching> <invert> <trigger> <low> "
+         "<high> <device> [<device identifier>] [| debounce=<ms> exact bit=<0-6>]\n";
   for (const auto& b : ordered_) {
     out << kindName(b.source.kind) << ' ' << b.source.channel << ' '
         << b.source.number << ' ' << targetName(b.targetKind) << ' '
@@ -848,10 +1246,20 @@ std::string MidiMap::toText() const {
         << (b.source.deviceId == MidiDeviceMap::kAnyDevice
                 ? std::string("any")
                 : encodeName(devices_.nameFor(b.source.deviceId)))
-        << deviceIdentifierField(b.source.deviceId) << '\n';
+        << deviceIdentifierField(b.source.deviceId);
+    std::string options;
+    if (b.debounceMs > 0) options += " debounce=" + std::to_string(b.debounceMs);
+    if (b.exactValues) options += " exact";
+    if (b.bit >= 0) options += " bit=" + std::to_string(b.bit);
+    if (!options.empty()) out << " |" << options;
+    out << '\n';
   }
   // Channel assignments last, so an older reader that does not know the line
   // still gets every binding before it hits one it skips.
+  if (!keyboardBindings_.empty())
+    out << "# manual <keyboard> <channel> <low key> <high key> <transpose> <low velocity> "
+           "<high velocity> <ignore velocity> <short octave> <debounce ms> <device> "
+           "[<device identifier>]\n";
   for (const auto& b : keyboardBindings_)
     out << "manual " << b.keyboardId << ' ' << b.channel << ' ' << b.lowKey
         << ' ' << b.highKey << ' ' << b.transpose << ' ' << b.lowVelocity << ' '
@@ -862,14 +1270,19 @@ std::string MidiMap::toText() const {
                 : encodeName(devices_.nameFor(b.deviceId)))
         << deviceIdentifierField(b.deviceId) << '\n';
   // What the console is sent, and the computer keys. Last for the same reason.
+  if (!sends_.empty())
+    out << "# send <target> <id> <message> <channel> <number> <low> <high> "
+           "[<SysEx on> <SysEx off>] [<program when off>] [| device=<MIDI output>] "
+           "[start=<character> length=<characters>]\n";
   for (const auto& s : sends_)
     out << "send " << targetName(s.targetKind) << ' ' << s.targetId << ' '
-        << kindName(s.kind) << ' ' << s.channel << ' ' << s.number << ' ' << s.low
+        << sendKindName(s) << ' ' << s.channel << ' ' << s.number << ' ' << s.low
         << ' ' << s.high << sysExFields(s)
         << (s.kind == MidiSourceKind::ProgramChange && s.offProgram >= 0
                 ? " " + std::to_string(s.offProgram)
                 : std::string())
-        << '\n';
+        << sendOptions(s) << '\n';
+  if (!shortcuts_.empty()) out << "# shortcut <target> <id> <step> <key>\n";
   for (const auto& k : shortcuts_)
     out << "shortcut " << targetName(k.targetKind) << ' ' << k.targetId << ' ' << k.step
         << ' ' << encodeName(k.key) << '\n';
@@ -879,6 +1292,20 @@ std::string MidiMap::toText() const {
 void MidiMap::addKeyboardBinding(const KeyboardBinding& b) {
   if (b.keyboardId == 0) return;
   keyboardBindings_.push_back(b);
+}
+
+const MidiMap::KeyboardBinding* MidiMap::keyboardBindingAt(Id keyboardId, int row) const {
+  if (row < 0) return nullptr;
+  for (const auto& b : keyboardBindings_)
+    if (b.keyboardId == keyboardId && row-- == 0) return &b;
+  return nullptr;
+}
+
+bool MidiMap::replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBinding& b) {
+  const auto* at = keyboardBindingAt(keyboardId, row);
+  if (at == nullptr || b.keyboardId != keyboardId) return false;
+  keyboardBindings_[static_cast<size_t>(at - keyboardBindings_.data())] = b;
+  return true;
 }
 
 bool MidiMap::hasChannelBinding(int deviceId, int channel) const {
@@ -992,6 +1419,7 @@ int MidiMap::matchKeyboards(int deviceId, int channel, int note, int velocity,
     hit.keyboardId = b.keyboardId;
     hit.midiNote = key;
     hit.on = on;
+    hit.shortOctave = b.shortOctave;
     // Tracker action has no velocity to report; a sample set that switches on
     // it would pick the wrong layer from a number the console never sent.
     if (b.ignoreVelocity) {
@@ -1015,10 +1443,14 @@ bool MidiMap::fromText(const std::string& text) {
   clear();
   keyboardBindings_.clear();
   keyLastMs_.clear();
+  pressLastMs_.clear();
   std::istringstream in(text);
   std::string line;
   bool anyBad = false;
+  unread_.clear();
+  int lineNumber = 0;
   while (std::getline(in, line)) {
+    ++lineNumber;
     if (line.empty() || line[0] == '#') continue;
     std::istringstream ls(line);
     // A manual assignment, which has its own shape.
@@ -1038,24 +1470,36 @@ bool MidiMap::fromText(const std::string& text) {
         addKeyboardBinding(b);
       } else {
         anyBad = true;
+        unread_.push_back({lineNumber, line});
       }
       continue;
     }
 
     if (line.rfind("send ", 0) == 0) {
-      std::istringstream sl(line);
+      // The options after a bar, the device among them: a reader from
+      // before them reads the fields ahead of it and stops.
+      const size_t bar = line.find(" | ");
+      std::istringstream sl(line.substr(0, bar));
       std::string tag, tgt, kind;
       long long id = 0;
       MidiSend snd;
+      if (bar != std::string::npos) {
+        std::istringstream options(line.substr(bar + 3));
+        for (std::string o; options >> o;) {
+          if (o.rfind("device=", 0) == 0) snd.device = decodeName(o.substr(7));
+          else if (o.rfind("start=", 0) == 0) snd.start = std::clamp(std::atoi(o.c_str() + 6), 0, 31);
+          else if (o.rfind("length=", 0) == 0) snd.length = std::clamp(std::atoi(o.c_str() + 7), 0, 32);
+        }
+      }
       if (sl >> tag >> tgt >> id >> kind >> snd.channel >> snd.number >> snd.low >> snd.high) {
         snd.targetKind = targetKindFrom(tgt);
         snd.targetId = static_cast<Id>(id);
-        snd.kind = sourceKindFrom(kind);
+        readSendKind(kind, snd);
         // A system exclusive send carries its two messages after the
         // numbers, as unbroken hex, "-" for none.
         std::string on, off;
         bool sysExOk = true;
-        if (snd.kind == MidiSourceKind::SysEx) {
+        if (snd.kind == MidiSourceKind::SysEx && snd.display == MidiDisplay::None) {
           sysExOk = static_cast<bool>(sl >> on >> off) && readSysExField(on, snd.sysExOn) &&
                     readSysExField(off, snd.sysExOff);
         }
@@ -1063,13 +1507,14 @@ bool MidiMap::fromText(const std::string& text) {
         // field, which a reader from before it passes over.
         int offProgram = -1;
         if (snd.kind == MidiSourceKind::ProgramChange && sl >> offProgram)
-          snd.offProgram = offProgram < 0 ? -1 : std::min(offProgram, 127);
+          snd.offProgram = offProgram < 0 ? -1 : std::min(offProgram, (1 << 21) - 1);  // a bank's too
         if (sysExOk && snd.targetKind != MidiTargetKind::None && snd.kind != MidiSourceKind::None) {
           sends_.push_back(snd);
           continue;
         }
       }
       anyBad = true;
+      unread_.push_back({lineNumber, line});
       continue;
     }
     if (line.rfind("shortcut ", 0) == 0) {
@@ -1087,6 +1532,7 @@ bool MidiMap::fromText(const std::string& text) {
         }
       }
       anyBad = true;
+      unread_.push_back({lineNumber, line});
       continue;
     }
 
@@ -1105,6 +1551,7 @@ bool MidiMap::fromText(const std::string& text) {
         addKeyboardBinding(b);
       } else {
         anyBad = true;
+        unread_.push_back({lineNumber, line});
       }
       continue;
     }
@@ -1113,10 +1560,19 @@ bool MidiMap::fromText(const std::string& text) {
     int channel = 0, number = 0, latching = 1, invert = 0;
     long long id = 0;
     std::string trig;
+    // Options a binding has beyond the fixed fields follow a bar, by name, so
+    // a reader skips the ones it does not know: " | debounce=30".
+    std::string options;
+    if (const auto bar = line.find(" | "); bar != std::string::npos) {
+      options = line.substr(bar + 3);
+      ls.str(line.substr(0, bar));
+      ls.clear();
+    }
     if (!(ls >> src >> channel >> number >> tgt >> id >> latching >> invert)) {
       // A malformed line is skipped rather than aborting the load: losing one
       // binding beats losing the whole map.
       anyBad = true;
+      unread_.push_back({lineNumber, line});
       continue;
     }
     MidiBinding b;
@@ -1140,14 +1596,85 @@ bool MidiMap::fromText(const std::string& text) {
     std::string dev;
     if ((ls >> dev) && dev != "any")
       b.source.deviceId = readDevice(dev, ls);
+    std::istringstream os(options);
+    for (std::string opt; os >> opt;) {
+      if (opt.rfind("debounce=", 0) == 0) b.debounceMs = std::max(0, std::atoi(opt.c_str() + 9));
+      if (opt == "exact") b.exactValues = true;
+      if (opt.rfind("bit=", 0) == 0) b.bit = std::clamp(std::atoi(opt.c_str() + 4), 0, 6);
+    }
     if (b.source.kind == MidiSourceKind::None ||
         b.targetKind == MidiTargetKind::None) {
       anyBad = true;
+      unread_.push_back({lineNumber, line});
       continue;
     }
     bind(b);
   }
   return !anyBad;
+}
+
+std::unordered_map<Id, Id> switchMidiOwners(const OrganModel& model) {
+  // A plain follow: unconditional, on the source's engaged state, engaging
+  // and disengaging the destination with it (1/2 or 4/7).
+  std::set<std::pair<Id, Id>> follows;
+  std::unordered_map<Id, std::vector<Id>> followedBy;  // destination -> sources
+  for (const auto& l : model.switchLinkages) {
+    if (l.conditionSwitchId != 0 || !l.sourceWhenEngaged) continue;
+    const bool engages = l.engageAction == 1 || l.engageAction == 4;
+    const bool disengages = l.disengageAction == 2 || l.disengageAction == 7;
+    if (engages && disengages && follows.insert({l.sourceSwitchId, l.destSwitchId}).second)
+      followedBy[l.destSwitchId].push_back(l.sourceSwitchId);
+  }
+  std::unordered_map<Id, Id> owners;
+  for (const auto& [copyId, copy] : model.switches) {
+    if (copy.accessibleForInput) continue;
+    const auto sources = followedBy.find(copyId);
+    if (sources == followedBy.end()) continue;
+    Id owner = 0;
+    int found = 0;
+    for (const Id from : sources->second) {
+      if (follows.count({copyId, from}) == 0) continue;
+      const auto stop = model.switches.find(from);
+      if (stop == model.switches.end() || !stop->second.accessibleForInput) continue;
+      owner = from;
+      ++found;
+    }
+    if (found == 1) owners[copyId] = owner;
+  }
+  return owners;
+}
+
+int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners) {
+  const auto kind = MidiTargetKind::Switch;
+  int moved = 0;
+  for (const auto& [copyId, owner] : owners) {
+    const auto received = map.bindingsFor(kind, copyId);
+    if (!received.empty()) {
+      std::vector<MidiBinding> rows;
+      for (const MidiBinding* b : map.bindingsFor(kind, owner)) rows.push_back(*b);
+      for (const MidiBinding* b : received) rows.push_back(*b);
+      moved += static_cast<int>(received.size());
+      map.unbindTarget(kind, copyId);
+      map.setBindingsFor(kind, owner, rows);
+    }
+    auto sent = map.sendsFor(kind, copyId);
+    if (!sent.empty()) {
+      auto rows = map.sendsFor(kind, owner);
+      moved += static_cast<int>(sent.size());
+      rows.insert(rows.end(), sent.begin(), sent.end());
+      map.setSendsFor(kind, copyId, {});
+      map.setSendsFor(kind, owner, rows);
+    }
+    auto keys = map.shortcutsFor(kind, copyId);
+    if (!keys.empty()) {
+      auto rows = map.shortcutsFor(kind, owner);
+      moved += static_cast<int>(keys.size());
+      rows.insert(rows.end(), keys.begin(), keys.end());
+      map.setShortcutsFor(kind, copyId, {});
+      map.setShortcutsFor(kind, owner, rows);
+    }
+  }
+  return moved;
 }
 
 } // namespace mp

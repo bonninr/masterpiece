@@ -4,6 +4,8 @@
 // User data (combinations/voicing/MIDI) lives OUTSIDE this model (ValueTree).
 #pragma once
 
+#include "RandomWalk.h"
+
 #include <cmath>
 
 #include <cstdint>
@@ -28,6 +30,9 @@ struct EngineSwitch {
   // slow machines use SimpleWav, hi-end enables FullVoicing + WindModel.
   bool simpleWavOnly = false;   // bypass wind/trem/enclosure/voicing
   bool enableWindModel = true;  // false = InfiniteVolume fast path
+  // Reservoir boards as moving bodies (#812): the wind's overshoot and wobble
+  // when a chord lands. Read when the organ loads.
+  bool enableBellowsBoard = false;
   bool enableTremulant = true;
   bool enableEnclosure = true;
   bool enableVoicing = true;
@@ -128,6 +133,12 @@ struct PipeLayer {
   // double linkage combines it with the group level, and the answer lands
   // here. 0 means the layer plays at its declared gain and nothing else.
   Id ampScalingControlId = 0;
+  // The controls that choose this layer's attack and release: the rows are
+  // bands by ceiling, read at note-on and at note-off. St. Maximin's tuning
+  // button changes the attacks of her mixtures this way, and Nowa Ruda picks
+  // between takes of a noise. 0 means the top row always.
+  Id attackSelectControlId = 0;
+  Id releaseSelectControlId = 0;
   // Detuning, as a control and a rate. An organ drifts out of tune pipe by
   // pipe, never as a block, so a set declares a control per division and zone
   // and gives each pipe its own sensitivity — Nancy has 245 such controls and
@@ -157,11 +168,37 @@ struct PipeLayer {
   // per-layer trims on top of it, and applying them per layer is what keeps a
   // flute and a reed on the same tremulant wobbling differently.
   double tremAmpDepthAdjustDb = 0.0;    // AmpLvl_TremulantModDepthAdjustDecibels
+  double tremAmpDepthAdjustPct = 100.0; // AmpLvl_TremulantModDepthAdjustPercent, from version 5
   double tremPitchDepthAdjustPct = 100.0; // PitchLvl_TremulantModDepthAdjustPercent
-  // M2+: enclosure/trem/wind depth, EQ, AudioOut codes, reverb-tail truncation.
-  double enclosureDepth01 = 1.0;
-  double tremDepthDb = 0.0;
-  int audioOutCode = 0;
+  // How far the wind model moves THIS layer (#821): the same trims for the
+  // chest's pressure. Most sets write them, and they differ by rank: a flue
+  // that barely follows the wind beside a reed that follows it fully.
+  double windAmpDepthAdjustDb = 0.0;    // AmpLvl_WindModelModDepthAdjustDecibels
+  double windAmpDepthAdjustPct = 100.0; // AmpLvl_WindModelModDepthAdjustPercent, from version 5
+  double windPitchDepthAdjustPct = 100.0; // PitchLvl_WindModelModDepthAdjustPercent
+  // The layer's voicing EQ (#815): a high shelf that lifts or cuts what lies
+  // above its transition frequency by the boost, over a transition the width
+  // gives as a percentage of that frequency. Barritt's St. John lifts nearly
+  // every layer 2.2 dB above 4 kHz. 0 dB is no shelf at all.
+  double voicingShelfKHz = 2.0;          // VoicingEQ01_TransitionFrequencyKHertz
+  double voicingShelfWidthPct = 100.0;   // VoicingEQ01_TransitionWidthAsPercentOfTransitionFrequency
+  double voicingShelfDb = 0.0;           // VoicingEQ01_HighFrequencyBoostDecibels
+  // The level of the pipe's third and upper harmonics against its first two
+  // (#809), a fixed part of the layer's timbre: Luedingworth lifts 600 layers
+  // 1.25 dB. Heard as a high shelf between the second and third harmonic of
+  // the pipe's own pitch. 0 dB is no shelf at all.
+  double harmonicLevelDb = 0.0;  // HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels
+  // GrandOrgue's Percussive: the pipe is struck, and its attack plays its
+  // recording to the end, any loop in the file unused. Let go, it rings on.
+  bool percussive = false;
+  // GrandOrgue's HasIndependentRelease, on a percussive pipe: letting go
+  // sounds the release as a voice of its own, whether the attack still plays
+  // or has ended (#978). Key and stop action noises are written this way.
+  bool independentRelease = false;
+  // The player's release choice took this layer's releases away (Releases:
+  // None, #1126). Its key-up fades the attack out, so a recording with no
+  // loop stops with its key.
+  bool releasesLeftOut = false;
 };
 
 struct Pipe {
@@ -198,6 +235,17 @@ struct Pipe {
   // its own. The pipe keeps its own id, note, footage and tuning: only the
   // samples travel.
   Id borrowedFromPipeId = 0;
+  // The slow drift of this pipe's share of its tremulant (#806); see
+  // RandomWalk.
+  RandomWalk tremDepthRandom;
+  // This pipe's fixed tuning error under a temperament (#808): a fraction of
+  // its largest error, from -1 to 1, and that largest error in cents and in
+  // hertz, the smaller one ruling. 0 for a pipe whose set states none.
+  double tuningErrorUnit = 0.0;
+  double tuningErrorMaxCents = 0.0;
+  double tuningErrorMaxHz = 0.0;
+  // The drift of the air it draws while it speaks (#807).
+  RandomWalk windFlowRandom;
 };
 
 struct Rank {
@@ -205,12 +253,19 @@ struct Rank {
   std::string name;
   std::vector<Pipe> pipes;
   bool percussive = false;
-  bool randomNoteZero = false; // noise ranks
   // M2.4: key, stop, blower and tracker action noises are ordinary ranks with
   // their own envelopes; they are flagged so the engine can route and gate
   // them separately (and so Options::includeKeyNoises can drop them).
   bool isNoise = false;
   Id noiseTriggerSwitchId = 0;
+  // A noise effect: its pipes hold the sound of the action, a key going down
+  // and coming up, a drawstop, a shutter, the blower, often as a silent
+  // attack with the sound in its releases. It loads whole, every note and
+  // every release, whatever the loading choices thin out (#1161). A rank of
+  // the Noise table is one; a rank whose every pipe is on tuning scheme 4,
+  // no tuning at all, is one; a GrandOrgue rank that does not accept
+  // retuning is one.
+  bool noiseEffect = false;
 };
 
 struct StopRankEntry {
@@ -223,6 +278,25 @@ struct StopRankEntry {
   // when the alternate holds pipes recorded with the tremulant running.
   Id alternateSwitchId = 0;
   bool retriggerOnAlternate = false;
+  // What moves the rank, and when it sounds (#998). Type 1 is the division's
+  // keys; type 21 is the stop's own switch. Effect 1 sounds while the key is
+  // down or the stop is drawn; effect 2 sounds once as it engages, effect 3
+  // once as it disengages. Key and stop action noises are written this way:
+  // a key's "in" and "out" noise, a drawstop's two clicks, a blower that runs
+  // while its stop is drawn. A type 21 row names its pipe by the increment
+  // alone, its key window being empty.
+  int actionType = 1;    // ActionTypeCode
+  int actionEffect = 1;  // ActionEffectCode
+  static constexpr int kKeys = 1;
+  static constexpr int kStopSwitch = 21;
+  static constexpr int kWhileEngaged = 1;
+  static constexpr int kOnEngage = 2;
+  static constexpr int kOnDisengage = 3;
+  // A row that sounds once on a key or a stop moving, played apart from the
+  // pipework the keys hold.
+  bool isActionNoise() const {
+    return actionType == kStopSwitch || actionEffect == kOnEngage || actionEffect == kOnDisengage;
+  }
 };
 
 struct Stop {
@@ -238,6 +312,13 @@ struct Stop {
   // stop draws and plays nothing. Gathered into `ranks` at load when it is
   // safe to do so; see the loader for the one case where it is not.
   Id hintPrimaryRankId = 0;
+  // The ranks this stop reaches through the switch network, for a set that
+  // plays its pipes through pallets (#1054, #1055): Pinerolo names no rank
+  // under any stop, and its stops reach their pipes only that way. Found at
+  // load, and read where a stop's ranks are shown or grouped: the voicing
+  // choices, the division and perspective levels. The pipes themselves sound
+  // through their pallets, so nothing plays from this list.
+  std::vector<Id> palletRanks;
 };
 
 // One edge of the key-flow graph: keys played on `sourceKeyboard` also reach
@@ -384,6 +465,16 @@ struct Keyboard {
   // keyboards and its drawn console manuals are marked N; the manuals a player
   // actually plays are marked Y or leave it unstated.
   bool accessibleForInput = true;
+  // A GrandOrgue manual's MIDIKeyNNN map: the key each MIDI note plays, -1
+  // for a note that plays nothing (a key mapped off the manual). Empty when
+  // every note plays its own key. GrandOrgue applies it to the notes of a
+  // MIDI device only; the drawn manual and its mouse clicks play as drawn.
+  std::vector<int16_t> midiKeyMap;
+  int keyForMidiNote(int note) const {
+    if (midiKeyMap.empty() || note < 0 || note >= static_cast<int>(midiKeyMap.size()))
+      return note;
+    return midiKeyMap[static_cast<size_t>(note)];
+  }
   // Console placement of a DRAWN manual. keyImageSetId 0 means this keyboard
   // is not drawn: a pedalboard usually is not, nor is an input-only keyboard.
   Id keyImageSetId = 0;
@@ -423,10 +514,16 @@ struct Switch {
   int asgnCode = 0;
   bool rememberState = false;
   bool clickable = true;
+  // Whether the console's MIDI may drive it. A copy of a stop drawn on a
+  // second page is marked N: the organ's MIDI belongs to the stop it mirrors.
+  bool accessibleForInput = true;
   // A switch the program provides rather than the organ: a program coupler
   // between two manuals, which the organ's own definition does not name.
   // The editor and the stop counts tell them apart from the organ's own.
   bool programProvided = false;
+  // A program coupler that carries only the lowest or the highest key held:
+  // the player's bass and melody couplers.
+  bool bassOrMelody = false;
   // How this switch appears on the console: which drawn instance it owns, and
   // which frame of that instance's image set means on and off. This is the
   // whole mechanism behind a drawstop that moves when you click it.
@@ -437,6 +534,9 @@ struct Switch {
   // GrandOrgue reversible piston is lit while its stop is drawn (#587).
   // 0 = this switch.
   Id dispShownSwitchId = 0;
+  // What a general cancel does to it: 0 puts it off, 1 draws it, -1 leaves
+  // it as it is. A GrandOrgue set's GCState: a blower is -1 (#1027).
+  int cancelState = 0;
 };
 
 struct CombinationElement {
@@ -452,6 +552,10 @@ struct CombinationElement {
   // Flip the stored state on the way out. A handful of elements are wired
   // this way so that one piston can pull some stops and cancel others.
   bool invertWhenActivating = false;
+  // A switch that holds the stored state, shown and changed on the console:
+  // a cell of Düren's and Alessandria's crescendo page, one per stop and step
+  // (#1171, #1274). Clicking it changes what the step recalls. 0 for none.
+  Id memorySwitchId = 0;
 };
 
 // A piston. `type` is Hauptwerk's CombinationTypeCode, which is two things at
@@ -514,6 +618,9 @@ struct Enclosure {
   double openMaxHz = kOpenEnclosureHz, openMinHz = kOpenEnclosureHz;
 
   double closedAttnDb = -24.0, openAttnDb = 0.0;
+  // The level moves evenly in amplitude between the two ends, the way a
+  // GrandOrgue box moves (GOEnclosure::GetAttenuation); otherwise evenly in dB.
+  bool linearAmplitude = false;
   bool filterParamsFromPipes = false;
   // Shade positions the ODF actually declares (EnclosurePipe rows). An
   // enclosure with none is inert — the validator reports it rather than
@@ -602,6 +709,24 @@ struct ContinuousControlLinkage {
   double apply(double source) const {
     return ((invert ? 127.0 - source : source) + increment) * coefficient;
   }
+  // How the destination reaches that value (LinkTypeCode, #811):
+  //   1  at once;
+  //   2  Willis type: the destination moves toward it at a speed proportional
+  //      to the distance left, one step per willisMsPerStep milliseconds when
+  //      one step is left -- a lag with that time constant. The stop-action and
+  //      start-up delay ramps of most sets are these (Friesach 5..48 ms, a
+  //      blower 3 s, a tremulant start 1 s);
+  //   3  inertia model: a mass on a spring, accelerated by inertiaAccel per
+  //      step left and damped by inertiaDamping per second. Swell shutters
+  //      (44.7, 4.6) and the per-pipe detune of Bueckeburg and St. Maximin.
+  // A figure of 0 leaves the linkage acting at once.
+  int linkType = 1;
+  double willisMsPerStep = 0.0;
+  double inertiaAccel = 0.0;
+  double inertiaDamping = 0.0;
+  bool timed() const {
+    return (linkType == 2 && willisMsPerStep > 0.0) || (linkType == 3 && inertiaAccel > 0.0);
+  }
 };
 
 // Two controls combined into a third. This is how an organ builds a level out
@@ -638,6 +763,9 @@ struct Tremulant {
   Id waveformId = 0;
   double depthPercent = 0.0; // amplitude swing; 0 with the stop enabled is a fault
   Id controllingSwitchId = 0;
+  // The slow drift of the rate and of the depth (#806); see RandomWalk.
+  RandomWalk rateRandom;
+  RandomWalk depthRandom;
 };
 
 // One body of air in the organ's wind system: the blower's output, a
@@ -658,6 +786,20 @@ struct TremulantPipeMod {
   // An adjustment, in percent, to the pitch swing of the tremulant's recorded
   // waveform: 100 is the waveform's own swing (tremulantPitchSwingSemitones).
   double pitchDepthPct = 0.0;
+  // The recorded waveform this pipe follows (#805). Its shape is played where
+  // its file can be read, and the tremulant's sine where it cannot.
+  Id waveformId = 0;
+};
+
+// A tremulant's recorded waveform (#805). Its pitch-and-fundamental file holds
+// the pitch's deviation as a fraction of its frequency in channel 0 and the
+// fundamental's level in channel 1, looped over whole cycles; the third
+// harmonic's level has a file of its own.
+struct TremulantWaveform {
+  Id waveformId = 0;
+  Id tremulantId = 0;
+  Id pitchAndFundamentalSampleId = 0;
+  Id thirdHarmonicSampleId = 0;
 };
 
 // The amplitude a tremulant's recorded waveform swings a pipe by, before a
@@ -699,6 +841,17 @@ struct WindCompartment {
   // the volume the reservoir can swallow before its pressure moves at all,
   // and that is the whole reason an organ has one.
   double bellowsWidthM = 0.0, bellowsLengthM = 0.0, bellowsExtensionM = 0.0;
+  // The board as a moving body (#812), played by the wind solver only while
+  // the player has "Moving reservoir boards" on. Its weight under gravity
+  // sets the regulated pressure: on every set in the corpus that weight over
+  // the frame's area is a round figure (Klais 6.00 inches). Shape 1 rises flat;
+  // shape 2 is hinged at one edge, its centre of mass hingeDistance from the
+  // hinge. The extension output reports how far the board has risen, 0 to
+  // 127, and the sets drive their inlet valves from it.
+  double bellowsGravityMassKg = 0.0;
+  int bellowsShapeCode = 1;
+  double bellowsHingeDistanceM = 0.0;
+  Id bellowsExtensionOutputControlId = 0;
   double sweptVolumeM3() const {
     return bellowsWidthM * bellowsLengthM * bellowsExtensionM;
   }
@@ -726,6 +879,9 @@ struct WindCompartmentLink {
   // curve.
   double massFlowKgPerSec = 0.0;
   double refPressureInches = 1.0;
+  // The drift of the air through it (#807): the wind's own unsteadiness,
+  // which every pipe on the chest it feeds shares.
+  RandomWalk flowRandom;
 };
 
 struct ImageSetElement {
@@ -831,7 +987,7 @@ struct TextStyle {
   // without one the position is the anchor, and centred text sits astride
   // its XPosPixels.
   int hAlignCode = 0;
-  // 0 centre, 1 top, 2 bottom.
+  // 0 or 3 middle, 1 top, 2 bottom.
   int vAlignCode = 0;
 };
 
@@ -849,11 +1005,51 @@ struct TextInstance {
   // drawn at another console size.
   Id attachedInstanceId = 0;
   bool posRelativeToInstance = false;
+
+  // The same label on the set's other console layouts: its own position and
+  // box, and its own text and style where the layout gives them. A layout
+  // that gives none of these draws the label as the primary one does.
+  struct Alternate {
+    std::string text;
+    Id styleId = 0;
+    int xPx = 0, yPx = 0;
+    int boxWidthPx = 0, boxHeightPx = 0;
+    bool declared() const {
+      return !text.empty() || styleId != 0 || xPx != 0 || yPx != 0 || boxWidthPx != 0 ||
+             boxHeightPx != 0;
+    }
+  };
+  Alternate alternates[3];
+
+  bool hasLayout(int layout) const {
+    return layout > 0 && layout <= 3 && alternates[layout - 1].declared();
+  }
+  const std::string& textFor(int layout) const {
+    return hasLayout(layout) && !alternates[layout - 1].text.empty() ? alternates[layout - 1].text
+                                                                     : text;
+  }
+  Id styleFor(int layout) const {
+    return hasLayout(layout) && alternates[layout - 1].styleId != 0 ? alternates[layout - 1].styleId
+                                                                    : styleId;
+  }
+  int xFor(int layout) const { return hasLayout(layout) ? alternates[layout - 1].xPx : xPx; }
+  int yFor(int layout) const { return hasLayout(layout) ? alternates[layout - 1].yPx : yPx; }
+  int boxWidthFor(int layout) const {
+    return hasLayout(layout) ? alternates[layout - 1].boxWidthPx : boxWidthPx;
+  }
+  int boxHeightFor(int layout) const {
+    return hasLayout(layout) ? alternates[layout - 1].boxHeightPx : boxHeightPx;
+  }
 };
 
 struct DisplayPage {
   Id pageId = 0;
   std::string name;
+  // The screen this page was drawn for, when it declares one of its own: a
+  // GrandOrgue panel's DispScreenSizeHoriz and DispScreenSizeVert. The page
+  // is that size, as GrandOrgue shows it, whatever its images reach (#1220).
+  // 0 when the page takes the organ's console screen.
+  int widthPx = 0, heightPx = 0;
   std::vector<ImageSetInstance> instances;
   std::vector<TextInstance> texts;
 };
@@ -877,6 +1073,9 @@ struct OrganModel {
   Id uniqueOrganId = 0;
   std::string organVersion;
   double basePitchHz = 440.0;
+  // Whether the definition states it. A set that does not (Alessandria) has
+  // its own pitch read from its samples at load (mattrixed, #1271).
+  bool basePitchDeclared = false;
   // AudioOut_AmplitudeLevelAdjustDecibels on _General: the producer's
   // output trim, applied to everything the organ makes so sets recorded at
   // different levels play at a comparable loudness.
@@ -896,6 +1095,9 @@ struct OrganModel {
   // Ordered, because solving the network applies them in order and the answer
   // must not depend on a hash table's layout.
   std::vector<SwitchLinkage> switchLinkages;
+  // SwitchExclusiveSelectGroup: the switches of each group, in file order.
+  // Engaging one releases the others (#814). Empty on most sets.
+  std::vector<std::vector<Id>> exclusiveGroups;
   std::unordered_map<Id, Division> divisions;
   std::unordered_map<Id, Keyboard> keyboards; // M1.3: manuals/pedal + division links
   // Every keyboard is a manual a player plays, whatever its assignment code:
@@ -915,12 +1117,18 @@ struct OrganModel {
   // Pipe -> what its tremulant does to it. Empty on an organ whose tremulants
   // are declared but never wired to pipework, which is a real and common case.
   std::unordered_map<Id, TremulantPipeMod> tremulantPipes;
+  std::unordered_map<Id, TremulantWaveform> tremulantWaveforms;
   std::unordered_map<Id, WindCompartment> wind;
   std::vector<WindCompartmentLink> windLinks;
   // M2.3: which box encloses each pipe, from the EnclosurePipe rows. Kept as a
   // flat pipe->enclosure map rather than a list per enclosure because the
   // lookup that matters happens at note-on, once per sounding pipe.
   std::unordered_map<Id, Id> pipeEnclosure;
+  // Further boxes a pipe stands in, sorted: GrandOrgue puts a windchest group
+  // under several enclosures, a division's level and a master level per
+  // perspective (Alessandria's Sample set settings), and their levels
+  // multiply. The box in pipeEnclosure comes first.
+  std::unordered_map<Id, std::vector<Id>> pipeExtraEnclosures;
   std::unordered_map<Id, OrganTemperament> temperaments; // M2.2
   Id defaultTemperamentId = 0;                           // 0 = equal
   std::unordered_map<Id, ContinuousControl> continuousControls; // M2.4
@@ -936,6 +1144,36 @@ struct OrganModel {
   std::unordered_map<Id, DisplayPage> displayPages; // M1.4: console pages
   std::unordered_map<Id, ImageSet> imageSets; // M1.4: shared control artwork
   std::unordered_map<Id, KeyImageSet> keyImageSets; // drawn manuals
+
+  // A GrandOrgue set's objects by their section in its .organ file, written by
+  // the import: how a GrandOrgue settings file, which names its MIDI events by
+  // section ([Stop012], [Manual001]), finds what each one works (#865). The
+  // section is in lower case. Empty for a set from anywhere else.
+  struct GrandOrgueObject {
+    enum Kind { Switch = 1, Control = 2, Keyboard = 3 };
+    Kind kind = Switch;
+    Id id = 0;
+  };
+  std::unordered_map<std::string, GrandOrgueObject> grandOrgueObjects;
+  // A GrandOrgue rank by its section ("rank003", or "stop005" for a stop
+  // carrying its own pipes): the ranks it became, a tremulant twin too, and
+  // its first note, from which its pipes are numbered. Its windchest group by
+  // number, as the settings file names it.
+  struct GrandOrgueRank {
+    Id rankId = 0;
+    int firstMidi = 36;
+    int windchest = 1;
+  };
+  std::unordered_map<std::string, std::vector<GrandOrgueRank>> grandOrgueRanks;
+  // The definition's own voicing where it is not neutral, by section, or
+  // section and pipe ("rank003/pipe012"): what a GrandOrgue settings file's
+  // values are changes from.
+  struct GrandOrgueVoicing {
+    double amplitude = 100.0;  // per cent
+    double gain = 0.0;         // dB
+    double pitchTuning = 0.0;  // cents
+  };
+  std::unordered_map<std::string, GrandOrgueVoicing> grandOrgueVoicing;
 
   std::unordered_map<Id, SampleRef> samples; // Sample table registry (M1.1/M1.2)
   std::unordered_map<Id, InstallationPackage> packages; // where the audio lives

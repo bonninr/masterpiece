@@ -84,6 +84,15 @@ void fitToScreen(juce::DocumentWindow& window);
 // larger. A window saved on a big screen came back on a small one partly off
 // its edge, and the left of every console page was out of sight.
 void keepOnScreen(juce::Component& window);
+// Whether windows reopen where they were left, the player's View setting; the
+// editor sets it from the processor. Off, they open centred at their size.
+bool rememberWindowPlaces();
+void setRememberWindowPlaces(bool on);
+// Shows a window built hidden and already placed, at that place. On X11 a
+// move before showing is only a request to the window manager, which can map
+// the window where it was made (the top left) and move it after; the window
+// is made afresh first, so it is created where it belongs.
+void showInPlace(juce::TopLevelWindow& window);
 
 // Shows or hides a window that floats over the console (combinations,
 // recorder), above every other window while `onTop`. On Linux the window is
@@ -113,8 +122,38 @@ constexpr bool kLiveOnTop = true;
 #endif
 
 // DialogWindow::LaunchOptions::launchAsync, with the dialog fitted to the
-// screen on a phone or tablet. Every dialog opens through here.
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options);
+// screen on a phone or tablet. Every dialog opens through here. A dialog that
+// names nothing to centre on, opened while a window kept above the others is
+// active, is centred on the main window (setDialogCentre).
+//
+// A dialog opened with `modal` false leaves the console in reach: it floats
+// above the program's other windows, as the Combinations window does, and is
+// deleted when it closes (#1091). Phones and tablets show every dialog the
+// same way.
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
+// Closes every dialog opened with `modal` false. They show the organ that is
+// loaded, so a load closes them first.
+void closeModelessDialogs();
+// The size a resizable dialog opens at: the size it was last left at, never
+// smaller than its own, and no larger than `screen` when that is not empty.
+juce::Rectangle<int> reopenedDialogSize(juce::Rectangle<int> saved, juce::Rectangle<int> own,
+                                        juce::Rectangle<int> screen);
+// Whether a window reopens at `place`, where it was last left: enough of its
+// title bar on one of `screens` to grab it, and at least half of it on that
+// screen. Any other place -- a screen unplugged, the resolution lowered --
+// opens centred.
+bool dialogPlaceUsable(juce::Rectangle<int> place, const juce::Array<juce::Rectangle<int>>& screens);
+// `place` moved whole onto the screen it overlaps most, with room above it
+// for the title bar: a place kept at 100 % text size and reopened at 150 %
+// ran off the right and the bottom.
+juce::Rectangle<int> keptOnScreen(juce::Rectangle<int> place, const juce::Array<juce::Rectangle<int>>& screens);
+// The main window, set by it: dialogs open in its middle, wherever the
+// Recorder or another window of the program is.
+void setDialogCentre(juce::Component* main);
+juce::Component* dialogCentre();
+// What a dialog naming nothing is centred on, with `active` the program's
+// active window: the main window, or null for JUCE's own choice, the active one.
+juce::Component* dialogCentreFor(const juce::TopLevelWindow* active);
 
 // The tooltips of the main window and the windows beside it. JUCE raises a
 // modal dialog over any other window brought to the front, a tooltip's too,
@@ -152,6 +191,14 @@ inline const juce::Identifier kStaysOpen{"mpStaysOpen"};
 // with menu rows tall enough to touch. Installed once at startup and removed
 // before shutdown; nothing happens elsewhere.
 void installTouchLook();
+// A menu that a click outside closes without the click doing anything else
+// (#1247). JUCE closes a menu at once on a click outside it and lets the
+// click through to what lies under it, unless the click lands on the
+// component the menu is attached to. Attached to its window, at the same
+// place, a click anywhere in the window only closes the menu.
+juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o);
+// menu.showMenuAsync, with closingClickStays.
+void showMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& o, std::function<void(int)> done = nullptr);
 void removeTouchLook();
 
 // Whether a file name is something a phone or tablet opens: a .rar or .orgue

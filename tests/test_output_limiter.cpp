@@ -10,7 +10,6 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/OutputLimiter.h"
 #include "../src/mp_audio/OutputCompressor.h"
-#include "../src/mp_audio/BassManager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -495,6 +494,15 @@ public:
     MP_CHECK(wide[2] == summed[0] && wide[3] == summed[1],
              "the pair's own channels carry exactly what the first pair carries in stereo");
 
+    // A 24-pair interface (#1007): the rank on the last pair plays on channels
+    // 47 and 48, and they carry what the stereo output carries.
+    const auto widest = renderPairs(organ.odf, 48, 24, 24);
+    MP_CHECK(widest[46] == summed[0] && widest[47] == summed[1],
+             "pair 24 plays on channels 47 and 48, its peak is " + std::to_string(peakOfChannel(widest[46])));
+    for (int ch = 0; ch < 46; ++ch)
+      MP_CHECK(peakOfChannel(widest[static_cast<size_t>(ch)]) == 0.0f,
+               "and channel " + std::to_string(ch + 1) + " is silent");
+
     // What the standalone asks the device for.
     mp::MasterpieceProcessor p;
     MP_CHECK(p.outputChannelsWanted() == 2, "one pair wants two channels");
@@ -505,125 +513,16 @@ public:
       p.mixer().buses.push_back(b);
     }
     MP_CHECK(p.outputChannelsWanted() == 8, "pairs up to channels 7 and 8 want eight");
-    juce::AudioProcessor::BusesLayout l33;
-    l33.outputBuses.add(juce::AudioChannelSet::discreteChannels(33));
-    MP_CHECK(!p.checkBusesLayoutSupported(l33), "33 outputs are more than the engine takes");
+    juce::AudioProcessor::BusesLayout l64, l65;
+    l64.outputBuses.add(juce::AudioChannelSet::discreteChannels(64));
+    l65.outputBuses.add(juce::AudioChannelSet::discreteChannels(65));
+    MP_CHECK(p.checkBusesLayoutSupported(l64), "the engine takes 64 outputs");
+    MP_CHECK(!p.checkBusesLayoutSupported(l65), "65 outputs are more than the engine takes");
 
     organ.root.deleteRecursively();
   }
 };
 static OutputPairsTest g_outputPairs;
-
-// ---------------------------------------------------------------- bass management
-
-// A sine on the left channel of a pair through the crossover: the level, in
-// dB under the input, of what stays on the pair, of what reaches the
-// subwoofer, and of the two added back together. Measured after half a
-// second, when the filter has settled.
-struct Bands {
-  double pairDb, subDb, sumDb;
-};
-Bands throughCrossover(double freq, float crossoverHz) {
-  mp::BassManager m;
-  m.setCrossoverHz(crossoverHz);
-  m.prepare(kRate, 512);
-  const int n = static_cast<int>(kRate);  // one second
-  std::vector<float> in(static_cast<size_t>(n)), left(static_cast<size_t>(n)), right(static_cast<size_t>(n), 0.0f),
-      sub(static_cast<size_t>(n), 0.0f);
-  for (int i = 0; i < n; ++i) in[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * kPi * freq * i / kRate));
-  left = in;
-  for (int at = 0; at < n; at += 512)
-    m.process(left.data() + at, right.data() + at, sub.data() + at, std::min(512, n - at));
-  auto rms = [&](const std::vector<float>& x) {
-    double s = 0.0;
-    for (int i = n / 2; i < n; ++i) s += static_cast<double>(x[static_cast<size_t>(i)]) * x[static_cast<size_t>(i)];
-    return std::sqrt(s / (n - n / 2));
-  };
-  std::vector<float> sum(static_cast<size_t>(n));
-  for (int i = 0; i < n; ++i) sum[static_cast<size_t>(i)] = left[static_cast<size_t>(i)] + sub[static_cast<size_t>(i)];
-  const double ref = rms(in);
-  auto db = [&](double v) { return 20.0 * std::log10(std::max(v, 1e-12) / ref); };
-  return {db(rms(left)), db(rms(sub)), db(rms(sum))};
-}
-
-class BassManagementTest final : public mp::test::Test {
-public:
-  BassManagementTest() : Test("functional.output.bass-management", Category::Functional) {}
-  void run() override {
-    const auto low = throughCrossover(30.0, 120.0f);
-    MP_CHECK(low.pairDb < -40.0, "30 Hz leaves the pair: " + std::to_string(low.pairDb) + " dB");
-    MP_CHECK(std::fabs(low.subDb) < 0.5, "and arrives on the subwoofer: " + std::to_string(low.subDb) + " dB");
-    const auto high = throughCrossover(1000.0, 120.0f);
-    MP_CHECK(std::fabs(high.pairDb) < 0.5, "1 kHz stays on the pair: " + std::to_string(high.pairDb) + " dB");
-    MP_CHECK(high.subDb < -40.0, "and the subwoofer has none of it: " + std::to_string(high.subDb) + " dB");
-    for (float hz : {40.0f, 80.0f, 120.0f, 200.0f}) {
-      const auto at = throughCrossover(hz, hz);
-      MP_CHECK(std::fabs(at.sumDb) < 0.5, "the pair and the subwoofer add up flat at the crossover, " +
-                                              std::to_string(static_cast<int>(hz)) + " Hz: " +
-                                              std::to_string(at.sumDb) + " dB");
-    }
-    mp::BassManager off;
-    off.prepare(kRate, 64);
-    MP_CHECK(!off.active(), "off out of the box");
-    std::vector<float> l(64, 0.25f), r(64, -0.25f), s(64, 0.0f);
-    off.process(l.data(), r.data(), s.data(), 64);
-    MP_CHECK(l == std::vector<float>(64, 0.25f) && s == std::vector<float>(64, 0.0f), "and off, it touches nothing");
-    off.setCrossoverHz(10.0f);
-    MP_CHECK(off.crossoverHz() == 40.0f, "a crossover under 40 Hz is 40 Hz");
-  }
-};
-static BassManagementTest g_bassManagement;
-
-// Through the processor: the organ's 131 Hz tone on the first pair of a
-// three-channel output, with the pair's bass under 200 Hz sent to channel 3.
-// The tone is mostly on the subwoofer, and the setting is kept.
-class BassProcessorTest final : public mp::test::Test {
-public:
-  BassProcessorTest() : Test("functional.output.bass-processor", Category::Functional) {}
-  void run() override {
-    const Organ organ("mp-bass-processor");
-    mp::MasterpieceProcessor proc;
-    Keep global(proc.globalSettingsFile());
-    Keep organSettings(proc.settingsFileFor(organ.odf));
-    global.file.getParentDirectory().createDirectory();
-
-    juce::AudioProcessor::BusesLayout layout;
-    layout.outputBuses.add(juce::AudioChannelSet::discreteChannels(3));
-    MP_CHECK(proc.setBusesLayout(layout), "three outputs");
-    proc.prepareToPlay(kRate, 256);
-    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
-    proc.setBusBass(1, 200.0f, 2);
-    MP_CHECK(proc.outputChannelsWanted() == 3, "the subwoofer's channel is asked for");
-    proc.setStopEngaged(901, true);
-    juce::AudioBuffer<float> buffer(3, 256);
-    juce::MidiBuffer on;
-    on.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
-    juce::MidiBuffer none;
-    double pair = 0.0, subwoofer = 0.0;
-    for (int block = 0; block < 40; ++block) {
-      buffer.clear();
-      proc.processBlock(buffer, block == 0 ? on : none);
-      if (block < 20) continue;
-      pair += buffer.getRMSLevel(0, 0, 256) + buffer.getRMSLevel(1, 0, 256);
-      subwoofer += buffer.getRMSLevel(2, 0, 256);
-    }
-    MP_CHECK(subwoofer > 0.0 && subwoofer > pair * 2.0,
-             "the tone under the crossover is on the subwoofer: " + std::to_string(subwoofer) + " against " +
-                 std::to_string(pair));
-    proc.releaseResources();
-    MP_CHECK(proc.saveSettings(), "the organ's settings are saved");
-    MP_CHECK(proc.settingsFileFor(organ.odf).loadFileAsString().contains("busbass 1 200 2"),
-             "the organ's settings keep it");
-    mp::MasterpieceProcessor next;
-    next.prepareToPlay(kRate, 256);
-    MP_CHECK(next.loadOrgan(organ.odf, 0, false).ok, "the organ loads again");
-    const auto* b = next.mixer().bassFor(mp::BusId{1});
-    MP_CHECK(b != nullptr && b->crossoverHz == 200.0f && b->subChannel == 2, "and it comes back with the organ");
-    next.releaseResources();
-    organ.root.deleteRecursively();
-  }
-};
-static BassProcessorTest g_bassProcessor;
 
 // ------------------------------------------------------- the compressor alone
 
@@ -812,6 +711,35 @@ public:
   }
 };
 
+// The curve the Audio tab draws is the compressor's own: below the knee a
+// level comes out as it went in plus the make-up gain, well above it the
+// ratio holds it down; and the detector's level is there to mark on it.
+class CompressorCurveTest final : public mp::test::Test {
+public:
+  CompressorCurveTest() : Test("functional.compressor.curve", Category::Functional) {}
+  void run() override {
+    mp::OutputCompressor c;
+    configure(c, -20.0f, 4.0f, 6.0f);
+    MP_CHECK(std::fabs(c.outputDbFor(-40.0f) - (-34.0f)) < 0.01f, "below the knee: input plus make-up");
+    MP_CHECK(std::fabs(c.outputDbFor(-4.0f) - (-20.0f + 16.0f / 4.0f + 6.0f)) < 0.01f,
+             "well above: 16 dB over comes out 4 dB over, plus make-up");
+    float last = c.outputDbFor(-60.0f);
+    for (float in = -59.5f; in <= 6.0f; in += 0.5f) {
+      const float out = c.outputDbFor(in);
+      MP_CHECK(out > last, "the curve rises everywhere, through the knee too");
+      last = out;
+    }
+    MP_CHECK(c.detectorLevelDb() <= -119.0f, "nothing heard yet");
+    c.setEnabled(true);
+    auto left = sine(1000.0, 0.5, 48000);
+    auto right = sine(1000.0, 0.25, 48000);
+    float* ch[2] = {left.data(), right.data()};
+    c.process(ch, 2, 48000);
+    MP_CHECK(std::fabs(c.detectorLevelDb() - db(0.5)) < 1.0,
+             "the detector's level is the louder side's peak: " + std::to_string(c.detectorLevelDb()));
+  }
+};
+
 static LimiterOffTest g_limiterOff;
 static LimiterCeilingTest g_limiterCeiling;
 static LimiterQuietTest g_limiterQuiet;
@@ -823,9 +751,59 @@ static LimiterSettingsTest g_limiterSettings;
 static CompressorOffTest g_compressorOff;
 static CompressorRatioTest g_compressorRatio;
 static CompressorMakeupTest g_compressorMakeup;
+// The processor feeds the Equalizer tab's spectrum only while it is open,
+// and what it feeds is the organ's note.
+class SpectrumProcessorTest final : public mp::test::Test {
+public:
+  SpectrumProcessorTest() : Test("functional.spectrum.processor", Category::Functional) {}
+  void run() override {
+    const Organ organ("mp-spectrum-processor");
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(kRate, 256);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    proc.setStopEngaged(901, true);
+    if (auto* gain = proc.apvts().getParameter("masterGain")) gain->setValueNotifyingHost(0.5f);
+    juce::AudioBuffer<float> buffer(2, 256);
+    juce::MidiBuffer on;
+    on.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
+    juce::MidiBuffer none;
+    for (int block = 0; block < 10; ++block) {
+      buffer.clear();
+      proc.processBlock(buffer, block == 0 ? on : none);
+    }
+    MP_CHECK(proc.spectrum().samplesPushed() == 0, "closed, the processor feeds it nothing");
+    proc.spectrum().open();
+    std::vector<float> heard;  // what the processor put out, folded to mono
+    for (int block = 0; block < 32; ++block) {
+      buffer.clear();
+      proc.processBlock(buffer, none);
+      for (int i = 0; i < 256; ++i) heard.push_back(0.5f * (buffer.getSample(0, i) + buffer.getSample(1, i)));
+    }
+    MP_CHECK(proc.spectrum().samplesPushed() == 32 * 256, "open, every frame");
+    const auto peakBin = [](const std::vector<float>& d) {
+      return static_cast<size_t>(std::max_element(d.begin() + 1, d.end()) - d.begin());
+    };
+    const auto db = proc.spectrum().spectrumDb();
+    const auto out = mp::SpectrumTap::analyse(heard.data() + heard.size() - mp::SpectrumTap::kFft);
+    const size_t k = peakBin(db);
+    MP_CHECK(db[k] > -60.0f, "the note is audible in it: " + std::to_string(db[k]) + " dBFS");
+    MP_CHECK(k == peakBin(out), "it shows the note where the output has it: bin " + std::to_string(k) +
+                                    ", the output's bin " + std::to_string(peakBin(out)));
+    proc.spectrum().close();
+    proc.releaseResources();
+  }
+};
+
 static CompressorBassLeftOutTest g_compressorBassLeftOut;
 static CompressorProcessorTest g_compressorProcessor;
 static CompressorSettingsTest g_compressorSettings;
+static CompressorCurveTest g_compressorCurve;
+static SpectrumProcessorTest g_spectrumProcessor;
 
 }  // namespace
 

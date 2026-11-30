@@ -1,10 +1,71 @@
 #include "Wizard.h"
 
+#include "ManualDialog.h"
+#include "Mobile.h"
+
+#include "../mp_audio/DataFolder.h"
+#include "../mp_core/TestSound.h"
+
 namespace mp::ui {
 namespace {
 constexpr int kSteps = 4;
 constexpr int kRow = 28;
+
+// The room's share of the sound when the Test Sound organ first loads.
+constexpr float kTestSoundReverbMix = 0.5f;
+
+class TestSoundThread : public juce::ThreadWithProgressWindow {
+public:
+  TestSoundThread(MasterpieceProcessor& proc, juce::File folder, std::function<void(const juce::File&)> done)
+      : juce::ThreadWithProgressWindow(TRANS("Creating the Test Sound organ"), true, true),
+        proc_(proc), folder_(std::move(folder)), done_(std::move(done)) {}
+
+  void run() override {
+    result_ = mp::writeTestSound(folder_.getFullPathName().toStdString(), {}, [this](double p) {
+      setProgress(p);
+      return !threadShouldExit();
+    });
+  }
+
+  void threadComplete(bool cancelled) override {
+    juce::File organ;
+    if (result_.ok) {
+      organ = juce::File(juce::String::fromUTF8(result_.organFile.u8string().c_str()));
+      // Its own room as the reverb, the first time only: after that the
+      // organ's settings are the player's. Named once the definition is
+      // there: the name comes from the organ's own name and id.
+      const juce::File settings = proc_.settingsFileFor(organ);
+      if (!settings.existsAsFile()) {
+        const juce::File room(juce::String::fromUTF8(result_.roomFile.u8string().c_str()));
+        settings.getParentDirectory().createDirectory();
+        settings.replaceWithText("reverb 1 " + juce::String(kTestSoundReverbMix) + " " +
+                                 room.getFullPathName() + "\n");
+      }
+    } else if (!cancelled && !threadShouldExit()) {
+      juce::Logger::writeToLog("Test Sound organ not created: " + juce::String(result_.error));
+      juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                             TRANS("Test Sound organ not created"),
+                                             juce::String::fromUTF8(result_.error.c_str()));
+    }
+    if (done_) done_(organ);
+    delete this;
+  }
+
+private:
+  MasterpieceProcessor& proc_;
+  juce::File folder_;
+  std::function<void(const juce::File&)> done_;
+  mp::TestSoundResult result_;
+};
 }  // namespace
+
+void createTestSound(MasterpieceProcessor& proc, std::function<void(const juce::File&)> done) {
+  // A folder of its own: "Organs" is the same folder as the per-organ
+  // settings ("organs") wherever names ignore case.
+  const juce::File folder = mp::dataFolder().getChildFile("Test Sound");
+  folder.createDirectory();
+  (new TestSoundThread(proc, folder, std::move(done)))->launchThread();
+}
 
 bool WizardPanel::isFirstRun(const MasterpieceProcessor& proc) {
   // No global settings file means the program has never been configured here.
@@ -13,9 +74,17 @@ bool WizardPanel::isFirstRun(const MasterpieceProcessor& proc) {
   return !proc.globalSettingsFile().existsAsFile();
 }
 
+bool WizardPanel::needsKeyboardStep(const MasterpieceProcessor& proc) {
+  if (isFirstRun(proc) || proc.consoleAsked() || !proc.defaultConsole().empty()) return false;
+  // ALSA's own "Midi Through" port is on every Linux system and is no keyboard.
+  for (const auto& in : juce::MidiInput::getAvailableDevices())
+    if (proc.midiInputEnabled(in.name) && !in.name.startsWithIgnoreCase("Midi Through")) return true;
+  return false;
+}
+
 WizardPanel::WizardPanel(MasterpieceProcessor& proc,
-                         juce::AudioDeviceManager& devices)
-    : proc_(proc), devices_(devices) {
+                         juce::AudioDeviceManager& devices, bool keyboardsOnly)
+    : keyboardsOnly_(keyboardsOnly), proc_(proc), devices_(devices) {
   auto style = [](juce::Label& l, float size, juce::Colour colour) {
     l.setColour(juce::Label::textColourId, colour);
     l.setFont(juce::Font(juce::FontOptions(size)));
@@ -31,7 +100,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   // 0 inputs, 2 outputs: an organ plays, it does not record, and offering an
   // input channel list here would be three more choices that change nothing.
   audio_ = std::make_unique<juce::AudioDeviceSelectorComponent>(
-      devices_, 0, 0, 1, 8, /*showMidiInputOptions*/ false,
+      devices_, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, /*showMidiInputOptions*/ false,
       /*showMidiOutputSelector*/ false, /*showChannelsAsStereoPairs*/ true,
       /*hideAdvancedOptions*/ false);
   addChildComponent(*audio_);
@@ -72,10 +141,23 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     box.addItem("-", 1);
     for (int c = 1; c <= 16; ++c) box.addItem(juce::String(c), c + 1);
     const auto it = def.find(role);
-    box.setSelectedId(it == def.end() ? 1 : it->second + 1, juce::dontSendNotification);
-    box.onChange = [this, role, &box] { proc_.setDefaultConsoleChannel(role, box.getSelectedId() - 1); };
+    // Keyboards only: the channels each keyboard played on up to 0.9, kept on Done.
+    box.setSelectedId(it != def.end() ? it->second + 1 : keyboardsOnly_ ? role + 2 : 1,
+                      juce::dontSendNotification);
+    box.onChange = [this, role, &box] {
+      proc_.setDefaultConsoleChannel(role, box.getSelectedId() - 1);
+      showRoleDevices();
+    };
     addChildComponent(box);
+    auto& device = roleDevices_[static_cast<size_t>(role)];
+    device.setTooltip(TRANS("The MIDI device this keyboard comes from. Any device: every device sending on "
+                            "the channel plays it."));
+    device.onChange = [this, role, &device] {
+      proc_.setDefaultConsoleDevice(role, ManualDialog::deviceInBox(device, proc_));
+    };
+    addChildComponent(device);
   }
+  showRoleDevices();
 
   for (const auto& in : juce::MidiInput::getAvailableDevices()) {
     auto b = std::make_unique<juce::ToggleButton>(in.name);
@@ -99,25 +181,48 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   // organ chooser opens, so the console is in view while the organ loads (#591).
   openOrgan_.onClick = [this] {
     auto open = onOpenOrgan;  // finish() may delete this panel
-    finish();
+    finish(false);
     if (open) open();
   };
   addChildComponent(organStatus_);
   style(organStatus_, 12.0f, juce::Colours::grey);
+  addChildComponent(testSound_);
+  testSound_.setToggleState(kMobile, juce::dontSendNotification);
+  addChildComponent(testSoundNote_);
+  style(testSoundNote_, 13.0f, juce::Colours::grey);
+  testSoundNote_.setText(TRANS("A small organ generated on this device in a few seconds, to check the audio and "
+                               "MIDI setup before a sample set is installed. One manual, one stop and a swell "
+                               "pedal, in a large stone room. Created and loaded on Finish."),
+                         juce::dontSendNotification);
 
   addAndMakeVisible(back_);
   back_.onClick = [this] { showStep(step_ - 1); };
   addAndMakeVisible(next_);
   next_.onClick = [this] {
-    if (step_ + 1 >= kSteps) finish();
+    if (keyboardsOnly_) keepChannels();
+    if (keyboardsOnly_ || step_ + 1 >= kSteps) finish(testSound_.getToggleState() && !keyboardsOnly_);
     else showStep(step_ + 1);
   };
   addAndMakeVisible(skip_);
   // Skipping is a first-class answer. A player who knows their rig should not
-  // have to click through three screens to reach an organ.
-  skip_.onClick = [this] { finish(); };
+  // have to click through three screens to reach an organ. The Test Sound
+  // box keeps its say: ticked on a phone or tablet, the organ is made anyway.
+  skip_.onClick = [this] { finish(testSound_.getToggleState() && !keyboardsOnly_); };
+  if (keyboardsOnly_) {
+    back_.setVisible(false);
+    progress_.setVisible(false);
+    skip_.setButtonText(TRANS("Not now"));
+  }
 
-  showStep(0);
+  showStep(keyboardsOnly_ ? 2 : 0);
+}
+
+void WizardPanel::keepChannels() {
+  for (int role = 0; role < kRoles; ++role)
+    if (const int channel = roleChannels_[static_cast<size_t>(role)].getSelectedId() - 1; channel >= 1)
+      proc_.setDefaultConsoleChannel(role, channel);
+  // The organ loaded now plays by them too, unless it has its own.
+  proc_.applyDefaultConsoleNow();
 }
 
 void WizardPanel::showStep(int step) {
@@ -132,8 +237,11 @@ void WizardPanel::showStep(int step) {
   channelsHeading_.setVisible(step_ == 2);
   for (auto& c : roleLabels_) c.setVisible(step_ == 2);
   for (auto& c : roleChannels_) c.setVisible(step_ == 2);
+  for (auto& c : roleDevices_) c.setVisible(step_ == 2);
   openOrgan_.setVisible(step_ == 3);
   organStatus_.setVisible(step_ == 3);
+  testSound_.setVisible(step_ == 3);
+  testSoundNote_.setVisible(step_ == 3);
 
   switch (step_) {
     case 0:
@@ -151,9 +259,24 @@ void WizardPanel::showStep(int step) {
           juce::dontSendNotification);
       break;
     case 2:
+      // The devices there are now: one ticked a moment ago is listed too.
+      showRoleDevices();
+      if (keyboardsOnly_) {
+        title_.setText(TRANS("Keyboard channels"), juce::dontSendNotification);
+        body_.setText(
+            TRANS("A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each "
+                  "keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and "
+                  "so on, as filled in below.\n\nDone keeps these channels for every organ without its own. "
+                  "Also in Settings > MIDI."),
+            juce::dontSendNotification);
+        next_.setButtonText(TRANS("Done"));
+        resized();
+        return;
+      }
       title_.setText(TRANS("MIDI configuration"), juce::dontSendNotification);
       body_.setText(
-          TRANS("MIDI channel of the pedal and each manual, for every organ without its own.\n\n"
+          TRANS("MIDI channel and device of the pedal and each manual, for every organ without "
+                "its own. A keyboard with no channel plays from no MIDI device.\n\n"
                 "Also in Settings > MIDI."),
           juce::dontSendNotification);
       break;
@@ -179,12 +302,34 @@ void WizardPanel::showStep(int step) {
   resized();
 }
 
-void WizardPanel::finish() {
+void WizardPanel::showRoleDevices() {
+  const auto& def = proc_.defaultConsole();
+  const auto& devices = proc_.defaultConsoleDevices();
+  for (int role = 0; role < kRoles; ++role) {
+    auto& device = roleDevices_[static_cast<size_t>(role)];
+    const auto dev = devices.find(role);
+    ManualDialog::fillDeviceBox(device, proc_, dev == devices.end() ? std::string() : dev->second);
+    // The box opens once the keyboard has a channel.
+    device.setEnabled(def.count(role) != 0 || roleChannels_[static_cast<size_t>(role)].getSelectedId() > 1);
+  }
+}
+
+void WizardPanel::finish(bool testSound) {
   // Writing the defaults is what makes this a first run that has happened.
-  proc_.saveGlobalDefaults();
+  // An installation set up here has been asked for its channels.
+  // Keyboards only: the defaults stay as the player left them.
+  proc_.setConsoleAsked();
+  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
   if (onFinished) onFinished();
+  // Held here: closing the dialog deletes this panel.
+  auto load = onLoadOrgan;
+  auto& proc = proc_;
   if (auto* dw = findParentComponentOfClass<juce::DialogWindow>())
     dw->closeButtonPressed();
+  if (testSound)
+    createTestSound(proc, [load](const juce::File& organ) {
+      if (organ != juce::File() && load) load(organ);
+    });
 }
 
 void WizardPanel::paint(juce::Graphics& g) {
@@ -215,15 +360,19 @@ void WizardPanel::resized() {
     return;
   }
   if (step_ == 2) {
-    // The channels first, three to a row, then the inputs, which can be many.
+    // The channels first, two to a row with their devices, then the inputs,
+    // which can be many.
     channelsHeading_.setBounds(r.removeFromTop(kRow));
-    for (int role = 0; role < kRoles; role += 3) {
+    const int half = (r.getWidth() - 12) / 2;
+    for (int role = 0; role < kRoles; role += 2) {
       auto line = r.removeFromTop(kRow).withTrimmedLeft(12);
-      for (int k = role; k < role + 3 && k < kRoles; ++k) {
-        roleLabels_[static_cast<size_t>(k)].setBounds(line.removeFromLeft(80));
-        line.removeFromLeft(6);
-        roleChannels_[static_cast<size_t>(k)].setBounds(line.removeFromLeft(64).reduced(0, 1));
-        line.removeFromLeft(16);
+      for (int k = role; k < role + 2 && k < kRoles; ++k) {
+        auto cell = line.removeFromLeft(half);
+        roleLabels_[static_cast<size_t>(k)].setBounds(cell.removeFromLeft(72));
+        cell.removeFromLeft(4);
+        roleChannels_[static_cast<size_t>(k)].setBounds(cell.removeFromLeft(56).reduced(0, 1));
+        cell.removeFromLeft(4);
+        roleDevices_[static_cast<size_t>(k)].setBounds(cell.withTrimmedRight(12).reduced(0, 1));
       }
       r.removeFromTop(2);
     }
@@ -242,6 +391,9 @@ void WizardPanel::resized() {
   openOrgan_.setBounds(r.removeFromTop(kRow + 4).withWidth(200));
   r.removeFromTop(8);
   organStatus_.setBounds(r.removeFromTop(kRow));
+  r.removeFromTop(16);
+  testSound_.setBounds(r.removeFromTop(kRow).withWidth(320));
+  testSoundNote_.setBounds(r.removeFromTop(72).withTrimmedLeft(24));
 }
 
 }  // namespace mp::ui

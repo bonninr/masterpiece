@@ -10,12 +10,15 @@ name: build
 # has to be shaped around a minute allowance; it is still kept from doing
 # obviously wasted work, because a queue is a cost of its own.
 on:
-  # Main only: a branch with a pull request is built for the pull request,
-  # and building it for the push as well doubled every run, its artifacts and
-  # its caches until the account's Actions storage was full. Tags are built by
-  # release.yml.
+  # Main and dev only: a branch with a pull request is built for the pull
+  # request, and building it for the push as well doubled every run, its
+  # artifacts and its caches until the account's Actions storage was full.
+  # Tags are built by release.yml. A build of dev is published as the rolling
+  # prerelease by dev-latest.yml. A branch named preview/<name> is a test
+  # build for players: it is built on each push and published as the
+  # prerelease 0.10.0-<name> by the preview job at the end.
   push:
-    branches: [main]
+    branches: [main, dev, 'preview/**']
     paths-ignore:
       - 'README.md'
       - 'COPYING'
@@ -28,7 +31,10 @@ on:
       - 'ATTRIBUTION.md'
       - '.github/pages-downloads.py'
       - '.github/workflows/pages.yml'
+  # "labeled" too: the label "pgo" builds the pull request profile-guided
+  # (see PGO below). Any other label builds nothing.
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths-ignore:
       - 'README.md'
       - 'COPYING'
@@ -41,13 +47,33 @@ on:
       - '.github/pages-downloads.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
+    inputs:
+      pgo:
+        description: Profile-guided
+        type: boolean
+        default: false
   # release.yml calls this rather than repeating the matrix, so a tagged
   # release is built by exactly the same steps as an ordinary push.
   workflow_call:
+    inputs:
+      pgo:
+        description: Profile-guided
+        type: boolean
+        default: true
+
+# Profile-guided builds take twice as long, so they run when asked for: a
+# release, a run started by hand with the box ticked, a pull request labelled
+# "pgo", and a push to dev. The build job is then built instrumented, trained
+# and built again with the profile. A push to dev waits a while first (see
+# targets), so of several merges made together only the last is built.
+env:
+  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.
+# A label run has a group of its own, so labelling a pull request does not
+# cancel the build already running for it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event.action == 'labeled' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -62,11 +88,20 @@ jobs:
   # A matrix's own include list cannot drop an entry by event, and a job's
   # if cannot read the matrix, hence a job to write the lists.
   targets:
+    if: github.event.action != 'labeled' || github.event.label.name == 'pgo'
     runs-on: ubuntu-latest
     outputs:
       build: ${{ steps.lists.outputs.build }}
       plugins: ${{ steps.lists.outputs.plugins }}
     steps:
+      # Merges into dev come in series. Each push cancels the run before it
+      # (the concurrency group above), so waiting here lets the merges of a
+      # series cancel one another before any runner is taken: only the last
+      # merge is built, profile-guided, and published.
+      - name: Wait for the rest of a series of merges
+        if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+        run: sleep 900
+
       - id: lists
         env:
           PR: ${{ github.event_name == 'pull_request' }}
@@ -97,7 +132,8 @@ jobs:
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm", "artifact": "masterpiece-linux-armhf",
              "arm": true, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
             {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-arm64",
-             "mac": true, "macarch": "arm64", "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
+             "mac": true, "macarch": "arm64", "pr": false,
+             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
             {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-x86_64",
              "mac": true, "macarch": "x86_64", "pr": false,
              "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64"}
@@ -160,7 +196,7 @@ jobs:
       - name: Dependencies (Linux)
         if: runner.os == 'Linux' && !matrix.arm
         run: |
-          sudo apt-get update
+          bash cmake/ci-apt-mirror.sh
           sudo apt-get install -y cmake ninja-build pkg-config \
             libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxcomposite-dev libfreetype6-dev \
@@ -207,18 +243,94 @@ jobs:
       # no longer wait in line behind the program's.
       # Link-time optimisation on main and in releases; pull requests build
       # without it, which takes most of the link time out of every run.
+      # The ARM presets leave the test suite out; a profile-guided ARM build
+      # adds it back, for the training to run under emulation.
       - name: Configure
         run: >
           cmake --preset ${{ matrix.preset }}
           -DMP_BUILD_PLUGIN=OFF
           -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
+          -DMP_PGO=${{ env.PGO == 'true' && 'GENERATE' || '' }}
+          ${{ env.PGO == 'true' && matrix.arm && '-DMP_BUILD_TESTS=ON' || '' }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
           ${{ matrix.cmake_extra }}
 
+      # Profile-guided (PGO above), this first build is instrumented, the
+      # training runs it, and the build after the training uses what it
+      # recorded.
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
+
+      # The cross-built ARM binaries train under emulation, on this runner,
+      # and their packages are tested in emulated containers further down.
+      - name: Emulation
+        if: runner.os == 'Linux' && matrix.arm
+        uses: docker/setup-qemu-action@v3
+
+      # The test suite exercises the engine in every shape of work, and
+      # --train-profile plays an organ through the program itself, which is
+      # the only training that reaches the program on MSVC. Under emulation
+      # the suite runs without its perf group, which would take most of an
+      # hour there. The suite's own verdict is the run after the second
+      # build; here it only trains.
+      - name: Profile training
+        if: env.PGO == 'true'
+        shell: bash
+        # An instrumented MSVC program that cannot find the profiling runtime
+        # waits on a message box; the time limit ends the job in that case.
+        # The ARM builds train under emulation: 24 to 31 minutes on dev before
+        # the compression levels (#1009), over 40 after, and from 28 to past 75
+        # on the same program in November 2026, as the runners vary: 120 keeps
+        # a slow runner from failing a build that is fine.
+        timeout-minutes: ${{ matrix.arm && 120 || 40 }}
+        env:
+          LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
+        run: |
+          B=build/${{ matrix.preset }}
+          # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
+          TESTS=$(find $B/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
+          test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+          case "${{ matrix.debarch }}" in
+            arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
+            armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
+          esac
+          start=$SECONDS
+          if [ -n "${{ matrix.arm }}" ]; then
+            "$TESTS" --no-perf > train-tests.log 2>&1 || echo "training: some tests failed"
+          else
+            "$TESTS" > train-tests.log 2>&1 || echo "training: some tests failed"
+          fi
+          grep -F -A1 '[FAIL]' train-tests.log || true
+          tail -3 train-tests.log
+          echo "test suite: $((SECONDS - start)) s"
+          start=$SECONDS
+          apps=$B/apps/MasterpieceApp/MasterpieceApp_artefacts/Release
+          case "${{ runner.os }}" in
+            Windows) "$apps/Masterpiece.exe" --train-profile ;;
+            macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
+            Linux)
+              if [ -z "${{ matrix.arm }}" ]; then
+                xvfb-run -a "$apps/Masterpiece" --train-profile
+              fi ;;
+          esac
+          echo "program: $((SECONDS - start)) s"
+          if [ "${{ runner.os }}" = macOS ]; then
+            xcrun llvm-profdata merge -output=$B/pgo/default.profdata $B/pgo/*.profraw
+          fi
+          case "${{ runner.os }}" in
+            Linux)   echo "$(find $B/pgo -name '*.gcda' | wc -l) profile files" ;;
+            Windows) find $B -name '*.pgc' ;;
+            macOS)   ls -l $B/pgo/default.profdata ;;
+          esac
+
+      - name: Build (profile-guided)
+        if: env.PGO == 'true'
+        shell: bash
+        run: |
+          cmake --preset ${{ matrix.preset }} -DMP_PGO=USE
+          cmake --build --preset ${{ matrix.preset }}
 
       # The suite needs no sample library and runs in about a second, so every
       # target that can execute its own build runs it. The cross-built ARM jobs
@@ -227,7 +339,7 @@ jobs:
         if: '!matrix.arm'
         shell: bash
         run: |
-          TESTS=$(find build/${{ matrix.preset }}/tests -name 'mp_tests*' -type f | head -1)
+          TESTS=$(find build/${{ matrix.preset }}/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
           test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
           "$TESTS" --no-perf
 
@@ -399,10 +511,6 @@ jobs:
 
       # The ARM packages are installed in an emulated container of their own
       # architecture, which is the only honest test of their dependency list.
-      - name: Emulation for the ARM package test
-        if: runner.os == 'Linux' && matrix.arm
-        uses: docker/setup-qemu-action@v3
-
       - name: Package test (Linux .deb)
         if: runner.os == 'Linux'
         run: |
@@ -454,7 +562,7 @@ jobs:
           # A CI build is worth keeping only until someone has looked at it.
           # The default is 90 days, and at a few hundred megabytes a run that
           # fills the account's storage on its own.
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
@@ -465,7 +573,7 @@ jobs:
           # A CI build is worth keeping only until someone has looked at it.
           # The default is 90 days, and at a few hundred megabytes a run that
           # fills the account's storage on its own.
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
       - uses: actions/upload-artifact@v4
         if: matrix.mac
@@ -476,7 +584,7 @@ jobs:
           # A CI build is worth keeping only until someone has looked at it.
           # The default is 90 days, and at a few hundred megabytes a run that
           # fills the account's storage on its own.
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
       # The Windows zip and the Linux tarballs as one folder, the way the Mac
       # zip is. The plugins have packages of their own (the plugins job).
@@ -500,7 +608,7 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/portable/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
   # The plugins, in jobs and packages of their own: VST3 and LV2 on Windows and
   # Linux, VST3 and the Audio Unit on both Macs. Built beside the program on
@@ -513,6 +621,8 @@ jobs:
   # their own per job would not fit in the repository's cache allowance.
   plugins:
     needs: targets
+    # Not profile-guided, so the "pgo" label has nothing new for it to build.
+    if: github.event.action != 'labeled'
     strategy:
       fail-fast: false
       matrix:
@@ -538,7 +648,7 @@ jobs:
       - name: Dependencies (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo apt-get update
+          bash cmake/ci-apt-mirror.sh
           sudo apt-get install -y cmake ninja-build pkg-config \
             libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
             libxcursor-dev libxcomposite-dev libfreetype6-dev \
@@ -615,7 +725,7 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}.zip
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
       # A folder, as the Windows zip and the Linux tarballs of the program
       # are; the release packs it with the plugins folder at its top.
@@ -625,25 +735,38 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/portable/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
   # Linux as a Flatpak (discussion #237): one bundle for every distribution,
   # run in a sandbox. Built in the freedesktop SDK's own container from
   # packaging/flatpak; the bundle installs with "flatpak install".
+  # Built for what is merged into dev and main, and for a build started by
+  # hand; not for a pull request, which it only slowed, nor for a preview.
   flatpak:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-24.08
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     steps:
       - uses: actions/checkout@v4
+
+      # packaging/flatpak/build.sh builds profile-guided when it finds this.
+      - name: Profile-guided
+        if: env.PGO == 'true'
+        run: touch .pgo
 
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: packaging/flatpak/io.github.bonninr.Masterpiece.yml
           bundle: masterpiece-linux-x86_64.flatpak
-          cache-key: flatpak-builder-${{ hashFiles('packaging/flatpak/*.yml') }}
+          # The version in the key starts a new cache when the restored one
+          # holds a runtime Flathub has since updated: updating it in place
+          # fails with "Invalid cross-device link" and the build crashes.
+          cache-key: flatpak-builder-sdk2-${{ hashFiles('packaging/flatpak/*.yml') }}
           # Uploaded below, under the name the release looks for.
           upload-artifact: false
 
@@ -657,12 +780,13 @@ jobs:
           name: masterpiece-linux-x86_64-flatpak
           path: masterpiece-linux-x86_64.flatpak
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
   # iOS: the app for the simulator, unsigned. No release ships it yet, so a
-  # tagged release skips it; on pull requests it keeps the iOS build honest.
+  # tagged release skips it. Pull requests skip it too while the Apple runners
+  # are the queue's bottleneck; every merge into dev still builds it.
   ios:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' && github.event.action != 'labeled' }}
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -754,13 +878,15 @@ jobs:
           name: ios-simulator-screenshots
           path: ios-shots/
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
   # iOS for real iPhones and iPads: arm64, unsigned, packed as an .ipa for
   # sideloading. Apple runs nothing it has not signed, so the player signs it
   # with their own Apple ID through AltStore or Sideloadly; nothing here needs
   # a developer account. Built on release tags too, and published with them.
+  # Skipped on pull requests while the Apple runners are the bottleneck.
   ios-device:
+    if: github.event_name != 'pull_request' && github.event.action != 'labeled'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -818,7 +944,7 @@ jobs:
           name: masterpiece-ios
           path: masterpiece-ios.ipa
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
   # Android: the APK for phones, tablets and the emulator. Signed with the
   # release key from the repository's secrets when they are there (a fork's
@@ -826,6 +952,7 @@ jobs:
   # will not publish an APK without it. The first step installs JUCE for the
   # runner itself (see android/README.md), which is what takes the time.
   android:
+    if: github.event.action != 'labeled'
     runs-on: ubuntu-22.04
     env:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -843,6 +970,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" > /dev/null
           echo "sdk.dir=$ANDROID_HOME" > android/local.properties
+          bash cmake/ci-apt-mirror.sh
           sudo apt-get install -y ccache > /dev/null
 
       # Verovio's objects for both ABIs, kept as in the desktop jobs. Read by
@@ -895,7 +1023,7 @@ jobs:
           name: play-bundle
           path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}0
 
       # Named for what it is: the release publishes it as it stands.
       - name: Name the APK
@@ -906,4 +1034,70 @@ jobs:
           name: masterpiece-android
           path: masterpiece-android.apk
           if-no-files-found: error
-          retention-days: 3
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+  # A preview branch's builds, at addresses that never change, as dev's are
+  # in dev-latest.yml: preview/audio-routing becomes the prerelease
+  # 0.10.0-audio-routing, its files replaced on each push. Testers download
+  # without signing in. A prerelease is never the latest release, so the
+  # site and the update check stay on the tagged release.
+  preview:
+    needs: [build, plugins, flatpak, android, ios, ios-device]
+    if: >-
+      always() && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/preview/') &&
+      needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Package
+        run: |
+          TAG="0.10.0-${GITHUB_REF_NAME#preview/}"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p dist
+          for d in artifacts/*/; do
+            name=$(basename "$d")
+            case "$name" in
+              play-bundle|ios-simulator-screenshots) continue ;;
+              masterpiece-windows-setup|*-deb|*-flatpak|masterpiece-macos-*|masterpiece-plugins-macos-*|masterpiece-android|masterpiece-ios)
+                test "$(ls "$d" | wc -l)" = 1 || { echo "$name: expected one file, found:"; ls "$d"; exit 1; }
+                f=$(ls "$d")
+                case "$f" in *.deb) f="${name%-deb}.deb" ;; esac
+                cp "$d/$(ls "$d")" "dist/$f"
+                continue ;;
+            esac
+            case "$name" in
+              masterpiece-windows|masterpiece-plugins-windows) (cd "$d" && zip -qr "../../dist/${name}.zip" .) ;;
+              *) find "$d" -type f -name Masterpiece -exec chmod +x {} +
+                 tar -czf "dist/${name}.tar.gz" -C "$d" . ;;
+            esac
+          done
+          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-${b#masterpiece-}"; done
+          ls -lh dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          short=${GITHUB_SHA:0:7}
+          notes="A test build of the branch $GITHUB_REF_NAME, ahead of dev: commit $short, built by $RUN. Replaced after each push to the branch."
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true ||
+            gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA"
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "$TAG build $short" --notes "$notes" --prerelease --latest=false
+          else
+            gh release create "$TAG" dist/* --title "$TAG build $short" --notes "$notes" \
+              --prerelease --latest=false --verify-tag
+          fi
+          keep=$(ls dist)
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+            echo "$keep" | grep -qx "$a" || gh release delete-asset "$TAG" "$a" -y
+          done

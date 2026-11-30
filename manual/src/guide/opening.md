@@ -16,6 +16,7 @@ Settings that decide how much memory an organ takes, and whether release tails s
 | Composite organ | A Hauptwerk-format definition whose samples come from several sample sets | See [Composite organs](#composite-organs). |
 | GrandOrgue organ definition | `.organ` | Converted in memory as it loads, console included. The converted definition is never written to disk. |
 | GrandOrgue package | `.orgue` | Read in place. Packages that depend on other packages need those beside them. |
+| jOrgan disposition | `.disposition` | Converted in memory as it loads, as GrandOrgue organs are; its SoundFont samples written as WAV files. See [jOrgan organs](#jorgan-organs). |
 | Hauptwerk-format package | `.rar`, for example `Name.CompPkg.Hauptwerk.rar` | Read in place. See [Playing from packages](#playing-from-packages). |
 
 GrandOrgue files may be encoded in UTF-8 or in the Western code page of their author; Masterpiece detects which. A GrandOrgue organ has no organ id, so Masterpiece derives one from a hash of the file: the same file is always the same organ and keeps its own settings.
@@ -36,6 +37,10 @@ Samples may have any sample rate. They are held at the rate they were recorded i
 
 **File > Open organ...** opens the [favourites window](#the-favourites-window). When the favourites list is empty, it opens the file dialog directly.
 
+Started with no organ to open, the program shows this window at once, its search box ready for typing, when there is a favourite or an installed organ to choose from.
+
+Quitting with an organ that is not among the favourites asks once, for that organ, whether to add it: **Add and quit** or **Quit**. The question is not asked again for that organ, whatever the answer; nor when the quit comes from the web console, a signal or the end of a recital.
+
 ![The File menu](../images/menu-file.jpg)
 
 The **File** menu holds:
@@ -53,7 +58,7 @@ The recorder is in the **View** menu; see [A tour of the window](window.md).
 
 The file dialog is titled **Choose an organ definition file** (**Choose an organ package** on phones and tablets). It lists these patterns:
 
-`*.Organ_Hauptwerk_xml`, `*.CustomOrgan_Hauptwerk_xml`, `*.Organ.Hauptwerk.xml`, `*.CustomOrgan.Hauptwerk.xml`, `*.organ`, `*.rar`, `*.orgue`
+`*.Organ_Hauptwerk_xml`, `*.CustomOrgan_Hauptwerk_xml`, `*.Organ.Hauptwerk.xml`, `*.CustomOrgan.Hauptwerk.xml`, `*.organ`, `*.disposition`, `*.rar`, `*.orgue`
 
 On phones and tablets the list is `*.rar` and `*.orgue`, and any other file is ignored. The dialog starts in the folder the last organ was chosen from; that folder is stored as `openfolder` in `settings.mpglobal`. On macOS the dialog also lets you navigate into tagged folders from search results.
 
@@ -102,7 +107,7 @@ At the first open of a set of packages, Masterpiece reads the file lists and unp
 
 Because the samples have no file of their own, a packaged organ keeps them resident in memory. Release tails of such an organ do not stream from disk. See [Memory, loading and streaming](memory.md).
 
-The unpacked files live in `Packaged/<identity>` inside the Masterpiece folder in the user's application data (see [Files and folders](files.md)). The identity is a hash of the archives' lower-case file names and sizes, so the same packages open the same folder wherever they are kept. The folder holds:
+The unpacked files live in `Packaged/<identity>`: in the **Cache folder** chosen in **Organ settings > Loading**, or else inside the Masterpiece folder in the user's application data (see [Files and folders](files.md)). The identity is a hash of the archives' lower-case file names and sizes, so the same packages open the same folder wherever they are kept. The folder holds:
 
 | File | Purpose |
 |---|---|
@@ -212,6 +217,34 @@ A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` 
 Every manual of a GrandOrgue organ plays, each on a channel of its own by default. In a package whose `.organ` file lies in a folder below the package's root, the samples are found in the archive.
 
 ![A GrandOrgue organ](../images/console-grandorgue.jpg)
+
+## jOrgan organs
+
+A jOrgan organ opens from its `.disposition` file.
+
+- SoundFonts (`.sf2`): at the path the disposition gives, relative to its folder; otherwise a file of the same name beside the disposition (for paths such as `C:\Sounds\Organ.sf2`)
+- sfArk SoundFonts (`.sfArk`, self-extracting `.sfArk.exe`) beside the disposition, in place of a missing `.sf2`: unpacked once into the organ's folder
+- Skins (a folder or `.zip` beside the disposition, as the console names it): a page per console, drawn by its skin; then the stock page with keys and every drawstop
+- Conversion on opening, as for GrandOrgue organs: the disposition to a definition in memory; each SoundFont sample a rank uses to a WAV file with its loop and release tail
+- Location: a folder per organ in the `jOrgan` folder of the [settings folder](files.md#the-settings-folder)
+- Conversion again only when the disposition, a SoundFont or a skin changes
+- Favourites, recent organs and settings: under the disposition
+- Formats read: jOrgan 3.0 to 3.21
+
+| In the disposition | In Masterpiece |
+|---|---|
+| Keyboard | Manual; "ped" in the name: pedal. Keys and pitch shift (`sub 12`) from its MIDI message; default 61 keys from C2, pedal 32 |
+| Rank | 128 pipes; each key the SoundFont region for it, retuned from the region's root (coarse and fine tune, pitch correction, modulation envelope). Preset from bank select and program change |
+| Stop | Stop on its keyboard: transposition, key range. Shared by several keyboards: one drawstop. Constant pitch (theatre drums): one note from every key |
+| Coupler | Coupler to the keyboard holding its stops, with transposition. Keyboard's own inverse coupler at unison: unison off |
+| Stops no keyboard names | Keyboard of the unison coupler reaching them (theatre dispositions) |
+| Continuous filter | Volume or expression, moved by an input: swell shoe, closed level from the value 0. Not moved: fixed rank level. Pitch bend: fixed rank tuning |
+| Switch filter | Program change to other samples: wave tremulant. Same samples with LFOs: tremulant at the LFO's rate, level and pitch depth. Modulation controller: vibrato at 8.2 Hz, 50 cents at full |
+| Console | Organ name. With a skin: a page per console, each element at its place in its style (images, nine-part borders, texts from the name or description, skin fonts), states as pictures; stops, couplers, tremulants and swells clickable. Stock page: drawstops, keys and shoes; stops in two jambs; knob labels from each element's `stop=` line |
+
+Left out, each named in the log: combinations, memories, activators, captors, keyers, incrementers, regulators, sequences, the recorder, sounds without a SoundFont (LinuxSampler, generic MIDI), NRPN tone filters, SoundFont filters, extra layers. On skinned consoles: combinations, pistons and other controls drawn but not clickable.
+
+Approximations and omissions in the log: lines starting with `load: jOrgan import:`.
 
 ## Demo sets
 

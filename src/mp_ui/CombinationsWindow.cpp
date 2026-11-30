@@ -17,6 +17,11 @@ constexpr int kPistonW = 44;
 constexpr int kPerRow = 10;
 constexpr int kDivisionLabelW = 110;
 constexpr int kNoteH = 48;
+// Named generals (#1248): wide enough for "Demessieux - Rorate caeli" on
+// two lines, five to a row.
+constexpr int kNamedPistonW = 140;
+constexpr int kNamedRow = 46;
+constexpr int kNamedPerRow = 5;
 
 const juce::Colour kBackground{0xff1b1e24};
 const juce::Colour kUnset{0xff262a33};
@@ -44,15 +49,16 @@ juce::String describe(const MidiBinding& b) {
   juce::String what = b.source.kind == MidiSourceKind::Note            ? TRANS("Note %1")
                       : b.source.kind == MidiSourceKind::ProgramChange ? TRANS("Program %1")
                       : b.source.kind == MidiSourceKind::SysEx         ? TRANS("SysEx #%1")
+                      : b.source.kind == MidiSourceKind::Rpn           ? TRANS("RPN %1")
+                      : b.source.kind == MidiSourceKind::Nrpn          ? TRANS("NRPN %1")
                                                                        : TRANS("CC %1");
   what = what.replace("%1", juce::String(b.source.number));
   if (b.source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b.source.channel));
   if (b.targetKind == MidiTargetKind::Setter || b.targetKind == MidiTargetKind::PedalCombinationsCoupled)
-    what << "  " << (b.trigger == MidiTrigger::Momentary ? TRANS("(held)") : TRANS("(toggles)"));
+    what << "  " << (b.trigger == MidiTrigger::Momentary ? TRANS("(while held)") : TRANS("(toggle)"));
   return what;
 }
 
-int pistonRows(int count) { return (count + kPerRow - 1) / kPerRow; }
 
 } // namespace
 
@@ -87,7 +93,15 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   pedalCoupler_.setClickingTogglesState(true);
   pedalCoupler_.setTooltip(TRANS("While on, each divisional of this manual also recalls, stores and "
                                  "cancels the Pedal divisional of the same number"));
+  pedalCoupler_.setButtonText(TRANS("Pedal with"));
   pedalCoupler_.onClick = [this] { proc_.setPedalCombinationsCoupled(pedalCoupler_.getToggleState()); };
+  addChildComponent(pedalManual_);
+  pedalManual_.setTooltip(TRANS("The manual whose divisionals take the Pedal's with them"));
+  pedalManual_.onChange = [this] {
+    const int index = pedalManual_.getSelectedId() - 1;
+    if (index >= 0 && index < static_cast<int>(pedalManuals_.size()))
+      proc_.setPedalManual(pedalManuals_[static_cast<size_t>(index)]);
+  };
   pedalCoupler_.onRightClick = [this] {
     showMidiMenu(pedalCoupler_, MidiTargetKind::PedalCombinationsCoupled, kPedalCouplerTarget, true);
   };
@@ -152,6 +166,9 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   frame_.setTooltip(TRANS("Click to go to a frame by its number"));
   frame_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
   frame_.onClick = [this] { askForFrame(proc_); };
+  addChildComponent(level_);
+  level_.setJustificationType(juce::Justification::centred);
+  level_.setColour(juce::Label::textColourId, kText);
   addAndMakeVisible(insertFrame_);
   insertFrame_.setTooltip(TRANS("Copy this frame into a new one after it; the frames after it move up one"));
   insertFrame_.onClick = [this] { proc_.stepperInsertFrame(); };
@@ -175,6 +192,52 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   fewerGenerals_.onClick = [changeCounts] { changeCounts(-1, 0); };
   moreGenerals_.onClick = [changeCounts] { changeCounts(1, 0); };
+  addChildComponent(readyMade_);
+  readyMade_.setTooltip(TRANS("PP, P, MF, F, Plein jeu and Tutti, built from this organ's stop names, in the "
+                              "generals not yet set"));
+  readyMade_.onClick = [this] {
+    juce::Component::SafePointer<CombinationsPanel> safe(this);
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Ready-made registrations"),
+        TRANS("Fill the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from this organ's stop "
+              "names? Generals already set stay as they are. Each can be changed with Set, and renamed, "
+              "afterwards."),
+        TRANS("Fill"), TRANS("Cancel"), this, juce::ModalCallbackFunction::create([safe](int result) {
+          if (result != 1 || safe == nullptr) return;
+          safe->proc_.fillReadyMadeGenerals();
+          safe->rebuild();
+          safe->applyView();
+        }));
+  };
+  addChildComponent(crescendoLabel_);
+  styleHeading(crescendoLabel_, TRANS("Crescendo"));
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&crescendoDown_, &crescendoUp_, &crescendoStep_,
+                                                                     &crescendoClear_, &crescendoFill_})
+    addChildComponent(c);
+  crescendoStep_.setJustificationType(juce::Justification::centred);
+  crescendoStep_.setColour(juce::Label::textColourId, kText);
+  crescendoDown_.setTooltip(TRANS("The crescendo pedal a step back"));
+  crescendoUp_.setTooltip(TRANS("The crescendo pedal a step on"));
+  crescendoStep_.setTooltip(TRANS("Move the crescendo pedal to a step, draw the stops it should add, and press Set. "
+                                  "A step not set adds what the step below it adds."));
+  crescendoDown_.onClick = [this] { proc_.gotoCrescendoStep(proc_.playerCrescendoStep() - 1); };
+  crescendoUp_.onClick = [this] { proc_.gotoCrescendoStep(proc_.playerCrescendoStep() + 1); };
+  crescendoClear_.setTooltip(TRANS("Empty the step the pedal is on"));
+  crescendoClear_.onClick = [this] { proc_.clearCrescendoStep(proc_.playerCrescendoStep()); };
+  crescendoFill_.setTooltip(TRANS("All 32 steps from this organ's stop names, from PP to Tutti, a few stops a step"));
+  crescendoFill_.onClick = [this] {
+    juce::Component::SafePointer<CombinationsPanel> safe(this);
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Ready-made crescendo"),
+        TRANS("Fill the 32 crescendo steps from this organ's stop names, from PP to Tutti? Each step can be changed "
+              "with Set afterwards."),
+        TRANS("Fill"), TRANS("Cancel"), this, juce::ModalCallbackFunction::create([safe](int result) {
+          if (result != 1 || safe == nullptr) return;
+          safe->proc_.fillCrescendoSteps();
+          safe->refreshState();
+        }));
+  };
+
   fewerDivisionals_.onClick = [changeCounts] { changeCounts(0, -1); };
   moreDivisionals_.onClick = [changeCounts] { changeCounts(0, 1); };
 
@@ -234,7 +297,104 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   note_.setJustificationType(juce::Justification::topLeft);
 
   rebuild();
+  // Sequencer or levels (#1246): the frames as GrandOrgue's sequencer, or
+  // read as levels of generals, as English consoles have them.
+  addChildComponent(style_);
+  style_.addItem(TRANS("Sequencer"), 1);
+  // Levels in one entry, numbered as the console's pistons are (#1259); how
+  // many generals a level holds is set beside it, as the divisionals are.
+  style_.addItem(TRANS("Levels, numbered from 1"), 2);
+  style_.addItem(TRANS("Levels, numbered from 0"), 3);
+  style_.setTooltip(TRANS("The stepper as GrandOrgue's sequencer, frames 000 to 998, or as levels of generals: "
+                          "- and + step through the generals, the level buttons move a level, and the numbered "
+                          "buttons pick a general of the level"));
+  style_.onChange = [this] {
+    const int id = style_.getSelectedId();
+    if (id <= 0) return;
+    proc_.setStepperLevels(id > 1);
+    if (id > 1) proc_.setLevelsFromZero(id == 3);
+    applyView();
+  };
+  for (auto* b : {&fewerLevel_, &moreLevel_}) addChildComponent(*b);
+  addChildComponent(levelSize_);
+  levelSize_.setJustificationType(juce::Justification::centred);
+  levelSize_.setColour(juce::Label::textColourId, kText);
+  fewerLevel_.setTooltip(TRANS("Fewer generals in each level"));
+  moreLevel_.setTooltip(TRANS("More generals in each level"));
+  fewerLevel_.onClick = [this] {
+    proc_.setLevelSize(proc_.levelSize() - 1);
+    applyView();
+  };
+  moreLevel_.onClick = [this] {
+    proc_.setLevelSize(proc_.levelSize() + 1);
+    applyView();
+  };
+  applyView();
   startTimerHz(10);
+}
+
+void CombinationsPanel::applyView() {
+  simple_ = proc_.simpleMode();
+  levels_ = simple_ || proc_.stepperLevels();
+  const int perLevel = proc_.levelStep();
+  style_.setSelectedId(proc_.stepperLevels() ? (proc_.levelsFromZero() ? 3 : 2) : 1, juce::dontSendNotification);
+  style_.setVisible(!simple_ && sequencerShown());
+  const bool sized = !simple_ && proc_.stepperLevels() && sequencerShown();
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&fewerLevel_, &moreLevel_, &levelSize_})
+    c->setVisible(sized);
+  levelSize_.setText(TRANS("%1 a level").replace("%1", juce::String(proc_.levelSize())), juce::dontSendNotification);
+  fewerLevel_.setEnabled(proc_.levelSize() > 1);
+  moreLevel_.setEnabled(proc_.levelSize() < MasterpieceProcessor::kMaxLevelSize);
+  const bool frames = !levels_ && sequencerShown();
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&stepFirst_, &stepLast_, &frame_, &insertFrame_, &deleteFrame_})
+    c->setVisible(frames);
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&stepPrev_, &stepNext_, &stepBack10_, &stepForward10_})
+    c->setVisible(sequencerShown());
+  for (size_t i = 0; i < digits_.size(); ++i)
+    digits_[i]->setVisible(sequencerShown() && static_cast<int>(i) < perLevel);
+  level_.setVisible(levels_ && sequencerShown());
+  const bool generals = !simple_ && combinationsShown();
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&generalsLabel_, &fewerGenerals_, &moreGenerals_, &readyMade_})
+    c->setVisible(generals);
+  for (auto& b : generals_) b->setVisible(generals);
+  const bool divisionals = combinationsShown() && !divisions_.empty();
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&divisionalsLabel_, &fewerDivisionals_, &moreDivisionals_})
+    c->setVisible(divisionals);
+  for (auto& d : divisions_) {
+    d.name->setVisible(combinationsShown());
+    for (auto& b : d.pistons) b->setVisible(combinationsShown());
+    if (d.cancel != nullptr) d.cancel->setVisible(combinationsShown());
+  }
+  for (juce::Component* c : std::initializer_list<juce::Component*>{
+           &crescendoLabel_, &crescendoDown_, &crescendoUp_, &crescendoStep_, &crescendoClear_, &crescendoFill_})
+    c->setVisible(crescendoShown());
+  pedalCoupler_.setVisible(divisionals && proc_.coupledDivisions().valid());
+  pedalManual_.setVisible(pedalCoupler_.isVisible());
+  stepPrev_.setButtonText(levels_ ? "-" : "<");
+  stepNext_.setButtonText(levels_ ? "+" : ">");
+  stepPrev_.setTooltip(levels_ ? TRANS("The general before") : juce::String());
+  stepNext_.setTooltip(levels_ ? TRANS("The next general") : juce::String());
+  stepBack10_.setButtonText("-" + juce::String(perLevel));
+  stepForward10_.setButtonText("+" + juce::String(perLevel));
+  stepBack10_.setTooltip(levels_ ? TRANS("The level before") : TRANS("Ten frames back"));
+  stepForward10_.setTooltip(levels_ ? TRANS("The next level") : TRANS("Ten frames on"));
+  for (int i = 0; i < 10; ++i) {
+    // Levels number their generals from 1; the sequencer's digits are the
+    // last figure of a frame, from 0.
+    const int shown = levels_ && !proc_.levelsFromZero() ? i + 1 : i;
+    digits_[static_cast<size_t>(i)]->setButtonText(juce::String(shown));
+    digits_[static_cast<size_t>(i)]->setTooltip(
+        levels_ ? TRANS("General %1 of this level").replace("%1", juce::String(shown))
+                : TRANS("The frame ending in %1, among the ten shown").replace("%1", juce::String(i)));
+  }
+  const int w = std::max(getWidth(), preferredWidth());
+  setSize(w, preferredHeight(w));
+  resized();
+  if (onWidthChanged) onWidthChanged();
 }
 
 CombinationsPanel::~CombinationsPanel() { stopTimer(); }
@@ -245,12 +405,15 @@ void CombinationsPanel::rebuild() {
   generals_.clear();
   for (int n = 1; n <= pc.generalCount(); ++n) {
     auto b = std::make_unique<PistonButton>(juce::String(n));
+    b->setLookAndFeel(&pistonLook_);
     auto* raw = b.get();
+    labelGeneral(*b, n);
     b->onClick = [this, n] { proc_.pressGeneral(n); };
     b->onRightClick = [this, raw, n] {
       showMidiMenu(*raw, MidiTargetKind::PlayerGeneral, n, false);
     };
-    addAndMakeVisible(*b);
+    addChildComponent(*b);
+    b->setVisible(!simple_);
     generals_.push_back(std::move(b));
   }
 
@@ -265,6 +428,8 @@ void CombinationsPanel::rebuild() {
     const Id div = d.divisionId;
     for (int n = 1; n <= pc.divisionalCount(); ++n) {
       auto b = std::make_unique<PistonButton>(juce::String(n));
+      b->setLookAndFeel(&pistonLook_);
+      labelDivisional(*b, div, n);
       auto* raw = b.get();
       b->onClick = [this, div, n] { proc_.pressDivisional(div, n); };
       b->onRightClick = [this, raw, div, n] {
@@ -275,6 +440,7 @@ void CombinationsPanel::rebuild() {
       row.pistons.push_back(std::move(b));
     }
     row.cancel = std::make_unique<PistonButton>("0");
+    row.cancel->setLookAndFeel(&pistonLook_);
     row.cancel->setTooltip(TRANS("Cancel this division"));
     auto* raw = row.cancel.get();
     row.cancel->onClick = [this, div] { proc_.pressDivisionalCancel(div); };
@@ -289,29 +455,60 @@ void CombinationsPanel::rebuild() {
   moreDivisionals_.setVisible(!divisions_.empty());
   {
     const CoupledDivisions cd = proc_.coupledDivisions();
-    juce::String manual;
-    for (const auto& d : proc_.playerCombinations().divisions())
-      if (d.divisionId == cd.manual) manual = juce::String::fromUTF8(d.name.c_str());
-    pedalCoupler_.setButtonText(TRANS("Pedal with %1").replace("%1", manual));
-    pedalCoupler_.setVisible(cd.valid() && !divisions_.empty());
+    pedalManual_.clear(juce::dontSendNotification);
+    pedalManuals_.clear();
+    for (const auto& d : proc_.playerCombinations().divisions()) {
+      if (d.divisionId == cd.pedal) continue;
+      pedalManuals_.push_back(d.divisionId);
+      pedalManual_.addItem(juce::String::fromUTF8(d.name.c_str()), static_cast<int>(pedalManuals_.size()));
+      if (d.divisionId == cd.manual)
+        pedalManual_.setSelectedId(static_cast<int>(pedalManuals_.size()), juce::dontSendNotification);
+    }
+    pedalCoupler_.setVisible(cd.valid() && !divisions_.empty() && combinationsShown());
+    pedalManual_.setVisible(pedalCoupler_.isVisible());
   }
 
   refreshSets();
   refreshState();
-  setSize(getWidth() > 0 ? getWidth() : 620, preferredHeight(getWidth() > 0 ? getWidth() : 620));
+  applyView();
+  const int w = std::max(getWidth(), preferredWidth());
+  setSize(w, preferredHeight(w));
   resized();
+  if (onWidthChanged) onWidthChanged();
 }
 
 int CombinationsPanel::preferredHeight(int /*width*/) const {
   const auto& pc = proc_.playerCombinations();
-  int h = kMargin + kRow + kGap + kRow + kSection;
-  h += kHeading + kGap + pistonRows(pc.generalCount()) * (kRow + kGap) + kSection;
-  if (!divisions_.empty()) h += kHeading + kGap + static_cast<int>(divisions_.size()) * (kRow + kGap) + kSection;
+  int h = kMargin + kRow + kSection;
+  if (sequencerShown()) h += kGap + kRow;
+  if (!simple_ && combinationsShown())
+    h += kHeading + kGap + generalRows(pc.generalCount()) * (generalH() + kGap) + kSection;
+  if (combinationsShown() && !divisions_.empty())
+    h += kHeading + kGap + static_cast<int>(divisions_.size()) * divisionalRows() * (divisionalH() + kGap) + kSection;
+  if (crescendoShown()) h += kRow + kSection;
   h += kRow + kGap + kNoteH + kMargin;
   return h;
 }
 
+// The widths resized() lays out, row by row.
+int CombinationsPanel::preferredWidth() const {
+  const auto& pc = proc_.playerCombinations();
+  int w = levels_ ? 56 + kGap + 56 + 12 + 48 + 48 + 110 + 48 + 48
+                  : 56 + kGap + 56 + 12 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + kGap * 2 + 56 + 56;
+  if (!simple_) w += kGap * 2 + kStyleW;
+  if (!simple_ && proc_.stepperLevels()) w += 26 + 26 + 70;
+  if (!simple_)
+    w = std::max(w, kDivisionLabelW + std::min(pc.generalCount(), generalsPerRow()) * (generalW() + kGap));
+  if (!divisions_.empty()) {
+    w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 170);
+    w = std::max(w, kDivisionLabelW + divisionalsPerRow() * (divisionalW() + kGap) + kGap * 2 + scaled(kPistonW));
+  }
+  w = std::max(w, kDivisionLabelW + 200 + kGap + 90 + 70);
+  return w + 2 * kMargin;
+}
+
 void CombinationsPanel::resized() {
+  pistonLook_.percent = scaled(100);
   auto r = getLocalBounds().reduced(kMargin, 0);
   r.removeFromTop(kMargin);
 
@@ -320,56 +517,93 @@ void CombinationsPanel::resized() {
   row.removeFromLeft(kGap);
   generalCancel_.setBounds(row.removeFromLeft(56).reduced(1));
   row.removeFromLeft(12);
-  stepFirst_.setBounds(row.removeFromLeft(34).reduced(1));
-  stepBack10_.setBounds(row.removeFromLeft(40).reduced(1));
-  stepPrev_.setBounds(row.removeFromLeft(34).reduced(1));
-  frame_.setBounds(row.removeFromLeft(110));
-  stepNext_.setBounds(row.removeFromLeft(34).reduced(1));
-  stepForward10_.setBounds(row.removeFromLeft(40).reduced(1));
-  stepLast_.setBounds(row.removeFromLeft(34).reduced(1));
-  row.removeFromLeft(kGap * 2);
-  insertFrame_.setBounds(row.removeFromLeft(56).reduced(1));
-  deleteFrame_.setBounds(row.removeFromLeft(56).reduced(1));
+  if (!simple_) style_.setBounds(row.removeFromRight(kStyleW).reduced(1));
+  if (fewerLevel_.isVisible()) {
+    moreLevel_.setBounds(row.removeFromRight(26).reduced(1));
+    levelSize_.setBounds(row.removeFromRight(70));
+    fewerLevel_.setBounds(row.removeFromRight(26).reduced(1));
+  }
+  if (levels_) {
+    stepBack10_.setBounds(row.removeFromLeft(48).reduced(1));
+    stepPrev_.setBounds(row.removeFromLeft(48).reduced(1));
+    level_.setBounds(row.removeFromLeft(110));
+    stepNext_.setBounds(row.removeFromLeft(48).reduced(1));
+    stepForward10_.setBounds(row.removeFromLeft(48).reduced(1));
+  } else {
+    stepFirst_.setBounds(row.removeFromLeft(34).reduced(1));
+    stepBack10_.setBounds(row.removeFromLeft(40).reduced(1));
+    stepPrev_.setBounds(row.removeFromLeft(34).reduced(1));
+    frame_.setBounds(row.removeFromLeft(110));
+    stepNext_.setBounds(row.removeFromLeft(34).reduced(1));
+    stepForward10_.setBounds(row.removeFromLeft(40).reduced(1));
+    stepLast_.setBounds(row.removeFromLeft(34).reduced(1));
+    row.removeFromLeft(kGap * 2);
+    insertFrame_.setBounds(row.removeFromLeft(56).reduced(1));
+    deleteFrame_.setBounds(row.removeFromLeft(56).reduced(1));
+  }
 
   // The digits take the row's width in ten equal cells.
-  row = r.removeFromTop(kRow);
-  const int cell = row.getWidth() / 10;
-  for (auto& b : digits_) b->setBounds(row.removeFromLeft(cell).reduced(1));
-  r.removeFromTop(kSection);
-
-  row = r.removeFromTop(kHeading);
-  generalsLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
-  fewerGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
-  moreGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
-  r.removeFromTop(kGap);
-  for (size_t i = 0; i < generals_.size(); ++i) {
-    const int col = static_cast<int>(i) % kPerRow;
-    const int line = static_cast<int>(i) / kPerRow;
-    generals_[i]->setBounds(r.getX() + kDivisionLabelW + col * (kPistonW + kGap),
-                            r.getY() + line * (kRow + kGap), kPistonW, kRow);
+  if (sequencerShown()) {
+    row = r.removeFromTop(kRow);
+    const int perLevel = proc_.levelStep();
+    const int cell = row.getWidth() / 10;
+    for (int i = 0; i < perLevel && i < static_cast<int>(digits_.size()); ++i)
+      digits_[static_cast<size_t>(i)]->setBounds(row.removeFromLeft(cell).reduced(1));
   }
-  r.removeFromTop(pistonRows(static_cast<int>(generals_.size())) * (kRow + kGap));
   r.removeFromTop(kSection);
 
-  if (!divisions_.empty()) {
+  if (!simple_ && combinationsShown()) {
+    row = r.removeFromTop(kHeading);
+    generalsLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    fewerGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
+    moreGenerals_.setBounds(row.removeFromLeft(26).reduced(1));
+    row.removeFromLeft(kGap);
+    readyMade_.setBounds(row.removeFromLeft(110).reduced(1));
+    r.removeFromTop(kGap);
+    const int gw = generalW(), gh = generalH(), per = generalsPerRow();
+    for (size_t i = 0; i < generals_.size(); ++i) {
+      const int col = static_cast<int>(i) % per;
+      const int line = static_cast<int>(i) / per;
+      generals_[i]->setBounds(r.getX() + kDivisionLabelW + col * (gw + kGap), r.getY() + line * (gh + kGap), gw, gh);
+    }
+    r.removeFromTop(generalRows(static_cast<int>(generals_.size())) * (gh + kGap));
+    r.removeFromTop(kSection);
+  }
+
+  if (combinationsShown() && !divisions_.empty()) {
     row = r.removeFromTop(kHeading);
     divisionalsLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
     fewerDivisionals_.setBounds(row.removeFromLeft(26).reduced(1));
     moreDivisionals_.setBounds(row.removeFromLeft(26).reduced(1));
     row.removeFromLeft(kGap * 2);
-    pedalCoupler_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 170)).reduced(1));
+    pedalCoupler_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 90)).reduced(1));
+    pedalManual_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 150)).reduced(1));
     r.removeFromTop(kGap);
+    const int dw = divisionalW(), dh = divisionalH(), per = divisionalsPerRow(), lines = divisionalRows();
     for (auto& d : divisions_) {
-      row = r.removeFromTop(kRow);
-      r.removeFromTop(kGap);
-      d.name->setBounds(row.removeFromLeft(kDivisionLabelW));
-      for (auto& b : d.pistons) {
-        b->setBounds(row.removeFromLeft(kPistonW));
-        row.removeFromLeft(kGap);
+      auto block = r.removeFromTop(lines * (dh + kGap));
+      d.name->setBounds(block.getX(), block.getY(), kDivisionLabelW, dh);
+      const int left = block.getX() + kDivisionLabelW;
+      for (size_t i = 0; i < d.pistons.size(); ++i) {
+        const int col = static_cast<int>(i) % per;
+        const int line = static_cast<int>(i) / per;
+        d.pistons[i]->setBounds(left + col * (dw + kGap), block.getY() + line * (dh + kGap), dw, dh);
       }
-      row.removeFromLeft(kGap * 2);
-      d.cancel->setBounds(row.removeFromLeft(kPistonW));
+      // The cancel at the end of the first line, the height of a plain piston.
+      d.cancel->setBounds(left + per * (dw + kGap) + kGap * 2, block.getY(), scaled(kPistonW), scaled(kRow));
     }
+    r.removeFromTop(kSection);
+  }
+
+  if (crescendoShown()) {
+    row = r.removeFromTop(kRow);
+    crescendoLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    crescendoDown_.setBounds(row.removeFromLeft(34).reduced(1));
+    crescendoStep_.setBounds(row.removeFromLeft(150));
+    crescendoUp_.setBounds(row.removeFromLeft(34).reduced(1));
+    row.removeFromLeft(kGap * 2);
+    crescendoClear_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 90)).reduced(1));
+    crescendoFill_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 110)).reduced(1));
     r.removeFromTop(kSection);
   }
 
@@ -402,6 +636,8 @@ void CombinationsPanel::refreshState() {
   const auto& pc = proc_.playerCombinations();
   // A count changed elsewhere -- a set switched to, or a file loaded -- means
   // the rows are out of date, not just their colours.
+  // Another organ, with or without a crescendo of its own.
+  if (crescendoLabel_.isVisible() != crescendoShown()) applyView();
   if (static_cast<int>(generals_.size()) != pc.generalCount() ||
       divisions_.size() != pc.divisions().size() ||
       (!divisions_.empty() &&
@@ -410,20 +646,28 @@ void CombinationsPanel::refreshState() {
     return;
   }
 
+  if (proc_.simpleMode() != simple_ || (proc_.simpleMode() || proc_.stepperLevels()) != levels_) applyView();
+
   const bool capturing = proc_.captureMode();
   setter_.setToggleState(capturing, juce::dontSendNotification);
   setter_.setColour(juce::TextButton::buttonOnColourId, kCapture);
+  // Lit as a piston is while on (#1221): the default contrast was too faint.
+  pedalCoupler_.setColour(juce::TextButton::buttonOnColourId, kLit);
+  pedalCoupler_.setColour(juce::TextButton::textColourOnId, kBackground);
   pedalCoupler_.setToggleState(proc_.pedalCombinationsCoupled(), juce::dontSendNotification);
 
   for (size_t i = 0; i < generals_.size(); ++i) {
     const int n = static_cast<int>(i) + 1;
     paintPiston(*generals_[i], pc.generalSet(n), pc.litGeneral() == n);
+    // A name set elsewhere, or another set chosen: the piston follows.
+    labelGeneral(*generals_[i], n);
   }
   for (auto& d : divisions_) {
     const int lit = pc.litDivisional(d.divisionId);
     for (size_t i = 0; i < d.pistons.size(); ++i) {
       const int n = static_cast<int>(i) + 1;
       paintPiston(*d.pistons[i], pc.divisionalSet(d.divisionId, n), lit == n);
+      labelDivisional(*d.pistons[i], d.divisionId, n);
     }
   }
 
@@ -432,17 +676,50 @@ void CombinationsPanel::refreshState() {
   const auto shown = [](int f) {
     return juce::String::formatted("%03d", PlayerCombinations::shownNumber(f));
   };
-  frame_.setText(pc.frame() == 0 ? (last == 0 ? juce::String(TRANS("No frames"))
-                                              : TRANS("- of %1").replace("%1", shown(last)))
-                                 : TRANS("Frame %1 of %2")
-                                       .replace("%1", shown(pc.frame()))
-                                       .replace("%2", shown(std::max(last, pc.frame()))),
+  // Every frame is there (#1245): the one chosen by its number, and whether it
+  // holds a registration; "of" names the last frame that does.
+  juce::String frameText;
+  if (pc.frame() == 0)
+    frameText = last == 0 ? juce::String(TRANS("No frames")) : TRANS("- of %1").replace("%1", shown(last));
+  else if (!pc.frameSet(pc.frame()))
+    frameText = TRANS("Frame %1, empty").replace("%1", shown(pc.frame()));
+  else
+    frameText = TRANS("Frame %1 of %2").replace("%1", shown(pc.frame())).replace("%2", shown(std::max(last, pc.frame())));
+  frame_.setText(frameText, juce::dontSendNotification);
+  // The ten of the level shown: set when the frame holds a registration, lit
+  // for the one drawn now.
+  const int perLevel = proc_.levelStep();
+  const int base = PlayerCombinations::shownNumber(std::max(pc.frame(), 1)) / perLevel * perLevel;
+  for (int i = 0; i < perLevel; ++i) {
+    const int f = base + i + 1;
+    paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
+                pc.frame() == f);
+  }
+  level_.setText(pc.frame() >= 1 ? TRANS("Level %1, general %2")
+                                       .replace("%1", juce::String(base / perLevel + 1))
+                                       .replace("%2", juce::String(pc.frame() - base -
+                                                                    (proc_.levelsFromZero() ? 1 : 0)))
+                                 : TRANS("Level %1").replace("%1", juce::String(base / perLevel + 1)),
                  juce::dontSendNotification);
   stepPrev_.setEnabled(pc.frame() > 1);
-  stepNext_.setEnabled(capturing || pc.frame() < last);
-  stepFirst_.setEnabled(pc.frame() != 1 && (last > 0 || capturing));
+  stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
+  stepFirst_.setEnabled(pc.frame() != 1);
   stepBack10_.setEnabled(pc.frame() > 1);
-  stepForward10_.setEnabled(capturing || pc.frame() < last);
+  stepForward10_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
+
+  if (crescendoShown()) {
+    const int step = proc_.playerCrescendoStep();
+    juce::String text = step == 0 ? TRANS("Closed, %1 set").replace("%1", juce::String(pc.crescendoSetCount()))
+                                  : TRANS("Step %1 of %2").replace("%1", juce::String(step))
+                                        .replace("%2", juce::String(PlayerCombinations::kCrescendoSteps));
+    if (step > 0 && !pc.crescendoSet(step)) text += TRANS(", empty");
+    crescendoStep_.setText(text, juce::dontSendNotification);
+    crescendoDown_.setEnabled(step > 0);
+    crescendoUp_.setEnabled(step < PlayerCombinations::kCrescendoSteps);
+    crescendoClear_.setEnabled(step > 0 && pc.crescendoSet(step));
+    crescendoFill_.setEnabled(pc.crescendoSetCount() == 0);
+  }
+
   stepLast_.setEnabled(last > 0 && pc.frame() != last);
   deleteFrame_.setEnabled(pc.frame() >= 1 && last > 0);
   setDelete_.setEnabled(!proc_.combinationSetName().empty());
@@ -451,6 +728,10 @@ void CombinationsPanel::refreshState() {
   note_.setText(map.learning()
                     ? TRANS("Now press the control on your console that should do "
                             "this. Right-click the piston again to cancel.")
+                : levels_
+                    ? TRANS("Press Set, then a general, to store what is drawn. - and + step through the "
+                            "generals, the level buttons through the levels. Right-click any piston to map "
+                            "it to your console.")
                     : TRANS("Press Set, then a piston, to store what is drawn. "
                             "A piston never set does nothing. Right-click any piston "
                             "to map it to your console."),
@@ -474,12 +755,11 @@ void CombinationsPanel::refreshSets() {
 void askForFrame(MasterpieceProcessor& p) {
   // One at a time, and gone with its answer.
   static std::unique_ptr<juce::AlertWindow> prompt;
-  const int last = p.playerCombinations().lastUsedFrame();
+  // Every frame is there (#1245): any of them, set or not.
   prompt = std::make_unique<juce::AlertWindow>(
       TRANS("Go to a frame"),
-      last > 0 ? TRANS("A frame number, 000 to %1:")
-                     .replace("%1", juce::String::formatted("%03d", PlayerCombinations::shownNumber(last)))
-               : TRANS("A frame number:"),
+      TRANS("A frame number, 000 to %1:")
+          .replace("%1", juce::String::formatted("%03d", PlayerCombinations::shownNumber(PlayerCombinations::kMaxFrames))),
       juce::MessageBoxIconType::NoIcon);
   prompt->addTextEditor("frame", "", TRANS("Frame"));
   if (auto* editor = prompt->getTextEditor("frame")) {
@@ -495,9 +775,7 @@ void askForFrame(MasterpieceProcessor& p) {
     prompt.reset();
     if (text.isEmpty()) return;
     const int typed = text.getIntValue() + 1;
-    // Past the end is the end, unless the setter is on and the sequence may grow.
-    const int last = p.playerCombinations().lastUsedFrame();
-    const int to = p.captureMode() ? typed : juce::jmin(typed, last);
+    const int to = juce::jmin(typed, PlayerCombinations::kMaxFrames);
     // With Set on, the frame shown is stored into, as its digit does.
     if (to >= 1 && (p.captureMode() || to != p.playerCombinations().frame())) p.stepperGoto(to);
   }));
@@ -505,20 +783,23 @@ void askForFrame(MasterpieceProcessor& p) {
 
 void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
                                      Id targetId, bool offerHold) {
-  auto& map = proc_.midiMap();
+  const auto& map = std::as_const(proc_).midiMap();
   // A right-click while a learn is armed backs out of it.
   if (map.learning()) {
-    map.cancelLearn();
+    proc_.cancelLearn();
     return;
   }
   juce::PopupMenu menu;
   const auto existing = map.bindingsFor(kind, targetId);
-  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
+  const auto sendsAndKeys = MidiEventDialog::sendAndKeyLines(map, kind, targetId);
+  const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+  if (!mapped) menu.addSectionHeader(TRANS("Not mapped"));
   for (const MidiBinding* binding : existing) menu.addSectionHeader(describe(*binding));
+  for (const auto& line : sendsAndKeys) menu.addSectionHeader(line);
   menu.addSeparator();
   if (offerHold) {
-    menu.addItem(1, TRANS("Learn: held while pressed"));
-    menu.addItem(2, TRANS("Learn: toggles"));
+    menu.addItem(1, TRANS("Learn: while held"));
+    menu.addItem(2, TRANS("Learn: toggle"));
   } else {
     menu.addItem(1, TRANS("Learn"));
   }
@@ -526,31 +807,167 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
   // Every message, its channel and device, and a key of the computer
   // keyboard, as the console's switches have (#226).
   menu.addItem(4, TRANS("MIDI window..."));
-  menu.addItem(3, TRANS("Clear mapping"), !existing.empty());
+  menu.addItem(3, TRANS("Clear mapping"), mapped);
+  if (kind == MidiTargetKind::PlayerGeneral) {
+    menu.addSeparator();
+    menu.addItem(5, TRANS("Name..."));
+    const int n = static_cast<int>(targetId);
+    menu.addItem(6, TRANS("Empty"),
+                 proc_.playerCombinations().generalSet(n) || !proc_.playerCombinations().generalName(n).empty());
+  } else if (kind == MidiTargetKind::PlayerDivisional) {
+    const auto& pc = proc_.playerCombinations();
+    const Id div = playerDivisionalDivision(targetId);
+    const int n = playerDivisionalPiston(targetId);
+    menu.addSeparator();
+    menu.addItem(7, TRANS("Name..."));
+    menu.addItem(8, TRANS("Empty"), pc.divisionalSet(div, n) || !pc.divisionalName(div, n).empty());
+  }
 
   const juce::String name = b.getButtonText();
-  menu.showMenuAsync(
+  showMenu(menu,
       juce::PopupMenu::Options().withTargetComponent(&b),
       [this, kind, targetId, name](int choice) {
-        auto& m = proc_.midiMap();
         switch (choice) {
+          case 5:
+            nameGeneral(static_cast<int>(targetId));
+            break;
+          case 6: {
+            const int n = static_cast<int>(targetId);
+            proc_.clearGeneral(n);
+            if (n >= 1 && static_cast<size_t>(n) <= generals_.size()) labelGeneral(*generals_[static_cast<size_t>(n) - 1], n);
+            refreshState();
+            relayout();
+            break;
+          }
+          case 7:
+            nameDivisional(playerDivisionalDivision(targetId), playerDivisionalPiston(targetId));
+            break;
+          case 8:
+            proc_.clearDivisional(playerDivisionalDivision(targetId), playerDivisionalPiston(targetId));
+            refreshState();
+            relayout();
+            break;
           case 4:
             MidiEventDialog::show(proc_, kind, targetId, name);
             break;
           case 1:
-            m.beginLearnAs(kind, targetId, MidiTrigger::Momentary);
+            proc_.beginLearnAs(kind, targetId, MidiTrigger::Momentary);
             break;
           case 2:
-            m.beginLearnAs(kind, targetId, MidiTrigger::Toggle);
+            proc_.beginLearnAs(kind, targetId, MidiTrigger::Toggle);
             break;
           case 3:
-            m.unbindTarget(kind, targetId);
-            proc_.saveMidiMap();
+            proc_.clearObjectMapping(kind, targetId);
             break;
           default:
             break;
         }
       });
+}
+
+bool CombinationsPanel::crescendoShown() const {
+  return !simple_ && combinationsShown() && proc_.playerCrescendoControl() != 0;
+}
+
+bool CombinationsPanel::namedGenerals() const {
+  const auto& pc = proc_.playerCombinations();
+  for (int n = 1; n <= pc.generalCount(); ++n)
+    if (!pc.generalName(n).empty()) return true;
+  return false;
+}
+
+int CombinationsPanel::scaled(int px) const {
+  static constexpr int kPercent[] = {100, 140, 180};
+  return px * kPercent[std::clamp(proc_.pistonSize(), 0, MasterpieceProcessor::kMaxViewSize)] / 100;
+}
+int CombinationsPanel::generalW() const { return scaled(namedGenerals() ? kNamedPistonW : kPistonW); }
+int CombinationsPanel::generalH() const { return scaled(namedGenerals() ? kNamedRow : kRow); }
+int CombinationsPanel::generalsPerRow() const { return namedGenerals() ? kNamedPerRow : kPerRow; }
+int CombinationsPanel::generalRows(int count) const {
+  const int per = generalsPerRow();
+  return (count + per - 1) / per;
+}
+
+void CombinationsPanel::labelGeneral(juce::Button& b, int n) const {
+  const juce::String own(juce::CharPointer_UTF8(proc_.playerCombinations().generalName(n).c_str()));
+  const juce::String text = own.isEmpty() ? juce::String(n) : own;
+  if (b.getButtonText() != text) b.setButtonText(text);
+  const juce::String tip = own.isEmpty() ? TRANS("General %1").replace("%1", juce::String(n))
+                                         : TRANS("General %1: %2").replace("%1", juce::String(n)).replace("%2", own);
+  if (b.getTooltip() != tip) b.setTooltip(tip);
+}
+
+void CombinationsPanel::nameGeneral(int n) {
+  const juce::String now(juce::CharPointer_UTF8(proc_.playerCombinations().generalName(n).c_str()));
+  namePrompt_ = std::make_unique<juce::AlertWindow>(
+      TRANS("Name of general %1").replace("%1", juce::String(n)),
+      TRANS("A name shown on the piston, such as Tutti or Plenum. Empty shows its number."),
+      juce::MessageBoxIconType::NoIcon);
+  namePrompt_->addTextEditor("name", now, TRANS("Name"));
+  namePrompt_->addButton(TRANS("Save"), 1);
+  namePrompt_->addButton(TRANS("Cancel"), 0);
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this, n](int result) {
+    if (result == 1 && namePrompt_ != nullptr) {
+      proc_.setGeneralName(n, namePrompt_->getTextEditorContents("name"));
+      if (static_cast<size_t>(n) <= generals_.size()) labelGeneral(*generals_[static_cast<size_t>(n) - 1], n);
+      relayout();
+    }
+    namePrompt_.reset();
+  }));
+}
+
+void CombinationsPanel::relayout() {
+  const int w = std::max(getWidth(), preferredWidth());
+  setSize(w, preferredHeight(w));
+  resized();
+  if (onWidthChanged) onWidthChanged();
+}
+
+int CombinationsPanel::divisionalW() const {
+  return scaled(proc_.playerCombinations().anyDivisionalNamed() ? kNamedPistonW : kPistonW);
+}
+int CombinationsPanel::divisionalH() const {
+  return scaled(proc_.playerCombinations().anyDivisionalNamed() ? kNamedRow : kRow);
+}
+int CombinationsPanel::divisionalsPerRow() const {
+  const int count = std::max(1, proc_.playerCombinations().divisionalCount());
+  return proc_.playerCombinations().anyDivisionalNamed() ? std::min(count, kNamedPerRow) : count;
+}
+int CombinationsPanel::divisionalRows() const {
+  const int per = divisionalsPerRow();
+  return (std::max(1, proc_.playerCombinations().divisionalCount()) + per - 1) / per;
+}
+
+void CombinationsPanel::labelDivisional(juce::Button& b, Id divisionId, int n) const {
+  const juce::String own(juce::CharPointer_UTF8(proc_.playerCombinations().divisionalName(divisionId, n).c_str()));
+  const juce::String text = own.isEmpty() ? juce::String(n) : own;
+  if (b.getButtonText() != text) b.setButtonText(text);
+  const juce::String tip = own.isEmpty() ? TRANS("Divisional %1").replace("%1", juce::String(n))
+                                         : TRANS("Divisional %1: %2").replace("%1", juce::String(n)).replace("%2", own);
+  if (b.getTooltip() != tip) b.setTooltip(tip);
+}
+
+void CombinationsPanel::nameDivisional(Id divisionId, int n) {
+  const auto& pc = proc_.playerCombinations();
+  const juce::String now(juce::CharPointer_UTF8(pc.divisionalName(divisionId, n).c_str()));
+  juce::String division;
+  for (const auto& d : pc.divisions())
+    if (d.divisionId == divisionId) division = juce::String(juce::CharPointer_UTF8(d.name.c_str()));
+  namePrompt_ = std::make_unique<juce::AlertWindow>(
+      TRANS("Name of divisional %1 of %2").replace("%1", juce::String(n)).replace("%2", division),
+      TRANS("A name shown on the piston, such as Cornet or Plein jeu. Empty shows its number."),
+      juce::MessageBoxIconType::NoIcon);
+  namePrompt_->addTextEditor("name", now, TRANS("Name"));
+  namePrompt_->addButton(TRANS("Save"), 1);
+  namePrompt_->addButton(TRANS("Cancel"), 0);
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this, divisionId, n](int result) {
+    if (result == 1 && namePrompt_ != nullptr) {
+      proc_.setDivisionalName(divisionId, n, namePrompt_->getTextEditorContents("name"));
+      refreshState();
+      relayout();
+    }
+    namePrompt_.reset();
+  }));
 }
 
 // ------------------------------------------------------ CombinationsWindow
@@ -563,7 +980,8 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
   setUsingNativeTitleBar(true);
   setResizable(true, false);
   viewport_.setViewedComponent(panel_.get(), false);
-  viewport_.setScrollBarsShown(true, false);
+  // Sideways too, on a screen narrower than a long row of divisionals.
+  viewport_.setScrollBarsShown(true, true);
   viewport_.setScrollBarThickness(10);
   // The same slim, dark bar as the stop list: JUCE's default blue thumb reads
   // as a control beside an organ console.
@@ -592,6 +1010,21 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
                               "couplers, which stay as the player set them. The cancels still push them in."));
   leaveBass_.onClick = [this] { proc_.setLeaveBassAndMelody(leaveBass_.getToggleState()); };
   content_.addAndMakeVisible(leaveBass_);
+  // A lit piston that stays lit through the stops and couplers moved by hand,
+  // so the player sees which general is in use (#1117).
+  stayLit_.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffb9c2d0));
+  stayLit_.setTooltip(TRANS("A piston stays lit until another piston or a cancel is pressed, "
+                            "whatever stops and couplers are moved by hand meanwhile."));
+  stayLit_.onClick = [this] { proc_.setPistonsStayLit(stayLit_.getToggleState()); };
+  content_.addAndMakeVisible(stayLit_);
+  show_.addItem(TRANS("Combinations and sequencer"), 1);
+  show_.addItem(TRANS("Combinations only"), 2);
+  show_.addItem(TRANS("Sequencer only"), 3);
+  show_.onChange = [this] {
+    proc_.setCombinationsView(show_.getSelectedId() - 1);
+    panel_->showView();
+  };
+  content_.addAndMakeVisible(show_);
   refreshToggles();
   content_.addAndMakeVisible(viewport_);
   content_.layout = [this] {
@@ -600,11 +1033,16 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
     onTop_.setBounds(row.removeFromRight(150));
     setOff_.setBounds(row.removeFromRight(260));
     leaveBass_.setBounds(row);
+    auto second = r.removeFromTop(26).reduced(8, 2);
+    show_.setBounds(second.removeFromLeft(240));
+    stayLit_.setBounds(second.withTrimmedLeft(12));
     viewport_.setBounds(r);
   };
   setContentNonOwned(&content_, false);
-  setSize(660, std::min(panel_->preferredHeight(660) + 26, 640));
+  const int w = neededWidth();
+  setSize(w, std::min(panel_->preferredHeight(w) + 52, 640));
   fitToScreen(*this);
+  panel_->onWidthChanged = [this] { widenToFit(); };
   placing_ = false;
   // Off the screen until shown (showFloating). Built hidden, it is still a
   // desktop window: on Linux, setUsingNativeTitleBar and setResizable above
@@ -617,9 +1055,45 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
 
 void CombinationsWindow::resized() {
   juce::DocumentWindow::resized();
-  const int w = viewport_.getMaximumVisibleWidth();
-  if (w > 0) panel_->setSize(w, panel_->preferredHeight(w));
+  const int visible = viewport_.getMaximumVisibleWidth();
+  if (visible > 0) {
+    const int w = std::max(visible, panel_->preferredWidth());
+    panel_->setSize(w, panel_->preferredHeight(w));
+  }
   remember();
+}
+
+int CombinationsWindow::neededWidth() const {
+  // The boxes' row: each box its text and its tick, as resized() lays them.
+  const juce::Font font(juce::FontOptions(15.0f));
+  auto box = [&font](const juce::ToggleButton& b) {
+    return juce::GlyphArrangement::getStringWidthInt(font, b.getButtonText()) + 34;
+  };
+  const int boxes = 16 + box(leaveBass_) + std::max(260, box(setOff_)) + std::max(150, box(onTop_));
+  const int second = 16 + 240 + 12 + box(stayLit_);
+  int w = std::max({boxes, second, panel_->preferredWidth() + viewport_.getScrollBarThickness()});
+  const auto& displays = juce::Desktop::getInstance().getDisplays();
+  const auto* d = displays.getDisplayForRect(getScreenBounds());
+  if (d == nullptr) d = displays.getPrimaryDisplay();
+  if (d != nullptr) w = std::min(w, d->userArea.getWidth());
+  return w;
+}
+
+void CombinationsWindow::widenToFit() {
+  if (kMobile) return;
+  const int w = neededWidth();
+  // Sizing is not the player moving it: a load rebuilds the panel before the
+  // window is placed, and remembering then saved it closed, so a window left
+  // open stayed shut.
+  const bool wasPlacing = placing_;
+  placing_ = true;
+  setResizeLimits(w, 160, 16384, 16384);
+  if (getWidth() < w) {
+    setSize(w, getHeight());
+    keepOnScreen(*this);
+  }
+  placing_ = wasPlacing;
+  if (open_) remember();
 }
 
 void CombinationsWindow::moved() {
@@ -646,6 +1120,9 @@ void CombinationsWindow::refreshToggles() {
   onTop_.setToggleState(proc_.combinationsOnTop(), juce::dontSendNotification);
   setOff_.setToggleState(proc_.setOffAfterStore(), juce::dontSendNotification);
   leaveBass_.setToggleState(proc_.leaveBassAndMelody(), juce::dontSendNotification);
+  stayLit_.setToggleState(proc_.pistonsStayLit(), juce::dontSendNotification);
+  show_.setSelectedId(proc_.combinationsView() + 1, juce::dontSendNotification);
+  panel_->showView();
 }
 
 void CombinationsWindow::place(juce::Rectangle<int> besideThis, bool openFirstTime) {
@@ -656,7 +1133,7 @@ void CombinationsWindow::place(juce::Rectangle<int> besideThis, bool openFirstTi
     // Only where a display still is: a window restored onto a monitor that
     // has since been unplugged is a window nobody can reach.
     const auto& displays = juce::Desktop::getInstance().getDisplays();
-    if (displays.getDisplayForRect(r) != nullptr &&
+    if (rememberWindowPlaces() && displays.getDisplayForRect(r) != nullptr &&
         displays.getTotalBounds(true).intersects(r))
       setBounds(r);
     else
@@ -672,6 +1149,9 @@ void CombinationsWindow::place(juce::Rectangle<int> besideThis, bool openFirstTi
     setBounds(besideThis.getRight() - getWidth() - 20,
               besideThis.getBottom() - getHeight() - 20, getWidth(), getHeight());
   }
+  // A width kept from before this organ's pistons, or from an older version,
+  // grows to show them whole.
+  widenToFit();
   open_ = saved.w > 0 ? saved.open : openFirstTime;
   if (open_) refreshToggles();
   // Opened with the organ, while the program is still coming to the front:

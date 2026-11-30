@@ -18,7 +18,14 @@
 #include <fstream>
 #include <cstdio>
 #ifndef _WIN32
+ #include <clocale>
+ #include <locale.h>
+ #include <langinfo.h>
  #include <unistd.h>
+#endif
+#ifdef __APPLE__
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <xlocale.h>
 #endif
 #include <map>
 #include <memory>
@@ -119,7 +126,7 @@ std::string stemOf(const std::string& fileName) {
   static const std::regex volume(R"(\.part\d+\.rar$|\.r\d\d$)");
   s = std::regex_replace(s, volume, "");
   if (endsWith(s, ".rar")) s.resize(s.size() - 4);
-  static const std::regex suffix(R"(\.(custom)?organ\.comppkg\.hauptwerk.*$|\.comppkg\.hauptwerk.*$)");
+  static const std::regex suffix(R"(\.(custom)?organ\.comppkg[._]hauptwerk.*$|\.comppkg[._]hauptwerk.*$)");
   s = std::regex_replace(s, suffix, "");
   static const std::regex lead(R"(^\d{1,3}[_ -])");
   s = std::regex_replace(s, lead, "");
@@ -534,6 +541,71 @@ struct VolumeStream {
   }
 };
 
+#ifndef _WIN32
+// libarchive turns a package's Unicode file names into the locale's character
+// set. A program started with no locale, as the macOS Finder starts it, is in
+// the C locale, which holds ASCII alone: a name with an accent then came back
+// as "Pathname cannot be converted from UTF-16BE to current locale" (#565,
+// Kdousov). The reading thread alone is put in a UTF-8 character type while
+// libarchive reads a header; the program's own locale is left as it is, since
+// on macOS a UTF-8 locale changes what tolower makes of each byte.
+static locale_t utf8Ctype() {
+  static const locale_t loc = [] {
+    for (const char* name : {"C.UTF-8", "en_US.UTF-8", "UTF-8"}) {
+      const locale_t c = newlocale(LC_CTYPE_MASK, name, static_cast<locale_t>(0));
+      if (c == static_cast<locale_t>(0)) continue;
+      const locale_t was = uselocale(c);
+      const char* set = nl_langinfo(CODESET);
+      const bool utf8 = set != nullptr && (std::strcmp(set, "UTF-8") == 0 || std::strcmp(set, "utf8") == 0);
+      uselocale(was);
+      if (utf8) return c;
+      freelocale(c);
+    }
+    return static_cast<locale_t>(0);
+  }();
+  return loc;
+}
+
+class Utf8Names {
+public:
+  Utf8Names() {
+    if (const locale_t loc = utf8Ctype(); loc != static_cast<locale_t>(0)) was_ = uselocale(loc);
+  }
+  ~Utf8Names() {
+    if (was_ != static_cast<locale_t>(0)) uselocale(was_);
+  }
+  Utf8Names(const Utf8Names&) = delete;
+  Utf8Names& operator=(const Utf8Names&) = delete;
+
+private:
+  locale_t was_ = static_cast<locale_t>(0);
+};
+#endif
+
+// On Apple systems libarchive hands every Unicode name back decomposed, an
+// accent as a letter followed by a combining mark. A definition spells its
+// files composed, so the name is composed again before it is looked up.
+static std::string composedName(const char* n) {
+#ifdef __APPLE__
+  if (std::none_of(n, n + std::strlen(n), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) return n;
+  CFStringRef s = CFStringCreateWithCString(nullptr, n, kCFStringEncodingUTF8);
+  if (s == nullptr) return n;
+  CFMutableStringRef m = CFStringCreateMutableCopy(nullptr, 0, s);
+  CFRelease(s);
+  if (m == nullptr) return n;
+  CFStringNormalize(m, kCFStringNormalizationFormC);
+  const CFIndex max = CFStringGetMaximumSizeForEncoding(CFStringGetLength(m), kCFStringEncodingUTF8) + 1;
+  std::string out(static_cast<size_t>(max), '\0');
+  const bool ok = CFStringGetCString(m, out.data(), max, kCFStringEncodingUTF8);
+  CFRelease(m);
+  if (!ok) return n;
+  out.resize(std::strlen(out.c_str()));
+  return out;
+#else
+  return n;
+#endif
+}
+
 struct Reader {
   archive* a = archive_read_new();
   std::unique_ptr<VolumeStream> volumes_;
@@ -546,6 +618,10 @@ struct Reader {
   }
   ~Reader() { archive_read_free(a); }
   bool open(const std::vector<std::string>& volumes) {
+#ifndef _WIN32
+    // libarchive settles the character set at its first use, which may be here.
+    const Utf8Names utf8;
+#endif
     // A package read through the hook goes the same way as a split set:
     // libarchive's own file opening would ask for it by name.
     bool hooked = false;
@@ -729,13 +805,17 @@ public:
   explicit LibarchivePass(const std::vector<std::string>& volumes) : opened_(r_.open(volumes)) {}
   bool next(std::string& name, int64_t& size, bool& encrypted) override {
     if (!opened_) return false;
+#ifndef _WIN32
+    const Utf8Names utf8;
+#endif
     archive_entry* entry = nullptr;
-    while ((rc_ = archive_read_next_header(r_.a, &entry)) == ARCHIVE_OK) {
+    // A warning is about the entry's name or attributes; the walk goes on.
+    while ((rc_ = archive_read_next_header(r_.a, &entry)) == ARCHIVE_OK || rc_ == ARCHIVE_WARN) {
       if (archive_entry_filetype(entry) != AE_IFREG) continue;
       const char* n = archive_entry_pathname_utf8(entry);
       if (n == nullptr) n = archive_entry_pathname(entry);
       if (n == nullptr) continue;
-      name = n;
+      name = composedName(n);
       size = archive_entry_size(entry);
       encrypted = archive_entry_is_encrypted(entry) != 0;
       return true;
@@ -884,10 +964,15 @@ static std::unique_ptr<Pass> passFor(const std::vector<std::string>& volumes) {
 // once, and the archive is read with unarr from then on. A split set stays
 // as it is: unarr reads no RAR 4 volumes. Its "Internal error extracting RAR
 // file" is the same case under another name: Pekela's archive tests sound
-// and 29 of its samples stopped there.
+// and 29 of its samples stopped there. So are "filter block was not fully
+// decompressed" and a "File CRC error" on a file libarchive decoded: five of
+// Dluga Koscielna's samples, in an archive that tests sound, read whole with
+// unarr. A file that is really damaged fails there too and is said as before.
 static bool switchedForFilters(const std::vector<std::string>& volumes, const Pass& pass) {
-  const bool unarrMayRead = pass.error().find("filters") != std::string::npos ||
-                            pass.error().find("Internal error extracting RAR file") != std::string::npos;
+  const std::string& why = pass.error();
+  const bool unarrMayRead = why.find("filter") != std::string::npos ||
+                            why.find("Internal error extracting RAR file") != std::string::npos ||
+                            why.find("CRC error") != std::string::npos;
   if (volumes.size() != 1 || !unarrMayRead) return false;
   if (inspectArchive(volumes.front()).format != ArchiveKind::Format::Rar4) return false;
   const std::lock_guard<std::mutex> lock(gFilteredMutex);
@@ -900,7 +985,9 @@ namespace {
 
 bool isOrganArchive(const std::string& path) {
   const std::string p = lower(path);
-  return endsWith(p, ".rar") || endsWith(p, ".orgue");
+  // Hauptwerk's newer packages end in "_Hauptwerk_rar", with no dot before
+  // the rar: "BartonSeriesv2.0.CompPkg_Hauptwerk_rar" (#1243).
+  return endsWith(p, ".rar") || endsWith(p, ".orgue") || endsWith(p, "_hauptwerk_rar");
 }
 
 namespace {
@@ -939,6 +1026,7 @@ ArchiveKind inspectArchive(const std::string& path) {
     std::fclose(in);
   } else {
     b.clear();
+    k.unreadable = !ec;  // its size was read, so it is there
   }
   if (b.size() >= 4 && b[0] == 'P' && b[1] == 'K') {
     k.format = ArchiveKind::Format::Zip;
@@ -947,7 +1035,36 @@ ArchiveKind inspectArchive(const std::string& path) {
   // A self-extracting archive has a program in front; look a little way in.
   static const unsigned char mark[] = {'R', 'a', 'r', '!', 0x1a, 0x07};
   const auto at = std::search(b.begin(), b.end(), std::begin(mark), std::end(mark));
-  if (at == b.end()) return k;
+  if (at == b.end()) {
+    // Two kinds of download that went wrong, told apart for the message: a
+    // link that led to a sign-in, a redirect or an error saves that text
+    // (a web page, a message) under the package's name, and a download that
+    // reserved its space and never wrote leaves zeros.
+    k.zeroFilled = !b.empty() && std::all_of(b.begin(), b.end(), [](unsigned char c) { return c == 0; });
+    if (!b.empty() && !k.zeroFilled) {
+      size_t printable = 0;
+      bool nul = false;
+      for (unsigned char c : b) {
+        nul = nul || c == 0;
+        // Text, a tab or a line end; bytes from 0x80 are UTF-8 letters.
+        if (c >= 0x20 || c == '\t' || c == '\r' || c == '\n') ++printable;
+      }
+      k.textFile = !nul && printable * 100 >= b.size() * 95;
+      // An organ definition is text too, and a file in its own right: a
+      // Hauptwerk definition is XML with a Hauptwerk root, a GrandOrgue one
+      // an INI file with an [Organ] section.
+      if (k.textFile) {
+        std::string text(b.begin(), b.end());
+        std::string lower(text);
+        std::transform(lower.begin(), lower.end(), lower.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        k.organDefinition = lower.find("<hauptwerk") != std::string::npos ||
+                            lower.find("\n[organ]") != std::string::npos || lower.rfind("[organ]", 0) == 0 ||
+                            lower.find("\xef\xbb\xbf[organ]") == 0;
+      }
+    }
+    return k;
+  }
   size_t i = static_cast<size_t>(at - b.begin()) + 6;
   if (i >= b.size()) return k;
   if (b[i] == 0x00) {
@@ -999,6 +1116,7 @@ std::string ArchiveKind::describe() const {
   std::string s = format == Format::Rar4   ? "RAR 4"
                   : format == Format::Rar5 ? "RAR 5"
                   : format == Format::Zip  ? "ZIP"
+                  : unreadable             ? "refused to Masterpiece by the system"
                                            : "not an archive Masterpiece knows";
   if (solid) s += ", solid";
   if (multiVolume) s += firstVolume ? ", first volume of a set" : ", a volume of a set";
@@ -1465,8 +1583,21 @@ bool OrganArchive::inspect(std::string& error) {
     std::string line = name + " -- " + kind.describe();
     if (group.size() > 1) line += ", " + std::to_string(group.size()) + " volumes";
     report_.push_back(line);
+    if (kind.unreadable) {
+      error = "\"" + name + "\" cannot be read: the system did not give Masterpiece access to it. "
+              "Open it again from the organ package dialog.";
+      return false;
+    }
     if (kind.format == ArchiveKind::Format::Unknown) {
-      error = "\"" + name + "\" is not a RAR or ZIP archive that Masterpiece can read.";
+      error = kind.organDefinition
+                  ? "\"" + name + "\" is an organ definition, not a package: open it with File > Open organ..."
+              : kind.textFile
+                  ? "\"" + name + "\" is text saved under the package's name, not the package: the "
+                    "download link led to a web page or a message, such as a sign-in, a redirect or "
+                    "an error, instead of the file. Download it again from the sample set's site."
+              : kind.zeroFilled
+                  ? "\"" + name + "\" holds only zeros: its download did not finish. Download it again."
+                  : "\"" + name + "\" is not a RAR or ZIP archive that Masterpiece can read.";
       return false;
     }
     if (kind.encryptedHeaders || kind.encryptedFiles) {
@@ -1507,12 +1638,18 @@ static bool isSmallFile(const std::string& rel, bool encrypted) {
 // Where a small file goes. A Hauptwerk definition belongs in
 // OrganDefinitions/, beside the packages, whatever the archive did with it. A
 // GrandOrgue one stays put: its paths are relative to its own folder.
-static fs::path smallFileTarget(const std::string& dir, std::string rel) {
+std::string OrganArchive::placedPath(const std::string& stored) {
+  std::string rel = stored;
+  std::replace(rel.begin(), rel.end(), '\\', '/');
   if ((lower(rel).find("_hauptwerk_xml") != std::string::npos ||
        lower(rel).find(".hauptwerk.xml") != std::string::npos) &&
       rel.find('/') == std::string::npos)
     rel = "OrganDefinitions/" + rel;
-  return fs::u8path(dir) / fs::u8path(rel);
+  return rel;
+}
+
+static fs::path smallFileTarget(const std::string& dir, const std::string& rel) {
+  return fs::u8path(dir) / fs::u8path(OrganArchive::placedPath(rel));
 }
 
 static bool writeWhole(const fs::path& target, const std::vector<char>& bytes) {
@@ -1994,7 +2131,7 @@ bool OrganArchive::unpackSmallFiles(const std::string& dir, std::string& error,
 }
 
 bool OrganArchive::read(size_t archiveIndex, const std::unordered_set<std::string>& wanted,
-                        const Deliver& deliver, std::string& error) const {
+                        const Deliver& deliver, std::string& error, const Stopped& stopped) const {
   if (archiveIndex >= archives_.size()) return false;
   size_t remaining = 0;
   for (const auto& e : entries_)
@@ -2039,6 +2176,7 @@ bool OrganArchive::read(size_t archiveIndex, const std::unordered_set<std::strin
   std::vector<char> bytes;
   for (;;) {
     while (remaining > 0 && pass->next(name, size, encrypted)) {
+      if (stopped && stopped()) return error.empty();
       const std::string k = key(name);
       if (!wanted.count(k) || finished.count(k)) {
         if (!pass->discard()) break;

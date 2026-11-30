@@ -141,15 +141,34 @@ public:
     MP_CHECK(m.count(Type::Windchest) == static_cast<int>(proc.organModel().wind.size()), "every windchest");
     MP_CHECK(m.count(Type::Route) == m.count(Type::Rank), "a route per rank");
     if (m.count(Type::Route) > 0) {
-      int pair = 0;
-      MP_CHECK(m.get(Type::Route, 0, pair, e) && pair >= 1, "a rank plays through a pair, from 1");
+      int output = 0;
+      MP_CHECK(m.get(Type::Route, 0, output, e) && output >= 1, "a rank plays through an output, from 1");
       v = proc.mixBusCount() + 1;
-      MP_CHECK(m.set(Type::Route, 0, v) == Error::BadValue, "only to a pair the mixer has");
+      MP_CHECK(m.set(Type::Route, 0, v) == Error::BadValue, "only to an output or a group the mixer has");
       v = juce::jmax(1, proc.mixBusCount());
       int now = 0;
       MP_CHECK(m.set(Type::Route, 0, v) == Error::None && m.get(Type::Route, 0, now, e) && now == v,
-               "routed to the last pair and read back");
+               "routed to the last output and read back");
       MP_CHECK(m.describe(Type::Route, 0, e)["rank"].toString() == "0", "the route names its rank");
+      MP_CHECK(m.describe(Type::Route, 0, e)["to"].toString() ==
+                   "Output " + juce::String(proc.mixBusAt(v - 1).value),
+               "and the output it plays through");
+      // A speaker group counts after the outputs.
+      mp::BusGroup group;
+      group.groupId = 1;
+      group.members = {proc.mixBusAt(0)};
+      proc.setSpeakerGroups({group});
+      v = proc.mixBusCount() + 1;
+      MP_CHECK(m.set(Type::Route, 0, v) == Error::None && m.get(Type::Route, 0, now, e) && now == v,
+               "routed to the speaker group and read back");
+      bool inGroup = false;
+      for (const auto& [id, r] : proc.mixer().rankRoutings)
+        if (const int* g = std::get_if<int>(&r.perspectives[0].dest); g != nullptr && *g == 1) inGroup = true;
+      MP_CHECK(inGroup, "the mixer has a rank routed to the group");
+      MP_CHECK(m.describe(Type::Route, 0, e)["to"].toString() == "Speaker group 1", "named as the mixer names it");
+      v = proc.mixBusCount() + 2;
+      MP_CHECK(m.set(Type::Route, 0, v) == Error::BadValue, "only to a group the mixer has");
+      proc.setSpeakerGroups({});
     }
     MP_CHECK(m.setProgram(ProgramProp::RoomWet, 40) == Error::None, "the room's wet share");
     int wet = 0;
@@ -251,6 +270,9 @@ public:
     r = cli.Get("/");
     MP_CHECK(r && r->status == 200 && r->body.find("<title>Masterpiece</title>") != std::string::npos,
              "the web console is served");
+    // Firefox may send a cookie holding %0A, a header value as any other (#1278).
+    r = cli.Get("/", httplib::Headers{{"Cookie", "test=hello%0Aworld"}});
+    MP_CHECK(r && r->status == 200, "a cookie holding %0A is no bad request");
     r = cli.Get("/api/v1/openapi.json");
     MP_CHECK(r && r->status == 200 && r->body.find("\"openapi\"") != std::string::npos, "and the API description");
 
@@ -274,6 +296,76 @@ public:
   }
 };
 static ApiHttpTest g_apiHttp;
+
+// The favourite organs, listed and loaded from a client (#1097): there with no
+// organ loaded, names only over the network, a press asks the program to open it.
+class ApiOrgansTest final : public mp::test::Test {
+public:
+  ApiOrgansTest() : Test("functional.api.organs", Category::Functional) {}
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    ControlModel m(proc);
+    Error e;
+    MP_CHECK(m.count(Type::Organ) == mp::kFavouriteSlots, "one object per favourite slot");
+    MP_CHECK(static_cast<int>(m.list(Type::Organ, e)["listed"]) == 0 && e == Error::None,
+             "no favourites, none listed, with no organ loaded");
+
+    const juce::File gone = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("mp-no-such-drive")
+                                .getChildFile("Gone.Organ_Hauptwerk_xml");
+    proc.favourites().organs.set(3, {"Test organ", fixture().getFullPathName().toStdString()});
+    proc.favourites().organs.set(5, {"Unplugged organ", gone.getFullPathName().toStdString()});
+    const juce::var list = m.list(Type::Organ, e);
+    MP_CHECK(static_cast<int>(list["listed"]) == 2 && list["items"][0]["name"].toString() == "Test organ" &&
+                 static_cast<int>(list["items"][0]["index"]) == 2 && static_cast<int>(list["items"][1]["index"]) == 4,
+             "the two favourites, by slot - 1");
+    MP_CHECK(!juce::JSON::toString(list).contains(fixture().getFileName()), "no file names or paths");
+    int v = -1;
+    MP_CHECK(m.get(Type::Organ, 2, v, e) && v == 0, "not loaded yet");
+
+    MP_CHECK(m.press(Type::Organ, 2) == Error::NotAllowed, "refused while the program takes no load requests");
+    juce::File asked;
+    proc.onLoadOrganRequest = [&asked](const juce::File& f) { asked = f; };
+    MP_CHECK(m.press(Type::Organ, 0) == Error::NoOrgan && asked == juce::File(), "an empty slot opens nothing");
+    MP_CHECK(m.press(Type::Organ, 4) == Error::NoOrgan && asked == juce::File(), "nor one whose file is not there");
+    MP_CHECK(m.press(Type::Organ, 64) == Error::OutOfRange, "64 slots");
+    MP_CHECK(m.press(Type::Organ, 2) == Error::None && asked == fixture(), "a favourite's file is asked for");
+
+    // The program opens it; the favourite then reads 1.
+    MP_CHECK(proc.loadOrgan(fixture(), 0, true).ok, "the organ loads");
+    MP_CHECK(m.get(Type::Organ, 2, v, e) && v == 1, "the loaded favourite reads 1");
+    MP_CHECK(m.get(Type::Organ, 4, v, e) && v == 0, "the other 0");
+
+    ApiServer server(proc);
+    server.setExecutor([](std::function<void()> fn) { fn(); });
+    ServerSettings s;
+    s.enabled = true;
+    s.port = 0;
+    s.loopbackOnly = true;
+    juce::String error;
+    MP_CHECK(server.apply(s, error) && server.running(), "the server starts");
+    httplib::Client cli("127.0.0.1", server.port());
+    cli.set_read_timeout(5, 0);
+    auto r = cli.Get("/api/v1/organs");
+    MP_CHECK(r && r->status == 200 && r->body.find("Test organ") != std::string::npos &&
+                 r->body.find(fixture().getFileName().toStdString()) == std::string::npos,
+             "listed over HTTP, by name only");
+    asked = juce::File();
+    r = cli.Post("/api/v1/organs/2/press", "{}", "application/json");
+    MP_CHECK(r && r->status == 200 && asked == fixture(), "pressed over HTTP");
+    r = cli.Post("/api/v1/organs/4/press", "{}", "application/json");
+    MP_CHECK(r && r->status == 409 && body(r)["error"].toString() == "no-organ", "a missing file answers no-organ");
+    s.allowChanges = false;
+    server.apply(s, error);
+    asked = juce::File();
+    r = cli.Post("/api/v1/organs/2/press", "{}", "application/json");
+    MP_CHECK(r && r->status == 403 && asked == juce::File(), "read only opens nothing");
+    server.stop();
+    proc.onLoadOrganRequest = nullptr;
+  }
+};
+static ApiOrgansTest g_apiOrgans;
 
 // A request hands its work to the message thread and answers busy when that
 // thread is held up, as it is at the end of a long organ load. The work still
@@ -408,6 +500,73 @@ public:
 };
 static ApiHelperSwitchesTest g_apiHelperSwitches;
 
+// A switch every stop waits on is nobody's knob. Alessandria gates each stop
+// on its drawstop and the Blower, which is drawn on the simple jambs, and its
+// Tuba, which has no drawstop, on a hidden switch and the Blower. The stop
+// list's Tuba moved the Blower, and every stop on the console fell silent
+// (#1027, #1046).
+class ApiSharedConditionTest final : public mp::test::Test {
+public:
+  ApiSharedConditionTest() : Test("functional.control.shared-condition-not-a-knob", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=Shared\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=3\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nGCState=-1\r\nDisplayed=N\r\n"
+        "[Switch002]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Switch003]\r\nName=Tuba\r\nDefaultToEngaged=Y\r\nGCState=-1\r\nDisplayed=N\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=2\r\nStop001=1\r\nStop002=2\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=2\r\nSwitch001=002\r\nSwitch002=001\r\n"
+        "[Stop002]\r\nName=Tuba\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Displayed=N\r\nFunction=And\r\nSwitchCount=2\r\nSwitch001=003\r\nSwitch002=001\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=2\r\nSwitch001=001\r\nSwitch002=002\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-shared-condition");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("shared.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const auto& model = proc.organModel();
+      const auto principal = model.stops.find(2001);
+      const auto tuba = model.stops.find(2002);
+      MP_CHECK(principal != model.stops.end() && tuba != model.stops.end(), "both stops are there");
+      if (principal == model.stops.end() || tuba == model.stops.end()) return;
+      MP_CHECK(proc.playerSwitchFor(principal->second.controllingSwitchId) == 8002,
+               "the Principal's knob is its drawstop");
+      MP_CHECK(proc.playerSwitchFor(tuba->second.controllingSwitchId) != 8001,
+               "the Blower is not the Tuba's knob");
+      MP_CHECK(proc.switchEngaged(8001), "the Blower starts on");
+      MP_CHECK(proc.stopEngaged(2002), "the Tuba starts drawn");
+
+      // The stop list's Tuba, off and on: the wind stays.
+      proc.setStopEngaged(2002, false);
+      MP_CHECK(!proc.stopEngaged(2002), "the stop list puts the Tuba in");
+      MP_CHECK(proc.switchEngaged(8001), "and the Blower stays on");
+      proc.setStopEngaged(2002, true);
+      MP_CHECK(proc.switchEngaged(8001), "the Tuba drawn again leaves the Blower on");
+
+      // The Principal's drawstop still draws the Principal. Sanity: the
+      // Blower's own knob still stops it.
+      proc.setSwitchEngaged(8002, true);
+      MP_CHECK(proc.stopEngaged(2001), "the Principal's drawstop draws the Principal");
+      proc.setSwitchEngaged(8001, false);
+      MP_CHECK(!proc.stopEngaged(2001), "the Blower's knob still puts the wind out");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static ApiSharedConditionTest g_apiSharedCondition;
+
 // A divisional piston names its division, so a console can group pistons
 // that share a name across divisions, as Wildervank's 1 to 5 do (#572).
 class ApiPistonDivisionsTest final : public mp::test::Test {
@@ -530,6 +689,52 @@ public:
   }
 };
 static ApiLinkedPistonDivisionsTest g_apiLinkedPistonDivisions;
+
+// A momentary switch pressed through the API is let go at once, as the
+// console's buttons do. A reversible piston wired 3/7, as Giubiasco's
+// Zimbelstern is, flips its stop at each press; left engaged, the second
+// press found it still down and did nothing, and a noise pallet on it kept
+// sounding (#776).
+class ApiMomentaryPressTest final : public mp::test::Test {
+public:
+  ApiMomentaryPressTest() : Test("functional.api.momentary-press", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<o><a>26</a><b>Zimbelstern</b><d>Y</d></o>"
+        "<o><a>31</a><b>Piston: Zimbelstern</b><d>N</d></o></ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\"><o><a>31</a><b>26</b><f>3</f><g>7</g></o></ObjectList>"
+        "</Hauptwerk>";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-api-momentary-press");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("reversible.Organ_Hauptwerk_xml");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      ControlModel m(proc);
+      const int piston = findSwitch(m, "Piston: Zimbelstern");
+      MP_CHECK(piston >= 0, "the piston is listed");
+      MP_CHECK(!proc.switchEngaged(26), "the Zimbelstern starts off");
+
+      MP_CHECK(m.press(Type::Switch, piston) == Error::None, "pressed");
+      MP_CHECK(!proc.switchEngaged(31), "the piston is let go after the press");
+      MP_CHECK(proc.switchEngaged(26), "the first press draws the Zimbelstern");
+
+      MP_CHECK(m.press(Type::Switch, piston) == Error::None, "pressed again");
+      MP_CHECK(!proc.switchEngaged(31), "and let go again");
+      MP_CHECK(!proc.switchEngaged(26), "the second press puts it back in");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static ApiMomentaryPressTest g_apiMomentaryPress;
 
 // The organ's own console pages over HTTP: a page with one drawstop, drawn
 // red when in and green when drawn. The picture shows the knob as it stands,
@@ -727,6 +932,59 @@ public:
   }
 };
 static ApiConsolePagesTest g_apiConsolePages;
+
+// The recorders from a remote (#1081): set 1 records, set 0 stops, and the
+// audio goes to a dated file with no dialog.
+class ApiRecordersTest final : public mp::test::Test {
+public:
+  ApiRecordersTest() : Test("functional.api.recorders", Category::Functional) {}
+  void run() override {
+    const juce::File folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp api recorders");
+    folder.deleteRecursively();
+    folder.createDirectory();
+    juce::File global;
+    juce::String before;
+    bool existed = false;
+    {
+      mp::MasterpieceProcessor proc;
+      global = proc.globalSettingsFile();
+      existed = global.existsAsFile();
+      before = existed ? global.loadFileAsString() : juce::String();
+      global.getParentDirectory().createDirectory();
+      // The rate the host sets: the recording is written at it.
+      proc.setRateAndBufferSizeDetails(48000.0, 256);
+      proc.prepareToPlay(48000.0, 256);
+      ControlModel m(proc);
+      MP_CHECK(proc.loadOrgan(fixture(), 0, true).ok, "the organ loads");
+      proc.rememberDialogFolder("recording", folder);
+
+      MP_CHECK(m.setProgram(ProgramProp::MidiRecorder, 1) == Error::None && proc.recorder().isRecording(),
+               "the MIDI recorder records");
+      MP_CHECK(m.setProgram(ProgramProp::MidiRecorder, 1) == Error::None && proc.recorder().isRecording(),
+               "set 1 again: it keeps recording");
+      MP_CHECK(m.setProgram(ProgramProp::MidiRecorder, 0) == Error::None && !proc.recorder().isRecording(),
+               "and stops");
+      MP_CHECK(m.setProgram(ProgramProp::MidiRecorder, 0) == Error::None && !proc.recorder().isRecording(),
+               "set 0 again: it stays stopped");
+
+      MP_CHECK(m.setProgram(ProgramProp::AudioRecorder, 1) == Error::None && proc.audioRecorder().isRecording(),
+               "the audio recorder records");
+      Error e;
+      int v = 0;
+      MP_CHECK(m.get(Type::Program, static_cast<int>(ProgramProp::AudioRecorder), v, e) && v == 1, "and reads 1");
+      const juce::File file = proc.audioRecorder().file();
+      MP_CHECK(file.getParentDirectory() == folder && file.hasFileExtension("wav"),
+               "to a file in the recordings folder: " + file.getFullPathName().toStdString());
+      MP_CHECK(m.setProgram(ProgramProp::AudioRecorder, 0) == Error::None && !proc.audioRecorder().isRecording(),
+               "and stops");
+      MP_CHECK(file.existsAsFile(), "the file is kept");
+    }
+    if (existed) global.replaceWithText(before);
+    else global.deleteFile();
+    folder.deleteRecursively();
+  }
+};
+static ApiRecordersTest g_apiRecorders;
 
 }  // namespace
 #endif  // MP_TEST_HAS_API

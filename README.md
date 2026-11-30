@@ -12,13 +12,13 @@ https://github.com/user-attachments/assets/f9e38610-aaf4-4b95-8d1c-e8f7f04b7d77
 **[Watch the demonstration](https://masterpieceorgan.com/#hear)** — thirty-three works on nine organs, recorded from the application's own output · [programme and credits](ATTRIBUTION.md#music)  
 **[Watch "New tested instruments"](https://masterpieceorgan.com/#hear-2)** — thirty works on fifteen organs, filmed from the running console · [programme and credits](https://masterpieceorgan.com/attribution-2.html)
 
-[![Windows](https://img.shields.io/badge/Download-Windows%20installer-0078D6?logo=windows&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-windows-setup.exe)
-[![macOS Apple silicon](https://img.shields.io/badge/Download-macOS%20Apple%20silicon-000000?logo=apple&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-macos-arm64.zip)
-[![macOS Intel](https://img.shields.io/badge/Download-macOS%20Intel-000000?logo=apple&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-macos-x86_64.zip)
-[![Debian and Ubuntu](https://img.shields.io/badge/Download-Debian%20%2F%20Ubuntu%20.deb-A81D33?logo=debian&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-linux-amd64.deb)
-[![Raspberry Pi 64-bit](https://img.shields.io/badge/Download-Raspberry%20Pi%2064--bit%20.deb-A22846?logo=raspberrypi&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-linux-arm64.deb)
-[![Raspberry Pi 32-bit](https://img.shields.io/badge/Download-Raspberry%20Pi%2032--bit%20.deb-A22846?logo=raspberrypi&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-linux-armhf.deb)
-[![Flatpak](https://img.shields.io/badge/Download-Linux%20Flatpak-4A86CF?logo=flatpak&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.9.0/masterpiece-0.9.0-linux-x86_64.flatpak)
+[![Windows](https://img.shields.io/badge/Download-Windows%20installer-0078D6?logo=windows&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-windows-setup.exe)
+[![macOS Apple silicon](https://img.shields.io/badge/Download-macOS%20Apple%20silicon-000000?logo=apple&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-macos-arm64.zip)
+[![macOS Intel](https://img.shields.io/badge/Download-macOS%20Intel-000000?logo=apple&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-macos-x86_64.zip)
+[![Debian and Ubuntu](https://img.shields.io/badge/Download-Debian%20%2F%20Ubuntu%20.deb-A81D33?logo=debian&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-linux-amd64.deb)
+[![Raspberry Pi 64-bit](https://img.shields.io/badge/Download-Raspberry%20Pi%2064--bit%20.deb-A22846?logo=raspberrypi&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-linux-arm64.deb)
+[![Raspberry Pi 32-bit](https://img.shields.io/badge/Download-Raspberry%20Pi%2032--bit%20.deb-A22846?logo=raspberrypi&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-linux-armhf.deb)
+[![Flatpak](https://img.shields.io/badge/Download-Linux%20Flatpak-4A86CF?logo=flatpak&logoColor=white)](https://github.com/bonninr/masterpiece/releases/download/v0.10.0/masterpiece-0.10.0-linux-x86_64.flatpak)
 
 Portable archives for every platform are on the
 [releases page](https://github.com/bonninr/masterpiece/releases/latest), and
@@ -54,7 +54,7 @@ implementation in C++20 and JUCE, licensed GPL-3.0-only.
 - GrandOrgue `.organ` definitions, converted as they load, console included
 - Sets played straight from their packages: RAR 4 and 5 (solid, multi-part,
   multi-volume) and GrandOrgue `.orgue`
-- WAV and WavPack samples, any rate; optional conversion to 48 or 44.1 kHz on load
+- WAV and WavPack samples, any rate; optional conversion to the device rate on load
 - Sets that require a publisher's licence load once you confirm you hold it
 
 **Console**
@@ -62,65 +62,35 @@ implementation in C++20 and JUCE, licensed GPL-3.0-only.
   console sizes where a set ships them
 - Couplers, sub- and super-octaves, unison off, reversible pistons, crescendo
   and alternate ranks, all through the set's own switch network
-- A stop list grouped by division, for sets drawn across many jambs or shipped as text only;
-  a screen reader reads it, and a key opens it
-- A drag across a row of stops draws or retires each one it passes, on the console,
-  the panels and the stop list
+- A stop list grouped by division, for sets drawn across many jambs or shipped as text only
 - Any page in its own window, remembered per organ
-- Simple and Advanced display modes: the main settings with presets, or every setting
-- A score panel: MusicXML engraved and played through the organ, with a cursor on
-  the beat; a console piston turns the page in a score app over MIDI
 
 **Sound**
 - Attack, crossfaded sustain loop, and a release chosen by how long the key was
   held, with a crossfade into it
 - Wind model: chests, bellows and valves solved as a system; a full registration
   lowers the pressure, and pitch and level follow it
-- Tremulants per pipe and per chest; enclosures with level and filter per box,
-  shaping the closed sound as the set defines it
-- Release alignment for every release, a crossfade length by pitch, and
-  GrandOrgue's short-note level and staccato fade as switches
-- Release length: whole, or kept to a length down to 0.15 s, a tracker action's quick release
-- Options: a sustain pedal; stop changes that leave held notes as they are
-- Unevenness: pipe detune and wind sway, per organ, off by default
-- Attack emphasis: each pipe begins louder or softer and settles to its own level
+- Tremulants per pipe and per chest; enclosures with level and filter per box
 - Hermite interpolation; 725 voices a processor thread (at least 1,536), stealing the longest-fading releases first
 - Vectorized engine, AVX2, SSE2 or NEON, 3 to 5 times faster on 512 voices,
-  on by default; rendering on every logical processor, with real-time threads
-  where the system grants them
-- Performance presets, from Most voices (8,192) to Fewest voices (512) for
-  a Raspberry Pi or a tablet; any polyphony limit typed in
+  on by default
 
 **Memory and loading**
-- Quality presets, from Best (as recorded, all in memory) to Smallest (16-bit mono,
-  compressed, short releases only)
-- Samples held as recorded (bit-identical to the files), 20-bit or 16-bit; stereo
-  can be folded to mono
-- Lossless compression in memory, decoded as the samples play: about a third of
-  the plain size, the sound identical to the bit
-- Sparse loading: every second or third note loaded, the others played from a
-  neighbour's samples, retuned
+- 24-bit resident (bit-identical to the files), 20-bit or 16-bit; stereo can be
+  folded to mono
 - Release tails streamed from disk through per-voice ring buffers; keep the
   first second or 25, 50 or 75% of each release in memory
 - Leave out stops, perspectives or single ranks; left-out stops take their
   tremulant ranks with them
-- Decoded sample cache: a second load reads one cache file; one cache, one per
-  organ, or none, written before the organ plays or in silence while it plays
-- A memory limit, 80% of RAM by default; a load that reaches it stops, keeps what it
-  read, and says what to change
-- A file that several pipes play is read and held once
+- Decoded sample cache: a second load reads one cache file
+- A memory limit, 80% of RAM by default; a load that reaches it stops and says what to change
 - Optionally keep an organ playable after its installation files are removed
 
 **Combinations and registration**
 - Player's own generals (up to 100), divisionals per manual, general cancel,
-  and a 999-frame sequencer numbered from 000 with Insert, on any organ, beside
-  the organ's own pistons
-- Combinations that hold couplers, unison offs and octave couplers
+  and a 999-frame stepper, on any organ, beside the organ's own pistons
 - Named combination sets, saved per organ
-- Options: Set turns off after storing, on the console and over MIDI; pistons
-  leave the bass and melody couplers alone; a combinaison coupler, the Pedal
-  divisional recalled with the Great's of the same number
-- Extra couplers between the manuals at 16', 8' and 4', on any organ
+- Optional: Set turns off after storing a piston with the mouse
 
 **Tuning**
 - The organ's temperament, equal, or Werckmeister III, Kirnberger III,
@@ -128,41 +98,19 @@ implementation in C++20 and JUCE, licensed GPL-3.0-only.
   sixth-comma; Scala `.scl` files
 - Pitch in Hz (415, 440, 442 one click away); transposer ±12 semitones
 - Voicing: level and tuning per rank and per pipe, with A/B sets to compare
-- Voicing EQ: ten presets and the player's own, a MIDI button for each; an EQ,
-  pan and stereo width per rank and per division
 
 **MIDI and consoles**
 - All inputs at once, each mapped to a manual by channel; key range, transpose,
   velocity window, short octaves, debounce, split keyboards
-- MIDI learn for drawstops, pistons, shoes, pages, stepper and transposer; one
-  message can work several stops and couplers
-- MIDI out lights a console's drawstops, from the console and from the program,
-  and sends the lamps once an organ loads
-- Messages sent on organ load, on unload and on a ready lamp; learnable quit and
-  power-off buttons for a console with no screen
-- Live levels for each rank, division and output pair, from MIDI knobs
+- MIDI learn for drawstops, pistons, shoes, pages, stepper and transposer;
+  MIDI out lights a console's drawstops
 - Jamb text displays over system exclusive
 - A virtual MIDI input on macOS and Linux
-- Bluetooth MIDI pairing from the MIDI settings, where the system offers it
 
 **Recording and practice**
 - MIDI recording of notes, stops and shoes, replayable through another registration
-  and on the keyboard each note was played on; Record and Play from console buttons
-- Save for a sequencer: a MIDI file for other programs
 - Audio recording alongside; metronome in the organ's own audio stream
 - Convolution reverb for sets recorded dry
-
-**Output**
-- Mixer pairs on their own device channels, with bass management to a subwoofer channel
-- Output compressor and peak limiter, with presets for small speakers, laptop
-  speakers and headphones; off by default
-- Settings export and import, one organ's or the program's, as one archive
-
-**Remote control**
-- A web console any browser on the network opens: the organ's stops, pistons,
-  shoes and levels as panels, or its own console pages, drawn by the program
-- One control API over HTTP, MIDI system exclusive and OSC, for consoles, scripts
-  and control surfaces
 
 ## Limitations
 
@@ -177,12 +125,11 @@ Friesach, 44 stops, 17 GB, 12,148 files ([method and full figures](PERFORMANCE.m
 |---|---|
 | 32-bit float | 21.6 GB |
 | 24-bit | 16.2 GB |
-| 24-bit, lossless compression | 5.39 GB |
-| 24-bit, lossless compression, releases streamed | 3.62 GB |
-| 24-bit, lossless compression, shortest release streamed | 2.84 GB |
+| 16-bit, releases streamed | 4.65 GB |
+| 16-bit mono, releases streamed | 2.33 GB |
 
-Opening at 24-bit, compressed with releases streamed: 43.2 s, and 3.8 s from
-the sample cache.
+Opening: 77.1 s at 32-bit float, 25.9 s at 16-bit mono streamed, 18.9 s from the
+sample cache.
 Streaming assumes SSD-class storage; the status line says when a disk falls behind.
 
 ## Tested organs
@@ -190,8 +137,7 @@ Streaming assumes SSD-class storage; the status line says when a disk falls behi
 Each set below is a separate, freely published library: 23 by
 [Piotr Grabowski](https://piotrgrabowski.pl/), 14 by
 [Augustine's Virtual Organs](https://hauptwerk-augustine.info/). Full credits
-in [ATTRIBUTION.md](ATTRIBUTION.md). Augustine's free sample sets, each downloaded from its own
-page: [hauptwerk-augustine.info](https://hauptwerk-augustine.info/Completely_free_samples.php).
+in [ATTRIBUTION.md](ATTRIBUTION.md).
 
 <details>
 <summary>Screenshots of all 37</summary>
@@ -274,20 +220,20 @@ folders.
 **Debian, Ubuntu, Raspberry Pi OS.**
 
 ```
-sudo apt install ./masterpiece-0.8.1-linux-amd64.deb     # PC
-sudo apt install ./masterpiece-0.8.1-linux-arm64.deb     # Raspberry Pi OS, 64-bit
-sudo apt install ./masterpiece-0.8.1-linux-armhf.deb     # Raspberry Pi OS, 32-bit
+sudo apt install ./masterpiece-0.10.0-linux-amd64.deb     # PC
+sudo apt install ./masterpiece-0.10.0-linux-arm64.deb     # Raspberry Pi OS, 64-bit
+sudo apt install ./masterpiece-0.10.0-linux-armhf.deb     # Raspberry Pi OS, 32-bit
 ```
 
 Runs as `masterpiece`. The VST3 and LV2 plugins for the PC are in
 `masterpiece-<version>-plugins-linux-x86_64.tar.gz`.
 
 **Other Linux distributions.** The Flatpak bundle runs on any x86-64
-distribution with Flatpak installed; it uses the freedesktop 24.08 runtime,
+distribution with Flatpak installed; it uses the freedesktop 25.08 runtime,
 which Flatpak installs with it when it is not there yet:
 
 ```
-flatpak install --user ./masterpiece-0.8.1-linux-x86_64.flatpak
+flatpak install --user ./masterpiece-0.10.0-linux-x86_64.flatpak
 flatpak run io.github.bonninr.Masterpiece
 ```
 
@@ -327,8 +273,8 @@ JACK is listed when a JACK library is installed.
 
 ## Building
 
-C++20 (MSVC 2022, GCC 12+, Clang 14+), CMake 3.22+, Ninja. JUCE, pugixml,
-cpp-httplib, Verovio, WavPack and the archive libraries are fetched by CMake.
+C++20 (MSVC 2022, GCC 12+, Clang 14+), CMake 3.22+, Ninja. JUCE, pugixml and
+the archive libraries are fetched by CMake.
 
 - **Debian, Ubuntu, Raspberry Pi OS:**
   ```bash
@@ -366,11 +312,8 @@ mp_core      definition loader, GrandOrgue import, validator, temperaments
 mp_sampler   voice engine, release streaming
 mp_control   key flow, couplers, switch network, pistons, stepper, crescendo, wind
 mp_archive   RAR and .orgue packages, read in place
-mp_split     split keyboard
 mp_dsp       enclosure filters, tremulant modulation
-mp_audio     audio processor, sample storage, cache, routing, output effects
-mp_api       control API over HTTP, MIDI system exclusive and OSC; web console
-mp_score     score panel: MusicXML engraving and playback
+mp_audio     audio processor, sample storage, cache, routing
 mp_ui        console, settings, MIDI learn
 ```
 

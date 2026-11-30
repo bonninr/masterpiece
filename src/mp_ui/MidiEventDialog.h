@@ -29,6 +29,11 @@ public:
   // dialog treats like a switch and titles with `name`.
   static void show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
                    const juce::String& name = {});
+  // A stop learned in one step (#1245): the player moves the console's tab
+  // on and then off, and the switch answers both; with "Also light the
+  // console's lamp" ticked, it also sends them back. The right-click menu's
+  // "Learn on and off...".
+  static void showLearnOnOff(MasterpieceProcessor& p, Id switchId);
 
   // What a player calls the object (#346, #591): for a switch, the name the
   // set gives it, and where that is only a number, the stop or tremulant it
@@ -39,6 +44,12 @@ public:
   static juce::String switchName(const OrganModel& m, Id switchId);
   // A mapping's message, for a MIDI menu's header: "CC 7 ch 1".
   static juce::String describeBinding(const MidiBinding& b);
+  // The rest of an object's mapping, for the same headers: each message it
+  // sends ("Sends Note 36 ch 2") and each key ("Key ctrl + Q").
+  static juce::StringArray sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id);
+  // "While held" needs a release: a note off, a controller back at 0.
+  // A program change or a system exclusive message has none.
+  static bool heldOffered(MidiTargetKind kind, MidiSourceKind source);
 
   // The Send tab on its own, for the manual window.
   static std::unique_ptr<juce::Component> makeSendPanel(MasterpieceProcessor& p,

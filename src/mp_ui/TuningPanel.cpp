@@ -1,5 +1,7 @@
 #include "TuningPanel.h"
+#include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "MixerStrip.h"
 
 #include "../mp_core/Temperament.h"
 
@@ -26,8 +28,14 @@ juce::String signedSemitones(int n) {
 } // namespace
 
 juce::String TuningPanel::summary(const MasterpieceProcessor& p) {
+  // Short enough for the band's button: the pitch is always A's, so it is
+  // written bare, and whole as a player says it (440), with its tenth only
+  // when it has one (415.3). The button's tooltip and the window name each
+  // part.
   juce::String s(p.temperamentName());
-  s << "  A " << juce::String(p.masterPitchHz(), 1);
+  const double hz = p.masterPitchHz();
+  const double whole = std::round(hz);
+  s << "  " << (std::abs(hz - whole) < 0.05 ? juce::String(static_cast<int>(whole)) : juce::String(hz, 1));
   if (p.transpose() != 0) s << "  " << signedSemitones(p.transpose());
   return s;
 }
@@ -46,6 +54,9 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
     if (choices_[static_cast<size_t>(i)] != proc_.temperamentChoice())
       proc_.setTemperament(choices_[static_cast<size_t>(i)]);
   };
+  addAndMakeVisible(midi_);
+  midi_.setTooltip(TRANS("Learn console buttons for the temperament and the transposer"));
+  midi_.onClick = [this] { showMidiMenu(); };
   addAndMakeVisible(scala_);
   scala_.setTooltip(TRANS("A temperament from a Scala .scl file: twelve notes, repeating at the octave"));
   scala_.onClick = [this] {
@@ -74,6 +85,14 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   pitch_.setTextValueSuffix(" Hz");
   pitch_.setNumDecimalPlacesToDisplay(1);
   pitch_.setDoubleClickReturnValue(true, native);
+  {
+    // The organ's own pitch, and the pitches ensembles tune to, where the
+    // range reaches them.
+    std::vector<double> marks{native};
+    for (double hz : {392.0, 415.0, 430.0, 440.0, 466.0})
+      if (hz >= native * 0.75 && hz <= native * 1.34 && std::abs(hz - native) > 1.0) marks.push_back(hz);
+    styleFader(pitch_, marks, native);
+  }
   pitch_.setValue(proc_.masterPitchHz(), juce::dontSendNotification);
   pitch_.onValueChange = [this] {
     const double v = pitch_.getValue();
@@ -110,6 +129,7 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
     addAndMakeVisible(*s);
     s->setRange(0.0, MasterpieceProcessor::kMaxUnevennessCents, 0.1);
     s->setDoubleClickReturnValue(true, 0.0);
+    styleFader(*s, fader::evenTicks(0.0, MasterpieceProcessor::kMaxUnevennessCents), 0.0);
     s->textFromValueFunction = [](double v) {
       return v <= 0.0 ? TRANS("Off") : TRANS("%1 cents").replace("%1", juce::String(v, 1));
     };
@@ -125,7 +145,7 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(460, 340);
+  setSize(520, 340);
   refresh();
   startTimerHz(4);
 }
@@ -183,12 +203,59 @@ void TuningPanel::timerCallback() {
 
 void TuningPanel::paint(juce::Graphics& g) { g.fillAll(kBackground); }
 
+// The temperament chosen above, the two that step through the list, and the
+// transposer: each with what it is mapped to, Learn, Clear and the MIDI window.
+void TuningPanel::showMidiMenu() {
+  auto& map = proc_.midiMap();
+  if (map.learning()) {
+    proc_.cancelLearn();
+    return;
+  }
+  struct Target {
+    MidiTargetKind kind;
+    Id id;
+    juce::String name;
+  };
+  std::vector<Target> targets{
+      {MidiTargetKind::Temperament, temperamentTarget(proc_.temperamentChoice()),
+       TRANS("Temperament") + ": " + temperament_.getText()},
+      {MidiTargetKind::TemperamentPrev, 0, TRANS("Temperament -")},
+      {MidiTargetKind::TemperamentNext, 0, TRANS("Temperament +")},
+      {MidiTargetKind::TransposeDown, 0, TRANS("Transpose -")},
+      {MidiTargetKind::TransposeUp, 0, TRANS("Transpose +")}};
+  juce::PopupMenu menu;
+  int item = 1;
+  for (const auto& target : targets) {
+    juce::PopupMenu sub;
+    const auto existing = map.bindingsFor(target.kind, target.id);
+    if (existing.empty()) sub.addSectionHeader(TRANS("Not mapped"));
+    for (const MidiBinding* b : existing) sub.addSectionHeader(MidiEventDialog::describeBinding(*b));
+    sub.addItem(item, TRANS("Learn"));
+    sub.addItem(item + 1, TRANS("Clear"), !existing.empty());
+    sub.addItem(item + 2, TRANS("MIDI window..."));
+    menu.addSubMenu(target.name, sub);
+    item += 3;
+  }
+  juce::Component::SafePointer<TuningPanel> self(this);
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&midi_), [self, targets](int chosen) {
+    if (self == nullptr || chosen <= 0) return;
+    const Target& target = targets[static_cast<size_t>((chosen - 1) / 3)];
+    switch ((chosen - 1) % 3) {
+      case 0: self->proc_.beginLearn(target.kind, target.id, false); break;
+      case 1: self->proc_.setObjectBindings(target.kind, target.id, {}); break;
+      default: MidiEventDialog::show(self->proc_, target.kind, target.id, target.name); break;
+    }
+  });
+}
+
 void TuningPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   constexpr int kLabel = 110, kRow = 28, kGap = 8;
 
   auto row = r.removeFromTop(kRow);
   temperamentLabel_.setBounds(row.removeFromLeft(kLabel));
+  midi_.setBounds(row.removeFromRight(54).reduced(0, 2));
+  row.removeFromRight(6);
   scala_.setBounds(row.removeFromRight(100).reduced(0, 2));
   row.removeFromRight(6);
   temperament_.setBounds(row.reduced(0, 2));

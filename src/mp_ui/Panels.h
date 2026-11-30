@@ -5,7 +5,7 @@
 // rectangles with the name in the middle. A bar along the top switches whole
 // sections on and off; every section that is on is shown side by side, so all
 // of them on is the whole organ on one screen. An edit mode hides single
-// elements. An organ has up to two panels, each a tab beside the console pages
+// elements. An organ has up to ten panels, each a tab beside the console pages
 // or a window of its own on any screen, and Save keeps how each is set up.
 //
 // Every element stands for something the organ already has, so its MIDI
@@ -34,6 +34,8 @@ struct PanelElement {
   Id id = 0;
   std::string name;     // "Trompete"
   std::string footage;  // "8'", empty when the name has none
+  // A coupler, the organ's or an extra one: what the Couplers window lists.
+  bool coupler = false;
   // Saved with the panel to say which elements are hidden: kind and id,
   // "s12", "w340", "p501", "c7".
   std::string key() const;
@@ -54,6 +56,8 @@ struct PanelSection {
 // pistons; its swells and crescendo. A coupler or tremulant that cannot be
 // placed in a division goes to a last section, "Other".
 std::vector<PanelSection> panelSections(const MasterpieceProcessor& p);
+// Drops a division's prefix shared by most of its elements' names.
+void dropSharedPrefix(PanelSection& section);
 
 // "Trompete harm. 8'" -> "Trompete harm.", "8'". Recognises footages written
 // with a prime or an apostrophe, whole or fractional ("2 2/3'", "1 1/3"),
@@ -87,10 +91,11 @@ struct PanelLayout {
   bool operator==(const PanelLayout& o) const;
 };
 
-// Up to two panels per organ, in Masterpiece/organs/<organ>.mppanels.
+// Up to ten panels per organ, in Masterpiece/organs/<organ>.mppanels. The
+// View menu numbers them in blocks of a hundred, so the count stays below that.
 std::vector<PanelLayout> loadPanelLayouts(const MasterpieceProcessor& p);
 bool savePanelLayouts(const MasterpieceProcessor& p, const std::vector<PanelLayout>& panels);
-constexpr int kMaxPanels = 2;
+constexpr int kMaxPanels = 10;
 
 // Colours. In every scheme the text contrasts with its rectangle, lit or not.
 enum class PanelScheme { Dark = 0, Light = 1, HighContrast = 2, ByDivision = 3 };
@@ -116,9 +121,17 @@ public:
   juce::Rectangle<int> viewAreaForTest() const {
     return {viewport_.getMaximumVisibleWidth(), viewport_.getMaximumVisibleHeight()};
   }
+  // For a test: edit mode, as the Edit button sets it.
+  void setEditingForTest(bool on) { setEditing(on); }
+  void setScaleForTest(int at) { setScale(at); }
+  juce::String saveTextForTest() const { return save_.getButtonText(); }
   bool hasUnsavedChanges() const { return !(layout_ == saved_); }
-  // Keep the current setup as saved (after the editor wrote it).
-  void markSaved() { saved_ = layout_; }
+  // Keep the current setup as saved (after the editor wrote it), and the Save
+  // button loses its asterisk.
+  void markSaved() {
+    saved_ = layout_;
+    changed();
+  }
   // Its name: the player's, or "Panel <n>".
   juce::String title() const;
   // Its place among the organ's panels, after one before it was deleted.
@@ -135,6 +148,12 @@ public:
   // Where its window is, kept with the layout.
   void setWindowBounds(juce::Rectangle<int> b) {
     layout_.x = b.getX(); layout_.y = b.getY(); layout_.w = b.getWidth(); layout_.h = b.getHeight();
+  }
+  // The same, written down as it is: moving the window is not an edit, and
+  // Save keeps no asterisk for it.
+  void keepWindowPlace(juce::Rectangle<int> b) {
+    setWindowBounds(b);
+    saved_.x = layout_.x; saved_.y = layout_.y; saved_.w = layout_.w; saved_.h = layout_.h;
   }
 
   void resized() override;
@@ -161,6 +180,8 @@ private:
   PanelLayout layout_, saved_;
   std::vector<PanelSection> sections_;
   bool editing_ = false;
+  bool relayingOut_ = false;  // layoutSections, once more for a view that changed
+  int editScale_ = 100;       // the fitted size kept through edit mode
   bool touch_ = touchInput();
   // A drag that began on a stop or switch: each one it passes over is set the
   // way the first went (1 on, 0 off, -1 no drag).
@@ -209,11 +230,18 @@ private:
 };
 
 // A panel in a window of its own.
-class PanelWindow : public juce::DocumentWindow {
+class PanelWindow : public juce::DocumentWindow, private juce::Timer {
 public:
   PanelWindow(const juce::String& title, PanelView& view);
   void closeButtonPressed() override;
+  void moved() override;
+  void resized() override;
   std::function<void()> onClose;
+  // Called once the window has stopped moving or changing size.
+  std::function<void()> onPlaced;
+
+private:
+  void timerCallback() override;
 };
 
 }  // namespace mp::ui

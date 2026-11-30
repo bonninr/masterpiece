@@ -34,6 +34,9 @@ enum class Type : uint8_t {
   Bass = 20,
   Pan = 21,
   Width = 22,
+  Mute = 23,
+  Solo = 24,
+  Organ = 25,
 };
 
 enum class Access : uint8_t { Read, Set, Press };
@@ -55,28 +58,31 @@ constexpr TypeInfo kTypes[] = {
   {Type::Program, "program", "program", Access::Set, Dump::None, false, 0, 0, false, "The running program, one object whose properties are listed under program."},
   {Type::Switch, "switch", "switches", Access::Set, Dump::Bits, true, 0, 1, true, "Every switch of the organ file - drawstops, couplers, tremulants, pistons and the rest."},
   {Type::Control, "control", "controls", Access::Set, Dump::Values, true, 0, 127, false, "Continuous controls - swell shoes, crescendo and the like."},
-  {Type::Division, "division", "divisions", Access::Set, Dump::Values, true, 0, 127, false, "The organ's divisions, for names and grouping. Value - the division's live level, a fader over every rank in it, 0 to 127 with 127 as voiced and 0 silent; heard at once, and back at 127 with each organ."},
+  {Type::Division, "division", "divisions", Access::Set, Dump::Values, true, 0, 203, false, "The organ's divisions, for names and grouping. Value - the division's live level, a fader over every rank in it, 0 to 203 with 127 as voiced, 0 silent and 203 at +24 dB, in steps of about 0.32 dB; heard at once, and back at 127 with each organ."},
   {Type::Keyboard, "keyboard", "keyboards", Access::Read, Dump::None, false, 0, 0, false, "Manuals and pedal. Notes are played over MIDI."},
   {Type::General, "general", "generals", Access::Press, Dump::Bits, true, 0, 1, false, "The player's general pistons. Value 1 while it is the last recalled."},
   {Type::Divisional, "divisional", "divisionals", Access::Press, Dump::Bits, true, 0, 1, false, "The player's divisional pistons. Value 1 while it is the last recalled in its division."},
   {Type::Eqpreset, "eqpreset", "eqpresets", Access::Press, Dump::Bits, true, 0, 1, false, "Voicing EQ presets - the program's ten, then the player's own. Value 1 while the EQ is this preset."},
   {Type::Temperament, "temperament", "temperaments", Access::Press, Dump::Bits, true, 0, 1, false, "The temperaments to choose from. Value 1 while chosen."},
   {Type::Command, "command", "commands", Access::Press, Dump::None, false, 0, 0, false, "Buttons that are no object of the organ."},
-  {Type::Rank, "rank", "ranks", Access::Set, Dump::Values, true, -240, 120, false, "Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of Organ settings."},
+  {Type::Rank, "rank", "ranks", Access::Set, Dump::Values, true, -240, 120, false, "Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of General settings."},
   {Type::Note, "note", "notes", Access::Set, Dump::Bits, true, 0, 1, false, "Every key of every keyboard - index = keyboard index * 128 + MIDI note. Value 1 while the key is down; 1 plays it, 0 releases it, on the keyboard's channel."},
   {Type::Pipe, "pipe", "pipes", Access::Set, Dump::Values, true, -240, 120, false, "Every pipe of every rank, with its own voicing level in tenths of a dB on top of its rank's, heard from the next note. In rank order, then by key."},
   {Type::Enclosure, "enclosure", "enclosures", Access::Read, Dump::Values, true, 0, 127, false, "Swell boxes and other enclosures. Value - how open its shades are, 0 to 127, as the control that moves them reads."},
   {Type::Tremulant, "tremulant", "tremulants", Access::Set, Dump::Bits, true, 0, 1, false, "The organ's tremulants. Value 1 while it runs; setting it moves the switch the player would."},
   {Type::Windchest, "windchest", "windchests", Access::Read, Dump::Values, true, 0, 2097151, false, "The wind system's compartments - reservoirs, chests. Value - pressure now as tenths of a percent of its nominal pressure, sent with the readings, twice a second."},
-  {Type::Route, "route", "routes", Access::Set, Dump::Values, true, 1, 8, false, "Which output pair each rank plays through, one per rank in the order of ranks - the Outputs tab of Organ settings. Value - the pair, from 1; heard from the next note."},
-  {Type::Pair, "pair", "pairs", Access::Set, Dump::Values, true, 0, 127, false, "The mixer's output pairs, as the Outputs tab of Organ settings counts them. Value - the pair's live level, 0 to 127 with 127 as voiced and 0 silent; heard at once, and back at 127 with each organ."},
-  {Type::Ranklevel, "ranklevel", "ranklevels", Access::Set, Dump::Values, true, 0, 127, false, "A live level for each rank, one per rank in the order of ranks - a fader on top of the rank's voicing, 0 to 127 with 127 as voiced and 0 silent; heard at once, and back at 127 with each organ."},
+  {Type::Route, "route", "routes", Access::Set, Dump::Values, true, 1, 255, false, "Where each rank plays, one per rank in the order of ranks - Rank routing in Organ settings. Value - an output as the mixer lists them, from 1, or after the last output a speaker group in the order of the groups; heard from the next note. A rank with no route of its own reads where the default destination sends it. Property to - the output's or group's name."},
+  {Type::Pair, "pair", "pairs", Access::Set, Dump::Values, true, 0, 203, false, "The mixer's outputs, in the order of the Outputs tab, each by its name. Value - the output's live level, 0 to 203 with 127 as voiced, 0 silent and 203 at +24 dB, in steps of about 0.32 dB; heard at once, and back at 127 with each organ."},
+  {Type::Ranklevel, "ranklevel", "ranklevels", Access::Set, Dump::Values, true, 0, 203, false, "A live level for each rank, one per rank in the order of ranks - a fader on top of the rank's voicing, 0 to 203 with 127 as voiced, 0 silent and 203 at +24 dB, in steps of about 0.32 dB; heard at once, and back at 127 with each organ."},
   {Type::Brightness, "brightness", "brightnesses", Access::Set, Dump::Values, true, -120, 120, false, "The voicing EQ's high shelf, above 3 kHz - one per rank in the order of ranks, then one per division in the order of divisions; a rank hears its division's added to its own. Value - tenths of a dB, -120 to 120; heard at once, and saved with the voicing."},
   {Type::Bass, "bass", "basses", Access::Set, Dump::Values, true, -120, 120, false, "The voicing EQ's low shelf, below 200 Hz - one per rank in the order of ranks, then one per division in the order of divisions, as brightnesses. Value - tenths of a dB, -120 to 120; heard at once, and saved with the voicing."},
   {Type::Pan, "pan", "pans", Access::Set, Dump::Values, true, -100, 100, false, "Where a rank or a division stands - one per rank, then one per division, as brightnesses; a rank's and its division's add. Value - -100 full left, 0 the middle, 100 full right; heard at once, and saved with the voicing."},
   {Type::Width, "width", "widths", Access::Set, Dump::Values, true, 0, 200, false, "The stereo width of a rank or a division - one per rank, then one per division, as brightnesses; a rank's and its division's multiply. Value - percent, 0 mono, 100 as recorded, 200 twice as wide; heard at once, and saved with the voicing."},
+  {Type::Mute, "mute", "mutes", Access::Set, Dump::Bits, true, 0, 1, true, "The Mixer tab's mute buttons - one per rank in the order of ranks, then one per division, then one per perspective or windchest group, then one per output. Value - 1 muted; the strip's fader stays where it is. Heard at once, and back to 0 with each organ."},
+  {Type::Solo, "solo", "solos", Access::Set, Dump::Bits, true, 0, 1, true, "The Mixer tab's solo buttons, in the order of mutes. Value - 1 soloed. While any rank, division or group is soloed, only the ranks under a soloed strip sound; the pairs solo among themselves. A mute wins over a solo. Heard at once, and back to 0 with each organ."},
+  {Type::Organ, "organ", "organs", Access::Press, Dump::Bits, true, 0, 1, false, "The player's favourite organs, as the Open window lists them - index = favourite slot - 1, 64 slots; a list gives the slots that hold an organ. Value 1 while it is the organ loaded. A press loads it, as opening it in the window does; busy while an organ loads. Listed with no organ loaded and while one loads. Names only, no file paths."},
 };
-constexpr int kTypeCount = 23;
+constexpr int kTypeCount = 26;
 
 constexpr const TypeInfo* typeInfo(Type t) {
   for (const auto& i : kTypes)
@@ -108,6 +114,7 @@ enum class Prop : uint8_t {
   Rate = 16,
   Depth = 17,
   Bus = 18,
+  To = 19,
 };
 
 enum class Role : uint8_t {
@@ -170,15 +177,15 @@ constexpr ProgramPropInfo kProgram[] = {
   {ProgramProp::SoundingVoices, "soundingVoices", 0, 2097151, false, ""},
   {ProgramProp::LateBlocks, "lateBlocks", 0, 2097151, false, "Since the program started"},
   {ProgramProp::RealtimeThreads, "realtimeThreads", 0, 1, true, ""},
-  {ProgramProp::MidiRecorder, "midiRecorder", 0, 1, false, "1 while recording"},
-  {ProgramProp::AudioRecorder, "audioRecorder", 0, 1, false, "1 while recording"},
+  {ProgramProp::MidiRecorder, "midiRecorder", 0, 1, true, "1 while recording. Set 1 to record, 0 to stop; a take not yet saved is first saved to a dated file in the recordings folder"},
+  {ProgramProp::AudioRecorder, "audioRecorder", 0, 1, true, "1 while recording. Set 1 to record to a dated file in the recordings folder, 0 to stop"},
   {ProgramProp::Metronome, "metronome", 0, 1, true, ""},
   {ProgramProp::MetronomeTempo, "metronomeTempo", 20, 300, true, "Beats a minute"},
   {ProgramProp::RoomOn, "roomOn", 0, 1, true, "The room - the convolution reverb"},
   {ProgramProp::RoomWet, "roomWet", 0, 100, true, "The room's wet share"},
   {ProgramProp::PipeDetune, "pipeDetune", 0, 100, true, "Each pipe up to this far off true in tenths of a cent - 0 off"},
   {ProgramProp::WindSway, "windSway", 0, 100, true, "The wind's slow pitch sway in tenths of a cent - 0 off"},
-  {ProgramProp::SparseLoading, "sparseLoading", 1, 3, true, "How many notes of a rank are loaded: 1 every note, 2 every second, 3 every third"},
+  {ProgramProp::SparseLoading, "sparseLoading", 1, 4, true, "How many notes of a rank are loaded: 1 every note, 2 every second, 3 every third, 4 half by the sides of the organ"},
   {ProgramProp::PedalCombinationsCoupled, "pedalCombinationsCoupled", 0, 1, true, "The first manual's divisionals also recall the Pedal's of the same number"},
   {ProgramProp::AttackDb, "attackDb", -120, 120, true, "The attack's emphasis in tenths of a dB: each pipe begins this much louder, or softer, and comes to its own level over attackMs. 0 is off"},
   {ProgramProp::AttackMs, "attackMs", 5, 300, true, "How long the attack's emphasis lasts"},

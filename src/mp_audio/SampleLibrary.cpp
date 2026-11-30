@@ -244,6 +244,19 @@ std::filesystem::path standardNoiseFor(const std::string& fileName, const juce::
   return mp::pathOf(out.getFullPathName().toStdString());
 }
 
+// Whether every sample is a whole 16-bit count, as a 16-bit file decodes:
+// mixed to mono, converted in rate or faded, it usually is not.
+bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t frames) {
+  for (int c = 0; c < channels; ++c) {
+    const float* d = b.getReadPointer(c);
+    for (int64_t i = 0; i < frames; ++i) {
+      const float v = d[i] * 32768.0f;
+      if (!(v >= -32768.0f && v <= 32767.0f) || v != std::round(v)) return false;
+    }
+  }
+  return true;
+}
+
 } // namespace
 
 SampleLibrary::SampleLibrary() {
@@ -331,11 +344,16 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   int64_t want = (maxFrames > 0) ? std::min(maxFrames, total) : total;
 
   const int64_t loopEnd = selectLoopEnd(reader, total, selection);
+  // Every loop a held voice may move to has to be resident too (#824).
+  int64_t lastLoopEnd = loopEnd;
+  if (loopEnd > 0)
+    for (const SampleBuffer::LoopSpan& loop : usableLoops(reader))
+      if (loop.end <= total) lastLoopEnd = std::max(lastLoopEnd, loop.end);
   if (loopEnd > 0) {
     // A few frames past the loop end so the crossfade has material to read
     // from; without them the blend at the wrap has nothing to fade out of.
     constexpr int64_t kCrossfadeMargin = 8192;
-    want = std::max(want, std::min(total, loopEnd + kCrossfadeMargin));
+    want = std::max(want, std::min(total, lastLoopEnd + kCrossfadeMargin));
   }
 
   // A file that carries its own release after the loop has to be read whole:
@@ -347,8 +365,11 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   if (cueInFile > 0) want = total;
 
   // A shortened release: read to its length after where it starts (the file's
-  // head, or its release marker), the last quarter faded to silence. An
-  // attack in the same file is untouched: its loop ends before the marker.
+  // head, or its release marker), and faded from its first sample to silence
+  // at its end, a straight line in gain, as GrandOrgue's release tail does
+  // (#1149). Held at full level and faded over its last quarter, it stopped
+  // short. An attack in the same file is untouched: its loop ends before the
+  // marker.
   int64_t fadeFrom = -1;
   const double fileRate = reader.sampleRate > 0.0 ? reader.sampleRate : 48000.0;
   const auto releaseMax = static_cast<int64_t>(releaseMaxMs * fileRate / 1000.0);
@@ -357,7 +378,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     const int64_t end = std::min(total, start + releaseMax);
     if (end < total && end > start) {
       want = end;
-      fadeFrom = std::max(start, end - std::max<int64_t>(1, releaseMax / 4));
+      fadeFrom = start;
     }
   }
   const int fileChannels = std::max(1, static_cast<int>(reader.numChannels));
@@ -371,8 +392,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     for (int c = 0; c < fileChannels; ++c) {
       float* d = scratch.getWritePointer(c);
       for (int64_t i = 0; i < n; ++i) {
-        const double x = static_cast<double>(i + 1) / static_cast<double>(n);
-        d[fadeFrom + i] *= static_cast<float>(0.5 * (1.0 + std::cos(3.141592653589793 * x)));
+        d[fadeFrom + i] *= static_cast<float>(1.0 - static_cast<double>(i + 1) / static_cast<double>(n));
       }
     }
   }
@@ -428,6 +448,14 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       if (out.loopEnd > newFrames) out.loopEnd = newFrames;
       if (out.loopStart >= out.loopEnd) { out.loopStart = -1; out.loopEnd = -1; }
     }
+    std::vector<SampleBuffer::LoopSpan> moved;
+    for (const SampleBuffer::LoopSpan& loop : out.allLoops) {
+      const SampleBuffer::LoopSpan m{static_cast<int64_t>(std::llround(loop.start / ratio)),
+                                     std::min<int64_t>(newFrames, std::llround(loop.end / ratio))};
+      if (m.end > m.start) moved.push_back(m);
+    }
+    out.allLoops = moved.size() > 1 && out.loopStart >= 0 ? std::move(moved)
+                                                          : std::vector<SampleBuffer::LoopSpan>{};
     // The release marker is a position in the same audio, so it moves with it.
     if (out.releaseCue > 0) {
       out.releaseCue = static_cast<int64_t>(std::llround(out.releaseCue / ratio));
@@ -460,6 +488,17 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         d.b[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
         d.b[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
       }
+  } else if (storage == SampleStorage::Int20 && holdsSixteenBits(scratch, channels, want)) {
+    // A 16-bit file is held at its own sixteen bits, exactly and in two bytes
+    // a sample; twenty would take two and a half and add nothing. The same as
+    // a 16-bit file read at 24 bits (narrowSampleBuffer).
+    constexpr float kFull = 32768.0f;
+    out.pcmScale = 1.0f / kFull;
+    out.pcm16.resize(count);
+    for (int64_t f = 0; f < want; ++f)
+      for (int c = 0; c < channels; ++c)
+        out.pcm16[static_cast<size_t>(f * channels + c)] = static_cast<int16_t>(
+            scratch.getSample(c, static_cast<int>(f)) * kFull);
   } else if (storage == SampleStorage::Int20) {
     // Twenty bits a sample, packed two to five bytes. Quantised against this
     // file's own peak, as 16-bit is: a 24-bit source cannot be held exactly
@@ -548,9 +587,34 @@ void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
                              int64_t limitFrames, LoopSelection selection,
                              int64_t& outStart, int64_t& outEnd) {
   outStart = outEnd = -1;
+  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader)) {
+    const int64_t s = loop.start;
+    const int64_t e = loop.end;
+    if (e > limitFrames) continue;
+
+    if (outStart < 0) {
+      outStart = s;
+      outEnd = e;
+      if (selection == LoopSelection::First) return;
+      continue;
+    }
+    const bool better = (selection == LoopSelection::Conservative)
+                            ? (e - s < outEnd - outStart)
+                            : (e - s > outEnd - outStart);
+    if (better) {
+      outStart = s;
+      outEnd = e;
+    }
+  }
+}
+
+std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
+    const juce::AudioFormatReader& reader) {
+  using Span = SampleBuffer::LoopSpan;
+  std::vector<Span> loops;
   const auto& md = reader.metadataValues;
   const int declared = md.getValue("NumSampleLoops", "0").getIntValue();
-  if (declared <= 0) return;
+  if (declared <= 0) return loops;
 
   // Every loop the file declares, before any is chosen. Two kinds are left
   // out, both from sets that play in other programs (#53):
@@ -565,8 +629,6 @@ void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
   //    the others. A file whose loops are all apart keeps them all.
   // Judged on the whole file, so the read that sizes the head and the one
   // that applies it choose from the same loops.
-  struct Span { int64_t start, end; };
-  std::vector<Span> loops;
   const int64_t lastCue = lastCueInFile(reader);
   const int cap = juce::jmin(declared, 64);
   for (int i = 0; i < cap; ++i) {
@@ -588,26 +650,7 @@ void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
         }
     if (!linked.empty()) loops = std::move(linked);
   }
-
-  for (const Span& loop : loops) {
-    const int64_t s = loop.start;
-    const int64_t e = loop.end;
-    if (e > limitFrames) continue;
-
-    if (outStart < 0) {
-      outStart = s;
-      outEnd = e;
-      if (selection == LoopSelection::First) return;
-      continue;
-    }
-    const bool better = (selection == LoopSelection::Conservative)
-                            ? (e - s < outEnd - outStart)
-                            : (e - s > outEnd - outStart);
-    if (better) {
-      outStart = s;
-      outEnd = e;
-    }
-  }
+  return loops;
 }
 
 int64_t SampleLibrary::lastCueInFile(const juce::AudioFormatReader& reader) {
@@ -679,6 +722,12 @@ void SampleLibrary::readLoopPoints(const juce::AudioFormatReader& reader,
   if (start < 0) return;
   out.loopStart = start;
   out.loopEnd = end;
+  // Every loop that fits what is resident, for a held voice to pick from at
+  // each wrap (#824). One loop needs no list.
+  out.allLoops.clear();
+  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader))
+    if (loop.end <= out.numFrames) out.allLoops.push_back(loop);
+  if (out.allLoops.size() < 2) out.allLoops.clear();
 }
 
 void SampleLibrary::readFileMidiNote(const juce::AudioFormatReader& reader,
@@ -786,10 +835,14 @@ void SampleLibrary::pruneReleases(OrganModel& model, ReleaseChoice choice) {
   if (choice == ReleaseChoice::All) return;
   for (auto& [rankId, rank] : model.ranks) {
     (void)rankId;
+    // A noise effect keeps its releases: they are a key or a drawstop
+    // coming back, the half of the action the player hears last (#1161).
+    if (rank.noiseEffect) continue;
     for (auto& pipe : rank.pipes)
       for (auto& layer : pipe.layers) {
         auto& rel = layer.releases;
         if (choice == ReleaseChoice::None || rel.empty()) {
+          if (!rel.empty()) layer.releasesLeftOut = true;
           rel.clear();
           continue;
         }
@@ -836,6 +889,11 @@ std::vector<SampleLibrary::ShapeJob> SampleLibrary::shapeJobs(
     for (const auto& pipe : rank.pipes)
       for (const auto& layer : pipe.layers) {
         if (layer.releases.empty()) continue;
+        if (rank.noiseEffect) {
+          for (const auto& r : layer.releases)
+            if (r.sample.sampleId != 0) keptBy[r.sample.sampleId] |= kKeptAlways;
+          continue;
+        }
         int64_t longest = layer.releases.front().holdTimeMsHigh, shortest = longest;
         for (const auto& r : layer.releases) {
           longest = std::max<int64_t>(longest, r.holdTimeMsHigh);
@@ -917,7 +975,7 @@ SampleLibrary::SampleShape SampleLibrary::readShape(const ShapeJob& job) {
 int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
   if (shape.frames <= 0 || shape.channels <= 0) return 0;
   // A release the release choice leaves out is never read (#591).
-  if (shape.releaseOnly) {
+  if (shape.releaseOnly && (shape.keptBy & kKeptAlways) == 0) {
     if (releaseChoice_ == ReleaseChoice::None) return 0;
     if (releaseChoice_ == ReleaseChoice::Longest && (shape.keptBy & kKeptByLongest) == 0) return 0;
     if (releaseChoice_ == ReleaseChoice::Shortest && (shape.keptBy & kKeptByShortest) == 0) return 0;
@@ -928,16 +986,20 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
                       : storage_ == SampleStorage::Int24 ? 3.0
                       : storage_ == SampleStorage::Int20 ? 2.5
                                                          : 4.0;
-  // A 16-bit file read at 24 bits is held at 16 (narrowSampleBuffer). Mixed
-  // down to mono, or converted in rate, it usually is not: those keep three.
-  if (storage_ == SampleStorage::Int24 && shape.bits > 0 && shape.bits <= 16 &&
+  // A 16-bit file read at 24 or 20 bits is held at 16 (narrowSampleBuffer,
+  // holdsSixteenBits). Mixed down to mono, or converted in rate, it usually
+  // is not: those keep the wider size.
+  if ((storage_ == SampleStorage::Int24 || storage_ == SampleStorage::Int20) &&
+      shape.bits > 0 && shape.bits <= 16 &&
       (!loadMono_ || shape.channels == 1) &&
       (loadRate_ <= 0.0 || shape.rate <= 0.0 || std::abs(loadRate_ - shape.rate) <= 1.0))
     storeBytes = 2.0;
-  // Coded, a sample takes a third to a half of its plain size: the half is
-  // the estimate, so a set that fits by it fits.
-  if (codeSamples_ && (storage_ == SampleStorage::Int16 || storage_ == SampleStorage::Int24))
-    storeBytes *= 0.5;
+  // Coded, a sample takes a third to a half of its plain size, light a
+  // little more, high and max less: the upper end is the estimate, so a set
+  // that fits by it fits.
+  if (codeSamples_ && (storage_ == SampleStorage::Int16 || storage_ == SampleStorage::Int24 ||
+                       (storage_ == SampleStorage::Int20 && storeBytes == 2.0)))
+    storeBytes *= codeLevel_ == mp::SplitRiceLevel::Light ? 0.6 : 0.5;
   int64_t frames = shape.frames;
   if (loadRate_ > 0.0 && shape.rate > 0.0)
     frames = static_cast<int64_t>(static_cast<double>(frames) * loadRate_ / shape.rate);
@@ -1009,6 +1071,92 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
   return false;
 }
 
+std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformFiles(
+    const std::vector<Id>& sampleIds, const OrganModel& model, const std::string& organRootDir,
+    const OrganArchive::Stopped& stopped) const {
+  std::unordered_map<Id, WaveformFile> out;
+  juce::AudioFormatManager formats;
+  registerSampleFormats(formats);
+  // One file's channels and loop, from a reader. A file with no loop has no
+  // cycle to repeat and is left out. The longest loop the file declares, read
+  // as it stands: a waveform is no sound, and the cue a sample's release
+  // starts at means nothing in it. Lemmer's files mark a cue inside their
+  // loop, which usableLoops() rightly drops for a sound.
+  const auto take = [&](Id id, std::unique_ptr<juce::AudioFormatReader> reader) {
+    if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels < 1) return;
+    if (reader->lengthInSamples > (int64_t(1) << 24)) return;
+    int64_t start = -1, end = -1;
+    const auto& md = reader->metadataValues;
+    const int declared = juce::jmin(64, md.getValue("NumSampleLoops", "0").getIntValue());
+    for (int i = 0; i < declared; ++i) {
+      const juce::String prefix = "Loop" + juce::String(i);
+      const int64_t s = md.getValue(prefix + "Start", "-1").getLargeIntValue();
+      const int64_t e = md.getValue(prefix + "End", "-1").getLargeIntValue() + 1; // dwEnd is inclusive
+      if (s < 0 || e <= s || e > reader->lengthInSamples) continue;
+      if (start < 0 || e - s > end - start) {
+        start = s;
+        end = e;
+      }
+    }
+    if (start < 0 || end <= start) return;
+    const int frames = static_cast<int>(reader->lengthInSamples);
+    const int channels = juce::jmin(2, static_cast<int>(reader->numChannels));
+    juce::AudioBuffer<float> buffer(channels, frames);
+    if (!reader->read(&buffer, 0, frames, 0, true, channels > 1)) return;
+    WaveformFile file;
+    file.ch0.assign(buffer.getReadPointer(0), buffer.getReadPointer(0) + frames);
+    if (channels > 1) file.ch1.assign(buffer.getReadPointer(1), buffer.getReadPointer(1) + frames);
+    file.loopStart = start;
+    file.loopEnd = end;
+    out.emplace(id, std::move(file));
+  };
+
+  std::unordered_map<std::string, std::vector<Id>> fromArchive;
+  for (const Id id : sampleIds) {
+    if (out.count(id) != 0) continue;
+    const auto it = model.samples.find(id);
+    if (it == model.samples.end()) continue;
+    const SampleRef& ref = it->second;
+    if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) continue;
+    if (ref.licenceRequired && !licenceConfirmed_) continue;
+    const auto path = resolveIgnoringCase(
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
+      take(id, std::unique_ptr<juce::AudioFormatReader>(
+                   formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())))));
+      continue;
+    }
+    if (archive_ != nullptr) {
+      const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
+      if (archive_->find(rel) != nullptr) fromArchive[OrganArchive::key(rel)].push_back(id);
+    }
+  }
+  if (fromArchive.empty()) return out;
+
+  std::vector<std::unordered_set<std::string>> perArchive(archive_->archives().size());
+  for (const auto& [key, ids] : fromArchive)
+    if (const auto* e = archive_->find(key)) perArchive[e->archive].insert(key);
+  for (size_t a = 0; a < perArchive.size(); ++a) {
+    if (perArchive[a].empty()) continue;
+    if (stopped && stopped()) break;
+    std::string error;
+    try {
+      archive_->read(a, perArchive[a], [&](const std::string& key, std::vector<char>&& bytes) {
+        const auto ids = fromArchive.find(key);
+        if (ids == fromArchive.end()) return true;
+        const juce::MemoryBlock block(bytes.data(), bytes.size());
+        for (const Id id : ids->second)
+          take(id, std::unique_ptr<juce::AudioFormatReader>(formats.createReaderFor(
+                       std::make_unique<juce::MemoryInputStream>(block, false))));
+        return true;
+      }, error, stopped);
+    } catch (const std::bad_alloc&) {
+    }
+  }
+  return out;
+}
+
 SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                                         const std::string& organRootDir,
                                         int64_t maxFramesPerSample,
@@ -1019,9 +1167,12 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     return onlyRanks == nullptr || onlyRanks->count(rankId) != 0;
   };
   SampleLoadReport report;
-  // The previous load's cache, if it is still being written, is finished
-  // first: this load may be about to read it.
-  finishCacheWrite(false);
+  // The previous load's cache, if it is still being written, is stopped and
+  // left unwritten: a write while playing runs only in silence and at the
+  // lowest priority, so waiting for it held this load for minutes, or for
+  // ever on an organ whose noises sound throughout, and Cancel could not
+  // end the wait (#1139). That organ's next load writes it again.
+  finishCacheWrite(true);
   cacheRead_ = 0;
   cacheWritten_ = 0;
   cacheTotal_ = 0;
@@ -1042,8 +1193,15 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     // A cache that throws as it is read -- damaged, or more than memory
     // allows -- is passed over, and the samples are read from their files.
     bool fromCache = false;
+    std::string why;
     try {
-      fromCache = readCache(*cached, fingerprint, progress);
+      fromCache = readCache(*cached, fingerprint, progress, &why);
+      // Said in the log: a cache passed over looks, from outside, like a cache
+      // that does not work.
+      if (!fromCache && !(progress != nullptr && progress->isCancelled()))
+        juce::Logger::writeToLog("cache: not read: " +
+                                 juce::String::fromUTF8((why.empty() ? cachePath() + " is damaged or cut short" : why).c_str()) +
+                                 "; the samples are read from their files");
     } catch (const std::bad_alloc&) {
       cached->clear();
       juce::Logger::writeToLog("cache: the system refused memory reading it back");
@@ -1052,7 +1210,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       juce::Logger::writeToLog("cache: damaged, read from the samples instead");
     }
     if (fromCache && !cached->empty()) {
+      // A cache is written only for a whole organ: every sample asked for
+      // is in it.
       report.loaded = static_cast<int>(cached->size());
+      report.wanted = report.loaded;
       publish(std::move(cached));
       if (progress != nullptr) {
         progress->total.store(report.loaded, std::memory_order_release);
@@ -1245,6 +1406,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           }
         }
         report.missing += readsFor(refIt->first);
+        ++report.missingFileCount;
         if (report.missingFiles.size() < 50)
           report.missingFiles.push_back(ref.fileName);
         continue;
@@ -1296,7 +1458,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // A 16-bit file read at 24 bits is held at the 16 it has (#676), then
       // compressed, when asked: both here, on the reading thread.
       if (ok) narrowSampleBuffer(*buffer);
-      if (ok && codeSamples_) codeSampleBuffer(*buffer);
+      if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
 
       // Against the memory ceiling, before it is kept: the sample that would
       // take the load past it is not added, and the load stops here.
@@ -1396,7 +1558,13 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
             queue.push_back({key, std::move(block)});
             queueChanged.notify_all();
             return true;
-          }, error);
+          }, error, [&] {
+            // Cancelled, or the decoders stopped (memory): the walk ends at
+            // the next file it passes, wanted or not (#1139).
+            if (progress != nullptr && progress->isCancelled()) return true;
+            const std::lock_guard<std::mutex> lock(queueMutex);
+            return stop;
+          });
         } catch (const std::bad_alloc&) {
           if (progress != nullptr) progress->memoryRefused();
           error = "the system refused memory while reading the archive";
@@ -1451,7 +1619,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_);
           if (ok) narrowSampleBuffer(*buffer);
-          if (ok && codeSamples_) codeSampleBuffer(*buffer);
+          if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
             std::lock_guard<std::mutex> lock(queueMutex);
             stop = true;
@@ -1508,6 +1676,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // every later load, and kept it partial after the cause was fixed.
   const bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0 &&
                     !stoppedShort && report.failed == 0;
+  if (!keep && cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0)
+    juce::Logger::writeToLog(stoppedShort ? juce::String("cache: not written: the load stopped short")
+                                          : "cache: not written: " + juce::String(report.failed) +
+                                                " sample(s) could not be read, and a cache holds the whole organ");
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
   if (keep) {
@@ -1538,9 +1710,9 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                                  juce::String(sizeError ? 0.0 : bytes / 1048576.0, 1) +
                                  " MB in " + juce::String(seconds, 1) + " s");
       else if (cacheStop_.load())
-        juce::Logger::writeToLog("cache: write stopped at quit after " +
-                                 juce::String(seconds, 1) +
-                                 " s; the next load reads the samples again");
+        juce::Logger::writeToLog("cache: write stopped after " + juce::String(seconds, 1) +
+                                 " s, for another load or at quit; that organ's next load"
+                                 " reads the samples again");
       else
         juce::Logger::writeToLog("cache: not saved to " + juce::String(path) +
                                  "; the next load reads the samples again");
@@ -1927,7 +2099,7 @@ constexpr char kCacheMagic[4] = {'M', 'P', 'S', 'C'};
 // the caches players already have stay valid.
 // 6: a cache written while WavPack samples were cut to their file's byte count
 //    holds them short; it is rebuilt from the files.
-constexpr uint32_t kCacheVersion = 7; // 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
+constexpr uint32_t kCacheVersion = 8; // 8 keeps every loop of a sample (#824); 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
 
 // A checksum of one sample's audio in the cache, so audio damaged on the
 // disk is found as it is read back: a flipped bit there plays as a click or
@@ -2018,8 +2190,9 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   for (const auto& package : packagesFromElsewhere_) s += "|k" + package;
   // Samples held coded are cached coded. Only when they are, so every cache
   // written with plain storage stays as good as it was, and a program that
-  // cannot read a coded one never takes one for its own.
-  if (codeSamples_) s += "|z1";
+  // cannot read a coded one never takes one for its own. Medium keeps the
+  // tag it had before there were levels.
+  if (codeSamples_) s += "|z" + std::to_string(compressSetting(codeLevel_));
   // A partial load holds a different set of samples from a full one, and the
   // two must never be mistaken for each other: a cache written by
   // --preload-drawn would otherwise come back as a whole organ with most of
@@ -2037,6 +2210,46 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
     s += "|pall";
   }
   return s;
+}
+
+std::string SampleLibrary::cacheDifference(const std::string& written, const std::string& wanted) {
+  const auto split = [](const std::string& s) {
+    std::vector<std::string> parts;
+    size_t from = 0;
+    for (;;) {
+      const size_t bar = s.find('|', from);
+      parts.push_back(s.substr(from, bar == std::string::npos ? std::string::npos : bar - from));
+      if (bar == std::string::npos) return parts;
+      from = bar + 1;
+    }
+  };
+  // "v1", the definition's stamp (its contents, then its size), then the
+  // settings from the storage width ("w2") on.
+  const auto settingsFrom = [](const std::vector<std::string>& parts) {
+    for (size_t i = 1; i < parts.size(); ++i)
+      if (parts[i].size() > 1 && parts[i][0] == 'w' &&
+          parts[i].find_first_not_of("0123456789", 1) == std::string::npos)
+        return i;
+    return parts.size();
+  };
+  const auto w = split(written), n = split(wanted);
+  const size_t ws = settingsFrom(w), ns = settingsFrom(n);
+  const auto at = [](const std::vector<std::string>& v, size_t i) { return i < v.size() ? v[i] : std::string(); };
+  std::string out;
+  if (std::vector<std::string>(w.begin() + std::min<size_t>(1, ws), w.begin() + ws) !=
+      std::vector<std::string>(n.begin() + std::min<size_t>(1, ns), n.begin() + ns))
+    out = "was written for another definition, or another version of this one (" + at(w, 1) + "; this load: " +
+          at(n, 1) + ")";
+  // The settings each side has that the other lacks.
+  std::string was, now;
+  for (size_t i = ws; i < w.size(); ++i)
+    if (std::find(n.begin() + ns, n.end(), w[i]) == n.end()) was += (was.empty() ? "" : " ") + w[i];
+  for (size_t i = ns; i < n.size(); ++i)
+    if (std::find(w.begin() + ws, w.end(), n[i]) == w.end()) now += (now.empty() ? "" : " ") + n[i];
+  if (!was.empty() || !now.empty())
+    out += (out.empty() ? "was written with other settings: " : "; and with other settings: ") +
+           (was.empty() ? std::string("-") : was) + " -> " + (now.empty() ? std::string("-") : now);
+  return out.empty() ? "was written for another load" : out;
 }
 
 std::string SampleLibrary::cachePath() const {
@@ -2171,6 +2384,11 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       putPod<double>(os, buf->sampleRate);
       putPod<int64_t>(os, buf->loopStart);
       putPod<int64_t>(os, buf->loopEnd);
+      putPod<uint32_t>(os, static_cast<uint32_t>(buf->allLoops.size()));
+      for (const SampleBuffer::LoopSpan& loop : buf->allLoops) {
+        putPod<int64_t>(os, loop.start);
+        putPod<int64_t>(os, loop.end);
+      }
       putPod<int64_t>(os, buf->releaseCue);
       putPod<double>(os, buf->fileMidiNote);
       putPod<float>(os, buf->pcmScale);
@@ -2242,19 +2460,26 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 }
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
-                              LoadProgress* progress) const {
+                              LoadProgress* progress, std::string* why) const {
+  const auto passedOver = [why](std::string reason) {
+    if (why != nullptr) *why = std::move(reason);
+    return false;
+  };
   const std::string path = cachePath();
-  if (path.empty()) return false;
+  if (path.empty()) return passedOver("the cache is off");
   std::ifstream is(mp::pathOf(path), std::ios::binary);
-  if (!is) return false;
+  if (!is) return passedOver("there is no cache at " + path);
 
   char magic[4] = {};
   is.read(magic, 4);
-  if (!is || std::memcmp(magic, kCacheMagic, 4) != 0) return false;
+  if (!is || std::memcmp(magic, kCacheMagic, 4) != 0)
+    return passedOver(path + " is not a sample cache");
   uint32_t version = 0;
-  if (!getPod(is, version) || version != kCacheVersion) return false;
+  if (!getPod(is, version) || version != kCacheVersion)
+    return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
-  if (!getStr(is, got) || got != fingerprint) return false;
+  if (!getStr(is, got)) return passedOver(path + " is damaged");
+  if (got != fingerprint) return passedOver(path + " " + cacheDifference(got, fingerprint));
 
   // This cache is this load's, and it is the organ's resident audio written
   // out, so its size is what reading it back would cost. Past the memory
@@ -2263,7 +2488,8 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   const auto cacheBytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
   if (!sizeError && progress != nullptr &&
       !progress->charge(static_cast<int64_t>(cacheBytes)))
-    return false;
+    return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
+                      " MB, more than the memory ceiling allows");
 
   uint64_t count = 0;
   if (!getPod(is, count) || count > 4000000ull) return false;
@@ -2298,7 +2524,17 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     }
     if (!getPod(is, channels) ||
         !getPod(is, buf->sampleRate) || !getPod(is, buf->loopStart) ||
-        !getPod(is, buf->loopEnd) || !getPod(is, buf->releaseCue) ||
+        !getPod(is, buf->loopEnd))
+      return false;
+    uint32_t loopCount = 0;
+    if (!getPod(is, loopCount) || loopCount > 64) return false;
+    for (uint32_t k = 0; k < loopCount; ++k) {
+      SampleBuffer::LoopSpan loop{};
+      if (!getPod(is, loop.start) || !getPod(is, loop.end)) return false;
+      if (loop.start < 0 || loop.end <= loop.start || loop.end > buf->numFrames) return false;
+      buf->allLoops.push_back(loop);
+    }
+    if (!getPod(is, buf->releaseCue) ||
         !getPod(is, buf->fileMidiNote) || !getPod(is, buf->pcmScale) ||
         !getPod(is, width))
       return false;

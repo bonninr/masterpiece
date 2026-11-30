@@ -290,12 +290,20 @@ program closes. Switching a set writes the set being left.
 
 A right-click on **Set**, **GC**, a general, a divisional, a **0**, or any
 sequencer button opens a menu: the current mappings, **Learn** (for **Set**,
-**Learn: held while pressed** and **Learn: toggles**), **MIDI window...** and
+**Learn: while held** and **Learn: toggle**), **MIDI window...** and
 **Clear mapping**. Press the control on the console after **Learn**; a second
 right-click cancels. **Settings > MIDI...** has the buttons
 **Learn sequencer +** and **Learn sequencer -**. The mappings of the sequencer,
 generals, setter and the page and tuning buttons are kept for every organ in
 `midi/console.mpmidi`. See [MIDI and consoles](midi.md).
+
+### Names for generals
+
+A general's right-click menu also has **Name...**: a name shown on the piston in
+place of its number, such as Tutti, Plenum or a piece's Adagio. The number stays
+in the tooltip, **General 3: Tutti**. An empty name shows the number again. Names
+are kept in the combination set with its registrations, so a set made for a piece
+keeps its own names; the control API gives a named general as `3 Tutti`.
 
 ## Crescendo and swell boxes
 
@@ -345,6 +353,25 @@ than one thing.
   feeds and moves that one.
 
 The player's generals and the sequencer do not hold the crescendo.
+
+#### The player's crescendo
+
+An organ with no crescendo of its own, as every GrandOrgue set (GrandOrgue
+gives them its own), gets the player's: a **Crescendo** fader in a panel's
+**Expression** section, mapped to a pedal like a shoe, with 32 steps.
+
+- **What a step does:** it adds its stops to what the hands drew. Going back
+  retires only what the crescendo added; a stop drawn by hand stays.
+- **A step not set** adds what the nearest set step below it adds, so steps 1,
+  8, 16, 24 and 32 are enough to start.
+- **Setting a step:** move the pedal to the step, or use **<** and **>** on the
+  **Crescendo** row of the Combinations window, draw the stops, and press
+  **Set**. **Clear step** empties it.
+- **Ready-made...** on that row fills all 32 steps from the organ's stop names,
+  from PP to Tutti, a few stops a step, when no step is set yet.
+- **Kept** with the combination set in use. A GrandOrgue settings file brings
+  its crescendo's bank A; banks B to D are left out.
+- **The display** shows the step, as for an organ's own crescendo.
 
 ## Transposer, temperament and pitch
 
