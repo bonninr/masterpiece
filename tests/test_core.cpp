@@ -1180,6 +1180,64 @@ public:
 };
 
 #ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
+// The organ's own divisional holds a stop in through a momentary switch no
+// player reaches (Nowa Ruda: "Divisionals: 16" keeps "Bordun 16" drawn beside
+// its knob). General Cancel lets that switch go too.
+class GeneralCancelHeldSwitchTest final : public mp::test::Test {
+public:
+  GeneralCancelHeldSwitchTest()
+    : Test("functional.control.general-cancel-held-switch", Category::Functional) {}
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                               .getChildFile("mp-gc-held");
+    dir.getChildFile("OrganDefinitions").createDirectory();
+    const juce::File odf =
+        dir.getChildFile("OrganDefinitions").getChildFile("gc.Organ_Hauptwerk_xml");
+    odf.replaceWithText(
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>GC held</Identification_Name></_General></ObjectList>"
+        "<ObjectList ObjectType=\"Division\"><Division><DivisionID>1</DivisionID><Name>HW</Name></Division></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<Switch><SwitchID>16</SwitchID><Name>Bordun 16</Name><Latching>Y</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>21016</SwitchID><Name>Divisionals: 16</Name><Latching>N</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>23016</SwitchID><Name>Wykonawcze: 16</Name><Latching>Y</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>61</SwitchID><Name>Divisional HW: Piano</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\">"
+        "<SwitchLinkage><SourceSwitchID>16</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "<SwitchLinkage><SourceSwitchID>21016</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Stop\"><Stop><StopID>16</StopID><Name>Bordun 16</Name>"
+        "<DivisionID>1</DivisionID><ControllingSwitchID>23016</ControllingSwitchID></Stop></ObjectList>"
+        "<ObjectList ObjectType=\"Combination\"><Combination><CombinationID>61</CombinationID><Name>I P</Name>"
+        "<CombinationTypeCode>3</CombinationTypeCode><ActivatingSwitchID>61</ActivatingSwitchID>"
+        "<AllowsCapture>N</AllowsCapture></Combination></ObjectList>"
+        "<ObjectList ObjectType=\"CombinationElement\"><CombinationElement><CombinationElementID>6116</CombinationElementID>"
+        "<CombinationID>61</CombinationID><ControlledSwitchID>21016</ControlledSwitchID>"
+        "<InitialStoredStateIsEngaged>Y</InitialStoredStateIsEngaged></CombinationElement></ObjectList>"
+        "</Hauptwerk>");
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(odf);
+    const bool hadSettings = settings.existsAsFile();
+    MP_CHECK(proc.loadOrgan(odf, 0, /*graphicsOnly=*/true).ok, "the organ loads");
+    proc.setSwitchEngaged(61, true);
+    if (proc.switchEngaged(61)) proc.setSwitchEngaged(61, false);
+    MP_CHECK(proc.switchEngaged(21016) && proc.stopEngaged(16),
+             "the divisional draws Bordun 16 through its own switch");
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.switchEngaged(21016), "General Cancel lets the held switch go");
+    MP_CHECK(!proc.stopEngaged(16), "and Bordun 16 goes in");
+    if (!hadSettings) settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+#endif
+
+#ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
 // The Swell panel moves the control a player moves. On the custom-organ
 // template an enclosure's shutters (541) follow its pedal (210), which follows
 // the shoe drawn on the console (542); setting the shutters directly was
@@ -13174,6 +13232,7 @@ static MemoryLimitTest g_memoryLimit;
 static StartupSafetyTest g_startupSafety;
 static MidiQueueThreadsTest g_midiQueueThreads;
 static PlayerControlTest g_playerControl;
+static GeneralCancelHeldSwitchTest g_generalCancelHeldSwitch;
 static CoupledInputTest g_coupledInput;
 static CoupledReedsTest g_coupledReeds;
 static IrRateTest g_irRate;

@@ -7182,6 +7182,19 @@ void MasterpieceProcessor::pressGeneralCancel() {
   if (cancelResetsKeyboards_.load()) restoreRouting();
   playerScratch_.clear();
   player_.generalCancel(playerScratch_);
+  // The organ's own pistons can hold a stop in through a momentary switch no
+  // player control reaches: Nowa Ruda's divisionals engage "Divisionals: 16",
+  // which keeps "Bordun 16" drawn beside its knob. Such a switch lets go too.
+  for (const auto& [cid, combo] : model_.combinations) {
+    (void)cid;
+    if (combo.isCancel()) continue;
+    for (const auto& el : combo.elements) {
+      const auto sw = model_.switches.find(el.controlledSwitchId);
+      if (sw == model_.switches.end() || sw->second.latching || !switches_.engaged(sw->first)) continue;
+      if (sw->second.clickable || sw->second.accessibleForInput || sw->second.dispInstanceId != 0) continue;
+      playerScratch_.push_back({PlayerCombinations::ElementKind::Switch, sw->first, false});
+    }
+  }
   applyPlayerChanges();
   player_.unlight();
   // A quarter of a second lit, then dark again (#1058).
