@@ -5,7 +5,8 @@ pull requests are all welcome.
 
 ## Before you open a pull request
 
-- Branch from `main` and keep each pull request to one change.
+- Branch from `dev` and open the pull request into `dev`, code and manual alike.
+  Keep each pull request to one change.
 - Run the test suite (`mp_tests`); CI runs it on every supported platform.
 - Describe what the change does for a player, and how you tested it.
 

@@ -28,13 +28,33 @@ Questions, ideas, requests for support of a new feature and conversations about 
 
 ## Pull requests
 
-- Branch from `main`, and keep each pull request to one change.
+- Branch from `dev`, and open the pull request into `dev`. Keep each pull request to one change.
+- Update the manual pages of a change in the same pull request.
 - Run the test suite (`mp_tests`; see [Testing](testing.md)). CI runs it on every pull request on Windows, Linux x86-64, Linux arm64 and macOS (Apple silicon and Intel), and builds the 32-bit Raspberry Pi target, the Flatpak, iOS and Android.
 - Add or update a test for behaviour you change. A test that fails without your change documents the fault.
 - Describe in the pull request what the change does for a player, and how you tested it.
 - Run `python tools/i18n.py --check` when you add or change a string the program shows; see [Translating](#translating).
 
 A pull request that touches only `README.md`, `COPYING`, `LICENCE`, `.gitignore`, `screenshots/`, `site/`, `manual/`, `ATTRIBUTION.md` or `.github/workflows/pages.yml` starts no build.
+
+## Branches and releases
+
+| Branch | Holds | Published as |
+|---|---|---|
+| `dev` | Every change: code, manual, site and their pictures | The prerelease `<next>-dev`, after each build |
+| `main` | The latest release, with its manual and site | The project page and the manual |
+| `preview/<name>` | A test build for players | The prerelease `<next>-<name>` |
+
+A release, in order:
+
+1. Version commit on `dev`: `CMakeLists.txt`, the README's download links and install lines, the example version in [Installing](../guide/installing.md), and the Flatpak release entry.
+2. Pull request from `dev` into `main`, titled `Release <version>`, merged with a merge commit. The merge publishes the project page and the manual.
+3. Tag `v<version>` on that merge commit. The release workflow builds every platform, publishes the release and refreshes the download links of the project page.
+4. Prerelease name moved to the next version in `.github/workflows/dev-latest.yml` and `build.yml`, and the Preview section of `site/index.html`, in one pull request into `dev`.
+
+A tagged build is titled with the version from `CMakeLists.txt`, for example **Masterpiece 0.10.0**; every other build with its branch and commit, for example **Masterpiece dev 7f599**.
+
+Pictures for discussion posts go on `main` under `screenshots/`, so their addresses stay fixed. `main` is merged into `dev` after each such push and after a fix released from `main`.
 
 ## Licence of contributions
 
