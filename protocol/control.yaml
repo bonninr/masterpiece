@@ -95,7 +95,7 @@ types:
   - code: 10
     name: rank
     plural: ranks
-    doc: Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of General settings.
+    doc: Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of Organ settings.
     value: {min: -240, max: 120}
     access: set
     dump: values
@@ -240,7 +240,7 @@ properties:
   - {code: 15, name: control, kind: int, doc: Index into controls of the control that moves it, or -1}
   - {code: 16, name: rate, kind: int, doc: A tremulant's rate while it runs, in hundredths of a hertz}
   - {code: 17, name: depth, kind: int, doc: A tremulant's depth, in tenths of a percent}
-  - {code: 18, name: bus, kind: int, doc: The mixer bus a rank's main perspective plays through; routing is changed in the Mixer tab}
+  - {code: 18, name: bus, kind: int, doc: The mixer bus a rank's main perspective plays through; routing is changed in the Outputs tab of Organ settings}
   - {code: 19, name: to, kind: text, doc: The name of the output or speaker group a route plays through}
 
 # The program object's properties (type 0). `index` never changes.

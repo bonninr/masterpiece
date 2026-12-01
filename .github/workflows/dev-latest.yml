@@ -1,9 +1,9 @@
 name: dev-latest
 
 # The newest build of dev, at addresses that never change: each successful
-# build of dev replaces the files of the prerelease "0.10.0-dev", under the
+# build of dev replaces the files of the prerelease "0.11.0-dev", under the
 # same names every time, e.g.
-#   https://github.com/bonninr/masterpiece/releases/download/0.10.0-dev/masterpiece-0.10.0-dev-windows-setup.exe
+#   https://github.com/bonninr/masterpiece/releases/download/0.11.0-dev/masterpiece-0.11.0-dev-windows-setup.exe
 # Testers download without signing in, and the links outlive the build's
 # three-day artifacts. A build of dev is profile-guided and waits for the
 # rest of a series of merges first (build.yml), so the release carries the
@@ -38,7 +38,7 @@ jobs:
       contents: write
       actions: read
     env:
-      TAG: 0.10.0-dev
+      TAG: 0.11.0-dev
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -84,15 +84,15 @@ jobs:
           RUN: ${{ github.event.workflow_run.html_url }}
         run: |
           short=${SHA:0:7}
-          notes="The newest build of dev, the work toward 0.10.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
+          notes="The newest build of dev, the work toward 0.11.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
           # The tag follows dev; a tag outside v* starts no release.
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$SHA" -F force=true ||
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
-            gh release edit "$TAG" --title "0.10.0-dev build $short" --notes "$notes" --prerelease --latest=false
+            gh release edit "$TAG" --title "0.11.0-dev build $short" --notes "$notes" --prerelease --latest=false
           else
-            gh release create "$TAG" dist/* --title "0.10.0-dev build $short" --notes "$notes" \
+            gh release create "$TAG" dist/* --title "0.11.0-dev build $short" --notes "$notes" \
               --prerelease --latest=false --verify-tag
           fi
           # A file the new build no longer makes goes, so nothing stale is offered.
