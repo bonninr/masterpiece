@@ -3046,6 +3046,10 @@ private:
   // Stop -> the drawn knob that stands for it, for sets whose Stop points at
   // a switch nothing draws and no linkage drives.
   std::unordered_map<Id, Id> stopKnob_;
+  // Registration stops that share one knob with others (Alessandria's
+  // GrandOrgue twins: a rank and its tremmed copy, one sounding at a time):
+  // stop -> the other stops on its knob. Filled with the player's elements.
+  std::unordered_map<Id, std::vector<Id>> knobTwins_;
   // The reverse, drawn switch -> the stops it stands for. Clicking a knob
   // moves that switch; the stops follow through the wiring — except on sets
   // (Friesach) whose knobs are a separate chain with no linkage into the
