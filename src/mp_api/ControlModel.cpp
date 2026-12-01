@@ -26,6 +26,14 @@ std::vector<int64_t> sortedIds(const Map& m) {
 
 juce::String text(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
 
+// An output as the mixer names it: the player's name, or "Output" and its
+// number, as the Outputs tab shows it.
+juce::String outputName(const MasterpieceProcessor& proc, int denseIndex) {
+  const BusId id = proc.mixBusAt(denseIndex);
+  if (const MixerBus* b = proc.mixer().bus(id); b != nullptr && !b->name.empty()) return text(b->name);
+  return "Output " + juce::String(id.value);
+}
+
 // A name as a player reads it: sets mark a helper with "__" and often a short
 // tag after it ("__Img_14. GO  Principale 8"); both go, and doubled spaces.
 std::string readable(const std::string& raw) {
@@ -56,6 +64,21 @@ bool ControlModel::ensure(Error& error) {
   if (builtFor_ != proc_.organLoads()) rebuild();
   error = Error::None;
   return true;
+}
+
+// The organs are the player's favourites, not the loaded organ's: there with
+// no organ loaded and while one loads.
+bool ControlModel::ensureFor(Type type, Error& error) {
+  if (type == Type::Organ) {
+    error = Error::None;
+    return true;
+  }
+  return ensure(error);
+}
+
+juce::File ControlModel::organFile(int index) const {
+  const auto& f = proc_.favourites().organs.at(index + 1);
+  return f.empty() ? juce::File() : juce::File(text(f.target));
 }
 
 void ControlModel::rebuild() {
@@ -185,7 +208,10 @@ void ControlModel::rebuild() {
       const Stop& stop = m.stops.at(static_cast<Id>(it->second));
       e.division = divisionIndex(static_cast<int64_t>(stop.divisionId));
       e.available = !proc_.stopLocked(stop.stopId);
-      if (e.name.empty()) e.name = stop.name;
+      // A stop's switch is named as the stop, as the stop list names it: the
+      // switch's own name can be an internal one, as Friesach's
+      // "DelayedStop: 12" for its Principal 8'.
+      if (!stop.name.empty()) e.name = readable(stop.name);
     }
     switchIndex_[id] = static_cast<int>(switches_.size());
     switches_.push_back(std::move(e));
@@ -214,7 +240,7 @@ void ControlModel::rebuild() {
   }
   for (int64_t id : sortedIds(m.enclosures)) {
     const Enclosure& e = m.enclosures.at(static_cast<Id>(id));
-    enclosures_.push_back({id, static_cast<int64_t>(e.continuousControlId), readable(e.name)});
+    enclosures_.push_back({id, static_cast<int64_t>(proc_.playerControlFor(e.continuousControlId)), readable(e.name)});
   }
   for (int64_t id : sortedIds(m.tremulants)) {
     const Tremulant& t = m.tremulants.at(static_cast<Id>(id));
@@ -241,7 +267,7 @@ int ControlModel::divisionIndex(int64_t divisionId) const {
 
 int ControlModel::count(Type type) {
   Error e;
-  if (!ensure(e)) return 0;
+  if (!ensureFor(type, e)) return 0;
   switch (type) {
     case Type::Program: return kProgramCount;
     case Type::Switch: return static_cast<int>(switches_.size());
@@ -266,6 +292,9 @@ int ControlModel::count(Type type) {
     case Type::Width: return static_cast<int>(ranks_.size() + divisions_.size());
     case Type::Pair: return juce::jmin(proc_.mixBusCount(), LiveLevels::kMaxPairs);
     case Type::Ranklevel: return static_cast<int>(ranks_.size());
+    case Type::Mute:
+    case Type::Solo: return stripCount();
+    case Type::Organ: return kFavouriteSlots;
   }
   return 0;
 }
@@ -314,21 +343,38 @@ int ControlModel::valueOf(Type type, int index) {
     case Type::Division:
       return proc_.liveDivisionLevel(proc_.liveDivisionIndexOf(static_cast<Id>(divisions_[static_cast<size_t>(index)].id)));
     case Type::Pair: return proc_.livePairLevel(index);
+    case Type::Mute:
+    case Type::Solo: {
+      const StripRef s = stripAt(index);
+      const auto strip = static_cast<LiveLevels::Strip>(s.strip);
+      return (type == Type::Mute ? proc_.liveMuted(strip, s.index) : proc_.liveSoloed(strip, s.index)) ? 1 : 0;
+    }
     case Type::Ranklevel:
       return proc_.liveRankLevel(proc_.liveRankIndexOf(static_cast<Id>(ranks_[static_cast<size_t>(index)].id)));
     case Type::Route: {
-      // The pair as the Mixer tab lists them, from 1.
+      // The outputs as the mixer lists them, from 1, then the speaker groups.
+      // A rank with no route of its own plays where the default sends it.
       const RankRouting r = proc_.mixer().routingFor(static_cast<Id>(ranks_[static_cast<size_t>(index)].id));
       const auto& dest = r.perspectives[0].dest;
-      if (std::holds_alternative<BusId>(dest))
+      if (std::holds_alternative<BusId>(dest)) {
         for (int i = 0; i < proc_.mixBusCount(); ++i)
           if (proc_.mixBusAt(i) == std::get<BusId>(dest)) return i + 1;
+      } else {
+        const auto& groups = proc_.mixer().groups;
+        for (size_t g = 0; g < groups.size(); ++g)
+          if (groups[g].groupId == std::get<int>(dest)) return proc_.mixBusCount() + static_cast<int>(g) + 1;
+      }
       return 1;
     }
     case Type::Windchest: {
       const auto id = static_cast<Id>(windchests_[static_cast<size_t>(index)].id);
       const double nominal = proc_.wind().nominalFor(id);
       return nominal > 0.0 ? juce::roundToInt(proc_.wind().pressureFor(id) / nominal * 1000.0) : 1000;
+    }
+    case Type::Organ: {
+      // The loaded organ, by the path its favourite holds; not while another loads.
+      const juce::File f = organFile(index);
+      return f != juce::File() && !proc_.organLoading() && f == proc_.loadedOrganFile() ? 1 : 0;
     }
     default:
       return 0;
@@ -424,7 +470,12 @@ juce::var ControlModel::object(Type type, int index) {
       break;
     }
     case Type::General: {
-      o->setProperty("name", juce::String(index + 1));
+      // The number, then the player's name for it when there is one:
+      // "3 Tutti". A client reading the number keeps it first.
+      {
+        const juce::String own(juce::CharPointer_UTF8(proc_.playerCombinations().generalName(index + 1).c_str()));
+        o->setProperty("name", own.isEmpty() ? juce::String(index + 1) : juce::String(index + 1) + " " + own);
+      }
       o->setProperty("set", proc_.playerCombinations().generalSet(index + 1));
       std::vector<PlayerCombinations::Change> changes;
       proc_.playerCombinations().recallGeneral(index + 1, changes);
@@ -492,7 +543,19 @@ juce::var ControlModel::object(Type type, int index) {
       o->setProperty("depth", t.depth);
       break;
     }
-    case Type::Route:
+    case Type::Route: {
+      o->setProperty("name", text(ranks_[static_cast<size_t>(index)].name));
+      o->setProperty("rank", index);
+      // Where it plays, by the name the mixer gives it.
+      const int to = valueOf(Type::Route, index);
+      const int outputs = proc_.mixBusCount();
+      const auto& groups = proc_.mixer().groups;
+      if (to <= outputs)
+        o->setProperty("to", outputName(proc_, to - 1));
+      else if (static_cast<size_t>(to - outputs - 1) < groups.size())
+        o->setProperty("to", "Speaker group " + juce::String(groups[static_cast<size_t>(to - outputs - 1)].groupId));
+      break;
+    }
     case Type::Ranklevel:
       o->setProperty("name", text(ranks_[static_cast<size_t>(index)].name));
       o->setProperty("rank", index);
@@ -511,8 +574,28 @@ juce::var ControlModel::object(Type type, int index) {
       }
       break;
     case Type::Pair:
-      o->setProperty("name", "Pair " + juce::String(index + 1));
+      o->setProperty("name", outputName(proc_, index));
       break;
+    case Type::Mute:
+    case Type::Solo: {
+      const int ranks = static_cast<int>(ranks_.size());
+      const int divisions = static_cast<int>(divisions_.size());
+      const int groups = proc_.liveGroupCount();
+      if (index < ranks) {
+        o->setProperty("name", text(ranks_[static_cast<size_t>(index)].name));
+        o->setProperty("rank", index);
+      } else if (index < ranks + divisions) {
+        o->setProperty("name", text(divisions_[static_cast<size_t>(index - ranks)].name));
+        o->setProperty("division", index - ranks);
+      } else if (const int g = index - ranks - divisions; g < groups) {
+        const auto& names = proc_.liveGroupNames();
+        o->setProperty("name", static_cast<size_t>(g) < names.size() ? text(names[static_cast<size_t>(g)])
+                                                                      : "Group " + juce::String(g + 1));
+      } else {
+        o->setProperty("name", outputName(proc_, index - ranks - divisions - groups));
+      }
+      break;
+    }
     case Type::Windchest:
       o->setProperty("name", text(windchests_[static_cast<size_t>(index)].name));
       o->setProperty("odfId", static_cast<juce::int64>(windchests_[static_cast<size_t>(index)].id));
@@ -524,6 +607,10 @@ juce::var ControlModel::object(Type type, int index) {
                                  juce::String(note / 12 - 1));
       break;
     }
+    case Type::Organ:
+      // The name the player gave it; its path stays on this computer.
+      o->setProperty("name", text(proc_.favourites().organs.at(index + 1).name));
+      break;
     case Type::Program:
       break;
   }
@@ -552,11 +639,12 @@ juce::var ControlModel::holds(const std::vector<PlayerCombinations::Change>& cha
 bool ControlModel::consoleObject(Type type, int index) const {
   if (type == Type::Switch) return switches_[static_cast<size_t>(index)].console;
   if (type == Type::Control) return controls_[static_cast<size_t>(index)].console;
+  if (type == Type::Organ) return !proc_.favourites().organs.at(index + 1).empty();
   return true;
 }
 
 juce::var ControlModel::list(Type type, Error& error, bool all) {
-  if (!ensure(error)) return {};
+  if (!ensureFor(type, error)) return {};
   if (type == Type::Program) return program();
   auto* o = new juce::DynamicObject();
   juce::var v(o);
@@ -574,7 +662,7 @@ juce::var ControlModel::list(Type type, Error& error, bool all) {
 }
 
 juce::var ControlModel::describe(Type type, int index, Error& error) {
-  if (!ensure(error)) return {};
+  if (!ensureFor(type, error)) return {};
   if (index < 0 || index >= count(type)) {
     error = Error::OutOfRange;
     return {};
@@ -583,7 +671,7 @@ juce::var ControlModel::describe(Type type, int index, Error& error) {
 }
 
 bool ControlModel::get(Type type, int index, int& value, Error& error) {
-  if (!ensure(error)) return false;
+  if (!ensureFor(type, error)) return false;
   const TypeInfo* info = typeInfo(type);
   if (info == nullptr || (type != Type::Program && !info->hasValue)) {
     error = Error::UnknownType;
@@ -598,7 +686,7 @@ bool ControlModel::get(Type type, int index, int& value, Error& error) {
 }
 
 juce::var ControlModel::dump(Type type, Error& error) {
-  if (!ensure(error)) return {};
+  if (!ensureFor(type, error)) return {};
   const TypeInfo* info = typeInfo(type);
   if (info == nullptr || !info->hasValue) {
     error = Error::UnknownType;
@@ -645,17 +733,19 @@ Error ControlModel::set(Type type, int index, int& value) {
     proc_.setControlValue(static_cast<Id>(controls_[static_cast<size_t>(index)].id), value);
   } else if (type == Type::Rank) {
     if (value < info->min || value > info->max) return Error::BadValue;
-    // As the Voicing tab does: heard from the next note.
+    // As the Voicing tab does: heard at once, on the notes sounding too.
     const auto id = static_cast<Id>(ranks_[static_cast<size_t>(index)].id);
     PipeVoicing pv = proc_.voicing().live().rank(id);
     pv.gainDb = static_cast<float>(value) / 10.0f;
     proc_.voicing().live().setRank(id, pv);
+    proc_.voicingChanged();
   } else if (type == Type::Pipe) {
     if (value < info->min || value > info->max) return Error::BadValue;
     const auto id = static_cast<Id>(pipes_[static_cast<size_t>(index)].id);
     PipeVoicing pv = proc_.voicing().live().pipe(id);
     pv.gainDb = static_cast<float>(value) / 10.0f;
     proc_.voicing().live().setPipe(id, pv);
+    proc_.voicingChanged();
   } else if (type == Type::Brightness || type == Type::Bass) {
     // As the Voicing tab does: heard at once.
     if (value < info->min || value > info->max) return Error::BadValue;
@@ -680,16 +770,28 @@ Error ControlModel::set(Type type, int index, int& value) {
     else
       proc_.setLiveRankLevel(proc_.liveRankIndexOf(static_cast<Id>(ranks_[static_cast<size_t>(index)].id)),
                              value);
+  } else if (type == Type::Mute || type == Type::Solo) {
+    // As the Mixer tab's buttons: heard at once, the faders untouched.
+    const StripRef s = stripAt(index);
+    const auto strip = static_cast<LiveLevels::Strip>(s.strip);
+    const bool now = type == Type::Mute ? proc_.liveMuted(strip, s.index) : proc_.liveSoloed(strip, s.index);
+    if (value == 2) value = now ? 0 : 1;
+    if (value < 0 || value > 1) return Error::BadValue;
+    if (type == Type::Mute) proc_.setLiveMuted(strip, s.index, value == 1);
+    else proc_.setLiveSoloed(strip, s.index, value == 1);
   } else if (type == Type::Route) {
-    // As the Mixer tab does: the rank's main perspective to that pair, heard
-    // from the next note.
-    // Its other perspectives stay where they were.
-    if (value < 1 || value > proc_.mixBusCount()) return Error::BadValue;
+    // As Rank routing does: the rank's main perspective to that output or
+    // speaker group, heard from the next note. Its other perspectives stay
+    // where they were. Through the processor, which holds the audio thread
+    // off the routes while they change and places the rank in its group.
+    const int outputs = proc_.mixBusCount();
+    const auto& groups = proc_.mixer().groups;
+    if (value < 1 || value > outputs + static_cast<int>(groups.size())) return Error::BadValue;
     const auto id = static_cast<Id>(ranks_[static_cast<size_t>(index)].id);
-    RankRouting r = proc_.mixer().routingFor(id);
-    r.rankId = id;
-    r.perspectives[0].dest = proc_.mixBusAt(value - 1);
-    proc_.mixer().rankRoutings[id] = r;
+    const std::variant<BusId, int> dest =
+        value <= outputs ? std::variant<BusId, int>(proc_.mixBusAt(value - 1))
+                         : std::variant<BusId, int>(groups[static_cast<size_t>(value - outputs - 1)].groupId);
+    proc_.setRankRoutes({{id, dest}});
     proc_.markSettingsDirty();
   } else if (type == Type::Tremulant) {
     if (value < 0 || value > 1) return Error::BadValue;
@@ -731,9 +833,16 @@ Error ControlModel::press(Type type, int index) {
       proc_.setTemperament(temperaments_[static_cast<size_t>(index)]);
       return Error::None;
     case Type::Switch: {
-      // A piston's switch, or a drawstop toggled.
+      // A drawstop toggled, or a momentary switch pressed and let go at once,
+      // as the console's buttons do: a piston left engaged would hold its
+      // noise pallet open (#776).
       const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
-      proc_.setSwitchEngaged(id, switches_[static_cast<size_t>(index)].latching ? !proc_.switchEngaged(id) : true);
+      if (switches_[static_cast<size_t>(index)].latching) {
+        proc_.setSwitchEngaged(id, !proc_.switchEngaged(id));
+      } else {
+        proc_.setSwitchEngaged(id, true);
+        proc_.setSwitchEngaged(id, false);
+      }
       return Error::None;
     }
     case Type::Command:
@@ -752,6 +861,15 @@ Error ControlModel::press(Type type, int index) {
         case Command::ScorePageBack: proc_.turnScorePage(false); break;
       }
       return Error::None;
+    case Type::Organ: {
+      // As the Open window: a set on a drive not plugged in opens its kept copy.
+      const juce::File f = organFile(index);
+      if (f == juce::File() || (!f.existsAsFile() && !MasterpieceProcessor::portableCopyFor(f).existsAsFile()))
+        return Error::NoOrgan;
+      if (!proc_.onLoadOrganRequest) return Error::NotAllowed;
+      proc_.onLoadOrganRequest(f);
+      return Error::None;
+    }
     default:
       return Error::ReadOnly;
   }
@@ -804,6 +922,15 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
     }
     case ProgramProp::Polyphony: proc_.setPolyphonyLimit(value); break;
     case ProgramProp::RealtimeThreads: proc_.setRealtimeThreads(value == 1); break;
+    // The recorders from a remote (#1081): no file dialog, a dated file.
+    case ProgramProp::MidiRecorder:
+      if ((value == 1) != proc_.recorder().isRecording())
+        proc_.pressRecorderButton(true, MasterpieceProcessor::recordingsFolder());
+      break;
+    case ProgramProp::AudioRecorder:
+      if (value == 0) proc_.audioRecorder().stop();
+      else if (proc_.startAudioRecording() == juce::File()) return Error::Busy;
+      break;
     case ProgramProp::Metronome: proc_.metronome().setEnabled(value == 1); break;
     case ProgramProp::MetronomeTempo: proc_.metronome().setTempo(value); break;
     case ProgramProp::RoomOn: proc_.convolver().setEnabled(value == 1); break;
@@ -842,6 +969,27 @@ void ControlModel::setEqVoicing(int index, const PipeVoicing& pv) {
     v.setRank(static_cast<Id>(ranks_[static_cast<size_t>(index)].id), pv);
   else
     v.setDivision(static_cast<Id>(divisions_[static_cast<size_t>(index) - ranks_.size()].id), pv);
+}
+
+int ControlModel::stripCount() {
+  return static_cast<int>(ranks_.size() + divisions_.size()) + proc_.liveGroupCount() +
+         juce::jmin(proc_.mixBusCount(), LiveLevels::kMaxPairs);
+}
+
+ControlModel::StripRef ControlModel::stripAt(int index) {
+  const int ranks = static_cast<int>(ranks_.size());
+  const int divisions = static_cast<int>(divisions_.size());
+  const int groups = proc_.liveGroupCount();
+  if (index < ranks)
+    return {static_cast<int>(LiveLevels::Strip::Rank),
+            proc_.liveRankIndexOf(static_cast<Id>(ranks_[static_cast<size_t>(index)].id))};
+  index -= ranks;
+  if (index < divisions)
+    return {static_cast<int>(LiveLevels::Strip::Division),
+            proc_.liveDivisionIndexOf(static_cast<Id>(divisions_[static_cast<size_t>(index)].id))};
+  index -= divisions;
+  if (index < groups) return {static_cast<int>(LiveLevels::Strip::Group), index};
+  return {static_cast<int>(LiveLevels::Strip::Pair), index - groups};
 }
 
 juce::var ControlModel::identity() {

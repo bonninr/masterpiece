@@ -71,11 +71,7 @@ public:
   using ProgressFn = std::function<void(float, const std::string&)>;
 
   struct Options {
-    bool buildAltLayouts = true;      // max layout 3 else 0 (OdfEdit flag)
-    bool pitchFromMetadata = true;
-    bool pitchFromFilename = true;    // 036-C.wav style
     bool includeKeyNoises = true;
-    bool includeUnusedRanks = false;
     std::string organRootDir;         // for Sample file existence checks
     // Stop after _General. Enough to find out which organ this is — its name
     // and its UniqueOrganID — without parsing a 60 000-row Sample table to do
@@ -84,6 +80,12 @@ public:
     // Fill OdfDiagnostics::unreadFields. Off for an ordinary load: it walks
     // the whole definition a second time.
     bool reportUnreadFields = false;
+    // A GrandOrgue set's own tremulant moves the level only, and its swell
+    // box the level only. A player can ask for more, per organ (#833):
+    // a pitch swing in step with each pipe's level swing, and the format's
+    // default shade filter on every box.
+    bool grandOrgueTremulantPitch = false;
+    bool grandOrgueSwellFilter = false;
   };
 
   // Detect by header/extension: full vs CODM vs SQLite-exported XML.

@@ -64,6 +64,14 @@ public:
   // A brightness or bass index: the rank's voicing, or the division's.
   PipeVoicing eqVoicing(int index);
   void setEqVoicing(int index, const PipeVoicing& pv);
+  // A mute or solo index: the strip's kind (LiveLevels::Strip, as an int)
+  // and its index among the live levels; ranks, divisions, groups, pairs.
+  struct StripRef {
+    int strip = 0;
+    int index = -1;
+  };
+  StripRef stripAt(int index);
+  int stripCount();
 
 private:
   struct SwitchEntry {
@@ -88,6 +96,10 @@ private:
   Error quitOrPowerOff(bool powerOff);
   // Builds the lists for the organ now loaded; nothing while one loads.
   bool ensure(Error& error);
+  // ensure(), except for the types that do not depend on the organ loaded.
+  bool ensureFor(Type type, Error& error);
+  // A favourite organ's file, or none for an empty slot.
+  juce::File organFile(int index) const;
   void rebuild();
   int divisionIndex(int64_t divisionId) const;
   juce::var object(Type type, int index);

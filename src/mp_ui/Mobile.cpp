@@ -6,6 +6,7 @@
 #include "Mobile.h"
 
 #include <algorithm>
+#include <atomic>
 
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/DataFolder.h"
@@ -29,29 +30,69 @@ juce::Component::SafePointer<juce::Component>& hostPointer() {
   return host;
 }
 
-// JUCE's default look, kept, with what a finger needs instead of a mouse.
+// JUCE's default look, kept, with what a finger needs instead of a mouse on
+// a phone or a tablet, and on every system a list that a click outside
+// closes without doing anything else (#1247).
 class TouchLook : public juce::LookAndFeel_V4 {
 public:
+  juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
+    return closingClickStays(juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label));
+  }
   void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator,
                                  int standardMenuItemHeight, int& idealWidth,
                                  int& idealHeight) override {
     juce::LookAndFeel_V4::getIdealPopupMenuItemSize(text, isSeparator, standardMenuItemHeight,
                                                     idealWidth, idealHeight);
-    if (!isSeparator) {
+    if (kMobile && !isSeparator) {
       idealHeight = juce::jmax(idealHeight, kTouchTitleBar);
       idealWidth += 32;
     }
   }
   juce::Font getPopupMenuFont() override {
-    return juce::LookAndFeel_V4::getPopupMenuFont().withHeight(20.0f);
+    return kMobile ? juce::LookAndFeel_V4::getPopupMenuFont().withHeight(20.0f)
+                   : juce::LookAndFeel_V4::getPopupMenuFont();
+  }
+  // A toggle in a radio group (one choice of several, as the display mode)
+  // draws a round mark with a dot; a plain toggle keeps the square tick box.
+  void drawTickBox(juce::Graphics& g, juce::Component& component, float x, float y, float w, float h,
+                   bool ticked, bool isEnabled, bool highlighted, bool down) override {
+    auto* toggle = dynamic_cast<juce::Button*>(&component);
+    if (toggle == nullptr || toggle->getRadioGroupId() == 0) {
+      juce::LookAndFeel_V4::drawTickBox(g, component, x, y, w, h, ticked, isEnabled, highlighted, down);
+      return;
+    }
+    const juce::Rectangle<float> ring(x, y, w, h);
+    g.setColour(component.findColour(juce::ToggleButton::tickDisabledColourId));
+    g.drawEllipse(ring.reduced(0.5f), 1.0f);
+    if (ticked) {
+      g.setColour(component.findColour(juce::ToggleButton::tickColourId));
+      g.fillEllipse(ring.reduced(w * 0.28f));
+    }
   }
 };
 
 std::unique_ptr<TouchLook> touchLook;
 }  // namespace
 
+juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o) {
+  auto area = o.getTargetScreenArea();
+  if (area.isEmpty()) area = juce::Rectangle<int>(juce::Desktop::getMousePosition(), juce::Desktop::getMousePosition());
+  juce::Component* under = o.getTargetComponent();
+  if (under == nullptr) under = juce::Desktop::getInstance().findComponentAt(area.getCentre());
+  if (under == nullptr) return o;
+  auto* top = under->getTopLevelComponent();
+  if (top == nullptr || top == o.getTargetComponent()) return o;
+  return o.withTargetComponent(top).withTargetScreenArea(area);
+}
+
+void showMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& o, std::function<void(int)> done) {
+  menu.showMenuAsync(closingClickStays(o), std::move(done));
+}
+
 void installTouchLook() {
-  if (!kMobile || touchLook != nullptr) return;
+  // On every system: the lists' click outside (#1247); the finger's sizes
+  // only on phones and tablets.
+  if (touchLook != nullptr) return;
   touchLook = std::make_unique<TouchLook>();
   juce::LookAndFeel::setDefaultLookAndFeel(touchLook.get());
 }
@@ -65,7 +106,7 @@ void removeTouchLook() {
 bool isMobilePackage(const juce::String& fileName) {
   if (!kMobile) return true;
   const auto n = fileName.toLowerCase();
-  return n.endsWith(".rar") || n.endsWith(".orgue");
+  return n.endsWith(".rar") || n.endsWith(".orgue") || n.endsWith("_hauptwerk_rar");
 }
 
 juce::File importedOrgansFolder() {
@@ -108,7 +149,14 @@ public:
     partial.deleteFile();
     {
       juce::FileOutputStream out(partial);
-      if (!out.openedOk()) { failure_ = TRANS("There is no room to copy it."); return; }
+      if (!out.openedOk()) {
+        // Space is the cause only when the volume lacks it; otherwise the
+        // folder refuses the file (its owner or its permissions).
+        failure_ = (size > 0 && folder.getBytesFreeOnVolume() < size)
+                       ? TRANS("There is no room to copy it.")
+                       : TRANS("Masterpiece cannot write to its organ folder.");
+        return;
+      }
       juce::HeapBlock<char> buffer(1 << 20);
       juce::int64 copied = 0;
       for (;;) {
@@ -349,6 +397,23 @@ void importDocument(const juce::URL& document, std::function<void(juce::File)> d
   (new ImportThread(document, std::move(done)))->launchThread();
 }
 
+namespace {
+std::atomic<bool> g_rememberWindowPlaces{true};
+}
+
+bool rememberWindowPlaces() { return g_rememberWindowPlaces.load(std::memory_order_relaxed); }
+void setRememberWindowPlaces(bool on) { g_rememberWindowPlaces.store(on, std::memory_order_relaxed); }
+
+void showInPlace(juce::TopLevelWindow& window) {
+#if JUCE_LINUX || JUCE_BSD
+  if (window.isOnDesktop() && !window.isVisible()) {
+    window.removeFromDesktop();
+    window.addToDesktop();
+  }
+#endif
+  window.setVisible(true);
+}
+
 bool touchInput() {
   static const bool on =
       kMobile || juce::SystemStats::getEnvironmentVariable("MASTERPIECE_TOUCH", "0") == "1";
@@ -474,8 +539,9 @@ void showFloating(juce::DocumentWindow& window, bool show, bool onTop) {
 }
 
 namespace {
-// The size each kind of dialog was last left at (#153), one "kind=w h" line
-// each, beside the main window's own place.
+// The size and place each kind of dialog was last left at (#153, #637), one
+// "kind=w h x y" line each, beside the main window's own place. A line from
+// before places were kept has the size only.
 juce::File dialogSizesFile() {
   return mp::dataFolder()
       .getChildFile("dialogs.txt");
@@ -487,41 +553,71 @@ juce::String dialogKind(const juce::String& title) {
   return title.contains(" - ") ? title.fromLastOccurrenceOf(" - ", false, false) : title;
 }
 
-juce::Rectangle<int> savedDialogSize(const juce::String& kind) {
+// The bounds a kind of dialog was last left at; `placed` says whether the
+// line had its place.
+juce::Rectangle<int> savedDialogBounds(const juce::String& kind, bool& placed) {
+  placed = false;
   juce::StringArray lines;
   lines.addLines(dialogSizesFile().loadFileAsString());
   for (const auto& line : lines)
     if (line.upToFirstOccurrenceOf("=", false, false) == kind) {
-      const auto wh = juce::StringArray::fromTokens(line.fromFirstOccurrenceOf("=", false, false), " ", "");
-      if (wh.size() == 2) return {wh[0].getIntValue(), wh[1].getIntValue()};
+      const auto v = juce::StringArray::fromTokens(line.fromFirstOccurrenceOf("=", false, false), " ", "");
+      if (v.size() == 4) {
+        placed = true;
+        return {v[2].getIntValue(), v[3].getIntValue(), v[0].getIntValue(), v[1].getIntValue()};
+      }
+      if (v.size() == 2) return {v[0].getIntValue(), v[1].getIntValue()};
     }
   return {};
 }
 
-void saveDialogSize(const juce::String& kind, int w, int h) {
+void saveDialogBounds(const juce::String& kind, juce::Rectangle<int> b) {
   juce::StringArray lines;
   lines.addLines(dialogSizesFile().loadFileAsString());
   lines.removeEmptyStrings();
   for (int i = lines.size(); --i >= 0;)
     if (lines[i].upToFirstOccurrenceOf("=", false, false) == kind) lines.remove(i);
-  lines.add(kind + "=" + juce::String(w) + " " + juce::String(h));
+  lines.add(kind + "=" + juce::String(b.getWidth()) + " " + juce::String(b.getHeight()) + " " +
+            juce::String(b.getX()) + " " + juce::String(b.getY()));
   dialogSizesFile().getParentDirectory().createDirectory();
   mp::writeTextFile(dialogSizesFile(), lines.joinIntoString("\n") + "\n");
 }
 
-// Writes the dialog's size down as it closes. Owned by nobody but itself: it
-// goes with the dialog.
+// Writes the dialog's size and place down as it closes. Owned by nobody but
+// itself: it goes with the dialog.
 class SizeKeeper : public juce::ComponentListener {
 public:
   explicit SizeKeeper(juce::String kind) : kind_(std::move(kind)) {}
   void componentBeingDeleted(juce::Component& c) override {
-    if (c.getWidth() > 0 && c.getHeight() > 0) saveDialogSize(kind_, c.getWidth(), c.getHeight());
+    if (c.getWidth() > 0 && c.getHeight() > 0) saveDialogBounds(kind_, c.getBounds());
     c.removeComponentListener(this);
     delete this;
   }
 
 private:
   juce::String kind_;
+};
+
+// Marks a dialog shown without a modal state (closeModelessDialogs).
+const juce::Identifier kModeless{"mpModeless"};
+
+// A dialog shown without a modal state: its close button only hides it, so
+// it is deleted once hidden, after the click that closed it has finished.
+// Owned by nobody but itself: it goes with the dialog.
+class DeleteWhenHidden : public juce::ComponentListener {
+public:
+  explicit DeleteWhenHidden(juce::Component& dialog) { dialog.addComponentListener(this); }
+  void componentVisibilityChanged(juce::Component& c) override {
+    if (c.isVisible() || !c.isOnDesktop()) return;
+    juce::Component::SafePointer<juce::Component> safe(&c);
+    juce::MessageManager::callAsync([safe] {
+      if (auto* dialog = safe.getComponent(); dialog != nullptr && !dialog->isVisible()) delete dialog;
+    });
+  }
+  void componentBeingDeleted(juce::Component& c) override {
+    c.removeComponentListener(this);
+    delete this;
+  }
 };
 
 // JUCE makes a new dialog always on top whenever another of the program's
@@ -584,12 +680,83 @@ void giveOwnTooltips(juce::Component& content) {
   if (!content.getProperties().contains(kOwnTooltips)) new DialogTooltips(content);
 }
 
-juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options) {
+namespace {
+juce::Component::SafePointer<juce::Component>& centrePointer() {
+  static juce::Component::SafePointer<juce::Component> centre;
+  return centre;
+}
+}  // namespace
+
+void setDialogCentre(juce::Component* main) { centrePointer() = main; }
+juce::Component* dialogCentre() { return centrePointer().getComponent(); }
+
+juce::Component* dialogCentreFor(const juce::TopLevelWindow* active) {
+  return active == nullptr || active->isAlwaysOnTop() ? dialogCentre() : nullptr;
+}
+
+juce::Rectangle<int> reopenedDialogSize(juce::Rectangle<int> saved, juce::Rectangle<int> own,
+                                        juce::Rectangle<int> screen) {
+  // Never smaller than the dialog's own size: the MIDI windows share one
+  // remembered size, and a manual's narrower window left a drawstop's rows
+  // without their Listen and X buttons (#565).
+  int w = juce::jmax(saved.getWidth(), own.getWidth());
+  int h = juce::jmax(saved.getHeight(), own.getHeight());
+  if (!screen.isEmpty()) {
+    w = juce::jmin(w, screen.getWidth());
+    h = juce::jmin(h, screen.getHeight());
+  }
+  return {w, h};
+}
+
+bool dialogPlaceUsable(juce::Rectangle<int> place, const juce::Array<juce::Rectangle<int>>& screens) {
+  if (place.isEmpty()) return false;
+  // The strip along the top, where the title bar is grabbed to move it: a
+  // stretch of it on the screen, at its full height.
+  const auto top = place.withHeight(juce::jmin(32, place.getHeight()));
+  for (const auto& screen : screens) {
+    const auto grab = screen.getIntersection(top);
+    if (grab.getHeight() < top.getHeight() || grab.getWidth() < juce::jmin(120, top.getWidth())) continue;
+    const auto shown = screen.getIntersection(place);
+    if (2 * static_cast<juce::int64>(shown.getWidth()) * shown.getHeight() >=
+        static_cast<juce::int64>(place.getWidth()) * place.getHeight())
+      return true;
+  }
+  return false;
+}
+
+juce::Rectangle<int> keptOnScreen(juce::Rectangle<int> place, const juce::Array<juce::Rectangle<int>>& screens) {
+  const juce::Rectangle<int>* best = nullptr;
+  juce::int64 bestArea = -1;
+  for (const auto& screen : screens) {
+    const auto shown = screen.getIntersection(place);
+    const auto area = static_cast<juce::int64>(shown.getWidth()) * shown.getHeight();
+    if (area > bestArea) {
+      bestArea = area;
+      best = &screen;
+    }
+  }
+  if (best == nullptr) return place;
+  // The bounds are the dialog's content; the window manager puts its title
+  // bar above them. The top strip, as in dialogPlaceUsable, is kept for it.
+  const auto room = best->withTrimmedTop(juce::jmin(32, juce::jmax(0, best->getHeight() - place.getHeight())));
+  return place.constrainedWithin(room);
+}
+
+juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal) {
   if (kMobile) {
     options.useNativeTitleBar = false;
     options.resizable = false;
   }
-  auto* dialog = options.launchAsync();
+  // Left to JUCE, a dialog is centred on whichever of the program's windows
+  // is active: the Recorder placed at the side took the loading dialog there.
+  // The windows kept above the others, the Recorder and Combinations, give
+  // way to the main window; a page or panel window keeps its dialogs.
+  if (options.componentToCentreAround == nullptr)
+    options.componentToCentreAround = dialogCentreFor(juce::TopLevelWindow::getActiveTopLevelWindow());
+  // On the desktop the dialog is built hidden and shown once it has its
+  // size: shown first and sized after, it appeared where the window manager
+  // put it and then jumped (#637).
+  auto* dialog = kMobile ? options.launchAsync() : options.create();
   if (dialog == nullptr) return dialog;
   if (auto* host = panelHost(); kMobile && host != nullptr) {
     hostIn(*host, *dialog);
@@ -597,23 +764,57 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options) {
     dialog->toFront(true);
   }
   fitToScreen(*dialog);
-  // A dialog the player can resize opens at the size they last left it,
-  // as far as the screen it opens on allows.
+  // A dialog the player can resize opens at the size and place they last
+  // left it, as far as the screen it opens on allows; a place no longer on
+  // a screen gives way to the middle of the main window.
   if (options.resizable && !kMobile) {
     const auto kind = dialogKind(options.dialogTitle);
-    const auto saved = savedDialogSize(kind);
+    bool placed = false;
+    const auto saved = savedDialogBounds(kind, placed);
     if (!saved.isEmpty()) {
-      const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(dialog->getScreenBounds());
-      const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>(saved.getWidth(), saved.getHeight());
-      dialog->centreAroundComponent(options.componentToCentreAround,
-                                    juce::jmin(saved.getWidth(), area.getWidth()),
-                                    juce::jmin(saved.getHeight(), area.getHeight()));
+      const auto& displays = juce::Desktop::getInstance().getDisplays();
+      juce::Array<juce::Rectangle<int>> screens;
+      for (const auto& d : displays.displays) screens.add(d.userArea);
+      const auto* display = displays.getDisplayForRect(placed ? saved : dialog->getScreenBounds());
+      const auto area = display != nullptr ? display->userBounds.toNearestInt() : juce::Rectangle<int>();
+      const auto size = reopenedDialogSize(saved, dialog->getBounds(), area);
+      const auto place = saved.withSize(size.getWidth(), size.getHeight());
+      if (placed && rememberWindowPlaces() && dialogPlaceUsable(place, screens))
+        dialog->setBounds(keptOnScreen(place, screens));
+      else
+        dialog->centreAroundComponent(options.componentToCentreAround, size.getWidth(), size.getHeight());
     }
     dialog->addComponentListener(new SizeKeeper(kind));
+  }
+  // Made afresh where it belongs on X11 (showInPlace), then shown modal; or
+  // above the program's other windows, with the console in reach, and gone
+  // once closed.
+  if (!kMobile) {
+    // Opened from a modal window (Organ settings before an organ's first
+    // load), it is modal too: a window beside a modal one takes no clicks.
+    if (juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0) modal = true;
+    if (!modal) {
+      dialog->getProperties().set(kModeless, true);
+      dialog->setAlwaysOnTop(true);
+      new DeleteWhenHidden(*dialog);
+    }
+    showInPlace(*dialog);
+    if (modal) dialog->enterModalState(true, nullptr, true);
   }
   if (kLiveOnTop && !kMobile && dialog->isAlwaysOnTop()) new FrontFollower(*dialog);
   if (auto* content = dialog->getContentComponent()) giveOwnTooltips(*content);
   return dialog;
+}
+
+void closeModelessDialogs() {
+  auto& desktop = juce::Desktop::getInstance();
+  juce::Array<juce::Component::SafePointer<juce::Component>> open;
+  for (int i = desktop.getNumComponents(); --i >= 0;)
+    if (auto* c = desktop.getComponent(i); c != nullptr && c->getProperties()[kModeless])
+      open.add(c);
+  // Deleted after the list is made: each one leaves the desktop's list.
+  for (auto& c : open)
+    if (auto* dialog = c.getComponent()) delete dialog;
 }
 
 bool closeFrontWindow(juce::Component* mainWindow) {

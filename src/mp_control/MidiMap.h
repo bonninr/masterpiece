@@ -101,15 +101,91 @@ enum class MidiTargetKind {
   RecorderRecord,
   RecorderPlay,
   // Live levels (LiveLevels.h), driven like a shoe: a rank by its id, a
-  // division by its id, an output pair by its number from 1.
+  // division by its id, an output pair by its number from 1, a perspective
+  // or windchest group by its place from 1 in the organ's list.
   RankLevel,
   DivisionLevel,
   PairLevel,
+  GroupLevel,
   // The sequencer's digit buttons: id = the digit, 0 to 9, where 0 is the
   // tenth frame. With Set on, a digit stores into its frame, the one shown
   // too.
   StepperDigit,
+  // Voicing from the console: a step down or up in level or tuning, for the
+  // rank or the pipe chosen on Organ settings > Voicing.
+  VoicingLevelDown,
+  VoicingLevelUp,
+  VoicingTuneDown,
+  VoicingTuneUp,
+  // The reverb's wet level (Organ settings > Reverb), driven like a shoe: a
+  // knob or a pedal across the whole of its range.
+  ReverbWet,
+  // A mixer strip's mute and solo buttons, toggled on the press: id =
+  // stripTarget(strip, the id its level target has).
+  StripMute,
+  StripSolo,
+  // GrandOrgue's own panel, as a console learned for it sends it (#1012):
+  // the master volume, driven like a shoe; the metronome on and off, its
+  // tempo a step (id = beats per minute, +1, -1, +10 or -10) and its beats in
+  // a bar a step (id = +1 or -1); the organ's pitch a step (id = cents);
+  // every key let go.
+  MasterVolume,
+  MetronomeOn,
+  MetronomeTempo,
+  MetronomeBeats,
+  PitchStep,
+  Panic,
+  // A console display that shows the program's state as text, sent again
+  // whenever the text changes: id = a ConsoleText.
+  ConsoleDisplay,
+  // The sequencer's current frame recalled again, GrandOrgue's Current.
+  StepperCurrent,
+  // A mix's live level (LiveLevels.h), driven like a shoe: id = the mix's
+  // number from 1.
+  MixLevel,
+  // The score panel's buttons on a console (#1012): id = a ScoreCommand.
+  ScoreCommand,
 };
+
+// What a ScoreCommand target does, by its id.
+enum class ScoreCommandId : int {
+  PlayStop = 1,
+  Back = 2,          // a measure back
+  Forward = 3,       // a measure on
+  JumpPrevious = 4,  // the jump mark before
+  JumpNext = 5,      // the next jump mark
+  PageBack = 6,
+  PageForward = 7,
+};
+inline constexpr int kScoreCommandCount = 7;
+
+// What a ConsoleDisplay shows.
+enum ConsoleText : int {
+  kTextOrganName = 1,
+  kTextTemperament = 2,
+  kTextPitch = 3,
+  kTextTranspose = 4,
+  kTextFrame = 5,
+  kTextMetronomeTempo = 6,
+  kTextMetronomeBeats = 7,
+};
+
+// A mute or solo target's id: the strip's kind (0 rank, 1 division, 2 group,
+// 3 output pair, as LiveLevels::Strip) and the id that strip's level target
+// has -- a rank's or division's id, a group's or pair's place from 1.
+// A mix (4) came later and has two bits no more: its targets stand in a
+// range of their own, above every id the four kinds reach.
+constexpr int kStripMix = 4;
+constexpr Id kStripMixBase = 1 << 29;
+inline Id stripTarget(int strip, Id levelId) {
+  return strip == kStripMix ? kStripMixBase + levelId : levelId * 4 + strip;
+}
+inline int stripTargetStrip(Id target) {
+  return target >= kStripMixBase ? kStripMix : static_cast<int>(((target % 4) + 4) % 4);
+}
+inline Id stripTargetLevelId(Id target) {
+  return target >= kStripMixBase ? target - kStripMixBase : (target - stripTargetStrip(target)) / 4;
+}
 
 // A temperament's MIDI target id: 0 for the organ's own, else a hash of the
 // library name, so a mapping survives entries added to the library.
@@ -132,6 +208,8 @@ inline int routedChannel(Id target) { return static_cast<int>(target % 32); }
 constexpr Id kSetterTarget = -1;
 // The same for the Pedal combinations coupler's latch.
 constexpr Id kPedalCouplerTarget = -2;
+// And the metronome's on button (#1012).
+constexpr Id kMetronomeTarget = -3;
 
 // PlayerDivisional's id, both ways.
 inline Id playerDivisionalTarget(Id divisionId, int piston) {
@@ -141,7 +219,10 @@ inline Id playerDivisionalDivision(Id target) { return target / 100; }
 inline int playerDivisionalPiston(Id target) { return static_cast<int>(target % 100); }
 
 // The kind of message, reduced to what a mapping needs to match on.
-enum class MidiSourceKind { None, Note, ControlChange, ProgramChange, SysEx };
+// Rpn and Nrpn are received only (#921): a parameter chosen with controllers
+// 101/100 or 99/98 and set with Data Entry, its number 0..16383 and the data
+// as its value. A send sets them through its own parameter field.
+enum class MidiSourceKind { None, Note, ControlChange, ProgramChange, SysEx, Rpn, Nrpn };
 
 // A system exclusive message, identified by all of its bytes. Consoles send
 // their pistons this way (Johannus: F0 00 4A 4F 48 41 53 00 10 nn F7, #138);
@@ -159,6 +240,24 @@ inline int sysExId(const uint8_t* data, int size) {
 // A note source's number that matches every note on its channel (#199): a
 // swell set from the velocity of whatever note a sequencer plays there.
 constexpr int kAnyNote = -1;
+// A program change source's number that matches every program on its channel
+// (#925): the programs from the binding's low to its high value move a shoe
+// or a crescendo across its travel, one program a step.
+constexpr int kProgramRange = -1;
+
+// A program change after a bank select (#1012): the bank's two controllers
+// above the program, as GrandOrgue counts them, msb << 14 | lsb << 7 |
+// program. Bank 0 is the program alone, so a console that sends no bank, or
+// bank 0, gives the numbers it always has.
+inline int bankedProgram(int msb, int lsb, int program) {
+  return (msb & 127) << 14 | (lsb & 127) << 7 | (program & 127);
+}
+inline int programPart(int number) { return number & 127; }
+inline int bankMsbPart(int number) { return (number >> 14) & 127; }
+inline int bankLsbPart(int number) { return (number >> 7) & 127; }
+// "21", or "21 bank 8:0" for a program in a bank: counted from 1, as a
+// console's manual counts them.
+std::string programText(int number);
 
 struct MidiSource {
   MidiSourceKind kind = MidiSourceKind::None;
@@ -199,6 +298,10 @@ enum class MidiTrigger {
   Momentary,       // held is on, released is off
   EngageOnly,      // this message only ever draws it
   DisengageOnly,   // and this one only ever pushes it back
+  // Its on value flips it, and so does its off value (#1012): GrandOrgue's
+  // on-off events, for a tab that sends one message going down and another
+  // coming up, each a change.
+  ToggleBoth,
 };
 
 struct MidiBinding {
@@ -217,6 +320,21 @@ struct MidiBinding {
   // as pressed. 0..127 is the whole range and the usual case.
   int lowValue = 0;
   int highValue = 127;
+  // A press that comes within this many milliseconds of the last one this
+  // binding took is contact chatter, and is dropped (#926). GrandOrgue's
+  // debounce time: it applies to presses that toggle, draw, cancel or fire,
+  // and never to a release, so a held piston always lets go. 0 is off.
+  int debounceMs = 0;
+  // A switch worked by one value of its message (#923), GrandOrgue's fixed
+  // value events: highValue works it, lowValue lets a held one go, and every
+  // other value is for another switch. A console that sends controller 20
+  // with values 1 to 40 for its forty tabs is forty rows on one controller.
+  bool exactValues = false;
+  // A switch carried by one bit of its controller (#924), GrandOrgue's
+  // bitfield event: a console that reports a group of tabs as one value,
+  // bit 0 for the first tab. The switch follows its bit on every message.
+  // -1 is not a bitfield.
+  int bit = -1;
 
   // A source value, normalised to 0..127 across this binding's own window.
   int scale(int raw) const {
@@ -227,11 +345,15 @@ struct MidiBinding {
     return ((clamped - lo) * 127) / (hi - lo);
   }
   // Whether a raw value counts as "pressed" for a switch. Half-way up its own
-  // window, so a console that sends 64 for a press still registers.
+  // window, so a console that sends 64 for a press still registers. For a
+  // switch the window is its off value and its on value (#922), and a button
+  // that sends the higher value for off is read the other way round, as
+  // GrandOrgue's on/off events do.
   bool isOn(int raw) const {
     const int lo = std::min(lowValue, highValue);
     const int hi = std::max(lowValue, highValue);
-    return raw > lo + (hi - lo) / 2;
+    const bool high = raw > lo + (hi - lo) / 2;
+    return lowValue > highValue ? !high : high;
   }
 };
 
@@ -259,6 +381,13 @@ struct MidiAction {
   bool valid() const { return kind != MidiTargetKind::None; }
 };
 
+// A controller send that names a parameter: CC 101/100 (registered) or 99/98
+// (non-registered) carry `number`, 0..16383, and data entry (CC 6) the value.
+// GrandOrgue's RPN and NRPN sends.
+enum class MidiParameter { None, Registered, NonRegistered };
+// A console display a send writes text to (#928).
+enum class MidiDisplay { None, Lcd, Text };
+
 // A message sent when something on the console changes: the lamp in a
 // drawstop, the LED by a piston, a motorised fader following its swell box.
 // GrandOrgue's Send tab. Kept apart from the bindings, because a console very
@@ -268,14 +397,20 @@ struct MidiSend {
   Id targetId = 0;
   MidiSourceKind kind = MidiSourceKind::Note;
   int channel = 1;  // 1..16
-  // The note, controller or program. For a manual, how far the keys played
-  // on it are moved before they are sent: they go out as notes.
+  // The note, controller, program or parameter. For a manual, how far the
+  // keys played on it are moved before they are sent: they go out as notes.
   int number = 0;
   // A switch sends `high` when it comes on and `low` when it goes off; a
   // negative `low` sends nothing when it goes off. A control is sent across
-  // low..high, so a fader that wants 0..100 gets 0..100.
+  // low..high, so a fader that wants 0..100 gets 0..100. A manual sends its
+  // keys at velocity `low`, or as played when it is 0.
   int low = 0;
   int high = 127;
+  // A note's "off" as a Note Off message (8n) in place of a Note On (9n) at
+  // the off velocity: some consoles' lamps go out only on a Note Off.
+  bool noteOff = false;
+  // A controller send that names a parameter, sent by number and data entry.
+  MidiParameter parameter = MidiParameter::None;
   // A switch's hex send: the whole MIDI messages it sends when it comes on
   // and when it goes off, one or several, system exclusive or any other.
   // Empty sends nothing. Like every send, it goes out again after each load,
@@ -285,12 +420,32 @@ struct MidiSend {
   // A switch's program change sends `number` when it comes on, and this
   // program when it goes off; negative sends nothing when it goes off.
   int offProgram = -1;
+  // Text for a console display (#928), as GrandOrgue sends it: the object's
+  // name, or a control's value as a percentage. Lcd is the 32-character
+  // panel, F0 7D 01 <id high> <id low> <colour> <text> F7, its id in
+  // `number` and its colour in `low`; Text the 16-character string, F0 7D 19
+  // <id> <text> F7. `high` is 1 for the value, 0 for the name. Kind SysEx.
+  MidiDisplay display = MidiDisplay::None;
+  // Where on the display's line the text goes, as GrandOrgue's
+  // MIDISendStart and MIDISendLength (#1012): the text, cut or padded to
+  // `length` characters, is written from character `start` of one line kept
+  // for that display, and the whole line is sent, so several objects share
+  // one display. 0 and 0: the text fills the line from its start.
+  int start = 0;
+  int length = 0;
+  bool placed() const { return start > 0 || length > 0; }
+  // The MIDI output it goes to, by its label in Settings > MIDI output
+  // (outputForSend); empty for every output (#1001).
+  std::string device;
 
   bool operator==(const MidiSend& o) const {
     return targetKind == o.targetKind && targetId == o.targetId && kind == o.kind &&
            channel == o.channel && number == o.number && low == o.low && high == o.high &&
-           sysExOn == o.sysExOn && sysExOff == o.sysExOff && offProgram == o.offProgram;
+           sysExOn == o.sysExOn && sysExOff == o.sysExOff && offProgram == o.offProgram &&
+           noteOff == o.noteOff && parameter == o.parameter && display == o.display &&
+           start == o.start && length == o.length && device == o.device;
   }
+  bool showsValue() const { return display != MidiDisplay::None && high == 1; }
 };
 
 // Whole MIDI messages from hex bytes: "F0 7D 01 F7, B0 07 7F", spaces and
@@ -363,15 +518,15 @@ public:
   // numbering: each map numbers its devices itself, and a binding copied with
   // the other map's number names whichever device this map gave it (#217).
   void bindFrom(const MidiMap& other, MidiBinding binding);
-  void unbind(const MidiSource& source);
   // Only this target's binding on this source: another switch the same
   // message works keeps it.
   void unbindOne(const MidiSource& source, MidiTargetKind kind, Id targetId);
   void unbindTarget(MidiTargetKind kind, Id targetId);
 
   // Look up what a message should do. `value` is velocity for a note, the
-  // controller value for a CC. A note-off arrives as value 0.
-  MidiAction actionFor(const MidiSource& source, int value) const;
+  // controller value for a CC. A note-off arrives as value 0. `timeMs` is when
+  // the message arrived, for a binding's debounce; negative leaves it out.
+  MidiAction actionFor(const MidiSource& source, int value, double timeMs = -1.0) const;
   // What one switch binding does with a message: engage, disengage, toggle,
   // or nothing (an invalid action). actionFor() uses it for the binding it
   // finds; the engine uses it for each further switch the message works.
@@ -398,6 +553,7 @@ public:
       case MidiTargetKind::StepperForward10:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
+      case MidiTargetKind::StepperCurrent:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
@@ -420,9 +576,22 @@ public:
       case MidiTargetKind::Temperament:
       case MidiTargetKind::ScorePageForward:
       case MidiTargetKind::ScorePageBack:
+      case MidiTargetKind::ScoreCommand:
       case MidiTargetKind::RecorderRecord:
       case MidiTargetKind::RecorderPlay:
       case MidiTargetKind::PairLevel:
+      case MidiTargetKind::VoicingLevelDown:
+      case MidiTargetKind::VoicingLevelUp:
+      case MidiTargetKind::VoicingTuneDown:
+      case MidiTargetKind::VoicingTuneUp:
+      case MidiTargetKind::ReverbWet:
+      case MidiTargetKind::MasterVolume:
+      case MidiTargetKind::MetronomeOn:
+      case MidiTargetKind::MetronomeTempo:
+      case MidiTargetKind::MetronomeBeats:
+      case MidiTargetKind::PitchStep:
+      case MidiTargetKind::Panic:
+      case MidiTargetKind::ConsoleDisplay:
         return true;
       default:
         return false;
@@ -432,13 +601,54 @@ public:
   // them from its value, and one controller can drive several.
   static bool isContinuousTarget(MidiTargetKind k) {
     return k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::RankLevel ||
-           k == MidiTargetKind::DivisionLevel || k == MidiTargetKind::PairLevel;
+           k == MidiTargetKind::DivisionLevel || k == MidiTargetKind::PairLevel || k == MidiTargetKind::GroupLevel ||
+           k == MidiTargetKind::MixLevel ||
+           k == MidiTargetKind::ReverbWet || k == MidiTargetKind::MasterVolume;
+  }
+  // The pistons a controller can work a value each, as a notation program
+  // sends one controller with a value per registration: value 1 the first
+  // general, value 2 the second. Fired on their own value, and on no other.
+  static bool isValuePiston(MidiTargetKind k) {
+    return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
+           k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
+           k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
+           k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
+           k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10;
   }
   // A raw controller value through a binding's window and sense, 0..127.
   static int controlValue(const MidiBinding& b, int raw) {
     const int v = b.scale(raw);
     return b.invert ? 127 - v : v;
   }
+  // The same for the message that arrived. A program range reads the program
+  // number, and a program outside the range gives -1: the control stays where
+  // it is, and that program is free for a piston.
+  static int controlValue(const MidiBinding& b, const MidiSource& s, int raw) {
+    if (b.source.kind == MidiSourceKind::ProgramChange && b.source.number == kProgramRange) {
+      // A range of plain programs takes a program in any bank by its number,
+      // as it did before banks were read.
+      const int n = std::max(b.lowValue, b.highValue) <= 127 ? programPart(s.number) : s.number;
+      if (n < std::min(b.lowValue, b.highValue) || n > std::max(b.lowValue, b.highValue)) return -1;
+      // Across the range, whatever its width: a range of banked programs is
+      // wider than a controller's 0..127.
+      const int lo = std::min(b.lowValue, b.highValue), hi = std::max(b.lowValue, b.highValue);
+      const int v = hi > lo ? ((n - lo) * 127) / (hi - lo) : n;
+      return b.invert ? 127 - v : v;
+    }
+    return controlValue(b, raw);
+  }
+  // A tab moved on and then off, as the MIDI window heard it (#927), made
+  // into the rows that work a switch. One message at two values is one row
+  // that follows the tab; two messages are a row that draws it and a row that
+  // cancels it. `base` carries the switch's own settings.
+  static std::vector<MidiBinding> bindingsForOnOff(const MidiBinding& base, const MidiSource& on,
+                                                   int onValue, const MidiSource& off, int offValue);
+  // The send that gives a console back what it sent for that tab (#1245):
+  // its lamp or magnet follows the switch with the same messages. One
+  // message at two values is sent at those values; two messages go out as a
+  // hex send, each whole.
+  static MidiSend sendForOnOff(MidiTargetKind kind, Id targetId, const MidiSource& on, int onValue,
+                               const MidiSource& off, int offValue);
 
   // --- learn -------------------------------------------------------------
   // Arm a target, then feed it the next message that arrives. This is how a
@@ -469,6 +679,29 @@ public:
   static bool controlMessage(const MidiSend& s, int value, RawMidi& out);
   // A key played on a manual, sent on as a note.
   static bool keyMessage(const MidiSend& s, int note, int velocity, bool on, RawMidi& out);
+  // Every byte a send puts out for `state`: 0 or 1 for a target that is on or
+  // off, 0..127 for a control. Whole messages, one after another: a parameter
+  // send is three controllers, a hex send whatever it holds. Empty when the
+  // state sends nothing.
+  static std::vector<uint8_t> sendBytes(const MidiSend& s, int state);
+  // A display send's message with its text (#928): ASCII, accented letters
+  // without their accents, cut or padded with spaces to the display's width.
+  static std::vector<uint8_t> displayBytes(const MidiSend& s, const std::string& utf8);
+  // A placed send's text written into the display's line (as wide as the
+  // display, spaces when new): from `start`, cut or padded to `length`, or to
+  // the line's end when `length` is 0. Returns the whole line.
+  static std::string placeOnLine(const MidiSend& s, const std::string& utf8, std::string& line);
+  // The text a display send shows: the object's name, or a control's value
+  // 0..127 as a percentage.
+  static std::string displayText(const MidiSend& s, const std::string& name, int value);
+  // The targets a send follows as on or off: a stop's switch, and the
+  // program's buttons that light, a general or the setter among them.
+  static bool sendsOnOff(MidiTargetKind k);
+  // Whether a target has a state for a send to follow at all: the on/off ones,
+  // a control and a manual. A button that only acts, a page turn, has none.
+  static bool hasSendState(MidiTargetKind k) {
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+  }
 
   // --- computer keyboard ----------------------------------------------------
   const std::vector<KeyShortcut>& shortcuts() const { return shortcuts_; }
@@ -486,6 +719,10 @@ public:
   bool learning() const { return learnKind_ != MidiTargetKind::None; }
   MidiTargetKind learningKind() const { return learnKind_; }
   Id learningTarget() const { return learnTarget_; }
+  // Whether the learn waiting takes this message: a shoe or a level learns a
+  // controller, anything else any press. Changes nothing, so the audio
+  // thread can ask it.
+  bool learnTakes(const MidiSource& source) const;
   // Returns true when the message completed a binding.
   bool learnFrom(const MidiSource& source);
 
@@ -498,6 +735,13 @@ public:
   std::string deviceIdentifierField(int deviceId) const;
   int readDevice(const std::string& name, std::istream& rest);
   bool fromText(const std::string& text);
+  // The lines the last fromText could not read and skipped, by their number
+  // from 1, so the loader can name them in the log (#1012).
+  struct UnreadLine {
+    int number = 0;
+    std::string text;
+  };
+  const std::vector<UnreadLine>& unreadLines() const { return unread_; }
 
   // Which keyboard each MIDI channel plays. Not a binding — a binding turns one
   // message into one action, and this decides where a whole channel's keys go —
@@ -521,7 +765,9 @@ public:
   //                     flips the sense, which is how a normally-closed
   //                     contact is handled.
   //   ignoreVelocity    Tracker action: the key is down or it is not, and a
-  //                     velocity-sensitive sample would be wrong.
+  //                     velocity-sensitive sample would be wrong. On by
+  //                     default: a pipe speaks the same however the key is
+  //                     struck. A saved binding keeps what it was saved with.
   //   shortOctave       Historic keyboards whose bottom octave omits the
   //                     accidentals and puts other notes on those keys.
   //   debounceMs        Old contacts chatter. Without this one key press
@@ -532,7 +778,7 @@ public:
     int lowKey = 0, highKey = 127;
     int transpose = 0;
     int lowVelocity = 1, highVelocity = 127;
-    bool ignoreVelocity = false;
+    bool ignoreVelocity = true;
     bool shortOctave = false;
     int debounceMs = 0;
     Id keyboardId = 0;
@@ -544,6 +790,9 @@ public:
     int midiNote = 60;
     int velocity = 64;
     bool on = true;
+    // Played through a short-octave binding: the binding has already moved
+    // the note, so the organ's own key map is not applied on top.
+    bool shortOctave = false;
   };
 
   // Every manual this key press reaches. More than one is legitimate: a split
@@ -561,6 +810,10 @@ public:
   bool hasChannelBinding(int deviceId, int channel) const;
 
   void addKeyboardBinding(const KeyboardBinding& b);
+  // A keyboard's `row`th binding, counted in the order keyboardBindings()
+  // lists that keyboard's, or null. Replaced in place, so nothing allocates.
+  const KeyboardBinding* keyboardBindingAt(Id keyboardId, int row) const;
+  bool replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBinding& b);
   void removeKeyboardBindingsFor(Id keyboardId);  // Drop every claim on this channel from a DIFFERENT keyboard, for the same
   // console. Two manuals on one channel make one of them unreachable, and
   // nothing on screen says which, so an assignment takes the channel rather
@@ -606,11 +859,14 @@ private:
   // matching is const from the caller's point of view — it asks a question —
   // but debouncing is inherently stateful.
   mutable std::unordered_map<int64_t, double> keyLastMs_;
+  // The same for a stop's or a piston's binding, by the source it matched.
+  mutable std::unordered_map<MidiSource, double, MidiSourceHash> pressLastMs_;
   std::unordered_map<MidiSource, MidiBinding, MidiSourceHash> bySource_;
   // A controller learned for a second continuous control keeps the first: one
   // expression pedal commonly works two swell boxes (#90).
   std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> alsoDrives_;
   std::vector<MidiBinding> ordered_; // stable order for the UI and for saving
+  std::vector<UnreadLine> unread_;
   std::vector<MidiSend> sends_;
   std::vector<KeyShortcut> shortcuts_;
   // Latching switches remember their own state: the console sends "button
@@ -624,5 +880,18 @@ private:
 
   void rebuildOrdered();
 };
+
+// A stop drawn on two pages is two switches on a Hauptwerk console: the stop
+// itself, and a copy on the other page that the organ marks as taking no MIDI
+// (AccessibleForInput N), each following the other through a plain linkage.
+// The copy's MIDI is the stop's: one set of events, learned and shown from
+// either page (#870). Maps each such copy to its stop; a switch with no
+// single stop to follow is left out and keeps its own.
+std::unordered_map<Id, Id> switchMidiOwners(const OrganModel& model);
+
+// Moves whatever a saved map holds for a copy onto its stop: the events it
+// answers, what it sends, its computer keys. A stop that already has its own
+// keeps them, beside the copy's. Returns how many rows moved.
+int moveSwitchMidiToOwners(MidiMap& map, const std::unordered_map<Id, Id>& owners);
 
 } // namespace mp

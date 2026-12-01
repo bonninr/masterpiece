@@ -96,6 +96,9 @@ private:
 class ConsoleView : public juce::Component, public juce::TooltipClient, private juce::Timer {
 public:
   explicit ConsoleView(MasterpieceProcessor& p);
+  // How far a drag moves a control of that drawn size, in steps of 0..127.
+  // dx is right of the press, dy above it.
+  static double controlDragSteps(int dx, int dy, int width, int height);
   // Over a stop that makes no sound: its name, and why.
   juce::String getTooltip() override;
 
@@ -151,6 +154,8 @@ public:
 
   // Which display page to show, and how many there are.
   void setPage(int index);
+  // The next rebuild draws the first page: a newly opened organ starts on it.
+  void startOnFirstPage() { pageIndex_ = 0; }
   int pageCount() const { return static_cast<int>(pageIds_.size()); }
   juce::String pageName(int index) const;
   int currentPage() const { return pageIndex_; }
@@ -172,6 +177,9 @@ public:
   }
   static float fitScale(juce::Rectangle<int> art, juce::Rectangle<int> first,
                        juce::Rectangle<int> area, bool fillSmall = false);
+  // Whether a vertical alignment code puts text in the middle. 1 is the top,
+  // 2 the bottom, 3 the middle, and 0 is what a style that writes none reads.
+  static bool textInMiddle(int vAlignCode) { return vAlignCode == 0 || vAlignCode == 3; }
   // Where the console is drawn in its holder: moved so the artwork's top-left
   // is the holder's, then scaled. The console itself keeps the coordinates
   // the organ gives, so it reaches out to the artwork's far edge.
@@ -219,6 +227,10 @@ private:
     // The frame last seen by the timer, which repaints this item alone when
     // it differs; -1 before the first look.
     int shownIndex = -1;
+    // Written on the plain button drawn when the control's picture is not
+    // here: its stop's name, or its own. Empty when the set writes a text of
+    // its own over the control.
+    juce::String fallbackLabel;
   };
 
   // One drawn key of a drawn manual. Assembled from the KeyImageSet's
@@ -265,6 +277,8 @@ private:
 
   // Lay out the text written over the current page.
   void buildTexts(const OrganModel& model, Id pageId);
+  // Name each control for the plain button drawn when its picture is missing.
+  void labelControls(const OrganModel& model);
   // The invisible components over the drawn controls, so a screen reader
   // finds them.
   void buildControls(const OrganModel& model);

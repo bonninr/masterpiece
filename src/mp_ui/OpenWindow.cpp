@@ -1,5 +1,6 @@
 #include "OpenWindow.h"
 
+#include "InstallWindow.h"
 #include "Mobile.h"
 
 #include <algorithm>
@@ -17,8 +18,9 @@ const juce::Colour kBg(0xff15171c), kRowBg(0xff20232a), kRowHover(0xff2a2f3a),
 juce::String formatOf(const juce::File& f) {
   const auto ext = f.getFileExtension().toLowerCase();
   if (ext == ".organ" || ext == ".orgue") return "GrandOrgue";
+  if (ext == ".disposition") return "jOrgan";
   if (ext.endsWith("hauptwerk_xml")) return "Hauptwerk";
-  if (ext == ".rar") return TRANS("package");
+  if (ext == ".rar" || ext.endsWith("_hauptwerk_rar")) return TRANS("package");
   return {};
 }
 }  // namespace
@@ -34,6 +36,9 @@ public:
     }
     up_.setEnabled(canUp);
     down_.setEnabled(canDown);
+    // An ArrowButton paints the same enabled or not, so a dead arrow is dimmed.
+    up_.setAlpha(canUp ? 1.0f : 0.3f);
+    down_.setAlpha(canDown ? 1.0f : 0.3f);
     up_.setTooltip(TRANS("Move up the list"));
     down_.setTooltip(TRANS("Move down the list"));
     up_.onClick = [this] { owner_.move(slot_, -1); };
@@ -46,6 +51,12 @@ public:
       owner_.proc_.saveGlobalDefaults();
       owner_.refresh();
     };
+    // An installed organ is not a favourite: it has no place in the list to
+    // move, and no name of the player's to change.
+    if (slot_ < 0)
+      for (juce::Component* c : {static_cast<juce::Component*>(&up_), static_cast<juce::Component*>(&down_),
+                                 static_cast<juce::Component*>(&rename_), static_cast<juce::Component*>(&remove_)})
+        c->setVisible(false);
     setMouseCursor(juce::MouseCursor::PointingHandCursor);
     setTitle(name_);
   }
@@ -57,7 +68,7 @@ public:
     auto text = getLocalBounds().reduced(12, 4).withTrimmedRight(textRight_);
     g.setColour(kDim);
     g.setFont(juce::Font(juce::FontOptions(13.0f)));
-    g.drawText(juce::String(slot_), text.removeFromLeft(26), juce::Justification::centredLeft);
+    if (slot_ > 0) g.drawText(juce::String(slot_), text.removeFromLeft(26), juce::Justification::centredLeft);
     auto top = text.removeFromTop(text.getHeight() / 2 + 2);
     g.setColour(kText);
     g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
@@ -83,7 +94,25 @@ public:
   void mouseEnter(const juce::MouseEvent&) override { repaint(); }
   void mouseExit(const juce::MouseEvent&) override { repaint(); }
   void mouseUp(const juce::MouseEvent& e) override {
-    if (e.mouseWasClicked() && !e.mods.isPopupMenu()) owner_.openSlot(slot_);
+    if (dragging_) {
+      dragging_ = false;
+      owner_.dropRow(slot_, e.getEventRelativeTo(getParentComponent()).y);
+    } else if (!e.mods.isPopupMenu() && getLocalBounds().contains(e.getPosition())) {
+      // A press released on its own row is a click (#1047), however long it
+      // was held. A touchpad click moves the pointer a few pixels on the
+      // way, and a row that asked for a still pointer opened only now and
+      // then.
+      owner_.openSlot(slot_);
+    }
+  }
+  void mouseDrag(const juce::MouseEvent& e) override {
+    // A reorder begins once the pointer has gone a quarter of a row up or
+    // down, well past the wander of a click.
+    if (!dragging_ && std::abs(e.getDistanceFromDragStartY()) >= kRowH / 4 && owner_.canDrag()) {
+      dragging_ = true;
+      toFront(false);
+    }
+    if (dragging_) owner_.dragRow(*this, e.getEventRelativeTo(getParentComponent()).y);
   }
 
 private:
@@ -91,6 +120,7 @@ private:
   int slot_;
   juce::String name_, detail_;
   int textRight_ = 0;
+  bool dragging_ = false;
   juce::ArrowButton up_{"Up", 0.75f, kDim}, down_{"Down", 0.25f, kDim};
   juce::TextButton rename_{TRANS("Rename")}, remove_{TRANS("Remove")};
 };
@@ -111,6 +141,18 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
     if (!rowViews_.empty()) openSlot(rowViews_.front()->slot());
   };
   search_.onEscapeKey = [this] { close(); };
+
+  addAndMakeVisible(sort_);
+  sort_.addItem(TRANS("Slot order"), 1);
+  sort_.addItem(TRANS("Last used"), 2);
+  sort_.addItem(TRANS("Most used"), 3);
+  sort_.addSeparator();
+  sort_.addItem(TRANS("Installed"), kInstalled);
+  sort_.setSelectedId(static_cast<int>(proc_.favouriteSort()) + 1, juce::dontSendNotification);
+  sort_.onChange = [this] {
+    if (!showsInstalled()) proc_.setFavouriteSort(static_cast<FavouriteSort>(sort_.getSelectedId() - 1));
+    refresh();
+  };
 
   addAndMakeVisible(viewport_);
   viewport_.setViewedComponent(&rows_, false);
@@ -136,18 +178,79 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
   addAndMakeVisible(another_);
   another_.setTooltip(TRANS("Any organ on this computer, in the file dialog"));
   another_.onClick = [this] {
+    // After the window has closed (#1259): a file dialog started while the
+    // Open window was still closing was dismissed with it on Windows, and
+    // with an organ loaded this window always comes first.
     auto browse = browse_;
     close();
-    if (browse) browse();
+    juce::MessageManager::callAsync([browse] {
+      if (browse) browse();
+    });
+  };
+  // Installing and uninstalling, from the Installed list (#1024).
+  addChildComponent(install_);
+  install_.setTooltip(TRANS("Install an organ's packages into the organs folder"));
+  install_.onClick = [this] {
+    auto open = open_;
+    auto& proc = proc_;
+    close();
+    InstallPanel::showInstall(proc, open);
+  };
+  addChildComponent(uninstall_);
+  uninstall_.setTooltip(TRANS("Remove an organ's packages from the organs folder"));
+  uninstall_.onClick = [this] {
+    auto open = open_;
+    auto& proc = proc_;
+    close();
+    InstallPanel::showUninstall(proc, open);
   };
   setSize(kMobile ? 640 : 600, 520);
+  // No favourite yet, and organs installed: the window opens on them.
+  if (proc_.favourites().organs.used().empty() && !proc_.installedOrgans().isEmpty())
+    sort_.setSelectedId(kInstalled, juce::dontSendNotification);
   refresh();
 }
 
+OpenPanel::~OpenPanel() = default;
+
 void OpenPanel::refresh() {
   rowViews_.clear();
+  const bool installed = showsInstalled();
+  addCurrent_.setVisible(!installed);
+  install_.setVisible(installed && !kMobile);
+  uninstall_.setVisible(installed && !kMobile);
+  search_.setTextToShowWhenEmpty(installed ? TRANS("Search the installed organs") : TRANS("Search the favourites"),
+                                 kDim);
+  if (installed) {
+    installed_ = proc_.installedOrgans();
+    const auto query = search_.getText().trim().toLowerCase();
+    int y = 0;
+    for (int i = 0; i < installed_.size(); ++i) {
+      const juce::File& f = installed_.getReference(i);
+      const auto name = f.getFileNameWithoutExtension();
+      if (query.isNotEmpty() && !name.toLowerCase().contains(query)) continue;
+      // Played from its RAR packages: where the RAR is, not the folder
+      // Masterpiece unpacked it into (#1259).
+      const juce::File archive = MasterpieceProcessor::packagedArchiveOf(f);
+      juce::String detail = archive != juce::File() ? archive.getFullPathName()
+                                                    : f.getParentDirectory().getParentDirectory().getFullPathName();
+      if (const auto kind = formatOf(f); kind.isNotEmpty()) detail = kind + ": " + detail;
+      auto row = std::make_unique<Row>(*this, -(i + 1), name, detail, false, false);
+      rows_.addAndMakeVisible(*row);
+      row->setBounds(0, y, 10, kRowH);
+      y += kRowH;
+      rowViews_.push_back(std::move(row));
+    }
+    empty_.setVisible(rowViews_.empty());
+    empty_.setText(installed_.isEmpty()
+                       ? TRANS("No organ installed yet. Install one from its package.")
+                       : TRANS("No installed organ matches \"%1\".").replace("%1", search_.getText().trim()),
+                   juce::dontSendNotification);
+    resized();
+    return;
+  }
   const auto& bank = proc_.favourites().organs;
-  const auto slots = bank.used();
+  const auto slots = bank.ordered(proc_.favouriteSort());
   const auto query = search_.getText().trim().toLowerCase();
   std::map<std::string, int> named;
   for (int s : slots) ++named[bank.at(s).name];
@@ -165,8 +268,9 @@ void OpenPanel::refresh() {
       if (const auto kind = formatOf(f); kind.isNotEmpty()) detail = kind + ": " + detail;
     if (!f.existsAsFile() && !MasterpieceProcessor::portableCopyFor(f).existsAsFile())
       detail = TRANS("not found: %1").replace("%1", f.getFullPathName());
-    // Moving is by place in the whole list, so it is offered only unfiltered.
-    const bool canMove = query.isEmpty();
+    // Moving is by place in the whole list, so it is offered only unfiltered
+    // and in slot order.
+    const bool canMove = canDrag();
     auto row = std::make_unique<Row>(*this, slot, name, detail, canMove && i > 0,
                                      canMove && i + 1 < slots.size());
     rows_.addAndMakeVisible(*row);
@@ -185,6 +289,15 @@ void OpenPanel::refresh() {
 }
 
 void OpenPanel::openSlot(int slot) {
+  if (slot < 0) {
+    const int i = -slot - 1;
+    if (i >= installed_.size()) return;
+    const juce::File f = installed_[i];
+    auto open = open_;
+    close();
+    if (open) open(f);
+    return;
+  }
   const juce::File f(juce::String::fromUTF8(proc_.favourites().organs.at(slot).target.c_str()));
   if (!f.existsAsFile() && !MasterpieceProcessor::portableCopyFor(f).existsAsFile()) {
     // A set on a drive not plugged in: said, and the favourite kept.
@@ -214,6 +327,24 @@ void OpenPanel::move(int slot, int by) {
                       .replace("%2", juce::String(other)),
                   juce::dontSendNotification);
   refresh();
+}
+
+bool OpenPanel::canDrag() const {
+  return search_.getText().trim().isEmpty() && proc_.favouriteSort() == FavouriteSort::Slot;
+}
+
+void OpenPanel::dragRow(Row& row, int y) {
+  row.setTopLeftPosition(0, juce::jlimit(0, rows_.getHeight() - kRowH, y - kRowH / 2));
+}
+
+void OpenPanel::dropRow(int slot, int y) {
+  auto& bank = proc_.favourites().organs;
+  if (bank.moveToPlace(slot, y / kRowH)) proc_.saveGlobalDefaults();
+  // Posted: the row that asked is inside what is being rebuilt.
+  juce::Component::SafePointer<OpenPanel> self(this);
+  juce::MessageManager::callAsync([self] {
+    if (self != nullptr) self->refresh();
+  });
 }
 
 void OpenPanel::rename(int slot) {
@@ -256,12 +387,18 @@ void OpenPanel::paint(juce::Graphics& g) { g.fillAll(kBg); }
 
 void OpenPanel::resized() {
   auto r = getLocalBounds().reduced(14);
-  search_.setBounds(r.removeFromTop(kMobile ? 44 : 34));
+  auto top = r.removeFromTop(kMobile ? 44 : 34);
+  sort_.setBounds(top.removeFromRight(130));
+  top.removeFromRight(8);
+  search_.setBounds(top);
   r.removeFromTop(10);
   auto bottom = r.removeFromBottom(kMobile ? 44 : 34);
   another_.setBounds(bottom.removeFromRight(200));
   bottom.removeFromRight(8);
   addCurrent_.setBounds(bottom.removeFromRight(210));
+  install_.setBounds(addCurrent_.getBounds());
+  bottom.removeFromRight(8);
+  uninstall_.setBounds(bottom.removeFromRight(160));
   r.removeFromBottom(6);
   status_.setBounds(r.removeFromBottom(22));
   r.removeFromBottom(4);
@@ -276,7 +413,8 @@ void OpenPanel::show(MasterpieceProcessor& p, std::function<void(const juce::Fil
                      std::function<void()> browse) {
   // With an organ on the console the window opens even with no favourite,
   // for its "Add the organ now loaded" (#519).
-  if (p.favourites().organs.used().empty() && p.loadedOrganFile() == juce::File()) {
+  if (p.favourites().organs.used().empty() && p.loadedOrganFile() == juce::File() &&
+      p.installedOrgans().isEmpty()) {
     if (browse) browse();
     return;
   }

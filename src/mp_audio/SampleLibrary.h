@@ -52,6 +52,7 @@ enum class LoopSelection {
 struct SampleLoadReport {
   int loaded = 0;
   int missing = 0;    // referenced but not on disk
+  int missingFileCount = 0;  // the files behind `missing`: one file can serve several samples
   int encrypted = 0;  // .hbw/.hbx — ADR-003, we do not decode these
   int wanted = 0;     // what the pipework asked for, of which `loaded` arrived
   int licensed = 0;   // left out: the publisher's licence is not confirmed
@@ -60,6 +61,26 @@ struct SampleLoadReport {
   std::vector<std::string> missingFiles;
   std::vector<std::string> failedFiles;
 };
+
+// A compression level as the organ's settings file and the sample cache
+// number it: 1 medium, which is what compression was before there were
+// levels, 2 light, 3 high, 4 max.
+inline int compressSetting(SplitRiceLevel level) {
+  switch (level) {
+    case SplitRiceLevel::Light: return 2;
+    case SplitRiceLevel::High: return 3;
+    case SplitRiceLevel::Max: return 4;
+    default: return 1;
+  }
+}
+inline SplitRiceLevel levelFromCompressSetting(int setting) {
+  switch (setting) {
+    case 2: return SplitRiceLevel::Light;
+    case 3: return SplitRiceLevel::High;
+    case 4: return SplitRiceLevel::Max;
+    default: return SplitRiceLevel::Medium;
+  }
+}
 
 class SampleLibrary {
 public:
@@ -123,7 +144,7 @@ public:
   // answers a key held for any time, since the others are gone.
   static void pruneReleases(OrganModel& model, ReleaseChoice choice);
   // Each release kept up to this length after its start, in milliseconds,
-  // fading out over its last quarter; 0 keeps it whole. Read only that far:
+  // fading out over its whole length; 0 keeps it whole. Read only that far:
   // a shortened release is held in memory, never streamed.
   void setReleaseMaxMs(int ms) { releaseMaxMs_ = std::max(0, ms); }
   int releaseMaxMs() const { return releaseMaxMs_; }
@@ -147,6 +168,11 @@ public:
   // bit. The sample cache holds them coded too. Takes effect on the next load.
   void setCodeSamples(bool on) { codeSamples_ = on; }
   bool codeSamples() const { return codeSamples_; }
+  // How hard the samples are packed: Light decodes with the least work and
+  // takes a little more memory, High and Max take less memory and more work.
+  // Read only while the samples are coded.
+  void setCodeLevel(mp::SplitRiceLevel level) { codeLevel_ = level; }
+  mp::SplitRiceLevel codeLevel() const { return codeLevel_; }
   // The samples loaded that are held coded.
   size_t codedCount() const;
 
@@ -249,8 +275,8 @@ public:
   void setCacheWhilePlaying(bool on) { cacheWhilePlaying_ = on; }
   void setCacheBusy(std::function<bool()> busy) { cacheBusy_ = std::move(busy); }
   // Waits for a cache write still running, so a load never reads one half
-  // written. Asks it to stop first when `abandon` (quitting); the old cache,
-  // if any, is then left as it was.
+  // written. Asks it to stop first when `abandon` (quitting, or another
+  // load starting); the old cache, if any, is then left as it was.
   void finishCacheWrite(bool abandon);
 
   // The archives an organ is played from, when it is not unpacked. A sample
@@ -297,6 +323,8 @@ public:
   static constexpr uint8_t kKeptByLongest = 1;
   static constexpr uint8_t kKeptByShortest = 2;
   static constexpr uint8_t kKeptByBoth = kKeptByLongest | kKeptByShortest;
+  // A noise effect's release: kept by every choice, None included (#1161).
+  static constexpr uint8_t kKeptAlways = 4;
   struct ShapeJob {
     Id sampleId = 0;
     std::string path;          // on disk, when it is there
@@ -349,6 +377,24 @@ public:
   bool samplePresent(Id sampleId, const OrganModel& model,
                       const std::string& organRootDir) const;
 
+  // A tremulant waveform's file (#805), read whole: its first two channels as
+  // floats and its longest loop, half-open. Not a sound, so it is never held
+  // with the samples.
+  struct WaveformFile {
+    std::vector<float> ch0, ch1;
+    int64_t loopStart = -1, loopEnd = -1;
+  };
+  // The waveform files of `sampleIds` that can be read, from the organ's
+  // folders or its archive, one pass per archive. A file that is missing,
+  // unreadable, without a loop, or waiting for the publisher's licence is left
+  // out. `stopped`, when given, ends an archive's pass at the next file it
+  // passes: in a solid set the waveform can lie at the far end, a walk of a
+  // minute or more, and a cancelled load does not wait for it (#1139).
+  std::unordered_map<Id, WaveformFile> readWaveformFiles(const std::vector<Id>& sampleIds,
+                                                         const OrganModel& model,
+                                                         const std::string& organRootDir,
+                                                         const OrganArchive::Stopped& stopped = {}) const;
+
   // A provider to hand VoiceEngine::setSampleProvider. Lock-free and
   // allocation-free: safe to call from the audio thread.
   SampleProvider provider() const;
@@ -386,8 +432,18 @@ private:
   std::string cachePath() const;
   bool writeCache(const Store& store, const std::string& fingerprint,
                   const std::string& path) const;
+public:
+  // What tells a cache's fingerprint from this load's, in words for the log:
+  // another definition or another version of it, or the settings that differ
+  // ("w2 -> w3").
+  static std::string cacheDifference(const std::string& written, const std::string& wanted);
+
+private:
+  // `why`, when given, says why a cache was passed over before its samples
+  // were read: none there, another program version, another organ or other
+  // settings, or more than memory allows. Empty when it was read.
   bool readCache(Store& out, const std::string& fingerprint,
-                 LoadProgress* progress = nullptr) const;
+                 LoadProgress* progress = nullptr, std::string* why = nullptr) const;
 
   std::shared_ptr<const OrganArchive> archive_;
   std::string archivePrefix_;
@@ -447,6 +503,10 @@ private:
   static void pickLoop(const juce::AudioFormatReader& reader,
                        int64_t limitFrames, LoopSelection selection,
                        int64_t& outStart, int64_t& outEnd);
+  // Every loop of the file a voice may play: the smpl chunk's loops less those
+  // reaching past the release cue and those that overlap no other.
+  static std::vector<SampleBuffer::LoopSpan> usableLoops(
+      const juce::AudioFormatReader& reader);
   // Where the chosen loop ends in the FULL file — this is what decides how
   // much has to be preloaded for a note to sustain.
   static int64_t selectLoopEnd(const juce::AudioFormatReader& reader,
@@ -457,6 +517,7 @@ private:
   // 24-bit: what the sample sets are. See SampleStorage.
   SampleStorage storage_ = SampleStorage::Int24;
   bool codeSamples_ = false;
+  mp::SplitRiceLevel codeLevel_ = mp::SplitRiceLevel::Medium;
   bool loadMono_ = false;
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.
@@ -468,9 +529,6 @@ private:
   bool licenceConfirmed_ = false;
   int64_t streamHead_ = 48000; // one second
   int streamHeadPercent_ = 0;
-  // Files a streamed buffer may need to reopen. Kept here so a tail outlives
-  // the load that created it.
-  mutable std::mutex readerMutex_;
   // What the audio thread reads. Always points at one of `generations_`.
   std::atomic<const Store*> live_{nullptr};
   // Ownership of every generation ever published, newest last. Only the

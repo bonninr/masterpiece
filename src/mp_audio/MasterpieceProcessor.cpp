@@ -1,9 +1,13 @@
 #include "MasterpieceProcessor.h"
+#include "../mp_control/ConsoleProfile.h"
 #include "DataFolder.h"
+#include "MidiPorts.h"
 #include "SystemMemory.h"
 #include "../mp_archive/OrganArchive.h"
+#include "../mp_archive/OrganInstaller.h"
 
 #include "../mp_core/GrandOrgueImport.h"
+#include "../mp_jorgan/JOrganImport.h"
 #include "../mp_core/LoadPlan.h"
 #include "../mp_core/PathCase.h"
 #include "../mp_core/Utf8Path.h"
@@ -16,9 +20,12 @@
 #include <set>
 #include <tuple>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <sstream>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #if defined(__linux__)
@@ -26,6 +33,18 @@
 #endif
 
 namespace mp {
+// Every stage after the mixer holds a state per output pair: each covers them all.
+static_assert(OutputLimiter::kMaxPairs >= MasterpieceProcessor::kMaxOutputPairs);
+static_assert(OutputCompressor::kMaxPairs >= MasterpieceProcessor::kMaxOutputPairs);
+static_assert(RankEq::kMaxPairs >= MasterpieceProcessor::kMaxOutputs);
+static_assert(LiveLevels::kMaxPairs >= MasterpieceProcessor::kMaxOutputs);
+static_assert(VoicingEq::kMaxChannels >= MasterpieceProcessor::kMaxOutputChannels);
+
+namespace {
+// A switch's DefaultInputOutputSwitchAsgnCode for a function of the player's
+// own, for a console button with no combination behind it.
+constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsgnGeneralCancel = 900581;
+}  // namespace
 
 // The cores this program may run on. The machine's count is the usual
 // answer; on Linux a program can be held to fewer of them -- taskset, a
@@ -91,6 +110,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   (void)tails;
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
+  voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
   setReleaseCutoffDb(releaseCutoffDb_);
   if (const char* path = std::getenv("MASTERPIECE_BLOCKLOG"); path != nullptr && *path != 0) {
     blockLogPath_ = path;
@@ -368,6 +388,7 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   pairScratch_.setSize(2, maxBlock_, false, true, false);
+  sizeSendTaps();
   recordScratch_.setSize(2, maxBlock_, false, true, false);
 #if MP_ENABLE_DSP
   // One filter per enclosure and one LFO per tremulant, built here so the
@@ -377,24 +398,57 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
       sampleRate_, static_cast<juce::uint32>(juce::jmax(1, samplesPerBlock)),
       static_cast<juce::uint32>(juce::jmax(1, getTotalNumOutputChannels()))};
 
-  enclosureFilters_.clear();
   busEnclosures_.clear();
+  enclosureFilters_.clear();
   enclosureBusIndex_.clear();
+  pipeStackBus_.clear();
   // Stable bus order: enclosure ids ascending, so a reload of the same organ
   // produces the same layout and a saved registration still lines up.
+  std::vector<Id> boxes;
   for (const auto& [id, e] : model_.enclosures) {
     (void)e;
-    busEnclosures_.push_back(id);
+    boxes.push_back(id);
   }
-  std::sort(busEnclosures_.begin(), busEnclosures_.end());
-  for (size_t i = 0; i < busEnclosures_.size(); ++i) {
-    const Id id = busEnclosures_[i];
-    enclosureBusIndex_[id] = static_cast<int>(i);
-    auto& f = enclosureFilters_[id];
-    f.prepare(spec);
-    // Start where the shoe actually is, so loading an organ with the swell
-    // open does not ramp audibly through the first block.
-    f.snapTo(controls_.shutterFor(model_.enclosures.at(id)));
+  std::sort(boxes.begin(), boxes.end());
+  for (const Id id : boxes) {
+    enclosureBusIndex_[id] = static_cast<int>(busEnclosures_.size());
+    busEnclosures_.push_back({id});
+  }
+  // Then each set of boxes some pipes stand in together, in a stable order.
+  std::map<std::vector<Id>, int> stacks;
+  for (const auto& [pipeId, extra] : model_.pipeExtraEnclosures) {
+    const auto first = model_.pipeEnclosure.find(pipeId);
+    if (first == model_.pipeEnclosure.end() || model_.enclosures.count(first->second) == 0) continue;
+    std::vector<Id> set{first->second};
+    for (const Id id : extra)
+      if (model_.enclosures.count(id) != 0) set.push_back(id);
+    if (set.size() > 1) stacks.emplace(std::move(set), 0);
+  }
+  for (auto& [set, index] : stacks) {
+    index = static_cast<int>(busEnclosures_.size());
+    busEnclosures_.push_back(set);
+  }
+  for (const auto& [pipeId, extra] : model_.pipeExtraEnclosures) {
+    const auto first = model_.pipeEnclosure.find(pipeId);
+    if (first == model_.pipeEnclosure.end()) continue;
+    std::vector<Id> set{first->second};
+    for (const Id id : extra)
+      if (model_.enclosures.count(id) != 0) set.push_back(id);
+    if (const auto it = stacks.find(set); it != stacks.end()) pipeStackBus_[pipeId] = it->second;
+  }
+  enclosureFilters_.resize(busEnclosures_.size());
+  for (size_t bus = 0; bus < busEnclosures_.size(); ++bus) {
+    auto& perBox = enclosureFilters_[bus];
+    perBox.resize(busEnclosures_[bus].size());
+    for (size_t m = 0; m < perBox.size(); ++m) {
+      perBox[m].resize(static_cast<size_t>(kEnclosureFilterSlots));
+      for (auto& f : perBox[m]) {
+        f.prepare(spec);
+        // Start where the shoe actually is, so loading an organ with the
+        // swell open does not ramp audibly through the first block.
+        f.snapTo(controls_.shutterFor(model_.enclosures.at(busEnclosures_[bus][m])));
+      }
+    }
   }
   // Everything no box encloses goes to one extra bus that no filter touches.
   unenclosedBus_ = static_cast<int>(busEnclosures_.size());
@@ -420,9 +474,21 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   std::sort(tremOrder_.begin(), tremOrder_.end());
   for (size_t i = 0; i < tremOrder_.size(); ++i)
     tremIndexOf_[tremOrder_[i]] = static_cast<int>(i);
-  tremMods_.assign(tremOrder_.size(), VoiceEngine::TremMod{});
+  for (TremWaveSlot& slot : tremWaveSlots_) {
+    const auto ti = tremIndexOf_.find(slot.tremulantId);
+    slot.tremIndex = ti != tremIndexOf_.end() ? ti->second : -1;
+  }
+  tremMods_.assign(tremOrder_.size() + tremWaveSlots_.size(), VoiceEngine::TremMod{});
+  tremEnds_.assign(tremOrder_.size(), TremEnds{});
 
+  wind_.setBellowsBoard(graph_.engineSwitch.enableBellowsBoard);
   wind_.reset(model_);
+  // With the valves where the organ has them, as the load settled it: a reset
+  // alone settles with every valve open, which filled the chests of an organ
+  // whose blower is off (#1028).
+  for (size_t i = 0; i < wind_.controlValves().size(); ++i)
+    wind_.setControlValve(i, controls_.readingOf(wind_.controlValves()[i].controlId));
+  wind_.settleWith(engagedSwitches_);
   convolver_.prepare(spec);
   voicingEq_.configure(voicingEqSettings_, sampleRate);
   voicingEq_.reset();
@@ -458,6 +524,7 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     if (!rank.isNoise || rank.noiseTriggerSwitchId == 0) continue;
     noiseRanksBySwitch_[rank.noiseTriggerSwitchId].push_back(rankId);
   }
+  buildActionNoises();
 
   buildVoicePool(samplesPerBlock);
   // Worst case one pipe per rank sounding on a single key.
@@ -499,7 +566,9 @@ void MasterpieceProcessor::releaseResources() {
   const AudioLock audio(*this);
   voices_.quiesce();
   soundingNotes_.clear();
+  takenNotes_.reset();
   releaseAllCoupledInputs();
+  releaseAllDirectInputs();
   sustainedKeys_.clear();
   sustainDown_ = false;
 }
@@ -577,71 +646,405 @@ void MasterpieceProcessor::refreshMixerBuses() {  mixBusOrder_.clear();
     mixBusOrder_.push_back(BusId{1});
     mixBusIndexOf_[1] = 0;
   }
-  busOutputs_.assign(mixBusOrder_.size(), {-1, -1});
+  busOutputs_.assign(mixBusOrder_.size(), BusOutput{});
+  placeRanksInGroups();
+  const auto valid = [](int ch) { return ch >= 0 && ch < kMaxOutputChannels; };
   for (size_t i = 0; i < mixBusOrder_.size(); ++i)
     if (const MixerBus* b = mixer_.bus(mixBusOrder_[i]); b != nullptr && !b->deviceChannels.empty()) {
-      const int left = b->deviceChannels[0];
-      const int right = b->deviceChannels.size() > 1 ? b->deviceChannels[1] : left;
-      if (left >= 0 && right >= 0 && left < kMaxOutputChannels && right < kMaxOutputChannels)
-        busOutputs_[i] = {left, right};
+      const auto& ch = b->deviceChannels;
+      BusOutput& out = busOutputs_[i];
+      out.mono = b->mono;
+      // Mono: every channel named is one place for the pair. Stereo: two at
+      // a time, and a lone channel at the end takes both sides.
+      const size_t step = b->mono ? 1 : 2;
+      for (size_t c = 0; c < ch.size(); c += step) {
+        const int left = ch[c];
+        const int right = !b->mono && c + 1 < ch.size() ? ch[c + 1] : left;
+        if (!valid(left) || !valid(right)) continue;
+        if (out.left < 0) {
+          out.left = left;
+          out.right = right;
+        } else {
+          out.copies.emplace_back(left, right);
+        }
+      }
     }
+  refreshSends();
   refreshBusReverbs();
-  refreshBusBass();
+  refreshBusEq();
+  refreshBusFilters();
   if (const int wanted = outputChannelsWanted(); wanted != lastOutputChannelsWanted_) {
     lastOutputChannelsWanted_ = wanted;
     if (onOutputChannelsWanted) onOutputChannelsWanted();
   }
 }
 
+// Sends (#1023): who plays into whom, at what gain, and an order that renders
+// every output before the outputs it plays into. A send that would close a
+// loop (A into B, B into A) is left out. Resolved here, so a block only walks
+// the lists; with no sends the order is the buses' own and the lists empty.
+void MasterpieceProcessor::refreshSends() {
+  const size_t n = mixBusOrder_.size();
+  std::vector<std::vector<std::pair<int, float>>> into(n);
+  for (size_t i = 0; i < n; ++i)
+    if (const MixerBus* b = mixer_.bus(mixBusOrder_[i]))
+      for (int target : b->sends) {
+        const auto t = mixBusIndexOf_.find(target);
+        if (t == mixBusIndexOf_.end() || static_cast<size_t>(t->second) == i) continue;
+        const float db = b->sendLevelDb(target);
+        const float gain = db <= kSendFloorDb ? 0.0f : juce::Decibels::decibelsToGain(db);
+        into[static_cast<size_t>(t->second)].emplace_back(static_cast<int>(i), gain);
+      }
+  sendsInto_.assign(n, {});
+  busSends_.assign(n, 0);
+  renderOrder_.clear();
+  std::vector<int> state(n, 0);  // 0 not yet seen, 1 being placed, 2 placed
+  std::function<void(int)> place = [&](int t) {
+    state[static_cast<size_t>(t)] = 1;
+    for (const auto& [from, gain] : into[static_cast<size_t>(t)]) {
+      if (state[static_cast<size_t>(from)] == 1) continue;  // closes a loop
+      if (state[static_cast<size_t>(from)] == 0) place(from);
+      sendsInto_[static_cast<size_t>(t)].emplace_back(from, gain);
+      busSends_[static_cast<size_t>(from)] = 1;
+    }
+    state[static_cast<size_t>(t)] = 2;
+    renderOrder_.push_back(t);
+  };
+  for (size_t t = 0; t < n; ++t)
+    if (state[t] == 0) place(static_cast<int>(t));
+  sizeSendTaps();
+}
+
+void MasterpieceProcessor::sizeSendTaps() {
+  sendTap_.resize(busSends_.size());
+  for (size_t i = 0; i < busSends_.size(); ++i)
+    if (busSends_[i] != 0)
+      sendTap_[i].setSize(2, maxBlock_, false, true, false);
+    else
+      sendTap_[i].setSize(0, 0);
+}
+
 std::pair<int, int> MasterpieceProcessor::busOutputFor(int index, int numCh) const {
   if (index >= 0 && index < static_cast<int>(busOutputs_.size())) {
-    const auto own = busOutputs_[static_cast<size_t>(index)];
-    if (own.first >= 0 && own.first < numCh && own.second < numCh) return own;
+    const auto& own = busOutputs_[static_cast<size_t>(index)];
+    if (own.left >= 0 && own.left < numCh && own.right < numCh) return {own.left, own.right};
   }
   return {0, numCh > 1 ? 1 : 0};
 }
 
-void MasterpieceProcessor::refreshBusBass() {
-  busBass_.clear();
-  busBass_.resize(mixBusOrder_.size());
+void MasterpieceProcessor::addBusToOutput(int index, const juce::AudioBuffer<float>& bus,
+                                          juce::AudioBuffer<float>& output, int numFrames) {
+  const int numCh = output.getNumChannels();
+  const int last = bus.getNumChannels() - 1;
+  const auto add = [&](int left, int right, bool mono) {
+    // Mono: half of each side, so a sound in the middle of the pair keeps
+    // its level on the one channel.
+    const float g = mono && last > 0 ? 0.5f : 1.0f;
+    output.addFrom(left, 0, bus, 0, 0, numFrames, g);
+    output.addFrom(right, 0, bus, juce::jmin(1, last), 0, numFrames, g);
+  };
+  const auto [left, right] = busOutputFor(index, numCh);
+  const BusOutput* own = index >= 0 && index < static_cast<int>(busOutputs_.size())
+                             ? &busOutputs_[static_cast<size_t>(index)]
+                             : nullptr;
+  const bool onOwn = own != nullptr && own->left == left && own->right == right && own->left >= 0;
+  add(left, right, onOwn && own->mono);
+  if (!onOwn) return;
+  for (const auto& [l, r] : own->copies)
+    if (l < numCh && r < numCh) add(l, r, own->mono);
+}
+
+void MasterpieceProcessor::refreshBusEq() {
+  // An output whose EQ was there before keeps its filter, and with it the
+  // filter's memory: a change elsewhere in the mixer does not click.
+  std::vector<std::unique_ptr<VoicingEq>> before = std::move(busEq_);
+  const std::vector<int> beforeIds = std::move(busEqIds_);
+  busEq_.clear();
+  busEq_.resize(mixBusOrder_.size());
+  busEqIds_.assign(mixBusOrder_.size(), 0);
+  const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
   for (size_t i = 0; i < mixBusOrder_.size(); ++i) {
-    const BusBass* b = mixer_.bassFor(mixBusOrder_[i]);
-    if (b == nullptr || !b->active()) continue;
-    auto m = std::make_unique<BassManager>();
-    m->setCrossoverHz(b->crossoverHz);
-    m->prepare(sampleRate_ > 0.0 ? sampleRate_ : 48000.0, juce::jmax(1, maxBlock_));
-    busBass_[i] = std::move(m);
+    const VoicingEqSettings* e = mixer_.eqFor(mixBusOrder_[i]);
+    if (e == nullptr || !busEqHeard(*e)) continue;
+    const int id = mixBusOrder_[i].value;
+    for (size_t j = 0; j < before.size() && j < beforeIds.size(); ++j)
+      if (beforeIds[j] == id && before[j] != nullptr) {
+        busEq_[i] = std::move(before[j]);
+        break;
+      }
+    if (busEq_[i] == nullptr) busEq_[i] = std::make_unique<VoicingEq>();
+    busEq_[i]->configure(*e, rate);
+    busEqIds_[i] = id;
   }
 }
 
-void MasterpieceProcessor::setBusBass(int busId, float crossoverHz, int subChannel) {
-  if (crossoverHz <= 0.0f || subChannel < 0) {
-    mixer_.busBass.erase(busId);
-  } else {
-    BusBass b;
-    b.crossoverHz = juce::jlimit(BassManager::kMinHz, BassManager::kMaxHz, crossoverHz);
-    b.subChannel = juce::jlimit(0, kMaxOutputChannels - 1, subChannel);
-    mixer_.busBass[busId] = b;
+void MasterpieceProcessor::refreshBusFilters() {
+  busFilters_.clear();
+  busFilters_.resize(mixBusOrder_.size());
+  const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+  for (size_t i = 0; i < mixBusOrder_.size(); ++i) {
+    const BusFilters* f = mixer_.filtersFor(mixBusOrder_[i]);
+    if (f == nullptr || !f->active()) continue;
+    auto made = std::make_unique<OutputFilters>();
+    made->prepare(*f, rate);
+    busFilters_[i] = std::move(made);
   }
+}
+
+bool MasterpieceProcessor::anyBusFilter() const {
+  for (const auto& e : busEq_)
+    if (e != nullptr) return true;
+  for (const auto& f : busFilters_)
+    if (f != nullptr) return true;
+  return false;
+}
+
+void MasterpieceProcessor::setPairCount(int pairs) {
+  pairs = juce::jlimit(1, kMaxOutputs, pairs);
+  const AudioLock lock(*this);
+  auto& buses = mixer_.buses;
+  if (static_cast<int>(buses.size()) > pairs) buses.resize(static_cast<size_t>(pairs));
+  int next = 0;
+  for (const auto& b : buses)
+    for (int ch : b.deviceChannels) next = juce::jmax(next, ch + 1);
+  // Pairs after the first two channels start on an even one, as a device
+  // numbers its pairs.
+  next += next % 2;
+  while (static_cast<int>(buses.size()) < pairs) {
+    MixerBus b;
+    b.id = BusId{static_cast<int>(buses.size()) + 1};
+    b.deviceChannels = {next, next + 1};
+    next += 2;
+    buses.push_back(std::move(b));
+  }
+  for (auto& g : mixer_.groups)
+    g.members.erase(std::remove_if(g.members.begin(), g.members.end(),
+                                   [pairs](BusId m) { return m.value < 1 || m.value > pairs; }),
+                    g.members.end());
+  for (auto& [rankId, r] : mixer_.rankRoutings)
+    if (const auto* bus = std::get_if<BusId>(&r.perspectives[0].dest); bus != nullptr && bus->value > pairs)
+      r.perspectives[0].dest = BusId{1};
+  keepDefaultDestination();
   refreshMixerBuses();
-  // Kept with the pairs: in the organ's settings, and in the defaults when
-  // the player saves them as such.
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setPairLayout(int busId, bool mono, std::vector<int> channels) {
+  const AudioLock lock(*this);
+  for (auto& b : mixer_.buses)
+    if (b.id.value == busId) {
+      b.mono = mono;
+      channels.erase(std::remove_if(channels.begin(), channels.end(),
+                                    [](int ch) { return ch < 0 || ch >= kMaxOutputChannels; }),
+                     channels.end());
+      b.deviceChannels = std::move(channels);
+    }
+  refreshMixerBuses();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setSpeakerGroups(std::vector<BusGroup> groups) {
+  // What the settings file can hold, as its reader takes it: a group has a
+  // number, and its members are outputs, numbered from 1. Anything else
+  // would be saved and then dropped on the next start.
+  groups.erase(std::remove_if(groups.begin(), groups.end(), [](const BusGroup& g) { return g.groupId == 0; }),
+               groups.end());
+  for (auto& g : groups)
+    g.members.erase(std::remove_if(g.members.begin(), g.members.end(), [](BusId m) { return m.value <= 0; }),
+                    g.members.end());
+  const AudioLock lock(*this);
+  mixer_.groups = std::move(groups);
+  for (auto& [rankId, r] : mixer_.rankRoutings)
+    if (const int* g = std::get_if<int>(&r.perspectives[0].dest); g != nullptr && mixer_.group(*g) == nullptr)
+      r.perspectives[0].dest = BusId{1};
+  keepDefaultDestination();
+  refreshMixerBuses();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setRankRoutes(const std::vector<std::pair<Id, std::variant<BusId, int>>>& routes) {
+  const AudioLock lock(*this);
+  for (const auto& [rankId, dest] : routes) {
+    RankRouting r = mixer_.routingFor(rankId);
+    r.rankId = rankId;
+    r.perspectives[0].dest = dest;
+    mixer_.rankRoutings[rankId] = r;
+  }
+  placeRanksInGroups();
+}
+
+void MasterpieceProcessor::followDefault(const std::vector<Id>& ranks) {
+  const AudioLock lock(*this);
+  for (Id rankId : ranks) mixer_.rankRoutings.erase(rankId);
+  placeRanksInGroups();
+}
+
+void MasterpieceProcessor::placeRanksInGroups() {
+  rankFamily_ = rankFamilies(model_);
+  rankPlaceInGroup_.clear();
+  // By stop: each family's place among the families sent to the group, in
+  // the order of their numbers, every rank of a family at its family's place.
+  // The ranks with no route of their own count where the default sends them.
+  std::map<int, std::map<int, std::vector<Id>>> byGroup;
+  for (const auto& [rankId, rank] : model_.ranks) {
+    (void)rank;
+    const auto routed = mixer_.rankRoutings.find(rankId);
+    const auto& dest = routed != mixer_.rankRoutings.end() ? routed->second.perspectives[0].dest : mixer_.defaultDest;
+    if (const int* g = std::get_if<int>(&dest))
+      if (const BusGroup* group = mixer_.group(*g); group != nullptr && group->algorithm == AllocationAlgorithm::StaticByRank) {
+        const auto f = rankFamily_.find(rankId);
+        byGroup[*g][f == rankFamily_.end() ? 0 : f->second].push_back(rankId);
+      }
+  }
+  for (auto& [g, families] : byGroup) {
+    int place = 0;
+    for (auto& [family, ranks] : families) {
+      for (Id r : ranks) rankPlaceInGroup_[r] = place;
+      ++place;
+    }
+  }
+}
+
+void MasterpieceProcessor::setDefaultDestination(std::variant<BusId, int> dest) {
+  const AudioLock lock(*this);
+  mixer_.defaultDest = dest;
+  keepDefaultDestination();
+  placeRanksInGroups();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::keepDefaultDestination() {
+  if (const int* g = std::get_if<int>(&mixer_.defaultDest); g != nullptr && mixer_.group(*g) == nullptr)
+    mixer_.defaultDest = BusId{1};
+  if (const BusId* b = std::get_if<BusId>(&mixer_.defaultDest); b != nullptr && b->value != 1 && mixer_.bus(*b) == nullptr)
+    mixer_.defaultDest = BusId{1};
+}
+
+void MasterpieceProcessor::setOutputName(int busId, std::string name) {
+  // One line in the settings file: a line break or a tab becomes a space,
+  // and the ends are trimmed.
+  for (char& c : name)
+    if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+  name = juce::String::fromUTF8(name.c_str()).trim().toStdString();
+  const AudioLock lock(*this);
+  for (auto& b : mixer_.buses)
+    if (b.id.value == busId) b.name = std::move(name);
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setOutputSends(int busId, std::vector<int> sends) {
+  const AudioLock lock(*this);
+  sends.erase(std::remove(sends.begin(), sends.end(), busId), sends.end());
+  sends.erase(std::remove_if(sends.begin(), sends.end(), [&](int to) { return mixer_.reaches(to, busId); }),
+              sends.end());
+  for (auto& b : mixer_.buses)
+    if (b.id.value == busId) {
+      // A send kept keeps its level; a new one starts at 0 dB.
+      std::vector<float> levels;
+      for (int target : sends) levels.push_back(b.sendLevelDb(target));
+      b.sends = std::move(sends);
+      b.sendDb = std::move(levels);
+    }
+  refreshMixerBuses();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setOutputSendLevel(int busId, int target, float db) {
+  const AudioLock lock(*this);
+  for (auto& b : mixer_.buses)
+    if (b.id.value == busId) {
+      b.sendDb.resize(b.sends.size(), 0.0f);
+      for (size_t i = 0; i < b.sends.size(); ++i)
+        if (b.sends[i] == target) b.sendDb[i] = juce::jlimit(kSendFloorDb, kSendTopDb, db);
+    }
+  refreshMixerBuses();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setRankMixes(std::vector<RankMix> mixes) {
+  keepRankMixes(std::move(mixes));
   markSettingsDirty();
+}
+
+void MasterpieceProcessor::keepRankMixes(std::vector<RankMix> mixes) {
+  // Ids from 1 to the table's size, each once; a rank in the first mix that
+  // names it.
+  std::set<int> ids;
+  std::set<Id> taken;
+  std::vector<RankMix> kept;
+  for (auto& m : mixes) {
+    if (m.id < 1 || m.id > LiveLevels::kMaxMixes || !ids.insert(m.id).second) continue;
+    m.ranks.erase(std::remove_if(m.ranks.begin(), m.ranks.end(), [&taken](Id r) { return !taken.insert(r).second; }),
+                  m.ranks.end());
+    kept.push_back(std::move(m));
+  }
+  std::sort(kept.begin(), kept.end(), [](const RankMix& a, const RankMix& b) { return a.id < b.id; });
+  rankMixes_ = std::move(kept);
+  applyRankMixes();
+}
+
+void MasterpieceProcessor::applyRankMixes() {
+  // Each rank set once to its new mix: cleared first, a rank staying in its
+  // mix would leave it for a block.
+  std::vector<int> mixOf(static_cast<size_t>(liveLevels_.rankCount()), -1);
+  for (const auto& m : rankMixes_)
+    for (Id r : m.ranks)
+      if (const int i = liveRankIndexOf(r); i >= 0 && i < static_cast<int>(mixOf.size()))
+        mixOf[static_cast<size_t>(i)] = m.id - 1;
+  for (size_t i = 0; i < mixOf.size(); ++i) liveLevels_.setRankMix(static_cast<int>(i), mixOf[i]);
+}
+
+void MasterpieceProcessor::setBusEq(int busId, const VoicingEqSettings& eq) {
+  // A fader moved on an output whose EQ is already heard: its figures are
+  // handed to the audio thread as the organ's EQ's are, without the lock.
+  // The audio thread reads busEq_, never the mixer's map.
+  const auto at = mixBusIndexOf_.find(busId);
+  const bool heard = busEqHeard(eq);
+  if (heard && at != mixBusIndexOf_.end() && at->second < static_cast<int>(busEq_.size()) &&
+      busEq_[static_cast<size_t>(at->second)] != nullptr) {
+    mixer_.busEq[busId] = eq;
+    busEq_[static_cast<size_t>(at->second)]->configure(eq, sampleRate_ > 0.0 ? sampleRate_ : 48000.0);
+    markMixerDirty();
+    return;
+  }
+  // Turned on or off: the filters are made again under the lock (#1159).
+  const AudioLock lock(*this);
+  if (busEqKept(eq))
+    mixer_.busEq[busId] = eq;
+  else
+    mixer_.busEq.erase(busId);
+  refreshBusEq();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setBusFilters(int busId, const BusFilters& filters) {
+  const BusFilters f = filters.clamped();
+  const AudioLock lock(*this);
+  if (f.active())
+    mixer_.busFilters[busId] = f;
+  else
+    mixer_.busFilters.erase(busId);
+  refreshBusFilters();
+  markMixerDirty();
 }
 
 bool MasterpieceProcessor::needsRoutedOutput(int numCh) const {
   if (anyBusOnItsOwnChannels(numCh)) return true;
-  for (size_t i = 0; i < busBass_.size() && i < mixBusOrder_.size(); ++i)
-    if (busBass_[i] != nullptr)
-      if (const BusBass* b = mixer_.bassFor(mixBusOrder_[i]); b != nullptr && b->subChannel < numCh) return true;
+  // An output with an EQ or filters of its own is rendered on its own, to be
+  // filtered before it reaches its channels (#1188).
+  if (anyBusFilter()) return true;
   return false;
 }
 
 bool MasterpieceProcessor::anyBusOnItsOwnChannels(int numCh) const {
-  if (numCh <= 2) return false;
+  // A stereo device too: two mono pairs on a stereo interface are a speaker
+  // on each of its channels.
+  if (numCh < 2) return false;
   for (size_t i = 0; i < busOutputs_.size(); ++i) {
     const auto at = busOutputFor(static_cast<int>(i), numCh);
     if (at.first != 0 || at.second != 1) return true;
+    for (const auto& [l, r] : busOutputs_[i].copies)
+      if (l < numCh && r < numCh) return true;
   }
   return false;
 }
@@ -651,8 +1054,6 @@ int MasterpieceProcessor::outputChannelsWanted() const {
   for (const auto& b : mixer_.buses)
     for (int ch : b.deviceChannels)
       if (ch >= 0 && ch < kMaxOutputChannels) highest = juce::jmax(highest, ch);
-  for (const auto& [id, b] : mixer_.busBass)
-    if (b.active() && b.subChannel < kMaxOutputChannels) highest = juce::jmax(highest, b.subChannel);
   return highest + 1;
 }
 
@@ -666,54 +1067,114 @@ bool MasterpieceProcessor::isBusesLayoutSupported(const BusesLayout& layouts) co
 
 void MasterpieceProcessor::refreshBusReverbs() {
 #if MP_ENABLE_DSP
+  // Built aside and swapped in under the audio lock: reading a room's file
+  // takes a while, and the audio thread reads these every block. The old
+  // rooms go after the lock is let go.
   // clear + resize, not assign: assign would copy the null unique_ptr.
-  busConvolvers_.clear();
-  busConvolvers_.resize(mixBusOrder_.size());
-  if (sampleRate_ <= 0.0) return;  // not prepared yet; prepareToPlay redoes this
+  std::vector<std::unique_ptr<Convolver>> next;
+  next.resize(mixBusOrder_.size());
+  if (sampleRate_ > 0.0) {  // not prepared yet: prepareToPlay redoes this
+    juce::dsp::ProcessSpec spec;
+    spec.sampleRate = sampleRate_;
+    spec.maximumBlockSize = static_cast<juce::uint32>(juce::jmax(1, maxBlock_));
+    spec.numChannels = 2;
 
-  juce::dsp::ProcessSpec spec;
-  spec.sampleRate = sampleRate_;
-  spec.maximumBlockSize = static_cast<juce::uint32>(juce::jmax(1, maxBlock_));
-  spec.numChannels = 2;
-
-  for (size_t i = 0; i < mixBusOrder_.size(); ++i) {
-    const BusReverb* r = mixer_.reverbFor(mixBusOrder_[i]);
-    if (r == nullptr || !r->active()) continue;
-    const juce::File ir(juce::String(r->irFile));
-    if (!ir.existsAsFile()) continue;  // ReverbPanel reports; silence is not a fix
-    auto c = std::make_unique<Convolver>();
-    c->prepare(spec);
-    if (!c->loadImpulseResponse(ir)) continue;
-    c->setMix(r->mix);
-    c->setEnabled(true);
-    busConvolvers_[i] = std::move(c);
+    for (size_t i = 0; i < mixBusOrder_.size(); ++i) {
+      const BusReverb* r = mixer_.reverbFor(mixBusOrder_[i]);
+      if (r == nullptr || !r->active()) continue;
+      const juce::File ir(juce::String(r->irFile));
+      if (!ir.existsAsFile()) continue;  // ReverbPanel reports; silence is not a fix
+      auto c = std::make_unique<Convolver>();
+      c->prepare(spec);
+      if (!c->loadImpulseResponse(ir)) continue;
+      c->setMix(r->mix);
+      c->setEnabled(true);
+      next[i] = std::move(c);
+    }
+  }
+  {
+    const AudioLock audio(*this);
+    busConvolvers_.swap(next);
   }
 #endif
 }
 
-int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) const {
+void MasterpieceProcessor::setBusReverb(int busId, const std::string& irFile, float mix, bool enabled) {
+  if (irFile.empty()) {
+    mixer_.busReverb.erase(busId);
+  } else {
+    BusReverb r;
+    r.irFile = irFile;
+    r.mix = juce::jlimit(0.0f, 1.0f, mix);
+    r.enabled = enabled;
+    mixer_.busReverb[busId] = std::move(r);
+  }
+  refreshBusReverbs();
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setBusReverbMix(int busId, float mix) {
+  const auto it = mixer_.busReverb.find(busId);
+  if (it == mixer_.busReverb.end()) return;
+  it->second.mix = juce::jlimit(0.0f, 1.0f, mix);
+#if MP_ENABLE_DSP
+  const auto at = mixBusIndexOf_.find(busId);
+  if (at != mixBusIndexOf_.end() && at->second < static_cast<int>(busConvolvers_.size()))
+    if (auto& c = busConvolvers_[static_cast<size_t>(at->second)]; c != nullptr) c->setMix(it->second.mix);
+#endif
+  markSettingsDirty();
+}
+
+int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
   // One bus is the overwhelmingly common case and the default: skip the
   // routing lookup entirely rather than pay for it on every voice start.
   if (mixBusOrder_.size() <= 1) return 0;
 
-  const RankRouting routing = mixer_.routingFor(rankId);
-  const auto& primary = routing.perspectives[0];
+  const auto routed = mixer_.rankRoutings.find(rankId);
+  const PerspectiveRoute primary =
+      routed != mixer_.rankRoutings.end() ? routed->second.perspectives[0] : PerspectiveRoute{mixer_.defaultDest};
+  // The stop family: one key of one stop sounds from one member.
+  const auto family = rankFamily_.find(rankId);
+  const int salt = family == rankFamily_.end() ? 0 : family->second;
+  const auto indexOf = [this](BusId id) {
+    const auto it = mixBusIndexOf_.find(id.value);
+    return it == mixBusIndexOf_.end() ? -1 : it->second;
+  };
   BusId dest{0};
   if (std::holds_alternative<BusId>(primary.dest)) {
     dest = std::get<BusId>(primary.dest);
   } else if (const BusGroup* g = mixer_.group(std::get<int>(primary.dest))) {
-    dest = allocateBus(*g, midiNote, static_cast<int>(rankId),
-                       primary.algorithm, primary.noteOffset);
+    if (g->algorithm == AllocationAlgorithm::StaticByRank) {
+      const auto place = rankPlaceInGroup_.find(rankId);
+      dest = allocateBus(*g, midiNote, place == rankPlaceInGroup_.end() ? 0 : place->second, g->algorithm,
+                         primary.noteOffset);
+    } else {
+      dest = allocateBus(*g, midiNote, salt, g->algorithm, primary.noteOffset);
+    }
   }
 
-  const auto it = mixBusIndexOf_.find(dest.value);
   // A routing to a bus that no longer exists lands on the first one rather
   // than on silence. The validator reports it as stale; going quiet here
   // would make a deleted bus look like a broken engine.
-  return it == mixBusIndexOf_.end() ? 0 : it->second;
+  return juce::jmax(0, indexOf(dest));
 }
 
+#if MP_ENABLE_DSP
+void MasterpieceProcessor::applyEnclosures(int bus, size_t slot, juce::dsp::AudioBlock<float>& block) {
+  if (bus < 0 || bus >= static_cast<int>(busEnclosures_.size())) return;
+  const auto& boxes = busEnclosures_[static_cast<size_t>(bus)];
+  auto& filters = enclosureFilters_[static_cast<size_t>(bus)];
+  for (size_t m = 0; m < boxes.size(); ++m) {
+    const auto encIt = model_.enclosures.find(boxes[m]);
+    if (encIt == model_.enclosures.end() || slot >= filters[m].size()) continue;
+    filters[m][slot].processBlock(block, encIt->second, controls_.shutterFor(encIt->second),
+                                  graph_.engineSwitch);
+  }
+}
+#endif
+
 int MasterpieceProcessor::busForPipe(Id pipeId) const {
+  if (const auto stack = pipeStackBus_.find(pipeId); stack != pipeStackBus_.end()) return stack->second;
   const auto encIt = model_.pipeEnclosure.find(pipeId);
   if (encIt == model_.pipeEnclosure.end()) return unenclosedBus_;
   const auto busIt = enclosureBusIndex_.find(encIt->second);
@@ -741,19 +1202,27 @@ void MasterpieceProcessor::advanceTremulants(int numFrames) {
     auto& lfo = tremulantLfos_[id];
     if (tIt == model_.tremulants.end()) {
       tremMods_[i] = VoiceEngine::TremMod{};
+      if (i < tremEnds_.size()) tremEnds_[i] = TremEnds{};
       continue;
     }
     const Tremulant& t = tIt->second;
     const bool engaged =
         t.controllingSwitchId != 0 && switchEngaged(t.controllingSwitchId);
 
+    if (t.rateRandom.active() || t.depthRandom.active()) lfo.drift(t, numFrames);
     // Run the LFO across the block and take its value at each end. The voice
     // ramps between them, which is what keeps a six hertz wobble smooth at a
     // 256-frame block instead of stepping thirty times a cycle.
     const float start = lfo.nextSample(t, engaged, graph_.engineSwitch);
+    TremEnds ends;
+    ends.phaseStart = lfo.phase01();
+    ends.depthStart = lfo.currentDepth();
     float end = start;
     for (int f = 1; f < numFrames; ++f)
       end = lfo.nextSample(t, engaged, graph_.engineSwitch);
+    ends.phaseEnd = lfo.phase01();
+    ends.depthEnd = lfo.currentDepth();
+    if (i < tremEnds_.size()) tremEnds_[i] = ends;
 
     const float step = numFrames > 1
                            ? (end - start) / static_cast<float>(numFrames - 1)
@@ -762,6 +1231,29 @@ void MasterpieceProcessor::advanceTremulants(int numFrames) {
     tremMods_[i].ampStep = step;
     tremMods_[i].pitchStart = start;
     tremMods_[i].pitchStep = step;
+  }
+  // The recorded waveforms (#805): each file's shape read at its tremulant's
+  // phase at both ends of the block, under the tremulant's depth, level and
+  // pitch apart.
+  const size_t base = tremOrder_.size();
+  for (size_t s = 0; s < tremWaveSlots_.size() && base + s < tremMods_.size(); ++s) {
+    const TremWaveSlot& slot = tremWaveSlots_[s];
+    VoiceEngine::TremMod& m = tremMods_[base + s];
+    if (slot.tremIndex < 0 || static_cast<size_t>(slot.tremIndex) >= tremEnds_.size()) {
+      m = VoiceEngine::TremMod{};
+      continue;
+    }
+    const TremEnds& e = tremEnds_[static_cast<size_t>(slot.tremIndex)];
+    const TremulantShape& shape = tremShapes_[static_cast<size_t>(slot.shape)];
+    const float a0 = e.depthStart * shape.ampAt(e.phaseStart);
+    const float a1 = e.depthEnd * shape.ampAt(e.phaseEnd);
+    const float p0 = e.depthStart * shape.pitchAt(e.phaseStart);
+    const float p1 = e.depthEnd * shape.pitchAt(e.phaseEnd);
+    const float frames = numFrames > 1 ? static_cast<float>(numFrames - 1) : 0.0f;
+    m.ampStart = a0;
+    m.ampStep = frames > 0.0f ? (a1 - a0) / frames : 0.0f;
+    m.pitchStart = p0;
+    m.pitchStep = frames > 0.0f ? static_cast<double>((p1 - p0) / frames) : 0.0;
   }
   voices_.setTremMods(tremMods_.data(), static_cast<int>(tremMods_.size()));
 #else
@@ -780,13 +1272,41 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
   // What is drawing air. The engine knows which voices are speaking; the voices
   // carry what their pipes cost.
   windDemand_.assign(windOrder_.size(), 0.0f);
-  voices_.gatherWindDemand(windDemand_.data(),
-                           static_cast<int>(windDemand_.size()));
+  voices_.gatherWindDemand(windDemand_.data(), static_cast<int>(windDemand_.size()),
+                           static_cast<double>(numFrames) / sampleRate_);
 
   wind_.clearDemand();
   wind_.addDemandDirect(windOrder_, windDemand_);
+  // The valves the organ opens with a continuous control, such as a blower's
+  // own (#1028).
+  for (size_t i = 0; i < wind_.controlValves().size(); ++i)
+    wind_.setControlValve(i, controls_.readingOf(wind_.controlValves()[i].controlId));
+  // And the controls a switch-built regulator reads from outside it (#1121).
+  for (size_t i = 0; i < wind_.relayInputs().size(); ++i)
+    wind_.setRelayInput(i, controls_.value(wind_.relayInputs()[i]));
   wind_.advance(static_cast<double>(numFrames) / sampleRate_,
                 graph_.engineSwitch, engagedSwitches_);
+  // The switch-built regulator's switches as the solver moved them (#1121):
+  // its chain is the one that runs, and the console's switches follow it.
+  if (const size_t n = wind_.relaySwitchCount(); n != 0) {
+    bool mirrored = false;
+    for (int pass = 0; pass < 3; ++pass) {
+      bool again = false;
+      for (size_t i = 0; i < n; ++i) {
+        const Id id = wind_.relaySwitchId(i);
+        const bool on = wind_.relaySwitchOn(i);
+        if (switches_.engaged(id) == on) continue;
+        switches_.set(id, on);
+        again = mirrored = true;
+      }
+      if (!again) break;
+    }
+    for (size_t i = 0; i < n; ++i) wind_.relaySwitchMirrored(i);
+    if (mirrored) {
+      engagedSwitches_ = switches_.engagedSwitches();
+      shownStale_ = true;
+    }
+  }
 
   for (size_t i = 0; i < windOrder_.size(); ++i) {
     const auto mod = wind_.modFor(windOrder_[i]);
@@ -798,6 +1318,7 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
     const double d = windDepth_;
     windMods_[i].ampMul = static_cast<float>(1.0 + (mod.ampMul - 1.0) * d);
     windMods_[i].pitchRatio = 1.0 + (mod.pitchRatio - 1.0) * d;
+    windMods_[i].supply = static_cast<float>(mod.supply);
   }
   voices_.setWindMods(windMods_.data(), static_cast<int>(windMods_.size()));
   publishWindPressures();
@@ -816,12 +1337,16 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
 // pressure itself: the same ramp at its 4 inch working pressure is 65.5, which
 // as the step 65 stopped it at 95 of 127 (#546).
 void MasterpieceProcessor::publishWindPressures() {
-  for (const auto& [compartment, control] : windGauges_)
-    controls_.setExact(control, 63.5 + wind_.pressureFor(compartment) * 0.5);
+  for (size_t i = 0; i < windGauges_.size(); ++i)
+    controls_.setExact(windGauges_[i].second, 63.5 + wind_.pressureFor(windGauges_[i].first) * 0.5,
+                       windGaugeWake_[i]);
+  for (const auto& [compartment, control] : windBoards_)
+    controls_.setExact(control, wind_.extensionFor(compartment));
 }
 
 // The ranks and divisions in id order, as the control API lists them, each
-// rank under the division of the first stop (by id) that draws it.
+// rank under the division of the first stop (by id) that draws it, a stop's
+// tremmed rank with it.
 void MasterpieceProcessor::configureRankEq() {
   rankEqIndex_.clear();
   rankEqRanks_.clear();
@@ -840,7 +1365,17 @@ void MasterpieceProcessor::configureRankEq() {
     const Stop& stop = model_.stops.at(stopId);
     const auto d = divisionIndex.find(stop.divisionId);
     if (d == divisionIndex.end()) continue;
-    for (const auto& e : stop.ranks) rankDivision.emplace(e.rankId, d->second);
+    for (const auto& e : stop.ranks) {
+      rankDivision.emplace(e.rankId, d->second);
+      if (e.alternateRankId != 0) rankDivision.emplace(e.alternateRankId, d->second);
+    }
+  }
+  // Then the ranks a stop reaches only through its pallets (#1054).
+  for (Id stopId : stops) {
+    const Stop& stop = model_.stops.at(stopId);
+    const auto d = divisionIndex.find(stop.divisionId);
+    if (d == divisionIndex.end()) continue;
+    for (const Id rankId : stop.palletRanks) rankDivision.emplace(rankId, d->second);
   }
   std::vector<int> divisionOfRank;
   for (size_t i = 0; i < rankEqRanks_.size(); ++i) {
@@ -887,6 +1422,11 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
 #else
       false;
 #endif
+#if MP_ENABLE_DSP
+  // This bus's own swell-box filters (#1007).
+  const size_t enclosureSlot =
+      static_cast<size_t>(std::clamp(mixBusFilter, 0, kEnclosureFilterSlots - 1));
+#endif
 
   // Without expression there is nothing to separate: render every voice at
   // once and skip the per-enclosure scratch entirely. The same for a block
@@ -931,16 +1471,8 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
       float* const* planes = busOuts_[static_cast<size_t>(bus)];
 #if MP_ENABLE_DSP
       if (enclosuresActive && bus < static_cast<int>(busEnclosures_.size())) {
-        const Id encId = busEnclosures_[static_cast<size_t>(bus)];
-        const auto filterIt = enclosureFilters_.find(encId);
-        const auto encIt = model_.enclosures.find(encId);
-        if (filterIt != enclosureFilters_.end() && encIt != model_.enclosures.end()) {
-          juce::dsp::AudioBlock<float> block(planes, static_cast<size_t>(numCh),
-                                             static_cast<size_t>(numFrames));
-          filterIt->second.processBlock(block, encIt->second,
-                                        controls_.shutterFor(encIt->second),
-                                        graph_.engineSwitch);
-        }
+        juce::dsp::AudioBlock<float> block(planes, static_cast<size_t>(numCh), static_cast<size_t>(numFrames));
+        applyEnclosures(bus, enclosureSlot, block);
       }
 #endif
       for (int ch = 0; ch < numCh; ++ch) dest.addFrom(ch, 0, planes[ch], numFrames);
@@ -960,17 +1492,9 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
 
 #if MP_ENABLE_DSP
     if (bus < static_cast<int>(busEnclosures_.size())) {
-      const Id encId = busEnclosures_[static_cast<size_t>(bus)];
-      const auto filterIt = enclosureFilters_.find(encId);
-      const auto encIt = model_.enclosures.find(encId);
-      if (filterIt != enclosureFilters_.end() && encIt != model_.enclosures.end()) {
-        juce::dsp::AudioBlock<float> block(
-            busScratch_.getArrayOfWritePointers(),
-            static_cast<size_t>(numCh), static_cast<size_t>(numFrames));
-        filterIt->second.processBlock(block, encIt->second,
-                                      controls_.shutterFor(encIt->second),
-                                      graph_.engineSwitch);
-      }
+      juce::dsp::AudioBlock<float> block(busScratch_.getArrayOfWritePointers(), static_cast<size_t>(numCh),
+                                         static_cast<size_t>(numFrames));
+      applyEnclosures(bus, enclosureSlot, block);
     }
 #endif
 
@@ -998,6 +1522,12 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
     }
     return;
   }
+  beginStripMeterBlock(numFrames);
+  renderMixBuses(output, outCh, numFrames);
+  takeStripMeters();
+}
+
+void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int outCh, int numFrames) {
 
   // One block for the whole callback, whatever the bus count.
   voices_.beginBlock(numFrames);
@@ -1013,6 +1543,9 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
                          LiveLevels::kMaxPairs);
   else
     voices_.setLiveGains(nullptr, 0, nullptr, 0);
+  advanceLayerLevels(numFrames);
+  advancePitchControls();
+  retargetVoicing(numFrames);
   if (!blockLog_.empty())
     blockWindUs_ = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - w0) * 1.0e6;
 
@@ -1030,29 +1563,58 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
   // below, every bus is summed into the first pair, as on a stereo device.
   if (needsRoutedOutput(outCh)) {
     if (pairScratch_.getNumSamples() < numFrames) pairScratch_.setSize(2, numFrames, false, false, true);
-    for (int i = 0; i < buses; ++i) {
+    const bool ordered = static_cast<int>(renderOrder_.size()) == buses &&
+                         static_cast<int>(sendsInto_.size()) == buses && static_cast<int>(sendTap_.size()) == buses;
+    for (int k = 0; k < buses; ++k) {
+      const int i = ordered ? renderOrder_[static_cast<size_t>(k)] : k;
       const bool captured = mixBusCapture_ != nullptr && i < static_cast<int>(mixBusCapture_->size());
       juce::AudioBuffer<float> pair(pairScratch_.getArrayOfWritePointers(), 2, numFrames);
       juce::AudioBuffer<float>& dest = captured ? (*mixBusCapture_)[static_cast<size_t>(i)] : pair;
       dest.clear(0, numFrames);
       renderOneMixBus(dest, buses <= 1 ? -1 : i);
+      // What other outputs play into this one, before its room, through its
+      // own fader, mute and solo: its own pipes already passed them, and an
+      // output made only of what the others send has nothing else (#1188).
+      if (ordered && !sendsInto_[static_cast<size_t>(i)].empty()) {
+        const float into = liveLevels_.pairGain(i);
+        float& was = sendIntoWas_[static_cast<size_t>(juce::jlimit(0, LiveLevels::kMaxPairs - 1, i))];
+        for (const auto& [from, gain] : sendsInto_[static_cast<size_t>(i)]) {
+          const auto& tap = sendTap_[static_cast<size_t>(from)];
+          if (gain <= 0.0f || tap.getNumSamples() < numFrames) continue;
+          for (int ch = 0; ch < juce::jmin(dest.getNumChannels(), tap.getNumChannels()); ++ch)
+            dest.addFromWithRamp(ch, 0, tap.getReadPointer(ch), numFrames, gain * was, gain * into);
+        }
+        was = into;
+      }
 #if MP_ENABLE_DSP
       if (!graph_.engineSwitch.simpleWavOnly && i < static_cast<int>(busConvolvers_.size()) &&
           busConvolvers_[static_cast<size_t>(i)] != nullptr)
         busConvolvers_[static_cast<size_t>(i)]->process(dest);
 #endif
-      // Its lows to the subwoofer's channel, when the output has it; the
-      // highs go on to the pair.
-      if (i < static_cast<int>(busBass_.size()) && busBass_[static_cast<size_t>(i)] != nullptr)
-        if (const BusBass* bass = mixer_.bassFor(mixBusOrder_[static_cast<size_t>(i)]);
-            bass != nullptr && bass->subChannel < outCh)
-          busBass_[static_cast<size_t>(i)]->process(dest.getWritePointer(0),
-                                                    dest.getNumChannels() > 1 ? dest.getWritePointer(1) : nullptr,
-                                                    output.getWritePointer(bass->subChannel), numFrames);
-      const auto [left, right] = busOutputFor(i, outCh);
-      const int last = dest.getNumChannels() - 1;
-      output.addFrom(left, 0, dest, 0, 0, numFrames);
-      output.addFrom(right, 0, dest, juce::jmin(1, last), 0, numFrames);
+      // Kept for the outputs this one plays into, before its own EQ and
+      // crossover: each output it feeds filters its own copy.
+      if (ordered && busSends_[static_cast<size_t>(i)] != 0) {
+        auto& tap = sendTap_[static_cast<size_t>(i)];
+        if (tap.getNumSamples() >= numFrames)
+          for (int ch = 0; ch < juce::jmin(dest.getNumChannels(), tap.getNumChannels()); ++ch)
+            tap.copyFrom(ch, 0, dest, ch, 0, numFrames);
+      }
+      // The output's own EQ (#1188): its speaker's correction, after what it
+      // sends to the others, which have their own; before its meter, which
+      // shows what the speaker is given. Null while it is off or flat.
+      if (i < static_cast<int>(busEq_.size()) && busEq_[static_cast<size_t>(i)] != nullptr)
+        busEq_[static_cast<size_t>(i)]->process(dest.getArrayOfWritePointers(), dest.getNumChannels(), numFrames);
+      // Its high-pass, low-pass, polarity and delay (#1188): the band its
+      // driver is given, so the meter shows that band.
+      if (i < static_cast<int>(busFilters_.size()) && busFilters_[static_cast<size_t>(i)] != nullptr)
+        busFilters_[static_cast<size_t>(i)]->process(dest.getArrayOfWritePointers(), dest.getNumChannels(),
+                                                     numFrames);
+      meterPair(i, dest, numFrames);
+      // An output with no channels of its own that plays into others is
+      // heard through them only.
+      const bool sendsOnly = ordered && busSends_[static_cast<size_t>(i)] != 0 &&
+                             i < static_cast<int>(busOutputs_.size()) && busOutputs_[static_cast<size_t>(i)].left < 0;
+      if (!sendsOnly) addBusToOutput(i, dest, output, numFrames);
     }
     return;
   }
@@ -1066,6 +1628,7 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
   // there was a mixer.
   if (buses <= 1 && mixBusCapture_ == nullptr && !anyBusReverb) {
     renderOneMixBus(buffer, -1);
+    meterPair(0, buffer, numFrames);
     return;
   }
 
@@ -1090,6 +1653,7 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
         busConvolvers_[static_cast<size_t>(i)]->process(view);
       }
 #endif
+      meterPair(i, mixScratch_, numFrames);
       for (int ch = 0; ch < numCh; ++ch)
         buffer.addFrom(ch, 0, mixScratch_, ch, 0, numFrames);
     }
@@ -1102,7 +1666,16 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
   for (int i = 0; i < buses; ++i) {
     if (mixBusCapture_ == nullptr) {
       // No capture: add straight into the output, which needs no per-bus
-      // memory at all.
+      // memory at all. While the strips' meters are on, each bus goes
+      // through the pair scratch first, to be measured on its own.
+      if (stripMetersNow_ && numCh <= pairScratch_.getNumChannels() && numFrames <= pairScratch_.getNumSamples()) {
+        juce::AudioBuffer<float> pair(pairScratch_.getArrayOfWritePointers(), numCh, numFrames);
+        pair.clear();
+        renderOneMixBus(pair, buses <= 1 ? -1 : i);
+        meterPair(i, pair, numFrames);
+        for (int ch = 0; ch < numCh; ++ch) buffer.addFrom(ch, 0, pair, ch, 0, numFrames);
+        continue;
+      }
       renderOneMixBus(buffer, buses <= 1 ? -1 : i);
       continue;
     }
@@ -1118,6 +1691,7 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
         busConvolvers_[static_cast<size_t>(i)] != nullptr)
       busConvolvers_[static_cast<size_t>(i)]->process(dest);
 #endif
+    meterPair(i, dest, numFrames);
     // Summed into the output as well, so capturing does not change what the
     // callback produces.
     for (int ch = 0; ch < numCh && ch < dest.getNumChannels(); ++ch)
@@ -1139,6 +1713,7 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   // bass couplers now.
   if (!extremesDue_.empty()) settleExtremes();
   learnHeldKeys();
+  if (blockTimeMs_ >= nextCoupledKeysMs_ && showPlayedKeys_.load(std::memory_order_relaxed)) updateCoupledKeys();
   midiScratch_.clear();
   midiOffsets_.clear();
   for (const auto meta : midi) {
@@ -1219,7 +1794,11 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
     // the next block; host-buffer messages already passed through the state
     // fold above and are skipped. A side benefit: Panic now releases
     // externally held notes too, instead of leaving them ciphering.
-    if (deviceId != MidiDeviceMap::kAnyDevice)
+    // A note from a device that plays no keyboard lights none either: a
+    // Launchpad's pads on channel 1 lit the drawn pedalboard (#942).
+    if (deviceId != MidiDeviceMap::kAnyDevice &&
+        (!msg.isNoteOnOrOff() || midiMap_.hasChannelBinding(deviceId, msg.getChannel()) ||
+         keyboardForChannel(msg.getChannel(), deviceId) != 0))
       keyboardState_.processNextMidiEvent(msg);
 
     // What kind of message is this, in the terms the map matches on?
@@ -1273,6 +1852,40 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         lastControllerOnChannel_[static_cast<size_t>((source.channel - 1) * 128 + source.number)].store(
             value + 1, std::memory_order_relaxed);
     }
+    // RPN and NRPN received (#921): controllers 101/100 or 99/98 choose a
+    // parameter on the channel, and Data Entry, controller 6, sets it. The
+    // data entry is then the parameter's own message, its number with the
+    // value; the controllers that choose it pass on as they are.
+    if (source.kind == MidiSourceKind::ControlChange && source.channel >= 1 && source.channel <= 16) {
+      auto& p = parameterChoice_[static_cast<size_t>((deviceId >= 0 && deviceId <= 16 ? deviceId : 0) * 16 +
+                                                     source.channel - 1)];
+      switch (source.number) {
+        case 101: p.msb = value; p.registered = true; break;
+        case 100: p.lsb = value; p.registered = true; break;
+        case 99: p.msb = value; p.registered = false; break;
+        case 98: p.lsb = value; p.registered = false; break;
+        case 6:
+          if (p.msb != 127 || p.lsb != 127) {
+            source.kind = p.registered ? MidiSourceKind::Rpn : MidiSourceKind::Nrpn;
+            source.number = p.msb << 7 | p.lsb;
+          }
+          break;
+        default: break;
+      }
+    }
+    // Bank Select, controllers 0 and 32, and the program change after it: the
+    // program in its bank (#1012). Bank 0 leaves the program its own number.
+    if ((source.kind == MidiSourceKind::ControlChange || source.kind == MidiSourceKind::ProgramChange) &&
+        source.channel >= 1 && source.channel <= 16) {
+      int& bank = programBank_[static_cast<size_t>((deviceId >= 0 && deviceId <= 16 ? deviceId : 0) * 16 +
+                                                   source.channel - 1)];
+      if (source.kind == MidiSourceKind::ProgramChange)
+        source.number = bankedProgram(bank >> 7, bank & 127, source.number);
+      else if (source.number == 0)
+        bank = (value & 127) << 7 | (bank & 127);
+      else if (source.number == 32)
+        bank = (bank & ~127) | (value & 127);
+    }
 
     const bool logging = logMidi_.load(std::memory_order_acquire);
     if (logging && source.kind != MidiSourceKind::None)
@@ -1282,43 +1895,95 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
           (source.kind == MidiSourceKind::SysEx
                ? "sysex=" + juce::String::toHexString(msg.getRawData(), msg.getRawDataSize()).toUpperCase() +
                      " id=" + juce::String(source.number)
-               : juce::String(msg.isNoteOnOrOff() ? "note" : msg.isController() ? "cc" : "pc") +
+               : juce::String(msg.isNoteOnOrOff()                      ? "note"
+                              : source.kind == MidiSourceKind::Rpn  ? "rpn"
+                              : source.kind == MidiSourceKind::Nrpn ? "nrpn"
+                              : msg.isController()                  ? "cc"
+                                                                    : "pc") +
                      "=" + juce::String(source.number) + " val=" + juce::String(value)));
 
+    // A release belongs to whatever took its press. The release of a key the
+    // organ received goes to the organ, whatever capture waits now: a key held
+    // when a learn starts stops sounding when it is let go. The release of a
+    // press a capture took stays the capture's. Every press starts its key
+    // afresh, so a release lost on the way cannot hold back a later one.
+    const bool isNote = source.kind == MidiSourceKind::Note;
+    const size_t takenKey = isNote ? takenIndex(source.channel, source.number) : 0;
+    const bool organsRelease = isNote && value <= 0 && !takenNotes_.test(takenKey);
+    const bool takenRelease = isNote && value <= 0 && !organsRelease;
+    if (isNote) takenNotes_.reset(takenKey);
+    const auto takePress = [&] {
+      if (isNote && value > 0) takenNotes_.set(takenKey);
+    };
+
+    // What a capture waiting takes this message for. One at a time; none
+    // while a learn already taken waits to be written into the map.
+    // A message that keeps coming back, three times or more with under half
+    // a second between, is a console's background traffic (#1029): no capture
+    // takes it, and it goes where it would with nothing waiting, so the learn
+    // waits for the button the player presses.
+    lastRecent_ = nullptr;
+    const bool repeated = source.kind != MidiSourceKind::None && repeatsQuickly(source, value);
+    MidiCapture capture = liveCapture();
+    if (repeated && capture != MidiCapture::None) {
+      if (logging) juce::Logger::writeToLog("midi:     repeated over and over, not learned");
+      capture = MidiCapture::None;
+    }
+    // A message a capture sees is the player's: the same tab learned for one
+    // stop after another starts its count again each time.
+    if (capture != MidiCapture::None && lastRecent_ != nullptr) lastRecent_->run = 0;
+    const bool listening = capture == MidiCapture::Listen || capture == MidiCapture::ListenPair;
+
     // The noise filter: while learning, a key is held back until it has been
-    // down a quarter second, and one let go sooner is dropped.
-    if (source.kind == MidiSourceKind::Note && learnNoiseFilter_.load(std::memory_order_acquire) &&
-        learningFrom(deviceId)) {
+    // down a quarter second, and one let go sooner is dropped. Listening for
+    // an off (#927), a key let go is the off itself.
+    const bool pairOff = value <= 0 && capture == MidiCapture::ListenPair &&
+                         pairStep_.load(std::memory_order_acquire) == 1;
+    if (isNote && !organsRelease && capturesFrom(capture, deviceId) &&
+        learnNoiseFilter_.load(std::memory_order_acquire) && !pairOff) {
       holdForLearn(source, value);
+      takePress();
       continue;
     }
 
+    // Bank Select, controller 0 or 32, comes just ahead of a program change
+    // from a console that sends banks: Listen and Learn take the program
+    // change that follows it (#565).
+    // So do the controllers that choose a parameter, 98 to 101: they take its
+    // data entry (#921).
+    const bool bankSelect = source.kind == MidiSourceKind::ControlChange &&
+                            (source.number == 0 || source.number == 32 ||
+                             (source.number >= 98 && source.number <= 101));
+
     // Listening for the MIDI window takes the press and keeps it; the
-    // release that follows is swallowed too, while still listening.
-    if (midiListen_.load(std::memory_order_acquire) && source.kind != MidiSourceKind::None) {
-      if (value > 0) {
-        heard_ = source;
-        heardValue_ = value;
-        midiListen_.store(false, std::memory_order_release);
-        heardReady_.store(true, std::memory_order_release);
-      }
+    // release that follows is swallowed too, while still listening. A
+    // controller is taken at any value: a console that sends 0 for off sends
+    // a real message (#565).
+    if (listening && source.kind != MidiSourceKind::None && !organsRelease) {
+      if (!bankSelect) hearForListen(source, value);
+      takePress();
       continue;
     }
 
     // Learning consumes the message: a control being mapped must not also
-    // fire whatever it used to do.
-    if (midiMap_.learning() && source.kind != MidiSourceKind::None) {
+    // fire whatever it used to do. The press is kept here and written into
+    // the map on the message thread (serviceMidiRequests).
+    if (capture == MidiCapture::MapLearn && source.kind != MidiSourceKind::None && !organsRelease) {
       // Only a press, never a release — otherwise letting go of the key
       // immediately re-learns it to the note-off.
-      if (value > 0 && midiMap_.learnFrom(source)) {
-        // Learned on the audio thread; written by the message thread.
-        midiMapDirty_.store(true, std::memory_order_release);
+      if (value > 0 && !bankSelect && midiMap_.learnTakes(source)) {
+        takeForMapLearn(source);
+        takePress();
         continue;
       }
-      if (value == 0) continue;
+      if (value == 0 || bankSelect) continue;
     }
 
-    const MidiAction action = midiMap_.actionFor(source, value);
+    // The release of a press a capture took is the capture's, whether or not
+    // the capture still waits: it plays nothing and moves nothing.
+    if (takenRelease) continue;
+
+    const MidiAction action = midiMap_.actionFor(source, value, blockTimeMs_);
     if (action.valid() && logging)
       juce::Logger::writeToLog("midi:     consumed by a mapping, kind=" +
                                juce::String(static_cast<int>(action.kind)));
@@ -1349,13 +2014,16 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
               if (const MidiAction more = midiMap_.switchAction(b, value); more.valid()) apply(more);
+          if (midiSendsHoldEcho_) holdEchoOf(source);
           continue;
         }
         case MidiTargetKind::ContinuousControl:
-          setControlValue(action.targetId, action.value);
+          // A program outside a program range leaves its control alone
+          // (#925).
+          if (action.value >= 0) setControlValue(action.targetId, action.value);
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
-              setControlValue(b.targetId, MidiMap::controlValue(b, value));
+              if (const int v = MidiMap::controlValue(b, source, value); v >= 0) setControlValue(b.targetId, v);
           // A note that sets a swell from its velocity is still a note: a
           // sequencer writes the expression into the notes it plays, and the
           // manual sounds them (#220).
@@ -1382,6 +2050,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperDigit:
           stepperDigit(static_cast<int>(action.targetId));
           continue;
+        case MidiTargetKind::StepperCurrent:
+          stepperGoto(std::max(player_.frame(), 1));
+          continue;
         case MidiTargetKind::PlayerGeneral:
           pressGeneral(static_cast<int>(action.targetId));
           continue;
@@ -1391,9 +2062,15 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
+          // The same piston on the other manuals it is learned for (#637).
+          if (action.alsoDrives != nullptr)
+            for (const auto& b : *action.alsoDrives)
+              pressDivisional(playerDivisionalDivision(b.targetId), playerDivisionalPiston(b.targetId));
           continue;
         case MidiTargetKind::PlayerDivisionalCancel:
           pressDivisionalCancel(action.targetId);
+          if (action.alsoDrives != nullptr)
+            for (const auto& b : *action.alsoDrives) pressDivisionalCancel(b.targetId);
           continue;
         case MidiTargetKind::Setter:
           setCaptureMode(action.toggled ? !captureMode() : action.engage);
@@ -1450,6 +2127,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::ScorePageBack:
           turnScorePage(action.kind == MidiTargetKind::ScorePageForward);
           continue;
+        case MidiTargetKind::ScoreCommand:
+          queueScoreCommand(static_cast<int>(action.targetId));
+          continue;
         // Raised here, carried out on the message thread. Never from a take
         // being played: a button's press in a take is not the player's.
         case MidiTargetKind::RecorderRecord:
@@ -1458,14 +2138,59 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::RecorderPlay:
           if (m < takeFrom || m >= takeTo) pendingRecorder_.store(2, std::memory_order_release);
           continue;
+        // A voicing step waits for the message thread, where the Voicing tab
+        // changes the voicing too.
+        case MidiTargetKind::VoicingLevelDown:
+        case MidiTargetKind::VoicingLevelUp:
+        case MidiTargetKind::VoicingTuneDown:
+        case MidiTargetKind::VoicingTuneUp:
+          pendingVoicingStep_.store(static_cast<int>(action.kind), std::memory_order_release);
+          continue;
         case MidiTargetKind::RankLevel:
         case MidiTargetKind::DivisionLevel:
+        case MidiTargetKind::GroupLevel:
         case MidiTargetKind::PairLevel:
-          setLiveLevelFromMidi(action.kind, action.targetId, action.value);
+        case MidiTargetKind::MixLevel:
+        case MidiTargetKind::ReverbWet:
+          if (action.value >= 0) setLiveLevelFromMidi(action.kind, action.targetId, action.value);
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
-              setLiveLevelFromMidi(b.targetKind, b.targetId, MidiMap::controlValue(b, value));
+              if (const int v = MidiMap::controlValue(b, source, value); v >= 0)
+                setLiveLevelFromMidi(b.targetKind, b.targetId, v);
           continue;
+        // A strip's mute or solo, toggled on the press; the live levels'
+        // switches are atomics, so the audio thread sets them itself.
+        case MidiTargetKind::StripMute:
+        case MidiTargetKind::StripSolo:
+          toggleStripFromMidi(action.kind, action.targetId);
+          continue;
+        // GrandOrgue's own panel (#1012). The master volume as the system
+        // exclusive master volume sets it: full is 0 dB, nothing is silence,
+        // even in dB over the lower 40.
+        case MidiTargetKind::MasterVolume:
+          if (action.value >= 0) setMasterVolumeFromMidi(action.value);
+          continue;
+        // The metronome runs in this callback, so it is set here; its tempo
+        // and beats are kept with the general settings.
+        case MidiTargetKind::MetronomeOn:
+          metronome_.setEnabled(action.toggled ? !metronome_.enabled() : action.engage);
+          continue;
+        case MidiTargetKind::MetronomeTempo:
+          metronome_.setTempo(juce::jlimit(20.0, 300.0, metronome_.tempo() + static_cast<double>(action.targetId)));
+          globalDirty_.store(true, std::memory_order_release);
+          continue;
+        case MidiTargetKind::MetronomeBeats:
+          metronome_.setBeatsPerBar(juce::jlimit(0, 16, metronome_.beatsPerBar() + static_cast<int>(action.targetId)));
+          globalDirty_.store(true, std::memory_order_release);
+          continue;
+        // The pitch and the panic wait for the message thread.
+        case MidiTargetKind::PitchStep:
+          pendingPitchCents_.fetch_add(static_cast<int>(action.targetId), std::memory_order_acq_rel);
+          continue;
+        case MidiTargetKind::Panic:
+          pendingPanic_.store(true, std::memory_order_release);
+          continue;
+        case MidiTargetKind::ConsoleDisplay:
         case MidiTargetKind::Keyboard:
         case MidiTargetKind::None:
           break;
@@ -1480,19 +2205,23 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
 
     // Picking a keyboard takes one key press from a console, and that note
     // does not sound either.
-    if (msg.isNoteOn() && deviceId > 0 && keyPick_.load(std::memory_order_acquire)) {
+    if (msg.isNoteOn() && deviceId > 0 && capture == MidiCapture::KeyPick) {
       pickedChannel_.store(msg.getChannel(), std::memory_order_release);
-      keyPick_.store(false, std::memory_order_release);
+      capture_.store(MidiCapture::None, std::memory_order_release);
+      takePress();
       continue;
     }
 
+    // Which console plays this channel, for the status line (#1285).
+    if (msg.isNoteOn() && deviceId != 0 && msg.getChannel() >= 1 && msg.getChannel() <= 16)
+      channelDevice_[static_cast<size_t>(msg.getChannel())].store(deviceId, std::memory_order_relaxed);
     // Learning a manual consumes the key press: the note being used to teach
     // the range must not also sound.
-    if (msg.isNoteOn() && keyboardLearn_ != 0) {
-      learnKeyboardFrom(deviceId, msg.getChannel(), msg.getNoteNumber());
+    if (msg.isNoteOn() && capture == MidiCapture::KeyboardLearn) {
+      takeKeyboardKey(deviceId, msg.getChannel(), msg.getNoteNumber());
+      takePress();
       continue;
     }
-    if (msg.isNoteOff() && keyboardLearn_ != 0) continue;
     // A mapped rig, for the channels it claims: the binding decides which
     // manual, which note and what velocity. One press can reach more than
     // one manual — a split keyboard does exactly that — so every match is
@@ -1510,6 +2239,15 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
       midiMap_.matchKeyboards(deviceId, msg.getChannel(), msg.getNoteNumber(),
                               msg.isNoteOn() ? msg.getVelocity() : 0,
                               blockTimeMs_, keyHits_);
+      // The test note takes a mapped key as it takes any other (#1057): once
+      // for the press, however many manuals the binding sends it to.
+      if (msg.isNoteOn()) {
+        const auto hit = std::find_if(keyHits_.begin(), keyHits_.end(), [](const auto& h) { return h.on; });
+        if (hit != keyHits_.end()) keyPressed(hit->midiNote);
+        if (hit != keyHits_.end() && testNoteOn_.load(std::memory_order_acquire) &&
+            testNoteKeyDown(hit->midiNote, hit->velocity))
+          continue;
+      }
       if (logging)
         juce::Logger::writeToLog(
             "midi:     mapped rig: " + juce::String(static_cast<int>(keyHits_.size())) +
@@ -1518,15 +2256,25 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
                                 " device/channel/note"
                               : ""));
       for (const auto& hit : keyHits_) {
-        // Keyed on the manual rather than the channel: two bindings can send
-        // the same note to different manuals and each has to be released on
-        // its own.
-        const int key = noteKey(static_cast<int>(hit.keyboardId), hit.midiNote);
-        if (hit.on && msg.isNoteOn())
-          startNoteOnKeyboard(hit.keyboardId, key, transposed(hit.midiNote), hit.velocity,
-                              hit.midiNote);
-        else
+        // Keyed on the manual and the channel: two bindings can send the
+        // same note to different manuals and each has to be released on its
+        // own, and a manual two channels reach lets go of each press apart.
+        const int key = mappedNoteKey(msg.getChannel(), hit.keyboardId, hit.midiNote);
+        if (hit.on && msg.isNoteOn()) {
+          // A GrandOrgue manual's key map moves a device's note to the key
+          // it plays, after the transposer, as GrandOrgue does. A short-octave
+          // binding has done that already. The note-off finds the press by
+          // the key pressed, so a moved note lets go like any other.
+          int sounding = transposed(hit.midiNote), played = hit.midiNote;
+          if (deviceId != MidiDeviceMap::kAnyDevice && !hit.shortOctave) {
+            sounding = mappedKey(hit.keyboardId, sounding);
+            played = mappedKey(hit.keyboardId, played);
+            if (sounding < 0) continue;
+          }
+          startNoteOnKeyboard(hit.keyboardId, key, sounding, hit.velocity, played);
+        } else {
           keyUp(key, hit.velocity);
+        }
       }
       continue;
     }
@@ -1594,6 +2342,35 @@ std::string pathHash(const juce::File& odf) {
   return buf;
 }
 
+// What the sample cache is keyed to: the definition's contents and size,
+// wherever the file lies (#1106). The same organ opened from its installed
+// folder, from another drive or from its packages shares one cache. Eight
+// bytes a step, so a 100 MB definition costs a fraction of its parse.
+std::string definitionStamp(const juce::File& odf) {
+  juce::FileInputStream in(odf);
+  // Unreadable here: its path is all that tells it apart.
+  if (!in.openedOk()) return odf.getFullPathName().toStdString() + "|" + std::to_string(odf.getSize());
+  uint64_t h = 1469598103934665603ull;
+  {
+    std::vector<char> block(1 << 20);
+    for (;;) {
+      const int got = in.read(block.data(), static_cast<int>(block.size()));
+      if (got <= 0) break;
+      int i = 0;
+      for (; i + 8 <= got; i += 8) {
+        uint64_t w;
+        std::memcpy(&w, block.data() + i, 8);
+        h = (h ^ w) * 1099511628211ull;
+        h ^= h >> 29;
+      }
+      for (; i < got; ++i) h = (h ^ static_cast<unsigned char>(block[static_cast<size_t>(i)])) * 1099511628211ull;
+    }
+  }
+  char buf[40];
+  std::snprintf(buf, sizeof(buf), "definition %016llx", static_cast<unsigned long long>(h));
+  return std::string(buf) + "|" + std::to_string(odf.getSize());
+}
+
 } // namespace
 
 std::string MasterpieceProcessor::organKey() const {
@@ -1608,7 +2385,7 @@ std::string MasterpieceProcessor::organKey() const {
          "-" + pathHash(loadedOdf_);
 }
 
-std::string MasterpieceProcessor::organKeyFor(const juce::File& odf) {
+std::string MasterpieceProcessor::organKeyFor(const juce::File& odf, std::string* name) {
   // Only the header is needed, and _General is the first table in the file —
   // so this does not pay for parsing a 60 000-row Sample table just to find
   // out where the settings live.
@@ -1617,8 +2394,9 @@ std::string MasterpieceProcessor::organKeyFor(const juce::File& odf) {
   opts.headerOnly = true;
   OrganModel m;
   OdfDiagnostics d;
-  if (loader.load(odf.getFullPathName().toStdString(), opts, m, d) &&
-      m.uniqueOrganId != 0)
+  const bool loaded = loader.load(odf.getFullPathName().toStdString(), opts, m, d);
+  if (name != nullptr) *name = m.organName;
+  if (loaded && m.uniqueOrganId != 0)
     return sanitise(m.organName) + "-" + std::to_string(m.uniqueOrganId);
   return sanitise(m.organName.empty()
                       ? odf.getFileNameWithoutExtension().toStdString()
@@ -1665,50 +2443,186 @@ juce::File MasterpieceProcessor::midiMapFileFor(const juce::File& odf) const {
   return organFile(odf, "midi", ".mpmidi");
 }
 
-void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId) {
-  keyboardLearn_ = keyboardId;
-  keyboardLearnLow_ = -1;
+// --- MIDI capture -----------------------------------------------------------
+// One capture waits at a time. Begun and ended here on the message thread,
+// under the audio lock; the audio thread only takes the message, and a learn
+// it takes is written into the map by applyTakenCapture().
+
+void MasterpieceProcessor::endCaptureLocked() {
+  applyTakenCapture();
+  midiMap_.cancelLearn();
+  capture_.store(MidiCapture::None, std::memory_order_release);
+  keyboardLearn_.store(0, std::memory_order_release);
+  keyboardLearnLow_.store(-1, std::memory_order_release);
+  for (auto& h : heldForLearn_) h.used = false;
 }
 
-bool MasterpieceProcessor::learnKeyboardFrom(int deviceId, int channel,
-                                             int note) {
-  if (keyboardLearn_ == 0) return false;
+void MasterpieceProcessor::cancelMidiCapture() {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+}
 
-  if (keyboardLearnLow_ < 0) {
+void MasterpieceProcessor::beginLearn(MidiTargetKind kind, Id targetId, bool latching) {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  midiMap_.beginLearn(kind, targetId, latching);
+}
+
+void MasterpieceProcessor::beginLearnAs(MidiTargetKind kind, Id targetId, MidiTrigger trigger) {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  midiMap_.beginLearnAs(kind, targetId, trigger);
+}
+
+void MasterpieceProcessor::cancelLearn() {
+  const AudioLock audio(*this);
+  applyTakenCapture();
+  midiMap_.cancelLearn();
+}
+
+void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId, int row) {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  if (keyboardId == 0) return;
+  keyboardLearnRow_ = row;
+  keyboardLearn_.store(keyboardId, std::memory_order_release);
+  capture_.store(MidiCapture::KeyboardLearn, std::memory_order_release);
+}
+
+void MasterpieceProcessor::cancelKeyboardLearn() {
+  const AudioLock audio(*this);
+  applyTakenCapture();
+  if (capture_.load(std::memory_order_acquire) != MidiCapture::KeyboardLearn) return;
+  capture_.store(MidiCapture::None, std::memory_order_release);
+  keyboardLearn_.store(0, std::memory_order_release);
+  keyboardLearnLow_.store(-1, std::memory_order_release);
+}
+
+void MasterpieceProcessor::beginKeyPick() {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  pickedChannel_.store(0, std::memory_order_release);
+  capture_.store(MidiCapture::KeyPick, std::memory_order_release);
+}
+
+void MasterpieceProcessor::cancelKeyPick() {
+  const AudioLock audio(*this);
+  if (capture_.load(std::memory_order_acquire) == MidiCapture::KeyPick)
+    capture_.store(MidiCapture::None, std::memory_order_release);
+}
+
+void MasterpieceProcessor::beginMidiListen() {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  heardReady_.store(false, std::memory_order_release);
+  capture_.store(MidiCapture::Listen, std::memory_order_release);
+}
+
+void MasterpieceProcessor::beginMidiListenPair() {
+  const AudioLock audio(*this);
+  endCaptureLocked();
+  heardReady_.store(false, std::memory_order_release);
+  pairStep_.store(0, std::memory_order_release);
+  capture_.store(MidiCapture::ListenPair, std::memory_order_release);
+}
+
+void MasterpieceProcessor::cancelMidiListen() {
+  const AudioLock audio(*this);
+  const MidiCapture c = capture_.load(std::memory_order_acquire);
+  if (c == MidiCapture::Listen || c == MidiCapture::ListenPair)
+    capture_.store(MidiCapture::None, std::memory_order_release);
+}
+
+void MasterpieceProcessor::takeForMapLearn(const MidiSource& source) {
+  takenSource_ = source;
+  takenFor_ = MidiCapture::MapLearn;
+  takePending_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::takeKeyboardKey(int deviceId, int channel, int note) {
+  if (keyboardLearnLow_.load(std::memory_order_acquire) < 0) {
     // First press: the bottom of the range, and the console and channel it
     // came from. Nothing is committed yet — a player who presses the wrong key
     // can press the right one after the second.
-    keyboardLearnLow_ = note;
     keyboardLearnDevice_ = deviceId;
     keyboardLearnChannel_ = channel;
-    return true;
+    keyboardLearnLow_.store(note, std::memory_order_release);
+    return;
   }
-
-  MidiMap::KeyboardBinding b;
-  b.keyboardId = keyboardLearn_;
-  b.deviceId = keyboardLearnDevice_;
-  b.channel = keyboardLearnChannel_;
-  b.lowKey = std::min(keyboardLearnLow_, note);
-  b.highKey = std::max(keyboardLearnLow_, note);
-
-  // Line the pressed range up with the manual's own compass. A player taking
-  // the top two octaves of one keyboard for a short manual wants those keys to
-  // play that manual's bottom notes, not to fall off the end of it.
-  const auto it = model_.keyboards.find(keyboardLearn_);
-  if (it != model_.keyboards.end() && it->second.numKeys > 0)
-    b.transpose = it->second.firstMidiNote - b.lowKey;
-
-  midiMap_.removeKeyboardBindingsFor(keyboardLearn_);
-  midiMap_.addKeyboardBinding(b);
-  midiMapDirty_.store(true, std::memory_order_release);
-  keyboardLearn_ = 0;
-  keyboardLearnLow_ = -1;
-  return true;
+  keyboardLearnHigh_ = note;
+  takenFor_ = MidiCapture::KeyboardLearn;
+  takePending_.store(true, std::memory_order_release);
 }
 
-bool MasterpieceProcessor::learningFrom(int deviceId) const {
-  return midiListen_.load(std::memory_order_acquire) || midiMap_.learning() || keyboardLearn_ != 0 ||
-         (deviceId > 0 && keyPick_.load(std::memory_order_acquire));
+void MasterpieceProcessor::applyTakenCapture() {
+  if (!takePending_.load(std::memory_order_acquire)) return;
+  if (takenFor_ == MidiCapture::MapLearn) {
+    midiMap_.learnFrom(takenSource_);
+  } else if (const Id keyboard = keyboardLearn_.load(std::memory_order_acquire);
+             takenFor_ == MidiCapture::KeyboardLearn && keyboard != 0) {
+    const int low = keyboardLearnLow_.load(std::memory_order_acquire);
+    MidiMap::KeyboardBinding b;
+    b.keyboardId = keyboard;
+    b.deviceId = keyboardLearnDevice_;
+    b.channel = keyboardLearnChannel_;
+    b.lowKey = std::min(low, keyboardLearnHigh_);
+    b.highKey = std::max(low, keyboardLearnHigh_);
+
+    // Line the pressed range up with the manual's own compass. A player taking
+    // the top two octaves of one keyboard for a short manual wants those keys
+    // to play that manual's bottom notes, not to fall off the end of it.
+    const auto it = model_.keyboards.find(keyboard);
+    if (it != model_.keyboards.end() && it->second.numKeys > 0)
+      b.transpose = it->second.firstMidiNote - b.lowKey;
+
+    // The row the player selected is filled, and keeps its velocity, debounce
+    // and short octave (#565); with none, the learned row is the manual's only.
+    if (const auto* old = midiMap_.keyboardBindingAt(keyboard, keyboardLearnRow_)) {
+      b.lowVelocity = old->lowVelocity;
+      b.highVelocity = old->highVelocity;
+      b.ignoreVelocity = old->ignoreVelocity;
+      b.shortOctave = old->shortOctave;
+      b.debounceMs = old->debounceMs;
+      midiMap_.replaceKeyboardBinding(keyboard, keyboardLearnRow_, b);
+    } else {
+      midiMap_.removeKeyboardBindingsFor(keyboard);
+      midiMap_.addKeyboardBinding(b);
+    }
+    keyboardLearn_.store(0, std::memory_order_release);
+    keyboardLearnLow_.store(-1, std::memory_order_release);
+    capture_.store(MidiCapture::None, std::memory_order_release);
+  }
+  takenFor_ = MidiCapture::None;
+  // The lamps are matched to the map's rows by place: they start over.
+  pistonLamps_.clear();
+  midiMapDirty_.store(true, std::memory_order_release);
+  takePending_.store(false, std::memory_order_release);
+}
+
+bool MasterpieceProcessor::repeatsQuickly(const MidiSource& source, int value) {
+  uint64_t key = static_cast<uint64_t>(source.kind) << 56 ^ static_cast<uint64_t>(source.channel & 31) << 48 ^
+                 static_cast<uint64_t>(static_cast<uint32_t>(source.number)) << 16 ^
+                 static_cast<uint64_t>(source.deviceId & 255) << 8 ^ static_cast<uint64_t>(value & 255);
+  key = key * 0x9E3779B97F4A7C15ull;
+  key ^= key >> 29;
+  if (key == 0) key = 1;
+  // Four slots from the hash; the one with the same key, or the oldest.
+  const size_t first = static_cast<size_t>(key >> 58);
+  RecentMessage* slot = nullptr;
+  for (size_t i = 0; i < 4; ++i) {
+    RecentMessage& r = recentMessages_[(first + i) & (recentMessages_.size() - 1)];
+    if (r.key == key) {
+      slot = &r;
+      break;
+    }
+    if (slot == nullptr || r.key == 0 || (slot->key != 0 && r.atMs < slot->atMs)) slot = &r;
+  }
+  // How many times in a row it came, each under kRepeatMs after the last.
+  const bool soon = slot->key == key && blockTimeMs_ - slot->atMs < kRepeatMs;
+  const int run = soon ? slot->run + 1 : 1;
+  *slot = {key, blockTimeMs_, run};
+  lastRecent_ = slot;
+  return run >= kRepeatRun;
 }
 
 void MasterpieceProcessor::holdForLearn(const MidiSource& source, int value) {
@@ -1746,26 +2660,53 @@ void MasterpieceProcessor::learnHeldKeys() {
   if (learningFrom(chosen.source.deviceId)) learnFromPress(chosen.source, chosen.value);
 }
 
-// What a press does to whichever learn is waiting, in the order the MIDI
-// handling asks them.
-void MasterpieceProcessor::learnFromPress(const MidiSource& source, int value) {
-  if (midiListen_.load(std::memory_order_acquire)) {
+// The MIDI window's Listen takes a message. A press, or a controller at any
+// value; and listening for a pair (#927), the off that follows, which may be
+// a release. The on sent again is passed over.
+void MasterpieceProcessor::hearForListen(const MidiSource& source, int value) {
+  const bool pair = capture_.load(std::memory_order_acquire) == MidiCapture::ListenPair;
+  if (pair && pairStep_.load(std::memory_order_relaxed) == 1) {
+    if (source == heard_ && value == heardValue_) return;
+    heardOff_ = source;
+    heardOffValue_ = value;
+    pairStep_.store(2, std::memory_order_release);
+  } else {
+    if (value <= 0 && source.kind != MidiSourceKind::ControlChange &&
+        source.kind != MidiSourceKind::Rpn && source.kind != MidiSourceKind::Nrpn)
+      return;
     heard_ = source;
     heardValue_ = value;
-    midiListen_.store(false, std::memory_order_release);
-    heardReady_.store(true, std::memory_order_release);
-    return;
+    if (pair) {
+      pairStep_.store(1, std::memory_order_release);
+      return;
+    }
   }
-  if (midiMap_.learning()) {
-    if (midiMap_.learnFrom(source)) midiMapDirty_.store(true, std::memory_order_release);
-    return;
+  capture_.store(MidiCapture::None, std::memory_order_release);
+  heardReady_.store(true, std::memory_order_release);
+}
+
+// What a press held through the noise filter does to the capture waiting.
+void MasterpieceProcessor::learnFromPress(const MidiSource& source, int value) {
+  switch (liveCapture()) {
+    case MidiCapture::Listen:
+    case MidiCapture::ListenPair:
+      hearForListen(source, value);
+      return;
+    case MidiCapture::MapLearn:
+      if (midiMap_.learnTakes(source)) takeForMapLearn(source);
+      return;
+    case MidiCapture::KeyPick:
+      if (source.deviceId > 0) {
+        pickedChannel_.store(source.channel, std::memory_order_release);
+        capture_.store(MidiCapture::None, std::memory_order_release);
+      }
+      return;
+    case MidiCapture::KeyboardLearn:
+      takeKeyboardKey(source.deviceId, source.channel, source.number);
+      return;
+    case MidiCapture::None:
+      return;
   }
-  if (source.deviceId > 0 && keyPick_.load(std::memory_order_acquire)) {
-    pickedChannel_.store(source.channel, std::memory_order_release);
-    keyPick_.store(false, std::memory_order_release);
-    return;
-  }
-  if (keyboardLearn_ != 0) learnKeyboardFrom(source.deviceId, source.channel, source.number);
 }
 
 int MasterpieceProcessor::registerOwnMidiInput(const juce::String& name) {
@@ -1858,11 +2799,17 @@ juce::String MasterpieceProcessor::settingsBody() const {
                                                         : 32)
        << "\n";
   text << "mono " << (samples_.loadMono() ? 1 : 0) << "\n";
-  text << "compress " << (samples_.codeSamples() ? 1 : 0) << "\n";
+  // 1 medium, 2 light, 3 high, 4 max: 1 is what compression was before
+  // there were levels.
+  text << "compress " << (!samples_.codeSamples() ? 0 : compressSetting(samples_.codeLevel())) << "\n";
   text << "programcouplers " << (programCouplers_ ? 1 : 0) << "\n";
+  text << "basscouplers " << (bassCouplers_ ? 1 : 0) << "\n";
+  if (bassTop_.load() > 0) text << "bassrange " << bassTop_.load() << "\n";
+  if (pedalManual_.load() != 0) text << "pedalmanual " << pedalManual_.load() << "\n";
   text << "releases " << static_cast<int>(samples_.releaseChoice()) << "\n";
   text << "releaselength " << samples_.releaseMaxMs() << "\n";
   text << "releasecutoff " << releaseCutoffDb_ << "\n";
+  if (releaseShortGain_) text << "releaseshortgain 1\n";
   // The room this organ is played in: kept with the organ, the path last
   // because it can hold spaces.
   text << "reverb " << (convolver_.enabled() ? 1 : 0) << " " << juce::String(convolver_.mix(), 3)
@@ -1877,6 +2824,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
     text << "root " << organRootOverride_.getFullPathName() << "\n";
   text << "simple " << (sw.simpleWavOnly ? 1 : 0) << "\n";
   text << "wind " << (sw.enableWindModel ? 1 : 0) << "\n";
+  text << "bellows " << (sw.enableBellowsBoard ? 1 : 0) << "\n";
   text << "tremulant " << (sw.enableTremulant ? 1 : 0) << "\n";
   text << "enclosure " << (sw.enableEnclosure ? 1 : 0) << "\n";
   text << "voicing " << (sw.enableVoicing ? 1 : 0) << "\n";
@@ -1884,24 +2832,49 @@ juce::String MasterpieceProcessor::settingsBody() const {
   if (const auto* g = apvts_.getRawParameterValue("masterGain"))
     text << "gain " << juce::String(g->load(), 4) << "\n";
 
-  // The mixer's BUSES and GROUPS, but not its routes. A bus is the player's
-  // audio hardware — the same eight outputs whichever organ is loaded — so it
-  // belongs in the tier that carries across organs. Routes name rank ids,
-  // which mean nothing outside the organ that declared them, and are written
-  // per organ in saveSettings.
+  return text;
+}
+
+bool MasterpieceProcessor::isMixerKey(const juce::String& key) {
+  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups";
+}
+
+juce::String MasterpieceProcessor::mixerLines() const {
+  juce::String text;
+  // The machine's mixer: outputs, their rooms, EQ and crossovers, speaker groups and
+  // the default destination, written to the global file whenever they change
+  // and read from there alone. An output is the player's audio hardware, the
+  // same whichever organ is loaded, so a new set plays through it with no
+  // setup. Routes name rank ids, which mean nothing outside the organ that
+  // declared them, and are written per organ in saveSettings.
   //
   // One line each, replacing wholesale rather than accumulating: a per-line
   // encoding has to define what a second `bus 1` means, and every answer to
   // that is a way to end up with duplicates.
   if (!mixer_.buses.empty()) {
     text << "buses";
+    // "2m:4,5" is pair 2 in mono on channels 5 and 6. A file from before
+    // reads "2m" as 2.
+    // "2:2,3>1" also plays into output 1; "2:2,3>1@-6" at -6 dB.
     for (const auto& b : mixer_.buses) {
-      text << " " << b.id.value << ":";
+      text << " " << b.id.value << (b.mono ? "m" : "") << ":";
       for (size_t i = 0; i < b.deviceChannels.size(); ++i)
         text << (i ? "," : "") << b.deviceChannels[i];
+      for (size_t i = 0; i < b.sends.size(); ++i) {
+        text << (i ? "," : ">") << b.sends[i];
+        if (const float db = b.sendLevelDb(b.sends[i]); db != 0.0f) text << "@" << juce::String(db, 1);
+      }
     }
     text << "\n";
   }
+  // An output's name, last on its line because it can hold spaces.
+  for (const auto& b : mixer_.buses)
+    if (!b.name.empty()) text << "busname " << b.id.value << " " << juce::String::fromUTF8(b.name.c_str()) << "\n";
+  // Where the ranks with no route of their own play, on every organ.
+  if (const int* g = std::get_if<int>(&mixer_.defaultDest))
+    text << "defaultroute group " << *g << "\n";
+  else if (const int bus = std::get<BusId>(mixer_.defaultDest).value; bus != 1)
+    text << "defaultroute bus " << bus << "\n";
   // A bus's own room. One line per bus rather than a single packed line,
   // because a path can contain anything including spaces, so it has to be last
   // on its line.
@@ -1916,23 +2889,39 @@ juce::String MasterpieceProcessor::settingsBody() const {
            << juce::String(r.mix, 3) << " " << juce::String(r.irFile) << "\n";
     }
   }
-  // A bus's bass management: "busbass <busId> <crossoverHz> <subChannel>".
+  // The outputs' faders not at full (#1197): "livepair <place from 1> <value>".
+  for (int i = 0; i < LiveLevels::kMaxPairs; ++i)
+    if (const int v = liveLevels_.pair(i); v != LiveLevels::kFull) text << "livepair " << i + 1 << " " << v << "\n";
+  // An output's EQ and filters (#1188): "buseq <busId> <the voicing EQ's
+  // line>"; "busfilt <busId> <high-pass Hz> <type> <low-pass Hz> <type>
+  // <delay ms> <invert>", a frequency of 0 off, the types 0-3 as
+  // BusFilters::Type.
   {
-    std::vector<int> withBass;
-    for (const auto& [busId, b] : mixer_.busBass)
-      if (b.active()) withBass.push_back(busId);
-    std::sort(withBass.begin(), withBass.end());
-    for (int busId : withBass) {
-      const auto& b = mixer_.busBass.at(busId);
-      text << "busbass " << busId << " " << juce::String(b.crossoverHz, 0) << " " << b.subChannel << "\n";
+    std::vector<int> ids;
+    for (const auto& [busId, e] : mixer_.busEq)
+      if (busEqKept(e)) ids.push_back(busId);
+    std::sort(ids.begin(), ids.end());
+    for (int busId : ids) text << "buseq " << busId << " " << mixer_.busEq.at(busId).toLine() << "\n";
+    ids.clear();
+    for (const auto& [busId, f] : mixer_.busFilters)
+      if (f.active()) ids.push_back(busId);
+    std::sort(ids.begin(), ids.end());
+    for (int busId : ids) {
+      const auto& f = mixer_.busFilters.at(busId);
+      text << "busfilt " << busId << " " << juce::String(f.highPassHz, 1) << " " << f.highPassType << " "
+           << juce::String(f.lowPassHz, 1) << " " << f.lowPassType << " " << juce::String(f.delayMs, 2) << " "
+           << (f.invert ? 1 : 0) << "\n";
     }
   }
   if (!mixer_.groups.empty()) {
     text << "groups";
+    // "1:1,2,3/rank": speaker group 1 of pairs 1-3, By stop. Across the
+    // octave, the default, is written without its word.
     for (const auto& g : mixer_.groups) {
       text << " " << g.groupId << ":";
       for (size_t i = 0; i < g.members.size(); ++i)
         text << (i ? "," : "") << g.members[i].value;
+      if (g.algorithm != AllocationAlgorithm::StaticOctaveCycled) text << "/" << allocationToken(g.algorithm);
     }
     text << "\n";
   }
@@ -1951,12 +2940,19 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
                         : val.getIntValue() == 32 ? SampleStorage::Float32
                                                   : SampleStorage::Int24);
   else if (key == "mono") samples_.setLoadMono(on);
-  else if (key == "compress") samples_.setCodeSamples(on);
+  else if (key == "compress") {
+    samples_.setCodeSamples(on);
+    samples_.setCodeLevel(levelFromCompressSetting(val.getIntValue()));
+  }
   else if (key == "programcouplers") programCouplers_ = on;
+  else if (key == "basscouplers") bassCouplers_ = on;
+  else if (key == "bassrange") bassTop_.store(juce::jlimit(0, 127, val.getIntValue()));
+  else if (key == "pedalmanual") pedalManual_.store(val.getIntValue());
   else if (key == "releases")
     samples_.setReleaseChoice(static_cast<SampleLibrary::ReleaseChoice>(juce::jlimit(0, 3, val.getIntValue())));
   else if (key == "releaselength") samples_.setReleaseMaxMs(val.getIntValue());
   else if (key == "releasecutoff") setReleaseCutoffDb(val.getIntValue());
+  else if (key == "releaseshortgain") setReleaseShortNoteGain(val.getIntValue() != 0);
   else if (key == "reverb") {
     // "reverb <enabled> <mix> <path...>"
     auto rest = val.trim();
@@ -1989,6 +2985,7 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
   else if (key == "root") organRootOverride_ = val.isEmpty() ? juce::File() : juce::File(val);
   else if (key == "simple") sw.simpleWavOnly = on;
   else if (key == "wind") sw.enableWindModel = on;
+  else if (key == "bellows") sw.enableBellowsBoard = on;
   else if (key == "tremulant") sw.enableTremulant = on;
   else if (key == "enclosure") sw.enableEnclosure = on;
   else if (key == "voicing") sw.enableVoicing = on;
@@ -2001,21 +2998,62 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
     for (const auto& tok : juce::StringArray::fromTokens(val, " ", "")) {
       if (tok.isEmpty()) continue;
       MixerBus b;
-      b.id = BusId{tok.upToFirstOccurrenceOf(":", false, false).getIntValue()};
+      const auto head = tok.upToFirstOccurrenceOf(":", false, false);
+      b.id = BusId{head.getIntValue()};
+      b.mono = head.endsWithChar('m');
       if (b.id.value == 0) continue;
-      for (const auto& ch : juce::StringArray::fromTokens(
-               tok.fromFirstOccurrenceOf(":", false, false), ",", ""))
+      const auto body = tok.fromFirstOccurrenceOf(":", false, false);
+      for (const auto& ch : juce::StringArray::fromTokens(body.upToFirstOccurrenceOf(">", false, false), ",", ""))
         if (ch.isNotEmpty()) b.deviceChannels.push_back(ch.getIntValue());
+      for (const auto& s : juce::StringArray::fromTokens(body.fromFirstOccurrenceOf(">", false, false), ",", ""))
+        if (s.getIntValue() > 0 && s.getIntValue() != b.id.value) {
+          b.sends.push_back(s.getIntValue());
+          const float db = s.containsChar('@') ? s.fromFirstOccurrenceOf("@", false, false).getFloatValue() : 0.0f;
+          b.sendDb.push_back(juce::jlimit(kSendFloorDb, kSendTopDb, db));
+        }
+      // The names come on their own lines after this one.
+      for (const auto& old : mixer_.buses)
+        if (old.id == b.id) b.name = old.name;
       mixer_.buses.push_back(std::move(b));
     }
     refreshMixerBuses();
-  } else if (key == "busbass") {
+  } else if (key == "busname") {
+    const int busId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
+    for (auto& b : mixer_.buses)
+      if (b.id.value == busId) b.name = name.toStdString();
+  } else if (key == "defaultroute") {
+    const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
+    const int id = val.fromFirstOccurrenceOf(" ", false, false).trim().getIntValue();
+    if (id > 0) mixer_.defaultDest = kind == "group" ? std::variant<BusId, int>{id} : std::variant<BusId, int>{BusId{id}};
+    placeRanksInGroups();
+  } else if (key == "buseq") {
+    const int busId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    VoicingEqSettings e;
+    if (busId > 0 && e.fromLine(val.fromFirstOccurrenceOf(" ", false, false).trim().toStdString())) {
+      mixer_.busEq[busId] = e;
+      refreshMixerBuses();
+    }
+  } else if (key == "livepair") {
     const auto parts = juce::StringArray::fromTokens(val, " ", "");
-    if (parts.size() >= 3 && parts[0].getIntValue() != 0) {
-      BusBass b;
-      b.crossoverHz = juce::jlimit(BassManager::kMinHz, BassManager::kMaxHz, parts[1].getFloatValue());
-      b.subChannel = juce::jlimit(0, kMaxOutputChannels - 1, parts[2].getIntValue());
-      mixer_.busBass[parts[0].getIntValue()] = b;
+    if (parts.size() >= 2 && parts[0].getIntValue() >= 1 && parts[0].getIntValue() <= LiveLevels::kMaxPairs) {
+      const int i = parts[0].getIntValue() - 1;
+      const int v = juce::jlimit(0, LiveLevels::kTop, parts[1].getIntValue());
+      savedPairLevels_[i] = v;
+      liveLevels_.setPair(i, v);
+    }
+  } else if (key == "busfilt") {
+    const auto parts = juce::StringArray::fromTokens(val, " ", "");
+    if (parts.size() >= 7 && parts[0].getIntValue() > 0) {
+      BusFilters f;
+      f.highPassHz = parts[1].getFloatValue();
+      f.highPassType = parts[2].getIntValue();
+      f.lowPassHz = parts[3].getFloatValue();
+      f.lowPassType = parts[4].getIntValue();
+      f.delayMs = parts[5].getFloatValue();
+      f.invert = parts[6].getIntValue() != 0;
+      f = f.clamped();
+      if (f.active()) mixer_.busFilters[parts[0].getIntValue()] = f;
       refreshMixerBuses();
     }
   } else if (key == "busir") {
@@ -2043,11 +3081,13 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
       BusGroup g;
       g.groupId = tok.upToFirstOccurrenceOf(":", false, false).getIntValue();
       if (g.groupId == 0) continue;
-      for (const auto& m : juce::StringArray::fromTokens(
-               tok.fromFirstOccurrenceOf(":", false, false), ",", ""))
-        if (m.isNotEmpty()) g.members.push_back(BusId{m.getIntValue()});
+      const auto body = tok.fromFirstOccurrenceOf(":", false, false);
+      g.algorithm = allocationFromToken(body.fromFirstOccurrenceOf("/", false, false).toStdString());
+      for (const auto& m : juce::StringArray::fromTokens(body.upToFirstOccurrenceOf("/", false, false), ",", ""))
+        if (m.isNotEmpty() && m.getIntValue() > 0) g.members.push_back(BusId{m.getIntValue()});
       mixer_.groups.push_back(std::move(g));
     }
+    refreshMixerBuses();
   }
 }
 
@@ -2155,6 +3195,10 @@ bool MasterpieceProcessor::saveSettings() const {
   f.getParentDirectory().createDirectory();
 
   juce::String text = "# Masterpiece per-organ settings\n";
+  // Which organ these are, for a list of organs to show it by its name and
+  // definition file (Copy settings from another organ). Read by nothing else.
+  text << "organname " << juce::String::fromUTF8(model_.organName.c_str()) << "\n";
+  text << "definition " << loadedOdf_.getFullPathName() << "\n";
   text << settingsBody();
   text << rememberedStateLines();
   for (const auto& [id, on] : snapshotStates_)
@@ -2174,6 +3218,8 @@ bool MasterpieceProcessor::saveSettings() const {
   for (const auto& [rankId, routing] : mixer_.rankRoutings)
     routed.push_back(rankId);
   std::sort(routed.begin(), routed.end());
+  // Every route below was chosen by hand, output 1 too (see the reading).
+  text << "routing 2\n";
   for (Id rankId : routed) {
     const auto& primary = mixer_.rankRoutings.at(rankId).perspectives[0];
     if (std::holds_alternative<BusId>(primary.dest))
@@ -2182,6 +3228,33 @@ bool MasterpieceProcessor::saveSettings() const {
     else
       text << "route " << juce::String(rankId) << " group "
            << juce::String(std::get<int>(primary.dest)) << "\n";
+  }
+  // The mixes: "mix <id> <rank,rank,...> <name>", the name last because it
+  // can hold spaces; "-" for a mix with no ranks yet.
+  for (const auto& m : rankMixes_) {
+    text << "mix " << m.id << " ";
+    if (m.ranks.empty()) text << "-";
+    for (size_t i = 0; i < m.ranks.size(); ++i) text << (i ? "," : "") << juce::String(m.ranks[i]);
+    text << " " << juce::String::fromUTF8(m.name.c_str()) << "\n";
+  }
+
+  // The faders of this organ not at full (#1197): "livelevel rank|division
+  // <id> <value>" and "livelevel group|mix <place from 1> <value>".
+  {
+    std::vector<std::pair<Id, int>> ranks, divisions;
+    for (const auto& [rankId, index] : liveRankIndex_)
+      if (const int v = liveLevels_.rank(index); v != LiveLevels::kFull) ranks.emplace_back(rankId, v);
+    for (const auto& [divisionId, division] : model_.divisions)
+      if (const int index = liveDivisionIndexOf(divisionId); index >= 0)
+        if (const int v = liveLevels_.division(index); v != LiveLevels::kFull) divisions.emplace_back(divisionId, v);
+    std::sort(ranks.begin(), ranks.end());
+    std::sort(divisions.begin(), divisions.end());
+    for (const auto& [id, v] : ranks) text << "livelevel rank " << juce::String(id) << " " << v << "\n";
+    for (const auto& [id, v] : divisions) text << "livelevel division " << juce::String(id) << " " << v << "\n";
+    for (int g = 0; g < liveLevels_.groupCount(); ++g)
+      if (const int v = liveLevels_.group(g); v != LiveLevels::kFull) text << "livelevel group " << g + 1 << " " << v << "\n";
+    for (int m = 0; m < LiveLevels::kMaxMixes; ++m)
+      if (const int v = liveLevels_.mix(m); v != LiveLevels::kFull) text << "livelevel mix " << m + 1 << " " << v << "\n";
   }
 
   // Voicing, per organ for the same reason as the routes: a rank or pipe id
@@ -2225,6 +3298,8 @@ bool MasterpieceProcessor::saveSettings() const {
     for (const auto& p : excludedPerspectives_) text << "skipperspective " << juce::String(p) << "\n";
     for (Id rank : excludedRanks_) text << "skiprank " << juce::String(rank) << "\n";
     if (keepPortable_) text << "portable 1\n";
+    if (organCache_ != OrganCache::AsProgram)
+      text << "organcache " << (organCache_ == OrganCache::Own ? 1 : 0) << "\n";
     if (combWindow_.w > 0)
       text << "combwindow " << combWindow_.x << " " << combWindow_.y << " "
            << combWindow_.w << " " << combWindow_.h << " "
@@ -2239,6 +3314,8 @@ bool MasterpieceProcessor::saveSettings() const {
     if (transpose() != 0) text << "transpose " << transpose() << "\n";
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
+    if (goTremulantPitch_) text << "gotremulantpitch 1\n";
+    if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
     // it, and one without plays the default EQ.
     if (organOwnsEq_) text << "eq " << juce::String(voicingEqSettings_.toLine()) << "\n";
@@ -2257,10 +3334,17 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   // Keeping either would point this organ's rank ids at the previous organ's
   // mix, or worse, at its tuning.
   mixer_.rankRoutings.clear();
+  rankMixes_.clear();
+  savedRankLevels_.clear();
+  savedDivisionLevels_.clear();
+  savedGroupLevels_.clear();
+  savedMixLevels_.clear();
   voicing_.a.clear();
   voicing_.b.clear();
   voicing_.usingB = false;
   pageWindows_.clear();
+  pedalManual_.store(0);
+  bassTop_.store(0);
   combinationSet_.clear();
   combWindow_ = {};
   voicingEqSettings_ = defaultEq_;
@@ -2276,6 +3360,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   excludedPerspectives_.clear();
   excludedRanks_.clear();
   keepPortable_ = false;
+  organCache_ = OrganCache::AsProgram;
   // Tuning belongs to the organ it was chosen for.
   temperamentChoice_.clear();
   licenceConfirmed_ = false;
@@ -2284,10 +3369,18 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   transpose_.store(0, std::memory_order_relaxed);
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
+  goTremulantPitch_ = false;
+  goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
   if (f.getFullPathName().isEmpty() || !f.existsAsFile()) return false;
 
   auto sw = graph_.engineSwitch;
+  bool adoptMixer = false;
+  // A file written before "routing 2" knew one default, output 1, and wrote
+  // a route for every rank once the mixer had been opened. Its routes to
+  // output 1 follow the default now: unchanged to the ear, and the ranks
+  // move with the player's default destination (#1023).
+  bool routesByHand = false;
   for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
@@ -2321,6 +3414,19 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "licenceconfirmed") {
       licenceConfirmed_ = val.getIntValue() != 0;
+      continue;
+    }
+    if (key == "livelevel") {
+      // "livelevel rank|division <id> <value>", "livelevel group|mix <n> <value>"
+      auto tok = juce::StringArray::fromTokens(val, " ", "");
+      tok.removeEmptyStrings();
+      if (tok.size() < 3) continue;
+      const int v = juce::jlimit(0, LiveLevels::kTop, tok[2].getIntValue());
+      const auto id = tok[1].getLargeIntValue();
+      if (tok[0] == "rank") savedRankLevels_[static_cast<Id>(id)] = v;
+      else if (tok[0] == "division") savedDivisionLevels_[static_cast<Id>(id)] = v;
+      else if (tok[0] == "group" && id >= 1) savedGroupLevels_[static_cast<int>(id) - 1] = v;
+      else if (tok[0] == "mix" && id >= 1) savedMixLevels_[static_cast<int>(id) - 1] = v;
       continue;
     }
     if (key == "voicingadj") {
@@ -2407,6 +3513,14 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       windSwayCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
+    if (key == "gotremulantpitch") {
+      goTremulantPitch_ = val.getIntValue() != 0;
+      continue;
+    }
+    if (key == "goswellfilter") {
+      goSwellFilter_ = val.getIntValue() != 0;
+      continue;
+    }
     if (key == "attack") {
       const auto tok = juce::StringArray::fromTokens(val, " ", "");
       if (tok.size() >= 2) {
@@ -2423,6 +3537,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       keepPortable_ = val.getIntValue() != 0;
       continue;
     }
+    if (key == "organcache") {
+      organCache_ = val.getIntValue() != 0 ? OrganCache::Own : OrganCache::None;
+      continue;
+    }
     if (key == "skiprank") {
       excludedRanks_.insert(static_cast<Id>(val.getLargeIntValue()));
       continue;
@@ -2430,7 +3548,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     if (key == "sparse") {
       // How many notes are loaded: 1 for every note, 2 for every second, 3 for
       // every third. Absent means every note.
-      sparseEvery_ = juce::jlimit(1, 3, val.getIntValue());
+      sparseEvery_ = juce::jlimit(1, 4, val.getIntValue());
       samples_.setSparseEvery(sparseEvery_);
       continue;
     }
@@ -2455,6 +3573,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       voicing_.usingB = val.trim() == "b";
       continue;
     }
+    if (key == "routing") {
+      routesByHand = val.getIntValue() >= 2;
+      continue;
+    }
     if (key == "route") {
       // "route <rankId> bus|group <id>". Applied straight away: unlike a
       // control value there is nothing downstream that resets it.
@@ -2465,6 +3587,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
           rest.fromFirstOccurrenceOf(" ", false, false).trim().getIntValue();
       const Id rankId = static_cast<Id>(rankStr.getLargeIntValue());
       if (rankId == 0 || destId == 0) continue;
+      if (!routesByHand && kind != "group" && destId == 1) continue;
       RankRouting r = mixer_.routingFor(rankId);
       r.rankId = rankId;
       if (kind == "group") r.perspectives[0].dest = destId;
@@ -2472,8 +3595,30 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       mixer_.rankRoutings[rankId] = r;
       continue;
     }
+    if (key == "mix") {
+      RankMix m;
+      m.id = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+      const auto rest = val.fromFirstOccurrenceOf(" ", false, false).trim();
+      for (const auto& r : juce::StringArray::fromTokens(rest.upToFirstOccurrenceOf(" ", false, false), ",", ""))
+        if (r.getIntValue() > 0) m.ranks.push_back(static_cast<Id>(r.getIntValue()));
+      m.name = rest.fromFirstOccurrenceOf(" ", false, false).trim().toStdString();
+      if (m.id >= 1 && m.id <= LiveLevels::kMaxMixes) rankMixes_.push_back(std::move(m));
+      continue;
+    }
+    if (isMixerKey(key)) {
+      // From before the mixer was the machine's: the first organ file that
+      // carries one gives it to the machine; after that they are left alone.
+      if (!mixerInGlobal_) {
+        applySettingsLine(key, val, sw);
+        adoptMixer = true;
+      }
+      continue;
+    }
     applySettingsLine(key, val, sw);
   }
+  if (adoptMixer) markMixerDirty();
+  placeRanksInGroups();
+  keepRankMixes(std::move(rankMixes_));
   graph_.engineSwitch = sw;
   return true;
 }
@@ -2487,6 +3632,10 @@ juce::File MasterpieceProcessor::settingsRoot() {
 }
 
 void MasterpieceProcessor::saveEverythingPending() {
+  if (takePending_.load(std::memory_order_acquire)) {
+    const AudioLock audio(*this);
+    applyTakenCapture();
+  }
   saveCombinationsIfDirty();
   saveSettingsIfDirty();
   saveMidiMapIfDirty();
@@ -2510,6 +3659,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   juce::String text;
   text << "# Masterpiece defaults for organs that have no settings of their own\n";
   text << globalBody_;
+  if (mixerInGlobal_) text << mixerLines();
   // A new key: the old one was written on every save, whether or not anyone
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
@@ -2541,8 +3691,10 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (runningOrgan_.getFullPathName().isNotEmpty())
     text << "running " << runningOrgan_.getFullPathName() << "\n";
   if (language_.isNotEmpty()) text << "language " << language_ << "\n";
+  if (textSize_ != 100) text << "textsize " << textSize_ << "\n";
+  if (textFont_.isNotEmpty()) text << "textfont " << textFont_ << "\n";
   text << "metronome " << juce::String(metronome_.tempo(), 1) << " " << metronome_.beatsPerBar() << " "
-       << juce::String(metronome_.level(), 2) << "\n";
+       << juce::String(metronome_.level(), 2) << " " << static_cast<int>(metronome_.sound()) << "\n";
   // The limiter's three settings on one line: it is on or off, it holds the
   // output under a ceiling, and it lets the gain come back at a rate.
   text << "limiter " << (limiter_.enabled() ? 1 : 0) << " "
@@ -2569,12 +3721,16 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (archiveMegabytes_ != 500) text << "archivemb " << archiveMegabytes_ << "\n";
   if (archiveDays_ != 90) text << "archivedays " << archiveDays_ << "\n";
   if (combinationsOnTop_) text << "combinationsontop 1\n";
+  if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
   if (leaveBassAndMelody_) text << "pistonsleavebass 1\n";
+  if (pistonsStayLit_) text << "pistonsstaylit 1\n";
   if (!showPlayedKeys_.load()) text << "showkeys 0\n";
   if (smallPagesFill_.load()) text << "smallpagesfill 1\n";
+  if (narrowStrips_.load()) text << "narrowstrips 1\n";
+  if (!rememberWindowPlaces_.load()) text << "rememberwindows 0\n";
   text << "displaymode " << (simpleMode_.load() ? "simple" : "professional") << "\n";
   // Written either way: on is the default since 0.7.11, and a player who
   // turned it off has to find it off.
@@ -2583,12 +3739,28 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   for (const auto& name : inputsOff_) text << "midiinputoff " << name << "\n";
-  if (midiOutputName_.isNotEmpty()) text << "midioutput " << midiOutputName_ << "\n";
+  for (const auto& name : midiOutputNames_) text << "midioutput " << name << "\n";
   if (const auto page = scorePageMessage(); !(page == ScorePageMessage{}))
     text << "scorepage " << page.kind << " " << page.channel << " " << page.forward << " " << page.back << "\n";
   if (midiFeedback_) text << "midifeedback 1\n";
-  for (const auto& [role, channel] : defaultConsole_)
-    text << "consolechannel " << role << " " << channel << "\n";
+  if (midiSendsHoldEcho_) text << "midisendsholdecho 1\n";
+  if (learnAlsoSends_) text << "learnalsosends 1\n";
+  if (stepperLevels_) text << "stepperlevels 1\n";
+  if (levelSize_ != 10) text << "levelsize " << levelSize_ << "\n";
+  if (levelsFromZero_) text << "levelsfromzero 1\n";
+  if (stopListSize_ != 0) text << "stoplistsize " << stopListSize_ << "\n";
+  if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
+  if (bigFrameNumber_) text << "bigframenumber 1\n";
+  if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)
+    text << "midifeedbackvalues " << midiFeedbackOn_.load() << " " << midiFeedbackOff_.load() << "\n";
+  if (consoleAsked_) text << "consoleasked 1\n";
+  for (const auto& [role, channel] : defaultConsole_) {
+    text << "consolechannel " << role << " " << channel;
+    // The device last: its name can hold spaces.
+    if (const auto dev = defaultConsoleDevice_.find(role); dev != defaultConsoleDevice_.end())
+      text << " " << juce::String(dev->second);
+    text << "\n";
+  }
   for (const auto& lib : libraries_)
     text << "library " << lib.getFullPathName() << "\n";
   // The prefix last: it is hex bytes with spaces between them.
@@ -2597,8 +3769,13 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << " " << lcdSetup_.prefix << "\n";
   if (cacheDir_.getFullPathName().isNotEmpty())
     text << "cachedir " << cacheDir_.getFullPathName() << "\n";
+  if (organsDir_.getFullPathName().isNotEmpty())
+    text << "organsfolder " << organsDir_.getFullPathName() << "\n";
+  if (organsFolderConfirmed_) text << "organsfolderconfirmed 1\n";
   if (packageDir_.getFullPathName().isNotEmpty())
     text << "packagedir " << packageDir_.getFullPathName() << "\n";
+  if (backupDir_.getFullPathName().isNotEmpty())
+    text << "backupdir " << backupDir_.getFullPathName() << "\n";
   if (lastOrgan_.getFullPathName().isNotEmpty())
     text << "lastorgan " << lastOrgan_.getFullPathName() << "\n";
   if (openFolder_.getFullPathName().isNotEmpty())
@@ -2619,8 +3796,18 @@ bool MasterpieceProcessor::writeGlobalFile() const {
       text << "favourite " << Favourites::kindKey(kind) << " " << slot << " "
            << juce::String(fav.name).replaceCharacter('|', '/') << " | "
            << juce::String(fav.target) << "\n";
+      if (fav.uses > 0)
+        text << "favouriteuse " << Favourites::kindKey(kind) << " " << slot << " " << fav.uses << " "
+             << juce::String(static_cast<juce::int64>(fav.lastUsed)) << "\n";
     }
   }
+  if (favouriteSort_ != FavouriteSort::Slot) text << "favouritesort " << static_cast<int>(favouriteSort_) << "\n";
+  for (const auto& path : favouriteOffered_) text << "favouriteoffered " << juce::String::fromUTF8(path.c_str()) << "\n";
+  // "lasttab <tab> | <organ path>": the path last, it can hold spaces.
+  for (const auto& [path, tab] : lastTabs_)
+    if (!tab.empty())
+      text << "lasttab " << juce::String::fromUTF8(tab.c_str()).replaceCharacter('|', '/') << " | "
+           << juce::String::fromUTF8(path.c_str()) << "\n";
   return mp::writeTextFile(f, text);
 }
 
@@ -2634,9 +3821,13 @@ bool MasterpieceProcessor::saveGlobalDefaults() {
 void MasterpieceProcessor::applyChosenLanguage() {
   const auto f = globalSettingsFile();
   if (f.existsAsFile())
-    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString()))
-      if (line.upToFirstOccurrenceOf(" ", false, false).trim() == "language")
-        language_ = line.fromFirstOccurrenceOf(" ", false, false).trim().toLowerCase();
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+      const auto val = line.fromFirstOccurrenceOf(" ", false, false).trim();
+      if (key == "language") language_ = val.toLowerCase();
+      else if (key == "textsize") textSize_ = juce::jlimit(100, 200, val.getIntValue());
+      else if (key == "textfont") textFont_ = val;
+    }
   applyLanguage(language_);
 }
 
@@ -2652,9 +3843,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   auto sw = graph_.engineSwitch;
   // Settings written before the display mode existed: every one stays shown.
   simpleMode_.store(false);
-  cacheMode_ = SampleLibrary::CacheMode::Single;
+  cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
+  midiOutputNames_.clear();
   for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
@@ -2723,12 +3915,24 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // nothing about a crash.
       if (!globalsReadOnce_) crashedOrgan_ = juce::File(val);
     } else if (key == "consolechannel") {
-      // "consolechannel <role> <channel>": the player's own console.
+      // "consolechannel <role> <channel> [<device>]": the player's own console.
       const int role = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-      const int channel = val.fromFirstOccurrenceOf(" ", false, false).getIntValue();
-      if (role >= 0 && role < 16 && channel >= 1 && channel <= 16) defaultConsole_[role] = channel;
+      const auto rest = val.fromFirstOccurrenceOf(" ", false, false);
+      const int channel = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+      const auto device = rest.containsChar(' ') ? rest.fromFirstOccurrenceOf(" ", false, false).trim() : juce::String();
+      if (role >= 0 && role < 16 && channel >= 1 && channel <= 16) {
+        defaultConsole_[role] = channel;
+        if (device.isNotEmpty()) defaultConsoleDevice_[role] = device.toStdString();
+        else defaultConsoleDevice_.erase(role);
+      }
+    } else if (key == "consoleasked") {
+      consoleAsked_ = val.getIntValue() != 0;
     } else if (key == "language") {
       language_ = val.toLowerCase();
+    } else if (key == "textsize") {
+      textSize_ = juce::jlimit(100, 200, val.getIntValue());
+    } else if (key == "textfont") {
+      textFont_ = val;
     } else if (key == "loadticks") {
       loadTicks_.store(val.getIntValue() != 0, std::memory_order_release);
     } else if (key == "cancelresetskeyboards") {
@@ -2755,23 +3959,31 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // "cache" is the line "Save as global defaults" wrote before the
       // choice was the program's; "samplecache" is written after the
       // defaults, so where both are present it is the one that holds.
-      const int v = val.getIntValue();
-      cacheMode_ = v == 0   ? SampleLibrary::CacheMode::Off
-                   : v == 2 ? SampleLibrary::CacheMode::PerOrgan
-                            : SampleLibrary::CacheMode::Single;
+      // The single shared cache is gone (#1033): an organ's cache was
+      // replaced by the next organ's, so it is read as one per organ.
+      cacheMode_ = val.getIntValue() == 0 ? SampleLibrary::CacheMode::Off : SampleLibrary::CacheMode::PerOrgan;
     } else if (key == "combinationsontop") {
       combinationsOnTop_ = val.getIntValue() != 0;
+    } else if (key == "combinationsview") {
+      combinationsView_ = juce::jlimit(0, 2, val.getIntValue());
     } else if (key == "setoffafterstore") {
       setOffAfterStore_.store(val.getIntValue() != 0);
     } else if (key == "pistonsleavebass") {
       leaveBassAndMelody_ = val.getIntValue() != 0;
       player_.setLeaveBassAndMelody(leaveBassAndMelody_);
+    } else if (key == "pistonsstaylit") {
+      pistonsStayLit_ = val.getIntValue() != 0;
+      player_.setKeepLit(pistonsStayLit_);
     } else if (key == "showkeys") {
       showPlayedKeys_.store(val.getIntValue() != 0);
+    } else if (key == "narrowstrips") {
+      narrowStrips_.store(val.getIntValue() != 0);
     } else if (key == "displaymode") {
       simpleMode_.store(val.trim() == "simple");
     } else if (key == "smallpagesfill") {
       smallPagesFill_.store(val.getIntValue() != 0);
+    } else if (key == "rememberwindows") {
+      rememberWindowPlaces_.store(val.getIntValue() != 0);
     } else if (key == "fasterengine") {
       fasterEngine_.store(val.getIntValue() != 0);
     } else if (key == "realtimethreads") {
@@ -2801,9 +4013,31 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         scorePage_.store(packScorePage(m), std::memory_order_release);
       }
     } else if (key == "midioutput") {
-      midiOutputName_ = val;  // opened by the application at start
+      if (val.isNotEmpty()) midiOutputNames_.addIfNotAlreadyThere(val);  // opened by the application at start
     } else if (key == "midifeedback") {
       midiFeedback_ = val.getIntValue() != 0;
+    } else if (key == "stepperlevels") {
+      stepperLevels_ = val.getIntValue() != 0;
+    } else if (key == "levelsfromzero") {
+      levelsFromZero_ = val.getIntValue() != 0;
+    } else if (key == "stoplistsize") {
+      stopListSize_ = std::clamp(val.getIntValue(), 0, kMaxViewSize);
+    } else if (key == "pistonsize") {
+      pistonSize_ = std::clamp(val.getIntValue(), 0, kMaxViewSize);
+    } else if (key == "bigframenumber") {
+      bigFrameNumber_ = val.getIntValue() != 0;
+    } else if (key == "levelsize") {
+      levelSize_ = std::clamp(val.getIntValue(), 1, kMaxLevelSize);
+    } else if (key == "learnalsosends") {
+      learnAlsoSends_ = val.getIntValue() != 0;
+    } else if (key == "midisendsholdecho") {
+      midiSendsHoldEcho_ = val.getIntValue() != 0;
+    } else if (key == "midifeedbackvalues") {
+      const auto f = juce::StringArray::fromTokens(val, " ", "");
+      if (f.size() >= 2) {
+        midiFeedbackOn_.store(juce::jlimit(1, 127, f[0].getIntValue()));
+        midiFeedbackOff_.store(juce::jlimit(-1, 127, f[1].getIntValue()));
+      }
     } else if (key == "library") {
       const juce::File dir(val);
       if (val.isNotEmpty() &&
@@ -2829,15 +4063,30 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // with a small fast disk and a large slow one wants to choose which of
       // them holds it.
       cacheDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+    } else if (key == "organsfolder") {
+      // A whole path only. Since JUCE 9.0.5, "/foo" counts as absolute on
+      // Windows too, on the current drive: a folder from a Linux or Mac
+      // settings file stays refused there, as before.
+      bool whole = juce::File::isAbsolutePath(val);
+ #if JUCE_WINDOWS
+      whole = whole && !val.startsWithChar('/');
+ #endif
+      organsDir_ = val.isEmpty() || !whole ? juce::File() : juce::File(val);
+    } else if (key == "organsfolderconfirmed") {
+      organsFolderConfirmed_ = val.getIntValue() != 0;
     } else if (key == "defaulteq") {
       VoicingEqSettings eq;
       if (eq.fromLine(val.toStdString())) defaultEq_ = eq;
     } else if (key == "eqpreset") {
       eqPresets_.readLine(val.toStdString());
+    } else if (key == "eqpresetshape") {
+      eqPresets_.readShapeLine(val.toStdString());
     } else if (key == "eqpresetnext") {
       eqPresets_.readNext(val.getIntValue());
     } else if (key == "packagedir") {
       packageDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+    } else if (key == "backupdir") {
+      backupDir_ = val.isEmpty() ? juce::File() : juce::File(val);
     } else if (key == "lastorgan") {
       lastOrgan_ = juce::File(val);
     } else if (key == "metronome") {
@@ -2846,6 +4095,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         metronome_.setTempo(parts[0].getDoubleValue());
         metronome_.setBeatsPerBar(parts[1].getIntValue());
         metronome_.setLevel(static_cast<float>(parts[2].getDoubleValue()));
+        // The sound came later (#1181): a line without it is the beep.
+        metronome_.setSound(static_cast<Metronome::Sound>(parts.size() >= 4 ? parts[3].getIntValue() : 0));
       }
     } else if (key == "limiter") {
       // "limiter <on> <ceilingDb> <releaseMs>". The two settings are read
@@ -2892,6 +4143,28 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       if (slot > 0 && !fav.target.empty())
         favourites_.bank(Favourites::kindFromKey(kindKey.toStdString()))
             .set(slot, std::move(fav));
+    } else if (key == "favouriteuse") {
+      // "favouriteuse <kind> <slot> <uses> <last used>", after its favourite.
+      const auto parts = juce::StringArray::fromTokens(val, " ", "");
+      if (parts.size() == 4) {
+        auto& bank = favourites_.bank(Favourites::kindFromKey(parts[0].toStdString()));
+        const int slot = parts[1].getIntValue();
+        auto fav = bank.at(slot);
+        fav.uses = parts[2].getIntValue();
+        fav.lastUsed = parts[3].getLargeIntValue();
+        if (!fav.empty()) bank.set(slot, std::move(fav));
+      }
+    } else if (key == "favouriteoffered") {
+      if (val.isNotEmpty()) favouriteOffered_.insert(val.toStdString());
+    } else if (key == "lasttab") {
+      const auto tab = val.upToFirstOccurrenceOf(" | ", false, false).trim();
+      const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
+      if (tab.isNotEmpty() && path.isNotEmpty()) lastTabs_[path.toStdString()] = tab.toStdString();
+    } else if (key == "favouritesort") {
+      favouriteSort_ = static_cast<FavouriteSort>(juce::jlimit(0, 2, val.getIntValue()));
+    } else if (isMixerKey(key)) {
+      applySettingsLine(key, val, sw);
+      mixerInGlobal_ = true;
     } else {
       applySettingsLine(key, val, sw);
       body << line << "\n";
@@ -2998,6 +4271,18 @@ int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
   return use;
 }
 
+bool MasterpieceProcessor::shouldOfferFavourite() const {
+  if (loadedOdf_.getFullPathName().isEmpty()) return false;
+  const std::string target = loadedOdf_.getFullPathName().toStdString();
+  return favourites_.organs.slotOf(target) == 0 && favourites_.organs.firstFree() != 0 &&
+         favouriteOffered_.count(target) == 0;
+}
+
+void MasterpieceProcessor::markFavouriteOffered() {
+  if (loadedOdf_.getFullPathName().isEmpty()) return;
+  if (favouriteOffered_.insert(loadedOdf_.getFullPathName().toStdString()).second) writeGlobalFile();
+}
+
 void MasterpieceProcessor::rememberDialogFolder(const juce::String& kind, const juce::File& picked) {
   if (picked.getFullPathName().isEmpty()) return;
   const juce::File folder = picked.isDirectory() ? picked : picked.getParentDirectory();
@@ -3036,26 +4321,120 @@ void MasterpieceProcessor::setOpenFolder(const juce::File& folder) {
   writeGlobalFile();
 }
 
-bool MasterpieceProcessor::openMidiOutput(const juce::String& name) {
-  std::unique_ptr<juce::MidiOutput> opened;
-  if (name.isNotEmpty())
-    for (const auto& d : juce::MidiOutput::getAvailableDevices())
-      if (d.name == name) {
-        opened = juce::MidiOutput::openDevice(d.identifier);
-        break;
-      }
+bool MasterpieceProcessor::openMidiOutputs(const juce::StringArray& names) {
+  juce::StringArray wanted;
+  for (const auto& n : names)
+    if (n.isNotEmpty()) wanted.addIfNotAlreadyThere(n);
+  // The old ports close before the new ones open: a port is opened once.
+  std::vector<std::unique_ptr<juce::MidiOutput>> old;
   {
-    // The audio thread sends through it: swapped between blocks.
+    // The audio thread sends through them: swapped between blocks.
     const AudioLock audio(*this);
-    midiOut_ = opened.get();
-    ownedMidiOut_.swap(opened);
+    midiOut_ = nullptr;
+    outPorts_.clear();
+    outPortLabels_.clear();
+    outPortNames_.clear();
+    outPortLasting_.clear();
+    old.swap(ownedMidiOuts_);
   }
-  opened.reset();  // the old port closes outside the lock
-  if (midiOutputName_ != name) {
-    midiOutputName_ = name;
+  old.clear();  // outside the lock
+  std::vector<std::unique_ptr<juce::MidiOutput>> opened;
+  std::vector<std::string> labelsOpened, namesOpened, lastingOpened;
+  // Chosen by label: two ports of one name are two choices (#980). A choice
+  // saved as a bare name is kept from then on as the label of the port it
+  // opened.
+  const auto devices = juce::MidiOutput::getAvailableDevices();
+  const auto labels = midiPortLabels(devices);
+  const auto chosen = midiPortsForLabels(wanted, devices, labels);
+  for (int k = 0; k < wanted.size(); ++k) {
+    const int i = chosen[k];
+    if (i < 0) continue;
+    wanted.set(k, labels[i]);
+    if (auto port = juce::MidiOutput::openDevice(devices[i].identifier)) {
+      opened.push_back(std::move(port));
+      labelsOpened.push_back(labels[i].toStdString());
+      namesOpened.push_back(devices[i].name.toStdString());
+      lastingOpened.push_back(lastingMidiIdentifier(devices[i]).toStdString());
+    }
+  }
+  const bool all = opened.size() == static_cast<size_t>(wanted.size());
+  // Each port's own buffer, sized here so the audio thread allocates nothing.
+  std::vector<juce::MidiBuffer> buffers(opened.size());
+  for (auto& b : buffers) b.ensureSize(512);
+  {
+    const AudioLock audio(*this);
+    ownedMidiOuts_.swap(opened);
+    for (const auto& port : ownedMidiOuts_) {
+      if (midiOut_ == nullptr) midiOut_ = port.get();
+      outPorts_.push_back(port.get());
+    }
+    outPortLabels_.swap(labelsOpened);
+    outPortNames_.swap(namesOpened);
+    outPortLasting_.swap(lastingOpened);
+    portOut_.swap(buffers);
+  }
+  routeEchoes();
+  if (midiOutputNames_ != wanted) {
+    midiOutputNames_ = wanted;
     writeGlobalFile();
   }
-  return name.isEmpty() || midiOut_ != nullptr;
+  return all;
+}
+
+void MasterpieceProcessor::setMidiOutputPortsForTest(
+    const std::vector<std::pair<std::string, std::string>>& labelsAndNames) {
+  {
+    const AudioLock audio(*this);
+    midiOut_ = nullptr;
+    outPorts_.assign(labelsAndNames.size(), nullptr);
+    outPortLabels_.clear();
+    outPortNames_.clear();
+    for (const auto& [label, name] : labelsAndNames) {
+      outPortLabels_.push_back(label);
+      outPortNames_.push_back(name);
+    }
+    outPortLasting_.assign(labelsAndNames.size(), std::string());
+    portOut_.assign(labelsAndNames.size(), juce::MidiBuffer());
+  }
+  routeEchoes();
+}
+
+void MasterpieceProcessor::sendPortBuffers() {
+  for (size_t i = 0; i < portOut_.size(); ++i) {
+    auto& out = portOut_[i];
+    if (out.isEmpty()) continue;
+    if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
+    if (portProbe) portProbe(outPortLabels_[i], out);
+    out.clear();
+  }
+}
+
+void MasterpieceProcessor::routeEchoes() {
+  const auto& devices = midiMap_.devices();
+  std::vector<int> ports(devices.size() + 1, -1);
+  for (int id = 1; id <= static_cast<int>(devices.size()); ++id)
+    ports[static_cast<size_t>(id)] =
+        outputForInput(devices.nameFor(id), devices.identifierFor(id), outPortNames_, outPortLasting_);
+  // A device past the end goes to every port as -1 does: the list keeps only
+  // what routes somewhere, and with no port open is empty.
+  while (!ports.empty() && ports.back() < 0) ports.pop_back();
+  if (ports == echoPort_) return;
+  const AudioLock audio(*this);
+  echoPort_.swap(ports);
+}
+
+juce::String MasterpieceProcessor::outputLabelForInput(int deviceId) const {
+  const auto& devices = midiMap_.devices();
+  if (deviceId <= MidiDeviceMap::kAnyDevice || deviceId > static_cast<int>(devices.size())) return {};
+  const auto ports = juce::MidiOutput::getAvailableDevices();
+  const auto labels = midiPortLabels(ports);
+  std::vector<std::string> names, lasting;
+  for (const auto& p : ports) {
+    names.push_back(p.name.toStdString());
+    lasting.push_back(lastingMidiIdentifier(p).toStdString());
+  }
+  const int i = outputForInput(devices.nameFor(deviceId), devices.identifierFor(deviceId), names, lasting);
+  return i < 0 ? juce::String() : labels[i];
 }
 
 void MasterpieceProcessor::setLastOrgan(const juce::File& odf) {
@@ -3314,8 +4693,51 @@ void MasterpieceProcessor::seedSampleLibraries() {
     libraries_.push_back(standard);
 }
 
+juce::File MasterpieceProcessor::defaultOrgansFolder() {
+  return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
+      .getChildFile("Masterpiece")
+      .getChildFile("Organs");
+}
+
+juce::File MasterpieceProcessor::organsFolder() const {
+  return organsDir_.getFullPathName().isNotEmpty() ? organsDir_ : defaultOrgansFolder();
+}
+
+void MasterpieceProcessor::setOrgansFolder(const juce::File& dir) {
+  organsDir_ = dir == defaultOrgansFolder() ? juce::File() : dir;
+  organsFolderConfirmed_ = true;
+  writeGlobalFile();
+}
+
+bool MasterpieceProcessor::isUnpackedPackage(const juce::File& dir) {
+  return !readArchiveMarker(dir.getFullPathName().toStdString()).empty();
+}
+
+juce::Array<juce::File> MasterpieceProcessor::installedOrgans() const {
+  juce::Array<juce::File> out;
+  std::vector<juce::File> roots{organsFolder()};
+  // A folder Masterpiece unpacked an organ's RAR packages into is not a
+  // library (#1259): it was remembered as one, and its organs stayed listed
+  // after the RARs were removed.
+  for (const auto& lib : libraries_)
+    if (!isUnpackedPackage(lib) && std::find(roots.begin(), roots.end(), lib) == roots.end()) roots.push_back(lib);
+  for (const auto& root : roots)
+    for (const auto& path : mp::installedOrganFiles(root.getFullPathName().toStdString()))
+      out.addIfNotAlreadyThere(juce::File(juce::String::fromUTF8(path.c_str())));
+  // The organs played from their RAR packages, listed while the RAR is there.
+  for (const auto& packaged : packagedRoots()) {
+    for (const auto& dir : packaged.findChildFiles(juce::File::findDirectories, false)) {
+      const std::string archive = readArchiveMarker(dir.getFullPathName().toStdString());
+      if (archive.empty() || !juce::File(juce::String::fromUTF8(archive.c_str())).existsAsFile()) continue;
+      for (const auto& path : mp::installedOrganFiles(dir.getFullPathName().toStdString()))
+        out.addIfNotAlreadyThere(juce::File(juce::String::fromUTF8(path.c_str())));
+    }
+  }
+  return out;
+}
+
 void MasterpieceProcessor::rememberSampleLibrary(const juce::File& root) {
-  if (!root.isDirectory()) return;
+  if (!root.isDirectory() || isUnpackedPackage(root)) return;
   if (!root.getChildFile("OrganInstallationPackages").isDirectory()) return;
   if (std::find(libraries_.begin(), libraries_.end(), root) != libraries_.end())
     return;
@@ -3354,6 +4776,42 @@ juce::File MasterpieceProcessor::cacheDirectory() const {
   return defaultCacheDirectory();
 }
 
+juce::File MasterpieceProcessor::packagedRoot() const {
+  if (cacheDir_.getFullPathName().isNotEmpty()) {
+    cacheDir_.createDirectory();
+    if (cacheDir_.isDirectory()) return cacheDir_.getChildFile("Packaged");
+  }
+  return mp::dataFolder().getChildFile("Packaged");
+}
+
+juce::Array<juce::File> MasterpieceProcessor::packagedRoots() const {
+  juce::Array<juce::File> roots{packagedRoot()};
+  roots.addIfNotAlreadyThere(mp::dataFolder().getChildFile("Packaged"));
+  return roots;
+}
+
+juce::File MasterpieceProcessor::packagedFolderFor(const juce::String& identity) const {
+  for (const auto& root : packagedRoots()) {
+    const auto dir = root.getChildFile(identity);
+    if (!readArchiveMarker(dir.getFullPathName().toStdString()).empty()) return dir;
+  }
+  return packagedRoot().getChildFile(identity);
+}
+
+juce::File MasterpieceProcessor::organCacheFile() const {
+  if (loadedOdf_ == juce::File()) return {};
+  // The name SampleLibrary::cachePath gives a cache per organ.
+  return cacheDirectory().getChildFile("samples-" + juce::String::fromUTF8(organKey().c_str()) + ".mpcache");
+}
+
+bool MasterpieceProcessor::deleteOrganCache() {
+  const auto file = organCacheFile();
+  if (file == juce::File() || samples_.cacheWriting()) return false;
+  const auto part = file.getSiblingFile(file.getFileName() + ".part");
+  const bool gone = file.deleteFile();
+  return part.deleteFile() && gone;
+}
+
 void MasterpieceProcessor::setCacheDirectory(const juce::File& dir) {
   if (dir == cacheDir_) return;
   cacheDir_ = dir;
@@ -3369,11 +4827,29 @@ void MasterpieceProcessor::setPackageDirectory(const juce::File& dir) {
   writeGlobalFile();
 }
 
+void MasterpieceProcessor::setSettingsBackupDirectory(const juce::File& dir) {
+  if (dir == backupDir_) return;
+  backupDir_ = dir;
+  writeGlobalFile();
+}
+
 void MasterpieceProcessor::setLoadTicks(bool on) {
   if (loadTicks_.load(std::memory_order_acquire) == on) return;
   loadTicks_.store(on, std::memory_order_release);
   // Written at once, like the startup preference above: a general config is
   // not something a player sets per organ.
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setTextSizeSetting(int percent) {
+  if (textSize_ == percent) return;
+  textSize_ = percent;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setTextFontSetting(const juce::String& name) {
+  if (textFont_ == name) return;
+  textFont_ = name;
   writeGlobalFile();
 }
 
@@ -3388,7 +4864,29 @@ bool MasterpieceProcessor::saveMidiMapIfDirty() {
   return saveMidiMap();
 }
 
+void MasterpieceProcessor::applySavedLiveLevels() {
+  for (const auto& [rankId, v] : savedRankLevels_)
+    if (const int i = liveRankIndexOf(rankId); i >= 0) liveLevels_.setRank(i, v);
+  for (const auto& [divisionId, v] : savedDivisionLevels_)
+    if (const int i = liveDivisionIndexOf(divisionId); i >= 0) liveLevels_.setDivision(i, v);
+  for (const auto& [i, v] : savedGroupLevels_)
+    if (i < liveLevels_.groupCount()) liveLevels_.setGroup(i, v);
+  for (const auto& [i, v] : savedMixLevels_)
+    if (i < LiveLevels::kMaxMixes) liveLevels_.setMix(i, v);
+  for (const auto& [i, v] : savedPairLevels_)
+    if (i < LiveLevels::kMaxPairs) liveLevels_.setPair(i, v);
+}
+
 bool MasterpieceProcessor::saveSettingsIfDirty() {
+  // A fader moved since the last flush, from the mixer, MIDI or the API.
+  if (livePairsDirty_.exchange(false, std::memory_order_acq_rel)) mixerDirty_.store(true, std::memory_order_release);
+  if (liveLevelsDirty_.exchange(false, std::memory_order_acq_rel)) settingsDirty_.store(true, std::memory_order_release);
+  // The outputs, speaker groups and default destination are the machine's:
+  // in the global file, for every organ.
+  if (mixerDirty_.exchange(false, std::memory_order_acq_rel)) {
+    mixerInGlobal_ = true;
+    writeGlobalFile();
+  }
   if (!settingsDirty_.exchange(false, std::memory_order_acq_rel)) return false;
   return saveSettings();
 }
@@ -3457,6 +4955,30 @@ bool MasterpieceProcessor::saveMidiMap() const {
   console.clearKeyboardBindings();
   console.keepOnlyConsoleSendsAndShortcuts();
   const auto cf = consoleMidiFile();
+  {
+    using Key = std::pair<MidiTargetKind, Id>;
+    std::map<Key, std::vector<MidiBinding>> byManual;
+    for (const auto& b : midiMap_.bindings()) {
+      const Id m = divisionalByManual(b.targetKind, b.targetId);
+      if (m == 0) continue;
+      MidiBinding c = b;
+      c.targetId = m;
+      byManual[{b.targetKind, m}].push_back(c);
+    }
+    // What the console file held by manual for pistons this organ has none
+    // for: another organ's, kept.
+    MidiMap previous;
+    if (cf.existsAsFile() && previous.fromText(cf.loadFileAsString().toStdString())) {
+      std::map<Key, std::vector<MidiBinding>> kept;
+      for (const auto& b : previous.bindings())
+        if ((b.targetKind == MidiTargetKind::PlayerDivisional ||
+             b.targetKind == MidiTargetKind::PlayerDivisionalCancel) &&
+            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0)
+          kept[{b.targetKind, b.targetId}].push_back(b);
+      for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
+    }
+    for (const auto& [key, list] : byManual) console.setBindingsFor(key.first, key.second, list);
+  }
   cf.getParentDirectory().createDirectory();
   mp::writeTextFile(cf, juce::String(console.toText()));
 
@@ -3502,6 +5024,15 @@ void MasterpieceProcessor::applyConsoleMidi() {
     }
   for (const auto& b : own.bindings())
     if (taken.count(b.source) == 0) midiMap_.bindFrom(own, b);
+  // The console's divisional pistons by manual (#1259), on the division that
+  // manual plays here, unless this organ maps that piston itself.
+  for (const auto& b : console.bindings()) {
+    const Id id = divisionalFromManual(b.targetKind, b.targetId);
+    if (id == 0 || taken.count(b.source) != 0 || !midiMap_.bindingsFor(b.targetKind, id).empty()) continue;
+    MidiBinding here = b;
+    here.targetId = id;
+    midiMap_.bindFrom(console, here);
+  }
   // The console's lamps and computer keys come with it too. Only its buttons
   // came before: on an organ with no file of its own, or one saved before the
   // lamp was set, the recorder's lamps stayed dark. A target the console has
@@ -3515,6 +5046,31 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& [kind, id] : keyed) midiMap_.setShortcutsFor(kind, id, console.shortcutsFor(kind, id));
 }
 
+Id MasterpieceProcessor::divisionalByManual(MidiTargetKind kind, Id targetId) const {
+  if (targetId <= 0) return 0;
+  const bool piston = kind == MidiTargetKind::PlayerDivisional;
+  if (!piston && kind != MidiTargetKind::PlayerDivisionalCancel) return 0;
+  const Id division = piston ? playerDivisionalDivision(targetId) : targetId;
+  const int manual = divisionKeyboard(model_, division);
+  if (manual < 0) return 0;
+  return piston ? -(1 + manual * 100 + playerDivisionalPiston(targetId)) : -(1 + manual);
+}
+
+Id MasterpieceProcessor::divisionalFromManual(MidiTargetKind kind, Id byManual) const {
+  if (byManual >= 0) return 0;
+  const bool piston = kind == MidiTargetKind::PlayerDivisional;
+  if (!piston && kind != MidiTargetKind::PlayerDivisionalCancel) return 0;
+  const Id code = -byManual - 1;
+  const int manual = piston ? static_cast<int>(code / 100) : static_cast<int>(code);
+  // The lowest-numbered division that manual plays, so the choice is the
+  // same at every load.
+  Id best = 0;
+  for (const auto& [id, d] : model_.divisions)
+    if (divisionKeyboard(model_, id) == manual && (best == 0 || id < best)) best = id;
+  if (best == 0) return 0;
+  return piston ? playerDivisionalTarget(best, static_cast<int>(code % 100)) : best;
+}
+
 int MasterpieceProcessor::consoleRoleOf(Id keyboardId) const {
   const int code = couplers_.assignmentCodeFor(keyboardId);
   return code >= 1 && code <= 16 ? code - 1 : -1;
@@ -3524,27 +5080,51 @@ void MasterpieceProcessor::applyDefaultConsole() {
   // Shared, not exclusive: a default that puts two roles on one channel was
   // the player's choice, and the MIDI page says so.
   for (Id kb : couplers_.inputKeyboards()) {
-    const auto it = defaultConsole_.find(consoleRoleOf(kb));
-    if (it != defaultConsole_.end()) setKeyboardForChannel(it->second, kb, 0, false);
+    const int role = consoleRoleOf(kb);
+    const auto it = defaultConsole_.find(role);
+    if (it == defaultConsole_.end()) continue;
+    const auto dev = defaultConsoleDevice_.find(role);
+    const int deviceId = dev == defaultConsoleDevice_.end() ? MidiDeviceMap::kAnyDevice
+                                                            : midiMap_.devices().idFor(dev->second);
+    setKeyboardForChannel(it->second, kb, deviceId, false);
   }
 }
 
 void MasterpieceProcessor::useChannelsAsDefaultConsole() {
   defaultConsole_.clear();
+  defaultConsoleDevice_.clear();
+  const auto& names = midiMap_.devices().names();
   for (Id kb : couplers_.inputKeyboards()) {
     const int role = consoleRoleOf(kb);
-    if (role >= 0) defaultConsole_[role] = channelForKeyboard(kb);
+    if (role < 0) continue;
+    defaultConsole_[role] = channelForKeyboard(kb);
+    // The console the keyboard is set to, if one is: the default keeps it.
+    for (const auto& b : midiMap_.keyboardBindings())
+      if (b.keyboardId == kb && b.deviceId > 0 && b.deviceId <= static_cast<int>(names.size())) {
+        defaultConsoleDevice_[role] = names[static_cast<size_t>(b.deviceId) - 1];
+        break;
+      }
   }
   writeGlobalFile();
 }
 
+void MasterpieceProcessor::applyDefaultConsoleNow() {
+  const AudioLock audio(*this);
+  if (!midiMap_.keyboardBindings().empty()) return;
+  const bool dirty = midiMapDirty_.load(std::memory_order_acquire);
+  applyDefaultConsole();
+  midiMapDirty_.store(dirty, std::memory_order_release);
+}
+
 void MasterpieceProcessor::clearDefaultConsole() {
   defaultConsole_.clear();
+  defaultConsoleDevice_.clear();
   writeGlobalFile();
 }
 
 bool MasterpieceProcessor::loadMidiMap() {
   midiMapRepaired_ = 0;
+  switchMidiOwner_ = switchMidiOwners(model_);
   // The last organ's stops and shoes go: their switch and control numbers
   // mean other things here. They lingered when this organ had no file.
   midiMap_.removeBindings([](const MidiBinding&) { return true; });
@@ -3561,7 +5141,17 @@ bool MasterpieceProcessor::loadMidiMap() {
   }
   const auto text = f.loadFileAsString();
   const bool ok = midiMap_.fromText(text.toStdString());
+  // A line the reader could not make sense of -- a file edited by hand -- is
+  // named in the log with its number, rather than dropped unseen (#1012).
+  for (const auto& u : midiMap_.unreadLines())
+    juce::Logger::writeToLog("midi: line " + juce::String(u.number) + " of " + f.getFileName() +
+                             " not read, skipped: " + juce::String::fromUTF8(u.text.c_str()));
   applyConsoleMidi();
+  // Events learned on a stop's copy on another page, before the two shared
+  // one set, join the stop's own; the next save writes them there.
+  if (const int moved = moveSwitchMidiToOwners(midiMap_, switchMidiOwner_); moved > 0)
+    juce::Logger::writeToLog("midi: " + juce::String(moved) +
+                             " event(s) of a stop's copy on another page moved to the stop");
   // A mapping saved for other things -- pistons, stops -- but no manuals.
   if (midiMap_.keyboardBindings().empty()) applyDefaultConsole();
 
@@ -3664,6 +5254,113 @@ void MasterpieceProcessor::resolveSamplePitches() {
          << tally[i];
   }
   juce::Logger::writeToLog(line);
+
+  // The organ's own pitch, where the definition does not state it (mattrixed,
+  // #1271): Alessandria states none and its A pipes are recorded at 448 Hz.
+  // Taken as 440, "the organ's own" was called 440 while it sounded at 448,
+  // and choosing 440 changed nothing. Read from the A pipes of octave ranks
+  // alone, so neither an unequal temperament nor a mutation leans it.
+  if (!model_.basePitchDeclared) {
+    std::vector<double> cents;
+    for (const auto& [rankId, rank] : model_.ranks) {
+      (void)rankId;
+      if (rank.isNoise || rank.noiseEffect) continue;
+      for (const auto& pipe : rank.pipes) {
+        if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
+        const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
+        if ((harm & (harm - 1)) != 0) continue;  // 16', 8', 4', 2'..., not a quint or a tierce
+        const double nominal = 440.0 * std::pow(2.0, (pipe.midiNote - 69) / 12.0) * harm / 8.0;
+        for (const auto& layer : pipe.layers)
+          for (const auto& a : layer.attacks) {
+            const double hz = a.sample.resolvedPitchHz;
+            if (!(hz > 0.0)) continue;
+            const double c = 1200.0 * std::log2(hz / nominal);
+            if (std::abs(c) < 150.0) cents.push_back(c);
+          }
+      }
+    }
+    if (cents.size() >= 3) {
+      const auto mid = cents.begin() + static_cast<std::ptrdiff_t>(cents.size() / 2);
+      std::nth_element(cents.begin(), mid, cents.end());
+      const double median = *mid;
+      if (std::abs(median) >= 1.5) {
+        model_.basePitchHz = std::round(4400.0 * std::pow(2.0, median / 1200.0)) / 10.0;
+        juce::Logger::writeToLog("pitch: no base pitch stated; the organ's own A from " +
+                                 juce::String(static_cast<int>(cents.size())) + " A pipes: " +
+                                 juce::String(model_.basePitchHz, 1) + " Hz");
+      }
+    }
+  }
+}
+
+void MasterpieceProcessor::loadTremulantShapes(const std::string& organRootDir) {
+  tremShapes_.clear();
+  tremWaveSlots_.clear();
+  tremWaveSlotOf_.clear();
+  if (model_.tremulantWaveforms.empty() || model_.tremulantPipes.empty()) return;
+
+  // The waveforms some pipe follows, and their files.
+  std::unordered_set<Id> used;
+  for (const auto& [pipeId, mod] : model_.tremulantPipes)
+    if (mod.waveformId != 0) used.insert(mod.waveformId);
+  std::vector<Id> files;
+  std::unordered_set<Id> seen;
+  for (const Id w : used) {
+    const auto it = model_.tremulantWaveforms.find(w);
+    if (it == model_.tremulantWaveforms.end()) continue;
+    const Id sample = it->second.pitchAndFundamentalSampleId;
+    if (sample != 0 && seen.insert(sample).second) files.push_back(sample);
+  }
+  if (files.empty()) return;
+  std::sort(files.begin(), files.end());
+
+  // A cancelled load leaves them unread, and its tremulants play their sine.
+  const auto read = samples_.readWaveformFiles(files, model_, organRootDir,
+                                               [this] { return loadProgress_.isCancelled(); });
+  std::unordered_map<Id, int> shapeOf; // sample id -> tremShapes_ index
+  int capped = 0;
+  for (const Id sample : files) {
+    const auto f = read.find(sample);
+    if (f == read.end()) continue;
+    const SampleLibrary::WaveformFile& file = f->second;
+    TremulantShape shape;
+    if (!buildTremulantShape(file.ch0.data(), file.ch1.empty() ? nullptr : file.ch1.data(),
+                             file.ch0.size(), static_cast<size_t>(file.loopStart),
+                             static_cast<size_t>(file.loopEnd), shape))
+      continue;
+    if (shape.pitchCapped) ++capped;
+    shapeOf[sample] = static_cast<int>(tremShapes_.size());
+    tremShapes_.push_back(shape);
+  }
+  normaliseTremulantShapes(tremShapes_);
+
+  // A slot per tremulant and file, in a stable order.
+  std::vector<Id> waves(used.begin(), used.end());
+  std::sort(waves.begin(), waves.end());
+  std::map<std::pair<Id, int>, int> slotOf;
+  for (const Id w : waves) {
+    const auto it = model_.tremulantWaveforms.find(w);
+    if (it == model_.tremulantWaveforms.end()) continue;
+    if (model_.tremulants.count(it->second.tremulantId) == 0) continue;
+    const auto s = shapeOf.find(it->second.pitchAndFundamentalSampleId);
+    if (s == shapeOf.end()) continue;
+    const auto key = std::make_pair(it->second.tremulantId, s->second);
+    auto slot = slotOf.find(key);
+    if (slot == slotOf.end()) {
+      slot = slotOf.emplace(key, static_cast<int>(tremWaveSlots_.size())).first;
+      tremWaveSlots_.push_back({it->second.tremulantId, s->second, -1});
+    }
+    tremWaveSlotOf_[w] = slot->second;
+  }
+  juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(tremShapes_.size())) + " of " +
+                           juce::String(static_cast<int>(files.size())) +
+                           " tremulant waveform file(s) read; " +
+                           juce::String(static_cast<int>(tremWaveSlotOf_.size())) + " of " +
+                           juce::String(static_cast<int>(used.size())) +
+                           " waveform(s) play their recorded shape, the rest their tremulant's sine" +
+                           (capped > 0 ? "; " + juce::String(capped) +
+                                             " file(s) swing past 50 cents and play at the standard depth"
+                                       : juce::String()));
 }
 
 double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& layer,
@@ -3679,6 +5376,12 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
     targetHz = pipeTargetHz(pipe.midiNote, pipe.basePitch64ftHarmonicNum,
                             model_.basePitchHz, pipe.baseTuningDeviationCents,
                             activeTuning(), 0);
+    // The pipe's own tuning error, as the set states it (#808): a pipe tuned
+    // to a temperament lands near its note, never exactly on it.
+    if (pipe.tuningErrorUnit != 0.0)
+      targetHz *= std::pow(2.0, tuningErrorCents(pipe.tuningErrorUnit, pipe.tuningErrorMaxCents,
+                                                 pipe.tuningErrorMaxHz, targetHz) /
+                                    1200.0);
   }
   // The player's pitch moves the whole organ, in either mode.
   targetHz *= pitchFactor();
@@ -3779,9 +5482,18 @@ Id MasterpieceProcessor::keyboardForChannel(int channel, int deviceId) const {
   }
   if (loose != 0) return loose;
 
-  // Hauptwerk's own default: the assignment code IS the channel. Code 1 is the
-  // pedal, 2 the first manual, and so on, so an organ plays the way its author
-  // expected before anyone maps anything.
+  // A MIDI device plays only what the player has chosen for it: a channel set
+  // for a keyboard, on this organ or in the default console. Many controllers
+  // send their pads as notes on channel 1, which is the pedal in the organ's
+  // own numbering: two Launchpads used for stops played the pedals (#942). So
+  // a device nobody has set up reaches its learned controls and no keyboard,
+  // as in GrandOrgue and rusty-pipes.
+  if (deviceId != MidiDeviceMap::kAnyDevice) return 0;
+
+  // Hauptwerk's own default, for what comes with no device: the on-screen
+  // keys, the web console and a plugin's host. The assignment code IS the
+  // channel. Code 1 is the pedal, 2 the first manual, and so on, so an organ
+  // plays the way its author expected before anyone maps anything.
   for (Id kb : couplers_.inputKeyboards())
     if (couplers_.assignmentCodeFor(kb) == channel && !placedByPlayer(kb, deviceId)) return kb;
 
@@ -3794,6 +5506,37 @@ Id MasterpieceProcessor::keyboardForChannel(int channel, int deviceId) const {
   for (Id kb : couplers_.inputKeyboards())
     if (couplers_.assignmentCodeFor(kb) > 0) return 0;
   return fallbackKeyboard_;
+}
+
+juce::String MasterpieceProcessor::keyboardSourceText(Id keyboardId) const {
+  // A drawn manual stands for the keyboard a player plays: that one's name,
+  // channel and device.
+  const Id input = couplers_.inputKeyboardFor(keyboardId);
+  const Id played = input != 0 ? input : keyboardId;
+  const auto it = model_.keyboards.find(played);
+  if (it == model_.keyboards.end()) return {};
+  const int channel = channelForKeyboard(played);
+  int device = 0;
+  for (const auto& b : midiMap_.keyboardBindings())
+    if (b.keyboardId == played && b.deviceId != MidiDeviceMap::kAnyDevice) device = b.deviceId;
+  if (device == 0) device = lastDeviceOnChannel(channel);
+  const auto name = juce::String::fromUTF8(it->second.name.c_str());
+  if (device != 0)
+    if (const auto dev = midiMap_.devices().displayName(device); !dev.empty())
+      return TRANS("%1: %2, channel %3")
+          .replace("%1", name)
+          .replace("%2", juce::String::fromUTF8(dev.c_str()))
+          .replace("%3", juce::String(channel));
+  return TRANS("%1: channel %2").replace("%1", name).replace("%2", juce::String(channel));
+}
+
+juce::String MasterpieceProcessor::unplayedNoteText(const UnplayedNote& note) const {
+  if (note.count == 0) return {};
+  const auto dev = midiMap_.devices().displayName(note.deviceId);
+  const auto who = dev.empty() ? TRANS("A MIDI device") : juce::String::fromUTF8(dev.c_str());
+  return TRANS("%1 plays no manual on channel %2: set its channel in Settings > MIDI")
+      .replace("%1", who)
+      .replace("%2", juce::String(note.channel));
 }
 
 int MasterpieceProcessor::channelForKeyboard(Id keyboardId) const {
@@ -3865,6 +5608,8 @@ int MasterpieceProcessor::clickChannelForKeyboard(Id keyboardId) const {
 }
 
 void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
+  if (velocity > 0) keyPressed(midiNote);
+  if (testNoteOn_.load(std::memory_order_acquire) && testNoteKeyDown(midiNote, velocity)) return;
   // Keyed on the key the player pressed, sounded on the transposed one: the
   // release finds its note by the key, so changing the transposer while a
   // chord is held cannot leave any of it sounding.
@@ -3872,11 +5617,132 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
   if (keyboard == 0) {
     if (logMidi_.load(std::memory_order_acquire))
       juce::Logger::writeToLog("midi:     channel " + juce::String(channel) +
-                               " plays no manual: not set in Settings > MIDI, nor by the organ");
+                               (noteDeviceId_ != MidiDeviceMap::kAnyDevice
+                                    ? " plays no manual: no keyboard is set for this device and channel"
+                                      " in Settings > MIDI or Organ settings > MIDI"
+                                    : " plays no manual: not set in Settings > MIDI, nor by the organ"));
+    // Said on the status line too: a console that played by the organ's own
+    // channels up to 0.9 is silent until its channels are set, and nothing
+    // on screen moved to say why.
+    if (noteDeviceId_ > 0 && noteDeviceId_ < (1 << 23) && channel >= 1 && channel <= 16 &&
+        !couplers_.inputKeyboards().empty()) {
+      unplayedNote_.store(static_cast<uint32_t>(noteDeviceId_) << 8 | static_cast<uint32_t>(channel),
+                          std::memory_order_release);
+      unplayedCount_.fetch_add(1, std::memory_order_acq_rel);
+    }
     return;
   }
-  startNoteOnKeyboard(keyboard, noteKey(channel, midiNote), transposed(midiNote), velocity,
-                      midiNote);
+  // A device's note moves through the manual's key map, as on the claimed
+  // path above.
+  int sounding = transposed(midiNote), played = midiNote;
+  if (noteDeviceId_ != MidiDeviceMap::kAnyDevice) {
+    sounding = mappedKey(keyboard, sounding);
+    played = mappedKey(keyboard, played);
+    if (sounding < 0) return;
+  }
+  startNoteOnKeyboard(keyboard, noteKey(channel, midiNote), sounding, velocity, played);
+}
+
+void MasterpieceProcessor::setVoicingTarget(Id rankId, Id pipeId) {
+  VoicingTarget t;
+  if (rankId != 0) t.ranks.push_back(rankId);
+  if (pipeId != 0)
+    if (const auto rank = model_.ranks.find(rankId); rank != model_.ranks.end())
+      for (const auto& pipe : rank->second.pipes)
+        if (pipe.pipeId == pipeId) {
+          t.scope = VoicingScope::Pipe;
+          t.note = pipe.midiNote;
+        }
+  setVoicingTarget(t);
+}
+
+void MasterpieceProcessor::setVoicingTarget(const VoicingTarget& target) {
+  {
+    const AudioLock audio(*this);
+    voicingTarget_ = target;
+    // The audio thread keeps a voice a rank in here, and must never grow it.
+    testNoteIds_.reserve(target.ranks.size());
+  }
+  Id pipeId = 0;
+  if (target.scope == VoicingScope::Pipe)
+    if (const auto pipes = pipesOf(model_, target); !pipes.empty()) pipeId = pipes.front().second;
+  voicingRank_.store(target.ranks.empty() ? 0 : target.ranks.front(), std::memory_order_release);
+  voicingPipe_.store(pipeId, std::memory_order_release);
+}
+
+// The test note (#637): with a rank chosen on the Voicing tab, a key sounds
+// that rank's pipe alone, which leaves the hands free for the voicing. Any
+// key, on any channel: the pipe is the one the key names. Another key moves
+// the test note to its pipe, for comparing neighbours (#848); the same key
+// again stops it. Audio thread.
+bool MasterpieceProcessor::testNoteKeyDown(int midiNote, int velocity) {
+  if (voicingTarget_.ranks.empty()) return false;
+  if (!testNoteIds_.empty()) {
+    const bool same = testNoteKey_.load(std::memory_order_acquire) == midiNote;
+    stopTestNote();
+    if (same) return true;
+  }
+  soundTestNote(midiNote, velocity);
+  return true;
+}
+
+void MasterpieceProcessor::stopTestNote() {
+  for (const uint64_t id : testNoteIds_) voices_.noteOff(id, NoteRelease{});
+  testNoteIds_.clear();
+  testNoteKey_.store(-1, std::memory_order_release);
+}
+
+// Every rank of the target at the key, each that has a pipe there.
+bool MasterpieceProcessor::soundTestNote(int midiNote, int velocity) {
+  for (const Id rankId : voicingTarget_.ranks) {
+    if (testNoteIds_.size() == testNoteIds_.capacity()) break;
+    const auto rank = model_.ranks.find(rankId);
+    if (rank == model_.ranks.end()) continue;
+    for (const auto& pipe : rank->second.pipes) {
+      if (pipe.midiNote != midiNote) continue;
+      const uint64_t noteId = nextNoteId_++;
+      if (startPipeLayers(pipe, rank->first, midiNote, velocity, noteId)) testNoteIds_.push_back(noteId);
+      break;
+    }
+  }
+  if (testNoteIds_.empty()) return false;
+  testNoteVelocity_ = velocity;
+  testNoteKey_.store(midiNote, std::memory_order_release);
+  return true;
+}
+
+// Voicing is read when a pipe starts, so a test note sounding is struck
+// again to be heard with a change; turned off, it stops. Audio thread.
+void MasterpieceProcessor::serviceTestNote() {
+  if (!testNoteRestart_.exchange(false, std::memory_order_acq_rel) || testNoteIds_.empty()) return;
+  const int key = testNoteKey_.load(std::memory_order_acquire);
+  stopTestNote();
+  if (testNoteOn_.load(std::memory_order_acquire)) soundTestNote(key, testNoteVelocity_);
+}
+
+bool MasterpieceProcessor::applyVoicingStep(MidiTargetKind kind) {
+  {
+    const AudioLock audio(*this);
+    if (voicingTarget_.ranks.empty()) return false;
+    // A step moves each rank or pipe reached from where it stands, so a
+    // group keeps its shape; tenths, so a run of steps lands on the figures
+    // the sliders show.
+    VoicingField field = VoicingField::Level;
+    float by = 0.0f;
+    switch (kind) {
+      case MidiTargetKind::VoicingLevelDown: by = -0.5f; break;
+      case MidiTargetKind::VoicingLevelUp: by = 0.5f; break;
+      case MidiTargetKind::VoicingTuneDown: field = VoicingField::Tuning; by = -1.0f; break;
+      case MidiTargetKind::VoicingTuneUp: field = VoicingField::Tuning; by = 1.0f; break;
+      default: return false;
+    }
+    if (!stepVoicing(voicing_.live(), model_, voicingTarget_, field, by, voicingRange(field)))
+      return false;
+  }
+  voicingSteps_.fetch_add(1, std::memory_order_acq_rel);
+  voicingChanged();
+  restartTestNote();
+  return true;
 }
 
 void MasterpieceProcessor::stopNote(int channel, int midiNote, int velocity) {
@@ -3886,6 +5752,13 @@ void MasterpieceProcessor::stopNote(int channel, int midiNote, int velocity) {
 void MasterpieceProcessor::keyUp(int key, int velocity) {
   // The option turned off with the pedal down: let go of what it held.
   if (sustainDown_ && !sustainPedal()) setSustainDown(false);
+  // The key's "out" noise, as the key comes up, whether or not the pedal
+  // holds its pipes on.
+  if (hasKeyNoises_)
+    if (const auto held = soundingNotes_.find(key);
+        held != soundingNotes_.end() &&
+        std::find(sustainedKeys_.begin(), sustainedKeys_.end(), key) == sustainedKeys_.end())
+      keyUpNoises(held->second);
   if (sustainDown_ && (soundingNotes_.count(key) != 0 || heldKeySwitches_.count(key) != 0)) {
     if (std::find(sustainedKeys_.begin(), sustainedKeys_.end(), key) == sustainedKeys_.end())
       sustainedKeys_.push_back(key);
@@ -3928,8 +5801,14 @@ void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
   if (const auto ks = heldKeySwitches_.find(key); ks != heldKeySwitches_.end()) {
     const Id switchId = ks->second;
     heldKeySwitches_.erase(ks);
-    palletVelocity_ = velocity;
-    setSwitchEngaged(switchId, false);
+    // The key's switch opens while any press of it still holds it: two
+    // channels can play one manual's key (#1124).
+    const bool stillHeld = std::any_of(heldKeySwitches_.begin(), heldKeySwitches_.end(),
+                                       [switchId](const auto& h) { return h.second == switchId; });
+    if (!stillHeld) {
+      palletVelocity_ = velocity;
+      setSwitchEngaged(switchId, false);
+    }
   }
   const auto it = soundingNotes_.find(key);
   if (it == soundingNotes_.end()) return;
@@ -3937,10 +5816,17 @@ void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
   rel.velocity = velocity;
   // What the couplers opened for this note goes with it.
   releaseCoupledInputs(it->second.id);
+  releaseDirectInputs(it->second.id);
   voices_.noteOff(it->second.id, rel);
-  setKeyDown(it->second.keyboard, it->second.playedNote, false);
   const Id releasedOn = it->second.keyboard;
+  const int releasedKey = it->second.playedNote;
   soundingNotes_.erase(it);
+  // The key stays down while another channel's press of it on this manual
+  // still holds it (#1124).
+  const bool stillHeld = std::any_of(soundingNotes_.begin(), soundingNotes_.end(), [&](const auto& n) {
+    return n.second.keyboard == releasedOn && n.second.playedNote == releasedKey;
+  });
+  if (!stillHeld) setKeyDown(releasedOn, releasedKey, false);
   scheduleExtremes(releasedOn);
 }
 
@@ -3978,8 +5864,7 @@ int MasterpieceProcessor::extremeFor(Id keyboard, int midiNote) const {
     lowest = std::min(lowest, held.midiNote);
     highest = std::max(highest, held.midiNote);
   }
-  return (midiNote <= lowest ? CouplerMatrix::kLowestHeld : 0) |
-         (midiNote >= highest ? CouplerMatrix::kHighestHeld : 0);
+  return CouplerMatrix::extremeOf(midiNote, lowest, highest, bassTop_.load(std::memory_order_relaxed));
 }
 
 void MasterpieceProcessor::reflowExtremes(Id keyboard) {
@@ -4032,7 +5917,8 @@ void MasterpieceProcessor::reflowExtremes(Id keyboard) {
 
 bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
                                              int velocity, uint64_t noteId,
-                                             const std::unordered_set<Id>& stops, int extreme) {
+                                             const std::unordered_set<Id>& stops, int extreme,
+                                             bool strike) {
   bool anyStarted = false;
   // Which divisions this key actually reaches, at which pitches. This is where
   // couplers live: a drawn "Great to Pedal" is an edge of the key-flow graph
@@ -4049,7 +5935,15 @@ bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
     // the division's own input switch the way a key does, and the organ's
     // wiring opens the pipe from there.
     const bool coupled = engageCoupledInput(reached, noteId, velocity);
-    if (coupled) continue;
+    // A plain key's input (couplerSwitch 0) opens the pipes through the
+    // wiring; the stops still give the key's own noises.
+    if (coupled && reached.couplerSwitch != 0) continue;
+    // A division played straight from the keys whose input switch still
+    // carries pipes (key-action noises): the key closes that switch too.
+    if (strike && !directInputs_.empty())
+      openDirectInput(divisionId, reached.midiNote, velocity, noteId);
+    if (strike && hasKeyNoises_)
+      playKeyNoises(divisionId, reached.midiNote, StopRankEntry::kOnEngage, velocity);
     resolveScratch_.clear();
     resolvePipesInto(model_, divisionId, reached.midiNote, stops, &engagedSwitches_,
                      resolveScratch_);
@@ -4068,12 +5962,13 @@ bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
 // it was asked for.
 bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
                                            int midiNote, int velocity,
-                                           uint64_t noteId) {
+                                           uint64_t noteId, bool once) {
   bool anyStarted = false;
   for (const auto& layer : pipe.layers) {
     NoteStrike strike;
     strike.velocity = velocity;
     strike.timeSinceCloseMs = voices_.msSincePipeClosed(pipe.pipeId);
+    strike.ctsValue = selectionValue(layer.attackSelectControlId);
     const int attackIndex = selectAttack(layer, strike);
     if (attackIndex < 0) continue; // this layer stays silent, by design
 
@@ -4088,9 +5983,12 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     vs.ratio = playbackRatioFor(
         pipe, layer.attacks[static_cast<size_t>(attackIndex)].sample,
         layer);
-    vs.gain = juce::Decibels::decibelsToGain(
-                  static_cast<float>(layer.gainDb), -100.0f) *
-              layerLevel(layer);
+    // The layer's level is the organ's control, followed while the pipe
+    // sounds (#765); a level that names no control stays at full.
+    vs.gain = juce::Decibels::decibelsToGain(static_cast<float>(layer.gainDb), -100.0f);
+    vs.levelIndex = layerLevelIndexOf(layer);
+    // Its pitch control, the same way (#828).
+    followPitchControl(pipe, layer, vs);
 
     // How hard the key was struck. The organ states the attenuation at the
     // softest touch; full velocity is unattenuated. Inverted, the sense
@@ -4110,22 +6008,32 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     }
 
     // The player's own voicing, on top of what the organ declares.
-    // Gain and tuning only: they are a multiply and a ratio at note-on
-    // and cost nothing per sample, so they apply even with the DSP
-    // switch off. The EQ, the pan and the width are a rank's and a
-    // division's, applied to its group's bus (RankEq.h), not here.
+    // Gain and tuning are a multiply and a ratio at note-on and cost
+    // nothing per sample, so they apply even with the DSP switch off. The
+    // EQ, the pan and the width of a rank and a division are applied to
+    // its group's bus (RankEq.h), not here; a single pipe's bass and
+    // treble shelves are its voice's own filters (#1188), filtered only
+    // on a pipe that has them, and heard from its next note.
     //
     // The empty() guard is the point of the whole lookup: an organ
     // nobody has voiced must not pay two hash lookups for every pipe of
     // every chord. The Voicing box (Organ settings, Loading) turns it off,
     // to hear the set as recorded against the voicing (#399).
     if (graph_.engineSwitch.enableVoicing && !voicing_.live().empty()) {
-      const PipeVoicing pv =
-          voicing_.live().effective(rankId, pipe.pipeId);
+      const PipeVoicing own = voicing_.live().pipe(pipe.pipeId);
+      PipeVoicing pv = voicing_.live().rank(rankId);
+      pv.add(own);
+      // The level apart from the gain, so a change to it reaches the pipe
+      // while it sounds (voicingChanged).
       if (pv.gainDb != 0.0f)
-        vs.gain *= juce::Decibels::decibelsToGain(pv.gainDb, -100.0f);
+        vs.voicingGain = juce::Decibels::decibelsToGain(pv.gainDb, -100.0f);
       if (pv.tuningCents != 0.0f)
         vs.ratio *= centsRatio(pv.tuningCents);
+      // The pipe's own shelves only: the rank's are on its group's bus.
+      if (!graph_.engineSwitch.simpleWavOnly) {
+        vs.pipeBassDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.bassDb);
+        vs.pipeBrightDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.brightnessDb);
+      }
     }
 
     // A layer may declare its own loop, overriding the audio file's.
@@ -4149,7 +6057,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     vs.rankIndex = liveRankIndexOf(rankId);
     // The attack's emphasis, for a pipe's own speech only: a noise and a
     // release start as they were recorded.
-    if (const float db = attackDb(); db != 0.0f) {
+    if (const float db = attackDb(); db != 0.0f && !once) {
       vs.attackBoost = juce::Decibels::decibelsToGain(db) - 1.0f;
       vs.attackFrames = static_cast<int>(attackMs() * 0.001 * sampleRate_);
     }
@@ -4162,6 +6070,20 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
           pipe.windMassFlowKgPerSec > 0.0
               ? static_cast<float>(pipe.windMassFlowKgPerSec)
               : 0.0005f;
+      // How much of the chest's movement this layer takes (#821), read as
+      // the tremulant's trims are: decibels on the level's swing, then a
+      // percentage of it from version 5, and a percentage of the pitch's.
+      if (vs.windIndex >= 0) {
+        vs.windAmpDepth = static_cast<float>(
+            juce::jlimit(0.0, 4.0, std::pow(10.0, layer.windAmpDepthAdjustDb / 20.0) *
+                                       layer.windAmpDepthAdjustPct / 100.0));
+        vs.windPitchDepth = juce::jlimit(0.0, 4.0, layer.windPitchDepthAdjustPct / 100.0);
+      }
+      // The drift of that draw (#807), seeded per voice as the tremulant's.
+      if (vs.windIndex >= 0 && pipe.windFlowRandom.active()) {
+        vs.windFlowRandom = pipe.windFlowRandom;
+        vs.windRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++windSeedCount_;
+      }
 
       // Which tremulant reaches this pipe, and how far it moves it. The
       // organ states the depth per pipe, so a flute and a reed on the
@@ -4173,26 +6095,39 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
         const auto ti = tremIndexOf_.find(tm->second.tremulantId);
         if (ti != tremIndexOf_.end()) {
           vs.tremIndex = ti->second;
+          // The pipe's recorded waveform, where its file was read (#805).
+          if (tm->second.waveformId != 0 && !tremWaveSlotOf_.empty()) {
+            const auto ws = tremWaveSlotOf_.find(tm->second.waveformId);
+            if (ws != tremWaveSlotOf_.end())
+              vs.tremIndex = static_cast<int>(tremOrder_.size()) + ws->second;
+          }
           // The pipe's and the layer's adjustments to the waveform's own
           // depth, as a linear swing about unity (tremulantAmpSwing); and
           // percentages of the waveform's pitch swing, in semitones
           // (tremulantPitchSwingSemitones).
           vs.tremAmpDepth = static_cast<float>(
-              tremulantAmpSwing(tm->second.ampDepthDb + layer.tremAmpDepthAdjustDb));
+              tremulantAmpSwing(tm->second.ampDepthDb + layer.tremAmpDepthAdjustDb) *
+              juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
           vs.tremPitchDepth =
               tremulantPitchSwingSemitones(tm->second.pitchDepthPct) *
               juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
+          // The drift of the pipe's share (#806), seeded per voice so two
+          // notes of one pipe drift apart, and the same way on every run.
+          if (pipe.tremDepthRandom.active()) {
+            vs.tremDepthRandom = pipe.tremDepthRandom;
+            vs.tremRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++tremSeedCount_;
+          }
         }
       }
     }
     // LoopCrossfadeLengthInSrcSampleMs is stated against the SOURCE
-    // sample rate, so convert with the file's rate, not the engine's.
-    vs.loopCrossfadeFrames = static_cast<int>(
-        layer.loopCrossfadeMs * 0.001 * sampleRate_);
+    // sample rate: the engine converts it with the file's rate.
+    vs.loopCrossfadeMs = layer.loopCrossfadeMs;
     vs.startOffset = eventOffset_;
     // Two keys reaching this pipe, through a coupler and directly, sound it
-    // once (#521).
-    vs.joinSpeaking = true;
+    // once (#521). An action noise sounds for every key that moves.
+    vs.joinSpeaking = !once;
+    vs.oneShot = once;
     if (voices_.startVoice(vs, noteId) >= 0) anyStarted = true;
   }
   return anyStarted;
@@ -4204,6 +6139,25 @@ void MasterpieceProcessor::setKeyDown(Id keyboard, int note, bool down) {
   const uint64_t bit = uint64_t{1} << (note & 63);
   if (down) word.fetch_or(bit, std::memory_order_relaxed);
   else word.fetch_and(~bit, std::memory_order_relaxed);
+}
+
+void MasterpieceProcessor::updateCoupledKeys() {
+  nextCoupledKeysMs_ = blockTimeMs_ + 33.0;
+  std::array<uint64_t, 64 * 2> lit{};
+  for (const auto& [key, held] : soundingNotes_) {
+    expandScratch_.clear();
+    couplers_.expandInto(static_cast<int>(held.keyboard), held.midiNote, 1.0f, engagedSwitches_, keyFlow_,
+                         expandScratch_, held.extreme);
+    for (const ExpandedNote& reached : expandScratch_) {
+      if (reached.couplerSwitch == 0) continue;
+      const auto kb = std::find_if(keyboardOfDivision_.begin(), keyboardOfDivision_.end(),
+                                   [&reached](const auto& d) { return d.first == reached.divisionId; });
+      const int note = reached.midiNote + held.playedNote - held.midiNote;
+      if (kb == keyboardOfDivision_.end() || note < 0 || note > 127) continue;
+      lit[(static_cast<size_t>(kb->second) & 63u) * 2u + static_cast<size_t>(note >> 6)] |= uint64_t{1} << (note & 63);
+    }
+  }
+  for (size_t i = 0; i < lit.size(); ++i) keysCoupled_[i].store(lit[i], std::memory_order_relaxed);
 }
 
 void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
@@ -4234,6 +6188,13 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   // wiring open whatever pallets it reaches -- which is how an organ with no
   // StopRank plays at all, and how every organ's key action sounds. This comes
   // before the no-stops check: key action speaks with nothing drawn.
+  // Logged, the division inputs this key closes are noted from here on.
+  const bool traceKey = logMidi_.load(std::memory_order_acquire);
+  if (traceKey) {
+    tracedInputCount_ = 0;
+    tracedPallets_ = 0;
+    tracedInputSounded_ = false;
+  }
   if (!keySwitchByKey_.empty()) {
     const auto ks = keySwitchByKey_.find(static_cast<int>(keyboard) * 256 + midiNote);
     if (ks != keySwitchByKey_.end()) {
@@ -4261,6 +6222,7 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   const auto already = soundingNotes_.find(noteKeyId);
   if (already != soundingNotes_.end()) {
     releaseCoupledInputs(already->second.id);
+    releaseDirectInputs(already->second.id);
     voices_.noteOff(already->second.id, NoteRelease{});
     setKeyDown(already->second.keyboard, already->second.playedNote, false);
     soundingNotes_.erase(already);
@@ -4271,9 +6233,11 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   // Neither the top nor the bottom yet: that is decided once the chord has
   // settled (settleExtremes), so a melody coupler takes the top note only.
   const int extreme = 0;
+  // With no stop drawn a key still closes its division's inputs, for an organ
+  // whose key-action noises hang on them (#967).
   const bool anyStarted =
-      !engagedStops_.empty() &&
-      startVoicesForKey(keyboard, midiNote, velocity, noteId, engagedStops_, extreme);
+      (!engagedStops_.empty() || !directInputs_.empty()) &&
+      startVoicesForKey(keyboard, midiNote, velocity, noteId, engagedStops_, extreme, true);
 
   // Held whether or not anything sounds yet. A key pressed before its stop is
   // drawn speaks the moment the stop is drawn, as on a real organ; recorded
@@ -4287,21 +6251,40 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   // bottom of the chord until now.
   scheduleExtremes(keyboard);
 
+  // The inputs the couplers reach move when the outermost scope ends, which
+  // is here when the key came on its own: moved now, they are noted too.
+  if (traceKey && coupledDepth_ == 1) flushCoupledInputs();
+  // What the key closed is all noted by now: the inputs answer as the key
+  // switch moves.
+  const int traced = traceKey ? tracedInputCount_ : 0;
+  const bool tracedSounded = traceKey && tracedInputSounded_;
+  tracedInputCount_ = -1;
+
   if (engagedStops_.empty()) {
-    if (logMidi_.load(std::memory_order_acquire))
+    if (traceKey)
       juce::Logger::writeToLog(
           "midi:     NOTHING PLAYS: no stop is drawn, so no pipe can sound");
     return;
   }
 
-  if (logMidi_.load(std::memory_order_acquire)) {
+  if (traceKey) {
     // Which divisions, and what is drawn on them: "no pipe answered" is either
     // nothing drawn on THIS division or a division whose stops resolve to no
-    // pipe at this note, and those are different faults.
+    // pipe at this note, and those are different faults. A keyboard the organ
+    // plays through its division inputs reaches them by its key switch: those
+    // are listed as inputs, and their pipes count as answering.
     juce::String divs;
     for (const auto& r : expandScratch_)
       divs << (divs.isEmpty() ? "" : ",") << juce::String(r.divisionId) << "@"
            << juce::String(r.midiNote);
+    for (int i = 0; i < traced; ++i) {
+      const auto& t = tracedInputs_[static_cast<size_t>(i)];
+      divs << (divs.isEmpty() ? "" : ",") << juce::String(t.division) << "@" << juce::String(t.note)
+           << " (input)";
+    }
+    if (tracedPallets_ > 0)
+      divs << (divs.isEmpty() ? "" : ",") << juce::String(tracedPallets_) << " pallet(s)";
+    if (divs.isEmpty()) divs = "none";
     juce::String drawnOn;
     for (Id sid : engagedStops_) {
       const auto it = model_.stops.find(sid);
@@ -4313,7 +6296,7 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
         " note=" + juce::String(midiNote) + " -> division(s) " + divs +
         "; " + juce::String(static_cast<int>(engagedStops_.size())) +
         " stop(s) drawn on division(s) " + drawnOn + "; " +
-        (anyStarted ? "SOUNDING" : "NOTHING PLAYS: no pipe answered"));
+        (anyStarted || tracedSounded ? "SOUNDING" : "NOTHING PLAYS: no pipe answered"));
   }
 }
 
@@ -4439,7 +6422,11 @@ void MasterpieceProcessor::applyStopChangeToHeldNotes() {
 void MasterpieceProcessor::setStopEngaged(Id stopId, bool engaged) {
   const AudioLock audio(*this);
   if (engaged && lockedStops_.count(stopId) != 0) return;  // held in: holdOff
-  if (!applyingPistons_) player_.registrationMoved();
+  if (!applyingPistons_) {
+    const auto own = registrationStops_.find(stopId);
+    player_.registrationMoved(own != registrationStops_.end() ? own->second
+                                                              : PlayerCombinations::kEveryDivision);
+  }
   if (engaged) engagedStops_.insert(stopId);
   else engagedStops_.erase(stopId);
   shownStale_ = true;
@@ -4481,9 +6468,13 @@ void MasterpieceProcessor::buildPipeIndex() {
   // resolved and when the pipe sounds.
   pipeById_.clear();
   pipeById_.reserve(model_.ranks.size() * 8);
+  rankOfPipe_.clear();
+  rankOfPipe_.reserve(model_.ranks.size() * 8);
   for (const auto& [rankId, rank] : model_.ranks) {
-    (void)rankId;
-    for (const auto& pipe : rank.pipes) pipeById_[pipe.pipeId] = &pipe;
+    for (const auto& pipe : rank.pipes) {
+      pipeById_[pipe.pipeId] = &pipe;
+      rankOfPipe_[pipe.pipeId] = rankId;
+    }
   }
 }
 
@@ -4641,8 +6632,14 @@ std::vector<Id> MasterpieceProcessor::samplesOfStop(Id stopId) const {
   std::vector<Id> out;
   const auto it = model_.stops.find(stopId);
   if (it == model_.stops.end()) return out;
-  for (const auto& e : it->second.ranks) {
-    const auto rit = model_.ranks.find(e.rankId);
+  // A stop that reaches its pipes only through switch wiring has no ranks of
+  // its own; its pallets' ranks count instead (#1061), or its memory read
+  // 0 MB, as Düren's pedal stops did (#1204).
+  std::vector<Id> ranks;
+  for (const auto& e : it->second.ranks) ranks.push_back(e.rankId);
+  if (ranks.empty()) ranks = it->second.palletRanks;
+  for (const Id rankId : ranks) {
+    const auto rit = model_.ranks.find(rankId);
     if (rit == model_.ranks.end()) continue;
     for (const auto& pipe : rit->second.pipes)
       for (const auto& layer : pipe.layers) {
@@ -4722,7 +6719,8 @@ std::string MasterpieceProcessor::cacheChoices() const {
          std::to_string(static_cast<int>(samples_.cacheMode())) + "/" +
          std::to_string(static_cast<int>(samples_.releaseChoice())) + "/" +
          std::to_string(samples_.releaseMaxMs()) + "/" +
-         std::to_string(sparseEvery_) + (samples_.codeSamples() ? "/z" : "");
+         std::to_string(sparseEvery_) +
+         (!samples_.codeSamples() ? "" : "/z" + std::to_string(compressSetting(samples_.codeLevel())));
 }
 
 void MasterpieceProcessor::keepLoadingChoiceForSession() {
@@ -4732,6 +6730,7 @@ void MasterpieceProcessor::keepLoadingChoiceForSession() {
   c.storage = samples_.storage();
   c.mono = samples_.loadMono();
   c.code = samples_.codeSamples();
+  c.level = samples_.codeLevel();
   c.stream = samples_.streamReleases();
   c.streamHead = samples_.streamHeadFrames();
   c.streamHeadPercent = samples_.streamHeadPercent();
@@ -4739,6 +6738,9 @@ void MasterpieceProcessor::keepLoadingChoiceForSession() {
   c.preload = preloadHead_;
   c.sparse = sparseEvery_;
   c.programCouplers = programCouplers_;
+  c.bassCouplers = bassCouplers_;
+  c.goTremulantPitch = goTremulantPitch_;
+  c.goSwellFilter = goSwellFilter_;
   c.engine = graph_.engineSwitch;
   c.rate = samples_.loadSampleRate();
   c.releases = samples_.releaseChoice();
@@ -4948,6 +6950,32 @@ void MasterpieceProcessor::applyPlayerChanges() {
   playerScratch_.clear();
 }
 
+void MasterpieceProcessor::setGeneralName(int n, const juce::String& name) {
+  if (juce::String(player_.generalName(n)) == name.trim()) return;
+  player_.setGeneralName(n, name.toStdString());
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::clearGeneral(int n) {
+  const AudioLock audio(*this);
+  if (!player_.generalSet(n) && player_.generalName(n).empty()) return;
+  player_.clearGeneral(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::setDivisionalName(Id divisionId, int n, const juce::String& name) {
+  if (juce::String(juce::CharPointer_UTF8(player_.divisionalName(divisionId, n).c_str())) == name.trim()) return;
+  player_.setDivisionalName(divisionId, n, name.toStdString());
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::clearDivisional(Id divisionId, int n) {
+  const AudioLock audio(*this);
+  if (!player_.divisionalSet(divisionId, n) && player_.divisionalName(divisionId, n).empty()) return;
+  player_.clearDivisional(divisionId, n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
 void MasterpieceProcessor::pressGeneral(int n) {
   const AudioLock audio(*this);
   const auto read = [this](const PlayerCombinations::Element& e) {
@@ -4978,6 +7006,7 @@ std::string MasterpieceProcessor::storeTargetName() const {
   switch (t.kind) {
     case StoreTarget::Kind::General: return "General " + std::to_string(t.n);
     case StoreTarget::Kind::Step: return "Step " + std::to_string(t.n);
+    case StoreTarget::Kind::Crescendo: return "Crescendo step " + std::to_string(t.n);
     case StoreTarget::Kind::Divisional: {
       const auto d = model_.divisions.find(t.divisionId);
       const std::string div = d != model_.divisions.end() && !d->second.name.empty()
@@ -5012,6 +7041,9 @@ bool MasterpieceProcessor::storeIntoTarget() {
       // Into the step the sequencer is on; the frames after it stay as they are.
       playerScratch_.clear();
       stored = player_.gotoFrame(storeTarget_.n, true, read, playerScratch_);
+      break;
+    case StoreTarget::Kind::Crescendo:
+      stored = player_.captureCrescendo(storeTarget_.n, read);
       break;
     case StoreTarget::Kind::None: break;
   }
@@ -5121,7 +7153,7 @@ void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
           noteChannel_ = held.channel;
           noteDeviceId_ = held.device;
           const bool byManual = midiMap_.hasChannelBinding(held.device, held.channel);
-          const int newKey = byManual ? noteKey(static_cast<int>(next), key & 0xff) : key;
+          const int newKey = byManual ? mappedNoteKey(held.channel, next, key & 0xff) : key;
           startNoteOnKeyboard(next, newKey, held.midiNote, held.velocity, held.playedNote);
         }
         noteChannel_ = savedChannel;
@@ -5151,7 +7183,9 @@ void MasterpieceProcessor::pressGeneralCancel() {
   playerScratch_.clear();
   player_.generalCancel(playerScratch_);
   applyPlayerChanges();
-  player_.registrationMoved();
+  player_.unlight();
+  // A quarter of a second lit, then dark again (#1058).
+  cancelLampSamples_.store(std::max(1, static_cast<int>(sampleRate_ * 0.25)), std::memory_order_relaxed);
 }
 
 void MasterpieceProcessor::pressDivisionalCancel(Id divisionId) {
@@ -5207,9 +7241,82 @@ bool MasterpieceProcessor::stepperPrev() {
   return true;
 }
 
+std::vector<PlayerCombinations::Suggestion> MasterpieceProcessor::readyMadeSuggestions() const {
+  const auto tremulant = [this](Id sw) {
+    const auto it = model_.switches.find(sw);
+    if (it == model_.switches.end()) return false;
+    if (it->second.isTremulant || (it->second.asgnCode >= 1700 && it->second.asgnCode < 1800)) return true;
+    for (const auto& [tid, t] : model_.tremulants)
+      if (t.controllingSwitchId == sw) return true;
+    auto name = it->second.name;
+    for (auto& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return name.find("trem") != std::string::npos;
+  };
+  return PlayerCombinations::suggestRegistrations(
+      player_.elements(), [this](Id div) { return divisionKeyboard(model_, div); }, tremulant);
+}
+
+int MasterpieceProcessor::fillReadyMadeGenerals() {
+  const auto suggestions = readyMadeSuggestions();
+  if (suggestions.empty()) return 0;
+  const AudioLock audio(*this);
+  const auto& elements = player_.elements();
+  int stored = 0, general = 1;
+  for (const auto& s : suggestions) {
+    while (general <= PlayerCombinations::kMaxGenerals && player_.generalSet(general)) ++general;
+    if (general > PlayerCombinations::kMaxGenerals) break;
+    player_.storeGeneral(general, [&](const PlayerCombinations::Element& e) {
+      const auto i = static_cast<size_t>(&e - elements.data());
+      // What the suggestion leaves alone keeps its state as it is now.
+      if (i < s.kept.size() && s.kept[i] != 0) return playerElementEngaged(e);
+      return i < s.drawn.size() && s.drawn[i] != 0;
+    });
+    player_.setGeneralName(general, s.name);
+    ++stored;
+    ++general;
+  }
+  if (stored > 0) combinationsDirty_.store(true, std::memory_order_release);
+  return stored;
+}
+
+void MasterpieceProcessor::gotoCrescendoStep(int step) {
+  if (playerCrescendo_ == 0) return;
+  step = std::clamp(step, 0, PlayerCombinations::kCrescendoSteps);
+  // The middle of the step's part of the travel.
+  const int value = step == 0 ? 0
+                              : std::min(127, ((2 * step - 1) * 127 + PlayerCombinations::kCrescendoSteps) /
+                                                  (2 * PlayerCombinations::kCrescendoSteps));
+  setControlValue(playerCrescendo_, std::max(value, step == 0 ? 0 : 1));
+}
+
+bool MasterpieceProcessor::storeCrescendoStep(int step) {
+  if (playerCrescendo_ == 0) return false;
+  const AudioLock audio(*this);
+  const bool stored = player_.captureCrescendo(step, [this](const PlayerCombinations::Element& e) {
+    return playerElementEngaged(e);
+  });
+  if (stored) combinationsDirty_.store(true, std::memory_order_release);
+  return stored;
+}
+
+void MasterpieceProcessor::clearCrescendoStep(int step) {
+  const AudioLock audio(*this);
+  if (!player_.crescendoSet(step)) return;
+  player_.clearCrescendo(step);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+bool MasterpieceProcessor::fillCrescendoSteps() {
+  if (playerCrescendo_ == 0) return false;
+  const auto suggestions = readyMadeSuggestions();
+  const AudioLock audio(*this);
+  if (!player_.fillCrescendo(suggestions)) return false;
+  combinationsDirty_.store(true, std::memory_order_release);
+  return true;
+}
+
 bool MasterpieceProcessor::stepperFirst() {
   if (player_.frame() == 1) return false;
-  if (player_.lastUsedFrame() < 1 && !captureMode()) return false;
   return stepperGoto(1);
 }
 
@@ -5220,9 +7327,10 @@ bool MasterpieceProcessor::stepperLast() {
 }
 
 bool MasterpieceProcessor::stepperJump(int frames) {
-  const int limit = captureMode() ? PlayerCombinations::kMaxFrames : player_.lastUsedFrame();
-  if (limit < 1) return false;
-  const int to = std::clamp(player_.frame() + frames, 1, limit);
+  // Every frame is there, set or not (#1245). Ten on is a level on: ten
+  // frames, or the level size when levels are shown (#1246).
+  if (std::abs(frames) == 10) frames = frames > 0 ? levelStep() : -levelStep();
+  const int to = std::clamp(player_.frame() + frames, 1, PlayerCombinations::kMaxFrames);
   if (to == player_.frame()) return false;
   return stepperGoto(to);
 }
@@ -5231,14 +7339,17 @@ bool MasterpieceProcessor::stepperDigit(int digit) {
   if (digit < 0 || digit > 9) return false;
   // As GrandOrgue's setter: a digit picks one of the ten frames the current
   // one is among, by the last figure of its number as shown (from 000).
+  // As levels (#1246): the general `digit` + 1 of the level shown, from a
+  // level of levelStep() frames.
+  const int n = levelStep();
+  if (digit >= n) return false;
   const int shown = PlayerCombinations::shownNumber(std::max(player_.frame(), 1));
-  const int to = shown - shown % 10 + digit + 1;
+  const int to = shown - shown % n + digit + 1;
   if (to > PlayerCombinations::kMaxFrames) return false;
-  const int last = player_.lastUsedFrame();
-  if (!captureMode() && (last < 1 || to > last)) return false;
-  // With Set on, the digit of the frame shown stores into it, as any piston
-  // does: how an inserted frame is filled.
-  if (to == player_.frame() && !captureMode()) return false;
+  // The digit of the frame shown fires it again, as any piston does and as
+  // GrandOrgue's setter does: with Set off it recalls the frame, so General
+  // Cancel then 0 brings frame 000 back (#692); with Set on it stores into
+  // it, which is how an inserted frame is filled.
   return stepperGoto(to);
 }
 
@@ -5313,25 +7424,53 @@ void MasterpieceProcessor::resetPlayerCombinations() {
       return it != model_.stops.end() && it->second.controllingSwitchId != 0 &&
              drawn(playerSwitchFor(it->second.controllingSwitchId));
     };
+  // A stop whose wiring leads to no knob is moved by the knob matched to it
+  // by name (stopKnob_). Friesach works every stop from an undrawn
+  // "DelayedStop: N" switch, set by a delay control; asked for its wiring
+  // alone, the registration took no stop at all, and no combination stored
+  // one (#1295).
+  std::unordered_map<Id, Id> knobOfStopSwitch;
+  for (const auto& [stopId, knob] : stopKnob_) {
+    const auto s = model_.stops.find(stopId);
+    if (s == model_.stops.end() || s->second.controllingSwitchId == 0) continue;
+    const Id sw = s->second.controllingSwitchId;
+    if (playerSwitchFor(sw) == sw) knobOfStopSwitch.emplace(sw, knob);
+  }
   auto elements = PlayerCombinations::collect(
-      model_, [this](Id sw) { return playerSwitchFor(sw); }, onConsole);
+      model_,
+      [this, &knobOfStopSwitch](Id sw) {
+        const Id player = playerSwitchFor(sw);
+        if (player != sw) return player;
+        const auto knob = knobOfStopSwitch.find(sw);
+        return knob == knobOfStopSwitch.end() ? sw : knob->second;
+      },
+      onConsole);
   auto divisions = PlayerCombinations::divisionsOf(model_, elements);
   registrationSwitches_.clear();
+  registrationStops_.clear();
+  const auto belongs = [](std::unordered_map<Id, Id>& map, Id id, Id division) {
+    const auto [it, fresh] = map.emplace(id, division);
+    if (!fresh && it->second != division) it->second = PlayerCombinations::kEveryDivision;
+  };
   for (const auto& e : elements) {
     if (e.kind == PlayerCombinations::ElementKind::Switch) {
-      registrationSwitches_.insert(e.id);
+      belongs(registrationSwitches_, e.id, e.divisionId);
       continue;
     }
+    belongs(registrationStops_, e.id, e.divisionId);
     const auto it = model_.stops.find(e.id);
     if (it != model_.stops.end() && it->second.controllingSwitchId != 0)
-      registrationSwitches_.insert(playerSwitchFor(it->second.controllingSwitchId));
+      belongs(registrationSwitches_, playerSwitchFor(it->second.controllingSwitchId), e.divisionId);
     const auto knob = stopKnob_.find(e.id);
-    if (knob != stopKnob_.end()) registrationSwitches_.insert(knob->second);
+    if (knob != stopKnob_.end()) belongs(registrationSwitches_, knob->second, e.divisionId);
   }
   playerScratch_.clear();
   playerScratch_.reserve(elements.size() + 16);
   rerouteScratch_.reserve(128);
   coupledDivisions_ = mp::coupledDivisions(model_, divisions);
+  if (std::none_of(divisions.begin(), divisions.end(),
+                   [this](const auto& d) { return d.divisionId == pedalManual_.load(); }))
+    pedalManual_.store(0);
   player_.reset(std::move(elements), std::move(divisions));
 }
 
@@ -5341,6 +7480,10 @@ void MasterpieceProcessor::fireCombination(Id comboId) {
     // how an organist builds a sequence for a piece.
     combinations_.capture(comboId, [this](Id id) { return switchEngaged(id); });
     combinationsDirty_.store(true, std::memory_order_release);
+    // The organ's own cells for it show what was stored.
+    recallScratch_.clear();
+    combinations_.memoryStatesOf(comboId, recallScratch_);
+    for (const auto& change : recallScratch_) setSwitchEngaged(change.switchId, change.engage);
     return;
   }
   // The organ's own General Cancel (type 100) does the same, when asked.
@@ -5359,6 +7502,16 @@ void MasterpieceProcessor::setControlValue(Id controlId, int value) {
   controls_.setValue(controlId, value);
   controls_.propagate(controlId, &engagedSwitches_);
   fireMovedStages();
+  if (controlId == playerCrescendo_ && playerCrescendo_ != 0) {
+    const int step = PlayerCombinations::crescendoStepOf(controls_.value(controlId));
+    if (step == player_.crescendoStep()) return;
+    playerScratch_.clear();
+    player_.moveCrescendo(step, [this](const PlayerCombinations::Element& e) { return playerElementEngaged(e); },
+                          playerScratch_);
+    applyPlayerChanges();
+    // Set stores into the step the pedal stands on, as GrandOrgue's does.
+    if (step > 0) storeTarget_ = {StoreTarget::Kind::Crescendo, 0, step};
+  }
 }
 
 // Every staged control whose value moved since it was last looked at fires
@@ -5373,6 +7526,12 @@ void MasterpieceProcessor::fireMovedStages() {
   for (auto& [id, previous] : stageValues_) {
     const int now = controls_.value(id);
     if (now == previous) continue;
+    // A switch-built regulator's own controls move its switches inside the
+    // wind solver, which the console's switches mirror (#1121).
+    if (wind_.relayOwnsControl(id)) {
+      previous = now;
+      continue;
+    }
 
     // A shoe that drives switches fires every threshold it sweeps past, in the
     // order it passes them. For a crescendo that means each step's
@@ -5396,7 +7555,9 @@ LcdState MasterpieceProcessor::lcdState() const {
   s.pitchHz = masterPitchHz();
   s.transpose = transpose();
   s.stopsDrawn = static_cast<int>(engagedStops_.size());
-  if (const Id cres = stages_.crescendoControl())
+  if (playerCrescendo_ != 0)
+    s.crescendoStep = player_.crescendoStep();
+  else if (const Id cres = stages_.crescendoControl())
     s.crescendoStep = static_cast<int>(stages_.currentStep(cres));
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
@@ -5473,11 +7634,38 @@ void MasterpieceProcessor::setScorePageMessage(const ScorePageMessage& m) {
   writeGlobalFile();
 }
 
+int MasterpieceProcessor::stripIndexForTarget(int strip, Id levelId) const {
+  switch (static_cast<LiveLevels::Strip>(strip)) {
+    case LiveLevels::Strip::Rank: return liveRankIndexOf(levelId);
+    case LiveLevels::Strip::Division: return liveDivisionIndexOf(levelId);
+    case LiveLevels::Strip::Group:
+    case LiveLevels::Strip::Pair:
+    case LiveLevels::Strip::Mix: return static_cast<int>(levelId) - 1;
+  }
+  return -1;
+}
+
+void MasterpieceProcessor::toggleStripFromMidi(MidiTargetKind kind, Id targetId) {
+  if (organLoading()) return;
+  const int strip = stripTargetStrip(targetId);
+  const auto s = static_cast<LiveLevels::Strip>(strip);
+  const int index = stripIndexForTarget(strip, stripTargetLevelId(targetId));
+  if (kind == MidiTargetKind::StripMute) liveLevels_.setMuted(s, index, !liveLevels_.muted(s, index));
+  else liveLevels_.setSoloed(s, index, !liveLevels_.soloed(s, index));
+}
+
 void MasterpieceProcessor::setLiveLevelFromMidi(MidiTargetKind kind, Id targetId, int value) {
   switch (kind) {
     case MidiTargetKind::RankLevel: liveLevels_.setRank(liveRankIndexOf(targetId), value); break;
     case MidiTargetKind::DivisionLevel: liveLevels_.setDivision(liveDivisionIndexOf(targetId), value); break;
+    case MidiTargetKind::GroupLevel: liveLevels_.setGroup(static_cast<int>(targetId) - 1, value); break;
     case MidiTargetKind::PairLevel: liveLevels_.setPair(static_cast<int>(targetId) - 1, value); break;
+    case MidiTargetKind::MixLevel: liveLevels_.setMix(static_cast<int>(targetId) - 1, value); break;
+    // Saved with the organ, as the Reverb tab's slider is.
+    case MidiTargetKind::ReverbWet:
+      convolver_.setMix(static_cast<float>(value) / 127.0f);
+      markSettingsDirty();
+      break;
     default: break;
   }
 }
@@ -5535,8 +7723,10 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   // The couplers' inputs this move reaches are moved after it, not inside it.
   const CoupledScope coupled(*this);
   if (switches_.engaged(switchId) == engaged) return; // no edge, no noise
-  if (!applyingPistons_ && registrationSwitches_.count(switchId) != 0)
-    player_.registrationMoved();
+  if (!applyingPistons_) {
+    const auto own = registrationSwitches_.find(switchId);
+    if (own != registrationSwitches_.end()) player_.registrationMoved(own->second);
+  }
 
   // The organ's own setter. Holding it turns every piston press into a
   // capture, which is how a console works and how a player expects it to.
@@ -5561,7 +7751,7 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
     if (movedId == setterSwitchId_ && setterSwitchId_ != 0)
       combinations_.setCaptureMode(nowEngaged);
     else if (nowEngaged && wiredCount < wiredPistons.size() &&
-             combinations_.combinationForSwitch(movedId) != 0)
+             (combinations_.combinationForSwitch(movedId) != 0 || consoleFunctions_.count(movedId) != 0))
       wiredPistons[wiredCount++] = movedId;
   }
   const bool swapsRanks = !alternateStopsBySwitch_.empty();
@@ -5578,8 +7768,12 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   // A switch that swaps a stop's rank for its alternate -- a tremulant whose
   // pipes were also recorded with it running -- re-sounds the notes held on
   // those stops, when the organ asks for that: what was sounding lets go and
-  // the other rank's pipes speak.
-  if (swapsRanks && !soundingNotes_.empty())
+  // the other rank's pipes speak. Unless the player has asked for held notes
+  // to be left alone: then only the keys pressed afterwards play the other
+  // rank. The notes held through division inputs change too: on Ashton and
+  // Buckeburg the keys play every division through them, and the tremulant
+  // reached only the keys pressed after it (#1116).
+  if (swapsRanks && (!soundingNotes_.empty() || !divisionInputNotes_.empty()) && !stopsLeaveHeldNotes())
     for (const auto& [movedId, nowEngaged] : switches_.lastChanges()) {
       (void)nowEngaged;
       const auto alt = alternateStopsBySwitch_.find(movedId);
@@ -5600,6 +7794,16 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
             voices_.noteOffPipe(held.id, rp.pipeId, NoteRelease{});
         startVoicesForKey(held.keyboard, held.midiNote, held.velocity, held.id,
                           stopSetScratch_, held.extreme);
+      }
+      for (const auto& [inputSwitch, noteId] : divisionInputNotes_) {
+        const auto [division, note] = divisionInputBySwitch_.at(inputSwitch);
+        divisionInputScratch_.clear();
+        resolvePipesInto(model_, division, note, stopSetScratch_, &previousSwitches_, divisionInputScratch_);
+        for (const auto& rp : divisionInputScratch_) voices_.noteOffPipe(noteId, rp.pipeId, NoteRelease{});
+        divisionInputScratch_.clear();
+        resolvePipesInto(model_, division, note, stopSetScratch_, &engagedSwitches_, divisionInputScratch_);
+        for (const auto& rp : divisionInputScratch_)
+          if (rp.pipe != nullptr) startPipeLayers(*rp.pipe, rp.rankId, note, palletVelocity_, noteId);
       }
     }
 
@@ -5629,38 +7833,43 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
     // A switch with sends of its own is lit by those, every block.
     if (midiFeedback_ && (midiOut_ != nullptr || outgoingProbe) &&
         !midiMap_.hasSends(MidiTargetKind::Switch, movedId)) {
-      if (const auto* b = midiMap_.bindingFor(MidiTargetKind::Switch, movedId)) {
-        const int ch = b->source.channel > 0 ? b->source.channel : 1;
-        if (b->source.kind == MidiSourceKind::Note) {
-          outgoing_.addEvent(
-              nowEngaged ? juce::MidiMessage::noteOn(ch, b->source.number, 1.0f)
-                         : juce::MidiMessage::noteOff(ch, b->source.number),
-              0);
-        } else if (b->source.kind == MidiSourceKind::ControlChange) {
-          outgoing_.addEvent(juce::MidiMessage::controllerEvent(
-                                 ch, b->source.number, nowEngaged ? 127 : 0),
-                             0);
-        }
-      }
+      // To the console the binding listens to, where its port is known.
+      if (const auto* b = midiMap_.bindingFor(MidiTargetKind::Switch, movedId))
+        addEcho(echoBuffer(b->source.deviceId), b->source, nowEngaged);
     }
 
     // The mechanical sound belongs to the switch that actually moved.
     triggerNoiseFor(movedId, nowEngaged);
     palletMoved(movedId, nowEngaged);
     divisionInputMoved(movedId, nowEngaged);
+    // A crescendo page's cell: what its step recalls from now on (#1171).
+    if (combinations_.memoryMoved(movedId, nowEngaged)) combinationsDirty_.store(true, std::memory_order_release);
   }
 
   // A piston fires on the way in, never on the way out, and then lets itself
   // out again: it is a button, not a drawstop, and leaving it latched would
   // make the second press do nothing.
-  if (engaged && firePiston(switchId)) {
+  if (engaged && (firePiston(switchId) || fireConsoleFunction(switchId))) {
     const auto sw = model_.switches.find(switchId);
     const bool momentary = sw == model_.switches.end() || !sw->second.latching;
     if (momentary) setSwitchEngaged(switchId, false);
   }
   // A piston reached through the wiring fires as if pressed; the button that
   // drives it lets it out again when released.
-  for (size_t i = 0; i < wiredCount; ++i) firePiston(wiredPistons[i]);
+  for (size_t i = 0; i < wiredCount; ++i)
+    if (!firePiston(wiredPistons[i])) fireConsoleFunction(wiredPistons[i]);
+}
+
+bool MasterpieceProcessor::fireConsoleFunction(Id switchId) {
+  const auto it = consoleFunctions_.find(switchId);
+  if (it == consoleFunctions_.end()) return false;
+  switch (it->second) {
+    case kAsgnSequencerNext: stepperNext(); break;
+    case kAsgnSequencerPrevious: stepperPrev(); break;
+    case kAsgnGeneralCancel: pressGeneralCancel(); break;
+    default: return false;
+  }
+  return true;
 }
 
 namespace {
@@ -5775,7 +7984,34 @@ bool MasterpieceProcessor::saveCombinationsIfDirty() {
   return saveCombinations();
 }
 
+int MasterpieceProcessor::soundingTonePipes() const {
+  int n = 0;
+  voices_.forEachSounding([&](Id pipeId) {
+    const auto r = rankOfPipe_.find(pipeId);
+    if (r == rankOfPipe_.end()) return;
+    const auto rank = model_.ranks.find(r->second);
+    if (rank != model_.ranks.end() && !rank->second.isNoise && !rank->second.noiseEffect) ++n;
+  });
+  return n;
+}
+
+void MasterpieceProcessor::showCombinationMemory() {
+  // The cells of a crescendo page show what its steps hold: the organ's own
+  // program, or the player's saved one (#1171, #1274).
+  std::vector<CombinationSystem::Change> cells;
+  combinations_.memoryStates(cells);
+  if (cells.empty()) return;
+  const AudioLock audio(*this);
+  for (const auto& c : cells) setSwitchEngaged(c.switchId, c.engage);
+}
+
 bool MasterpieceProcessor::loadCombinations() {
+  const bool ok = readCombinations();
+  showCombinationMemory();
+  return ok;
+}
+
+bool MasterpieceProcessor::readCombinations() {
   const auto f = combinationFileFor(loadedOdf_);
   if (f.getFullPathName().isEmpty() || !f.existsAsFile()) return false;
   std::istringstream in(f.loadFileAsString().toStdString());
@@ -5845,9 +8081,113 @@ void MasterpieceProcessor::buildCouplerInputs() {
   for (const auto& [stopId, stop] : model_.stops)
     if (!stop.ranks.empty()) ranked.insert(stop.divisionId);
 
+  // What a key closes through the switches: the first division inputs it
+  // reaches, and the conditions on the way. A coupler to a keyboard plays what
+  // that keyboard's keys play (below).
+  using Condition = std::pair<Id, bool>;  // a linkage's condition switch, and the sense it is live in
+  struct KeyPath {
+    Id input = 0;
+    std::vector<Condition> conditions;
+  };
+  std::unordered_map<Id, std::vector<KeyPath>> pathsOfKey;
+  {
+    struct Hop {
+      Id dest = 0;
+      Condition condition{0, true};
+    };
+    std::unordered_map<Id, std::vector<Hop>> feeds;
+    for (const auto& l : model_.switchLinkages)
+      if (l.sourceSwitchId != l.destSwitchId)
+        feeds[l.sourceSwitchId].push_back({l.destSwitchId, {l.conditionSwitchId, l.conditionWhenEngaged}});
+    std::unordered_set<Id> inputs;
+    for (const auto& in : model_.divisionInputs)
+      if (in.switchId != 0) inputs.insert(in.switchId);
+    for (const auto& [keySwitch, key] : model_.keyboardKeys) {
+      (void)key;
+      std::vector<std::pair<Id, std::vector<Condition>>> todo{{keySwitch, {}}};
+      std::unordered_set<Id> seen{keySwitch};
+      while (!todo.empty() && seen.size() < 4096) {
+        auto [at, onWay] = std::move(todo.back());
+        todo.pop_back();
+        const auto next = feeds.find(at);
+        if (next == feeds.end()) continue;
+        for (const Hop& h : next->second) {
+          if (!seen.insert(h.dest).second) continue;
+          auto conditions = onWay;
+          if (h.condition.first != 0) conditions.push_back(h.condition);
+          // The first input reached closes the rest of the way itself.
+          if (inputs.count(h.dest) != 0)
+            pathsOfKey[keySwitch].push_back({h.dest, std::move(conditions)});
+          else
+            todo.emplace_back(h.dest, std::move(conditions));
+        }
+      }
+    }
+  }
+  // A division played through its inputs alone (#1228): its keys come by a
+  // plain key action, not by key switches, and its inputs lead through the
+  // wiring to pallets. Barritt's Sherborne plays every pipe so: the key's
+  // input, through the stop's node and a delay of its own, opens the pipe's
+  // pallet; the stops name only their action noises. Nothing pressed those
+  // inputs, and only the noises sounded. The key now closes the division's
+  // input as a coupler does.
+  std::unordered_set<Id>& inputOnly = inputOnlyDivisions_;
+  inputOnly.clear();
+  {
+    // Only the pallets of pipes that sound the organ's tone. Friesach's inputs
+    // lead to the pallets of its key noises (#967) while its stops name the
+    // ranks: taken as played through its inputs, its couplers pressed those
+    // inputs alone, and only the noises sounded (#1272).
+    std::unordered_set<Id> pallets;
+    for (const auto& [rankId, rank] : model_.ranks) {
+      if (rank.isNoise || rank.noiseEffect) continue;
+      for (const Pipe& pipe : rank.pipes)
+        if (pipe.palletSwitchId != 0) pallets.insert(pipe.palletSwitchId);
+    }
+    if (!pallets.empty()) {
+      std::unordered_map<Id, std::vector<Id>> next;
+      for (const auto& l : model_.switchLinkages)
+        if (l.sourceSwitchId != l.destSwitchId) next[l.sourceSwitchId].push_back(l.destSwitchId);
+      std::unordered_map<Id, std::vector<Id>> inputsOf;
+      for (const auto& in : model_.divisionInputs)
+        if (in.switchId != 0) inputsOf[in.divisionId].push_back(in.switchId);
+      for (const auto& [division, inputs] : inputsOf) {
+        std::unordered_set<Id> seen(inputs.begin(), inputs.end());
+        std::vector<Id> todo(inputs.begin(), inputs.end());
+        bool reaches = false;
+        while (!todo.empty() && !reaches && seen.size() < 8192) {
+          const Id at = todo.back();
+          todo.pop_back();
+          if (pallets.count(at) != 0) {
+            reaches = true;
+            break;
+          }
+          if (const auto n = next.find(at); n != next.end())
+            for (Id to : n->second)
+              if (seen.insert(to).second) todo.push_back(to);
+        }
+        if (reaches) inputOnly.insert(division);
+      }
+    }
+  }
+  std::unordered_set<Id> keyedKeyboards;
+  for (const auto& [switchId, key] : model_.keyboardKeys) keyedKeyboards.insert(key.keyboardId);
+
+  struct ThroughKeyboard {
+    Id coupler = 0;
+    Id keyboard = 0;
+    std::vector<Id> divisions;  // the divisions the coupler's own inputs open
+  };
+  std::vector<ThroughKeyboard> throughKeyboards;
+
   std::vector<Id> reached;
   for (const KeyAction& a : model_.keyActions) {
-    if (a.conditionSwitchId == 0) continue;
+    if (a.conditionSwitchId == 0) {
+      if (!a.destIsKeyboard && a.destDivision != 0 && inputOnly.count(static_cast<Id>(a.destDivision)) != 0 &&
+          keyedKeyboards.count(static_cast<Id>(a.sourceKeyboard)) == 0)
+        addCoupledInputs(0, static_cast<Id>(a.destDivision), true);
+      continue;
+    }
     // A division the coupler reaches: the division's own input switch for
     // that note is what carries the note into its pipework. A coupler to a
     // keyboard reaches the division that keyboard plays, and the ones its
@@ -5861,7 +8201,91 @@ void MasterpieceProcessor::buildCouplerInputs() {
       reached.push_back(static_cast<Id>(a.destDivision));
     }
     for (const Id division : reached)
-      addCoupledInputs(static_cast<Id>(a.conditionSwitchId), division, ranked.count(division) == 0);
+      addCoupledInputs(static_cast<Id>(a.conditionSwitchId), division,
+                       ranked.count(division) == 0 || inputOnly.count(division) != 0);
+    if (a.destIsKeyboard && a.destKeyboard != 0)
+      throughKeyboards.push_back(
+          {static_cast<Id>(a.conditionSwitchId), static_cast<Id>(a.destKeyboard), reached});
+  }
+
+  // A coupler to a keyboard plays what that keyboard's keys play. On a set
+  // wired through its switches they reach more than the keyboard's own
+  // division: Caen's G.O. keys feed the G.O. and, beside it, the division of
+  // its reeds (#1067). The inputs above open only the divisions
+  // divisionsThrough() names, the keyboard's own, so the tirasse G.O. brought
+  // the pedal the foundations and never the reeds (#1199). The coupled input
+  // that opens the keyboard's own division for a key now opens the other
+  // divisions that key reaches as well, behind the conditions that set them
+  // apart from the keyboard's own: an appel d'anches on the way from the key
+  // to the reeds still decides, and a condition all of the key's ways share is
+  // the coupler's to pass, as it is for the keyboard's own division.
+  if (!throughKeyboards.empty() && !pathsOfKey.empty()) {
+    std::unordered_map<Id, std::pair<Id, int>> inputAt;  // input switch -> division, note
+    for (const auto& in : model_.divisionInputs)
+      if (in.switchId != 0)
+        inputAt.emplace(in.switchId, std::make_pair(static_cast<Id>(in.divisionId), in.midiNote));
+    std::set<std::pair<Id, Id>> wired;
+    for (const ThroughKeyboard& t : throughKeyboards) {
+      auto opened = [&t](Id division) {
+        return std::find(t.divisions.begin(), t.divisions.end(), division) != t.divisions.end();
+      };
+      for (const auto& [keySwitch, key] : model_.keyboardKeys) {
+        if (static_cast<Id>(key.keyboardId) != t.keyboard) continue;
+        const auto paths = pathsOfKey.find(keySwitch);
+        if (paths == pathsOfKey.end()) continue;
+        // The coupled input this key's note closes already.
+        const KeyPath* own = nullptr;
+        Id ownSwitch = 0;
+        for (const KeyPath& p : paths->second) {
+          const auto at = inputAt.find(p.input);
+          if (at == inputAt.end() || !opened(at->second.first)) continue;
+          const auto ci =
+              coupledInput_.find(CoupledInputKey{t.coupler, at->second.first, at->second.second});
+          if (ci == coupledInput_.end() || ci->second.input != p.input) continue;
+          own = &p;
+          ownSwitch = ci->second.own;
+          break;
+        }
+        if (own == nullptr) continue;
+        for (const KeyPath& p : paths->second) {
+          const auto at = inputAt.find(p.input);
+          if (at == inputAt.end() || opened(at->second.first)) continue;
+          if (!wired.insert({ownSwitch, p.input}).second) continue;
+          std::vector<Condition> apart;
+          for (const Condition& c : p.conditions)
+            if (std::find(own->conditions.begin(), own->conditions.end(), c) == own->conditions.end())
+              apart.push_back(c);
+          // A linkage has room for one condition: more go through switches of
+          // the engine's own, one linkage each.
+          Id from = ownSwitch;
+          const size_t hops = std::max<size_t>(apart.size(), 1);
+          for (size_t i = 0; i < hops; ++i) {
+            Id to = p.input;
+            if (i + 1 < hops) {
+              to = nextCoupledSwitch_++;
+              Switch sw;
+              sw.switchId = to;
+              sw.name = "coupled input";
+              sw.latching = false;
+              sw.clickable = false;
+              model_.switches[to] = sw;
+            }
+            SwitchLinkage l;
+            l.sourceSwitchId = from;
+            l.destSwitchId = to;
+            if (i < apart.size()) {
+              l.conditionSwitchId = apart[i].first;
+              l.conditionWhenEngaged = apart[i].second;
+            }
+            l.sourceWhenEngaged = true;
+            l.engageAction = 1;
+            l.disengageAction = 2;
+            model_.switchLinkages.push_back(l);
+            from = to;
+          }
+        }
+      }
+    }
   }
   // Ten notes held on every coupled division at once is far beyond a player;
   // the audio thread adds to these and must not allocate.
@@ -5899,7 +8323,7 @@ void MasterpieceProcessor::addCoupledInputs(Id coupler, Id division, bool rankle
 
 bool MasterpieceProcessor::engageCoupledInput(const ExpandedNote& reached, uint64_t noteId,
                                               int velocity) {
-  if (reached.couplerSwitch == 0 || coupledInput_.empty()) return false;
+  if (coupledInput_.empty()) return false;
   const auto it = coupledInput_.find(
       CoupledInputKey{reached.couplerSwitch, static_cast<Id>(reached.divisionId),
                       reached.midiNote});
@@ -5930,7 +8354,7 @@ void MasterpieceProcessor::releaseCoupledSwitch(Id sw) {
 }
 
 void MasterpieceProcessor::releaseCoupledInput(const ExpandedNote& reached, uint64_t noteId) {
-  if (reached.couplerSwitch == 0 || coupledHeld_.empty()) return;
+  if (coupledHeld_.empty()) return;
   const auto it = coupledInput_.find(
       CoupledInputKey{reached.couplerSwitch, static_cast<Id>(reached.divisionId),
                       reached.midiNote});
@@ -5966,6 +8390,41 @@ void MasterpieceProcessor::releaseAllCoupledInputs() {
   }
 }
 
+void MasterpieceProcessor::openDirectInput(int division, int note, int velocity, uint64_t noteId) {
+  const auto it = directInputs_.find(division * 256 + note);
+  if (it == directInputs_.end()) return;
+  const Id sw = it->second;
+  bool held = false;
+  for (const auto& [id, s] : directInputHeld_) {
+    if (s != sw) continue;
+    if (id == noteId) return;  // the same key reaching it twice
+    held = true;
+  }
+  if (directInputHeld_.size() == directInputHeld_.capacity()) return;  // never allocate here
+  directInputHeld_.emplace_back(noteId, sw);
+  if (held) return;  // another key holds it open already
+  palletVelocity_ = velocity;
+  palletMoved(sw, true);
+}
+
+void MasterpieceProcessor::releaseDirectInputs(uint64_t noteId) {
+  for (size_t i = 0; i < directInputHeld_.size();) {
+    if (directInputHeld_[i].first != noteId) {
+      ++i;
+      continue;
+    }
+    const Id sw = directInputHeld_[i].second;
+    directInputHeld_.erase(directInputHeld_.begin() + static_cast<std::ptrdiff_t>(i));
+    const bool stillHeld = std::any_of(directInputHeld_.begin(), directInputHeld_.end(),
+                                       [sw](const auto& h) { return h.second == sw; });
+    if (!stillHeld) palletMoved(sw, false);
+  }
+}
+
+void MasterpieceProcessor::releaseAllDirectInputs() {
+  while (!directInputHeld_.empty()) releaseDirectInputs(directInputHeld_.back().first);
+}
+
 void MasterpieceProcessor::flushCoupledInputs() {
   // A move made here reflows the held notes, which can ask for more moves:
   // they join the queue and this loop makes them.
@@ -5982,6 +8441,7 @@ void MasterpieceProcessor::flushCoupledInputs() {
 
 void MasterpieceProcessor::findPalletStops() {
   palletStops_.clear();
+  for (auto& [stopId, stop] : model_.stops) stop.palletRanks.clear();
   std::unordered_set<Id> pallets;
   for (const auto& [rankId, rank] : model_.ranks) {
     if (unshippedRanks_.count(rankId) != 0) continue;
@@ -6032,6 +8492,37 @@ void MasterpieceProcessor::findPalletStops() {
   for (const auto& [stopId, stop] : model_.stops)
     if (stop.controllingSwitchId != 0 && reached.count(stop.controllingSwitchId) != 0)
       palletStops_.insert(stopId);
+
+  // Each pallet stop's ranks (#1054, #1055): the pipework pallets its switch
+  // moves, down the wiring. A key is not followed through: what a key moves
+  // is the key's, and a stop that sets a key would claim a whole division.
+  std::unordered_map<Id, std::vector<Id>> ranksOfPallet;
+  for (const auto& [rankId, rank] : model_.ranks) {
+    if (unshippedRanks_.count(rankId) != 0) continue;
+    for (const Pipe& pipe : rank.pipes)
+      if (pipe.palletSwitchId != 0 && pallets.count(pipe.palletSwitchId) != 0) {
+        auto& r = ranksOfPallet[pipe.palletSwitchId];
+        if (r.empty() || r.back() != rankId) r.push_back(rankId);
+      }
+  }
+  for (const Id stopId : palletStops_) {
+    Stop& stop = model_.stops.at(stopId);
+    std::unordered_set<Id> seen{stop.controllingSwitchId};
+    std::vector<Id> down{stop.controllingSwitchId};
+    std::set<Id> ranks;
+    while (!down.empty()) {
+      const Id at = down.back();
+      down.pop_back();
+      if (const auto p = ranksOfPallet.find(at); p != ranksOfPallet.end()) ranks.insert(p->second.begin(), p->second.end());
+      if (at != stop.controllingSwitchId && keys.count(at) != 0) continue;
+      if (const auto it = fed.find(at); it != fed.end())
+        for (Id next : it->second)
+          if (seen.insert(next).second) down.push_back(next);
+    }
+    // A rank the stop names already is not named twice.
+    for (const auto& e : stop.ranks) ranks.erase(e.rankId);
+    stop.palletRanks.assign(ranks.begin(), ranks.end());
+  }
 }
 
 void MasterpieceProcessor::findControlStops() {
@@ -6060,9 +8551,31 @@ void MasterpieceProcessor::findControlStops() {
         trems.insert(entry.alternateSwitchId);
     }
   if (works.empty()) return;
+  // And what a coupler stop works whatever ranks it has: the switches that
+  // gate the key flow, and every switch wired to drive one. Wildervank gives
+  // Ped + I a rank for the coupler's noise, from a package of its own; with
+  // that package missing the stop was locked, its knob held in, and the
+  // coupler never engaged (#835).
+  std::unordered_set<Id> couplers;
+  {
+    std::unordered_multimap<Id, Id> drivers;
+    for (const auto& l : model_.switchLinkages) drivers.emplace(l.destSwitchId, l.sourceSwitchId);
+    std::vector<Id> todo;
+    for (const auto& ka : model_.keyActions)
+      if (ka.conditionSwitchId != 0 && couplers.insert(ka.conditionSwitchId).second)
+        todo.push_back(ka.conditionSwitchId);
+    while (!todo.empty()) {
+      const Id at = todo.back();
+      todo.pop_back();
+      const auto [first, last] = drivers.equal_range(at);
+      for (auto it = first; it != last; ++it)
+        if (couplers.insert(it->second).second) todo.push_back(it->second);
+    }
+  }
   for (const auto& [stopId, stop] : model_.stops)
     if (stop.ranks.empty() ? works.count(stop.controllingSwitchId) != 0
-                           : trems.count(stop.controllingSwitchId) != 0)
+                           : trems.count(stop.controllingSwitchId) != 0 ||
+                                 couplers.count(stop.controllingSwitchId) != 0)
       controlStops_.insert(stopId);
 }
 
@@ -6077,7 +8590,11 @@ void MasterpieceProcessor::findControlStops() {
 void MasterpieceProcessor::buildProgramCouplers() {
   programCouplersList_.clear();
   couplers_.setProgramCouplers({});
-  if (!programCouplers_) return;
+  // The bass and melody couplers (#1242) come with "Extra couplers" or on
+  // their own; the pair and octave couplers only with "Extra couplers".
+  // Their ids are counted either way, so a coupler keeps its id, and its
+  // MIDI mapping, whichever is on.
+  if (!programCouplers_ && !bassCouplers_) return;
 
   // The divisions a player can play: the ones the playable keyboards reach.
   std::vector<Id> divisions;
@@ -6111,8 +8628,10 @@ void MasterpieceProcessor::buildProgramCouplers() {
       if (dest == src) continue;
       for (const int shift : {-12, 0, 12}) {
         const char* pitch = shift == -12 ? "16'" : shift == 0 ? "8'" : "4'";
+        const Id id = nextId++;
+        if (!programCouplers_) continue;
         Switch sw;
-        sw.switchId = nextId++;
+        sw.switchId = id;
         sw.name = nameOf(src) + " to " + nameOf(dest) + " " + pitch;
         sw.isCoupler = true;
         sw.programProvided = true;
@@ -6126,14 +8645,50 @@ void MasterpieceProcessor::buildProgramCouplers() {
   for (Id div : divisions)
     for (const int shift : {-12, 12}) {
       const char* pitch = shift == -12 ? "16'" : "4'";
+      const Id id = nextId++;
+      if (!programCouplers_) continue;
       Switch sw;
-      sw.switchId = nextId++;
+      sw.switchId = id;
       sw.name = nameOf(div) + " " + pitch;
       sw.isCoupler = true;
       sw.programProvided = true;
       model_.switches[sw.switchId] = sw;
       programCouplersList_.push_back({sw.switchId, div, div, shift});
     }
+
+  // The player's bass and melody couplers, for playing on one keyboard (#722):
+  // on each manual, a bass coupler sounds the pedal's division from the
+  // lowest key held, and a melody coupler sounds another manual's division
+  // from the highest. The pedal is the keyboard the organ assigns to the
+  // pedal (assignment code 1). Numbered after the others, so their ids stay
+  // as they were.
+  Id pedal = 0;
+  for (Id kb : couplers_.inputKeyboards())
+    if (couplers_.assignmentCodeFor(kb) == 1) pedal = couplers_.primaryDivisionFor(kb);
+  for (Id dest : divisions) {
+    if (dest == pedal) continue;
+    if (pedal != 0) {
+      Switch sw;
+      sw.switchId = nextId++;
+      sw.name = "Bass " + nameOf(pedal) + " to " + nameOf(dest);
+      sw.isCoupler = true;
+      sw.programProvided = true;
+      sw.bassOrMelody = true;
+      model_.switches[sw.switchId] = sw;
+      programCouplersList_.push_back({sw.switchId, dest, pedal, 0, CouplerMatrix::kLowestHeld});
+    }
+    for (Id src : divisions) {
+      if (src == dest || src == pedal) continue;
+      Switch sw;
+      sw.switchId = nextId++;
+      sw.name = "Melody " + nameOf(src) + " to " + nameOf(dest);
+      sw.isCoupler = true;
+      sw.programProvided = true;
+      sw.bassOrMelody = true;
+      model_.switches[sw.switchId] = sw;
+      programCouplersList_.push_back({sw.switchId, dest, src, 0, CouplerMatrix::kHighestHeld});
+    }
+  }
 
   // A division whose stops name no rank is reached only through its inputs,
   // on an organ wired through its switches: a program coupler closes them the
@@ -6143,8 +8698,12 @@ void MasterpieceProcessor::buildProgramCouplers() {
     std::unordered_set<Id> ranked;
     for (const auto& [stopId, stop] : model_.stops)
       if (!stop.ranks.empty()) ranked.insert(stop.divisionId);
+    // A bass or melody coupler too (#862): its input is closed note by note,
+    // for the key the walk carries, and moves with the chord's lowest or
+    // highest key (reflowExtremes).
     for (const auto& c : programCouplersList_)
-      if (ranked.count(c.srcDivision) == 0) addCoupledInputs(c.switchId, c.srcDivision, true);
+      if (ranked.count(c.srcDivision) == 0 || inputOnlyDivisions_.count(c.srcDivision) != 0)
+        addCoupledInputs(c.switchId, c.srcDivision, true);
   }
 
   // The organ's own generals store the program couplers, and its general
@@ -6183,30 +8742,46 @@ void MasterpieceProcessor::buildDivisionInputs() {
     std::unordered_map<Id, std::vector<Id>> keysOf;
     for (const auto& [switchId, key] : model_.keyboardKeys) keysOf[key.keyboardId].push_back(switchId);
 
-    std::unordered_set<Id> fedDivisions;
-    for (const auto& [keyboardId, keys] : keysOf) {
+    // The division each input switch belongs to, and the divisions some
+    // keyboard plays as its own.
+    std::unordered_map<Id, Id> divisionOfInput;
+    for (const auto& in : model_.divisionInputs) divisionOfInput.emplace(in.switchId, in.divisionId);
+    auto primaryOf = [&](Id keyboardId) {
       Id division = 0;
       if (const auto kb = model_.keyboards.find(keyboardId); kb != model_.keyboards.end())
         division = kb->second.primaryDivisionHint;
       if (division == 0) division = couplers_.primaryDivisionFor(keyboardId);
-      const auto inputs = inputsOf.find(division);
-      if (division == 0 || inputs == inputsOf.end()) continue;
+      return division;
+    };
+    std::unordered_set<Id> primaries;
+    for (const auto& [keyboardId, keys] : keysOf) primaries.insert(primaryOf(keyboardId));
+
+    std::unordered_set<Id> fedDivisions;
+    for (const auto& [keyboardId, keys] : keysOf) {
+      const Id division = primaryOf(keyboardId);
+      if (division == 0 || inputsOf.count(division) == 0) continue;
+      // Every division whose inputs the keys reach. A division no keyboard
+      // plays as its own (a set of reeds behind a ventil, wired from the
+      // manual's keys) is played through its inputs too (#1067).
+      std::unordered_set<Id> reached;
       std::unordered_set<Id> seen(keys.begin(), keys.end());
       std::vector<Id> todo(keys.begin(), keys.end());
-      bool reaches = false;
-      while (!todo.empty() && !reaches && seen.size() < 200000) {
+      while (!todo.empty() && seen.size() < 200000) {
         const Id at = todo.back();
         todo.pop_back();
         const auto next = feeds.find(at);
         if (next == feeds.end()) continue;
         for (Id to : next->second) {
-          if (inputs->second.count(to) != 0) { reaches = true; break; }
+          if (const auto in = divisionOfInput.find(to); in != divisionOfInput.end())
+            reached.insert(in->second);
           if (seen.insert(to).second) todo.push_back(to);
         }
       }
-      if (!reaches) continue;
+      if (reached.count(division) == 0) continue;
       fedKeyboards.insert(keyboardId);
       fedDivisions.insert(division);
+      for (Id d : reached)
+        if (primaries.count(d) == 0) fedDivisions.insert(d);
     }
     for (const auto& in : model_.divisionInputs)
       if (fedDivisions.count(in.divisionId) != 0)
@@ -6227,7 +8802,24 @@ void MasterpieceProcessor::buildDivisionInputs() {
                                " division(s) played from the keys through their division inputs");
     }
   }
+  // The other divisions are played from the keys directly. Their inputs are
+  // closed by the note itself, for the inputs that carry pipes.
+  directInputs_.clear();
+  directInputHeld_.clear();
+  for (const auto& in : model_.divisionInputs)
+    if (in.switchId != 0 && divisionInputBySwitch_.count(in.switchId) == 0 &&
+        palletPipes_.count(in.switchId) != 0)
+      directInputs_[static_cast<int>(in.divisionId) * 256 + in.midiNote] = in.switchId;
+  if (!directInputs_.empty()) {
+    directInputHeld_.reserve(1024);
+    juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(directInputs_.size())) +
+                             " division input(s) carry pipes of their own, opened by the keys");
+  }
   couplers_.setSwitchFedKeyboards(std::move(fedKeyboards));
+  keyboardOfDivision_.clear();
+  for (Id keyboard : couplers_.inputKeyboards())
+    if (const Id division = couplers_.primaryDivisionFor(keyboard); division != 0)
+      keyboardOfDivision_.emplace_back(static_cast<int>(division), keyboard);
 }
 
 void MasterpieceProcessor::divisionInputMoved(Id switchId, bool engaged) {
@@ -6241,15 +8833,26 @@ void MasterpieceProcessor::divisionInputMoved(Id switchId, bool engaged) {
     rel.velocity = palletVelocity_;
     voices_.noteOff(open->second, rel);
     divisionInputNotes_.erase(open);
+    if (hasKeyNoises_)
+      playKeyNoises(it->second.first, it->second.second, StopRankEntry::kOnDisengage,
+                    palletVelocity_);
     return;
   }
   if (open != divisionInputNotes_.end()) return;  // already sounding
   const auto [division, note] = it->second;
+  if (hasKeyNoises_) playKeyNoises(division, note, StopRankEntry::kOnEngage, palletVelocity_);
   const uint64_t noteId = nextNoteId_++;
   divisionInputScratch_.clear();
   resolvePipesInto(model_, division, note, engagedStops_, &engagedSwitches_, divisionInputScratch_);
+  bool sounded = false;
   for (const auto& rp : divisionInputScratch_)
-    if (rp.pipe != nullptr) startPipeLayers(*rp.pipe, rp.rankId, note, palletVelocity_, noteId);
+    if (rp.pipe != nullptr && startPipeLayers(*rp.pipe, rp.rankId, note, palletVelocity_, noteId))
+      sounded = true;
+  if (tracedInputCount_ >= 0) {
+    if (tracedInputCount_ < static_cast<int>(tracedInputs_.size()))
+      tracedInputs_[static_cast<size_t>(tracedInputCount_++)] = {division, note};
+    if (sounded) tracedInputSounded_ = true;
+  }
   // Kept whether or not a pipe spoke: a stop drawn while the key is down
   // speaks under this id (applyStopChangeToHeldNotes).
   divisionInputNotes_[switchId] = noteId;
@@ -6322,6 +8925,12 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
   // the organ: a folder per package, and the archives found or chosen.
   const juce::File folderRecord = folder.getChildFile("package-folders.txt");
   const juce::File archiveRecord = folder.getChildFile("joined-packages.txt");
+  // The packages the player chose to play without: not asked for again. The
+  // search below still runs, so one put where it is looked for is found.
+  const juce::File withoutRecord = folder.getChildFile("packages-played-without.txt");
+  std::set<Id> playedWithout;
+  for (const auto& line : juce::StringArray::fromLines(withoutRecord.loadFileAsString()))
+    if (line.trim().isNotEmpty()) playedWithout.insert(static_cast<Id>(line.trim().getLargeIntValue()));
   juce::File lastPicked;
   for (const auto& line : juce::StringArray::fromLines(folderRecord.loadFileAsString())) {
     const Id package = static_cast<Id>(line.upToFirstOccurrenceOf("\t", false, false).getLargeIntValue());
@@ -6406,8 +9015,6 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
 
   // An archive joined to the organ's: its index kept beside the organ, or the
   // one kept when that organ was opened itself, so it is walked once.
-  const juce::File packagedRoot = mp::dataFolder()
-                                      .getChildFile("Packaged");
   auto joinSource = [&](const std::string& source) {
     if (archive != nullptr)
       for (const auto& group : archive->archives())
@@ -6418,7 +9025,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
     if (!extra.discover(source, error)) return;
     const std::string cache =
         folder.getChildFile("joined-" + juce::String(extra.identity()) + ".txt").getFullPathName().toStdString();
-    const std::string itsOwn = packagedRoot.getChildFile(juce::String(extra.identity()))
+    const std::string itsOwn = packagedFolderFor(juce::String(extra.identity()))
                                    .getChildFile("archive-index.txt")
                                    .getFullPathName()
                                    .toStdString();
@@ -6472,7 +9079,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
   // missing are looked for there too.
   if (packageAsker)
     for (Id package : missing) {
-      if (package == 1 || here(package)) continue;
+      if (package == 1 || here(package) || playedWithout.count(package) != 0) continue;
       const auto named = model_.packages.find(package);
       // The chooser opens where the player last pointed for this organ, or
       // in the folder that holds the organ's.
@@ -6480,7 +9087,14 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
       const std::string chosen =
           packageAsker(dirName(package), named != model_.packages.end() ? named->second.name : std::string(),
                        start.getFullPathName().toStdString());
-      if (chosen.empty()) continue;
+      if (chosen.empty()) {
+        // Played without, unless the load was cancelled while asking.
+        if (!loadProgress().isCancelled()) {
+          playedWithout.insert(package);
+          withoutRecord.appendText(juce::String(static_cast<juce::int64>(package)) + "\n");
+        }
+        continue;
+      }
       const juce::File pick = file(chosen);
       if (pick.isDirectory()) {
         lastPicked = pick;
@@ -6550,6 +9164,116 @@ void MasterpieceProcessor::palletMoved(Id switchId, bool engaged) {
       any = true;
     }
   if (any) palletNotes_[switchId] = noteId;
+  if (any && tracedInputCount_ >= 0) {
+    ++tracedPallets_;
+    tracedInputSounded_ = true;
+  }
+}
+
+void MasterpieceProcessor::buildActionNoises() {
+  stopActionNoises_.clear();
+  hasKeyNoises_ = false;
+  for (const auto& [stopId, stop] : model_.stops)
+    for (const StopRankEntry& e : stop.ranks) {
+      if (!e.isActionNoise()) continue;
+      if (e.actionType != StopRankEntry::kStopSwitch) {
+        hasKeyNoises_ = true;
+        continue;
+      }
+      const auto rank = model_.ranks.find(e.rankId);
+      if (rank == model_.ranks.end()) continue;
+      for (const Pipe& pipe : rank->second.pipes)
+        if (pipe.midiNote == e.midiIncrement && !pipe.layers.empty()) {
+          stopActionNoises_[stopId].push_back({e.rankId, e.actionEffect, &pipe});
+          break;
+        }
+    }
+  noiseStops_.clear();
+  noiseStops_.reserve(model_.stops.size());
+  stopNoiseNotes_.clear();
+  stopNoiseNotes_.reserve(stopActionNoises_.size());
+  noiseStopsPrimed_ = false;
+  keyNoiseScratch_.reserve(16);
+  keyUpScratch_.reserve(16);
+  keyNoisesNow_.clear();
+  keyNoisesNow_.reserve(64);
+  // The voices are new: what ran while a stop was drawn starts again.
+  if (!stopActionNoises_.empty()) stopsChanged_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::playKeyNoises(int divisionId, int midiNote, int effect, int velocity) {
+  keyNoiseScratch_.clear();
+  resolveKeyNoisesInto(model_, divisionId, midiNote, effect, engagedStops_, keyNoiseScratch_);
+  if (keyNoiseScratch_.empty()) return;
+  // A key whose division is reached twice at one moment -- its own key and
+  // the input switch the key's wiring engages -- sounds its noise once.
+  if (keyNoisesBlock_ != blockSerial_ || keyNoisesOffset_ != eventOffset_) {
+    keyNoisesNow_.clear();
+    keyNoisesBlock_ = blockSerial_;
+    keyNoisesOffset_ = eventOffset_;
+  }
+  for (const auto& rp : keyNoiseScratch_) {
+    if (rp.pipe == nullptr) continue;
+    const KeyNoiseStart here{rp.pipeId, divisionId, midiNote};
+    if (std::find(keyNoisesNow_.begin(), keyNoisesNow_.end(), here) != keyNoisesNow_.end()) continue;
+    if (keyNoisesNow_.size() < keyNoisesNow_.capacity()) keyNoisesNow_.push_back(here);
+    startPipeLayers(*rp.pipe, rp.rankId, midiNote, velocity, nextNoteId_++, true);
+  }
+}
+
+bool MasterpieceProcessor::reachesThroughInput(const ExpandedNote& reached) const {
+  if (reached.couplerSwitch == 0 || coupledInput_.empty()) return false;
+  const auto it = coupledInput_.find(
+      CoupledInputKey{reached.couplerSwitch, static_cast<Id>(reached.divisionId), reached.midiNote});
+  if (it == coupledInput_.end()) return false;
+  return it->second.rankless || divisionInputBySwitch_.count(it->second.input) != 0;
+}
+
+void MasterpieceProcessor::keyUpNoises(const HeldNote& held) {
+  // The divisions the key reaches as it comes up, the way it went down
+  // (startVoicesForKey); a coupled one sounds through its input instead.
+  keyUpScratch_.clear();
+  couplers_.expandInto(static_cast<int>(held.keyboard), held.midiNote,
+                       static_cast<float>(held.velocity) / 127.0f, engagedSwitches_, keyFlow_,
+                       keyUpScratch_, held.extreme);
+  // The key's own touch: a release velocity is often 0, and a noise layer
+  // with a velocity response would fall silent at it.
+  for (const ExpandedNote& reached : keyUpScratch_)
+    if (!reachesThroughInput(reached))
+      playKeyNoises(reached.divisionId, reached.midiNote, StopRankEntry::kOnDisengage, held.velocity);
+}
+
+void MasterpieceProcessor::followStopActionNoises() {
+  // A stop drawn: its click, and the sound that runs while it is drawn.
+  for (const Id stopId : engagedStops_) {
+    if (noiseStops_.count(stopId) != 0) continue;
+    const auto it = stopActionNoises_.find(stopId);
+    if (it == stopActionNoises_.end()) continue;
+    for (const StopActionNoise& n : it->second) {
+      if (n.effect == StopRankEntry::kWhileEngaged) {
+        const uint64_t noteId = nextNoteId_++;
+        if (startPipeLayers(*n.pipe, n.rankId, n.pipe->midiNote, 100, noteId))
+          stopNoiseNotes_[stopId] = noteId;
+      } else if (n.effect == StopRankEntry::kOnEngage && noiseStopsPrimed_) {
+        startPipeLayers(*n.pipe, n.rankId, n.pipe->midiNote, 100, nextNoteId_++, true);
+      }
+    }
+  }
+  // A stop pushed in: its other click, and the running sound lets go.
+  for (const Id stopId : noiseStops_) {
+    if (engagedStops_.count(stopId) != 0) continue;
+    const auto it = stopActionNoises_.find(stopId);
+    if (it == stopActionNoises_.end()) continue;
+    for (const StopActionNoise& n : it->second)
+      if (n.effect == StopRankEntry::kOnDisengage && noiseStopsPrimed_)
+        startPipeLayers(*n.pipe, n.rankId, n.pipe->midiNote, 100, nextNoteId_++, true);
+    if (const auto running = stopNoiseNotes_.find(stopId); running != stopNoiseNotes_.end()) {
+      voices_.noteOff(running->second, NoteRelease{});
+      stopNoiseNotes_.erase(running);
+    }
+  }
+  noiseStops_ = engagedStops_;
+  noiseStopsPrimed_ = true;
 }
 
 void MasterpieceProcessor::triggerNoiseFor(Id switchId, bool engaged) {
@@ -6584,6 +9308,7 @@ void MasterpieceProcessor::triggerNoiseFor(Id switchId, bool engaged) {
     for (const auto& layer : pipe.layers) {
       NoteStrike strike;
       strike.velocity = noiseVelocity;
+      strike.ctsValue = selectionValue(layer.attackSelectControlId);
       const int attackIndex = selectAttack(layer, strike);
       if (attackIndex < 0) continue;
 
@@ -6596,9 +9321,12 @@ void MasterpieceProcessor::triggerNoiseFor(Id switchId, bool engaged) {
       // Noises play at their recorded pitch: they are mechanical sounds, not
       // pipe speech, so temperament must not touch them.
       vs.ratio = 1.0;
-      vs.gain = juce::Decibels::decibelsToGain(
-                    static_cast<float>(layer.gainDb), -100.0f) *
-                layerLevel(layer);
+      vs.gain = juce::Decibels::decibelsToGain(static_cast<float>(layer.gainDb), -100.0f);
+      vs.levelIndex = layerLevelIndexOf(layer);
+      // The player's voicing of the noise rank: a swell shutter or a blower
+      // set quieter in Voicing sounds quieter (#1160). Gain only; a noise
+      // keeps its recorded pitch.
+      vs.voicingGain = voicingGainOf(rankId, pipe.pipeId);
       // The organ's velocity response reaches noises too, and on every set
       // that declares one it is the NOISE layers that carry it.
       if (layer.velSensMaxAttenDb != 0.0) {
@@ -6642,6 +9370,7 @@ bool MasterpieceProcessor::stopSourcesEngaged(Id stopId) const {
 void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
   juce::ScopedNoDenormals noDenormals;
   buffer.clear();
+  ++blockSerial_;
 
   // Real-time render threads turned on or off, or a new device: the audio
   // thread follows, once (it does anything only on Linux).
@@ -6698,8 +9427,11 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // system exclusive sends, go before anything else, so a controller's mode message reaches it before any stop
   // moves and lights a lamp. The other sends follow with the lamps below.
   if (lampsAfterLoad_.load(std::memory_order_acquire)) {
-    if (!loadMessage_.empty() && (midiOut_ != nullptr || outgoingProbe)) addMessages(outgoing_, loadMessage_);
+    if (loadMessageDue_.exchange(false, std::memory_order_acq_rel) && !loadMessage_.empty() &&
+        (midiOut_ != nullptr || outgoingProbe))
+      addMessages(outgoing_, loadMessage_);
     sentValues_.clear();
+    displayLines_.clear();  // the displays start over blank with each organ
     emitSends(true);
   }
 
@@ -6768,6 +9500,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   panicNotes_.clear();
   const bool panic = releaseAll_.exchange(false, std::memory_order_acq_rel);
   if (panic) {
+    // Every key is let go, and the releases below are the organ's.
+    takenNotes_.reset();
     for (int ch = 1; ch <= 16; ++ch) {
       for (int note = 0; note < 128; ++note)
         if (keyboardState_.isNoteOn(ch, note))
@@ -6778,8 +9512,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
   // A stop drawn or pushed in since the last block reaches the notes already
   // sounding, before this block's own keys are dealt with.
-  if (stopsChanged_.exchange(false, std::memory_order_acq_rel))
+  if (stopsChanged_.exchange(false, std::memory_order_acq_rel)) {
+    if (!stopActionNoises_.empty()) followStopActionNoises();
     applyStopChangeToHeldNotes();
+  }
 
   // outgoing_ already holds what the window queued since the last block: a
   // stop clicked on screen or moved by the remote lights its lamp from here.
@@ -6792,6 +9528,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
     t1 = tick();
   }
+  serviceTestNote();
   handleMidi(midi);
   emitScorePageTurns();
   if (archiveOn_.load(std::memory_order_relaxed)) archive_.advance(buffer.getNumSamples());
@@ -6810,8 +9547,14 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     });
     soundingNotes_.clear();
     releaseAllCoupledInputs();
+    releaseAllDirectInputs();
     sustainedKeys_.clear();
   }
+  // The organ's timed linkages move by the time this block covers: a stop's
+  // action delay, a tremulant starting, a swell shutter catching up with its
+  // shoe, a pipe's detune gliding as its key goes down (#811).
+  if (timeLinkages_.exchange(false, std::memory_order_acq_rel)) controls_.setTimed(true);
+  if (getSampleRate() > 0.0) controls_.advance(buffer.getNumSamples() / getSampleRate());
   controls_.propagate(0, &engagedSwitches_);
   if (stagesReady_.load(std::memory_order_acquire)) fireMovedStages();
   // A pallet switch that was engaged before the organ went live never moved
@@ -6821,6 +9564,11 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       if (switches_.engaged(switchId)) palletMoved(switchId, true);
   if (lampsAfterLoad_.exchange(false, std::memory_order_acq_rel)) sendLampsAfterLoad();
   emitSends();
+  emitPistonLamps();
+  // The general cancel's lamp runs down after the sends that showed it.
+  if (const int left = cancelLampSamples_.load(std::memory_order_relaxed); left > 0)
+    cancelLampSamples_.store(std::max(0, left - buffer.getNumSamples()), std::memory_order_relaxed);
+  split_.lamps(outgoing_, midiFeedback_ && (midiOut_ != nullptr || outgoingProbe));
 
   // LCD text, built on the message thread, joins the same outgoing stream so
   // there is one sender to the port. try_lock rather than lock: a panel line
@@ -6838,9 +9586,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
   // Send anything the console should reflect (lit drawstops, moved shoes).
   if (midiOut_ != nullptr && !outgoing_.isEmpty())
-    midiOut_->sendBlockOfMessagesNow(outgoing_);
+    sendOut(outgoing_);
   if (outgoingProbe && !outgoing_.isEmpty()) outgoingProbe(outgoing_);
   outgoing_.clear();
+  sendPortBuffers();
 
   // Each enclosure renders its own voices and filters only those, so an
   // unenclosed Great stays unenclosed while the Swell shades move.
@@ -6853,6 +9602,9 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   if (!graph_.engineSwitch.simpleWavOnly)
     voicingEq_.process(buffer.getArrayOfWritePointers(), buffer.getNumChannels(),
                        buffer.getNumSamples());
+  // The Equalizer tab's spectrum, with the EQ heard and the room not yet.
+  // One atomic load while no window shows it.
+  spectrum_.push(buffer.getArrayOfReadPointers(), buffer.getNumChannels(), buffer.getNumSamples());
 
   // Room before level: the convolver is part of the instrument's sound, and
   // the master fader is the last thing in the chain.
@@ -6957,13 +9709,110 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   soundingVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
 }
 
+// While no block renders: at a load, once the live levels know the organ.
+void MasterpieceProcessor::sizeStripMeters() {
+  const size_t n = stripOffset(LiveLevels::Strip::Mix) + LiveLevels::kMaxMixes;
+  stripLevels_.reset(new std::atomic<float>[n]);
+  for (size_t i = 0; i < n; ++i) stripLevels_[i].store(0.0f, std::memory_order_relaxed);
+  stripPower_.assign(n, 0.0f);
+  stripHeld_.assign(n, 0.0f);
+  stripLevelCount_ = n;
+  stripMeterBlock_ = 0;
+  pairPeak_.fill(0.0f);
+}
+
+// Audio thread, before a block renders: which slice of the voices the meters
+// watch. Each slice is watched for kStripMeterWatchSeconds, long enough for a
+// 32' pipe's half period, and the slices are as many as fit in a quarter of a
+// second, so every pipe is read once a reading and each block costs the same.
+void MasterpieceProcessor::beginStripMeterBlock(int numFrames) {
+  stripMetersNow_ = stripMeters_.load(std::memory_order_relaxed) && stripLevelCount_ > 0;
+  if (!stripMetersNow_) {
+    voices_.setMetering(0, 0);
+    return;
+  }
+  if (stripMeterBlock_ == 0) {
+    const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+    const double frames = static_cast<double>(juce::jmax(1, numFrames));
+    stripMeterWindow_ = juce::jmax(1, static_cast<int>(std::ceil(kStripMeterWatchSeconds * rate / frames)));
+    stripMeterSlices_ = juce::jlimit(
+        1, 64, static_cast<int>(rate / kStripMetersPerSecond / (frames * static_cast<double>(stripMeterWindow_))));
+  }
+  voices_.setMetering(stripMeterBlock_ / stripMeterWindow_, stripMeterSlices_);
+}
+
+// A pair's own signal, after its swell boxes and its room: its peak this
+// block, kept to the reading. One vectorised pass, only while the strips
+// show.
+void MasterpieceProcessor::meterPair(int bus, const juce::AudioBuffer<float>& b, int numFrames) {
+  if (!stripMetersNow_ || bus < 0 || bus >= LiveLevels::kMaxPairs) return;
+  float& peak = pairPeak_[static_cast<size_t>(bus)];
+  for (int c = 0; c < juce::jmin(2, b.getNumChannels()); ++c) peak = juce::jmax(peak, b.getMagnitude(c, 0, numFrames));
+}
+
+// Audio thread, after a block: once every slice has been watched, each
+// pipe's peak, squared, onto its rank, its division and its group. Pipes at
+// different pitches add as powers, so a strip reads the square root of the
+// sum. The pairs read their own signal's peak.
+void MasterpieceProcessor::takeStripMeters() {
+  if (stripLevelCount_ == 0) return;
+  if (!stripMetersNow_) {
+    // Off, the lamps go dark once, then nothing is done.
+    if (!stripMetersLit_) return;
+    for (size_t i = 0; i < stripLevelCount_; ++i) stripLevels_[i].store(0.0f, std::memory_order_relaxed);
+    std::fill(stripHeld_.begin(), stripHeld_.end(), 0.0f);
+    pairPeak_.fill(0.0f);
+    voices_.takeMeterPeaks([](int, int, float) {});
+    stripMeterBlock_ = 0;
+    stripMetersLit_ = false;
+    return;
+  }
+  stripMetersLit_ = true;
+  if (++stripMeterBlock_ < stripMeterWindow_ * stripMeterSlices_) return;
+  stripMeterBlock_ = 0;
+  std::fill(stripPower_.begin(), stripPower_.end(), 0.0f);
+  const int ranks = liveLevels_.rankCount();
+  const size_t divisions = stripOffset(LiveLevels::Strip::Division);
+  const size_t groups = stripOffset(LiveLevels::Strip::Group);
+  const size_t pairs = stripOffset(LiveLevels::Strip::Pair);
+  const size_t mixes = stripOffset(LiveLevels::Strip::Mix);
+  voices_.takeMeterPeaks([&](int rank, int, float peak) {
+    const float p = peak * peak;
+    if (rank >= 0 && rank < ranks) {
+      stripPower_[static_cast<size_t>(rank)] += p;
+      const int d = liveLevels_.rankDivision(rank);
+      if (d >= 0) stripPower_[divisions + static_cast<size_t>(d)] += p;
+      const int g = liveLevels_.rankGroup(rank);
+      if (g >= 0) stripPower_[groups + static_cast<size_t>(g)] += p;
+      const int m = liveLevels_.rankMix(rank);
+      if (m >= 0) stripPower_[mixes + static_cast<size_t>(m)] += p;
+    }
+  });
+  // A pair is the end of the desk: it reads what leaves, after the organ's
+  // own trim and the master volume (#1047). Measured before them, a master
+  // at -15 dB left the pair lamps 15 dB above the output, lit red.
+  const float out = organTrimGain_ * *apvts_.getRawParameterValue("masterGain");
+  for (size_t b = 0; b < pairPeak_.size(); ++b) {
+    const float peak = pairPeak_[b] * out;
+    stripPower_[pairs + b] = peak * peak;
+    pairPeak_[b] = 0.0f;
+  }
+  // Each reading stands until the next one: the lamps step, about four
+  // times a second.
+  for (size_t i = 0; i < stripLevelCount_; ++i) {
+    stripHeld_[i] = std::sqrt(stripPower_[i]);
+    if (stripHeld_[i] < 1.0e-6f) stripHeld_[i] = 0.0f;
+    stripLevels_[i].store(stripHeld_[i], std::memory_order_relaxed);
+  }
+}
+
 void MasterpieceProcessor::setContinuousControl(Id controlId, int value) {
   setControlValue(controlId, value);
 }
 
 Id MasterpieceProcessor::playerControlFor(Id controlId) const {
   Id at = controlId;
-  std::unordered_set<Id> seen{at};
+  std::vector<Id> path{at};
   for (;;) {
     // Prefer a feeder the player can click, since that is the one drawn on
     // the console; otherwise any unconditional one will do.
@@ -6976,7 +9825,21 @@ Id MasterpieceProcessor::playerControlFor(Id controlId) const {
       if (next == 0 || clickable) next = l.sourceControlId;
       if (clickable) break;
     }
-    if (next == 0 || !seen.insert(next).second) return at;
+    if (next == 0) return at;
+    // Controls that feed each other, as a drawn pedal and a simple jamb's copy
+    // of it do: every one of the ring gives the same answer, the one drawn,
+    // else the lowest id.
+    if (const auto ring = std::find(path.begin(), path.end(), next); ring != path.end()) {
+      Id best = *ring;
+      const auto drawn = [this](Id id) {
+        const auto c = model_.continuousControls.find(id);
+        return c != model_.continuousControls.end() && c->second.clickable && c->second.imageSetInstanceId != 0;
+      };
+      for (auto it = ring; it != path.end(); ++it)
+        if ((drawn(*it) && !drawn(best)) || (drawn(*it) == drawn(best) && *it < best)) best = *it;
+      return best;
+    }
+    path.push_back(next);
     at = next;
   }
 }
@@ -7038,15 +9901,20 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     const juce::File& odfFile, int64_t maxFramesPerSample, bool graphicsOnly) {
   // For anything that reads the model from another thread (the control API):
   // hands off while this runs, and a new session once it has.
+  // The ready lamp lights for an organ that can be played: a load for the
+  // console only leaves it dark (#764).
   struct Loading {
     MasterpieceProcessor& p;
-    explicit Loading(MasterpieceProcessor& proc) : p(proc) { p.organLoading_.store(true, std::memory_order_release); }
+    const bool samples;
+    Loading(MasterpieceProcessor& proc, bool withSamples) : p(proc), samples(withSamples) {
+      p.organLoading_.store(true, std::memory_order_release);
+    }
     ~Loading() {
-      p.organReady_.store(p.loadedOdf_ != juce::File(), std::memory_order_release);
+      p.organReady_.store(samples && p.loadedOdf_ != juce::File(), std::memory_order_release);
       p.organLoads_.fetch_add(1, std::memory_order_acq_rel);
       p.organLoading_.store(false, std::memory_order_release);
     }
-  } loading(*this);
+  } loading(*this, !graphicsOnly);
   LoadResult result;
   LoadPhases phases;
   // The organ being left keeps what the player just set on it: the file is
@@ -7065,6 +9933,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // organ's audio is in place.
   palletsLive_.store(false, std::memory_order_release);
   palletsOpenEngaged_.store(false, std::memory_order_release);
+  timeLinkages_.store(false, std::memory_order_release);
 
   // Whoever starts a load clears the cancel flag, so a Cancel that arrived
   // after the previous load already finished cannot kill this one.
@@ -7090,6 +9959,13 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // routing first, then the model and everything built from it -- so the
   // audio thread stands aside until this returns, however it returns.
   const EngineSuspension suspended(*this);
+  // No key of the old organ is held for a capture any more, and no capture
+  // waits: a learn begun for the old organ's stops and manuals must not be
+  // written into this one's, nor one it has taken.
+  takenNotes_.reset();
+  takePending_.store(false, std::memory_order_release);
+  takenFor_ = MidiCapture::None;
+  endCaptureLocked();
 
   // What this organ was last set to. Has to happen before a byte of audio is
   // read: the resident format, streaming and the preload head all decide how
@@ -7154,6 +10030,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     samples_.setStorage(c.storage);
     samples_.setLoadMono(c.mono);
     samples_.setCodeSamples(c.code);
+    samples_.setCodeLevel(c.level);
     samples_.setStreamReleases(c.stream);
     samples_.setStreamHeadFrames(c.streamHead);
     samples_.setStreamHeadPercent(c.streamHeadPercent);
@@ -7162,6 +10039,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     sparseEvery_ = c.sparse;
     samples_.setSparseEvery(c.sparse);
     programCouplers_ = c.programCouplers;
+    bassCouplers_ = c.bassCouplers;
+    goTremulantPitch_ = c.goTremulantPitch;
+    goSwellFilter_ = c.goSwellFilter;
     graph_.engineSwitch = c.engine;
     samples_.setLoadSampleRate(c.rate);
     samples_.setReleaseChoice(c.releases);
@@ -7178,6 +10058,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   OdfLoader::Options opts;
   opts.organRootDir = root.getFullPathName().toStdString();
   opts.reportUnreadFields = reportUnreadFields_;
+  opts.grandOrgueTremulantPitch = goTremulantPitch_;
+  opts.grandOrgueSwellFilter = goSwellFilter_;
   // A folder the player named for this organ wins over anything derived from
   // the definition's own path. Some layouts cannot be worked out from the
   // path at all: a link followed on the way in can leave the definition in a
@@ -7194,10 +10076,31 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     result.error = result.diagnostics.errors.empty()
                        ? "the organ definition could not be parsed"
                        : result.diagnostics.errors.front();
+    for (const auto& e : result.diagnostics.errors)
+      juce::Logger::writeToLog("load: " + juce::String::fromUTF8(e.c_str()));
     return result;
   }
 
+  // What the reader could not use in the definition -- a GrandOrgue .organ
+  // edited by hand, a table it does not know -- goes to the log, at most 50
+  // lines, so a player can see why something is missing (#1012). A package
+  // not installed is the load's own business further down.
+  {
+    int logged = 0, more = 0;
+    for (const auto& w : result.diagnostics.warnings) {
+      if (w.find("from package ") != std::string::npos) continue;
+      if (logged < 50) {
+        juce::Logger::writeToLog("load: " + juce::String::fromUTF8(w.c_str()));
+        ++logged;
+      } else {
+        ++more;
+      }
+    }
+    if (more > 0) juce::Logger::writeToLog("load: and " + juce::String(more) + " more warning(s) of the same kind");
+  }
+
   phases.mark("odf parse");
+  grandOrgueSet_ = isGrandOrgueDefinition(effectiveOdf.getFullPathName().toStdString());
   if (!result.diagnostics.latchedDrawstops.empty())
     juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(result.diagnostics.latchedDrawstops.size())) +
                              " drawstop switch(es) the definition marks momentary latch");
@@ -7238,6 +10141,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     juce::Logger::writeToLog("load: releases kept up to " + juce::String(samples_.releaseMaxMs()) + " ms");
   organRootDir_ = opts.organRootDir;
   loadedOdf_ = effectiveOdf;
+  favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
 
   // Console click -> stop. Without this a drawstop would move on screen and
   // the organ would stay silent, which is the worst of both.
@@ -7296,7 +10200,28 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // the outside because a stuck-open enclosure sounds like an organ.
   phases.mark("model: switches");
   phases.mark("model: switch solve");
-  controls_.reset(model_);
+  // A switch-built regulator's start-up runs in time once the organ is live
+  // (#1121).
+  const std::unordered_set<Id> windStart = WindSolver::relayStartControls(model_);
+  // The player's crescendo pedal, on an organ with no crescendo of its own
+  // (#1221): a GrandOrgue set leaves it to GrandOrgue's, and declares none.
+  // An organ's own has three steps or more behind one control, as the
+  // panel's Expression section reads it.
+  {
+    StageSwitchBank own;
+    own.reset(model_);
+    size_t steps = 0;
+    for (Id id : own.stagedControls()) steps = std::max(steps, own.stepCount(id));
+    playerCrescendo_ = 0;
+    if (steps < 3 && model_.continuousControls.count(kPlayerCrescendoId) == 0) {
+      ContinuousControl c;
+      c.controlId = kPlayerCrescendoId;
+      c.name = "Crescendo";
+      model_.continuousControls[c.controlId] = std::move(c);
+      playerCrescendo_ = kPlayerCrescendoId;
+    }
+  }
+  controls_.reset(model_, windStart.empty() ? nullptr : &windStart);
 
   // Now, and not before: reset() has just put every control at the organ's
   // default, so positions restored from the player's file go on top of it.
@@ -7328,6 +10253,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
 
   // The wind system. Indices are assigned once, in a stable order, so a voice
   // started in one block still points at the right chest in the next.
+  wind_.setBellowsBoard(graph_.engineSwitch.enableBellowsBoard);
   wind_.reset(model_);
   windOrder_.clear();
   windIndexOf_.clear();
@@ -7343,12 +10269,35 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         model_.continuousControls.count(wc.pressureOutputControlId) != 0)
       windGauges_.emplace_back(id, wc.pressureOutputControlId);
   std::sort(windGauges_.begin(), windGauges_.end());
+  // The gauges whose linkages reach a valve of the wind itself carry every
+  // change along (#1121); the others wake the graph by the eighth of a step.
+  {
+    std::unordered_set<Id> feeds;
+    for (const auto& v : wind_.controlValves()) feeds.insert(v.controlId);
+    for (bool grew = !feeds.empty(); grew;) {
+      grew = false;
+      for (const ContinuousControlLinkage& l : model_.controlLinkages)
+        if (feeds.count(l.destControlId) != 0 && feeds.insert(l.sourceControlId).second) grew = true;
+      for (const ContinuousControlDoubleLinkage& l : model_.controlDoubleLinkages)
+        if (feeds.count(l.destControlId) != 0) {
+          if (feeds.insert(l.firstControlId).second) grew = true;
+          if (feeds.insert(l.secondControlId).second) grew = true;
+        }
+    }
+    windGaugeWake_.assign(windGauges_.size(), 1.0 / 8.0);
+    for (size_t i = 0; i < windGauges_.size(); ++i)
+      if (feeds.count(windGauges_[i].second) != 0) windGaugeWake_[i] = 0.0;
+  }
+  // Moving reservoir boards (#812) report their height; empty while off.
+  windBoards_.clear();
+  for (const auto& [compartment, control] : wind_.extensionOutputs())
+    if (model_.continuousControls.count(control) != 0) windBoards_.emplace_back(compartment, control);
   for (size_t i = 0; i < windOrder_.size(); ++i)
     windIndexOf_[windOrder_[i]] = static_cast<int>(i);
   windMods_.assign(windOrder_.size(), VoiceEngine::WindMod{});
   // The wind sway's waves: one per division, in id order, each rank under the
-  // division of the first stop (by id) that draws it, and the last wave for
-  // ranks in none. Each starts at a phase of its own.
+  // division of the first stop (by id) that draws it, a stop's tremmed rank
+  // with it, and the last wave for ranks in none. Each starts at a phase of its own.
   {
     rankSwayIndex_.clear();
     std::vector<Id> divisions, stops;
@@ -7362,7 +10311,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       const Stop& stop = model_.stops.at(stopId);
       const auto d = divisionIndex.find(stop.divisionId);
       if (d == divisionIndex.end()) continue;
-      for (const auto& e : stop.ranks) rankSwayIndex_.emplace(e.rankId, d->second);
+      for (const auto& e : stop.ranks) {
+        rankSwayIndex_.emplace(e.rankId, d->second);
+        if (e.alternateRankId != 0) rankSwayIndex_.emplace(e.alternateRankId, d->second);
+      }
     }
     swayChannels_ = static_cast<int>(divisions.size()) + 1;
     swayPhaseA_.assign(static_cast<size_t>(swayChannels_), 0.0);
@@ -7382,7 +10334,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   }
   // The live levels: a fader per rank and per division, in id order as the
   // control API lists them, each rank under the division of the first stop
-  // (by id) that draws it. All at full.
+  // (by id) that draws it, a stop's tremmed rank with it. All at full.
   {
     liveRankIndex_.clear();
     liveDivisionIndex_.clear();
@@ -7399,15 +10351,71 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       const Stop& stop = model_.stops.at(stopId);
       const auto d = liveDivisionIndex_.find(stop.divisionId);
       if (d == liveDivisionIndex_.end()) continue;
-      for (const auto& e : stop.ranks) rankDivision.emplace(e.rankId, d->second);
+      for (const auto& e : stop.ranks) {
+        rankDivision.emplace(e.rankId, d->second);
+        if (e.alternateRankId != 0) rankDivision.emplace(e.alternateRankId, d->second);
+      }
     }
-    std::vector<int> divisionOfRank;
+    // The perspectives, or a GrandOrgue set's windchest groups, in the order
+    // perspectives() lists them: a rank in more than one takes the first.
+    liveGroupNames_.clear();
+    std::unordered_map<Id, int> rankGroup;
+    for (const auto& [name, groupRanks] : perspectivesOf(model_)) {
+      for (Id rankId : groupRanks) rankGroup.emplace(rankId, static_cast<int>(liveGroupNames_.size()));
+      liveGroupNames_.push_back(name);
+    }
+    std::vector<int> divisionOfRank, groupOfRank;
     for (size_t i = 0; i < ranks.size(); ++i) {
       liveRankIndex_[ranks[i]] = static_cast<int>(i);
       const auto d = rankDivision.find(ranks[i]);
       divisionOfRank.push_back(d == rankDivision.end() ? -1 : d->second);
+      const auto g = rankGroup.find(ranks[i]);
+      groupOfRank.push_back(g == rankGroup.end() ? -1 : g->second);
     }
-    liveLevels_.configure(std::move(divisionOfRank), static_cast<int>(divisions.size()));
+    // The outputs' faders are the machine's: kept across the reset below.
+    for (int i = 0; i < LiveLevels::kMaxPairs; ++i)
+      if (const int v = liveLevels_.pair(i); v != LiveLevels::kFull) savedPairLevels_[i] = v;
+      else savedPairLevels_.erase(i);
+    liveLevels_.configure(std::move(divisionOfRank), static_cast<int>(divisions.size()), std::move(groupOfRank),
+                          static_cast<int>(liveGroupNames_.size()));
+    applyRankMixes();
+    applySavedLiveLevels();
+    sizeStripMeters();
+  }
+  // The stop families of this organ, and their places in the speaker groups.
+  placeRanksInGroups();
+  // The layer levels: each control that a pipe layer reads as its level,
+  // in id order. An id with no control behind it stays at full, as before.
+  {
+    layerLevelIndex_.clear();
+    std::vector<Id> ids;
+    for (const auto& [rankId, rank] : model_.ranks)
+      for (const auto& pipe : rank.pipes)
+        for (const auto& layer : pipe.layers)
+          if (layer.ampScalingControlId != 0 && model_.continuousControls.count(layer.ampScalingControlId) != 0)
+            ids.push_back(layer.ampScalingControlId);
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    for (size_t i = 0; i < ids.size(); ++i) layerLevelIndex_[ids[i]] = static_cast<int>(i);
+    layerLevelControls_ = std::move(ids);
+    layerLevelGains_.assign(layerLevelControls_.size(), 1.0f);
+    layerLevelsSettled_ = false;
+  }
+  // The pitch controls, the same way (#828).
+  {
+    pitchControlIndex_.clear();
+    std::vector<Id> ids;
+    for (const auto& [rankId, rank] : model_.ranks)
+      for (const auto& pipe : rank.pipes)
+        for (const auto& layer : pipe.layers)
+          if (layer.pitchControlId != 0 && layer.pitchSensitivityHzPerUnit != 0.0 &&
+              model_.continuousControls.count(layer.pitchControlId) != 0)
+            ids.push_back(layer.pitchControlId);
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    for (size_t i = 0; i < ids.size(); ++i) pitchControlIndex_[ids[i]] = static_cast<int>(i);
+    pitchControlIds_ = std::move(ids);
+    pitchControlValues_.assign(pitchControlIds_.size(), 0);
   }
   phases.mark("model: wind");
   stages_.reset(model_);
@@ -7415,6 +10423,23 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   stageValues_.clear();
   for (Id id : stages_.stagedControls())
     stageValues_.emplace_back(id, controls_.value(id));
+  // In the order their delays end. At load the delays settle at once, and a
+  // set's start-up can rely on which comes first: Alessandria's "Blower init
+  // 1" (a 50 ms ramp) has to land before "Blower init 2" (100 ms), which
+  // releases it; landing the other way round left the blower held on by
+  // "Start blower on organ load" (#1183). Then by id, as before.
+  {
+    std::unordered_map<Id, double> rampMs;
+    for (const auto& l : model_.controlLinkages)
+      if (l.linkType == 2 && l.willisMsPerStep > 0.0)
+        rampMs[l.destControlId] = std::max(rampMs[l.destControlId], l.willisMsPerStep);
+    const auto rampOf = [&rampMs](Id id) {
+      const auto it = rampMs.find(id);
+      return it == rampMs.end() ? 0.0 : it->second;
+    };
+    std::stable_sort(stageValues_.begin(), stageValues_.end(),
+                     [&rampOf](const auto& a, const auto& b) { return rampOf(a.first) < rampOf(b.first); });
+  }
 
   // Start the organ. An organ does not come up running: it has controls whose
   // only job is to move once at load and fire the things that have to happen
@@ -7472,18 +10497,52 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // measure an organ that is switched off.
   phases.mark("model: stages");
   loadProgress_.beginPhase(LoadProgress::Phase::WiringConsole);
+  for (size_t i = 0; i < wind_.controlValves().size(); ++i)
+    wind_.setControlValve(i, controls_.readingOf(wind_.controlValves()[i].controlId));
   wind_.settleWith(engagedSwitches_);
   if (wind_.active())
     juce::Logger::writeToLog(
         wind_.lastSettleSteps() > 0
             ? "load: wind settled by integration, " + juce::String(wind_.lastSettleSteps()) + " steps"
             : "load: wind solved in " + juce::String(wind_.lastSettleSweeps()) + " sweeps");
+  // A windchest left without wind once the organ has started plays nothing
+  // with the wind model on: named in the log, with the valves a switch keeps
+  // shut, so a silent organ shows why (#1174).
+  if (wind_.active()) {
+    juce::StringArray empty, shut;
+    for (const auto& [id, c] : model_.wind) {
+      if (c.infiniteVolume || c.defaultPressureInches <= 0.0) continue;
+      if (wind_.pressureFor(id) < 0.05 * c.defaultPressureInches)
+        empty.add(juce::String::fromUTF8(c.name.c_str()) + " (" + juce::String(static_cast<juce::int64>(id)) + ")");
+    }
+    for (const auto& l : model_.windLinks) {
+      if (l.valveSwitchId == 0) continue;
+      const bool engaged = engagedSwitches_.count(l.valveSwitchId) != 0;
+      if (engaged == l.valveOpenWhenEngaged) continue;
+      const auto sw = model_.switches.find(l.valveSwitchId);
+      shut.addIfNotAlreadyThere(
+          "'" + juce::String::fromUTF8(sw != model_.switches.end() ? sw->second.name.c_str() : "") + "' (switch " +
+          juce::String(static_cast<juce::int64>(l.valveSwitchId)) + ")");
+    }
+    if (!empty.isEmpty()) {
+      empty.sort(true);
+      juce::Logger::writeToLog("load: wind: " + juce::String(empty.size()) +
+                               " windchest(s) without wind after the start: " + empty.joinIntoString(", "));
+      if (!shut.isEmpty())
+        juce::Logger::writeToLog("load: wind: valves kept shut by switch: " + shut.joinIntoString(", "));
+    }
+  }
   setterSwitchId_ = 0;
   for (const auto& [id, sw] : model_.switches)
     if (sw.asgnCode == 12) {
       setterSwitchId_ = id;
       break;
     }
+  consoleFunctions_.clear();
+  for (const auto& [id, sw] : model_.switches)
+    if (sw.asgnCode == kAsgnSequencerNext || sw.asgnCode == kAsgnSequencerPrevious ||
+        sw.asgnCode == kAsgnGeneralCancel)
+      consoleFunctions_[id] = sw.asgnCode;
   // Worst case a general moves every switch the organ has.
   recallScratch_.reserve(model_.switches.empty() ? 64 : model_.switches.size());
 
@@ -7552,6 +10611,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   playerSwitch_.clear();
   std::vector<Id> queue;
   std::unordered_set<Id> seen;
+  // The switches the condition walk passes over: the ones a stop with a knob
+  // of its own waits on, filled in before that walk.
+  std::unordered_set<Id> sharedConditions;
   auto walk = [&](Id id, bool withConditions) {
     queue.clear();
     seen.clear();
@@ -7565,6 +10627,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         for (Id up : fit->second) {
           if (!seen.insert(up).second) continue;
           if (isAid(up)) continue;
+          if (edges == &conditions && sharedConditions.count(up) != 0) continue;
           if (isKnob(up)) return up;
           queue.push_back(up);
         }
@@ -7574,10 +10637,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   };
   for (const auto& [id, sw] : model_.switches) {
     (void)sw;
-    if (isKnob(id)) { playerSwitch_[id] = id; continue; }
-    Id found = walk(id, false);
-    if (found == id && !conditions.empty()) found = walk(id, true);
-    playerSwitch_[id] = found;
+    playerSwitch_[id] = isKnob(id) ? id : walk(id, false);
   }
 
   // The knob that belongs to each stop, for the cases where the wiring does
@@ -7609,6 +10669,69 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // either lights the same stop anyway.
     knobByName.emplace(tidy(sw.name), id);
   }
+
+  // A knob wired into the nodes of several stops of one division, none of
+  // which found a knob of its own, is their knob: a mixture drawn as one
+  // drawstop over a stop per rank, as Hill's Great Mixture III is. Taken for
+  // an aid, the drawstop was nobody's knob, and the console and the control
+  // API offered the ranks without it (#832). A Tutti or a general feeds stops
+  // that have knobs of their own, by wiring or by name, and stays an aid.
+  // Before the conditions: Hill gates each rank's crescendo path on Crescendo
+  // Plus, and the second walk took that knob for the first rank's own.
+  {
+    std::map<Id, std::vector<Id>> nodesOf;
+    for (const auto& [src, dest] : wired)
+      if (isAid(src) && isKnob(src)) nodesOf[src].push_back(dest);
+    std::unordered_map<Id, Id> divisionOfNode;
+    std::unordered_multimap<Id, const Stop*> stopsOfNode;
+    for (const auto& [sid, stop] : model_.stops)
+      if (stop.controllingSwitchId != 0) {
+        divisionOfNode.emplace(stop.controllingSwitchId, stop.divisionId);
+        stopsOfNode.emplace(stop.controllingSwitchId, &stop);
+      }
+    for (const auto& [knob, nodes] : nodesOf) {
+      bool theirs = true;
+      for (Id node : nodes) {
+        if (isKnob(playerSwitchFor(node)) || divisionOfNode[node] != divisionOfNode[nodes.front()])
+          theirs = false;
+        const auto [from, to] = stopsOfNode.equal_range(node);
+        for (auto it = from; it != to && theirs; ++it) {
+          const auto named = knobByName.find(tidy(it->second->name));
+          if (named != knobByName.end() && named->second != knob) theirs = false;
+        }
+        if (!theirs) break;
+      }
+      if (theirs)
+        for (Id node : nodes) playerSwitch_[node] = knob;
+    }
+  }
+  // A switch that stops with knobs of their own wait on is a shared input --
+  // a blower, a ventil, a tremulant -- and the knob of no stop. Alessandria
+  // waits every stop on its Blower, which is drawn on the simple jambs, and
+  // gates its Tuba, which has no drawstop, on a hidden switch and the Blower:
+  // the condition walk took the Blower for the Tuba's knob, so the stop list's
+  // Tuba put the wind out and every stop fell silent (#1027, #1046).
+  if (!conditions.empty()) {
+    for (const auto& [sid, stop] : model_.stops) {
+      if (stop.controllingSwitchId == 0 || !isKnob(playerSwitchFor(stop.controllingSwitchId)))
+        continue;
+      queue.clear();
+      seen.clear();
+      queue.push_back(stop.controllingSwitchId);
+      seen.insert(stop.controllingSwitchId);
+      for (size_t head = 0; head < queue.size() && head < 512; ++head) {
+        if (const auto c = conditions.find(queue[head]); c != conditions.end())
+          sharedConditions.insert(c->second.begin(), c->second.end());
+        if (const auto f = feeders.find(queue[head]); f != feeders.end())
+          for (Id up : f->second)
+            if (!isKnob(up) && seen.insert(up).second) queue.push_back(up);
+      }
+    }
+  }
+  if (!conditions.empty())
+    for (auto& [id, found] : playerSwitch_)
+      if (found == id && !isKnob(id)) found = walk(id, true);
+
   stopKnob_.clear();
   for (const auto& [stopId, stop] : model_.stops) {
     if (stop.controllingSwitchId == 0) continue;
@@ -7621,14 +10744,26 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // knob to its stop through linkages on most sets; on the rest (Friesach)
   // there is no linkage and only the two maps built here know they belong
   // together. Without this a clicked knob animates and sounds nothing.
+  //
+  // A stop's switch that the wiring drives only on a condition is the
+  // condition's to decide: Oloron hangs its reeds and mixtures on a hidden
+  // switch the drawstop engages while the division's Appel d'anches is
+  // drawn. Its knob still lights it, and draws nothing alone (#779).
   stopsBySwitch_.clear();
   stopSources_.clear();
   {
-    auto standsFor = [&](Id switchId, Id stopId) {
+    std::unordered_map<Id, bool> onlyOnCondition;
+    for (const auto& l : model_.switchLinkages) {
+      if (l.sourceSwitchId == l.destSwitchId) continue;
+      const auto [it, added] = onlyOnCondition.emplace(l.destSwitchId, l.conditionSwitchId != 0);
+      if (!added && l.conditionSwitchId == 0) it->second = false;
+    }
+    auto standsFor = [&](Id switchId, Id stopId, bool source = true) {
       if (switchId == 0) return;
       auto& v = stopsBySwitch_[switchId];
       if (std::find(v.begin(), v.end(), stopId) == v.end())
         v.push_back(stopId);
+      if (!source) return;
       auto& sources = stopSources_[stopId];
       if (std::find(sources.begin(), sources.end(), switchId) == sources.end())
         sources.push_back(switchId);
@@ -7636,7 +10771,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     for (const auto& [stopId, stop] : model_.stops) {
       if (stop.controllingSwitchId == 0) continue;
       standsFor(stop.controllingSwitchId, stopId);
-      standsFor(playerSwitchFor(stop.controllingSwitchId), stopId);
+      const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
+      standsFor(playerSwitchFor(stop.controllingSwitchId), stopId,
+                gate == onlyOnCondition.end() || !gate->second);
       const auto knob = stopKnob_.find(stopId);
       if (knob != stopKnob_.end()) standsFor(knob->second, stopId);
     }
@@ -7684,6 +10821,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // into it.
   voices_.reset();
   samples_.clear();
+  tremShapes_.clear();
+  tremWaveSlots_.clear();
+  tremWaveSlotOf_.clear();
   if (!graphicsOnly) {
     const int64_t head =
         maxFramesPerSample > 0 ? maxFramesPerSample : preloadHead_;
@@ -7740,17 +10880,21 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                                " rank(s) of " + juce::String((int)model_.ranks.size()) +
                                "; every other stop will be silent");
     // What the cache is keyed to: which organ, and whether its definition has
-    // changed since the cache was written. Both are cheap to read and neither
-    // is guessable from the model alone.
+    // changed since the cache was written. The definition's contents, never
+    // its folder: a cache written for a set on one drive serves the same set
+    // opened from another (#1106).
     samples_.setCacheDir(cacheDirectory().getFullPathName().toStdString());
-    std::string odfStamp = effectiveOdf.getFullPathName().toStdString() + "|" +
-                           std::to_string(effectiveOdf.getSize()) + "|" +
-                           std::to_string(effectiveOdf.getLastModificationTime().toMilliseconds());
+    std::string odfStamp = definitionStamp(effectiveOdf);
     // A converted organ's sample table is the importer's work, not the
     // file's: a newer importer can number the same samples differently
     // while the .organ file stays as it was. The stamp covers the table
     // itself, so a cache from another importer is never read against it.
-    if (isGrandOrgueDefinition(effectiveOdf.getFullPathName().toStdString())) {
+    // A jOrgan organ's samples are files its translation wrote: its stamp
+    // covers the translation's own stamp too.
+    const std::string odfPath = effectiveOdf.getFullPathName().toStdString();
+    if (isJOrganDisposition(odfPath))
+      odfStamp += "|" + root.getChildFile("import.stamp").loadFileAsString().toStdString();
+    if (isGrandOrgueDefinition(odfPath) || isJOrganDisposition(odfPath)) {
       std::vector<std::pair<Id, const SampleRef*>> rows;
       for (const auto& [id, ref] : model_.samples) rows.emplace_back(id, &ref);
       std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -7776,8 +10920,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       if (kept.isNotEmpty()) odfStamp = kept.toStdString();
     }
     // An organ kept playable without its files needs a cache of its own: the
-    // shared one is replaced by the next organ loaded.
-    samples_.setCacheMode(keepPortable_ ? SampleLibrary::CacheMode::PerOrgan : cacheMode());
+    // shared one is replaced by the next organ loaded. An organ's own choice
+    // comes next (#1033), then the program's.
+    samples_.setCacheMode(organCacheMode());
     samples_.setCacheIdentity(organKey(), odfStamp);
     loadedStamp_ = odfStamp;
 
@@ -7860,6 +11005,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // asked what pitch it holds. This has to happen after loading because one
     // of the routes the format offers is "it is in the file".
     resolveSamplePitches();
+    loadTremulantShapes(opts.organRootDir);
   }
 
   // A load stopped while its samples were being read keeps what was read:
@@ -7867,9 +11013,31 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // pressed Cancel. The stops whose samples arrived play; the rest are
   // silent, and the organ says it is incomplete, so the player can leave out
   // perspectives or stops until it fits, or load it again in full.
+  //
+  // A stop for memory says its figures, in the log and to the player
+  // (#1277): the limit with the voices' share taken off it, what the samples
+  // took, and what the system had free. A stop that varies from one load to
+  // the next is the system's figure; one at the same place, the limit's.
+  const auto memoryStopFigures = [&](LoadResult& r) {
+    const double ring = releaseBufferSeconds_ > 0.0 ? releaseBufferSeconds_ : kShortestRingSeconds;
+    r.limitBytes = memoryLimitBytes();
+    r.voicesBytes = voicePoolBytes(voicePool(), ring);
+    r.samplesBytes = std::max<int64_t>(0, loadProgress_.usedBytes.load(std::memory_order_relaxed) -
+                                              loadProgress_.askedAtStop.load(std::memory_order_relaxed));
+    r.freeBytes = loadProgress_.freeAtStop.load(std::memory_order_relaxed);
+    r.reserveBytes = loadProgress_.reserveBytes;
+    const auto mb = [](int64_t b) { return juce::String(b / (1024 * 1024)) + " MB"; };
+    juce::String line = "load: memory at the stop: limit " + mb(r.limitBytes) + ", of it voices " +
+                        mb(r.voicesBytes) + " (" + juce::String(voicePool()) + "), samples " +
+                        mb(r.samplesBytes) + " read, " +
+                        mb(loadProgress_.askedAtStop.load(std::memory_order_relaxed)) + " more asked";
+    if (r.freeBytes >= 0) line << "; free " << mb(r.freeBytes) << ", reserve " << mb(r.reserveBytes);
+    juce::Logger::writeToLog(line + "; system: " + juce::String(memoryFigures()));
+  };
   if (loadProgress_.isCancelled() && result.samples.loaded > 0) {
     const bool overBudget = loadProgress_.overBudget.load(std::memory_order_acquire);
     const bool low = loadProgress_.memoryLow.load(std::memory_order_relaxed);
+    if (overBudget) memoryStopFigures(result);
     juce::Logger::writeToLog(juce::String("load: ") +
                              (!overBudget ? "cancelled by the player"
                               : low       ? "stopped: the system has little memory left"
@@ -7888,6 +11056,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     juce::Logger::writeToLog(outOfMemory
                                  ? "load: stopped at the memory limit, discarding partial organ"
                                  : "load: cancelled, discarding partial organ");
+    if (outOfMemory) memoryStopFigures(result);
     samples_.clear();
     model_ = OrganModel{};
     pipeById_.clear();
@@ -8041,6 +11210,30 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                              " rank(s) list pipes and ship no samples; their stops are not available");
   phases.mark("ranks");
   findPalletStops();
+  // A set played through its pallets names its stops' ranks only now: their
+  // division faders and division EQ reach them from here (#1054).
+  {
+    std::vector<int> divisionOfRank(liveRankIndex_.size(), -1);
+    bool any = false;
+    std::vector<Id> stops;
+    for (const auto& [id, s] : model_.stops)
+      if (!s.palletRanks.empty()) stops.push_back(id);
+    std::sort(stops.begin(), stops.end());
+    for (const Id stopId : stops) {
+      const Stop& stop = model_.stops.at(stopId);
+      const auto d = liveDivisionIndex_.find(stop.divisionId);
+      if (d == liveDivisionIndex_.end()) continue;
+      for (const Id rankId : stop.palletRanks)
+        if (const auto r = liveRankIndex_.find(rankId); r != liveRankIndex_.end() && divisionOfRank[static_cast<size_t>(r->second)] < 0) {
+          divisionOfRank[static_cast<size_t>(r->second)] = d->second;
+          any = true;
+        }
+    }
+    if (any) {
+      liveLevels_.addRankDivisions(divisionOfRank);
+      configureRankEq();
+    }
+  }
   findControlStops();
   std::unordered_set<Id> silent;
   lockedStops_.clear();
@@ -8171,7 +11364,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
          : samples_.storage() == SampleStorage::Int24 ? "int24"
                                                       : "float32") +
         ", mono=" + (samples_.loadMono() ? "on" : "off") +
-        ", compressed=" + (samples_.codeSamples() ? "on" : "off") +
+        ", compressed=" + (!samples_.codeSamples() ? "off" : splitRiceLevelName(samples_.codeLevel())) +
         ", rate=" + (samples_.loadSampleRate() > 0.0
                          ? juce::String(samples_.loadSampleRate(), 0)
                          : juce::String("as recorded")) +
@@ -8191,6 +11384,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   stagesReady_.store(true, std::memory_order_release);
   palletsLive_.store(true, std::memory_order_release);
   palletsOpenEngaged_.store(true, std::memory_order_release);
+  timeLinkages_.store(true, std::memory_order_release);
+  loadMessageDue_.store(!graphicsOnly, std::memory_order_release);
   lampsAfterLoad_.store(true, std::memory_order_release);
   loadProgress_.phase.store(LoadProgress::Phase::Done,
                             std::memory_order_release);
@@ -8336,16 +11531,75 @@ constexpr const char* kDefinitionPatterns =
     "*.Organ.Hauptwerk.xml;*.CustomOrgan.Hauptwerk.xml";
 }  // namespace
 
+std::set<int> MasterpieceProcessor::requiredPackagesOf(const juce::File& odf) {
+  // Read once per file and size: the list sits at the end of a definition
+  // that can run to tens of megabytes, and the File menu asks every time.
+  struct Seen {
+    juce::Time modified;
+    juce::int64 size = 0;
+    std::set<int> packages;
+  };
+  static std::map<juce::String, Seen> cache;
+  const auto key = odf.getFullPathName();
+  const auto modified = odf.getLastModificationTime();
+  const auto size = odf.getSize();
+  if (const auto it = cache.find(key); it != cache.end() && it->second.modified == modified && it->second.size == size)
+    return it->second.packages;
+  std::set<int> packages;
+  const juce::String text = odf.loadFileAsString();
+  const int start = text.indexOf("ObjectType=\"RequiredInstallationPackage\"");
+  if (start >= 0) {
+    const int end = text.indexOf(start, "</ObjectList>");
+    const juce::String list = text.substring(start, end < 0 ? text.length() : end);
+    // The full spelling and the compact one (<o><a>id</a>...).
+    for (const juce::String open : {juce::String("<InstallationPackageID>"), juce::String("<o><a>")}) {
+      for (int at = list.indexOf(open); at >= 0; at = list.indexOf(at + 1, open)) {
+        const int id = list.substring(at + open.length()).getIntValue();
+        if (id > 0) packages.insert(id);
+      }
+    }
+  }
+  cache[key] = {modified, size, packages};
+  return packages;
+}
+
 juce::Array<juce::File> MasterpieceProcessor::organVersions(const juce::File& odf) {
   juce::Array<juce::File> out;
   if (!odf.existsAsFile()) return out;
   const juce::File package = packageFolderOf(odf);
-  if (package != juce::File())
+  if (package != juce::File()) {
     package.findChildFiles(out, juce::File::findFiles, true, kDefinitionPatterns);
-  else
+  } else {
     odf.getParentDirectory().findChildFiles(out, juce::File::findFiles, false, kDefinitionPatterns);
+    // A Hauptwerk organs folder keeps every organ's definition in one
+    // OrganDefinitions (#1259): there, a version is a definition of the same
+    // packages, its perspectives or a full and a light one, not every organ.
+    // A definition that names no packages cannot be told apart: all stay.
+    const auto mine = odf.getParentDirectory().getFileName().equalsIgnoreCase("OrganDefinitions")
+                          ? requiredPackagesOf(odf)
+                          : std::set<int>{};
+    if (!mine.empty()) {
+      juce::Array<juce::File> same;
+      for (const auto& f : out) {
+        if (f == odf) {
+          same.add(f);
+          continue;
+        }
+        const auto theirs = requiredPackagesOf(f);
+        if (std::any_of(theirs.begin(), theirs.end(), [&](int p) { return mine.count(p) != 0; })) same.add(f);
+      }
+      out = same;
+    }
+  }
   out.sort();
   return out;
+}
+
+juce::File MasterpieceProcessor::packagedArchiveOf(const juce::File& odf) {
+  const juce::File package = packageFolderOf(odf);
+  if (package == juce::File()) return {};
+  const std::string archive = readArchiveMarker(package.getFullPathName().toStdString());
+  return archive.empty() ? juce::File() : juce::File(juce::String::fromUTF8(archive.c_str()));
 }
 
 void MasterpieceProcessor::rememberDefinition(const juce::File& odf) {
@@ -8393,9 +11647,7 @@ juce::Array<juce::File> MasterpieceProcessor::openPackagedOrgan(const juce::File
   if (!inspected) return fail(why);
   // Named by the archives themselves, so the same packages open the same
   // folder -- and the organ keeps its settings -- however they were reached.
-  const juce::File dir = mp::dataFolder()
-                             .getChildFile("Packaged")
-                             .getChildFile(archive.identity());
+  const juce::File dir = packagedFolderFor(juce::String(archive.identity()));
   const std::string index = dir.getChildFile("archive-index.txt").getFullPathName().toStdString();
   const std::string marked = readArchiveMarker(dir.getFullPathName().toStdString());
   const bool ready = !marked.empty() && archive.loadIndexFor(index);
@@ -8524,14 +11776,29 @@ bool MasterpieceProcessor::setUnloadMessage(const juce::String& hex) {
 juce::String MasterpieceProcessor::unloadMessage() const { return juce::String(midiText(unloadMessage_)); }
 
 void MasterpieceProcessor::sendUnloadMessage() {
-  if (unloadMessage_.empty() || loadedOdf_ == juce::File()) return;
+  // An organ loaded for its console only had no load message: no unload
+  // message either (#764).
+  if (unloadMessage_.empty() || loadedOdf_ == juce::File() || !organReady_.load(std::memory_order_acquire))
+    return;
   // Under the lock: the audio thread sends on the same output.
   const AudioLock audio(*this);
   if (midiOut_ == nullptr && !outgoingProbe) return;
   juce::MidiBuffer out;
   addMessages(out, unloadMessage_);
-  if (midiOut_ != nullptr) midiOut_->sendBlockOfMessagesNow(out);
+  sendOut(out);
   if (outgoingProbe) outgoingProbe(out);
+}
+
+bool MasterpieceProcessor::sendMidiNow(const juce::String& hex) {
+  std::vector<uint8_t> bytes;
+  if (!parseMidiText(hex.toStdString(), bytes) || bytes.empty()) return false;
+  const AudioLock audio(*this);
+  if (midiOut_ == nullptr && !outgoingProbe) return false;
+  juce::MidiBuffer out;
+  addMessages(out, bytes);
+  sendOut(out);
+  if (outgoingProbe) outgoingProbe(out);
+  return true;
 }
 
 bool MasterpieceProcessor::setReadyLampMessages(const juce::String& litHex, const juce::String& darkHex) {
@@ -8621,7 +11888,7 @@ void MasterpieceProcessor::pumpReadyLamp(int numFrames) {
   if (readyLampMessage(lamp, lit == 1, raw)) lampOut_.addEvent(raw.bytes, raw.size, 0);
   addMessages(lampOut_, lit == 1 ? lampLit_ : lampDark_);
   if (lampOut_.isEmpty()) return;
-  if (midiOut_ != nullptr) midiOut_->sendBlockOfMessagesNow(lampOut_);
+  sendOut(lampOut_);
   if (outgoingProbe) outgoingProbe(lampOut_);
 }
 
@@ -8662,8 +11929,17 @@ void MasterpieceProcessor::powerButton(MidiTargetKind kind, bool pressed, bool h
 }
 
 void MasterpieceProcessor::serviceMidiRequests() {
+  // A learn the audio thread has taken goes into the map here, between
+  // blocks. Saved with the map's other changes (saveMidiMapIfDirty).
+  if (takePending_.load(std::memory_order_acquire)) {
+    const AudioLock audio(*this);
+    applyTakenCapture();
+  }
   if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0)
     juce::Logger::writeToLog("midi: quit/power-off button ignored, armed in " + juce::String(left) + " s");
+  if (const int cents = pendingPitchCents_.exchange(0, std::memory_order_acq_rel); cents != 0)
+    setMasterPitchHz(masterPitchHz() * std::pow(2.0, cents / 1200.0));
+  if (pendingPanic_.exchange(false, std::memory_order_acq_rel)) releaseAllKeys();
   if (const int64_t t = pendingTemperament_.exchange(0, std::memory_order_acq_rel); t > 0) {
     const Id target = static_cast<Id>(t - 1);
     if (target == 0) {
@@ -8678,11 +11954,11 @@ void MasterpieceProcessor::serviceMidiRequests() {
   }
   if (const int p = pendingPower_.exchange(0, std::memory_order_acq_rel); p != 0) {
     // Shutting the computer down needs the same permission the control API's
-    // powerOff does (General settings, Remote): a learned button alone is
+    // powerOff does (Settings, Remote control): a learned button alone is
     // not enough. Quitting saves first and is always allowed.
     if (p == 2 && !remote_.allowPowerOff) {
       juce::Logger::writeToLog("midi: power-off button held, refused: shutting the computer down is not "
-                               "allowed (General settings, Remote)");
+                               "allowed (Settings, Remote control)");
       return;
     }
     juce::Logger::writeToLog(p == 2 ? "midi: power-off button held, shutting down"
@@ -8706,13 +11982,6 @@ bool MasterpieceProcessor::stopLoad(int timeoutMs) {
   return true;
 }
 
-void MasterpieceProcessor::loadOrganAsync(const juce::File& odfFile) {
-  // Loading a 19 GB set must not block the message thread. The audio thread is
-  // unaffected either way: it only ever reads the sample store through an
-  // atomic pointer, and an unfinished load simply has no audio for a pipe yet.
-  juce::Thread::launch([this, odfFile] { loadOrgan(odfFile); });
-}
-
 // ------------------------------------------------------- the MIDI window
 
 void MasterpieceProcessor::sendKey(Id keyboard, int midiNote, int velocity, bool on) {
@@ -8720,7 +11989,7 @@ void MasterpieceProcessor::sendKey(Id keyboard, int midiNote, int velocity, bool
   for (const auto& s : midiMap_.sends())
     if (s.targetKind == MidiTargetKind::Keyboard && s.targetId == keyboard &&
         MidiMap::keyMessage(s, midiNote, velocity, on, raw))
-      outgoing_.addEvent(raw.bytes, raw.size, 0);
+      if (auto* into = sendBuffer(s.device)) into->addEvent(raw.bytes, raw.size, 0);
 }
 
 bool MasterpieceProcessor::saveTakeForSequencer(const juce::File& file, bool markers) const {
@@ -8791,7 +12060,7 @@ bool MasterpieceProcessor::saveTakeForSequencer(const juce::File& file, bool mar
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
               text << ", " << nameOf(b.targetId)
-                   << (b.trigger == MidiTrigger::Toggle          ? ""
+                   << (b.trigger == MidiTrigger::Toggle || b.trigger == MidiTrigger::ToggleBoth ? ""
                        : b.trigger == MidiTrigger::DisengageOnly ? " off"
                                                                  : " on");
           auto marker = juce::MidiMessage::textMetaEvent(6, text);
@@ -8948,25 +12217,145 @@ juce::File MasterpieceProcessor::pressRecorderButton(bool record, const juce::Fi
   return saved;
 }
 
+juce::File MasterpieceProcessor::startAudioRecording() {
+  if (audioRecorder_.isRecording()) return audioRecorder_.file();
+  const juce::String organ = juce::File::createLegalFileName(
+      model_.organName.empty() ? juce::String("Masterpiece") : juce::String::fromUTF8(model_.organName.c_str()));
+  const juce::File folder = audioRecordingFolder();
+  folder.createDirectory();
+  const juce::File file =
+      folder.getChildFile(organ + " " + juce::Time::getCurrentTime().formatted("%Y-%m-%d %H-%M-%S") + ".wav")
+          .getNonexistentSibling();
+  // The device's rate, not the organ's: this is what is leaving.
+  if (!audioRecorder_.start(file, getSampleRate(), getTotalNumOutputChannels())) {
+    juce::Logger::writeToLog("recorder: could not write an audio recording in " + folder.getFullPathName());
+    return {};
+  }
+  juce::Logger::writeToLog("recorder: recording audio to " + file.getFullPathName());
+  return file;
+}
+
 // A console's lamps after a load: the lamps of the organ before stayed as
 // they were, and a stop the new organ starts with drawn was never lit, since
 // a lamp was sent only when its switch moved (#565). Every lamp is sent once,
 // as the new organ stands: the explicit sends start over, and with stop
 // changes sent on the output, each stop learned on a note or a controller.
+void MasterpieceProcessor::advanceLayerLevels(int numFrames) {
+  if (layerLevelControls_.empty()) {
+    voices_.setLayerLevels(nullptr, 0);
+    return;
+  }
+  // As fast as the live levels follow their faders: a slider swept end to
+  // end, or a tremulant's crossfade, settles in a tenth of a second in small
+  // steps a block.
+  constexpr double kSmoothSeconds = 0.03;
+  const float step = layerLevelsSettled_ && sampleRate_ > 0.0
+                         ? 1.0f - static_cast<float>(std::exp(-numFrames / (kSmoothSeconds * sampleRate_)))
+                         : 1.0f;
+  for (size_t i = 0; i < layerLevelControls_.size(); ++i) {
+    const auto target = static_cast<float>(controls_.normalised(layerLevelControls_[i]));
+    float g = layerLevelGains_[i] + (target - layerLevelGains_[i]) * step;
+    if (std::fabs(target - g) < 1.0e-4f) g = target;
+    layerLevelGains_[i] = g;
+  }
+  layerLevelsSettled_ = true;
+  voices_.setLayerLevels(layerLevelGains_.data(), static_cast<int>(layerLevelGains_.size()));
+}
+
+void MasterpieceProcessor::advancePitchControls() {
+  // simpleWavOnly plays every pipe at its plain pitch, detune included.
+  if (pitchControlIds_.empty() || graph_.engineSwitch.simpleWavOnly) {
+    voices_.setPitchControls(nullptr, 0);
+    return;
+  }
+  for (size_t i = 0; i < pitchControlIds_.size(); ++i)
+    pitchControlValues_[i] = controls_.value(pitchControlIds_[i]);
+  voices_.setPitchControls(pitchControlValues_.data(), static_cast<int>(pitchControlValues_.size()));
+}
+
+void MasterpieceProcessor::followPitchControl(const Pipe& pipe, const PipeLayer& layer,
+                                              VoiceStart& vs) const {
+  if (layer.pitchControlId == 0 || graph_.engineSwitch.simpleWavOnly) return;
+  const auto it = pitchControlIndex_.find(layer.pitchControlId);
+  if (it == pitchControlIndex_.end()) return;
+  // The pitch the pipe starts at, its control included, and the pitch it
+  // would have with the control at the centre: detunedTargetHz() moves the
+  // second by the sensitivity for each step, never below half of it.
+  const bool originalPitch =
+      graph_.engineSwitch.playAtOriginalOrganPitch && pipe.originalOrganPitchHz > 0.0;
+  const double startHz = pipeTargetHzFor(pipe, layer, originalPitch);
+  if (startHz <= 0.0) return;
+  const int from = detuneControlValue(layer);
+  const double centreHz = startHz - (from - detuneCentre(layer)) * layer.pitchSensitivityHzPerUnit;
+  vs.pitchIndex = it->second;
+  vs.pitchFrom = from;
+  vs.pitchPerUnit = layer.pitchSensitivityHzPerUnit / startHz;
+  vs.pitchFloor = centreHz > 0.0 ? 0.5 * centreHz / startHz : 0.5;
+}
+
+float MasterpieceProcessor::voicingGainOf(Id rankId, Id pipeId) const {
+  if (!graph_.engineSwitch.enableVoicing || voicing_.live().empty()) return 1.0f;
+  const float db = voicing_.live().effective(rankId, pipeId).gainDb;
+  return db == 0.0f ? 1.0f : juce::Decibels::decibelsToGain(db, -100.0f);
+}
+
+void MasterpieceProcessor::retargetVoicing(int numFrames) {
+  if (!voicingChanged_.exchange(false, std::memory_order_acq_rel)) return;
+  // The same pace as the levels: a slider dragged, or a step of half a
+  // decibel, is a short fade on the pipe sounding.
+  constexpr double kSmoothSeconds = 0.03;
+  const float step = sampleRate_ > 0.0
+                         ? 1.0f - static_cast<float>(std::exp(-numFrames / (kSmoothSeconds * sampleRate_)))
+                         : 1.0f;
+  voices_.retargetVoicing(step, [this](Id pipeId) {
+    const auto r = rankOfPipe_.find(pipeId);
+    return r == rankOfPipe_.end() ? 1.0f : voicingGainOf(r->second, pipeId);
+  });
+}
+
 void MasterpieceProcessor::sendLampsAfterLoad() {
   // The explicit sends start over: the system exclusive ones went at the top
-  // of this block, and the others go in emitSends() after the lamps.
+  // of this block, and the others go in emitSends() after the lamps. The
+  // combination buttons' lamps start over too, in emitPistonLamps().
+  pistonLamps_.clear();
+  split_.resendLamps();
   if (!midiFeedback_ || (midiOut_ == nullptr && !outgoingProbe)) return;
   for (const auto& b : midiMap_.bindings()) {
     if (b.targetKind != MidiTargetKind::Switch || midiMap_.hasSends(MidiTargetKind::Switch, b.targetId)) continue;
-    const bool on = switches_.engaged(b.targetId);
-    const int ch = b.source.channel > 0 ? b.source.channel : 1;
-    if (b.source.kind == MidiSourceKind::Note)
-      outgoing_.addEvent(on ? juce::MidiMessage::noteOn(ch, b.source.number, 1.0f)
-                            : juce::MidiMessage::noteOff(ch, b.source.number),
-                         0);
-    else if (b.source.kind == MidiSourceKind::ControlChange)
-      outgoing_.addEvent(juce::MidiMessage::controllerEvent(ch, b.source.number, on ? 127 : 0), 0);
+    addEcho(echoBuffer(b.source.deviceId), b.source, switches_.engaged(b.targetId));
+  }
+}
+
+void MasterpieceProcessor::addEcho(juce::MidiBuffer& echo, const MidiSource& source, bool lit) const {
+  const int ch = source.channel > 0 ? source.channel : 1;
+  const int on = midiFeedbackOn_.load(std::memory_order_relaxed);
+  const int off = midiFeedbackOff_.load(std::memory_order_relaxed);
+  if (source.kind == MidiSourceKind::Note) {
+    if (lit) echo.addEvent(juce::MidiMessage::noteOn(ch, source.number, static_cast<juce::uint8>(on)), 0);
+    else if (off < 0) echo.addEvent(juce::MidiMessage::noteOff(ch, source.number), 0);
+    else echo.addEvent(juce::MidiMessage::noteOn(ch, source.number, static_cast<juce::uint8>(off)), 0);
+  } else if (source.kind == MidiSourceKind::ControlChange) {
+    echo.addEvent(juce::MidiMessage::controllerEvent(ch, source.number, lit ? on : std::max(0, off)), 0);
+  }
+}
+
+void MasterpieceProcessor::setMidiFeedbackValues(int lit, int dark) {
+  lit = juce::jlimit(1, 127, lit);
+  dark = juce::jlimit(-1, 127, dark);
+  if (lit == midiFeedbackOn_.load() && dark == midiFeedbackOff_.load()) return;
+  midiFeedbackOn_.store(lit);
+  midiFeedbackOff_.store(dark);
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::holdEchoOf(const MidiSource& source) {
+  const auto& sends = midiMap_.sends();
+  if (sentValues_.size() != sends.size()) return;
+  for (size_t i = 0; i < sends.size(); ++i) {
+    const MidiSend& s = sends[i];
+    if (s.targetKind == MidiTargetKind::Switch && s.kind == source.kind && s.number == source.number &&
+        s.channel == source.channel)
+      sentValues_[i] = switches_.engaged(s.targetId) ? 1 : 0;
   }
 }
 
@@ -8976,7 +12365,6 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
   // Sized to the list; a list that changed shape starts over, which sends
   // every lamp's current state -- what a console needs when it is set up.
   if (sentValues_.size() != sends.size()) sentValues_.assign(sends.size(), -1);
-  RawMidi raw;
   for (size_t i = 0; i < sends.size(); ++i) {
     const MidiSend& s = sends[i];
     if (sysExOnly && s.kind != MidiSourceKind::SysEx) continue;
@@ -8990,38 +12378,290 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
       now = recorder_.isPlaying() ? 1 : 0;
     else if (s.targetKind == MidiTargetKind::ContinuousControl)
       now = controls_.value(s.targetId);
-    else
+    else if (s.targetKind == MidiTargetKind::MasterVolume)
+      now = masterVolumeForMidi();
+    else if (const int lamp = pistonLamp(s.targetKind, s.targetId); lamp >= 0)
+      now = lamp;
+    // A button with nothing to show, brought over from GrandOrgue's panel
+    // (#1012): its lamp sent dark, once, as GrandOrgue sends it.
+    else if (s.targetKind != MidiTargetKind::ConsoleDisplay && MidiMap::isConsoleTarget(s.targetKind))
+      now = 0;
+    else if (s.targetKind != MidiTargetKind::ConsoleDisplay)
       continue;
-    if (now == sentValues_[i]) continue;
-    sentValues_[i] = now;
-    if (s.kind == MidiSourceKind::SysEx) {
-      // A whole message of its own for each state; a control has none.
-      if (s.targetKind == MidiTargetKind::ContinuousControl) continue;
-      addMessages(outgoing_, now != 0 ? s.sysExOn : s.sysExOff);
-      continue;
+    // A display showing the object's name is written once, as the console
+    // starts over; one showing the program's state, whenever its text changes.
+    std::string text;
+    if (s.targetKind == MidiTargetKind::ConsoleDisplay) {
+      text = consoleText(static_cast<int>(s.targetId));
+      now = static_cast<int>(std::hash<std::string>{}(text) & 0x3fffffffu);
+    } else if (s.display != MidiDisplay::None && !s.showsValue()) {
+      now = 0;
     }
-    const bool made = s.targetKind != MidiTargetKind::ContinuousControl
-                          ? MidiMap::switchMessage(s, now != 0, raw)
-                          : MidiMap::controlMessage(s, now, raw);
-    if (made) outgoing_.addEvent(raw.bytes, raw.size, 0);
+    if (now == sentValues_[i]) continue;
+    const bool quiet = sentValues_[i] == kTakeStateQuietly;
+    sentValues_[i] = now;
+    if (quiet) continue;
+    // To the output it names, or to every one (#1001).
+    juce::MidiBuffer* into = sendBuffer(s.device);
+    if (into == nullptr) continue;
+    if (s.targetKind == MidiTargetKind::ConsoleDisplay || s.display != MidiDisplay::None) {
+      if (s.targetKind != MidiTargetKind::ConsoleDisplay)
+        text = MidiMap::displayText(s, displayNameOf(s.targetKind, s.targetId), now);
+      // A send that writes part of a display shares its line with the
+      // others that write there: its part changes, and the whole line goes.
+      if (s.placed()) {
+        auto& line = displayLines_[{static_cast<int>(s.display), s.number, s.device}];
+        text = MidiMap::placeOnLine(s, text, line);
+      }
+      addMessages(*into, MidiMap::displayBytes(s, text));
+    } else
+      addMessages(*into, MidiMap::sendBytes(s, now));
   }
 }
 
-void MasterpieceProcessor::setObjectBindings(MidiTargetKind kind, Id id,
-                                             const std::vector<MidiBinding>& rows) {
+std::string MasterpieceProcessor::displayNameOf(MidiTargetKind kind, Id id) const {
+  if (kind == MidiTargetKind::Switch) {
+    // The stop a switch works reads better than the switch's own name.
+    for (const auto& [stopId, stop] : model_.stops)
+      if (stop.controllingSwitchId == id && !stop.name.empty()) return stop.name;
+    if (const auto it = model_.switches.find(id); it != model_.switches.end()) return it->second.name;
+  } else if (kind == MidiTargetKind::ContinuousControl) {
+    if (const auto it = model_.continuousControls.find(id); it != model_.continuousControls.end())
+      return it->second.name;
+  }
+  return {};
+}
+
+void MasterpieceProcessor::sendMidiNow(const std::vector<uint8_t>& bytes, const std::string& device) {
+  if (!device.empty()) {
+    const AudioLock audio(*this);
+    if (auto* into = sendBuffer(device)) {
+      addMessages(*into, bytes);
+      sendPortBuffers();
+    }
+    return;
+  }
+  for (size_t at = 0; at < bytes.size();) {
+    const size_t n = midiMessageLength(bytes, at);
+    if (n == 0) break;
+    sendSysexOut(std::vector<uint8_t>(bytes.begin() + static_cast<long>(at),
+                                      bytes.begin() + static_cast<long>(at + n)));
+    at += n;
+  }
+}
+
+void MasterpieceProcessor::setMasterVolumeFromMidi(int value) {
+  const int v = juce::jlimit(0, 127, value);
+  const float gain = v == 0 ? 0.0f : juce::Decibels::decibelsToGain(-40.0f * (1.0f - static_cast<float>(v) / 127.0f));
+  if (auto* p = apvts_.getParameter("masterGain")) {
+    p->setValueNotifyingHost(p->convertTo0to1(gain));
+    markMasterGainDirty();
+  }
+}
+
+int MasterpieceProcessor::masterVolumeForMidi() const {
+  const auto* p = apvts_.getRawParameterValue("masterGain");
+  const float gain = p != nullptr ? p->load(std::memory_order_relaxed) : 1.0f;
+  if (gain <= 0.0f) return 0;
+  const float db = juce::Decibels::gainToDecibels(gain, -1000.0f);
+  return juce::jlimit(0, 127, juce::roundToInt(127.0f * (1.0f + db / 40.0f)));
+}
+
+std::string MasterpieceProcessor::consoleText(int which) const {
+  switch (which) {
+    case kTextOrganName: return model_.organName;
+    case kTextTemperament: {
+      const std::string t = temperamentName();
+      return t.empty() ? std::string("Organ's own") : t;
+    }
+    case kTextPitch: return juce::String(masterPitchHz(), 1).toStdString() + " Hz";
+    case kTextTranspose: {
+      const int t = transpose();
+      return t > 0 ? "+" + std::to_string(t) : std::to_string(t);
+    }
+    case kTextFrame: {
+      char b[8];
+      std::snprintf(b, sizeof b, "%03d", player_.frame());
+      return b;
+    }
+    case kTextMetronomeTempo: return std::to_string(juce::roundToInt(metronome_.tempo()));
+    case kTextMetronomeBeats: return std::to_string(metronome_.beatsPerBar());
+    default: return {};
+  }
+}
+
+int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
+  switch (kind) {
+    case MidiTargetKind::PlayerGeneral: return player_.litGeneral() == static_cast<int>(id) ? 1 : 0;
+    case MidiTargetKind::PlayerDivisional:
+      return player_.litDivisional(playerDivisionalDivision(id)) == playerDivisionalPiston(id) ? 1 : 0;
+    case MidiTargetKind::Setter: return captureMode() ? 1 : 0;
+    case MidiTargetKind::PlayerGeneralCancel: return cancelLampSamples_.load(std::memory_order_relaxed) > 0 ? 1 : 0;
+    case MidiTargetKind::PedalCombinationsCoupled: return pedalCoupled_.load() ? 1 : 0;
+    case MidiTargetKind::MetronomeOn: return metronome_.enabled() ? 1 : 0;
+    // The digit that ends the number of the frame shown (#1172); none before
+    // the sequencer has been at a frame.
+    case MidiTargetKind::StepperDigit: {
+      const int frame = player_.frame();
+      return frame >= 1 && PlayerCombinations::shownNumber(frame) % 10 == static_cast<int>(id) ? 1 : 0;
+    }
+    default: return -1;
+  }
+}
+
+void MasterpieceProcessor::emitPistonLamps() {
+  if (!midiFeedback_ || (midiOut_ == nullptr && !outgoingProbe)) return;
+  const auto& bindings = midiMap_.bindings();
+  if (pistonLamps_.size() != bindings.size()) pistonLamps_.assign(bindings.size(), -1);
+  for (size_t i = 0; i < bindings.size(); ++i) {
+    const auto& b = bindings[i];
+    const int lit = pistonLamp(b.targetKind, b.targetId);
+    if (lit < 0 || lit == pistonLamps_[i]) continue;
+    pistonLamps_[i] = lit;
+    // A button with sends of its own is lit by those, in emitSends().
+    if (midiMap_.hasSends(b.targetKind, b.targetId)) continue;
+    addEcho(echoBuffer(b.source.deviceId), b.source, lit != 0);
+  }
+}
+
+std::vector<MidiBinding> MasterpieceProcessor::setObjectBindings(MidiTargetKind kind, Id id,
+                                                                 const std::vector<MidiBinding>& rows) {
+  std::vector<MidiBinding> displaced;
   {
     const AudioLock lock(*this);
+    const std::vector<MidiBinding> before = midiMap_.bindings();
     midiMap_.setBindingsFor(kind, id, rows);
+    pistonLamps_.clear();
+    const auto& after = midiMap_.bindings();
+    for (const auto& b : before) {
+      if (b.targetKind == kind && b.targetId == id) continue;
+      const bool kept = std::any_of(after.begin(), after.end(), [&](const MidiBinding& a) {
+        return a.source == b.source && a.targetKind == b.targetKind && a.targetId == b.targetId;
+      });
+      if (!kept) displaced.push_back(b);
+    }
+  }
+  saveMidiMap();
+  return displaced;
+}
+
+void MasterpieceProcessor::applyGrandOrgueSettings(const GrandOrgueSettings& s, GrandOrgueSettingsReport& report) {
+  // ---- registrations: the organ's pistons, and the setter's memory in the
+  // player's own. A player piston holds every element: what the file does not
+  // name is stored as retired.
+  const auto readerFor = [this](const GrandOrgueRegistration& reg) {
+    std::unordered_map<Id, bool> drawn;
+    for (const auto& [sw, on] : reg.switches) drawn[sw] = on;
+    return [this, drawn = std::move(drawn)](const PlayerCombinations::Element& e) {
+      Id sw = e.id;
+      if (e.kind == PlayerCombinations::ElementKind::Stop) {
+        const auto it = model_.stops.find(e.id);
+        sw = it == model_.stops.end() ? 0 : it->second.controllingSwitchId;
+      }
+      const auto f = drawn.find(sw);
+      return f != drawn.end() && f->second;
+    };
+  };
+  bool registrations = false;
+  {
+    const AudioLock audio(*this);
+    for (const auto& [piston, reg] : s.organPistons) {
+      const Id combo = combinations_.combinationForSwitch(piston);
+      registrations |= combo != 0 && combinations_.store(combo, reg.switches);
+    }
+    for (const auto& [n, reg] : s.generals) registrations |= player_.storeGeneral(n, readerFor(reg));
+    for (const auto& [n, reg] : s.frames) registrations |= player_.storeFrame(n, readerFor(reg));
+    for (const auto& [n, reg] : s.crescendo) registrations |= player_.storeCrescendo(n, readerFor(reg));
+    for (const auto& [key, reg] : s.divisionals)
+      registrations |= player_.storeDivisional(key.first, key.second, readerFor(reg));
+  }
+  if (registrations) combinationsDirty_.store(true, std::memory_order_release);
+
+  // ---- voicing: each rank the file holds takes its level, tuning and
+  // shelves; its pan and width stay. Its pipes start again from the rank.
+  if (!s.ranks.empty() || !s.pipes.empty()) {
+    auto& live = voicing_.live();
+    const auto take = [](PipeVoicing v, const GrandOrgueVoice& g) {
+      v.gainDb = static_cast<float>(g.gainDb);
+      v.tuningCents = static_cast<float>(g.tuningCents);
+      v.brightnessDb = static_cast<float>(g.brightnessDb);
+      v.bassDb = static_cast<float>(g.bassDb);
+      return v;
+    };
+    for (const auto& [rankId, g] : s.ranks) {
+      live.setRank(rankId, take(live.rank(rankId), g));
+      const auto it = model_.ranks.find(rankId);
+      if (it == model_.ranks.end()) continue;
+      for (const auto& pipe : it->second.pipes) {
+        const auto own = s.pipes.find(pipe.pipeId);
+        live.setPipe(pipe.pipeId, take(live.pipe(pipe.pipeId), own != s.pipes.end() ? own->second : GrandOrgueVoice{}));
+      }
+    }
+    for (const auto& [pipeId, g] : s.pipes)
+      live.setPipe(pipeId, take(live.pipe(pipeId), g));
+    applyVoicingEq();
+  }
+
+  // ---- routing: a rank's audio group to the output of the same name.
+  {
+    std::vector<std::pair<Id, std::variant<BusId, int>>> routes;
+    std::set<std::string> missing;
+    for (const auto& [rankId, group] : s.audioGroups) {
+      const juce::String wanted = juce::String::fromUTF8(group.c_str()).trim();
+      const MixerBus* found = nullptr;
+      for (const auto& b : mixer_.buses)
+        if (juce::String::fromUTF8(b.name.c_str()).trim().equalsIgnoreCase(wanted)) found = &b;
+      if (found != nullptr) routes.emplace_back(rankId, found->id);
+      else missing.insert(group);
+    }
+    if (!routes.empty()) setRankRoutes(routes);
+    report.routedRanks = static_cast<int>(routes.size());
+    report.groupsWithoutOutput.assign(missing.begin(), missing.end());
+  }
+
+  // ---- the organ.
+  if (!s.temperament.empty())
+    if (const auto t = temperamentFromGrandOrgue(s.temperament))
+      report.temperamentTaken = setTemperament(*t);
+  if (s.volumeChangeDb)
+    if (auto* p = apvts_.getParameter("masterGain"))
+      p->setValueNotifyingHost(p->convertTo0to1(juce::Decibels::decibelsToGain(static_cast<float>(*s.volumeChangeDb))));
+  for (const auto& [control, value] : s.swells) setControlValue(control, value);
+  for (const auto& [sw, on] : s.drawn) setSwitchEngaged(sw, on);
+  if (s.metronomeBpm) metronome_.setTempo(juce::jlimit(20.0, 300.0, static_cast<double>(*s.metronomeBpm)));
+  if (s.metronomeBeats) metronome_.setBeatsPerBar(juce::jlimit(0, 12, *s.metronomeBeats));
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::addBindingsFrom(const MidiMap& other, const std::vector<MidiBinding>& rows) {
+  if (rows.empty()) return;
+  {
+    const AudioLock lock(*this);
+    for (const auto& b : rows) midiMap_.bindFrom(other, b);
+    pistonLamps_.clear();
   }
   saveMidiMap();
 }
 
 void MasterpieceProcessor::setObjectSends(MidiTargetKind kind, Id id,
-                                          const std::vector<MidiSend>& rows) {
+                                          const std::vector<MidiSend>& rows, bool quietNew) {
   {
     const AudioLock lock(*this);
+    const std::vector<MidiSend> before = midiMap_.sends();
+    const std::vector<int> sentBefore = sentValues_;
     midiMap_.setSendsFor(kind, id, rows);
-    sentValues_.clear();
+    const auto& after = midiMap_.sends();
+    // Each row keeps what it last sent, matched by its whole message; a row
+    // with no match is new or changed.
+    sentValues_.assign(after.size(), quietNew ? kTakeStateQuietly : -1);
+    std::vector<bool> used(before.size(), false);
+    for (size_t i = 0; i < after.size(); ++i)
+      for (size_t j = 0; j < before.size(); ++j)
+        if (!used[j] && before[j] == after[i]) {
+          used[j] = true;
+          sentValues_[i] = j < sentBefore.size() ? sentBefore[j] : -1;
+          break;
+        }
   }
   saveMidiMap();
 }
@@ -9031,6 +12671,18 @@ void MasterpieceProcessor::setObjectShortcuts(MidiTargetKind kind, Id id,
   {
     const AudioLock lock(*this);
     midiMap_.setShortcutsFor(kind, id, rows);
+  }
+  saveMidiMap();
+}
+
+void MasterpieceProcessor::clearObjectMapping(MidiTargetKind kind, Id id) {
+  {
+    const AudioLock lock(*this);
+    midiMap_.unbindTarget(kind, id);
+    midiMap_.setSendsFor(kind, id, {});
+    midiMap_.setShortcutsFor(kind, id, {});
+    pistonLamps_.clear();
+    sentValues_.clear();
   }
   saveMidiMap();
 }
@@ -9051,6 +12703,45 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
     } else if (k.targetKind == MidiTargetKind::ContinuousControl) {
       setContinuousControl(k.targetId,
                            juce::jlimit(0, 127, continuousControlValue(k.targetId) + k.step));
+    } else {
+      // The player's own pistons: the same press their MIDI message makes.
+      switch (k.targetKind) {
+        case MidiTargetKind::PlayerGeneral: pressGeneral(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::PlayerGeneralCancel: pressGeneralCancel(); break;
+        case MidiTargetKind::PlayerDivisional:
+          pressDivisional(playerDivisionalDivision(k.targetId), playerDivisionalPiston(k.targetId));
+          break;
+        case MidiTargetKind::PlayerDivisionalCancel: pressDivisionalCancel(k.targetId); break;
+        case MidiTargetKind::Setter: setCaptureMode(!captureMode()); break;
+        case MidiTargetKind::StepperNext: stepperNext(); break;
+        case MidiTargetKind::StepperPrev: stepperPrev(); break;
+        case MidiTargetKind::StepperFirst: stepperFirst(); break;
+        case MidiTargetKind::StepperLast: stepperLast(); break;
+        case MidiTargetKind::StepperForward10: stepperJump(10); break;
+        case MidiTargetKind::StepperBack10: stepperJump(-10); break;
+        case MidiTargetKind::StepperDigit: stepperDigit(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::StepperCurrent: stepperGoto(std::max(player_.frame(), 1)); break;
+        case MidiTargetKind::TransposeUp: setTranspose(juce::jlimit(-12, 12, transpose() + 1)); break;
+        case MidiTargetKind::TransposeDown: setTranspose(juce::jlimit(-12, 12, transpose() - 1)); break;
+        case MidiTargetKind::TemperamentNext: stepTemperament(1); break;
+        case MidiTargetKind::TemperamentPrev: stepTemperament(-1); break;
+        // GrandOrgue's panel (#1012).
+        case MidiTargetKind::MasterVolume: setMasterVolumeFromMidi(masterVolumeForMidi() + k.step); break;
+        case MidiTargetKind::MetronomeOn: metronome_.setEnabled(!metronome_.enabled()); break;
+        case MidiTargetKind::MetronomeTempo:
+          metronome_.setTempo(metronome_.tempo() + static_cast<double>(k.targetId));
+          globalDirty_.store(true, std::memory_order_release);
+          break;
+        case MidiTargetKind::MetronomeBeats:
+          metronome_.setBeatsPerBar(juce::jlimit(0, 16, metronome_.beatsPerBar() + static_cast<int>(k.targetId)));
+          globalDirty_.store(true, std::memory_order_release);
+          break;
+        case MidiTargetKind::PitchStep:
+          setMasterPitchHz(masterPitchHz() * std::pow(2.0, static_cast<double>(k.targetId) / 1200.0));
+          break;
+        case MidiTargetKind::Panic: releaseAllKeys(); break;
+        default: break;
+      }
     }
   }
   return !hits.empty();

@@ -50,6 +50,9 @@ void TremulantLfo::prepare(const juce::dsp::ProcessSpec& spec) {
   depthEnv_.setCurrentAndTargetValue(0.0f);
   lastStartPercent_ = lastStopPercent_ = -1.0;
   lastEngaged_ = false;
+  walksStarted_ = false;
+  rateMul_ = 1.0;
+  depthMul_ = 1.0f;
   sineTable(); // build the shared table off the audio thread
 }
 
@@ -61,6 +64,18 @@ void TremulantLfo::snapTo(const Tremulant& t, bool engaged) {
   rateHz_.setCurrentAndTargetValue(engaged ? t.engagedHz : t.disengagedHz);
   depthEnv_.setCurrentAndTargetValue(engaged ? 1.0f : 0.0f);
   lastEngaged_ = engaged;
+}
+
+void TremulantLfo::drift(const Tremulant& t, int numFrames) {
+  if (!walksStarted_) {
+    const auto id = static_cast<uint64_t>(t.tremulantId);
+    rateWalk_.start(t.rateRandom, id * 2u);
+    depthWalk_.start(t.depthRandom, id * 2u + 1u);
+    walksStarted_ = true;
+  }
+  const double dt = static_cast<double>(std::max(0, numFrames)) / sampleRate_;
+  rateMul_ = rateWalk_.step(dt);
+  depthMul_ = static_cast<float>(depthWalk_.step(dt));
 }
 
 float TremulantLfo::nextSample(const Tremulant& t, bool engaged,
@@ -82,15 +97,13 @@ float TremulantLfo::nextSample(const Tremulant& t, bool engaged,
 
   // A rate of zero or a nonsense rate from a malformed ODF must not spin the
   // phase accumulator out of range; clamp to something an organ can produce.
-  const double hz = std::clamp(rateHz_.getNextValue(), 0.0, 40.0);
+  const double hz = std::clamp(rateHz_.getNextValue() * rateMul_, 0.0, 40.0);
   const float depth = std::clamp(depthEnv_.getNextValue(), 0.0f, 1.0f);
 
   phase_ += kTwoPi * hz / sampleRate_;
   if (phase_ >= kTwoPi) phase_ -= kTwoPi * std::floor(phase_ / kTwoPi);
 
-  // M3: when t.hasWaveform, read the sampled TremulantWaveform (t.waveformId)
-  // here instead of the sine table.
-  return depth * sineTable()(static_cast<float>(phase_));
+  return depth * depthMul_ * sineTable()(static_cast<float>(phase_));
 }
 
 // ----------------------------------------------------------- enclosure
@@ -151,9 +164,16 @@ void EnclosureFilter::updateFor(const Enclosure& e) {
   cutoffHz_ = std::clamp(std::exp2(octaves), 20.0, sampleRate_ * 0.45);
 
   // Gain interpolates linearly in dB — that is how the attenuations are
-  // specified, and it is what the ear tracks.
-  const double db = e.closedAttnDb + s * (e.openAttnDb - e.closedAttnDb);
-  gain_.setTargetValue(juce::Decibels::decibelsToGain(static_cast<float>(db), -100.0f));
+  // specified, and it is what the ear tracks. A GrandOrgue box interpolates
+  // its amplitude instead, and its sets are voiced to that (#774).
+  if (e.linearAmplitude) {
+    const double closed = juce::Decibels::decibelsToGain(e.closedAttnDb, -100.0);
+    const double open = juce::Decibels::decibelsToGain(e.openAttnDb, -100.0);
+    gain_.setTargetValue(static_cast<float>(closed + s * (open - closed)));
+  } else {
+    const double db = e.closedAttnDb + s * (e.openAttnDb - e.closedAttnDb);
+    gain_.setTargetValue(juce::Decibels::decibelsToGain(static_cast<float>(db), -100.0f));
+  }
 
   // The shelf's depth, from the set's own figure, shallower as the shades
   // open and gone when open: the shape the format describes, and an open box

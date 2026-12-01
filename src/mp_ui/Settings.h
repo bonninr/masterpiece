@@ -8,10 +8,12 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "MixerStrip.h"
 
 #include <array>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -78,6 +80,7 @@ public:
 private:
   void timerCallback() override;
   void pushSwitches();
+  void enableSwitches();
   // Apply one of the quality presets to the memory settings at once.
   void applyProfile(int id);
   // The performance presets: the engine, the threads and the polyphony.
@@ -112,14 +115,20 @@ private:
   double openReleaseBuffer_ = 0.0;
   bool openMono_ = false;
   bool openCompress_ = false;
+  mp::SplitRiceLevel openLevel_ = mp::SplitRiceLevel::Medium;
   // Whether the program couplers are offered. Off by default.
   bool openProgramCouplers_ = false;
   juce::ToggleButton programCouplers_{TRANS("Extra couplers")};
+  // A GrandOrgue set's tremulant pitch and swell filter (#833), shown for
+  // a GrandOrgue set only.
+  bool openGoTremulantPitch_ = false, openGoSwellFilter_ = false;
+  juce::ToggleButton goTremulantPitch_{TRANS("Tremulant pitch")};
+  juce::ToggleButton goSwellFilter_{TRANS("Swell filter")};
   double openRate_ = 0.0;
   SampleLibrary::ReleaseChoice openReleases_ = SampleLibrary::ReleaseChoice::All;
   int openReleaseMs_ = 0;
   int openSparse_ = 1;
-  SampleLibrary::CacheMode openCache_ = SampleLibrary::CacheMode::Single;
+  SampleLibrary::CacheMode openCache_ = SampleLibrary::CacheMode::PerOrgan;
   // General config rather than per-organ state, but shown here because this
   // is the panel about loading. Reverted like the rest; each change writes
   // the global file at once.
@@ -149,6 +158,7 @@ private:
   juce::uint32 savedUntilMs_ = 0;
   juce::ToggleButton simpleWav_{TRANS("Bypass all effects")};
   juce::ToggleButton wind_{TRANS("Wind model")};
+  juce::ToggleButton bellows_{TRANS("Moving reservoir boards")};
   juce::ToggleButton tremulant_{TRANS("Tremulants")};
   juce::ToggleButton enclosure_{TRANS("Enclosures (swell shades)")};
   juce::ToggleButton voicing_{TRANS("Voicing")};
@@ -165,6 +175,8 @@ private:
   juce::ComboBox releaseLength_;
   juce::Label releaseCutoffLabel_;
   juce::ComboBox releaseCutoff_;
+  juce::Label releaseShortLabel_;
+  juce::ComboBox releaseShort_;
   void showReleaseLength(int ms);
   // How many notes of a rank are loaded.
   juce::Label sparseLabel_;
@@ -183,7 +195,7 @@ private:
   juce::Label cacheDirValue_;
   juce::TextButton cacheDirChoose_{TRANS("Choose...")};
   juce::TextButton cacheDirDefault_{TRANS("Default")};
-  juce::TextButton cacheDelete_{TRANS("Delete the cache")};
+  juce::TextButton cacheDelete_{TRANS("Delete all caches")};
   std::unique_ptr<juce::FileChooser> cacheDirChooser_;
   void showCacheDir();
   juce::Label packageDirLabel_;
@@ -218,7 +230,10 @@ private:
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
   juce::ToggleButton compress_{TRANS("Lossless compression in memory")};
-  // Greys out compression for the resident formats it does not code (#591).
+  // Full or light compression, beside the box.
+  juce::ComboBox compressLevel_;
+  // Greys out compression for the resident formats it does not code (#591),
+  // and the level while compression is off.
   void enableCompress();
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
@@ -226,6 +241,11 @@ private:
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
+  // This organ's own sample cache choice (#1033).
+  juce::Label organCacheLabel_;
+  juce::ComboBox organCache_;
+  juce::TextButton organCacheDelete_{TRANS("Delete this organ's cache")};
+  void showOrganCache();
   juce::Label memLimitLabel_;
   juce::ComboBox memLimit_;
   // Fill the memory-limit choices around the current setting.
@@ -237,13 +257,20 @@ private:
 };
 
 // Room: impulse-response convolution.
-class ReverbPanel : public juce::Component {
+class ReverbPanel : public juce::Component, private juce::Timer {
 public:
   explicit ReverbPanel(MasterpieceProcessor& p);
+  ~ReverbPanel() override;
   void resized() override;
 
 private:
+  // The slider follows a knob learned for it; the MIDI button says while it learns.
+  void timerCallback() override;
+  // What the knob or pedal for the wet level is, and Learn and Clear.
+  void midiMenu();
+
   MasterpieceProcessor& proc_;
+  juce::TextButton midi_{TRANS("MIDI")};
   juce::ToggleButton enabled_{TRANS("Impulse-response reverb")};
   juce::TextButton load_{TRANS("Load impulse response...")};
   juce::TextButton clear_{TRANS("Clear")};
@@ -251,6 +278,25 @@ private:
   juce::Label mixLabel_;
   juce::Slider mix_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   std::unique_ptr<juce::FileChooser> chooser_;
+
+  // The rooms of the output pairs after the first, one row each, shown with
+  // two pairs or more (#1140). The room above plays on the first pair.
+  struct PairRoom {
+    int busId = 0;
+    std::unique_ptr<juce::ToggleButton> on;
+    std::unique_ptr<juce::TextButton> load;
+    std::unique_ptr<juce::Label> name;
+    std::unique_ptr<juce::Slider> mix;
+  };
+  // Rows for the pairs the mixer has now.
+  void buildPairRooms();
+  // Shows a pair's file, or that it has none.
+  void showPairRoom(PairRoom& row);
+  // Chooses a file for a pair and turns its room on.
+  void choosePairRoom(int busId);
+  juce::Label pairsHeading_;
+  std::vector<PairRoom> pairRooms_;
+  int pairsShown_ = -1;
 };
 
 // Practice: metronome.
@@ -265,10 +311,11 @@ private:
 
   MasterpieceProcessor& proc_;
   juce::ToggleButton enabled_{TRANS("Metronome")};
-  juce::Label tempoLabel_, beatsLabel_, levelLabel_;
+  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_;
   juce::Slider tempo_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider beats_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::ComboBox sound_;
   juce::Label beat_;
 };
 
@@ -314,25 +361,33 @@ private:
   // useful together: the MIDI file is the performance and can be replayed
   // through a different registration, the WAV is what it sounded like.
   juce::Label audioHeading_;
-  juce::TextButton audioRecord_{TRANS("Record audio...")};
+  // Starts at once, in a dated file in the recordings folder (#1080).
+  juce::TextButton audioRecord_{TRANS("Record audio")};
   juce::TextButton audioStop_{TRANS("Stop")};
+  juce::TextButton audioFolder_{TRANS("Folder...")};
   juce::Label audioStatus_;
   juce::Label audioNote_;
   std::unique_ptr<juce::FileChooser> audioChooser_;
+  // The last Record could not open its file; shown until the next try.
+  bool audioFailed_ = false;
 };
 
 // MIDI: what the console sends and what comes back, plus the learned mapping.
 class MidiPanel : public juce::Component, private juce::Timer {
 public:
   // Console: the devices, and what the console does on every organ, for
-  // Settings. Organ: this organ's keyboards, for Organ settings.
-  enum class Part { Console, Organ };
+  // Settings. Organ: this organ's keyboards, for Organ settings. Events: what
+  // the console does around playing, its power, lamp, messages and page
+  // turns, for a tab of its own in Settings.
+  enum class Part { Console, Organ, Events };
   MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices, Part part);
   ~MidiPanel() override;
   void resized() override;
   void refresh();
   // The height the panel's rows and note need at its present width.
   int contentHeight() const { return contentHeight_; }
+  // What the Organ part shows for each manual button, as the player reads it.
+  juce::StringArray pistonRows() const;
 
 private:
   void timerCallback() override;
@@ -346,18 +401,21 @@ private:
   int contentHeight_ = 0;
   juce::Label inputsLabel_, outputsLabel_, keyboardsLabel_;
   std::vector<std::unique_ptr<juce::ToggleButton>> inputs_;
-  // One row per playable keyboard: which MIDI channel plays it. This is the
-  // setting that decides whether the manual under your hands sounds the Great
-  // or the Pedal, and no organ can guess it for you.
+  // One row per playable keyboard: what plays it now, in the words of the
+  // manual's own MIDI window, and the button that opens that window -- the
+  // one place a manual's MIDI is set, as in GrandOrgue's list of MIDI objects
+  // (#850). The row is read only, so it never stands for less than the
+  // window holds: a split or a transpose shows here as it is.
+  std::vector<Id> keyboardIds_;
   std::vector<std::unique_ptr<juce::Label>> keyboardLabels_;
-  std::vector<std::unique_ptr<juce::ComboBox>> keyboardChannels_;
-  // Which physical console plays this manual. Two keyboards both sending on
-  // channel 1 is the ordinary case for anyone with more than one plugged in,
-  // and the channel alone cannot separate them.
-  std::vector<std::unique_ptr<juce::ComboBox>> keyboardDevices_;
-  // Everything the two boxes cannot say: key range, transpose, velocity
-  // window, tracker action, short octave, debounce.
+  std::vector<std::unique_ptr<juce::Label>> keyboardSummaries_;
   std::vector<std::unique_ptr<juce::TextButton>> keyboardMore_;
+  // The manual buttons (#90), each in its Controls tab's words.
+  std::vector<std::unique_ptr<juce::Label>> pistonLines_;
+  juce::Label noPistons_;
+  // Fills the rows above from the mapping; true when any text changed
+  // height, so the panel lays out again.
+  bool showManuals();
   // Which manuals share a channel, said out loud. Sharing one is allowed --
   // it is how a single keyboard plays two divisions -- but a player who did
   // it by accident would otherwise hear two divisions and not know why.
@@ -375,14 +433,28 @@ private:
   juce::Label defaultChannelsLabel_;
   std::array<juce::Label, kDefaultRoles> defaultRoleLabels_;
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleChannels_;
+  // The device each one comes from, or any device (#942).
+  std::array<juce::ComboBox, kDefaultRoles> defaultRoleDevices_;
   void showDefaultChannels();
-  juce::ComboBox output_;
+  // The MIDI outputs, a tick box each beside the inputs (#942, #1020): the
+  // connected ports, then ticked ports that are disconnected.
+  std::vector<std::unique_ptr<juce::ToggleButton>> outputs_;
+  juce::Label noOutputs_;
+  void showOutputs();
+  // The x of the outputs' column beside the inputs, or -1 when they go below.
+  static constexpr int kPortColumn = 330;
+  int outputColumnX() const;
   juce::ToggleButton feedback_{TRANS("Send stop changes on the MIDI output")};
+  // The values the echo sends, lit and dark (#1185): a pad grid's colours.
+  juce::Label echoLitLabel_, echoDarkLabel_;
+  juce::ComboBox echoLit_, echoDark_;
+  void pushEchoValues();
+  juce::ToggleButton holdEcho_{TRANS("Send events leave out a console's own message")};
   juce::ToggleButton cancelResets_{
       TRANS("General Cancel also puts the keyboards back on their own manuals")};
   juce::ToggleButton leaveHeld_{TRANS("Stop changes leave the notes already held alone")};
   juce::ToggleButton sustain_{TRANS("Sustain pedal: controller 64 holds the notes let go")};
-  juce::ToggleButton noiseFilter_{TRANS("Noise filter: when learning, a key counts once held a quarter second")};
+  juce::ToggleButton noiseFilter_{TRANS("Debounce: when learning, a key counts once held a quarter second")};
   juce::ToggleButton archive_{TRANS("Archive everything played")};
   juce::ComboBox archiveSilence_, archiveSize_, archiveAge_;
   void applyArchive();
@@ -390,6 +462,11 @@ private:
   // Simple mode leaves them out.
   juce::TextButton saveMap_{TRANS("Save mappings")};
   juce::TextButton clearMap_{TRANS("Clear all mappings")};
+  // A GrandOrgue set's MIDI settings, read from GrandOrgue's own settings file
+  // for it (#865).
+  juce::TextButton fromGrandOrgue_{TRANS("From GrandOrgue...")};
+  std::unique_ptr<juce::FileChooser> grandOrgueChooser_;
+  void importFromGrandOrgue();
   // Pairing a Bluetooth MIDI keyboard, where the system offers it (#680).
   juce::TextButton bluetooth_{TRANS("Bluetooth MIDI...")};
   // Every learn button on the page works as a console control's MIDI menu
@@ -402,15 +479,11 @@ private:
     juce::String tip;  // the button's own tooltip, before what it is mapped to
   };
   std::vector<LearnButton> learnButtons_;
-  Id learnTarget(const LearnButton& l) const;
   void learnMenu(const LearnButton& l);
   void showLearnState();
   // The sequencer pistons have nothing on the console to right-click, because
   // the organ does not declare them — Hauptwerk provides the sequencer and the
   // player maps it. So they get their own learn buttons.
-  juce::Label stepperLabel_;
-  juce::TextButton learnNext_{TRANS("Learn sequencer +")};
-  juce::TextButton learnPrev_{TRANS("Learn sequencer -")};
   // Pistons that switch which manual a keyboard plays (#90).
   juce::TextButton learnManuals_{TRANS("Learn manual buttons...")};
   // Console actions a real console's thumb pistons would do. A player whose
@@ -423,20 +496,15 @@ private:
   juce::TextButton learnStopList_{TRANS("Learn panel")};
   juce::TextButton learnKeyboard_{TRANS("Learn keyboard")};
   juce::TextButton learnCombinations_{TRANS("Learn combinations")};
-  juce::TextButton learnTransposeDown_{TRANS("Learn transpose -")};
-  juce::TextButton learnTransposeUp_{TRANS("Learn transpose +")};
-  juce::TextButton learnTemperamentPrev_{TRANS("Learn temperament -")};
-  juce::TextButton learnTemperamentNext_{TRANS("Learn temperament +")};
-  // One temperament on a button of its own.
-  juce::Label temperamentLabel_;
-  juce::ComboBox temperamentPick_;
-  std::vector<std::string> temperamentNames_;
-  juce::TextButton learnTemperament_{TRANS("Learn this temperament")};
   // A console with no screen: buttons that quit the program or shut the
   // computer down, and a lamp that lights when the organ is ready.
   juce::Label powerHeading_;
   juce::TextButton learnQuit_{TRANS("Learn quit")};
   juce::TextButton learnPowerOff_{TRANS("Learn power off")};
+  // The power-off button needs the Remote control tab's permission (#1101):
+  // said under the buttons while it is off.
+  juce::Label powerOffNeeds_;
+  bool powerOffAllowed() const;
   juce::Label lampLabel_;
   juce::ComboBox lampKind_, lampChannel_, lampNumber_;
   void pushReadyLamp();
@@ -450,6 +518,8 @@ private:
   // And when it unloads: before the next loads, and as the program quits.
   juce::Label unloadMessageLabel_;
   juce::TextEditor unloadMessage_;
+  juce::TextButton sendLoadMessage_, sendUnloadMessage_;
+  void sendNow(juce::TextEditor& field, juce::TextButton& button);
   // Page turns for a score app on a tablet or another program: a piston
   // learned here sends the message chosen beside it on the MIDI output.
   juce::Label scoreHeading_, scoreSendsLabel_;
@@ -459,81 +529,83 @@ private:
   juce::TextEditor scoreForward_, scoreBack_;
   void pushScorePage();
   // The recorder's buttons each start and stop: Record a take, Play the last.
-  juce::Label recorderHeading_;
-  juce::TextButton learnRecord_{TRANS("Learn record or stop")};
-  juce::TextButton learnPlay_{TRANS("Learn play or stop")};
   juce::Label mapStatus_;
 };
 
-// Combination sets: the registration books of the organ loaded. The favourite
-// organs that shared this tab are in Open (OpenWindow.h).
-class FavouritesPanel : public juce::Component {
-public:
-  explicit FavouritesPanel(MasterpieceProcessor& p);
-  void resized() override;
-  void refresh();
-  // Loads an organ the way Open does: its packages, the progress window, the
-  // questions a load can ask. Without it Load started a bare background load
-  // the window never heard of, and nothing seemed to happen (#90).
-  std::function<void(const juce::File&)> onLoad;
-
-private:
-  MasterpieceProcessor& proc_;
-  void refreshSets();
-
-  juce::Label setsHeading_;
-  juce::Label setLabel_;
-  juce::ComboBox setBox_;
-  juce::TextButton setNew_{TRANS("Save as new set...")};
-  juce::TextButton setDelete_{TRANS("Delete set")};
-  juce::Label setStatus_;
-  std::vector<std::string> setNames_;
-  std::unique_ptr<juce::AlertWindow> setPrompt_;
-};
+class VoicingPipeDesk;  // Settings.cpp
 
 // Voicing: the player's own adjustments to a rank or a single pipe, the way a
 // voicer goes round an organ with a knife and a tuning cone. Rank level here;
 // the per-pipe rows are reached by picking a rank and a note.
-class VoicingPanel : public juce::Component {
+class VoicingPanel : public juce::Component, private juce::Timer {
 public:
   explicit VoicingPanel(MasterpieceProcessor& p);
+  ~VoicingPanel() override;
   void resized() override;
+  void visibilityChanged() override;
   void refresh();
 
 private:
-  void pushCurrent();
+  // The values named, as kVoicingLevel etc. (VoicingSelection.h), from the
+  // sliders to every rank or pipe chosen.
+  void pushCurrent(unsigned which);
   void loadCurrentIntoSliders();
+  // What the sliders work (#848): the ranks chosen, by rank, stop, division
+  // or windchest, and the whole of each, one pipe, or one side of the chest.
+  VoicingTarget target() const;
+  void fillChoices();
+  void chooseRank(Id rankId);
   void updateStatus();
+  // The rank or pipe shown, handed to the processor for the MIDI steps and
+  // the test note (#637).
+  void pushTarget();
+  void midiMenu();
+  void timerCallback() override;
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;
-  juce::Label rankLabel_;
-  juce::ComboBox rank_;
+  juce::ComboBox chooseBy_;  // rank, stop, division, windchest
+  juce::ComboBox rank_;      // the rank, stop, division or windchest
+  std::vector<std::vector<Id>> choiceRanks_;  // the ranks of each item in rank_
+  // Off, the keys played with the test note leave the pipe chosen where it
+  // is, so its neighbours can be heard beside it.
+  juce::ToggleButton keysChoose_{TRANS("Keys choose the note")};
+  // A key plays this rank alone, the next key stops it.
+  juce::ToggleButton testNote_{TRANS("Test note")};
+  juce::TextButton midi_{TRANS("MIDI")};
+  uint32_t shownSteps_ = 0;
+  uint32_t shownKeys_ = 0;  // the processor's key count, as last followed
   juce::Label scopeLabel_;
-  juce::ComboBox scope_;   // the whole rank, or one note of it
+  juce::ComboBox scope_;   // the whole rank, one note of it, or one side of the chest
   juce::Label noteLabel_;
   juce::Slider note_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
+  // Every pipe of the rank at once, in a window of its own (#849).
+  // Every fader stands upright at a fixed size, so a wide window keeps them
+  // together as on a desk (#1188).
   juce::Label gainLabel_, tuneLabel_;
-  juce::Slider gain_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider tune_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::Slider gain_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  juce::Slider tune_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   // The rank's EQ (RankEq.h): a high shelf and a low shelf, heard at once.
   juce::Label brightLabel_, bassLabel_;
-  juce::Slider bright_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider bass_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  // A division's EQ, which its ranks hear added to their own.
-  juce::Label divisionLabel_, divBrightLabel_, divBassLabel_;
-  juce::ComboBox division_;
-  juce::Slider divBright_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider divBass_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  // Where the rank and the division stand: pan and stereo width, heard at once.
-  juce::Label panLabel_, widthLabel_, divPanLabel_, divWidthLabel_;
-  juce::Slider pan_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider width_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider divPan_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Slider divWidth_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  std::vector<Id> divisionIds_;
-  void loadDivision();
-  void pushDivision();
+  juce::Slider bright_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  juce::Slider bass_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  // Where the rank stands: pan and stereo width, heard at once. A division's
+  // EQ, pan and width are on the mixer (#1188).
+  juce::Label panLabel_, widthLabel_;
+  juce::Slider pan_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  juce::Slider width_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  // Every pipe of the rank on the page (#1188): the rank's own level or
+  // tuning at the left, then a fader per pipe, lowest note first, a gap
+  // between octaves. A click on a pipe's fader chooses that pipe above.
+  juce::Label pipesLabel_, deskFieldLabel_;
+  juce::ComboBox deskField_;  // level or tuning
+  juce::Label rankFaderLabel_;
+  juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  std::unique_ptr<VoicingPipeDesk> desk_;
+  juce::Viewport deskView_;
+  VoicingField deskField() const;
+  void refreshDesk();
+  void setDeskRange();
   juce::TextButton abSwap_{"A / B"};
   juce::TextButton abCopy_{TRANS("Copy to other")};
   juce::TextButton resetOne_{TRANS("Reset this")};
@@ -544,58 +616,150 @@ private:
   std::vector<Id> rankIds_;
 };
 
-// The mixer: how many output pairs the player has, and which one each rank
-// speaks through. Its own tab because the rank list is long — a real organ has
-// dozens — and it is the one settings page that needs to scroll.
+// The mixer: the player's outputs, where the ranks play, and a strip for each
+// output and each source (division, perspective, mix). The ranks are routed
+// in the Rank routing window and levelled on the Voicing tab (#1023).
 class MixerPanel : public juce::Component, private juce::Timer {
 public:
   explicit MixerPanel(MasterpieceProcessor& p);
+  ~MixerPanel() override;
   void resized() override;
-  // Rebuild the rank rows. The rank list only exists once an organ is loaded,
-  // so this cannot happen in the constructor.
+  // Rebuild the strips. The organ's lists only exist once it is loaded, so
+  // this cannot happen in the constructor.
   void refresh();
 
 private:
   void pushRouting();
   void setBusCount(int buses);
-  // The live levels (LiveLevels.h): a fader for each pair, division and
-  // rank, with a MIDI button to learn a knob or pedal for it. They follow
-  // MIDI and the control API on a timer.
+  // The live levels (LiveLevels.h): a channel strip for each output, division,
+  // group and mix, with its fader, meter, mute and solo, and a MIDI button
+  // to learn a knob or pedal for its level. They follow MIDI and the control
+  // API on a timer.
   struct Fader {
     MidiTargetKind kind = MidiTargetKind::None;
     Id id = 0;     // the MIDI target's id
     int index = 0; // the place in the processor's list
-    std::unique_ptr<juce::Label> label;
-    std::unique_ptr<juce::Slider> slider;
-    std::unique_ptr<juce::TextButton> midi;
+    // Further places the strip moves with its own: the Noises strip holds
+    // every division of noises alone.
+    std::vector<int> more;
+    std::unique_ptr<ChannelStrip> strip;
   };
+  static LiveLevels::Strip stripOf(MidiTargetKind kind);
   void timerCallback() override;
-  void addFader(std::vector<Fader>& into, MidiTargetKind kind, Id id, int index, const juce::String& name);
+  void addFader(std::vector<Fader>& into, MidiTargetKind kind, Id id, int index, const juce::String& name,
+                const juce::String& tooltip = {});
   int faderLevel(const Fader& f) const;
   void setFaderLevel(const Fader& f, int value);
   void faderMidiMenu(Fader& f);
-  std::vector<Fader> pairFaders_, divisionFaders_, rankFaders_;
-  juce::Label pairsHeading_, divisionsHeading_, ranksHeading_;
+  std::vector<Fader> pairFaders_, divisionFaders_, groupFaders_, mixFaders_;
+  // The strips in tabs, one kind at a time: divisions, perspectives or
+  // windchest groups, mixes, outputs. Each tab has the full width.
+  enum class Source { Divisions, Groups, Mixes, Outputs };
+  struct SourceTabs : juce::TabbedButtonBar {
+    SourceTabs() : juce::TabbedButtonBar(juce::TabbedButtonBar::TabsAtTop) {}
+    std::function<void(int)> onChange;
+    std::function<void(int)> onPopup;
+    void currentTabChanged(int index, const juce::String&) override {
+      if (onChange) onChange(index);
+    }
+    void popupMenuClickOnTab(int index, const juce::String&) override {
+      if (onPopup) onPopup(index);
+    }
+  };
+  SourceTabs sources_;
+  std::vector<Source> sourceOfTab_;
+  Source shownSource_ = Source::Divisions;
+  std::vector<Fader>& sourceFaders(Source s);
+  const std::vector<Fader>& sourceFaders(Source s) const {
+    return const_cast<MixerPanel*>(this)->sourceFaders(s);
+  }
+  static Source sourceOfKind(MidiTargetKind kind);
+  juce::String sourceName(Source s) const;
+  void fillSourceTabs();
+  // A tab in a window of its own (#1023), as a console panel detaches: its
+  // strips move into the window and come back to the tabs when it closes.
+  // The windows last while this page does.
+  class StripWindow;
+  std::array<std::unique_ptr<StripWindow>, 4> stripWindows_;
+  bool isDetached(Source s) const;
+  void setDetached(Source s, bool on);
+  juce::Component& holderFor(Source s);
+  void layOutStrips(Source s, juce::Viewport& view, juce::Component& holder);
+  juce::TextButton detach_{TRANS("Own window")};
+  juce::Label emptySource_;  // a tab with no strips says how to make them
+  // Every kind side by side, each under its title, while they all fit the
+  // width; the tabs while they do not (#1188).
+  bool allInView_ = false;
+  std::array<juce::Label, 4> sectionTitles_;
+  std::vector<Source> sectionsWithStrips() const;
+  int stripsWidth(const std::vector<Source>& sections) const;
+  void layOutAll();
+  // A mix strip's menu: rename, remove.
+  void mixMenu(int mixId);
+  // The master volume's strip, the top bar's fader again, after the outputs.
+  void addMasterFader();
+  static bool isMaster(const Fader& f) { return f.kind == MidiTargetKind::MasterVolume; }
+  // A mix's destination, as a division's: every rank of the mix at once.
+  std::vector<std::unique_ptr<juce::ComboBox>> mixDests_;
+  std::vector<int> mixIdOf_;  // per mix strip, the mix's id
+  bool rankInMix(size_t row, int mixId) const;
+  // The mixes were made, changed or removed: their strips are made again.
+  void mixesChanged();
+  // A perspective's, a windchest group's or a division's destination: chosen
+  // here, it moves every rank of it; it shows the destination while they all
+  // share one. A destination is a pair or a speaker group.
+  std::vector<std::unique_ptr<juce::ComboBox>> groupPairs_;
+  std::vector<std::unique_ptr<juce::ComboBox>> divisionDests_;
+  // per division strip, the live division indices it moves
+  std::vector<std::vector<int>> divisionIndexOf_;
+  void fillGroupPairs();
+  void showGroupPairs();
+  // A destination box's items: the default, the outputs, then the speaker
+  // groups, whose item ids start at kGroupItem.
+  static constexpr int kDefaultItem = 900;
+  static constexpr int kGroupItem = 1000;
+  void fillDestinations(juce::ComboBox& box) const;
+  int destinationItem(Id rankId) const;
+  void sendRanks(const std::function<bool(size_t)>& which, int item);
+  // The output count, the speaker groups, an output's channels or name, or
+  // the default changed: every box and fader follows.
+  void outputsChanged();
+  // The routes changed in the Rank routing window.
+  void routesChanged();
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;
   juce::Label busesLabel_;
   juce::ComboBox busCount_;
+  // Where every rank without a route of its own plays, on every organ.
+  juce::Label defaultLabel_;
+  juce::ComboBox defaultDest_;
   juce::Label status_;
-  // Where each pair plays: its device channels, and whether the device has them.
+  // Where each output plays: its device channels, and whether the device has them.
   juce::Label outputs_;
   void showOutputs();
+  juce::ToggleButton narrow_{TRANS("Narrow strips")};
   juce::TextButton save_{TRANS("Save for this organ")};
-  juce::TextButton spread_{TRANS("Spread ranks evenly")};
-  juce::TextButton reset_{TRANS("All to pair 1")};
-  // Each pair's lows to a subwoofer channel, in a box of its own.
-  juce::TextButton bass_{TRANS("Bass management...")};
-  // One row per rank, inside a viewport: 51 ranks does not fit a dialog.
-  juce::Viewport viewport_;
-  juce::Component rankHolder_;
+  juce::TextButton reset_{TRANS("All to the default")};
+  // Each output's EQ, and its crossover filters, delay and polarity (#1188).
+  juce::TextButton outputEq_{TRANS("Output EQ...")};
+  juce::TextButton crossover_{TRANS("Crossover...")};
+  // Each division's EQ, pan and width, moved here from the Voicing tab (#1188).
+  juce::TextButton divisionEq_{TRANS("Division EQ...")};
+  // Speaker groups: outputs that share the pipes sent to them, note by note.
+  juce::TextButton speakerGroups_{TRANS("Speaker groups...")};
+  // Each output's name, stereo or mono, its channels and its sends.
+  juce::TextButton channels_{TRANS("Outputs...")};
+  // The ranks in a list, each to an output or a speaker group.
+  juce::TextButton routing_{TRANS("Rank routing...")};
+  // The open tab's strips, scrolling when they outgrow the window.
+  juce::Viewport busViewport_;
+  juce::Component busHolder_;
+  // Every rank, and per rank its destination as a box item: kDefaultItem,
+  // an output, or kGroupItem + a speaker group. The rank levels themselves
+  // are on the Voicing tab.
   std::vector<Id> rankIds_;
-  std::vector<std::unique_ptr<juce::Label>> rankLabels_;
-  std::vector<std::unique_ptr<juce::ComboBox>> rankBuses_;
+  std::vector<int> rankDest_;
 };
 
 // The console's own text display: the little 32-character panel on the jamb
@@ -608,7 +772,8 @@ private:
 // A phone or a tablet has no command line and no folder to open, so the tab
 // also checks what a report needs and gives it as text to copy or send: the
 // program and the device, each folder Masterpiece writes to, the audio, the
-// organ, and every document the Files app has lent (#197).
+// organ, and every document the Files app has lent (#197). Then the organ's
+// wind system and tremulants as the program read them.
 juce::String diagnosticsReport(MasterpieceProcessor& p);
 
 class LogPanel : public juce::Component {
@@ -669,6 +834,7 @@ private:
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;
+  juce::Label note_;
   juce::ToggleButton enable_{TRANS("Drive a console display")};
   juce::Label idLabel_;
   juce::Slider id_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
@@ -692,6 +858,8 @@ class LanguagePanel : public juce::Component {
 public:
   explicit LanguagePanel(MasterpieceProcessor& p);
   void resized() override;
+  // The height its rows take, laid out as resized() places them.
+  static int contentHeight();
 
 private:
   MasterpieceProcessor& proc_;
@@ -699,6 +867,8 @@ private:
   juce::ComboBox language_;
   // Said on the tab, as well as in the tooltip (#634).
   juce::Label note_;
+  juce::Label sizeLabel_, fontLabel_;
+  juce::ComboBox size_, font_;
   // The codes behind the list, by item id minus 3. Ids 1 and 2 are the system
   // default and English.
   std::vector<juce::String> codes_;
@@ -716,6 +886,40 @@ public:
   static int longestWordWidth(juce::TabBarButton& button, int tabDepth);
 };
 
+// A "?" at the right end of a window's tab bar (#1287): the manual, at the
+// section of the tab in front. Pages are paths under the documentation site,
+// "guide/organ-settings.html#loading", by the tab's name as shown.
+class TabHelpButton : public juce::TextButton {
+public:
+  TabHelpButton(juce::TabbedComponent& tabs, std::map<juce::String, juce::String> pages, juce::String fallback);
+  // Call after the tabs are laid out: the bar is shortened by the button's
+  // width and the button put in its place.
+  void place();
+
+private:
+  juce::TabbedComponent& tabs_;
+  std::map<juce::String, juce::String> pages_;
+  juce::String fallback_;
+};
+
+// The General tab: the program's own settings, then its language, text size
+// and font, which were a tab of their own (Preferences) with three controls.
+// Every setting of both is here, as it was.
+class GeneralTab : public juce::Component {
+public:
+  GeneralTab(EnginePanel& general, LanguagePanel& language);
+  // The height both need. Asked again whenever General's rows change (its
+  // display mode shows more or fewer): the language rows follow it.
+  int contentHeight();
+  void resized() override;
+
+private:
+  // Lays both out at the tab's width; returns General's height.
+  int place();
+  EnginePanel& general_;
+  LanguagePanel& language_;
+};
+
 class SettingsWindow : public juce::Component {
 public:
   // Without a device manager (a plugin) there are no Audio and MIDI tabs.
@@ -730,33 +934,35 @@ public:
   // Run once the window has closed, on the message thread: an organ's first
   // load waits here for its engine settings.
   std::function<void()> onClosed;
-  // For Favourites: load this organ as Open would.
-  void setOrganLoader(std::function<void(const juce::File&)> load) { favourites_.onLoad = std::move(load); }
   void paint(juce::Graphics& g) override;
 
 private:
   // Settings: the program, the computer and the player's console, the same
   // for every organ. What belongs to one organ -- how it is loaded, its
-  // stops, outputs and voicing -- is OrganSettingsWindow.
+  // stops, outputs, voicing, reverb and combination sets -- is
+  // OrganSettingsWindow (#637).
   TabNamesLook tabNamesLook_;
   juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
   // The output device and MIDI inputs: the toolbar's Audio window, which is
   // set up once and seldom visited again (#276).
   std::unique_ptr<juce::Component> audio_;
   std::unique_ptr<ScrollHost> audioScroll_;  // after audio_: it goes first
-  ReverbPanel reverb_;
-  MetronomePanel metronome_;
+  // The metronome has its own window, in the Window menu, with the same
+  // panel the tab had (#1180).
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first
+  std::unique_ptr<MidiPanel> events_;
+  std::unique_ptr<ScrollHost> eventsScroll_;  // after events_: it goes first
   EnginePanel performance_;
   ScrollHost performanceScroll_{performance_, 0, [this] { return performance_.contentHeight(); }};
   EnginePanel general_;
-  ScrollHost generalScroll_{general_, 0, [this] { return general_.contentHeight(); }};
-  FavouritesPanel favourites_;
-  DisplayPanel display_;
   LanguagePanel language_;
+  GeneralTab generalTab_{general_, language_};  // after both: it holds them
+  ScrollHost generalScroll_{generalTab_, 0, [this] { return generalTab_.contentHeight(); }};
+  DisplayPanel display_;
   LogPanel log_;
   std::unique_ptr<RemotePanel> remote_;
+  std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 
 } // namespace mp::ui

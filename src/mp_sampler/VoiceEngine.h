@@ -19,10 +19,12 @@
 #include "SimdRun.h"
 #include "DecodedWindow.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <cmath>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -178,6 +180,14 @@ struct SampleBuffer {
   // Loop points in frames; -1 disables looping (percussive ranks, releases).
   int64_t loopStart = -1;
   int64_t loopEnd = -1;
+  // Every loop of the file a voice may play, the one above among them, when
+  // the file holds more than one (#824). A held voice picks one of these at
+  // random at each wrap, as GrandOrgue does. Empty for a file with one loop.
+  struct LoopSpan {
+    int64_t start;
+    int64_t end;
+  };
+  std::vector<LoopSpan> allLoops;
 
   // Where the streamed remainder lives, and the two rates needed to read it
   // back. Only meaningful when `tail` is set. Held as data rather than only
@@ -263,8 +273,9 @@ struct SampleBuffer {
 
 // The buffer's 16-bit or 24-bit counts, coded split Rice in their place
 // (#447). The counts play back the same to the bit. False, and the buffer
-// left as it was, for any other storage or when the coding fails.
-bool codeSampleBuffer(SampleBuffer& buf);
+// left as it was, for any other storage or when the coding fails. Light
+// packs the blocks for less work at decode.
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium);
 
 // A 16-bit recording held at 24 bits, moved to 16-bit counts: every value
 // has eight zero bits under it, so the counts shift down by eight and the
@@ -277,6 +288,10 @@ bool narrowSampleBuffer(SampleBuffer& buf);
 // (still streaming in, or missing on disk) — the voice then stays silent
 // rather than the engine blocking or faulting.
 using SampleProvider = std::function<const SampleBuffer*(Id sampleId)>;
+
+// What a continuous control reads now: a layer can choose its release by one,
+// and only the engine knows which layers a note reached.
+using ControlReader = std::function<int(Id controlId)>;
 
 enum class VoicePhase { Idle, Attack, Loop, Release };
 
@@ -326,6 +341,7 @@ struct Voice {
   // it: the release plays at its own recorded pitch, the attack at its own.
   double xfadeRatioScale = 1.0;
   int64_t xfadeOldLoopStart = -1, xfadeOldLoopEnd = -1;
+  int64_t xfadeOldLoopFade = 0;
   int relXfadeLeft = 0;
   int relXfadeLength = 0;
 
@@ -365,6 +381,11 @@ struct Voice {
   // recovers, which slid every tail in pitch the moment a chord let go.
   float heldWindAmp = 1.0f;
   double heldWindPitch = 1.0;
+  // How much of the chest's movement reaches this pipe (#821): a factor on
+  // the level's deviation from unity and on the pitch's in cents. 1 is all of
+  // it, and then nothing is computed at all.
+  float windAmpDepth = 1.0f;
+  double windPitchDepth = 1.0;
   // Which tremulant reaches this pipe, as an index into the engine's table,
   // and how far it moves THIS pipe. Hauptwerk states the depth per pipe: a
   // tremulant belongs to a chest, and the stops on it wobble by different
@@ -372,12 +393,39 @@ struct Voice {
   int tremIndex = -1;
   float tremAmpDepth = 0.0f;   // linear gain swing, already out of decibels
   double tremPitchDepth = 0.0; // semitones
+  // The slow drift of this pipe's share of the tremulant (#806), stepped
+  // once a block; off for every pipe whose set states none.
+  RandomWalkState tremWalk;
+  // The drift of the air it draws (#807), stepped once a block when the
+  // demand is gathered; off for every pipe whose set states none.
+  RandomWalkState flowWalk;
   // Which wind sway moves this pipe's pitch, as an index into the table
   // setSwayRatios() hands over; -1 for none.
   int swayIndex = -1;
   // Which rank's live level reaches this pipe, as an index into the table
   // setLiveGains() hands over; -1 for none (a noise). See LiveLevels.
   int rankIndex = -1;
+  // Which of the organ's layer levels reaches this pipe, as an index into the
+  // table setLayerLevels() hands over; -1 for a layer that names none.
+  int levelIndex = -1;
+  // Which of the organ's pitch controls moves this pipe while it sounds
+  // (PitchLvl_IncrementingContinuousControlID), as an index into the table
+  // setPitchControls() hands over; -1 for a layer that names none. The pipe
+  // started with the control at pitchFrom. Each step away from it moves the
+  // pitch by pitchPerUnit of the pitch it started at, never below pitchFloor:
+  // the same arithmetic as detunedTargetHz(), carried on from the start.
+  int pitchIndex = -1;
+  int pitchFrom = 0;
+  double pitchPerUnit = 0.0;
+  double pitchFloor = 0.0;
+  // The voicing's level for this pipe, and the level it is moving to after
+  // a change to the voicing (retargetVoicing).
+  float voicingGain = 1.0f;
+  float voicingTarget = 1.0f;
+  // The level the last block ended on: the wind, the live faders, the layer
+  // level and the voicing together. The next block ramps from it. -1 before
+  // the voice's first block, which starts at its own level.
+  float blockLevel = -1.0f;
   // The attack's emphasis: a level that starts at 1 + attackBoost and falls
   // in a straight line to 1 over attackTotal frames, attackLeft of them to
   // go. 0 left is no emphasis, and then nothing is done for it.
@@ -385,17 +433,22 @@ struct Voice {
   int attackTotal = 0;
   int attackLeft = 0;
 
-  // Loop crossfade. On a wrap the outgoing stream keeps reading PAST the loop
-  // end (that material is still in the file) while the incoming stream starts
-  // at the loop start; the two are blended for `xfadeLength` frames. This is
-  // what removes the click at a loop point when the two ends do not match
-  // phase. GrandOrgue does the same blend, but precomputes it into a tail
-  // buffer at load time — we cannot, because the length comes from the ODF
-  // layer and one sample file may be shared by layers that specify different
-  // lengths.
-  double xfadePos = 0.0;   // outgoing read position, past the loop end
-  int xfadeRemaining = 0;  // frames left in the current blend
-  int xfadeLength = 0;     // 0 disables crossfading entirely
+  // Loop crossfade. The loop's last `loopFade` frames fade into the frames one
+  // loop earlier, which lead up to the loop's start: the wrap lands where the
+  // fade has arrived, so the two ends need not match, and nothing past the
+  // loop's end is read, which many files do not have. GrandOrgue fades the
+  // same frames into a tail buffer at load time. Here the blend is worked out
+  // as the voice plays, because the length comes from the ODF layer and one
+  // sample file may be shared by layers that specify different lengths.
+  int64_t loopFade = 0;  // in the file's frames; 0 wraps hard
+  // The fade the layer asks for, before a loop shortens it: a voice that
+  // moves to another loop works its fade out again from this.
+  int64_t loopFadeWanted = 0;
+  // The file's loops a held voice picks from at each wrap (#824), and the
+  // state of its own random sequence. Null when the voice keeps one loop.
+  const SampleBuffer::LoopSpan* loopSet = nullptr;
+  uint32_t loopSetSize = 0;
+  uint32_t loopRandom = 0;
 
   // Loop actually in force for this voice. Normally copied from the backing
   // store (the file's smpl chunk), but a PipeLayer may override it: the same
@@ -419,12 +472,28 @@ struct Voice {
   // frames, is kept until then.
   bool alignPending = false;
   double alignPeriod = 0.0;
+  // The layer's voicing shelf is on this voice (#815); its figures and state
+  // are kept beside the voices, read only while this is set.
+  bool shelf = false;
+  // The pitch the pipe sounds, for its harmonic level (#809); 0 when its
+  // layer adjusts none.
+  double harmonicHz = 0.0;
+  // The player's shelves for this one pipe (#1188), a bass shelf at 200 Hz and
+  // a treble shelf at 3 kHz, as a rank's are. 0 dB is no shelf.
+  float pipeBassDb = 0.0f;
+  float pipeBrightDb = 0.0f;
+  // The largest sample this pipe has added to the output since the meters
+  // last took it, every gain applied. Measured only while the mixer's meters
+  // are on (setMetering).
+  float meterPeak = 0.0f;
 
   bool active() const { return phase != VoicePhase::Idle; }
   bool loops() const {
     return loopStart >= 0 && loopEnd > loopStart && buffer != nullptr &&
            loopEnd <= buffer->numFrames;
   }
+  // Where a straight run stops: short of the loop's seam and of its fade.
+  int64_t loopRunEnd() const { return loopEnd - std::max<int64_t>(3, loopFade); }
 };
 
 // One key press asking for one pipe to speak.
@@ -440,15 +509,27 @@ struct VoiceStart {
   // -1 (the default) means "use the file's own loop".
   int64_t loopStartOverride = -1;
   int64_t loopEndOverride = -1;
-  // Crossfade length at the loop wrap, in frames. 0 = hard wrap.
-  int loopCrossfadeFrames = 0;
+  // Crossfade length at the loop's end, in milliseconds of the file. 0 = hard
+  // wrap.
+  double loopCrossfadeMs = 0.0;
   // Windchest index and air draw; see Voice::windIndex and Voice::windFlow.
   int windIndex = -1;
   float windFlowKgPerSec = 0.0f;
+  // This pipe's share of the wind's movement; see Voice::windAmpDepth.
+  float windAmpDepth = 1.0f;
+  double windPitchDepth = 1.0;
   // Tremulant index and this pipe's own depths; see Voice::tremIndex.
   int tremIndex = -1;
   float tremAmpDepth = 0.0f;
   double tremPitchDepth = 0.0;
+  // The pipe's drift of its tremulant depth (#806), and the seed this voice
+  // starts it from.
+  RandomWalk tremDepthRandom;
+  uint64_t tremRandomSeed = 0;
+  // The pipe's drift of its air draw (#807), and the seed this voice starts
+  // it from.
+  RandomWalk windFlowRandom;
+  uint64_t windRandomSeed = 0;
   // How many frames into the next rendered block the voice begins: the place
   // of its note-on in that block, when the note came with one.
   int startOffset = 0;
@@ -466,6 +547,16 @@ struct VoiceStart {
   int mixBus = 0;    // mixer output
   int swayIndex = -1;  // wind sway; see Voice::swayIndex
   int rankIndex = -1;  // live level; see Voice::rankIndex
+  int levelIndex = -1;  // the layer's level; see Voice::levelIndex
+  // The layer's pitch control; see Voice::pitchIndex.
+  int pitchIndex = -1;
+  int pitchFrom = 0;
+  double pitchPerUnit = 0.0;
+  double pitchFloor = 0.0;
+  float voicingGain = 1.0f;  // the voicing's level; see Voice::voicingGain
+  // The pipe's own shelves; see Voice::pipeBassDb.
+  float pipeBassDb = 0.0f;
+  float pipeBrightDb = 0.0f;
   // The attack's emphasis; see Voice::attackBoost. 0 frames is none.
   float attackBoost = 0.0f;
   int attackFrames = 0;
@@ -488,6 +579,7 @@ public:
   void prepare(double sampleRate, int maxVoices, int numChannels,
                int maxBlockFrames = 2048);
   void setSampleProvider(SampleProvider provider) { provider_ = std::move(provider); }
+  void setControlReader(ControlReader reader) { controlReader_ = std::move(reader); }
   void reset();
   // The engine at rest: the render workers and the streaming thread stopped
   // and joined, every voice silent. For a device that is about to change, so
@@ -513,9 +605,6 @@ public:
   // note costs. Read at each block from sixteen of the frames the voice is
   // about to play.
   void setReleaseCutoff(float level) { releaseCutoff_ = level > 0.0f ? level : 0.0f; }
-  float releaseCutoff() const { return releaseCutoff_; }
-  // Release tails ended below the cutoff, since the engine was made.
-  uint64_t tailsEnded() const { return tailsEnded_.load(std::memory_order_relaxed); }
 
   void setSimd(bool on) {
     simdWanted_ = on;
@@ -542,6 +631,16 @@ public:
   // motor noise, which would otherwise stay silent until the switch moved.
   template <class Keep>
   void releaseAll(Keep keep) {
+    // A pipe whose release is independent and that no kept key holds lets go
+    // in silence: Panic sounds no key noises.
+    for (size_t e = 0; e < heldReleaseCount_;) {
+      HeldRelease& h = heldReleases_[e];
+      for (int n = 0; n < h.noteCount;)
+        if (keep(h.notes[n])) ++n;
+        else h.notes[n] = h.notes[--h.noteCount];
+      if (h.noteCount == 0) heldReleases_[e] = heldReleases_[--heldReleaseCount_];
+      else ++e;
+    }
     for (size_t i = 0; i < scanEnd_; ++i) {
       Voice& v = voices_[i];
       if (!v.active() || v.phase == VoicePhase::Release || keep(v.noteId)) continue;
@@ -567,8 +666,29 @@ private:
   // The body of both: one pipe of a note, or all of them. A voice another
   // key still holds stays open.
   void releaseVoices(uint64_t noteId, Id pipeId, const NoteRelease& release);
-  // One voice into its release.
-  void releaseVoice(Voice& v, const NoteRelease& release);
+  // One voice into its release. `independent` is a release sounding as a
+  // voice of its own (PipeLayer::independentRelease): from its head, at full
+  // level, with no attack to fade from or to align with.
+  void releaseVoice(Voice& v, const NoteRelease& release, bool independent = false);
+
+  // A pipe struck with an independent release, held by its keys. Its release
+  // sounds when the last of them lets go, whether the attack still plays or
+  // has ended (#978); the attack's voice may be long gone by then, so what
+  // the release needs is kept here, the attack's voice as it started.
+  // Empty for every organ without such pipes, so a note-off pays one compare.
+  struct HeldRelease {
+    Voice start;
+    uint64_t notes[Voice::kMaxHolders + 1] = {};
+    int noteCount = 0;
+  };
+  std::vector<HeldRelease> heldReleases_;  // sized at prepare(), never grown
+  size_t heldReleaseCount_ = 0;
+  // A key reaching a pipe with an independent release: held by it from now.
+  void holdRelease(const Voice& started, uint64_t noteId);
+  // A key letting go: the pipes it was the last to hold sound their releases.
+  void letGoReleases(uint64_t noteId, Id pipeId, const NoteRelease& release);
+  // The release of a pipe let go, in a voice of its own.
+  void startIndependentRelease(const Voice& started, const NoteRelease& release);
   // The voice already speaking this pipe's layer, which the key press then
   // holds too; -1 when there is none, or it has no room for another holder.
   int joinSpeakingPipe(const VoiceStart& start, uint64_t noteId);
@@ -632,6 +752,10 @@ public:
   struct WindMod {
     float ampMul = 1.0f;
     double pitchRatio = 1.0;
+    // The part of ampMul that is the chest running out of wind, below half
+    // its pressure: 1 while it has enough. A pipe's depth trims the rest, the
+    // pressure's movement, and never lets a pipe speak from an empty chest.
+    float supply = 1.0f;
   };
 
   // What a tremulant is doing this block, as a RAMP rather than a level.
@@ -680,11 +804,63 @@ public:
     livePairGains_ = pairGains;
     livePairCount_ = pairCount;
   }
+  // The mixer's meters, set before a block renders: the pipes in voice slots
+  // whose number leaves `slice` over `slices` are rendered into their thread's
+  // buffer, their peak taken, and then added to the output; the others
+  // render as they always did. slices 0 is off: nothing is measured. Over
+  // `slices` blocks every pipe is measured once, and each block costs the same.
+  void setMetering(int slice, int slices) {
+    meterSlice_ = slice;
+    meterSlices_ = slices > 0 ? slices : 0;
+  }
+  bool metering() const { return meterSlices_ > 0; }
+  // After a block: each pipe that sounded, with its rank's index, its mixer
+  // bus and its peak; the peak is then cleared for the next block. Audio
+  // thread, once the render is done.
+  template <typename F>
+  void takeMeterPeaks(F&& f) {
+    for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i) {
+      Voice& v = voices_[i];
+      if (v.meterPeak <= 0.0f) continue;
+      f(v.rankIndex, v.mixBus, v.meterPeak);
+      v.meterPeak = 0.0f;
+    }
+  }
   float liveGainFor(const Voice& v) const {
     float g = 1.0f;
     if (v.rankIndex >= 0 && v.rankIndex < liveRankCount_) g = liveRankGains_[v.rankIndex];
     if (v.mixBus >= 0 && v.mixBus < livePairCount_) g *= livePairGains_[v.mixBus];
     return g;
+  }
+  // The organ's own layer levels for the next block (a layer's
+  // AmpLvl_ScalingContinuousControlID): one gain per control, multiplied on
+  // once per voice per block, so a mixer slider or a blower level moves the
+  // pipes already sounding (#765). Null for an organ that declares none.
+  void setLayerLevels(const float* levels, int count) {
+    layerLevels_ = levels;
+    layerLevelCount_ = count;
+  }
+  // The organ's pitch controls for the next block: one value per control, in
+  // the control's own steps. A pipe already sounding follows its control from
+  // the value it started with (#828). Null for an organ that declares none.
+  void setPitchControls(const int* values, int count) {
+    pitchValues_ = values;
+    pitchCount_ = count;
+  }
+  // After a change to the voicing: each pipe sounding moves to the level
+  // gainOf(pipeId) gives it, by `step` of the way each block (#765).
+  template <class F>
+  void retargetVoicing(float step, F&& gainOf) {
+    voicingStep_ = step;
+    for (Voice& v : voices_)
+      if (v.phase != VoicePhase::Idle) v.voicingTarget = gainOf(v.pipeId);
+  }
+  // The pipe of each voice sounding, for a count by kind. Read between
+  // blocks: the tests and probes.
+  template <class F>
+  void forEachSounding(F&& f) const {
+    for (const Voice& v : voices_)
+      if (v.phase != VoicePhase::Idle) f(v.pipeId);
   }
   // --- streaming --------------------------------------------------------
   // How far ahead of each voice the streamer keeps, in seconds. Generous: a
@@ -757,7 +933,6 @@ public:
   // Releases that ask for it start in phase with the attack they follow
   // (PhaseAlignAutomatically). On by default; off only to measure against.
   void setReleasePhaseAlign(bool on) { phaseAlign_.store(on, std::memory_order_release); }
-  bool releasePhaseAlign() const { return phaseAlign_.load(std::memory_order_acquire); }
   // GrandOrgue's release techniques, each off unless switched on:
   // - the start found with its table of 32 levels by 2 slopes, read over the
   //   release's first 50 ms (else: the pipe's first three harmonics);
@@ -779,8 +954,6 @@ public:
   }
   // Reads the streamer has made from the disk since prepare().
   int64_t streamReads() const { return streamReads_.load(std::memory_order_relaxed); }
-  // Streaming passes that threw and were started again (a pulled drive).
-  int64_t streamFaults() const { return streamFaults_.load(std::memory_order_relaxed); }
   // How many times the streamer has gone over the voices looking for a ring
   // to fill. It stands still while nothing streams.
   int64_t streamerPasses() const {
@@ -794,11 +967,30 @@ public:
   // still sounding is the room, not the pipe. That is not a detail — it is why
   // the wind recovers the moment the keys come up rather than waiting for the
   // reverb to die.
-  void gatherWindDemand(float* out, int count) const;
+  //
+  // A pipe whose air draw drifts (#807) moves its drift on by `dtSeconds`
+  // here, once a block.
+  void gatherWindDemand(float* out, int count, double dtSeconds);
 
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
     return windMods_[index];
+  }
+  // The wind as one pipe feels it (#821): the chest's movement scaled by the
+  // pipe's depths, the level about unity and the pitch in cents. A pipe at
+  // full depth takes the chest's values untouched.
+  static WindMod windForPipe(WindMod w, float ampDepth, double pitchDepth) {
+    if (ampDepth != 1.0f && w.ampMul != 1.0f) {
+      if (w.supply == 1.0f) {
+        w.ampMul = std::max(0.0f, 1.0f + (w.ampMul - 1.0f) * ampDepth);
+      } else if (w.supply > 0.0f) {
+        const float moved = w.ampMul / w.supply;
+        w.ampMul = w.supply * std::max(0.0f, 1.0f + (moved - 1.0f) * ampDepth);
+      }
+    }
+    if (pitchDepth != 1.0 && w.pitchRatio != 1.0)
+      w.pitchRatio = std::pow(w.pitchRatio, pitchDepth);
+    return w;
   }
 
   // Voice rendering across worker threads (ADR-012). The audio thread renders
@@ -851,18 +1043,17 @@ private:
   template <typename T, bool Coded>
   void renderVoiceFrom(Voice& v, size_t voiceIndex, float* const* out,
                        int numChannels, int numFrames, DecodeScratch* scratch);
+  // The voice as it reaches the output, once its start in the block is
+  // placed: through its layer's shelf when it has one.
+  void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
+                      int thread, DecodeScratch* scratch, bool meter);
+  void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
+                      DecodeScratch* scratch);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
   void alignPendingRelease(Voice& v, DecodeScratch& scratch);
   // A falling release level (the staccato fade) after a block: the voice ends
   // when it reaches silence.
   void fallReleaseLevel(Voice& v, size_t index, int numFrames);
-  // The voice's two windows: the one that reads its buffer, and the other.
-  DecodedWindow* readingWindow(size_t voiceIndex, const Voice& v) {
-    return windows_.empty() ? nullptr : &windows_[voiceIndex * 2 + v.window];
-  }
-  DecodedWindow* otherWindow(size_t voiceIndex, const Voice& v) {
-    return windows_.empty() ? nullptr : &windows_[voiceIndex * 2 + (v.window ^ 1u)];
-  }
 
   // Render the voices at these pool indices into `out`. This is the unit of
   // work a thread takes; the shares never overlap, so no voice is touched
@@ -883,8 +1074,8 @@ private:
   // stops here. They walked the whole pool: with ten thousand voices allowed,
   // tens of thousands of empty slots a block for a few hundred sounding.
   size_t scanEnd_ = 0;
+  int meterSlice_ = 0, meterSlices_ = 0;
   float releaseCutoff_ = 0.0f;
-  std::atomic<uint64_t> tailsEnded_{0};
   int polyphony_ = 0;
   // The voices to take when there is no free slot, in the order to take
   // them, made once a block: stage 1 is the voices dying away, 2 the rest.
@@ -893,6 +1084,7 @@ private:
   int stealStage_ = 0;
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
+  ControlReader controlReader_;
   double sampleRate_ = 48000.0;
   int numChannels_ = 2;
   uint64_t blockCounter_ = 0;
@@ -912,6 +1104,11 @@ private:
   int liveRankCount_ = 0;
   const float* livePairGains_ = nullptr;
   int livePairCount_ = 0;
+  const float* layerLevels_ = nullptr;
+  int layerLevelCount_ = 0;
+  const int* pitchValues_ = nullptr;
+  int pitchCount_ = 0;
+  float voicingStep_ = 1.0f;
 
   // --- streaming --------------------------------------------------------
   // One ring per voice, parallel to `voices_`. Per voice and not per sample
@@ -988,6 +1185,32 @@ private:
   std::vector<DecodedWindow> windows_;
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;
   void makeDecodeScratch(size_t threads);
+  // The voicing shelves (#815): a biquad's figures per voice, its state per
+  // voice and output channel, and a buffer per render thread that a shelved
+  // voice renders into before it is filtered. A voice without a shelf never
+  // reads any of them.
+  // A voice has up to four: the layer's voicing EQ, its level of the third
+  // and upper harmonics (#809), then the player's bass and treble shelves
+  // for the pipe (#1188).
+  static constexpr int kShelfChunk = 256;
+  static constexpr int kShelfSections = 4;
+  static constexpr int kShelfStates = kShelfSections * 2;
+  // A pipe's own shelves stand where a rank's do (RankEq.h).
+  static constexpr double kPipeBassHz = 200.0;
+  static constexpr double kPipeBrightHz = 3000.0;
+  struct ShelfSection {
+    float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+  };
+  struct ShelfFigures {
+    ShelfSection section[kShelfSections];
+    int count = 0;
+  };
+  std::vector<ShelfFigures> shelfFigures_;
+  std::vector<float> shelfState_;  // voices x numChannels_ x kShelfStates
+  std::vector<std::unique_ptr<std::vector<float>>> shelfScratch_;
+  void makeShelfScratch(size_t threads);
+  // Sets the voice's shelf from its layer, its state silent.
+  void armShelf(Voice& v, size_t index);
   // Counted from the read path, which is const because reading a sample does
   // not change the engine — but an underrun is exactly the thing a player must
   // be told about, so it is recorded rather than swallowed.
@@ -1005,7 +1228,6 @@ private:
   std::atomic<int64_t> streaming_{0};
   std::atomic<int64_t> streamPasses_{0};
   std::atomic<int64_t> streamReads_{0};
-  std::atomic<int64_t> streamFaults_{0};
 
   void startStreamer();
   void stopStreamer();

@@ -10,6 +10,7 @@
 
 #include "LoadingDialog.h"
 #include "OpenWindow.h"
+#include "InstallWindow.h"
 #include "Mobile.h"
 
 #include <future>
@@ -45,6 +46,9 @@ juce::String divisionLabel(const MasterpieceProcessor& proc, Id divisionId) {
 }
 
 constexpr int kStopHeight = 30;
+// The tile's height at each of the stop list's sizes (fabiomancini67, #1271):
+// as drawn, then tall enough for a fingertip on a touch screen.
+constexpr int kStopHeights[] = {kStopHeight, 46, 62};
 constexpr int kHeaderHeight = 24;
 constexpr int kJambWidth = 320;
 // A grid of stop tiles rather than bars the width of the window: as many
@@ -62,6 +66,23 @@ bool isStopListKey(const juce::KeyPress& key) {
 }
 
 int columnsFor(int width) { return juce::jmax(1, (width - 8 + kGap) / (kTileWidth + kGap)); }
+
+// The figures behind a load stopped for memory, as a closing sentence of its
+// message (#1277): what the system had free, or how the limit was shared
+// between the voices and the samples.
+juce::String memoryStopFigures(const MasterpieceProcessor::LoadResult& r) {
+  const auto gb = [](int64_t bytes) { return juce::String(static_cast<double>(bytes) / (1024.0 * 1024.0 * 1024.0), 1); };
+  if (r.memoryLow && r.freeBytes >= 0 && r.samplesBytes >= 0)
+    return "\n\n" + TRANS("When it stopped, %1 GB was free for programs, and the samples read so far took %2 GB.")
+                        .replace("%1", gb(r.freeBytes))
+                        .replace("%2", gb(r.samplesBytes));
+  if (!r.memoryLow && r.limitBytes > 0 && r.voicesBytes >= 0)
+    return "\n\n" + TRANS("Of the %1 GB limit, the voices take %2 GB, which leaves %3 GB for the samples.")
+                        .replace("%1", gb(r.limitBytes))
+                        .replace("%2", gb(r.voicesBytes))
+                        .replace("%3", gb(std::max<int64_t>(0, r.limitBytes - r.voicesBytes)));
+  return {};
+}
 
 // A warning that the log explains further, with a button that opens the
 // log's folder. A path alone was taken for one that does not exist: the
@@ -228,7 +249,8 @@ void StopJamb::rebuild() {
   // The program couplers, in a section of their own after the organ's own.
   if (!proc_.programCouplerList().empty()) {
     auto header = std::make_unique<juce::Label>();
-    header->setText(TRANS("Extra couplers"), juce::dontSendNotification);
+    header->setText(proc_.programCouplers() ? TRANS("Extra couplers") : TRANS("Bass and melody couplers"),
+                    juce::dontSendNotification);
     header->setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
     header->setColour(juce::Label::textColourId, juce::Colours::orange);
     addAndMakeVisible(*header);
@@ -242,7 +264,7 @@ void StopJamb::rebuild() {
       e.divisionId = 0;  // a group of its own
       e.playable = true;
       e.name = juce::String(it != model.switches.end() ? it->second.name : std::string());
-      e.division = TRANS("Extra couplers");
+      e.division = proc_.programCouplers() ? TRANS("Extra couplers") : TRANS("Bass and melody couplers");
       e.button = std::make_unique<StopButton>(e.name);
       e.button->setClickingTogglesState(true);
       e.button->setToggleState(proc_.shownSwitchEngaged(pc.switchId),
@@ -347,6 +369,10 @@ void StopJamb::moveFocus(StopButton& from, const juce::KeyPress& key) {
   entries_[static_cast<size_t>(target)].button->grabKeyboardFocus();
 }
 
+int StopJamb::stopHeight() const {
+  return kStopHeights[std::clamp(proc_.stopListSize(), 0, MasterpieceProcessor::kMaxViewSize)];
+}
+
 int StopJamb::heightFor(int width) const {
   const int columns = columnsFor(width);
   int height = 8;
@@ -355,7 +381,7 @@ int StopJamb::heightFor(int width) const {
     const Id division = entries_[i].divisionId;
     size_t n = 0;
     while (i + n < entries_.size() && entries_[i + n].divisionId == division) ++n;
-    height += kHeaderHeight + static_cast<int>((n + columns - 1) / columns) * (kStopHeight + kGap);
+    height += kHeaderHeight + static_cast<int>((n + columns - 1) / columns) * (stopHeight() + kGap);
     i += n;
   }
   return height;
@@ -374,13 +400,13 @@ void StopJamb::resized() {
     y += kHeaderHeight;
     int column = 0;
     for (; i < entries_.size() && entries_[i].divisionId == division; ++i) {
-      entries_[i].button->setBounds(4 + column * (tile + kGap), y, tile, kStopHeight);
+      entries_[i].button->setBounds(4 + column * (tile + kGap), y, tile, stopHeight());
       if (++column == columns) {
         column = 0;
-        y += kStopHeight + kGap;
+        y += stopHeight() + kGap;
       }
     }
-    if (column != 0) y += kStopHeight + kGap;
+    if (column != 0) y += stopHeight() + kGap;
   }
 }
 
@@ -570,6 +596,10 @@ TopBar::TopBar(MasterpieceProcessor& p)
   volume_.setRange(-40.0, 24.0, 0.1);
   volume_.setTextValueSuffix(" dB");
   volume_.setSkewFactor(1.0);
+  // The desk's fader, red as a master is, marked every 10 dB and at 0 dB;
+  // a double-click puts it back at 0 dB.
+  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, fader::kMaster);
+  volume_.setDoubleClickReturnValue(true, 0.0);
   if (auto* gain = proc_.apvts().getRawParameterValue("masterGain"))
     volume_.setValue(juce::Decibels::gainToDecibels(gain->load(), -40.0f),
                      juce::dontSendNotification);
@@ -644,11 +674,78 @@ void openBluetoothMidiPairing() {
   });
 }
 
+namespace {
+
+// The compressor's transfer curve: input level across, output level up, both
+// in dBFS. The straight line is no compression; the curve bends at the
+// threshold, and the make-up gain lifts it. A dot marks the level the
+// detector hears now, and a bar under it the reduction it makes.
+class CompressorCurve final : public juce::Component, public juce::SettableTooltipClient {
+public:
+  explicit CompressorCurve(OutputCompressor& c) : c_(c) {
+    setTooltip(TRANS("Input level across, output level up. The dot is the level "
+                     "heard now; the red bar under it is the reduction."));
+  }
+
+  static constexpr float kLowDb = -60.0f;
+  static constexpr float kHighDb = 6.0f;
+
+  void paint(juce::Graphics& g) override {
+    const auto area = getLocalBounds().toFloat().reduced(1.0f);
+    g.setColour(juce::Colour(0xff15171c));
+    g.fillRect(area);
+    const auto x = [&](float db) {
+      return area.getX() + area.getWidth() * (db - kLowDb) / (kHighDb - kLowDb);
+    };
+    const auto y = [&](float db) {
+      return area.getBottom() - area.getHeight() * (std::clamp(db, kLowDb, kHighDb) - kLowDb) / (kHighDb - kLowDb);
+    };
+    // A line every 12 dB, and 0 dBFS a little brighter.
+    for (float db = -48.0f; db <= 0.0f; db += 12.0f) {
+      g.setColour(db == 0.0f ? juce::Colour(0xff4a505c) : juce::Colour(0xff2a2e36));
+      g.drawVerticalLine(juce::roundToInt(x(db)), area.getY(), area.getBottom());
+      g.drawHorizontalLine(juce::roundToInt(y(db)), area.getX(), area.getRight());
+    }
+    g.setColour(juce::Colour(0xff3a3f4a));
+    g.drawLine(x(kLowDb), y(kLowDb), x(kHighDb), y(kHighDb), 1.0f);
+
+    const bool on = c_.enabled();
+    juce::Path curve;
+    for (int i = 0; i <= 132; ++i) {
+      const float in = kLowDb + (kHighDb - kLowDb) * static_cast<float>(i) / 132.0f;
+      const float px = x(in), py = y(c_.outputDbFor(in));
+      if (i == 0) curve.startNewSubPath(px, py);
+      else curve.lineTo(px, py);
+    }
+    g.setColour(on ? juce::Colour(0xff7fb2ff) : juce::Colour(0xff5a606c));
+    g.strokePath(curve, juce::PathStrokeType(2.0f));
+
+    const float level = c_.detectorLevelDb();
+    if (on && level > kLowDb) {
+      const float in = std::min(level, kHighDb);
+      const float out = c_.outputDbFor(in);
+      const float straight = in + c_.makeupDb();
+      g.setColour(juce::Colour(0xffe05050));
+      g.fillRect(juce::Rectangle<float>(x(in) - 2.0f, y(straight), 4.0f,
+                                        std::max(0.0f, y(out) - y(straight))));
+      g.setColour(juce::Colours::white);
+      g.fillEllipse(x(in) - 4.0f, y(out) - 4.0f, 8.0f, 8.0f);
+    }
+    g.setColour(juce::Colour(0xff3a3f4a));
+    g.drawRect(area, 1.0f);
+  }
+
+private:
+  OutputCompressor& c_;
+};
+
+}  // namespace
+
 AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
                                        MasterpieceProcessor& p)
     // The audio device only: MIDI inputs, the MIDI output and Bluetooth
     // pairing are on the MIDI tab (#680).
-    : proc_(p), devices_(devices), selector_(devices, 0, 0, 1, 8, false, false, true, false) {
+    : proc_(p), devices_(devices), selector_(devices, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, false, false, true, false) {
   addAndMakeVisible(selector_);
   addAndMakeVisible(latency_);
   latency_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
@@ -666,6 +763,7 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
             "too low and too quiet to hear under the organ, so the line is never "
             "silent."));
   level_.setRange(-80.0, -40.0, 1.0);
+  styleFader(level_, fader::evenTicks(-80.0, -40.0), fader::kNoUnity);
   level_.setTextValueSuffix(" dB");
   level_.setValue(db < 0.0f ? db : -60.0, juce::dontSendNotification);
   level_.setTooltip(TRANS("Raise it if the speaker still goes to sleep; lower it if "
@@ -694,6 +792,7 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
   ceilingLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   addAndMakeVisible(ceiling_);
   ceiling_.setRange(-12.0, -0.1, 0.1);
+  styleFader(ceiling_, {-12.0, -9.0, -6.0, -3.0, -1.0}, fader::kNoUnity, fader::kMaster);
   ceiling_.setValue(proc_.limiterCeilingDb(), juce::dontSendNotification);
   ceiling_.setTextValueSuffix(" dBFS");
   ceiling_.setTooltip(TRANS("The level the output is held under. A little "
@@ -716,6 +815,7 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
   releaseLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   addAndMakeVisible(release_);
   release_.setRange(50.0, 1000.0, 10.0);
+  styleFader(release_, {50.0, 250.0, 500.0, 750.0, 1000.0}, fader::kNoUnity, fader::kMaster);
   release_.setValue(proc_.limiterReleaseMs(), juce::dontSendNotification);
   release_.setTextValueSuffix(" ms");
   release_.setTooltip(TRANS("How long the gain takes to come back after a "
@@ -808,10 +908,14 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
     showPreset();
   };
 
+  curve_ = std::make_unique<CompressorCurve>(proc_.compressor());
+  addAndMakeVisible(*curve_);
+
   showSettings();
   startTimerHz(10);
   setSize(500, 510);
 }
+
 
 void AudioSettingsPanel::setUpRow(Row& row, const juce::String& name, double lo, double hi,
                                   double step, double value, const juce::String& suffix,
@@ -821,6 +925,7 @@ void AudioSettingsPanel::setUpRow(Row& row, const juce::String& name, double lo,
   row.label.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   addAndMakeVisible(row.slider);
   row.slider.setRange(lo, hi, step);
+  styleFader(row.slider, fader::evenTicks(lo, hi), lo <= 0.0 && hi >= 0.0 ? 0.0 : fader::kNoUnity, fader::kMaster);
   row.slider.setValue(value, juce::dontSendNotification);
   row.slider.setTextValueSuffix(suffix);
   row.slider.setTooltip(tip);
@@ -864,9 +969,12 @@ void AudioSettingsPanel::updateCompressorControls() {
     row->slider.setEnabled(on);
   highPass_.setEnabled(on);
   reduction_.setVisible(on);
+  if (curve_ != nullptr) curve_->repaint();
 }
 
 void AudioSettingsPanel::timerCallback() {
+  // The curve follows the settings as they move, and the live level.
+  if (curve_ != nullptr && curve_->isShowing()) curve_->repaint();
   if (!compressorOn_.getToggleState()) return;
   reduction_.setText(TRANS("Reduction %1 dB")
                          .replace("%1", juce::String(proc_.compressor().gainReductionDb(), 1)),
@@ -938,6 +1046,13 @@ void AudioSettingsPanel::resized() {
   top.removeFromLeft(6);
   preset_.setBounds(top.removeFromLeft(240));
   auto comp = r.removeFromTop(kCompressorHeight).reduced(12, 0);
+  // The curve to the right of the rows, square, where the window has room.
+  {
+    auto side = comp.withTrimmedLeft(110 + 6 + 240 + 16).withTrimmedTop(6 + 26 + 4);
+    const int size = std::min(side.getWidth(), side.getHeight());
+    curve_->setVisible(size >= 100);
+    curve_->setBounds(side.withSize(size, size));
+  }
   comp.removeFromTop(6);
   auto head = comp.removeFromTop(26);
   reduction_.setBounds(head.removeFromRight(150));
@@ -993,7 +1108,9 @@ void TopBar::resized() {
   // generous one. The meter keeps its width until the fader is at its
   // narrowest, then gives way first.
   const int room = r.getWidth();
-  const int meterW = juce::jlimit(0, 112, room - kFaderMinWidth - 8);
+  // The meter gives way first, from the fader's comfortable width; only then
+  // does the fader shrink further, down to its narrowest.
+  const int meterW = juce::jlimit(0, 112, room - kFaderComfortWidth - 8);
   const int volumeW = juce::jlimit(kFaderMinWidth, 320, room - meterW - 8);
   volume_.setBounds(r.removeFromLeft(volumeW));
   r.removeFromLeft(8);
@@ -1009,13 +1126,13 @@ int textButtonTextWidth(juce::TextButton& b) {
   return juce::GlyphArrangement::getStringWidthInt(b.getLookAndFeel().getTextButtonFont(b, 32), b.getButtonText());
 }
 
-TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, 5>& menuText, bool mobile) {
+TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile) {
   TopBandLayout out;
   // Each menu button as wide as its own name, in every language: a width
   // fitted to the longest English name left the short ones padded and the
   // band too wide for one row at 1240 pixels. A fingertip wide on a phone or
   // tablet.
-  int menuWidths[5] = {};
+  int menuWidths[kMenuCount] = {};
   int menus = 0;
   for (size_t i = 0; i < menuText.size(); ++i) {
     menuWidths[i] = juce::jlimit(mobile ? 84 : 52, juce::jmax(mobile ? 84 : 52, kMenuMaxWidth),
@@ -1117,7 +1234,7 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
       kMobile ? TRANS("Choose an organ package") : TRANS("Choose an organ definition file"), start,
       kMobile ? "*.rar;*.orgue"
               : "*.Organ_Hauptwerk_xml;*.CustomOrgan_Hauptwerk_xml;*.Organ.Hauptwerk.xml;"
-                "*.CustomOrgan.Hauptwerk.xml;*.organ;*.rar;*.orgue");
+                "*.CustomOrgan.Hauptwerk.xml;*.organ;*.disposition;*.rar;*.CompPkg_Hauptwerk_rar;*.orgue");
   auto flags = juce::FileBrowserComponent::openMode |
                juce::FileBrowserComponent::canSelectFiles;
  #if JUCE_MAC
@@ -1150,7 +1267,16 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
                             return;
                           }
                          #endif
-                          if (f.existsAsFile()) {
+                          // Some Android pickers hand back a plain path in the
+                          // shared storage, which the system shows but will not
+                          // let the app read (Android 13 and later, #966): such a
+                          // file goes the document's way, below, like any other.
+                          const bool readable = f.existsAsFile()
+                                               #if JUCE_ANDROID
+                                                && juce::FileInputStream(f).openedOk()
+                                               #endif
+                                                ;
+                          if (readable) {
                             if (!isMobilePackage(f.getFileName())) return;
                            #if !JUCE_IOS && !JUCE_ANDROID
                             proc_.setOpenFolder(f.getParentDirectory());
@@ -1186,6 +1312,10 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // window's sliders have it.
   juce::LookAndFeel::getDefaultLookAndFeel().setColour(juce::Slider::trackColourId,
                                                        juce::Colour(0xff42a2c8).withAlpha(0.55f));
+  // Dialogs open in the middle of this window.
+  setDialogCentre(this);
+  setRememberWindowPlaces(proc_.rememberWindowPlaces());
+  juce::Desktop::getInstance().addGlobalMouseListener(&wheelFocus_);
 
   // The licence question, asked from the loading thread before a sample is
   // read (#164). The box belongs to the message thread, so it is shown there
@@ -1254,7 +1384,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // The organ's own console when the set ships artwork; the plain jamb
   // otherwise, and on demand. A set without artwork must still be playable.
   addAndMakeVisible(consoleView_);
-  consoleView_.setViewedComponent(&console_, false);
+  consoleHolder_.addAndMakeVisible(console_);
+  consoleView_.setViewedComponent(&consoleHolder_, false);
   addAndMakeVisible(pageTabs_);
   pageTabs_.addChangeListener(this);
   pageTabs_.onPopup = [this](int page) {
@@ -1265,30 +1396,33 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       const int panel = panelTabs_[static_cast<size_t>(at)];
       juce::PopupMenu menu;
       menu.addItem(1, TRANS("Rename %1...").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
-      menu.showMenuAsync(juce::PopupMenu::Options(), [this, panel](int choice) {
+      menu.addItem(2, TRANS("Delete %1").replace("%1", panels_[static_cast<size_t>(panel)]->title()));
+      showMenu(menu, juce::PopupMenu::Options(), [this, panel](int choice) {
         if (choice == 1 && panel < static_cast<int>(panels_.size()))
           panels_[static_cast<size_t>(panel)]->askForTitle();
+        else if (choice == 2) deletePanel(panel);
       });
       return;
     }
     if (!pagesCanFloat()) return;
     juce::PopupMenu menu;
     const bool open = pageWindowFor(page) != nullptr;
-    menu.addItem(1, open ? TRANS("Bring its window to the front") : TRANS("Open in its own window"));
+    // Detach, as the panel's own button says for the same thing.
+    menu.addItem(1, open ? TRANS("Bring window to the front") : TRANS("Detach"));
     // A set can draw its pages again for another screen shape -- Buckeburg's
     // jambs in portrait -- and a window of its own can show that one while
     // the main window keeps its layout.
     if (!open && console_.layoutCount() > 1)
       for (int l = 0; l < console_.layoutCount(); ++l)
-        menu.addItem(10 + l, TRANS("Open in its own window, %1").replace("%1", layoutName(l)));
-    if (open) menu.addItem(2, TRANS("Close its window"));
-    menu.showMenuAsync(juce::PopupMenu::Options(), [this, page](int choice) {
+        menu.addItem(10 + l, TRANS("Detach, %1").replace("%1", layoutName(l)));
+    if (open) menu.addItem(2, TRANS("Close window"));
+    showMenu(menu, juce::PopupMenu::Options(), [this, page](int choice) {
       if (choice == 1) openPageWindow(page);
       if (choice == 2) closePageWindow(pageWindowFor(page));
       if (choice >= 10) openPageWindow(page, {}, choice - 10);
     });
   };
-  for (auto* b : {&fileMenu_, &organMenu_, &viewMenu_, &settingsButton_, &helpMenu_}) {
+  for (auto* b : {&fileMenu_, &organMenu_, &viewMenu_, &settingsButton_, &windowMenu_, &helpMenu_}) {
     addAndMakeVisible(*b);
     b->setTriggeredOnMouseDown(true);
   }
@@ -1296,7 +1430,13 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   organMenu_.onClick = [this] { showOrganMenu(); };
   viewMenu_.onClick = [this] { showViewMenu(); };
   settingsButton_.onClick = [this] { showSettingsMenu(); };
+  windowMenu_.onClick = [this] { showWindowMenu(); };
   helpMenu_.onClick = [this] { showHelpMenu(); };
+  addChildComponent(fullScreenBack_);
+  addChildComponent(exitFullScreen_);
+  exitFullScreen_.setTooltip(TRANS("Or press Escape or F11"));
+  exitFullScreen_.onClick = [this] { setFullScreen(false); };
+  fullScreenWatch_.tick = [this] { watchFullScreenMouse(); };
 
   // The sequencer. Held with "Set", stepping CAPTURES the frame it lands on,
   // which is how a registration is built for a piece.
@@ -1393,14 +1533,29 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   startTimerHz(4);
 }
 
+void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails&) {
+  auto* slider = dynamic_cast<juce::Slider*>(e.eventComponent);
+  // The value box under the pointer is the slider's own child.
+  if (slider == nullptr && e.eventComponent != nullptr)
+    slider = dynamic_cast<juce::Slider*>(e.eventComponent->getParentComponent());
+  if (slider == nullptr || !slider->isEnabled() || !slider->isShowing() || slider->hasKeyboardFocus(true)) return;
+  slider->setWantsKeyboardFocus(true);
+  slider->grabKeyboardFocus();
+}
+
 MasterpieceEditor::~MasterpieceEditor() {
+  juce::Desktop::getInstance().removeGlobalMouseListener(&wheelFocus_);
   stopTimer();
+  if (dialogCentre() == this) setDialogCentre(nullptr);
   proc_.licenceAsker = nullptr;
   proc_.packageAsker = nullptr;
   if (keyWindow_ != nullptr) keyWindow_->removeKeyListener(this);
   // Where the page windows are, for the next time; then they go, before the
-  // console they share a processor with.
+  // console they share a processor with. The panels' windows too: one moved
+  // a moment before quitting has not written its place yet.
   rememberPageWindows();
+  for (size_t i = 0; i < panelWindows_.size(); ++i)
+    if (panelWindows_[i] != nullptr) savePanelPlace(static_cast<int>(i));
   proc_.saveSettingsIfDirty();
   pageWindows_.clear();
   // A level moved in the last second before quitting.
@@ -1417,6 +1572,15 @@ void MasterpieceEditor::parentHierarchyChanged() {
 }
 
 bool MasterpieceEditor::keyPressed(const juce::KeyPress& key, juce::Component*) {
+  // F11 goes in and out of full screen, and Escape out of it.
+  if (onFullScreen && key == juce::KeyPress(juce::KeyPress::F11Key)) {
+    setFullScreen(!fullScreen_);
+    return true;
+  }
+  if (fullScreen_ && key == juce::KeyPress(juce::KeyPress::escapeKey)) {
+    setFullScreen(false);
+    return true;
+  }
   // The plain stop list, for a player who cannot see the console: the same
   // place the console's own panel piston goes.
   if (isStopListKey(key)) {
@@ -1427,6 +1591,45 @@ bool MasterpieceEditor::keyPressed(const juce::KeyPress& key, juce::Component*) 
   console_.repaint();
   for (const auto& w : pageWindows_) w->repaint();
   return true;
+}
+
+void MasterpieceEditor::setFullScreen(bool on) {
+  if (on == fullScreen_) return;
+  fullScreen_ = on;
+  fullScreenBand_ = false;
+  fullScreenAway_ = 0;
+  if (onFullScreen) onFullScreen(on);
+  if (on)
+    fullScreenWatch_.startTimerHz(10);
+  else
+    fullScreenWatch_.stopTimer();
+  resized();
+}
+
+void MasterpieceEditor::watchFullScreenMouse() {
+  if (!fullScreen_ || !isShowing()) return;
+  const auto at = getLocalPoint(nullptr, juce::Desktop::getMousePosition());
+  const bool across = at.x >= 0 && at.x < getWidth();
+  if (!fullScreenBand_) {
+    // At the top edge: the band comes over the console.
+    if (across && at.y <= 1) {
+      fullScreenBand_ = true;
+      fullScreenAway_ = 0;
+      resized();
+    }
+    return;
+  }
+  // It stays while the mouse is on it or one of its menus is open, and goes
+  // under a second after the mouse has left it.
+  const bool onBand = across && at.y <= fullScreenBandBottom_;
+  const bool menuOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+  if (onBand || menuOpen) {
+    fullScreenAway_ = 0;
+    return;
+  }
+  if (++fullScreenAway_ < 8) return;
+  fullScreenBand_ = false;
+  resized();
 }
 
 void MasterpieceEditor::toggleCombinations() {
@@ -1552,6 +1755,9 @@ void MasterpieceEditor::startLoad(const juce::File& odf, bool graphicsOnly) {
   if (loading_) return;
   loading_ = true;
   closePageWindowsForLoad();
+  // Organ settings and the Every pipe window, open beside the console, show
+  // the organ being left.
+  closeModelessDialogs();
   console_.freeze();
   top_.setStatus(TRANS("Loading %1...").replace("%1", odf.getFileName()));
 
@@ -1615,7 +1821,7 @@ void MasterpieceEditor::askLicenceQuestion(const juce::String& organName, const 
             "Masterpiece cannot check that licence.\n\n"
             "Load its samples only if your licence from %2 allows you to play this set "
             "in this program. Your answer is saved for this organ and can be withdrawn "
-            "from the Settings menu.")
+            "from the Organ menu, Licence accepted.")
           .replace("%1", who.isEmpty() ? organ : TRANS("%1, from %2,").replace("%1", organ).replace("%2", who))
           .replace("%2", from),
       juce::MessageBoxIconType::QuestionIcon, this);
@@ -1628,19 +1834,58 @@ void MasterpieceEditor::askLicenceQuestion(const juce::String& organName, const 
                        true);  // deleted when dismissed
 }
 
+namespace {
+// The missing-package box: with no answer in ten seconds, the organ plays
+// without the package, as on its last button. A console started unattended
+// opens its organ with no one at the screen.
+class PackageAlert final : public juce::AlertWindow, private juce::Timer {
+public:
+  using juce::AlertWindow::AlertWindow;
+  static constexpr int kSeconds = 10;
+  // The last button's words, with the seconds left. The button is sized for
+  // the first, widest, figure.
+  static juce::String playWithout(int seconds) {
+    return TRANS("Play without it (%1 s)").replace("%1", juce::String(seconds));
+  }
+  void startCountdown() {
+    left_ = kSeconds;
+    showLeft();
+    startTimer(1000);
+  }
+
+private:
+  void timerCallback() override {
+    if (--left_ > 0) {
+      showLeft();
+      return;
+    }
+    stopTimer();
+    juce::Logger::writeToLog("package: no answer in " + juce::String(kSeconds) +
+                             " s; the organ plays without it");
+    exitModalState(0);
+  }
+  void showLeft() {
+    if (auto* b = getButton(getNumButtons() - 1)) b->setButtonText(playWithout(left_));
+  }
+  int left_ = kSeconds;
+};
+}  // namespace
+
 void MasterpieceEditor::askForPackage(const juce::String& package, const juce::String& name, const juce::File& start,
                                       std::function<void(const juce::String&)> answered) {
-  auto* box = new juce::AlertWindow(
+  auto* box = new PackageAlert(
       TRANS("A package this organ plays is missing"),
-      TRANS("This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package "
-            "folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept "
-            "for this organ. A package folder for every organ is set in Organ settings, Loading.")
+      (TRANS("This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package "
+             "folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept "
+             "for this organ. A package folder for every organ is set in Organ settings, Loading.") +
+       "\n\n" + TRANS("To install a package from its archive, open File, Install organ."))
           .replace("%1", package)
           .replace("%2", name.isEmpty() ? TRANS("no name given") : name),
       juce::MessageBoxIconType::QuestionIcon, this);
   box->addButton(TRANS("Choose an archive..."), 1);
   box->addButton(TRANS("Choose a folder..."), 2);
-  box->addButton(TRANS("Play without it"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  box->addButton(PackageAlert::playWithout(PackageAlert::kSeconds), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  box->startCountdown();
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   box->enterModalState(
       true, juce::ModalCallbackFunction::create([self, answered, start](int result) {
@@ -1693,7 +1938,7 @@ void MasterpieceEditor::chooseDefinition(const juce::Array<juce::File>& definiti
     menu.addItem(i + 1, order[i].getFileNameWithoutExtension() +
                             (order[i] == last ? "  " + TRANS("(last opened)") : juce::String()));
   juce::Component::SafePointer<MasterpieceEditor> self(this);
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&top_),
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&top_),
                      [self, order, graphicsOnly](int choice) {
                        if (self == nullptr) return;
                        if (choice < 1 || choice > order.size()) {
@@ -1798,11 +2043,13 @@ void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, in
   const int shown = layout >= 0 ? layout : console_.layout();
   const bool portrait = shown >= 0 && shown < 4 && m.consoleHeightPx[shown] > m.consoleWidthPx[shown];
   const auto& displays = juce::Desktop::getInstance().getDisplays();
-  if (!bounds.isEmpty() && displays.getDisplayForRect(bounds) != nullptr &&
+  if (!bounds.isEmpty() && rememberWindowPlaces() && displays.getDisplayForRect(bounds) != nullptr &&
       displays.getTotalBounds(true).intersects(bounds)) {
     window->setBounds(bounds);
     keepOnScreen(*window);
   } else {
+    // Its last size, when places are not kept.
+    if (!bounds.isEmpty()) window->setSize(bounds.getWidth(), bounds.getHeight());
     // A screen other than this window's, if there is one: that is what the
     // window is for. Otherwise beside this one, a little down and across.
     const auto* here = displays.getDisplayForRect(getScreenBounds());
@@ -1837,7 +2084,7 @@ void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, in
   window->onPlaced = [this] { rememberPageWindows(); };
   // Shortcuts work from a page on another screen as well.
   window->addKeyListener(this);
-  window->setVisible(true);
+  showInPlace(*window);
   pageWindows_.push_back(std::move(window));
   rememberPageWindows();
   refreshPopOutIcons();
@@ -1854,8 +2101,7 @@ void MasterpieceEditor::closePageWindow(PageWindow* window) {
   rememberPageWindows();
   refreshPopOutIcons();
   // The page goes back where it came from: its tab, shown, in this window.
-  if (page >= 0 && page < pageTabs_.getNumTabs() && showingConsole_)
-    pageTabs_.setCurrentTabIndex(page, true);
+  if (console_.hasArtwork()) showPage(page);
 }
 
 void MasterpieceEditor::rememberPageWindows() {
@@ -1912,7 +2158,41 @@ public:
   }
   void closeButtonPressed() override { showFloating(*this, false, false); }
 };
+
+// The metronome's own window: never modal, so stops and couplers can be
+// drawn while it is open (#1180).
+class MetronomeWindow : public juce::DocumentWindow {
+public:
+  explicit MetronomeWindow(MasterpieceProcessor& p)
+      : juce::DocumentWindow(TRANS("Metronome"), juce::Colour(0xff15171c), juce::DocumentWindow::closeButton),
+        proc_(p) {
+    setUsingNativeTitleBar(true);
+    setContentOwned(new MetronomePanel(p), false);
+    setResizable(false, false);
+    setSize(470, 250);
+    fitToScreen(*this);
+  }
+  void closeButtonPressed() override {
+    proc_.rememberMetronome();
+    showFloating(*this, false, false);
+  }
+
+private:
+  MasterpieceProcessor& proc_;
+};
 }  // namespace
+
+void MasterpieceEditor::showMetronome(bool show) {
+  if (metronomeWindow_ == nullptr) {
+    if (!show) return;
+    metronomeWindow_ = std::make_unique<MetronomeWindow>(proc_);
+    // Below the tuner's place at the main window's top left.
+    const auto b = getScreenBounds();
+    if (!kMobile) metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
+  }
+  if (!show) proc_.rememberMetronome();
+  showFloating(*metronomeWindow_, show, juce::Process::isForegroundProcess());
+}
 
 void MasterpieceEditor::toggleRecorder() {
   if (recorderWindow_ == nullptr) {
@@ -1926,6 +2206,16 @@ void MasterpieceEditor::toggleRecorder() {
                juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleTuner() {
+  if (tunerWindow_ == nullptr) {
+    tunerWindow_ = std::make_unique<TunerWindow>(proc_);
+    // At the main window's top left, clear of the recorder at its top right.
+    const auto b = getScreenBounds();
+    if (!kMobile) tunerWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+  }
+  showFloating(*tunerWindow_, !tunerWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleSplitKeyboard() {
   if (splitWindow_ == nullptr) {
     splitWindow_ = std::make_unique<SplitKeyboardWindow>(proc_);
@@ -1933,6 +2223,83 @@ void MasterpieceEditor::toggleSplitKeyboard() {
     if (!kMobile) splitWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
   }
   showFloating(*splitWindow_, !splitWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::toggleCouplers() {
+  if (couplersWindow_ == nullptr) {
+    couplersWindow_ = std::make_unique<CouplersWindow>(proc_);
+    couplersWindow_->panel().onExtraCouplers = [this] { toggleProgramCouplers(); };
+    couplersWindow_->panel().onBassCouplers = [this] { toggleBassCouplers(); };
+    // Beside the main window, at its top right, where it hides the least.
+    const auto b = getScreenBounds();
+    if (!kMobile)
+      couplersWindow_->setTopLeftPosition(b.getRight() - couplersWindow_->getWidth() - 20, b.getY() + 80);
+  }
+  showFloating(*couplersWindow_, !couplersWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::showLearnInTurn() {
+  if (learnInTurn_ == nullptr) {
+    learnInTurn_ = std::make_unique<LearnInTurnWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) learnInTurn_->setTopLeftPosition(b.getRight() - learnInTurn_->getWidth() - 20, b.getY() + 80);
+  }
+  showFloating(*learnInTurn_, true, juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::showConsoleProfile() {
+  if (consoleProfile_ == nullptr) {
+    consoleProfile_ = std::make_unique<ConsoleProfileWindow>(proc_);
+    consoleProfile_->panel().onMapNow = [this] { showProfileMatches(); };
+    const auto b = getScreenBounds();
+    if (!kMobile) consoleProfile_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+  } else {
+    consoleProfile_->panel().reload();
+  }
+  showFloating(*consoleProfile_, true, juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::showProfileMatches() {
+  if (profileMatches_ == nullptr) {
+    profileMatches_ = std::make_unique<ProfileMatchWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile)
+      profileMatches_->setTopLeftPosition(b.getRight() - profileMatches_->getWidth() - 20, b.getY() + 80);
+  } else {
+    profileMatches_->panel().refresh();
+  }
+  showFloating(*profileMatches_, true, juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::offerConsoleProfile() {
+  // Once per profile and organ: again only after the profile changes.
+  const auto file = activeConsoleProfile();
+  ConsoleProfile profile;
+  if (!file.existsAsFile() || !loadConsoleProfile(file, profile)) return;
+  const auto stamp = profileStampFor(file, profile);
+  if (organProfileStamp(proc_) == stamp) return;
+  if (profileMatches_ == nullptr) {
+    profileMatches_ = std::make_unique<ProfileMatchWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile)
+      profileMatches_->setTopLeftPosition(b.getRight() - profileMatches_->getWidth() - 20, b.getY() + 80);
+  }
+  auto& panel = profileMatches_->panel();
+  panel.refresh();
+  const int strong = panel.applyStrong();
+  setOrganProfileStamp(proc_, stamp);
+  juce::Logger::writeToLog("console profile: " + juce::String(strong) + " mapped, " +
+                           juce::String(panel.matchCount()) + " to confirm");
+  // What was mapped without asking is shown, so it can be checked (#1012):
+  // each tab and the control it now works. The window opens whenever
+  // anything was mapped, and not only for matches left to confirm.
+  if (strong == 0 && panel.matchCount() == 0) return;
+  juce::String note = TRANS("%1 mapped from the profile: %2.")
+                          .replace("%1", juce::String(strong))
+                          .replace("%2", panel.appliedStrong().joinIntoString(", "));
+  if (panel.matchCount() > 0) note << " " << TRANS("Tick the matches below to map them too.");
+  panel.setNote(note);
+  showFloating(*profileMatches_, true, juce::Process::isForegroundProcess());
 }
 
 void MasterpieceEditor::reloadOrgan() {
@@ -1973,7 +2340,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "open Organ settings from the Settings menu and leave out perspectives or "
                 "stops, or on the Loading tab load 16-bit samples, hold samples compressed or "
                 "stream the release tails.")
-              .replace("%1", odf.getFileNameWithoutExtension()));
+                  .replace("%1", odf.getFileNameWithoutExtension()) +
+              memoryStopFigures(result));
     else if (result.outOfMemory)
       juce::AlertWindow::showMessageBoxAsync(
           juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
@@ -1984,7 +2352,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                 "each sample -- or raise the memory limit on the same tab, if this computer has "
                 "the memory to spare.")
               .replace("%1", odf.getFileNameWithoutExtension())
-              .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)));
+              .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
+              memoryStopFigures(result));
     // The organ's console, without its audio, so the way out is on screen
     // (#53: the only way back was deleting the organ's settings file). The
     // same after Cancel, which is often a load taking too much (#90). Once:
@@ -2017,6 +2386,11 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
   const double artStart = juce::Time::getMillisecondCounterHiRes();
   jamb_.rebuild();
   expression_.rebuild();
+  // Each organ opens on its first console page, whichever page the one
+  // before it was showing (#1138). The same organ loaded again, after a
+  // setting or the licence answer, stays on its page.
+  if (odf != consoleOdf_) console_.startOnFirstPage();
+  consoleOdf_ = odf;
   console_.rebuild();
   if (combinations_ != nullptr) {
     combinations_->panel().rebuild();
@@ -2025,6 +2399,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     // up on nearly every Open (#90); the Combinations button finds it.
     combinations_->place(getScreenBounds(), false);
   }
+  if (couplersWindow_ != nullptr) couplersWindow_->panel().rebuild();
+  if (learnInTurn_ != nullptr) learnInTurn_->panel().rebuild();
   juce::Logger::writeToLog(
       "load: artwork       " +
       juce::String(juce::Time::getMillisecondCounterHiRes() - artStart, 1) +
@@ -2034,7 +2410,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
 
   loadPanels();
   rebuildPageTabs();
-  if (pageTabs_.getNumTabs() > 0) pageTabs_.setCurrentTabIndex(0, false);
+  if (consoleProfile_ != nullptr) consoleProfile_->panel().reload();
+  offerConsoleProfile();
   addPopOutIcons();
   restorePageWindows();
 
@@ -2081,16 +2458,16 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
   // strip sat across the bottom of every console that happened to be
   // photographed that way. The Keys button is there when it is wanted.
 
-  showingConsole_ = console_.hasArtwork();
   // A new organ brings its own console; the plain stop list is asked for
-  // again if the player wants it. Program couplers just turned on from the
-  // View menu are the exception: the list opens on them.
-  showingStopList_ = false;
-  if (std::exchange(showCouplersAfterLoad_, false) && proc_.programCouplers() &&
-      !proc_.programCouplerList().empty() && console_.hasArtwork())
-    showingStopList_ = true;
-  resized();
-  if (showingStopList_) jamb_.focusFirstStop();
+  // again if the player wants it. The tab strip shows the page drawn.
+  underList_ = baseView();
+  setView(baseView());
+  // The tab the player last used on this organ, as they left it (#1271).
+  if (const auto last = proc_.lastTab(); last.isNotEmpty())
+    if (const int tab = pageTabs_.getTabNames().indexOf(last); tab > 0 && pageTabs_.isVisible()) {
+      pageTabs_.setCurrentTabIndex(tab, false);
+      changeListenerCallback(&pageTabs_);
+    }
 
   // The organ's name is in the window title, so the bar says what the title
   // cannot: how much instrument arrived, and whether it has any audio.
@@ -2111,9 +2488,9 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
     // Which ones, in the log: a count alone says nothing to act on (#90).
     for (const auto& f : result.samples.missingFiles)
       juce::Logger::writeToLog("samples: missing " + juce::String(f));
-    if (result.samples.missing > static_cast<int>(result.samples.missingFiles.size()))
+    if (result.samples.missingFileCount > static_cast<int>(result.samples.missingFiles.size()))
       juce::Logger::writeToLog("samples: and " +
-                               juce::String(result.samples.missing - static_cast<int>(result.samples.missingFiles.size())) +
+                               juce::String(result.samples.missingFileCount - static_cast<int>(result.samples.missingFiles.size())) +
                                " more missing");
     for (const auto& f : result.samples.failedFiles)
       juce::Logger::writeToLog("samples: unreadable " + juce::String(f));
@@ -2152,7 +2529,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
             .replace("%1", juce::String(result.samples.loaded))
             .replace("%2", juce::String(result.samples.wanted))
             .replace("%3", juce::String(percent))
-            .replace("%4", juce::String(mp::memoryReserveBytes() / (1024.0 * 1024.0 * 1024.0), 1)));
+            .replace("%4", juce::String(mp::memoryReserveBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
+            memoryStopFigures(result));
   } else if (!graphicsOnly && result.incomplete) {
     juce::AlertWindow::showMessageBoxAsync(
         juce::MessageBoxIconType::WarningIcon, TRANS("Only part of this organ fits"),
@@ -2164,7 +2542,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
             .replace("%1", juce::String(result.samples.loaded))
             .replace("%2", juce::String(result.samples.wanted))
             .replace("%3", juce::String(percent))
-            .replace("%4", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)));
+            .replace("%4", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
+            memoryStopFigures(result));
   } else if (!graphicsOnly && result.samples.licensed > 0 && !proc_.licenceConfirmed()) {
     // Asked already, before any sample was read, and answered no: said, not
     // asked again. Only a load that could not ask is asked now.
@@ -2199,6 +2578,23 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                              "silent. The organ plays without them.")
                            .replace("%1", juce::String(result.samples.failed))) +
                     "\n\n" + which + "\n" + fix);
+  } else if (!graphicsOnly && result.samples.missing > 0) {
+    // Files the definition names and the disk does not have: an organ
+    // installed in part, or a package left out. Only the log said so, and
+    // the stops with none of their samples stayed still under a click (#1211).
+    juce::String which;
+    for (size_t i = 0; i < result.samples.missingFiles.size() && i < 3; ++i)
+      which << juce::String(result.samples.missingFiles[i]) << "\n";
+    showWithLog(TRANS("Some samples are missing"),
+                (result.samples.missingFileCount == 1
+                     ? TRANS("1 sample file named by the organ was not found, so the pipes it belongs "
+                             "to are silent. A stop with none of its samples does not respond.")
+                     : TRANS("%1 sample files named by the organ were not found, so the pipes they "
+                             "belong to are silent. A stop with none of its samples does not respond.")
+                           .replace("%1", juce::String(result.samples.missingFileCount))) +
+                    "\n\n" + which + "\n" +
+                    TRANS("The organ was installed in part, or a package it needs is missing. "
+                          "Installing the organ again, with every package it needs, usually puts it right."));
   }
   // Say it out loud, once. The status line has no room beside the console's
   // buttons, and a mapping that changes without a word costs more trust than
@@ -2238,6 +2634,8 @@ void MasterpieceEditor::paint(juce::Graphics& g) {
 void MasterpieceEditor::showUpdateNotice(const juce::String& latest) { updateNotice_.show(latest); }
 
 void MasterpieceEditor::resized() {
+  // The band and the status line take their room from `r`; full screen, the
+  // console keeps the whole window and the band is laid over it.
   auto r = getLocalBounds();
   auto statusStrip = r.removeFromBottom(20);
   if (updateNotice_.isVisible()) {
@@ -2254,8 +2652,9 @@ void MasterpieceEditor::resized() {
   // than the bar's, so they are placed into the right of the same strip and
   // the bar lays itself out in whatever is left -- no reparenting, and the
   // status line absorbs the difference.
-  juce::TextButton* const menuButtons[] = {&fileMenu_, &organMenu_, &viewMenu_, &settingsButton_, &helpMenu_};
-  std::array<int, 5> menuText{};
+  juce::TextButton* const menuButtons[] = {&fileMenu_,       &organMenu_,  &viewMenu_,
+                                           &settingsButton_, &windowMenu_, &helpMenu_};
+  std::array<int, kMenuCount> menuText{};
   for (size_t i = 0; i < menuText.size(); ++i) menuText[i] = textButtonTextWidth(*menuButtons[i]);
   const auto band = layoutTopBand(r, menuText, kMobile);
   for (size_t i = 0; i < menuText.size(); ++i) menuButtons[i]->setBounds(band.menus[i].reduced(2));
@@ -2268,13 +2667,40 @@ void MasterpieceEditor::resized() {
   setter_.setBounds(band.setter.reduced(2));
   top_.setBounds(band.bar);
 
+  fullScreenBack_.setVisible(fullScreen_ && fullScreenBand_);
+  exitFullScreen_.setVisible(fullScreen_ && fullScreenBand_);
+  if (fullScreen_) {
+    juce::Component* const bandParts[] = {&top_,        &fileMenu_,     &organMenu_,      &viewMenu_,
+                                          &settingsButton_, &windowMenu_, &helpMenu_,     &panicButton_,
+                                          &saveStateButton_, &tuningButton_, &stepPrev_,  &stepFrame_,
+                                          &stepNext_,   &setter_};
+    top_.statusLabel().setBounds({});
+    updateNotice_.setBounds({});
+    if (fullScreenBand_) {
+      // The band over the top of the console, and the way out under its
+      // right end.
+      const int bandBottom = r.getY();
+      fullScreenBack_.setBounds(0, 0, getWidth(), bandBottom);
+      fullScreenBack_.toFront(false);
+      for (auto* c : bandParts) c->toFront(false);
+      const int w = textButtonTextWidth(exitFullScreen_) + 24;
+      exitFullScreen_.setBounds(getWidth() - w - 8, bandBottom + 6, w, 28);
+      exitFullScreen_.toFront(false);
+      fullScreenBandBottom_ = exitFullScreen_.getBottom() + 6;
+    } else {
+      for (auto* c : bandParts) c->setBounds({});
+      fullScreenBandBottom_ = 0;
+    }
+    r = getLocalBounds();
+  }
+
   // The tabs keep a strip of their own, and only when there is more than one
   // page to choose between -- so a single-page organ shows one row in total.
   bool otherTabs = !panelTabs_.empty();
 #if MP_HAS_SCORE
   otherTabs = otherTabs || scoreTab_ >= 0;
 #endif
-  pageTabs_.setVisible(showingConsole_ && !showingStopList_ &&
+  pageTabs_.setVisible(view_.kind != MainView::Kind::StopList &&
                        (console_.pageCount() > 1 || otherTabs));
   if (pageTabs_.isVisible()) pageTabs_.setBounds(r.removeFromTop(28));
 
@@ -2302,28 +2728,19 @@ void MasterpieceEditor::resized() {
 #if MP_HAS_SCORE
   if (score_ != nullptr && scoreWindow_ == nullptr) score_->setVisible(false);
 #endif
-  if (showingStopList_) {
-    // The plain list of stops, in place of the console: the way in for a
-    // player who cannot see the console.
-    consoleView_.setVisible(false);
-    jambView_.setVisible(true);
-    jambView_.setBounds(r);
-    const int jambWidth = jambView_.getWidth() - 12;
-    jamb_.setSize(jambWidth, jamb_.heightFor(jambWidth));
-    return;
-  }
-  if (showingConsole_ && showingPanel_ >= 0 &&
-      showingPanel_ < static_cast<int>(panels_.size()) &&
-      panelWindows_[static_cast<size_t>(showingPanel_)] == nullptr) {
+  // What the view says, and only that. setView() has checked that a panel or
+  // the score shown here is not in a window of its own.
+  const MainView view = showable(view_);
+  if (view.kind == MainView::Kind::Panel) {
     consoleView_.setVisible(false);
     jambView_.setVisible(false);
-    auto& panel = *panels_[static_cast<size_t>(showingPanel_)];
+    auto& panel = *panels_[static_cast<size_t>(view.panel)];
     panel.setBounds(r);
     panel.setVisible(true);
     return;
   }
 #if MP_HAS_SCORE
-  if (showingConsole_ && showingScore_ && score_ != nullptr && scoreWindow_ == nullptr) {
+  if (view.kind == MainView::Kind::Score) {
     consoleView_.setVisible(false);
     jambView_.setVisible(false);
     score_->setBounds(r);
@@ -2331,9 +2748,12 @@ void MasterpieceEditor::resized() {
     return;
   }
 #endif
-  consoleView_.setVisible(showingConsole_);
-  jambView_.setVisible(!showingConsole_);
-  if (showingConsole_) {
+  // The plain list of stops, over the console or in place of a console the
+  // organ does not draw: the way in for a player who cannot see the console.
+  const bool console = view.kind == MainView::Kind::Console;
+  consoleView_.setVisible(console);
+  jambView_.setVisible(!console);
+  if (console) {
     // The layout follows the shape of the room the console has (#366): a
     // portrait layout when it is taller than it is wide, the main one when
     // it is wider. A layout chosen by hand holds until the shape turns.
@@ -2353,6 +2773,7 @@ void MasterpieceEditor::resized() {
     const auto art = console_.artworkBounds();
     consoleArea_ = r;
     if (art.getWidth() <= 0 || art.getHeight() <= 0) {
+      consoleHolder_.setSize(console_.getRight(), console_.getBottom());
       consoleView_.setBounds(r);
     } else {
       console_.setTransform({});
@@ -2379,6 +2800,8 @@ void MasterpieceEditor::resized() {
       // width split evenly either side instead of banked in one strip.
       const int w = juce::roundToInt(static_cast<float>(art.getWidth()) * scale);
       const int h = juce::roundToInt(static_cast<float>(art.getHeight()) * scale);
+      consoleHolder_.setBounds(0, 0, w, h);
+      consoleView_.setViewPosition(0, 0);
       consoleView_.setBounds(
           r.withSizeKeepingCentre(juce::jmin(w, r.getWidth()),
                                   juce::jmin(h, r.getHeight())));
@@ -2397,7 +2820,9 @@ void MasterpieceEditor::loadPanels() {
   for (auto& p : panels_) removeChildComponent(p.get());
   panels_.clear();
   panelWindows_.clear();
-  showingPanel_ = -1;
+  // The panels are read again: none of them is on screen.
+  if (view_.kind == MainView::Kind::Panel) view_ = baseView();
+  if (underList_.kind == MainView::Kind::Panel) underList_ = baseView();
   const auto layouts = loadPanelLayouts(proc_);
   for (size_t i = 0; i < layouts.size(); ++i) {
     panels_.push_back(std::make_unique<PanelView>(proc_, static_cast<int>(i), layouts[i]));
@@ -2411,13 +2836,9 @@ void MasterpieceEditor::loadPanels() {
 }
 
 void MasterpieceEditor::rebuildPageTabs() {
-  // What the window shows, chosen again once the tabs are made again: a panel
-  // put back from its window, or a tab renamed, leaves it where it was.
-  // Cleared and refilled, the bar alone would go to its first tab.
-  const int pageShown = console_.currentPage();
-#if MP_HAS_SCORE
-  const bool scoreShown = showingScore_;
-#endif
+  // What the window shows stays as it was once the tabs are made again: a
+  // panel put back from its window, or a tab renamed, leaves it where it was.
+  // A panel or the score gone into a window of its own leaves the base view.
   pageTabs_.clearTabs();
   for (int i = 0; i < console_.pageCount(); ++i)
     pageTabs_.addTab(console_.pageName(i), juce::Colour(0xff2a2f3a), i);
@@ -2434,18 +2855,9 @@ void MasterpieceEditor::rebuildPageTabs() {
     scoreTab_ = pageTabs_.getNumTabs();
     pageTabs_.addTab(TRANS("Score"), juce::Colour(0xff26333a), scoreTab_);
   }
-  if (scoreTab_ < 0) showingScore_ = false;
 #endif
-  if (showingPanel_ >= 0 &&
-      std::find(panelTabs_.begin(), panelTabs_.end(), showingPanel_) == panelTabs_.end())
-    showingPanel_ = -1;
-  int tab = console_.pageCount() > 0 ? juce::jlimit(0, console_.pageCount() - 1, pageShown) : -1;
-  for (size_t i = 0; i < panelTabs_.size(); ++i)
-    if (panelTabs_[i] == showingPanel_) tab = console_.pageCount() + static_cast<int>(i);
-#if MP_HAS_SCORE
-  if (scoreShown && scoreTab_ >= 0) tab = scoreTab_;
-#endif
-  if (tab >= 0 && tab < pageTabs_.getNumTabs()) pageTabs_.setCurrentTabIndex(tab, false);
+  underList_ = showable(underList_);
+  setView(view_);
   // The tabs were made again: their pop-out icons with them.
   addPopOutIcons();
   resized();
@@ -2461,6 +2873,23 @@ void MasterpieceEditor::savePanels() {
     for (auto& p : panels_) p->markSaved();
 }
 
+void MasterpieceEditor::savePanelPlace(int index) {
+  if (index < 0 || index >= static_cast<int>(panels_.size())) return;
+  auto& window = panelWindows_[static_cast<size_t>(index)];
+  if (window == nullptr) return;
+  const auto b = window->getBounds();
+  panels_[static_cast<size_t>(index)]->keepWindowPlace(b);
+  auto layouts = loadPanelLayouts(proc_);
+  if (index >= static_cast<int>(layouts.size())) return;
+  auto& l = layouts[static_cast<size_t>(index)];
+  if (l.x == b.getX() && l.y == b.getY() && l.w == b.getWidth() && l.h == b.getHeight()) return;
+  l.x = b.getX();
+  l.y = b.getY();
+  l.w = b.getWidth();
+  l.h = b.getHeight();
+  savePanelLayouts(proc_, layouts);
+}
+
 void MasterpieceEditor::addPanel() {
   if (static_cast<int>(panels_.size()) >= kMaxPanels) return;
   const int index = static_cast<int>(panels_.size());
@@ -2470,15 +2899,9 @@ void MasterpieceEditor::addPanel() {
   wirePanel(index);
   addChildComponent(*view);
   savePanels();
-  showingConsole_ = true;
-  // From the stop list too, which otherwise stays over the new panel's tab.
-  showingStopList_ = false;
-  showingPanel_ = index;
   rebuildPageTabs();
-  // Straight to the new panel's tab.
-  for (int t = 0; t < pageTabs_.getNumTabs(); ++t)
-    if (t >= console_.pageCount() && panelTabs_[static_cast<size_t>(t - console_.pageCount())] == index)
-      pageTabs_.setCurrentTabIndex(t, true);
+  // Straight to the new panel's tab, from the stop list too.
+  setView({MainView::Kind::Panel, index});
 }
 
 void MasterpieceEditor::wirePanel(int index) {
@@ -2502,7 +2925,9 @@ void MasterpieceEditor::deletePanel(int index) {
   removeChildComponent(panels_[static_cast<size_t>(index)].get());
   panels_.erase(panels_.begin() + index);
   panelWindows_.erase(panelWindows_.begin() + index);
-  showingPanel_ = -1;
+  // The panels after it move up a place: from a panel, back to the base view.
+  if (view_.kind == MainView::Kind::Panel) view_ = baseView();
+  if (underList_.kind == MainView::Kind::Panel) underList_ = baseView();
   // The remaining panel is renumbered; its callbacks name its new place.
   for (size_t i = 0; i < panels_.size(); ++i) wirePanel(static_cast<int>(i));
   savePanels();
@@ -2519,8 +2944,13 @@ void MasterpieceEditor::setPanelDetached(int index, bool detached) {
     window = std::make_unique<PanelWindow>(
         juce::String(proc_.organModel().organName) + " - " + view.title(), view);
     window->onClose = [this, index] { setPanelDetached(index, false); };
+    // Found by its window: a panel deleted before it moves the others along.
+    window->onPlaced = [this, w = window.get()] {
+      for (size_t i = 0; i < panelWindows_.size(); ++i)
+        if (panelWindows_[i].get() == w) savePanelPlace(static_cast<int>(i));
+    };
     view.setVisible(true);
-    window->setVisible(true);
+    showInPlace(*window);
   } else if (!detached && window != nullptr) {
     view.setWindowBounds(window->getBounds());
     window->clearContentComponent();
@@ -2565,13 +2995,7 @@ void MasterpieceEditor::showScore() {
     scoreWindow_->toFront(true);
     return;
   }
-  showingConsole_ = true;
-  showingStopList_ = false;
-  if (scoreTab_ >= 0) pageTabs_.setCurrentTabIndex(scoreTab_, true);
-  // Set here as well: a tab that is already the current one sends no change.
-  showingScore_ = true;
-  showingPanel_ = -1;
-  resized();
+  setView({MainView::Kind::Score, -1});
 }
 
 void MasterpieceEditor::setScoreDetached(bool detached) {
@@ -2584,13 +3008,15 @@ void MasterpieceEditor::setScoreDetached(bool detached) {
         [this] { setScoreDetached(false); });
     if (scoreWindowBounds_.getWidth() > 100) scoreWindow_->setBounds(scoreWindowBounds_);
     else scoreWindow_->centreWithSize(1100, 760);
+    // Over the console's window, when the player asks (#1012).
+    scoreWindow_->setAlwaysOnTop(score_->keptOnTop());
+    score_->onKeepOnTop = [this](bool top) {
+      if (scoreWindow_ != nullptr) scoreWindow_->setAlwaysOnTop(top);
+    };
     score_->setVisible(true);
     scoreWindow_->setVisible(true);
-    showingScore_ = false;
+    // The score's tab goes: from it, back to the base view.
     rebuildPageTabs();
-    if (console_.pageCount() > 0)
-      pageTabs_.setCurrentTabIndex(juce::jlimit(0, console_.pageCount() - 1, console_.currentPage()), true);
-    resized();
   } else if (!detached && scoreWindow_ != nullptr) {
     scoreWindowBounds_ = scoreWindow_->getBounds();
     scoreWindow_->clearContentComponent();
@@ -2609,15 +3035,9 @@ void MasterpieceEditor::showPanel(int index) {
     w->toFront(true);
     return;
   }
-  // From the plain list of an organ without artwork too.
-  showingConsole_ = true;
-  showingStopList_ = false;
-  for (int t = console_.pageCount(); t < pageTabs_.getNumTabs(); ++t)
-    if (panelTabs_[static_cast<size_t>(t - console_.pageCount())] == index)
-      pageTabs_.setCurrentTabIndex(t, true);
-  // Set here as well: a tab that is already the current one sends no change.
-  showingPanel_ = index;
-  resized();
+  // From the stop list too, and from the plain list of an organ without
+  // artwork.
+  setView({MainView::Kind::Panel, index});
 }
 
 void MasterpieceEditor::togglePanel() {
@@ -2625,38 +3045,121 @@ void MasterpieceEditor::togglePanel() {
     addPanel();
     return;
   }
-  if (showingConsole_ && showingPanel_ >= 0) {
+  if (view_.kind == MainView::Kind::Panel) {
     // Back to the console page that was showing, or to the plain list of an
     // organ that draws no console.
-    if (console_.pageCount() > 0)
-      pageTabs_.setCurrentTabIndex(juce::jlimit(0, console_.pageCount() - 1, console_.currentPage()),
-                                   true);
-    if (!console_.hasArtwork()) showingConsole_ = false;
-    showingPanel_ = -1;
-    resized();
+    setView(baseView());
     return;
   }
   showPanel(0);
 }
 
-void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
-  const bool onPanel = showingConsole_ && showingPanel_ >= 0;
-  bool onScore = false;
+// ---- the main window's view ------------------------------------------------
+
+MasterpieceEditor::MainView MasterpieceEditor::baseView() const {
+  // Before any organ, the console's place, as it always was.
+  const bool organ = proc_.loadedOrganFile() != juce::File();
+  return {console_.hasArtwork() || !organ ? MainView::Kind::Console : MainView::Kind::StopList, -1};
+}
+
+MasterpieceEditor::MainView MasterpieceEditor::showable(MainView view) const {
+  switch (view.kind) {
+    case MainView::Kind::Console:
+      return baseView();
+    case MainView::Kind::StopList:
+      return view;
+    case MainView::Kind::Panel:
+      if (view.panel >= 0 && view.panel < static_cast<int>(panels_.size()) &&
+          panelWindows_[static_cast<size_t>(view.panel)] == nullptr)
+        return view;
+      return baseView();
+    case MainView::Kind::Score:
 #if MP_HAS_SCORE
-  onScore = showingConsole_ && showingScore_;
+      if (score_ != nullptr && scoreWindow_ == nullptr) return view;
 #endif
-  const bool onConsole = !onPanel && !onScore && !showingStopList_;
+      return baseView();
+  }
+  return baseView();
+}
+
+MasterpieceEditor::MainView MasterpieceEditor::viewForTab(int tab) const {
+  const int pages = console_.pageCount();
+  if (tab >= 0 && tab < pages) return {MainView::Kind::Console, -1};
+  if (tab >= pages && tab - pages < static_cast<int>(panelTabs_.size()))
+    return {MainView::Kind::Panel, panelTabs_[static_cast<size_t>(tab - pages)]};
+#if MP_HAS_SCORE
+  if (scoreTab_ >= 0 && tab == scoreTab_) return {MainView::Kind::Score, -1};
+#endif
+  return baseView();
+}
+
+int MasterpieceEditor::tabForView(const MainView& view) const {
+  const int pages = console_.pageCount();
+  switch (view.kind) {
+    case MainView::Kind::Console:
+      return pages > 0 ? juce::jlimit(0, pages - 1, console_.currentPage()) : -1;
+    case MainView::Kind::Panel:
+      for (size_t i = 0; i < panelTabs_.size(); ++i)
+        if (panelTabs_[i] == view.panel) return pages + static_cast<int>(i);
+      return -1;
+    case MainView::Kind::Score:
+#if MP_HAS_SCORE
+      return scoreTab_;
+#else
+      return -1;
+#endif
+    case MainView::Kind::StopList:
+      return -1;
+  }
+  return -1;
+}
+
+void MasterpieceEditor::setView(MainView view) {
+  view = showable(view);
+  if (view.kind == MainView::Kind::StopList && console_.hasArtwork()) {
+    // Over a tab: that tab stays the strip's current one, to go back to.
+    if (view_.kind != MainView::Kind::StopList) underList_ = view_;
+    underList_ = showable(underList_);
+    pageTabs_.setCurrentTabIndex(tabForView(underList_), false);
+  } else {
+    pageTabs_.setCurrentTabIndex(tabForView(view), false);
+  }
+  view_ = view;
+  resized();
+}
+
+void MasterpieceEditor::showPage(int page) {
+  if (page < 0 || page >= console_.pageCount()) return;
+  console_.setPage(page);
+  const MainView console{MainView::Kind::Console, -1};
+  if (stopListOver()) {
+    underList_ = console;
+    pageTabs_.setCurrentTabIndex(page, false);
+    resized();
+    return;
+  }
+  setView(console);
+}
+
+void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
+  // The ticks read the view, as the layout does.
+  const bool onPanel = view_.kind == MainView::Kind::Panel;
+  [[maybe_unused]] const bool onScore = view_.kind == MainView::Kind::Score;
+  const bool onConsole = view_.kind == MainView::Kind::Console;
+  const bool onList = view_.kind == MainView::Kind::StopList;
+  // Before any organ is loaded there are no stops to list or to put on a panel.
+  const bool organ = proc_.loadedOrganFile() != juce::File();
   // The organ's own pages first, each by its name (#634); an organ that
   // draws no console has the stop list in their place.
   if (console_.hasArtwork() && console_.pageCount() > 0) {
     for (int i = 0; i < console_.pageCount() && i < 100; ++i)
       menu.addItem(1400 + i, console_.pageName(i), true, onConsole && console_.currentPage() == i);
   } else {
-    menu.addItem(1002, TRANS("Stop list"), true, onConsole);
+    menu.addItem(1002, TRANS("Stop list"), organ, organ && onList);
   }
   // Pages in windows of their own, for a second screen: the same as a
   // right-click on a page's tab, here where it can be found.
-  if (pagesCanFloat() && showingConsole_ && console_.pageCount() > 0) {
+  if (pagesCanFloat() && console_.hasArtwork() && console_.pageCount() > 0) {
     juce::PopupMenu pages;
     for (int i = 0; i < console_.pageCount(); ++i)
       pages.addItem(300 + i, console_.pageName(i), true, pageWindowFor(i) != nullptr);
@@ -2666,14 +3169,14 @@ void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
   // cannot see the console (the key that opens it is named in the manual),
   // the player's panels and the score.
   menu.addSeparator();
-  if (console_.hasArtwork()) menu.addItem(15, TRANS("Stop list"), true, showingStopList_);
+  if (console_.hasArtwork()) menu.addItem(15, TRANS("Stop list"), true, onList);
   for (size_t i = 0; i < panels_.size(); ++i)
     menu.addItem(1300 + static_cast<int>(i), panels_[i]->title(), true,
-                 onPanel && showingPanel_ == static_cast<int>(i));
+                 onPanel && view_.panel == static_cast<int>(i));
   // The first panel is the whole organ, every stop by division: what the
   // stop list showed, as big buttons to arrange and name.
   menu.addItem(1001, panels_.empty() ? TRANS("Panel of the whole organ") : TRANS("New panel"),
-               static_cast<int>(panels_.size()) < kMaxPanels);
+               organ && static_cast<int>(panels_.size()) < kMaxPanels);
   if (!panels_.empty()) {
     juce::PopupMenu edit;
     for (size_t i = 0; i < panels_.size(); ++i)
@@ -2690,29 +3193,14 @@ void MasterpieceEditor::addPanelItems(juce::PopupMenu& menu) {
 void MasterpieceEditor::panelItemChosen(int r) {
   if (r == 1001) addPanel();
   else if (r == 1002) {
-    // Back to the console, or to the plain list of an organ that draws no
-    // console.
-    if (showingStopList_) {
-      showingStopList_ = false;
-      resized();
-      return;
-    }
-#if MP_HAS_SCORE
-    if (showingConsole_ && showingScore_) {
-      if (console_.pageCount() > 0)
-        pageTabs_.setCurrentTabIndex(juce::jlimit(0, console_.pageCount() - 1, console_.currentPage()),
-                                     true);
-      if (!console_.hasArtwork()) showingConsole_ = false;
-      showingScore_ = false;
-      resized();
-      return;
-    }
-#endif
-    if (showingConsole_ && showingPanel_ >= 0) togglePanel();
+    // The plain list of an organ that draws no console, from a panel or the
+    // score.
+    setView(baseView());
   } else if (r >= 1400) {
-    // One of the organ's pages: back to the console, on that page.
-    panelItemChosen(1002);
-    if (r - 1400 < pageTabs_.getNumTabs()) pageTabs_.setCurrentTabIndex(r - 1400, true);
+    // One of the organ's pages: back to the console, on that page, from the
+    // stop list too.
+    if (r - 1400 < console_.pageCount()) console_.setPage(r - 1400);
+    setView({MainView::Kind::Console, -1});
   } else if (r >= 1300) showPanel(r - 1300);
   else if (r >= 1200) panels_[static_cast<size_t>(r - 1200)]->askForTitle();
   else if (r >= 1100) deletePanel(r - 1100);
@@ -2725,24 +3213,49 @@ void MasterpieceEditor::toggleKeyboard() {
 
 void MasterpieceEditor::toggleStopList() {
   if (!console_.hasArtwork()) {
-    // The list is already what the window shows: the keyboard focus goes to
-    // the first stop, and the screen reader reads it.
+    // The list is the window's base view, back from a panel or the score:
+    // the keyboard focus goes to the first stop, and the screen reader reads
+    // it.
+    if (view_.kind != MainView::Kind::StopList) setView(baseView());
     jamb_.focusFirstStop();
     return;
   }
-  showingStopList_ = !showingStopList_;
-  if (showingStopList_) showingPanel_ = -1;
-  resized();
-  if (showingStopList_) jamb_.focusFirstStop();
+  // Over the tab that was showing, and back to it.
+  setView(view_.kind == MainView::Kind::StopList ? underList_ : MainView{MainView::Kind::StopList, -1});
+  if (view_.kind == MainView::Kind::StopList) jamb_.focusFirstStop();
+}
+
+void MasterpieceEditor::chooseViewItemForTest(int id) {
+  // As the View menu's callback does.
+  if (id >= 1000) panelItemChosen(id);
+  if (id == 15) toggleStopList();
+#if MP_HAS_SCORE
+  if (id == 16) showScore();
+#endif
+}
+
+juce::String MasterpieceEditor::drawnForTest() const {
+  for (size_t i = 0; i < panels_.size(); ++i)
+    if (panelWindows_[i] == nullptr && panels_[i]->isVisible()) return "panel " + juce::String(static_cast<int>(i));
+#if MP_HAS_SCORE
+  if (score_ != nullptr && scoreWindow_ == nullptr && score_->isVisible()) return "score";
+#endif
+  if (jambView_.isVisible()) return "stop list";
+  if (consoleView_.isVisible()) return "console " + juce::String(console_.currentPage());
+  return "nothing";
 }
 
 void MasterpieceEditor::toggleProgramCouplers() {
   // The organ's own setting, the one on Organ settings > Loading, saved for
   // this organ before it is loaded again with it.
-  const bool on = !proc_.programCouplers();
-  proc_.setProgramCouplers(on);
+  proc_.setProgramCouplers(!proc_.programCouplers());
   proc_.saveSettings();
-  showCouplersAfterLoad_ = on;
+  reloadOrgan();
+}
+
+void MasterpieceEditor::toggleBassCouplers() {
+  proc_.setBassCouplers(!proc_.bassCouplers());
+  proc_.saveSettings();
   reloadOrgan();
 }
 
@@ -2763,10 +3276,18 @@ void MasterpieceEditor::showFileMenu() {
     for (int i = 0; i < versions.size(); ++i)
       other.addItem(100 + i, versions[i].getFileNameWithoutExtension(), versions[i] != loaded,
                     versions[i] == loaded);
-    menu.addSubMenu(TRANS("Open another version"), other);
+    menu.addSubMenu(TRANS("Other versions of this organ"), other);
   }
+#if MP_HAS_SCORE
+  // A score straight from the start (#1012): the score panel, and its file.
+  menu.addItem(40, TRANS("Open score..."));
+#endif
   // A phone or a tablet has no folder to save a file to that this can reach.
   if (!kMobile) {
+    // An organ's packages put in the organs folder, and taken out (#1024).
+    menu.addSeparator();
+    menu.addItem(30, TRANS("Install organ package..."));
+    menu.addItem(31, TRANS("Uninstall organ..."));
     menu.addSeparator();
     menu.addItem(20, TRANS("Import settings..."));
     menu.addItem(21, TRANS("Export settings..."));
@@ -2784,13 +3305,26 @@ void MasterpieceEditor::showFileMenu() {
 #endif
   }
 #endif
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&fileMenu_),
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&fileMenu_),
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), versions](int c) {
                        if (safe == nullptr || c == 0) return;
                        if (c == 1) safe->showOpenMenu();
+#if MP_HAS_SCORE
+                       if (c == 40) {
+                         safe->showScore();
+                         if (safe->score_ != nullptr) safe->score_->openScoreDialog();
+                       }
+#endif
                        if (c == 20) safe->importSettings();
                        if (c == 21) safe->exportSettings(true);
                        if (c == 22) safe->exportSettings(false);
+                       if (c == 30 || c == 31) {
+                         auto open = [safe](const juce::File& f) {
+                           if (safe != nullptr) safe->loadOrgan(f);
+                         };
+                         if (c == 30) InstallPanel::showInstall(safe->proc_, open);
+                         else InstallPanel::showUninstall(safe->proc_, open);
+                       }
                        if (c == 6)
                          if (auto* app = juce::JUCEApplicationBase::getInstance())
                            app->systemRequestedQuit();
@@ -2802,16 +3336,25 @@ void MasterpieceEditor::showOrganMenu() {
   // The organ that is loaded: its settings, its tuning, its combinations.
   const bool loaded = proc_.loadedOrganFile().existsAsFile();
   juce::PopupMenu menu;
-  menu.addItem(1, TRANS("Organ settings..."), loaded);
+  // Every tab of Organ settings, each opening it there (#844); no entry for
+  // the window as such, as in the Settings menu (#1271).
+  const juce::StringArray organTabs{TRANS("Loading"), TRANS("Stops, ranks and perspectives"), TRANS("Outputs"),
+                                    TRANS("Voicing"), TRANS("Organ EQ"), TRANS("Reverb"),
+                                    TRANS("MIDI")};
+  for (int i = 0; i < organTabs.size(); ++i) menu.addItem(20 + i, organTabs[i] + "...", loaded);
+  menu.addSeparator();
   menu.addItem(2, TRANS("Temperament and tuning..."), loaded);
   menu.addItem(3, TRANS("Combinations"), loaded && combinations_ != nullptr,
                combinations_ != nullptr && combinations_->isVisible());
-  // The program couplers (#468): switches the organ is built with, so
-  // changing this loads the organ again.
-  menu.addItem(4, TRANS("Extra couplers"), loaded, proc_.programCouplers());
+  // The program couplers (#468) live on Organ settings > Loading and in the
+  // Couplers window (#842).
   menu.addSeparator();
   menu.addItem(5, TRANS("Reload organ"), loaded);
   menu.addItem(6, TRANS("Copy settings from another organ..."), loaded && !kMobile);
+  // The console's tabs mapped one after another (#866).
+  menu.addItem(9, TRANS("Learn MIDI in turn..."), loaded);
+  menu.addItem(11, TRANS("Console profile..."));
+  menu.addItem(10, TRANS("Map from console profile..."), loaded && activeConsoleProfile().existsAsFile());
   // A licence confirmed for this organ can be taken back here.
   if (proc_.organModel().hasLicensedSamples) {
     menu.addSeparator();
@@ -2819,15 +3362,19 @@ void MasterpieceEditor::showOrganMenu() {
   }
   menu.addSeparator();
   menu.addItem(8, TRANS("All notes off"));
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&organMenu_),
-                     [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&organMenu_),
+                     [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
+                       if (c >= 20 && c - 20 < organTabs.size() && safe->onOrganSettingsTab)
+                         safe->onOrganSettingsTab(organTabs[c - 20]);
                        if (c == 2) safe->tuningButton_.triggerClick();
                        if (c == 3) safe->toggleCombinations();
-                       if (c == 4) safe->toggleProgramCouplers();
                        if (c == 5) safe->reloadOrgan();
                        if (c == 6) safe->copySettingsFrom();
+                       if (c == 9) safe->showLearnInTurn();
+                       if (c == 10) safe->showProfileMatches();
+                       if (c == 11) safe->showConsoleProfile();
                        if (c == 8) safe->proc_.releaseAllKeys();
                        if (c == 7) {
                          if (safe->proc_.licenceConfirmed()) {
@@ -2874,31 +3421,45 @@ void MasterpieceEditor::showViewMenu() {
   if (expression_.shoeCount() > 0) menu.addItem(11, TRANS("Expression pedals"), true, showingSwell_);
   menu.addItem(12, TRANS("Keyboard"), true, showingKeyboard_);
   menu.addItem(13, TRANS("Highlight played keys"), true, proc_.showPlayedKeys());
+  // Sizes for a touch screen or for reading from the bench (#1271, #1221).
+  {
+    const juce::String sizes[] = {TRANS("Normal"), TRANS("Large"), TRANS("Larger")};
+    juce::PopupMenu stopList, pistons;
+    for (int s = 0; s <= MasterpieceProcessor::kMaxViewSize; ++s) {
+      stopList.addItem(24 + s, sizes[s], true, proc_.stopListSize() == s);
+      pistons.addItem(28 + s, sizes[s], true, proc_.pistonSize() == s);
+    }
+    menu.addSubMenu(TRANS("Stop list size"), stopList);
+    menu.addSubMenu(TRANS("Piston size"), pistons);
+  }
+  menu.addItem(27, TRANS("Large frame number"), true, proc_.bigFrameNumber());
   // Each item its own number: the handler below runs every branch that
   // matches, so a shared number does two things at once. 15 is the stop list.
   menu.addItem(17, TRANS("Scale small pages to fit"), true, proc_.smallPagesFill());
-  menu.addItem(18, TRANS("Fit window to page"));
+  menu.addItem(18, TRANS("Fit window to page"), !fullScreen_);
+  menu.addItem(21, TRANS("Remember window positions"), true, proc_.rememberWindowPlaces());
+  if (onFullScreen) {
+    juce::PopupMenu::Item full(TRANS("Full screen"));
+    full.setID(20).setTicked(fullScreen_);
+    full.shortcutKeyDescription = "F11";
+    menu.addItem(std::move(full));
+  }
   // The console's layouts. The window picks one for its shape on its own;
   // this is for choosing by hand.
-  if (showingConsole_ && console_.layoutCount() > 1) {
+  if (console_.hasArtwork() && console_.layoutCount() > 1) {
     juce::PopupMenu layouts;
     for (int i = 0; i < console_.layoutCount() && i < 100; ++i)
       layouts.addItem(200 + i, layoutNames_[i], true, console_.layout() == i);
     menu.addSubMenu(TRANS("Console layout"), layouts);
   }
-  menu.addSeparator();
-  menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
-  menu.addItem(5, TRANS("Recorder"), true, recorderWindow_ != nullptr && recorderWindow_->isVisible());
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&viewMenu_),
+  // The tool windows beside the console are in the Window menu.
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&viewMenu_),
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
                        if (c >= 1000) safe->panelItemChosen(c);
-                       // The settings windows follow it on their own.
-                       if (c == 5) safe->toggleRecorder();
                        if (c == 15) safe->toggleStopList();
                        if (c == 11) safe->toggleSwell();
                        if (c == 12) safe->toggleKeyboard();
-                       if (c == 14) safe->toggleSplitKeyboard();
 #if MP_HAS_SCORE
                        if (c == 16) safe->showScore();
 #endif
@@ -2911,11 +3472,51 @@ void MasterpieceEditor::showViewMenu() {
                          safe->resized();
                        }
                        if (c == 18) safe->fitWindowToPage();
+                       if (c >= 24 && c <= 26) {
+                         safe->proc_.setStopListSize(c - 24);
+                         safe->resized();
+                       }
+                       if (c >= 28 && c <= 30) {
+                         safe->proc_.setPistonSize(c - 28);
+                         if (safe->combinations_ != nullptr) safe->combinations_->panel().relayout();
+                       }
+                       if (c == 27) {
+                         safe->proc_.setBigFrameNumber(!safe->proc_.bigFrameNumber());
+                         safe->stepFrame_.repaint();
+                       }
+                       if (c == 20) safe->setFullScreen(!safe->fullScreen_);
+                       if (c == 21) {
+                         safe->proc_.setRememberWindowPlaces(!safe->proc_.rememberWindowPlaces());
+                         setRememberWindowPlaces(safe->proc_.rememberWindowPlaces());
+                       }
                        if (c >= 200 && c < 300) safe->chooseLayout(c - 200);
                        if (c >= 300 && c < 1000 && c - 300 < safe->console_.pageCount()) {
                          if (auto* w = safe->pageWindowFor(c - 300)) safe->closePageWindow(w);
                          else safe->openPageWindow(c - 300);
                        }
+                     });
+}
+
+void MasterpieceEditor::showWindowMenu() {
+  // The tool windows beside the console, each ticked while it is open: they
+  // were the last items of the View menu, which now holds only what the main
+  // window shows. Each opens or closes as it did there.
+  juce::PopupMenu menu;
+  menu.addItem(19, TRANS("Couplers"), true, couplersWindow_ != nullptr && couplersWindow_->isVisible());
+  menu.addItem(5, TRANS("Recorder"), true, recorderWindow_ != nullptr && recorderWindow_->isVisible());
+  menu.addItem(23, TRANS("Metronome"), true, metronomeWindow_ != nullptr && metronomeWindow_->isVisible());
+  menu.addItem(22, TRANS("Tuner"), true, tunerWindow_ != nullptr && tunerWindow_->isVisible());
+  menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&windowMenu_),
+                     [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
+                       if (safe == nullptr || c == 0) return;
+                       if (c == 19) safe->toggleCouplers();
+                       if (c == 5) safe->toggleRecorder();
+                       if (c == 23)
+                         safe->showMetronome(safe->metronomeWindow_ == nullptr ||
+                                             !safe->metronomeWindow_->isVisible());
+                       if (c == 22) safe->toggleTuner();
+                       if (c == 14) safe->toggleSplitKeyboard();
                      });
 }
 
@@ -2931,13 +3532,14 @@ void MasterpieceEditor::showSettingsMenu() {
   // devices, and its window has no Audio and MIDI sections.
   juce::PopupMenu menu;
   const bool standalone = juce::JUCEApplicationBase::isStandaloneApp();
+  // In the order of the window's tabs. The metronome is a window of its own,
+  // in the Window menu (#1180), and Preferences is part of General.
   const juce::StringArray tabs =
-      standalone ? juce::StringArray{"General", "Audio", "MIDI", "Performance", "Reverb", "Metronome",
-                                     "Combination sets", "Console display", "Language", "Remote control"}
-                 : juce::StringArray{"General", "Performance", "Reverb", "Metronome", "Combination sets",
-                                     "Console display", "Language"};
+      standalone ? juce::StringArray{"General", "Audio", "Performance", "MIDI", "Console MIDI",
+                                     "Console display", "Remote control"}
+                 : juce::StringArray{"General", "Performance", "Console display"};
   for (int i = 0; i < tabs.size(); ++i) menu.addItem(40 + i, TRANS(tabs[i]) + "...");
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&settingsButton_),
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&settingsButton_),
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), tabs](int c) {
                        if (safe == nullptr || c < 40 || c - 40 >= tabs.size()) return;
                        if (safe->onSettingsTab) safe->onSettingsTab(TRANS(tabs[c - 40]));
@@ -2954,7 +3556,7 @@ void MasterpieceEditor::showHelpMenu() {
   menu.addItem(4, TRANS("Diagnostics..."), juce::JUCEApplicationBase::isStandaloneApp());
   menu.addSeparator();
   menu.addItem(5, TRANS("About Masterpiece"));
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&helpMenu_),
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&helpMenu_),
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
                        if (c == 1) juce::URL(kDocumentationUrl).launchInDefaultBrowser();
@@ -2991,24 +3593,26 @@ void MasterpieceEditor::showAbout() {
 
 void MasterpieceEditor::showConsolePage(int oneBased) {
   const int index = oneBased - 1;
-  if (index < 0 || index >= console_.pageCount()) return;
-  pageTabs_.setCurrentTabIndex(index, true);
+  showPage(index);
 }
 
 void MasterpieceEditor::changeListenerCallback(juce::ChangeBroadcaster* src) {
   if (src == &pageTabs_) {
+    // A tab pressed. The program moves the strip itself without a change
+    // message (setView), so this is the player's choice.
     const int tab = pageTabs_.getCurrentTabIndex();
-    const int pages = console_.pageCount();
-    showingPanel_ = tab >= pages && tab - pages < static_cast<int>(panelTabs_.size())
-                        ? panelTabs_[static_cast<size_t>(tab - pages)]
-                        : -1;
-#if MP_HAS_SCORE
-    showingScore_ = scoreTab_ >= 0 && tab == scoreTab_;
-    if (showingPanel_ < 0 && !showingScore_) console_.setPage(tab);
-#else
-    if (showingPanel_ < 0) console_.setPage(tab);
-#endif
-    resized();
+    // Kept for this organ: the next load opens here (#1271).
+    proc_.setLastTab(pageTabs_.getCurrentTabName());
+    const MainView chosen = viewForTab(tab);
+    if (chosen.kind == MainView::Kind::Console) {
+      showPage(tab);
+      return;
+    }
+    if (stopListOver()) {
+      underList_ = chosen;
+      return;
+    }
+    if (!(chosen == view_)) setView(chosen);
   }
 }
 
@@ -3030,19 +3634,19 @@ void MasterpieceEditor::timerCallback() {
     if (channel != keyboard_.getMidiChannel()) keyboard_.setMidiChannel(channel);
   }
 
+  // A voicing step pressed on the console, for the rank chosen on the
+  // Voicing tab.
+  if (const auto step = proc_.takeVoicingStep(); step != MidiTargetKind::None) proc_.applyVoicingStep(step);
+
   // A console piston pressed on a physical manual. Collected here because a
   // component may only be touched from the message thread.
   switch (proc_.takeConsoleAction()) {
     case MidiTargetKind::ConsoleNextPage:
-      if (console_.pageCount() > 1)
-        pageTabs_.setCurrentTabIndex(
-            (pageTabs_.getCurrentTabIndex() + 1) % console_.pageCount());
+      if (console_.pageCount() > 1) showPage((console_.currentPage() + 1) % console_.pageCount());
       break;
     case MidiTargetKind::ConsolePrevPage:
       if (console_.pageCount() > 1)
-        pageTabs_.setCurrentTabIndex(
-            (pageTabs_.getCurrentTabIndex() + console_.pageCount() - 1) %
-            console_.pageCount());
+        showPage((console_.currentPage() + console_.pageCount() - 1) % console_.pageCount());
       break;
     case MidiTargetKind::ConsoleNextLayout:
       if (console_.layoutCount() > 1) chooseLayout((console_.layout() + 1) % console_.layoutCount());
@@ -3112,17 +3716,51 @@ void MasterpieceEditor::timerCallback() {
   const auto& seq = proc_.playerCombinations();
   const int last = seq.lastUsedFrame();
   const bool capturing = proc_.captureMode();
-  stepFrame_.setText(last == 0 && seq.frame() == 0
-                         ? TRANS("No frames")
-                         : TRANS("Frame %1 / %2")
-                               .replace("%1", juce::String::formatted(
-                                                  "%03d", PlayerCombinations::shownNumber(seq.frame())))
-                               .replace("%2", juce::String::formatted(
-                                                  "%03d", PlayerCombinations::shownNumber(
-                                                              juce::jmax(last, seq.frame())))),
-                     juce::dontSendNotification);
+  // As levels of generals (#1246): the level and the general of it.
+  const bool levels = proc_.simpleMode() || proc_.stepperLevels();
+  const int perLevel = proc_.levelStep();
+  if (levels && seq.frame() >= 1)
+    stepFrame_.setText(TRANS("Level %1, general %2")
+                           .replace("%1", juce::String((seq.frame() - 1) / perLevel + 1))
+                           .replace("%2", juce::String((seq.frame() - 1) % perLevel + 1)),
+                       juce::dontSendNotification);
+  else
+    // No frame chosen yet: a dash, never frame 0's shown number (-01).
+    stepFrame_.setText(last == 0 && seq.frame() == 0
+                           ? TRANS("No frames")
+                           : TRANS("Frame %1 / %2")
+                                 .replace("%1", seq.frame() == 0
+                                                    ? juce::String("-")
+                                                    : juce::String::formatted(
+                                                          "%03d", PlayerCombinations::shownNumber(seq.frame())))
+                                 .replace("%2", juce::String::formatted(
+                                                    "%03d", PlayerCombinations::shownNumber(
+                                                                juce::jmax(last, seq.frame())))),
+                       juce::dontSendNotification);
+  // View > Large frame number: the number alone, the whole line in the tip.
+  {
+    const bool big = proc_.bigFrameNumber();
+    if (stepFrame_.big != big) {
+      if (big) frameTip_ = stepFrame_.getTooltip();
+      else stepFrame_.setTooltip(frameTip_);
+      stepFrame_.big = big;
+      stepFrame_.repaint();
+    }
+    if (big) {
+      const juce::String whole = stepFrame_.getText();
+      if (stepFrame_.getTooltip() != whole) stepFrame_.setTooltip(whole);
+      stepFrame_.setText(levels && seq.frame() >= 1
+                             ? juce::String((seq.frame() - 1) / perLevel + 1) + "." +
+                                   juce::String((seq.frame() - 1) % perLevel + 1)
+                             : seq.frame() == 0
+                                   ? juce::String("-")
+                                   : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),
+                         juce::dontSendNotification);
+    }
+  }
   stepPrev_.setEnabled(seq.frame() > 1);
-  stepNext_.setEnabled(capturing || seq.frame() < last);
+  // Every frame is there (#1245): the next one too, set or not.
+  stepNext_.setEnabled(seq.frame() < PlayerCombinations::kMaxFrames);
   setter_.setToggleState(capturing, juce::dontSendNotification);
   {
     const auto where = proc_.storeTargetName();
@@ -3146,9 +3784,21 @@ void MasterpieceEditor::timerCallback() {
     const bool front = combinations_->onTopNow();
     if (combinations_->isAlwaysOnTop() != front) combinations_->setAlwaysOnTop(front);
   }
+  if (kLiveOnTop && couplersWindow_ != nullptr && couplersWindow_->isVisible()) {
+    const bool front = juce::Process::isForegroundProcess();
+    if (couplersWindow_->isAlwaysOnTop() != front) couplersWindow_->setAlwaysOnTop(front);
+  }
   if (kLiveOnTop && recorderWindow_ != nullptr && recorderWindow_->isVisible()) {
     const bool front = juce::Process::isForegroundProcess();
     if (recorderWindow_->isAlwaysOnTop() != front) recorderWindow_->setAlwaysOnTop(front);
+  }
+  if (kLiveOnTop && tunerWindow_ != nullptr && tunerWindow_->isVisible()) {
+    const bool front = juce::Process::isForegroundProcess();
+    if (tunerWindow_->isAlwaysOnTop() != front) tunerWindow_->setAlwaysOnTop(front);
+  }
+  if (kLiveOnTop && metronomeWindow_ != nullptr && metronomeWindow_->isVisible()) {
+    const bool front = juce::Process::isForegroundProcess();
+    if (metronomeWindow_->isAlwaysOnTop() != front) metronomeWindow_->setAlwaysOnTop(front);
   }
 
   // The swell strip follows a pedal moved over MIDI.
@@ -3213,9 +3863,20 @@ void MasterpieceEditor::timerCallback() {
   // sight, and whether a machine can stream is only known by playing (#120).
   if (proc_.streamReleases())
     if (const auto under = proc_.streamUnderruns(); under > 0)
-      live += ", " + TRANS("streamed releases fell behind %1x: turn off \"Stream release tails\" in Organ settings")
+      live += ", " + TRANS("streamed releases fell behind %1x: turn off \"Stream releases from disk\" in Organ settings")
                          .replace("%1", juce::String(under));
   const auto now = juce::Time::getMillisecondCounter();
+  // A device's note that reached no manual, for eight seconds after the last
+  // one: a console nobody has set up is silent, and this says why.
+  {
+    const auto unplayed = proc_.lastUnplayedNote();
+    if (unplayed.count != unplayedSeen_) {
+      unplayedSeen_ = unplayed.count;
+      unplayedText_ = proc_.unplayedNoteText(unplayed);
+      unplayedUntil_ = now + 8000;
+    }
+    if (unplayedText_.isNotEmpty() && now < unplayedUntil_) live += "  |  " + unplayedText_;
+  }
   // The switch is on and the system said no: the log says so once, with its
   // answer, since the line written at the start only knew how it would ask.
   if (proc_.realtimeThreads() && !realtimeRefusalLogged_)
@@ -3272,20 +3933,18 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
   };
   ed->onSettingsTab = [this, safe, launch](const juce::String& tab) {
     auto panel = std::make_unique<ui::SettingsWindow>(*this, nullptr);
-    panel->setOrganLoader([safe](const juce::File& f) {
-      if (auto* e = safe.getComponent()) e->loadOrgan(f, false);
-    });
     if (tab.isNotEmpty()) panel->showTab(tab);
     launch(std::move(panel), TRANS("Settings"));
   };
   ed->onSettings = [ed] { ed->onSettingsTab({}); };
-  ed->onOrganSettings = [this, safe, launch] {
-    launch(std::make_unique<ui::OrganSettingsWindow>(*this,
-                                                     [safe] {
-                                                       if (auto* e = safe.getComponent()) e->reloadOrgan();
-                                                     }),
-           TRANS("Organ settings"));
+  ed->onOrganSettingsTab = [this, safe, launch](const juce::String& tab) {
+    auto panel = std::make_unique<ui::OrganSettingsWindow>(*this, [safe] {
+      if (auto* e = safe.getComponent()) e->reloadOrgan();
+    });
+    if (tab.isNotEmpty()) panel->showTab(tab);
+    launch(std::move(panel), TRANS("Organ settings"));
   };
+  ed->onOrganSettings = [ed] { ed->onOrganSettingsTab({}); };
   return ed;
 }
 } // namespace mp

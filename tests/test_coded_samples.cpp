@@ -91,9 +91,10 @@ mp::SampleBuffer plainBuffer(Width width, int frames, int channels, double hz, u
   return b;
 }
 
-mp::SampleBuffer codedCopy(const mp::SampleBuffer& plain) {
+mp::SampleBuffer codedCopy(const mp::SampleBuffer& plain,
+                           mp::SplitRiceLevel level = mp::SplitRiceLevel::Medium) {
   mp::SampleBuffer b = plain;
-  const bool ok = mp::codeSampleBuffer(b);
+  const bool ok = mp::codeSampleBuffer(b, level);
   MP_CHECK(ok, "the buffer codes");
   return b;
 }
@@ -181,7 +182,7 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
     start.ratio = p.ratios[static_cast<size_t>(i)];
     start.loopStartOverride = p.loopStart;
     start.loopEndOverride = p.loopEnd;
-    start.loopCrossfadeFrames = p.loopCrossfade;
+    start.loopCrossfadeMs = p.loopCrossfade / 48.0;
     start.oneShot = p.oneShot;
     if (engine.startVoice(start, static_cast<uint64_t>(i + 1)) >= 0) ++result.started;
   }
@@ -257,12 +258,14 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
-        const std::string label =
-            std::string(widthName(width)) + ", " + std::to_string(channels) + " channels";
+        const std::string label = std::string(level == mp::SplitRiceLevel::Light ? "light, " : "") +
+                                  std::string(widthName(width)) + ", " + std::to_string(channels) +
+                                  " channels";
         const auto plain = plainBuffer(width, 9001, channels, 220.0, 7);
-        const auto coded = codedCopy(plain);
+        const auto coded = codedCopy(plain, level);
         MP_CHECK(coded.coded != nullptr, label + ": held coded");
         MP_CHECK(coded.pcm16.empty() && coded.pcm24.empty(), label + ": the plain counts freed");
         MP_CHECK(coded.compact(), label + ": compact");
@@ -505,6 +508,54 @@ public:
 };
 static CodedReleasesTest g_codedReleases;
 
+// A note let go into a release held at another width than its attack: a
+// 16-bit attack is held at 16 bits and its 24-bit release at 24 (#678), and
+// the attack under the crossfade was read as if it were held as the release
+// is. Kassel-Niederzwehren on 0.9.0 crashed on the first key let go (#565).
+// The crossfade plays what it plays with both held at 24 bits.
+class ReleaseOtherWidthTest final : public mp::test::Test {
+public:
+  ReleaseOtherWidthTest() : Test("functional.voice.release-other-width", Category::Functional) {}
+
+  void run() override {
+    for (const int channels : {1, 2})
+      for (const bool attack16 : {true, false}) {
+        auto attack16Buf = plainBuffer(Width::Int16, 20000, channels, 220.0, 41);
+        auto attack24Buf = plainBuffer(Width::Int16In24, 20000, channels, 220.0, 41);
+        const auto release16Buf = plainBuffer(Width::Int16, 9000, channels, 220.0, 42);
+        const auto release24Buf = plainBuffer(Width::Int16In24, 9000, channels, 220.0, 42);
+        for (auto* b : {&attack16Buf, &attack24Buf}) {
+          b->loopStart = 6000;
+          b->loopEnd = 18000;
+        }
+        for (const auto isa : units()) {
+          const std::string label = std::string(attack16 ? "16-bit attack, 24-bit release" : "24-bit attack, 16-bit release") +
+                                    ", " + std::to_string(channels) + " ch, " + mp::simd::isaName(isa);
+          Playing mixed;
+          mixed.attack = attack16 ? &attack16Buf : &attack24Buf;
+          mixed.release = attack16 ? &release24Buf : &release16Buf;
+          mixed.ratios = {1.0, 0.7491, 1.4983};
+          mixed.releaseCrossfadeMs = 20.0;
+          mixed.holdBlocks = 90;
+          mixed.totalBlocks = 140;
+          Playing even = mixed;
+          even.attack = &attack24Buf;
+          even.release = &release24Buf;
+          const Played a = play(mixed, false, isa);
+          const Played b = play(even, false, isa);
+          MP_CHECK(a.started == 3, label + ": the voices start");
+          // 16 bits scaled by 1/32767 against the same counts at 24 bits
+          // scaled by 1/8388607: a few parts in a million.
+          const double worst = worstDifference(a.out, b.out);
+          MP_CHECK(worst < 1e-4, label + ": the crossfade plays as with both at 24 bits, worst " +
+                                     std::to_string(worst));
+          MP_CHECK(rms(a.out) > 0.01, label + ": and it sounds");
+        }
+      }
+  }
+};
+static ReleaseOtherWidthTest g_releaseOtherWidth;
+
 // Many voices across the render threads, each thread with its own decoder.
 class CodedThreadsTest final : public mp::test::Test {
 public:
@@ -552,6 +603,8 @@ public:
       const auto releasePlain = plainBuffer(width, 48000, 2, 220.0, 42);
       const auto attackCoded = codedCopy(attackPlain);
       const auto releaseCoded = codedCopy(releasePlain);
+      const auto attackLight = codedCopy(attackPlain, mp::SplitRiceLevel::Light);
+      const auto releaseLight = codedCopy(releasePlain, mp::SplitRiceLevel::Light);
       Playing a;
       a.attack = &attackPlain;
       a.release = &releasePlain;
@@ -563,8 +616,12 @@ public:
       Playing b = a;
       b.attack = &attackCoded;
       b.release = &releaseCoded;
+      Playing c = a;
+      c.attack = &attackLight;
+      c.release = &releaseLight;
       const Played plain = play(a, false, isa);
       const Played coded = play(b, true, isa);
+      const Played light = play(c, true, isa);
       // The blocks of the coder each voice reads through, at its ratio.
       double through = 0.0;
       for (const double r : a.ratios)
@@ -572,9 +629,47 @@ public:
       std::printf("    %s, %s: plain %.0f ms, coded %.0f ms (%.2fx); %llu blocks decoded, %.0f played through\n",
                   widthName(width), mp::simd::isaName(isa), plain.seconds * 1e3, coded.seconds * 1e3,
                   coded.seconds / plain.seconds, static_cast<unsigned long long>(coded.decoded), through);
+      std::printf("    %s, light: %.0f ms (%.2fx), %zu bytes against %zu coded and %zu plain\n", widthName(width),
+                  light.seconds * 1e3, light.seconds / plain.seconds, attackLight.residentBytes(),
+                  attackCoded.residentBytes(), attackPlain.residentBytes());
       MP_CHECK(coded.started == 256, std::string(widthName(width)) + ": every coded voice starts");
+      MP_CHECK(same(worstDifference(plain.out, light.out)),
+               std::string(widthName(width)) + ": light plays what plain plays");
       MP_CHECK(same(worstDifference(plain.out, coded.out)),
                std::string(widthName(width)) + ": coded plays what plain plays");
+    }
+
+    // A fade of 80 ms on every pass of a tenth of a second's loop, the most a
+    // compact definition asks of a treble pipe: every voice decodes the frames
+    // before its loop's start as well as the loop.
+    for (const Width width : {Width::Int16, Width::Int24}) {
+      auto attackPlain = plainBuffer(width, 24000, 2, 220.0, 41);
+      attackPlain.loopStart = 12000;
+      attackPlain.loopEnd = 16800;
+      const auto attackCoded = codedCopy(attackPlain);
+      Playing a;
+      a.attack = &attackPlain;
+      a.ratios.clear();
+      for (int i = 0; i < 256; ++i) a.ratios.push_back(0.9 + 0.2 * i / 255.0);
+      a.holdBlocks = 750;
+      a.totalBlocks = 751;
+      Playing b = a;
+      b.attack = &attackCoded;
+      Playing af = a, bf = b;
+      af.loopCrossfade = 3840;
+      bf.loopCrossfade = 3840;
+      const Played plainHard = play(a, false, isa);
+      const Played plainFade = play(af, false, isa);
+      const Played codedHard = play(b, true, isa);
+      const Played codedFade = play(bf, true, isa);
+      std::printf("    %s, 80 ms fade on a 0.1 s loop: plain %.0f ms, faded %.0f ms; coded %.0f ms, "
+                  "faded %.0f ms; %llu blocks decoded, %llu faded\n",
+                  widthName(width), plainHard.seconds * 1e3, plainFade.seconds * 1e3,
+                  codedHard.seconds * 1e3, codedFade.seconds * 1e3,
+                  static_cast<unsigned long long>(codedHard.decoded),
+                  static_cast<unsigned long long>(codedFade.decoded));
+      MP_CHECK(same(worstDifference(plainFade.out, codedFade.out)),
+               std::string(widthName(width)) + ": a coded fade plays what a plain one plays");
     }
   }
 };

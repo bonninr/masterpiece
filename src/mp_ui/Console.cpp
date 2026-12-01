@@ -1,3 +1,4 @@
+#include "Mobile.h"
 #include "Console.h"
 #include "../mp_core/Utf8Path.h"
 #include "ManualDialog.h"
@@ -195,6 +196,8 @@ void ConsoleView::rebuild() {
       (void)kid;
       if (kb.displayPageId == showing && kb.keyImageSetFor(layout_) != 0) declared = true;
     }
+    for (const auto& t : pageIt->second.texts)
+      if (t.hasLayout(layout_)) declared = true;
     if (!declared) drawLayout_ = 0;
   }
 
@@ -344,8 +347,13 @@ void ConsoleView::rebuild() {
   // Vasvar keeps five at x=1230 on a 1016-wide page -- and widening the
   // canvas to take them in showed them floating beside the organ. Only what
   // misses the screen entirely goes: a piece that overlaps its edge stays.
-  const int screenW = model.consoleWidthPx[drawLayout_];
-  const int screenH = model.consoleHeightPx[drawLayout_];
+  // A page with a screen of its own (a GrandOrgue panel) is that size, and
+  // what its images reach past it is cut, as GrandOrgue shows it: Alkmaar's
+  // 700 x 400 panels lie on a far larger BackgroundBlack.png, and the page
+  // took the image's size, the panel small in a corner of black (#1220).
+  const bool ownScreen = pageIt->second.widthPx > 0 && pageIt->second.heightPx > 0;
+  const int screenW = ownScreen ? pageIt->second.widthPx : model.consoleWidthPx[drawLayout_];
+  const int screenH = ownScreen ? pageIt->second.heightPx : model.consoleHeightPx[drawLayout_];
   if (screenW > 0 && screenH > 0) {
     const juce::Rectangle<int> screen(0, 0, screenW, screenH);
     auto off = [&screen](const juce::Rectangle<int>& b) { return !b.intersects(screen); };
@@ -362,6 +370,7 @@ void ConsoleView::rebuild() {
     for (const auto& i : items_) extent_ = extent_.getUnion(i.bounds);
     for (const auto& t : texts_) extent_ = extent_.getUnion(t.bounds);
     for (const auto& k : keys_) extent_ = extent_.getUnion(k.bounds);
+    if (ownScreen) extent_ = extent_.getIntersection(screen);
   }
 
   // What can be drawn: a GrandOrgue panel laid out for a screen smaller than
@@ -392,7 +401,35 @@ void ConsoleView::rebuild() {
   else
     stopTimer();
 
+  labelControls(model);
   buildControls(model);
+}
+
+// A set whose stop labels are pictures -- porcelain plates, engraved knobs --
+// shows a row of blank buttons when its artwork package is missing (#826).
+// Each control gets its stop's name, or its own, for that case. A control the
+// set already writes a text over keeps that text alone: the pages built from
+// standard components write black labels meant for these buttons.
+void ConsoleView::labelControls(const OrganModel& model) {
+  std::unordered_map<Id, juce::String> stopNames;
+  for (const auto& [stopId, stop] : model.stops) {
+    (void)stopId;
+    const Id knob = proc_.playerSwitchFor(stop.controllingSwitchId);
+    if (knob != 0 && !stop.name.empty()) stopNames[knob] = juce::String::fromUTF8(stop.name.c_str());
+  }
+  for (auto& item : items_) {
+    item.fallbackLabel = {};
+    if (item.switchId == 0 || item.tiled) continue;
+    const bool written = std::any_of(texts_.begin(), texts_.end(), [&item](const TextItem& t) {
+      return item.bounds.contains(t.bounds.getCentre());
+    });
+    if (written) continue;
+    if (const auto it = stopNames.find(item.switchId); it != stopNames.end()) {
+      item.fallbackLabel = it->second;
+    } else if (const auto sw = model.switches.find(item.switchId); sw != model.switches.end()) {
+      item.fallbackLabel = juce::String::fromUTF8(sw->second.name.c_str());
+    }
+  }
 }
 
 // The invisible components over the drawn controls: what a screen reader
@@ -492,17 +529,18 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
     byId[inst.instanceId] = &inst;
 
   for (const auto& t : pageIt->second.texts) {
-    if (t.text.empty()) continue;
+    const std::string& text = t.textFor(drawLayout_);
+    if (text.empty()) continue;
 
     // A missing style is not a missing label: the defaults are Arial 10,
     // normal weight, white, centred.
     TextStyle style;
-    if (const auto sit = model.textStyles.find(t.styleId);
+    if (const auto sit = model.textStyles.find(t.styleFor(drawLayout_));
         sit != model.textStyles.end())
       style = sit->second;
 
     TextItem item;
-    item.text = juce::String::fromUTF8(t.text.c_str());
+    item.text = juce::String::fromUTF8(text.c_str());
     // The set names a Windows, a Mac and a Linux face for the same style.
     // Whichever this machine has is the one the engraver meant; JUCE falls
     // back to the default face when none of them is installed.
@@ -527,8 +565,8 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
 
     // The position is an anchor, and the alignment codes say which part of
     // the text sits on it.
-    int x = t.xPx;
-    int y = t.yPx;
+    int x = t.xFor(drawLayout_);
+    int y = t.yFor(drawLayout_);
     if (t.attachedInstanceId != 0 && t.posRelativeToInstance) {
       const auto ait = byId.find(t.attachedInstanceId);
       if (ait != byId.end()) {
@@ -539,6 +577,7 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
 
     const bool centred = style.hAlignCode == 0 || style.hAlignCode == 3;
     const bool rightAligned = style.hAlignCode == 2;
+    const bool middle = textInMiddle(style.vAlignCode);
     // With a box, XPosPixels and YPosPixels are its top-left corner and the
     // alignment codes place the string INSIDE it. Treating that position as a
     // centre anchor pulled every boxed label half its own width to the left,
@@ -548,22 +587,22 @@ void ConsoleView::buildTexts(const OrganModel& model, Id pageId) {
     // astride it, right-aligned text ends on it. Hajós centres "GREAT" on
     // x=508, the middle of its 252..764 manual, and "Exp.1" on the middle of
     // its shoe; hung from their left edge they sat half a word to the right.
-    int w = t.boxWidthPx;
-    int h = t.boxHeightPx;
+    int w = t.boxWidthFor(drawLayout_);
+    int h = t.boxHeightFor(drawLayout_);
     item.wrap = w > 0 && h > 0;
     if (!item.wrap) {
       w = juce::GlyphArrangement::getStringWidthInt(item.font, item.text) + 2;
       h = static_cast<int>(std::ceil(item.font.getHeight()));
       if (centred) x -= w / 2;
       else if (rightAligned) x -= w;
-      if (style.vAlignCode == 0) y -= h / 2;
+      if (middle) y -= h / 2;
       else if (style.vAlignCode == 2) y -= h;
     }
 
     const int horizontal = centred ? juce::Justification::horizontallyCentred
                            : rightAligned ? juce::Justification::right
                                           : juce::Justification::left;
-    const int vertical = style.vAlignCode == 0 ? juce::Justification::verticallyCentred
+    const int vertical = middle ? juce::Justification::verticallyCentred
                          : style.vAlignCode == 2 ? juce::Justification::bottom
                                                  : juce::Justification::top;
     item.justification = juce::Justification(horizontal | vertical);
@@ -786,16 +825,21 @@ bool ConsoleView::lookForChanges() {
 
   // The engine marks each key down on the manual it played, every block, so a
   // key lights up whether it was pressed on screen or on the player's own
-  // console, and only on the manual it reached.
+  // console, on the manual it reached and on those its couplers carry it to.
   //
   // Every other look, fifteen times a second: a key lit a fifteenth of a
   // second late reads as played, and drawing keys was the window's largest
   // cost in a fast passage. With the keys not shown (View menu) they are not
   // looked at, and any still lit go dark once.
+  //
+  // The key held with the mouse or a finger shows down whatever the View
+  // menu says: a click on a manual answers the hand that made it (#1012).
   const bool showKeys = proc_.showPlayedKeys();
   if (!showKeys || (++keyTick_ & 1) == 0) {
     for (auto& k : keys_) {
-      const bool down = showKeys && proc_.keyDownOnKeyboard(k.keyboardId, k.midiNote);
+      const bool held = heldKey_ >= 0 && k.midiNote == heldKey_ && k.channel == heldChannel_;
+      const bool down = held || (showKeys && (proc_.keyDownOnKeyboard(k.keyboardId, k.midiNote) ||
+                                              proc_.keyCoupledOnKeyboard(k.keyboardId, k.midiNote)));
       if (down == k.shownDown) continue;
       k.shownDown = down;
       mark(k.bounds);
@@ -1065,6 +1109,15 @@ void ConsoleView::paint(juce::Graphics& g) {
         g.fillRoundedRectangle(r, 3.0f);
         g.setColour(juce::Colour(0xff5a5446));
         g.drawRoundedRectangle(r, 3.0f, 1.0f);
+        if (item.fallbackLabel.isNotEmpty()) {
+          // Sized to the button: up to three lines, as a stop plate writes
+          // a long name.
+          const auto box = item.bounds.reduced(4, 2);
+          const float height = juce::jlimit(9.0f, 16.0f, static_cast<float>(item.bounds.getHeight()) * 0.3f);
+          g.setFont(juce::FontOptions(height));
+          g.setColour(juce::Colour(0xff2a261e));
+          g.drawFittedText(item.fallbackLabel, box, juce::Justification::centred, 3, 0.7f);
+        }
       }
       continue;
     }
@@ -1163,10 +1216,15 @@ void ConsoleView::paint(juce::Graphics& g) {
   // Say so rather than showing a mysteriously empty console: a set whose
   // images did not resolve looks identical to one that has none.
   if (drawn == 0 && missing > 0) {
+    // On a band of its own: across the plain buttons it could not be read.
+    const auto band = getLocalBounds().reduced(20, 0).withSizeKeepingCentre(getWidth() - 40, 30);
+    g.setColour(juce::Colour(0xe6101216));
+    g.fillRoundedRectangle(band.toFloat(), 4.0f);
     g.setColour(juce::Colours::orangered);
+    g.setFont(juce::FontOptions(14.0f));
     g.drawText(TRANS("Console artwork could not be loaded (%1 images). Check OrganInstallationPackages.")
                    .replace("%1", juce::String(missing)),
-               getLocalBounds().reduced(20), juce::Justification::centred);
+               band.reduced(8, 0), juce::Justification::centred);
   }
 }
 
@@ -1304,8 +1362,8 @@ void ConsoleView::openMenuAt(juce::Point<int> p, bool keys) {
   }
   // A right-click on nothing cancels an armed learn, so an accidental arm is
   // easy to back out of.
-  if (proc_.midiMap().learning()) {
-    proc_.midiMap().cancelLearn();
+  if (proc_.midiCapture() == MidiCapture::MapLearn) {
+    proc_.cancelLearn();
     repaint();
     return;
   }
@@ -1318,6 +1376,12 @@ void ConsoleView::openMenuAt(juce::Point<int> p, bool keys) {
 // locked stops are drawn and dimmed, and nothing else says why.
 juce::String ConsoleView::getTooltip() {
   const auto p = getMouseXYRelative();
+  // Over a drawn manual: the keyboard, the device and channel that play it
+  // (#1285). Back to front, the sharps on top.
+  // The tooltip window waits for the pointer to rest (0.7 s), so nothing pops
+  // up while the mouse crosses the keys.
+  for (auto it = keys_.rbegin(); it != keys_.rend(); ++it)
+    if (it->bounds.contains(p)) return it->keyboardId != 0 ? proc_.keyboardSourceText(it->keyboardId) : juce::String();
   for (auto it = items_.rbegin(); it != items_.rend(); ++it) {
     if (it->switchId == 0 || !it->hitBounds.contains(p)) continue;
     const auto* why = proc_.unavailableFor(it->switchId);
@@ -1349,6 +1413,10 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
   // itself says -- so Learn follows the organ. Plenty of consoles send a
   // separate message to draw and to cancel, so every way stays on offer. The
   // list is GrandOrgue's, which documents these properly.
+  //
+  // A stop's copy on another page shows and learns the stop's own events:
+  // one stop, one set, from either page (#870).
+  switchId = proc.midiSwitchFor(switchId);
   auto& map = proc.midiMap();
   juce::PopupMenu menu;
   // What was clicked, so a player can see it is the right one (#346).
@@ -1356,75 +1424,95 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
   menu.addSeparator();
 
   const auto existing = map.bindingsFor(MidiTargetKind::Switch, switchId);
-  if (existing.empty()) {
+  const auto sendsAndKeys = MidiEventDialog::sendAndKeyLines(map, MidiTargetKind::Switch, switchId);
+  const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+  if (!mapped) {
     menu.addSectionHeader(TRANS("Not mapped"));
   } else {
     for (const MidiBinding* b : existing) {
-      juce::String what = (b->source.kind == MidiSourceKind::Note ? TRANS("Note %1") : TRANS("CC %1"))
-                              .replace("%1", juce::String(b->source.number));
-      if (b->source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b->source.channel));
+      juce::String what = MidiEventDialog::describeBinding(*b);
       switch (b->trigger) {
-        case MidiTrigger::Momentary: what << "  " << TRANS("(held)"); break;
-        case MidiTrigger::EngageOnly: what << "  " << TRANS("(draws)"); break;
-        case MidiTrigger::DisengageOnly: what << "  " << TRANS("(cancels)"); break;
-        case MidiTrigger::Toggle: what << "  " << TRANS("(toggles)"); break;
+        case MidiTrigger::Momentary: what << "  " << TRANS("(while held)"); break;
+        case MidiTrigger::EngageOnly: what << "  " << TRANS("(draw only)"); break;
+        case MidiTrigger::DisengageOnly: what << "  " << TRANS("(cancel only)"); break;
+        case MidiTrigger::Toggle:
+        case MidiTrigger::ToggleBoth: what << "  " << TRANS("(toggle)"); break;
       }
       menu.addSectionHeader(what);
     }
+    for (const auto& line : sendsAndKeys) menu.addSectionHeader(line);
   }
+  menu.addSeparator();
+  // The three ways to learn, in the order a player needs them (#1259): one
+  // message as the organ means it, a tab's two messages (on and off), and one
+  // message read another way. The organ says whether this switch latches (a
+  // drawstop, a coupler) or is held (a piston, a Set button), so the plain
+  // Learn follows it (#53).
+  const auto sw = proc.organModel().switches.find(switchId);
+  const bool latching = sw == proc.organModel().switches.end() || sw->second.latching;
+  menu.addItem(6, latching ? TRANS("Learn") : TRANS("Learn (while held)"));
+  // On and off in one go, and the lamp sent back if the player wants it
+  // (#1245): a console's tab learned without the MIDI window.
+  menu.addItem(8, TRANS("Learn on and off (two messages)..."));
+  juce::PopupMenu other;
+  // A word or two each, the same as the MIDI window's "What it does".
+  other.addItem(1, TRANS("Toggle"));
+  other.addItem(2, TRANS("While held"));
+  other.addItem(3, TRANS("Draw only"));
+  other.addItem(4, TRANS("Cancel only"));
+  menu.addSubMenu(TRANS("Learn one message as"), other);
   menu.addSeparator();
   // Everything at once: several messages, what the console is sent, a key.
   menu.addItem(7, TRANS("MIDI window..."));
   menu.addSeparator();
-  // The organ says whether this switch latches (a drawstop, a coupler) or is
-  // held (a piston, a Set button), so the plain Learn follows it; the four
-  // ways remain for a console that sends something else (#53).
-  const auto sw = proc.organModel().switches.find(switchId);
-  const bool latching = sw == proc.organModel().switches.end() || sw->second.latching;
-  menu.addItem(6, latching ? TRANS("Learn") : TRANS("Learn (held while pressed)"));
-  juce::PopupMenu other;
-  other.addItem(1, TRANS("Toggle: each press draws or cancels"));
-  other.addItem(2, TRANS("Held while pressed"));
-  other.addItem(3, TRANS("Draws it only"));
-  other.addItem(4, TRANS("Cancels it only"));
-  menu.addSubMenu(TRANS("Learn another way"), other);
-  menu.addSeparator();
-  menu.addItem(5, TRANS("Clear mapping"), !existing.empty());
+  menu.addItem(5, TRANS("Clear mapping"), mapped);
 
-  menu.showMenuAsync(
+  showMenu(menu,
       juce::PopupMenu::Options().withTargetScreenArea(area),
       [&proc, switchId, latching, after = std::move(after)](int choice) {
-        auto& m = proc.midiMap();
         if (choice == 6) choice = latching ? 1 : 2;
         if (choice == 7) {
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
           return;
         }
+        if (choice == 8) {
+          MidiEventDialog::showLearnOnOff(proc, switchId);
+          return;
+        }
         switch (choice) {
           case 1:
-            m.beginLearnAs(MidiTargetKind::Switch, switchId, MidiTrigger::Toggle);
+            proc.beginLearnAs(MidiTargetKind::Switch, switchId, MidiTrigger::Toggle);
             break;
           case 2:
-            m.beginLearnAs(MidiTargetKind::Switch, switchId,
-                           MidiTrigger::Momentary);
+            proc.beginLearnAs(MidiTargetKind::Switch, switchId,
+                              MidiTrigger::Momentary);
             break;
           case 3:
-            m.beginLearnAs(MidiTargetKind::Switch, switchId,
-                           MidiTrigger::EngageOnly);
+            proc.beginLearnAs(MidiTargetKind::Switch, switchId,
+                              MidiTrigger::EngageOnly);
             break;
           case 4:
-            m.beginLearnAs(MidiTargetKind::Switch, switchId,
-                           MidiTrigger::DisengageOnly);
+            proc.beginLearnAs(MidiTargetKind::Switch, switchId,
+                              MidiTrigger::DisengageOnly);
             break;
           case 5:
-            m.unbindTarget(MidiTargetKind::Switch, switchId);
-            proc.saveMidiMap();
+            proc.clearObjectMapping(MidiTargetKind::Switch, switchId);
             break;
           default:
             return;
         }
         if (after) after();
       });
+}
+
+double ConsoleView::controlDragSteps(int dx, int dy, int width, int height) {
+  const bool sideways = std::abs(dx) > std::abs(dy);
+  const int along = sideways ? dx : dy;
+  // A control drawn upright, a swell pedal among them, goes through its travel
+  // over its drawn height, whichever way the hand moves.
+  if (height > width) return along * juce::jlimit(0.3, 1.0, 127.0 / juce::jmax(40, height));
+  if (sideways) return dx * juce::jlimit(0.3, 1.0, 127.0 / juce::jmax(40, width));
+  return dy * 0.5;
 }
 
 void ConsoleView::setControlFromMouse(juce::Point<int> p) {
@@ -1448,16 +1536,11 @@ void ConsoleView::setControlFromMouse(juce::Point<int> p) {
   // down -- Green Positiv's noise levels, "Original" to "Silent" -- is dragged
   // sideways, and reading only the vertical left it all but immovable (#54).
   // Sideways, right is more, scaled to the drawn width so the handle keeps
-  // up with the hand across its length; up and down stay exactly as above.
-  const int dy = heldControlStartY_ - p.getY(); // up is positive
-  const int dx = p.getX() - heldControlStartX_; // right is positive
-  double delta = 0.0;
-  if (std::abs(dx) > std::abs(dy)) {
-    const double width = juce::jmax(40, heldControlBounds_.getWidth());
-    delta = dx * juce::jlimit(0.3, 1.0, 127.0 / width);
-  } else {
-    delta = dy * 0.5;
-  }
+  // up with the hand across its length. A control drawn upright, a swell
+  // pedal among them, goes by its height on both axes, so a drag across it
+  // is no faster than a drag down it (#871).
+  double delta = controlDragSteps(p.getX() - heldControlStartX_, heldControlStartY_ - p.getY(),
+                                  heldControlBounds_.getWidth(), heldControlBounds_.getHeight());
   if (!heldControlHigherIsMore_) delta = -delta;
   const int v = juce::jlimit(0, 127, heldControlStartValue_ + juce::roundToInt(delta));
 
@@ -1541,22 +1624,31 @@ void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
   menu.addSectionHeader(MidiEventDialog::targetName(proc, MidiTargetKind::ContinuousControl, controlId));
   menu.addSeparator();
   const auto existing = map.bindingsFor(MidiTargetKind::ContinuousControl, controlId);
-  if (existing.empty()) {
+  const auto sendsAndKeys =
+      MidiEventDialog::sendAndKeyLines(map, MidiTargetKind::ContinuousControl, controlId);
+  const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+  if (!mapped) {
     menu.addSectionHeader(TRANS("Not mapped"));
   } else {
     for (const MidiBinding* b : existing) {
-      juce::String what = b->source.kind != MidiSourceKind::Note ? TRANS("CC %1").replace("%1", juce::String(b->source.number))
-                          : b->source.number == kAnyNote        ? juce::String(TRANS("Velocity of any note"))
-                                                                : TRANS("Velocity of note %1").replace("%1", juce::String(b->source.number));
+      const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
+      const bool programs = b->source.kind == MidiSourceKind::ProgramChange;
+      juce::String what =
+          programs && b->source.number == kProgramRange
+              ? TRANS("Programs %1 to %2").replace("%1", juce::String(lo + 1)).replace("%2", juce::String(hi + 1))
+          : programs                             ? TRANS("Program %1").replace("%1", juce::String(programText(b->source.number)))
+          : b->source.kind != MidiSourceKind::Note ? TRANS("CC %1").replace("%1", juce::String(b->source.number))
+          : b->source.number == kAnyNote           ? juce::String(TRANS("Velocity of any note"))
+                                                   : TRANS("Velocity of note %1").replace("%1", juce::String(b->source.number));
       if (b->source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b->source.channel));
       // The pedal's travel, when it is not the whole 0..127, closed to open.
-      const int lo = std::min(b->lowValue, b->highValue), hi = std::max(b->lowValue, b->highValue);
-      if (lo != 0 || hi != 127 || b->invert)
+      if (!programs && (lo != 0 || hi != 127 || b->invert))
         what << "  " << TRANS("(closed at %1, open at %2)")
                                 .replace("%1", juce::String(b->invert ? hi : lo))
                                 .replace("%2", juce::String(b->invert ? lo : hi));
       menu.addSectionHeader(what);
     }
+    for (const auto& line : sendsAndKeys) menu.addSectionHeader(line);
   }
   menu.addSeparator();
   menu.addItem(6, TRANS("MIDI window..."));
@@ -1570,20 +1662,18 @@ void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
   menu.addItem(3, TRANS("Closed position: where the pedal is now"), !existing.empty());
   menu.addItem(4, TRANS("Open position: where the pedal is now"), !existing.empty());
   menu.addItem(5, TRANS("Use the pedal's whole travel"), !existing.empty());
-  menu.addItem(2, TRANS("Clear mapping"), !existing.empty());
-  menu.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(area),
+  menu.addItem(2, TRANS("Clear mapping"), mapped);
+  showMenu(menu, juce::PopupMenu::Options().withTargetScreenArea(area),
                      [&proc, controlId, after = std::move(after)](int choice) {
-                       auto& m = proc.midiMap();
                        if (choice == 6) {
                          MidiEventDialog::show(proc, MidiTargetKind::ContinuousControl,
                                                controlId);
                          return;
                        }
                        if (choice == 1) {
-                         m.beginLearn(MidiTargetKind::ContinuousControl, controlId, false);
+                         proc.beginLearn(MidiTargetKind::ContinuousControl, controlId, false);
                        } else if (choice == 2) {
-                         m.unbindTarget(MidiTargetKind::ContinuousControl, controlId);
-                         proc.saveMidiMap();
+                         proc.clearObjectMapping(MidiTargetKind::ContinuousControl, controlId);
                        } else if (choice == 3 || choice == 4) {
                          if (proc.setControlPedalEnd(controlId, choice == 4) < 0)
                            juce::AlertWindow::showMessageBoxAsync(

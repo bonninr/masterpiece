@@ -9,6 +9,7 @@
 
 #include "MpTest.h"
 
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/ScorePlayer.h"
 #include "../src/mp_score/ScoreEngraver.h"
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <sstream>
 
 using mp::test::Category;
@@ -234,6 +236,72 @@ public:
 };
 static ScoreEngraverTest g_scoreEngraver;
 
+// Two tempos on the same beat, as a score from a notation program can carry:
+// a marking that says 120 and a plain tempo of 60 after it. The MIDI keeps
+// the last and Verovio's own time map the first, so the cursor ran at twice
+// the speed of the keys (#964). The time map and the cursor now keep to the
+// MIDI, which is what the keys play.
+class ScoreTwoTemposTest final : public mp::test::Test {
+public:
+  ScoreTwoTemposTest() : Test("functional.score.two-tempos", Category::Functional) {}
+
+  void run() override {
+    std::string notes;
+    for (const char* step : {"C", "D", "E", "F"})
+      notes += std::string("<note><pitch><step>") + step +
+               "</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>";
+    const std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><score-partwise version=\"4.0\">"
+        "<part-list><score-part id=\"P1\"><part-name>Organ</part-name></score-part></part-list>"
+        "<part id=\"P1\"><measure number=\"1\"><attributes><divisions>1</divisions>"
+        "<time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>G</sign><line>2</line></clef>"
+        "</attributes><direction placement=\"above\"><direction-type><words>Adagio</words></direction-type>"
+        "<sound tempo=\"120\"/></direction><sound tempo=\"60\"/>" +
+        notes + "</measure></part></score-partwise>";
+    mp::ScoreEngraver eng(MP_TEST_SCORE_DATA_DIR);
+    eng.setPage(800, 600, 40);
+    MP_CHECK(eng.load(xml), "the score loads: " + eng.error());
+
+    // When the MIDI plays each note, in seconds.
+    std::vector<double> played;
+    juce::MemoryOutputStream decoded;
+    MP_CHECK(juce::Base64::convertFromBase64(decoded, juce::String(eng.midiBase64())), "the MIDI decodes");
+    juce::MemoryInputStream in(decoded.getData(), decoded.getDataSize(), false);
+    juce::MidiFile file;
+    MP_CHECK(file.readFrom(in), "the MIDI reads");
+    file.convertTimestampTicksToSeconds();
+    for (int t = 0; t < file.getNumTracks(); ++t)
+      for (const auto* ev : *file.getTrack(t))
+        if (ev->message.isNoteOn()) played.push_back(ev->message.getTimeStamp());
+    std::sort(played.begin(), played.end());
+    MP_CHECK(played.size() == 4 && std::fabs(played[1] - 1.0) < 0.01,
+             "the keys play at 60 a minute: the second note at " +
+                 std::to_string(played.size() > 1 ? played[1] : -1.0) + " s");
+
+    // The time map, where each note starts.
+    std::vector<std::pair<double, std::string>> starts;
+    const auto map = juce::JSON::parse(juce::String(eng.timemapJson()));
+    if (const auto* entries = map.getArray())
+      for (const auto& entry : *entries)
+        if (const auto* on = entry["on"].getArray())
+          for (const auto& id : *on) starts.emplace_back(static_cast<double>(entry["tstamp"]), id.toString().toStdString());
+    MP_CHECK(starts.size() == 4, "four notes in the time map, got " + std::to_string(starts.size()));
+    if (starts.size() != 4) return;
+    for (size_t i = 0; i < 4; ++i)
+      MP_CHECK(std::fabs(starts[i].first - played[i] * 1000.0) < 2.0,
+               "note " + std::to_string(i + 1) + " starts in the time map when the MIDI plays it: " +
+                   std::to_string(starts[i].first) + " ms, played at " + std::to_string(played[i] * 1000.0));
+
+    // The cursor half-way through the third note shows the third note.
+    const auto at = juce::JSON::parse(juce::String(eng.elementsAtTime(2500)));
+    bool third = false;
+    if (const auto* ids = at["notes"].getArray())
+      for (const auto& id : *ids) third = third || id.toString().toStdString() == starts[2].second;
+    MP_CHECK(third, "at 2.5 s the cursor is on the third note: " + eng.elementsAtTime(2500));
+  }
+};
+static ScoreTwoTemposTest g_scoreTwoTempos;
+
 // The player alone: idle it adds nothing; each note lands at its own sample;
 // a key held by two staves at once sounds once and is let go by the last;
 // Stop and the end of the score let go of every key held.
@@ -302,6 +370,23 @@ public:
     for (const auto& p : late)
       if (p.on) ++ons;
     MP_CHECK(ons == 1, "and nothing from before it, got " + std::to_string(ons) + " note-ons");
+
+    // At another tempo (#1012): at half speed the note written at 10 ms
+    // starts at sample 960 and lets go at 1920; at double speed at 240 and
+    // 480. The position stays in the score's own time.
+    player.setSpeed(0.5);
+    player.play({{0.010, 6, 62, true}, {0.020, 6, 62, false}}, 0.0);
+    auto slow = drive(player, 12);
+    MP_CHECK(slow.size() == 2 && slow[0].at == 960 && slow[1].at == 1920,
+             "at half speed the note plays from 960 to 1920, got " +
+                 (slow.size() == 2 ? std::to_string(slow[0].at) + " to " + std::to_string(slow[1].at) : std::string("?")));
+    player.setSpeed(2.0);
+    player.play({{0.010, 6, 62, true}, {0.020, 6, 62, false}}, 0.0);
+    auto fast = drive(player, 12);
+    MP_CHECK(fast.size() == 2 && fast[0].at == 240 && fast[1].at == 480, "at double speed from 240 to 480");
+    player.setSpeed(10.0);
+    MP_CHECK(player.speed() == mp::ScorePlayer::kMaxSpeed, "the speed stays within four times the score's");
+    player.setSpeed(1.0);
   }
 };
 static ScorePlayerTest g_scorePlayer;
@@ -732,5 +817,727 @@ public:
   }
 };
 static ScoreSameAsLiveTest g_scoreSameAsLive;
+
+// The marks in the file: read out of the score, left out of what is
+// engraved, and written back each before its note. A score with no marks is
+// saved as it was read, to the byte.
+class ScoreMarksFileTest final : public mp::test::Test {
+public:
+  ScoreMarksFileTest() : Test("functional.score.marks-file", Category::Functional) {}
+
+  void run() override {
+    const std::string plain = readScoreFixture("two-bars.musicxml");
+    mp::ScoreMarks marks;
+    MP_CHECK(marks.load(plain), "the score reads");
+    MP_CHECK(marks.notes().size() == 6, "six notes, got " + std::to_string(marks.notes().size()));
+    MP_CHECK(marks.marks.empty(), "and no marks");
+    MP_CHECK(marks.save() == plain, "saved with no marks, the file is as it was");
+    MP_CHECK(countOf(marks.engraving(), "id=\"mpn") == 6, "each note has an id for the engraver");
+    MP_CHECK(marks.engraving().find("id=\"mpn") != std::string::npos && plain.find("mpn") == std::string::npos,
+             "which the file does not get");
+
+    // A note on the D, over two lines, and a registration on bar 2's G.
+    marks.marks.push_back({mp::ScoreMark::Kind::Note, "mpn2", "Slower\nhere & <softly>", {}});
+    marks.marks.push_back({mp::ScoreMark::Kind::Registration, "mpn5", "Full", "org1\t{\"drawn\":[\"s901\"]}"});
+    const std::string saved = marks.save();
+    MP_CHECK(saved.find("<other-direction print-object=\"no\">masterpiece-note\nSlower\nhere &amp; &lt;softly&gt;") !=
+                 std::string::npos,
+             "the note is written as a direction other programs keep");
+    MP_CHECK(saved.find("masterpiece-note") < saved.find("<step>D</step>") &&
+                 saved.find("masterpiece-note") > saved.find("<step>C</step>"),
+             "just before its note");
+    MP_CHECK(saved.find("masterpiece-registration\nFull\norg1\t") < saved.find("<step>G</step>") &&
+                 saved.find("masterpiece-registration") > saved.find("<measure number=\"2\">"),
+             "and the registration before bar 2's G");
+
+    mp::ScoreMarks again;
+    MP_CHECK(again.load(saved), "the saved score reads");
+    MP_CHECK(again.marks.size() == 2, "with its two marks, got " + std::to_string(again.marks.size()));
+    if (again.marks.size() == 2) {
+      MP_CHECK(again.marks[0].kind == mp::ScoreMark::Kind::Note && again.marks[0].note == "mpn2" &&
+                   again.marks[0].text == "Slower\nhere & <softly>",
+               "the note, on its note, its text whole: " + again.marks[0].note + " " + again.marks[0].text);
+      MP_CHECK(again.marks[1].kind == mp::ScoreMark::Kind::Registration && again.marks[1].note == "mpn5" &&
+                   again.marks[1].text == "Full" && again.marks[1].states == "org1\t{\"drawn\":[\"s901\"]}",
+               "the registration, its name and its states");
+    }
+    MP_CHECK(again.engraving().find("masterpiece-") == std::string::npos, "the engraver never sees a mark");
+    MP_CHECK(again.notes() == marks.notes(), "the notes keep their ids");
+    MP_CHECK(again.save() == saved, "saved again, the same file");
+    again.marks.clear();
+    MP_CHECK(again.save() == plain, "and with its marks deleted, the file it started as");
+
+    // A chord's notes start together and stand together: a mark on its upper
+    // note goes before the chord.
+    std::string chord = plain;
+    const std::string e4 = "<note><pitch><step>E</step>";
+    chord.replace(chord.find(e4), 0,
+                  "<note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>\n      ");
+    const std::string after = "<note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>";
+    chord.replace(chord.find(after) + after.size(), 0,
+                  "<note><chord/><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>");
+    mp::ScoreMarks chords;
+    MP_CHECK(chords.load(chord) && chords.notes().size() == 8, "the score with a chord reads");
+    chords.marks.push_back({mp::ScoreMark::Kind::Note, "mpn5", "chord", {}});  // the B over E
+    const auto withChord = chords.save();
+    MP_CHECK(withChord.find("masterpiece-note") < withChord.find("<step>E</step>"), "the mark goes before the chord");
+    mp::ScoreMarks chordAgain;
+    MP_CHECK(chordAgain.load(withChord) && chordAgain.marks.size() == 1 && chordAgain.marks[0].note == "mpn4",
+             "and belongs to the chord's first note when read again");
+
+    mp::ScoreMarks junk;
+    MP_CHECK(!junk.load("not xml <") && junk.engraving() == "not xml <", "text that is not XML is passed on as it is");
+  }
+};
+static ScoreMarksFileTest g_scoreMarksFile;
+
+// The marks in the panel: a registration sets the organ as the playing
+// reaches it, the buttons step through them, the icons are drawn on their
+// notes, and every change is in the file and can be taken back.
+class ScorePanelMarksTest final : public mp::test::Test {
+public:
+  ScorePanelMarksTest() : Test("functional.score.panel-marks", Category::Functional) {}
+
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+
+    const auto file = organ.root.getChildFile("two-bars.musicxml");
+    const std::string xml = readScoreFixture("two-bars.musicxml");
+    file.replaceWithData(xml.data(), xml.size());
+
+    auto draw = [&](bool subbass, bool principal) {
+      proc.setStopEngaged(901, subbass);
+      proc.setStopEngaged(902, principal);
+      runBlock(proc);
+    };
+    auto drawn = [&] { return std::make_pair(proc.stopEngaged(901), proc.stopEngaged(902)); };
+    {
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      MP_CHECK(panel.openFile(file), "the score opens from its file");
+      panel.render();
+
+      // The Principal for bar 1, the Subbass for bar 2: each registration
+      // keeps the organ as it is when it is added.
+      // The volume too, in decibels: 0 dB for the first, -6 dB for the second.
+      auto* volume = proc.apvts().getParameter("masterGain");
+      auto setDb = [&](float db) { volume->setValueNotifyingHost(volume->convertTo0to1(juce::Decibels::decibelsToGain(db))); };
+      auto db = [&] { return juce::Decibels::gainToDecibels(proc.apvts().getRawParameterValue("masterGain")->load()); };
+      draw(false, true);
+      setDb(0.0f);
+      const int first = panel.addMark(mp::ScoreMark::Kind::Registration, "mpn1");
+      draw(true, false);
+      setDb(-6.0f);
+      const int second = panel.addMark(mp::ScoreMark::Kind::Registration, "mpn5");
+      MP_CHECK(panel.marks()[1].states.find("\"gain\":-6") != std::string::npos,
+               "the volume is kept in decibels: " + panel.marks()[1].states);
+      panel.recallRegistration(first);
+      MP_CHECK(std::abs(db()) < 0.05f, "the first sets 0 dB, got " + std::to_string(db()));
+      panel.recallRegistration(second);
+      MP_CHECK(std::abs(db() + 6.0f) < 0.05f, "the second -6 dB, got " + std::to_string(db()));
+      const int note = panel.addMark(mp::ScoreMark::Kind::Note, "mpn2", "Breathe");
+      MP_CHECK(first == 0 && second == 1 && note == 2, "three marks added");
+      MP_CHECK(panel.addMark(mp::ScoreMark::Kind::Note, "no-such-note") < 0, "a note the score lacks takes none");
+      MP_CHECK(panel.registrationOrder() == std::vector<int>({0, 1}), "the registrations in the order played");
+
+      // Each is drawn on the page, over its note.
+      auto page = panel.render();
+      savePicture(page, "panel-marks.png");
+      for (int i = 0; i < 3; ++i) {
+        const auto r = panel.markBounds(i);
+        MP_CHECK(!r.isEmpty(), "mark " + std::to_string(i) + " has an icon");
+        const auto c = page.getPixelAt(juce::roundToInt(r.getX() + 4), juce::roundToInt(r.getCentreY()));
+        MP_CHECK(c.getBrightness() > 0.4f && c.getSaturation() > 0.3f,
+                 "drawn in colour, got " + c.toDisplayString(false).toStdString());
+        MP_CHECK(std::abs(r.getX() + 2.0f - panel.notePosition(panel.marks()[static_cast<size_t>(i)].note).x) < 30.0f,
+                 "above its note");
+      }
+      MP_CHECK(panel.markBounds(0).getX() < panel.markBounds(2).getX(), "the D's note to the right of the C's");
+
+      // Played from the start: the Principal, then at bar 2 the Subbass.
+      draw(false, false);
+      panel.setStart(0);
+      panel.play();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      panel.render();
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(false, true), "bar 1 plays on the Principal");
+      MP_CHECK(panel.currentRegistration() == 0, "the first registration is the current one");
+      for (int b = 0; b < 48000 * 21 / 10 / kBlock; ++b) {
+        runBlock(proc);
+        if (b % 8 == 0) panel.render();
+      }
+      panel.render();
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(true, false), "bar 2 on the Subbass");
+      MP_CHECK(panel.currentRegistration() == 1, "the second is current");
+      panel.stop();
+
+      // The buttons: back to the first, and its note is where Play starts.
+      MP_CHECK(panel.stepRegistration(-1), "a step back");
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(false, true) && panel.currentRegistration() == 0, "sets the first again");
+      MP_CHECK(!panel.stepRegistration(-1), "and there is none before it");
+      MP_CHECK(panel.startSeconds() < 0.01, "playing would start at its note");
+      MP_CHECK(panel.stepRegistration(1), "a step forward");
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(true, false), "sets the second again");
+
+      // Stored again, it holds the organ as it is now.
+      draw(true, true);
+      panel.storeRegistration(0);
+      draw(false, false);
+      panel.recallRegistration(0);
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(true, true), "a registration stored again recalls the new state");
+      // Forgotten for this organ, it changes nothing here.
+      panel.forgetRegistration(0);
+      draw(false, false);
+      panel.recallRegistration(0);
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(false, false), "and forgotten for this organ, it leaves the organ alone");
+      MP_CHECK(panel.undo(), "the forgetting is taken back");
+      panel.recallRegistration(0);
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(true, true), "and the state is there again");
+
+      // Edited, moved, deleted, and each taken back.
+      panel.setMarkText(2, "Breathe\nthen go on");
+      MP_CHECK(panel.marks()[2].text == "Breathe\nthen go on", "a note's text changes");
+      panel.moveMark(2, "mpn3");
+      MP_CHECK(panel.marks()[2].note == "mpn3", "a mark moves to another note");
+      panel.deleteMark(2);
+      MP_CHECK(panel.marks().size() == 2, "a mark is deleted");
+      MP_CHECK(panel.undo() && panel.marks().size() == 3 && panel.marks()[2].note == "mpn3", "the delete is taken back");
+      MP_CHECK(panel.undo() && panel.marks()[2].note == "mpn2", "the move");
+      MP_CHECK(panel.undo() && panel.marks()[2].text == "Breathe", "and the edit");
+      panel.setMarkText(2, "Breathe\nthen go on");
+      MP_CHECK(panel.saveMarks(), "the marks are written into the file");
+    }
+
+    // The file: what was set is there, the score's own content untouched,
+    // and the first version kept beside it.
+    juce::String text = file.loadFileAsString();
+    MP_CHECK(text.contains("masterpiece-note\nBreathe\nthen go on"), "the note is in the file");
+    MP_CHECK(text.contains("masterpiece-registration\nRegistration 1\n") &&
+                 text.contains("masterpiece-registration\nRegistration 2\n"),
+             "and both registrations");
+    MP_CHECK(file.getSiblingFile("two-bars.musicxml.bak").loadFileAsString() == juce::String::fromUTF8(xml.c_str()),
+             "the score as it was is kept beside it");
+    {
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      MP_CHECK(panel.openFile(file), "the marked score opens");
+      MP_CHECK(panel.marks().size() == 3, "with its three marks, got " + std::to_string(panel.marks().size()));
+      draw(false, false);
+      MP_CHECK(panel.stepRegistration(1), "the first registration is stepped to");
+      runBlock(proc);
+      MP_CHECK(drawn() == std::make_pair(true, true), "and sets the organ as it was stored");
+      // A page turned forward sets the page's first registration; a page
+      // turned back leaves the organ as it is (one page here: no turn at all).
+      panel.showPage(1);
+      MP_CHECK(panel.currentRegistration() == 0, "turning to the page shown changes nothing");
+    }
+    // Saved when it closes, with no step needed.
+    {
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      panel.openFile(file);
+      for (int k = 0; k < static_cast<int>(panel.marks().size()); ++k)
+        if (panel.marks()[static_cast<size_t>(k)].kind == mp::ScoreMark::Kind::Note) panel.deleteMark(k);
+    }
+    MP_CHECK(!file.loadFileAsString().contains("masterpiece-note"), "a delete is in the file once the panel closes");
+
+    // A compressed score keeps its marks in the same zip.
+    const auto mxl = organ.root.getChildFile("two-bars.mxl");
+    {
+      juce::ZipFile::Builder zb;
+      const juce::String container =
+          "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"score.musicxml\"/></rootfiles></container>";
+      zb.addEntry(new juce::MemoryInputStream(container.toRawUTF8(), container.getNumBytesAsUTF8(), true), 9,
+                  "META-INF/container.xml", juce::Time::getCurrentTime());
+      zb.addEntry(new juce::MemoryInputStream(xml.data(), xml.size(), true), 9, "score.musicxml",
+                  juce::Time::getCurrentTime());
+      auto os = mxl.createOutputStream();
+      zb.writeToStream(*os, nullptr);
+    }
+    {
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      MP_CHECK(panel.openFile(mxl), "the compressed score opens");
+      panel.addMark(mp::ScoreMark::Kind::Note, "mpn4", "In the zip");
+      MP_CHECK(panel.saveMarks(), "and its marks are written");
+    }
+    {
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      MP_CHECK(panel.openFile(mxl) && panel.marks().size() == 1 && panel.marks()[0].text == "In the zip",
+               "the compressed score opens again with its note");
+    }
+  }
+};
+static ScorePanelMarksTest g_scorePanelMarks;
+
+// --- #1012: repeats, ornaments, the score's settings, practice -------------
+
+namespace {
+
+// A whole note, with an id and what else it needs.
+std::string wholeNote(const char* id, char step, int octave, const std::string& extra = {}) {
+  return std::string("<note id=\"") + id + "\"><pitch><step>" + step + "</step><octave>" + std::to_string(octave) +
+         "</octave></pitch><duration>4</duration><type>whole</type>" + extra + "</note>";
+}
+
+std::string barline(const char* where, const std::string& inside) {
+  return std::string("<barline location=\"") + where + "\">" + inside + "</barline>";
+}
+
+// A score of one part or two, its measures given as their contents.
+std::string practiceScore(const std::vector<std::string>& right, const std::vector<std::string>& pedal = {},
+                          int fifths = 0) {
+  std::string s =
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?><score-partwise version=\"3.1\"><part-list>"
+      "<score-part id=\"P1\"><part-name>Right</part-name></score-part>";
+  if (!pedal.empty()) s += "<score-part id=\"P2\"><part-name>Pedal</part-name></score-part>";
+  s += "</part-list>";
+  const auto part = [&](const char* id, const std::vector<std::string>& measures, const char* clef, int line) {
+    s += std::string("<part id=\"") + id + "\">";
+    for (size_t i = 0; i < measures.size(); ++i) {
+      s += "<measure number=\"" + std::to_string(i + 1) + "\">";
+      if (i == 0)
+        s += "<attributes><divisions>1</divisions><key><fifths>" + std::to_string(fifths) +
+             "</fifths></key><time><beats>4</beats><beat-type>4</beat-type></time><clef><sign>" + clef +
+             "</sign><line>" + std::to_string(line) + "</line></clef></attributes>"
+             "<direction><direction-type><words>Moderato</words></direction-type><sound tempo=\"60\"/></direction>";
+      s += measures[i] + "</measure>";
+    }
+    s += "</part>";
+  };
+  part("P1", right, "G", 2);
+  if (!pedal.empty()) part("P2", pedal, "F", 4);
+  return s + "</score-partwise>";
+}
+
+const std::string kForward = barline("left", "<repeat direction=\"forward\"/>");
+const std::string kBackward = barline("right", "<repeat direction=\"backward\"/>");
+
+}  // namespace
+
+// The order the measures are played in, and the ornaments' neighbours.
+class ScoreRepeatsTest final : public mp::test::Test {
+public:
+  ScoreRepeatsTest() : Test("functional.score.repeats", Category::Functional) {}
+  void run() override {
+    const auto orderOf = [](const std::vector<std::string>& measures) {
+      mp::ScorePlayback p;
+      p.load(practiceScore(measures));
+      std::string out;
+      for (const int i : p.order()) out += std::to_string(i);
+      return out;
+    };
+    MP_CHECK(orderOf({wholeNote("a", 'C', 5), wholeNote("b", 'D', 5), wholeNote("c", 'E', 5)}) == "012",
+             "no repeats: each measure once");
+    MP_CHECK(orderOf({wholeNote("a", 'C', 5), kForward + wholeNote("b", 'D', 5) + kBackward, wholeNote("c", 'E', 5)}) ==
+                 "0112",
+             "a repeat: the measure twice");
+    MP_CHECK(orderOf({wholeNote("a", 'C', 5) + kBackward, wholeNote("b", 'D', 5)}) == "001",
+             "a repeat with no start: from the top");
+    MP_CHECK(orderOf({kForward + wholeNote("a", 'C', 5),
+                      barline("left", "<ending number=\"1\" type=\"start\"/>") + wholeNote("b", 'D', 5) +
+                          barline("right", "<ending number=\"1\" type=\"stop\"/><repeat direction=\"backward\"/>"),
+                      barline("left", "<ending number=\"2\" type=\"start\"/>") + wholeNote("c", 'E', 5) +
+                          barline("right", "<ending number=\"2\" type=\"discontinue\"/>"),
+                      wholeNote("d", 'F', 5)}) == "01023",
+             "first and second endings: " + orderOf({kForward + wholeNote("a", 'C', 5),
+                      barline("left", "<ending number=\"1\" type=\"start\"/>") + wholeNote("b", 'D', 5) +
+                          barline("right", "<ending number=\"1\" type=\"stop\"/><repeat direction=\"backward\"/>"),
+                      barline("left", "<ending number=\"2\" type=\"start\"/>") + wholeNote("c", 'E', 5) +
+                          barline("right", "<ending number=\"2\" type=\"discontinue\"/>"),
+                      wholeNote("d", 'F', 5)}));
+    MP_CHECK(orderOf({wholeNote("a", 'C', 5) + kBackward,
+                      wholeNote("b", 'D', 5) + "<direction><direction-type><words>Fine</words></direction-type>"
+                                               "<sound fine=\"yes\"/></direction>",
+                      wholeNote("c", 'E', 5) + "<direction><direction-type><words>D.C. al Fine</words>"
+                                               "</direction-type><sound dacapo=\"yes\"/></direction>"}) == "001201",
+             "da capo al fine, no repeat the second time");
+    MP_CHECK(orderOf({wholeNote("a", 'C', 5),
+                      "<direction><direction-type><segno/></direction-type><sound segno=\"s\"/></direction>" +
+                          wholeNote("b", 'D', 5),
+                      wholeNote("c", 'E', 5) + "<sound tocoda=\"c\"/>",
+                      wholeNote("d", 'F', 5) + "<sound dalsegno=\"s\"/>",
+                      "<direction><direction-type><coda/></direction-type><sound coda=\"c\"/></direction>" +
+                          wholeNote("e", 'G', 5)}) == "0123124",
+             "dal segno al coda");
+
+    // The unrolled copy names the notes played again after the page's.
+    mp::ScorePlayback p;
+    p.load(practiceScore({wholeNote("a", 'C', 5), kForward + wholeNote("b", 'D', 5) + kBackward}));
+    const std::string unrolled = p.unrolled();
+    MP_CHECK(p.repeats() && unrolled.find("id=\"b-mpr2\"") != std::string::npos, "the second time is b-mpr2");
+    MP_CHECK(unrolled.find("<repeat") == std::string::npos, "and the repeat signs are gone");
+    MP_CHECK(mp::ScorePlayback::originalId("b-mpr2") == "b" && mp::ScorePlayback::originalId("b") == "b" &&
+                 mp::ScorePlayback::originalId("x-mprq") == "x-mprq",
+             "back to the page's id");
+
+    // Ornaments: the neighbour in the key, or the one the accidental names.
+    const auto orn = [](const char* tag, char step, int fifths, const std::string& mark = {}) {
+      mp::ScorePlayback q;
+      q.load(practiceScore({wholeNote("n", step, 5, "<notations><ornaments><" + std::string(tag) + "/>" + mark +
+                                                        "</ornaments></notations>")},
+                           {}, fifths));
+      const auto it = q.ornaments().find("n");
+      return it == q.ornaments().end() ? mp::ScoreOrnament{} : it->second;
+    };
+    MP_CHECK(orn("trill-mark", 'E', 0).upper == 1, "a trill on E in C: to F, a semitone");
+    MP_CHECK(orn("trill-mark", 'E', 1).upper == 2, "in G: to F sharp, a tone");
+    MP_CHECK(orn("trill-mark", 'E', 0, "<accidental-mark>sharp</accidental-mark>").upper == 2,
+             "a sharp over the sign: F sharp");
+    MP_CHECK(orn("mordent", 'C', 0).kind == mp::ScoreOrnament::Kind::Mordent && orn("mordent", 'C', 0).lower == -1,
+             "a mordent on C: down to B, a semitone");
+    MP_CHECK(orn("inverted-mordent", 'D', -1).kind == mp::ScoreOrnament::Kind::InvertedMordent &&
+                 orn("inverted-mordent", 'D', -1).upper == 2,
+             "a Pralltriller on D in F: up to E");
+    MP_CHECK(orn("turn", 'A', 0).pitch == 81, "the note's own pitch, A5 = 81");
+  }
+};
+static ScoreRepeatsTest g_scoreRepeats;
+
+// The jump and combination marks and the settings, in the file and back.
+class ScoreMarksKindsTest final : public mp::test::Test {
+public:
+  ScoreMarksKindsTest() : Test("functional.score.marks-kinds", Category::Functional) {}
+  void run() override {
+    std::string xml = practiceScore({wholeNote("a", 'C', 5), wholeNote("b", 'D', 5)});
+    // A score with an identification already: the settings join it.
+    const std::string ident = "<identification><encoding><software>MuseScore</software></encoding></identification>";
+    xml.insert(xml.find("<part-list>"), ident);
+    mp::ScoreMarks marks;
+    MP_CHECK(marks.load(xml), "the score reads");
+    MP_CHECK(marks.settings.empty(), "no settings yet");
+    marks.marks.push_back({mp::ScoreMark::Kind::Jump, marks.notes()[1], "Second", ""});
+    marks.marks.push_back({mp::ScoreMark::Kind::Combination, marks.notes()[0], "Tutti", "general 7"});
+    marks.settings = "tempo 90\nstaff 2 1 1\nview line\n";
+    const std::string saved = marks.save();
+    MP_CHECK(saved.find("<miscellaneous-field name=\"masterpiece-settings\">") != std::string::npos,
+             "the settings are written in a miscellaneous field");
+    MP_CHECK(saved.find("MuseScore</software></encoding><miscellaneous>") != std::string::npos,
+             "after the score's own identification");
+    mp::ScoreMarks again;
+    MP_CHECK(again.load(saved), "it reads back");
+    MP_CHECK(again.settings == marks.settings, "the settings: " + again.settings);
+    // Read back in the file's order: the combination's note comes first.
+    MP_CHECK(again.marks.size() == 2 && again.marks[1].kind == mp::ScoreMark::Kind::Jump &&
+                 again.marks[1].text == "Second" && again.marks[0].kind == mp::ScoreMark::Kind::Combination &&
+                 again.marks[0].states == "general 7",
+             "the jump and the combination");
+    MP_CHECK(again.engraving().find("masterpiece-settings") == std::string::npos, "the engraver does not see them");
+    // Saved again with no settings: the field goes, and the file is as it was.
+    again.settings.clear();
+    again.marks.clear();
+    mp::ScoreMarks plain;
+    plain.load(again.save());
+    MP_CHECK(plain.save().find("miscellaneous") == std::string::npos, "no settings, no field");
+    // A score with no identification gets one before its part list.
+    mp::ScoreMarks bare;
+    bare.load(practiceScore({wholeNote("a", 'C', 5)}));
+    bare.settings = "zoom 120\n";
+    const std::string b = bare.save();
+    MP_CHECK(b.find("<identification><miscellaneous>") != std::string::npos &&
+                 b.find("</identification><part-list>") != std::string::npos,
+             "an identification made before the part list");
+  }
+};
+static ScoreMarksKindsTest g_scoreMarksKinds;
+
+// The panel as a player practises with it (#1012): the repeats and a trill
+// played, a staff muted, a measure back and on, the jump marks, a console's
+// buttons, the settings kept, one line, the paper.
+class ScorePracticeTest final : public mp::test::Test {
+public:
+  ScorePracticeTest() : Test("functional.score.practice", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    proc.setStopEngaged(901, true);
+    proc.setStopEngaged(902, true);
+    runBlock(proc);
+
+    // |: C5 :| D5 with a trill, over |: C3 :| G3; a quarter a second.
+    const std::string xml = practiceScore(
+        {kForward + wholeNote("r1", 'C', 5) + kBackward,
+         wholeNote("r2", 'D', 5, "<notations><ornaments><trill-mark/></ornaments></notations>")},
+        {kForward + wholeNote("p1", 'C', 3) + kBackward, wholeNote("p2", 'G', 3)});
+    mp::ui::ScorePanel panel(proc, fonts);
+    panel.setSize(1000, 600);
+    MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "practice.musicxml"), "the score opens");
+    const auto& m = panel.measureStarts();
+    MP_CHECK(m.size() == 3 && std::abs(m[1] - 4000.0) < 5.0 && std::abs(m[2] - 8000.0) < 5.0,
+             "three measures played, 4 s apart: " + std::to_string(m.size()));
+
+    // Played: C5 twice, then D5 trilled with E5, to the end on D5.
+    const auto events = panel.playedEvents();
+    int c5 = 0, d5 = 0, e5 = 0;
+    double lastOn = -1;
+    int lastPitch = 0;
+    for (const auto& e : events) {
+      if (!e.on) continue;
+      if (e.note == 72) ++c5;
+      if (e.note == 74 && e.seconds >= 7.99) ++d5;
+      if (e.note == 76) ++e5;
+      if (e.seconds >= lastOn && e.note > 60) {
+        lastOn = e.seconds;
+        lastPitch = e.note;
+      }
+    }
+    MP_CHECK(c5 == 2, "the repeat plays C5 twice: " + std::to_string(c5));
+    MP_CHECK(e5 > 10 && d5 > 10, "the trill alternates D5 and E5: " + std::to_string(d5) + "/" + std::to_string(e5));
+    MP_CHECK(lastPitch == 74, "and ends on D5");
+    // Two staves, the second a part named Pedal: on the pedal.
+    MP_CHECK(panel.keyboardForStaff(2) == 701 && panel.keyboardForStaff(1) == 702,
+             "the part named Pedal plays the pedal, the other the manual");
+
+    // Started in the middle of a held note, it sounds at once: C5's second
+    // time is 4 to 8 s.
+    panel.setStart(5.0);
+    panel.play();
+    for (int b = 0; b < 4; ++b) runBlock(proc);
+    MP_CHECK(proc.keyDownOnKeyboard(702, 72), "a start inside C5 strikes it");
+    MP_CHECK(proc.keyDownOnKeyboard(701, 48), "and the pedal's C3 under it");
+    panel.stop();
+    for (int b = 0; b < 8; ++b) runBlock(proc);
+
+    // A staff muted: none of its notes go to the organ, and it is saved.
+    panel.setMuted(2, true);
+    bool pedal = false;
+    for (const auto& e : panel.playedEvents()) pedal = pedal || e.note == 48 || e.note == 55;
+    MP_CHECK(!pedal, "the pedal staff, muted, plays nothing");
+
+    // A measure on and back, from the start point.
+    panel.setStart(0);
+    MP_CHECK(panel.stepMeasure(1) && std::abs(panel.startSeconds() - 4.0) < 0.01, "a measure on: 4 s");
+    MP_CHECK(panel.stepMeasure(1) && std::abs(panel.startSeconds() - 8.0) < 0.01, "and another: 8 s");
+    MP_CHECK(!panel.stepMeasure(1), "none after the last");
+    MP_CHECK(panel.stepMeasure(-1) && std::abs(panel.startSeconds() - 4.0) < 0.01, "back one: 4 s");
+    MP_CHECK(!panel.cursorNotes().empty() && panel.cursorNotes().front().find("-mpr") == std::string::npos,
+             "the cursor on the second time names the page's notes");
+
+    // A jump mark on D5, gone to from the top.
+    panel.setStart(0);
+    const int jump = panel.addMark(mp::ScoreMark::Kind::Jump, "mpn2");
+    MP_CHECK(jump >= 0 && panel.jumpOrder().size() == 1, "a jump mark is added");
+    MP_CHECK(panel.stepJump(1) && std::abs(panel.startSeconds() - 8.0) < 0.01,
+             "the next jump mark: D5 at 8 s, " + std::to_string(panel.startSeconds()));
+    MP_CHECK(!panel.stepJump(1), "none after it");
+
+    // A console's buttons: a measure back, then Play.
+    proc.queueScoreCommand(static_cast<int>(mp::ScoreCommandId::Back));
+    panel.takeConsoleCommands();
+    MP_CHECK(std::abs(panel.startSeconds() - 4.0) < 0.01, "a console's Back: 4 s");
+    proc.queueScoreCommand(static_cast<int>(mp::ScoreCommandId::PlayStop));
+    panel.takeConsoleCommands();
+    MP_CHECK(panel.playing(), "a console's Play plays");
+    proc.queueScoreCommand(static_cast<int>(mp::ScoreCommandId::PlayStop));
+    panel.takeConsoleCommands();
+    MP_CHECK(!panel.playing(), "and stops");
+
+    // A combination: the general lit when it was added.
+    const int comb = panel.addMark(mp::ScoreMark::Kind::Combination, "mpn1");
+    MP_CHECK(comb >= 0 && panel.marks()[static_cast<size_t>(comb)].states.rfind("general ", 0) == 0,
+             "a combination holds a general");
+    MP_CHECK(panel.registrationOrder().size() == 1, "and plays as a registration does");
+
+    // The bar number, as written, on each pass; Home and End.
+    panel.setStart(0);
+    MP_CHECK(panel.currentBar() == "1", "bar 1 at the start");
+    panel.stepMeasure(1);
+    MP_CHECK(panel.currentBar() == "1", "and again on the repeat: " + panel.currentBar().toStdString());
+    panel.keyPressed(juce::KeyPress(juce::KeyPress::endKey));
+    MP_CHECK(std::abs(panel.startSeconds() - 8.0) < 0.01 && panel.currentBar() == "2", "End: the last bar, 2");
+    panel.keyPressed(juce::KeyPress(juce::KeyPress::homeKey));
+    MP_CHECK(panel.startSeconds() < 0.01, "Home: the top");
+
+    // A manual change on D5 (#1273): from there the right hand plays the
+    // pedal; before it, the manual.
+    const int change = panel.addMark(mp::ScoreMark::Kind::Manuals, "mpn2");
+    MP_CHECK(change >= 0, "a manual change is added");
+    panel.setMarkKeyboardForStaff(change, 1, 701);
+    MP_CHECK(panel.keyboardForStaffAt(1, 1000.0) == 702 && panel.keyboardForStaffAt(1, 9000.0) == 701,
+             "the right hand: the manual before the change, the pedal after");
+    const int pedalChannel = proc.clickChannelForKeyboard(701);
+    bool before = true, after = true;
+    for (const auto& e : panel.playedEvents()) {
+      if (!e.on || e.note < 60) continue;
+      if (e.seconds < 7.9) before = before && e.channel != pedalChannel;
+      else after = after && e.channel == pedalChannel;
+    }
+    MP_CHECK(before && after, "and the notes go there");
+    panel.deleteMark(change);
+
+    // The settings, and another panel opening the same score with them.
+    panel.setTempoBpm(90);
+    panel.setLineView(true);
+    const std::string settings = panel.settingsText();
+    MP_CHECK(settings.find("tempo 90") != std::string::npos && settings.find("staff 2 ") != std::string::npos &&
+                 settings.find("view line") != std::string::npos,
+             "the settings name the tempo, the muted staff and the view: " + settings);
+    mp::ui::ScorePanel second(proc, fonts);
+    second.setSize(1000, 600);
+    second.openData(juce::MemoryBlock(xml.data(), xml.size()), "practice.musicxml");
+    second.applySettings(settings);
+    MP_CHECK(second.muted(2) && second.lineView() && std::abs(second.tempoBpm() - 90.0) < 0.5,
+             "applied: muted, one line, 90 BPM");
+
+    // One line: a single page, drawn; the paper and the staff lines.
+    auto page = panel.render();
+    savePicture(page, "panel-practice-line.png");
+    MP_CHECK(panel.pageCount() == 1, "one line is one page");
+    // Ink on the paper: dark pixels inside the box the paper covers (the
+    // panel's own background is dark too).
+    const auto inkOf = [](const juce::Image& im) {
+      int x0 = im.getWidth(), x1 = -1, y0 = im.getHeight(), y1 = -1;
+      for (int y = 40; y < im.getHeight(); ++y)
+        for (int x = 0; x < im.getWidth(); ++x)
+          if (im.getPixelAt(x, y).getBrightness() > 0.95f) {
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+          }
+      int dark = 0;
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x)
+          if (im.getPixelAt(x, y).getBrightness() < 0.3f) ++dark;
+      return dark;
+    };
+    MP_CHECK(inkOf(page) > 300, "and drawn: " + std::to_string(inkOf(page)));
+    panel.setLineView(false);
+    panel.setPaper(mp::ui::ScorePanel::Paper::Cream);
+    panel.setBlueLines(true);
+    page = panel.render();
+    savePicture(page, "panel-practice-cream.png");
+    int cream = 0, blue = 0;
+    for (int y = 40; y < page.getHeight(); ++y)
+      for (int x = 0; x < page.getWidth(); ++x) {
+        const auto c = page.getPixelAt(x, y);
+        if (c.getRed() > 240 && c.getGreen() > 230 && c.getBlue() < 225 && c.getBlue() > 200) ++cream;
+        // Thin lines, smoothed into the paper: bluer than the paper is.
+        if (c.getBlue() > c.getRed() + 25) ++blue;
+      }
+    MP_CHECK(cream > 10000, "cream paper: " + std::to_string(cream));
+    MP_CHECK(blue > 2000, "blue staff lines: " + std::to_string(blue));
+  }
+};
+static ScorePracticeTest g_scorePractice;
+
+// A player who never set up MIDI: no settings at all, no channel chosen for
+// any keyboard. The score still sounds, each staff on its manual.
+class ScoreNoConsoleTest final : public mp::test::Test {
+public:
+  ScoreNoConsoleTest() : Test("functional.score.no-console", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    const juce::File before = mp::dataFolder();
+    const auto empty = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-score-no-console");
+    empty.deleteRecursively();
+    empty.createDirectory();
+    mp::setDataFolder(empty);
+    {
+      ScoreOrgan organ;
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, kBlock);
+      MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      MP_CHECK(proc.midiMap().keyboardBindings().empty(), "no keyboard has a channel");
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(902, true);
+      runBlock(proc);
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      const std::string xml = readScoreFixture("organ-trio.musicxml");
+      MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "organ-trio.musicxml"), "the trio opens");
+      MP_CHECK(!panel.playedEvents().empty(), "its notes go to the organ: " + std::to_string(panel.playedEvents().size()));
+      panel.play();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      MP_CHECK(proc.keyDownOnKeyboard(702, 72), "the right hand plays the manual");
+      MP_CHECK(proc.keyDownOnKeyboard(701, 48), "the pedal staff plays the pedal");
+      panel.stop();
+    }
+    mp::setDataFolder(before);
+    empty.deleteRecursively();
+  }
+};
+static ScoreNoConsoleTest g_scoreNoConsole;
+
+// Two voices sharing a note leave no key held (JPIL04, #1012): each note-off
+// ends the oldest note on its key, and every note has a length.
+class ScoreUnisonVoicesTest final : public mp::test::Test {
+public:
+  ScoreUnisonVoicesTest() : Test("functional.score.unison-voices", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    mp::ui::ScorePanel panel(proc, fonts);
+    panel.setSize(1000, 700);
+    const std::string xml = readScoreFixture("unison-voices.musicxml");
+    MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "unison-voices.musicxml"), "the score opens");
+    const auto events = panel.playedEvents();
+    MP_CHECK(!events.empty(), "it has notes");
+    // Counted as the player counts: a key goes down with its first note and
+    // up with its last.
+    std::map<int, int> held;
+    double c5Up = -1.0;
+    for (const auto& e : events) {
+      int& n = held[e.channel * 128 + e.note];
+      if (e.on) {
+        ++n;
+      } else if (n > 0 && --n == 0 && e.note == 72) {
+        c5Up = e.seconds;
+      }
+      MP_CHECK(e.on || n >= 0, "no key goes below none");
+    }
+    for (const auto& [key, n] : held)
+      MP_CHECK(n == 0, "key " + std::to_string(key % 128) + " is let go at the end, held by " + std::to_string(n));
+    // The engraver writes one note-off for the shared C5, at the end of the
+    // shorter note: the key is held at least that long, and let go.
+    MP_CHECK(c5Up > 0.45 && c5Up < 1.1, "C5 is held through the lower voice's half note, to " + std::to_string(c5Up) + " s");
+    for (size_t i = 0; i + 1 < events.size(); ++i)
+      MP_CHECK(events[i].seconds <= events[i + 1].seconds, "the events are in time order");
+  }
+};
+static ScoreUnisonVoicesTest g_scoreUnisonVoices;
+
+// The engraver plays an unrolled copy and answers by the page's ids.
+class ScoreUnrolledEngraverTest final : public mp::test::Test {
+public:
+  ScoreUnrolledEngraverTest() : Test("functional.score.unrolled-engraver", Category::Functional) {}
+  void run() override {
+    const auto fonts = unpackedFonts();
+    const std::string xml =
+        practiceScore({wholeNote("a", 'C', 5), kForward + wholeNote("b", 'D', 5) + kBackward});
+    mp::ScorePlayback p;
+    p.load(xml);
+    mp::ScoreEngraver eng(fonts.getFullPathName().toStdString());
+    MP_CHECK(eng.load(xml, p.unrolled()) && eng.unrolled(), "the unrolled copy loads");
+    const std::string map = eng.timemapJson();
+    MP_CHECK(map.find("-mpr") == std::string::npos && countOf(map, "\"b\"") >= 2,
+             "the time map names b on both passes");
+    MP_CHECK(map.find("measureOn") != std::string::npos, "and the measures");
+    const std::string at = eng.elementsAtTime(9000);  // in the second pass of b
+    MP_CHECK(at.find("\"b\"") != std::string::npos && at.find("\"page\":1") != std::string::npos,
+             "the cursor on the second pass: b on page 1, " + at);
+    MP_CHECK(eng.pageCount() == 1, "the page shows the score as written");
+  }
+};
+static ScoreUnrolledEngraverTest g_scoreUnrolledEngraver;
 
 #endif  // MP_TEST_HAS_SCORE

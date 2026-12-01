@@ -15,11 +15,13 @@ add_library(mp_audio STATIC
   OutputLimiter.h OutputLimiter.cpp
   OutputCompressor.h OutputCompressor.cpp
   OutputDynamicsPresets.h
-  BassManager.h BassManager.cpp
+  SpectrumTap.h SpectrumTap.cpp
   AudioRecorder.h AudioRecorder.cpp
   MidiRecorder.h MidiRecorder.cpp
   ScorePlayer.h ScorePlayer.cpp
   MidiArchive.h MidiArchive.cpp
+  MidiPorts.h MidiPorts.cpp
+  PatientDevice.h PatientDevice.cpp
   SplitKeyboardHost.h SplitKeyboardHost.cpp
   DataFolder.h DataFolder.cpp
   SystemMemory.h SystemMemory.cpp
@@ -38,6 +40,8 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Panels.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Panels.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/OpenWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/InstallWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/InstallWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Icons.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Settings.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Settings.cpp
@@ -45,10 +49,22 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/OrganSettings.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ConsoleProfiles.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ConsoleProfiles.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ConsoleProfileWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ConsoleProfileWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/SplitKeyboardWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/SplitKeyboardWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TuningPanel.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TuningPanel.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MixerStrip.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MixerStrip.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Wizard.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/UpdateCheck.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/UpdateCheck.cpp
@@ -69,7 +85,9 @@ set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/UpdateCheck.cpp APPEND 
 if(TARGET mp_score)
   target_sources(mp_audio PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ScorePanel.h
-    ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ScorePanel.cpp)
+    ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ScorePanel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ScoreRegistration.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ScoreRegistration.cpp)
   # And the fonts the page's text is drawn with: Bravura for the music
   # symbols, Liberation Serif for the words.
   file(GLOB MP_SCORE_TEXT_FONTS CONFIGURE_DEPENDS

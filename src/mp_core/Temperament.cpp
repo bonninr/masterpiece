@@ -178,6 +178,22 @@ double pipeTargetHz(int midiNote, int rankBasePitch64ftHarmonicNum, double baseP
   return basePitchHz * std::pow(2.0, cents / 1200.0);
 }
 
+TemperedNote nearestTemperedNote(double hz, double aHz, const Temperament& t) {
+  TemperedNote best;
+  if (hz <= 0.0 || aHz <= 0.0) return best;
+  // A temperament moves a note by less than a semitone, so the nearest note
+  // is the equal-tempered one or a neighbour.
+  const int equal = static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / aHz)));
+  bool first = true;
+  for (int n = equal - 1; n <= equal + 1; ++n) {
+    const double target = pipeTargetHz(n, 8, aHz, 0.0, t, 0);
+    const double cents = 1200.0 * std::log2(hz / target);
+    if (first || std::fabs(cents) < std::fabs(best.cents)) best = {n, target, cents};
+    first = false;
+  }
+  return best;
+}
+
 double playbackRatio(double targetHz, double recordedHz) {
   if (recordedHz <= 0.0) return 1.0;
   return targetHz / recordedHz;
@@ -312,7 +328,8 @@ SamplePitchResult resolveSamplePitch(const SamplePitchInputs& in,
         return {noteToHz(in.fileMidiNote, aHz), PitchRoute::FileMetadata};
       break;
     case 3:
-      if (in.normalMidiNote >= 0) {
+      // 0 is the format's default: a row with no note, in either spelling.
+      if (in.normalMidiNote > 0) {
         // The harmonic number is half of this route, not decoration. A rank
         // declared at 1 1/3' (harmonic 48) sounds 31 semitones above the note
         // its pipes are keyed at, and reading the note without it puts the
@@ -343,7 +360,7 @@ SamplePitchResult resolveSamplePitch(const SamplePitchInputs& in,
   }
   if (in.fileMidiNote >= 0.0)
     return {noteToHz(in.fileMidiNote, aHz), PitchRoute::FileMetadata};
-  if (in.normalMidiNote >= 0) {
+  if (in.normalMidiNote > 0) {
     const int harm = (in.rankBasePitch64ftHarmonicNum > 0)
                          ? in.rankBasePitch64ftHarmonicNum
                          : 8;

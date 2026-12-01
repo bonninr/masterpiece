@@ -52,6 +52,11 @@ struct ArchiveKind {
   bool firstVolume = false;      // ...and the first one (RAR 4 says so)
   bool encryptedHeaders = false; // even the file names are locked
   bool encryptedFiles = false;   // the first file is password-protected
+  bool unreadable = false;       // there, and the system refused to open it
+  // Not an archive, and why, for a message that says what to do (#1166):
+  bool textFile = false;         // text (a web page, an error) saved under its name
+  bool organDefinition = false;  // a Hauptwerk XML or GrandOrgue INI definition
+  bool zeroFilled = false;       // only zeros: a download that never wrote
   int64_t bytes = 0;
   // "RAR 4, solid, 6.70 GB"
   std::string describe() const;
@@ -131,14 +136,22 @@ public:
 
   // Read the entries at `wanted` (lower-case, '/'-separated paths) of one
   // archive, in its own order, calling `deliver` with each file's bytes.
-  // `deliver` returns false to stop. Safe to run for several archives at
-  // once, one thread each.
+  // `deliver` returns false to stop. `stopped`, when given, is asked before
+  // each file the walk passes, wanted or not: in a solid archive the next
+  // wanted file can be gigabytes on, and a cancelled load ends there (#1139).
+  // Safe to run for several archives at once, one thread each.
   using Deliver = std::function<bool(const std::string& path, std::vector<char>&& bytes)>;
+  using Stopped = std::function<bool()>;
   bool read(size_t archive, const std::unordered_set<std::string>& wanted,
-            const Deliver& deliver, std::string& error) const;
+            const Deliver& deliver, std::string& error, const Stopped& stopped = {}) const;
 
   // The key find() and read() use for a path.
   static std::string key(const std::string& path);
+
+  // Where a stored file belongs in an organ's tree, '/'-separated: its own
+  // path, except a Hauptwerk definition stored at the top, which goes in
+  // OrganDefinitions/ beside the packages.
+  static std::string placedPath(const std::string& stored);
 
   // A stable name for this set of archives: their names and sizes. Used for
   // the folder its small files are unpacked into.

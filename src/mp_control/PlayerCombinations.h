@@ -23,6 +23,7 @@
 
 #include <functional>
 #include <string>
+#include <map>
 #include <vector>
 
 namespace mp {
@@ -41,6 +42,8 @@ public:
     // A bass or a melody coupler: a key action that carries the lowest or
     // the highest key held.
     bool bassOrMelody = false;
+    // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
+    int cancelState = 0;
   };
   struct Division {
     Id divisionId = 0;
@@ -116,28 +119,65 @@ public:
   using Reader = std::function<bool(const Element&)>;
   bool captureGeneral(int n, const Reader& isEngaged);
   bool captureDivisional(Id divisionId, int n, const Reader& isEngaged);
+  // The same, from elsewhere (a GrandOrgue settings file): stored without
+  // lighting the piston or moving the sequencer. A general beyond the count
+  // shown raises the count.
+  bool storeGeneral(int n, const Reader& isEngaged);
+  bool storeDivisional(Id divisionId, int n, const Reader& isEngaged);
+  bool storeFrame(int oneBased, const Reader& isEngaged);
   void recallGeneral(int n, std::vector<Change>& out) const;
   void recallDivisional(Id divisionId, int n, std::vector<Change>& out) const;
   void generalCancel(std::vector<Change>& out) const;
   void divisionalCancel(Id divisionId, std::vector<Change>& out) const;
 
   bool generalSet(int n) const;
+  // A general's name, chosen by the player (#1214): "Tutti", "Plenum",
+  // "Adagio". Empty for none. Kept with the registrations, so a set made
+  // for a piece keeps its own names. Read and written on the message thread.
+  const std::string& generalName(int n) const;
+  void setGeneralName(int n, std::string name);
+  // A general back to unused (#1221): nothing stored, no name, unlit.
+  void clearGeneral(int n);
   bool divisionalSet(Id divisionId, int n) const;
+  // A divisional's name, as a general's (JPIL04, #1221): "Cornet", "Plein
+  // jeu". Empty for none. Kept with the registrations.
+  const std::string& divisionalName(Id divisionId, int n) const;
+  void setDivisionalName(Id divisionId, int n, std::string name);
+  // A divisional back to unused, as clearGeneral.
+  void clearDivisional(Id divisionId, int n);
+  // Whether any divisional shown has a name, which widens all their pistons.
+  bool anyDivisionalNamed() const {
+    for (const auto& named : divisionalNames_)
+      if (named.first.second <= divisionalCount_) return true;
+    return false;
+  }
   // The piston whose registration was recalled or captured last, which is the
   // one a console lights. 0 when the registration has since moved on.
   int litGeneral() const { return litGeneral_; }
   int litDivisional(Id divisionId) const;
-  // Any hand-drawn change unlights everything: the pistons no longer describe
-  // what is drawn.
-  void registrationMoved();
+  // A hand-drawn change in one division: the general no longer describes the
+  // console, and that division's divisional no longer describes the division.
+  // The other divisions' pistons still describe theirs and stay lit (#979).
+  // kEveryDivision unlights them all; 0 is an element only generals reach.
+  static constexpr Id kEveryDivision = -1;
+  void registrationMoved(Id divisionId = kEveryDivision);
+  // Whether a lit piston stays lit through hand-drawn changes, until another
+  // piston, a cancel or the sequencer moves the registration (#1117). Off by
+  // default: a hand-drawn change unlights it, as above.
+  void setKeepLit(bool on) { keepLit_ = on; }
+  bool keepLit() const { return keepLit_; }
+  // Every lamp out, whatever keepLit says: a cancel was pressed.
+  void unlight() { unlightDivisions(kEveryDivision); }
   // Light the piston just recalled.
   void lightGeneral(int n);
   void lightDivisional(Id divisionId, int n);
 
   // --- stepper ----------------------------------------------------------
-  // Frames 1..kMaxFrames. Stepping forward stops after the last frame that
-  // holds anything, so a piece's sequence does not run on into empties --
-  // except while capturing, when stepping on is how a sequence gets longer.
+  // Frames 1..kMaxFrames, every one of them there from the start, set or
+  // not, as on GrandOrgue's setter (#1245): stepping goes to the next frame
+  // whatever it holds, and an empty frame recalls nothing, so the stops stay
+  // as they are. Its place is kept: storing into frame 010 with 000 to 004
+  // set needs no frames inserted, and moves none.
   int frame() const { return frame_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
@@ -153,7 +193,28 @@ public:
   // them. The current frame stays where it is.
   bool insertFrame();
   bool deleteFrame();
-  void rewind() { frame_ = 0; }
+
+  // --- crescendo --------------------------------------------------------
+  // The player's crescendo, for an organ that has none of its own (JPIL04,
+  // #1221): steps 1 to kCrescendoSteps, as on GrandOrgue's setter, each a
+  // registration. It adds to what the hands drew, as GrandOrgue's crescendo
+  // does: a step draws what it holds and the hands have not, and going back
+  // retires only what the crescendo drew. A step never set takes the nearest
+  // set step below it, so steps 1, 8, 16, 24 and 32 are enough to start.
+  static constexpr int kCrescendoSteps = 32;
+  int crescendoStep() const { return crescendoStep_; }
+  bool crescendoSet(int step) const;
+  int crescendoSetCount() const;
+  // Move to a step, 0 being closed, and hand back the changes.
+  void moveCrescendo(int step, const Reader& isEngaged, std::vector<Change>& out);
+  // Store what is drawn into a step. What it holds then counts as the
+  // crescendo's own, so closing the pedal retires it.
+  bool captureCrescendo(int step, const Reader& isEngaged);
+  bool storeCrescendo(int step, const Reader& isEngaged);
+  void clearCrescendo(int step);
+  // The pedal's value (0 to 127) as a step: 0 closed, and 1 to 32 in equal
+  // parts of the travel above it.
+  static int crescendoStepOf(int value);
 
   // --- persistence ------------------------------------------------------
   std::string toText() const;
@@ -162,6 +223,39 @@ public:
 
   static std::string keyOf(const Element& e);
 
+  // --- ready-made registrations (#1221) ------------------------------------
+  // Graded registrations built from the stop names, as the PP to Tutti
+  // buttons of a digital organ: PP, P, MF, F, Plein jeu, Tutti. Each stop is
+  // read through the stop-name dictionary (family and footage, in several
+  // languages); the main manual is the one with the most stops, the pedal the
+  // division `keyboardOf` gives 0. A level holds the one before it:
+  //   PP         a soft stopped flute 8' on a manual, a soft 16' in the pedal
+  //   P          a flute 8' on the main manual too, a flute 8' in the pedal
+  //   MF         the main manual's principal 8' and a flute 4', a 4' on the
+  //              others, the pedal's 8' principal
+  //   F          the principal chorus to 2' on every manual, the pedal's 16'
+  //   Plein jeu  the mixtures and the principals' mutations
+  //   Tutti      every stop but celestes and percussion, every coupler; no
+  //              tremulant
+  // `isTremulant` says which switch elements are tremulants; the others are
+  // couplers. Nothing here stores anything: the processor fills only the
+  // generals not yet set.
+  struct Suggestion {
+    std::string name;
+    std::vector<char> drawn;  // one flag per element, in elements() order
+    // The elements the suggestion leaves as they are (#1221): stops whose
+    // name says no family (a blower, a motor, bells). A fixed combination
+    // keeps what they are when it is filled, so PP does not stop the wind.
+    std::vector<char> kept;
+  };
+  static std::vector<Suggestion> suggestRegistrations(const std::vector<Element>& elements,
+                                                      const std::function<int(Id)>& keyboardOf,
+                                                      const std::function<bool(Id)>& isTremulant);
+  // Fills every crescendo step from the ready-made registrations, in order,
+  // each step adding a few stops, from PP up to Tutti. Only when no step is
+  // set yet; false otherwise.
+  bool fillCrescendo(const std::vector<Suggestion>& graded);
+
 private:
   std::vector<Element> elements_;
   std::vector<Division> divisions_;
@@ -169,13 +263,20 @@ private:
   int divisionalCount_ = kDefaultDivisionals;
   // Index 0 unused, so a piston's number is its index.
   std::vector<Registration> generals_;
+  std::vector<std::string> generalNames_;  // by number, as generals_
+  std::map<std::pair<Id, int>, std::string> divisionalNames_;  // by division and number
   std::vector<Registration> frames_;
+  std::vector<Registration> crescendo_;  // by step, index 0 unused
+  std::vector<char> crescendoDrew_;      // by element: drawn by the crescendo
+  int crescendoStep_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index
   int frame_ = 0;
   int litGeneral_ = 0;
   bool leaveBassAndMelody_ = false;
+  bool keepLit_ = false;
+  void unlightDivisions(Id divisionId);
   bool left(const Element& e) const { return leaveBassAndMelody_ && e.bassOrMelody; }
 
   int divisionIndex(Id divisionId) const;

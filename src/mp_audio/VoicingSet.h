@@ -14,6 +14,7 @@
 // Deliberately JUCE-free and header-only: voicing is read at note-on, never
 // per sample, and the fast loop must be able to test it without audio.
 #pragma once
+#include <set>
 #include "../mp_core/OrganModel.h"
 
 #include <algorithm>
@@ -26,10 +27,9 @@ namespace mp {
 struct PipeVoicing {
   float gainDb = 0.0f;
   float tuningCents = 0.0f;
-  // The EQ: a high shelf and a low shelf (RankEq.h). Heard for a rank and a
-  // division, filtered once per group of ranks. A single pipe's are stored
-  // and shown, and not heard: a pipe of its own would need a filter of its
-  // own.
+  // The EQ: a high shelf and a low shelf (RankEq.h). A rank's and a
+  // division's are filtered once per group of ranks; a single pipe's by its
+  // own voice, from its next note, and only on a pipe that has them (#1188).
   float brightnessDb = 0.0f;
   float bassDb = 0.0f;
   // Where it stands, heard for a rank and a division as the EQ is: the pan,
@@ -117,6 +117,67 @@ class VoicingSet {
   Map pipes_;
   Map divisions_;
 };
+
+// The adjustments a pipe of its own has, as the desk of every pipe of a rank
+// shows them one at a time (#849): its level and tuning, and its treble and
+// bass shelves (#1188).
+enum class VoicingField { Level, Tuning, Brightness, Bass };
+
+inline float voicingValue(const PipeVoicing& v, VoicingField f) {
+  switch (f) {
+    case VoicingField::Tuning: return v.tuningCents;
+    case VoicingField::Brightness: return v.brightnessDb;
+    case VoicingField::Bass: return v.bassDb;
+    case VoicingField::Level: break;
+  }
+  return v.gainDb;
+}
+
+inline void setVoicingValue(PipeVoicing& v, VoicingField f, float value) {
+  switch (f) {
+    case VoicingField::Tuning: v.tuningCents = value; return;
+    case VoicingField::Brightness: v.brightnessDb = value; return;
+    case VoicingField::Bass: v.bassDb = value; return;
+    case VoicingField::Level: break;
+  }
+  v.gainDb = value;
+}
+
+// How far a field goes either way: 50 cents of tuning, 24 dB of the others
+// (12 was not enough for a rank voiced far from the rest, #1259).
+inline float voicingRange(VoicingField f) { return f == VoicingField::Tuning ? 50.0f : 24.0f; }
+
+// The ranks of a choice that were loaded (#1259): a partial load's left-out
+// ranks have nothing to voice.
+inline std::vector<Id> loadedRanks(std::vector<Id> ranks, const std::set<Id>& leftOut) {
+  ranks.erase(std::remove_if(ranks.begin(), ranks.end(), [&](Id r) { return leftOut.count(r) != 0; }), ranks.end());
+  return ranks;
+}
+
+// A stroke across the pipes of a rank, as a drag over the view of every pipe
+// draws it: from the pipe at `from` holding `fromValue` to the pipe at `to`
+// holding `toValue`, `pipes` in the order of their notes. Every pipe between
+// takes its place on the straight line, so a quick drag that passes over
+// columns between two mouse events leaves none of them behind. Only the field
+// drawn changes; the pipe's other adjustments stay.
+inline void drawPipeStroke(VoicingSet& set, const std::vector<Id>& pipes, int from, float fromValue, int to,
+                           float toValue, VoicingField field) {
+  const int n = static_cast<int>(pipes.size());
+  if (n == 0) return;
+  from = std::clamp(from, 0, n - 1);
+  to = std::clamp(to, 0, n - 1);
+  const int step = to >= from ? 1 : -1;
+  const int span = std::abs(to - from);
+  for (int i = from;; i += step) {
+    const float t = span == 0 ? 1.0f : static_cast<float>(std::abs(i - from)) / static_cast<float>(span);
+    // Tenths, the steps the sliders and the console buttons land on.
+    const float value = std::round((fromValue + (toValue - fromValue) * t) * 10.0f) / 10.0f;
+    PipeVoicing pv = set.pipe(pipes[static_cast<size_t>(i)]);
+    setVoicingValue(pv, field, value);
+    set.setPipe(pipes[static_cast<size_t>(i)], pv);
+    if (i == to) break;
+  }
+}
 
 // Cents to a frequency ratio. A pipe pulled 10 cents flat plays at 0.9942 of
 // its pitch; this is the whole of what tuningCents does.

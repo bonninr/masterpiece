@@ -5,6 +5,7 @@
 #pragma once
 #include "../mp_core/OdfLoader.h"
 #include "../mp_core/OrganModel.h"
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <unordered_map>
@@ -59,6 +60,15 @@ void resolvePipesInto(const OrganModel& model, int divisionId, int midiNote,
                       const std::unordered_set<Id>& engagedStops,
                       const std::unordered_set<Id>* engagedSwitches,
                       std::vector<ResolvedPipe>& out);
+// Both leave out the action noise rows (StopRankEntry::isActionNoise): those
+// sound once as a key or a stop moves, never held with the key (#998).
+
+// The key noise rows of the engaged stops that `effect` names
+// (StopRankEntry::kOnEngage for a key going down, kOnDisengage for one coming
+// up), appended to `out`: the pipe each sounds once for this division note.
+void resolveKeyNoisesInto(const OrganModel& model, int divisionId, int midiNote, int effect,
+                          const std::unordered_set<Id>& engagedStops,
+                          std::vector<ResolvedPipe>& out);
 
 // Key flow: which divisions a key press actually reaches, and at what pitch.
 //
@@ -125,13 +135,20 @@ public:
   // the middle of a chord. A bass coupler carries only the lowest key and a
   // melody coupler only the highest; left at 0, neither carries anything.
   static constexpr int kLowestHeld = 1, kHighestHeld = 2;
+  // Which extremes a held key is (#1242): the lowest held carries a bass
+  // coupler only at or below `bassTop` (0: the whole keyboard), so a
+  // melody played above it has no pedal; the highest held, a melody one.
+  static int extremeOf(int midiNote, int lowest, int highest, int bassTop) {
+    return (midiNote <= lowest && (bassTop <= 0 || midiNote <= bassTop) ? kLowestHeld : 0) |
+           (midiNote >= highest ? kHighestHeld : 0);
+  }
   void expandInto(int sourceKeyboardId, int midiNote, float velocity,
                   const std::unordered_set<Id>& engagedSwitches,
                   KeyFlowScratch& scratch, std::vector<ExpandedNote>& out,
                   int extreme = 0) const;
   // Whether the organ has a bass or a melody coupler at all, so a player
   // without one pays nothing for them.
-  bool hasExtremeActions() const { return hasExtremeActions_; }
+  bool hasExtremeActions() const { return hasExtremeActions_ || hasProgramExtremes_; }
 
   // Same, allocating its own scratch and result. For tests and tools, never
   // for the audio thread.
@@ -165,8 +182,6 @@ public:
   // sounding every division. Worth surfacing: it means couplers do nothing.
   bool usingFallback() const { return edges_.empty(); }
 
-  void setMasterCoupler(int toDiv, int fromDiv, int pitchKind, bool engaged);
-
   // A program coupler: the player draws it, and a key on the destination's
   // keyboard sounds the source's division at the key's note plus the shift.
   // The program couplers do not chain: they are not part of the organ's own
@@ -176,6 +191,9 @@ public:
     Id destDivision = 0;
     Id srcDivision = 0;
     int shift = 0;  // -12 for 16', 0 for 8', +12 for 4'
+    // 0 for every key; kLowestHeld for a bass coupler, kHighestHeld for a
+    // melody coupler: only the lowest or the highest key held carries it.
+    int extreme = 0;
   };
   // The program couplers, built at load. With none, walk() does no extra
   // work at all beyond the check.
@@ -214,14 +232,17 @@ private:
   // The division each keyboard sounds. Usually the organ's own hint; for the
   // internal coupling keyboards, inherited from whatever feeds them.
   std::unordered_map<Id, Id> divisionOfKeyboard_;
+  // Divisions a keyboard reaches at unison through a row behind a switch: a
+  // unison off. That row decides, so no keyboard's hint adds them to the walk.
+  std::unordered_set<Id> rowGatedDivisions_;
   // Keyboards whose key flow reaches no division at all, and which therefore
   // sound every division rather than nothing.
   std::unordered_set<Id> needsFallback_;
   std::unordered_set<Id> switchFed_;
-  bool master_[8][8][6] = {};
   // The program couplers by their destination division.
   std::unordered_map<Id, std::vector<ProgramCoupler>> programByDest_;
   bool hasProgramCouplers_ = false;
+  bool hasProgramExtremes_ = false;  // a program bass or melody coupler among them
 };
 
 // Which keyboard the on-screen fallback piano (and an unmapped MIDI channel)
@@ -254,7 +275,14 @@ bool hasDrawnManuals(const OrganModel& model);
 // past the validator degrades to a stale value instead of hanging the engine.
 class ContinuousControlBank {
 public:
-  void reset(const OrganModel& model);
+  // The timed linkages into the controls in waitForTime act only in time:
+  // a settle before setTimed(true) leaves those controls at their defaults,
+  // and once timed they move from there as the organ has them move. The
+  // Rotterdam Transept staggers its eleven bellows with a start-up ramp of
+  // eleven seconds; settled at once, every inlet opened together, the
+  // bellows ran in step and all of them were empty at the same moment
+  // (#1121).
+  void reset(const OrganModel& model, const std::unordered_set<Id>* waitForTime = nullptr);
 
   // Set a control from MIDI or the UI. Out-of-range input is clamped to the
   // control's declared range, never wrapped.
@@ -265,8 +293,17 @@ public:
   // gauge is 63.5 at rest and 65.5 at its 4 inch working pressure, and its
   // delay ramp is (gauge - 63.5) * 63.5: read in whole steps, 65.5 became 65
   // and the ramp stopped at 95 of 127 (#546).
-  void setExact(Id controlId, double value);
+  //
+  // The graph is woken when the step changes, or when the reading has moved
+  // by wakeStep since it last woke it. A gauge whose linkages open a wind
+  // valve passes a wakeStep of 0: Rotterdam's non-return valves open on the
+  // komurka gauge minus the trunk gauge times 10000, and a chain woken every
+  // eighth of a step (a quarter inch of wind) left them shut (#1121).
+  void setExact(Id controlId, double value, double wakeStep = 1.0 / 8.0);
   int value(Id controlId) const;
+  // What a linkage reads from the control: the reading between two steps
+  // when it holds one, the step otherwise. 0 for an unknown control.
+  double readingOf(Id controlId) const;
   // Position within the control's own min..max, as 0..1. Returns 0 for an
   // unknown control. Honours the ODF's inverted flag, so a reversed shoe
   // reads 1.0 when it is open, like every other shoe.
@@ -295,6 +332,19 @@ public:
   void propagate(Id pinned = 0,
                  const std::unordered_set<Id>* engagedSwitches = nullptr);
 
+  // Timed linkages (LinkTypeCode 2 and 3, #811). Until setTimed(true) every
+  // linkage acts at once, as an organ settles while it loads; reset() puts the
+  // bank back there. Once timed, a Willis or inertia linkage sets where its
+  // destination is going, and advance() moves the destination toward it by the
+  // time that has passed: call it once per control block, before propagate().
+  void setTimed(bool on);
+  bool timed() const { return timed_; }
+  void advance(double seconds);
+  // Whether a timed linkage is still on its way.
+  bool moving() const { return !movingList_.empty(); }
+  // How many propagates carried only the controls timed linkages moved.
+  size_t movedPasses() const { return movedPasses_; }
+
   // Convenience for the audio graph: shutter position 0..1 for an enclosure,
   // via whichever continuous control drives it. An enclosure with no control
   // is fully open, which is the safe reading — a silent organ is worse than an
@@ -322,8 +372,28 @@ private:
     // Into a drawn or clickable control, or between twins: fires only when
     // its source moves (see propagate).
     bool carriesChange = false;
+    // Index into motions_ for a timed linkage, -1 for one that acts at once.
+    int32_t motion = -1;
+    // A timed linkage that does nothing until the bank is timed (reset()).
+    bool waitsForTime = false;
     const ContinuousControlLinkage* link = nullptr;
   };
+  // Where a timed linkage's destination is and is going.
+  struct Motion {
+    int32_t dst = -1;
+    int type = 1;
+    double tau = 0.0;          // Willis: seconds
+    double accel = 0.0;        // inertia: per second squared, per step left
+    double damping = 0.0;      // inertia: per second
+    double pos = 0.0, vel = 0.0, target = 0.0;
+    bool live = false;         // its condition met: it owns the destination
+    bool listed = false;       // in movingList_
+  };
+  std::vector<Motion> motions_;
+  std::vector<int32_t> movingList_;
+  bool timed_ = false;
+  bool anyWaitsForTime_ = false;
+  void writeMotion(Motion& m, bool settled);
   struct DoubleLink {
     int32_t a = -1, b = -1, dst = -1;
     const ContinuousControlDoubleLinkage* link = nullptr;
@@ -338,6 +408,43 @@ private:
   // ran with: with neither changed, the settled graph is left as it is.
   bool dirty_ = true;
   std::unordered_set<Id> lastSwitches_;
+  // Whether the last pass left the graph settled: a pass from moved controls
+  // builds on that, and a graph still changing at the pass cap has none.
+  bool settled_ = false;
+
+  // Controls a timed linkage moved since the last propagate, with a flag per
+  // control so each is listed once. From a settled graph these are all that
+  // can change anything, and propagateMoved() carries only them (#811).
+  std::vector<int32_t> moved_, frontier_;
+  std::vector<char> movedFlag_;
+  size_t movedPasses_ = 0;
+  void markMoved(int32_t slot);
+  void clearMoved();
+  void propagateMoved(const std::unordered_set<Id>& switches);
+  // Per control, the single linkages that read or write it, and the double
+  // linkages that read or write it, each in the order the full pass runs them.
+  std::vector<std::vector<int32_t>> singlesBySlot_, doublesBySlot_;
+  // A pass's queues, smallest index first, and whether each linkage is queued.
+  std::vector<int32_t> singleHeap_, doubleHeap_;
+  std::vector<char> singleQueued_, doubleQueued_;
+
+  // One linkage applied, as a pass applies it: true when its destination
+  // changed.
+  bool runSingle(size_t li, const std::unordered_set<Id>& switches, int pinnedSlot);
+  bool runDouble(size_t di, int pinnedSlot);
+  // What a linkage reads from a control: the reading between two steps when
+  // setExact() gave one, the step otherwise.
+  double reading(int i) const {
+    return std::isnan(exact_[i]) ? static_cast<double>(vals_[i]) : exact_[i];
+  }
+  int clampSlot(int i, double scaled) const {
+    const int v = static_cast<int>(scaled < 0.0 ? scaled - 0.5 : scaled + 0.5);
+    return v < lo_[i] ? lo_[i] : (v > hi_[i] ? hi_[i] : v);
+  }
+  // A linkage's answer written to its destination: the nearest step, as
+  // clampSlot() gives it, and when kept the answer itself between the steps.
+  // True when either changed.
+  bool writeLinked(int i, double scaled, bool keepExact);
 
   int clampToRange(const ContinuousControl& c, int v) const;
 };

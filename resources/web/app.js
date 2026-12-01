@@ -5,8 +5,11 @@
 
 const api = "api/v1";
 const $ = (id) => document.getElementById(id);
+// The views of one section alone, its buttons large: a phone beside the music
+// desk works the pistons or the sequencer (#784).
+const SOLO = ["combinations", "sequencer"];
 const state = { session: -1, divisions: [], switches: [], controls: [], generals: [], divisionals: [],
-  eqpresets: [], temperaments: [], program: {}, el: { switch: [], control: [], general: [], divisional: [] },
+  eqpresets: [], temperaments: [], organs: [], program: {}, el: { switch: [], control: [], general: [], divisional: [] },
   all: { switch: [], control: [], rank: [] } };
 
 function headers() {
@@ -21,11 +24,12 @@ async function get(path) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
   return r.json();
 }
-async function send(method, path, body) {
+// `said` gives the words for an error this request can meet.
+async function send(method, path, body, said = {}) {
   const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
   if (!r.ok) {
     const e = (await r.json().catch(() => ({}))).error || r.status;
-    flash(e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`);
+    flash(said[e] || (e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`));
   }
 }
 const setValue = (type, i, value) => send("PUT", `${type}/${i}/value`, { value });
@@ -61,7 +65,9 @@ function el(tag, attrs = {}, ...children) {
 async function load() {
   // While an organ loads, the lists answer "busy": the page shows the load and
   // its progress, and builds when the event stream says the organ is ready.
-  const [id0, prog0] = await Promise.all([get(""), get("program")]);
+  // The favourite organs answer with no organ loaded and while one loads.
+  const [id0, prog0, organs] = await Promise.all([get(""), get("program"), get("organs").catch(() => ({ items: [] }))]);
+  state.organs = organs.items || [];
   if (prog0.organState !== 2) {
     state.session = -1;
     state.program = prog0;
@@ -95,7 +101,7 @@ function build() {
   if (!state.switches.length && !state.controls.length) {
     main.append(state.program.organState === 1
       ? el("div", { class: "empty" }, "Loading the organ: ", el("span", { id: "loadpct" }, ""))
-      : el("div", { class: "empty" }, "No organ loaded."));
+      : el("div", { class: "empty" }, "No organ loaded.", organButtons()));
     fillSelects();
     return;
   }
@@ -114,6 +120,7 @@ function build() {
   main.append(levelPanel());
   main.append(organPanel());
   main.append(combinationPanel());
+  main.append(sequencerPanel());
   if (others.length) {
     const p = switchPanel("Other switches", others);
     p.classList.add("wide");
@@ -122,6 +129,22 @@ function build() {
   main.append(allPanel());
   fillSelects();
   refreshAll();
+}
+
+// The favourite organs, one button each, for a console started with none.
+function organButtons() {
+  if (!state.organs.length)
+    return el("div", { class: "dim" }, "Favourite organs added in the Open window appear here.");
+  const box = el("div", { class: "stops pistons organs" });
+  for (const o of state.organs) box.append(el("button", { title: `Load ${o.name}`, onclick: () => openOrgan(o) }, o.name));
+  return box;
+}
+function openOrgan(o) {
+  flash(`Opening ${o.name}`);
+  send("POST", `organs/${o.index}/press`, null, {
+    "no-organ": `${o.name}: its files are not on this computer`,
+    busy: "An organ is loading. Choose again once it is ready."});
+  fillSelects();  // the picker shows the organ loaded until the next one is
 }
 
 // Every switch and control the organ has, its internal ones too, loaded when
@@ -222,14 +245,18 @@ function controlPanel() {
   return el("section", {}, el("h2", {}, "Shoes and controls"), box);
 }
 
-// The live levels: a fader for each division and each output pair, heard at
-// once; full is the organ as voiced.
-function levelText(v) { return v <= 0 ? "off" : `${(-40 * (1 - v / 127)).toFixed(1)} dB`; }
+// The live levels: a fader for each division and each output, by its name, heard at
+// once; 127 is the organ as voiced, 203 is 24 dB over it (LiveLevels.h).
+function levelText(v) {
+  if (v <= 0) return "off";
+  if (v > 127) return `+${(24 * (Math.min(v, 203) - 127) / 76).toFixed(1)} dB`;
+  return `${(-40 * (1 - v / 127)).toFixed(1)} dB`;
+}
 function levelPanel() {
   const box = el("div", { class: "controls" });
   const fader = (kind, plural, item, name) => {
     const out = el("span", { class: "dim" }, levelText(item.value));
-    const r = el("input", { type: "range", min: 0, max: 127, value: item.value });
+    const r = el("input", { type: "range", min: 0, max: 203, value: item.value });
     r.addEventListener("input", () => { out.textContent = levelText(Number(r.value)); setValue(plural, item.index, Number(r.value)); });
     state.el[kind][item.index] = { r, out };
     box.append(el("label", { class: "control" }, el("span", {}, name), r, out));
@@ -283,7 +310,7 @@ function organPanel() {
 }
 
 function combinationPanel() {
-  const sec = el("section", { class: "wide" }, el("h2", {}, "Combinations"));
+  const sec = el("section", { class: "wide combinations" }, el("h2", {}, "Combinations"));
   const gen = el("div", { class: "stops pistons" });
   for (const g of state.generals) {
     const b = el("button", { title: `General ${g.name}` }, g.name);
@@ -313,9 +340,14 @@ function combinationPanel() {
     const name = state.divisions[div] ? state.divisions[div].name : "Divisionals";
     sec.append(el("div", { class: "dim" }, name), row);
   }
+  return sec;
+}
 
+// The sequencer, a section of its own so that a device can show it alone (#784).
+function sequencerPanel() {
+  const sec = el("section", { class: "wide sequencer" }, el("h2", {}, "Sequencer"));
   const frame = el("span", { id: "frame" }, "");
-  sec.append(el("div", { class: "dim" }, "Sequencer"), el("div", { class: "stepper" },
+  sec.append(el("div", { class: "stepper" },
     el("button", { onclick: () => press("commands", 4), title: "First frame" }, "|<"),
     el("button", { onclick: () => press("commands", 3), title: "Previous frame" }, "<"),
     frame,
@@ -331,6 +363,11 @@ function fillSelects() {
   };
   fill($("temperament"), state.temperaments, state.program.temperament);
   fill($("eqpreset"), [{ index: -1, name: "Edited or off" }, ...state.eqpresets], state.program.eqPreset ?? -1);
+  // The organ loaded, or a first line to choose from when it is no favourite.
+  const lit = state.organs.find((o) => o.value === 1);
+  const first = lit ? [] : [{ index: -1, name: state.organs.length ? "Choose an organ" : "No favourites" }];
+  fill($("organs"), [...first, ...state.organs], lit ? lit.index : -1);
+  $("organs").disabled = !state.organs.length;
 }
 
 // ---- showing values -------------------------------------------------------
@@ -361,6 +398,8 @@ function showProgram(p) {
   if (p === undefined || p === "lateBlocks") $("late").textContent = s.lateBlocks ? `${s.lateBlocks} late blocks` : "";
   if (p === undefined || p === "organState" || p === "loadProgress") showState();
   if (p === undefined || p === "roomOn") { const b = $("roomOn"); if (b) b.classList.toggle("lit", s.roomOn === 1); }
+  if (p === undefined || p === "audioRecorder") $("recAudio").classList.toggle("lit", s.audioRecorder === 1);
+  if (p === undefined || p === "midiRecorder") $("recMidi").classList.toggle("lit", s.midiRecorder === 1);
   if (p === undefined || p === "roomWet") { const w = $("roomWet"); if (w && document.activeElement !== w) w.value = s.roomWet; }
 }
 
@@ -387,6 +426,8 @@ const page = { list: [], index: -1, layout: 0, serial: -1, busy: false, again: f
 function chosenView() {
   const m = location.hash.match(/page=(\d+)/);
   if (m) return m[1];
+  const s = location.hash.match(/view=(\w+)/);
+  if (s && SOLO.includes(s[1])) return s[1];
   try { return localStorage.getItem("mp-view") || "panels"; } catch { return "panels"; }
 }
 
@@ -395,9 +436,10 @@ async function loadPages() {
   page.index = -1;
   const v = $("view");
   v.replaceChildren(el("option", { value: "panels" }, "Panels"),
+    el("option", { value: "combinations" }, "Combinations"), el("option", { value: "sequencer" }, "Sequencer"),
     ...page.list.map((p) => el("option", { value: String(p.index) }, p.name || `Page ${p.index + 1}`)));
   const want = chosenView();
-  v.value = page.list.some((p) => String(p.index) === want) ? want : "panels";
+  v.value = SOLO.includes(want) || page.list.some((p) => String(p.index) === want) ? want : "panels";
   showView();
 }
 
@@ -410,7 +452,8 @@ function layoutFor(p) {
 
 function showView() {
   const v = $("view").value;
-  const i = v === "panels" ? -1 : Number(v);
+  const i = /^\d+$/.test(v) ? Number(v) : -1;
+  for (const s of SOLO) document.body.classList.toggle(`solo-${s}`, v === s);
   $("panels").hidden = i >= 0;
   $("page").hidden = i < 0;
   $("pageOnly").hidden = i < 0;
@@ -516,7 +559,8 @@ function sendPointer(phase, at) {
 $("view").addEventListener("change", () => {
   const v = $("view").value;
   try { localStorage.setItem("mp-view", v); } catch {}
-  history.replaceState(null, "", v === "panels" ? location.pathname + location.search : `#page=${v}`);
+  history.replaceState(null, "", v === "panels" ? location.pathname + location.search
+    : SOLO.includes(v) ? `#view=${v}` : `#page=${v}`);
   showView();
 });
 $("pageOnly").addEventListener("click", () => document.body.classList.add("pageonly"));
@@ -555,6 +599,8 @@ function connect() {
       state.program[c.property] = c.value;
       if (c.property === "session" && c.value !== state.session) return reload();
       if (c.property === "organState" && c.value === 2 && state.session !== c.session) return reload();
+      // Nothing built yet: the empty page says a load has begun.
+      if (c.property === "organState" && state.session < 0) build();
       return showProgram(c.property);
     }
     if (state.program.organState !== 2) return;  // nothing built yet: the ready event builds it
@@ -581,6 +627,12 @@ $("transUp").addEventListener("click", () => setProgram("transpose", Math.min(12
 $("transDown").addEventListener("click", () => setProgram("transpose", Math.max(-12, (state.program.transpose || 0) - 1)));
 $("temperament").addEventListener("change", (e) => press("temperaments", Number(e.target.value)));
 $("eqpreset").addEventListener("change", (e) => { const i = Number(e.target.value); if (i >= 0) press("eqpresets", i); });
+$("organs").addEventListener("change", (e) => {
+  const o = state.organs.find((o) => o.index === Number(e.target.value));
+  if (o) openOrgan(o);
+});
+$("recAudio").addEventListener("click", () => setProgram("audioRecorder", state.program.audioRecorder ? 0 : 1));
+$("recMidi").addEventListener("click", () => setProgram("midiRecorder", state.program.midiRecorder ? 0 : 1));
 $("panic").addEventListener("click", () => press("commands", 0));
 $("token").value = localStorage.getItem("mp-token") || "";
 $("token").addEventListener("change", (e) => localStorage.setItem("mp-token", e.target.value));

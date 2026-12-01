@@ -31,9 +31,11 @@ void splitFootage(const std::string& raw, std::string& name, std::string& footag
     for (size_t at; (at = label.find(mark)) != std::string::npos;)
       label.replace(at, 3, "'");
   // A footage at the end: 8', 2 2/3', 1 1/3, 16; a mixture's ranks: IV, III-IV,
-  // 4f, 3-5f.
+  // 4f, 3-5f. A half stop's mark after it stays with it on its line, as in
+  // "Gedackt 8' D" (#1012): B, D, T, S, Bass, Discant, Dessus, Treble.
   static const std::regex tail(
-      R"(^(.*?)[\s,]+((?:\d+\s+)?\d+(?:/\d+)?\s*(?:'|ft\.?)?|[IVX]+(?:\s*-\s*[IVX]+)?|\d+(?:\s*-\s*\d+)?\s*(?:f|fach|rangs?|rks?)\.?)\s*$)",
+      R"(^(.*?)[\s,]+((?:(?:\d+\s+)?\d+(?:/\d+)?\s*(?:'|ft\.?)?|[IVX]+(?:\s*-\s*[IVX]+)?|\d+(?:\s*-\s*\d+)?\s*(?:f|fach|rangs?|rks?)\.?))"
+      R"((?:\s+\(?(?:[BDTS]|bas|basse?|bajo|baixo|disc|discant|diskant|dessus|treble|tiple)\.?\)?)?)\s*$)",
       std::regex::icase);
   std::smatch m;
   if (std::regex_match(label, m, tail) && !m[1].str().empty()) {
@@ -209,6 +211,33 @@ static std::string nameKey(const std::string& name) {
   return key;
 }
 
+// A division's own prefix, repeated on its stops ("HW Principal", "SW
+// Viola"), says nothing inside that division's column. The short capitalised
+// first word that most of the column's elements share is dropped from those
+// that carry it; a coupler named "III / I" keeps its name.
+void dropSharedPrefix(PanelSection& sec) {
+  std::map<std::string, size_t> firsts;
+  auto firstWord = [](const std::string& n) {
+    const auto space = n.find(' ');
+    if (space == std::string::npos || space == 0 || space > 3) return std::string();
+    const std::string w = n.substr(0, space);
+    return std::all_of(w.begin(), w.end(), [](char ch) { return std::isupper(static_cast<unsigned char>(ch)) != 0; })
+               ? w : std::string();
+  };
+  for (const auto& e : sec.elements)
+    if (const auto w = firstWord(e.name); !w.empty()) ++firsts[w];
+  std::string prefix;
+  size_t most = 0;
+  for (const auto& [w, n] : firsts)
+    if (n > most) { most = n; prefix = w; }
+  if (prefix.empty() || most < 2 || most * 2 < sec.elements.size()) return;
+  // Every space after the prefix goes with it: "P  Subbas" is "Subbas",
+  // not " Subbas", which would sit off the button's centre (#1012).
+  for (auto& e : sec.elements)
+    if (firstWord(e.name) == prefix)
+      e.name = e.name.substr(std::min(e.name.size(), e.name.find_first_not_of(' ', prefix.size())));
+}
+
 std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
   const auto& m = p.organModel();
   std::vector<PanelSection> divisions;
@@ -243,6 +272,10 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
     e.kind = PanelElement::Kind::Stop;
     e.id = st.stopId;
     splitFootage(withoutCategory(st.name), e.name, e.footage);
+    // A stop with no ranks whose knob enables a key action, or named "II/P".
+    e.coupler = control && ((model->second.controllingSwitchId != 0 &&
+                             couplerDivision(m, model->second.controllingSwitchId) != 0) ||
+                            couplerTarget(e.name) >= 0);
     sectionFor(st.divisionId).elements.push_back(std::move(e));
   }
 
@@ -251,7 +284,7 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
     PanelSection program;
     program.kind = PanelSection::Kind::Program;
     program.key = "program";
-    program.title = TRANS("Extra couplers").toStdString();
+    program.title = (p.programCouplers() ? TRANS("Extra couplers") : TRANS("Bass and melody couplers")).toStdString();
     for (const auto& pc : p.programCouplerList()) {
       PanelElement e;
       e.kind = PanelElement::Kind::Switch;
@@ -259,6 +292,7 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
       const auto sw = m.switches.find(pc.switchId);
       e.name = sw != m.switches.end() ? sw->second.name : std::string();
       splitFootage(withoutCategory(e.name), e.name, e.footage);
+      e.coupler = true;
       program.elements.push_back(std::move(e));
     }
     divisions.push_back(std::move(program));
@@ -335,6 +369,7 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
       if (tremulants ? !isTrem : !isCoupler) continue;
       const Id div = tremulants ? tremulantDivision(m, sw.name) : coupled;
       groupsShown.insert(group);
+      e.coupler = !tremulants;
       if (div != 0 && m.divisions.count(div) != 0)
         sectionFor(div).elements.push_back(std::move(e));
       else
@@ -501,30 +536,11 @@ std::vector<PanelSection> panelSections(const MasterpieceProcessor& p) {
       crescendo = id;
     }
   if (steps >= 3) addControl(crescendo, TRANS("Crescendo").toStdString());
+  // The player's own, on an organ with none (#1221).
+  else if (p.playerCrescendoControl() != 0)
+    addControl(p.playerCrescendoControl(), TRANS("Crescendo").toStdString());
 
-  // A division's own prefix, repeated on its stops ("HW Principal", "SW
-  // Viola"), says nothing inside that division's column. The short capitalised
-  // first word that most of the column's elements share is dropped from those
-  // that carry it; a coupler named "III / I" keeps its name.
-  for (auto& sec : divisions) {
-    std::map<std::string, size_t> firsts;
-    auto firstWord = [](const std::string& n) {
-      const auto space = n.find(' ');
-      if (space == std::string::npos || space == 0 || space > 3) return std::string();
-      const std::string w = n.substr(0, space);
-      return std::all_of(w.begin(), w.end(), [](char ch) { return std::isupper(static_cast<unsigned char>(ch)) != 0; })
-                 ? w : std::string();
-    };
-    for (const auto& e : sec.elements)
-      if (const auto w = firstWord(e.name); !w.empty()) ++firsts[w];
-    std::string prefix;
-    size_t most = 0;
-    for (const auto& [w, n] : firsts)
-      if (n > most) { most = n; prefix = w; }
-    if (prefix.empty() || most < 2 || most * 2 < sec.elements.size()) continue;
-    for (auto& e : sec.elements)
-      if (firstWord(e.name) == prefix) e.name = e.name.substr(prefix.size() + 1);
-  }
+  for (auto& sec : divisions) dropSharedPrefix(sec);
 
   std::vector<PanelSection> out = std::move(divisions);
   if (!other.elements.empty()) out.push_back(std::move(other));
@@ -753,6 +769,10 @@ public:
     if (owner_.editing_) {
       // The tick: shown, or hidden from the panel.
       auto box = tickArea().withSizeKeepingCentre(16.0f, 16.0f);
+      // A dark ground under the white box, so it shows on a light button as
+      // well as on a dark one (#1012).
+      g.setColour(juce::Colours::black.withAlpha(0.6f));
+      g.fillRoundedRectangle(box.expanded(2.0f), 3.0f);
       g.setColour(juce::Colours::white);
       g.drawRect(box, 1.5f);
       if (!hidden) {
@@ -1120,8 +1140,13 @@ void PanelView::askForTitle() {
 }
 
 void PanelView::setEditing(bool editing) {
+  // Fitted to the window, the panel keeps the size it had: edit mode adds
+  // the hidden elements, in reach by scrolling, and a fit that counted them
+  // shrank every button on pressing Edit.
+  if (editing && !editing_) editScale_ = scale();
   editing_ = editing;
   layoutSections();
+  refreshSizeControls();
 }
 
 void PanelView::changed() {
@@ -1170,7 +1195,8 @@ void PanelView::resized() {
 }
 
 int PanelView::scale() const {
-  return layout_.fitToWindow ? fittedScale() : layout_.scale;
+  if (!layout_.fitToWindow) return layout_.scale;
+  return editing_ ? editScale_ : fittedScale();
 }
 
 void PanelView::extentAt(int at, int& width, int& height) const {
@@ -1242,6 +1268,9 @@ void PanelView::refreshSizeControls() {
   smaller_.setEnabled(!layout_.fitToWindow && layout_.scale > 50);
   bigger_.setEnabled(!layout_.fitToWindow && layout_.scale < 250);
   fit_.setToggleState(layout_.fitToWindow, juce::dontSendNotification);
+  // While editing the size holds still, so the hidden elements shown for
+  // editing shrink nothing; Fit has nothing to do until Edit is off (#1012).
+  fit_.setEnabled(!editing_);
 }
 
 void PanelView::layoutSections() {
@@ -1286,7 +1315,19 @@ void PanelView::layoutSections() {
     }
     x += columnW;
   }
-  body_.setSize(std::max(x, viewW), std::max(tallest, viewport_.getMaximumVisibleHeight()));
+  const int viewH = viewport_.getMaximumVisibleHeight();
+  body_.setSize(std::max(x, viewW), std::max(tallest, viewH));
+  // The new size can bring a scroll bar or take one away, and with it the
+  // view the sizes were worked out for: leaving edit mode, the panel was laid
+  // out once more beside a scroll bar that was going. Once more for the view
+  // it has now.
+  if (!relayingOut_ &&
+      (viewport_.getMaximumVisibleWidth() != viewW || viewport_.getMaximumVisibleHeight() != viewH)) {
+    relayingOut_ = true;
+    layoutSections();
+    relayingOut_ = false;
+    return;
+  }
   repaint();
 }
 
@@ -1303,6 +1344,11 @@ void PanelView::timerCallback() {
     return;
   }
   if (getTimerInterval() >= 250) startTimerHz(15);
+  // While an organ loads, the engine's switches are the next organ's, by
+  // numbers this panel's cells share: following them lit the old panel with
+  // the new organ's registration (#1012). The panel holds still; the panels
+  // are made afresh for the new organ when the load ends.
+  if (proc_.organLoading()) return;
   for (auto* c : cells_) {
     if (auto* cell = dynamic_cast<Cell*>(c)) cell->follow();
     else if (auto* fader = dynamic_cast<Fader*>(c)) fader->follow();
@@ -1317,12 +1363,38 @@ PanelWindow::PanelWindow(const juce::String& title, PanelView& view)
   setResizable(true, true);
   setContentNonOwned(&view, false);
   const auto& l = view.layout();
-  if (l.w > 100 && l.h > 100) setBounds(l.x, l.y, l.w, l.h);
-  else centreWithSize(1024, 600);
+  // Where it was left, while that place is still on a screen; centred at its
+  // size otherwise, as a monitor unplugged since leaves it.
+  juce::Array<juce::Rectangle<int>> screens;
+  for (const auto& d : juce::Desktop::getInstance().getDisplays().displays) screens.add(d.userArea);
+  const juce::Rectangle<int> place(l.x, l.y, l.w, l.h);
+  if (l.w > 100 && l.h > 100 && rememberWindowPlaces() && dialogPlaceUsable(place, screens)) {
+    setBounds(place);
+  } else if (l.w > 100 && l.h > 100) {
+    centreWithSize(l.w, l.h);
+    keepOnScreen(*this);
+  } else {
+    centreWithSize(1024, 600);
+  }
 }
 
 void PanelWindow::closeButtonPressed() {
   if (onClose) onClose();
+}
+
+void PanelWindow::moved() {
+  juce::DocumentWindow::moved();
+  if (isVisible()) startTimer(500);
+}
+
+void PanelWindow::resized() {
+  juce::DocumentWindow::resized();
+  if (isVisible()) startTimer(500);
+}
+
+void PanelWindow::timerCallback() {
+  stopTimer();
+  if (onPlaced) onPlaced();
 }
 
 }  // namespace mp::ui
