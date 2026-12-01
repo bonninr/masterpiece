@@ -319,7 +319,13 @@ void WizardPanel::finish(bool testSound) {
   // An installation set up here has been asked for its channels.
   // Keyboards only: the defaults stay as the player left them.
   proc_.setConsoleAsked();
-  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
+  // The organ loaded already, from the command line, plays by the channels
+  // set here at once, unless it has its own: they reached it only at the
+  // next start.
+  if (!keyboardsOnly_) {
+    proc_.applyDefaultConsoleNow();
+    proc_.saveGlobalDefaults();
+  }
   if (onFinished) onFinished();
   // Held here: closing the dialog deletes this panel.
   auto load = onLoadOrgan;
