@@ -16863,6 +16863,39 @@ public:
 };
 static ArchiveMovedTest g_archiveMoved;
 
+// The package chooser lists .7z and .zip beside .rar: a jOrgan set comes as
+// a .7z. Picked there, it said "no archive found at <its path>"; it now names
+// the format and the way in, the organ definition inside.
+class SevenZipPickedTest final : public mp::test::Test {
+public:
+  SevenZipPickedTest() : Test("functional.archive.7z-zip-picked", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-7z";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "j3.20_Hinners_1905.7z", std::ios::binary) << std::string("7z\xBC\xAF\x27\x1C", 6);
+    std::ofstream(dir / "GOSet.zip", std::ios::binary) << "PK\x03\x04";
+    for (const char* name : {"j3.20_Hinners_1905.7z", "GOSet.zip"}) {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(!a.discover((dir / name).string(), error), std::string(name) + " is not opened");
+      MP_CHECK(error.find(name) != std::string::npos && error.find("Extract it") != std::string::npos &&
+                   error.find(".disposition") != std::string::npos,
+               std::string("the message names the file and the way in: ") + error);
+      MP_CHECK(error.find(std::string(name).find(".7z") != std::string::npos ? "7-Zip archive" : "ZIP archive") !=
+                   std::string::npos,
+               "and the format: " + error);
+    }
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(!a.discover((dir / "Nothing.rar").string(), error) && error.find("no archive found") == 0,
+             "a missing package keeps its message: " + error);
+    fs::remove_all(dir);
+  }
+};
+static SevenZipPickedTest g_sevenZipPicked;
+
 // A RAR 4 volume can be padded after its end-of-archive block -- St.
 // Maximin's first volume has 18 zero bytes there. Read as one stream with the
 // next volume, the padding sat where that volume's marker belongs, and

@@ -1451,7 +1451,18 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       fs::is_regular_file(chosen, ec))
     archives_.push_back({path});
   if (archives_.empty()) {
-    error = "no archive found at " + path;
+    // The package chooser lists 7-Zip and ZIP files beside RAR: jOrgan sets
+    // and some GrandOrgue ones come so. Their codecs are not built in, so
+    // name the format and the way in, rather than "no archive found".
+    const std::string picked = lower(mp::utf8Of(chosen.filename()));
+    const bool sevenZip = endsWith(picked, ".7z"), zip = endsWith(picked, ".zip");
+    if ((sevenZip || zip) && fs::is_regular_file(chosen, ec))
+      error = "\"" + mp::utf8Of(chosen.filename()) + "\" is a " + (sevenZip ? "7-Zip" : "ZIP") +
+              " archive, which Masterpiece cannot read directly yet. Extract it and open the organ "
+              "definition file inside with File > Open organ... (.organ, .disposition or "
+              ".Organ_Hauptwerk_xml).";
+    else
+      error = "no archive found at " + path;
     return false;
   }
 
