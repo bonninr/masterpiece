@@ -1180,9 +1180,10 @@ public:
 };
 
 #ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
-// The organ's own divisional holds a stop in through a momentary switch no
-// player reaches (Nowa Ruda: "Divisionals: 16" keeps "Bordun 16" drawn beside
-// its knob). General Cancel lets that switch go too.
+// The organ's own divisional holds a stop in through a switch no player
+// reaches (Nowa Ruda: "Divisionals: 16" keeps "Bordun 16" drawn beside its
+// knob), and its own divisional cancel lists that switch. General Cancel lets
+// it go too.
 class GeneralCancelHeldSwitchTest final : public mp::test::Test {
 public:
   GeneralCancelHeldSwitchTest()
@@ -1199,11 +1200,12 @@ public:
         "<ObjectList ObjectType=\"Division\"><Division><DivisionID>1</DivisionID><Name>HW</Name></Division></ObjectList>"
         "<ObjectList ObjectType=\"Switch\">"
         "<Switch><SwitchID>16</SwitchID><Name>Bordun 16</Name><Latching>Y</Latching><Clickable>Y</Clickable></Switch>"
-        "<Switch><SwitchID>21016</SwitchID><Name>Divisionals: 16</Name><Latching>N</Latching>"
+        "<Switch><SwitchID>21016</SwitchID><Name>Divisionals: 16</Name><Latching>Y</Latching>"
         "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
         "<Switch><SwitchID>23016</SwitchID><Name>Wykonawcze: 16</Name><Latching>Y</Latching>"
         "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
         "<Switch><SwitchID>61</SwitchID><Name>Divisional HW: Piano</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>65</SwitchID><Name>Divisional HW: 0</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
         "</ObjectList>"
         "<ObjectList ObjectType=\"SwitchLinkage\">"
         "<SwitchLinkage><SourceSwitchID>16</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
@@ -1215,10 +1217,15 @@ public:
         "<DivisionID>1</DivisionID><ControllingSwitchID>23016</ControllingSwitchID></Stop></ObjectList>"
         "<ObjectList ObjectType=\"Combination\"><Combination><CombinationID>61</CombinationID><Name>I P</Name>"
         "<CombinationTypeCode>3</CombinationTypeCode><ActivatingSwitchID>61</ActivatingSwitchID>"
-        "<AllowsCapture>N</AllowsCapture></Combination></ObjectList>"
+        "<AllowsCapture>N</AllowsCapture></Combination>"
+        "<Combination><CombinationID>65</CombinationID><Name>I 0</Name><CombinationTypeCode>7</CombinationTypeCode>"
+        "<ActivatingSwitchID>65</ActivatingSwitchID><AllowsCapture>N</AllowsCapture></Combination></ObjectList>"
         "<ObjectList ObjectType=\"CombinationElement\"><CombinationElement><CombinationElementID>6116</CombinationElementID>"
         "<CombinationID>61</CombinationID><ControlledSwitchID>21016</ControlledSwitchID>"
-        "<InitialStoredStateIsEngaged>Y</InitialStoredStateIsEngaged></CombinationElement></ObjectList>"
+        "<InitialStoredStateIsEngaged>Y</InitialStoredStateIsEngaged></CombinationElement>"
+        "<CombinationElement><CombinationElementID>6516</CombinationElementID><CombinationID>65</CombinationID>"
+        "<ControlledSwitchID>21016</ControlledSwitchID><InitialStoredStateIsEngaged>N</InitialStoredStateIsEngaged>"
+        "</CombinationElement></ObjectList>"
         "</Hauptwerk>");
     mp::MasterpieceProcessor proc;
     const juce::File settings = proc.settingsFileFor(odf);
