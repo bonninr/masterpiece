@@ -8564,7 +8564,15 @@ void MasterpieceProcessor::findControlStops() {
       if (alt != model_.ranks.end() && !alt->second.pipes.empty() && unshippedRanks_.count(alt->first) == 0)
         trems.insert(entry.alternateSwitchId);
     }
-  if (works.empty()) return;
+  // And a switch that gates the organ's own wiring: Upper Norwood's "Ped. to
+  // Gt. Pistons" is a stop with no ranks whose switch (10208) lets each pedal
+  // piston fire its Great piston (301 to 201, …). Locked as a stop with no
+  // pipes, its knob was held in and the pistons never coupled. A stop played
+  // through its pallets reads its switch the same way and plays already.
+  std::unordered_set<Id> gates;
+  for (const auto& l : model_.switchLinkages)
+    if (l.conditionSwitchId != 0) gates.insert(l.conditionSwitchId);
+  if (works.empty() && gates.empty()) return;
   // And what a coupler stop works whatever ranks it has: the switches that
   // gate the key flow, and every switch wired to drive one. Wildervank gives
   // Ped + I a rank for the coupler's noise, from a package of its own; with
@@ -8587,7 +8595,8 @@ void MasterpieceProcessor::findControlStops() {
     }
   }
   for (const auto& [stopId, stop] : model_.stops)
-    if (stop.ranks.empty() ? works.count(stop.controllingSwitchId) != 0
+    if (stop.ranks.empty() ? works.count(stop.controllingSwitchId) != 0 ||
+                                 (stop.palletRanks.empty() && gates.count(stop.controllingSwitchId) != 0)
                            : trems.count(stop.controllingSwitchId) != 0 ||
                                  couplers.count(stop.controllingSwitchId) != 0)
       controlStops_.insert(stopId);

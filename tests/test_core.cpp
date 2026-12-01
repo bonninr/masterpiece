@@ -22013,7 +22013,14 @@ public:
         "<ObjectList ObjectType=\"Switch\">" +
         sw(900, "Key C4", false) + sw(101, "Principal 8", true) + sw(102, "Piccolo 2", true) +
         sw(150, "Great Octave", true) + sw(160, "Tremulant", true) + sw(555, "Pallet C4", false) +
+        sw(170, "Ped. to Gt. Pistons", true) + sw(301, "Pedal piston 1", false) + sw(201, "Great piston 1", false) +
         "</ObjectList><ObjectList ObjectType=\"SwitchLinkage\">"
+        // Upper Norwood's piston coupler: the pedal piston fires the Great's
+        // while 170 is drawn, and 170 is a stop with no ranks.
+        "<SwitchLinkage><SourceSwitchID>301</SourceSwitchID><DestSwitchID>201</DestSwitchID>"
+        "<ConditionSwitchID>170</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+        "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>4</EngageLinkActionCode>"
+        "<DisengageLinkActionCode>7</DisengageLinkActionCode></SwitchLinkage>"
         "<SwitchLinkage><SourceSwitchID>900</SourceSwitchID><DestSwitchID>555</DestSwitchID>"
         "<ConditionSwitchID>101</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
         "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>1</EngageLinkActionCode>"
@@ -22026,7 +22033,7 @@ public:
         "<Name>Tremulant</Name><ControllingSwitchID>160</ControllingSwitchID></Tremulant>"
         "</ObjectList><ObjectList ObjectType=\"Stop\">" +
         stop(1, "Principal 8", 101) + stop(2, "Piccolo 2", 102) + stop(4, "Great Octave", 150) +
-        stop(5, "Tremulant", 160) +
+        stop(5, "Tremulant", 160) + stop(6, "Ped. to Gt. Pistons", 170) +
         "</ObjectList><ObjectList ObjectType=\"Rank\"><Rank><RankID>7</RankID><Name>Principal</Name></Rank>"
         "<Rank><RankID>8</RankID><Name>Stop action noises</Name></Rank>"
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01\">" +
@@ -22052,9 +22059,22 @@ public:
       MP_CHECK(!playable[2], "a stop with only its action noise is locked");
       MP_CHECK(playable[4], "the coupler listed as a stop is available");
       MP_CHECK(playable[5], "and so is the tremulant");
-      MP_CHECK(control[4] && control[5] && !control[1] && !control[2], "only those two are controls");
-      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr,
-               "neither refuses a click");
+      MP_CHECK(playable[6], "and the piston coupler, whose switch gates the pistons' wire");
+      MP_CHECK(control[4] && control[5] && control[6] && !control[1] && !control[2],
+               "only those three are controls; the Principal, played through its pallet, is not");
+      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr &&
+                   proc.unavailableFor(170) == nullptr,
+               "none refuses a click");
+
+      proc.setSwitchEngaged(170, true);
+      MP_CHECK(proc.switchEngaged(170), "the piston coupler draws");
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(proc.switchEngaged(201), "and the pedal piston fires the Great's");
+      proc.setSwitchEngaged(301, false);
+      proc.setSwitchEngaged(170, false);
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(!proc.switchEngaged(201), "with the coupler in, it does not");
+      proc.setSwitchEngaged(301, false);
 
       proc.setSwitchEngaged(150, true);
       MP_CHECK(proc.switchEngaged(150), "the coupler draws");
