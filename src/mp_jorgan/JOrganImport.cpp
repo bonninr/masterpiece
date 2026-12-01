@@ -904,6 +904,13 @@ JOrganImportReport convertJOrganText(const std::string& text, const std::string&
         // stops carry its shift.
         coupler.shift = transpose + manuals[mi].transpose - manuals[dest].transpose;
         coupler.unisonOff = unisonOff;
+        // Its key range, as a stop's, applies to the shifted pitch: Hinners'
+        // Auto-Pedal couples the Great's keys 36 to 57 only.
+        const auto& src = manuals[mi];
+        const int keyLo = std::max(src.firstMidi, cp.num("from", 0) - src.transpose);
+        const int keyHi = std::min(src.firstMidi + src.keys - 1, cp.num("to", 127) - src.transpose);
+        coupler.firstKey = keyLo;
+        coupler.keys = std::max(0, keyHi - keyLo + 1);
         organ.couplers.push_back(coupler);
       }
     }

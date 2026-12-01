@@ -196,7 +196,7 @@ stop=  Flute   Harmonic</description>
       <name>Great to Pedal</name>
       <references><reference id="20"/><reference id="21"/></references>
       <messages/>
-      <action>0</action><from>0</from><to>127</to><transpose>0</transpose><velocity>0</velocity>
+      <action>0</action><from>36</from><to>47</to><transpose>0</transpose><velocity>0</velocity>
     </coupler>
     <keyboard id="40">
       <name>Great</name>
@@ -409,11 +409,18 @@ public:
     MP_CHECK(mod != m.tremulantPipes.end() && std::abs(mod->second.ampDepthDb - 5.79) < 0.05,
              "its 3 dB swing: 29% of level, 5.8 dB over the waveform's 15%");
     bool coupled = false, unisonOff = false;
+    std::string couplerKeys = "none";
     for (const auto& ka : m.keyActions) {
-      if (ka.conditionSwitchId != 0 && ka.conditionWhenEngaged && ka.midiIncrement == -12) coupled = true;
+      if (ka.conditionSwitchId != 0 && ka.conditionWhenEngaged && ka.midiIncrement == -12) {
+        coupled = true;
+        couplerKeys = std::to_string(ka.numKeys) + " from " + std::to_string(ka.firstSourceNote);
+      }
       if (ka.conditionSwitchId != 0 && !ka.conditionWhenEngaged) unisonOff = true;
     }
     MP_CHECK(coupled, "the coupler on the pedal reaches the great, with the pedal's octave down");
+    // Its from/to (36 to 47) apply to the pitch the pedal sends, an octave
+    // down: pedal keys 48 to 59 couple, as Hinners' Auto-Pedal its 22 keys.
+    MP_CHECK(couplerKeys == "12 from 48", "the coupler couples its own key range: " + couplerKeys);
     MP_CHECK(unisonOff, "the great's coupler played while off is its unison off");
     MP_CHECK(stopNamed("Flute 2'") && stopNamed("Flute 2'")->divisionId == great->keyboardId,
              "the stop only that coupler reaches is the great's");
