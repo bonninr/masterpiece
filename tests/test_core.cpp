@@ -16649,6 +16649,60 @@ public:
 };
 static DefinitionPackageTest g_definitionPackage;
 
+// A patch beside a set's parts: Patch01_AVO-Vorosbereny holds three corrected
+// samples of package 002546 and no definition, beside the two demo parts that
+// hold the definition and the rest. Opened from the patch or from a part, the
+// three come together, the patch first, so its copy of a sample is the one
+// read. A patch to another package stays out.
+class PatchBesideSetTest final : public mp::test::Test {
+public:
+  PatchBesideSetTest() : Test("functional.archive.patch-beside-set", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    using T = SolidRar4Test;
+    const fs::path dir = fs::temp_directory_path() / "mp-patch-beside-set";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    auto put = [&](const std::string& name, const std::vector<std::pair<std::string, std::string>>& files) {
+      std::ofstream(dir / name, std::ios::binary) << T::rar4(files, false);
+    };
+    const std::string p = "OrganInstallationPackages\\002546\\";
+    put("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(1, 100)},
+         {"OrganDefinitions\\Vorosbereny.Organ_Hauptwerk_xml", "<Hauptwerk>v</Hauptwerk>"}});
+    put("02_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar", {{p + "rear\\051-d#.wav", T::pattern(2, 100)}});
+    put("Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(9, 100)}, {p + "rear\\051-d#.wav", T::pattern(8, 100)}});
+    put("Patch02_AVO-Other.Organ.CompPkg.Hauptwerk.rar",
+        {{"OrganInstallationPackages\\009999\\a.wav", T::pattern(3, 100)}});
+
+    const std::string patch = "Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar";
+    for (const std::string opened : {patch, std::string("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar")}) {
+      mp::OrganArchive arc;
+      std::string error;
+      MP_CHECK(arc.discover((dir / opened).string(), error) && arc.inspect(error) && arc.index(error),
+               opened + " opens: " + error);
+      std::vector<std::string> names;
+      std::string listed;
+      for (const auto& group : arc.archives()) {
+        names.push_back(fs::path(group.front()).filename().string());
+        listed += " " + names.back();
+      }
+      MP_CHECK(names.size() == 3 && names.front() == patch,
+               opened + ": the patch and both parts, the patch first:" + listed);
+      MP_CHECK(arc.find("OrganDefinitions/Vorosbereny.Organ_Hauptwerk_xml") != nullptr,
+               opened + ": the definition is found in a part");
+      for (const char* s : {"front/051-d#.wav", "rear/051-d#.wav"}) {
+        const auto* e = arc.find(std::string("OrganInstallationPackages/002546/") + s);
+        MP_CHECK(e != nullptr && e->archive == 0, opened + ": the patch's " + s + " is the one read");
+      }
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static PatchBesideSetTest g_patchBesideSet;
+
 // Two volumes from different copies of a set: the first ends partway through
 // one file and the second continues another. The file across them is lost,
 // and the player is told the volumes do not belong together (St Mary
