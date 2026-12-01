@@ -65,7 +65,7 @@ constexpr TypeInfo kTypes[] = {
   {Type::Eqpreset, "eqpreset", "eqpresets", Access::Press, Dump::Bits, true, 0, 1, false, "Voicing EQ presets - the program's ten, then the player's own. Value 1 while the EQ is this preset."},
   {Type::Temperament, "temperament", "temperaments", Access::Press, Dump::Bits, true, 0, 1, false, "The temperaments to choose from. Value 1 while chosen."},
   {Type::Command, "command", "commands", Access::Press, Dump::None, false, 0, 0, false, "Buttons that are no object of the organ."},
-  {Type::Rank, "rank", "ranks", Access::Set, Dump::Values, true, -240, 120, false, "Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of General settings."},
+  {Type::Rank, "rank", "ranks", Access::Set, Dump::Values, true, -240, 120, false, "Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of Organ settings."},
   {Type::Note, "note", "notes", Access::Set, Dump::Bits, true, 0, 1, false, "Every key of every keyboard - index = keyboard index * 128 + MIDI note. Value 1 while the key is down; 1 plays it, 0 releases it, on the keyboard's channel."},
   {Type::Pipe, "pipe", "pipes", Access::Set, Dump::Values, true, -240, 120, false, "Every pipe of every rank, with its own voicing level in tenths of a dB on top of its rank's, heard from the next note. In rank order, then by key."},
   {Type::Enclosure, "enclosure", "enclosures", Access::Read, Dump::Values, true, 0, 127, false, "Swell boxes and other enclosures. Value - how open its shades are, 0 to 127, as the control that moves them reads."},
