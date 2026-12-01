@@ -65,6 +65,18 @@ public:
       MP_CHECK(text.startsWith("Great: ") && text.contains("channel "),
                "over the manual: its name and channel: " + text.toStdString());
       MP_CHECK(proc.keyboardSourceText(0).isEmpty(), "no keyboard, nothing said");
+      // The Pedal set to the Great's own channel, the Great left at "-": the
+      // Great plays from no device, and its tooltip says so (Friesach).
+      mp::Id pedal = 0;
+      for (const auto& [id, kb] : proc.organModel().keyboards)
+        if (kb.name == "Pedal") pedal = id;
+      proc.setKeyboardForChannel(proc.channelForKeyboard(great), pedal);
+      MP_CHECK(proc.keyboardSourceText(great) == "Great: no channel set, set it in Settings > MIDI",
+               "a manual with no channel among set ones says so: " + proc.keyboardSourceText(great).toStdString());
+      MP_CHECK(proc.keyboardSourceText(pedal).startsWith("Pedal: ") &&
+                   proc.keyboardSourceText(pedal).contains("channel "),
+               "the Pedal names its channel: " + proc.keyboardSourceText(pedal).toStdString());
+      proc.clearChannelAssignments();
       MP_CHECK(proc.lastDeviceOnChannel(1) == 0 && proc.lastDeviceOnChannel(0) == 0 &&
                    proc.lastDeviceOnChannel(17) == 0,
                "no device has played yet; channels out of range are none");

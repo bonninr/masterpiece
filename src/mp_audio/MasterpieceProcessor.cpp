@@ -5515,6 +5515,17 @@ juce::String MasterpieceProcessor::keyboardSourceText(Id keyboardId) const {
   const Id played = input != 0 ? input : keyboardId;
   const auto it = model_.keyboards.find(played);
   if (it == model_.keyboards.end()) return {};
+  // Once the player has set channels, a keyboard left without one plays from
+  // no MIDI device: the organ's own channel shown for it was taken by another
+  // keyboard (Friesach: the Solowerk's own 4, the Pedal set to 4).
+  if (!midiMap_.keyboardBindings().empty()) {
+    bool set = false;
+    for (const auto& b : midiMap_.keyboardBindings())
+      set |= (b.keyboardId == played || b.keyboardId == keyboardId) && b.channel > 0;
+    if (!set)
+      return TRANS("%1: no channel set, set it in Settings > MIDI")
+          .replace("%1", juce::String::fromUTF8(it->second.name.c_str()));
+  }
   const int channel = channelForKeyboard(played);
   int device = 0;
   for (const auto& b : midiMap_.keyboardBindings())
