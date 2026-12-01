@@ -53,6 +53,7 @@
 #include <clocale>
 #include <ctime>
 #include <thread>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -1178,6 +1179,71 @@ public:
     MP_CHECK(bank.value(31) == 63, "a detune link centres: (0 + 126) / 2");
   }
 };
+
+#ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
+// The organ's own divisional holds a stop in through a switch no player
+// reaches (Nowa Ruda: "Divisionals: 16" keeps "Bordun 16" drawn beside its
+// knob), and its own divisional cancel lists that switch. General Cancel lets
+// it go too.
+class GeneralCancelHeldSwitchTest final : public mp::test::Test {
+public:
+  GeneralCancelHeldSwitchTest()
+    : Test("functional.control.general-cancel-held-switch", Category::Functional) {}
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                               .getChildFile("mp-gc-held");
+    dir.getChildFile("OrganDefinitions").createDirectory();
+    const juce::File odf =
+        dir.getChildFile("OrganDefinitions").getChildFile("gc.Organ_Hauptwerk_xml");
+    odf.replaceWithText(
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>GC held</Identification_Name></_General></ObjectList>"
+        "<ObjectList ObjectType=\"Division\"><Division><DivisionID>1</DivisionID><Name>HW</Name></Division></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<Switch><SwitchID>16</SwitchID><Name>Bordun 16</Name><Latching>Y</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>21016</SwitchID><Name>Divisionals: 16</Name><Latching>Y</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>23016</SwitchID><Name>Wykonawcze: 16</Name><Latching>Y</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>61</SwitchID><Name>Divisional HW: Piano</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>65</SwitchID><Name>Divisional HW: 0</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\">"
+        "<SwitchLinkage><SourceSwitchID>16</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "<SwitchLinkage><SourceSwitchID>21016</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Stop\"><Stop><StopID>16</StopID><Name>Bordun 16</Name>"
+        "<DivisionID>1</DivisionID><ControllingSwitchID>23016</ControllingSwitchID></Stop></ObjectList>"
+        "<ObjectList ObjectType=\"Combination\"><Combination><CombinationID>61</CombinationID><Name>I P</Name>"
+        "<CombinationTypeCode>3</CombinationTypeCode><ActivatingSwitchID>61</ActivatingSwitchID>"
+        "<AllowsCapture>N</AllowsCapture></Combination>"
+        "<Combination><CombinationID>65</CombinationID><Name>I 0</Name><CombinationTypeCode>7</CombinationTypeCode>"
+        "<ActivatingSwitchID>65</ActivatingSwitchID><AllowsCapture>N</AllowsCapture></Combination></ObjectList>"
+        "<ObjectList ObjectType=\"CombinationElement\"><CombinationElement><CombinationElementID>6116</CombinationElementID>"
+        "<CombinationID>61</CombinationID><ControlledSwitchID>21016</ControlledSwitchID>"
+        "<InitialStoredStateIsEngaged>Y</InitialStoredStateIsEngaged></CombinationElement>"
+        "<CombinationElement><CombinationElementID>6516</CombinationElementID><CombinationID>65</CombinationID>"
+        "<ControlledSwitchID>21016</ControlledSwitchID><InitialStoredStateIsEngaged>N</InitialStoredStateIsEngaged>"
+        "</CombinationElement></ObjectList>"
+        "</Hauptwerk>");
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(odf);
+    const bool hadSettings = settings.existsAsFile();
+    MP_CHECK(proc.loadOrgan(odf, 0, /*graphicsOnly=*/true).ok, "the organ loads");
+    proc.setSwitchEngaged(61, true);
+    if (proc.switchEngaged(61)) proc.setSwitchEngaged(61, false);
+    MP_CHECK(proc.switchEngaged(21016) && proc.stopEngaged(16),
+             "the divisional draws Bordun 16 through its own switch");
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.switchEngaged(21016), "General Cancel lets the held switch go");
+    MP_CHECK(!proc.stopEngaged(16), "and Bordun 16 goes in");
+    if (!hadSettings) settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+#endif
 
 #ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
 // The Swell panel moves the control a player moves. On the custom-organ
@@ -13174,6 +13240,7 @@ static MemoryLimitTest g_memoryLimit;
 static StartupSafetyTest g_startupSafety;
 static MidiQueueThreadsTest g_midiQueueThreads;
 static PlayerControlTest g_playerControl;
+static GeneralCancelHeldSwitchTest g_generalCancelHeldSwitch;
 static CoupledInputTest g_coupledInput;
 static CoupledReedsTest g_coupledReeds;
 static IrRateTest g_irRate;
@@ -15805,6 +15872,59 @@ public:
                "a Rear recorded for one division is a perspective of its own, got " +
                    std::to_string(withRear.size()));
     }
+
+    // Sherborne (#1304): three mix sliders over the open divisions, and the
+    // Swell's ranks on a slider of their own per position, the mix through
+    // the swell box, under a tenth of the ranks each. The names carry their
+    // number, and "Main" names no position.
+    {
+      mp::OrganModel sm;
+      const char* positions[] = {"Close", "Main", "Surround"};
+      mp::Id next = 1;
+      auto rank = [&](int pos, const std::string& name, mp::Id control, mp::Stop& stop) {
+        mp::Rank r;
+        r.rankId = next++;
+        char number[8];
+        std::snprintf(number, sizeof number, "%03d. ", static_cast<int>(r.rankId));
+        r.name = number + std::string(positions[pos]) + ": " + name;
+        mp::Pipe pipe;
+        pipe.layers.emplace_back();
+        pipe.layers.back().ampScalingControlId = control;
+        r.pipes.push_back(pipe);
+        sm.ranks[r.rankId] = r;
+        mp::StopRankEntry e;
+        e.rankId = r.rankId;
+        stop.ranks.push_back(e);
+      };
+      for (int st = 0; st < 30; ++st) {
+        mp::Stop stop;
+        stop.stopId = st + 1;
+        const bool swell = st >= 26;
+        for (int p = 0; p < 3; ++p)
+          rank(p, (swell ? "Sw. Stop " : "Gt. Stop ") + std::to_string(st),
+               swell ? 930012 + p * 2 : 80002 + p, stop);
+        sm.stops[stop.stopId] = stop;
+      }
+      sm.continuousControls[80002].name = "Close Mix";
+      sm.continuousControls[80003].name = "Main Mix";
+      sm.continuousControls[80004].name = "Surround Mix";
+      const auto groups = mp::perspectivesOf(sm);
+      MP_CHECK(groups.size() == 3 && groups.count("close mix") && groups.count("main mix") &&
+                   groups.count("surround mix"),
+               "the three mix sliders keep their names, got " + std::to_string(groups.size()));
+      bool swellPlaced = groups.size() == 3;
+      for (const auto& [name, ranks] : groups) {
+        swellPlaced = swellPlaced && ranks.size() == 30;
+        for (mp::Id r : ranks) {
+          const std::string& rn = sm.ranks.at(r).name;
+          const std::string want = name.substr(0, name.find(' '));
+          std::string pos = rn.substr(5, rn.find(':') - 5);
+          for (char& c : pos) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          swellPlaced = swellPlaced && pos == want;
+        }
+      }
+      MP_CHECK(swellPlaced, "each Swell rank goes with its own position's mix");
+    }
   }
 };
 static PerspectivesTest g_perspectives;
@@ -16649,6 +16769,60 @@ public:
 };
 static DefinitionPackageTest g_definitionPackage;
 
+// A patch beside a set's parts: Patch01_AVO-Vorosbereny holds three corrected
+// samples of package 002546 and no definition, beside the two demo parts that
+// hold the definition and the rest. Opened from the patch or from a part, the
+// three come together, the patch first, so its copy of a sample is the one
+// read. A patch to another package stays out.
+class PatchBesideSetTest final : public mp::test::Test {
+public:
+  PatchBesideSetTest() : Test("functional.archive.patch-beside-set", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    using T = SolidRar4Test;
+    const fs::path dir = fs::temp_directory_path() / "mp-patch-beside-set";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    auto put = [&](const std::string& name, const std::vector<std::pair<std::string, std::string>>& files) {
+      std::ofstream(dir / name, std::ios::binary) << T::rar4(files, false);
+    };
+    const std::string p = "OrganInstallationPackages\\002546\\";
+    put("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(1, 100)},
+         {"OrganDefinitions\\Vorosbereny.Organ_Hauptwerk_xml", "<Hauptwerk>v</Hauptwerk>"}});
+    put("02_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar", {{p + "rear\\051-d#.wav", T::pattern(2, 100)}});
+    put("Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(9, 100)}, {p + "rear\\051-d#.wav", T::pattern(8, 100)}});
+    put("Patch02_AVO-Other.Organ.CompPkg.Hauptwerk.rar",
+        {{"OrganInstallationPackages\\009999\\a.wav", T::pattern(3, 100)}});
+
+    const std::string patch = "Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar";
+    for (const std::string opened : {patch, std::string("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar")}) {
+      mp::OrganArchive arc;
+      std::string error;
+      MP_CHECK(arc.discover((dir / opened).string(), error) && arc.inspect(error) && arc.index(error),
+               opened + " opens: " + error);
+      std::vector<std::string> names;
+      std::string listed;
+      for (const auto& group : arc.archives()) {
+        names.push_back(fs::path(group.front()).filename().string());
+        listed += " " + names.back();
+      }
+      MP_CHECK(names.size() == 3 && names.front() == patch,
+               opened + ": the patch and both parts, the patch first:" + listed);
+      MP_CHECK(arc.find("OrganDefinitions/Vorosbereny.Organ_Hauptwerk_xml") != nullptr,
+               opened + ": the definition is found in a part");
+      for (const char* s : {"front/051-d#.wav", "rear/051-d#.wav"}) {
+        const auto* e = arc.find(std::string("OrganInstallationPackages/002546/") + s);
+        MP_CHECK(e != nullptr && e->archive == 0, opened + ": the patch's " + s + " is the one read");
+      }
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static PatchBesideSetTest g_patchBesideSet;
+
 // Two volumes from different copies of a set: the first ends partway through
 // one file and the second continues another. The file across them is lost,
 // and the player is told the volumes do not belong together (St Mary
@@ -16862,6 +17036,39 @@ public:
   }
 };
 static ArchiveMovedTest g_archiveMoved;
+
+// The package chooser lists .7z and .zip beside .rar: a jOrgan set comes as
+// a .7z. Picked there, it said "no archive found at <its path>"; it now names
+// the format and the way in, the organ definition inside.
+class SevenZipPickedTest final : public mp::test::Test {
+public:
+  SevenZipPickedTest() : Test("functional.archive.7z-zip-picked", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-7z";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "j3.20_Hinners_1905.7z", std::ios::binary) << std::string("7z\xBC\xAF\x27\x1C", 6);
+    std::ofstream(dir / "GOSet.zip", std::ios::binary) << "PK\x03\x04";
+    for (const char* name : {"j3.20_Hinners_1905.7z", "GOSet.zip"}) {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(!a.discover((dir / name).string(), error), std::string(name) + " is not opened");
+      MP_CHECK(error.find(name) != std::string::npos && error.find("Extract it") != std::string::npos &&
+                   error.find(".disposition") != std::string::npos,
+               std::string("the message names the file and the way in: ") + error);
+      MP_CHECK(error.find(std::string(name).find(".7z") != std::string::npos ? "7-Zip archive" : "ZIP archive") !=
+                   std::string::npos,
+               "and the format: " + error);
+    }
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(!a.discover((dir / "Nothing.rar").string(), error) && error.find("no archive found") == 0,
+             "a missing package keeps its message: " + error);
+    fs::remove_all(dir);
+  }
+};
+static SevenZipPickedTest g_sevenZipPicked;
 
 // A RAR 4 volume can be padded after its end-of-archive block -- St.
 // Maximin's first volume has 18 zero bytes there. Read as one stream with the
@@ -21839,7 +22046,14 @@ public:
         "<ObjectList ObjectType=\"Switch\">" +
         sw(900, "Key C4", false) + sw(101, "Principal 8", true) + sw(102, "Piccolo 2", true) +
         sw(150, "Great Octave", true) + sw(160, "Tremulant", true) + sw(555, "Pallet C4", false) +
+        sw(170, "Ped. to Gt. Pistons", true) + sw(301, "Pedal piston 1", false) + sw(201, "Great piston 1", false) +
         "</ObjectList><ObjectList ObjectType=\"SwitchLinkage\">"
+        // Upper Norwood's piston coupler: the pedal piston fires the Great's
+        // while 170 is drawn, and 170 is a stop with no ranks.
+        "<SwitchLinkage><SourceSwitchID>301</SourceSwitchID><DestSwitchID>201</DestSwitchID>"
+        "<ConditionSwitchID>170</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+        "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>4</EngageLinkActionCode>"
+        "<DisengageLinkActionCode>7</DisengageLinkActionCode></SwitchLinkage>"
         "<SwitchLinkage><SourceSwitchID>900</SourceSwitchID><DestSwitchID>555</DestSwitchID>"
         "<ConditionSwitchID>101</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
         "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>1</EngageLinkActionCode>"
@@ -21852,7 +22066,7 @@ public:
         "<Name>Tremulant</Name><ControllingSwitchID>160</ControllingSwitchID></Tremulant>"
         "</ObjectList><ObjectList ObjectType=\"Stop\">" +
         stop(1, "Principal 8", 101) + stop(2, "Piccolo 2", 102) + stop(4, "Great Octave", 150) +
-        stop(5, "Tremulant", 160) +
+        stop(5, "Tremulant", 160) + stop(6, "Ped. to Gt. Pistons", 170) +
         "</ObjectList><ObjectList ObjectType=\"Rank\"><Rank><RankID>7</RankID><Name>Principal</Name></Rank>"
         "<Rank><RankID>8</RankID><Name>Stop action noises</Name></Rank>"
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01\">" +
@@ -21878,9 +22092,22 @@ public:
       MP_CHECK(!playable[2], "a stop with only its action noise is locked");
       MP_CHECK(playable[4], "the coupler listed as a stop is available");
       MP_CHECK(playable[5], "and so is the tremulant");
-      MP_CHECK(control[4] && control[5] && !control[1] && !control[2], "only those two are controls");
-      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr,
-               "neither refuses a click");
+      MP_CHECK(playable[6], "and the piston coupler, whose switch gates the pistons' wire");
+      MP_CHECK(control[4] && control[5] && control[6] && !control[1] && !control[2],
+               "only those three are controls; the Principal, played through its pallet, is not");
+      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr &&
+                   proc.unavailableFor(170) == nullptr,
+               "none refuses a click");
+
+      proc.setSwitchEngaged(170, true);
+      MP_CHECK(proc.switchEngaged(170), "the piston coupler draws");
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(proc.switchEngaged(201), "and the pedal piston fires the Great's");
+      proc.setSwitchEngaged(301, false);
+      proc.setSwitchEngaged(170, false);
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(!proc.switchEngaged(201), "with the coupler in, it does not");
+      proc.setSwitchEngaged(301, false);
 
       proc.setSwitchEngaged(150, true);
       MP_CHECK(proc.switchEngaged(150), "the coupler draws");
@@ -23002,6 +23229,58 @@ public:
   }
 };
 static PackagedOnCacheDriveTest g_packagedOnCacheDrive;
+
+// A Hauptwerk 3 package carries its definition encrypted (.hbx): opening it
+// says the definition is encrypted, with its name, and not that there is none
+// (Haverhill).
+class EncryptedDefinitionTest final : public mp::test::Test {
+public:
+  EncryptedDefinitionTest() : Test("functional.archive.encrypted-definition", Category::Functional) {}
+
+  void run() override {
+    const auto base =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-encrypted-definition");
+    base.deleteRecursively();
+    base.createDirectory();
+    const auto data = base.getChildFile("data");
+    data.createDirectory();
+    struct Restore {
+      juce::File previous, base;
+      ~Restore() {
+        mp::setDataFolder(previous);
+        base.deleteRecursively();
+      }
+    } restore{mp::dataFolder(), base};
+    mp::setDataFolder(data);
+
+    const auto open = [&](const char* name, const std::vector<std::pair<std::string, std::string>>& files) {
+      const auto archive = base.getChildFile(name);
+      const auto bytes = SolidRar4Test::rar4(files, false);
+      archive.replaceWithData(bytes.data(), bytes.size());
+      mp::MasterpieceProcessor proc;
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(archive, error);
+      MP_CHECK(definitions.isEmpty(), std::string(name) + " opens no definition");
+      return error.toStdString();
+    };
+
+    const auto encrypted =
+        open("Old.Organ.CompPkg.Hauptwerk.rar",
+             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
+              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+               "<Hauptwerk/>"}});
+    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
+             "the encrypted definition is named: " + encrypted);
+    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+             "and not reported missing: " + encrypted);
+
+    const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
+                           {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});
+    MP_CHECK(none.find("no organ definition file") != std::string::npos,
+             "a package with no definition still says so: " + none);
+  }
+};
+static EncryptedDefinitionTest g_encryptedDefinition;
 
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package

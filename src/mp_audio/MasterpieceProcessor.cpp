@@ -7191,6 +7191,20 @@ void MasterpieceProcessor::pressGeneralCancel() {
   if (cancelResetsKeyboards_.load()) restoreRouting();
   playerScratch_.clear();
   player_.generalCancel(playerScratch_);
+  // The organ's own pistons can hold a stop in through a switch no player
+  // control reaches: Nowa Ruda's divisionals engage "Divisionals: 16", which
+  // keeps "Bordun 16" drawn beside its knob. The organ's own cancels list
+  // such switches; General Cancel lets them go as well.
+  for (const auto& [cid, combo] : model_.combinations) {
+    (void)cid;
+    if (!combo.isCancel()) continue;
+    for (const auto& el : combo.elements) {
+      const auto sw = model_.switches.find(el.controlledSwitchId);
+      if (sw == model_.switches.end() || !switches_.engaged(sw->first)) continue;
+      if (sw->second.clickable || sw->second.accessibleForInput || sw->second.dispInstanceId != 0) continue;
+      playerScratch_.push_back({PlayerCombinations::ElementKind::Switch, sw->first, false});
+    }
+  }
   applyPlayerChanges();
   player_.unlight();
   // A quarter of a second lit, then dark again (#1058).
@@ -8570,7 +8584,15 @@ void MasterpieceProcessor::findControlStops() {
       if (alt != model_.ranks.end() && !alt->second.pipes.empty() && unshippedRanks_.count(alt->first) == 0)
         trems.insert(entry.alternateSwitchId);
     }
-  if (works.empty()) return;
+  // And a switch that gates the organ's own wiring: Upper Norwood's "Ped. to
+  // Gt. Pistons" is a stop with no ranks whose switch (10208) lets each pedal
+  // piston fire its Great piston (301 to 201, …). Locked as a stop with no
+  // pipes, its knob was held in and the pistons never coupled. A stop played
+  // through its pallets reads its switch the same way and plays already.
+  std::unordered_set<Id> gates;
+  for (const auto& l : model_.switchLinkages)
+    if (l.conditionSwitchId != 0) gates.insert(l.conditionSwitchId);
+  if (works.empty() && gates.empty()) return;
   // And what a coupler stop works whatever ranks it has: the switches that
   // gate the key flow, and every switch wired to drive one. Wildervank gives
   // Ped + I a rank for the coupler's noise, from a package of its own; with
@@ -8593,7 +8615,8 @@ void MasterpieceProcessor::findControlStops() {
     }
   }
   for (const auto& [stopId, stop] : model_.stops)
-    if (stop.ranks.empty() ? works.count(stop.controllingSwitchId) != 0
+    if (stop.ranks.empty() ? works.count(stop.controllingSwitchId) != 0 ||
+                                 (stop.palletRanks.empty() && gates.count(stop.controllingSwitchId) != 0)
                            : trems.count(stop.controllingSwitchId) != 0 ||
                                  couplers.count(stop.controllingSwitchId) != 0)
       controlStops_.insert(stopId);
@@ -11730,8 +11753,24 @@ juce::Array<juce::File> MasterpieceProcessor::openPackagedOrgan(const juce::File
               "corrupted. Test it in 7-Zip or WinRAR, and download it again.";
   }
   if (definitions.isEmpty()) {
+    // A Hauptwerk 3 set carries its definition encrypted (.hbx) in the
+    // definitions folder: the definition is there, in a form only the program
+    // it was made for reads (Haverhill).
+    juce::String encryptedDefinition;
+    for (const auto& e : archive.entries()) {
+      const juce::String path = juce::String::fromUTF8(e.path.c_str());
+      if (path.startsWithIgnoreCase("OrganDefinitions/") &&
+          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase(".hbw"))) {
+        encryptedDefinition = path.fromLastOccurrenceOf("/", false, false);
+        break;
+      }
+    }
     error = damage.isNotEmpty()
                 ? "the organ definition could not be read.\n\n" + damage
+            : encryptedDefinition.isNotEmpty()
+                ? "the organ definition in \"" + archiveFile.getFileName() + "\" is encrypted (" +
+                      encryptedDefinition +
+                      "). Encrypted sets can only be played by the program they were encrypted for."
                 : "there is no organ definition file (.Organ_Hauptwerk_xml) in \"" +
                       archiveFile.getFileName() + "\" or the packages beside it.";
     juce::Logger::writeToLog("archive: FAILED after " + seconds() + ": " + error);
