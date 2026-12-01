@@ -1,7 +1,7 @@
 <p align="center">
-  <img width="800" alt="Jehmlich Organ Composit in Masterpiece" src="manual/src/images/console-composite.jpg" />
+  <img width="800" alt="Nancy in Masterpiece" src="manual/src/images/console-nancy.jpg" />
 </p>
-<p align="center"><sub><a href="https://hauptwerk-augustine.info/Jehmlich_composite.php">Jehmlich Organ Composit</a>, Augustine's Virtual Organs (<a href="https://hauptwerk-augustine.info/Completely_free_samples.php">free samples</a>)</sub></p>
+<p align="center"><sub><a href="https://piotrgrabowski.pl/nancy/">Nancy</a>, sample set by Piotr Grabowski</sub></p>
 
 ### High-performance pipe organ sampler for Hauptwerk, GrandOrgue and jOrgan sample sets.
 
