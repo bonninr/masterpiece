@@ -18,6 +18,11 @@ jobs:
     uses: ./.github/workflows/build.yml
     # The Android release key; a called workflow sees no secrets otherwise.
     secrets: inherit
+    # build.yml's preview job writes (contents: write). A called workflow may
+    # ask for no more than its caller grants, even for a job a tag skips:
+    # without this the release never starts (v0.10.0, startup_failure).
+    permissions:
+      contents: write
 
   publish:
     needs: build
