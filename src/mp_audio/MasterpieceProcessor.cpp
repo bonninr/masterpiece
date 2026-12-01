@@ -11710,8 +11710,24 @@ juce::Array<juce::File> MasterpieceProcessor::openPackagedOrgan(const juce::File
               "corrupted. Test it in 7-Zip or WinRAR, and download it again.";
   }
   if (definitions.isEmpty()) {
+    // A Hauptwerk 3 set carries its definition encrypted (.hbx) in the
+    // definitions folder: the definition is there, in a form only the program
+    // it was made for reads (Haverhill).
+    juce::String encryptedDefinition;
+    for (const auto& e : archive.entries()) {
+      const juce::String path = juce::String::fromUTF8(e.path.c_str());
+      if (path.startsWithIgnoreCase("OrganDefinitions/") &&
+          (path.endsWithIgnoreCase(".hbx") || path.endsWithIgnoreCase(".hbw"))) {
+        encryptedDefinition = path.fromLastOccurrenceOf("/", false, false);
+        break;
+      }
+    }
     error = damage.isNotEmpty()
                 ? "the organ definition could not be read.\n\n" + damage
+            : encryptedDefinition.isNotEmpty()
+                ? "the organ definition in \"" + archiveFile.getFileName() + "\" is encrypted (" +
+                      encryptedDefinition +
+                      "). Encrypted sets can only be played by the program they were encrypted for."
                 : "there is no organ definition file (.Organ_Hauptwerk_xml) in \"" +
                       archiveFile.getFileName() + "\" or the packages beside it.";
     juce::Logger::writeToLog("archive: FAILED after " + seconds() + ": " + error);

@@ -23003,6 +23003,58 @@ public:
 };
 static PackagedOnCacheDriveTest g_packagedOnCacheDrive;
 
+// A Hauptwerk 3 package carries its definition encrypted (.hbx): opening it
+// says the definition is encrypted, with its name, and not that there is none
+// (Haverhill).
+class EncryptedDefinitionTest final : public mp::test::Test {
+public:
+  EncryptedDefinitionTest() : Test("functional.archive.encrypted-definition", Category::Functional) {}
+
+  void run() override {
+    const auto base =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-encrypted-definition");
+    base.deleteRecursively();
+    base.createDirectory();
+    const auto data = base.getChildFile("data");
+    data.createDirectory();
+    struct Restore {
+      juce::File previous, base;
+      ~Restore() {
+        mp::setDataFolder(previous);
+        base.deleteRecursively();
+      }
+    } restore{mp::dataFolder(), base};
+    mp::setDataFolder(data);
+
+    const auto open = [&](const char* name, const std::vector<std::pair<std::string, std::string>>& files) {
+      const auto archive = base.getChildFile(name);
+      const auto bytes = SolidRar4Test::rar4(files, false);
+      archive.replaceWithData(bytes.data(), bytes.size());
+      mp::MasterpieceProcessor proc;
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(archive, error);
+      MP_CHECK(definitions.isEmpty(), std::string(name) + " opens no definition");
+      return error.toStdString();
+    };
+
+    const auto encrypted =
+        open("Old.Organ.CompPkg.Hauptwerk.rar",
+             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
+              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+               "<Hauptwerk/>"}});
+    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
+             "the encrypted definition is named: " + encrypted);
+    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+             "and not reported missing: " + encrypted);
+
+    const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
+                           {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});
+    MP_CHECK(none.find("no organ definition file") != std::string::npos,
+             "a package with no definition still says so: " + none);
+  }
+};
+static EncryptedDefinitionTest g_encryptedDefinition;
+
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package
 // was unpacked into, and it names its samples from there. Opened from the
