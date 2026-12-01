@@ -33,6 +33,8 @@ The plugins are not built for these packages:
 - The Raspberry Pi 32-bit and 64-bit Debian packages (their build presets build no plugins).
 - Android, iPhone and iPad.
 
+A CLAP plugin can be built from the source with `-DMP_BUILD_CLAP=ON`; the releases do not carry it. See [Building from source](../dev/building.md).
+
 ### Plugin identity
 
 | Property | Value |
@@ -52,7 +54,7 @@ The plugin window is the console of the standalone program. It opens at 1280 by 
 
 ## Choosing an organ
 
-Open **File > Open...** in the plugin window. The window lists the organs saved as favourites, with a button for the file dialog; with no favourite yet, the file dialog opens at once. The plugin accepts the same files as the standalone program: Hauptwerk-format definitions, GrandOrgue `.organ` files, and `.rar` and `.orgue` packages. See [Opening an organ](opening.md).
+Open **File > Open organ...** in the plugin window. The window lists the organs saved as favourites, with a button for the file dialog; with no favourite yet, the file dialog opens at once. The plugin accepts the same files as the standalone program: Hauptwerk-format definitions, GrandOrgue `.organ` files, and `.rar` and `.orgue` packages. See [Opening an organ](opening.md).
 
 When an organ has several definitions beside it (perspectives, or full and light versions), **File > Other versions of this organ** switches between them.
 
@@ -72,7 +74,7 @@ The state that the plugin hands to the host holds one item: the full path of the
 
 When the project opens, the host hands the state back and the instance loads that organ again:
 
-- With the plugin window open, the load runs through the window, as **File > Open...** does, with its load dialog.
+- With the plugin window open, the load runs through the window, as **File > Open organ...** does, with its load dialog.
 - With no plugin window open, the load starts straight away without it.
 
 An instance that already holds that organ does not load it again. A state with no path, or one that does not belong to Masterpiece, changes nothing.
@@ -94,7 +96,7 @@ The plugin offers two parameters for automation.
 | Name | What it does | Default | Range | Takes effect |
 |---|---|---|---|---|
 | **Master Gain** | The master fader, after the organ's own output trim. | 1.0 (unity, 0 dB) | 0.0 to 16.0 as a linear gain; 16.0 is +24 dB | At once |
-| **Simple WAV (no DSP)** | Bypasses all DSP, including the voicing EQ and the room reverb. Same switch as **Bypass all effects** in **Organ settings > Loading**. | Off | Off, on | At once |
+| **Simple WAV (no DSP)** | Bypasses all DSP, including the Organ EQ and the rooms. Same switch as **Bypass all effects** in **Organ settings > Loading**. | Off | Off, on | At once |
 
 The volume slider in the console's top bar moves **Master Gain** and covers -40 dB to +24 dB; -40 dB is silence. Loading an organ resets the fader to unity, then applies the `gain` saved for that organ.
 
@@ -106,7 +108,7 @@ The plugin declares a MIDI input and produces no MIDI output.
 - A manual answers to the MIDI channel assigned to it in the organ's MIDI settings, or to the channel the organ defines. A mapping bound to one named keyboard applies to that hardware input and matches nothing from the host; a mapping bound to any device matches.
 - With no mapping, a controller number acts as the control with that number, so a swell shoe can be driven from a controller out of the box.
 - All-notes-off (controller 123) and all-sound-off (controller 120) release the notes of that channel.
-- The split keyboard (**View > Split keyboard**) works on the host's notes.
+- The split keyboard (**Window > Split keyboard**) works on the host's notes.
 - The plugin opens no MIDI device and offers no MIDI output port. The lights and displays of a console (**Send stop changes on the MIDI output**, console displays) need a MIDI output that only the standalone program opens.
 
 ## Audio outputs and buses
@@ -118,7 +120,7 @@ The plugin declares a MIDI input and produces no MIDI output.
 | Reported tail length | 5 seconds |
 | MIDI in / out | In only |
 
-The engine renders the organ to this bus. The outputs set under **Organ settings > Outputs** play on their own channels when the host gives the bus that many, and are summed to the first two otherwise. With the perspectives on outputs of their own, a host can process each one apart: a surround or ambisonic encoder after the plugin places them in space.
+The engine renders the organ to this bus. The outputs set on the **Outputs** tab of Organ settings play on their own channels when the host gives the bus that many, and are summed to the first two otherwise. With the perspectives on outputs of their own, a host can process each one apart: a surround or ambisonic encoder after the plugin places them in space.
 
 The plugin takes the sample rate and the block size from the host. A rate change in the host rebuilds the voice pool.
 
@@ -126,10 +128,13 @@ The plugin takes the sample rate and the block size from the host. A rate change
 
 | Area | Standalone program | Plugin |
 |---|---|---|
-| Audio device, rate, buffer | Chosen in **Settings > General settings > Audio** | Owned by the host |
-| MIDI inputs | All enabled by default; selectable in **General settings > MIDI** | The host's MIDI stream only |
-| MIDI output | Chosen in **General settings > MIDI** | None |
-| Settings windows | **Organ settings...** and **General settings...** in the **Settings** menu | The **Settings** menu lists **Organ settings...** and **General settings...**. **General settings...** opens General settings without the **Audio** and **MIDI** tabs, because the host owns the audio device and the MIDI ports. **Organ settings...** opens Organ settings without its **MIDI** tab. |
+| Audio device, rate, buffer | Chosen in **Settings > Audio...** | Owned by the host |
+| MIDI inputs | All enabled by default; selectable in **Settings > MIDI...** | The host's MIDI stream only |
+| MIDI output | Chosen in **Settings > MIDI...** | None |
+| Output compressor and limiter | On the **Audio** tab, with the output presets | Left to the host's own effects: the plugin never runs them, whatever the saved settings hold |
+| Settings windows | The **Organ** menu with one item per tab of Organ settings, and the **Settings** menu with one item per tab of the settings window | The **Organ** menu opens Organ settings without its **MIDI** tab. The **Settings** menu lists **General...**, **Performance...** and **Console display...**: the settings window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab, because the host owns the audio device and the MIDI ports. |
+| Remote control and the web console | **Settings > Remote control...** | Absent |
+| **Help > Diagnostics...** | Available | Greyed out |
 | First-run wizard | Shown at the first start | Not shown |
 | Startup | Opens the last organ when **Reopen the last organ when Masterpiece starts** is on | Opens the organ stored in the host's project when a project opens, and no organ otherwise |
 | Crash guard | Remembers the organ being loaded and writes a note to the log after a crash | Absent |
@@ -139,7 +144,7 @@ The plugin takes the sample rate and the block size from the host. A rate change
 | Window position | Remembered in `window.txt` | Decided by the host |
 | `--virtual-midi`, JACK MIDI | Available on macOS and Linux | Not applicable |
 
-The recorder (**File > Recorder...**), the **Combinations** window, the split keyboard, the on-screen keyboard and the tuning controls work as in the standalone program. The audio recorder captures the plugin's output after the master fader.
+The recorder (**Window > Recorder**), the **Combinations** window (**Organ > Combinations**), the split keyboard, the on-screen keyboard and **Organ > Temperament and tuning...** work as in the standalone program. The audio recorder captures the plugin's output after the master fader.
 
 ## Several instances
 
@@ -150,6 +155,7 @@ All instances share the files in the settings folder. Set **Sample cache** to **
 ## Limitations
 
 - The host's project stores the organ's path and nothing else; the stops drawn and the settings come from the files in the settings folder.
-- General settings has no **Audio** or **MIDI** tab and Organ settings has no **MIDI** tab, because the host owns the audio and MIDI devices.
+- The settings window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab and Organ settings has no **MIDI** tab, because the host owns the audio and MIDI devices.
+- The output compressor and the output limiter are left to the host, which chains its own effects. The Organ EQ and the voicing work as in the standalone program.
 - No log is written, so a fault inside a host leaves no `masterpiece.log`. Reproduce it in the standalone program and attach that log, as described in [Troubleshooting and caveats](troubleshooting.md).
 - A console's lights and displays need the standalone program, which opens the MIDI output.
