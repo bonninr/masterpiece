@@ -367,7 +367,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 |---|---|---|
 | `storage` | `16`, `20`, `24` or `32` (32 is float) | **Resident format** |
 | `mono` | `1` or `0` | **Load in mono** |
-| `compress` | `0` off; `5` light, `6` medium, `1` maximum; `2`, `3` and `4`, from before 0.11, load as maximum | **Lossless compression in memory** and its box |
+| `compress` | `0` off; `5` light, `2` medium, `1` maximum; `3` and `4`, from before 0.11, load as maximum | **Lossless compression in memory** and its box |
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
 | `releasecutoff` | dB, `0` for never | **Release tails end below** |

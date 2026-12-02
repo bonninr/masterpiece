@@ -48,8 +48,8 @@ constexpr int kUltraOrder = 1;                 // ultra light's predictors: one 
 constexpr int kAlignedWidths[] = {0, 8, 12, 16, 20, 24, 32};
 constexpr int kAlignedCodes = 7;
 // How a block is held: split Rice, packed (light), or packed at aligned
-// widths, whole bytes only (ultra light) or half bytes too (extra light).
-enum Packing { kRice = 0, kPacked = 1, kUltra = 2, kExtra = 3 };
+// widths (ultra light).
+enum Packing { kRice = 0, kPacked = 1, kUltra = 2 };
 constexpr int kMinLag = 8;                     // the shortest cycle: eight values at a time
 constexpr int kLagCost = 16;                   // a cycle's lag in the channel's header, bits
 constexpr int kLpcBit = 0x80;                  // the predictor byte of a linear predictor
@@ -515,7 +515,7 @@ void costZigzagged(int padded, int packing, Candidate& c) {
   c.groups = padded / kGroup;
   if (packing != kRice) {
     const int runs = padded / kRun;
-    const bool aligned = packing == kUltra || packing == kExtra;
+    const bool aligned = packing == kUltra;
     uint64_t total = static_cast<uint64_t>(order) * 32 + static_cast<uint64_t>(runs) * (aligned ? 3 : 5);
     for (int j = 0; j < runs; ++j) {
       uint32_t all = 0;  // or'ed: the same bit length as the largest
@@ -603,27 +603,27 @@ void writePackedBody(const Candidate& c, std::vector<uint8_t>& out) {
 // Aligned: the code of each run's width, 3 bits each, then the values. A
 // width of whole or half bytes keeps every run, and every pair of values in
 // it, on a byte.
-void writeAlignedBody(const Candidate& c, std::vector<uint8_t>& out) {
-  const int runs = c.groups * kRunsPerGroup;
+// Aligned runs: the code of each run's width, 3 bits each, then the values,
+// 64 a run, as bytes as a bit writer would lay them: whole bytes, or pairs
+// in 3 or 5.
+void writeAlignedRuns(const uint32_t* values, const uint8_t* widths, int runs, std::vector<uint8_t>& out) {
   {
     BitWriter w(out);
     for (int j = 0; j < runs; ++j) {
       int code = 0;
-      while (code < kAlignedCodes && kAlignedWidths[code] != c.w[j]) ++code;
+      while (code < kAlignedCodes && kAlignedWidths[code] != widths[j]) ++code;
       w.put(static_cast<uint32_t>(code), 3);
     }
     w.flush();
   }
-  // The values as bytes, as a bit writer would lay them: whole bytes, or
-  // pairs in 3 or 5.
   size_t bytes = 0;
-  for (int j = 0; j < runs; ++j) bytes += static_cast<size_t>(c.w[j]) * (kRun / 8);
+  for (int j = 0; j < runs; ++j) bytes += static_cast<size_t>(widths[j]) * (kRun / 8);
   const size_t at = out.size();
   out.resize(at + bytes + 4);  // a 24-bit value is stored as four bytes, the last written over
   uint8_t* o = out.data() + at;
   for (int j = 0; j < runs; ++j) {
-    const uint32_t* u = c.u.data() + static_cast<size_t>(j) * kRun;
-    switch (c.w[j]) {
+    const uint32_t* u = values + static_cast<size_t>(j) * kRun;
+    switch (widths[j]) {
       case 0:
         break;
       case 8:
@@ -664,6 +664,98 @@ void writeAlignedBody(const Candidate& c, std::vector<uint8_t>& out) {
   }
   out.resize(at + bytes);
 }
+
+void writeAlignedBody(const Candidate& c, std::vector<uint8_t>& out) {
+  writeAlignedRuns(c.u.data(), c.w, c.groups * kRunsPerGroup, out);
+}
+
+// Ultra light, stereo: a group of 256 frames as eight lanes, four chunks of
+// 64 frames of each of the pair's signals, side by side. Lane c is chunk c
+// of the first signal, lane 4 + c chunk c of the second; step i holds each
+// lane's frame i. Every lane starts from its frame before, stored whole, and
+// takes first differences: the decoder adds a step's eight values to the
+// eight before, with nothing to carry from group to group, and finds each
+// frame's two values in lanes c and 4 + c.
+//
+//     the mode byte: the stereo mode, kPackedMode, kAlignedMode, kLanesMode
+//     each group's eight lane starts, 32 bits each
+//     the aligned runs: eight steps of eight lanes a run, eight runs a group
+constexpr int kLanesMode = 16;
+constexpr int kLaneChunk = kGroup / 4;              // frames a lane takes of a group
+constexpr int kLaneRunsPerGroup = kLaneChunk / 8;   // runs of eight steps
+
+// A signal's value at frame f of the block, held at the last frame past it.
+inline uint32_t laneValue(const int32_t* t, int n, int f) {
+  return static_cast<uint32_t>(t[std::min(f, n - 1)]);
+}
+
+void encodeLanesBlock(const int32_t* const* sig, int n, std::vector<uint8_t>& out) {
+  static constexpr int kPairs[4][2] = {{0, 1}, {0, 2}, {2, 1}, {3, 2}};
+  const int groups = (n + kGroup - 1) / kGroup;
+  const int runs = groups * kLaneRunsPerGroup;
+  thread_local std::vector<uint32_t> u;
+  thread_local std::vector<uint8_t> widths;
+  thread_local std::vector<uint32_t> diff[4];
+  const int padded = groups * kGroup;
+  u.resize(static_cast<size_t>(runs) * kRun);
+  widths.resize(static_cast<size_t>(runs));
+  // Each signal's first differences, zigzagged, once: 0 past the last frame.
+  for (int s = 0; s < 4; ++s) {
+    diff[s].assign(static_cast<size_t>(padded), 0u);
+    const int32_t* x = sig[s];
+    uint32_t* d = diff[s].data();
+    for (int f = 0; f < n; ++f)
+      d[f] = zigzag(static_cast<int32_t>(static_cast<uint32_t>(x[f]) - static_cast<uint32_t>(x[f - 1])));
+  }
+  // The values of a pair in stored order, and each run's width.
+  const auto lay = [&](int m, bool write) {
+    const uint32_t* a = diff[kPairs[m][0]].data();
+    const uint32_t* b = diff[kPairs[m][1]].data();
+    uint64_t bits = 0;
+    for (int g = 0; g < groups; ++g)
+      for (int r = 0; r < kLaneRunsPerGroup; ++r) {
+        const size_t run = static_cast<size_t>(g) * kLaneRunsPerGroup + static_cast<size_t>(r);
+        uint32_t* o = u.data() + run * kRun;
+        const int f0 = g * kGroup + r * 8;
+        uint32_t all = 0;
+        for (int s = 0; s < 8; ++s)
+          for (int lane = 0; lane < 8; ++lane) {
+            const uint32_t z = (lane < 4 ? a : b)[f0 + (lane & 3) * kLaneChunk + s];
+            if (write) o[s * 8 + lane] = z;
+            all |= z;
+          }
+        int w = bitLength(all);
+        for (int code = 0; code < kAlignedCodes; ++code)
+          if (kAlignedWidths[code] >= w) {
+            w = kAlignedWidths[code];
+            break;
+          }
+        widths[run] = static_cast<uint8_t>(w);
+        bits += static_cast<uint64_t>(w) * kRun;
+      }
+    return bits;
+  };
+  int best = 0;
+  uint64_t least = ~0ull;
+  for (int m = 0; m < 4; ++m) {
+    const uint64_t bits = lay(m, false);
+    if (bits < least) {
+      least = bits;
+      best = m;
+    }
+  }
+  lay(best, true);
+  out.push_back(static_cast<uint8_t>(best | kPackedMode | kAlignedMode | kLanesMode));
+  const int32_t* a = sig[kPairs[best][0]];
+  const int32_t* b = sig[kPairs[best][1]];
+  for (int g = 0; g < groups; ++g)
+    for (int lane = 0; lane < 8; ++lane) {
+      const int f = g * kGroup + (lane & 3) * kLaneChunk;
+      st32(out, laneValue(lane < 4 ? a : b, n, f - 1));
+    }
+  writeAlignedRuns(u.data(), widths.data(), runs, out);
+}
+
 
 // ------------------------------------------------------------------ kernels
 
@@ -1383,6 +1475,213 @@ void prefixOrder(int order, const int32_t* r, int32_t* x, int32_t* carry) {
   }
 }
 
+// ------------------------------------------------------------ lanes decoder
+
+// A stereo pair's two values from the pair's signals, as the stereo modes
+// say: left and right, left and side, side and right, mid and side.
+inline void joinPair(int mode, int32_t a, int32_t b, int32_t& l, int32_t& r) {
+  const auto A = static_cast<uint32_t>(a), B = static_cast<uint32_t>(b);
+  switch (mode) {
+    case 1: l = a; r = static_cast<int32_t>(A - B); break;
+    case 2: l = static_cast<int32_t>(A + B); r = b; break;
+    case 3: {
+      const uint32_t sum = (A << 1) | (B & 1u);
+      l = static_cast<int32_t>(sum + B) >> 1;
+      r = static_cast<int32_t>(sum - B) >> 1;
+      break;
+    }
+    default: l = a; r = b; break;
+  }
+}
+
+struct LanesBlock {
+  int mode = 0;
+  int groups = 0;
+  const uint8_t* starts = nullptr;  // each group's eight lane starts
+  const uint8_t* values = nullptr;  // the runs, one after another
+  uint8_t w[kSplitRiceBlockFrames / kGroup * kLaneRunsPerGroup] = {};
+};
+
+CodecError parseLanes(const uint8_t* p, const uint8_t* e, int n, int modeByte, int channels, LanesBlock& b) {
+  if (channels != 2 || (modeByte & (kPackedMode | kAlignedMode)) != (kPackedMode | kAlignedMode))
+    return CodecError::CodecFailed;
+  b.mode = modeByte & 3;
+  b.groups = (n + kGroup - 1) / kGroup;
+  const int runs = b.groups * kLaneRunsPerGroup;
+  const size_t startBytes = static_cast<size_t>(b.groups) * 32;
+  const size_t codeBytes = (static_cast<size_t>(runs) * 3 + 7) / 8;
+  if (static_cast<size_t>(e - p) < startBytes + codeBytes) return CodecError::Truncated;
+  b.starts = p;
+  p += startBytes;
+  size_t body = 0;
+  for (int j = 0; j < runs; ++j) {
+    const unsigned bit = static_cast<unsigned>(j) * 3;
+    const int code = static_cast<int>((ld32(p + (bit >> 3)) >> (bit & 7)) & 7);
+    if (code >= kAlignedCodes) return CodecError::CodecFailed;
+    b.w[j] = static_cast<uint8_t>(kAlignedWidths[code]);
+    body += static_cast<size_t>(b.w[j]) * (kRun / 8);
+  }
+  p += codeBytes;
+  if (static_cast<size_t>(e - p) < body) return CodecError::Truncated;
+  b.values = p;
+  return CodecError::None;
+}
+
+// Into `out` as 32-bit counts, or into `narrow` as floats.
+CodecError decodeLanesPlain(const LanesBlock& b, int n, int bitDepth, int32_t* out, unsigned char* narrow) {
+  int32_t lo = 0, hi = 0;
+  const uint8_t* low = b.values;
+  for (int g = 0; g < b.groups; ++g) {
+    int32_t v[8];
+    for (int lane = 0; lane < 8; ++lane) v[lane] = static_cast<int32_t>(ld32(b.starts + 32 * g + 4 * lane));
+    for (int r = 0; r < kLaneRunsPerGroup; ++r) {
+      const unsigned w = b.w[g * kLaneRunsPerGroup + r];
+      const uint32_t mask = w >= 32 ? ~0u : (1u << w) - 1;
+      for (int s = 0; s < 8; ++s) {
+        for (int lane = 0; lane < 8; ++lane) {
+          const uint64_t bit = static_cast<uint64_t>(s * 8 + lane) * w;
+          const uint32_t z = w ? static_cast<uint32_t>(ld64(low + (bit >> 3)) >> (bit & 7)) & mask : 0;
+          v[lane] = static_cast<int32_t>(static_cast<uint32_t>(v[lane]) + ((z >> 1) ^ (0u - (z & 1u))));
+        }
+        for (int c = 0; c < 4; ++c) {
+          const int f = g * kGroup + c * kLaneChunk + r * 8 + s;
+          if (f >= n) continue;
+          int32_t l, rr;
+          joinPair(b.mode, v[c], v[4 + c], l, rr);
+          lo = std::min({lo, l, rr});
+          hi = std::max({hi, l, rr});
+          if (narrow != nullptr) {
+            const float pair[2] = {static_cast<float>(l), static_cast<float>(rr)};
+            std::memcpy(narrow + static_cast<size_t>(f) * 8, pair, 8);
+          } else {
+            out[2 * f] = l;
+            out[2 * f + 1] = rr;
+          }
+        }
+      }
+      low += static_cast<size_t>(w) * (kRun / 8);
+    }
+  }
+  if (lo < static_cast<int32_t>(codecSampleMin(bitDepth)) || hi > static_cast<int32_t>(codecSampleMax(bitDepth)))
+    return CodecError::CodecFailed;
+  return CodecError::None;
+}
+
+#if defined(MP_SR_X86)
+// The same, eight lanes at a time: an add a step, a permute to put each
+// frame's two values side by side, four stores of a frame each.
+MP_SR_AVX2 CodecError decodeLanesAvx2(const LanesBlock& b, int n, int bitDepth, int32_t* out,
+                                      unsigned char* narrow) {
+  const Tables& T = tables();
+  const __m256i zero = _mm256_setzero_si256();
+  const __m256i one = _mm256_set1_epi32(1);
+  const __m256i pairs = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+  __m256i l = zero, h = zero;
+  const uint8_t* low = b.values;
+  const bool floats = narrow != nullptr;
+  for (int g = 0; g < b.groups; ++g) {
+    __m256i v = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(b.starts + 32 * g));
+    const bool whole = (g + 1) * kGroup <= n;
+    for (int r = 0; r < kLaneRunsPerGroup; ++r) {
+      const unsigned w = b.w[g * kLaneRunsPerGroup + r];
+      const bool table = w != 0 && w <= static_cast<unsigned>(kVectorK);
+      __m256i shuffle = zero, shift = zero, mask = zero;
+      size_t high = 0;
+      if (table) {
+        shuffle = _mm256_load_si256(reinterpret_cast<const __m256i*>(T.packedShuffle[w]));
+        shift = _mm256_load_si256(reinterpret_cast<const __m256i*>(T.packedShift[w]));
+        mask = _mm256_set1_epi32(static_cast<int>((1u << w) - 1));
+        high = T.packedHigh[w];
+      }
+      for (int s = 0; s < 8; ++s) {
+        __m256i d = zero;
+        if (table) {
+          const uint8_t* q = low + static_cast<size_t>(s) * w;
+          d = _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q))),
+                                      _mm_loadu_si128(reinterpret_cast<const __m128i*>(q + high)), 1);
+          d = _mm256_and_si256(_mm256_srlv_epi32(_mm256_shuffle_epi8(d, shuffle), shift), mask);
+        } else if (w != 0) {
+          d = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(low + 32 * s));
+        }
+        d = _mm256_xor_si256(_mm256_srli_epi32(d, 1), _mm256_sub_epi32(zero, _mm256_and_si256(d, one)));
+        v = _mm256_add_epi32(v, d);
+        // The pair's signals in every lane: a in lanes 0 to 3 and b in 4 to
+        // 7 swapped over, then each lane's channel picked.
+        __m256i x = v;
+        if (b.mode != 0) {
+          const __m256i sw = _mm256_permute2x128_si256(v, v, 1);
+          if (b.mode == 1) {
+            x = _mm256_blend_epi32(v, _mm256_sub_epi32(sw, v), 0xF0);
+          } else if (b.mode == 2) {
+            x = _mm256_blend_epi32(_mm256_add_epi32(v, sw), v, 0xF0);
+          } else {
+            const __m256i a = _mm256_blend_epi32(v, sw, 0xF0);
+            const __m256i bb = _mm256_blend_epi32(sw, v, 0xF0);
+            const __m256i sum = _mm256_or_si256(_mm256_slli_epi32(a, 1), _mm256_and_si256(bb, one));
+            x = _mm256_blend_epi32(_mm256_srai_epi32(_mm256_add_epi32(sum, bb), 1),
+                                   _mm256_srai_epi32(_mm256_sub_epi32(sum, bb), 1), 0xF0);
+          }
+        }
+        const int step = r * 8 + s;
+        if (!whole) {
+          // The last group of a short block: only the frames it has.
+          alignas(32) int32_t lanes[8];
+          _mm256_store_si256(reinterpret_cast<__m256i*>(lanes), x);
+          for (int c = 0; c < 4; ++c) {
+            const int f = g * kGroup + c * kLaneChunk + step;
+            if (f >= n) continue;
+            const int32_t lv = lanes[c], rv = lanes[4 + c];
+            l = _mm256_min_epi32(l, _mm256_set1_epi32(std::min(lv, rv)));
+            h = _mm256_max_epi32(h, _mm256_set1_epi32(std::max(lv, rv)));
+            if (floats) {
+              const float pair[2] = {static_cast<float>(lv), static_cast<float>(rv)};
+              std::memcpy(narrow + static_cast<size_t>(f) * 8, pair, 8);
+            } else {
+              out[2 * f] = lv;
+              out[2 * f + 1] = rv;
+            }
+          }
+          continue;
+        }
+        l = _mm256_min_epi32(l, x);
+        h = _mm256_max_epi32(h, x);
+        const __m256i p = _mm256_permutevar8x32_epi32(x, pairs);  // frames of chunks 0 1 | 2 3
+        const size_t f0 = static_cast<size_t>(g) * kGroup + static_cast<size_t>(step);
+        double* d0;
+        if (floats) {
+          d0 = reinterpret_cast<double*>(narrow);
+          const __m256d pd = _mm256_castps_pd(_mm256_cvtepi32_ps(p));
+          const __m128d lo2 = _mm256_castpd256_pd128(pd), hi2 = _mm256_extractf128_pd(pd, 1);
+          _mm_storel_pd(d0 + f0, lo2);
+          _mm_storeh_pd(d0 + f0 + kLaneChunk, lo2);
+          _mm_storel_pd(d0 + f0 + 2 * kLaneChunk, hi2);
+          _mm_storeh_pd(d0 + f0 + 3 * kLaneChunk, hi2);
+        } else {
+          d0 = reinterpret_cast<double*>(out);
+          const __m256d pd = _mm256_castsi256_pd(p);
+          const __m128d lo2 = _mm256_castpd256_pd128(pd), hi2 = _mm256_extractf128_pd(pd, 1);
+          _mm_storel_pd(d0 + f0, lo2);
+          _mm_storeh_pd(d0 + f0 + kLaneChunk, lo2);
+          _mm_storel_pd(d0 + f0 + 2 * kLaneChunk, hi2);
+          _mm_storeh_pd(d0 + f0 + 3 * kLaneChunk, hi2);
+        }
+      }
+      low += static_cast<size_t>(w) * (kRun / 8);
+    }
+  }
+  __m128i l4 = _mm_min_epi32(_mm256_castsi256_si128(l), _mm256_extracti128_si256(l, 1));
+  __m128i h4 = _mm_max_epi32(_mm256_castsi256_si128(h), _mm256_extracti128_si256(h, 1));
+  l4 = _mm_min_epi32(l4, _mm_shuffle_epi32(l4, 0x4E));
+  l4 = _mm_min_epi32(l4, _mm_shuffle_epi32(l4, 0xB1));
+  h4 = _mm_max_epi32(h4, _mm_shuffle_epi32(h4, 0x4E));
+  h4 = _mm_max_epi32(h4, _mm_shuffle_epi32(h4, 0xB1));
+  if (_mm_cvtsi128_si32(l4) < static_cast<int32_t>(codecSampleMin(bitDepth)) ||
+      _mm_cvtsi128_si32(h4) > static_cast<int32_t>(codecSampleMax(bitDepth)))
+    return CodecError::CodecFailed;
+  return CodecError::None;
+}
+#endif
+
 // ----------------------------------------------------------------- decoder
 
 struct Channel {
@@ -1414,6 +1713,22 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
   const uint8_t* const e = data + end;
   if (p >= e) return CodecError::Truncated;
   const int modeByte = *p++;
+  if ((modeByte & kLanesMode) != 0) {
+    LanesBlock lanes;
+    const CodecError why = parseLanes(p, e, n, modeByte, channels, lanes);
+    if (why != CodecError::None) return why;
+    // 16-bit counts wanted: decoded as 32 bits first, then stored.
+    int32_t* counts = narrow != nullptr && !wide ? scratch.cycle.data() : out;
+    unsigned char* floats = narrow != nullptr && wide ? narrow : nullptr;
+    CodecError lanesWhy;
+    if constexpr (kFusedPacked<K>)
+      lanesWhy = decodeLanesAvx2(lanes, n, bitDepth, counts, floats);
+    else
+      lanesWhy = decodeLanesPlain(lanes, n, bitDepth, counts, floats);
+    if (lanesWhy == CodecError::None && narrow != nullptr && !wide)
+      storeSplitRiceValues(counts, static_cast<size_t>(n) * 2, false, narrow);
+    return lanesWhy;
+  }
   const bool packed = (modeByte & kPackedMode) != 0;
   const bool aligned = (modeByte & kAlignedMode) != 0;
   const int mode = modeByte & 3;
@@ -1532,7 +1847,7 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
   int32_t* x0 = r1 + kGroup;
   int32_t* x1 = x0 + kGroup;
   int32_t* group = x1 + kGroup;  // narrow: one group's values, both channels
-  const size_t storeBytes = wide ? 3 : 2;
+  const size_t storeBytes = wide ? 4 : 2;
   int32_t lo = 0, hi = 0;
   // A group's residuals, with the cycle stage undone.
   auto residuals = [&](Channel& h, int32_t* r) -> const int32_t* {
@@ -1759,7 +2074,7 @@ uint64_t newSplitRiceSerial() {
 }
 
 namespace {
-constexpr const char* kLevelNames[] = {"ultra-light", "extra-light", "light", "medium", "high", "max"};
+constexpr const char* kLevelNames[] = {"ultra-light", "light", "medium", "high", "max"};
 }  // namespace
 
 const char* splitRiceLevelName(SplitRiceLevel level) {
@@ -1810,10 +2125,9 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
   const int signals = channels == 1 ? 1 : 4;
   const bool packed = level <= SplitRiceLevel::Light;
   const int packing = level == SplitRiceLevel::UltraLight   ? kUltra
-                      : level == SplitRiceLevel::ExtraLight ? kExtra
                       : packed                              ? kPacked
                                                             : kRice;
-  const bool aligned = packing == kUltra || packing == kExtra;
+  const bool aligned = packing == kUltra;
   const int topOrder = packing == kUltra ? kUltraOrder : packed ? kLightOrder : kEncodeOrder;
   // High: the pipe's period, once for the sample; every block tries the
   // cycle stage at it.
@@ -1851,6 +2165,13 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
         s2[i] = L - R;
         s3[i] = static_cast<int32_t>((static_cast<int64_t>(L) + R) >> 1);
       }
+    }
+    // Ultra light stereo: in lanes.
+    if (packing == kUltra && channels == 2) {
+      const int32_t* lanesSig[4] = {sig[0].data() + kBack, sig[1].data() + kBack, sig[2].data() + kBack,
+                                    sig[3].data() + kBack};
+      encodeLanesBlock(lanesSig, n, out.data);
+      continue;
     }
     const Candidate* chosen[4] = {};
     for (int s = 0; s < signals; ++s) {
@@ -1974,10 +2295,9 @@ bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, u
 namespace {
 void storeValuesPlain(const int32_t* v, size_t count, bool wide, unsigned char* out, size_t from) {
   if (wide) {
-    unsigned char* p = out + from * 3;
-    for (size_t i = from; i < count; ++i, p += 3) {
-      const auto x = static_cast<uint32_t>(v[i]);
-      std::memcpy(p, &x, 4);
+    for (size_t i = from; i < count; ++i) {
+      const auto x = static_cast<float>(v[i]);
+      std::memcpy(out + i * 4, &x, 4);
     }
   } else {
     auto* p = reinterpret_cast<int16_t*>(out);
@@ -1989,15 +2309,14 @@ void storeValuesPlain(const int32_t* v, size_t count, bool wide, unsigned char* 
 }
 
 #if defined(MP_SR_X86)
-// Four values to twelve bytes with one shuffle; eight to sixteen bytes with
+// Four values to floats with one conversion; eight to sixteen bytes with
 // one pack, which saturates nothing: every value fits 16 bits.
 MP_SSE41 void storeValuesVector(const int32_t* v, size_t count, bool wide, unsigned char* out) {
   size_t i = 0;
   if (wide) {
-    const __m128i pick = _mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1);
     for (; i + 4 <= count; i += 4)
-      _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i * 3),
-                       _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i)), pick));
+      _mm_storeu_ps(reinterpret_cast<float*>(out + i * 4),
+                    _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i))));
   } else {
     for (; i + 8 <= count; i += 8)
       _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i * 2),

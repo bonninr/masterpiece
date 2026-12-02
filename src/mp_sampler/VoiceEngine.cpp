@@ -1468,10 +1468,8 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
       disarmStream(index);
       return;
     }
-    if (v.buffer->wide())
-      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
-    else
-      renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
+    // Its windows hold floats, whatever the sample's width.
+    renderVoiceFrom<float, true>(v, index, out, numChannels, numFrames, scratch);
     publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;

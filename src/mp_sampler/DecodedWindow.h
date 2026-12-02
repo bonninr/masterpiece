@@ -1,8 +1,8 @@
 // Masterpiece -- a voice's decoded frames of a sample held coded (#447).
 //
 // A sample held split Rice coded is read through a window: a few thousand of
-// its frames, decoded, in the storage the voice reads for a sample held as
-// plain counts (16-bit, or 24-bit for anything wider). The voice's own code
+// its frames, decoded, as 32-bit floats of the counts: the voice reads them
+// with no unpacking and the decoder writes them with one conversion. The voice's own code
 // reads the window as it reads a sample held whole, counting frames from the
 // frame the window starts at.
 //
@@ -35,11 +35,11 @@ inline constexpr int64_t kWindowMargin = 32;
 // The most frames a window holds.
 inline constexpr int64_t kWindowFrames = kWindowMargin + kSplitRiceBlockFrames;
 // Zeroed frames after the last one held: the vector code reads 32 bits for a
-// 16- or 24-bit tap, so up to two bytes past it.
+// 16-bit tap, so up to two bytes past it.
 inline constexpr int64_t kWindowPad = 4;
-// What one window takes, at the widest: two channels of three bytes.
+// What one window takes, at the widest: two channels of four bytes.
 inline constexpr size_t kWindowBytes =
-    static_cast<size_t>(kWindowFrames + kWindowPad) * kSplitRiceMaxChannels * 3;
+    static_cast<size_t>(kWindowFrames + kWindowPad) * kSplitRiceMaxChannels * 4;
 
 struct DecodedWindow {
   const SplitRiceStream* stream = nullptr;  // the sample it holds frames of
@@ -47,7 +47,7 @@ struct DecodedWindow {
   int64_t start = 0;                        // the first frame held
   int64_t count = 0;                        // how many
   int64_t block = -1;                       // the block the frames end with
-  bool wide = false;                        // three bytes a value; two otherwise
+  bool wide = false;                        // a float a value; a 16-bit count otherwise
   unsigned char* data = nullptr;            // kWindowBytes, owned by the engine
 
   bool holds(const SplitRiceStream* s, int64_t first, int64_t last) const {
@@ -66,10 +66,9 @@ struct DecodedWindow {
   int32_t value(int64_t frame, int channel) const {
     const size_t i = static_cast<size_t>((frame - start) * stream->channels + channel);
     if (wide) {
-      const unsigned char* p = data + i * 3;
-      int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
-      if (v & 0x800000) v -= 0x1000000;
-      return v;
+      float f;
+      std::memcpy(&f, data + i * 4, 4);
+      return static_cast<int32_t>(f);
     }
     int16_t v;
     std::memcpy(&v, data + i * 2, 2);

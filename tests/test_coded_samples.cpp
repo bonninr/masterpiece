@@ -258,8 +258,7 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
-    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight,
-                             mp::SplitRiceLevel::ExtraLight})
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
         const std::string label = std::string(level == mp::SplitRiceLevel::Medium ? "" : mp::splitRiceLevelName(level)) +
@@ -611,8 +610,6 @@ public:
       const auto releaseLight = codedCopy(releasePlain, mp::SplitRiceLevel::Light);
       const auto attackUltra = codedCopy(attackPlain, mp::SplitRiceLevel::UltraLight);
       const auto releaseUltra = codedCopy(releasePlain, mp::SplitRiceLevel::UltraLight);
-      const auto attackExtra = codedCopy(attackPlain, mp::SplitRiceLevel::ExtraLight);
-      const auto releaseExtra = codedCopy(releasePlain, mp::SplitRiceLevel::ExtraLight);
       Playing a;
       a.attack = &attackPlain;
       a.release = &releasePlain;
@@ -630,14 +627,10 @@ public:
       Playing u = a;
       u.attack = &attackUltra;
       u.release = &releaseUltra;
-      Playing x = a;
-      x.attack = &attackExtra;
-      x.release = &releaseExtra;
       const Played plain = play(a, false, isa);
       const Played coded = play(b, true, isa);
       const Played light = play(c, true, isa);
       const Played ultra = play(u, true, isa);
-      const Played extra = play(x, true, isa);
       // The blocks of the coder each voice reads through, at its ratio.
       double through = 0.0;
       for (const double r : a.ratios)
@@ -648,11 +641,9 @@ public:
       std::printf("    %s, light: %.0f ms (%.2fx), %zu bytes against %zu coded and %zu plain\n", widthName(width),
                   light.seconds * 1e3, light.seconds / plain.seconds, attackLight.residentBytes(),
                   attackCoded.residentBytes(), attackPlain.residentBytes());
-      std::printf("    %s, ultra light: %.0f ms (%.2fx), %zu bytes; extra light: %.0f ms (%.2fx), %zu bytes\n",
-                  widthName(width), ultra.seconds * 1e3, ultra.seconds / plain.seconds, attackUltra.residentBytes(),
-                  extra.seconds * 1e3, extra.seconds / plain.seconds, attackExtra.residentBytes());
+      std::printf("    %s, ultra light: %.0f ms (%.2fx), %zu bytes\n", widthName(width), ultra.seconds * 1e3,
+                  ultra.seconds / plain.seconds, attackUltra.residentBytes());
       MP_CHECK(same(worstDifference(plain.out, ultra.out)), std::string(widthName(width)) + ": ultra light plays what plain plays");
-      MP_CHECK(same(worstDifference(plain.out, extra.out)), std::string(widthName(width)) + ": extra light plays what plain plays");
       MP_CHECK(coded.started == 256, std::string(widthName(width)) + ": every coded voice starts");
       MP_CHECK(same(worstDifference(plain.out, light.out)),
                std::string(widthName(width)) + ": light plays what plain plays");

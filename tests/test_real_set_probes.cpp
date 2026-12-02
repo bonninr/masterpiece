@@ -251,7 +251,7 @@ public:
     MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, plain), std::string("the set loads: ") + path);
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s""\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.renderSeconds);
-    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::ExtraLight, mp::SplitRiceLevel::Light,
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
                              mp::SplitRiceLevel::Medium}) {
       Result res;
       MP_CHECK(measure(true, level, res), "the set loads coded");

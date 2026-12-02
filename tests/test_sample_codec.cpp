@@ -513,7 +513,7 @@ public:
         std::uniform_int_distribution<int32_t> d(wide ? -8388608 : -32768, wide ? 8388607 : 32767);
         std::vector<int32_t> v(count);
         for (auto& x : v) x = d(rng);
-        const size_t bytes = count * (wide ? 3 : 2);
+        const size_t bytes = count * (wide ? 4 : 2);
         std::vector<unsigned char> plain(bytes + 16, 0xAA), fast(bytes + 16, 0xAA);
         mp::setSplitRiceVectorKernels(false);
         mp::storeSplitRiceValues(v.data(), count, wide, plain.data());
@@ -526,8 +526,9 @@ public:
         for (size_t i = 0; i < count && back; ++i) {
           int32_t x;
           if (wide) {
-            x = plain[3 * i] | (plain[3 * i + 1] << 8) | (plain[3 * i + 2] << 16);
-            if (x & 0x800000) x -= 0x1000000;
+            float f;
+            std::memcpy(&f, plain.data() + 4 * i, 4);
+            x = static_cast<int32_t>(f);
           } else {
             x = static_cast<int16_t>(plain[2 * i] | (plain[2 * i + 1] << 8));
           }
@@ -797,7 +798,7 @@ public:
                 100.0 * static_cast<double>(stream.bytes()) / (static_cast<double>(frames) * 6.0),
                 100.0 * static_cast<double>(light.bytes()) / (static_cast<double>(frames) * 6.0));
     // Coding speed per level: what an organ's load waits for.
-    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::ExtraLight, mp::SplitRiceLevel::Light,
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
                              mp::SplitRiceLevel::Medium}) {
       mp::SplitRiceStream s;
       const auto t0 = std::chrono::steady_clock::now();
@@ -834,15 +835,28 @@ public:
     std::printf("    light decode: %.0f M frames/s plain, %.0f M frames/s vector\n", lightPlain / 1e6,
                 lightFast / 1e6);
     MP_CHECK(lightPlain > 0.0 && lightFast > 0.0, "light decodes");
-    // Ultra light and extra light (#1343): whole and half bytes.
-    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::ExtraLight}) {
+    // Ultra light (#1343): whole and half bytes, stereo in lanes.
+    for (const auto level : {mp::SplitRiceLevel::UltraLight}) {
       mp::SplitRiceStream s;
       MP_CHECK(mp::encodeSplitRice(input.data(), frames, 2, 24, s, nullptr, level), "aligned encode");
       const double rate = rateOf(s, true);
       std::printf("    %s: %.1f %% of plain 24-bit, %.0f M frames/s\n", mp::splitRiceLevelName(level),
                   100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 6.0), rate / 1e6);
-      // Ultra light undoes one running sum; extra light up to two, as light.
       const bool ultra = level == mp::SplitRiceLevel::UltraLight;
+      {
+        // Straight into a voice's float storage, as the engine decodes a 24-bit sample.
+        std::vector<unsigned char> store(mp::kSplitRiceBlockFrames * 2 * 4 + 64);
+        const auto t0 = std::chrono::steady_clock::now();
+        int rounds = 0;
+        double seconds = 0.0;
+        do {
+          for (size_t b = 0; b < s.blockCount(); ++b) mp::decodeSplitRiceBlockInto(s, b, true, store.data(), scratch);
+          ++rounds;
+          seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        } while (seconds < 0.5);
+        std::printf("    %s into float storage: %.0f M frames/s\n", mp::splitRiceLevelName(level),
+                    static_cast<double>(rounds) * static_cast<double>(frames) / seconds / 1e6);
+      }
       MP_CHECK(rate > (ultra ? lightFast : 0.85 * lightFast),
                std::string(mp::splitRiceLevelName(level)) + (ultra ? " decodes faster than light" : " decodes as fast as light"));
     }
@@ -870,7 +884,7 @@ static SplitRiceHighTest g_splitRiceHigh;
 static SplitRiceMaxTest g_splitRiceMax;
 static SplitRiceRatioTest g_splitRiceRatio;
 static SplitRiceSpeedTest g_splitRiceSpeed;
-// Ultra light and extra light (#1343): every block back exact, at 16 and 24
+// Ultra light (#1343): every block back exact, at 16 and 24
 // bits, one and two channels, a short last block, and full-scale noise
 // whose differences need the 32-bit width; a width code past the last is
 // refused.
@@ -879,7 +893,7 @@ public:
   SplitRiceAlignedTest() : mp::test::Test("functional.codec.split-rice-aligned", Category::Functional) {}
   void run() override {
     std::mt19937 rng(5u);
-    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::ExtraLight})
+    for (const auto level : {mp::SplitRiceLevel::UltraLight})
       for (const int width : {16, 24})
         for (const int channels : {1, 2})
           for (const bool noise : {false, true}) {

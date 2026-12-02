@@ -17,9 +17,7 @@ bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t
                    static_cast<size_t>(s.channels);
   const size_t first = static_cast<size_t>(at) * static_cast<size_t>(s.channels);
   const size_t pad = static_cast<size_t>(kWindowPad) * static_cast<size_t>(s.channels);
-  // A wide store writes a few bytes past the last value; the zeroed pad
-  // after it writes over them.
-  const size_t bytes = w.wide ? 3 : 2;
+  const size_t bytes = w.wide ? 4 : 2;
   // A block one of the scratch's blocks holds is stored from there; any
   // other is decoded straight into the window.
   const int32_t* v = nullptr;
@@ -59,7 +57,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     // Anywhere else: the block the first frame is in.
     w.stream = &s;
     w.serial = s.serial;
-    w.wide = s.bitDepth > 16;
+    w.wide = true;  // floats, whatever the sample's width
     const int64_t b = first / kBlock;
     if (!putBlock(w, s, b, 0, sc)) {
       w.clear();
@@ -71,7 +69,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     if (last < w.start + w.count) return true;
     // The frames run on into the next block: moved on below.
   }
-  const size_t bytes = static_cast<size_t>(s.channels) * (w.wide ? 3 : 2);
+  const size_t bytes = static_cast<size_t>(s.channels) * (w.wide ? 4 : 2);
   const int64_t keep = std::min(kWindowMargin, w.count);
   std::memmove(w.data, w.data + static_cast<size_t>(w.count - keep) * bytes,
                static_cast<size_t>(keep) * bytes);

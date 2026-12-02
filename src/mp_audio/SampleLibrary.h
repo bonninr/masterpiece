@@ -64,14 +64,13 @@ struct SampleLoadReport {
 
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
-// levels, 2 light, 3 high, 4 max, 5 ultra light, 6 extra light (#1343).
+// levels, 2 light, 3 high, 4 max, 5 ultra light (#1343).
 inline int compressSetting(SplitRiceLevel level) {
   switch (level) {
     case SplitRiceLevel::Light: return 2;
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
     case SplitRiceLevel::UltraLight: return 5;
-    case SplitRiceLevel::ExtraLight: return 6;
     default: return 1;
   }
 }
@@ -81,14 +80,14 @@ enum class CompressPreset { Light, Medium, Maximum };
 inline SplitRiceLevel presetLevel(CompressPreset p) {
   switch (p) {
     case CompressPreset::Light: return SplitRiceLevel::UltraLight;
-    case CompressPreset::Medium: return SplitRiceLevel::ExtraLight;
+    case CompressPreset::Medium: return SplitRiceLevel::Light;
     default: return SplitRiceLevel::Medium;
   }
 }
 inline CompressPreset compressPreset(SplitRiceLevel level) {
   switch (level) {
     case SplitRiceLevel::UltraLight: return CompressPreset::Light;
-    case SplitRiceLevel::ExtraLight: return CompressPreset::Medium;
+    case SplitRiceLevel::Light: return CompressPreset::Medium;
     default: return CompressPreset::Maximum;
   }
 }
@@ -97,7 +96,7 @@ inline CompressPreset compressPreset(SplitRiceLevel level) {
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
     case 5: return presetLevel(CompressPreset::Light);
-    case 6: return presetLevel(CompressPreset::Medium);
+    case 2: return presetLevel(CompressPreset::Medium);
     default: return presetLevel(CompressPreset::Maximum);
   }
 }
