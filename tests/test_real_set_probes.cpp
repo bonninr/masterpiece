@@ -10,6 +10,7 @@
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -198,6 +199,71 @@ public:
   }
 };
 static RealSetCrescendoProbe g_realSetCrescendo;
+
+// Lossless compression on a real set (#1343): each level's memory, load
+// time and render time against plain, and the render the same to the bit.
+// Every playable stop drawn, a chord of eight keys held on the first
+// manual for 2,000 blocks of 256 frames.
+class RealSetCompressionProbe final : public mp::test::Test {
+public:
+  RealSetCompressionProbe() : Test("probe.real-set.compression", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    struct Result {
+      double loadSeconds = 0, renderSeconds = 0;
+      int64_t bytes = 0;
+      std::vector<float> out;
+    };
+    const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res) {
+      Rig r;
+      r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      r.proc.setCodeSamples(coded);
+      r.proc.setCodeLevel(level);
+      const auto t0 = std::chrono::steady_clock::now();
+      if (!r.load(path)) return false;
+      res.loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      res.bytes = r.proc.sampleLibrary().residentBytes();
+      for (const auto& s : r.proc.stopList()) r.proc.setStopEngaged(s.stopId, s.playable && !s.control);
+      mp::Id first = 0;
+      for (const auto& [id, kb] : r.proc.organModel().keyboards) {
+        (void)kb;
+        if (first == 0 || id < first) first = id;
+      }
+      r.proc.clearChannelAssignments();
+      r.proc.setKeyboardForChannel(1, first);
+      r.blocks(40);
+      juce::MidiBuffer down;
+      for (const int note : {36, 43, 48, 55, 60, 64, 67, 72}) down.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
+      double seconds = 0;
+      res.out.clear();
+      for (int b = 0; b < 2000; ++b) {
+        const auto s0 = std::chrono::steady_clock::now();
+        r.block(b == 0 ? down : juce::MidiBuffer{});
+        seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
+        if (b % 50 == 0)
+          for (int c = 0; c < 2; ++c) res.out.push_back(r.buf.getSample(c, 100));
+      }
+      res.renderSeconds = seconds;
+      return true;
+    };
+    Result plain;
+    MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, plain), std::string("the set loads: ") + path);
+    std::printf("  plain: %.0f MB, load %.1f s, render %.3f s""\n",
+                static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.renderSeconds);
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::ExtraLight, mp::SplitRiceLevel::Light,
+                             mp::SplitRiceLevel::Medium}) {
+      Result res;
+      MP_CHECK(measure(true, level, res), "the set loads coded");
+      std::printf("  %s: %.0f MB (%.2fx smaller), load %.1f s, render %.3f s (%.2fx plain)""\n",
+                  mp::splitRiceLevelName(level), static_cast<double>(res.bytes) / 1e6,
+                  static_cast<double>(plain.bytes) / static_cast<double>(std::max<int64_t>(res.bytes, 1)),
+                  res.loadSeconds, res.renderSeconds, res.renderSeconds / plain.renderSeconds);
+      MP_CHECK(res.out == plain.out, std::string(mp::splitRiceLevelName(level)) + ": renders what plain renders");
+    }
+  }
+};
+static RealSetCompressionProbe g_realSetCompression;
 
 }  // namespace
 

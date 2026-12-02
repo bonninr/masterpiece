@@ -75,14 +75,30 @@ inline int compressSetting(SplitRiceLevel level) {
     default: return 1;
   }
 }
+// The three presets the player chooses from (#1343): light about 1.5x at
+// almost no processor cost, medium about 2x, maximum about 3x.
+enum class CompressPreset { Light, Medium, Maximum };
+inline SplitRiceLevel presetLevel(CompressPreset p) {
+  switch (p) {
+    case CompressPreset::Light: return SplitRiceLevel::UltraLight;
+    case CompressPreset::Medium: return SplitRiceLevel::ExtraLight;
+    default: return SplitRiceLevel::Medium;
+  }
+}
+inline CompressPreset compressPreset(SplitRiceLevel level) {
+  switch (level) {
+    case SplitRiceLevel::UltraLight: return CompressPreset::Light;
+    case SplitRiceLevel::ExtraLight: return CompressPreset::Medium;
+    default: return CompressPreset::Maximum;
+  }
+}
+// A settings file's number to a level: one of the presets', the levels of
+// before the presets to the preset nearest them.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
-    case 2: return SplitRiceLevel::Light;
-    case 3: return SplitRiceLevel::High;
-    case 4: return SplitRiceLevel::Max;
-    case 5: return SplitRiceLevel::UltraLight;
-    case 6: return SplitRiceLevel::ExtraLight;
-    default: return SplitRiceLevel::Medium;
+    case 5: return presetLevel(CompressPreset::Light);
+    case 6: return presetLevel(CompressPreset::Medium);
+    default: return presetLevel(CompressPreset::Maximum);
   }
 }
 

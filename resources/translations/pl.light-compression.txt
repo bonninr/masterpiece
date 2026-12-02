@@ -1,5 +1,4 @@
 "Light compression" = "Lekka kompresja"
 "Medium compression" = "Średnia kompresja"
-"High compression" = "Wysoka kompresja"
 "Maximum compression" = "Maksymalna kompresja"
-"Light compression takes the least processor time per voice. Medium compression holds the samples in about a third of their memory. High and Maximum compression hold 16-bit samples in less memory for more processor time. Changes apply at the next load." = "Lekka kompresja zajmuje najmniej czasu procesora na głos. Średnia kompresja trzyma sample w około jednej trzeciej ich pamięci. Wysoka i maksymalna kompresja trzymają sample 16-bitowe w mniejszej pamięci kosztem większego czasu procesora. Zmiany obowiązują od następnego wczytania."
+"Light compression holds the samples in about two thirds of their memory at almost no processor cost. Medium compression holds them in about half. Maximum compression holds them in about a third, for more processor time per voice. Changes apply at the next load." = "Lekka kompresja trzyma sample w około dwóch trzecich ich pamięci, prawie bez kosztu procesora. Średnia kompresja trzyma je w około połowie. Maksymalna kompresja trzyma je w około jednej trzeciej, kosztem większego czasu procesora na głos. Zmiany obowiązują od następnego wczytania."

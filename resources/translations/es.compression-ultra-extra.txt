@@ -1,2 +1,0 @@
-"Ultra light compression" = "Compresión ultraligera"
-"Extra light compression" = "Compresión extraligera"

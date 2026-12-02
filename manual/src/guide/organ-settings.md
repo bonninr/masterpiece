@@ -85,7 +85,7 @@ Shown in **Advanced**.
 | Stream box (beside the tick) | How much of each release stays in memory when streaming is on. A larger share gives a slow disk longer to catch up. Greyed out while streaming is off. | **Hold the first second** | **Hold the first second**, **Hold 25% of each release**, **Hold 50% of each release**, **Hold 75% of each release** | Next load |
 | **Load in mono (halves memory, gives up the stereo image)** | Folds each stereo sample to one channel. | Off | On, off | Next load |
 | **Lossless compression in memory** | Holds 16- and 24-bit samples in a lossless compressed form and decodes them as they play. The sound is identical; memory use is lower. Greyed for **20-bit** and **32-bit float**. | Off | On, off | Next load |
-| Compression box (beside the tick) | How hard the samples are compressed. **Ultra light compression** takes the least processor time per voice, for about two thirds of the memory; **Extra light compression** about half; **Light compression** a little more processor time than ultra light; **Medium compression** holds the samples in about a third of their memory; **High compression** and **Maximum compression** hold 16-bit samples in less memory for more processor time, and code a 24-bit sample at medium. | **Medium compression** | **Ultra light compression**, **Extra light compression**, **Light compression**, **Medium compression**, **High compression**, **Maximum compression** | Next load |
+| Compression box (beside the tick) | How hard the samples are compressed. **Light compression**: about two thirds of their memory, at almost no processor cost. **Medium compression**: about half. **Maximum compression**: about a third, for more processor time per voice. | **Maximum compression** | **Light compression**, **Medium compression**, **Maximum compression** | Next load |
 | **Sample rate** | Converts samples to this rate while loading. A 96 kHz set on a 48 kHz device is held at twice the size it needs otherwise. Only the two lower rates are offered. | **As recorded** | **As recorded**, **48 kHz**, **44.1 kHz** | Next load |
 | **Notes loaded** | How many notes of a rank are loaded. A note that is not loaded plays the samples of its nearest loaded neighbour, retuned to its own pitch. **Half, by the sides of the organ** keeps C and C#, E and F, G# and A; each other note plays its neighbour a whole tone away, which stands on the same side of the chest, so the stereo image stays. A noise, a percussive rank, a rank recorded with a tremulant and a rank of fewer than eight pipes keep every note. | **All** | **All**, **Every second note**, **Every third note**, **Half, by the sides of the organ** | Next load |
 
@@ -367,7 +367,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 |---|---|---|
 | `storage` | `16`, `20`, `24` or `32` (32 is float) | **Resident format** |
 | `mono` | `1` or `0` | **Load in mono** |
-| `compress` | `0` off; `1` medium, `2` light, `3` high, `4` maximum, `5` ultra light, `6` extra light | **Lossless compression in memory** and its box |
+| `compress` | `0` off; `5` light, `6` medium, `1` maximum; `2`, `3` and `4`, from before 0.11, load as maximum | **Lossless compression in memory** and its box |
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
 | `releasecutoff` | dB, `0` for never | **Release tails end below** |

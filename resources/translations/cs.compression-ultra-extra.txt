@@ -1,2 +1,0 @@
-"Ultra light compression" = "Ultralehká komprese"
-"Extra light compression" = "Velmi lehká komprese"
