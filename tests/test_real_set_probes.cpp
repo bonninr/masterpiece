@@ -264,6 +264,11 @@ public:
         }
         if (pass == 0) res.firstSeconds = seconds;
         res.renderSeconds = std::min(res.renderSeconds, seconds);
+        const auto& cache = r.proc.voiceEngine().blockCache();
+        if (coded)
+          std::printf("    pass %d: %.3f s, cache of %zu blocks: %llu hits, %llu decoded\n", pass + 1, seconds,
+                      cache.blockCount(), static_cast<unsigned long long>(cache.hits()),
+                      static_cast<unsigned long long>(cache.fills()));
       }
       return true;
     };

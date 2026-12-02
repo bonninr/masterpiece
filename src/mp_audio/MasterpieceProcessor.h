@@ -3059,6 +3059,9 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   ContinuousControlBank controls_;
   VoiceEngine voices_;
+public:
+  const VoiceEngine& voiceEngine() const { return voices_; }
+private:
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
   std::vector<Id> preloadRanks_;

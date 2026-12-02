@@ -1187,8 +1187,9 @@ private:
   // (#1343). Made with the windows.
   DecodedBlockCache blockCache_;
 public:
-  // The room the shared decoded blocks take when samples are held coded.
-  static constexpr size_t kBlockCacheBytes = size_t{256} << 20;
+  // The room the shared decoded blocks take when samples are held coded:
+  // 256 MB, or MP_BLOCK_CACHE_MB for the benchmarks.
+  static size_t blockCacheBytes();
   const DecodedBlockCache& blockCache() const { return blockCache_; }
 private:
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;

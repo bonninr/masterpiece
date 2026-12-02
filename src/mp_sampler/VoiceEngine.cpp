@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
@@ -218,7 +219,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
     windows_.assign(voices_.size() * 2, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
       windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
-    blockCache_.reset(kBlockCacheBytes);
+    blockCache_.reset(blockCacheBytes());
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
   }
@@ -230,6 +231,13 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
   startStreamer();
+}
+
+size_t VoiceEngine::blockCacheBytes() {
+  size_t mb = 256;
+  if (const char* e = std::getenv("MP_BLOCK_CACHE_MB"); e != nullptr && *e != '\0')
+    mb = static_cast<size_t>(std::strtoull(e, nullptr, 10));
+  return mb << 20;
 }
 
 void VoiceEngine::makeDecodeScratch(size_t threads) {
