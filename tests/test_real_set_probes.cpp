@@ -51,6 +51,9 @@ struct Rig {
     for (int i = 0; i < n; ++i) block();
   }
   bool load(const char* path) {
+    // The rate as a host sets it: timed linkages (swell inertia, tremulant
+    // crossfades) only move with time when the processor knows its rate.
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
     if (!proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false).ok) return false;
     blocks(1200);  // the blower and the start-up chains, 6 s
@@ -529,18 +532,123 @@ public:
                     sw.name.c_str(), sw.clickable ? 1 : 0, sw.accessibleForInput ? 1 : 0,
                     r.proc.switchEngaged(id) ? 1 : 0);
       }
+    // The switches the linkages into those controls wait on.
+    std::set<mp::Id> conditions;
+    for (const auto& l : m.controlLinkages)
+      if (controls.count(l.destControlId) != 0 && l.conditionSwitchId != 0) conditions.insert(l.conditionSwitchId);
     const auto readings = [&] {
       std::string s;
       int shown = 0;
       for (const mp::Id c : controls)
         if (++shown <= 12) s += " " + std::to_string(c) + "=" + std::to_string(r.proc.continuousControlValue(c));
       for (const mp::Id w : altSwitches) s += " sw" + std::to_string(w) + "=" + (r.proc.switchEngaged(w) ? "on" : "off");
+      for (const mp::Id w : conditions) s += " cond" + std::to_string(w) + "=" + (r.proc.switchEngaged(w) ? "on" : "off");
       return s;
     };
+    // Each stop that plays a tremmed rank: all its ranks, and the level each
+    // one's layer reads, with the tremulant off and drawn.
+    std::vector<mp::Id> tremStops;
+    for (const auto& [stopId, stop] : m.stops)
+      for (const auto& e : stop.ranks) {
+        const auto rk = m.ranks.find(e.rankId);
+        if (rk == m.ranks.end() || rk->second.pipes.empty()) continue;
+        bool t = false;
+        for (const auto& l : rk->second.pipes.front().layers) t = t || tremmed(l);
+        if (t) {
+          tremStops.push_back(stopId);
+          break;
+        }
+      }
+    std::printf("  %zu stops play a tremmed rank\n", tremStops.size());
+    const auto levels = [&](mp::Id stopId) {
+      std::string s;
+      for (const auto& e : m.stops.at(stopId).ranks) {
+        const auto rk = m.ranks.find(e.rankId);
+        if (rk == m.ranks.end() || rk->second.pipes.empty() || rk->second.pipes.front().layers.empty()) continue;
+        const mp::Id c = rk->second.pipes.front().layers.front().ampScalingControlId;
+        s += "\n      " + rk->second.name + ": level " + std::to_string(c) + "=" +
+             std::to_string(c != 0 ? r.proc.continuousControlValue(c) : -1);
+      }
+      return s;
+    };
+    const mp::Id playKnob = knobs.empty() ? 0 : knobs.front();
+    for (size_t i = 0; i < tremStops.size() && i < 3; ++i) {
+      for (const mp::Id k : knobs) r.proc.setSwitchEngaged(k, false);
+      r.blocks(400);
+      std::printf("    stop \"%s\", tremulant off:%s\n", m.stops.at(tremStops[i]).name.c_str(),
+                  levels(tremStops[i]).c_str());
+      if (playKnob != 0) r.proc.setSwitchEngaged(playKnob, true);
+      r.blocks(400);
+      std::printf("    tremulant drawn:%s\n", levels(tremStops[i]).c_str());
+    }
+    // Played through pallets: each stop whose name a tremmed rank carries,
+    // drawn alone, a key held on every keyboard, the ranks whose pallets open
+    // with the tremulant off and drawn.
+    const auto openRanks = [&] {
+      std::set<std::string> out;
+      for (const auto& [kid, kb] : m.keyboards) {
+        (void)kb;
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, kid);
+        r.blocks(5);
+        juce::MidiBuffer down;
+        down.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        r.block(down);
+        r.blocks(20);
+        for (const auto& [rankId, rank] : m.ranks) {
+          (void)rankId;
+          if (rank.isNoise || rank.noiseEffect) continue;
+          for (const auto& p : rank.pipes)
+            if (p.palletSwitchId != 0 && r.proc.switchEngaged(p.palletSwitchId)) {
+              const mp::Id c = p.layers.empty() ? 0 : p.layers.front().ampScalingControlId;
+              out.insert(rank.name + ", level " + std::to_string(c) + "=" +
+                         std::to_string(c != 0 ? r.proc.continuousControlValue(c) : -1));
+              break;
+            }
+        }
+        out.insert("(tone voices sounding: " + std::to_string(r.proc.soundingTonePipes()) + ")");
+        juce::MidiBuffer up;
+        up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        r.block(up);
+        r.blocks(20);
+      }
+      return out;
+    };
+    const auto registered = registrationStops(r.proc);
+    int checked = 0;
+    for (const auto& s : r.proc.stopList()) {
+      if (checked >= 2 || registered.count(s.stopId) == 0) continue;
+      bool hasTremmed = false;
+      for (const auto& [rankId, rank] : m.ranks)
+        if (rank.name.find(s.name.substr(s.name.find_first_not_of(' '))) != std::string::npos &&
+            lower(rank.name).find("tremmed") != std::string::npos)
+          hasTremmed = true;
+      if (!hasTremmed) continue;
+      ++checked;
+      for (const auto& o : r.proc.stopList())
+        if (registered.count(o.stopId) != 0) r.proc.setStopEngaged(o.stopId, false);
+      for (const mp::Id k : knobs) r.proc.setSwitchEngaged(k, false);
+      r.proc.setStopEngaged(s.stopId, true);
+      r.blocks(400);
+      std::string offRanks, onRanks;
+      for (const auto& n : openRanks()) offRanks += "\n      " + n;
+      if (playKnob != 0) r.proc.setSwitchEngaged(playKnob, true);
+      r.blocks(400);
+      for (const auto& n : openRanks()) onRanks += "\n      " + n;
+      std::printf("    \"%s\" drawn, tremulant off, pallets open:%s\n    tremulant drawn, pallets open:%s\n",
+                  s.name.c_str(), offRanks.c_str(), onRanks.c_str());
+      r.proc.setStopEngaged(s.stopId, false);
+    }
     for (const mp::Id k : knobs) r.proc.setSwitchEngaged(k, false);
     r.blocks(200);
     const std::string off = readings();
     std::printf("  every tremulant off:%s\n", off.c_str());
+    const auto values = [&] {
+      std::vector<int> v;
+      for (const mp::Id c : controls) v.push_back(r.proc.continuousControlValue(c));
+      return v;
+    };
+    const std::vector<int> offValues = values();
     bool moved = false;
     for (const mp::Id k : knobs) {
       const auto& sw = m.switches.at(k);
@@ -549,7 +657,7 @@ public:
       r.blocks(200);
       const std::string on = readings();
       std::printf("  \"%s\" drawn:%s\n", sw.name.c_str(), on.c_str());
-      moved = moved || on != off;
+      moved = moved || values() != offValues;
       r.proc.setSwitchEngaged(k, false);
       r.blocks(200);
     }

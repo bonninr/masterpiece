@@ -190,6 +190,46 @@ public:
 };
 InertiaLinkageTest g_inertia;
 
+// Sherborne's tremmed ranks (#1297): a level follows its slider through an
+// inertia linkage while the tremulant's switch is on, and goes to 0 through
+// another while it is off. Drawing the tremulant brings the level up.
+class InertiaOnConditionTest final : public mp::test::Test {
+public:
+  InertiaOnConditionTest() : Test("functional.control.inertia-on-condition", Category::Functional) {}
+  void run() override {
+    mp::OrganModel m;
+    m.continuousControls[3] = control(3, 127);  // "Swell M" slider
+    m.continuousControls[30] = control(30, 0);  // "Swell M T", the tremmed ranks' level
+    auto on = wire(3, 30), off = wire(3, 30);
+    on.conditionSwitchId = off.conditionSwitchId = 5;  // "StopNode_2213", the tremulant's
+    on.conditionWhenEngaged = true;
+    off.conditionWhenEngaged = false;
+    off.coefficient = 0.0;
+    on.linkType = off.linkType = 3;
+    on.inertiaAccel = off.inertiaAccel = 24.0;
+    on.inertiaDamping = off.inertiaDamping = 8.0;
+    m.controlLinkages = {on, off};
+    mp::ContinuousControlBank bank;
+    bank.reset(m);
+    std::unordered_set<mp::Id> sw;
+    bank.propagate(0, &sw);
+    MP_CHECK(bank.value(30) == 0, "tremulant off at load: the tremmed level at 0");
+    bank.setTimed(true);
+    ::run(bank, 0.5, &sw);
+    sw.insert(5);
+    bank.propagate(0, &sw);
+    ::run(bank, 3.0, &sw);
+    MP_CHECK(bank.value(30) == 127, "tremulant drawn: the tremmed level follows its slider to 127, at " +
+                                        std::to_string(bank.value(30)));
+    sw.erase(5);
+    bank.propagate(0, &sw);
+    ::run(bank, 3.0, &sw);
+    MP_CHECK(bank.value(30) == 0, "tremulant put in: the tremmed level back to 0, at " +
+                                      std::to_string(bank.value(30)));
+  }
+};
+InertiaOnConditionTest g_inertiaOnCondition;
+
 // While only timed linkages move, the bank carries just the controls they moved
 // (#811). It must land where a full pass would, block for block: on each block
 // where it did so, a twin bank changes an unconnected control first, which
