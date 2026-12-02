@@ -361,7 +361,8 @@ uint64_t VoiceEngine::blocksDecoded() const {
   uint64_t n = 0;
   for (const auto& s : decodeScratch_)
     if (s != nullptr) n += s->decodes.load(std::memory_order_relaxed);
-  return n;
+  // And what the streamer thread decoded ahead of the voices.
+  return n + aheadScratch_.decodes.load(std::memory_order_relaxed);
 }
 
 void VoiceEngine::setStreamSeconds(double seconds) {
@@ -775,6 +776,13 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.gain = start.gain;
   v.releaseGain = 1.0f;
   v.layer = start.layer;
+  // The releases the note may end on, decoded ahead (#1343): a release
+  // starts at its first block, tens of milliseconds after the strike at the
+  // soonest, and the streamer thread has them ready by then.
+  if (start.layer != nullptr && provider_ && blockCache_.active())
+    for (const auto& r : start.layer->releases)
+      if (const SampleBuffer* rb = provider_(r.sample.sampleId); rb != nullptr && rb->coded != nullptr)
+        blockCache_.want(*rb->coded, 0);
   v.pipeBassDb = start.pipeBassDb;
   v.pipeBrightDb = start.pipeBrightDb;
   // The pitch the pipe sounds: its recording's, else its key's at its rank's
@@ -1783,6 +1791,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         DecodedWindow& w = wins[v.window];
         if (!w.holds(coded, first, last) && !holdFrames(w, *coded, first, last, *scratch))
           return false;
+        // At the loop's last block, its first one decoded ahead for the wrap.
+        constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+        if (scratch->cache != nullptr && v.phase != VoicePhase::Release && v.loops() &&
+            wins[v.window].block == (v.loopEnd - 1) / kBlockFrames)
+          scratch->cache->want(*coded, v.loopStart / kBlockFrames);
       }
       const DecodedWindow& w = wins[v.window];
       frames = reinterpret_cast<const T*>(w.data);

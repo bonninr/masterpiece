@@ -133,7 +133,8 @@ private:
     uint64_t serial = 0;
     int64_t block = -1;
   };
-  static constexpr size_t kWants = 512;
+  // A full organ's chord asks for every release of every pipe it strikes.
+  static constexpr size_t kWants = 4096;
   Want wants_[kWants];
   std::atomic<size_t> wantHead_{0};  // written under the lock
   size_t wantTail_ = 0;              // the decoding thread's

@@ -878,7 +878,8 @@ public:
   // counted as a sample not resident.
   void setCodedWindows(bool on) { codedWindows_ = on; }
   bool codedWindows() const { return codedWindows_; }
-  // Blocks of coded samples decoded since prepare(), on every render thread.
+  // Blocks of coded samples decoded since prepare(), on every render thread
+  // and ahead of them on the streamer thread.
   uint64_t blocksDecoded() const;
   // What one voice of the pool holds in memory, with or without its ring and
   // its windows.
