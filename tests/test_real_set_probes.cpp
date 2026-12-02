@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -594,7 +595,19 @@ public:
         juce::MidiBuffer down;
         down.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
         r.block(down);
-        r.blocks(20);
+        // The sound itself: a set whose tremmed recordings are silenced
+        // goes quiet with the tremulant drawn only if the crossfade reaches
+        // the voices.
+        double energy = 0.0;
+        for (int b = 0; b < 20; ++b) {
+          r.block();
+          for (int ch = 0; ch < r.buf.getNumChannels(); ++ch)
+            for (int f = 0; f < r.buf.getNumSamples(); ++f) energy += double(r.buf.getSample(ch, f)) * r.buf.getSample(ch, f);
+        }
+        const double rms = std::sqrt(energy / (20.0 * r.buf.getNumChannels() * r.buf.getNumSamples()));
+        char heard[64];
+        std::snprintf(heard, sizeof heard, "(output %.1f dB)", rms > 0.0 ? 20.0 * std::log10(rms) : -999.0);
+        out.insert(heard);
         for (const auto& [rankId, rank] : m.ranks) {
           (void)rankId;
           if (rank.isNoise || rank.noiseEffect) continue;
