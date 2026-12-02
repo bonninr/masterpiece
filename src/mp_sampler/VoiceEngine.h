@@ -1176,6 +1176,8 @@ private:
   // Set when a voice starts streaming: the streamer's short wait ends for it,
   // and a voice armed while a pass runs gets a pass of its own straight after.
   std::atomic<bool> streamKick_{false};
+  // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
+  DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a

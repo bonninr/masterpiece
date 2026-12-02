@@ -214,6 +214,12 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   windowBytes_.clear();
   decodeScratch_.clear();
   blockCache_.reset(0, 0);
+  blockCache_.onWantArg = this;
+  blockCache_.onWant = [](void* self) {
+    auto* e = static_cast<VoiceEngine*>(self);
+    e->streamKick_.store(true, std::memory_order_release);
+    e->streamCv_.notify_one();
+  };
   if (codedWindows_) {
     windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
     windows_.assign(voices_.size() * 2, DecodedWindow{});
@@ -505,7 +511,7 @@ void VoiceEngine::streamerLoop() {
       // costs, and the resident head of a sample is far longer.
       if (streaming_.load(std::memory_order_acquire) == 0)
         streamCv_.wait_for(lock, std::chrono::milliseconds(50), [this] {
-          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0;
+          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0 || blockCache_.wanted();
         });
       // A pass that read something goes round again at once: there may be
       // more due. One that found every ring full enough waits a little, and
@@ -513,7 +519,7 @@ void VoiceEngine::streamerLoop() {
       // short has no ten milliseconds to give.
       else if (!worked)
         streamCv_.wait_for(lock, std::chrono::milliseconds(10), [this] {
-          return streamQuit_ || streamKick_.load(std::memory_order_acquire);
+          return streamQuit_ || streamKick_.load(std::memory_order_acquire) || blockCache_.wanted();
         });
       if (streamQuit_) return;
     }
@@ -521,6 +527,7 @@ void VoiceEngine::streamerLoop() {
     // for what plays. Every pass, streaming or not: an organ loaded whole
     // streams nothing, and its coded samples need the cache all the same.
     blockCache_.watch();
+    blockCache_.decodeAhead(aheadScratch_);
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);

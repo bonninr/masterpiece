@@ -56,6 +56,9 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
       CachedBlock* c = sc.cache->acquire(s, blocks[i], sc);
       if (c == nullptr) break;
       if (first >= c->start && last < c->start + c->count) {
+        // The next one decoded ahead, off this thread, when the window first
+        // moves into this block.
+        if (w.pinned != c) sc.cache->want(s, c->block + 1);
         DecodedBlockCache::release(w.pinned);
         w.pinned = c;
         w.data = c->data;

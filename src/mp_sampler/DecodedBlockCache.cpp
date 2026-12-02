@@ -16,6 +16,7 @@ constexpr size_t kGhosts = 1u << 15;
 
 void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   count_.store(0, std::memory_order_release);
+  wantTail_ = wantHead_.load(std::memory_order_acquire);
   chunks_.reset();
   chunks_made_ = 0;
   table_.clear();
@@ -106,6 +107,38 @@ CachedBlock* DecodedBlockCache::lookup(uint64_t serial, int64_t block) {
   b.pins.fetch_add(1, std::memory_order_acq_rel);
   b.used = true;
   return &b;
+}
+
+void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
+  if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return;
+  bool wake = false;
+  {
+    const Lock lock(lock_);
+    if (table_[find(s.serial, block)] >= 0) return;  // here, or being decoded
+    const size_t head = wantHead_.load(std::memory_order_relaxed);
+    // The decoding thread reads the tail without the lock: a stale tail
+    // only makes the queue look fuller.
+    if (head - wantTail_ >= kWants) return;
+    const Want& last = wants_[(head - 1) & (kWants - 1)];
+    if (head != wantTail_ && last.serial == s.serial && last.block == block) return;
+    wants_[head & (kWants - 1)] = {&s, s.serial, block};
+    wake = head == wantTail_;
+    wantHead_.store(head + 1, std::memory_order_release);
+  }
+  if (wake && onWant != nullptr) onWant(onWantArg);
+}
+
+size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
+  size_t done = 0;
+  const size_t head = wantHead_.load(std::memory_order_acquire);
+  while (wantTail_ != head) {
+    const Want w = wants_[wantTail_ & (kWants - 1)];
+    ++wantTail_;
+    if (w.stream == nullptr || w.stream->serial != w.serial) continue;
+    release(acquire(*w.stream, w.block, sc));
+    ++done;
+  }
+  return done;
 }
 
 CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {

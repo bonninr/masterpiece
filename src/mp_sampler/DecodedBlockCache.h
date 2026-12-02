@@ -74,6 +74,17 @@ public:
   uint64_t fills() const { return fills_.load(std::memory_order_relaxed); }
   uint64_t refaults() const { return refaults_.load(std::memory_order_relaxed); }
 
+  // Decoding ahead: a voice playing block b asks for b + 1, and the streamer
+  // thread decodes it before the voice gets there, so the audio thread finds
+  // it ready. Asked under the short lock; a full queue drops the request.
+  void want(const SplitRiceStream& s, int64_t block);
+  bool wanted() const { return wantHead_.load(std::memory_order_acquire) != wantTail_; }
+  // Off the audio thread: decodes what was asked; how many.
+  size_t decodeAhead(DecodeScratch& sc);
+  // Called when a request lands in an empty queue: wakes the decoding thread.
+  void (*onWant)(void*) = nullptr;
+  void* onWantArg = nullptr;
+
   // The size of one chunk: what the watchdog adds at a time.
   static constexpr size_t kChunkBytes = size_t{64} << 20;
 
@@ -114,6 +125,15 @@ private:
   std::vector<uint64_t> ghosts_;
   std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
   std::atomic<uint64_t> hits_{0}, fills_{0}, refaults_{0};
+  struct Want {
+    const SplitRiceStream* stream = nullptr;
+    uint64_t serial = 0;
+    int64_t block = -1;
+  };
+  static constexpr size_t kWants = 512;
+  Want wants_[kWants];
+  std::atomic<size_t> wantHead_{0};  // written under the lock
+  size_t wantTail_ = 0;              // the decoding thread's
   uint64_t lastFills_ = 0, lastRefaults_ = 0;
 };
 
