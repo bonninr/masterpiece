@@ -42,7 +42,20 @@ struct Rig {
   }
   bool load(const char* path) {
     proc.prepareToPlay(48000.0, 256);
-    last = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+    juce::File odf(juce::String::fromUTF8(path));
+    // A package as it ships: opened, and its first definition played from
+    // the archive.
+    if (odf.hasFileExtension(".rar")) {
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(odf, error);
+      if (definitions.isEmpty()) {
+        std::printf("    package did not open: %s\n", error.toRawUTF8());
+        return false;
+      }
+      odf = definitions[0];
+      std::printf("    package definition: %s\n", odf.getFileName().toRawUTF8());
+    }
+    last = proc.loadOrgan(odf, 0, false);
     if (!last.ok) return false;
     blocks(1200);  // the blower and the start-up chains, 6 s
     return true;
@@ -227,7 +240,14 @@ public:
     mp::SampleStorage plainStorage = mp::SampleStorage::Int24;
     const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res) {
       Rig r;
-      r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      // A run on packages keeps each setting's samples in a cache, so only
+      // the first load reads the archive.
+      if (const char* dir = std::getenv("MP_PROBE_CACHE_DIR"); dir != nullptr && *dir != 0) {
+        mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File(juce::String::fromUTF8(dir)));
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      } else {
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      }
       if (!coded) r.proc.setSampleStorage(plainStorage);
       r.proc.setCodeSamples(coded);
       r.proc.setCodeLevel(level);
