@@ -35,7 +35,7 @@
 include_guard(GLOBAL)
 
 include(FetchContent)
-set(MP_VEROVIO_TAG "version-6.3.0" CACHE STRING "Verovio git tag for FetchContent")
+set(MP_VEROVIO_TAG "version-6.4.1" CACHE STRING "Verovio git tag for FetchContent")
 FetchContent_Declare(
   verovio
   GIT_REPOSITORY https://github.com/rism-digital/verovio.git
