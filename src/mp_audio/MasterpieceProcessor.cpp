@@ -10062,10 +10062,14 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // that function exists for.
   // The fader belongs to the organ about to load, not the one just left.
   // Neither file below is guaranteed to mention "gain" — an organ that was
-  // never touched simply has no line for it — so without this the slider
-  // would sit wherever the previous organ left it instead of at unity.
-  if (auto* p = apvts_.getParameter("masterGain"))
-    p->setValueNotifyingHost(p->convertTo0to1(1.0f));
+  // never touched simply has no line for it. Such an organ starts at the
+  // volume in force, never above 0 dB (#1342): a player who turned down to
+  // -40 dB before opening an organ for the first time stays there, and one
+  // left boosted on the last organ does not start the next one louder.
+  if (auto* p = apvts_.getParameter("masterGain")) {
+    const float now = *apvts_.getRawParameterValue("masterGain");
+    p->setValueNotifyingHost(p->convertTo0to1(std::min(now, 1.0f)));
+  }
 
   loadGlobalDefaults();
   seedSampleLibraries();
