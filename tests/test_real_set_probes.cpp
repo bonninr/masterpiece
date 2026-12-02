@@ -277,6 +277,9 @@ public:
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
                 plain.out.size());
+    // Every level is measured before any is judged: one that differs from
+    // plain still leaves the others' figures.
+    std::string differs;
     for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
                              mp::SplitRiceLevel::Medium}) {
       Result res;
@@ -294,9 +297,10 @@ public:
                   static_cast<double>(plain.bytes) / static_cast<double>(std::max<int64_t>(res.bytes, 1)),
                   res.loadSeconds, res.firstSeconds, res.firstSeconds / plain.firstSeconds, res.renderSeconds,
                   res.renderSeconds / plain.renderSeconds, differ, res.out.size(), static_cast<double>(worst));
-      MP_CHECK(res.out.size() == plain.out.size() && differ == 0,
-               std::string(mp::splitRiceLevelName(level)) + ": renders what plain renders, to the bit");
+      if (res.out.size() != plain.out.size() || differ != 0)
+        differs += std::string(differs.empty() ? "" : ", ") + mp::splitRiceLevelName(level);
     }
+    MP_CHECK(differs.empty(), "every level renders what plain renders, to the bit; differ: " + differs);
   }
 };
 static RealSetCompressionProbe g_realSetCompression;
