@@ -120,6 +120,11 @@ public:
       const juce::File settings = proc.settingsFileFor(odf);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
       MP_CHECK(proc.switchEngaged(10001), "the hidden switch on from load");
+      {
+        bool listed = false;
+        for (const auto& e : proc.stopList()) listed = listed || e.stopId == 925;
+        MP_CHECK(!listed, "the stop on the hidden switch kept out of the stop list");
+      }
 
       proc.setSwitchEngaged(1116, true);
       MP_CHECK(!proc.switchEngaged(1216), "the call in: the wiring leaves the reeds' switch off");

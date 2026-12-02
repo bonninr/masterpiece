@@ -3046,6 +3046,9 @@ private:
   // Stop -> the drawn knob that stands for it, for sets whose Stop points at
   // a switch nothing draws and no linkage drives.
   std::unordered_map<Id, Id> stopKnob_;
+  // Stops on a switch the organ holds itself (Alessandria's "GO Tuba 8'"):
+  // out of the stop lists, so no player pushes them in.
+  std::unordered_set<Id> organsOwnStops_;
   // Registration stops that share one knob with others (Alessandria's
   // GrandOrgue twins: a rank and its tremmed copy, one sounding at a time):
   // stop -> the other stops on its knob. Filled with the player's elements.

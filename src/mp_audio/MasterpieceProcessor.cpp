@@ -10817,7 +10817,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
            !it->second.accessibleForInput && it->second.dispInstanceId == 0;
   };
   stopKnob_.clear();
+  organsOwnStops_.clear();
   for (const auto& [stopId, stop] : model_.stops) {
+    if (stop.controllingSwitchId != 0 && organsOwn(stop.controllingSwitchId)) organsOwnStops_.insert(stopId);
     if (stop.controllingSwitchId == 0 || organsOwn(stop.controllingSwitchId)) continue;
     const Id ps = playerSwitchFor(stop.controllingSwitchId);
     if (isKnob(ps)) continue;                 // the wiring already found one
@@ -11555,6 +11557,10 @@ std::vector<MasterpieceProcessor::StopEntry> MasterpieceProcessor::stopList() co
   std::vector<StopEntry> out;
   out.reserve(model_.stops.size());
   for (const auto& [id, stop] : model_.stops) {
+    // The organ's own setting: with its samples loaded, Alessandria's hidden
+    // "GO Tuba 8'" read as a stop, and pushed in from the list it silenced
+    // the Tuba on every keyboard.
+    if (organsOwnStops_.count(id) != 0) continue;
     StopEntry e;
     e.stopId = id;
     e.divisionId = stop.divisionId;
