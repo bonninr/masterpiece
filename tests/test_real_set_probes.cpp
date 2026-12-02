@@ -277,6 +277,18 @@ public:
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
                 plain.out.size());
+    // Plain again: a set that renders differently each time it loads
+    // differs from itself, and no level can match it.
+    if (std::getenv("MP_PROBE_PLAIN_TWICE") != nullptr) {
+      Result again;
+      MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, again), "the set loads again");
+      size_t differ = 0;
+      for (size_t i = 0; i < std::min(again.out.size(), plain.out.size()); ++i)
+        if (std::memcmp(&again.out[i], &plain.out[i], sizeof(float)) != 0) ++differ;
+      std::printf("  plain again: %.0f MB, %zu of %zu samples differ
+", static_cast<double>(again.bytes) / 1e6,
+                  differ, again.out.size());
+    }
     // Every level is measured before any is judged: one that differs from
     // plain still leaves the others' figures.
     std::string differs;
