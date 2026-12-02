@@ -317,6 +317,9 @@ public:
     std::string differs;
     for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
                              mp::SplitRiceLevel::Medium}) {
+      // The lane codec left out on request: the comparison with 0.10 is of
+      // the two codecs both have.
+      if (level == mp::SplitRiceLevel::UltraLight && std::getenv("MP_PROBE_NO_LANES") != nullptr) continue;
       Result res;
       MP_CHECK(measure(true, level, res), "the set loads coded");
       size_t differ = 0;
