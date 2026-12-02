@@ -1,0 +1,432 @@
+// Which way of sharing a block's voices among threads keeps the most voices
+// inside the block's deadline: fixed shares or dynamic chunks, how long the
+// threads look for work before they sleep, a lock or the atomics to sleep
+// on, real-time threads or not, on a quiet machine and on a busy one.
+//
+// Every option on its own row, with the block times that decide late blocks:
+// the median, the 99th percentile and the worst, as a share of the block's
+// period. Environment, all optional:
+//   MP_PAR_VOICES   voice counts, comma-separated (default 1000,3000)
+//   MP_PAR_THREADS  thread counts (default: every logical processor)
+//   MP_PAR_BUSES    bus counts: 1 renders every voice at once, more as a
+//                   console with enclosures does (default 1,8)
+//   MP_PAR_BLOCKS   blocks measured a run (default 200)
+//   MP_PAR_QUICK    1: the default tuning and dynamic chunks only
+//   MP_PAR_FULL     1: every chunk size with every other option
+//
+// Blocks come once a period, as a sound card's callbacks do, so the threads
+// sleep between them and are woken as in the player; each callback does
+// 150 us of its own work (MIDI, controls, wind) before the voices.
+
+#include "MpTest.h"
+
+#include "../src/mp_audio/RealtimeThread.h"
+#include "../src/mp_sampler/VoiceEngine.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+using mp::test::Category;
+
+namespace {
+
+using Clock = std::chrono::steady_clock;
+
+// Until `t`, sleeping most of the way as an audio driver's thread does, and
+// looking for the last 200 us.
+void waitUntil(Clock::time_point t) {
+  const auto sleepTo = t - std::chrono::microseconds(200);
+#ifdef _WIN32
+  static thread_local HANDLE timer =
+      CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+  const auto left = std::chrono::duration_cast<std::chrono::nanoseconds>(sleepTo - Clock::now()).count();
+  if (left > 0 && timer != nullptr) {
+    LARGE_INTEGER due;
+    due.QuadPart = -static_cast<LONGLONG>(left / 100);
+    if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(timer, INFINITE);
+  }
+#else
+  std::this_thread::sleep_until(sleepTo);
+#endif
+  while (Clock::now() < t) {
+  }
+}
+
+void busyFor(std::chrono::microseconds d) {
+  const auto until = Clock::now() + d;
+  while (Clock::now() < until) {
+  }
+}
+
+std::vector<int> listFromEnv(const char* name, std::vector<int> fallback) {
+  const char* v = std::getenv(name);
+  if (v == nullptr || *v == 0) return fallback;
+  std::vector<int> out;
+  for (const char* p = v; *p != 0;) {
+    out.push_back(std::atoi(p));
+    while (*p != 0 && *p != ',') ++p;
+    if (*p == ',') ++p;
+  }
+  return out;
+}
+
+// Many samples, each its own, together far larger than any cache: every tap
+// a miss, as in a full organ.
+struct Bank {
+  int sampleCount = 256;
+  int frameCount = 120000; // 2.5 s at 48 kHz
+  std::vector<mp::Pipe> pipes;
+  std::vector<mp::SampleBuffer> buffers;
+
+  // The default far larger than any cache; the functional tests take less.
+  explicit Bank(int samples = 256, int frames = 120000) : sampleCount(samples), frameCount(frames) {
+    buffers.reserve(sampleCount);
+    pipes.reserve(sampleCount);
+    for (int i = 0; i < sampleCount; ++i) {
+      mp::SampleBuffer b;
+      b.numChannels = 2;
+      b.sampleRate = 48000.0;
+      b.numFrames = frameCount;
+      b.frames.resize(static_cast<size_t>(frameCount) * 2);
+      const double hz = 110.0 + i * 3.7;
+      for (int f = 0; f < frameCount; ++f) {
+        const auto x = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * f / 48000.0));
+        b.frames[static_cast<size_t>(f) * 2] = x;
+        b.frames[static_cast<size_t>(f) * 2 + 1] = 0.9f * x;
+      }
+      b.loopStart = frameCount / 2;
+      b.loopEnd = frameCount;
+      buffers.push_back(std::move(b));
+
+      mp::Pipe pipe;
+      pipe.pipeId = static_cast<mp::Id>(1000 + i);
+      pipe.midiNote = 36 + (i % 61);
+      mp::PipeLayer layer;
+      layer.layerId = 1;
+      mp::AttackSample a;
+      a.id = 11;
+      a.sample.sampleId = static_cast<mp::Id>(i + 1);
+      layer.attacks.push_back(a);
+      pipe.layers.push_back(std::move(layer));
+      pipes.push_back(std::move(pipe));
+    }
+  }
+  mp::SampleProvider provider() {
+    return [this](mp::Id id) -> const mp::SampleBuffer* {
+      const auto i = static_cast<size_t>(id) - 1;
+      return i < buffers.size() ? &buffers[i] : nullptr;
+    };
+  }
+};
+
+struct Option {
+  std::string name;
+  mp::VoiceEngine::ParallelTuning tuning;
+  bool realtime = false;
+};
+
+struct Times {
+  double p50 = 0, p99 = 0, worst = 0; // share of the block's period
+  int late = 0;                       // blocks over the period
+};
+
+// Threads that keep every core they get busy, at normal priority: the rest
+// of a working computer, or a core the system gives the player less of.
+class Busy {
+public:
+  explicit Busy(int n) {
+    for (int i = 0; i < n; ++i)
+      threads_.emplace_back([this] {
+        volatile double x = 1.0;
+        while (!stop_.load(std::memory_order_relaxed)) x = x * 1.0000001 + 1e-9;
+      });
+  }
+  ~Busy() {
+    stop_.store(true);
+    for (auto& t : threads_) t.join();
+  }
+
+private:
+  std::atomic<bool> stop_{false};
+  std::vector<std::thread> threads_;
+};
+
+Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses, int blocks) {
+  constexpr int kBlock = 256;
+  constexpr double kRate = 48000.0;
+  const double period = kBlock / kRate;
+
+  mp::VoiceEngine eng;
+  eng.prepare(kRate, voices, 2, kBlock);
+  eng.setSampleProvider(bank.provider());
+  eng.setBusCount(buses);
+  eng.setParallelTuning(opt.tuning);
+  if (opt.realtime) eng.setWorkerHook([period] { mp::realtime::makeRealtime(period); });
+  if (threads > 1) eng.setRenderThreads(threads, 32);
+  if (opt.realtime) mp::realtime::makeRealtime(period);
+
+  for (int i = 0; i < voices; ++i) {
+    const auto s = static_cast<size_t>(i % bank.sampleCount);
+    mp::VoiceStart st;
+    st.pipe = &bank.pipes[s];
+    st.layer = &bank.pipes[s].layers[0];
+    st.ratio = 1.0 + 0.0007 * (i % 89);
+    st.gain = 0.001f;
+    st.busIndex = i % buses;
+    eng.startVoice(st, static_cast<uint64_t>(i + 1));
+  }
+
+  std::vector<float> planes(static_cast<size_t>(buses) * 2 * kBlock, 0.0f);
+  std::vector<float*> chans(static_cast<size_t>(buses) * 2);
+  for (size_t c = 0; c < chans.size(); ++c) chans[c] = planes.data() + c * kBlock;
+  std::vector<float* const*> busOut(static_cast<size_t>(buses));
+  for (int b = 0; b < buses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + b * 2;
+
+  std::vector<double> took;
+  took.reserve(static_cast<size_t>(blocks));
+  auto next = Clock::now();
+  const auto step = std::chrono::nanoseconds(static_cast<int64_t>(period * 1e9));
+  for (int k = -30; k < blocks; ++k) {
+    next += step;
+    waitUntil(next);
+    std::fill(planes.begin(), planes.end(), 0.0f);
+    const auto t0 = Clock::now();
+    eng.alertWorkers();
+    busyFor(std::chrono::microseconds(150));
+    eng.beginBlock(kBlock);
+    if (buses == 1)
+      eng.render(chans.data(), 2, kBlock);
+    else
+      eng.renderBuses(busOut.data(), buses, 2, kBlock, -1);
+    const double s = std::chrono::duration<double>(Clock::now() - t0).count();
+    if (k >= 0) took.push_back(s / period);
+  }
+  if (opt.realtime) mp::realtime::makeNormal();
+
+  Times t;
+  for (const double x : took)
+    if (x > 1.0) ++t.late;
+  std::sort(took.begin(), took.end());
+  t.p50 = took[took.size() / 2];
+  t.p99 = took[std::min(took.size() - 1, took.size() * 99 / 100)];
+  t.worst = took.back();
+  return t;
+}
+
+class ParallelOptionsPerfTest final : public mp::test::Test {
+public:
+  ParallelOptionsPerfTest() : Test("perf.voice.parallel-options", Category::Perf) {}
+
+  void run() override {
+    const int hw = static_cast<int>(std::max(2u, std::thread::hardware_concurrency()));
+    const auto voiceCounts = listFromEnv("MP_PAR_VOICES", {1000, 3000});
+    const auto threadCounts = listFromEnv("MP_PAR_THREADS", {hw});
+    const auto busCounts = listFromEnv("MP_PAR_BUSES", {1, 8});
+    const int blocks = listFromEnv("MP_PAR_BLOCKS", {200}).front();
+    const bool quick = std::getenv("MP_PAR_QUICK") != nullptr;
+
+    const bool full = std::getenv("MP_PAR_FULL") != nullptr;
+    struct Wake {
+      const char* name;
+      bool early;
+      int prewake;
+    };
+    const std::vector<Wake> wakes = {
+        {"woken at hand-out", false, 0}, {"alerted early", true, 0}, {"up 500 us ahead", false, 500},
+        {"alerted + up ahead", true, 500}};
+    std::vector<Option> options;
+    for (const int chunk : {0, 4, 16, 64})
+      for (const auto& spin : std::vector<std::pair<int, int>>{{0, 0}, {40, 150}, {200, 500}})
+        for (const bool atomicWait : {false, true})
+          for (const auto& wake : wakes)
+            for (const bool rt : {false, true}) {
+              const bool today = chunk == 0 && spin.first == 40 && !atomicWait && !wake.early &&
+                                 wake.prewake == 0 && !rt;
+              const bool plain = spin.first == 40 && !atomicWait && !wake.early && wake.prewake == 0 && !rt;
+              // Chunks of 4 and 64 against the default of everything else,
+              // unless asked for in full.
+              if (!full && (chunk == 4 || chunk == 64) && !plain) continue;
+              if (quick && !(today || (chunk == 16 && plain))) continue;
+              Option o;
+              o.tuning.dynamic = chunk > 0;
+              if (chunk > 0) o.tuning.chunk = chunk;
+              o.tuning.workerSpinUs = spin.first;
+              o.tuning.barrierSpinUs = spin.second;
+              o.tuning.atomicWait = atomicWait;
+              o.tuning.earlyWake = wake.early;
+              o.tuning.prewakeUs = wake.prewake;
+              o.realtime = rt;
+              o.name = std::string(chunk > 0 ? "chunks of " + std::to_string(chunk) : "fixed shares") + ", spin " +
+                       std::to_string(spin.first) + "/" + std::to_string(spin.second) + ", " +
+                       (atomicWait ? "atomic" : "lock") + ", " + wake.name + (rt ? ", real-time" : "") +
+                       (today ? " (today)" : "");
+              options.push_back(o);
+            }
+
+    Bank bank;
+    std::printf("        %d logical processors; block 256 at 48 kHz (%.0f us), paced; times as %% of the block\n", hw,
+                256.0 / 48000.0 * 1e6);
+    for (const int busy : {0, hw / 2}) {
+      std::unique_ptr<Busy> load;
+      if (busy > 0) load = std::make_unique<Busy>(busy);
+      for (const int buses : busCounts)
+        for (const int voices : voiceCounts) {
+          std::printf("        -- %d voices, %d bus%s, %s --\n", voices, buses, buses == 1 ? "" : "es",
+                      busy > 0 ? (std::to_string(busy) + " busy threads beside").c_str() : "quiet machine");
+          const Times one = measure(bank, options.front(), 1, voices, buses, blocks / 3);
+          std::printf("        %-87s p50 %6.1f  p99 %6.1f  worst %6.1f  late %d\n", "one thread", one.p50 * 100,
+                      one.p99 * 100, one.worst * 100, one.late);
+          for (const int threads : threadCounts)
+            for (const auto& o : options) {
+              const Times t = measure(bank, o, threads, voices, buses, blocks);
+              std::printf("        %2d threads, %-75s p50 %6.1f  p99 %6.1f  worst %6.1f  late %d\n", threads,
+                          o.name.c_str(), t.p50 * 100, t.p99 * 100, t.worst * 100, t.late);
+              std::fflush(stdout);
+            }
+        }
+    }
+    MP_CHECK(!options.empty(), "options were measured");
+  }
+};
+
+static ParallelOptionsPerfTest g_parallelOptions;
+
+// Every option renders what one thread renders: the same voices, summed in
+// another order, so equal to rounding.
+class ParallelOptionsAgreeTest final : public mp::test::Test {
+public:
+  ParallelOptionsAgreeTest() : Test("functional.voice.parallel-options-agree", Category::Functional) {}
+
+  static std::vector<float> render(Bank& bank, const mp::VoiceEngine::ParallelTuning& tuning, int threads,
+                                   int buses) {
+    constexpr int kBlock = 128, kVoices = 600, kBlocks = 12;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, kVoices, 2, kBlock);
+    eng.setSampleProvider(bank.provider());
+    eng.setBusCount(buses);
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < kVoices; ++i) {
+      const auto s = static_cast<size_t>(i % bank.sampleCount);
+      mp::VoiceStart st;
+      st.pipe = &bank.pipes[s];
+      st.layer = &bank.pipes[s].layers[0];
+      st.ratio = 1.0 + 0.0007 * (i % 89);
+      st.gain = 0.001f;
+      st.busIndex = i % buses;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> all;
+    std::vector<float> planes(static_cast<size_t>(buses) * 2 * kBlock);
+    std::vector<float*> chans(static_cast<size_t>(buses) * 2);
+    for (size_t c = 0; c < chans.size(); ++c) chans[c] = planes.data() + c * kBlock;
+    std::vector<float* const*> busOut(static_cast<size_t>(buses));
+    for (int b = 0; b < buses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + b * 2;
+    for (int k = 0; k < kBlocks; ++k) {
+      std::fill(planes.begin(), planes.end(), 0.0f);
+      eng.alertWorkers();
+      eng.beginBlock(kBlock);
+      if (buses == 1)
+        eng.render(chans.data(), 2, kBlock);
+      else
+        eng.renderBuses(busOut.data(), buses, 2, kBlock, -1);
+      all.insert(all.end(), planes.begin(), planes.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    Bank bank(64, 24000);
+    for (const int buses : {1, 5}) {
+      const auto one = render(bank, {}, 1, buses);
+      double peak = 0.0;
+      for (const float x : one) peak = std::max(peak, static_cast<double>(std::fabs(x)));
+      MP_CHECK(peak > 0.01, "the voices sound, " + std::to_string(buses) + " buses");
+      for (const bool dynamic : {false, true})
+        for (const bool atomicWait : {false, true})
+          for (const int spin : {0, 40})
+            for (const int wake : {0, 1, 2}) {
+            mp::VoiceEngine::ParallelTuning t;
+            t.earlyWake = wake == 1;
+            t.prewakeUs = wake == 2 ? 300 : 0;
+            t.dynamic = dynamic;
+            t.chunk = 7;
+            t.atomicWait = atomicWait;
+            t.workerSpinUs = spin;
+            t.barrierSpinUs = spin;
+            const auto many = render(bank, t, 4, buses);
+            double diff = 0.0;
+            for (size_t i = 0; i < one.size(); ++i)
+              diff = std::max(diff, static_cast<double>(std::fabs(one[i] - many[i])));
+            MP_CHECK(diff < 1e-4 * peak, std::string(dynamic ? "dynamic" : "fixed") +
+                                             (atomicWait ? ", atomic" : ", lock") + ", spin " +
+                                             std::to_string(spin) + ", wake " + std::to_string(wake) + ", " + std::to_string(buses) +
+                                             " buses: as one thread renders, off by " + std::to_string(diff));
+          }
+    }
+  }
+};
+
+static ParallelOptionsAgreeTest g_parallelOptionsAgree;
+
+// Voices counted as Hauptwerk counts its polyphony: every sample sounding. A
+// note crossfading from its attack into its release plays two, and counts
+// two until the crossfade ends.
+class VoiceCountCrossfadeTest final : public mp::test::Test {
+public:
+  VoiceCountCrossfadeTest() : Test("functional.voice.count-crossfade-twice", Category::Functional) {}
+  void run() override {
+    Bank bank(2, 24000);
+    mp::SampleBuffer release = bank.buffers[1];
+    release.loopStart = release.loopEnd = 0;
+    mp::Pipe pipe = bank.pipes[0];
+    mp::ReleaseSample r;
+    r.id = 21;
+    r.sample.sampleId = 9999;
+    r.releaseCrossfadeMs = 50.0; // 2400 frames: nine blocks of 256
+    pipe.layers[0].releases.push_back(r);
+    const auto own = bank.provider();
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 16, 2, 256);
+    eng.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 9999 ? &release : own(id); });
+    mp::VoiceStart st;
+    st.pipe = &pipe;
+    st.layer = &pipe.layers[0];
+    eng.startVoice(st, 1);
+    std::vector<float> l(256), rr(256);
+    float* out[2] = {l.data(), rr.data()};
+    for (int i = 0; i < 4; ++i) eng.render(out, 2, 256);
+    MP_CHECK(eng.stats().activeVoices == 1, "a held note is one voice, got " + std::to_string(eng.stats().activeVoices));
+    eng.noteOff(1, {});
+    eng.render(out, 2, 256);
+    eng.render(out, 2, 256);
+    MP_CHECK(eng.stats().activeVoices == 2,
+             "crossfading into its release, two, got " + std::to_string(eng.stats().activeVoices));
+    for (int i = 0; i < 12; ++i) eng.render(out, 2, 256);
+    MP_CHECK(eng.stats().activeVoices == 1,
+             "the release alone after the crossfade, one, got " + std::to_string(eng.stats().activeVoices));
+  }
+};
+
+static VoiceCountCrossfadeTest g_voiceCountCrossfade;
+
+} // namespace

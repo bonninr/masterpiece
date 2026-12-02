@@ -2594,12 +2594,11 @@ inline bool spinFor(int microseconds, Done done) {
   }
 }
 
-// A worker that has just finished a share looks for the next one this long
-// before it sleeps: a block with enclosures is several renders a few
-// microseconds apart, and going to sleep between them cost more than the
-// renders. The audio thread looks this long for its workers to finish.
-constexpr int kWorkerSpinMicros = 40;
-constexpr int kBarrierSpinMicros = 150;
+// A worker that has just finished a share looks for the next one for
+// ParallelTuning::workerSpinUs before it sleeps: a block with enclosures is
+// several renders a few microseconds apart, and going to sleep between them
+// cost more than the renders. The audio thread looks for barrierSpinUs for
+// its workers to finish.
 // Looking instead of sleeping pays only while there is a core for every
 // thread. When the workers were not done within the look -- fewer cores than
 // threads, or a machine busy with something else -- nobody looks for this many
@@ -2620,7 +2619,11 @@ void VoiceEngine::stopWorkers() {
     std::lock_guard<std::mutex> lock(jobMutex_);
     shuttingDown_.store(true, std::memory_order_release);
   }
-  for (auto& w : workers_) w->wake.notify_all();
+  for (auto& w : workers_) {
+    w->wake.notify_all();
+    w->bell.fetch_add(1, std::memory_order_release);
+    w->bell.notify_all();
+  }
   for (auto& w : workers_)
     if (w->thread.joinable()) w->thread.join();
   workers_.clear();
@@ -2634,6 +2637,16 @@ void VoiceEngine::setBusCount(int buses) {
   busLists_.assign(static_cast<size_t>(buses), {});
   for (auto& list : busLists_) list.reserve(voices_.size());
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
+}
+
+void VoiceEngine::setParallelTuning(const ParallelTuning& tuning) {
+  const bool running = !workers_.empty();
+  stopWorkers();
+  tuning_ = tuning;
+  tuning_.chunk = std::max(1, tuning_.chunk);
+  tuning_.workerSpinUs = std::max(0, tuning_.workerSpinUs);
+  tuning_.barrierSpinUs = std::max(0, tuning_.barrierSpinUs);
+  if (running) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
 void VoiceEngine::setWorkerHook(std::function<void()> hook) {
@@ -2663,6 +2676,8 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   const size_t planesPerWorker =
       static_cast<size_t>(numChannels_) * static_cast<size_t>(std::max(1, busCount_));
   workers_.reserve(static_cast<size_t>(extra));
+  // Every chunk a job can have, so the audio thread never allocates.
+  chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   makeShelfScratch(static_cast<size_t>(extra) + 1);
@@ -2674,6 +2689,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
+    worker->touched.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     workers_.push_back(std::move(worker));
   }
 
@@ -2688,11 +2704,48 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         return wk->ticket.load(std::memory_order_acquire) != seen ||
                shuttingDown_.load(std::memory_order_acquire);
       };
+      uint32_t alertSeen = alertSeq_.load(std::memory_order_acquire);
+      const auto alerted = [&] { return alertSeq_.load(std::memory_order_acquire) != alertSeen; };
+      const auto calledOrAlerted = [&] { return called() || alerted(); };
+      // Sleeps until called or alerted, or until `until` when it is set.
+      const auto sleepUntil = [&](std::chrono::steady_clock::time_point until, bool timed) {
+        if (tuning_.atomicWait) {
+          if (timed) {
+            std::this_thread::sleep_until(until);
+            return;
+          }
+          for (uint32_t b = wk->bell.load(std::memory_order_acquire); !calledOrAlerted();
+               b = wk->bell.load(std::memory_order_acquire))
+            wk->bell.wait(b, std::memory_order_acquire);
+          return;
+        }
+        std::unique_lock<std::mutex> lock(jobMutex_);
+        if (timed)
+          wk->wake.wait_until(lock, until, calledOrAlerted);
+        else
+          wk->wake.wait(lock, calledOrAlerted);
+      };
       for (;;) {
-        if (!spinning_.load(std::memory_order_relaxed) ||
-            !spinFor(kWorkerSpinMicros, called)) {
-          std::unique_lock<std::mutex> lock(jobMutex_);
-          wk->wake.wait(lock, called);
+        bool ready = spinning_.load(std::memory_order_relaxed) && spinFor(tuning_.workerSpinUs, called);
+        while (!ready) {
+          // Up on its own shortly before the next block is due.
+          const int64_t period = periodNs_.load(std::memory_order_relaxed);
+          if (tuning_.prewakeUs > 0 && period > 0) {
+            const int64_t at = handoutNs_.load(std::memory_order_relaxed) + period -
+                               static_cast<int64_t>(tuning_.prewakeUs) * 1000;
+            const auto until = std::chrono::steady_clock::time_point(
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(at)));
+            if (until > std::chrono::steady_clock::now()) {
+              sleepUntil(until, true);
+              if (called() || spinFor(tuning_.prewakeUs * 2, called)) break;
+            }
+          }
+          sleepUntil({}, false);
+          if (called()) break;
+          if (alerted()) {
+            alertSeen = alertSeq_.load(std::memory_order_acquire);
+            if (spinFor(tuning_.alertSpinUs, called)) break;
+          }
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
         seen = wk->ticket.load(std::memory_order_acquire);
@@ -2712,6 +2765,27 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         const int channels = std::min(jobChannels_, numChannels_);
         const int frames = std::min(jobFrames_, scratchFrames);
 
+        // Dynamic chunks of every bus: each into its bus's planes, cleared
+        // when the first chunk of that bus arrives.
+        if (jobBuses_ > 0 && jobDynamic_) {
+          const int buses = std::min(jobBuses_, static_cast<int>(wk->touched.size()));
+          std::fill(wk->touched.begin(), wk->touched.begin() + buses, uint8_t{0});
+          for (;;) {
+            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+            if (k >= jobCount_) break;
+            const Chunk& ch = chunks_[k];
+            if (static_cast<int>(ch.bus) >= buses) continue;
+            float* const* planes = wk->planes.data() + static_cast<size_t>(ch.bus) * static_cast<size_t>(numChannels_);
+            if (wk->touched[ch.bus] == 0) {
+              wk->touched[ch.bus] = 1;
+              for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + frames, 0.0f);
+            }
+            renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, planes, channels, frames, thread);
+          }
+          finishJob();
+          continue;
+        }
+
         // A share of every bus, each into its own planes.
         if (jobBuses_ > 0) {
           const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
@@ -2724,10 +2798,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
             renderList(busLists_[static_cast<size_t>(b)].data() + from, to - from, planes, channels,
                        frames, thread);
           }
-          if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            std::lock_guard<std::mutex> done(jobMutex_);
-            doneCv_.notify_one();
-          }
+          finishJob();
           continue;
         }
 
@@ -2735,18 +2806,31 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         // stand maxFrames_ apart; clearing channels * frames from the start
         // of the scratch left the second channel of any block shorter than
         // the largest holding the block before it, and summed it in again.
-        for (int c = 0; c < channels; ++c)
-          std::fill(wk->planes[static_cast<size_t>(c)],
-                    wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
-        renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
-                   frames, thread);
-
-        if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-          // Under the lock, so the audio thread cannot miss it between its
-          // test and its sleep.
-          std::lock_guard<std::mutex> done(jobMutex_);
-          doneCv_.notify_one();
+        if (jobDynamic_) {
+          const size_t chunk = static_cast<size_t>(tuning_.chunk);
+          bool any = false;
+          for (;;) {
+            const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
+            if (from >= jobCount_) break;
+            if (!any) {
+              any = true;
+              for (int c = 0; c < channels; ++c)
+                std::fill(wk->planes[static_cast<size_t>(c)], wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
+            }
+            renderList(jobList_.data() + from, std::min(chunk, jobCount_ - from), wk->planes.data(), channels,
+                       frames, thread);
+          }
+          wk->rendered = any;
+        } else {
+          for (int c = 0; c < channels; ++c)
+            std::fill(wk->planes[static_cast<size_t>(c)],
+                      wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
+          renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
+                     frames, thread);
+          wk->rendered = true;
         }
+
+        finishJob();
       }
     });
   }
@@ -2770,6 +2854,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   int active = 0;
   size_t firstFree = voices_.size();
   size_t lastActive = 0;
+  int crossfading = 0;
   jobList_.clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
@@ -2778,13 +2863,18 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
       continue;
     }
     ++active;
+    // Two samples sound while an attack crossfades into its release.
+    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
     lastActive = i + 1;
     if (v.buffer == nullptr) continue;
     if (busIndex >= 0 && v.busIndex != busIndex) continue;
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     jobList_.push_back(static_cast<uint32_t>(i));
   }
-  stats_.activeVoices = active;
+  // Counted as Hauptwerk counts its polyphony: every sample sounding, one
+  // stereo sample a voice, the release of a note-off as one more while it
+  // crossfades from the attack.
+  stats_.activeVoices = active + crossfading;
   if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   scanEnd_ = lastActive;
   // Where the next voice looks for a slot, and how many are in use: voices
@@ -2812,6 +2902,9 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     jobChannels_ = numChannels;
     jobFrames_ = numFrames;
     jobBuses_ = 0;
+    jobDynamic_ = tuning_.dynamic;
+    jobCount_ = count;
+    cursor_.store(0, std::memory_order_relaxed);
     for (size_t w = 0; w < helpers; ++w) {
       workers_[w]->begin = count * (w + 1) / shares;
       workers_[w]->end = count * (w + 2) / shares;
@@ -2820,10 +2913,21 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     for (size_t w = 0; w < helpers; ++w)
       workers_[w]->ticket.fetch_add(1, std::memory_order_release);
   }
-  for (size_t w = 0; w < helpers; ++w) workers_[w]->wake.notify_one();
+  noteHandout(numFrames);
+  wakeWorkers(helpers);
 
-  // The audio thread takes the first share rather than blocking idle.
-  renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
+  // The audio thread takes the first share rather than blocking idle; with
+  // dynamic chunks, chunks as the workers do.
+  if (tuning_.dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    for (;;) {
+      const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
+      if (from >= count) break;
+      renderList(jobList_.data() + from, std::min(chunk, count - from), out, numChannels, numFrames, 0);
+    }
+  } else {
+    renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
+  }
   waitForWorkers();
 
   // Sum the scratches of the workers that rendered, in a fixed order. This
@@ -2836,6 +2940,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // renders reproducible and bugs repeatable; exact equality with inline
   // rendering is not achievable without giving up the parallelism.
   for (size_t w = 0; w < helpers; ++w) {
+    if (!workers_[w]->rendered) continue;
     for (int c = 0; c < numChannels; ++c) {
       const float* src = workers_[w]->planes[static_cast<size_t>(c)];
       float* dst = out[c];
@@ -2844,13 +2949,71 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   }
 }
 
+void VoiceEngine::finishJob() {
+  if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+  if (tuning_.atomicWait) {
+    jobsOutstanding_.notify_one();
+    return;
+  }
+  // Under the lock, so the audio thread cannot miss it between its test and
+  // its sleep.
+  std::lock_guard<std::mutex> done(jobMutex_);
+  doneCv_.notify_one();
+}
+
+void VoiceEngine::wakeWorkers(size_t helpers) {
+  for (size_t w = 0; w < helpers; ++w) {
+    if (tuning_.atomicWait) {
+      workers_[w]->bell.fetch_add(1, std::memory_order_release);
+      workers_[w]->bell.notify_one();
+    } else {
+      workers_[w]->wake.notify_one();
+    }
+  }
+}
+
+void VoiceEngine::noteHandout(int numFrames) {
+  if (tuning_.prewakeUs <= 0) return;
+  handoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                       .count(),
+                   std::memory_order_relaxed);
+  periodNs_.store(static_cast<int64_t>(numFrames * 1.0e9 / sampleRate_), std::memory_order_relaxed);
+}
+
+void VoiceEngine::alertWorkers() {
+  if (!tuning_.earlyWake || workers_.empty()) return;
+  if (tuning_.atomicWait) {
+    alertSeq_.fetch_add(1, std::memory_order_acq_rel);
+    for (auto& w : workers_) {
+      w->bell.fetch_add(1, std::memory_order_release);
+      w->bell.notify_one();
+    }
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    alertSeq_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  for (auto& w : workers_) w->wake.notify_one();
+}
+
 void VoiceEngine::waitForWorkers() {
   const auto finished = [&] { return jobsOutstanding_.load(std::memory_order_acquire) == 0; };
-  if (spinHoldoff_ > 0) {
-    if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
+  const auto sleep = [&] {
+    if (tuning_.atomicWait) {
+      for (int n = jobsOutstanding_.load(std::memory_order_acquire); n != 0;
+           n = jobsOutstanding_.load(std::memory_order_acquire))
+        jobsOutstanding_.wait(n, std::memory_order_acquire);
+      return;
+    }
     std::unique_lock<std::mutex> lock(jobMutex_);
     doneCv_.wait(lock, finished);
-  } else if (spinFor(kBarrierSpinMicros, finished)) {
+  };
+  if (spinHoldoff_ > 0) {
+    if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
+    sleep();
+  } else if (spinFor(tuning_.barrierSpinUs, finished)) {
     spinMisses_ = 0;
   } else {
     // One late worker is a worker the system took away for a moment; several
@@ -2860,8 +3023,7 @@ void VoiceEngine::waitForWorkers() {
       spinHoldoff_ = kSpinHoldoffRenders;
       spinning_.store(false, std::memory_order_relaxed);
     }
-    std::unique_lock<std::mutex> lock(jobMutex_);
-    doneCv_.wait(lock, finished);
+    sleep();
   }
 }
 
@@ -2881,6 +3043,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   int active = 0;
   size_t firstFree = voices_.size();
   size_t lastActive = 0;
+  int crossfading = 0;
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
@@ -2889,13 +3052,18 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       continue;
     }
     ++active;
+    // Two samples sound while an attack crossfades into its release.
+    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
     lastActive = i + 1;
     if (v.buffer == nullptr) continue;
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
     busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
   }
-  stats_.activeVoices = active;
+  // Counted as Hauptwerk counts its polyphony: every sample sounding, one
+  // stereo sample a voice, the release of a note-off as one more while it
+  // crossfades from the attack.
+  stats_.activeVoices = active + crossfading;
   if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   scanEnd_ = lastActive;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
@@ -2905,6 +3073,68 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   const bool threaded =
       !workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_;
   size_t helpers = 0;
+  // Dynamic chunks: every bus's list cut into chunks, taken by whichever
+  // thread is free, as many threads as the whole block's voices call for.
+  if (tuning_.dynamic) {
+    size_t total = 0;
+    chunks_.clear();
+    const auto chunk = static_cast<size_t>(tuning_.chunk);
+    for (int b = 0; b < numBuses; ++b) {
+      const size_t count = busLists_[static_cast<size_t>(b)].size();
+      total += count;
+      for (size_t from = 0; from < count; from += chunk)
+        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
+                           static_cast<uint32_t>(std::min(count, from + chunk))});
+    }
+    if (threaded)
+      helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+    helpers = helpers > 1 ? helpers - 1 : 0;
+    if (helpers > 0) {
+      {
+        std::lock_guard<std::mutex> lock(jobMutex_);
+        jobChannels_ = numChannels;
+        jobFrames_ = numFrames;
+        jobBuses_ = numBuses;
+        jobDynamic_ = true;
+        jobCount_ = chunks_.size();
+        cursor_.store(0, std::memory_order_relaxed);
+        jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
+        for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+      }
+      noteHandout(numFrames);
+      wakeWorkers(helpers);
+      for (;;) {
+        const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+        if (k >= chunks_.size()) break;
+        const Chunk& ch = chunks_[k];
+        renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, busOut[ch.bus], numChannels, numFrames, 0);
+      }
+      waitForWorkers();
+    } else {
+      for (int b = 0; b < numBuses; ++b) {
+        const auto& list = busLists_[static_cast<size_t>(b)];
+        renderList(list.data(), list.size(), busOut[b], numChannels, numFrames, 0);
+      }
+    }
+    for (int b = 0; b < numBuses; ++b)
+      for (const uint32_t idx : busLists_[static_cast<size_t>(b)])
+        if (!voices_[idx].active()) {
+          if (liveCount_ > 0) --liveCount_;
+          if (idx < freeHint_) freeHint_ = idx;
+        }
+    for (int b = 0; b < numBuses; ++b)
+      for (size_t w = 0; w < helpers; ++w) {
+        const Worker& wk = *workers_[w];
+        if (wk.touched[static_cast<size_t>(b)] == 0) continue;
+        const size_t first = static_cast<size_t>(b) * static_cast<size_t>(numChannels_);
+        for (int c = 0; c < numChannels; ++c) {
+          const float* src = wk.planes[first + static_cast<size_t>(c)];
+          float* dst = busOut[b][c];
+          for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
+        }
+      }
+    return;
+  }
   for (int b = 0; b < numBuses; ++b) {
     const size_t count = busLists_[static_cast<size_t>(b)].size();
     size_t shares = 1;
@@ -2930,10 +3160,12 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       jobChannels_ = numChannels;
       jobFrames_ = numFrames;
       jobBuses_ = numBuses;
+      jobDynamic_ = false;
       jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
       for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
     }
-    for (size_t w = 0; w < helpers; ++w) workers_[w]->wake.notify_one();
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
   }
 
   // The audio thread's share of every bus: the first, as render() takes it.
