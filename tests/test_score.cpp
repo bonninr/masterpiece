@@ -1474,6 +1474,51 @@ public:
 };
 static ScoreNoConsoleTest g_scoreNoConsole;
 
+// A console with no pedal (#1319, mdehn38 on Friesach): the player gives
+// channel 1 to the Great, which is the pedal's channel in the organ's own
+// numbering, and leaves the pedal without one. No channel reaches the pedal,
+// and the score still plays its pedal staff, and lets it go on Stop.
+class ScorePedalWithoutChannelTest final : public mp::test::Test {
+public:
+  ScorePedalWithoutChannelTest() : Test("functional.score.pedal-without-channel", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    const juce::File before = mp::dataFolder();
+    const auto empty =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-score-pedal-without-channel");
+    empty.deleteRecursively();
+    empty.createDirectory();
+    mp::setDataFolder(empty);
+    {
+      ScoreOrgan organ;
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, kBlock);
+      MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      proc.setKeyboardForChannel(1, 702);
+      MP_CHECK(proc.clickChannelForKeyboard(701) == 0, "no channel reaches the pedal");
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(902, true);
+      runBlock(proc);
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      const std::string xml = readScoreFixture("organ-trio.musicxml");
+      MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "organ-trio.musicxml"), "the trio opens");
+      panel.play();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      MP_CHECK(proc.keyDownOnKeyboard(702, 72), "the right hand plays the Great");
+      MP_CHECK(proc.keyDownOnKeyboard(701, 48), "the pedal staff plays the pedal");
+      panel.stop();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      MP_CHECK(!proc.keyDownOnKeyboard(701, 48), "Stop lets the pedal key go");
+      MP_CHECK(!proc.keyDownOnKeyboard(702, 72), "and the Great's");
+    }
+    mp::setDataFolder(before);
+    empty.deleteRecursively();
+  }
+};
+static ScorePedalWithoutChannelTest g_scorePedalWithoutChannel;
+
 // Two voices sharing a note leave no key held (JPIL04, #1012): each note-off
 // ends the oldest note on its key, and every note has a length.
 class ScoreUnisonVoicesTest final : public mp::test::Test {

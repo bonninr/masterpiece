@@ -16,11 +16,12 @@ void ScorePlayer::orderEvents(std::vector<Event>& events) {
   });
 }
 
-void ScorePlayer::play(std::vector<Event> events, double fromSeconds) {
+void ScorePlayer::play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct) {
   const double length = events.empty() ? 0.0 : events.back().seconds;
   {
     const juce::SpinLock::ScopedLockType l(lock_);
     events_.swap(events);
+    slots_ = direct;
     startAt_ = std::max(0.0, fromSeconds);
     restart_ = true;
     stopRequested_ = false;
@@ -41,11 +42,25 @@ void ScorePlayer::stop() {
   playing_.store(false, std::memory_order_release);
 }
 
+bool ScorePlayer::send(juce::MidiBuffer& midi, int channel, int note, bool on, int offset) {
+  if (channel < kFirstDirect) {
+    midi.addEvent(on ? juce::MidiMessage::noteOn(channel, note, static_cast<juce::uint8>(100))
+                     : juce::MidiMessage::noteOff(channel, note),
+                  offset);
+    return true;
+  }
+  if (directCount_ >= static_cast<int>(direct_.size())) return false;
+  const int keyboard = slots_[static_cast<size_t>(channel - kFirstDirect)];
+  if (keyboard != 0)
+    direct_[static_cast<size_t>(directCount_++)] = {keyboard, static_cast<uint8_t>(note), on};
+  return true;
+}
+
 void ScorePlayer::releaseHeld(juce::MidiBuffer& midi) {
   if (heldCount_ == 0) return;
   for (size_t i = 0; i < held_.size(); ++i)
     if (held_[i] != 0) {
-      midi.addEvent(juce::MidiMessage::noteOff(static_cast<int>(i / 128) + 1, static_cast<int>(i % 128)), 0);
+      send(midi, static_cast<int>(i / 128) + 1, static_cast<int>(i % 128), false, 0);
       held_[i] = 0;
     }
   heldCount_ = 0;
@@ -85,19 +100,17 @@ void ScorePlayer::process(juce::MidiBuffer& midi, int numSamples) {
     if (at >= blockEnd) break;
     const int offset =
         static_cast<int>(std::clamp<int64_t>(std::llround((at - pos_) / speed), 0, numSamples - 1));
-    const int ch = std::clamp<int>(e.channel, 1, 16);
+    const int ch = std::clamp<int>(e.channel, 1, kFirstDirect + kDirectSlots - 1);
     auto& count = held_[static_cast<size_t>((ch - 1) * 128 + (e.note & 127))];
     if (e.on) {
       if (count == 0) {
-        midi.addEvent(juce::MidiMessage::noteOn(ch, e.note & 127, static_cast<juce::uint8>(100)), offset);
+        if (!send(midi, ch, e.note & 127, true, offset)) break;
         ++heldCount_;
       }
       if (count < 255) ++count;
     } else if (count > 0) {
-      if (--count == 0) {
-        midi.addEvent(juce::MidiMessage::noteOff(ch, e.note & 127), offset);
-        --heldCount_;
-      }
+      if (count == 1 && !send(midi, ch, e.note & 127, false, offset)) break;
+      if (--count == 0) --heldCount_;
     }
     ++index_;
   }
