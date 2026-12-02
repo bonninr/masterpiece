@@ -687,7 +687,7 @@ std::string organText(const TestSoundOptions& o) {
       "DivisionalsStoreIntermanualCouplers=Y", "DivisionalsStoreIntramanualCouplers=Y",
       "DivisionalsStoreTremulants=Y", "GeneralsStoreDivisionalCouplers=Y",
       "CombinationsStoreNonDisplayedDrawstops=N", "AmplitudeLevel=100", "",
-      "[Enclosure001]", "Name=Swell", "Displayed=Y", "AmpMinimumLevel=20", "MIDIInputNumber=1", "",
+      "[Enclosure001]", "Name=Swell", "Displayed=Y", "DispLabelColour=White", "AmpMinimumLevel=20", "MIDIInputNumber=1", "",
       "[WindchestGroup001]", "Name=Main", "NumberOfEnclosures=1", "Enclosure001=1", "NumberOfTremulants=0", "",
       "[Manual001]", "Name=Manual", "NumberOfLogicalKeys=" + std::to_string(count),
       "FirstAccessibleKeyLogicalKeyNumber=1", "FirstAccessibleKeyMIDINoteNumber=" + std::to_string(o.firstKey),
