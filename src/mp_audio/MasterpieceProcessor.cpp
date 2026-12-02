@@ -9511,6 +9511,19 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   recorder_.process(midi, buffer.getNumSamples(), recordedPlayback_);
   // The score panel's playing merges into the buffer. One atomic load while idle.
   scorePlayer_.process(midi, buffer.getNumSamples());
+  // A staff whose manual no channel reaches plays it directly (#1319): the
+  // player's console may leave the pedal without a channel, and the score
+  // still has a pedal part. Held per manual and key on channel 0, which no
+  // device sends.
+  scorePlayer_.takeDirect([this](const ScorePlayer::DirectNote& d) {
+    const int key = mappedNoteKey(0, d.keyboard, d.note);
+    if (d.on) {
+      keyPressed(d.note);
+      startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
+    } else {
+      keyUp(key, 64);
+    }
+  });
 
   // Then fold the buffer's events, the score panel's among them, into the
   // keyboard state.

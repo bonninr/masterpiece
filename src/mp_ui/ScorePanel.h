@@ -259,7 +259,10 @@ private:
   void chooseManuals();
   void refreshButtons();
   void readTimeline();
-  std::vector<ScorePlayer::Event> eventsForPlaying(double fromSeconds = 0.0) const;
+  // `slots`, when given, receives the keyboard of each direct slot the
+  // events use (channels 17 and up), for ScorePlayer::play().
+  std::vector<ScorePlayer::Event> eventsForPlaying(double fromSeconds = 0.0,
+                                                 std::array<int, ScorePlayer::kDirectSlots>* slots = nullptr) const;
   double firstNoteMsOnPage(int slot) const;
   juce::Rectangle<int> pageArea() const;
   juce::Rectangle<int> slotArea(int slot) const;
