@@ -31,6 +31,7 @@ const char* probeDefinition() {
 struct Rig {
   mp::MasterpieceProcessor proc;
   juce::AudioBuffer<float> buf{2, 256};
+  mp::MasterpieceProcessor::LoadResult last;
   void block(const juce::MidiBuffer& m = {}) {
     buf.clear();
     juce::MidiBuffer copy(m);
@@ -41,7 +42,8 @@ struct Rig {
   }
   bool load(const char* path) {
     proc.prepareToPlay(48000.0, 256);
-    if (!proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false).ok) return false;
+    last = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+    if (!last.ok) return false;
     blocks(1200);  // the blower and the start-up chains, 6 s
     return true;
   }
@@ -229,6 +231,9 @@ public:
       if (!r.load(path)) return false;
       res.loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
       res.bytes = r.proc.sampleLibrary().residentBytes();
+      std::printf("    load: %d of %d samples, %d missing, %d failed, %zu resident, stopped at the memory limit %d\n",
+                  r.last.samples.loaded, r.last.samples.wanted, r.last.samples.missing, r.last.samples.failed,
+                  r.proc.sampleLibrary().residentCount(), r.last.outOfMemory ? 1 : 0);
       for (const auto& s : r.proc.stopList()) r.proc.setStopEngaged(s.stopId, s.playable && !s.control);
       mp::Id first = 0;
       for (const auto& [id, kb] : r.proc.organModel().keyboards) {
