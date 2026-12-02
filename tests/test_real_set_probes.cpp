@@ -199,6 +199,219 @@ public:
 };
 static RealSetCrescendoProbe g_realSetCrescendo;
 
+// Couplers drawn before the crescendo are still drawn after it has been to
+// the top and back to 0 (#1356: Alessandria lost II 8 I, III 8 I, I 8 Ped).
+class RealSetCrescendoCouplersProbe final : public mp::test::Test {
+public:
+  RealSetCrescendoCouplersProbe() : Test("probe.real-set.crescendo-keeps-couplers", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    // The organ's crescendo, or the player's on an organ with none (#1332),
+    // its steps filled as a new player's are.
+    mp::Id cres = r.proc.stageSwitches().crescendoControl();
+    if (cres == 0) {
+      r.proc.fillCrescendoSteps();
+      cres = r.proc.playerCrescendoControl();
+      std::printf("  the player's crescendo\n");
+    }
+    if (cres == 0) {
+      std::printf("  no crescendo\n");
+      return;
+    }
+    // The console's coupler knobs: "II 8 I", "Coupler: I 8 Ped", "55. II 8 I".
+    std::vector<std::pair<mp::Id, std::string>> couplers;
+    for (const auto& [id, sw] : r.proc.organModel().switches) {
+      const std::string& n = sw.name;
+      if (n.rfind("__", 0) == 0 || n.find("Piston") != std::string::npos) continue;
+      const auto at = n.find_first_of("I");
+      if (at == std::string::npos) continue;
+      const std::string tail = n.substr(at);
+      const bool coupler = (tail.find(" 16 ") != std::string::npos || tail.find(" 8 ") != std::string::npos ||
+                            tail.find(" 4 ") != std::string::npos) &&
+                           tail.find_first_not_of("IV816 4Pedl") == std::string::npos;
+      if (coupler) couplers.emplace_back(id, n);
+    }
+    r.proc.setControlValue(cres, 0);
+    r.blocks(4);
+    for (const auto& c : couplers) r.proc.setSwitchEngaged(c.first, true);
+    r.blocks(4);
+    std::set<mp::Id> seenOff;
+    for (int v = 0; v <= 127; v += 4) {
+      r.proc.setControlValue(cres, v);
+      r.blocks(2);
+      for (const auto& c : couplers)
+        if (!r.proc.switchEngaged(c.first) && seenOff.insert(c.first).second)
+          std::fprintf(stderr, "  DBG off on the way up at %d: %s\n", v, c.second.c_str());
+    }
+    for (int v = 127; v >= 0; v -= 4) {
+      r.proc.setControlValue(cres, v);
+      r.blocks(2);
+    }
+    r.proc.setControlValue(cres, 0);
+    r.blocks(4);
+    int lost = 0;
+    for (const auto& c : couplers)
+      if (!r.proc.switchEngaged(c.first)) {
+        ++lost;
+        std::printf("  off after the crescendo: %s\n", c.second.c_str());
+      }
+    std::printf("  %zu couplers drawn, %d off after the crescendo went to the top and back\n", couplers.size(), lost);
+    MP_CHECK(lost == 0, "every coupler drawn before the crescendo still drawn after it");
+  }
+};
+static RealSetCrescendoCouplersProbe g_realSetCrescendoCouplers;
+
+// The blowers a player started stay running through General Cancel, a
+// general stored and recalled and the crescendo (#1218: on Alessandria the
+// first press of a combination stopped the blower, twice now).
+class RealSetBlowerProbe final : public mp::test::Test {
+public:
+  RealSetBlowerProbe() : Test("probe.real-set.blower-through-combinations", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    // The blower switches a player can work: "Motore (Main Blower)",
+    // "Motore Tuba", "Blower".
+    std::vector<std::pair<mp::Id, std::string>> blowers;
+    for (const auto& [id, sw] : m.switches) {
+      const std::string& n = sw.name;
+      const bool named = n.find("lower") != std::string::npos || n.find("otore") != std::string::npos;
+      if (!named || n.rfind("__", 0) == 0 || n.find("load") != std::string::npos) continue;
+      if (sw.clickable || sw.accessibleForInput || sw.dispInstanceId != 0) blowers.emplace_back(id, n);
+    }
+    if (blowers.empty()) {
+      std::printf("  no blower a player can work\n");
+      return;
+    }
+    // Started by hand, as with "Start blower on organ load" off.
+    for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, false);
+    r.blocks(200);
+    for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, true);
+    r.blocks(400);
+    std::string stopped;
+    const auto check = [&](const char* step) {
+      r.blocks(100);
+      for (const auto& b : blowers)
+        if (!r.proc.switchEngaged(b.first)) {
+          std::printf("  %s stopped %s\n", step, b.second.c_str());
+          stopped += std::string(stopped.empty() ? "" : "; ") + step + ": " + b.second;
+          r.proc.setSwitchEngaged(b.first, true);
+          r.blocks(100);
+        }
+    };
+    check("starting by hand");
+    r.proc.pressGeneralCancel();
+    check("General Cancel");
+    // A general of a few stops, stored and recalled.
+    const auto stops = r.proc.stopList();
+    int drawn = 0;
+    for (const auto& s : stops)
+      if (s.playable && !s.control && drawn < 4) {
+        r.proc.setStopEngaged(s.stopId, true);
+        ++drawn;
+      }
+    r.blocks(20);
+    r.proc.setCaptureMode(true);
+    r.proc.pressGeneral(1);
+    r.proc.setCaptureMode(false);
+    check("storing general 1");
+    r.proc.pressGeneralCancel();
+    check("General Cancel after the store");
+    r.proc.pressGeneral(1);
+    check("general 1");
+    r.proc.pressGeneral(1);
+    check("general 1 again");
+    std::printf("  %zu blowers a player can work, checked after each step\n", blowers.size());
+    MP_CHECK(stopped.empty(), "every blower started by hand still running; stopped: " + stopped);
+  }
+};
+static RealSetBlowerProbe g_realSetBlower;
+
+// Every Tuba a player draws sounds from some keyboard, its blower running
+// (#1240: Alessandria's lit on every division and sounded on none, twice now).
+class RealSetTubaProbe final : public mp::test::Test {
+public:
+  RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    for (const auto& [id, sw] : m.switches)
+      if ((sw.name.find("lower") != std::string::npos || sw.name.find("otore") != std::string::npos) &&
+          sw.name.find("load") == std::string::npos && (sw.clickable || sw.accessibleForInput))
+        r.proc.setSwitchEngaged(id, true);
+    r.blocks(600);
+    // The knobs a player draws: a Tuba stop's, or a switch named Tuba that
+    // reaches a Tuba division (Alessandria's four, one a keyboard, into a
+    // division whose one stop the organ keeps drawn).
+    const auto stops = r.proc.stopList();
+    std::vector<std::pair<mp::Id, std::string>> knobs;
+    for (const auto& [id, sw] : m.switches)
+      if (sw.name.find("Tuba") != std::string::npos && sw.name.rfind("__", 0) != 0 &&
+          sw.name.find("lower") == std::string::npos && sw.name.find("load") == std::string::npos &&
+          (sw.clickable || sw.dispInstanceId != 0))
+        knobs.emplace_back(id, sw.name);
+    std::sort(knobs.begin(), knobs.end());
+    const auto heard = [&] {
+      Rig::Heard best;
+      for (const auto& [kid, kb] : m.keyboards) {
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, kid);
+        r.blocks(10);
+        juce::MidiBuffer down;
+        down.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        r.block(down);
+        r.blocks(40);
+        const Rig::Heard h = r.tonePipes();
+        juce::MidiBuffer up;
+        up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        r.block(up);
+        r.blocks(100);
+        best.voices = std::max(best.voices, h.voices);
+        best.pallets = std::max(best.pallets, h.pallets);
+      }
+      return best;
+    };
+    const auto allIn = [&] {
+      for (const auto& s : stops)
+        if (s.playable && !s.control) r.proc.setStopEngaged(s.stopId, false);
+      for (const auto& k : knobs) r.proc.setSwitchEngaged(k.first, false);
+    };
+    // What a plain stop sounds, to know what this machine can hear of it.
+    for (const auto& s : stops)
+      if (s.playable && !s.control) {
+        allIn();
+        r.proc.setStopEngaged(s.stopId, true);
+        r.blocks(40);
+        const Rig::Heard h = heard();
+        std::printf("  for reference, %s: tone voices %d, tone pallets %d\n", s.name.c_str(), h.voices, h.pallets);
+        break;
+      }
+    std::string silent;
+    int tubas = 0;
+    for (const auto& [knob, name] : knobs) {
+      ++tubas;
+      allIn();
+      r.proc.setSwitchEngaged(knob, true);
+      r.blocks(40);
+      const Rig::Heard best = heard();
+      std::printf("  %s: tone voices %d, tone pallets %d\n", name.c_str(), best.voices, best.pallets);
+      if (best.voices == 0 && best.pallets == 0) silent += (silent.empty() ? "" : ", ") + name;
+    }
+    if (tubas == 0) std::printf("  no Tuba\n");
+    MP_CHECK(silent.empty(), "every Tuba drawn sounds from a keyboard; silent: " + silent);
+  }
+};
+static RealSetTubaProbe g_realSetTuba;
+
 }  // namespace
 
 #endif
