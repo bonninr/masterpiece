@@ -914,14 +914,19 @@ public:
             MP_CHECK((s.data[s.blockOffsets[0]] & 12) == 12, label + ": packed and aligned");
             mp::SplitRiceScratch scratch;
             std::vector<int32_t> out(mp::kSplitRiceBlockFrames * 2);
-            bool exact = true;
-            for (size_t b = 0; b < s.blockCount() && exact; ++b) {
-              exact = mp::decodeSplitRiceBlock(s, b, out.data(), scratch);
-              const size_t n = static_cast<size_t>(s.framesInBlock(b)) * static_cast<size_t>(channels);
-              for (size_t i = 0; i < n && exact; ++i)
-                exact = out[i] == in[b * mp::kSplitRiceBlockFrames * static_cast<size_t>(channels) + i];
+            // With the vector kernels and with the scalar ones ARM builds use.
+            for (const bool vector : {true, false}) {
+              mp::setSplitRiceVectorKernels(vector);
+              bool exact = true;
+              for (size_t b = 0; b < s.blockCount() && exact; ++b) {
+                exact = mp::decodeSplitRiceBlock(s, b, out.data(), scratch);
+                const size_t n = static_cast<size_t>(s.framesInBlock(b)) * static_cast<size_t>(channels);
+                for (size_t i = 0; i < n && exact; ++i)
+                  exact = out[i] == in[b * mp::kSplitRiceBlockFrames * static_cast<size_t>(channels) + i];
+              }
+              MP_CHECK(exact, label + (vector ? ", vector" : ", scalar") + ": every block back exact");
             }
-            MP_CHECK(exact, label + ": every block back exact");
+            mp::setSplitRiceVectorKernels(true);
             if (!noise && channels == 2 && width == 24)
               std::printf("    %s, a 24-bit tone: %.1f %% of plain\n", mp::splitRiceLevelName(level),
                           100.0 * static_cast<double>(s.data.size()) / (static_cast<double>(frames) * 6.0));

@@ -1538,9 +1538,21 @@ CodecError decodeLanesPlain(const LanesBlock& b, int n, int bitDepth, int32_t* o
       const unsigned w = b.w[g * kLaneRunsPerGroup + r];
       const uint32_t mask = w >= 32 ? ~0u : (1u << w) - 1;
       for (int s = 0; s < 8; ++s) {
+        // Whole bytes read as they lie; half bytes through a 64-bit window.
+        const uint8_t* q = low + static_cast<size_t>(s) * w;
         for (int lane = 0; lane < 8; ++lane) {
-          const uint64_t bit = static_cast<uint64_t>(s * 8 + lane) * w;
-          const uint32_t z = w ? static_cast<uint32_t>(ld64(low + (bit >> 3)) >> (bit & 7)) & mask : 0;
+          uint32_t z;
+          switch (w) {
+            case 0: z = 0; break;
+            case 8: z = q[lane]; break;
+            case 16: z = static_cast<uint32_t>(q[2 * lane] | (q[2 * lane + 1] << 8)); break;
+            case 24: z = static_cast<uint32_t>(q[3 * lane] | (q[3 * lane + 1] << 8) | (q[3 * lane + 2] << 16)); break;
+            case 32: z = ld32(q + 4 * lane); break;
+            default: {
+              const unsigned bit = static_cast<unsigned>(lane) * w;
+              z = static_cast<uint32_t>(ld64(q + (bit >> 3)) >> (bit & 7)) & mask;
+            }
+          }
           v[lane] = static_cast<int32_t>(static_cast<uint32_t>(v[lane]) + ((z >> 1) ^ (0u - (z & 1u))));
         }
         for (int c = 0; c < 4; ++c) {
