@@ -6734,6 +6734,52 @@ public:
       MP_CHECK(first && second && !node, "every knob wired into a coupler's node is the coupler");
     }
 
+    // A GrandOrgue coupler as Alessandria's (#1356): knob 8018 is what the
+    // key action waits on; reversible piston 12503 flips it (3/7, springing
+    // back) and "__mirror of 8018" is its second drawing, wired both ways.
+    // Only the knob is the coupler: the crescendo "drew" the piston, which
+    // flipped the coupler off, and took the mirror back with the coupler.
+    {
+      mp::OrganModel a = m;
+      for (const auto& [id, name] : {std::pair<mp::Id, const char*>{8018, "Coupler: II 8 I"},
+                                     {12503, "Piston II-I"}, {30001, "__mirror of 8018"}}) {
+        mp::Switch s;
+        s.switchId = id;
+        s.name = name;
+        s.dispInstanceId = id;
+        s.clickable = true;
+        s.latching = id != 12503;
+        a.switches[id] = s;
+      }
+      mp::SwitchLinkage flip;
+      flip.sourceSwitchId = 12503;
+      flip.destSwitchId = 8018;
+      flip.engageAction = 3;
+      flip.disengageAction = 7;
+      a.switchLinkages.push_back(flip);
+      for (const auto& [from, to] : {std::pair<mp::Id, mp::Id>{8018, 30001}, {30001, 8018}}) {
+        mp::SwitchLinkage l;
+        l.sourceSwitchId = from;
+        l.destSwitchId = to;
+        a.switchLinkages.push_back(l);
+      }
+      mp::KeyAction coupled;
+      coupled.sourceKeyboard = 2;
+      coupled.destKeyboard = 1;
+      coupled.conditionSwitchId = 8018;
+      a.keyActions.push_back(coupled);
+      const auto got = PC::collect(a, nullptr);
+      bool knob = false, piston = false, mirror = false;
+      for (const auto& e : got) {
+        knob = knob || (e.kind == K::Switch && e.id == 8018);
+        piston = piston || (e.kind == K::Switch && e.id == 12503);
+        mirror = mirror || (e.kind == K::Switch && e.id == 30001);
+      }
+      MP_CHECK(knob, "the coupler's knob is registration");
+      MP_CHECK(!piston, "a reversible piston into a coupler is never registration");
+      MP_CHECK(!mirror, "a knob's mirror is never registration beside the knob");
+    }
+
     // A coupler worked through a delay, as Friesach's are (#90): knob 45
     // conditions a ramp whose top stage engages 145, the switch the key action
     // waits on. The coupler is registered as its knob.

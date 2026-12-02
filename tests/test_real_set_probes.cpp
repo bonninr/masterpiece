@@ -8,6 +8,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
 #include <cstdio>
@@ -244,7 +245,7 @@ public:
       r.blocks(2);
       for (const auto& c : couplers)
         if (!r.proc.switchEngaged(c.first) && seenOff.insert(c.first).second)
-          std::fprintf(stderr, "  DBG off on the way up at %d: %s\n", v, c.second.c_str());
+          std::printf("  off on the way up, at %d: %s\n", v, c.second.c_str());
     }
     for (int v = 127; v >= 0; v -= 4) {
       r.proc.setControlValue(cres, v);
@@ -371,6 +372,20 @@ public:
         r.block(down);
         r.blocks(40);
         const Rig::Heard h = r.tonePipes();
+        // The pipes it opens, and the wind they get: a pallet open on an
+        // empty windchest sounds nothing.
+        if (h.pallets > 0 && best.pallets == 0)
+          for (const auto& [rankId, rank] : m.ranks) {
+            if (rank.isNoise || rank.noiseEffect) continue;
+            for (const auto& pipe : rank.pipes)
+              if (pipe.palletSwitchId != 0 && r.proc.switchEngaged(pipe.palletSwitchId)) {
+                const mp::Id c = r.proc.wind().compartmentForPipe(pipe);
+                std::printf("    keyboard %lld opens %s, wind %lld at %.2f of %.2f\n", static_cast<long long>(kid),
+                            rank.name.c_str(), static_cast<long long>(c), r.proc.wind().pressureFor(c),
+                            r.proc.wind().nominalFor(c));
+                break;
+              }
+          }
         juce::MidiBuffer up;
         up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
         r.block(up);
@@ -411,6 +426,29 @@ public:
   }
 };
 static RealSetTubaProbe g_realSetTuba;
+
+// Unpacks a set's definitions and artwork with Masterpiece's own archive
+// reader, solid RAR included, where no other tool on the machine reads them:
+//
+//   MP_PROBE_ARCHIVE=/path/Set.CompPkg.Hauptwerk.rar MP_PROBE_UNPACK=/dir mp_tests --only probe.archive.unpack
+class ArchiveUnpackProbe final : public mp::test::Test {
+public:
+  ArchiveUnpackProbe() : Test("probe.archive.unpack", Category::Functional) {}
+  void run() override {
+    const char* archive = std::getenv("MP_PROBE_ARCHIVE");
+    const char* dir = std::getenv("MP_PROBE_UNPACK");
+    if (archive == nullptr || *archive == 0 || dir == nullptr || *dir == 0) return;
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(a.open(archive, error), "the archive opens: " + error);
+    MP_CHECK(a.index(error, {}, dir), "the archive is read: " + error);
+    std::vector<std::string> damaged;
+    MP_CHECK(a.unpackSmallFiles(dir, error, damaged), "its small files unpack: " + error);
+    for (const auto& d : a.definitions()) std::printf("  definition: %s\n", d.c_str());
+    std::printf("  %zu entries, %zu damaged\n", a.entries().size(), damaged.size());
+  }
+};
+static ArchiveUnpackProbe g_archiveUnpack;
 
 }  // namespace
 
