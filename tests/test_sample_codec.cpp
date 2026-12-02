@@ -836,6 +836,21 @@ public:
     std::printf("    light decode: %.0f M frames/s plain, %.0f M frames/s vector\n", lightPlain / 1e6,
                 lightFast / 1e6);
     MP_CHECK(lightPlain > 0.0 && lightFast > 0.0, "light decodes");
+    // The levels past Medium code 16 bits: the same signal at 16 bits, each
+    // level's size and decode rate beside Medium's.
+    {
+      std::vector<int32_t> narrow(input.size());
+      for (size_t i = 0; i < input.size(); ++i) narrow[i] = input[i] / 16;
+      for (const auto level : {mp::SplitRiceLevel::Light, mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::High,
+                               mp::SplitRiceLevel::Max}) {
+        mp::SplitRiceStream s;
+        MP_CHECK(mp::encodeSplitRice(narrow.data(), frames, 2, 16, s, nullptr, level), "16-bit encode");
+        std::printf("    %s at 16 bits: %.1f %% of plain 16-bit, decode %.0f M frames/s\n",
+                    mp::splitRiceLevelName(level),
+                    100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 4.0),
+                    rateOf(s, true) / 1e6);
+      }
+    }
     // Ultra light (#1343): whole and half bytes, stereo in lanes.
     for (const auto level : {mp::SplitRiceLevel::UltraLight}) {
       mp::SplitRiceStream s;
@@ -860,21 +875,6 @@ public:
       }
       MP_CHECK(rate > (ultra ? lightFast : 0.85 * lightFast),
                std::string(mp::splitRiceLevelName(level)) + (ultra ? " decodes faster than light" : " decodes as fast as light"));
-    }
-    // The levels past Medium code 16 bits: the same signal at 16 bits, each
-    // level's size and decode rate beside Medium's.
-    {
-      std::vector<int32_t> narrow(input.size());
-      for (size_t i = 0; i < input.size(); ++i) narrow[i] = input[i] / 16;
-      for (const auto level : {mp::SplitRiceLevel::Light, mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::High,
-                               mp::SplitRiceLevel::Max}) {
-        mp::SplitRiceStream s;
-        MP_CHECK(mp::encodeSplitRice(narrow.data(), frames, 2, 16, s, nullptr, level), "16-bit encode");
-        std::printf("    %s at 16 bits: %.1f %% of plain 16-bit, decode %.0f M frames/s\n",
-                    mp::splitRiceLevelName(level),
-                    100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 4.0),
-                    rateOf(s, true) / 1e6);
-      }
     }
     mp::setSplitRiceVectorKernels(true);
     MP_CHECK(plain > 0.0 && fast > 0.0, "both decode");
