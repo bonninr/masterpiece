@@ -222,9 +222,13 @@ public:
       int64_t bytes = 0;
       std::vector<float> out;
     };
+    // The width plain samples are held at: 24 bits unless a run asks for
+    // another, to see how much of plain's cost is reading memory.
+    mp::SampleStorage plainStorage = mp::SampleStorage::Int24;
     const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res) {
       Rig r;
       r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      if (!coded) r.proc.setSampleStorage(plainStorage);
       r.proc.setCodeSamples(coded);
       r.proc.setCodeLevel(level);
       const auto t0 = std::chrono::steady_clock::now();
@@ -282,6 +286,21 @@ public:
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
                 plain.out.size());
+    // Plain at other widths: 16 bits reads two bytes a sample, floats four.
+    // How the cost follows the width says how much of it is memory.
+    if (std::getenv("MP_PROBE_STORAGES") != nullptr) {
+      for (const auto storage : {mp::SampleStorage::Int16, mp::SampleStorage::Float32}) {
+        plainStorage = storage;
+        Result w;
+        MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, w), "the set loads at another width");
+        std::printf("  plain at %s: %.0f MB, render %.3f s first (%.2fx 24-bit), %.3f s fastest (%.2fx 24-bit)\n",
+                    storage == mp::SampleStorage::Int16 ? "16 bits" : "float", static_cast<double>(w.bytes) / 1e6,
+                    w.firstSeconds, w.firstSeconds / plain.firstSeconds, w.renderSeconds,
+                    w.renderSeconds / plain.renderSeconds);
+      }
+      plainStorage = mp::SampleStorage::Int24;
+      return;
+    }
     // Plain again: a set that renders differently each time it loads
     // differs from itself, and no level can match it.
     if (std::getenv("MP_PROBE_PLAIN_TWICE") != nullptr) {
