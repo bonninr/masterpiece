@@ -11,31 +11,68 @@ namespace mp {
 
 namespace {
 constexpr int64_t kBlock = static_cast<int64_t>(kSplitRiceBlockFrames);
+constexpr size_t kGhosts = 1u << 15;
 }  // namespace
 
-void DecodedBlockCache::reset(size_t bytes) {
-  count_ = bytes / kWindowBytes;
-  blocks_.reset();
-  bytes_.clear();
+void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
+  count_.store(0, std::memory_order_release);
+  chunks_.reset();
+  chunks_made_ = 0;
   table_.clear();
+  ghosts_.clear();
   mask_ = 0;
   hand_ = 0;
   hits_.store(0, std::memory_order_relaxed);
   fills_.store(0, std::memory_order_relaxed);
-  if (count_ == 0) return;
-  bytes_.assign(count_ * kWindowBytes, 0);
-  blocks_ = std::make_unique<CachedBlock[]>(count_);
-  for (size_t i = 0; i < count_; ++i) blocks_[i].data = bytes_.data() + i * kWindowBytes;
+  refaults_.store(0, std::memory_order_relaxed);
+  lastFills_ = lastRefaults_ = 0;
+  perChunk_ = kChunkBytes / kWindowBytes;
+  maxChunks_ = std::max(bytes, maxBytes) / kChunkBytes;
+  if (bytes == 0 || maxChunks_ == 0 || perChunk_ == 0) {
+    maxChunks_ = 0;
+    return;
+  }
+  chunks_ = std::make_unique<std::unique_ptr<Chunk>[]>(maxChunks_);
   size_t slots = 1;
-  while (slots < count_ * 2) slots <<= 1;
+  while (slots < maxChunks_ * perChunk_ * 2) slots <<= 1;
   table_.assign(slots, -1);
   mask_ = slots - 1;
+  ghosts_.assign(kGhosts, 0);
+  const size_t first = std::max<size_t>(1, bytes / kChunkBytes);
+  for (size_t i = 0; i < first; ++i)
+    if (!grow()) break;
 }
 
-size_t DecodedBlockCache::find(uint64_t serial, int64_t block) const {
+size_t DecodedBlockCache::bytes() const { return blockCount() * kWindowBytes; }
+
+bool DecodedBlockCache::grow() {
+  if (chunks_made_ >= maxChunks_) return false;
+  auto chunk = std::make_unique<Chunk>();
+  chunk->bytes.assign(perChunk_ * kWindowBytes, 0);
+  chunk->blocks = std::make_unique<CachedBlock[]>(perChunk_);
+  for (size_t i = 0; i < perChunk_; ++i) chunk->blocks[i].data = chunk->bytes.data() + i * kWindowBytes;
+  const Lock lock(lock_);
+  chunks_[chunks_made_++] = std::move(chunk);
+  count_.store(chunks_made_ * perChunk_, std::memory_order_release);
+  return true;
+}
+
+bool DecodedBlockCache::watch() {
+  if (maxChunks_ == 0) return false;
+  const uint64_t fills = fills_.load(std::memory_order_relaxed);
+  const uint64_t refaults = refaults_.load(std::memory_order_relaxed);
+  const uint64_t f = fills - lastFills_, r = refaults - lastRefaults_;
+  // Too few decodes to judge: a quiet moment, or a few new notes.
+  if (f < 256) return false;
+  lastFills_ = fills;
+  lastRefaults_ = refaults;
+  return r * 4 > f && grow();
+}
+
+size_t DecodedBlockCache::find(uint64_t serial, int64_t block) {
   size_t i = static_cast<size_t>(keyOf(serial, block)) & mask_;
   while (table_[i] >= 0) {
-    const CachedBlock& b = blocks_[static_cast<size_t>(table_[i])];
+    const CachedBlock& b = at(static_cast<size_t>(table_[i]));
     if (b.serial == serial && b.block == block) return i;
     i = (i + 1) & mask_;
   }
@@ -51,7 +88,7 @@ void DecodedBlockCache::erase(size_t slot) {
   for (;;) {
     j = (j + 1) & mask_;
     if (table_[j] < 0) return;
-    const CachedBlock& b = blocks_[static_cast<size_t>(table_[j])];
+    const CachedBlock& b = at(static_cast<size_t>(table_[j]));
     const size_t home = static_cast<size_t>(keyOf(b.serial, b.block)) & mask_;
     const bool stays = slot <= j ? (slot < home && home <= j) : (slot < home || home <= j);
     if (stays) continue;
@@ -64,7 +101,7 @@ void DecodedBlockCache::erase(size_t slot) {
 CachedBlock* DecodedBlockCache::lookup(uint64_t serial, int64_t block) {
   const size_t slot = find(serial, block);
   if (table_[slot] < 0) return nullptr;
-  CachedBlock& b = blocks_[static_cast<size_t>(table_[slot])];
+  CachedBlock& b = at(static_cast<size_t>(table_[slot]));
   if (!b.ready.load(std::memory_order_acquire)) return nullptr;
   b.pins.fetch_add(1, std::memory_order_acq_rel);
   b.used = true;
@@ -72,10 +109,11 @@ CachedBlock* DecodedBlockCache::lookup(uint64_t serial, int64_t block) {
 }
 
 CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {
-  if (count_ == 0 || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return nullptr;
+  if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return nullptr;
   CachedBlock* b = nullptr;
   {
     const Lock lock(lock_);
+    const size_t count = count_.load(std::memory_order_relaxed);
     const size_t slot = find(s.serial, block);
     if (table_[slot] >= 0) {
       // Being decoded by another voice: this one decodes its own.
@@ -83,23 +121,30 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
       if (hit != nullptr) hits_.fetch_add(1, std::memory_order_relaxed);
       return hit;
     }
+    const uint64_t key = keyOf(s.serial, block) | 1u;
+    if (ghosts_[key & (kGhosts - 1)] == key) refaults_.fetch_add(1, std::memory_order_relaxed);
     // The clock: a block nothing pins and nothing has read since it last came by.
-    size_t victim = count_;
-    for (size_t tries = 2 * count_; tries > 0; --tries) {
-      CachedBlock& c = blocks_[hand_];
-      const size_t at = hand_;
-      hand_ = hand_ + 1 == count_ ? 0 : hand_ + 1;
+    size_t victim = count;
+    if (hand_ >= count) hand_ = 0;
+    for (size_t tries = 2 * count; tries > 0; --tries) {
+      CachedBlock& c = at(hand_);
+      const size_t here = hand_;
+      hand_ = hand_ + 1 == count ? 0 : hand_ + 1;
       if (c.pins.load(std::memory_order_acquire) != 0) continue;
       if (c.used) {
         c.used = false;
         continue;
       }
-      victim = at;
+      victim = here;
       break;
     }
-    if (victim == count_) return nullptr;
-    b = &blocks_[victim];
-    if (b->serial != 0) erase(find(b->serial, b->block));
+    if (victim == count) return nullptr;
+    b = &at(victim);
+    if (b->serial != 0) {
+      const uint64_t gone = keyOf(b->serial, b->block) | 1u;
+      ghosts_[gone & (kGhosts - 1)] = gone;
+      erase(find(b->serial, b->block));
+    }
     b->ready.store(false, std::memory_order_relaxed);
     b->pins.store(1, std::memory_order_relaxed);
     b->serial = s.serial;

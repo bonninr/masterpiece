@@ -8,11 +8,19 @@
 // second decode. A note's loop is decoded on its first time round, and after
 // that it plays at the cost of a sample held plain.
 //
-// The blocks are made when the engine is prepared and never grow. A window
-// pins the block it reads, and a block is only ever given to another while
-// nothing pins it, the one least recently used first. Finding and taking a
-// block is done under a short lock; decoding into it is not, and a block
-// still being decoded is not read: the voice that wanted it decodes its own.
+// The room it needs is what is sounding: every loop held, every attack
+// playing. No figure at load says that, so the cache starts small and a
+// watchdog grows it. A block given up is remembered by its key alone; a
+// block decoded again soon after it was given up is a refault, the sign of a
+// cache too small for what plays. When refaults pass a quarter of the
+// decodes, the watchdog adds a chunk, up to a ceiling (1 GB). Wildervank's full
+// organ, eight chords, needs about 290 MB; Melcer's fits in 256 MB.
+//
+// The chunks are made off the audio thread and never move. A window pins the
+// block it reads, and a block is only ever given to another while nothing
+// pins it, the one least recently used first. Finding and taking a block is
+// done under a short lock; decoding into it is not, and a block still being
+// decoded is not read: the voice that wanted it decodes its own.
 //
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
@@ -42,11 +50,12 @@ struct CachedBlock {
 
 class DecodedBlockCache {
 public:
-  // Room for `bytes` of decoded blocks; 0 turns the cache off. Not on the
-  // audio thread.
-  void reset(size_t bytes);
-  bool active() const { return count_ != 0; }
-  size_t blockCount() const { return count_; }
+  // Room for `bytes` of decoded blocks to start with, growing to `maxBytes`
+  // as refaults ask; 0 turns the cache off. Not on the audio thread.
+  void reset(size_t bytes, size_t maxBytes);
+  bool active() const { return count_.load(std::memory_order_acquire) != 0; }
+  size_t blockCount() const { return count_.load(std::memory_order_acquire); }
+  size_t bytes() const;
 
   // Block `block` of `s`, decoded, pinned for the caller; nullptr when the
   // cache is off, every block is pinned, or the decode failed. The caller
@@ -56,9 +65,17 @@ public:
     if (b != nullptr) b->pins.fetch_sub(1, std::memory_order_acq_rel);
   }
 
-  // Hits and decodes since the last reset, for the benchmarks.
+  // The watchdog: a chunk more when refaults since the last call pass a
+  // quarter of the decodes. Off the audio thread; true when it grew.
+  bool watch();
+
+  // Hits, decodes and refaults since the last reset, for the benchmarks.
   uint64_t hits() const { return hits_.load(std::memory_order_relaxed); }
   uint64_t fills() const { return fills_.load(std::memory_order_relaxed); }
+  uint64_t refaults() const { return refaults_.load(std::memory_order_relaxed); }
+
+  // The size of one chunk: what the watchdog adds at a time.
+  static constexpr size_t kChunkBytes = size_t{64} << 20;
 
 private:
   struct Lock {
@@ -69,23 +86,35 @@ private:
     }
     ~Lock() { f.clear(std::memory_order_release); }
   };
+  struct Chunk {
+    std::vector<unsigned char> bytes;
+    std::unique_ptr<CachedBlock[]> blocks;
+  };
   static uint64_t keyOf(uint64_t serial, int64_t block) {
     return serial * 0x9E3779B97F4A7C15ull ^ static_cast<uint64_t>(block) * 0xC2B2AE3D27D4EB4Full;
   }
+  CachedBlock& at(size_t i) { return chunks_[i / perChunk_]->blocks[i % perChunk_]; }
   // The table slot holding block (serial, block), or the empty slot it would go in.
-  size_t find(uint64_t serial, int64_t block) const;
+  size_t find(uint64_t serial, int64_t block);
   void erase(size_t slot);
   // A pinned, ready block of `s` under the lock; nullptr when there is none.
   CachedBlock* lookup(uint64_t serial, int64_t block);
+  // One chunk more; false at the ceiling.
+  bool grow();
 
-  std::vector<unsigned char> bytes_;
-  std::unique_ptr<CachedBlock[]> blocks_;
-  size_t count_ = 0;
-  std::vector<int32_t> table_;  // index into blocks_, or -1
+  std::unique_ptr<std::unique_ptr<Chunk>[]> chunks_;
+  size_t maxChunks_ = 0;
+  size_t chunks_made_ = 0;
+  size_t perChunk_ = 0;
+  std::atomic<size_t> count_{0};
+  std::vector<int32_t> table_;  // index of a block, or -1; sized for the ceiling
   size_t mask_ = 0;
   size_t hand_ = 0;
+  // Keys of blocks given up, one per slot: a decode of one of them is a refault.
+  std::vector<uint64_t> ghosts_;
   std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
-  std::atomic<uint64_t> hits_{0}, fills_{0};
+  std::atomic<uint64_t> hits_{0}, fills_{0}, refaults_{0};
+  uint64_t lastFills_ = 0, lastRefaults_ = 0;
 };
 
 }  // namespace mp

@@ -1187,11 +1187,17 @@ private:
   // (#1343). Made with the windows.
   DecodedBlockCache blockCache_;
 public:
-  // The room the shared decoded blocks take when samples are held coded:
-  // 256 MB, or MP_BLOCK_CACHE_MB for the benchmarks.
-  static size_t blockCacheBytes();
+  // The shared decoded blocks start at 128 MB when samples are held coded,
+  // and the streamer's watchdog grows them up to the ceiling as refaults ask.
+  // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
+  static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
+  static size_t fixedBlockCacheBytes();
+  // The most the cache may grow to; set before prepare(). 1 GB by default:
+  // a cache that thrashes never runs away with the memory the samples need.
+  void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }
   const DecodedBlockCache& blockCache() const { return blockCache_; }
 private:
+  size_t blockCacheCeiling_ = size_t{1} << 30;
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;
   void makeDecodeScratch(size_t threads);
   // The voicing shelves (#815): a biquad's figures per voice, its state per

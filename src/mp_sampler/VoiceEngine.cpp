@@ -213,13 +213,15 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   windows_.clear();
   windowBytes_.clear();
   decodeScratch_.clear();
-  blockCache_.reset(0);
+  blockCache_.reset(0, 0);
   if (codedWindows_) {
     windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
     windows_.assign(voices_.size() * 2, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
       windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
-    blockCache_.reset(blockCacheBytes());
+    const size_t fixed = fixedBlockCacheBytes();
+    blockCache_.reset(fixed != 0 ? fixed : kBlockCacheStartBytes,
+                      fixed != 0 ? fixed : std::max(kBlockCacheStartBytes, blockCacheCeiling_));
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
   }
@@ -233,11 +235,10 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   startStreamer();
 }
 
-size_t VoiceEngine::blockCacheBytes() {
-  size_t mb = 256;
-  if (const char* e = std::getenv("MP_BLOCK_CACHE_MB"); e != nullptr && *e != '\0')
-    mb = static_cast<size_t>(std::strtoull(e, nullptr, 10));
-  return mb << 20;
+size_t VoiceEngine::fixedBlockCacheBytes() {
+  const char* e = std::getenv("MP_BLOCK_CACHE_MB");
+  if (e == nullptr || *e == '\0') return 0;
+  return static_cast<size_t>(std::strtoull(e, nullptr, 10)) << 20;
 }
 
 void VoiceEngine::makeDecodeScratch(size_t threads) {
@@ -516,6 +517,10 @@ void VoiceEngine::streamerLoop() {
         });
       if (streamQuit_) return;
     }
+    // The decoded blocks' watchdog: a chunk more when the cache is too small
+    // for what plays. Every pass, streaming or not: an organ loaded whole
+    // streams nothing, and its coded samples need the cache all the same.
+    blockCache_.watch();
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);
