@@ -10818,9 +10818,28 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     for (auto& [id, found] : playerSwitch_)
       if (found == id && !isKnob(id)) found = walk(id, true);
 
+  // A stop's switch on from load that nothing drives and no player reaches
+  // is the organ's own setting, not a stop waiting for its knob: Alessandria
+  // keeps its Tuba division open through "GO Tuba 8'" on the hidden
+  // "NoiseSwitch". Matched by name to the knob "25. GO Tuba 8'", it became
+  // registration again (#1303), so the first General Cancel or general
+  // pushed it in: the Tuba fell silent on every keyboard and the blower went
+  // with it (#1240, #1218), and generals left the knob itself out. Friesach's
+  // "DelayedStop: N" switches start off, a delay control's stages drive them.
+  std::unordered_set<Id> driven;
+  for (const auto& l : model_.switchLinkages)
+    if (l.sourceSwitchId != l.destSwitchId) driven.insert(l.destSwitchId);
+  for (const auto& st : model_.controlStageSwitches) driven.insert(st.controlledSwitchId);
+  auto organsOwn = [&](Id sw) {
+    const auto it = model_.switches.find(sw);
+    return it != model_.switches.end() && it->second.defaultEngaged && driven.count(sw) == 0 && !it->second.clickable &&
+           !it->second.accessibleForInput && it->second.dispInstanceId == 0;
+  };
   stopKnob_.clear();
+  organsOwnStops_.clear();
   for (const auto& [stopId, stop] : model_.stops) {
-    if (stop.controllingSwitchId == 0) continue;
+    if (stop.controllingSwitchId != 0 && organsOwn(stop.controllingSwitchId)) organsOwnStops_.insert(stopId);
+    if (stop.controllingSwitchId == 0 || organsOwn(stop.controllingSwitchId)) continue;
     const Id ps = playerSwitchFor(stop.controllingSwitchId);
     if (isKnob(ps)) continue;                 // the wiring already found one
     const auto it = knobByName.find(tidy(stop.name));
@@ -11557,6 +11576,10 @@ std::vector<MasterpieceProcessor::StopEntry> MasterpieceProcessor::stopList() co
   std::vector<StopEntry> out;
   out.reserve(model_.stops.size());
   for (const auto& [id, stop] : model_.stops) {
+    // The organ's own setting: with its samples loaded, Alessandria's hidden
+    // "GO Tuba 8'" read as a stop, and pushed in from the list it silenced
+    // the Tuba on every keyboard.
+    if (organsOwnStops_.count(id) != 0) continue;
     StopEntry e;
     e.stopId = id;
     e.divisionId = stop.divisionId;

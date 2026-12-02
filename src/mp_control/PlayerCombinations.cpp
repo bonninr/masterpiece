@@ -189,12 +189,20 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   // norm", and the knob standing for the node is the first one found: the
   // one players draw was left out of every capture and cancel (#258). Each
   // of them is the coupler.
+  //
+  // A knob holds its switch: it latches, and its wire engages and disengages
+  // with it (1/2). A reversible piston springs back and flips the switch at
+  // each press (3/7), and a helper ("__mirror of 8018", the second drawing of
+  // a knob, wired both ways) is the knob itself again. Taken as couplers, the
+  // player's crescendo "drew" Alessandria's II-I piston and so flipped II 8 I
+  // off, then took the mirror back and the coupler with it (#1356).
   std::unordered_map<Id, std::vector<Id>> knobsInto;
   for (const auto& l : model.switchLinkages) {
     if (l.sourceSwitchId == l.destSwitchId || !l.sourceWhenEngaged) continue;
+    if (l.engageAction != 1 || l.disengageAction != 2) continue;
     const auto it = model.switches.find(l.sourceSwitchId);
-    if (it != model.switches.end() && it->second.dispInstanceId != 0 && it->second.clickable)
-      knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
+    if (it == model.switches.end() || !it->second.latching || it->second.name.rfind("__", 0) == 0) continue;
+    if (it->second.dispInstanceId != 0 && it->second.clickable) knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
   }
 
   std::map<Id, Vote> couplers;
