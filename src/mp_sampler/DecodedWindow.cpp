@@ -3,6 +3,7 @@
 #include "DecodedWindow.h"
 
 #include <algorithm>
+#include <iterator>
 
 namespace mp {
 namespace {
@@ -122,6 +123,33 @@ int32_t codedValue(const SplitRiceStream& s, const DecodedWindow* a, const Decod
   if (a != nullptr && a->holdsFrame(&s, frame)) return a->value(frame, ch);
   if (b != nullptr && b->holdsFrame(&s, frame)) return b->value(frame, ch);
   const int64_t block = frame / kBlock;
+  // From the blocks every voice shares, through the ones this thread holds.
+  if (sc.cache != nullptr && sc.cache->active()) {
+    const uint64_t gen = sc.cache->generation();
+    const ValueForm form = valueFormFor(s.bitDepth);
+    const auto read = [&](const CachedBlock& c) -> int32_t {
+      const size_t i = static_cast<size_t>((frame - c.start) * s.channels + ch);
+      const unsigned char* p = c.data + i * valueBytes(form);
+      if (form == ValueForm::I16) {
+        int16_t v;
+        std::memcpy(&v, p, 2);
+        return v;
+      }
+      const int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
+      return (v ^ 0x800000) - 0x800000;
+    };
+    for (const auto& pin : sc.pins)
+      if (pin.block != nullptr && pin.generation == gen && pin.block->serial == s.serial &&
+          frame >= pin.block->start && frame < pin.block->start + pin.block->count)
+        return read(*pin.block);
+    if (CachedBlock* c = sc.cache->acquire(s, block, sc); c != nullptr) {
+      auto& pin = sc.pins[sc.nextPin];
+      sc.nextPin = (sc.nextPin + 1) % static_cast<int>(std::size(sc.pins));
+      if (pin.block != nullptr && pin.generation == gen) DecodedBlockCache::release(pin.block);
+      pin = {c, gen};
+      if (frame >= c->start && frame < c->start + c->count) return read(*c);
+    }
+  }
   DecodeScratch::Block* hit = nullptr;
   for (auto& k : sc.blocks)
     if (k.serial == s.serial && k.block == block) hit = &k;

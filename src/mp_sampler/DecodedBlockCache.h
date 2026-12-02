@@ -54,6 +54,8 @@ public:
   // as refaults ask; 0 turns the cache off. Not on the audio thread.
   void reset(size_t bytes, size_t maxBytes);
   bool active() const { return count_.load(std::memory_order_acquire) != 0; }
+  // Changes at every reset: a block pinned before it is no longer the cache's.
+  uint64_t generation() const { return generation_.load(std::memory_order_acquire); }
   size_t blockCount() const { return count_.load(std::memory_order_acquire); }
   size_t bytes() const;
 
@@ -118,6 +120,7 @@ private:
   size_t chunks_made_ = 0;
   size_t perChunk_ = 0;
   std::atomic<size_t> count_{0};
+  std::atomic<uint64_t> generation_{1};
   std::vector<int32_t> table_;  // index of a block, or -1; sized for the ceiling
   size_t mask_ = 0;
   size_t hand_ = 0;

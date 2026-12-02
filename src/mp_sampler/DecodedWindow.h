@@ -101,6 +101,15 @@ struct DecodeScratch {
   };
   Block blocks[2];
   int next = 0;
+  // The shared blocks the frame-by-frame reads hold on to (loop seams,
+  // crossfades): pinned until replaced, so a seam every held voice reads
+  // round after round is decoded once. Kept with the cache's generation.
+  struct Pin {
+    CachedBlock* block = nullptr;
+    uint64_t generation = 0;
+  };
+  Pin pins[4];
+  int nextPin = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;

@@ -295,9 +295,11 @@ public:
         res.renderSeconds = std::min(res.renderSeconds, seconds);
         const auto& cache = r.proc.voiceEngine().blockCache();
         if (coded)
-          std::printf("    pass %d: %.3f s, cache %zu MB: %llu hits, %llu decoded, %llu decoded again\n", pass + 1,
-                      seconds, cache.bytes() >> 20, static_cast<unsigned long long>(cache.hits()),
-                      static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()));
+          std::printf("    pass %d: %.3f s, cache %zu MB: %llu hits, %llu decoded, %llu decoded again;"
+                      " %llu decoded outside it\n",
+                      pass + 1, seconds, cache.bytes() >> 20, static_cast<unsigned long long>(cache.hits()),
+                      static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()),
+                      static_cast<unsigned long long>(r.proc.voiceEngine().blocksDecoded()));
       }
       return true;
     };

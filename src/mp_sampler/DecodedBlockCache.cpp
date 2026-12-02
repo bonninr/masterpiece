@@ -16,6 +16,7 @@ constexpr size_t kGhosts = 1u << 15;
 
 void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   count_.store(0, std::memory_order_release);
+  generation_.fetch_add(1, std::memory_order_acq_rel);
   wantTail_ = wantHead_.load(std::memory_order_acquire);
   chunks_.reset();
   chunks_made_ = 0;
