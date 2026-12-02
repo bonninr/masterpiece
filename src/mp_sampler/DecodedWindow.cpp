@@ -9,23 +9,10 @@ namespace {
 
 constexpr int64_t kBlock = static_cast<int64_t>(kSplitRiceBlockFrames);
 
-// A block's values, decoded: from one of the scratch's blocks when it holds
-// that block already, decoded into the scratch's own buffer otherwise.
-const int32_t* blockValues(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {
-  for (const auto& b : sc.blocks)
-    if (b.serial == s.serial && b.block == block) return b.values.data();
-  if (!decodeSplitRiceBlock(s, static_cast<size_t>(block), sc.decoded.data(), sc.rice))
-    return nullptr;
-  sc.decodes.fetch_add(1, std::memory_order_relaxed);
-  return sc.decoded.data();
-}
-
 // The block's frames into the window, from frame `at` of the window on, in
 // the window's storage, with the zeroed pad after them.
 bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t at,
               DecodeScratch& sc) {
-  const int32_t* v = blockValues(s, block, sc);
-  if (v == nullptr) return false;
   const size_t n = static_cast<size_t>(s.framesInBlock(static_cast<size_t>(block))) *
                    static_cast<size_t>(s.channels);
   const size_t first = static_cast<size_t>(at) * static_cast<size_t>(s.channels);
@@ -33,15 +20,25 @@ bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t
   // A wide store writes a few bytes past the last value; the zeroed pad
   // after it writes over them.
   const size_t bytes = w.wide ? 3 : 2;
-  storeSplitRiceValues(v, n, w.wide, w.data + first * bytes);
+  // A block one of the scratch's blocks holds is stored from there; any
+  // other is decoded straight into the window.
+  const int32_t* v = nullptr;
+  for (const auto& b : sc.blocks)
+    if (b.serial == s.serial && b.block == block) v = b.values.data();
+  if (v != nullptr) {
+    storeSplitRiceValues(v, n, w.wide, w.data + first * bytes);
+  } else {
+    if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), w.wide, w.data + first * bytes, sc.rice))
+      return false;
+    sc.decodes.fetch_add(1, std::memory_order_relaxed);
+  }
   std::memset(w.data + (first + n) * bytes, 0, pad * bytes);
   return true;
 }
 
 }  // namespace
 
-DecodeScratch::DecodeScratch()
-    : decoded(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0) {
+DecodeScratch::DecodeScratch() {
   for (auto& b : blocks) b.values.assign(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0);
 }
 

@@ -51,6 +51,18 @@
 //       padded to a byte
 //     the values, run after run, each run 8 * width bytes
 //
+// The ultra light and extra light levels (#1343) hold a block packed and
+// aligned: bit 3 of the mode byte set as well as bit 2. A run's width is one
+// of 0, 8, 12, 16, 20, 24 or 32 bits, as a 3-bit code (0 to 6), so the
+// values are whole bytes (8, 16, 24, 32) or pairs of them in 3 or 5 bytes
+// (12, 20), and the decoder reads them without shifting each one into
+// place. Ultra light takes predictors of order 0 and 1, one running sum to
+// undo; extra light orders 0 to 2, for a smaller block at a second sum. A packed and aligned block's channel bodies are:
+//
+//     the code of each run, 3 bits each, least significant bit first,
+//       padded to a byte
+//     the values, run after run, each run 8 * width bytes
+//
 // The high level adds a cycle stage to split Rice: a pipe repeats itself
 // every period, so a channel may hold its residuals less a share of the
 // residual one period back, r[i] = e[i] - (e[i - lag] * g >> 2) from frame
@@ -138,15 +150,16 @@ struct SplitRiceScratch {
   std::vector<int16_t> lpc;    // a channel with a linear predictor: its taps and values
 };
 
-// How hard the encoder packs. Light packs every block at a fixed width per
-// run, for the least work at decode; Medium codes every block split Rice;
+// How hard the encoder packs. Ultra light and extra light pack every block
+// at a width of whole or half bytes per run, for the least work at decode
+// and about 1.5x and 2x; Light packs every block at a fixed width per run; Medium codes every block split Rice;
 // High adds the cycle stage where it pays; Max adds the linear predictor.
 // High and Max code samples of 16 bits or fewer; wider ones are coded
 // Medium.
-enum class SplitRiceLevel : uint8_t { Light, Medium, High, Max };
+enum class SplitRiceLevel : uint8_t { UltraLight, ExtraLight, Light, Medium, High, Max };
 
-// The level's name in settings and on the command line: "light", "medium",
-// "high", "max".
+// The level's name in settings and on the command line: "ultra-light",
+// "extra-light", "light", "medium", "high", "max".
 const char* splitRiceLevelName(SplitRiceLevel level);
 // The level a name gives; false for a name that is none of them.
 bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level);
@@ -167,6 +180,12 @@ bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* 
 // least significant first, when `wide`, otherwise 16-bit counts. A wide store
 // writes up to four bytes past the last value.
 void storeSplitRiceValues(const int32_t* values, size_t count, bool wide, unsigned char* out);
+
+// Decodes block `index` straight into a voice's storage, as
+// storeSplitRiceValues would leave it, a group at a time: the block never
+// lies whole as 32 bits. The store may write a few bytes past the last value.
+bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, bool wide, unsigned char* out,
+                              SplitRiceScratch& scratch, CodecError* error = nullptr);
 
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,

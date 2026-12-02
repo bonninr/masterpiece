@@ -81,7 +81,6 @@ struct DecodedWindow {
 struct DecodeScratch {
   DecodeScratch();
   SplitRiceScratch rice;
-  std::vector<int32_t> decoded;  // one block, both channels
   // Two decoded blocks for the reads no window holds: a loop's seam, a
   // release's level, where a release starts in phase. Taken in turn.
   struct Block {

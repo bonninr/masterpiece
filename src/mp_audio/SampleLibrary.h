@@ -64,12 +64,14 @@ struct SampleLoadReport {
 
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
-// levels, 2 light, 3 high, 4 max.
+// levels, 2 light, 3 high, 4 max, 5 ultra light, 6 extra light (#1343).
 inline int compressSetting(SplitRiceLevel level) {
   switch (level) {
     case SplitRiceLevel::Light: return 2;
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
+    case SplitRiceLevel::UltraLight: return 5;
+    case SplitRiceLevel::ExtraLight: return 6;
     default: return 1;
   }
 }
@@ -78,6 +80,8 @@ inline SplitRiceLevel levelFromCompressSetting(int setting) {
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
+    case 5: return SplitRiceLevel::UltraLight;
+    case 6: return SplitRiceLevel::ExtraLight;
     default: return SplitRiceLevel::Medium;
   }
 }

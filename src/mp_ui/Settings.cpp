@@ -570,6 +570,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // a computer that runs short of time at medium. High and Max hold 16-bit
   // samples in less memory for more work; a 24-bit sample is coded medium.
   addAndMakeVisible(compressLevel_);
+  compressLevel_.addItem(TRANS("Ultra light compression"), levelItem(mp::SplitRiceLevel::UltraLight));
+  compressLevel_.addItem(TRANS("Extra light compression"), levelItem(mp::SplitRiceLevel::ExtraLight));
   compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::SplitRiceLevel::Light));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::SplitRiceLevel::Medium));
   compressLevel_.addItem(TRANS("High compression"), levelItem(mp::SplitRiceLevel::High));
