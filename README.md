@@ -1,7 +1,6 @@
 <p align="center">
-  <img width="800" alt="Jehmlich Organ Composit in Masterpiece" src="manual/src/images/console-composite.jpg" />
+  <img width="500" alt="Masterpiece, virtual pipe organ" src="screenshots/logo.png" />
 </p>
-<p align="center"><sub><a href="https://hauptwerk-augustine.info/Jehmlich_composite.php">Jehmlich Organ Composit</a>, Augustine's Virtual Organs (<a href="https://hauptwerk-augustine.info/Completely_free_samples.php">free samples</a>)</sub></p>
 
 ### High-performance pipe organ sampler for Hauptwerk, GrandOrgue and jOrgan sample sets.
 
