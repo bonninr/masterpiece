@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -290,11 +291,25 @@ public:
       std::printf("  no blower a player can work\n");
       return;
     }
+    // What a general holds, as a record of the set.
+    for (const auto& e : r.proc.playerCombinations().elements())
+      std::printf("  registration: %s %lld %s\n", e.kind == mp::PlayerCombinations::ElementKind::Stop ? "stop" : "switch",
+                  static_cast<long long>(e.id), e.name.c_str());
     // Started by hand, as with "Start blower on organ load" off.
     for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, false);
     r.blocks(200);
     for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, true);
     r.blocks(400);
+    // And the organ's own settings: hidden switches on from load that nothing
+    // drives, Alessandria's "NoiseSwitch" that keeps its Tuba division open.
+    std::unordered_set<mp::Id> driven;
+    for (const auto& l : m.switchLinkages)
+      if (l.sourceSwitchId != l.destSwitchId) driven.insert(l.destSwitchId);
+    for (const auto& st : m.controlStageSwitches) driven.insert(st.controlledSwitchId);
+    for (const auto& [id, sw] : m.switches)
+      if (sw.defaultEngaged && driven.count(id) == 0 && !sw.clickable && !sw.accessibleForInput &&
+          sw.dispInstanceId == 0 && r.proc.switchEngaged(id))
+        blowers.emplace_back(id, sw.name);
     std::string stopped;
     const auto check = [&](const char* step) {
       r.blocks(100);
@@ -328,8 +343,8 @@ public:
     check("general 1");
     r.proc.pressGeneral(1);
     check("general 1 again");
-    std::printf("  %zu blowers a player can work, checked after each step\n", blowers.size());
-    MP_CHECK(stopped.empty(), "every blower started by hand still running; stopped: " + stopped);
+    std::printf("  %zu blowers and settings of the organ, checked after each step\n", blowers.size());
+    MP_CHECK(stopped.empty(), "every blower started by hand and every setting of the organ still on; off: " + stopped);
   }
 };
 static RealSetBlowerProbe g_realSetBlower;
