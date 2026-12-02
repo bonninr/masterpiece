@@ -509,24 +509,28 @@ public:
 
   void run() override {
     std::mt19937 rng(5u);
-    for (bool wide : {false, true})
+    for (mp::ValueForm form : {mp::ValueForm::I16, mp::ValueForm::I24, mp::ValueForm::F32})
       for (size_t count : {size_t{0}, size_t{1}, size_t{7}, size_t{8}, size_t{13}, size_t{8192}}) {
+        const bool wide = form != mp::ValueForm::I16;
         std::uniform_int_distribution<int32_t> d(wide ? -8388608 : -32768, wide ? 8388607 : 32767);
         std::vector<int32_t> v(count);
         for (auto& x : v) x = d(rng);
-        const size_t bytes = count * (wide ? 4 : 2);
+        const size_t bytes = count * mp::valueBytes(form);
         std::vector<unsigned char> plain(bytes + 16, 0xAA), fast(bytes + 16, 0xAA);
         mp::setSplitRiceVectorKernels(false);
-        mp::storeSplitRiceValues(v.data(), count, wide, plain.data());
+        mp::storeSplitRiceValues(v.data(), count, form, plain.data());
         mp::setSplitRiceVectorKernels(true);
-        mp::storeSplitRiceValues(v.data(), count, wide, fast.data());
-        const std::string label = std::to_string(count) + (wide ? " wide" : " narrow");
+        mp::storeSplitRiceValues(v.data(), count, form, fast.data());
+        const std::string label = std::to_string(count) + " " + std::to_string(mp::valueBytes(form)) + " bytes";
         MP_CHECK(std::equal(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(bytes), fast.begin()),
                  label + ": the two stores agree");
         bool back = true;
         for (size_t i = 0; i < count && back; ++i) {
           int32_t x;
-          if (wide) {
+          if (form == mp::ValueForm::I24) {
+            const int32_t u = plain[3 * i] | (plain[3 * i + 1] << 8) | (plain[3 * i + 2] << 16);
+            x = (u ^ 0x800000) - 0x800000;
+          } else if (form == mp::ValueForm::F32) {
             float f;
             std::memcpy(&f, plain.data() + 4 * i, 4);
             x = static_cast<int32_t>(f);
@@ -860,13 +864,13 @@ public:
                   100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 6.0), rate / 1e6);
       const bool ultra = level == mp::SplitRiceLevel::UltraLight;
       {
-        // Straight into a voice's float storage, as the engine decodes a 24-bit sample.
+        // Straight into a voice's storage, three bytes a value, as the engine decodes a 24-bit sample.
         std::vector<unsigned char> store(mp::kSplitRiceBlockFrames * 2 * 4 + 64);
         const auto t0 = std::chrono::steady_clock::now();
         int rounds = 0;
         double seconds = 0.0;
         do {
-          for (size_t b = 0; b < s.blockCount(); ++b) mp::decodeSplitRiceBlockInto(s, b, true, store.data(), scratch);
+          for (size_t b = 0; b < s.blockCount(); ++b) mp::decodeSplitRiceBlockInto(s, b, mp::ValueForm::I24, store.data(), scratch);
           ++rounds;
           seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         } while (seconds < 0.5);

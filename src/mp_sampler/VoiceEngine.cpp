@@ -1493,8 +1493,11 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
       disarmStream(index);
       return;
     }
-    // Its windows hold floats, whatever the sample's width.
-    renderVoiceFrom<float, true>(v, index, out, numChannels, numFrames, scratch);
+    // Its windows hold the sample's own width, as a plain sample does.
+    if (v.buffer->coded->bitDepth <= 16)
+      renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
+    else
+      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
     publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;
@@ -1800,6 +1803,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                           double& limit) -> bool {
     if ((ob.coded != nullptr) != Coded) return false;
     if constexpr (Coded) {
+      if (valueFormFor(ob.coded->bitDepth) != valueFormFor(coded->bitDepth)) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
       int64_t last = o + kHoldAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)

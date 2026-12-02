@@ -17,16 +17,16 @@ bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t
                    static_cast<size_t>(s.channels);
   const size_t first = static_cast<size_t>(at) * static_cast<size_t>(s.channels);
   const size_t pad = static_cast<size_t>(kWindowPad) * static_cast<size_t>(s.channels);
-  const size_t bytes = w.wide ? 4 : 2;
+  const size_t bytes = valueBytes(w.form);
   // A block one of the scratch's blocks holds is stored from there; any
   // other is decoded straight into the window.
   const int32_t* v = nullptr;
   for (const auto& b : sc.blocks)
     if (b.serial == s.serial && b.block == block) v = b.values.data();
   if (v != nullptr) {
-    storeSplitRiceValues(v, n, w.wide, w.data + first * bytes);
+    storeSplitRiceValues(v, n, w.form, w.data + first * bytes);
   } else {
-    if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), w.wide, w.data + first * bytes, sc.rice))
+    if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), w.form, w.data + first * bytes, sc.rice))
       return false;
     sc.decodes.fetch_add(1, std::memory_order_relaxed);
   }
@@ -64,7 +64,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
         w.data = c->data;
         w.stream = &s;
         w.serial = s.serial;
-        w.wide = true;
+        w.form = valueFormFor(s.bitDepth);
         w.start = c->start;
         w.count = c->count;
         w.block = c->block;
@@ -88,7 +88,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     // Anywhere else: the block the first frame is in.
     w.stream = &s;
     w.serial = s.serial;
-    w.wide = true;  // floats, whatever the sample's width
+    w.form = valueFormFor(s.bitDepth);  // the sample's own width
     const int64_t b = first / kBlock;
     if (!putBlock(w, s, b, 0, sc)) {
       w.clear();
@@ -100,7 +100,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     if (last < w.start + w.count) return true;
     // The frames run on into the next block: moved on below.
   }
-  const size_t bytes = static_cast<size_t>(s.channels) * (w.wide ? 4 : 2);
+  const size_t bytes = static_cast<size_t>(s.channels) * valueBytes(w.form);
   const int64_t keep = std::min(kWindowMargin, w.count);
   std::memmove(w.data, w.data + static_cast<size_t>(w.count - keep) * bytes,
                static_cast<size_t>(keep) * bytes);

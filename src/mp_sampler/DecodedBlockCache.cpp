@@ -187,7 +187,8 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
   }
 
   // The margin: the last frames of the block before, when it is here.
-  const size_t frameBytes = static_cast<size_t>(s.channels) * 4;
+  const ValueForm form = valueFormFor(s.bitDepth);
+  const size_t frameBytes = static_cast<size_t>(s.channels) * valueBytes(form);
   int64_t margin = 0;
   if (block > 0) {
     CachedBlock* prev = nullptr;
@@ -203,7 +204,7 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
     }
   }
   unsigned char* own = b->data + static_cast<size_t>(margin) * frameBytes;
-  if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), true, own, sc.rice)) {
+  if (!decodeSplitRiceBlockInto(s, static_cast<size_t>(block), form, own, sc.rice)) {
     const Lock lock(lock_);
     erase(find(b->serial, b->block));
     b->serial = 0;

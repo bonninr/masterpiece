@@ -340,6 +340,10 @@ public:
       // The lane codec left out on request: the comparison with 0.10 is of
       // the two codecs both have.
       if (level == mp::SplitRiceLevel::UltraLight && std::getenv("MP_PROBE_NO_LANES") != nullptr) continue;
+      // One level only, by name, for a profile of its decoding.
+      if (const char* only = std::getenv("MP_PROBE_LEVEL");
+          only != nullptr && *only != 0 && std::string(only) != mp::splitRiceLevelName(level))
+        continue;
       Result res;
       MP_CHECK(measure(true, level, res), "the set loads coded");
       size_t differ = 0;

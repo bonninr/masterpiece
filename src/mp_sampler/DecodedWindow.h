@@ -38,9 +38,10 @@ inline constexpr int64_t kWindowFrames = kWindowMargin + kSplitRiceBlockFrames;
 // Zeroed frames after the last one held: the vector code reads 32 bits for a
 // 16-bit tap, so up to two bytes past it.
 inline constexpr int64_t kWindowPad = 4;
-// What one window takes, at the widest: two channels of four bytes.
+// What one window takes, at the widest the engine stores: two channels of
+// three bytes, a 24-bit sample (ValueForm::I24). Floats are for the tests.
 inline constexpr size_t kWindowBytes =
-    static_cast<size_t>(kWindowFrames + kWindowPad) * kSplitRiceMaxChannels * 4;
+    static_cast<size_t>(kWindowFrames + kWindowPad) * kSplitRiceMaxChannels * 3;
 
 struct DecodedWindow {
   const SplitRiceStream* stream = nullptr;  // the sample it holds frames of
@@ -48,7 +49,7 @@ struct DecodedWindow {
   int64_t start = 0;                        // the first frame held
   int64_t count = 0;                        // how many
   int64_t block = -1;                       // the block the frames end with
-  bool wide = false;                        // a float a value; a 16-bit count otherwise
+  ValueForm form = ValueForm::I16;          // how its values lie: the sample's own width
   unsigned char* data = nullptr;            // what is read: own, or a cached block's
   unsigned char* own = nullptr;             // kWindowBytes, owned by the engine
   CachedBlock* pinned = nullptr;            // the cached block read, when it is one
@@ -71,7 +72,12 @@ struct DecodedWindow {
   // The raw count of a frame the window holds.
   int32_t value(int64_t frame, int channel) const {
     const size_t i = static_cast<size_t>((frame - start) * stream->channels + channel);
-    if (wide) {
+    if (form == ValueForm::I24) {
+      const unsigned char* p = data + i * 3;
+      const int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
+      return (v ^ 0x800000) - 0x800000;
+    }
+    if (form == ValueForm::F32) {
       float f;
       std::memcpy(&f, data + i * 4, 4);
       return static_cast<int32_t>(f);

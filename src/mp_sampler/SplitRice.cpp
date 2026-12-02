@@ -1720,7 +1720,7 @@ struct Channel {
 template <class K>
 CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n, int channels,
                            int bitDepth, int32_t* out, SplitRiceScratch& scratch,
-                           unsigned char* narrow = nullptr, bool wide = false) {
+                           unsigned char* narrow = nullptr, ValueForm form = ValueForm::F32) {
   const uint8_t* p = data + begin;
   const uint8_t* const e = data + end;
   if (p >= e) return CodecError::Truncated;
@@ -1730,15 +1730,15 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
     const CodecError why = parseLanes(p, e, n, modeByte, channels, lanes);
     if (why != CodecError::None) return why;
     // 16-bit counts wanted: decoded as 32 bits first, then stored.
-    int32_t* counts = narrow != nullptr && !wide ? scratch.cycle.data() : out;
-    unsigned char* floats = narrow != nullptr && wide ? narrow : nullptr;
+    int32_t* counts = narrow != nullptr && form != ValueForm::F32 ? scratch.cycle.data() : out;
+    unsigned char* floats = narrow != nullptr && form == ValueForm::F32 ? narrow : nullptr;
     CodecError lanesWhy;
     if constexpr (kFusedPacked<K>)
       lanesWhy = decodeLanesAvx2(lanes, n, bitDepth, counts, floats);
     else
       lanesWhy = decodeLanesPlain(lanes, n, bitDepth, counts, floats);
-    if (lanesWhy == CodecError::None && narrow != nullptr && !wide)
-      storeSplitRiceValues(counts, static_cast<size_t>(n) * 2, false, narrow);
+    if (lanesWhy == CodecError::None && narrow != nullptr && form != ValueForm::F32)
+      storeSplitRiceValues(counts, static_cast<size_t>(n) * static_cast<size_t>(channels), form, narrow);
     return lanesWhy;
   }
   const bool packed = (modeByte & kPackedMode) != 0;
@@ -1859,7 +1859,7 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
   int32_t* x0 = r1 + kGroup;
   int32_t* x1 = x0 + kGroup;
   int32_t* group = x1 + kGroup;  // narrow: one group's values, both channels
-  const size_t storeBytes = wide ? 4 : 2;
+  const size_t storeBytes = valueBytes(form);
   int32_t lo = 0, hi = 0;
   // A group's residuals, with the cycle stage undone.
   auto residuals = [&](Channel& h, int32_t* r) -> const int32_t* {
@@ -1944,7 +1944,7 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
       join(dst, valid);
     }
     if (narrow != nullptr)
-      storeSplitRiceValues(dst, static_cast<size_t>(valid) * static_cast<size_t>(channels), wide,
+      storeSplitRiceValues(dst, static_cast<size_t>(valid) * static_cast<size_t>(channels), form,
                            narrow + static_cast<size_t>(g) * kGroup * static_cast<size_t>(channels) * storeBytes);
     ++ch[0].group;
     ++ch[1].group;
@@ -1960,7 +1960,7 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
 CodecError decodeBlockRaw(const uint8_t* data, size_t dataBytes, const uint32_t* offsets,
                           size_t blocks, uint64_t frames, int channels, int bitDepth, size_t index,
                           int32_t* out, SplitRiceScratch& scratch, unsigned char* narrow = nullptr,
-                          bool wide = false) {
+                          ValueForm form = ValueForm::F32) {
   if (channels < 1 || channels > kSplitRiceMaxChannels) return CodecError::BadHeader;
   if (bitDepth < kSplitRiceMinBitDepth || bitDepth > kSplitRiceMaxBitDepth) return CodecError::BadWidth;
   if (index >= blocks) return CodecError::BadRange;
@@ -1975,11 +1975,11 @@ CodecError decodeBlockRaw(const uint8_t* data, size_t dataBytes, const uint32_t*
   if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) {
 #if defined(MP_SR_X86)
     if (machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
-      return decodeBlockWith<Avx2>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, wide);
-    return decodeBlockWith<Vector>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, wide);
+      return decodeBlockWith<Avx2>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, form);
+    return decodeBlockWith<Vector>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, form);
 #endif
   }
-  return decodeBlockWith<Plain>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, wide);
+  return decodeBlockWith<Plain>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, form);
 }
 
 CodecError decodeFramesRaw(const uint8_t* data, size_t dataBytes, const uint32_t* offsets,
@@ -2282,13 +2282,13 @@ bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* 
   return why == CodecError::None;
 }
 
-bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, bool wide, unsigned char* out,
+bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
                               SplitRiceScratch& scratch, CodecError* error) {
   const CodecError why = out == nullptr ? CodecError::BadHeader
                                         : decodeBlockRaw(stream.data.data(), stream.data.size(),
                                                          stream.blockOffsets.data(), stream.blockOffsets.size(),
                                                          stream.numFrames, stream.channels, stream.bitDepth,
-                                                         index, nullptr, scratch, out, wide);
+                                                         index, nullptr, scratch, out, form);
   if (error) *error = why;
   return why == CodecError::None;
 }
@@ -2305,8 +2305,15 @@ bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, u
 }
 
 namespace {
-void storeValuesPlain(const int32_t* v, size_t count, bool wide, unsigned char* out, size_t from) {
-  if (wide) {
+void storeValuesPlain(const int32_t* v, size_t count, ValueForm form, unsigned char* out, size_t from) {
+  if (form == ValueForm::I24) {
+    for (size_t i = from; i < count; ++i) {
+      const auto x = static_cast<uint32_t>(v[i]);
+      out[i * 3] = static_cast<unsigned char>(x);
+      out[i * 3 + 1] = static_cast<unsigned char>(x >> 8);
+      out[i * 3 + 2] = static_cast<unsigned char>(x >> 16);
+    }
+  } else if (form == ValueForm::F32) {
     for (size_t i = from; i < count; ++i) {
       const auto x = static_cast<float>(v[i]);
       std::memcpy(out + i * 4, &x, 4);
@@ -2323,9 +2330,17 @@ void storeValuesPlain(const int32_t* v, size_t count, bool wide, unsigned char* 
 #if defined(MP_SR_X86)
 // Four values to floats with one conversion; eight to sixteen bytes with
 // one pack, which saturates nothing: every value fits 16 bits.
-MP_SSE41 void storeValuesVector(const int32_t* v, size_t count, bool wide, unsigned char* out) {
+MP_SSE41 void storeValuesVector(const int32_t* v, size_t count, ValueForm form, unsigned char* out) {
   size_t i = 0;
-  if (wide) {
+  if (form == ValueForm::I24) {
+    // Four counts to twelve bytes with one shuffle. Each store writes four
+    // bytes past them, which the next store or the plain tail writes over:
+    // two values are always left for the tail.
+    const __m128i pick = _mm_setr_epi8(0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, -1, -1, -1, -1);
+    for (; i + 6 <= count; i += 4)
+      _mm_storeu_si128(reinterpret_cast<__m128i*>(out + i * 3),
+                       _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i)), pick));
+  } else if (form == ValueForm::F32) {
     for (; i + 4 <= count; i += 4)
       _mm_storeu_ps(reinterpret_cast<float*>(out + i * 4),
                     _mm_cvtepi32_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i))));
@@ -2335,19 +2350,19 @@ MP_SSE41 void storeValuesVector(const int32_t* v, size_t count, bool wide, unsig
                        _mm_packs_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i)),
                                        _mm_loadu_si128(reinterpret_cast<const __m128i*>(v + i + 4))));
   }
-  storeValuesPlain(v, count, wide, out, i);
+  storeValuesPlain(v, count, form, out, i);
 }
 #endif
 }  // namespace
 
-void storeSplitRiceValues(const int32_t* values, size_t count, bool wide, unsigned char* out) {
+void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, unsigned char* out) {
 #if defined(MP_SR_X86)
   if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) {
-    storeValuesVector(values, count, wide, out);
+    storeValuesVector(values, count, form, out);
     return;
   }
 #endif
-  storeValuesPlain(values, count, wide, out, 0);
+  storeValuesPlain(values, count, form, out, 0);
 }
 
 std::unique_ptr<SampleCodec> makeSplitRiceCodec() { return std::make_unique<SplitRiceCodec>(); }

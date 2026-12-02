@@ -160,6 +160,13 @@ struct SplitRiceScratch {
 // High adds the cycle stage where it pays; Max adds the linear predictor.
 // High and Max code samples of 16 bits or fewer; wider ones are coded
 // Medium.
+// How decoded values lie for a voice to read (#1343): as wide as the sample
+// and no wider, so a coded sample reads the bytes a plain one does. 16-bit
+// counts, 24-bit counts in three bytes, or floats for the tests.
+enum class ValueForm : uint8_t { I16 = 2, I24 = 3, F32 = 4 };
+inline size_t valueBytes(ValueForm f) { return static_cast<size_t>(f); }
+inline ValueForm valueFormFor(int bitDepth) { return bitDepth <= 16 ? ValueForm::I16 : ValueForm::I24; }
+
 enum class SplitRiceLevel : uint8_t { UltraLight, Light, Medium, High, Max };
 
 // The level's name in settings and on the command line: "ultra-light",
@@ -182,12 +189,12 @@ bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* 
 
 // Stores `count` decoded values in a voice's storage: the counts as 32-bit
 // floats when `wide`, otherwise as 16-bit counts.
-void storeSplitRiceValues(const int32_t* values, size_t count, bool wide, unsigned char* out);
+void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, unsigned char* out);
 
 // Decodes block `index` straight into a voice's storage, as
 // storeSplitRiceValues would leave it, a group at a time: the block never
 // lies whole as 32 bits.
-bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, bool wide, unsigned char* out,
+bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
                               SplitRiceScratch& scratch, CodecError* error = nullptr);
 
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
