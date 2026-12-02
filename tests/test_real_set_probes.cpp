@@ -134,6 +134,83 @@ public:
 };
 static RealSetCouplersProbe g_realSetCouplers;
 
+// A tremulant played through tremmed twin ranks (#1297, Sherborne): with the
+// tremulant drawn, the keys open the pallets of the ranks named "Tremmed"
+// instead of their twins'.
+class RealSetTremmedTwinsProbe final : public mp::test::Test {
+public:
+  RealSetTremmedTwinsProbe() : Test("probe.real-set.tremmed-twins", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto stops = r.proc.stopList();
+    const auto lower = [](std::string s) {
+      for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      return s;
+    };
+    // Every keyboard on a channel of its own, so a note reaches them all.
+    r.proc.clearChannelAssignments();
+    const auto keyboards = r.proc.playableKeyboards();
+    for (size_t i = 0; i < keyboards.size() && i < 16; ++i)
+      r.proc.setKeyboardForChannel(static_cast<int>(i) + 1, keyboards[i]);
+    const auto pallets = [&](bool tremmed) {
+      int open = 0;
+      for (const auto& [rankId, rank] : m.ranks) {
+        (void)rankId;
+        if (rank.isNoise || rank.noiseEffect) continue;
+        if ((lower(rank.name).find("trem") != std::string::npos) != tremmed) continue;
+        for (const auto& pipe : rank.pipes)
+          if (pipe.palletSwitchId != 0 && r.proc.switchEngaged(pipe.palletSwitchId)) ++open;
+      }
+      return open;
+    };
+    std::string failed;
+    int tremulants = 0;
+    for (const auto& t : stops) {
+      if (lower(t.name).find("tremulant") == std::string::npos) continue;
+      ++tremulants;
+      int drawn = 0;
+      for (const auto& s : stops) {
+        const bool there = s.divisionId == t.divisionId && s.playable && !s.control &&
+                           lower(s.name).find("tremulant") == std::string::npos;
+        r.proc.setStopEngaged(s.stopId, there);
+        if (there) ++drawn;
+      }
+      const auto press = [&](bool on) {
+        r.proc.setStopEngaged(t.stopId, on);
+        r.blocks(600);  // stop actions with a delay of their own (#1228)
+        juce::MidiBuffer down, up;
+        for (size_t i = 0; i < keyboards.size() && i < 16; ++i) {
+          down.addEvent(juce::MidiMessage::noteOn(static_cast<int>(i) + 1, 60, 0.8f), 0);
+          up.addEvent(juce::MidiMessage::noteOff(static_cast<int>(i) + 1, 60), 0);
+        }
+        r.block(down);
+        r.blocks(100);
+        const std::pair<int, int> open{pallets(false), pallets(true)};
+        std::printf("    tremulant %s: %d tone voices, %zu keyboards on channels\n", on ? "on" : "off",
+                    r.proc.soundingTonePipes(), keyboards.size());
+        r.block(up);
+        r.blocks(40);
+        return open;
+      };
+      const auto off = press(false);
+      const auto on = press(true);
+      press(false);
+      const bool follows = on.second > off.second;
+      std::printf("  %s (stop %lld, division %lld, %d stops drawn): pallets plain/tremmed %d/%d off, %d/%d on%s\n",
+                  t.name.c_str(), static_cast<long long>(t.stopId), static_cast<long long>(t.divisionId), drawn,
+                  off.first, off.second, on.first, on.second, follows ? "" : "  <-- tremmed ranks not reached");
+      if (!follows) failed += (failed.empty() ? "" : ", ") + t.name;
+    }
+    std::printf("  %d tremulants\n", tremulants);
+    MP_CHECK(failed.empty(), "the tremulant opens its tremmed ranks; not: " + failed);
+  }
+};
+static RealSetTremmedTwinsProbe g_realSetTremmedTwins;
+
 // The crescendo plays the same registration at a value whichever way the
 // shoe came to it (#1274: Düren's stayed on its highest step going back).
 class RealSetCrescendoProbe final : public mp::test::Test {
