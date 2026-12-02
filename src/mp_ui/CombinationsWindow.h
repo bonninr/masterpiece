@@ -118,6 +118,7 @@ private:
   PistonButton stepNext_{">"};
   PistonButton stepFirst_{"|<"};
   PistonButton stepLast_{">|"};
+  PistonButton stepAgain_{TRANS("Again")};
   PistonButton stepBack10_{"-10"};
   // Frames 1 to 9 and 10 (the 0 key), in a row under the sequencer's own.
   std::array<std::unique_ptr<PistonButton>, 10> digits_;

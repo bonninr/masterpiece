@@ -135,6 +135,12 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   stepLast_.onRightClick = [this] {
     showMidiMenu(stepLast_, MidiTargetKind::StepperLast, 0, false);
   };
+  addAndMakeVisible(stepAgain_);
+  stepAgain_.setTooltip(TRANS("The current frame again: its registration back after a change by hand"));
+  stepAgain_.onClick = [this] { proc_.stepperGoto(std::max(proc_.playerCombinations().frame(), 1)); };
+  stepAgain_.onRightClick = [this] {
+    showMidiMenu(stepAgain_, MidiTargetKind::StepperCurrent, 0, false);
+  };
   addAndMakeVisible(stepBack10_);
   stepBack10_.setTooltip(TRANS("Ten frames back"));
   stepBack10_.onClick = [this] { proc_.stepperJump(-10); };
@@ -347,7 +353,7 @@ void CombinationsPanel::applyView() {
   moreLevel_.setEnabled(proc_.levelSize() < MasterpieceProcessor::kMaxLevelSize);
   const bool frames = !levels_ && sequencerShown();
   for (juce::Component* c :
-       std::initializer_list<juce::Component*>{&stepFirst_, &stepLast_, &frame_, &insertFrame_, &deleteFrame_})
+       std::initializer_list<juce::Component*>{&stepFirst_, &stepLast_, &stepAgain_, &frame_, &insertFrame_, &deleteFrame_})
     c->setVisible(frames);
   for (juce::Component* c :
        std::initializer_list<juce::Component*>{&stepPrev_, &stepNext_, &stepBack10_, &stepForward10_})
@@ -537,6 +543,7 @@ void CombinationsPanel::resized() {
     stepNext_.setBounds(row.removeFromLeft(34).reduced(1));
     stepForward10_.setBounds(row.removeFromLeft(40).reduced(1));
     stepLast_.setBounds(row.removeFromLeft(34).reduced(1));
+    stepAgain_.setBounds(row.removeFromLeft(56).reduced(1));
     row.removeFromLeft(kGap * 2);
     insertFrame_.setBounds(row.removeFromLeft(56).reduced(1));
     deleteFrame_.setBounds(row.removeFromLeft(56).reduced(1));
@@ -721,6 +728,7 @@ void CombinationsPanel::refreshState() {
   }
 
   stepLast_.setEnabled(last > 0 && pc.frame() != last);
+  stepAgain_.setEnabled(pc.frame() >= 1);
   deleteFrame_.setEnabled(pc.frame() >= 1 && last > 0);
   setDelete_.setEnabled(!proc_.combinationSetName().empty());
 
