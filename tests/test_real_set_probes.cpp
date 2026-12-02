@@ -11,8 +11,10 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 #include <string>
 #include <vector>
@@ -202,8 +204,11 @@ static RealSetCrescendoProbe g_realSetCrescendo;
 
 // Lossless compression on a real set (#1343): each level's memory, load
 // time and render time against plain, and the render the same to the bit.
-// Every playable stop drawn, a chord of eight keys held on the first
-// manual for 2,000 blocks of 256 frames.
+// Every playable stop drawn, a passage on the first manual: eight chords of
+// eight keys, each held 250 blocks of 256 frames (1.3 s at 48 kHz), then the
+// releases, 2,400 blocks in all. Played three times: the first pass decodes
+// every attack, the next two read loops already decoded; the time is the
+// first pass and the fastest. Every sample of the first pass is compared.
 class RealSetCompressionProbe final : public mp::test::Test {
 public:
   RealSetCompressionProbe() : Test("probe.real-set.compression", Category::Functional) {}
@@ -211,7 +216,7 @@ public:
     const char* path = probeDefinition();
     if (path == nullptr) return;
     struct Result {
-      double loadSeconds = 0, renderSeconds = 0;
+      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0;
       int64_t bytes = 0;
       std::vector<float> out;
     };
@@ -233,33 +238,59 @@ public:
       r.proc.clearChannelAssignments();
       r.proc.setKeyboardForChannel(1, first);
       r.blocks(40);
-      juce::MidiBuffer down;
-      for (const int note : {36, 43, 48, 55, 60, 64, 67, 72}) down.addEvent(juce::MidiMessage::noteOn(1, note, 0.8f), 0);
-      double seconds = 0;
+      static constexpr int kChord[8] = {36, 43, 48, 55, 60, 64, 67, 72};
+      static constexpr int kShift[8] = {0, 5, 7, 2, 9, 4, 11, 3};
       res.out.clear();
-      for (int b = 0; b < 2000; ++b) {
-        const auto s0 = std::chrono::steady_clock::now();
-        r.block(b == 0 ? down : juce::MidiBuffer{});
-        seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
-        if (b % 50 == 0)
-          for (int c = 0; c < 2; ++c) res.out.push_back(r.buf.getSample(c, 100));
+      res.renderSeconds = 1e9;
+      for (int pass = 0; pass < 3; ++pass) {
+        double seconds = 0;
+        for (int b = 0; b < 2400; ++b) {
+          juce::MidiBuffer events;
+          if (b % 250 == 0 && b <= 2000) {
+            const int k = b / 250;
+            if (k > 0)
+              for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOff(1, n + kShift[k - 1]), 0);
+            if (k < 8)
+              for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n + kShift[k], 0.8f), 0);
+          }
+          const auto s0 = std::chrono::steady_clock::now();
+          r.block(events);
+          seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
+          if (pass == 0)
+            for (int c = 0; c < 2; ++c) {
+              const float* d = r.buf.getReadPointer(c);
+              res.out.insert(res.out.end(), d, d + r.buf.getNumSamples());
+            }
+        }
+        if (pass == 0) res.firstSeconds = seconds;
+        res.renderSeconds = std::min(res.renderSeconds, seconds);
       }
-      res.renderSeconds = seconds;
       return true;
     };
     Result plain;
     MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, plain), std::string("the set loads: ") + path);
-    std::printf("  plain: %.0f MB, load %.1f s, render %.3f s""\n",
-                static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.renderSeconds);
+    std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
+                static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
+                plain.out.size());
     for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
                              mp::SplitRiceLevel::Medium}) {
       Result res;
       MP_CHECK(measure(true, level, res), "the set loads coded");
-      std::printf("  %s: %.0f MB (%.2fx smaller), load %.1f s, render %.3f s (%.2fx plain)""\n",
+      size_t differ = 0;
+      float worst = 0;
+      for (size_t i = 0; i < std::min(res.out.size(), plain.out.size()); ++i)
+        if (std::memcmp(&res.out[i], &plain.out[i], sizeof(float)) != 0) {
+          ++differ;
+          worst = std::max(worst, std::abs(res.out[i] - plain.out[i]));
+        }
+      std::printf("  %s: %.0f MB (%.2fx smaller), load %.1f s, render %.3f s first (%.2fx plain), %.3f s fastest"
+                  " (%.2fx plain); %zu of %zu samples differ, at most %g\n",
                   mp::splitRiceLevelName(level), static_cast<double>(res.bytes) / 1e6,
                   static_cast<double>(plain.bytes) / static_cast<double>(std::max<int64_t>(res.bytes, 1)),
-                  res.loadSeconds, res.renderSeconds, res.renderSeconds / plain.renderSeconds);
-      MP_CHECK(res.out == plain.out, std::string(mp::splitRiceLevelName(level)) + ": renders what plain renders");
+                  res.loadSeconds, res.firstSeconds, res.firstSeconds / plain.firstSeconds, res.renderSeconds,
+                  res.renderSeconds / plain.renderSeconds, differ, res.out.size(), static_cast<double>(worst));
+      MP_CHECK(res.out.size() == plain.out.size() && differ == 0,
+               std::string(mp::splitRiceLevelName(level)) + ": renders what plain renders, to the bit");
     }
   }
 };
