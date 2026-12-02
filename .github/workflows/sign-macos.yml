@@ -1,0 +1,105 @@
+name: sign-macos
+
+# Signs and notarizes the macOS files of a published release, and puts them
+# back under the same names, so every link stays the same: the program for
+# Apple silicon and Intel, and the plugins for both.
+#
+# Run by hand with the release's tag. It needs these secrets:
+#   MACOS_CERT_P12        the Developer ID Application certificate and its key, a .p12, base64
+#   MACOS_CERT_PASSWORD   the .p12's password
+#   NOTARY_KEY_P8         an App Store Connect API key, the .p8, base64
+#   NOTARY_KEY_ID         its key id
+#   NOTARY_ISSUER_ID      its issuer id
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.10.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  sign:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Certificate
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          test -n "$P12" || { echo "the MACOS_CERT_P12 secret is not set"; exit 1; }
+          KC="$RUNNER_TEMP/sign.keychain-db"
+          KCPASS=$(uuidgen)
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KCPASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KCPASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KCPASS" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          ID=$(security find-identity -v -p codesigning "$KC" | grep -m1 "Developer ID Application" | sed -E 's/.*"(.*)"/\1/')
+          test -n "$ID" || { echo "no Developer ID Application identity in the certificate"; exit 1; }
+          echo "IDENTITY=$ID" >> "$GITHUB_ENV"
+          echo "signing as: $ID"
+
+      - name: Notary key
+        env:
+          P8: ${{ secrets.NOTARY_KEY_P8 }}
+        run: |
+          test -n "$P8" || { echo "the NOTARY_KEY_P8 secret is not set"; exit 1; }
+          echo "$P8" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+
+      - name: Download
+        run: |
+          mkdir -p in
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D in -p "*-macos-*.zip"
+          ls -l in
+
+      # Each zip: unpacked with ditto, every bundle signed with the hardened
+      # runtime and a timestamp, the zip sent to Apple and waited for, the
+      # ticket stapled to each bundle, and the zip made again with ditto.
+      - name: Sign, notarize and staple
+        env:
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for zip in in/*.zip; do
+            name=$(basename "$zip")
+            work="work/${name%.zip}"
+            mkdir -p "$work"
+            ditto -x -k "$zip" "$work"
+            bundles=$(find "$work" -maxdepth 3 -type d \( -name "*.app" -o -name "*.vst3" -o -name "*.component" \))
+            test -n "$bundles" || { echo "$name: no bundle inside"; exit 1; }
+            while IFS= read -r b; do
+              codesign --force --deep --options runtime --timestamp --sign "$IDENTITY" "$b"
+              codesign --verify --deep --strict --verbose=2 "$b"
+            done <<< "$bundles"
+            top=$(ls "$work")
+            (cd "$work" && ditto -c -k --keepParent "$top" "$GITHUB_WORKSPACE/notarize-$name")
+            xcrun notarytool submit "notarize-$name" --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER" --wait --timeout 30m | tee notary.txt
+            grep -q "status: Accepted" notary.txt || { echo "$name: notarization was not accepted"; exit 1; }
+            while IFS= read -r b; do xcrun stapler staple "$b"; done <<< "$bundles"
+            (cd "$work" && ditto -c -k --keepParent "$top" "$GITHUB_WORKSPACE/out/$name")
+            spctl --assess --type execute --verbose=2 $(echo "$bundles" | grep "\.app$" || true) 2>&1 || true
+          done
+          ls -l out
+
+      - name: Replace the release files
+        run: gh release upload "$TAG" -R "$GITHUB_REPOSITORY" out/*.zip --clobber
+
+      - name: Clean up
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/sign.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP/notary.p8"
