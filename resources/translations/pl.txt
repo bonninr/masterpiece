@@ -1196,3 +1196,10 @@ countries: pl
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Para %1"
+
+# src/mp_ui/CombinationsWindow.cpp (#1329)
+"Reversibles" = "Przełączniki"
+"Show ten reversibles fewer" = "Pokaż o dziesięć przełączników mniej"
+"Show ten reversibles more" = "Pokaż o dziesięć przełączników więcej"
+"Click to fold or open" = "Kliknij, aby zwinąć lub rozwinąć"
+"Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Przełącznik %1: z Set zapamiętuje włączone głosy; potem je włącza, a przy następnym naciśnięciu wyłącza"

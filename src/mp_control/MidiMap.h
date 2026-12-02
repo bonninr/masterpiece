@@ -145,6 +145,8 @@ enum class MidiTargetKind {
   MixLevel,
   // The score panel's buttons on a console (#1012): id = a ScoreCommand.
   ScoreCommand,
+  // A reversible piston of the player's own (#1329): id = its number from 1.
+  PlayerReversible,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -566,6 +568,7 @@ public:
       case MidiTargetKind::TemperamentPrev:
       case MidiTargetKind::PlayerGeneral:
       case MidiTargetKind::PlayerGeneralCancel:
+      case MidiTargetKind::PlayerReversible:
       case MidiTargetKind::Setter:
       case MidiTargetKind::PedalCombinationsCoupled:
       case MidiTargetKind::VoicingEqPreset:
@@ -610,6 +613,7 @@ public:
   // general, value 2 the second. Fired on their own value, and on no other.
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
+           k == MidiTargetKind::PlayerReversible ||
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||

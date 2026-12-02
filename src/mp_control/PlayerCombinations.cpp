@@ -380,6 +380,7 @@ void PlayerCombinations::clearAll() {
       std::fill(r.drawn.begin(), r.drawn.end(), 0);
     }
   for (auto& drew : reversibleDrew_) std::fill(drew.begin(), drew.end(), 0);
+  reversibleCount_ = 0;
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
@@ -576,6 +577,20 @@ void PlayerCombinations::fireReversible(int n, const Reader& isEngaged, std::vec
     }
   }
 }
+
+bool PlayerCombinations::reversibleLit(int n, const Reader& isEngaged) const {
+  if (!reversibleSet(n) || !isEngaged) return false;
+  const Registration& r = reversibles_[static_cast<size_t>(n)];
+  bool any = false;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    if (!isEngaged(elements_[i])) return false;
+    any = true;
+  }
+  return any;
+}
+
+void PlayerCombinations::setReversibleCount(int n) { reversibleCount_ = std::clamp(n, 0, kMaxReversibles); }
 
 bool PlayerCombinations::reversibleSet(int n) const {
   return n >= 1 && n <= kMaxReversibles && static_cast<size_t>(n) < reversibles_.size() &&
@@ -851,6 +866,8 @@ std::string PlayerCombinations::toText() const {
       out << "crescendo " << n;
       keys(crescendo_[static_cast<size_t>(n)]);
     }
+  // A line of its own: a file read by a build without reversibles keeps its counts.
+  if (reversibleCount_ != 0) out << "reversiblecount " << reversibleCount_ << '\n';
   for (int n = 1; n <= kMaxReversibles; ++n)
     if (reversibles_[static_cast<size_t>(n)].set) {
       out << "reversible " << n;
@@ -914,6 +931,10 @@ bool PlayerCombinations::fromText(const std::string& text) {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kCrescendoSteps) { ok = false; continue; }
       readKeys(ls, crescendo_[static_cast<size_t>(n)]);
+    } else if (what == "reversiblecount") {
+      int n = 0;
+      if (ls >> n) setReversibleCount(n);
+      else ok = false;
     } else if (what == "reversible") {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxReversibles) { ok = false; continue; }

@@ -228,6 +228,12 @@ public:
   void fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out);
   bool reversibleSet(int n) const;
   void clearReversible(int n);
+  // Lit while all of its scope is on, as a toggle shows it is in.
+  bool reversibleLit(int n, const Reader& isEngaged) const;
+  // How many the window and the console show: none until the player asks,
+  // in tens as the generals.
+  int reversibleCount() const { return reversibleCount_; }
+  void setReversibleCount(int n);
 
   // --- persistence ------------------------------------------------------
   std::string toText() const;
@@ -285,6 +291,7 @@ private:
   std::vector<Registration> reversibles_;  // by number, index 0 unused
   // By number, then element: drawn by that reversible. Sized at reset.
   std::vector<std::vector<char>> reversibleDrew_;
+  int reversibleCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index
