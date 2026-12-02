@@ -1183,6 +1183,14 @@ private:
   bool codedWindows_ = false;
   std::vector<unsigned char> windowBytes_;
   std::vector<DecodedWindow> windows_;
+  // Decoded blocks every voice reads, so a held note's loop is decoded once
+  // (#1343). Made with the windows.
+  DecodedBlockCache blockCache_;
+public:
+  // The room the shared decoded blocks take when samples are held coded.
+  static constexpr size_t kBlockCacheBytes = size_t{256} << 20;
+  const DecodedBlockCache& blockCache() const { return blockCache_; }
+private:
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;
   void makeDecodeScratch(size_t threads);
   // The voicing shelves (#815): a biquad's figures per voice, its state per

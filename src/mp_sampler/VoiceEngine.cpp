@@ -212,11 +212,13 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   windows_.clear();
   windowBytes_.clear();
   decodeScratch_.clear();
+  blockCache_.reset(0);
   if (codedWindows_) {
     windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
     windows_.assign(voices_.size() * 2, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
-      windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+      windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+    blockCache_.reset(kBlockCacheBytes);
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
   }
@@ -234,7 +236,10 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
   if (windows_.empty()) return;
   threads = std::min(threads, decodeScratch_.size());
   for (size_t t = 0; t < threads; ++t)
-    if (decodeScratch_[t] == nullptr) decodeScratch_[t] = std::make_unique<DecodeScratch>();
+    if (decodeScratch_[t] == nullptr) {
+      decodeScratch_[t] = std::make_unique<DecodeScratch>();
+      decodeScratch_[t]->cache = &blockCache_;
+    }
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {

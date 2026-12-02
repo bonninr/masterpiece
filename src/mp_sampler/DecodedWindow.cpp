@@ -47,6 +47,34 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   first = std::clamp<int64_t>(first, 0, frames - 1);
   last = std::clamp<int64_t>(last, first, frames - 1);
   if (w.holds(&s, first, last)) return true;
+  // From the blocks every voice shares: the block the last frame is in,
+  // whose margin often holds the first too, or the first frame's.
+  if (sc.cache != nullptr && sc.cache->active()) {
+    const int64_t blocks[2] = {last / kBlock, first / kBlock};
+    for (int i = 0; i < (blocks[0] == blocks[1] ? 1 : 2); ++i) {
+      if (blocks[i] * kBlock - kWindowMargin > first) continue;
+      CachedBlock* c = sc.cache->acquire(s, blocks[i], sc);
+      if (c == nullptr) break;
+      if (first >= c->start && last < c->start + c->count) {
+        DecodedBlockCache::release(w.pinned);
+        w.pinned = c;
+        w.data = c->data;
+        w.stream = &s;
+        w.serial = s.serial;
+        w.wide = true;
+        w.start = c->start;
+        w.count = c->count;
+        w.block = c->block;
+        return true;
+      }
+      DecodedBlockCache::release(c);
+    }
+  }
+  // Decoded into the window's own storage.
+  if (w.pinned != nullptr) {
+    w.clear();
+    w.data = w.own;
+  }
 
   // On from the block it holds, when the frames wanted begin in its last
   // few: those are kept, and only the next block is decoded.

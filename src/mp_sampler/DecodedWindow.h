@@ -20,6 +20,7 @@
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
 
+#include "DecodedBlockCache.h"
 #include "SplitRice.h"
 
 #include <atomic>
@@ -48,7 +49,9 @@ struct DecodedWindow {
   int64_t count = 0;                        // how many
   int64_t block = -1;                       // the block the frames end with
   bool wide = false;                        // a float a value; a 16-bit count otherwise
-  unsigned char* data = nullptr;            // kWindowBytes, owned by the engine
+  unsigned char* data = nullptr;            // what is read: own, or a cached block's
+  unsigned char* own = nullptr;             // kWindowBytes, owned by the engine
+  CachedBlock* pinned = nullptr;            // the cached block read, when it is one
 
   bool holds(const SplitRiceStream* s, int64_t first, int64_t last) const {
     return serial != 0 && serial == s->serial && first >= start && last < start + count;
@@ -57,6 +60,9 @@ struct DecodedWindow {
     return serial != 0 && serial == s->serial && frame >= start && frame < start + count;
   }
   void clear() {
+    DecodedBlockCache::release(pinned);
+    pinned = nullptr;
+    data = own;
     stream = nullptr;
     serial = 0;
     count = 0;
@@ -90,6 +96,8 @@ struct DecodeScratch {
   Block blocks[2];
   int next = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
+  // The blocks every voice shares, when the engine keeps them (#1343).
+  DecodedBlockCache* cache = nullptr;
 };
 
 // Makes the window hold frames `first` to `last` of the sample, both clamped
