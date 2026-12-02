@@ -9938,13 +9938,12 @@ public:
     MP_CHECK(proc.settingsFileFor(odfA).existsAsFile(),
              "a per-organ settings file now holds the level");
 
-    // A different organ, never touched, must not inherit this one's live
-    // value just because it is still sitting in the parameter.
+    // A different organ, never touched, starts at the level in force when
+    // that is below unity (#1342): the player turned down stays turned down.
     auto r2 = proc.loadOrgan(odfB, 0, true);
     MP_CHECK(r2.ok, "the second fixture loads graphics-only");
-    MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f,
-             "switching to an untouched organ resets to unity rather than "
-             "carrying the first organ's level");
+    MP_CHECK(std::abs(gain() - 0.5f) < 1e-4f,
+             "an untouched organ starts at the level in force, below unity");
 
     // Coming back to the first organ restores exactly what was saved for it,
     // unprompted — no Settings dialog, no explicit save.
@@ -23871,6 +23870,48 @@ public:
   }
 };
 static MasterVolumeSysExTest g_masterVolumeSysEx;
+
+// An organ loaded for the first time starts at the volume in force, never
+// above 0 dB (#1342): a player at -40 dB for safety stays there. An organ
+// with a volume of its own keeps it.
+class NewOrganVolumeTest final : public mp::test::Test {
+public:
+  NewOrganVolumeTest() : Test("functional.settings.new-organ-volume", Category::Functional) {}
+  void run() override {
+    const juce::File before = mp::dataFolder();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-new-organ-volume");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    {
+      const juce::String dir(MP_TEST_FIXTURES_DIR);
+      const juce::File a(dir + "/minimal.Organ_Hauptwerk_xml"), b(dir + "/m22.tuning.Organ_Hauptwerk_xml"),
+          c(dir + "/m24.expression.Organ_Hauptwerk_xml");
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      auto* param = proc.apvts().getParameter("masterGain");
+      auto gain = [&] { return proc.apvts().getRawParameterValue("masterGain")->load(); };
+      auto set = [&](float g) { param->setValueNotifyingHost(param->convertTo0to1(g)); };
+      const float quiet = juce::Decibels::decibelsToGain(-40.0f);
+      MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ loads");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(b, 0, true).ok, "a second organ, never loaded before");
+      MP_CHECK(std::abs(gain() - quiet) < 1e-4f, "starts at -40 dB, the volume in force");
+      set(param->convertFrom0to1(1.0f));
+      MP_CHECK(gain() > 1.0f, "the fader goes above 0 dB");
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "a third new organ");
+      MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f, "starts at 0 dB, never above");
+      set(0.5f);
+      MP_CHECK(proc.saveMasterGain(), "the third organ keeps a volume of its own");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "the third organ again");
+      MP_CHECK(std::abs(gain() - 0.5f) < 1e-3f, "at its own volume");
+    }
+    mp::setDataFolder(before);
+    data.deleteRecursively();
+  }
+};
+static NewOrganVolumeTest g_newOrganVolume;
 // TEMPORARY PROBE (#137): move each Hill swell shoe and read the shutters.
 class HillShoeProbe final : public mp::test::Test {
 public:
