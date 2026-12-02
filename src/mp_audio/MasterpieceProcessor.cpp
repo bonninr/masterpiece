@@ -6936,8 +6936,17 @@ void MasterpieceProcessor::advanceSway(int numFrames) {
 
 bool MasterpieceProcessor::playerElementEngaged(
     const PlayerCombinations::Element& e) const {
-  return e.kind == PlayerCombinations::ElementKind::Stop ? stopEngaged(e.id)
-                                                          : switchEngaged(e.id);
+  if (e.kind != PlayerCombinations::ElementKind::Stop) return switchEngaged(e.id);
+  if (stopEngaged(e.id)) return true;
+  // A twin silent while its knob is in (the tremmed copy with the tremulant
+  // off) is drawn as its knob is. Read as off, the crescendo took the knob
+  // the hands drew for its own and pushed it in on the way back, with both
+  // twins (JPIL04, #1294).
+  const auto twins = knobTwins_.find(e.id);
+  if (twins == knobTwins_.end()) return false;
+  const Id knob = stopKnobFor(e.id);
+  if (knob == 0 || !switchEngaged(knob)) return false;
+  return std::any_of(twins->second.begin(), twins->second.end(), [this](Id s) { return stopEngaged(s); });
 }
 
 void MasterpieceProcessor::applyPlayerChanges() {
@@ -7477,6 +7486,17 @@ void MasterpieceProcessor::resetPlayerCombinations() {
       belongs(registrationSwitches_, playerSwitchFor(it->second.controllingSwitchId), e.divisionId);
     const auto knob = stopKnob_.find(e.id);
     if (knob != stopKnob_.end()) belongs(registrationSwitches_, knob->second, e.divisionId);
+  }
+  knobTwins_.clear();
+  std::unordered_map<Id, std::vector<Id>> stopsOfKnob;
+  for (const auto& e : elements)
+    if (e.kind == PlayerCombinations::ElementKind::Stop)
+      if (const Id knob = stopKnobFor(e.id); knob != 0) stopsOfKnob[knob].push_back(e.id);
+  for (const auto& [knob, stops] : stopsOfKnob) {
+    if (stops.size() < 2) continue;
+    for (const Id s : stops)
+      for (const Id o : stops)
+        if (o != s) knobTwins_[s].push_back(o);
   }
   playerScratch_.clear();
   playerScratch_.reserve(elements.size() + 16);
