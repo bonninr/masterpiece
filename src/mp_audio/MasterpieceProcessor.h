@@ -1819,6 +1819,9 @@ public:
   MidiRecorder& recorder() { return recorder_; }
   // The score panel's playing, merged in where the recorder's is.
   ScorePlayer& scorePlayer() { return scorePlayer_; }
+  // A drawn key of a manual no channel reaches, pressed or let go on screen
+  // (#1319): played on that manual directly, in the next block. Message thread.
+  void pressKeyDirect(Id keyboard, int note, bool on);
   // The recorder's take saved and read with the consoles it was played on,
   // by their names.
   bool saveTake(const juce::File& file);
@@ -3195,6 +3198,10 @@ private:
                                wrapperType != juce::AudioProcessor::wrapperType_Standalone;
   MidiRecorder recorder_;
   ScorePlayer scorePlayer_;
+  // Clicks for pressKeyDirect(): written by the message thread, read by the audio one.
+  juce::AbstractFifo directKeysFifo_{256};
+  std::array<ScorePlayer::DirectNote, 256> directKeys_{};
+  void playDirect(const ScorePlayer::DirectNote& d);
   MidiArchive archive_;
   std::atomic<bool> archiveOn_{false};
   int archiveSilence_ = 30, archiveMegabytes_ = 500, archiveDays_ = 90;

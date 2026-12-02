@@ -224,7 +224,7 @@ void ConsoleView::rebuild() {
         KeyItem key;
         key.midiNote = kk->second.midiNote;
         key.keyboardId = kk->second.keyboardId;
-        key.channel = proc_.clickChannelForKeyboard(key.keyboardId);
+        key.channel = clickTarget(key.keyboardId);
         key.litChannel = proc_.litChannelForKeyboard(key.keyboardId);
         key.imageSetId = inst.imageSetFor(drawLayout_);
         key.engagedIndex = sit->second->dispIndexEngaged;
@@ -655,7 +655,7 @@ void ConsoleView::buildKeyboards(const OrganModel& model, Id pageId) {
     const KeyImageSet& ks = ksIt->second;
     // A drawn manual belongs to one of the organ's keyboards, so its keys must
     // arrive on that keyboard's channel rather than on a fixed one.
-    const int channel = proc_.clickChannelForKeyboard(kb.keyboardId);
+    const int channel = clickTarget(kb.keyboardId);
     const int litChannel = proc_.litChannelForKeyboard(kb.keyboardId);
 
     int x = kb.dispLeftFor(drawLayout_);
@@ -742,7 +742,7 @@ int ConsoleView::keyAt(juce::Point<int> p, int* outChannel) const {
   for (auto it = keys_.rbegin(); it != keys_.rend(); ++it)
     if (it->bounds.contains(p)) {
       // A manual no channel reaches cannot be played from its picture either.
-      if (it->channel <= 0) return -1;
+      if (it->channel == 0) return -1;
       if (outChannel != nullptr) *outChannel = it->channel;
       return it->midiNote;
     }
@@ -797,7 +797,7 @@ bool ConsoleView::lookForChanges() {
     for (auto& k : keys_) {
       if (!have || k.keyboardId != seen) {
         seen = k.keyboardId;
-        click = proc_.clickChannelForKeyboard(seen);
+        click = clickTarget(seen);
         lit = proc_.litChannelForKeyboard(seen);
         have = true;
       }
@@ -1254,7 +1254,7 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
   if (note >= 0) {
     heldKey_ = note;
     heldChannel_ = channel;
-    proc_.keyboardState().noteOn(channel, note, 0.8f);
+    sendKey(channel, note, true);
     repaint(keysBounds());
     return;
   }
@@ -1584,14 +1584,30 @@ void ConsoleView::dragTo(juce::Point<int> where) {
   int channel = heldChannel_;
   const int note = keyAt(where, &channel);
   if (note == heldKey_ && channel == heldChannel_) return;
-  proc_.keyboardState().noteOff(heldChannel_, heldKey_, 0.0f);
+  sendKey(heldChannel_, heldKey_, false);
   heldKey_ = note;
   heldChannel_ = channel;
-  if (note >= 0) proc_.keyboardState().noteOn(channel, note, 0.8f);
+  if (note >= 0) sendKey(channel, note, true);
   repaint(keysBounds());
 }
 
 void ConsoleView::mouseUp(const juce::MouseEvent& e) { releaseAt(e.getPosition()); }
+
+// A drawn manual's channel, or minus its keyboard when no channel reaches it
+// (a console without a pedal, #1319): its keys still play, directly.
+int ConsoleView::clickTarget(Id keyboard) const {
+  const int channel = proc_.clickChannelForKeyboard(keyboard);
+  return channel > 0 ? channel : -static_cast<int>(keyboard);
+}
+
+void ConsoleView::sendKey(int channel, int note, bool on) {
+  if (channel > 0) {
+    if (on) proc_.keyboardState().noteOn(channel, note, 0.8f);
+    else proc_.keyboardState().noteOff(channel, note, 0.0f);
+  } else if (channel < 0) {
+    proc_.pressKeyDirect(-channel, note, on);
+  }
+}
 
 void ConsoleView::releaseAt(juce::Point<int> where) {
   if (frozen_.isValid()) return;
@@ -1610,7 +1626,7 @@ void ConsoleView::releaseAt(juce::Point<int> where) {
     heldButton_ = 0;
   }
   if (heldKey_ < 0) return;
-  proc_.keyboardState().noteOff(heldChannel_, heldKey_, 0.0f);
+  sendKey(heldChannel_, heldKey_, false);
   heldKey_ = -1;
   repaint(keysBounds());
 }

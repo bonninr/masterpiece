@@ -5654,6 +5654,23 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
   startNoteOnKeyboard(keyboard, noteKey(channel, midiNote), sounding, velocity, played);
 }
 
+void MasterpieceProcessor::playDirect(const ScorePlayer::DirectNote& d) {
+  const int key = mappedNoteKey(0, d.keyboard, d.note);
+  if (d.on) {
+    keyPressed(d.note);
+    startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
+  } else {
+    keyUp(key, 64);
+  }
+}
+
+void MasterpieceProcessor::pressKeyDirect(Id keyboard, int note, bool on) {
+  if (keyboard == 0 || note < 0 || note > 127) return;
+  const auto write = directKeysFifo_.write(1);
+  if (write.blockSize1 > 0)
+    directKeys_[static_cast<size_t>(write.startIndex1)] = {keyboard, static_cast<uint8_t>(note), on};
+}
+
 void MasterpieceProcessor::setVoicingTarget(Id rankId, Id pipeId) {
   VoicingTarget t;
   if (rankId != 0) t.ranks.push_back(rankId);
@@ -9526,15 +9543,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // player's console may leave the pedal without a channel, and the score
   // still has a pedal part. Held per manual and key on channel 0, which no
   // device sends.
-  scorePlayer_.takeDirect([this](const ScorePlayer::DirectNote& d) {
-    const int key = mappedNoteKey(0, d.keyboard, d.note);
-    if (d.on) {
-      keyPressed(d.note);
-      startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
-    } else {
-      keyUp(key, 64);
-    }
-  });
+  scorePlayer_.takeDirect([this](const ScorePlayer::DirectNote& d) { playDirect(d); });
+  // And the drawn keys of such a manual, clicked on screen.
+  if (const int ready = directKeysFifo_.getNumReady(); ready > 0) {
+    const auto read = directKeysFifo_.read(ready);
+    for (int i = 0; i < read.blockSize1; ++i) playDirect(directKeys_[static_cast<size_t>(read.startIndex1 + i)]);
+    for (int i = 0; i < read.blockSize2; ++i) playDirect(directKeys_[static_cast<size_t>(read.startIndex2 + i)]);
+  }
 
   // Then fold the buffer's events, the score panel's among them, into the
   // keyboard state.
