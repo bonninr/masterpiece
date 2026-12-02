@@ -563,6 +563,8 @@ struct VoiceStart {
 };
 
 struct EngineStats {
+  // Samples sounding, as Hauptwerk counts polyphony: a voice crossfading into
+  // its release counts twice.
   int activeVoices = 0;
   int stolenVoices = 0;    // cumulative; a rising count means under-provisioned
   int startsDropped = 0;   // note-ons that found no voice at all
@@ -1004,6 +1006,35 @@ public:
   void setRenderThreads(int numThreads, int minVoicesPerThread = 32);
   int renderThreads() const { return static_cast<int>(workers_.size()) + 1; }
 
+  // How a block's voices are shared out among the render threads. Fixed
+  // shares give each thread an equal slice of the list; dynamic chunks let
+  // each thread take the next few voices until none are left, so a thread
+  // on a slower core, or one the system took away, takes fewer. Setting it
+  // restarts the workers: call it while nothing renders.
+  struct ParallelTuning {
+    bool dynamic = false;
+    int chunk = 16;          // voices a chunk, when dynamic
+    int workerSpinUs = 40;   // a worker looks for its next job this long before it sleeps
+    int barrierSpinUs = 150; // the audio thread looks for its workers this long
+    // Workers sleep on their ticket and the audio thread on the count of
+    // jobs outstanding (futex, WaitOnAddress, __ulock), with no lock.
+    bool atomicWait = false;
+    // alertWorkers() wakes every worker, which then looks for its job for
+    // alertSpinUs: the wake overlaps the audio thread's own work before the
+    // voices (MIDI, controls, wind).
+    bool earlyWake = false;
+    int alertSpinUs = 1000;
+    // A worker that found no job wakes on its own this long before the next
+    // block is due (a block's period after the last one was handed out) and
+    // looks for it from then on. 0: off.
+    int prewakeUs = 0;
+  };
+  void setParallelTuning(const ParallelTuning& tuning);
+  const ParallelTuning& parallelTuning() const { return tuning_; }
+  // Called at the start of an audio callback: with earlyWake, the workers
+  // start waking now. Nothing otherwise.
+  void alertWorkers();
+
   // Run on each render worker, on its own thread, before the next share it
   // renders: what the platform asks of a thread that works to the audio
   // deadline (on Apple, joining the audio device's workgroup, so the
@@ -1281,6 +1312,13 @@ private:
     // this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
+    // Dynamic chunks: whether it rendered any voice this job, and into which
+    // buses, so the audio thread sums only those planes.
+    bool rendered = false;
+    std::vector<uint8_t> touched;
+    // Rung for a job, an alert or the end: what a worker sleeps on with
+    // atomicWait.
+    std::atomic<uint32_t> bell{0};
   };
   std::vector<std::unique_ptr<Worker>> workers_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
@@ -1303,11 +1341,30 @@ private:
   int jobFrames_ = 0;
   // A renderBuses() job: how many buses, each with its own list.
   int jobBuses_ = 0;
+  // Dynamic chunks: the next voice (or, for buses, the next chunk) to take,
+  // and how many there are this job.
+  ParallelTuning tuning_;
+  bool jobDynamic_ = false;
+  size_t jobCount_ = 0;
+  alignas(64) std::atomic<size_t> cursor_{0};
+  std::atomic<uint32_t> alertSeq_{0};
+  // When the last job was handed out and the block's period, for prewakeUs.
+  std::atomic<int64_t> handoutNs_{0};
+  std::atomic<int64_t> periodNs_{0};
+  void noteHandout(int numFrames);
+  struct Chunk {
+    uint32_t bus, from, to;
+  };
+  std::vector<Chunk> chunks_;
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
   // The audio thread's wait for its workers, shared by both kinds of job.
   void waitForWorkers();
+  // A worker's end of a job, and the audio thread's wake of its helpers, by
+  // the lock and condition variables or by the atomics themselves.
+  void finishJob();
+  void wakeWorkers(size_t helpers);
   // Whether the threads look before they sleep, and for how many more
   // renders they do not: see kSpinHoldoffRenders.
   std::atomic<bool> spinning_{true};

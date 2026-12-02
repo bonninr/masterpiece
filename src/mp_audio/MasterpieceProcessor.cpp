@@ -259,13 +259,51 @@ int MasterpieceProcessor::autoRenderThreads(int cores, bool everyProcessor) {
   return std::min(threads, 8);
 }
 
+// How the voices are shared among the render threads, from MP_PARALLEL:
+// comma-separated chunks=N (0: fixed shares), spin=W/B (microseconds a
+// worker and the audio thread look before they sleep), atomic=1, early=1,
+// prewake=N (microseconds). Unset: the engine's defaults.
+static VoiceEngine::ParallelTuning parallelTuningFromEnv() {
+  VoiceEngine::ParallelTuning t;
+  const char* env = std::getenv("MP_PARALLEL");
+  if (env == nullptr) return t;
+  for (const auto& item : juce::StringArray::fromTokens(juce::String(env), ",", "")) {
+    const juce::String key = item.upToFirstOccurrenceOf("=", false, false).trim();
+    const juce::String value = item.fromFirstOccurrenceOf("=", false, false).trim();
+    if (key == "chunks") {
+      t.dynamic = value.getIntValue() > 0;
+      if (t.dynamic) t.chunk = value.getIntValue();
+    } else if (key == "spin") {
+      t.workerSpinUs = value.upToFirstOccurrenceOf("/", false, false).getIntValue();
+      t.barrierSpinUs = value.contains("/") ? value.fromFirstOccurrenceOf("/", false, false).getIntValue()
+                                            : t.workerSpinUs;
+    } else if (key == "atomic") {
+      t.atomicWait = value.getIntValue() != 0;
+    } else if (key == "early") {
+      t.earlyWake = value.getIntValue() != 0;
+    } else if (key == "prewake") {
+      t.prewakeUs = value.getIntValue();
+    }
+  }
+  return t;
+}
+
 void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // Worker pool (ADR-012). The audio thread renders a share itself, so the
   // total doing voice work is the count. Threads are started here, never in
   // the callback.
   int threads = graph_.parallel.renderThreads;
   if (threads <= 0) threads = autoRenderThreads(usableCores(), everyProcessor_.load());
+  static const VoiceEngine::ParallelTuning tuning = parallelTuningFromEnv();
+  voices_.setParallelTuning(tuning);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
+  if (std::getenv("MP_PARALLEL") != nullptr)
+    juce::Logger::writeToLog(juce::String("render sharing: ") +
+                             (tuning.dynamic ? "chunks of " + juce::String(tuning.chunk) : juce::String("fixed shares")) +
+                             ", spin " + juce::String(tuning.workerSpinUs) + "/" + juce::String(tuning.barrierSpinUs) +
+                             " us, " + (tuning.atomicWait ? "atomic wait" : "lock wait") +
+                             (tuning.earlyWake ? ", alerted early" : "") +
+                             (tuning.prewakeUs > 0 ? ", up " + juce::String(tuning.prewakeUs) + " us ahead" : ""));
   juce::Logger::writeToLog("render threads: " + juce::String(voices_.renderThreads()) + " of " +
                            juce::String(usableCores()) + " logical processors" +
                            (everyProcessor_.load() ? ", every processor chosen" : ""));
@@ -9423,6 +9461,9 @@ bool MasterpieceProcessor::stopSourcesEngaged(Id stopId) const {
 
 void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
   juce::ScopedNoDenormals noDenormals;
+  // The render workers start waking now, while this thread reads MIDI and
+  // moves the wind (MP_PARALLEL early=1).
+  voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
 
