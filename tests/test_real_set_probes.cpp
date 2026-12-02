@@ -27,6 +27,16 @@ const char* probeDefinition() {
   return p != nullptr && *p != 0 ? p : nullptr;
 }
 
+// The stops a player's registration holds: what the player draws and puts
+// in. A stop the organ holds on itself (Alessandria's "GO Tuba 8'" on its
+// hidden switch) is left as the organ sets it.
+std::unordered_set<mp::Id> registrationStops(const mp::MasterpieceProcessor& proc) {
+  std::unordered_set<mp::Id> out;
+  for (const auto& e : proc.playerCombinations().elements())
+    if (e.kind == mp::PlayerCombinations::ElementKind::Stop) out.insert(e.id);
+  return out;
+}
+
 struct Rig {
   mp::MasterpieceProcessor proc;
   juce::AudioBuffer<float> buf{2, 256};
@@ -327,8 +337,9 @@ public:
     // A general of a few stops, stored and recalled.
     const auto stops = r.proc.stopList();
     int drawn = 0;
+    const auto registered = registrationStops(r.proc);
     for (const auto& s : stops)
-      if (s.playable && !s.control && drawn < 4) {
+      if (s.playable && registered.count(s.stopId) != 0 && drawn < 4) {
         r.proc.setStopEngaged(s.stopId, true);
         ++drawn;
       }
@@ -410,14 +421,15 @@ public:
       }
       return best;
     };
+    const auto registered = registrationStops(r.proc);
     const auto allIn = [&] {
       for (const auto& s : stops)
-        if (s.playable && !s.control) r.proc.setStopEngaged(s.stopId, false);
+        if (registered.count(s.stopId) != 0) r.proc.setStopEngaged(s.stopId, false);
       for (const auto& k : knobs) r.proc.setSwitchEngaged(k.first, false);
     };
     // What a plain stop sounds, to know what this machine can hear of it.
     for (const auto& s : stops)
-      if (s.playable && !s.control) {
+      if (s.playable && registered.count(s.stopId) != 0) {
         allIn();
         r.proc.setStopEngaged(s.stopId, true);
         r.blocks(40);
