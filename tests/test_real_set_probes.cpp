@@ -11,6 +11,8 @@
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <set>
@@ -453,6 +455,108 @@ public:
   }
 };
 static RealSetTubaProbe g_realSetTuba;
+
+// How a set's tremulant reaches its tremmed recordings (#1297, Sherborne):
+// the ranks whose layers play "Tremmed" samples, the controls that weigh and
+// choose those layers, the alternate ranks a switch swaps in, and what each
+// of these reads with every tremulant knob off and then drawn.
+class RealSetTremmedProbe final : public mp::test::Test {
+public:
+  RealSetTremmedProbe() : Test("probe.real-set.tremmed", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto lower = [](std::string s) {
+      std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+      return s;
+    };
+    const auto tremmed = [&](const mp::PipeLayer& l) {
+      for (const auto& a : l.attacks)
+        if (lower(a.sample.fileName).find("trem") != std::string::npos) return true;
+      return false;
+    };
+    const auto controlName = [&](mp::Id c) -> std::string {
+      if (c == 0) return "none";
+      const auto it = m.continuousControls.find(c);
+      return std::to_string(c) + " \"" + (it != m.continuousControls.end() ? it->second.name : "?") + "\"";
+    };
+    // The controls tremmed and plain layers read, and one rank's layers as an example.
+    std::set<mp::Id> controls;
+    int ranks = 0;
+    for (const auto& [rankId, rank] : m.ranks) {
+      bool any = false;
+      for (const auto& p : rank.pipes)
+        for (const auto& l : p.layers) any = any || tremmed(l);
+      if (!any) continue;
+      if (++ranks <= 4 && !rank.pipes.empty()) {
+        std::printf("  rank %lld \"%s\": %zu pipes, %zu layers on its first\n", static_cast<long long>(rankId),
+                    rank.name.c_str(), rank.pipes.size(), rank.pipes.front().layers.size());
+        for (const auto& l : rank.pipes.front().layers)
+          std::printf("    layer %lld %s: %s, amp %s, attack choice %s\n", static_cast<long long>(l.layerId),
+                      tremmed(l) ? "tremmed" : "plain",
+                      l.attacks.empty() ? "no attack" : l.attacks.front().sample.fileName.c_str(),
+                      controlName(l.ampScalingControlId).c_str(), controlName(l.attackSelectControlId).c_str());
+      }
+      for (const auto& p : rank.pipes)
+        for (const auto& l : p.layers) {
+          if (l.ampScalingControlId != 0) controls.insert(l.ampScalingControlId);
+          if (l.attackSelectControlId != 0) controls.insert(l.attackSelectControlId);
+        }
+    }
+    std::printf("  %d ranks with tremmed layers, %zu controls on their layers\n", ranks, controls.size());
+    int alternates = 0;
+    std::set<mp::Id> altSwitches;
+    for (const auto& [stopId, stop] : m.stops)
+      for (const auto& e : stop.ranks)
+        if (e.alternateRankId != 0) {
+          ++alternates;
+          altSwitches.insert(e.alternateSwitchId);
+          if (alternates <= 3) {
+            const auto a = m.ranks.find(e.alternateRankId);
+            std::printf("  stop \"%s\": alternate rank \"%s\" on switch %lld\n", stop.name.c_str(),
+                        a != m.ranks.end() ? a->second.name.c_str() : "?", static_cast<long long>(e.alternateSwitchId));
+          }
+        }
+    std::printf("  %d alternate ranks, on %zu switches\n", alternates, altSwitches.size());
+    std::vector<mp::Id> knobs;
+    for (const auto& [id, sw] : m.switches)
+      if (lower(sw.name).find("trem") != std::string::npos && sw.name.rfind("__", 0) != 0) {
+        knobs.push_back(id);
+        std::printf("  switch %lld \"%s\": clickable %d, input %d, on %d\n", static_cast<long long>(id),
+                    sw.name.c_str(), sw.clickable ? 1 : 0, sw.accessibleForInput ? 1 : 0,
+                    r.proc.switchEngaged(id) ? 1 : 0);
+      }
+    const auto readings = [&] {
+      std::string s;
+      int shown = 0;
+      for (const mp::Id c : controls)
+        if (++shown <= 12) s += " " + std::to_string(c) + "=" + std::to_string(r.proc.continuousControlValue(c));
+      for (const mp::Id w : altSwitches) s += " sw" + std::to_string(w) + "=" + (r.proc.switchEngaged(w) ? "on" : "off");
+      return s;
+    };
+    for (const mp::Id k : knobs) r.proc.setSwitchEngaged(k, false);
+    r.blocks(200);
+    const std::string off = readings();
+    std::printf("  every tremulant off:%s\n", off.c_str());
+    bool moved = false;
+    for (const mp::Id k : knobs) {
+      const auto& sw = m.switches.at(k);
+      if (!sw.clickable && !sw.accessibleForInput) continue;
+      r.proc.setSwitchEngaged(k, true);
+      r.blocks(200);
+      const std::string on = readings();
+      std::printf("  \"%s\" drawn:%s\n", sw.name.c_str(), on.c_str());
+      moved = moved || on != off;
+      r.proc.setSwitchEngaged(k, false);
+      r.blocks(200);
+    }
+    MP_CHECK(ranks == 0 || moved, "a tremulant knob changes what the tremmed layers read");
+  }
+};
+static RealSetTremmedProbe g_realSetTremmed;
 
 // Unpacks a set's definitions and artwork with Masterpiece's own archive
 // reader, solid RAR included, where no other tool on the machine reads them:
