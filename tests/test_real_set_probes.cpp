@@ -285,8 +285,7 @@ public:
       size_t differ = 0;
       for (size_t i = 0; i < std::min(again.out.size(), plain.out.size()); ++i)
         if (std::memcmp(&again.out[i], &plain.out[i], sizeof(float)) != 0) ++differ;
-      std::printf("  plain again: %.0f MB, %zu of %zu samples differ
-", static_cast<double>(again.bytes) / 1e6,
+      std::printf("  plain again: %.0f MB, %zu of %zu samples differ\n", static_cast<double>(again.bytes) / 1e6,
                   differ, again.out.size());
     }
     // Every level is measured before any is judged: one that differs from
