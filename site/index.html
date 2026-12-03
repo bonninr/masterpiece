@@ -877,7 +877,10 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev
   .then(rel => {
     if (!rel) return;
     const build = (rel.name.match(/build ([0-9a-f]{7})/) || [])[1];
-    const when = new Date(rel.published_at);
+    // The release keeps the date it was first published on; its files carry
+    // the time of the build that replaced them.
+    const stamps = (rel.assets || []).map(a => a.updated_at).sort();
+    const when = new Date(stamps.length ? stamps[stamps.length - 1] : rel.published_at);
     const el = document.getElementById('dev-stamp');
     el.textContent = 'Released ' +
       when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'}) +
