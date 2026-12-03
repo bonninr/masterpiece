@@ -157,6 +157,8 @@ public:
   // One pair's device channels, counted from 0, and whether it is mono.
   void setPairLayout(int busId, bool mono, std::vector<int> channels);
   void setSpeakerGroups(std::vector<BusGroup> groups);
+  // A speaker group's name, shown in place of its number (#1363).
+  void setSpeakerGroupName(int groupId, std::string name);
   // Each rank's destination: a pair, or a speaker group by its id.
   void setRankRoutes(const std::vector<std::pair<Id, std::variant<BusId, int>>>& routes);
   // These ranks lose their own routes and follow the default destination.

@@ -6,6 +6,8 @@
 "The default: %1" = "Standard: %1"
 "Pick an output, then tick its device channels and the outputs it also plays into. Stereo takes the channels two at a time: the first two are the output, the rest copies." = "Einen Ausgang wählen, dann seine Gerätekanäle und die Ausgänge ankreuzen, in die er auch spielt. Stereo nimmt die Kanäle zu zweit: die ersten zwei sind der Ausgang, die übrigen Kopien."
 "Name, for example: Gallery left" = "Name, zum Beispiel: Empore links"
+"Name, for example: Swell box" = "Name, zum Beispiel: Schwellwerk"
+"The group's name, in every list of where ranks play" = "Der Name der Gruppe, in jeder Liste, in der Register spielen"
 "The output's name, on its strip and in every list" = "Der Name des Ausgangs, auf seinem Kanalzug und in jeder Liste"
 "Device channel %1" = "Gerätekanal %1"
 "%1 plays on the device channels" = "%1 spielt auf den Gerätekanälen"
