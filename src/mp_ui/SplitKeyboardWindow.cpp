@@ -326,7 +326,7 @@ public:
       apply(l);
     };
     addAndMakeVisible(follow_);
-    follow_.setButtonText(TRANS("The first split follows the hands"));
+    follow_.setButtonText(TRANS("Follow hands"));
     follow_.setTooltip(TRANS("With keys held more than an octave apart, the gap between the hands becomes the "
                              "first split point, and it stays there a few seconds after the keys are released."));
     follow_.onClick = [this] {
@@ -381,35 +381,39 @@ public:
     addAndMakeVisible(bassHeading_);
     styleHeading(bassHeading_, TRANS("Bass from the hands"));
     addAndMakeVisible(bassOn_);
-    bassOn_.setButtonText(TRANS("The lowest key held plays the pedal"));
+    bassOn_.setButtonText(TRANS("Bass coupler"));
+    bassOn_.setTooltip(TRANS("The lowest key held on the manual plays the pedal."));
     bassOn_.onClick = [this] {
       Layout l = host_.layout();
       l.bass.on = bassOn_.getToggleState();
       apply(l);
     };
     addAndMakeVisible(bassTopLabel_);
-    styleLabel(bassTopLabel_, TRANS("From the bottom up to"));
+    styleLabel(bassTopLabel_, TRANS("Highest key"));
     addAndMakeVisible(bassTop_);
     noteSlider(bassTop_);
     bassTop_.setRange(0, 127, 1);
+    bassTop_.setTooltip(TRANS("The bass coupler plays from the lowest key up to this one."));
     bassTop_.onValueChange = [this] {
       Layout l = host_.layout();
       l.bass.topKey = static_cast<int>(bassTop_.getValue());
       apply(l);
     };
     addAndMakeVisible(bassManual_);
-    bassManual_.setButtonText(TRANS("The bass key also plays its manual"));
+    bassManual_.setButtonText(TRANS("Also on manual"));
+    bassManual_.setTooltip(TRANS("The key also plays its own manual."));
     bassManual_.onClick = [this] {
       Layout l = host_.layout();
       l.bass.alsoOnManual = bassManual_.getToggleState();
       apply(l);
     };
     addAndMakeVisible(sustainLabel_);
-    styleLabel(sustainLabel_, TRANS("After the hand lifts"));
+    styleLabel(sustainLabel_, TRANS("On release"));
     addAndMakeVisible(sustain_);
-    sustain_.addItem(TRANS("The pedal note ends"), 1);
-    sustain_.addItem(TRANS("It holds until the next bass note"), 2);
-    sustain_.addItem(TRANS("It holds for a time"), 3);
+    sustain_.addItem(TRANS("Ends"), 1);
+    sustain_.addItem(TRANS("Until next bass"), 2);
+    sustain_.addItem(TRANS("Timed"), 3);
+    sustain_.setTooltip(TRANS("When the hand lifts: the pedal note ends, holds until the next bass note, or holds for a set time."));
     sustain_.onChange = [this] {
       Layout l = host_.layout();
       l.bass.sustain = static_cast<split::Sustain>(sustain_.getSelectedId() - 1);
@@ -429,24 +433,27 @@ public:
     addAndMakeVisible(melodyHeading_);
     styleHeading(melodyHeading_, TRANS("Melody from the hands"));
     addAndMakeVisible(melodyOn_);
-    melodyOn_.setButtonText(TRANS("The highest key held plays the solo"));
+    melodyOn_.setButtonText(TRANS("Melody coupler"));
+    melodyOn_.setTooltip(TRANS("The highest key held plays the solo division."));
     melodyOn_.onClick = [this] {
       Layout l = host_.layout();
       l.melody.on = melodyOn_.getToggleState();
       apply(l);
     };
     addAndMakeVisible(melodyBottomLabel_);
-    styleLabel(melodyBottomLabel_, TRANS("From this key to the top"));
+    styleLabel(melodyBottomLabel_, TRANS("Lowest key"));
     addAndMakeVisible(melodyBottom_);
     noteSlider(melodyBottom_);
     melodyBottom_.setRange(0, 127, 1);
+    melodyBottom_.setTooltip(TRANS("The melody coupler plays from this key to the top."));
     melodyBottom_.onValueChange = [this] {
       Layout l = host_.layout();
       l.melody.bottomKey = static_cast<int>(melodyBottom_.getValue());
       apply(l);
     };
     addAndMakeVisible(melodyManual_);
-    melodyManual_.setButtonText(TRANS("The melody key also plays its manual"));
+    melodyManual_.setButtonText(TRANS("Also on manual"));
+    melodyManual_.setTooltip(TRANS("The key also plays its own manual."));
     melodyManual_.onClick = [this] {
       Layout l = host_.layout();
       l.melody.alsoOnManual = melodyManual_.getToggleState();

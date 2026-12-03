@@ -430,7 +430,7 @@ private:
     action_.clear(juce::dontSendNotification);
     if (kind_ == MidiTargetKind::Switch) {
       action_.addItem(TRANS("Toggle"), 1);
-      action_.addItem(TRANS("Press and release toggle"), 5);
+      action_.addItem(TRANS("On/Off toggle"), 5);
       if (MidiEventDialog::heldOffered(kind_, source)) action_.addItem(TRANS("While held"), 2);
       action_.addItem(TRANS("Draw only"), 3);
       action_.addItem(TRANS("Cancel only"), 4);
@@ -439,6 +439,7 @@ private:
       // button that toggles it, as its Learn menu offers.
       action_.addItem(TRANS("Fires when pressed"), 2);
       if (kind_ == MidiTargetKind::Setter) action_.addItem(TRANS("Toggle"), 1);
+      action_.setTooltip(TRANS("On/Off toggle: the press and the release each toggle it."));
     }
     const int want = t == MidiTrigger::Momentary       ? 2
                      : t == MidiTrigger::EngageOnly    ? 3
@@ -790,19 +791,20 @@ public:
     device_.setTooltip(TRANS("The MIDI output this event goes to: one console, or every MIDI output"));
     if (kind_ != MidiTargetKind::Keyboard) {
       event_.addItem(TRANS("Note"), kSendNote);
-      if (onOff_) event_.addItem(TRANS("Note, off as a Note Off (8n)"), kSendNoteOff);
+      if (onOff_) event_.addItem(TRANS("Note Off"), kSendNoteOff);
       event_.addItem(TRANS("Controller"), kSendController);
       event_.addItem(TRANS("Program change"), kSendProgram);
       event_.addItem(TRANS("RPN (registered parameter)"), kSendRpn);
       event_.addItem(TRANS("NRPN (non-registered parameter)"), kSendNrpn);
       // A hex send is a whole message for each state, so only a target with
       // two states offers it.
-      if (onOff_) event_.addItem(TRANS("Hex messages, SysEx or any other"), kSendHex);
+      if (onOff_) event_.addItem(TRANS("Hex or SysEx"), kSendHex);
       // A console's text displays, in the GrandOrgue messages: a stop's or a
       // control's name, or a control's value.
       if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl) {
         event_.addItem(TRANS("Display, 32 characters"), kSendLcd);
         event_.addItem(TRANS("Display, 16 characters"), kSendText);
+        event_.setTooltip(TRANS("Note: the release goes as a Note On at velocity 0. Note Off: the release goes as a Note Off (8n). Hex or SysEx: any other message, typed in hex."));
       }
       event_.onChange = [this] {
         applySendEvent(event_.getSelectedId(), send_);
@@ -817,8 +819,8 @@ public:
     offProgram_.addItem(TRANS("none"), 1);
     for (int n = 0; n < 128; ++n) offProgram_.addItem(juce::String(n + 1), n + 2);
     offProgram_.onChange = [this] { changed(); };
-    shows_.addItem(TRANS("Its name"), 1);
-    shows_.addItem(TRANS("Its value, in per cent"), 2);
+    shows_.addItem(TRANS("Name"), 1);
+    shows_.addItem(TRANS("Value (%)"), 2);
     shows_.onChange = [this] { changed(); };
 
     styleValue(parameter_, 0, 16383);
@@ -1041,7 +1043,7 @@ private:
     bytesLabel_.setVisible(true);
     bytes_.setVisible(true);
     copy_.setVisible(true);
-    copy_.setButtonText(TRANS("Copy the received event"));
+    copy_.setButtonText(TRANS("Copy received"));
     copy_.setEnabled(received_.has_value() && !h && !d);
     testOn_.setVisible(true);
     testOff_.setVisible(true);
@@ -1570,7 +1572,7 @@ public:
     note_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     note_.setJustificationType(juce::Justification::centredTop);
     addAndMakeVisible(alsoSend_);
-    alsoSend_.setButtonText(TRANS("Also light the console's lamp with the same messages"));
+    alsoSend_.setButtonText(TRANS("Light lamp"));
     alsoSend_.setTooltip(TRANS("Sends the console what it sent for this tab, so its lamp or magnet follows the stop. "
                                "Kept for the next stops learned."));
     alsoSend_.setToggleState(proc_.learnAlsoSends(), juce::dontSendNotification);

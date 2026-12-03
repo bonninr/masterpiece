@@ -189,7 +189,7 @@ shown, so they match the settings in force.
 | **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
 | **Insert**, **Delete** | **Insert** copies the current frame into a new one after it, and the frames after it move up one. **Delete** takes the current frame out, and the frames after it move down one. |
 | Digits **0** to **9** | Go to the frame, among the ten the current frame belongs to, whose number ends in that digit: from frame 012, **5** goes to frame 015. |
-| Sequencer box | **Sequencer**: frames 000 to 998. **Levels, numbered from 1** or **Levels, numbered from 0**: the stepper walks levels of generals. See [Levels of generals](#levels-of-generals). Hidden in the **Simple** display mode, which always shows levels. |
+| Sequencer box | **Sequencer**: frames 000 to 998. **Levels from 1** or **Levels from 0**: the stepper walks levels of generals. See [Levels of generals](#levels-of-generals). Hidden in the **Simple** display mode, which always shows levels. |
 | **Generals** with **-** and **+** | One button per general, 10 to a row. **-** and **+** show one fewer or one more up to 10 generals, then ten fewer or ten more. Hidden in the **Simple** display mode. |
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
 | **Divisionals** with **-** and **+** | One row per division, with one button per divisional and a **0** at the end of the row that cancels the division. **-** and **+** show one fewer or one more on every division. |
@@ -287,7 +287,7 @@ for the pistons of a piece: one press, no looking.
 
 The stepper can walk levels of generals in place of frames, as on consoles with
 a memory level per bank of pistons. The sequencer box in the Combinations window
-chooses **Levels, numbered from 1** or **Levels, numbered from 0**; the
+chooses **Levels from 1** or **Levels from 0**; the
 **Simple** display mode always uses levels, numbered from 1.
 
 - A level holds a number of generals, set with **-** and **+** beside the box
@@ -436,7 +436,7 @@ pitch it started with. The three settings are saved with the organ.
 
 ### Temperament
 
-The **Temperament** selector lists **The organ's own** (followed by the name of
+The **Temperament** selector lists **Original temperament** (followed by the name of
 that temperament, or `Equal` when the organ declares none), the eight
 temperaments below, and a loaded Scala file as **Scala: \<name\>**. The offsets
 are cents against equal temperament, for the pitch classes C to B; the offset
@@ -476,7 +476,7 @@ keyboard temperament has 12 notes; the scale lists fewer than 12 notes; cannot
 read the note; the scale does not repeat at the octave; the Scala file is
 missing. The dialog opens in the folder last used for Scala files.
 
-A temperament piston on a console steps through **The organ's own** and the
+A temperament piston on a console steps through **Original temperament** and the
 eight temperaments in this order and wraps round. A loaded Scala file is not a
 step of the cycle. The **MIDI** button of the tuning panel learns the console buttons: a submenu each
 for **Temperament -**, **Temperament +**, **Transpose -**, **Transpose +** and
@@ -532,7 +532,7 @@ with what is heard. **Window > Metronome** opens it in a window of its own.
 | **Tempo** | Beats per minute. | 90 bpm | 20 to 300 |
 | **Beats per bar** | The first beat of each bar is accented. 0 gives no accent. | 4 | 0 to 12 |
 | **Level** | Loudness of the click. | 0.5 | 0 to 1 |
-| **Sound** | The click. | **Electronic beep** | **Electronic beep**, **Wood block**, **Pendulum, with a bell on the first beat** |
+| **Sound** | The click. | **Electronic beep** | **Electronic beep**, **Wood block**, **Pendulum** |
 
 The window shows the beat as **Beat 2**. The click comes after the master
 fader, so the fader leaves it at its level, and it is absent from an audio

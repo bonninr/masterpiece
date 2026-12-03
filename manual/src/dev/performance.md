@@ -32,9 +32,9 @@ The settings are on the **Loading** tab of **Organ settings**, and each takes ef
 | Technique | Setting | What it does |
 |---|---|---|
 | **Release streaming** | **Stream releases from disk** | A release tail is several seconds of room sound, played once from its start and never looped. Masterpiece keeps only its first frames in memory and streams the rest from disk into a per-voice ring buffer while it sounds. Attacks and sustain loops stay in memory. |
-| **24-bit storage** | **Resident format**: **As recorded - 16 or 24-bit, as each file is** | The source files are 24-bit. Samples are held as 24-bit integers, so the audio in memory is bit-for-bit identical to the file. A 16-bit file is held as 16-bit integers, also bit-for-bit. The 32-bit float baseline widens every sample. |
-| **20-bit storage** | **Resident format**: **20-bit - a sixth less than the source** | Samples are requantised to 20 bits against each file's own peak and packed so two samples take five bytes: two and a half bytes a sample. |
-| **16-bit storage** | **Resident format**: **16-bit - two thirds of that, inaudible** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
+| **24-bit storage** | **Bits per sample**: **As recorded - 16 or 24-bit, as each file is** | The source files are 24-bit. Samples are held as 24-bit integers, so the audio in memory is bit-for-bit identical to the file. A 16-bit file is held as 16-bit integers, also bit-for-bit. The 32-bit float baseline widens every sample. |
+| **20-bit storage** | **Bits per sample**: **20-bit - a sixth less than the source** | Samples are requantised to 20 bits against each file's own peak and packed so two samples take five bytes: two and a half bytes a sample. |
+| **16-bit storage** | **Bits per sample**: **16-bit - two thirds of that, inaudible** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
 | **Lossless compression** | **Lossless compression in memory** | 16-bit and 24-bit samples are held split Rice coded and decoded as they play, bit for bit what the file holds. See [Compression](#compression). Greyed out for 20-bit and 32-bit float storage. |
 | **Mono folding** | **Load in mono (halves memory, gives up the stereo image)** | A stereo sample set is folded to mono as it loads. |
 | **Sample cache** | **Sample cache** | The decoded, converted samples are written to one file, so the next load of the same organ with the same settings is one sequential read in place of 12,148 decodes. |
@@ -44,12 +44,12 @@ The **Quality** list sets several of these at once:
 
 | Quality | What it sets |
 |---|---|
-| **Best: as recorded, all in memory** | As recorded, every sample in memory |
-| **High: as recorded, compressed, releases streamed** | As recorded, compressed, release tails streamed |
-| **Recommended: 16-bit, releases streamed** | 16-bit, release tails streamed |
-| **Compact: 16-bit, compressed, releases streamed** | 16-bit, compressed, release tails streamed |
-| **Small: 16-bit mono, compressed, releases streamed** | 16-bit mono, compressed, release tails streamed |
-| **Smallest: as Small, short releases only** | As Small, with the shortest release of each pipe alone |
+| **Best** | As recorded, every sample in memory |
+| **High** | As recorded, compressed, release tails streamed |
+| **Recommended** | 16-bit, release tails streamed |
+| **Compact** | 16-bit, compressed, release tails streamed |
+| **Small** | 16-bit mono, compressed, release tails streamed |
+| **Smallest** | As Small, with the shortest release of each pipe alone |
 | **Custom** | Shown when the settings below it match none of the above |
 
 ## Compression

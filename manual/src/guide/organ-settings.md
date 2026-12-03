@@ -60,16 +60,16 @@ Shown in **Advanced**.
 
 ### Quality
 
-**Quality** moves the settings indented under it together: **Resident format**, **Load in mono**, **Stream releases from disk**, **Lossless compression in memory** and **Releases**. Each preset also sets **Preloaded per sample** to whole samples. The box shows **Custom** whenever the settings match no preset. Shown in both modes; in **Simple**, **Custom** is greyed. It takes effect at the next organ load.
+**Quality** moves the settings indented under it together: **Bits per sample**, **Load in mono**, **Stream releases from disk**, **Lossless compression in memory** and **Releases**. Each preset also sets **Preload** to whole samples. The box shows **Custom** whenever the settings match no preset. Shown in both modes; in **Simple**, **Custom** is greyed. It takes effect at the next organ load.
 
 | Preset | Resident format | Mono | Streaming | Compression | Releases |
 |---|---|---|---|---|---|
-| **Best: as recorded, all in memory** (default) | As recorded | Off | Off | Off | As the organ has them |
-| **High: as recorded, compressed, releases streamed** | As recorded | Off | On | On | As the organ has them |
-| **Recommended: 16-bit, releases streamed** | 16-bit | Off | On | Off | As the organ has them |
-| **Compact: 16-bit, compressed, releases streamed** | 16-bit | Off | On | On | As the organ has them |
-| **Small: 16-bit mono, compressed, releases streamed** | 16-bit | On | On | On | As the organ has them |
-| **Smallest: as Small, short releases only** | 16-bit | On | On | On | The shortest only |
+| **Best** (default) | As recorded | Off | Off | Off | Organ default |
+| **High** | As recorded | Off | On | On | Organ default |
+| **Recommended** | 16-bit | Off | On | Off | Organ default |
+| **Compact** | 16-bit | Off | On | On | Organ default |
+| **Small** | 16-bit | On | On | On | Organ default |
+| **Smallest** | 16-bit | On | On | On | The shortest only |
 | **Custom** | As set | As set | As set | As set | As set |
 
 ### Memory
@@ -78,16 +78,16 @@ Shown in **Advanced**.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Preloaded per sample** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples (most memory)** | **Whole samples (most memory)**, **Up to the loop (less memory)**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. | Next load |
-| **Resident format** | What a held frame costs in memory. **As recorded** keeps each file's 16 or 24 bits. **20-bit** holds a 16-bit file at its own sixteen bits. **16-bit** scales each sample by its own peak first, so a quiet stop keeps the full sixteen bits. | **As recorded (16 or 24-bit)** | **As recorded (16 or 24-bit)**, **20-bit**, **16-bit**, **32-bit float** | Next load |
-| **Releases** | Which of each pipe's releases are loaded. Many organs record a short and a long release per pipe; keeping one uses less memory and loads faster. | **As the organ has them** | **As the organ has them**, **The longest only**, **The shortest only**, **None: notes fade when let go** | Next load |
+| **Preload** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples** | **Whole samples**, **First loop**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. | Next load |
+| **Bits per sample** | What a held frame costs in memory. **As recorded** keeps each file's 16 or 24 bits. **20-bit** holds a 16-bit file at its own sixteen bits. **16-bit** scales each sample by its own peak first, so a quiet stop keeps the full sixteen bits. | **As recorded** | **As recorded**, **20-bit**, **16-bit**, **32-bit float** | Next load |
+| **Releases** | Which of each pipe's releases are loaded. Many organs record a short and a long release per pipe; keeping one uses less memory and loads faster. | **Organ default** | **Organ default**, **Longest only**, **Shortest only**, **None** | Next load |
 | **Stream releases from disk** | Holds only the start of each release in memory and reads the rest from disk while it plays. Releases are the only samples worth streaming: they run several seconds and play once from the start, straight through. Needs a disk that keeps up. | Off | On, off | Next load |
-| Stream box (beside the tick) | How much of each release stays in memory when streaming is on. A larger share gives a slow disk longer to catch up. Greyed out while streaming is off. | **Hold the first second** | **Hold the first second**, **Hold 25% of each release**, **Hold 50% of each release**, **Hold 75% of each release** | Next load |
+| Stream box (beside the tick) | How much of each release stays in memory when streaming is on. A larger share gives a slow disk longer to catch up. Greyed out while streaming is off. | **First second** | **First second**, **First 25%**, **First 50%**, **First 75%** | Next load |
 | **Load in mono (halves memory, gives up the stereo image)** | Folds each stereo sample to one channel. | Off | On, off | Next load |
 | **Lossless compression in memory** | Holds 16- and 24-bit samples in a lossless compressed form and decodes them as they play. The sound is identical; memory use is lower. Greyed for **20-bit** and **32-bit float**. | Off | On, off | Next load |
 | Compression box (beside the tick) | How hard the samples are compressed. **Light compression** takes the least processor time per voice; **Medium compression** holds the samples in about a third of their memory; **High compression** and **Maximum compression** hold 16-bit samples in less memory for more processor time. A 24-bit sample is coded at medium. | **Medium compression** | **Light compression**, **Medium compression**, **High compression**, **Maximum compression** | Next load |
 | **Sample rate** | Converts samples to this rate while loading. A 96 kHz set on a 48 kHz device is held at twice the size it needs otherwise. Only the two lower rates are offered. | **As recorded** | **As recorded**, **48 kHz**, **44.1 kHz** | Next load |
-| **Notes loaded** | How many notes of a rank are loaded. A note that is not loaded plays the samples of its nearest loaded neighbour, retuned to its own pitch. **Half, by the sides of the organ** keeps C and C#, E and F, G# and A; each other note plays its neighbour a whole tone away, which stands on the same side of the chest, so the stereo image stays. A noise, a percussive rank, a rank recorded with a tremulant and a rank of fewer than eight pipes keep every note. | **All** | **All**, **Every second note**, **Every third note**, **Half, by the sides of the organ** | Next load |
+| **Notes loaded** | How many notes of a rank are loaded. A note that is not loaded plays the samples of its nearest loaded neighbour, retuned to its own pitch. **Half** keeps C and C#, E and F, G# and A; each other note plays its neighbour a whole tone away, which stands on the same side of the chest, so the stereo image stays. A noise, a percussive rank, a rank recorded with a tremulant and a rank of fewer than eight pipes keep every note. | **All** | **All**, **Every 2nd**, **Every 3rd**, **Half** | Next load |
 
 A change to a setting that decides what the sample cache holds (resident format, mono, compression, streaming, preload, sample rate, notes loaded, releases, release length) rebuilds the cache at the next load. While such a change is pending the tab shows **The cache is rebuilt when this window closes. It can take several minutes.** The cache itself is set on the **General** tab of [Settings](general-settings.md#general).
 
@@ -97,9 +97,9 @@ Shown in **Advanced**.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Release length** | Each release is kept up to this length and fades out over its whole length. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None: notes fade when let go** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
-| **Release tails end below** | A release tail stops once it has stayed below this level for a twentieth of a second. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much as a note. Each tail is judged alone, so with many stops drawn -80 dB can end the last decay of a full chord audibly early. | **-90 dB** | **Never: every tail plays out**, **-80 dB**, **-90 dB**, **-100 dB** | At once; saved with the organ |
-| **Release of a short note** | A note let go during its attack has not reached the level its release was recorded from. **Scaled to the time held** starts the release lower, up to the recorded level at the end of the attack. | **At the recorded level** | **At the recorded level**, **Scaled to the time held** | At once; organ file `releaseshortgain 1` while scaled |
+| **Release length** | Each release is kept up to this length and fades out over its whole length. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
+| **Tail cutoff** | A release tail stops once it has stayed below this level for a twentieth of a second. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much as a note. Each tail is judged alone, so with many stops drawn -80 dB can end the last decay of a full chord audibly early. | **-90 dB** | **Never**, **-80 dB**, **-90 dB**, **-100 dB** | At once; saved with the organ |
+| **Short note release** | A note let go during its attack has not reached the level its release was recorded from. **Scaled** starts the release lower, up to the recorded level at the end of the attack. | **Recorded** | **Recorded**, **Scaled** | At once; organ file `releaseshortgain 1` while scaled |
 | **Release buffer** | How much of each streamed release a voice reads ahead of where it plays. **Automatic** times reads of the organ's own files at each load: a quarter of a second on an SSD, up to 2 s on a hard disk; with an organ loaded it reads **Automatic (N s)**. A longer buffer gives a busy disk more time and uses more memory per voice. Greyed while streaming is off. | **Automatic** | **Automatic**, **0.25 s**, **0.5 s**, **1 s**, **2 s** | Next load |
 
 Each release starts where it joins the sustain, aligned by phase, and crosses over from the sustain at a length set by the pipe's pitch. This needs no setting.
@@ -112,7 +112,7 @@ Shown in **Advanced**.
 |---|---|---|---|---|
 | **Extra couplers** | Adds the program's own couplers to this organ. The same switch is in **Window > Couplers**. See [Extra couplers](playing.md#extra-couplers). | Off | On, off | Next load, as **Load the organ** does it; organ file |
 | **Keep a portable copy of this organ** | Keeps this organ's own sample cache, whatever the **Sample cache** setting says, and a copy of its definition and console pictures in the `Portable` folder, so the organ opens with the drive that holds its installation files unplugged. Made at the next complete load; costs the cache's size on this disk. Streamed release tails still come from the installation files: turn streaming off for an organ that must play without them. | Off | On, off | At the next complete load; organ file |
-| **Sample cache for this organ** | Whether this organ keeps a sample cache. **Its own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Its own cache**, **No cache** | Next load; organ file `organcache 1` or `organcache 0`, absent for **As in Settings** |
+| **Organ cache** | Whether this organ keeps a sample cache. **Own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Own cache**, **No cache** | Next load; organ file `organcache 1` or `organcache 0`, absent for **As in Settings** |
 | **Delete this organ's cache** | Deletes this organ's sample cache. The organ reads its samples again at its next load. The tooltip gives the cache's size, or **No sample cache for this organ**. | | | At once |
 | **Organ folder** | The folder that holds this organ's `OrganInstallationPackages`. Normally derived from the definition's path. A set whose folders are linked in from another tree can leave that path pointing away from the audio, and then the folder is named here. | **From the definition (PATH)** | **Choose...** opens a folder chooser (the display then reads **PATH  -- loads next time**); **Default** returns to the derived folder | Next load; organ file |
 
@@ -199,7 +199,7 @@ One row per output: a button **Output N** that picks it, a name (placeholder **N
 
 ### Rank routing...
 
-A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). **Tick the ranks on show** and **Untick all** set the boxes. **Send the ticked ranks to...** sends them to an output, a speaker group or the default. **Put the ticked ranks in a mix...** puts them in a mix: **A new mix**, an existing mix, or **Out of their mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
+A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). **Tick the ranks on show** and **Untick all** set the boxes. **Send the ticked ranks to...** sends them to an output, a speaker group or the default. **Put the ticked ranks in a mix...** puts them in a mix: **New mix**, an existing mix, or **No mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
 
 A rank is routed when a note starts, so notes already sounding keep the output they began on. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it.
 
@@ -239,7 +239,7 @@ Under the buttons, the strips, side by side by kind, each kind under its title: 
 | **Solo** | On an output strip, only the soloed outputs sound; on another strip, only the ranks under a soloed strip sound. | Off | On, off | At once |
 | **MIDI** | Learns a knob or a pedal for the level (**Learn: move the knob or pedal**), and buttons for mute and solo (**Learn: press the button**). **Clear mapping** removes it. | | | At once |
 
-A double-click on a mix's name renames it; a right-click on its strip offers **Rename** and **Remove the mix**. The box on a strip sends every rank under it to one output or speaker group.
+A double-click on a mix's name renames it; a right-click on its strip offers **Rename** and **Remove mix**. The box on a strip sends every rank under it to one output or speaker group.
 
 The faders are kept: an output's with the machine's outputs, for every organ, and the others (divisions, perspectives, mixes) with the organ, saved a moment after each move. Mute and solo are not kept. The knobs learned for them are kept with the organ's MIDI mapping; an output's knob is kept for every organ. The control API reads and sets the same faders as `divisions`, `pairs` and `ranklevels`, and the web console shows the division and output faders under **Levels**.
 
@@ -253,14 +253,14 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division or a windchest at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **Ranks of a windchest** is offered on an organ with two windchests or more. | **One rank** | **One rank**, **Ranks of a stop**, **Ranks of a division**, **Ranks of a windchest** | At once |
+| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division or a windchest at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest** | At once |
 | Rank box | The rank, stop, division or windchest, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
 | **Test note** | A key plays what is chosen here alone; another key moves it there, and the same key again stops it. | Off | On, off | At once |
 | **Keys choose the note** | A key played chooses its pipe, with the test note or without it. Off, the pipe chosen stays, and the test note plays its neighbours beside it. Cleared when **Applies to** leaves **One pipe**. | Off | On, off | At once |
 | **MIDI** | Buttons on the console for level and tuning, acting on the rank or pipe chosen here: **Voicing: level -**, **Voicing: level +**, **Voicing: tuning -**, **Voicing: tuning +**, each with **Learn**, **MIDI window...** and **Clear mapping**. The mapping is the console's, the same on every organ. | | | At once |
-| **Applies to** | Whether the sliders adjust the whole rank, one pipe of it, or the pipes on one side of the chest. | **The whole rank** | **The whole rank**, **One pipe**, **Pipes on the C side**, **Pipes on the C# side** | At once |
+| **Applies to** | Whether the sliders adjust the whole rank, one pipe of it, or the pipes on one side of the chest. | **Whole rank** | **Whole rank**, **One pipe**, **C side**, **C# side** | At once |
 | **MIDI note** | The pipe, chosen by its note, shown with its name. Active when **One pipe** is selected. A rank without a pipe at that note reports **This rank has no pipe at that note**. | 60 | 0 to 127 | At once |
-| **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [Every pipe of the rank](#every-pipe-of-the-rank) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
+| **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [Every pipe of the rank](#all-pipes) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
 | **Tuning** | The pitch change. | 0 cents | -50 to +50 cents in steps of 0.1 | On the next note |
 | **Brightness** | The treble shelf, above 3 kHz, of the rank or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
@@ -273,8 +273,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Save for this organ** | Writes the organ's settings file. | | | At once |
 | Status line | **Slot A  -  N rank(s), N pipe(s) adjusted  -  takes effect on the next note**, after **Changes N ranks** or **Changes N pipes** when a change reaches more than one, and **Plays FILE** for one pipe: the file it plays, which names the sound of a noise rank's pipe. | | | |
 
-### Every pipe of the rank
-
+### All pipes
 Under the sliders, a desk of upright faders: the rank's own value at the left (**Rank**), then a fader per pipe, lowest note first, a gap between octaves, the sharps coloured as on a keyboard. **Shows** chooses what the desk shows and sets: **Level**, **Tuning**, **Brightness** or **Bass**. The faders go 24 dB either way, or 50 cents for **Tuning**. Every pipe is named under its fader; the C's and the chosen pipe are brighter, the sharps dimmer. A click on a pipe's fader chooses that pipe above and sets it; a drag across the pipes draws them, each note on the straight line between the two values; a double-click puts one back; the wheel moves one a step. With several ranks chosen, a pipe's fader moves the pipe at that note in every rank chosen.
 
 ### EQ, pan and width
@@ -365,13 +364,13 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 
 | Key | Value | Set by |
 |---|---|---|
-| `storage` | `16`, `20`, `24` or `32` (32 is float) | **Resident format** |
+| `storage` | `16`, `20`, `24` or `32` (32 is float) | **Bits per sample** |
 | `mono` | `1` or `0` | **Load in mono** |
 | `compress` | `0` off; `1` medium, `2` light, `3` high, `4` maximum | **Lossless compression in memory** and its box |
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
-| `releasecutoff` | dB, `0` for never | **Release tails end below** |
-| `releaseshortgain` | `1` while scaled | **Release of a short note** |
+| `releasecutoff` | dB, `0` for never | **Tail cutoff** |
+| `releaseshortgain` | `1` while scaled | **Short note release** |
 | `releasebuffer` | The release buffer in seconds, two decimals: `0.00` for automatic, `0.25`, `0.50`, `1.00`, `2.00` | **Release buffer** |
 | `reverb` | `<on> <wet> <path>` | The **Reverb** tab |
 | `rate` | Hz, `0` as recorded | **Sample rate** |
@@ -379,7 +378,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `stream` | `1` or `0` | **Stream releases from disk** |
 | `streamhead` | Frames of a release held when streaming | Set by Masterpiece |
 | `streamheadpct` | `0`, `25`, `50` or `75` | The stream box |
-| `preload` | `0` whole, `1` up to the loop, or a frame count from an earlier version | **Preloaded per sample** |
+| `preload` | `0` whole, `1` up to the loop, or a frame count from an earlier version | **Preload** |
 | `root` | A folder, written only when set | **Organ folder** |
 | `simple`, `wind`, `bellows`, `tremulant`, `enclosure`, `voicing`, `originalpitch` | `1` or `0` | The engine switches |
 | `gotremulantpitch`, `goswellfilter` | `1`, written only while on | **Tremulant pitch**, **Swell filter** |
@@ -395,7 +394,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `eq` | The organ's own equaliser, written whatever it is, off and flat included; absent while the organ plays the default EQ (`defaulteq` in the [global file](general-settings.md#the-global-file)) | **Save for this organ** on the **Organ EQ** tab |
 | `skipstop`, `skipperspective`, `skiprank` | One item left out | The **Stops, ranks and perspectives** tab |
 | `portable` | `1` | **Keep a portable copy of this organ** |
-| `organcache` | `1` its own cache, `0` no cache; absent for **As in Settings** | **Sample cache for this organ** |
+| `organcache` | `1` its own cache, `0` no cache; absent for **As in Settings** | **Organ cache** |
 | `combset` | The combination set in use | **Set in use** in the Combinations window |
 | `licenceconfirmed` | `1` | **Organ > Licence accepted** |
 | `temperament`, `pitchhz`, `transpose` | The tuning chosen for this organ | The tuning controls |

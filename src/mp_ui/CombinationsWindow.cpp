@@ -330,8 +330,8 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   style_.addItem(TRANS("Sequencer"), 1);
   // Levels in one entry, numbered as the console's pistons are (#1259); how
   // many generals a level holds is set beside it, as the divisionals are.
-  style_.addItem(TRANS("Levels, numbered from 1"), 2);
-  style_.addItem(TRANS("Levels, numbered from 0"), 3);
+  style_.addItem(TRANS("Levels from 1"), 2);
+  style_.addItem(TRANS("Levels from 0"), 3);
   style_.setTooltip(TRANS("The stepper as GrandOrgue's sequencer, frames 000 to 998, or as levels of generals: "
                           "- and + step through the generals, the level buttons move a level, and the numbered "
                           "buttons pick a general of the level"));
