@@ -1038,8 +1038,21 @@ std::string midiText(const std::vector<uint8_t>& bytes) {
 
 std::string programText(int number) {
   std::string text = std::to_string(programPart(number) + 1);
-  if (number > 127) text += " bank " + std::to_string(bankMsbPart(number)) + ":" + std::to_string(bankLsbPart(number));
+  if (number > 127) text += " bank " + std::to_string(programBank(number));
   return text;
+}
+
+int parseProgramText(const std::string& text) {
+  int program = 0, bank = 0;
+  char rest = 0;
+  const int n = std::sscanf(text.c_str(), " %d bank %d %c", &program, &bank, &rest);
+  if (n < 1 || n > 2 || program < 1 || program > 128 || bank < 0 || bank > 16383) return -1;
+  if (n == 1) {
+    // A program alone, or text after it that is not a bank.
+    char after = 0;
+    if (std::sscanf(text.c_str(), " %d %c", &program, &after) == 2) return -1;
+  }
+  return bankedProgram(bank / 128, bank % 128, program - 1);
 }
 
 bool MidiMap::switchMessage(const MidiSend& s, bool on, RawMidi& out) {
