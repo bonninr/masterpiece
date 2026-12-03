@@ -228,6 +228,9 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
                                   "A step not set adds what the step below it adds."));
   crescendoDown_.onClick = [this] { proc_.gotoCrescendoStep(proc_.playerCrescendoStep() - 1); };
   crescendoUp_.onClick = [this] { proc_.gotoCrescendoStep(proc_.playerCrescendoStep() + 1); };
+  // Learned on a console's buttons with a right-click, as the sequencer's (#1371).
+  crescendoDown_.onRightClick = [this] { showMidiMenu(crescendoDown_, MidiTargetKind::CrescendoDown, 0, false); };
+  crescendoUp_.onRightClick = [this] { showMidiMenu(crescendoUp_, MidiTargetKind::CrescendoUp, 0, false); };
   crescendoClear_.setTooltip(TRANS("Empty the step the pedal is on"));
   crescendoClear_.onClick = [this] { proc_.clearCrescendoStep(proc_.playerCrescendoStep()); };
   crescendoFill_.setTooltip(TRANS("All 32 steps from this organ's stop names, from PP to Tutti, a few stops a step"));

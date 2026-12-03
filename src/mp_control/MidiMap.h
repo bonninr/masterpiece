@@ -147,6 +147,10 @@ enum class MidiTargetKind {
   ScoreCommand,
   // A reversible piston of the player's own (#1329): id = its number from 1.
   PlayerReversible,
+  // The player's crescendo a stage on or back, as the crescendo window's >
+  // and < (#1371).
+  CrescendoUp,
+  CrescendoDown,
 };
 
 // What a ScoreCommand target does, by its id.
