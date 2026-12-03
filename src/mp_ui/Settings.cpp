@@ -4649,6 +4649,8 @@ public:
 private:
   static constexpr int kPerLine = 12;
   static constexpr int kTick = 46;
+  // A group's first line: number, name, method and Remove, with the gaps.
+  static constexpr int kHeadLine = 130 + 200 + kGap + 180 + kGap + 90;
   struct Group {
     int id = 0;
     std::unique_ptr<juce::Label> name;
@@ -4726,7 +4728,9 @@ private:
       groups_.push_back(std::move(g));
     }
     const int rows = juce::jmin(kPanelRowsMax, juce::jmax(kRow, holderHeight()));
-    setSize(kPerLine * kTick + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
+    // As wide as the ticks or the first line, whichever is wider: the name
+    // field must not push Remove out of sight.
+    setSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
     resized();
   }
 
@@ -4829,7 +4833,7 @@ public:
     for (const auto& b : proc_.mixer().buses) {
       Row row;
       row.busId = b.id.value;
-      row.pick = std::make_unique<juce::ToggleButton>(outputName(proc_.mixer(), b.id.value));
+      row.pick = std::make_unique<juce::ToggleButton>(TRANS("Output %1").replace("%1", juce::String(b.id.value)));
       row.pick->setRadioGroupId(1);
       row.pick->setClickingTogglesState(true);
       const int id = b.id.value;
