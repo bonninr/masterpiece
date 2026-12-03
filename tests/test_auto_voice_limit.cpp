@@ -11,7 +11,7 @@ namespace {
 
 class AutoVoiceLimitTest final : public mp::test::Test {
 public:
-  AutoVoiceLimitTest() : Test("unit.engine.auto-voice-limit", mp::test::Category::Unit) {}
+  AutoVoiceLimitTest() : Test("unit.engine.auto-voice-limit", mp::test::Category::Functional) {}
   void run() override {
     using L = mp::AutoVoiceLimit;
     L off;
