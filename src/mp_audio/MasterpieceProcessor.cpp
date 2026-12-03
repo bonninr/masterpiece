@@ -3740,6 +3740,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (textFont_.isNotEmpty()) text << "textfont " << textFont_ << "\n";
   text << "metronome " << juce::String(metronome_.tempo(), 1) << " " << metronome_.beatsPerBar() << " "
        << juce::String(metronome_.level(), 2) << " " << static_cast<int>(metronome_.sound()) << "\n";
+  if (metronomePair_.load() > 0) text << "metronomeoutput " << metronomePair_.load() << "\n";
+  if (metronomeWindow_.w > 0)
+    text << "metronomewindow " << metronomeWindow_.x << " " << metronomeWindow_.y << "\n";
   // The limiter's three settings on one line: it is on or off, it holds the
   // output under a ceiling, and it lets the gain come back at a rate.
   text << "limiter " << (limiter_.enabled() ? 1 : 0) << " "
@@ -4146,6 +4149,11 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         // The sound came later (#1181): a line without it is the beep.
         metronome_.setSound(static_cast<Metronome::Sound>(parts.size() >= 4 ? parts[3].getIntValue() : 0));
       }
+    } else if (key == "metronomeoutput") {
+      setMetronomePair(val.getIntValue());
+    } else if (key == "metronomewindow") {
+      const auto tok = juce::StringArray::fromTokens(val, " ", "");
+      if (tok.size() >= 2) metronomeWindow_ = {tok[0].getIntValue(), tok[1].getIntValue(), 1, 1, false};
     } else if (key == "limiter") {
       // "limiter <on> <ceilingDb> <releaseMs>". The two settings are read
       // whatever the switch says, so a player who turned the limiter off
@@ -9860,7 +9868,16 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
   // The metronome is a monitoring aid, not part of the instrument, so it sits
   // after the master fader and is not affected by it.
-  metronome_.process(firstPair);
+  // On its own pair when one is chosen and the device has it (#1415).
+  {
+    const int pair = metronomePair_.load(std::memory_order_relaxed);
+    if (pair > 0 && 2 * pair + 1 < buffer.getNumChannels()) {
+      juce::AudioBuffer<float> own(buffer.getArrayOfWritePointers() + 2 * pair, 2, buffer.getNumSamples());
+      metronome_.process(own);
+    } else {
+      metronome_.process(firstPair);
+    }
+  }
 
   // Load-progress taps, if asked for. Audible, post-recording, beside the
   // metronome: the same kind of thing for the same reason.

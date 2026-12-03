@@ -2173,12 +2173,26 @@ public:
     setUsingNativeTitleBar(true);
     setContentOwned(new MetronomePanel(p), false);
     setResizable(false, false);
-    setSize(470, 250);
+    setSize(470, 360);
     fitToScreen(*this);
   }
   void closeButtonPressed() override {
+    keepPlace();
     proc_.rememberMetronome();
     showFloating(*this, false, false);
+  }
+  void moved() override {
+    juce::DocumentWindow::moved();
+    if (isVisible()) keepPlace();
+  }
+  // Where the player put it, for the next time it opens (#1415).
+  void keepPlace() {
+    MasterpieceProcessor::WindowPlace place;
+    place.x = getX();
+    place.y = getY();
+    place.w = getWidth();
+    place.h = getHeight();
+    proc_.setMetronomeWindowPlace(place);
   }
 
 private:
@@ -2190,9 +2204,17 @@ void MasterpieceEditor::showMetronome(bool show) {
   if (metronomeWindow_ == nullptr) {
     if (!show) return;
     metronomeWindow_ = std::make_unique<MetronomeWindow>(proc_);
-    // Below the tuner's place at the main window's top left.
+    // Where the player last put it; the first time, below the tuner's place
+    // at the main window's top left.
     const auto b = getScreenBounds();
-    if (!kMobile) metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
+    const auto& place = proc_.metronomeWindowPlace();
+    if (!kMobile) {
+      // A place on a screen no longer there is forgotten.
+      const bool onScreen =
+          place.w > 0 && juce::Desktop::getInstance().getDisplays().getDisplayForPoint({place.x + 40, place.y + 20}) != nullptr;
+      if (onScreen) metronomeWindow_->setTopLeftPosition(place.x, place.y);
+      else metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
+    }
   }
   if (!show) proc_.rememberMetronome();
   showFloating(*metronomeWindow_, show, juce::Process::isForegroundProcess());
