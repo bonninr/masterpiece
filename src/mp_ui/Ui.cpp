@@ -1297,6 +1297,30 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
                         });
 }
 
+// The six menus for the menu bar: each built as it opens, so its ticks are
+// current, and its choice acted on as under the button.
+class MasterpieceEditor::TopMenus final : public juce::MenuBarModel {
+public:
+  explicit TopMenus(MasterpieceEditor& e) : editor_(e) {}
+  juce::StringArray getMenuBarNames() override {
+    return {TRANS("File"), TRANS("Organ"), TRANS("View"), TRANS("Settings"), TRANS("Window"), TRANS("Help")};
+  }
+  juce::PopupMenu getMenuForIndex(int index, const juce::String&) override {
+    if (index < 0 || index >= static_cast<int>(kMenuCount)) return {};
+    auto choice = editor_.topMenu(static_cast<size_t>(index));
+    acts_[static_cast<size_t>(index)] = std::move(choice.act);
+    return choice.menu;
+  }
+  void menuItemSelected(int id, int index) override {
+    if (index >= 0 && index < static_cast<int>(kMenuCount) && acts_[static_cast<size_t>(index)])
+      acts_[static_cast<size_t>(index)](id);
+  }
+
+private:
+  MasterpieceEditor& editor_;
+  std::array<std::function<void(int)>, kMenuCount> acts_;
+};
+
 MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     : juce::AudioProcessorEditor(p),
       proc_(p),
@@ -3592,30 +3616,6 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::helpMenu() {
                        if (c == 5) safe->showAbout();
                      }};
 }
-
-// The six menus for the menu bar: each built as it opens, so its ticks are
-// current, and its choice acted on as under the button.
-class MasterpieceEditor::TopMenus final : public juce::MenuBarModel {
-public:
-  explicit TopMenus(MasterpieceEditor& e) : editor_(e) {}
-  juce::StringArray getMenuBarNames() override {
-    return {TRANS("File"), TRANS("Organ"), TRANS("View"), TRANS("Settings"), TRANS("Window"), TRANS("Help")};
-  }
-  juce::PopupMenu getMenuForIndex(int index, const juce::String&) override {
-    if (index < 0 || index >= static_cast<int>(kMenuCount)) return {};
-    auto choice = editor_.topMenu(static_cast<size_t>(index));
-    acts_[static_cast<size_t>(index)] = std::move(choice.act);
-    return choice.menu;
-  }
-  void menuItemSelected(int id, int index) override {
-    if (index >= 0 && index < static_cast<int>(kMenuCount) && acts_[static_cast<size_t>(index)])
-      acts_[static_cast<size_t>(index)](id);
-  }
-
-private:
-  MasterpieceEditor& editor_;
-  std::array<std::function<void(int)>, kMenuCount> acts_;
-};
 
 MasterpieceEditor::MenuChoice MasterpieceEditor::topMenu(size_t index) {
   switch (index) {
