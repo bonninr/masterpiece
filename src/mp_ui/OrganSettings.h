@@ -223,6 +223,7 @@ private:
   // (about 740 without the note, which runs to six paragraphs); a smaller
   // window scrolls.
   ScrollHost engineScroll_{engine_, 0, [this] { return engine_.contentHeight(); }};
+  FooterHost engineTab_{engineScroll_, engine_.footer(), EnginePanel::kFooterHeight};
   StopsLoadPanel stops_;
   MixerPanel outputs_;
   VoicingPanel voicing_;
