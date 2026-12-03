@@ -1452,6 +1452,9 @@ public:
   // off (through onPowerRequest) -- and logs a button pressed before it was
   // armed.
   void serviceMidiRequests();
+  // Why a quit or power-off button did nothing, for the status line, once (#1368);
+  // empty when nothing new.
+  juce::String takePowerNotice();
   // Whether a day has passed since the last check, and its time noted.
   bool updateCheckDue() const;
   void markUpdateChecked();
@@ -3435,6 +3438,8 @@ private:
   std::atomic<int> pendingPower_{0};
   std::atomic<int64_t> pendingTemperament_{0};
   std::atomic<int> powerNotArmedSeconds_{0};
+  std::atomic<bool> powerTooShort_{false};
+  juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
   void pumpReadyLamp(int numFrames);
   std::atomic<int> pendingRecorder_{0};
