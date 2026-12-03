@@ -1203,3 +1203,5 @@ countries: de at ch li lu
 "Show ten reversibles more" = "Zehn Wechseltritte mehr anzeigen"
 "Click to fold or open" = "Klicken zum Ein- oder Ausklappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wechseltritt %1: mit Set speichert er die gezogenen Register; dann zieht er sie und stößt sie beim nächsten Druck ab"
+"Voicing..." = "Intonation..."
+"Treble" = "Höhen"
