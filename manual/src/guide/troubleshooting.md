@@ -87,15 +87,15 @@ Masterpiece counts blocks that took longer to render than the audio they make. T
 | Too many voices for the processor | Choose a lower **Performance** preset, or lower **Polyphony limit**, in **Settings > Performance...**. A new pipe takes the place of a dying one past the limit. |
 | The engine setting | **Faster audio engine** is on by default and renders several samples at a time on AVX2 or NEON processors. Switch it off to test whether it is the cause. |
 | Convolution reverb | **Impulse-response reverb** (**Organ > Reverb...**) is the most expensive stage of the audio callback. Switch it off, or tick **Bypass all effects** in **Organ settings > Loading**. |
-| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings**. The box is **Stream releases from disk** on the **Loading** tab of Organ settings. Switch it off, choose a longer **Release buffer**, choose **Hold 50% of each release** or **Hold 75% of each release**, or move the samples to an SSD. Streaming needs SSD-class storage. |
-| The cache is written while playing | With **Save the sample cache** set to **In silence, while it plays**, the write waits for silence. **Before the organ plays** moves it before playing. |
+| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings**. The box is **Stream releases from disk** on the **Loading** tab of Organ settings. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
+| The cache is written while playing | With **Cache saving** set to **During silences**, the write waits for silence. **Before playing** moves it before playing. |
 | Memory exhausted and the system swaps | Use a smaller **Quality** preset: 16-bit, compressed, streamed releases. See [Memory, loading and streaming](memory.md). |
 | Windows shared audio mode | Shared mode adds delay. Use WASAPI exclusive or ASIO for low latency. |
 | Linux drivers | The list holds ALSA and, when a JACK library is installed, JACK (including PipeWire's JACK). Try another type under **Audio**. |
 
 Two more status-line items mark lost sound. **dropped N** counts note-ons that found no free voice. **no audio N** counts note starts whose audio was not in memory.
 
-A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Release tails end below** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
+A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Tail cutoff** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
 
 ## A stop that does not sound
 
@@ -110,7 +110,7 @@ A stop button has one of three looks.
 Other causes:
 
 - A perspective left out takes every rank recorded from that position. Check the perspectives list.
-- With **Notes loaded** set to **Every second note** or **Every third note**, the keys between play their neighbour's samples, retuned.
+- With **Notes loaded** set to **Every 2nd** or **Every 3rd**, the keys between play their neighbour's samples, retuned.
 - Files that are missing, unreadable, encrypted or awaiting a licence leave their pipes silent. The status line counts them, and the log names the first ones (`samples: missing`, `samples: unreadable`).
 - A load started with `--preload-drawn` or `--preload-ranks` leaves every other stop silent for the session.
 - A stop that is a noise (a key, stop or blower noise) sounds when its switch moves.
@@ -168,7 +168,7 @@ Phones and tablets open `.rar` and `.orgue` packages only. On iPhone and iPad, a
 
 ![The load progress dialog](../images/loading-dialog.png)
 
-The dialog shows the phase (**Opening the archive**, **Reading the archive**, **Extracting definitions and artwork**, **Reading the organ definition**, **Building the wind model**, **Wiring the console**, **Finding the samples**, **Loading samples from the cache**, **Loading samples**, **Creating the sample cache**, **Preparing to play**, **Building the console**) and, for samples, the count and the time left. **Cancel** stops the load. During **Creating the sample cache** the button reads **Skip the cache** and opens the organ without the cache.
+The dialog shows the phase (**Opening the archive**, **Reading the archive**, **Extracting definitions and artwork**, **Reading the organ definition**, **Building the wind model**, **Wiring the console**, **Finding the samples**, **Loading samples from the cache**, **Loading samples**, **Creating the sample cache**, **Preparing to play**, **Building the console**) and, for samples, the count and the time left. **Cancel** stops the load. During **Creating the sample cache** the button reads **Skip cache** and opens the organ without the cache.
 
 | Cause | Remedy |
 |---|---|
@@ -178,8 +178,8 @@ The dialog shows the phase (**Opening the archive**, **Reading the archive**, **
 | First open of a package | Indexing and unpacking the archives takes minutes for a large set (**This may take a few minutes**). The result stays in `Packaged`, so the next open skips it. |
 | Samples on a hard disk or a network drive | Move the set, and the cache folder, to an SSD. |
 | Large release tails | **Stream releases from disk** skips reading the tails, which were 56% of the sample data on the measured set. |
-| Quality preset | **Recommended: 16-bit, releases streamed** and the presets below it stream the releases, which shortens loads. |
-| Cache write after loading | **Save the sample cache** set to **In silence, while it plays** opens the organ first. |
+| Quality preset | **Recommended** and the presets below it stream the releases, which shortens loads. |
+| Cache write after loading | **Cache saving** set to **During silences** opens the organ first. |
 
 Follow the progress by ear with **Click at each 10% while loading**, on the **General** tab of the settings window.
 
@@ -190,7 +190,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 Masterpiece stops a load at the memory limit (default: 80% of the computer's memory, at least 512 MB; the voice pool counts against it), and before the system runs short of free memory, keeping the larger of 256 MB and a twentieth of the memory free. Two dialogs follow.
 
 - **Not enough memory for this organ**: nothing loaded. The console shows silent so that Organ settings can be opened from the **Organ** menu.
-- **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit for samples**; for low memory it starts with closing other programs.
+- **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit**; for low memory it starts with closing other programs.
 
 After a load, the voice pool is built in the memory left. When fewer voices fit than the polyphony asks for, the pool is smaller and the log says `voices: N of the M asked for: the memory free allows no more`.
 
@@ -198,14 +198,14 @@ Remedies, in the order of their effect:
 
 1. **Stream releases from disk** (needs an SSD).
 2. **Lossless compression in memory** (24-bit and 16-bit).
-3. **Resident format**: 16-bit.
-4. **Notes loaded**: **Every second note** or **Every third note**.
+3. **Bits per sample**: 16-bit.
+4. **Notes loaded**: **Every 2nd** or **Every 3rd**.
 5. **Load in mono (halves memory, gives up the stereo image)**.
 6. **Sample rate**: 48 kHz or 44.1 kHz for sets recorded at 96 kHz.
-7. **Preloaded per sample**: **Up to the loop (less memory)**.
+7. **Preload**: **First loop**.
 8. Leave out perspectives, stops or ranks on the **Stops, ranks and perspectives** tab of Organ settings. The tab shows the memory each choice takes.
 9. **Releases** and **Release length**: keep one release, or shorter ones.
-10. Raise **Memory limit for samples** (50% to 90% of memory), in **Settings > Performance...**, only when the computer has the memory to spare.
+10. Raise **Memory limit** (50% to 90% of memory), in **Settings > Performance...**, only when the computer has the memory to spare.
 
 The **Quality** presets apply the first steps in order. Settings take effect at the next load; **Load the organ to apply** loads at once. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md). Plugin instances each hold their own copy; see [Plugins in a DAW](plugins.md).
 

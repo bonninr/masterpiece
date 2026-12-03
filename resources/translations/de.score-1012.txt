@@ -13,7 +13,7 @@
 "The next jump mark" = "Nächste Sprungmarke"
 "Page back" = "Seite zurück"
 "Page forward" = "Seite vor"
-"Learn a console button for" = "Taster des Spieltischs anlernen für"
+"Learn button for" = "Taste lernen für"
 "Line" = "Zeile"
 "Jump" = "Sprungmarke"
 "Step" = "Schritt"

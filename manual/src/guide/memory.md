@@ -8,14 +8,14 @@ The settings on this page are in three places.
 
 | Place | What it holds |
 |---|---|
-| **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preloaded per sample**, **Resident format**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Release tails end below**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Lossless compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
+| **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Lossless compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
-| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Memory limit for samples** and **Polyphony limit**. The same for every organ. |
-| **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Save the sample cache**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
+| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Memory limit** and **Polyphony limit**. The same for every organ. |
+| **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
 
-The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Loading tab shows the **Quality** box and the memory readout, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Save the sample cache**; **Custom** in the two preset boxes is greyed out. **Advanced** shows every setting, each one that a preset sets indented under it.
+The **Display mode** box on the General tab decides how much of this is shown. In **Simple** mode the Loading tab shows the **Quality** box and the memory readout, the Performance tab shows the **Performance** box, and the General tab shows **Sample cache** and **Cache saving**; **Custom** in the two preset boxes is greyed out. **Advanced** shows every setting, each one that a preset sets indented under it.
 
 ![The Loading tab of Organ settings](../images/organ-loading.png)
 
@@ -23,14 +23,14 @@ The choices take effect in four ways.
 
 | Group | Takes effect |
 |---|---|
-| **Quality**, **Resident format**, **Preloaded per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Lossless compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
-| **Release tails end below** | At once, and saved with the organ. |
+| **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Lossless compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
+| **Tail cutoff** | At once, and saved with the organ. |
 | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Polyphony limit** | At once. Written to `settings.mpglobal`. |
-| **Memory limit for samples**, **Sample cache**, **Save the sample cache**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
+| **Memory limit**, **Sample cache**, **Cache saving**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
 
 A change on the Loading tab stays live for the session. **Revert changes** puts back the values the window opened with. **Keep changes** closes the window. **Save for this organ** writes the choices to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save as default** writes them to `settings.mpglobal`, where an organ without settings of its own starts. An organ that has settings of its own keeps them.
 
-In Advanced mode, while a change on the Loading tab decides what the sample cache holds, the tab says **The cache is rebuilt when this window closes. It can take several minutes.** When the window closes before the organ is loaded again, Masterpiece asks **Rebuild the sample cache?** with the buttons **Rebuild and load again** and **Back to settings**. The choices that trigger the question are the resident format, mono, compression, release streaming and its hold, **Preloaded per sample**, the sample rate, **Notes loaded**, **Releases** and **Release length**, with an organ loaded and a sample cache in use.
+In Advanced mode, while a change on the Loading tab decides what the sample cache holds, the tab says **The cache is rebuilt when this window closes. It can take several minutes.** When the window closes before the organ is loaded again, Masterpiece asks **Rebuild the sample cache?** with the buttons **Rebuild and load again** and **Back to settings**. The choices that trigger the question are the resident format, mono, compression, release streaming and its hold, **Preload**, the sample rate, **Notes loaded**, **Releases** and **Release length**, with an organ loaded and a sample cache in use.
 
 ## What an organ costs in memory
 
@@ -46,13 +46,12 @@ The memory an organ takes follows from these choices, in this order of effect:
 6. The sample rate and the release choices.
 7. The voice pool, which counts against the memory limit together with the samples.
 
-### Resident format
-
-The **Resident format** box chooses what one held frame costs.
+### Bits per sample
+The **Bits per sample** box chooses what one held frame costs.
 
 | Option | Bytes per sample | What it holds |
 |---|---|---|
-| **As recorded (16 or 24-bit)** | 3 for a 24-bit file, 2 for a 16-bit file | The integers of the file unchanged, at the file's own width. The audio in memory is bit-for-bit what the file holds. A 16-bit file is held at 2 bytes whenever its samples still fit 16 bits after reading; folded to mono or converted in rate, it usually takes 3. |
+| **As recorded** | 3 for a 24-bit file, 2 for a 16-bit file | The integers of the file unchanged, at the file's own width. The audio in memory is bit-for-bit what the file holds. A 16-bit file is held at 2 bytes whenever its samples still fit 16 bits after reading; folded to mono or converted in rate, it usually takes 3. |
 | **20-bit** | 2.5 for a 24-bit file, 2 for a 16-bit file | Each sample requantised to 20 bits against its own file's peak, packed so two samples take five bytes. A 16-bit file is held at its own sixteen bits, bit-for-bit. |
 | **16-bit** | 2 | Each sample requantised to 16 bits against its own file's peak, so a stop recorded 20 dB down keeps all sixteen bits. The scale folds into the voice gain and costs nothing while playing. |
 | **32-bit float** | 4 | The decoder's floating-point result. |
@@ -71,7 +70,7 @@ Measured on 60 files chosen at random from Friesach, 24-bit is bit-for-bit ident
 
 The toggle **Lossless compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play. The sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
 
-**Default:** off. **Takes effect:** at the next load. The settings file stores `compress 1` or `compress 0`. The toggle is greyed out while **Resident format** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <on | off>`.
+**Default:** off. **Takes effect:** at the next load. The settings file stores `compress 1` or `compress 0`. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <on | off>`.
 
 Each voice that plays a compressed sample decodes into two windows of its own, about 50 KB a voice, so the voice pool grows a little. The decoding costs processor time on every voice: a fuller tutti needs more processor with compression on. The readout on the Loading tab counts the samples held this way: **%1 held compressed**.
 
@@ -79,25 +78,24 @@ Compression combines with every other setting: 16-bit and compressed, or as reco
 
 ### Quality
 
-The **Quality** box sets five choices at once: the resident format, mono, release streaming, compression and **Releases**. It also sets **Preloaded per sample** to **Whole samples (most memory)**.
+The **Quality** box sets five choices at once: the resident format, mono, release streaming, compression and **Releases**. It also sets **Preload** to **Whole samples**.
 
 | Preset | Resident format | Compression | Mono | Release streaming | Releases |
 |---|---|---|---|---|---|
-| **Best: as recorded, all in memory** | As recorded | Off | Off | Off | As the organ has them |
-| **High: as recorded, compressed, releases streamed** | As recorded | On | Off | On | As the organ has them |
-| **Recommended: 16-bit, releases streamed** | 16-bit | Off | Off | On | As the organ has them |
-| **Compact: 16-bit, compressed, releases streamed** | 16-bit | On | Off | On | As the organ has them |
-| **Small: 16-bit mono, compressed, releases streamed** | 16-bit | On | On | On | As the organ has them |
-| **Smallest: as Small, short releases only** | 16-bit | On | On | On | The shortest only |
+| **Best** | As recorded | Off | Off | Off | Organ default |
+| **High** | As recorded | On | Off | On | Organ default |
+| **Recommended** | 16-bit | Off | Off | On | Organ default |
+| **Compact** | 16-bit | On | Off | On | Organ default |
+| **Small** | 16-bit | On | On | On | Organ default |
+| **Smallest** | 16-bit | On | On | On | The shortest only |
 | **Custom** | Any other combination | | | | |
 
-**Default:** **Best: as recorded, all in memory**. **Takes effect:** at the next load. The box shows **Custom** whenever the settings match none of the presets, and in Simple mode **Custom** cannot be chosen. The box does not change the sample rate, **Notes loaded**, **Release length**, the cache or the limits.
+**Default:** **Best**. **Takes effect:** at the next load. The box shows **Custom** whenever the settings match none of the presets, and in Simple mode **Custom** cannot be chosen. The box does not change the sample rate, **Notes loaded**, **Release length**, the cache or the limits.
 
-### Preloaded per sample
+### Preload
+**Preload** limits how much of each attack is resident. **Whole samples** holds the file from its start to its end. **First loop** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays.
 
-**Preloaded per sample** limits how much of each attack is resident. **Whole samples (most memory)** holds the file from its start to its end. **Up to the loop (less memory)** holds each attack from its start to the end of its sustain loop plus a margin of 8,192 frames for the loop crossfade, which is all a held note plays.
-
-**Default:** **Whole samples (most memory)**. **Takes effect:** at the next load.
+**Default:** **Whole samples**. **Takes effect:** at the next load.
 
 The setting has a small effect. In an organ sample the loop runs nearly to the end of the file, so the part after the loop is short. A sample whose release is in the same file (marked by a cue point) is always held whole, and a release in a file of its own is held whole or streamed as described below. Earlier versions offered **Loop + 1 s** and **Loop + 2 s**; the box shows them as **Loop + 1 s (earlier choice)** and **Loop + 2 s (earlier choice)** while a saved organ still uses them.
 
@@ -143,8 +141,8 @@ Playback also converts the rate of any voice whose sample rate differs from the 
 | Option | What is loaded |
 |---|---|
 | **All** | Every note. |
-| **Every second note** | Half the notes of each rank. |
-| **Every third note** | A third of the notes of each rank. |
+| **Every 2nd** | Half the notes of each rank. |
+| **Every 3rd** | A third of the notes of each rank. |
 
 **Default:** **All**. **Takes effect:** at the next load. The settings file stores `sparse 2` or `sparse 3`, and nothing for **All**. The memory estimate on the Stops, ranks and perspectives tab follows the choice.
 
@@ -159,12 +157,12 @@ A release is the sound of a pipe after its key is let go. Many sets record sever
 
 | Option | What it loads |
 |---|---|
-| **As the organ has them** | All releases. |
-| **The longest only** | The release written for the longest hold time. It answers a key held for any time. |
-| **The shortest only** | The release written for the shortest hold time. It answers every key. |
-| **None: notes fade when let go** | No release samples. A note fades from where it is. |
+| **Organ default** | All releases. |
+| **Longest only** | The release written for the longest hold time. It answers a key held for any time. |
+| **Shortest only** | The release written for the shortest hold time. It answers every key. |
+| **None** | No release samples. A note fades from where it is. |
 
-**Default:** **As the organ has them**. **Takes effect:** at the next load. The settings file stores the choice as a number from 0 (all) to 3 (none) in the key `releases`.
+**Default:** **Organ default**. **Takes effect:** at the next load. The settings file stores the choice as a number from 0 (all) to 3 (none) in the key `releases`.
 
 **Release length** keeps each release up to a given length after its start and fades it out over its whole length, a straight line in gain from the start of the release to silence at its end.
 
@@ -176,11 +174,11 @@ A release is the sound of a pipe after its key is let go. Many sets record sever
 
 **Default:** **Whole**. The settings file stores the length in milliseconds in `releaselength`; a length in the file that is none of the choices is shown as itself. **Takes effect:** at the next load. A release shortened this way is always held in memory. A **Release length** other than **Whole** therefore turns off release streaming for the releases it shortens, and the memory estimate follows the shortened length.
 
-**Release tails end below** stops a release tail once it has stayed below a level for a twentieth of a second.
+**Tail cutoff** stops a release tail once it has stayed below a level for a twentieth of a second.
 
 | Option | Level |
 |---|---|
-| **Never: every tail plays out** | No cutoff. |
+| **Never** | No cutoff. |
 | **-80 dB** | |
 | **-90 dB** | Default. |
 | **-100 dB** | |
@@ -188,7 +186,7 @@ A release is the sound of a pipe after its key is let go. Many sets record sever
 **Default:** -90 dB. **Takes effect:** at once, and is saved with the organ. A tail only fades, so one that is far down stays there. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much processor time as a note. Each tail is judged on its own level, measured from sixteen of the frames the voice is about to play. With many stops drawn, -80 dB can end the last decay of a full chord audibly early, which is why -90 dB is the default. The cutoff applies to release samples; a note that fades because no release is loaded is not cut.
 
 > [!TIP]
-> Advice: a set recorded in a reverberant room carries the room in its releases. A shorter **Release length** or **The shortest only** removes part of that reverberation. Use them with an impulse-response reverb, or when memory leaves no other choice.
+> Advice: a set recorded in a reverberant room carries the room in its releases. A shorter **Release length** or **Shortest only** removes part of that reverberation. Use them with an impulse-response reverb, or when memory leaves no other choice.
 
 ## Memory figures before a load
 
@@ -204,7 +202,7 @@ For each sample the estimate takes the frame count, the bit depth, the channels 
 - **Releases**: a release the choice leaves out counts nothing;
 - **Release length**, and, for a release played only as a release, the streamed head. A release inside a package is held whole and counted whole.
 
-It does not apply **Preloaded per sample**, so **Up to the loop** is not reflected. A file that exists only inside an archive has no header to read and is taken to be 24-bit stereo; a WavPack file without a readable header is taken to be 55% of its uncompressed size. A file that several pipes play is read once by the load and counted once.
+It does not apply **Preload**, so **First loop** is not reflected. A file that exists only inside an archive has no header to read and is taken to be 24-bit stereo; a WavPack file without a readable header is taken to be 55% of its uncompressed size. A file that several pipes play is read once by the load and counted once.
 
 The footer shows **About 5.6 GB for this choice (the limit is 12.7 GB)**, in the form **About %1 for this choice (the limit is %2)**. The figure turns red when it exceeds the limit. The total is worked out the way the load decides what to read, so it is what the load takes. Each stop, perspective and rank shows its own figure. A sample used by a rank that stays loaded is counted once and stays in the total even when another stop that uses it is left out. When the ranks left out would leave nothing to play, the footer adds **The ranks left out would leave nothing to play, so they load**.
 
@@ -224,12 +222,12 @@ The box beside it, enabled while streaming is on, chooses how much of each relea
 
 | Option | Resident part of each release |
 |---|---|
-| **Hold the first second** | The first 48,000 frames (one second at 48 kHz). |
-| **Hold 25% of each release** | A quarter of its length, and at least the first 48,000 frames. |
-| **Hold 50% of each release** | Half. |
-| **Hold 75% of each release** | Three quarters. |
+| **First second** | The first 48,000 frames (one second at 48 kHz). |
+| **First 25%** | A quarter of its length, and at least the first 48,000 frames. |
+| **First 50%** | Half. |
+| **First 75%** | Three quarters. |
 
-**Default:** **Hold the first second**. **Takes effect:** at the next load. The fixed head is the floor for every option: the resident part of a release is the larger of 48,000 frames and the chosen share. A release no longer than its head is held whole and has nothing to stream.
+**Default:** **First second**. **Takes effect:** at the next load. The fixed head is the floor for every option: the resident part of a release is the larger of 48,000 frames and the chosen share. A release no longer than its head is held whole and has nothing to stream.
 
 **Release buffer**, enabled while streaming is on, sets how much of each streamed release a voice reads ahead of where it plays.
 
@@ -315,7 +313,7 @@ Relative to 24-bit resident, which equals about the size of the WAV files on dis
 
 The compressed column is the **memory: resident** line of the log. Streaming the releases of the installed set as well, the 24-bit samples take 3,615.2 MB (4.5x less than as recorded), and 2,844.7 MB with the shortest release only (5.7x less), bit for bit.
 
-**Resident format** at 20-bit takes 2.5 bytes a sample, five sixths of 24-bit.
+**Bits per sample** at 20-bit takes 2.5 bytes a sample, five sixths of 24-bit.
 
 The files of a WavPack set are about 55% of their uncompressed size (the estimate's assumption for a file without a readable header), so such a set takes about twice its disk size in memory at 24-bit resident.
 
@@ -338,7 +336,7 @@ The rest of a load (reading the definition, building the wind model, wiring the 
 
 ### Settings
 
-The cache settings are on the **General** tab of the settings window, the same for every organ, and each choice is written to `settings.mpglobal` at once. **Sample cache** and **Save the sample cache** show in Simple mode too.
+The cache settings are on the **General** tab of the settings window, the same for every organ, and each choice is written to `settings.mpglobal` at once. **Sample cache** and **Cache saving** show in Simple mode too.
 
 **Sample cache** chooses how many caches Masterpiece keeps.
 
@@ -350,14 +348,14 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 **Default:** **One cache, replaced as organs change**. **Takes effect:** at the next load. `settings.mpglobal` stores the mode as the number in `samplecache` (0 off, 1 single, 2 per organ). The command line option `--cache <off | single | per-organ>` holds for that session over the setting and is never written. The `cache` line that organ settings files carry from earlier versions is passed over.
 
-**Save the sample cache** chooses when a new cache is written.
+**Cache saving** chooses when a new cache is written.
 
 | Option | What it does |
 |---|---|
-| **Before the organ plays** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip the cache** opens the organ at once and stops the write; the next load reads the samples again. |
-| **In silence, while it plays** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while any voice sounds. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
+| **Before playing** | The load writes the cache before the organ can be played. The first load of an organ takes longer, and nothing competes with the sound. The loading dialog shows **Creating the sample cache** with the bytes written, the rate and the time left. The button **Skip cache** opens the organ at once and stops the write; the next load reads the samples again. |
+| **During silences** | The organ plays at once. The write runs on its own thread at the system's lowest scheduling class and waits while any voice sounds. The status line shows **creating the sample cache: N%** with the time left. Until the write finishes, the next load reads the samples again. |
 
-**Default:** **Before the organ plays**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
+**Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
 **Cache folder** shows the folder that holds the cache files. **Default** (the button) returns to the usual place, shown in the box as **Default (&lt;path&gt;)**. **Choose...** opens a folder chooser titled **Where should the sample cache be written?**. The choice is written at once to `settings.mpglobal` as `cachedir`. **Delete the cache** removes every cache file in the folder; its tooltip gives their size, and each organ reads its samples again on its next load. The button is greyed out while a cache is being written and while the folder holds none.
 
@@ -370,7 +368,7 @@ On iPhone and iPad, **Choose...** opens the system folder picker, which is the F
 A cache is read only when its stored fingerprint equals the fingerprint of the load that wants it. The fingerprint is one string built from everything that changes the bytes in memory:
 
 - The organ's stamp, `loadedStamp`: the definition's path, its size and its modification time. For a GrandOrgue organ the stamp also holds a hash of the converted sample table, so a cache made by an older importer has a different fingerprint. For an organ opened from its kept copy (see below) the stamp is the original's.
-- The resident format, mono, the load rate and **Preloaded per sample**.
+- The resident format, mono, the load rate and **Preload**.
 - **Lossless compression in memory**: a compressed organ's cache holds the samples compressed.
 - The loop selection.
 - Release streaming, the fixed head, the hold share, **Releases** and **Release length**.
@@ -379,7 +377,7 @@ A cache is read only when its stored fingerprint equals the fingerprint of the l
 - The packages a composite organ found with other organs.
 - The set of ranks loaded. Each distinct set of ranks left out is its own fingerprint.
 
-The cache file also carries a format version. The memory limit, the polyphony, **Release buffer**, **Release tails end below** and the cache mode are outside the fingerprint and do not rebuild the cache.
+The cache file also carries a format version. The memory limit, the polyphony, **Release buffer**, **Tail cutoff** and the cache mode are outside the fingerprint and do not rebuild the cache.
 
 ### When the cache is rebuilt
 
@@ -421,11 +419,11 @@ The toggle **Keep a portable copy of this organ**, on the Loading tab, gives the
 
 ## The memory limit
 
-The box **Memory limit for samples**, on the **Performance** tab of the settings window (Advanced mode), is the most memory the samples and the voices of one load may take. A load that would take more stops and says so, which keeps the computer from running out of memory.
+The box **Memory limit**, on the **Performance** tab of the settings window (Advanced mode), is the most memory the samples and the voices of one load may take. A load that would take more stops and says so, which keeps the computer from running out of memory.
 
 | Option | Limit |
 |---|---|
-| **Default: 80% of memory (%1)** | 80% of the computer's RAM, and at least 512 MB. |
+| **Default: 80% (%1)** | 80% of the computer's RAM, and at least 512 MB. |
 | **50% of memory**, **60%**, **70%**, **90%** | That share of the RAM, with the figure in GB beside each. |
 | A size from the file | A `memlimit` value in megabytes in `settings.mpglobal` that matches none of the above is shown as itself. |
 
@@ -444,7 +442,7 @@ After the samples are in, the voice pool is built under the same limit and in th
 
 A **Cancel** during the sample loading keeps every sample read, in the same way: the status line ends with **INCOMPLETE (load cancelled)** and the stops whose samples arrived play.
 
-The ways to make an organ fit, in order of cost to the sound: leave out perspectives, stops or ranks on the Stops, ranks and perspectives tab; stream release tails; hold the samples compressed; load 16-bit; load fewer notes; load in mono; raise **Memory limit for samples** on the Performance tab when the computer has the memory. The **Quality** presets apply the middle steps in order.
+The ways to make an organ fit, in order of cost to the sound: leave out perspectives, stops or ranks on the Stops, ranks and perspectives tab; stream release tails; hold the samples compressed; load 16-bit; load fewer notes; load in mono; raise **Memory limit** on the Performance tab when the computer has the memory. The **Quality** presets apply the middle steps in order.
 
 On Linux, the memory of an organ that is let go is handed back to the system at the next load or unload, so loading an organ again finds the memory free.
 
@@ -472,11 +470,11 @@ The **Performance** box above it sets the polyphony with the engine's threads, a
 
 | Preset | Threads | Voices |
 |---|---|---|
-| **Most voices: every processor core, 8192 voices** | Every logical processor | 8,192 |
-| **Balanced (default): every core, the default number of voices** | Every logical processor | The default |
-| **Steady: one core left free for the system and other programs** | Every processor but one, eight at most | The default |
-| **Fewer voices: 1024** | Every processor but one, eight at most | 1,024 |
-| **Fewest voices: 512, for a Raspberry Pi or a tablet** | Every processor but one, eight at most | 512 |
+| **Most voices** | Every logical processor | 8,192 |
+| **Balanced (default)** | Every logical processor | The default |
+| **Steady** | Every processor but one, eight at most | The default |
+| **Fewer voices** | Every processor but one, eight at most | 1,024 |
+| **Fewest voices** | Every processor but one, eight at most | 512 |
 | **Custom** | Any other combination | |
 
 Every preset turns on **Faster audio engine** and, where the system allows it, **Real-time render threads**. **Default:** **Balanced**. The box shows **Custom** whenever the four settings match none of the presets; in Simple mode **Custom** cannot be chosen. Advice from the box's own help: start with **Balanced**; if the sound crackles in a full chord, move down the list until it plays clean; **Steady** helps when other programs run beside the organ.
@@ -491,7 +489,7 @@ A voice that started in the current audio block is left alone. If nothing can be
 > [!NOTE]
 > Fewer voices make a thinner tutti on a full organ. More voices than the computer can render make the audio fall behind: the status line shows **late blocks %1**. Lower the limit, raise the audio buffer or turn on **Faster audio engine**, which renders several samples at a time with the processor's vector unit (AVX2 on a PC, NEON on ARM) and is on by default. The panel shows which unit it found: **Faster audio engine: using %1**.
 
-Release tails that end below the **Release tails end below** level free their voices early. A cutoff that ends a tail before its natural end can be heard as a decay that stops short, most easily on the last chord of a piece with many stops drawn; -90 dB is the default for that reason.
+Release tails that end below the **Tail cutoff** level free their voices early. A cutoff that ends a tail before its natural end can be heard as a decay that stops short, most easily on the last chord of a piece with many stops drawn; -90 dB is the default for that reason.
 
 ## Loading only some ranks or stops
 
@@ -525,7 +523,7 @@ The loading dialog names each phase and shows its progress.
 | **Finding the samples** | The previous organ's audio is released, then the samples the pipework plays are listed and looked for on disk and in the cache. |
 | **Loading samples from the cache** | A valid cache is read in one pass, with a progress bar. |
 | **Loading samples** | The long phase, with a count of samples and an estimate of the time left. |
-| **Creating the sample cache** | The cache is written, when **Before the organ plays** is chosen and no valid cache existed. The button reads **Skip the cache** during this phase; it stops the write, and the organ opens without its cache. |
+| **Creating the sample cache** | The cache is written, when **Before playing** is chosen and no valid cache existed. The button reads **Skip cache** during this phase; it stops the write, and the organ opens without its cache. |
 | **Preparing to play** | The audio graph, MIDI map and combinations. |
 | **Building the console** | The console artwork is decoded. |
 
@@ -541,7 +539,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 - **Archives.** Samples inside a RAR or `.orgue` package are read in one pass per archive, front to back, with one reading thread per archive, and decompressed in memory. Nothing is written out. These samples are always resident.
 - **WavPack decoding.** WavPack files cost processor time. The loader uses twice as many threads as the computer has processor threads, between 4 and 32, because loading waits on disk as much as on the processor.
 - **The disk.** A hard disk or a network drive is much slower than a solid-state drive for many small files. On Linux and Android the pages of every file read whole are released from the system's file cache after reading, so a cold load does not push the program's own code out of memory.
-- **The cache write.** On the first load of an organ, **Before the organ plays** adds the time of writing the cache.
+- **The cache write.** On the first load of an organ, **Before playing** adds the time of writing the cache.
 
 ### How the cache and streaming change it
 
@@ -557,7 +555,7 @@ Streaming leaves unread the part of each release that stays on disk, which is mo
 - **Release length and the cutoff.** A shortened release and a release cutoff end a tail before the recording does, and can be heard as a decay that stops short.
 - **Cache disk space.** The cache has the size of the resident memory. A cache per organ for several large organs fills a disk; keep the cache folder on a drive with the room.
 - **Plugins.** Each plugin instance holds its own copy of the organ's samples. In the plugin editor, the **Organ** menu opens Organ settings without its **MIDI** tab, so the Loading tab is there. A plugin loads an organ with the settings files in the same folder as the standalone application, so choose the loading settings in either and save them for the organ.
-- **Phones and tablets.** The memory limit follows the device's RAM, 80% by default, and the **Memory limit for samples** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
+- **Phones and tablets.** The memory limit follows the device's RAM, 80% by default, and the **Memory limit** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
 - **Process memory.** The memory figures are those of the sample library. The process takes more: the voice pool and its rings, the console artwork and the program itself. On whole Friesach with compression on, the pool of 5,800 voices takes 277 MB; with **Stream releases from disk** on, each voice carries a ring as well, and the pool takes 1,198 MB for 1,536 voices.
 - **Streaming and compression.** A compressed sample is decoded into two small windows per voice as it plays, which costs processor time on every voice.
 

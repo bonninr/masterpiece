@@ -208,12 +208,12 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // Named for what they do, not for a machine they suit. The figures that
   // actually decide whether one fits are in the readout below the controls,
   // measured on the organ in front of you rather than assumed.
-  profile_.addItem(TRANS("Best: as recorded, all in memory"), 1);
-  profile_.addItem(TRANS("High: as recorded, compressed, releases streamed"), 2);
-  profile_.addItem(TRANS("Recommended: 16-bit, releases streamed"), 3);
-  profile_.addItem(TRANS("Compact: 16-bit, compressed, releases streamed"), 4);
-  profile_.addItem(TRANS("Small: 16-bit mono, compressed, releases streamed"), 5);
-  profile_.addItem(TRANS("Smallest: as Small, short releases only"), 6);
+  profile_.addItem(TRANS("Best"), 1);
+  profile_.addItem(TRANS("High"), 2);
+  profile_.addItem(TRANS("Recommended"), 3);
+  profile_.addItem(TRANS("Compact"), 4);
+  profile_.addItem(TRANS("Small"), 5);
+  profile_.addItem(TRANS("Smallest"), 6);
   profile_.addItem(TRANS("Custom"), 7);
   profile_.onChange = [this] {
     if (applyingProfile_) return;
@@ -221,15 +221,15 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   };
 
   addAndMakeVisible(preloadLabel_);
-  styleLabel(preloadLabel_, TRANS("Preloaded per sample"));
+  styleLabel(preloadLabel_, TRANS("Preload"));
   addAndMakeVisible(preload_);
   // Two real choices. An attack's head is always extended to the end of its
   // sustain loop, and in an organ sample the loop runs nearly to the end of
   // the file, so a second or two past it, or a share of the file, came to
   // the same thing as the loop alone. The seconds an earlier version
   // offered are still shown while they are in force.
-  preload_.addItem(TRANS("Whole samples (most memory)"), 1);
-  preload_.addItem(TRANS("Up to the loop (less memory)"), 4);
+  preload_.addItem(TRANS("Whole samples"), 1);
+  preload_.addItem(TRANS("First loop"), 4);
   showPreload(proc_.preloadHeadFrames());
   preload_.onChange = [this] {
     const int id = preload_.getSelectedId();
@@ -239,9 +239,9 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   };
 
   addAndMakeVisible(storageLabel_);
-  styleLabel(storageLabel_, TRANS("Resident format"));
+  styleLabel(storageLabel_, TRANS("Bits per sample"));
   addAndMakeVisible(storage_);
-  storage_.addItem(TRANS("As recorded (16 or 24-bit)"), 1);
+  storage_.addItem(TRANS("As recorded"), 1);
   storage_.addItem(TRANS("20-bit"), 4);
   storage_.addItem(TRANS("16-bit"), 2);
   storage_.addItem(TRANS("32-bit float"), 3);
@@ -278,13 +278,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   styleLabel(releasesLabel_, TRANS("Releases"));
   addAndMakeVisible(releases_);
   releases_.addItem(TRANS("Organ default"), 1);
-  releases_.addItem(TRANS("The longest only"), 2);
-  releases_.addItem(TRANS("The shortest only"), 3);
-  releases_.addItem(TRANS("None: notes fade when let go"), 4);
+  releases_.addItem(TRANS("Longest only"), 2);
+  releases_.addItem(TRANS("Shortest only"), 3);
+  releases_.addItem(TRANS("None"), 4);
   releases_.setSelectedId(static_cast<int>(proc_.releaseChoice()) + 1, juce::dontSendNotification);
   releases_.setTooltip(TRANS("Which of each pipe's releases are loaded. Many organs record a short "
                              "and a long release for each pipe; one of them uses less memory and "
                              "loads faster."));
+  releases_.setTooltip(releases_.getTooltip() + "\n\n" + TRANS("None: notes fade when let go."));
   releases_.onChange = [this] {
     proc_.setReleaseChoice(static_cast<SampleLibrary::ReleaseChoice>(releases_.getSelectedId() - 1));
     syncProfile();
@@ -302,11 +303,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                   "fast repeated notes."));
   // Where a tail stops: below what can be heard, it costs what a note costs.
   addAndMakeVisible(releaseCutoffLabel_);
-  styleLabel(releaseCutoffLabel_, TRANS("Release tails end below"));
+  styleLabel(releaseCutoffLabel_, TRANS("Tail cutoff"));
   addAndMakeVisible(releaseCutoff_);
   {
     static const int kDb[] = {0, -80, -90, -100};
-    releaseCutoff_.addItem(TRANS("Never: every tail plays out"), 1);
+    releaseCutoff_.addItem(TRANS("Never"), 1);
     for (int i = 1; i < 4; ++i)
       releaseCutoff_.addItem(TRANS("%1 dB").replace("%1", juce::String(kDb[i])), i + 1);
     int id = 3;
@@ -319,6 +320,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                     "each costing as much as a note. Each tail is judged on its "
                                     "own: with many stops drawn, -80 dB can end the last decay of a "
                                     "full chord audibly early, which is why -90 dB is the default."));
+    releaseCutoff_.setTooltip(releaseCutoff_.getTooltip() + "\n\n" + TRANS("Never: every tail plays out."));
     releaseCutoff_.onChange = [this] {
       static const int kDbs[] = {0, -80, -90, -100};
       const int i = releaseCutoff_.getSelectedId() - 1;
@@ -327,14 +329,15 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     };
   }
   addAndMakeVisible(releaseShortLabel_);
-  styleLabel(releaseShortLabel_, TRANS("Release of a short note"));
+  styleLabel(releaseShortLabel_, TRANS("Short note release"));
   addAndMakeVisible(releaseShort_);
-  releaseShort_.addItem(TRANS("At the recorded level"), 1);
-  releaseShort_.addItem(TRANS("Scaled to the time held"), 2);
+  releaseShort_.addItem(TRANS("Recorded"), 1);
+  releaseShort_.addItem(TRANS("Scaled"), 2);
   releaseShort_.setSelectedId(proc_.releaseShortNoteGain() ? 2 : 1, juce::dontSendNotification);
   releaseShort_.setTooltip(TRANS("A note let go during its attack has not reached the level its "
                                  "release was recorded from. Scaled, the release starts lower, up "
                                  "to the recorded level at the end of the attack."));
+  releaseShort_.setTooltip(releaseShort_.getTooltip() + "\n\n" + TRANS("Recorded: at the recorded level. Scaled: to the time the note was held."));
   releaseShort_.onChange = [this] {
     proc_.setReleaseShortNoteGain(releaseShort_.getSelectedId() == 2);
     proc_.markSettingsDirty();
@@ -388,13 +391,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   styleLabel(sparseLabel_, TRANS("Notes loaded"));
   addAndMakeVisible(sparse_);
   sparse_.addItem(TRANS("All"), 1);
-  sparse_.addItem(TRANS("Every second note"), 2);
-  sparse_.addItem(TRANS("Every third note"), 3);
-  sparse_.addItem(TRANS("Half, by the sides of the organ"), 4);
+  sparse_.addItem(TRANS("Every 2nd"), 2);
+  sparse_.addItem(TRANS("Every 3rd"), 3);
+  sparse_.addItem(TRANS("Half"), 4);
   sparse_.setSelectedId(proc_.sparseEvery(), juce::dontSendNotification);
   sparse_.setTooltip(TRANS("Saves memory: a note that is not loaded plays its nearest loaded "
                             "neighbour's samples, retuned to its own pitch. Applies when the "
                             "organ is loaded again."));
+  sparse_.setTooltip(sparse_.getTooltip() + "\n\n" + TRANS("Half: the notes on one side of the organ, C and C#, E and F, G# and A, which keeps the stereo image."));
   sparse_.onChange = [this] { proc_.setSparseEvery(sparse_.getSelectedId()); };
 
   // Keeping the decoded samples, so the next load of the same organ is a read
@@ -418,10 +422,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // When the cache of a new load is written: before the organ plays, as
   // GrandOrgue does, or while it plays, in its silences.
   addAndMakeVisible(cacheWhenLabel_);
-  styleLabel(cacheWhenLabel_, TRANS("Save the sample cache"));
+  styleLabel(cacheWhenLabel_, TRANS("Cache saving"));
   addAndMakeVisible(cacheWhen_);
-  cacheWhen_.addItem(TRANS("Before the organ plays"), 1);
-  cacheWhen_.addItem(TRANS("In silence, while it plays"), 2);
+  cacheWhen_.addItem(TRANS("Before playing"), 1);
+  cacheWhen_.addItem(TRANS("During silences"), 2);
   cacheWhen_.setSelectedId(proc_.cacheWhilePlaying() ? 2 : 1, juce::dontSendNotification);
   cacheWhen_.setTooltip(TRANS("Before the organ plays: the first load of an organ takes longer, and "
                               "nothing competes with its sound. In silence: the organ plays at once, "
@@ -557,10 +561,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // How much of each release stays in memory while streaming. More gives a
   // slow disk longer to catch up before a release goes quiet (#120).
   addAndMakeVisible(streamHead_);
-  streamHead_.addItem(TRANS("Hold the first second"), 1);
-  streamHead_.addItem(TRANS("Hold 25% of each release"), 2);
-  streamHead_.addItem(TRANS("Hold 50% of each release"), 3);
-  streamHead_.addItem(TRANS("Hold 75% of each release"), 4);
+  streamHead_.addItem(TRANS("First second"), 1);
+  streamHead_.addItem(TRANS("First 25%"), 2);
+  streamHead_.addItem(TRANS("First 50%"), 3);
+  streamHead_.addItem(TRANS("First 75%"), 4);
+  streamHead_.setTooltip(TRANS("How much of each streamed release stays in memory: its first second, or its first 25%, 50% or 75%."));
   showStreamPercent(proc_.streamHeadPercent());
   streamHead_.onChange = [this] {
     const int id = streamHead_.getSelectedId();
@@ -688,10 +693,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // A cache for the organs played most, none for one that is rarely played
   // or very large (#1033).
   addAndMakeVisible(organCacheLabel_);
-  styleLabel(organCacheLabel_, TRANS("Sample cache for this organ"));
+  styleLabel(organCacheLabel_, TRANS("Organ cache"));
   addAndMakeVisible(organCache_);
   organCache_.addItem(TRANS("As in Settings"), 1);
-  organCache_.addItem(TRANS("Its own cache"), 2);
+  organCache_.addItem(TRANS("Own cache"), 2);
   organCache_.addItem(TRANS("No cache"), 3);
   using OrganCache = MasterpieceProcessor::OrganCache;
   organCache_.setSelectedId(proc_.organCache() == OrganCache::Own    ? 2
@@ -716,7 +721,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   showOrganCache();
 
   addAndMakeVisible(memLimitLabel_);
-  styleLabel(memLimitLabel_, TRANS("Memory limit for samples"));
+  styleLabel(memLimitLabel_, TRANS("Memory limit"));
   addAndMakeVisible(memLimit_);
   memLimit_.setTooltip(
       TRANS("A load that would take more than this stops and says so, instead of "
@@ -761,16 +766,17 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   styleLabel(performanceLabel_, TRANS("Performance"));
   addAndMakeVisible(performance_);
   // Named by what the player gets, and chosen by ear (#634).
-  performance_.addItem(TRANS("Most voices: every processor core, 8192 voices"), 1);
-  performance_.addItem(TRANS("Balanced (default): every core, the default number of voices"), 2);
-  performance_.addItem(TRANS("Steady: one core left free for the system and other programs"), 3);
-  performance_.addItem(TRANS("Fewer voices: 1024"), 4);
-  performance_.addItem(TRANS("Fewest voices: 512, for a Raspberry Pi or a tablet"), 5);
+  performance_.addItem(TRANS("Most voices"), 1);
+  performance_.addItem(TRANS("Balanced (default)"), 2);
+  performance_.addItem(TRANS("Steady"), 3);
+  performance_.addItem(TRANS("Fewer voices"), 4);
+  performance_.addItem(TRANS("Fewest voices"), 5);
   performance_.addItem(TRANS("Custom"), 6);
   performance_.setTooltip(TRANS("Sets the audio engine's threads and the number of voices together, and applies "
                                 "at once. Start with Balanced. If the sound crackles in a full chord, move down "
                                 "the list until it plays clean. Steady helps when other programs run beside the "
                                 "organ."));
+  performance_.setTooltip(performance_.getTooltip() + "\n\n" + TRANS("Most voices: every processor core, 8192 voices. Balanced: every core, the default number of voices. Steady: one core left free for the system and other programs. Fewer voices: 1024. Fewest voices: 512, for a Raspberry Pi or a tablet."));
   performance_.onChange = [this] {
     if (performance_.getSelectedId() <= 5) applyPerformance(performance_.getSelectedId());
   };
@@ -808,10 +814,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            "plays. Needs a disk that keeps up: the readout below counts any underrun."));
   storage_.setTooltip(TRANS("What a held sample costs. 16-bit halves the memory of 24-bit; each sample is "
                             "scaled by its own peak first."));
-  preload_.setTooltip(TRANS("\"Up to the loop\" keeps each attack to the end of its sustain loop, all a held "
+  preload_.setTooltip(TRANS("\"First loop\" keeps each attack to the end of its sustain loop, all a held "
                             "note plays."));
   profile_.setTooltip(TRANS("Sets the format, stereo or mono, compression and streaming together. Takes "
                             "effect on the next organ load."));
+  profile_.setTooltip(profile_.getTooltip() + "\n\n" + TRANS("Best: as recorded, all in memory. High: as recorded, compressed, releases streamed. Recommended: 16-bit, releases streamed. Compact: 16-bit, compressed, releases streamed. Small: 16-bit mono, compressed, releases streamed. Smallest: as Small, short releases only."));
   applyPart();
   startTimerHz(2);
 }
@@ -827,7 +834,7 @@ void EnginePanel::fillMemLimit() {
   memLimit_.clear(juce::dontSendNotification);
   const int ram = juce::SystemStats::getMemorySizeInMegabytes();
   auto gb = [](int mb) { return juce::String(mb / 1024.0, 1) + " GB"; };
-  memLimit_.addItem(TRANS("Default: 80% of memory (%1)")
+  memLimit_.addItem(TRANS("Default: 80% (%1)")
                         .replace("%1", gb(MasterpieceProcessor::defaultMemoryLimitMB())), 1);
   const int current = proc_.memoryLimitSettingMB();
   bool listed = current == 0;
@@ -1803,7 +1810,8 @@ MetronomePanel::MetronomePanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(sound_);
   sound_.addItem(TRANS("Electronic beep"), 1);
   sound_.addItem(TRANS("Wood block"), 2);
-  sound_.addItem(TRANS("Pendulum, with a bell on the first beat"), 3);
+  sound_.addItem(TRANS("Pendulum"), 3);
+  sound_.setTooltip(TRANS("Pendulum: a tick, with a bell on the first beat."));
   sound_.setSelectedId(static_cast<int>(proc_.metronome().sound()) + 1, juce::dontSendNotification);
   sound_.onChange = [this] {
     if (sound_.getSelectedId() > 0)
@@ -3584,10 +3592,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addAndMakeVisible(scopeLabel_);
   styleLabel(scopeLabel_, TRANS("Applies to"));
   addAndMakeVisible(scope_);
-  scope_.addItem(TRANS("The whole rank"), 1);
+  scope_.addItem(TRANS("Whole rank"), 1);
   scope_.addItem(TRANS("One pipe"), 2);
-  scope_.addItem(TRANS("Pipes on the C side"), 3);
-  scope_.addItem(TRANS("Pipes on the C# side"), 4);
+  scope_.addItem(TRANS("C side"), 3);
+  scope_.addItem(TRANS("C# side"), 4);
+  scope_.setTooltip(TRANS("C side: C, D, E, F#, G#, A#. C# side: C#, D#, F, G, A, B."));
   scope_.setSelectedId(1, juce::dontSendNotification);
   scope_.onChange = [this] {
     const bool perPipe = scope_.getSelectedId() == 2;
@@ -3705,7 +3714,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
 
   // Every pipe of the rank, on the page (#1188).
   addAndMakeVisible(pipesLabel_);
-  styleLabel(pipesLabel_, TRANS("Every pipe of the rank"));
+  styleLabel(pipesLabel_, TRANS("All pipes"));
   addAndMakeVisible(deskFieldLabel_);
   styleLabel(deskFieldLabel_, TRANS("Shows"));
   addAndMakeVisible(deskField_);
@@ -3722,7 +3731,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   styleLabel(rankFaderLabel_, TRANS("Rank"));
   rankFaderLabel_.setJustificationType(juce::Justification::centred);
   addAndMakeVisible(rankFader_);
-  rankFader_.setTitle(TRANS("The whole rank"));
+  rankFader_.setTitle(TRANS("Whole rank"));
   rankFader_.setTooltip(TRANS("The rank's own value of what the desk shows, which each pipe adds to its own"));
   rankFader_.setDoubleClickReturnValue(true, 0.0);
   rankFader_.onValueChange = [this] {
@@ -3846,9 +3855,9 @@ void VoicingPanel::refresh() {
   const int by = chooseBy_.getSelectedId();
   chooseBy_.clear(juce::dontSendNotification);
   chooseBy_.addItem(TRANS("One rank"), 1);
-  chooseBy_.addItem(TRANS("Ranks of a stop"), 2);
-  chooseBy_.addItem(TRANS("Ranks of a division"), 3);
-  if (!windchestRanks(proc_.organModel()).empty()) chooseBy_.addItem(TRANS("Ranks of a windchest"), 4);
+  chooseBy_.addItem(TRANS("By stop"), 2);
+  chooseBy_.addItem(TRANS("By division"), 3);
+  if (!windchestRanks(proc_.organModel()).empty()) chooseBy_.addItem(TRANS("By windchest"), 4);
   chooseBy_.setSelectedId(by >= 1 && by <= chooseBy_.getNumItems() ? by : 1, juce::dontSendNotification);
   fillChoices();
   loadCurrentIntoSliders();
@@ -5655,10 +5664,10 @@ private:
     sendTo_.setSelectedId(0, juce::dontSendNotification);
     mixTo_.clear(juce::dontSendNotification);
     mixTo_.setTextWhenNothingSelected(TRANS("Add selected ranks to mix..."));
-    mixTo_.addItem(TRANS("A new mix"), kNewMix);
+    mixTo_.addItem(TRANS("New mix"), kNewMix);
     mixTo_.setItemEnabled(kNewMix, static_cast<int>(mixes.size()) < LiveLevels::kMaxMixes);
     for (const auto& m : mixes) mixTo_.addItem(mixName(m), kMixItem + m.id);
-    mixTo_.addItem(TRANS("Out of their mix"), kNoMix);
+    mixTo_.addItem(TRANS("No mix"), kNoMix);
   }
 
   static juce::String mixName(const MasterpieceProcessor::RankMix& m) {
@@ -5967,7 +5976,7 @@ MixerPanel::MixerPanel(MasterpieceProcessor& p) : proc_(p) {
     if (kMobile || index < 0 || index >= static_cast<int>(sourceOfTab_.size())) return;
     const Source s = sourceOfTab_[static_cast<size_t>(index)];
     juce::PopupMenu m;
-    m.addItem(TRANS("Open %1 in a window of its own").replace("%1", sourceName(s)), [this, s] { setDetached(s, true); });
+    m.addItem(TRANS("Detach %1").replace("%1", sourceName(s)), [this, s] { setDetached(s, true); });
     showMenu(m, juce::PopupMenu::Options().withMousePosition());
   };
   if (!kMobile) addAndMakeVisible(detach_);
@@ -5981,7 +5990,7 @@ MixerPanel::MixerPanel(MasterpieceProcessor& p) : proc_(p) {
     // Every kind in view: the player picks which one.
     juce::PopupMenu m;
     for (Source s : sectionsWithStrips())
-      m.addItem(TRANS("Open %1 in a window of its own").replace("%1", sourceName(s)), [this, s] { setDetached(s, true); });
+      m.addItem(TRANS("Detach %1").replace("%1", sourceName(s)), [this, s] { setDetached(s, true); });
     showMenu(m, juce::PopupMenu::Options().withTargetComponent(&detach_));
   };
   addAndMakeVisible(emptySource_);
@@ -6349,7 +6358,7 @@ void MixerPanel::mixMenu(int mixId) {
     for (size_t i = 0; i < self->mixIdOf_.size() && i < self->mixFaders_.size(); ++i)
       if (self->mixIdOf_[i] == mixId) self->mixFaders_[i].strip->editName();
   });
-  m.addItem(TRANS("Remove the mix"), [self, mixId] {
+  m.addItem(TRANS("Remove mix"), [self, mixId] {
     if (self == nullptr) return;
     auto mixes = self->proc_.rankMixes();
     mixes.erase(std::remove_if(mixes.begin(), mixes.end(), [mixId](const auto& x) { return x.id == mixId; }),
@@ -7115,7 +7124,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
     lines_[i]->setSelectedId(setup.lines[i], juce::dontSendNotification);
 
   addAndMakeVisible(previewLabel_);
-  styleLabel(previewLabel_, TRANS("What the display reads"));
+  styleLabel(previewLabel_, TRANS("Display text"));
   addAndMakeVisible(preview_);
   // Monospaced and top-left: the preview is fixed-width lines, and the whole
   // point is that the columns line up the way the glass does. The bars mark
@@ -7228,7 +7237,7 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(fontLabel_);
   styleLabel(fontLabel_, TRANS("Font"));
   addAndMakeVisible(font_);
-  font_.addItem(TRANS("The program's own"), 1);
+  font_.addItem(TRANS("Default"), 1);
   const auto fonts = juce::Font::findAllTypefaceNames();
   for (int i = 0; i < fonts.size(); ++i) font_.addItem(fonts[i], i + 2);
   font_.setSelectedId(fonts.indexOf(proc_.textFontSetting()) + 2, juce::dontSendNotification);

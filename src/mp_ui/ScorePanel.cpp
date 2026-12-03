@@ -1189,7 +1189,7 @@ void ScorePanel::chooseConsoleButtons() {
       {ScoreCommandId::PageForward, TRANS("Page forward")},
   };
   juce::PopupMenu menu;
-  menu.addSectionHeader(TRANS("Learn a console button for"));
+  menu.addSectionHeader(TRANS("Learn button for"));
   for (const auto& item : items) {
     const auto id = static_cast<int>(item.id);
     // The page turns are the program's page buttons, which also turn a score
