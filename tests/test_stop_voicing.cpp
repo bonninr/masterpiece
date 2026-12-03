@@ -37,9 +37,9 @@ public:
     mp::MasterpieceProcessor proc;
     mp::ui::StopVoicing window(proc, {11, 12}, "Trompette");
     window.setSize(300, 190);
-    window.level().setValue(-4.0);
-    window.treble().setValue(3.0);
-    window.bass().setValue(-2.0);
+    window.level().setValue(-4.0, juce::sendNotificationSync);
+    window.treble().setValue(3.0, juce::sendNotificationSync);
+    window.bass().setValue(-2.0, juce::sendNotificationSync);
     for (const mp::Id r : {11, 12}) {
       const auto v = proc.voicing().live().rank(r);
       MP_CHECK(v.gainDb == -4.0f && v.brightnessDb == 3.0f && v.bassDb == -2.0f,
