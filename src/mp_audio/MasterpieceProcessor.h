@@ -1883,6 +1883,11 @@ public:
   // the organ, the date and the time. Returns the file, or none when it could
   // not be opened for writing; while one runs, the one running.
   juce::File startAudioRecording();
+  // What Show recordings opens (#1392): the last take, selected in its
+  // folder, while it is still there; the recordings folder otherwise.
+  static juce::File recordingToShow(const juce::File& lastTake, const juce::File& folder) {
+    return lastTake.existsAsFile() ? lastTake : folder;
+  }
   Convolver& convolver() { return convolver_; }
 
   // The peak limiter on the final output: after the master fader, before

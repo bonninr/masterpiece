@@ -1208,3 +1208,4 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Show ten reversibles more" = "Mostrar diez reversibles más"
 "Click to fold or open" = "Clic para plegar o desplegar"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversible %1: con Set guarda los registros tirados; luego los tira y los quita al pulsarlo de nuevo"
+"Show recordings" = "Mostrar grabaciones"

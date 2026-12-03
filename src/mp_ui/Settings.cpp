@@ -1869,6 +1869,14 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(audioHeading_);
   styleLabel(audioHeading_, TRANS("Audio"));
   for (auto* b : {&audioRecord_, &audioStop_, &audioFolder_}) addAndMakeVisible(*b);
+  // A phone or tablet has no file manager to open (#1392).
+  if (!kMobile) addAndMakeVisible(audioShow_);
+  audioShow_.onClick = [this] {
+    const juce::File f = MasterpieceProcessor::recordingToShow(proc_.audioRecorder().file(),
+                                                               proc_.audioRecordingFolder());
+    if (f.existsAsFile()) f.revealToUser();
+    else if (f.createDirectory()) f.startAsProcess();
+  };
   addAndMakeVisible(audioStatus_);
   styleLabel(audioStatus_, "");
   addAndMakeVisible(audioNote_);
@@ -2020,6 +2028,7 @@ void RecorderPanel::timerCallback() {
   audioRecord_.setEnabled(!on);
   audioStop_.setEnabled(on);
   audioFolder_.setEnabled(!on);
+  audioShow_.setEnabled(!on);
 }
 
 // Places a row of buttons, each as wide as its own text. A row that is
@@ -2051,7 +2060,7 @@ int RecorderPanel::preferredWidth() {
   for (auto row : {std::initializer_list<juce::TextButton*>{&record_, &play_, &stop_},
                    std::initializer_list<juce::TextButton*>{&save_, &load_, &clear_, &midi_},
                    std::initializer_list<juce::TextButton*>{&saveForSequencer_},
-                   std::initializer_list<juce::TextButton*>{&audioRecord_, &audioStop_, &audioFolder_}})
+                   std::initializer_list<juce::TextButton*>{&audioRecord_, &audioStop_, &audioFolder_, &audioShow_}})
     widest = juce::jmax(widest, rowWidth(row, font));
   return widest + 2 * kMargin;
 }
@@ -2079,7 +2088,8 @@ void RecorderPanel::resized() {
   r.removeFromTop(kGap * 2);
   audioHeading_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(2);
-  h = placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_});
+  h = kMobile ? placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_})
+              : placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_, &audioShow_});
   r.removeFromTop(h - kRow + kGap);
   audioStatus_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
