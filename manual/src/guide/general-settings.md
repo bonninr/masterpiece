@@ -38,8 +38,8 @@ The window is titled **Settings**, opens at 960 x 560 pixels and can be resized.
 | **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
 | **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
 | **Package folder** | Where the player keeps packages. A composite organ looks here, and in the folders directly in it, for the organs it plays. | **None** | **Choose...** opens a folder chooser; **Clear** removes it | At the next load | Advanced |
-| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Sample cache for this organ** on [Organ settings > Loading](organ-settings.md#organ), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
-| **Save the sample cache** | When the cache of a new load is written. **Before the organ plays**: the first load takes longer and nothing competes with the sound. **In silence, while it plays**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before the organ plays** | **Before the organ plays**, **In silence, while it plays** | At the next load | Both |
+| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#organ), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
+| **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | Both |
 
 Under them, the language and the look of the text:
 
@@ -47,7 +47,7 @@ Under them, the language and the look of the text:
 |---|---|---|---|---|
 | **Language** | The language of the program's own words. Each language is named in itself, so a player who cannot read the current language can find theirs. Names of organs, stops and pages stay as the organ gives them. | **System default** | **System default** (the language of the system when a translation exists, otherwise English), **English**, then the translations in this version: **Čeština**, **Deutsch**, **Español**, **Français**, **Italiano**, **Nederlands**, **Polski** | At the next start |
 | **Text size** | Scales the text and the controls of every window. | 100 % | 100 %, 115 %, 130 %, 150 %, 175 %, 200 % | At once on computers |
-| **Font** | The font of the program's words. | **The program's own** | **The program's own** and every font of the system | At the next start |
+| **Font** | The font of the program's words. | **Default** | **Default** and every font of the system | At the next start |
 
 The note under them reads **Language and font apply at the next start.** A string that a translation lacks appears in English.
 
@@ -119,22 +119,22 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 
 | Control | What it does | Default | Range or options | Takes effect | Shown in |
 |---|---|---|---|---|---|
-| **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default): every core, the default number of voices** | The presets below, and **Custom** | At once | Both |
+| **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | Both |
 | **Faster audio engine** | Renders several samples at a time with the processor's vector unit. The sound is the same, with more polyphony to spare. The label reads **Faster audio engine: using AVX2** (or SSE2, NEON) when the unit is found. | On | On, off | At once | Advanced |
 | **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS. The label says what it found: **Real-time render threads: using ...**. Hidden where the system offers none. | On | On, off | At once | Advanced |
 | **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. | On | On, off | At once | Advanced |
 | **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 725 voices for each logical processor, at least 1,536, at most 16,384; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240 voices, or a number typed, from 64 to 16,384 | At once | Advanced |
-| **Memory limit for samples** | A load that would take more than this stops and says so, and loads nothing. The voice pool counts toward the figure. | **Default: 80% of memory (N GB)**, with at least 512 MB | **Default: 80% of memory**, **50%**, **60%**, **70%** and **90% of memory**, each with its size; a size set in the file shows as itself | At the next load | Advanced |
+| **Memory limit** | A load that would take more than this stops and says so, and loads nothing. The voice pool counts toward the figure. | **Default: 80% (N GB)**, with at least 512 MB | **Default: 80% of memory**, **50%**, **60%**, **70%** and **90% of memory**, each with its size; a size set in the file shows as itself | At the next load | Advanced |
 
 The presets:
 
 | Preset | Faster audio engine | Real-time render threads | Every logical processor | Polyphony limit |
 |---|---|---|---|---|
-| **Most voices: every processor core, 8192 voices** | On | On | On | 8192 |
-| **Balanced (default): every core, the default number of voices** | On | On | On | Default |
-| **Steady: one core left free for the system and other programs** | On | On | Off | Default |
-| **Fewer voices: 1024** | On | On | Off | 1024 |
-| **Fewest voices: 512, for a Raspberry Pi or a tablet** | On | On | Off | 512 |
+| **Most voices** | On | On | On | 8192 |
+| **Balanced (default)** | On | On | On | Default |
+| **Steady** | On | On | Off | Default |
+| **Fewer voices** | On | On | Off | 1024 |
+| **Fewest voices** | On | On | Off | 512 |
 
 **Stored.** In the global file: `fasterengine`, `realtimethreads` and `everyprocessor`, each always written as `1` or `0`; `polyphony` and `memlimit`, written only when set. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
 
@@ -208,7 +208,7 @@ This tab drives the text display on a console's jamb, such as a 32-character pan
 | **Sys-ex prefix (hex)** | The bytes that follow the opening system exclusive byte and introduce a message to this console. 7D is the identifier the MIDI specification reserves for non-commercial use. A prefix that cannot be read falls back to 7D. | 7D | One to eight bytes of 00 to 7F, in hexadecimal, separated by spaces; the field takes up to 23 characters | When the field loses focus or Return is pressed |
 | **Send to display** | Sends every line again, for a console connected after the organ loaded. | | | At once |
 | **Lines** (four boxes) | The content of line 1 to line 4. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch**, **Transpose**, **Stops drawn**, **Crescendo**, **Combination set** | At once |
-| **What the display reads** | A preview of the lines as the hardware shows them, between bars that mark where the panel ends. A value longer than the width is cut and a shorter one is padded with spaces. | | | Twice a second |
+| **Display text** | A preview of the lines as the hardware shows them, between bars that mark where the panel ends. A value longer than the width is cut and a shorter one is padded with spaces. | | | Twice a second |
 
 The fields show: the organ's name; the temperament's name; the pitch as `A=440.0 Hz`; the transposition as `+2`, `0` or `-3`; the number of stops drawn; the crescendo step (0 with the shoe closed); and the name of the combination set (`(default)` for the default set). A message is `F0`, the prefix, the display number, the line number (0 to 3), the text as 7-bit ASCII, `F7`. Accented Latin letters lose their accents; other characters above 7F become `?`. Only lines whose text changed since the last send go out, checked four times a second.
 
@@ -318,7 +318,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** tab |
 | `readylamp`, `readylamplit`, `readylampdark`, `loadmessage`, `unloadmessage` | The messages to the console. | The **Console MIDI** tab |
 | `speakerkeepalive` | The level in dB, -80 to -40. Written only while on. | **Keep portable speakers awake** |
-| `memlimit` | The sample memory limit in MB. Written only when set. | **Memory limit for samples** on the Performance tab |
+| `memlimit` | The sample memory limit in MB. Written only when set. | **Memory limit** on the Performance tab |
 | `defaulteq` | `<on> <gain> <band 1> ... <band 10>`, and the frequencies and widths when a band has moved. Written only while the default EQ is on or not flat. | **Save as default** on the **Organ EQ** tab of Organ settings |
 | `polyphony` | The voice limit. Written only when set. | **Polyphony limit** on the Performance tab |
 | `running` | The path of the organ being loaded or played. Removed at a clean exit; one still present at the next start means the last session ended unexpectedly, which the log records. | The crash guard |
@@ -334,7 +334,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `learnnoisefilter` | `1`. Written only while on. | **Debounce: when learning, a key counts once held a quarter second** |
 | `archive`, `archivesilence`, `archivemb`, `archivedays` | The archive switch, and its silence in seconds, size in MB and age in days, each written when it differs from the default. | **Archive everything played** |
 | `combinationsontop`, `combinationsview` | `1` while on top; the view, `1` combinations only, `2` sequencer only. Written only when not the default. | **Always on top** and the view box in the combinations window |
-| `cachewhileplaying` | `1`. Written only while on. | **Save the sample cache** set to **In silence, while it plays** |
+| `cachewhileplaying` | `1`. Written only while on. | **Cache saving** set to **During silences** |
 | `samplecache` | `0` off; on otherwise. Always written. | **Sample cache** on the General tab |
 | `setoffafterstore` | `1`. Written only while on. | **Set turns off after storing** in the combinations window |
 | `pistonsleavebass` | `1`. Written only while on. | **Pistons leave the bass coupler** in the combinations window |

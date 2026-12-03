@@ -179,6 +179,26 @@ inline void drawPipeStroke(VoicingSet& set, const std::vector<Id>& pipes, int fr
   }
 }
 
+// One rank's voicing given to another (#1390): its rank values, and each
+// pipe's own to the pipe on the same key of the other rank. A key the other
+// rank lacks is skipped; a pipe of the other rank on a key this one lacks
+// goes back to neutral, so the copy is the same voicing, not a mix of two.
+// Each list is (key, pipe) for one rank.
+inline void copyRankVoicing(VoicingSet& set, Id from, const std::vector<std::pair<int, Id>>& fromPipes, Id to,
+                            const std::vector<std::pair<int, Id>>& toPipes) {
+  if (from == to) return;
+  set.setRank(to, set.rank(from));
+  for (const auto& [key, pipe] : toPipes) {
+    PipeVoicing v;
+    for (const auto& [k, p] : fromPipes)
+      if (k == key) {
+        v = set.pipe(p);
+        break;
+      }
+    set.setPipe(pipe, v);
+  }
+}
+
 // Cents to a frequency ratio. A pipe pulled 10 cents flat plays at 0.9942 of
 // its pitch; this is the whole of what tuningCents does.
 inline double centsRatio(double cents) {

@@ -102,7 +102,7 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   addAndMakeVisible(pitchNote_);
   pitchNote_.setColour(juce::Label::textColourId, kTextDim);
-  native_.setButtonText(TRANS("Organ's own (%1)").replace("%1", juce::String(native, 1)));
+  native_.setButtonText(TRANS("Original (%1)").replace("%1", juce::String(native, 1)));
   native_.onClick = [this] { proc_.setMasterPitchHz(0.0); };
   a415_.onClick = [this] { proc_.setMasterPitchHz(415.0); };
   a440_.onClick = [this] { proc_.setMasterPitchHz(440.0); };
@@ -156,7 +156,7 @@ void TuningPanel::fillTemperaments() {
   choices_.clear();
   temperament_.clear(juce::dontSendNotification);
   choices_.push_back("");
-  temperament_.addItem(TRANS("The organ's own"), 1);
+  temperament_.addItem(TRANS("Original temperament"), 1);
   for (const auto& t : temperamentLibrary()) {
     choices_.push_back(t.name);
     temperament_.addItem(juce::String(t.name), static_cast<int>(choices_.size()));
@@ -175,7 +175,7 @@ void TuningPanel::refresh() {
   for (size_t i = 0; i < choices_.size(); ++i)
     if (choices_[i] == now) temperament_.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
   temperament_.changeItemText(1, now.empty() ? TRANS("The organ's own (%1)").replace("%1", juce::String(proc_.temperamentName()))
-                                             : TRANS("The organ's own"));
+                                             : TRANS("Original temperament"));
   if (!pitch_.isMouseButtonDown())
     pitch_.setValue(proc_.masterPitchHz(), juce::dontSendNotification);
   const double cents = 1200.0 * std::log2(proc_.masterPitchHz() / proc_.nativePitchHz());

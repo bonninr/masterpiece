@@ -146,7 +146,7 @@ Phones and tablets have no memory setting of their own. The same limit and the s
 
 ### The limit
 
-**Memory limit for samples** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 80% of memory**, computed from the device's total memory with a floor of 512 MB. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
+**Memory limit** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 80% of memory**, computed from the device's total memory with a floor of 512 MB. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
 
 A load that would pass the limit stops with an alert titled **Not enough memory for this organ** and shows the console without sound, so that **Organ settings** can be opened. A load that reaches the limit part-way plays with some stops or notes silent and says so in an alert titled **Only part of this organ fits**, which names the choices that make the organ fit. **Stops, ranks and perspectives** in **Organ settings** shows **About &lt;size&gt; for this choice (the limit is &lt;size&gt;)** for the stops kept, in red when the choice passes the limit.
 
@@ -158,19 +158,19 @@ The code gives no per-device figure. The measured sizes of a large organ are in 
 
 | **Quality** (on **Organ settings > Loading**) | Samples in memory |
 |---|---|
-| **Best: as recorded, all in memory** (24-bit) | 16.2 GB |
-| **Recommended: 16-bit, releases streamed** | 4.65 GB |
+| **Best** (24-bit) | 16.2 GB |
+| **Recommended** | 4.65 GB |
 | 16-bit mono, releases streamed | 2.33 GB |
 
-**Small: 16-bit mono, compressed, releases streamed** adds lossless compression to the last row, and **Smallest: as Small, short releases only** keeps the short releases alone. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB under **Small** and 3.30 GB under **Compact**, measured with Masterpiece 0.9.0.
+**Small** adds lossless compression to the last row, and **Smallest** keeps the short releases alone. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB under **Small** and 3.30 GB under **Compact**, measured with Masterpiece 0.9.0.
 
-On a phone or tablet, start from **Small: 16-bit mono, compressed, releases streamed**, choose **Fewest voices: 512, for a Raspberry Pi or a tablet** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
+On a phone or tablet, start from **Small**, choose **Fewest voices** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
 
 The voice pool counts against the limit. With streamed release tails each voice holds a ring as long as the **Release buffer**: on **Automatic**, the default, a quarter of a second on a solid-state drive (96 KB at 48 kHz) and up to 2 seconds on a slower disk (768 KB). The default pool is 1,536 voices, about 150 MB of rings at a quarter of a second and 1.1 GB at 2 seconds. With streaming off, the default pool is 725 voices per processor thread, at least 1,536. **Polyphony limit** on the same tab lists the memory of each pool size in its choices (256, 512, 768, 1,024 voices and more up to 10,240) and takes any number typed into it; it applies at once. A smaller pool leaves more of the limit to the samples, and thins a full registration. The code sets no separate pool default for phones.
 
 ### The sample cache
 
-The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** offers **One cache, replaced as organs change** (the default), **One cache per organ (uses more disk)** and **Off**; **Off** frees the storage and makes every load decode the package again. **Save the sample cache** chooses **Before the organ plays** or **In silence, while it plays**; the second writes the cache at the lowest background priority.
+The sample cache stores the decoded samples so that the next load of the same organ reads one file. Its default folder is `cache` in the app's data folder. The cache settings are on **Settings > General...**: **Cache folder** shows the path, **Choose...** picks another folder through the system chooser, and **Default** returns to the standard one. The cache is as large as the samples held in memory. **Sample cache** offers **One cache, replaced as organs change** (the default), **One cache per organ (uses more disk)** and **Off**; **Off** frees the storage and makes every load decode the package again. **Cache saving** chooses **Before playing** or **During silences**; the second writes the cache at the lowest background priority.
 
 On Android, iPhone and iPad the `Masterpiece` folder lies in the app's own application-data folder. **Run the checks** on the **Diagnostics** tab lists the cache folder and the size of the cache files.
 

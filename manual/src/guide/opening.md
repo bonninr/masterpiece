@@ -395,7 +395,7 @@ While a load runs, the **Loading** dialog stays in front. It shows the file name
 
 In a phase with no count, the detail line adds the seconds spent in it (`N s`) after 2 seconds.
 
-**Creating the sample cache** writes the sample cache and runs only when the cache has to be written and **Save the sample cache** is set to **Before the organ plays**. With **In silence, while it plays**, the organ opens first and the status line shows `creating the sample cache` with a percentage. See [Memory, loading and streaming](memory.md).
+**Creating the sample cache** writes the sample cache and runs only when the cache has to be written and **Cache saving** is set to **Before playing**. With **During silences**, the organ opens first and the status line shows `creating the sample cache` with a percentage. See [Memory, loading and streaming](memory.md).
 
 The log records the time in each phase after the load, as `stage: <phase name>  N s` lines, and ends with `load: TOTAL  N ms  (<file>)`.
 
@@ -405,7 +405,7 @@ The log records the time in each phase after the load, as `stage: <phase name>  
 |---|---|---|
 | Opening a package | **Cancel** | The archive work stops at a file boundary. The status line reads **Archive opening cancelled**. |
 | Any other phase | **Cancel** | The button changes to **Cancelling...**, and the detail line reads **Finishing the file it is reading**. The load stops after the current file. |
-| Saving the cache | **Skip the cache** | The organ opens, and the detail line reads **The organ opens without its cache**. The next load reads the samples again. |
+| Saving the cache | **Skip cache** | The organ opens, and the detail line reads **The organ opens without its cache**. The next load reads the samples again. |
 
 A load cancelled while samples are being read keeps the samples already read. The organ plays with the stops whose samples arrived, and the status line ends with **INCOMPLETE (load cancelled)**.
 

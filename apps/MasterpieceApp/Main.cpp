@@ -149,7 +149,7 @@ public:
           "  --console-page <n>       show this console page once the organ is up (from 1)\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
-          "  --compress-samples <light|medium|high|max|on|off>  hold samples compressed, lossless\n"
+          "  --compress-samples <light|medium|max|on|off>  hold samples compressed, lossless\n"
           "  --stream-releases <on|off>  stream release tails from disk\n"
           "  --preload-head <frames>  minimum head of every sample (0 = whole file)\n"
           "  --load-rate <Hz>         convert samples to this rate as they load\n"
@@ -459,7 +459,10 @@ public:
       juce::Logger::writeToLog(powerOff ? "control API: shutting the computer down" : "control API: quitting");
       if (powerOff) {
 #if JUCE_WINDOWS
-        juce::ChildProcess().start("shutdown /s /t 10");
+        const auto shutdownExe =
+            juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("shutdown.exe");
+        if (!juce::ChildProcess().start(juce::StringArray{shutdownExe.getFullPathName(), "/s", "/t", "10"}, 0))
+          juce::Logger::writeToLog("control API: " + shutdownExe.getFullPathName() + " could not be started");
 #elif JUCE_MAC
         juce::ChildProcess().start(juce::StringArray{
             "/bin/sh", "-c", "(sleep 5; osascript -e 'tell application \"System Events\" to shut down') &"});
@@ -759,9 +762,15 @@ public:
         proc_->overrideSetting("mono");
       } else if (args[i] == "--compress-samples" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
-        mp::SplitRiceLevel level = mp::SplitRiceLevel::Medium;
-        const bool named = mp::splitRiceLevelFromName(v.toRawUTF8(), level);
-        const bool numbered = v.containsOnly("01234") && v.getIntValue() >= 1;
+        // The presets by name; the codec's own levels by theirs.
+        mp::SplitRiceLevel level = mp::presetLevel(mp::CompressPreset::Maximum);
+        const bool preset = v == "light" || v == "medium" || v == "max" || v == "maximum";
+        if (preset)
+          level = mp::presetLevel(v == "light"    ? mp::CompressPreset::Light
+                                  : v == "medium" ? mp::CompressPreset::Medium
+                                                  : mp::CompressPreset::Maximum);
+        const bool named = preset || mp::splitRiceLevelFromName(v.toRawUTF8(), level);
+        const bool numbered = v.containsOnly("0123456") && v.getIntValue() >= 1;
         if (numbered) level = mp::levelFromCompressSetting(v.getIntValue());
         proc_->setCodeSamples(named || numbered || v == "on" || v == "true" || v == "yes");
         proc_->setCodeLevel(level);

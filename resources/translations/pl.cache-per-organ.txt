@@ -1,6 +1,6 @@
-"Sample cache for this organ" = "Pamięć podręczna próbek tych organów"
+"Organ cache" = "Pamięć podręczna organów"
 "As in Settings" = "Jak w Ustawieniach"
-"Its own cache" = "Własna pamięć podręczna"
+"Own cache" = "Własna pamięć"
 "No cache" = "Bez pamięci podręcznej"
 "Its own cache: this organ keeps a sample cache whatever the Sample cache setting says, so its next load is quick. No cache: this organ loads from its files every time and uses no disk for a cache. Takes effect at the next load." = "Własna pamięć podręczna: te organy zachowują pamięć podręczną próbek niezależnie od ustawienia Pamięć podręczna próbek, więc następne wczytanie jest szybkie. Bez pamięci podręcznej: te organy wczytują się za każdym razem ze swoich plików i nie zajmują dysku na pamięć podręczną. Działa od następnego wczytania."
 "On: each organ keeps one sample cache, so its next load is quick. A change to its loading settings rebuilds that cache in place. An organ's own settings can turn its cache on or off." = "Włączona: każde organy zachowują jedną pamięć podręczną próbek, więc następne wczytanie jest szybkie. Zmiana ich ustawień wczytywania odbudowuje tę pamięć w tym samym miejscu. Własne ustawienia organów mogą włączyć lub wyłączyć ich pamięć podręczną."

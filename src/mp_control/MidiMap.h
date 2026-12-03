@@ -145,6 +145,15 @@ enum class MidiTargetKind {
   MixLevel,
   // The score panel's buttons on a console (#1012): id = a ScoreCommand.
   ScoreCommand,
+  // A reversible piston of the player's own (#1329): id = its number from 1.
+  PlayerReversible,
+  // The player's crescendo a stage on or back, as the crescendo window's >
+  // and < (#1371).
+  CrescendoUp,
+  CrescendoDown,
+  // One general of a level on its own button (#1408): id = the frame, from
+  // 1, called whatever level is shown.
+  StepperFrame,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -158,6 +167,14 @@ enum class ScoreCommandId : int {
   PageForward = 7,
 };
 inline constexpr int kScoreCommandCount = 7;
+
+// The sequencer's buttons: a display sent from one of them shows the frame
+// number (#1369).
+inline bool showsFrame(MidiTargetKind k) {
+  return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
+         k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+}
 
 // What a ConsoleDisplay shows.
 enum ConsoleText : int {
@@ -255,9 +272,14 @@ inline int bankedProgram(int msb, int lsb, int program) {
 inline int programPart(int number) { return number & 127; }
 inline int bankMsbPart(int number) { return (number >> 14) & 127; }
 inline int bankLsbPart(int number) { return (number >> 7) & 127; }
-// "21", or "21 bank 8:0" for a program in a bank: counted from 1, as a
+// The bank as one number, 0 to 16383: MSB times 128 plus LSB (#1395).
+inline int programBank(int number) { return bankMsbPart(number) * 128 + bankLsbPart(number); }
+// "21", or "21 bank 1024" for a program in a bank: counted from 1, as a
 // console's manual counts them.
 std::string programText(int number);
+// The other way: "21" or "21 bank 1024" typed into the program box; -1 for
+// text that reads as no program.
+int parseProgramText(const std::string& text);
 
 struct MidiSource {
   MidiSourceKind kind = MidiSourceKind::None;
@@ -554,6 +576,7 @@ public:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
@@ -566,6 +589,7 @@ public:
       case MidiTargetKind::TemperamentPrev:
       case MidiTargetKind::PlayerGeneral:
       case MidiTargetKind::PlayerGeneralCancel:
+      case MidiTargetKind::PlayerReversible:
       case MidiTargetKind::Setter:
       case MidiTargetKind::PedalCombinationsCoupled:
       case MidiTargetKind::VoicingEqPreset:
@@ -610,6 +634,7 @@ public:
   // general, value 2 the second. Fired on their own value, and on no other.
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
+           k == MidiTargetKind::PlayerReversible ||
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
@@ -698,9 +723,11 @@ public:
   // program's buttons that light, a general or the setter among them.
   static bool sendsOnOff(MidiTargetKind k);
   // Whether a target has a state for a send to follow at all: the on/off ones,
-  // a control and a manual. A button that only acts, a page turn, has none.
+  // a control and a manual. A button that only acts, a page turn, has none;
+  // a sequencer button has the frame number, for a display (#1369).
   static bool hasSendState(MidiTargetKind k) {
-    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard ||
+           showsFrame(k);
   }
 
   // --- computer keyboard ----------------------------------------------------

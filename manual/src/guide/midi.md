@@ -216,7 +216,7 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | Item | What it does |
 |---|---|
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
-| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Also light the console's lamp with the same messages**. |
+| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Light lamp**. |
 | **Learn one message as** | **Toggle**, **While held**, **Draw only**, **Cancel only** (see [What a stop does with each message](#what-a-stop-does-with-each-message)). |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
@@ -308,7 +308,7 @@ The MIDI window's **What it does** and the right-click **Learn one message as** 
 | Label | What happens |
 |---|---|
 | **Toggle** | A press flips the switch from its state at that moment. The release is ignored. After a cancel or a click has moved the stop, the next press flips it from its actual state. A piston toggled this way is pressed and released on each press. |
-| **Press and release toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. Offered in the MIDI window. |
+| **On/Off toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. Offered in the MIDI window. |
 | **While held** | The switch is on while the button is down and off on the release. This is a piston's behaviour. On a latching stop, a program change or system exclusive message (which have no release) leaves the stop drawn. |
 | **Draw only** | The press draws the switch; the release is ignored. |
 | **Cancel only** | The press cancels the switch; the release is ignored. |
@@ -348,7 +348,7 @@ One row per message that operates the object. **New event** adds a row and start
 | **Event** | The message type. Shows **Listen...** until a message is set. **Controller, one value** is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons; **Controller, one bit** for stops and switches. See [Message types](#message-types). | | **Note**, **Controller**, **Controller, one value**, **Controller, one bit**, **Program change**, **System exclusive**, **RPN**, **NRPN** |
 | **Number** | The note (shown as a name with its number), controller number (0 to 127), program number (1 to 128) or parameter number. For **System exclusive** it shows **Learned message**, which only **Listen** can set. For a shoe with **Note** it offers **Any note**, which takes the velocity of every note on the channel, and with **Program change** a **Range of programs**. | | |
 | **On at**, **Off at** | **Controller, one value**: the value your console sends for on, and for off. | | 0 to 127 |
-| **What it does** | The behaviour (see the table above). For a stop, coupler, tremulant or switch: **Toggle**, **Press and release toggle**, **While held**, **Draw only**, **Cancel only**. For the program's pistons and cancels: **Fires when pressed**. For the setter: **Fires when pressed** and **Toggle**. | Follows the switch, see above | |
+| **What it does** | The behaviour (see the table above). For a stop, coupler, tremulant or switch: **Toggle**, **On/Off toggle**, **While held**, **Draw only**, **Cancel only**. For the program's pistons and cancels: **Fires when pressed**. For the setter: **Fires when pressed** and **Toggle**. | Follows the switch, see above | |
 | **Debounce ms** | A press within this time of the last one this row took is contact chatter, and is dropped. A release is never dropped. | 0 (off) | |
 | **Closed at**, **Open at**, **Invert** | Shoes only; see above. These replace **What it does**. | | |
 | **Listen** | Takes the next press from a console and fills the row with it. The button reads **Listening...** until a message arrives; press it again to cancel. The press is taken, not acted on, and its release is swallowed. | | |
@@ -369,7 +369,7 @@ The events are listed on the left: **New event** adds one, **Duplicate** copies 
 | Field | What it does | Default | Options |
 |---|---|---|---|
 | **Device** | The MIDI output this event goes to: one console, or every MIDI output. | **Every MIDI output** | **Every MIDI output** and each output port |
-| **Event** | The message type. | The type of the receive row, else **Note** | **Note**, **Note, off as a Note Off (8n)**, **Controller**, **Program change**, **RPN (registered parameter)**, **NRPN (non-registered parameter)**, **Hex messages, SysEx or any other**; for a stop or a shoe also **Display, 32 characters** and **Display, 16 characters** |
+| **Event** | The message type. | The type of the receive row, else **Note** | **Note**, **Note Off**, **Controller**, **Program change**, **RPN (registered parameter)**, **NRPN (non-registered parameter)**, **Hex or SysEx**; for a stop or a shoe also **Display, 32 characters** and **Display, 16 characters** |
 | **Channel** | The channel it goes out on. | The receive row's channel, else 1 | 1 to 16 |
 | **Note**, **Controller**, **Parameter** | The note, controller or parameter number. | The receive row's number, else 0 | 0 to 127; a parameter 0 to 16383 |
 | **When on** (stop, piston) | The velocity (note) or value (controller, parameter) sent when it comes on. On a pad grid, the velocity is the colour. | 127 | 0 to 127 |
@@ -378,10 +378,10 @@ The events are listed on the left: **New event** adds one, **Duplicate** copies 
 | **Closed**, **Open** (shoe) | The values sent at the two ends of the shoe's travel. A shoe is sent across them, so a fader that wants 0 to 100 gets 0 to 100. | 0 and 127 | 0 to 127 |
 | **When on**, **When off** (hex) | Whole MIDI messages in hex, one or several separated by commas: `F0 7D 01 F7, B0 14 7F`. A message that does not read is outlined in red, and the one before it is kept. | Empty: nothing | Any messages |
 | **Sends** | The bytes the event sends in each state, as they will go out. | | |
-| **Copy the received event** | Takes the type, channel and number of the object's first receive row. | | |
+| **Copy received** | Takes the type, channel and number of the object's first receive row. | | |
 | **Send on**, **Send off** (**Send open**, **Send closed** for a shoe) | Send the bytes now, to check a lamp's colour or a fader. | | |
 
-With **none** in **When off**, nothing goes out when the stop goes off. **Note, off as a Note Off (8n)** sends the off state as a note-off message at the **When off** velocity, for a console whose lamps go out only on a note off. An RPN or NRPN event sends three controllers: the parameter number on 101 and 100 (RPN) or 99 and 98 (NRPN), then the value on data entry, controller 6. For a shoe, **Program change** sends the scaled value as the program number. Hex messages go out again after each load, so a controller's mode message (a pad grid's programmer layout) reaches it every time. The display events send the object's name, or a control's value, to a console's text display, in the format GrandOrgue uses for its displays.
+With **none** in **When off**, nothing goes out when the stop goes off. **Note Off** sends the off state as a note-off message at the **When off** velocity, for a console whose lamps go out only on a note off. An RPN or NRPN event sends three controllers: the parameter number on 101 and 100 (RPN) or 99 and 98 (NRPN), then the value on data entry, controller 6. For a shoe, **Program change** sends the scaled value as the program number. Hex messages go out again after each load, so a controller's mode message (a pad grid's programmer layout) reaches it every time. The display events send the object's name, or a control's value, to a console's text display, in the format GrandOrgue uses for its displays.
 
 ### Shortcut tab
 
@@ -420,7 +420,7 @@ Each message is `F0 <prefix> <display number> <line number> <text> F7`: the pref
 | **Sys-ex prefix (hex)** | The bytes after `F0`, in hexadecimal, separated by spaces. | `7D` | 1 to 8 bytes, each 00 to 7F. An invalid entry falls back to `7D`. |
 | **Lines** | Four boxes, one per line, choosing what the line shows. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch** (`A=440.0 Hz`), **Transpose** (`+2`, `0`, `-3`), **Stops drawn** (a count), **Crescendo** (the step; 0 when the shoe is closed), **Combination set** |
 | **Send to display** | Sends all four lines again, changed or not. Use it after connecting a console during a session. | | |
-| **What the display reads** | A preview of the four lines, with bars at the line width so a cut is visible. | | |
+| **Display text** | A preview of the four lines, with bars at the line width so a cut is visible. | | |
 
 `7D` is the manufacturer id that the MIDI specification reserves for non-commercial use; it is the default because a console's own prefix is not known. Only lines whose text changed are sent, checked four times a second. Letters with accents are written with the accent removed (`ä` as `ae`, `ß` as `ss`, `Kraków` as `Krakow`), because system exclusive carries seven bits per byte and a byte above 7F would end the message. Characters with no Latin equivalent become `?`.
 

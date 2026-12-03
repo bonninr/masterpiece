@@ -312,16 +312,16 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 |---|---|---|
 | Buffer too small | Late blocks with few voices | Raise the buffer size on the **Audio** tab, one step at a time |
 | Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, or **Polyphony limit** there. The default is 725 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 16,384; the box offers 256 to 10,240 voices, and a number from 64 to 16,384 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
-| Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Release tails end below** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
+| Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Tail cutoff** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
 | Convolution | Dropouts after the room is switched on | A shorter IR, or **Clear**; the room is the costliest stage |
-| Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**Hold 25%** to **Hold 75% of each release**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
+| Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
 | Memory | Dropouts together with heavy disk use | A smaller **Quality** preset in **Organ settings > Loading**, such as **Compact** or **Small**, or a smaller set of ranks; see [Small, medium and large organs](sizing.md) |
 | Other work on the computer | Late blocks while other programs run | The **Steady** preset in **Settings > Performance**, which leaves one processor free |
 | Other programs | Irregular late blocks | A native low-latency driver, and the larger buffer |
 
 The voice-rendering threads follow **Render on every logical processor**: on, every logical processor; off, every processor but one, at most eight.
 
-The sample cache writing "in silence, while it plays" waits for silence and takes no voices from the organ; **Save the sample cache** on the **General** tab of Settings chooses between this and writing before the organ plays.
+The sample cache writing "during silences" waits for silence and takes no voices from the organ; **Cache saving** on the **General** tab of Settings chooses between this and writing before the organ plays.
 
 ## Platform notes
 

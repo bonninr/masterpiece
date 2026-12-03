@@ -260,6 +260,15 @@ bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t f
 } // namespace
 
 SampleLibrary::SampleLibrary() {
+#if defined(__GLIBC__)
+  // A block over 128 KB gets pages of its own, which go back to the system
+  // the moment it is freed. The C library raises that threshold each time
+  // such a block is freed, up to 32 MB: after one organ, the next organ's
+  // samples went to the heap, and an unload left them held (167 MB of 167
+  // on a 48-thread machine). Set once, the threshold stays.
+  static const bool fixed = [] { return mallopt(M_MMAP_THRESHOLD, 128 * 1024) == 1; }();
+  (void)fixed;
+#endif
   // WAV and AIFF cover ADR-003's v1 scope. WavPack (.wv) joins here at ADR-011
   // by registering its own AudioFormat.
   registerSampleFormats(formats_);
@@ -996,10 +1005,13 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape) const {
     storeBytes = 2.0;
   // Coded, a sample takes a third to a half of its plain size, light a
   // little more, high and max less: the upper end is the estimate, so a set
-  // that fits by it fits.
+  // that fits by it fits. Ultra light keeps whole and half bytes: about
+  // two thirds, with its upper end here.
   if (codeSamples_ && (storage_ == SampleStorage::Int16 || storage_ == SampleStorage::Int24 ||
                        (storage_ == SampleStorage::Int20 && storeBytes == 2.0)))
-    storeBytes *= codeLevel_ == mp::SplitRiceLevel::Light ? 0.6 : 0.5;
+    storeBytes *= codeLevel_ == mp::SplitRiceLevel::UltraLight   ? 0.8
+                  : codeLevel_ == mp::SplitRiceLevel::Light      ? 0.6
+                                                                 : 0.5;
   int64_t frames = shape.frames;
   if (loadRate_ > 0.0 && shape.rate > 0.0)
     frames = static_cast<int64_t>(static_cast<double>(frames) * loadRate_ / shape.rate);

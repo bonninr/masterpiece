@@ -119,6 +119,26 @@ public:
     for (auto* child : panel.getChildren())
       if (child->isVisible() && dynamic_cast<juce::ComboBox*>(child) != nullptr)
         MP_CHECK(child->getHeight() > 0, "\"" + child->getName().toStdString() + "\" keeps its height in a short panel");
+
+    // Revert, Keep and Load stay in sight under the scrolling rows, whatever
+    // the scroll (#1394): they were at the end of the page.
+    mp::ui::ScrollHost scroll(panel, 0, [&panel] { return panel.contentHeight(); });
+    mp::ui::FooterHost tab(scroll, panel.footer(), mp::ui::EnginePanel::kFooterHeight);
+    tab.setSize(770, 400);
+    int buttons = 0;
+    for (const int y : {0, 100000}) {
+      scroll.setViewPosition(0, y);
+      for (auto* b : panel.footer().getChildren()) {
+        if (!b->isVisible()) continue;
+        ++buttons;
+        const auto at = tab.getLocalArea(b, b->getLocalBounds());
+        MP_CHECK(tab.getLocalBounds().contains(at) && !scroll.getBounds().intersects(at),
+                 "\"" + dynamic_cast<juce::Button*>(b)->getButtonText().toStdString() + "\" in sight at " +
+                     at.toString().toStdString());
+      }
+    }
+    MP_CHECK(buttons >= 8, "the four buttons, at the top and at the end of the scroll");
+    MP_CHECK(scroll.getViewedComponent()->getHeight() > scroll.getHeight(), "the rows still scroll");
   }
 };
 static LoadingLayoutTest g_loadingLayout;

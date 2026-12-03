@@ -13,7 +13,7 @@
 "The next jump mark" = "La siguiente marca de salto"
 "Page back" = "Página anterior"
 "Page forward" = "Página siguiente"
-"Learn a console button for" = "Aprender un botón de consola para"
+"Learn button for" = "Aprender botón para"
 "Line" = "Línea"
 "Jump" = "Salto"
 "Step" = "Paso"
