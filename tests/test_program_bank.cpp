@@ -8,7 +8,7 @@ namespace {
 
 class ProgramBankTest final : public mp::test::Test {
 public:
-  ProgramBankTest() : Test("unit.midi.program-bank", mp::test::Category::Unit) {}
+  ProgramBankTest() : Test("unit.midi.program-bank", mp::test::Category::Functional) {}
   void run() override {
     const int p = mp::bankedProgram(8, 0, 20);
     MP_CHECK(mp::programBank(p) == 1024, "bank 8:0 is bank 1024");
