@@ -260,6 +260,15 @@ bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t f
 } // namespace
 
 SampleLibrary::SampleLibrary() {
+#if defined(__GLIBC__)
+  // A block over 128 KB gets pages of its own, which go back to the system
+  // the moment it is freed. The C library raises that threshold each time
+  // such a block is freed, up to 32 MB: after one organ, the next organ's
+  // samples went to the heap, and an unload left them held (167 MB of 167
+  // on a 48-thread machine). Set once, the threshold stays.
+  static const bool fixed = [] { return mallopt(M_MMAP_THRESHOLD, 128 * 1024) == 1; }();
+  (void)fixed;
+#endif
   // WAV and AIFF cover ADR-003's v1 scope. WavPack (.wv) joins here at ADR-011
   // by registering its own AudioFormat.
   registerSampleFormats(formats_);
