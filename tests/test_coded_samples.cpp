@@ -258,10 +258,11 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
-    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light})
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
-        const std::string label = std::string(level == mp::SplitRiceLevel::Light ? "light, " : "") +
+        const std::string label = std::string(level == mp::SplitRiceLevel::Medium ? "" : mp::splitRiceLevelName(level)) +
+                                  (level == mp::SplitRiceLevel::Medium ? "" : ", ") +
                                   std::string(widthName(width)) + ", " + std::to_string(channels) +
                                   " channels";
         const auto plain = plainBuffer(width, 9001, channels, 220.0, 7);
@@ -269,6 +270,8 @@ public:
         MP_CHECK(coded.coded != nullptr, label + ": held coded");
         MP_CHECK(coded.pcm16.empty() && coded.pcm24.empty(), label + ": the plain counts freed");
         MP_CHECK(coded.compact(), label + ": compact");
+        // Ultra light keeps first differences: a loud 16-bit tone gains nothing.
+        if (!(level == mp::SplitRiceLevel::UltraLight && width == Width::Int16))
         MP_CHECK(coded.residentBytes() < plain.residentBytes(),
                  label + ": " + std::to_string(coded.residentBytes()) + " bytes against " +
                      std::to_string(plain.residentBytes()));
@@ -605,6 +608,8 @@ public:
       const auto releaseCoded = codedCopy(releasePlain);
       const auto attackLight = codedCopy(attackPlain, mp::SplitRiceLevel::Light);
       const auto releaseLight = codedCopy(releasePlain, mp::SplitRiceLevel::Light);
+      const auto attackUltra = codedCopy(attackPlain, mp::SplitRiceLevel::UltraLight);
+      const auto releaseUltra = codedCopy(releasePlain, mp::SplitRiceLevel::UltraLight);
       Playing a;
       a.attack = &attackPlain;
       a.release = &releasePlain;
@@ -619,9 +624,13 @@ public:
       Playing c = a;
       c.attack = &attackLight;
       c.release = &releaseLight;
+      Playing u = a;
+      u.attack = &attackUltra;
+      u.release = &releaseUltra;
       const Played plain = play(a, false, isa);
       const Played coded = play(b, true, isa);
       const Played light = play(c, true, isa);
+      const Played ultra = play(u, true, isa);
       // The blocks of the coder each voice reads through, at its ratio.
       double through = 0.0;
       for (const double r : a.ratios)
@@ -632,6 +641,9 @@ public:
       std::printf("    %s, light: %.0f ms (%.2fx), %zu bytes against %zu coded and %zu plain\n", widthName(width),
                   light.seconds * 1e3, light.seconds / plain.seconds, attackLight.residentBytes(),
                   attackCoded.residentBytes(), attackPlain.residentBytes());
+      std::printf("    %s, ultra light: %.0f ms (%.2fx), %zu bytes\n", widthName(width), ultra.seconds * 1e3,
+                  ultra.seconds / plain.seconds, attackUltra.residentBytes());
+      MP_CHECK(same(worstDifference(plain.out, ultra.out)), std::string(widthName(width)) + ": ultra light plays what plain plays");
       MP_CHECK(coded.started == 256, std::string(widthName(width)) + ": every coded voice starts");
       MP_CHECK(same(worstDifference(plain.out, light.out)),
                std::string(widthName(width)) + ": light plays what plain plays");

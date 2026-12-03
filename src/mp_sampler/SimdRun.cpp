@@ -94,6 +94,28 @@ double runScalar(const T* data, int channels, double cursor, double ratio, float
 }
 
 #if defined(MP_SIMD_X86)
+// One frame's four taps for up to two channels, defined with the SSE2 path
+// below; the AVX2 path takes them too when its frames read consecutive taps.
+inline void tapsSse(const float* data, int channels, int64_t k, __m128* ch);
+inline void tapsSse(const int16_t* data, int channels, int64_t k, __m128* ch);
+inline void tapsSse(const Pcm24* data, int channels, int64_t k, __m128* ch);
+inline void tapsSse(const Pcm20* data, int channels, int64_t k, __m128* ch);
+
+// Four frames at consecutive positions k .. k+3 read the seven frames k-1 to
+// k+5 between them: the taps of the first frame (k-1 .. k+2) and of the last
+// (k+2 .. k+5) hold all seven. Each tap across the four frames is that run
+// moved on by one, so three shuffles make what four tap loads and a
+// transpose made, from the same values: the result is the same to the bit.
+// Organ samples play close to the pitch they were recorded at, so nearly
+// every group of frames reads this way.
+inline void slideTaps(__m128 first, __m128 last, __m128& xm1, __m128& x0, __m128& x1, __m128& x2) {
+  const __m128 u = _mm_shuffle_ps(first, last, _MM_SHUFFLE(1, 1, 3, 3));  // f3 f3 l1 l1
+  xm1 = first;                                                            // k-1 .. k+2
+  x0 = _mm_shuffle_ps(first, u, _MM_SHUFFLE(2, 0, 2, 1));                 // k   .. k+3
+  x1 = _mm_shuffle_ps(first, last, _MM_SHUFFLE(2, 1, 3, 2));              // k+1 .. k+4
+  x2 = last;                                                              // k+2 .. k+5
+}
+
 // ---------------------------------------------------------------- AVX2
 
 MP_AVX2 inline __m256 hermite8(__m256 xm1, __m256 x0, __m256 x1, __m256 x2, __m256 t) {
@@ -155,16 +177,45 @@ MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio,
   for (; j + 8 <= frames; j += 8) {
     // Positions advance one frame at a time, as in the per-frame reader, so
     // every frame reads the same taps at the same fraction.
+    int64_t k0 = 0;
+    bool slide = channels <= 2;
     for (int l = 0; l < 8; ++l) {
       const auto k = static_cast<int64_t>(p);
+      if (l == 0) k0 = k;
+      slide = slide && k == k0 + l;
       frac[l] = static_cast<float>(p - static_cast<double>(k));
       base[l] = static_cast<int32_t>((k - 1 - origin) * channels);
       p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
     }
-    const __m256i b = _mm256_load_si256(reinterpret_cast<const __m256i*>(base));
     const __m256 t = _mm256_load_ps(frac);
     const __m256 level = pf.envs != nullptr ? _mm256_loadu_ps(pf.envs + j) : envv;
     const int sources = channels == 1 ? 1 : numChannels;
+    if (slide) {
+      // Eight frames reading consecutive taps: two runs of four (slideTaps),
+      // four contiguous loads where eight gathers were.
+      __m128 a0[2], a3[2], b0[2], b3[2];
+      tapsSse(data, channels, k0 - origin, a0);
+      tapsSse(data, channels, k0 + 3 - origin, a3);
+      tapsSse(data, channels, k0 + 4 - origin, b0);
+      tapsSse(data, channels, k0 + 7 - origin, b3);
+      for (int s = 0; s < sources; ++s) {
+        const int c = s < channels ? s : channels - 1;
+        __m128 lm1, l0, l1, l2, hm1, h0, h1, h2;
+        slideTaps(a0[c], a3[c], lm1, l0, l1, l2);
+        slideTaps(b0[c], b3[c], hm1, h0, h1, h2);
+        const __m256 y = _mm256_mul_ps(hermite8(_mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
+                                                _mm256_set_m128(h1, l1), _mm256_set_m128(h2, l2), t),
+                                       level);
+        const int from = channels == 1 ? 0 : s;
+        const int to = channels == 1 ? numChannels : s + 1;
+        for (int ch = from; ch < to; ++ch) {
+          float* o = out[ch] + start + j;
+          _mm256_storeu_ps(o, _mm256_add_ps(_mm256_loadu_ps(o), y));
+        }
+      }
+      continue;
+    }
+    const __m256i b = _mm256_load_si256(reinterpret_cast<const __m256i*>(base));
     for (int s = 0; s < sources; ++s) {
       const int srcCh = s < channels ? s : channels - 1;
       const __m256i e0 = _mm256_add_epi32(b, _mm256_set1_epi32(srcCh));
@@ -290,11 +341,20 @@ double runSse2(const T* data, int channels, double cursor, double ratio, float e
   for (; j + 4 <= frames; j += 4) {
     __m128 rows[4][2];
     alignas(16) float frac[4];
+    int64_t ks[4];
     for (int l = 0; l < 4; ++l) {
-      const auto k = static_cast<int64_t>(p);
-      frac[l] = static_cast<float>(p - static_cast<double>(k));
-      tapsSse(data, channels, k - base, rows[l]);
+      ks[l] = static_cast<int64_t>(p);
+      frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
       p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    }
+    // Consecutive positions: the first frame's taps and the last's hold all
+    // the group reads (slideTaps).
+    const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
+    if (slide) {
+      tapsSse(data, channels, ks[0] - base, rows[0]);
+      tapsSse(data, channels, ks[3] - base, rows[3]);
+    } else {
+      for (int l = 0; l < 4; ++l) tapsSse(data, channels, ks[l] - base, rows[l]);
     }
     const __m128 t = _mm_load_ps(frac);
     const __m128 level = pf.envs != nullptr ? _mm_loadu_ps(pf.envs + j) : envv;
@@ -302,8 +362,16 @@ double runSse2(const T* data, int channels, double cursor, double ratio, float e
     for (int s = 0; s < sources; ++s) {
       const int c = s < channels ? s : channels - 1;
       // Frames across, taps down.
-      __m128 xm1 = rows[0][c], x0 = rows[1][c], x1 = rows[2][c], x2 = rows[3][c];
-      _MM_TRANSPOSE4_PS(xm1, x0, x1, x2);
+      __m128 xm1, x0, x1, x2;
+      if (slide) {
+        slideTaps(rows[0][c], rows[3][c], xm1, x0, x1, x2);
+      } else {
+        xm1 = rows[0][c];
+        x0 = rows[1][c];
+        x1 = rows[2][c];
+        x2 = rows[3][c];
+        _MM_TRANSPOSE4_PS(xm1, x0, x1, x2);
+      }
       const __m128 y = _mm_mul_ps(hermite4(xm1, x0, x1, x2, t), level);
       const int from = channels == 1 ? 0 : s;
       const int to = channels == 1 ? numChannels : s + 1;

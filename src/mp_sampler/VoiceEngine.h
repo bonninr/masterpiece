@@ -882,7 +882,8 @@ public:
   // counted as a sample not resident.
   void setCodedWindows(bool on) { codedWindows_ = on; }
   bool codedWindows() const { return codedWindows_; }
-  // Blocks of coded samples decoded since prepare(), on every render thread.
+  // Blocks of coded samples decoded since prepare(), on every render thread
+  // and ahead of them on the streamer thread.
   uint64_t blocksDecoded() const;
   // What one voice of the pool holds in memory, with or without its ring and
   // its windows.
@@ -1189,6 +1190,8 @@ private:
   // Set when a voice starts streaming: the streamer's short wait ends for it,
   // and a voice armed while a pass runs gets a pass of its own straight after.
   std::atomic<bool> streamKick_{false};
+  // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
+  DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
@@ -1196,6 +1199,21 @@ private:
   bool codedWindows_ = false;
   std::vector<unsigned char> windowBytes_;
   std::vector<DecodedWindow> windows_;
+  // Decoded blocks every voice reads, so a held note's loop is decoded once
+  // (#1343). Made with the windows.
+  DecodedBlockCache blockCache_;
+public:
+  // The shared decoded blocks start at 128 MB when samples are held coded,
+  // and the streamer's watchdog grows them up to the ceiling as refaults ask.
+  // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
+  static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
+  static size_t fixedBlockCacheBytes();
+  // The most the cache may grow to; set before prepare(). 1 GB by default:
+  // a cache that thrashes never runs away with the memory the samples need.
+  void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }
+  const DecodedBlockCache& blockCache() const { return blockCache_; }
+private:
+  size_t blockCacheCeiling_ = size_t{1} << 30;
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;
   void makeDecodeScratch(size_t threads);
   // The voicing shelves (#815): a biquad's figures per voice, its state per

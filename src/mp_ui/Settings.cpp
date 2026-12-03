@@ -23,8 +23,8 @@
 namespace mp::ui {
 namespace {
 
-// A compression level's item in the level list.
-int levelItem(SplitRiceLevel level) { return static_cast<int>(level) + 1; }
+// A compression level's item in the list of three: light, medium, maximum.
+int levelItem(SplitRiceLevel level) { return static_cast<int>(compressPreset(level)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
 // the part file of a write that stopped.
@@ -571,18 +571,16 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // a computer that runs short of time at medium. High and Max hold 16-bit
   // samples in less memory for more work; a 24-bit sample is coded medium.
   addAndMakeVisible(compressLevel_);
-  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::SplitRiceLevel::Light));
-  compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::SplitRiceLevel::Medium));
-  compressLevel_.addItem(TRANS("High compression"), levelItem(mp::SplitRiceLevel::High));
-  compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::SplitRiceLevel::Max));
+  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
+  compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
+  compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression takes the least processor time per voice. Medium compression "
-            "holds the samples in about a third of their memory. High and Maximum compression "
-            "hold 16-bit samples in less memory for more processor time. Changes apply at the "
-            "next load."));
+      TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
+            "processor cost. Medium compression holds them in about half. Maximum compression holds "
+            "them in about a third, for more processor time per voice. Changes apply at the next load."));
   compressLevel_.onChange = [this] {
-    proc_.setCodeLevel(static_cast<mp::SplitRiceLevel>(compressLevel_.getSelectedId() - 1));
+    proc_.setCodeLevel(mp::presetLevel(static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1)));
   };
   enableCompress();
 
@@ -1149,10 +1147,6 @@ void EnginePanel::enableCompress() {
   const bool coded = st == SampleStorage::Int16 || st == SampleStorage::Int24;
   compress_.setEnabled(coded);
   compressLevel_.setEnabled(coded && proc_.codeSamples());
-  // High and Max pack 16-bit samples; a 24-bit one would come out medium.
-  const bool narrow = st == SampleStorage::Int16;
-  compressLevel_.setItemEnabled(levelItem(SplitRiceLevel::High), narrow);
-  compressLevel_.setItemEnabled(levelItem(SplitRiceLevel::Max), narrow);
 }
 
 void EnginePanel::syncProfile() {

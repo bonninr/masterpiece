@@ -64,17 +64,39 @@ struct SampleLoadReport {
 
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
-// levels, 2 light, 3 high, 4 max.
+// levels, 2 light, 3 high, 4 max, 5 ultra light (#1343).
 inline int compressSetting(SplitRiceLevel level) {
   switch (level) {
     case SplitRiceLevel::Light: return 2;
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
+    case SplitRiceLevel::UltraLight: return 5;
     default: return 1;
   }
 }
+// The three presets the player chooses from (#1343): light about 1.5x at
+// almost no processor cost, medium about 2x, maximum about 3x.
+enum class CompressPreset { Light, Medium, Maximum };
+inline SplitRiceLevel presetLevel(CompressPreset p) {
+  switch (p) {
+    case CompressPreset::Light: return SplitRiceLevel::UltraLight;
+    case CompressPreset::Medium: return SplitRiceLevel::Light;
+    default: return SplitRiceLevel::Medium;
+  }
+}
+inline CompressPreset compressPreset(SplitRiceLevel level) {
+  switch (level) {
+    case SplitRiceLevel::UltraLight: return CompressPreset::Light;
+    case SplitRiceLevel::Light: return CompressPreset::Medium;
+    default: return CompressPreset::Maximum;
+  }
+}
+// A settings file's number to a level, as it was saved. High and max are no
+// longer offered but still decode: an organ saved at one keeps it, and with it
+// the sample cache written at it, until the player chooses another.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
+    case 5: return SplitRiceLevel::UltraLight;
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
