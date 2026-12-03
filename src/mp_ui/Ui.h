@@ -506,6 +506,8 @@ private:
   uint32_t unplayedSeen_ = 0;
   juce::String unplayedText_;
   juce::uint32 unplayedUntil_ = 0;
+  juce::String powerText_;
+  juce::uint32 powerUntil_ = 0;
   // The computer-keyboard shortcuts set in an object's MIDI window. Listened
   // for on the top-level window, so a key reaches them whatever has focus,
   // unless that thing uses the key itself.
@@ -539,6 +541,9 @@ private:
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
+  // At the left of the status line: the highest voice count and the late
+  // blocks back to zero (#1370).
+  juce::TextButton resetCounters_;
   ConsoleView console_;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A

@@ -2939,6 +2939,60 @@ public:
 };
 static PipeSoundsOnceTest g_pipeSoundsOnce;
 
+// A pipe on a sagging chest speaks darker, and brighter on a rise (#1322):
+// its upper harmonics follow the pressure as its level does.
+class WindBrightnessTest final : public mp::test::Test {
+public:
+  WindBrightnessTest() : Test("functional.voice.wind-brightness", Category::Functional) {}
+  void run() override {
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so brightness can be told apart from level.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.windIndex = 0;
+    // High against whole: the share of the sound above the fundamental.
+    const auto brightness = [](const std::vector<float>& v) {
+      double hi = 0.0, all = 0.0;
+      for (size_t i = 1; i < v.size(); ++i) {
+        const double d = static_cast<double>(v[i]) - v[i - 1];
+        hi += d * d;
+        all += static_cast<double>(v[i]) * v[i];
+      }
+      return all > 0.0 ? std::sqrt(hi / all) : 0.0;
+    };
+    const auto play = [&](float amp) {
+      mp::VoiceEngine::WindMod w;
+      w.ampMul = amp;
+      mp::VoiceEngine eng;
+      eng.prepare(48000.0, 256, 1);
+      eng.setSampleProvider(fx.provider());
+      eng.setWindMods(&w, 1);
+      eng.startVoice(st, 1);
+      std::vector<float> out(256);
+      float* o[1] = {out.data()};
+      for (int b = 0; b < 8; ++b) {
+        std::fill(out.begin(), out.end(), 0.0f);
+        eng.render(o, 1, 256);
+      }
+      return brightness(out);
+    };
+    const double steady = play(1.0f), sagged = play(0.9f), risen = play(1.1f);
+    MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
+                                         std::to_string(steady));
+    MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +
+                                        std::to_string(steady));
+  }
+};
+static WindBrightnessTest g_windBrightness;
+
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
 // spoke with. Following the chest instead slid every tail in pitch and level
@@ -3049,6 +3103,7 @@ public:
       eng.prepare(48000.0, 512, 1);
       eng.setSampleProvider(fx.provider());
       eng.setWindMods(&wind, 1);
+      eng.setWindBrightness(0.0f);  // the level alone; the tone has its own test
       mp::VoiceStart s = st;
       s.windAmpDepth = depth;
       eng.startVoice(s, 1);
@@ -3092,6 +3147,7 @@ public:
     for (auto* e : {&steady, &moving}) {
       e->prepare(48000.0, kBlock, 1);
       e->setSampleProvider(fx.provider());
+      e->setWindBrightness(0.0f);  // the level alone; the tone has its own test
       e->startVoice(st, 1);
     }
     steady.setWindMods(&steadyWind, 1);

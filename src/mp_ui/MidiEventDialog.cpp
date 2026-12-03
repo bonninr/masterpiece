@@ -82,8 +82,9 @@ constexpr int kAnyNoteItem = 1000;
 
 void fillNumbers(juce::ComboBox& box, MidiSourceKind kind, int selected, bool offerAnyNote = false) {
   box.clear(juce::dontSendNotification);
-  // A parameter's number, 0 to 16383, is typed or taken by Listen (#921).
-  box.setEditableText(isParameter(kind));
+  // A parameter's number, 0 to 16383, is typed or taken by Listen (#921);
+  // a program too, with its bank: "21 bank 1024" (#1395).
+  box.setEditableText(isParameter(kind) || kind == MidiSourceKind::ProgramChange);
   if (isParameter(kind)) {
     const int n = juce::jlimit(0, 16383, selected);
     box.addItem(juce::String(n), n + 1);
@@ -126,6 +127,16 @@ void fillNumbers(juce::ComboBox& box, MidiSourceKind kind, int selected, bool of
     return;
   }
   box.setSelectedId(juce::jlimit(0, 127, selected) + 1, juce::dontSendNotification);
+}
+
+// The number a box holds: its item, or for a program, the text typed into
+// it, with its bank (#1395).
+int numberIn(const juce::ComboBox& box, MidiSourceKind kind) {
+  if (kind == MidiSourceKind::ProgramChange && box.getSelectedId() == 0) {
+    const int typed = parseProgramText(box.getText().toStdString());
+    if (typed >= 0) return typed;
+  }
+  return juce::jmax(0, box.getSelectedId() - 1);
 }
 
 void fillChannels(juce::ComboBox& box, bool any) {
@@ -295,7 +306,7 @@ public:
 
   static std::vector<std::pair<juce::String, int>> columns(MidiTargetKind kind) {
     if (pressable(kind))
-      return {{TRANS("Device"), 120}, {TRANS("Channel"), 64}, {TRANS("Event"), 160}, {TRANS("Number"), 90},
+      return {{TRANS("Device"), 120}, {TRANS("Channel"), 64}, {TRANS("Event"), 150}, {TRANS("Number"), 130},
               {TRANS("What it does"), 140}, {TRANS("Off at"), 84}, {TRANS("On at"), 84},
               {TRANS("Debounce ms"), 84}, {"", 84}, {"", 28}};
     return {{TRANS("Device"), 150}, {TRANS("Channel"), 64}, {TRANS("Event"), 116}, {TRANS("Number"), 150},
@@ -340,7 +351,7 @@ public:
       b.source.number = b.source.kind == MidiSourceKind::SysEx ? binding_.source.number
                         : isParameter(b.source.kind) ? juce::jlimit(0, 16383, number_.getText().getIntValue())
                         : number_.getSelectedId() == kAnyNoteItem    ? kAnyNote
-                                                                      : juce::jmax(0, number_.getSelectedId() - 1);
+                                                                      : numberIn(number_, b.source.kind);
     }
     if (pressable(kind_)) {
       const int a = action_.getSelectedId();
@@ -1111,7 +1122,7 @@ private:
       s.low = juce::jmax(0, static_cast<int>(low_.getValue()));
     } else {
       s.number = parameterSend() || display() ? static_cast<int>(parameter_.getValue())
-                                              : juce::jmax(0, number_.getSelectedId() - 1);
+                                              : numberIn(number_, s.kind);
       s.low = static_cast<int>(low_.getValue());
       s.high = display() ? (kind_ == MidiTargetKind::ContinuousControl && shows_.getSelectedId() == 2 ? 1 : 0)
                          : static_cast<int>(high_.getValue());
@@ -1516,8 +1527,7 @@ juce::String MidiEventDialog::describeBinding(const MidiBinding& b) {
   // it has one (#1012).
   const bool banked = b.source.kind == MidiSourceKind::ProgramChange && b.source.number > 127;
   what = what.replace("%1", banked ? juce::String(programPart(b.source.number)) + " bank " +
-                                         juce::String(bankMsbPart(b.source.number)) + ":" +
-                                         juce::String(bankLsbPart(b.source.number))
+                                         juce::String(programBank(b.source.number))
                                    : juce::String(b.source.number));
   if (b.source.kind == MidiSourceKind::ProgramChange && b.source.number == kProgramRange)
     what = TRANS("Programs %1 to %2")

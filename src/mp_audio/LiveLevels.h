@@ -22,8 +22,11 @@
 // JUCE-free, so the fast tests can drive it without audio.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <cmath>
 #include <cstddef>
 #include <memory>
@@ -40,7 +43,7 @@ public:
   static constexpr float kBoostDb = 24.0f;
   // Output pairs: a fixed table, so the mixer can gain or lose pairs while
   // the audio runs without the table moving under it.
-  static constexpr int kMaxPairs = 64;
+  static constexpr int kMaxPairs = kMaxOutputs;  // the mixer's outputs (OutputLimits.h)
   // Mixes: sets of ranks the player names, each with its fader. A rank is
   // in one mix at most. Fixed like the pairs, since the player makes and
   // changes them while the audio runs.
@@ -102,6 +105,7 @@ public:
     divisionNow_.assign(n, 1.0f);
     groupNow_.assign(ng, 1.0f);
     pairNow_.assign(kMaxPairs, 1.0f);
+    pairSoloNow_.assign(kMaxPairs, 1.0f);
     mixNow_.assign(kMaxMixes, 1.0f);
     rankGain_.assign(ranks, 1.0f);
     active_ = false;
@@ -199,10 +203,16 @@ public:
     follow(mixSet_.get(), mixNow_);
     // A pair's own buttons act on its own gain.
     const bool pairSolo = anySolo(pairSw_.get(), kMaxPairs);
+    // One that plays into others keeps its gain under another's solo, so
+    // what it sends goes on; the solo silences it after its sends (#1368).
+    const uint64_t sources = sendSources_.load(std::memory_order_relaxed);
     for (size_t i = 0; i < pairNow_.size(); ++i) {
       const int sw = pairSw_[i].load(std::memory_order_relaxed);
-      const bool open = (sw & kMute) == 0 && (!pairSolo || (sw & kSolo) != 0);
+      const bool heard = !pairSolo || (sw & kSolo) != 0;
+      const bool sends = ((sources >> i) & 1u) != 0;
+      const bool open = (sw & kMute) == 0 && (heard || sends);
       glide(open ? gainOf(pairSet_[i].load(std::memory_order_relaxed)) : 0.0f, pairNow_[i]);
+      glide(heard || !sends ? 1.0f : 0.0f, pairSoloNow_[i]);
     }
     // A rank's are its own, its division's, its group's and its mix's, together.
     const bool rankSolo = anySolo(rankSw_.get(), rankCount()) || anySolo(divisionSw_.get(), divisionCount()) ||
@@ -236,6 +246,16 @@ public:
   // The same tables whole, for the voice engine.
   const float* rankGains() const { return rankGain_.data(); }
   const float* pairGains() const { return pairNow_.data(); }
+  // The outputs that play into others, a bit each (#1368), and what a solo
+  // leaves of one of them on its own output, after its sends: 0 or 1,
+  // gliding. 1 for every other output, whose solo is in pairGain.
+  void setSendSources(uint64_t mask) {
+    sendSources_.store(mask, std::memory_order_relaxed);
+    dirty_.store(true, std::memory_order_release);
+  }
+  float pairSoloGain(int i) const {
+    return i >= 0 && i < kMaxPairs ? pairSoloNow_[static_cast<size_t>(i)] : 1.0f;
+  }
 
 private:
   // How fast a gain follows its fader: a knob swept end to end settles in a
@@ -298,6 +318,8 @@ private:
   std::unique_ptr<std::atomic<int>[]> rankMix_;
   // Audio thread only. rankOpen_ is each rank's mute and solo, 0 to 1.
   std::vector<float> rankNow_, divisionNow_, groupNow_, pairNow_, mixNow_, rankGain_, rankOpen_;
+  std::vector<float> pairSoloNow_;
+  std::atomic<uint64_t> sendSources_{0};
   bool active_ = false;
   bool moving_ = false;
   std::atomic<bool> dirty_{false};

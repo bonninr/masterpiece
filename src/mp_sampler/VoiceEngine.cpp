@@ -162,6 +162,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   isa_ = simdWanted_ ? simd::detect() : simd::Isa::None;
   simdFrames_.store(0, std::memory_order_relaxed);
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+  windTiltCoef_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.141592653589793 * 1500.0 / sampleRate_));
   numChannels_ = numChannels > 0 ? numChannels : 2;
   maxFrames_ = maxBlockFrames > 0 ? maxBlockFrames : 2048;
   voices_.assign(static_cast<size_t>(std::max(1, maxVoices)), Voice{});
@@ -771,6 +772,8 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.windFlow = start.windFlowKgPerSec;
   v.windAmpDepth = start.windAmpDepth;
   v.windPitchDepth = start.windPitchDepth;
+  v.windTiltWas = 0.0f;
+  v.windTiltLp[0] = v.windTiltLp[1] = 0.0f;
   {
     // A release started as a voice of its own begins from the chest as it
     // is now, and keeps that; a sustaining one follows it from here on.
@@ -1380,18 +1383,29 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     return;
   }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
-  if (!v.shelf && !meter) {
+  const float tilt = windTiltFor(v);
+  if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
     return;
   }
-  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter);
+  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt);
+}
+
+float VoiceEngine::windTiltFor(const Voice& v) const {
+  if (windBrightness_ <= 0.0f || v.windIndex < 0 || windMods_ == nullptr || v.windIndex >= windCount_) return 0.0f;
+  // A tail keeps the wind it last spoke with, as its level does.
+  const float amp = v.phase == VoicePhase::Release
+                        ? v.heldWindAmp
+                        : windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth).ampMul;
+  const float t = std::clamp((amp - 1.0f) * windBrightness_, -0.6f, 0.6f);
+  return std::fabs(t) < 1.0e-3f ? 0.0f : t;
 }
 
 // A shelved voice, or a voice the meters measure this block, is rendered
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
 // channel by channel and added to the output. A metered voice keeps its peak.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
-                                 int numFrames, int thread, DecodeScratch* scratch, bool meter) {
+                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt) {
   std::vector<float>* buf =
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
@@ -1412,12 +1426,33 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     const int n = std::min(kShelfChunk, numFrames - done);
     for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + n, 0.0f);
     renderVoiceRaw(v, index, planes, channels, n, scratch);
+    // The wind's tilt (#1322): the part above the low-pass, more or less of
+    // it, ramped across the block from where it stood.
+    if (tilt != 0.0f || v.windTiltWas != 0.0f)
+      for (int c = 0; c < std::min(channels, 2); ++c) {
+        float* x = planes[c];
+        float lp = v.windTiltLp[c];
+        const float a = windTiltCoef_;
+        const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+        float t = v.windTiltWas + step * static_cast<float>(done);
+        for (int i = 0; i < n; ++i) {
+          lp += a * (x[i] - lp);
+          t += step;
+          x[i] += t * (x[i] - lp);
+        }
+        v.windTiltLp[c] = std::fabs(lp) < 1.0e-20f ? 0.0f : lp;
+      }
     for (int c = 0; c < channels; ++c) {
       // Every section but the last filters the plane in place; the last adds
       // to the output. Metered, the last one stays in place too, and the
       // plane is measured and added below.
       float* x = planes[c];
       float* y = out[c] + done;
+      // Only the wind's tilt: the plane as it is.
+      if (sections == 0 && !meter) {
+        for (int i = 0; i < n; ++i) y[i] += x[i];
+        continue;
+      }
       for (int s = 0; s < sections; ++s) {
         const ShelfSection& q = f.section[s];
         float* z = state + c * kShelfStates + s * 2;
@@ -1456,6 +1491,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     done += n;
   }
   if (meter) v.meterPeak = peak;
+  v.windTiltWas = tilt;
 }
 
 void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels,

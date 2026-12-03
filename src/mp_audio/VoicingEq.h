@@ -16,6 +16,8 @@
 // Bands at 0 dB are skipped; off, it does nothing.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -116,7 +118,7 @@ private:
 
 class VoicingEq {
 public:
-  static constexpr int kMaxChannels = 64;  // output channels, each its own filter memory
+  static constexpr int kMaxChannels = kMaxOutputChannels;  // each its own filter memory
   struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
   };

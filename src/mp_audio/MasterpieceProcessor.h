@@ -123,13 +123,12 @@ public:
   // on a loaded Linux machine the heap was corrupted (#267).
   void releaseResources() override;
   void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
-  // Any number of discrete outputs up to 48, and no input: a mixer pair with
-  // device channels of its own plays on them when the output has them. 48 is
-  // a 24-pair interface (#1007).
-  static constexpr int kMaxOutputChannels = 64;
-  static constexpr int kMaxOutputPairs = kMaxOutputChannels / 2;
-  // The mixer's outputs: one per device channel at most, each in mono.
-  static constexpr int kMaxOutputs = kMaxOutputChannels;
+  // Any number of discrete outputs, and no input: a mixer pair with device
+  // channels of its own plays on them when the output has them (#1007). The
+  // limits are in OutputLimits.h.
+  static constexpr int kMaxOutputChannels = mp::kMaxOutputChannels;
+  static constexpr int kMaxOutputPairs = mp::kMaxOutputPairs;
+  static constexpr int kMaxOutputs = mp::kMaxOutputs;
   bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
   // The output channels the mixer asks for: one past the highest device
   // channel a bus names, and two at the least.
@@ -157,6 +156,8 @@ public:
   // One pair's device channels, counted from 0, and whether it is mono.
   void setPairLayout(int busId, bool mono, std::vector<int> channels);
   void setSpeakerGroups(std::vector<BusGroup> groups);
+  // A speaker group's name, shown in place of its number (#1363).
+  void setSpeakerGroupName(int groupId, std::string name);
   // Each rank's destination: a pair, or a speaker group by its id.
   void setRankRoutes(const std::vector<std::pair<Id, std::variant<BusId, int>>>& routes);
   // These ranks lose their own routes and follow the default destination.
@@ -321,6 +322,12 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // The most voices sounding at once since the organ was loaded or the
+  // counters were reset (#1370).
+  int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
+  // The highest voice count and the late blocks back to zero, to measure a
+  // change of settings from here. A load does it too.
+  void resetCounters();
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;
@@ -662,7 +669,7 @@ public:
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
   struct StoreTarget {
-    enum class Kind { None, General, Divisional, Step, Crescendo };
+    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible };
     Kind kind = Kind::None;
     Id divisionId = 0;
     int n = 0;
@@ -682,6 +689,13 @@ public:
   void setDivisionalName(Id divisionId, int n, const juce::String& name);
   void clearDivisional(Id divisionId, int n);
   void pressGeneralCancel();
+  // A reversible piston (#1329): with Set, stores what is drawn as its scope;
+  // otherwise draws what of its scope is off, or, all of it on, pushes in
+  // what it drew.
+  void pressReversible(int n);
+  bool reversibleLit(int n) const;
+  void setReversibleCount(int n);
+  void clearReversible(int n);
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -1149,6 +1163,13 @@ public:
     combinationsView_ = view;
     writeGlobalFile();
   }
+  // The combinations window's sections folded away, one bit each
+  // (CombinationsPanel::Fold).
+  int combinationsFolded() const { return combinationsFolded_; }
+  void setCombinationsFolded(int bits) {
+    combinationsFolded_ = bits;
+    writeGlobalFile();
+  }
   // Whether Set lets go once a piston has stored, so the next press recalls
   // instead of overwriting a combination by mistake (#130, #591): pistons on
   // the console, over MIDI and in the combinations window alike. Off by
@@ -1452,6 +1473,9 @@ public:
   // off (through onPowerRequest) -- and logs a button pressed before it was
   // armed.
   void serviceMidiRequests();
+  // Why a quit or power-off button did nothing, for the status line, once (#1368);
+  // empty when nothing new.
+  juce::String takePowerNotice();
   // Whether a day has passed since the last check, and its time noted.
   bool updateCheckDue() const;
   void markUpdateChecked();
@@ -3358,6 +3382,13 @@ private:
     a.fill(1.0f);
     return a;
   }();
+  // What a solo left of an output that plays into others, on its own
+  // output, last block (#1368).
+  std::array<float, LiveLevels::kMaxPairs> soloWas_ = [] {
+    std::array<float, LiveLevels::kMaxPairs> a{};
+    a.fill(1.0f);
+    return a;
+  }();
   void refreshSends();
   void sizeSendTaps();
   // Adds a rendered bus to its channels and to its copies' channels.
@@ -3435,6 +3466,8 @@ private:
   std::atomic<int> pendingPower_{0};
   std::atomic<int64_t> pendingTemperament_{0};
   std::atomic<int> powerNotArmedSeconds_{0};
+  std::atomic<bool> powerTooShort_{false};
+  juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
   void pumpReadyLamp(int numFrames);
   std::atomic<int> pendingRecorder_{0};
@@ -3714,6 +3747,7 @@ private:
   void learnFromPress(const MidiSource& source, int value);
   bool combinationsOnTop_ = false;
   int combinationsView_ = 0;
+  int combinationsFolded_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
   SampleLibrary::CacheMode cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   std::optional<SampleLibrary::CacheMode> cacheOverride_;
@@ -3759,6 +3793,7 @@ private:
   // How many voices sounded in the last block, for the cache write that waits
   // for silence.
   std::atomic<int> soundingVoices_{0};
+  std::atomic<int> highestVoices_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
   bool leaveBassAndMelody_ = false;

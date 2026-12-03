@@ -630,6 +630,26 @@ public:
       l.setSoloed(Strip::Pair, 3, false);
       l.setMuted(Strip::Pair, 3, false);
       settle();
+      // Outputs 0 and 1 play into output 2 (#1368): with 2 soloed, they go on
+      // playing into it, silent on their own outputs; output 4 sends nothing
+      // and falls silent. A mute still silences a send.
+      l.setSendSources((1ull << 0) | (1ull << 1));
+      l.setSoloed(Strip::Pair, 2, true);
+      settle();
+      MP_CHECK(l.pairGain(0) == 1.0f && l.pairGain(1) == 1.0f && l.pairSoloGain(0) == 0.0f &&
+                   l.pairSoloGain(1) == 0.0f,
+               "a soloed output: those playing into it still send, silent on their own");
+      MP_CHECK(l.pairGain(2) == 1.0f && l.pairSoloGain(2) == 1.0f && l.pairGain(4) == 0.0f,
+               "the soloed one plays, one that sends nothing is silent");
+      l.setMuted(Strip::Pair, 0, true);
+      settle();
+      MP_CHECK(l.pairGain(0) == 0.0f, "a muted output sends nothing");
+      l.setMuted(Strip::Pair, 0, false);
+      l.setSoloed(Strip::Pair, 2, false);
+      settle();
+      MP_CHECK(l.pairSoloGain(0) == 1.0f && l.pairGain(4) == 1.0f, "no solo: every output plays");
+      l.setSendSources(0);
+      settle();
       MP_CHECK(!l.advance(256, 48000.0), "every button off: nothing to apply again");
       l.setMuted(Strip::Rank, 9, true);
       MP_CHECK(!l.muted(Strip::Rank, 9), "a strip out of range is ignored");
