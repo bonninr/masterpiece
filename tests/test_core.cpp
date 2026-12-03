@@ -3103,6 +3103,7 @@ public:
       eng.prepare(48000.0, 512, 1);
       eng.setSampleProvider(fx.provider());
       eng.setWindMods(&wind, 1);
+      eng.setWindBrightness(0.0f);  // the level alone; the tone has its own test
       mp::VoiceStart s = st;
       s.windAmpDepth = depth;
       eng.startVoice(s, 1);
@@ -3146,6 +3147,7 @@ public:
     for (auto* e : {&steady, &moving}) {
       e->prepare(48000.0, kBlock, 1);
       e->setSampleProvider(fx.provider());
+      e->setWindBrightness(0.0f);  // the level alone; the tone has its own test
       e->startVoice(st, 1);
     }
     steady.setWindMods(&steadyWind, 1);
