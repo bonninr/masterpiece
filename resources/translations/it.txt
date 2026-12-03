@@ -1203,3 +1203,6 @@ countries: it ch sm va
 "Show ten reversibles more" = "Mostra dieci reversibili in più"
 "Click to fold or open" = "Clic per chiudere o aprire"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibile %1: con Set memorizza i registri inseriti; poi li inserisce e alla pressione successiva li esclude"
+"Expression pedal %1" = "Pedale d'espressione %1"
+"Move the pedal now" = "Muovi il pedale ora"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Ogni pedale della tua consolle, appreso una volta: su ogni organo il primo pedale comanda la prima cassa espressiva, il secondo la successiva, a meno che l'organo non assegni quella cassa da sé."

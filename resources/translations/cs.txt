@@ -1203,3 +1203,6 @@ countries: cz
 "Show ten reversibles more" = "Zobrazit o deset reversiblů více"
 "Click to fold or open" = "Klepnutím sbalit nebo rozbalit"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibl %1: se Set uloží vytažené rejstříky; pak je vytáhne a dalším stiskem zasune"
+"Expression pedal %1" = "Expresní pedál %1"
+"Move the pedal now" = "Pohněte teď pedálem"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Každý pedál vašeho hracího stolu, naučený jednou: na každých varhanách ovládá první pedál první žaluzii, druhý další, pokud varhany tu žaluzii nemapují samy."

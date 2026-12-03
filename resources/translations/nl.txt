@@ -1204,3 +1204,6 @@ countries: nl be sr
 "Show ten reversibles more" = "Tien wisselknoppen meer tonen"
 "Click to fold or open" = "Klik om in of uit te klappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wisselknop %1: met Set onthoudt hij de getrokken registers; daarna trekt hij ze, en stoot ze af bij de volgende druk"
+"Expression pedal %1" = "Zwelpedaal %1"
+"Move the pedal now" = "Beweeg nu het pedaal"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Elk pedaal van uw speeltafel, één keer geleerd: op elk orgel bedient het eerste pedaal de eerste zwelkast, het tweede de volgende, tenzij het orgel die kast zelf toewijst."

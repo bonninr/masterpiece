@@ -5008,6 +5008,9 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
     }
     for (const auto& [key, list] : byManual) console.setBindingsFor(key.first, key.second, list);
+    // The expression pedals (#1389): set in Settings, kept as they are.
+    for (const auto& b : previous.bindings())
+      if (consolePedalOf(b) > 0) console.bindFrom(previous, b);
   }
   cf.getParentDirectory().createDirectory();
   mp::writeTextFile(cf, juce::String(console.toText()));
@@ -5026,6 +5029,13 @@ bool MasterpieceProcessor::saveMidiMap() const {
     }
   }
   organ.removeBindings([](const MidiBinding& b) { return MidiMap::isConsoleTarget(b.targetKind); });
+  // The console's pedals stay the console's: an organ that kept them would
+  // count them as its own and not follow a pedal set again (#1389).
+  organ.removeBindings([this](const MidiBinding& b) {
+    return b.targetKind == MidiTargetKind::ContinuousControl &&
+           std::find(pedalsFromConsole_.begin(), pedalsFromConsole_.end(), std::make_pair(b.targetId, b.source)) !=
+               pedalsFromConsole_.end();
+  });
   return mp::writeTextFile(f, juce::String(organ.toText()));
 }
 
@@ -5063,6 +5073,7 @@ void MasterpieceProcessor::applyConsoleMidi() {
     here.targetId = id;
     midiMap_.bindFrom(console, here);
   }
+  applyConsolePedals(console);
   // The console's lamps and computer keys come with it too. Only its buttons
   // came before: on an organ with no file of its own, or one saved before the
   // lamp was set, the recorder's lamps stayed dark. A target the console has
@@ -5136,6 +5147,58 @@ void MasterpieceProcessor::useChannelsAsDefaultConsole() {
       }
   }
   writeGlobalFile();
+}
+
+void MasterpieceProcessor::applyConsolePedals(const MidiMap& console) {
+  const auto fromConsole = [this](const MidiBinding& b) {
+    return b.targetKind == MidiTargetKind::ContinuousControl &&
+           std::find(pedalsFromConsole_.begin(), pedalsFromConsole_.end(), std::make_pair(b.targetId, b.source)) !=
+               pedalsFromConsole_.end();
+  };
+  midiMap_.removeBindings(fromConsole);
+  pedalsFromConsole_.clear();
+  for (const auto& b : consolePedalsOnOrgan(console, expressionShoes(model_), midiMap_)) {
+    midiMap_.bindFrom(console, b);
+    for (const auto* here : midiMap_.bindingsFor(MidiTargetKind::ContinuousControl, b.targetId))
+      pedalsFromConsole_.emplace_back(here->targetId, here->source);
+  }
+}
+
+std::optional<MidiBinding> MasterpieceProcessor::consolePedal(int n) const {
+  MidiMap console;
+  const auto cf = consoleMidiFile();
+  if (!cf.existsAsFile() || !console.fromText(cf.loadFileAsString().toStdString())) return std::nullopt;
+  const auto rows = console.bindingsFor(MidiTargetKind::ContinuousControl, consolePedalTarget(n));
+  if (rows.empty()) return std::nullopt;
+  // The device in this map's numbering, as the rows of the MIDI window name it.
+  MidiMap here;
+  here.bindFrom(console, *rows.front());
+  return here.bindings().front();
+}
+
+void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> source) {
+  if (n < 1 || n > kConsolePedals) return;
+  MidiMap console;
+  const auto cf = consoleMidiFile();
+  if (cf.existsAsFile()) console.fromText(cf.loadFileAsString().toStdString());
+  console.setBindingsFor(MidiTargetKind::ContinuousControl, consolePedalTarget(n), {});
+  if (source) {
+    MidiBinding b;
+    b.source = *source;
+    b.targetKind = MidiTargetKind::ContinuousControl;
+    b.targetId = consolePedalTarget(n);
+    // The device named in the console file's own numbering.
+    console.bindFrom(midiMap_, b);
+  }
+  cf.getParentDirectory().createDirectory();
+  mp::writeTextFile(cf, juce::String(console.toText()));
+  const AudioLock audio(*this);
+  applyConsolePedals(console);
+}
+
+Id MasterpieceProcessor::consolePedalShoe(int n) const {
+  const auto shoes = expressionShoes(model_);
+  return n >= 1 && n <= static_cast<int>(shoes.size()) ? shoes[static_cast<size_t>(n) - 1] : 0;
 }
 
 void MasterpieceProcessor::applyDefaultConsoleNow() {

@@ -1203,3 +1203,6 @@ countries: pl
 "Show ten reversibles more" = "Pokaż o dziesięć przełączników więcej"
 "Click to fold or open" = "Kliknij, aby zwinąć lub rozwinąć"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Przełącznik %1: z Set zapamiętuje włączone głosy; potem je włącza, a przy następnym naciśnięciu wyłącza"
+"Expression pedal %1" = "Pedał ekspresji %1"
+"Move the pedal now" = "Porusz teraz pedałem"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Każdy pedał twojego kontuaru, nauczony raz: na każdych organach pierwszy pedał porusza pierwszą szafą ekspresyjną, drugi następną, chyba że organy przypisują tę szafę same."

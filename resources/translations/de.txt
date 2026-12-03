@@ -1203,3 +1203,6 @@ countries: de at ch li lu
 "Show ten reversibles more" = "Zehn Wechseltritte mehr anzeigen"
 "Click to fold or open" = "Klicken zum Ein- oder Ausklappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wechseltritt %1: mit Set speichert er die gezogenen Register; dann zieht er sie und stößt sie beim nächsten Druck ab"
+"Expression pedal %1" = "Schwellpedal %1"
+"Move the pedal now" = "Bewegen Sie jetzt das Pedal"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Jedes Pedal Ihres Spieltischs, einmal angelernt: auf jeder Orgel bedient das erste Pedal den ersten Schwellkasten, das zweite den nächsten, außer die Orgel belegt diesen Kasten selbst."
