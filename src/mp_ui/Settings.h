@@ -240,6 +240,8 @@ private:
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
+  // The limit lowered while the computer falls behind (#1388).
+  juce::ToggleButton autoVoices_{TRANS("Lower the limit when the computer falls behind")};
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
   // This organ's own sample cache choice (#1033).
   juce::Label organCacheLabel_;

@@ -29,6 +29,7 @@
 #include "OutputCompressor.h"
 #include "OutputDynamicsPresets.h"
 #include "OutputLimiter.h"
+#include "AutoVoiceLimit.h"
 #include "SpectrumTap.h"
 #include "AudioRecorder.h"
 #include "MidiArchive.h"
@@ -324,6 +325,17 @@ public:
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
+  // The voice limit that follows the computer (#1388, AutoVoiceLimit.h):
+  // whether it is on, for every organ; the limit it holds now, 0 while the
+  // player's own is in force; and the most voices rendered in time since the
+  // organ was loaded.
+  bool autoVoiceLimit() const { return autoVoicesOn_.load(std::memory_order_relaxed); }
+  void setAutoVoiceLimit(bool on) {
+    autoVoicesOn_.store(on, std::memory_order_relaxed);
+    writeGlobalFile();
+  }
+  int autoVoiceCap() const { return autoVoiceCap_.load(std::memory_order_relaxed); }
+  int voicesHeldInTime() const { return voicesInTime_.load(std::memory_order_relaxed); }
   // The highest voice count and the late blocks back to zero, to measure a
   // change of settings from here. A load does it too.
   void resetCounters();
@@ -3766,6 +3778,14 @@ private:
   // for silence.
   std::atomic<int> soundingVoices_{0};
   std::atomic<int> highestVoices_{0};
+  // The voice limit that follows the computer (#1388): the controller is the
+  // audio thread's; the rest is read by the window.
+  void followBlockLoad(int permille);
+  AutoVoiceLimit autoVoices_;
+  std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
+  std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
+  // The engine's limit as the player set it (setPolyphonyLimit), 0 the pool.
+  std::atomic<int> playerVoiceLimit_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
   bool leaveBassAndMelody_ = false;

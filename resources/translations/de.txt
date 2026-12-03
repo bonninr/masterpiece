@@ -1198,3 +1198,6 @@ countries: de at ch li lu
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+"Lower the limit when the computer falls behind" = "Grenze senken, wenn der Computer nicht nachkommt"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Braucht das Spielen fast die ganze Zeit, die ein Audioblock dauert, klingen weniger Pfeifen gleichzeitig, zuerst Ausklänge, damit der Klang nicht abreißt. Die Grenze steigt wieder, sobald der Computer aufholt. Die Statusleiste zeigt sie, solange sie gesenkt ist."
+"limit %1, %2 held in time" = "Grenze %1, %2 rechtzeitig"

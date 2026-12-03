@@ -3819,6 +3819,11 @@ void MasterpieceEditor::timerCallback() {
   live += TRANS("voices %1").replace("%1", juce::String(stats.activeVoices));
   if (const int highest = proc_.highestVoices(); highest > 0)
     live += ", " + TRANS("highest %1").replace("%1", juce::String(highest));
+  // Lowered while the computer falls behind (#1388), with what it held in time.
+  if (const int cap = proc_.autoVoiceCap(); cap > 0)
+    live += ", " + TRANS("limit %1, %2 held in time")
+                       .replace("%1", juce::String(cap))
+                       .replace("%2", juce::String(proc_.voicesHeldInTime()));
   // The organ plays while its samples are saved for next time (#120).
   // How far along, and how long is left once a few seconds give a rate to
   // go by: on a large organ this is minutes, and a bare "saving..." for that

@@ -1198,3 +1198,6 @@ countries: it ch sm va
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Coppia %1"
+"Lower the limit when the computer falls behind" = "Abbassa il limite quando il computer resta indietro"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Quando suonare occupa quasi tutto il tempo di un blocco audio, suonano meno canne insieme, prima le code di rilascio, perché il suono non si interrompa. Il limite risale quando il computer recupera. La barra di stato lo mostra finché è abbassato."
+"limit %1, %2 held in time" = "limite %1, %2 in tempo"

@@ -1199,3 +1199,6 @@ countries: nl be sr
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+"Lower the limit when the computer falls behind" = "De limiet verlagen als de computer achterraakt"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Als spelen bijna alle tijd van een audioblok kost, klinken er minder pijpen tegelijk, eerst de uitklanken, zodat het geluid niet hapert. De limiet gaat weer omhoog als de computer bijkomt. De statusbalk toont hem zolang hij verlaagd is."
+"limit %1, %2 held in time" = "limiet %1, %2 op tijd"

@@ -3688,6 +3688,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
   for (const auto& line : eqPresets_.toLines()) text << juce::String::fromUTF8(line.c_str()) << "\n";
   if (polyphony_ > 0) text << "polyphony " << polyphony_ << "\n";
+  if (autoVoicesOn_.load()) text << "autovoicelimit 1\n";
   if (runningOrgan_.getFullPathName().isNotEmpty())
     text << "running " << runningOrgan_.getFullPathName() << "\n";
   if (language_.isNotEmpty()) text << "language " << language_ << "\n";
@@ -3909,6 +3910,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       memoryLimitMB_ = std::max(0, val.getIntValue());
     } else if (key == "polyphony") {
       polyphony_ = std::max(0, val.getIntValue());
+    } else if (key == "autovoicelimit") {
+      autoVoicesOn_.store(val.getIntValue() != 0);
     } else if (key == "running") {
       // Still here at the first read of a session: the last one did not exit
       // cleanly. Every later read finds this session's own entry, which says
@@ -4558,6 +4561,7 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
       buildVoicePool(getBlockSize());
     }
     voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
+    playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
   }
   writeGlobalFile();
 }
@@ -6818,6 +6822,8 @@ bool MasterpieceProcessor::resetControlPedalRange(Id controlId) {
 
 void MasterpieceProcessor::resetCounters() {
   highestVoices_.store(0, std::memory_order_relaxed);
+  voicesInTime_.store(0, std::memory_order_relaxed);
+  autoVoicesReset_.store(true, std::memory_order_relaxed);
   lateBlocks_.store(0, std::memory_order_relaxed);
 }
 
@@ -9482,6 +9488,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       const int permille = static_cast<int>(1000.0 * took / budget);
       p.audioBlocks_.fetch_add(1, std::memory_order_relaxed);
       if (permille >= 1000) p.lateBlocks_.fetch_add(1, std::memory_order_relaxed);
+      if (p.blockRendered_.exchange(false, std::memory_order_relaxed)) p.followBlockLoad(permille);
       int worst = p.worstBlockPermille_.load(std::memory_order_relaxed);
       while (permille > worst &&
              !p.worstBlockPermille_.compare_exchange_weak(worst, permille,
@@ -9796,6 +9803,21 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   soundingVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
   if (voices_.stats().activeVoices > highestVoices_.load(std::memory_order_relaxed))
     highestVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
+  // The engine rendered this block: its time says how the computer keeps up.
+  blockRendered_.store(true, std::memory_order_relaxed);
+}
+
+void MasterpieceProcessor::followBlockLoad(int permille) {
+  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) autoVoices_.reset();
+  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
+  const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  const int before = autoVoices_.cap();
+  const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
+  // Lowered, the engine's next notes take release tails first; lifted, the
+  // player's own limit again.
+  if (cap != before) voices_.setPolyphony(cap > 0 ? cap : player);
+  autoVoiceCap_.store(cap, std::memory_order_relaxed);
+  voicesInTime_.store(autoVoices_.safeVoices(), std::memory_order_relaxed);
 }
 
 // While no block renders: at a load, once the live levels know the organ.

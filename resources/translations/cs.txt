@@ -1198,3 +1198,6 @@ countries: cz
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Pár %1"
+"Lower the limit when the computer falls behind" = "Snížit limit, když počítač nestíhá"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Když hraní zabere téměř všechen čas, který trvá zvukový blok, zní najednou méně píšťal, nejdříve doznívání, aby se zvuk netrhal. Limit se vrací nahoru, jak počítač dohání. Stavový řádek ho ukazuje, dokud je snížen."
+"limit %1, %2 held in time" = "limit %1, %2 včas"
