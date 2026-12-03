@@ -1872,6 +1872,15 @@ public:
   // The metronome's tempo, beats and level, kept in the general settings when
   // its tab closes. Whether it ticks is not kept: it starts silent.
   void rememberMetronome() { writeGlobalFile(); }
+  // The output pair the click goes to (#1415), 0 the main pair: a click only
+  // the player hears, in headphones on another pair. A pair the device does
+  // not have plays on the main pair. Kept in the general settings.
+  int metronomePair() const { return metronomePair_.load(std::memory_order_relaxed); }
+  void setMetronomePair(int pair) { metronomePair_.store(pair < 0 ? 0 : pair, std::memory_order_relaxed); }
+  // Where the metronome window was last put, kept with the general
+  // settings; w 0 means never placed. Message thread only.
+  const WindowPlace& metronomeWindowPlace() const { return metronomeWindow_; }
+  void setMetronomeWindowPlace(const WindowPlace& place) { metronomeWindow_ = place; }
   MidiRecorder& recorder() { return recorder_; }
   // The score panel's playing, merged in where the recorder's is.
   ScorePlayer& scorePlayer() { return scorePlayer_; }
@@ -3259,6 +3268,8 @@ private:
   MidiMap midiMap_;
   SplitKeyboardHost split_{midiMap_};
   Metronome metronome_;
+  std::atomic<int> metronomePair_{0};
+  WindowPlace metronomeWindow_;
   // The peak limiter on the final output. Off until the player turns it on;
   // while it is off the audio thread does not call it at all.
   OutputLimiter limiter_;

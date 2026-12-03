@@ -1752,10 +1752,23 @@ void ReverbPanel::resized() {
 
 MetronomePanel::MetronomePanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(enabled_);
-  enabled_.setToggleState(proc_.metronome().enabled(), juce::dontSendNotification);
+  enabled_.setClickingTogglesState(true);
+  enabled_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2e7d32));
+  showRunning(proc_.metronome().enabled());
   enabled_.onClick = [this] {
     proc_.metronome().setEnabled(enabled_.getToggleState());
+    showRunning(enabled_.getToggleState());
   };
+  for (auto [b, step] : {std::pair{&minus5_, -5}, {&minus1_, -1}, {&plus1_, 1}, {&plus5_, 5}}) {
+    addAndMakeVisible(*b);
+    b->onClick = [this, step = step] {
+      tempo_.setValue(tempo_.getValue() + step, juce::sendNotificationSync);
+    };
+  }
+  minus5_.setTooltip(TRANS("5 beats a minute slower"));
+  minus1_.setTooltip(TRANS("1 beat a minute slower"));
+  plus1_.setTooltip(TRANS("1 beat a minute faster"));
+  plus5_.setTooltip(TRANS("5 beats a minute faster"));
 
   addAndMakeVisible(tempoLabel_);
   styleLabel(tempoLabel_, TRANS("Tempo"));
@@ -1797,9 +1810,36 @@ MetronomePanel::MetronomePanel(MasterpieceProcessor& p) : proc_(p) {
       proc_.metronome().setSound(static_cast<Metronome::Sound>(sound_.getSelectedId() - 1));
   };
 
+  // The pair the click goes to (#1415): headphones on another pair hear it,
+  // and the speakers on the main pair do not.
+  addAndMakeVisible(outputLabel_);
+  styleLabel(outputLabel_, TRANS("Output"));
+  addAndMakeVisible(output_);
+  output_.addItem(TRANS("Main"), 1);
+  const int outs = proc_.getTotalNumOutputChannels();
+  for (int pair = 1; 2 * pair + 1 < outs; ++pair)
+    output_.addItem(TRANS("Outputs %1-%2").replace("%1", juce::String(2 * pair + 1)).replace("%2", juce::String(2 * pair + 2)),
+                    pair + 1);
+  if (proc_.metronomePair() > 0 && output_.indexOfItemId(proc_.metronomePair() + 1) < 0)
+    output_.addItem(TRANS("Outputs %1-%2").replace("%1", juce::String(2 * proc_.metronomePair() + 1))
+                        .replace("%2", juce::String(2 * proc_.metronomePair() + 2)),
+                    proc_.metronomePair() + 1);
+  output_.setSelectedId(proc_.metronomePair() + 1, juce::dontSendNotification);
+  output_.setTooltip(TRANS("The pair the click plays on. Headphones on another pair let the player hear it "
+                           "while the organ plays on the speakers. A pair the device does not have plays on "
+                           "the main pair."));
+  output_.onChange = [this] {
+    if (output_.getSelectedId() > 0) proc_.setMetronomePair(output_.getSelectedId() - 1);
+  };
+
   addAndMakeVisible(beat_);
   styleLabel(beat_, "");
   startTimerHz(12);
+}
+
+void MetronomePanel::showRunning(bool on) {
+  enabled_.setToggleState(on, juce::dontSendNotification);
+  enabled_.setButtonText(on ? TRANS("Stop") : TRANS("Start"));
 }
 
 MetronomePanel::~MetronomePanel() {
@@ -1813,7 +1853,7 @@ void MetronomePanel::timerCallback() {
   // The metronome can be changed elsewhere while this is on show: over MIDI,
   // or in the Metronome window and the Settings tab, which are two panels.
   auto& m = proc_.metronome();
-  if (enabled_.getToggleState() != m.enabled()) enabled_.setToggleState(m.enabled(), juce::dontSendNotification);
+  if (enabled_.getToggleState() != m.enabled()) showRunning(m.enabled());
   if (!tempo_.isMouseButtonDown() && tempo_.getValue() != m.tempo())
     tempo_.setValue(m.tempo(), juce::dontSendNotification);
   if (!beats_.isMouseButtonDown() && static_cast<int>(beats_.getValue()) != m.beatsPerBar())
@@ -1828,12 +1868,16 @@ void MetronomePanel::timerCallback() {
 
 void MetronomePanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  enabled_.setBounds(r.removeFromTop(kRow));
+  enabled_.setBounds(r.removeFromTop(2 * kRow).withWidth(juce::jmin(r.getWidth(), 440)));
   r.removeFromTop(kGap);
   auto row = [&r]() { auto x = r.removeFromTop(kRow); r.removeFromTop(4); return x; };
   auto a = row();
   tempoLabel_.setBounds(a.removeFromLeft(120));
   tempo_.setBounds(a.removeFromLeft(320));
+  // The steps under the slider, each as wide as a finger.
+  auto steps = row().withTrimmedLeft(120).withWidth(320);
+  const int w = steps.getWidth() / 4;
+  for (auto* b : {&minus5_, &minus1_, &plus1_, &plus5_}) b->setBounds(steps.removeFromLeft(w).reduced(2, 0));
   auto b = row();
   beatsLabel_.setBounds(b.removeFromLeft(120));
   beats_.setBounds(b.removeFromLeft(320));
@@ -1843,6 +1887,9 @@ void MetronomePanel::resized() {
   auto d = row();
   soundLabel_.setBounds(d.removeFromLeft(120));
   sound_.setBounds(d.removeFromLeft(320));
+  auto e = row();
+  outputLabel_.setBounds(e.removeFromLeft(120));
+  output_.setBounds(e.removeFromLeft(320));
   beat_.setBounds(row());
 }
 

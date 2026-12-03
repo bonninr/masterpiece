@@ -346,8 +346,13 @@ private:
   void timerCallback() override;
 
   MasterpieceProcessor& proc_;
-  juce::ToggleButton enabled_{TRANS("Metronome")};
-  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_;
+  // Start and stop, large enough for a quick tap (#1415).
+  juce::TextButton enabled_;
+  // The tempo a step at a time, beside its slider.
+  juce::TextButton minus5_{"-5"}, minus1_{"-1"}, plus1_{"+1"}, plus5_{"+5"};
+  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_, outputLabel_;
+  juce::ComboBox output_;
+  void showRunning(bool on);
   juce::Slider tempo_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider beats_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
