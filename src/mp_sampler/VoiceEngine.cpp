@@ -1127,7 +1127,8 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
     if (chosen >= 0 && v.layer != nullptr) {
       const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
       relSampleId = r.sample.sampleId;
-      xfadeMs = r.releaseCrossfadeMs;
+      // At least the player's minimum (#1411).
+      xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
       if (provider_) relBuf = provider_(relSampleId);
       // Held coded, with no windows to read it through: as if not resident.
       if (relBuf != nullptr && relBuf->coded != nullptr && windows_.empty()) relBuf = nullptr;
@@ -1170,6 +1171,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
       v.xfadeOldLoopEnd = oldLoopEnd;
       v.xfadeOldLoopFade = v.loopFade;
       v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
+      v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_);
       v.relXfadeLeft = v.relXfadeLength;
       // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
       // crossfade swaps instantly, as authored.
@@ -1940,8 +1942,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           float attackLevels[kXfadeChunk];
           for (int k = 0; k < n; ++k) {
             const float t = 1.0f - static_cast<float>(left - k) / length;
-            tailLevels[k] = (level * t) * storeScale;
-            attackLevels[k] = level * oldScale * (1.0f - t);
+            float in, gone;
+            releaseXfadeGains(v.relXfadeCurve, t, in, gone);
+            tailLevels[k] = (level * in) * storeScale;
+            attackLevels[k] = level * oldScale * gone;
             tailSteps[k] = windRatio;
             attackSteps[k] = oldRatio;
           }
@@ -1950,7 +1954,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       attackSteps, attackLevels, out, numChannels, i, n, oldBase);
-          v.releaseGain = 1.0f - static_cast<float>(left - (n - 1)) / length;
+          {
+            float in, gone;
+            releaseXfadeGains(v.relXfadeCurve, 1.0f - static_cast<float>(left - (n - 1)) / length, in, gone);
+            v.releaseGain = in;
+          }
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2015,15 +2023,21 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           float attackLevels[kXfadeChunk];
           for (int k = 0; k < n; ++k) {
             const float t = 1.0f - static_cast<float>(left - k) / length;
-            tailLevels[k] = (levels[k] * t) * storeScale;
-            attackLevels[k] = levels[k] * oldScale * (1.0f - t);
+            float in, gone;
+            releaseXfadeGains(v.relXfadeCurve, t, in, gone);
+            tailLevels[k] = (levels[k] * in) * storeScale;
+            attackLevels[k] = levels[k] * oldScale * gone;
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
                                              tailLevels, out, numChannels, i, n, fbase);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       oldRatios, attackLevels, out, numChannels, i, n, oldBase);
-          v.releaseGain = 1.0f - static_cast<float>(left - (n - 1)) / length;
+          {
+            float in, gone;
+            releaseXfadeGains(v.relXfadeCurve, 1.0f - static_cast<float>(left - (n - 1)) / length, in, gone);
+            v.releaseGain = in;
+          }
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           tremPhase = phase;
@@ -2428,8 +2442,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const float t =
               1.0f - static_cast<float>(v.relXfadeLeft) /
                          static_cast<float>(v.relXfadeLength);
-          v.releaseGain = t;
-          xfadeOld = 1.0f - t;
+          float in, gone;
+          releaseXfadeGains(v.relXfadeCurve, t, in, gone);
+          v.releaseGain = in;
+          xfadeOld = gone;
         } else {
           v.releaseGain = 1.0f;
           v.xfadeBuf = nullptr;

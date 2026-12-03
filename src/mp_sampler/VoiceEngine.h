@@ -344,6 +344,7 @@ struct Voice {
   int64_t xfadeOldLoopFade = 0;
   int relXfadeLeft = 0;
   int relXfadeLength = 0;
+  uint8_t relXfadeCurve = 0;  // ReleaseCurve, chosen at the note-off
 
   uint64_t startedAtBlock = 0; // for stealing (oldest first)
   // The block its note-off came in. Releasing voices are stolen by this, the
@@ -609,6 +610,37 @@ public:
   // note costs. Read at each block from sixteen of the frames the voice is
   // about to play.
   void setReleaseCutoff(float level) { releaseCutoff_ = level > 0.0f ? level : 0.0f; }
+  // The crossfade from the held sound into its release (#1411): at least
+  // `minMs` whatever the organ gives, and its curve. 0 and Linear: as the
+  // organ has it.
+  enum class ReleaseCurve : uint8_t { Linear, EqualPower, Exponential };
+  void setReleaseCrossfade(float minMs, ReleaseCurve curve) {
+    releaseXfadeMinMs_ = minMs > 0.0f ? minMs : 0.0f;
+    releaseCurve_ = curve;
+  }
+  // The release's gain coming in and the held sound's going out, `t` from 0
+  // to 1 across the crossfade.
+  static void releaseXfadeGains(uint8_t curve, float t, float& in, float& out) {
+    switch (static_cast<ReleaseCurve>(curve)) {
+      case ReleaseCurve::EqualPower:
+        in = std::sin(t * 1.5707963f);
+        out = std::cos(t * 1.5707963f);
+        return;
+      case ReleaseCurve::Exponential: {
+        // The held sound dies away as a pipe's sound does, 43 dB down by the
+        // end; the release takes what it leaves.
+        constexpr float kEnd = 0.006737947f;  // e^-5
+        out = (std::exp(-5.0f * t) - kEnd) / (1.0f - kEnd);
+        in = 1.0f - out;
+        return;
+      }
+      case ReleaseCurve::Linear:
+      default:
+        in = t;
+        out = 1.0f - t;
+        return;
+    }
+  }
 
   void setSimd(bool on) {
     simdWanted_ = on;
@@ -1090,6 +1122,8 @@ private:
   size_t scanEnd_ = 0;
   int meterSlice_ = 0, meterSlices_ = 0;
   float releaseCutoff_ = 0.0f;
+  float releaseXfadeMinMs_ = 0.0f;
+  ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;
   int polyphony_ = 0;
   // The voices to take when there is no free slot, in the order to take
   // them, made once a block: stage 1 is the voices dying away, 2 the rest.

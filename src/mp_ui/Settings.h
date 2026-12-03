@@ -209,6 +209,8 @@ private:
   juce::ComboBox releaseCutoff_;
   juce::Label releaseShortLabel_;
   juce::ComboBox releaseShort_;
+  juce::Label releaseXfadeLabel_, releaseCurveLabel_;
+  juce::ComboBox releaseXfade_, releaseCurve_;
   void showReleaseLength(int ms);
   // How many notes of a rank are loaded.
   juce::Label sparseLabel_;
