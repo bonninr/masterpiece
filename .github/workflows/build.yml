@@ -67,7 +67,7 @@ on:
 # and built again with the profile. A push to dev waits a while first (see
 # targets), so of several merges made together only the last is built.
 env:
-  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.
 # A label run has a group of its own, so labelling a pull request does not
@@ -100,7 +100,7 @@ jobs:
       # merge is built, profile-guided, and published.
       - name: Wait for the rest of a series of merges
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        run: sleep 900
+        run: sleep 60
 
       - id: lists
         env:
@@ -770,7 +770,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
+    timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 180 || 90 }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
