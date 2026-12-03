@@ -16,7 +16,7 @@ namespace {
 
 class OutputLimitsTest final : public mp::test::Test {
 public:
-  OutputLimitsTest() : Test("unit.mixer.output-limits", Category::Unit) {}
+  OutputLimitsTest() : Test("unit.mixer.output-limits", mp::test::Category::Unit) {}
   void run() override {
     MP_CHECK(mp::OutputLimiter::kMaxPairs == mp::kMaxOutputPairs, "the limiter: every pair");
     MP_CHECK(mp::OutputCompressor::kMaxPairs == mp::kMaxOutputPairs, "the compressor: every pair");
