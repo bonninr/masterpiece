@@ -716,6 +716,12 @@ void MasterpieceProcessor::refreshSends() {
 }
 
 void MasterpieceProcessor::sizeSendTaps() {
+  // The outputs that play into others keep playing into them under another
+  // output's solo (#1368).
+  uint64_t sources = 0;
+  for (size_t i = 0; i < busSends_.size() && i < static_cast<size_t>(LiveLevels::kMaxPairs); ++i)
+    if (busSends_[i] != 0) sources |= uint64_t{1} << i;
+  liveLevels_.setSendSources(sources);
   sendTap_.resize(busSends_.size());
   for (size_t i = 0; i < busSends_.size(); ++i)
     if (busSends_[i] != 0)
@@ -1598,6 +1604,12 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
         if (tap.getNumSamples() >= numFrames)
           for (int ch = 0; ch < juce::jmin(dest.getNumChannels(), tap.getNumChannels()); ++ch)
             tap.copyFrom(ch, 0, dest, ch, 0, numFrames);
+        // Silent on its own output under another's solo, after its sends.
+        const size_t k = static_cast<size_t>(juce::jlimit(0, LiveLevels::kMaxPairs - 1, i));
+        const float solo = liveLevels_.pairSoloGain(i);
+        if (solo != 1.0f || soloWas_[k] != 1.0f)
+          for (int ch = 0; ch < dest.getNumChannels(); ++ch) dest.applyGainRamp(ch, 0, numFrames, soloWas_[k], solo);
+        soloWas_[k] = solo;
       }
       // The output's own EQ (#1188): its speaker's correction, after what it
       // sends to the others, which have their own; before its meter, which
