@@ -8,7 +8,7 @@ namespace {
 
 class CopyRankVoicingTest final : public mp::test::Test {
 public:
-  CopyRankVoicingTest() : Test("unit.voicing.copy-rank", mp::test::Category::Unit) {}
+  CopyRankVoicingTest() : Test("unit.voicing.copy-rank", mp::test::Category::Functional) {}
   void run() override {
     mp::VoicingSet set;
     mp::PipeVoicing rank;
