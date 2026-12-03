@@ -320,7 +320,8 @@ struct TopBandLayout {
 int textButtonTextWidth(juce::TextButton& b);
 
 // Takes the band's row, or two rows on a narrow window, from the top of
-// `area`. `menuText`: the menu names' widths, in the order of `menus`.
+// `area`. `menuText`: the menu names' widths, in the order of `menus`; below
+// 0, the menu is in the Mac's own menu bar and takes no room.
 TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile);
 
 // The width a page tab gives the icon that opens the page in a window of its
@@ -420,7 +421,14 @@ public:
     fullScreenBand_ = on;
     resized();
   }
-  juce::Rectangle<int> fileMenuBoundsForTest() const { return fileMenu_.getBounds(); }
+  juce::Rectangle<int> fileMenuBoundsForTest() const {
+    return menuBar_ != nullptr ? menuBar_->getBounds() : fileMenu_.getBounds();
+  }
+  juce::MenuBarModel* menuBarForTest() { return menuModel_.get(); }
+  juce::Rectangle<int> menuBarBoundsForTest() const {
+    return menuBar_ != nullptr ? menuBar_->getBounds() : juce::Rectangle<int>();
+  }
+  bool menuButtonsShownForTest() const { return fileMenu_.isVisible(); }
   bool exitFullScreenShownForTest() const { return exitFullScreen_.isVisible(); }
   bool pressKeyForTest(const juce::KeyPress& key) { return keyPressed(key, this); }
   // For tests: the organ's panels read again, as a load does, and a
@@ -579,16 +587,28 @@ private:
   juce::TextButton settingsButton_{TRANS("Settings")};
   juce::TextButton windowMenu_{TRANS("Window")};
   juce::TextButton helpMenu_{TRANS("Help")};
-  void showFileMenu();
-  void showOrganMenu();
-  void showViewMenu();
-  void showWindowMenu();
-  void showHelpMenu();
+  // Each menu built with what its choices do: shown under its button on a
+  // phone or tablet, in the menu bar on a computer (#1397).
+  struct MenuChoice {
+    juce::PopupMenu menu;
+    std::function<void(int)> act;
+  };
+  MenuChoice fileMenu();
+  MenuChoice organMenu();
+  MenuChoice viewMenu();
+  MenuChoice windowMenu();
+  MenuChoice settingsMenu();
+  MenuChoice helpMenu();
+  MenuChoice topMenu(size_t index);
+  void showTopMenu(size_t index);
+  class TopMenus;
+  std::unique_ptr<juce::MenuBarModel> menuModel_;
+  std::unique_ptr<juce::MenuBarComponent> menuBar_;
+  bool macMenuBar_ = false;
   void checkForUpdatesNow();
   void showAbout();
   // Size the window so the console's page fills it, with no margin.
   void fitWindowToPage();
-  void showSettingsMenu();
   void toggleKeyboard();
   void toggleSwell();
   // The plain stop list, for a player who cannot see the console: every stop
