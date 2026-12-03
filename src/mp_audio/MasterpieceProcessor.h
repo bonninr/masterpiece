@@ -3380,6 +3380,13 @@ private:
     a.fill(1.0f);
     return a;
   }();
+  // What a solo left of an output that plays into others, on its own
+  // output, last block (#1368).
+  std::array<float, LiveLevels::kMaxPairs> soloWas_ = [] {
+    std::array<float, LiveLevels::kMaxPairs> a{};
+    a.fill(1.0f);
+    return a;
+  }();
   void refreshSends();
   void sizeSendTaps();
   // Adds a rendered bus to its channels and to its copies' channels.
