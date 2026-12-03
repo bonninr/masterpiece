@@ -14,6 +14,7 @@
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "../mp_control/GrandOrgueMidi.h"
+#include "../mp_core/Perspectives.h"
 #include "Ui.h"
 #include "UpdateCheck.h"
 #include "Mobile.h"
@@ -4063,12 +4064,27 @@ void VoicingPanel::resized() {
 
 // ----------------------------------------------------------------- mixer
 
+juce::String outputTickText(const MixerConfig& mixer, int busId) {
+  for (const auto& b : mixer.buses)
+    if (b.id.value == busId && !b.name.empty())
+      return juce::String(busId) + " " + juce::String::charToString(0x00B7) + " " +
+             juce::String::fromUTF8(b.name.c_str());
+  return juce::String(busId);
+}
+
 namespace {
 // An output as the player names it, or by its number.
 juce::String outputName(const MixerConfig& mixer, int busId) {
   for (const auto& b : mixer.buses)
     if (b.id.value == busId && !b.name.empty()) return juce::String::fromUTF8(b.name.c_str());
   return TRANS("Output %1").replace("%1", juce::String(busId));
+}
+
+// A speaker group as the player names it, or by its number (#1363).
+juce::String groupName(const MixerConfig& mixer, int groupId, bool compact = false) {
+  for (const auto& g : mixer.groups)
+    if (g.groupId == groupId && !g.name.empty()) return juce::String::fromUTF8(g.name.c_str());
+  return (compact ? TRANS("Group %1") : TRANS("Speaker group %1")).replace("%1", juce::String(groupId));
 }
 
 // The live divisions with pipes: a strip on the mixer and a row in Division
@@ -4616,14 +4632,16 @@ public:
     for (auto& g : groups_) {
       auto line = juce::Rectangle<int>(0, y, w, kRow);
       g.name->setBounds(line.removeFromLeft(130));
+      g.title->setBounds(line.removeFromLeft(200).reduced(0, 1));
+      line.removeFromLeft(kGap);
       g.method->setBounds(line.removeFromLeft(180).reduced(0, 1));
       line.removeFromLeft(kGap);
       g.remove->setBounds(line.removeFromLeft(90).reduced(0, 1));
       y += kRow + 2;
       for (size_t i = 0; i < g.pairs.size(); ++i) {
-        const int col = static_cast<int>(i) % kPerLine;
+        const int col = static_cast<int>(i) % perLine();
         if (i > 0 && col == 0) y += kRow;
-        g.pairs[i]->setBounds(col * kTick, y, kTick, kRow);
+        g.pairs[i]->setBounds(col * tick(), y, tick(), kRow);
       }
       y += kRow + kGap + 6;
     }
@@ -4634,16 +4652,27 @@ public:
 private:
   static constexpr int kPerLine = 12;
   static constexpr int kTick = 46;
+  // A group's first line: number, name, method and Remove, with the gaps.
+  static constexpr int kHeadLine = 130 + 200 + kGap + 180 + kGap + 90;
+  // With names, four to a line, each as wide as three numbers (#1364).
+  bool named() const {
+    for (const auto& b : proc_.mixer().buses)
+      if (!b.name.empty()) return true;
+    return false;
+  }
+  int perLine() const { return named() ? kPerLine / 3 : kPerLine; }
+  int tick() const { return named() ? kTick * 3 : kTick; }
   struct Group {
     int id = 0;
     std::unique_ptr<juce::Label> name;
+    std::unique_ptr<juce::TextEditor> title;
     std::unique_ptr<juce::ComboBox> method;
     std::unique_ptr<juce::TextButton> remove;
     std::vector<std::unique_ptr<juce::ToggleButton>> pairs;
   };
 
   int pairCount() const { return juce::jmax(1, static_cast<int>(proc_.mixer().buses.size())); }
-  int linesPerGroup() const { return 1 + (pairCount() + kPerLine - 1) / kPerLine; }
+  int linesPerGroup() const { return 1 + (pairCount() + perLine() - 1) / perLine(); }
   int holderHeight() const {
     return static_cast<int>(groups_.size()) * (linesPerGroup() * kRow + kGap + 8);
   }
@@ -4671,6 +4700,17 @@ private:
       g.method->onChange = [this] { apply(); };
       g.remove = std::make_unique<juce::TextButton>(TRANS("Remove"));
       const int id = bg.groupId;
+      g.title = std::make_unique<juce::TextEditor>();
+      g.title->setText(juce::String::fromUTF8(bg.name.c_str()), false);
+      g.title->setTextToShowWhenEmpty(TRANS("Name, for example: Swell box"), juce::Colours::grey);
+      g.title->setTooltip(TRANS("The group's name, in every list of where ranks play"));
+      auto* title = g.title.get();
+      auto rename = [this, id, title] {
+        proc_.setSpeakerGroupName(id, title->getText().trim().toStdString());
+        if (onChanged) onChanged();
+      };
+      g.title->onReturnKey = rename;
+      g.title->onFocusLost = rename;
       g.remove->onClick = [this, id] {
         auto groups = proc_.mixer().groups;
         groups.erase(std::remove_if(groups.begin(), groups.end(), [id](const BusGroup& x) { return x.groupId == id; }),
@@ -4685,7 +4725,7 @@ private:
         });
       };
       for (int p = 1; p <= pairCount(); ++p) {
-        auto t = std::make_unique<juce::ToggleButton>(juce::String(p));
+        auto t = std::make_unique<juce::ToggleButton>(outputTickText(proc_.mixer(), p));
         t->setTooltip(outputName(proc_.mixer(), p));
         t->setToggleState(std::find(bg.members.begin(), bg.members.end(), BusId{p}) != bg.members.end(),
                           juce::dontSendNotification);
@@ -4693,13 +4733,15 @@ private:
         holder_.addAndMakeVisible(*t);
         g.pairs.push_back(std::move(t));
       }
-      for (juce::Component* c : {static_cast<juce::Component*>(g.name.get()), static_cast<juce::Component*>(g.method.get()),
-                                 static_cast<juce::Component*>(g.remove.get())})
+      for (juce::Component* c : {static_cast<juce::Component*>(g.name.get()), static_cast<juce::Component*>(g.title.get()),
+                                 static_cast<juce::Component*>(g.method.get()), static_cast<juce::Component*>(g.remove.get())})
         holder_.addAndMakeVisible(*c);
       groups_.push_back(std::move(g));
     }
     const int rows = juce::jmin(kPanelRowsMax, juce::jmax(kRow, holderHeight()));
-    setSize(kPerLine * kTick + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
+    // As wide as the ticks or the first line, whichever is wider: the name
+    // field must not push Remove out of sight.
+    setSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
     resized();
   }
 
@@ -4708,6 +4750,8 @@ private:
     for (const auto& g : groups_) {
       BusGroup bg;
       bg.groupId = g.id;
+      for (const auto& old : proc_.mixer().groups)
+        if (old.groupId == g.id) bg.name = old.name;
       const int m = g.method->getSelectedId();
       bg.algorithm = m == 2   ? AllocationAlgorithm::StaticChromatic
                      : m == 4 ? AllocationAlgorithm::StaticByRank
@@ -4748,7 +4792,7 @@ constexpr int kDestDefault = 900;
 constexpr int kDestGroup = 1000;
 
 juce::String destinationName(const MixerConfig& mixer, const std::variant<BusId, int>& dest) {
-  if (const int* g = std::get_if<int>(&dest)) return TRANS("Speaker group %1").replace("%1", juce::String(*g));
+  if (const int* g = std::get_if<int>(&dest)) return groupName(mixer, *g);
   return outputName(mixer, std::get<BusId>(dest).value);
 }
 
@@ -4764,8 +4808,7 @@ void fillDestinationBox(juce::ComboBox& box, const MixerConfig& mixer, bool with
   if (mixer.groups.empty()) return;
   box.addSectionHeading(TRANS("Speaker groups"));
   for (const auto& g : mixer.groups)
-    box.addItem((compact ? TRANS("Group %1") : TRANS("Speaker group %1")).replace("%1", juce::String(g.groupId)),
-                kDestGroup + g.groupId);
+    box.addItem(groupName(mixer, g.groupId, compact), kDestGroup + g.groupId);
 }
 
 int destinationItemOf(const std::variant<BusId, int>& dest) {
@@ -5088,10 +5131,12 @@ public:
       const auto& d = model.divisions.at(id);
       divisionName[proc_.liveDivisionIndexOf(id)] = d.name.empty() ? juce::String(static_cast<int>(id)) : juce::String(d.name);
     }
+    const auto perspectiveOfRank = perspectiveByRank(model);
     for (const auto& [id, rank] : model.ranks) {
       Row row;
       row.rankId = id;
       row.division = proc_.liveDivisionOfRank(proc_.liveRankIndexOf(id));
+      if (const auto p = perspectiveOfRank.find(id); p != perspectiveOfRank.end()) row.perspective = p->second;
       row.tick = std::make_unique<juce::ToggleButton>(rankTitle(model, id));
       row.tick->setTooltip(TRANS("Rank %1").replace("%1", juce::String(static_cast<int>(id))));
       row.divisionLabel = std::make_unique<juce::Label>();
@@ -5114,9 +5159,26 @@ public:
 
     addAndMakeVisible(division_);
     division_.addItem(TRANS("Every division"), 1);
-    for (const auto& [index, name] : divisionName)
-      if (std::any_of(rows_.begin(), rows_.end(), [i = index](const Row& r) { return r.division == i; }))
-        division_.addItem(name, kDivisionItem + index);
+    // A perspective in every division, and in each one (#1341): a surround
+    // organ's rear in the Swell goes to its speakers in one move.
+    std::set<std::string> perspectives;
+    for (const auto& row : rows_)
+      if (!row.perspective.empty()) perspectives.insert(row.perspective);
+    const auto addCombination = [this](int division, const std::string& perspective, const juce::String& text) {
+      if (!std::any_of(rows_.begin(), rows_.end(), [&](const Row& r) {
+            return r.perspective == perspective && (division < 0 || r.division == division);
+          }))
+        return;
+      combinations_.emplace_back(division, perspective);
+      division_.addItem(text, kCombinationItem + static_cast<int>(combinations_.size()) - 1);
+    };
+    for (const auto& p : perspectives)
+      addCombination(-1, p, TRANS("Every division") + ", " + juce::String::fromUTF8(p.c_str()));
+    for (const auto& [index, name] : divisionName) {
+      if (!std::any_of(rows_.begin(), rows_.end(), [i = index](const Row& r) { return r.division == i; })) continue;
+      division_.addItem(name, kDivisionItem + index);
+      for (const auto& p : perspectives) addCombination(index, p, name + ", " + juce::String::fromUTF8(p.c_str()));
+    }
     division_.setSelectedId(1, juce::dontSendNotification);
     division_.onChange = [this] { resized(); };
     addAndMakeVisible(filter_);
@@ -5192,17 +5254,26 @@ public:
 
 private:
   static constexpr int kDivisionItem = 100;
+  // A division and a perspective, or every division (-1) and a perspective.
+  static constexpr int kCombinationItem = 100000;
+  std::vector<std::pair<int, std::string>> combinations_;
   static constexpr int kNewMix = 1, kNoMix = 2, kMixItem = 100;
   struct Row {
     Id rankId = 0;
     int division = -1;
+    std::string perspective;  // empty when the organ has none
     std::unique_ptr<juce::ToggleButton> tick;
     std::unique_ptr<juce::Label> divisionLabel, dest;
   };
 
   bool shown(const Row& row) const {
     const int d = division_.getSelectedId();
-    if (d >= kDivisionItem && row.division != d - kDivisionItem) return false;
+    if (d >= kCombinationItem) {
+      const auto& [division, perspective] = combinations_[static_cast<size_t>(d - kCombinationItem)];
+      if (row.perspective != perspective || (division >= 0 && row.division != division)) return false;
+    } else if (d >= kDivisionItem && row.division != d - kDivisionItem) {
+      return false;
+    }
     const auto text = filter_.getText().trim();
     return text.isEmpty() || row.tick->getButtonText().containsIgnoreCase(text) ||
            row.divisionLabel->getText().containsIgnoreCase(text);
@@ -6589,10 +6660,11 @@ void RemotePanel::timerCallback() {
 }
 
 void RemotePanel::resized() {
-  // Simple mode keeps the web console in the browser; quitting from the
-  // network, MIDI and OSC are for Advanced (#634).
+  // Simple mode keeps the web console in the browser; MIDI and OSC are for
+  // Advanced (#634). Quitting and shutting down stay: Simple mode learns the
+  // console's power buttons, and their notice sends the player here (#1368).
   shownSimple_ = proc_.simpleMode();
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&power_, &local_, &sysex_, &osc_, &oscPort_,
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&local_, &sysex_, &osc_, &oscPort_,
                                                                      &oscPortLabel_})
     c->setVisible(!shownSimple_);
   auto r = getLocalBounds().reduced(16);
@@ -6600,8 +6672,8 @@ void RemotePanel::resized() {
   r.removeFromTop(6);
   enable_.setBounds(r.removeFromTop(28));
   write_.setBounds(r.removeFromTop(28));
+  power_.setBounds(r.removeFromTop(28));
   if (!shownSimple_) {
-    power_.setBounds(r.removeFromTop(28));
     local_.setBounds(r.removeFromTop(28));
     sysex_.setBounds(r.removeFromTop(28));
   }

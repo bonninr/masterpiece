@@ -92,8 +92,17 @@ public:
 
   void paint(juce::Graphics& g) override;
   void resized() override;
+  // A click on a section's heading folds it away or opens it again.
+  void mouseUp(const juce::MouseEvent& e) override;
+
+  // The sections a heading folds, one bit each, kept in the global file.
+  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4 };
 
 private:
+  bool folded(Fold f) const { return (proc_.combinationsFolded() & f) != 0; }
+  void toggleFold(Fold f);
+  // The heading's text with its arrow: open or folded.
+  void headingText(juce::Label& l, const juce::String& text, Fold f);
   void timerCallback() override;
   void refreshSets();
   void refreshState();
@@ -118,6 +127,7 @@ private:
   PistonButton stepNext_{">"};
   PistonButton stepFirst_{"|<"};
   PistonButton stepLast_{">|"};
+  PistonButton stepAgain_{TRANS("Again")};
   PistonButton stepBack10_{"-10"};
   // Frames 1 to 9 and 10 (the 0 key), in a row under the sequencer's own.
   std::array<std::unique_ptr<PistonButton>, 10> digits_;
@@ -143,6 +153,15 @@ private:
   juce::TextButton readyMade_{TRANS("Ready-made...")};
   std::vector<std::unique_ptr<PistonButton>> generals_;
 
+  // Reversible pistons (#1329): each draws its stops, and pushes them in at
+  // the next press. Shown ten to a line, none until the player asks.
+  juce::Label reversiblesLabel_;
+  juce::TextButton fewerReversibles_{"-"};
+  juce::TextButton moreReversibles_{"+"};
+  std::vector<std::unique_ptr<PistonButton>> reversibles_;
+  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + kReversiblesPerRow - 1) / kReversiblesPerRow; }
+  static constexpr int kReversiblesPerRow = 10;
+
   juce::Label divisionalsLabel_;
   juce::TextButton fewerDivisionals_{"-"};
   juce::TextButton moreDivisionals_{"+"};
@@ -161,7 +180,7 @@ private:
 
   // The player's crescendo (#1221), on an organ with none of its own.
   juce::Label crescendoLabel_;
-  juce::TextButton crescendoDown_{"<"}, crescendoUp_{">"};
+  PistonButton crescendoDown_{"<"}, crescendoUp_{">"};
   juce::Label crescendoStep_;
   juce::TextButton crescendoClear_{TRANS("Clear step")};
   juce::TextButton crescendoFill_{TRANS("Ready-made...")};

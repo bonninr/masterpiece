@@ -459,7 +459,10 @@ public:
       juce::Logger::writeToLog(powerOff ? "control API: shutting the computer down" : "control API: quitting");
       if (powerOff) {
 #if JUCE_WINDOWS
-        juce::ChildProcess().start("shutdown /s /t 10");
+        const auto shutdownExe =
+            juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("shutdown.exe");
+        if (!juce::ChildProcess().start(juce::StringArray{shutdownExe.getFullPathName(), "/s", "/t", "10"}, 0))
+          juce::Logger::writeToLog("control API: " + shutdownExe.getFullPathName() + " could not be started");
 #elif JUCE_MAC
         juce::ChildProcess().start(juce::StringArray{
             "/bin/sh", "-c", "(sleep 5; osascript -e 'tell application \"System Events\" to shut down') &"});

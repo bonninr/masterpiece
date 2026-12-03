@@ -333,6 +333,8 @@ private:
   std::vector<KeyItem> drawnKeys_;
   // The key the mouse is currently holding down, so it can be released on
   // mouse-up even if the pointer has wandered off it.
+  int clickTarget(Id keyboard) const;
+  void sendKey(int channel, int note, bool on);
   int heldKey_ = -1;
   int heldChannel_ = 1;
   // The control under the mouse for the duration of a drag. Its geometry is

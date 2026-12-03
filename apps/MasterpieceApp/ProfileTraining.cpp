@@ -4,6 +4,7 @@
 #include <iostream>
 #include <memory>
 
+#include "../../src/mp_audio/DataFolder.h"
 #include "../../src/mp_audio/MasterpieceProcessor.h"
 
 namespace mp::app {
@@ -144,6 +145,11 @@ double play(MasterpieceProcessor& proc) {
 int trainProfile() {
   const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-profile-training");
   const auto odf = writeOrgan(root);
+  // Settings go to a folder of the training's own: the player's
+  // settings.mpglobal is what tells a first run, and the training wrote it,
+  // so the setup wizard never came after a --train-profile.
+  const juce::File dataBefore = dataFolder();
+  setDataFolder(root.getChildFile("data"));
   int failures = 0;
   struct Pass {
     const char* name;
@@ -168,6 +174,7 @@ int trainProfile() {
     proc.releaseResources();
     proc.settingsFileFor(odf).deleteFile();
   }
+  setDataFolder(dataBefore);
   root.deleteRecursively();
   return failures == 0 ? 0 : 1;
 }

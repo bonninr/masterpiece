@@ -137,6 +137,9 @@ public:
   // The keyboard a staff plays at a moment of the playing: the last manual
   // change before it, or the score's own.
   Id keyboardForStaffAt(int staff, double ms) const;
+  // Manual changes the score writes as staff text, "Gt." or "Sw." (#1327),
+  // added as manual change marks where the player set none.
+  void addStaffTextManuals();
   bool muted(int staff) const { return muted_.count(staff) != 0; }
 
   // The score's own settings (#1012), saved into its file with the marks:

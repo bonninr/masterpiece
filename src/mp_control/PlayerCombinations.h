@@ -73,6 +73,9 @@ public:
   static constexpr int kMaxGenerals = 100;
   static constexpr int kMaxDivisionals = 20;
   static constexpr int kMaxFrames = 999;
+  // Reversible pistons (#1329): enough for a Launchpad's 80 pads and a
+  // console's toe studs.
+  static constexpr int kMaxReversibles = 100;
 
   // What the organ offers to register. `playerSwitch` maps an internal switch
   // to the one a player moves (identity when there is none).
@@ -216,6 +219,22 @@ public:
   // parts of the travel above it.
   static int crescendoStepOf(int value);
 
+  // Reversible pistons (#1329). One is set as a general is, to what is drawn:
+  // that is its scope. Pressed, it draws what of its scope is off; once all
+  // of its scope is on, it pushes in what it drew itself and leaves what the
+  // player drew. A scope of one element is a plain toggle. Nothing outside
+  // its scope ever moves.
+  bool captureReversible(int n, const Reader& isEngaged);
+  void fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out);
+  bool reversibleSet(int n) const;
+  void clearReversible(int n);
+  // Lit while all of its scope is on, as a toggle shows it is in.
+  bool reversibleLit(int n, const Reader& isEngaged) const;
+  // How many the window and the console show: none until the player asks,
+  // in tens as the generals.
+  int reversibleCount() const { return reversibleCount_; }
+  void setReversibleCount(int n);
+
   // --- persistence ------------------------------------------------------
   std::string toText() const;
   bool fromText(const std::string& text);
@@ -269,6 +288,10 @@ private:
   std::vector<Registration> crescendo_;  // by step, index 0 unused
   std::vector<char> crescendoDrew_;      // by element: drawn by the crescendo
   int crescendoStep_ = 0;
+  std::vector<Registration> reversibles_;  // by number, index 0 unused
+  // By number, then element: drawn by that reversible. Sized at reset.
+  std::vector<std::vector<char>> reversibleDrew_;
+  int reversibleCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index

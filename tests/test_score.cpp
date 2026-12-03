@@ -1519,6 +1519,31 @@ public:
 };
 static ScorePedalWithoutChannelTest g_scorePedalWithoutChannel;
 
+// The same console on screen: a drawn pedal key clicked plays the pedal,
+// although no channel reaches it, and lets go on release.
+class KeyWithoutChannelTest final : public mp::test::Test {
+public:
+  KeyWithoutChannelTest() : Test("functional.console.key-without-channel", Category::Functional) {}
+  void run() override {
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    proc.setKeyboardForChannel(1, 702);
+    MP_CHECK(proc.clickChannelForKeyboard(701) == 0, "no channel reaches the pedal");
+    proc.setStopEngaged(901, true);
+    runBlock(proc);
+    proc.pressKeyDirect(701, 48, true);
+    runBlock(proc);
+    MP_CHECK(proc.keyDownOnKeyboard(701, 48), "the clicked pedal key is down");
+    MP_CHECK(!proc.keyDownOnKeyboard(702, 48), "on the pedal only");
+    proc.pressKeyDirect(701, 48, false);
+    runBlock(proc);
+    MP_CHECK(!proc.keyDownOnKeyboard(701, 48), "and up on release");
+  }
+};
+static KeyWithoutChannelTest g_keyWithoutChannel;
+
 // Two voices sharing a note leave no key held (JPIL04, #1012): each note-off
 // ends the oldest note on its key, and every note has a length.
 class ScoreUnisonVoicesTest final : public mp::test::Test {

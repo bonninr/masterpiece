@@ -189,12 +189,20 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   // norm", and the knob standing for the node is the first one found: the
   // one players draw was left out of every capture and cancel (#258). Each
   // of them is the coupler.
+  //
+  // A knob holds its switch: it latches, and its wire engages and disengages
+  // with it (1/2). A reversible piston springs back and flips the switch at
+  // each press (3/7), and a helper ("__mirror of 8018", the second drawing of
+  // a knob, wired both ways) is the knob itself again. Taken as couplers, the
+  // player's crescendo "drew" Alessandria's II-I piston and so flipped II 8 I
+  // off, then took the mirror back and the coupler with it (#1356).
   std::unordered_map<Id, std::vector<Id>> knobsInto;
   for (const auto& l : model.switchLinkages) {
     if (l.sourceSwitchId == l.destSwitchId || !l.sourceWhenEngaged) continue;
+    if (l.engageAction != 1 || l.disengageAction != 2) continue;
     const auto it = model.switches.find(l.sourceSwitchId);
-    if (it != model.switches.end() && it->second.dispInstanceId != 0 && it->second.clickable)
-      knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
+    if (it == model.switches.end() || !it->second.latching || it->second.name.rfind("__", 0) == 0) continue;
+    if (it->second.dispInstanceId != 0 && it->second.clickable) knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
   }
 
   std::map<Id, Vote> couplers;
@@ -354,6 +362,8 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   frames_.assign(kMaxFrames + 1, blank);
   crescendo_.assign(kCrescendoSteps + 1, blank);
   crescendoDrew_.assign(elements_.size(), 0);
+  reversibles_.assign(kMaxReversibles + 1, blank);
+  reversibleDrew_.assign(kMaxReversibles + 1, std::vector<char>(elements_.size(), 0));
   divisionals_.assign(divisions_.size() * (kMaxDivisionals + 1), blank);
   litDivisional_.assign(divisions_.size(), 0);
   clearAll();
@@ -364,11 +374,13 @@ void PlayerCombinations::clearAll() {
   divisionalCount_ = kDefaultDivisionals;
   std::fill(crescendoDrew_.begin(), crescendoDrew_.end(), 0);
   crescendoStep_ = 0;
-  for (auto* bank : {&generals_, &frames_, &divisionals_, &crescendo_})
+  for (auto* bank : {&generals_, &frames_, &divisionals_, &crescendo_, &reversibles_})
     for (auto& r : *bank) {
       r.set = false;
       std::fill(r.drawn.begin(), r.drawn.end(), 0);
     }
+  for (auto& drew : reversibleDrew_) std::fill(drew.begin(), drew.end(), 0);
+  reversibleCount_ = 0;
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
@@ -525,6 +537,73 @@ void PlayerCombinations::divisionalCancel(Id divisionId,
   for (const auto& e : elements_)
     if (e.divisionId == divisionId && e.cancelState >= 0)
       out.push_back({e.kind, e.id, e.cancelState == 1});
+}
+
+bool PlayerCombinations::captureReversible(int n, const Reader& isEngaged) {
+  if (n < 1 || n > kMaxReversibles) return false;
+  captureInto(reversibles_[static_cast<size_t>(n)], 0, true, isEngaged);
+  // A new scope: nothing of it is the piston's yet.
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  std::fill(drew.begin(), drew.end(), 0);
+  return true;
+}
+
+void PlayerCombinations::fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out) {
+  if (n < 1 || n > kMaxReversibles || !isEngaged) return;
+  const Registration& r = reversibles_[static_cast<size_t>(n)];
+  if (!r.set) return;
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  size_t scope = 0;
+  bool allOn = true;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    ++scope;
+    if (!isEngaged(elements_[i])) allOn = false;
+  }
+  if (scope == 0) return;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    const Element& e = elements_[i];
+    if (!allOn) {
+      // Draw what is off, and remember it as the piston's.
+      if (!isEngaged(e)) {
+        out.push_back({e.kind, e.id, true});
+        drew[i] = 1;
+      }
+    } else if (scope == 1 || drew[i]) {
+      // All on: back go the piston's own, or the one element of a toggle.
+      out.push_back({e.kind, e.id, false});
+      drew[i] = 0;
+    }
+  }
+}
+
+bool PlayerCombinations::reversibleLit(int n, const Reader& isEngaged) const {
+  if (!reversibleSet(n) || !isEngaged) return false;
+  const Registration& r = reversibles_[static_cast<size_t>(n)];
+  bool any = false;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    if (!isEngaged(elements_[i])) return false;
+    any = true;
+  }
+  return any;
+}
+
+void PlayerCombinations::setReversibleCount(int n) { reversibleCount_ = std::clamp(n, 0, kMaxReversibles); }
+
+bool PlayerCombinations::reversibleSet(int n) const {
+  return n >= 1 && n <= kMaxReversibles && static_cast<size_t>(n) < reversibles_.size() &&
+         reversibles_[static_cast<size_t>(n)].set;
+}
+
+void PlayerCombinations::clearReversible(int n) {
+  if (n < 1 || n > kMaxReversibles) return;
+  Registration& r = reversibles_[static_cast<size_t>(n)];
+  r.set = false;
+  std::fill(r.drawn.begin(), r.drawn.end(), 0);
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  std::fill(drew.begin(), drew.end(), 0);
 }
 
 bool PlayerCombinations::generalSet(int n) const {
@@ -787,6 +866,13 @@ std::string PlayerCombinations::toText() const {
       out << "crescendo " << n;
       keys(crescendo_[static_cast<size_t>(n)]);
     }
+  // A line of its own: a file read by a build without reversibles keeps its counts.
+  if (reversibleCount_ != 0) out << "reversiblecount " << reversibleCount_ << '\n';
+  for (int n = 1; n <= kMaxReversibles; ++n)
+    if (reversibles_[static_cast<size_t>(n)].set) {
+      out << "reversible " << n;
+      keys(reversibles_[static_cast<size_t>(n)]);
+    }
   for (int n = 1; n <= kMaxGenerals; ++n)
     if (!generalName(n).empty()) out << "generalname " << n << ' ' << generalName(n) << '\n';
   for (const auto& [key, name] : divisionalNames_)
@@ -845,6 +931,14 @@ bool PlayerCombinations::fromText(const std::string& text) {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kCrescendoSteps) { ok = false; continue; }
       readKeys(ls, crescendo_[static_cast<size_t>(n)]);
+    } else if (what == "reversiblecount") {
+      int n = 0;
+      if (ls >> n) setReversibleCount(n);
+      else ok = false;
+    } else if (what == "reversible") {
+      int n = 0;
+      if (!(ls >> n) || n < 1 || n > kMaxReversibles) { ok = false; continue; }
+      readKeys(ls, reversibles_[static_cast<size_t>(n)]);
     } else if (what == "divisionalname") {
       long long div = 0;
       int n = 0;

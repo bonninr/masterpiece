@@ -2939,6 +2939,60 @@ public:
 };
 static PipeSoundsOnceTest g_pipeSoundsOnce;
 
+// A pipe on a sagging chest speaks darker, and brighter on a rise (#1322):
+// its upper harmonics follow the pressure as its level does.
+class WindBrightnessTest final : public mp::test::Test {
+public:
+  WindBrightnessTest() : Test("functional.voice.wind-brightness", Category::Functional) {}
+  void run() override {
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so brightness can be told apart from level.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.windIndex = 0;
+    // High against whole: the share of the sound above the fundamental.
+    const auto brightness = [](const std::vector<float>& v) {
+      double hi = 0.0, all = 0.0;
+      for (size_t i = 1; i < v.size(); ++i) {
+        const double d = static_cast<double>(v[i]) - v[i - 1];
+        hi += d * d;
+        all += static_cast<double>(v[i]) * v[i];
+      }
+      return all > 0.0 ? std::sqrt(hi / all) : 0.0;
+    };
+    const auto play = [&](float amp) {
+      mp::VoiceEngine::WindMod w;
+      w.ampMul = amp;
+      mp::VoiceEngine eng;
+      eng.prepare(48000.0, 256, 1);
+      eng.setSampleProvider(fx.provider());
+      eng.setWindMods(&w, 1);
+      eng.startVoice(st, 1);
+      std::vector<float> out(256);
+      float* o[1] = {out.data()};
+      for (int b = 0; b < 8; ++b) {
+        std::fill(out.begin(), out.end(), 0.0f);
+        eng.render(o, 1, 256);
+      }
+      return brightness(out);
+    };
+    const double steady = play(1.0f), sagged = play(0.9f), risen = play(1.1f);
+    MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
+                                         std::to_string(steady));
+    MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +
+                                        std::to_string(steady));
+  }
+};
+static WindBrightnessTest g_windBrightness;
+
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
 // spoke with. Following the chest instead slid every tail in pitch and level
@@ -3049,6 +3103,7 @@ public:
       eng.prepare(48000.0, 512, 1);
       eng.setSampleProvider(fx.provider());
       eng.setWindMods(&wind, 1);
+      eng.setWindBrightness(0.0f);  // the level alone; the tone has its own test
       mp::VoiceStart s = st;
       s.windAmpDepth = depth;
       eng.startVoice(s, 1);
@@ -3092,6 +3147,7 @@ public:
     for (auto* e : {&steady, &moving}) {
       e->prepare(48000.0, kBlock, 1);
       e->setSampleProvider(fx.provider());
+      e->setWindBrightness(0.0f);  // the level alone; the tone has its own test
       e->startVoice(st, 1);
     }
     steady.setWindMods(&steadyWind, 1);
@@ -6734,6 +6790,52 @@ public:
       MP_CHECK(first && second && !node, "every knob wired into a coupler's node is the coupler");
     }
 
+    // A GrandOrgue coupler as Alessandria's (#1356): knob 8018 is what the
+    // key action waits on; reversible piston 12503 flips it (3/7, springing
+    // back) and "__mirror of 8018" is its second drawing, wired both ways.
+    // Only the knob is the coupler: the crescendo "drew" the piston, which
+    // flipped the coupler off, and took the mirror back with the coupler.
+    {
+      mp::OrganModel a = m;
+      for (const auto& [id, name] : {std::pair<mp::Id, const char*>{8018, "Coupler: II 8 I"},
+                                     {12503, "Piston II-I"}, {30001, "__mirror of 8018"}}) {
+        mp::Switch s;
+        s.switchId = id;
+        s.name = name;
+        s.dispInstanceId = id;
+        s.clickable = true;
+        s.latching = id != 12503;
+        a.switches[id] = s;
+      }
+      mp::SwitchLinkage flip;
+      flip.sourceSwitchId = 12503;
+      flip.destSwitchId = 8018;
+      flip.engageAction = 3;
+      flip.disengageAction = 7;
+      a.switchLinkages.push_back(flip);
+      for (const auto& [from, to] : {std::pair<mp::Id, mp::Id>{8018, 30001}, {30001, 8018}}) {
+        mp::SwitchLinkage l;
+        l.sourceSwitchId = from;
+        l.destSwitchId = to;
+        a.switchLinkages.push_back(l);
+      }
+      mp::KeyAction coupled;
+      coupled.sourceKeyboard = 2;
+      coupled.destKeyboard = 1;
+      coupled.conditionSwitchId = 8018;
+      a.keyActions.push_back(coupled);
+      const auto got = PC::collect(a, nullptr);
+      bool knob = false, piston = false, mirror = false;
+      for (const auto& e : got) {
+        knob = knob || (e.kind == K::Switch && e.id == 8018);
+        piston = piston || (e.kind == K::Switch && e.id == 12503);
+        mirror = mirror || (e.kind == K::Switch && e.id == 30001);
+      }
+      MP_CHECK(knob, "the coupler's knob is registration");
+      MP_CHECK(!piston, "a reversible piston into a coupler is never registration");
+      MP_CHECK(!mirror, "a knob's mirror is never registration beside the knob");
+    }
+
     // A coupler worked through a delay, as Friesach's are (#90): knob 45
     // conditions a ramp whose top stage engages 145, the switch the key action
     // waits on. The coupler is registered as its knob.
@@ -9938,13 +10040,12 @@ public:
     MP_CHECK(proc.settingsFileFor(odfA).existsAsFile(),
              "a per-organ settings file now holds the level");
 
-    // A different organ, never touched, must not inherit this one's live
-    // value just because it is still sitting in the parameter.
+    // A different organ, never touched, starts at the level in force when
+    // that is below unity (#1342): the player turned down stays turned down.
     auto r2 = proc.loadOrgan(odfB, 0, true);
     MP_CHECK(r2.ok, "the second fixture loads graphics-only");
-    MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f,
-             "switching to an untouched organ resets to unity rather than "
-             "carrying the first organ's level");
+    MP_CHECK(std::abs(gain() - 0.5f) < 1e-4f,
+             "an untouched organ starts at the level in force, below unity");
 
     // Coming back to the first organ restores exactly what was saved for it,
     // unprompted — no Settings dialog, no explicit save.
@@ -23871,6 +23972,48 @@ public:
   }
 };
 static MasterVolumeSysExTest g_masterVolumeSysEx;
+
+// An organ loaded for the first time starts at the volume in force, never
+// above 0 dB (#1342): a player at -40 dB for safety stays there. An organ
+// with a volume of its own keeps it.
+class NewOrganVolumeTest final : public mp::test::Test {
+public:
+  NewOrganVolumeTest() : Test("functional.settings.new-organ-volume", Category::Functional) {}
+  void run() override {
+    const juce::File before = mp::dataFolder();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-new-organ-volume");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    {
+      const juce::String dir(MP_TEST_FIXTURES_DIR);
+      const juce::File a(dir + "/minimal.Organ_Hauptwerk_xml"), b(dir + "/m22.tuning.Organ_Hauptwerk_xml"),
+          c(dir + "/m24.expression.Organ_Hauptwerk_xml");
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      auto* param = proc.apvts().getParameter("masterGain");
+      auto gain = [&] { return proc.apvts().getRawParameterValue("masterGain")->load(); };
+      auto set = [&](float g) { param->setValueNotifyingHost(param->convertTo0to1(g)); };
+      const float quiet = juce::Decibels::decibelsToGain(-40.0f);
+      MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ loads");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(b, 0, true).ok, "a second organ, never loaded before");
+      MP_CHECK(std::abs(gain() - quiet) < 1e-4f, "starts at -40 dB, the volume in force");
+      set(param->convertFrom0to1(1.0f));
+      MP_CHECK(gain() > 1.0f, "the fader goes above 0 dB");
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "a third new organ");
+      MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f, "starts at 0 dB, never above");
+      set(0.5f);
+      MP_CHECK(proc.saveMasterGain(), "the third organ keeps a volume of its own");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "the third organ again");
+      MP_CHECK(std::abs(gain() - 0.5f) < 1e-3f, "at its own volume");
+    }
+    mp::setDataFolder(before);
+    data.deleteRecursively();
+  }
+};
+static NewOrganVolumeTest g_newOrganVolume;
 // TEMPORARY PROBE (#137): move each Hill swell shoe and read the shutters.
 class HillShoeProbe final : public mp::test::Test {
 public:

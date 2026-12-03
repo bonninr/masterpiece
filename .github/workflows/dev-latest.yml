@@ -85,6 +85,17 @@ jobs:
         run: |
           short=${SHA:0:7}
           notes="The newest build of dev, the work toward 0.11.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
+          # The changes since the latest release, newest first: the title of each
+          # pull request merged into dev, so the list grows with every build.
+          # Housekeeping (README, manual, version, merges of main) left out.
+          last=$(gh release view --json tagName --jq .tagName)
+          changes=$(gh api "repos/$GH_REPO/compare/$last...$SHA" --paginate --jq '.commits[].commit.message | split("\n")[0]' |
+            grep -E '\(#[0-9]+\)$' | grep -vE '^(README|Manual|Main into|Version |Release |Dev prerelease)' | tac | sed 's/^/- /') || true
+          [ -n "$changes" ] && notes="$notes
+
+          ## Changes since $last
+
+          $changes"
           # The tag follows dev; a tag outside v* starts no release.
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$SHA" -F force=true ||
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
