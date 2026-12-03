@@ -128,9 +128,9 @@ jobs:
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-linux-x86_64"},
             {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-windows"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm64", "artifact": "masterpiece-linux-arm64",
-             "arm": true, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
+             "arm": true, "pr": false, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm", "artifact": "masterpiece-linux-armhf",
-             "arm": true, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
+             "arm": true, "pr": false, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
             {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-arm64",
              "mac": true, "macarch": "arm64", "pr": false,
              "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
@@ -644,7 +644,8 @@ jobs:
   plugins:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.
-    if: github.event.action != 'labeled'
+    # Pull requests leave the plugins to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -974,7 +975,8 @@ jobs:
   # will not publish an APK without it. The first step installs JUCE for the
   # runner itself (see android/README.md), which is what takes the time.
   android:
-    if: github.event.action != 'labeled'
+    # Pull requests leave Android to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     env:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
