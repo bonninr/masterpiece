@@ -36,7 +36,10 @@ public:
     console.bind(pedal(1, 11));
     console.bind(pedal(2, 12));
     console.bind(pedal(4, 14));  // past this organ's shoes
-    MP_CHECK(mp::consolePedalOf(console.bindings().front()) == 1, "the console names pedal 1");
+    int named = 0;
+    for (const auto& b : console.bindings())
+      if (b.source.number == 11) named = mp::consolePedalOf(b);
+    MP_CHECK(named == 1, "the console names pedal 1");
 
     mp::MidiMap organ;
     auto own = pedal(1, 7);
