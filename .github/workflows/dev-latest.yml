@@ -29,8 +29,11 @@ concurrency:
 jobs:
   publish:
     # A push to dev only: a pull request's build is never published.
+    # A build whose only failed jobs are the Intel Mac's publishes too: macOS
+    # runners are scarce, and the Intel Mac is not needed for a dev build.
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'cancelled') &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'dev'
     runs-on: ubuntu-latest
@@ -40,7 +43,19 @@ jobs:
     env:
       TAG: 0.11.0-dev
     steps:
+      - name: Every job but the Intel Mac's green
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ github.event.workflow_run.id }}
+        run: |
+          bad=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN/jobs?per_page=100" --paginate             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name' |
+            grep -v 'macos-x86_64' || true)
+          if [ -n "$bad" ]; then echo "not published, failed: $bad"; echo "ok=false" >> "$GITHUB_OUTPUT"
+          else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+
       - uses: actions/download-artifact@v4
+        if: steps.gate.outputs.ok == 'true'
         with:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
@@ -48,6 +63,7 @@ jobs:
 
       # As release.yml packages a release, with the tag where the version goes.
       - name: Package
+        if: steps.gate.outputs.ok == 'true'
         run: |
           mkdir -p dist
           for d in artifacts/*/; do
@@ -77,6 +93,7 @@ jobs:
           ls -lh dist
 
       - name: Publish
+        if: steps.gate.outputs.ok == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
