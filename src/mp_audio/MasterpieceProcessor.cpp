@@ -853,6 +853,11 @@ void MasterpieceProcessor::setSpeakerGroups(std::vector<BusGroup> groups) {
     g.members.erase(std::remove_if(g.members.begin(), g.members.end(), [](BusId m) { return m.value <= 0; }),
                     g.members.end());
   const AudioLock lock(*this);
+  // A group sent without a name keeps the one it had.
+  for (auto& g : groups)
+    if (g.name.empty())
+      for (const auto& old : mixer_.groups)
+        if (old.groupId == g.groupId) g.name = old.name;
   mixer_.groups = std::move(groups);
   for (auto& [rankId, r] : mixer_.rankRoutings)
     if (const int* g = std::get_if<int>(&r.perspectives[0].dest); g != nullptr && mixer_.group(*g) == nullptr)
@@ -929,6 +934,17 @@ void MasterpieceProcessor::setOutputName(int busId, std::string name) {
   const AudioLock lock(*this);
   for (auto& b : mixer_.buses)
     if (b.id.value == busId) b.name = std::move(name);
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setSpeakerGroupName(int groupId, std::string name) {
+  // Same sanitising as an output's name: one line in the settings file.
+  for (char& c : name)
+    if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+  name = juce::String::fromUTF8(name.c_str()).trim().toStdString();
+  const AudioLock lock(*this);
+  for (auto& g : mixer_.groups)
+    if (g.groupId == groupId) g.name = name;
   markMixerDirty();
 }
 
@@ -2836,7 +2852,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
 }
 
 bool MasterpieceProcessor::isMixerKey(const juce::String& key) {
-  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups";
+  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups" || key == "groupname";
 }
 
 juce::String MasterpieceProcessor::mixerLines() const {
@@ -2924,6 +2940,9 @@ juce::String MasterpieceProcessor::mixerLines() const {
       if (g.algorithm != AllocationAlgorithm::StaticOctaveCycled) text << "/" << allocationToken(g.algorithm);
     }
     text << "\n";
+    // A group's name, last on its line because it can hold spaces (#1363).
+    for (const auto& g : mixer_.groups)
+      if (!g.name.empty()) text << "groupname " << g.groupId << " " << juce::String::fromUTF8(g.name.c_str()) << "\n";
   }
   return text;
 }
@@ -3022,6 +3041,11 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
     const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
     for (auto& b : mixer_.buses)
       if (b.id.value == busId) b.name = name.toStdString();
+  } else if (key == "groupname") {
+    const int groupId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
+    for (auto& g : mixer_.groups)
+      if (g.groupId == groupId) g.name = name.toStdString();
   } else if (key == "defaultroute") {
     const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
     const int id = val.fromFirstOccurrenceOf(" ", false, false).trim().getIntValue();

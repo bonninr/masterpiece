@@ -6,6 +6,8 @@
 "The default: %1" = "Standaard: %1"
 "Pick an output, then tick its device channels and the outputs it also plays into. Stereo takes the channels two at a time: the first two are the output, the rest copies." = "Kies een uitgang en vink dan zijn apparaatkanalen aan en de uitgangen waarin hij ook speelt. Stereo neemt de kanalen per twee: de eerste twee zijn de uitgang, de rest kopieën."
 "Name, for example: Gallery left" = "Naam, bijvoorbeeld: Galerij links"
+"Name, for example: Swell box" = "Naam, bijvoorbeeld: Zwelkast"
+"The group's name, in every list of where ranks play" = "De naam van de groep, in elke lijst waar registers klinken"
 "The output's name, on its strip and in every list" = "De naam van de uitgang, op zijn kanaalstrook en in elke lijst"
 "Device channel %1" = "Apparaatkanaal %1"
 "%1 plays on the device channels" = "%1 speelt op de apparaatkanalen"
