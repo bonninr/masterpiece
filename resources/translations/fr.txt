@@ -809,6 +809,8 @@ countries: fr be ca ch lu mc
 "Set: choose a piston or a step, draw the stops, then press Set to store them there" = "Set : choisissez un piston ou une étape, tirez les jeux, puis appuyez sur Set pour les y mémoriser"
 "Set: store what is drawn into %1" = "Set : mémoriser les jeux tirés dans %1"
 "voices %1" = "voix %1"
+"highest %1" = "maximum %1"
+"Clear the highest voice count and the late blocks" = "Remettre à zéro le maximum de voix et les blocs en retard"
 "creating the sample cache" = "création du cache d'échantillons"
 "about %1 min left" = "environ %1 min restantes"
 "about %1 s left" = "environ %1 s restantes"

@@ -539,6 +539,9 @@ private:
   MasterpieceProcessor& proc_;
   TopBar top_;
   UpdateNotice updateNotice_{proc_};
+  // At the left of the status line: the highest voice count and the late
+  // blocks back to zero (#1370).
+  juce::TextButton resetCounters_;
   ConsoleView console_;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A

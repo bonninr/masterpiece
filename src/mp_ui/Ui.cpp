@@ -1373,6 +1373,10 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
   addAndMakeVisible(statusLine);
+  resetCounters_.setButtonText(TRANS("Reset"));
+  resetCounters_.setTooltip(TRANS("Clear the highest voice count and the late blocks"));
+  resetCounters_.onClick = [this] { proc_.resetCounters(); };
+  addAndMakeVisible(resetCounters_);
   // A newer version, said at the right of that line for 30 s (UpdateCheck).
   addChildComponent(updateNotice_);
   updateNotice_.onShownOrHidden = [this] { resized(); };
@@ -2646,6 +2650,8 @@ void MasterpieceEditor::resized() {
     updateNotice_.setBounds(noticeArea.removeFromRight(std::min(updateNotice_.preferredWidth(), noticeArea.getWidth())));
     statusStrip.setRight(updateNotice_.getX());
   }
+  resetCounters_.setBounds(statusStrip.removeFromLeft(juce::jmin(statusStrip.getWidth(),
+                                                                  textButtonTextWidth(resetCounters_) + 16)));
   top_.statusLabel().setBounds(statusStrip);
 
   // One band for every control. These are the editor's own children rather
@@ -2675,6 +2681,7 @@ void MasterpieceEditor::resized() {
                                           &saveStateButton_, &tuningButton_, &stepPrev_,  &stepFrame_,
                                           &stepNext_,   &setter_};
     top_.statusLabel().setBounds({});
+    resetCounters_.setBounds({});
     updateNotice_.setBounds({});
     if (fullScreenBand_) {
       // The band over the top of the console, and the way out under its
@@ -3810,6 +3817,8 @@ void MasterpieceEditor::timerCallback() {
   juce::String live = status_;
   if (live.isNotEmpty()) live += "  |  ";
   live += TRANS("voices %1").replace("%1", juce::String(stats.activeVoices));
+  if (const int highest = proc_.highestVoices(); highest > 0)
+    live += ", " + TRANS("highest %1").replace("%1", juce::String(highest));
   // The organ plays while its samples are saved for next time (#120).
   // How far along, and how long is left once a few seconds give a rate to
   // go by: on a large organ this is minutes, and a bare "saving..." for that

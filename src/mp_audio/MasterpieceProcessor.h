@@ -323,6 +323,12 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // The most voices sounding at once since the organ was loaded or the
+  // counters were reset (#1370).
+  int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
+  // The highest voice count and the late blocks back to zero, to measure a
+  // change of settings from here. A load does it too.
+  void resetCounters();
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;
@@ -3776,6 +3782,7 @@ private:
   // How many voices sounded in the last block, for the cache write that waits
   // for silence.
   std::atomic<int> soundingVoices_{0};
+  std::atomic<int> highestVoices_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
   bool leaveBassAndMelody_ = false;
