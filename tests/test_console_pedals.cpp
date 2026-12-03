@@ -20,7 +20,7 @@ mp::MidiBinding pedal(int n, int cc) {
 
 class ConsolePedalsTest final : public mp::test::Test {
 public:
-  ConsolePedalsTest() : Test("unit.midi.console-pedals", mp::test::Category::Unit) {}
+  ConsolePedalsTest() : Test("unit.midi.console-pedals", mp::test::Category::Functional) {}
   void run() override {
     mp::OrganModel m;
     // Boxes 3, 1, 2, read in any order; box 4 shares box 2's shoe, box 5 has none.
