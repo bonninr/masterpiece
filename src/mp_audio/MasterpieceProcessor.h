@@ -9,6 +9,7 @@
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/MidiMap.h"
+#include "../mp_control/ConsolePedals.h"
 #include "../mp_control/Combinations.h"
 #include "../mp_control/GrandOrgueSettings.h"
 #include "../mp_control/StageSwitches.h"
@@ -29,6 +30,7 @@
 #include "OutputCompressor.h"
 #include "OutputDynamicsPresets.h"
 #include "OutputLimiter.h"
+#include "AutoVoiceLimit.h"
 #include "SpectrumTap.h"
 #include "AudioRecorder.h"
 #include "MidiArchive.h"
@@ -325,6 +327,17 @@ public:
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
+  // The voice limit that follows the computer (#1388, AutoVoiceLimit.h):
+  // whether it is on, for every organ; the limit it holds now, 0 while the
+  // player's own is in force; and the most voices rendered in time since the
+  // organ was loaded.
+  bool autoVoiceLimit() const { return autoVoicesOn_.load(std::memory_order_relaxed); }
+  void setAutoVoiceLimit(bool on) {
+    autoVoicesOn_.store(on, std::memory_order_relaxed);
+    writeGlobalFile();
+  }
+  int autoVoiceCap() const { return autoVoiceCap_.load(std::memory_order_relaxed); }
+  int voicesHeldInTime() const { return voicesInTime_.load(std::memory_order_relaxed); }
   // The highest voice count and the late blocks back to zero, to measure a
   // change of settings from here. A load does it too.
   void resetCounters();
@@ -955,6 +968,14 @@ public:
     else defaultConsoleDevice_.erase(role);
     writeGlobalFile();
   }
+  // The console's expression pedals, for every organ (#1389, ConsolePedals.h):
+  // pedal n, 1-based, works each organ's n-th swell shoe unless the organ maps
+  // that shoe itself. Kept in the console file. Message thread.
+  std::optional<MidiBinding> consolePedal(int n) const;
+  // A source sets the pedal, none clears it; the organ loaded follows at once.
+  void setConsolePedal(int n, std::optional<MidiSource> source);
+  // The swell shoe pedal n works on the organ loaded, 0 for none.
+  Id consolePedalShoe(int n) const;
   // The role a keyboard plays on a console: 0 the pedal, 1 the first manual,
   // -1 none.
   int consoleRoleOf(Id keyboardId) const;
@@ -1851,6 +1872,15 @@ public:
   // The metronome's tempo, beats and level, kept in the general settings when
   // its tab closes. Whether it ticks is not kept: it starts silent.
   void rememberMetronome() { writeGlobalFile(); }
+  // The output pair the click goes to (#1415), 0 the main pair: a click only
+  // the player hears, in headphones on another pair. A pair the device does
+  // not have plays on the main pair. Kept in the general settings.
+  int metronomePair() const { return metronomePair_.load(std::memory_order_relaxed); }
+  void setMetronomePair(int pair) { metronomePair_.store(pair < 0 ? 0 : pair, std::memory_order_relaxed); }
+  // Where the metronome window was last put, kept with the general
+  // settings; w 0 means never placed. Message thread only.
+  const WindowPlace& metronomeWindowPlace() const { return metronomeWindow_; }
+  void setMetronomeWindowPlace(const WindowPlace& place) { metronomeWindow_ = place; }
   MidiRecorder& recorder() { return recorder_; }
   // The score panel's playing, merged in where the recorder's is.
   ScorePlayer& scorePlayer() { return scorePlayer_; }
@@ -1894,6 +1924,11 @@ public:
   // the organ, the date and the time. Returns the file, or none when it could
   // not be opened for writing; while one runs, the one running.
   juce::File startAudioRecording();
+  // What Show recordings opens (#1392): the last take, selected in its
+  // folder, while it is still there; the recordings folder otherwise.
+  static juce::File recordingToShow(const juce::File& lastTake, const juce::File& folder) {
+    return lastTake.existsAsFile() ? lastTake : folder;
+  }
   Convolver& convolver() { return convolver_; }
 
   // The peak limiter on the final output: after the master fader, before
@@ -2385,6 +2420,9 @@ public:
   }
 
   VoicingAB& voicing() { return voicing_; }
+  // One rank's voicing given to others (#1390): its rank values, and each
+  // pipe's to the pipe on the same key (copyRankVoicing). Message thread.
+  void copyRankVoicingTo(Id from, const std::vector<Id>& to);
   // After the voicing's EQ has changed -- a rank's or a division's
   // brightness or bass, a swap of A and B, a reset: hands it to the audio
   // (RankEq.h). Message thread.
@@ -3100,6 +3138,9 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   ContinuousControlBank controls_;
   VoiceEngine voices_;
+public:
+  const VoiceEngine& voiceEngine() const { return voices_; }
+private:
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
   std::vector<Id> preloadRanks_;
@@ -3203,6 +3244,10 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopSources_;
   bool stopSourcesEngaged(Id stopId) const;
   std::map<int, int> defaultConsole_;  // role -> channel
+  // The console's pedals put on this organ's shoes (#1389): kept out of the
+  // organ's own file, and taken back before they are put on again.
+  std::vector<std::pair<Id, MidiSource>> pedalsFromConsole_;
+  void applyConsolePedals(const MidiMap& console);
   bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
   void applyDefaultConsole();
@@ -3223,6 +3268,8 @@ private:
   MidiMap midiMap_;
   SplitKeyboardHost split_{midiMap_};
   Metronome metronome_;
+  std::atomic<int> metronomePair_{0};
+  WindowPlace metronomeWindow_;
   // The peak limiter on the final output. Off until the player turns it on;
   // while it is off the audio thread does not call it at all.
   OutputLimiter limiter_;
@@ -3807,6 +3854,14 @@ private:
   // for silence.
   std::atomic<int> soundingVoices_{0};
   std::atomic<int> highestVoices_{0};
+  // The voice limit that follows the computer (#1388): the controller is the
+  // audio thread's; the rest is read by the window.
+  void followBlockLoad(int permille);
+  AutoVoiceLimit autoVoices_;
+  std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
+  std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
+  // The engine's limit as the player set it (setPolyphonyLimit), 0 the pool.
+  std::atomic<int> playerVoiceLimit_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
   bool leaveBassAndMelody_ = false;

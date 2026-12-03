@@ -151,6 +151,9 @@ enum class MidiTargetKind {
   // and < (#1371).
   CrescendoUp,
   CrescendoDown,
+  // One general of a level on its own button (#1408): id = the frame, from
+  // 1, called whatever level is shown.
+  StepperFrame,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -164,6 +167,14 @@ enum class ScoreCommandId : int {
   PageForward = 7,
 };
 inline constexpr int kScoreCommandCount = 7;
+
+// The sequencer's buttons: a display sent from one of them shows the frame
+// number (#1369).
+inline bool showsFrame(MidiTargetKind k) {
+  return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
+         k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+}
 
 // What a ConsoleDisplay shows.
 enum ConsoleText : int {
@@ -565,6 +576,7 @@ public:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
@@ -711,9 +723,11 @@ public:
   // program's buttons that light, a general or the setter among them.
   static bool sendsOnOff(MidiTargetKind k);
   // Whether a target has a state for a send to follow at all: the on/off ones,
-  // a control and a manual. A button that only acts, a page turn, has none.
+  // a control and a manual. A button that only acts, a page turn, has none;
+  // a sequencer button has the frame number, for a display (#1369).
   static bool hasSendState(MidiTargetKind k) {
-    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard ||
+           showsFrame(k);
   }
 
   // --- computer keyboard ----------------------------------------------------

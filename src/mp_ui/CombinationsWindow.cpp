@@ -942,12 +942,32 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
   } else if (kind == MidiTargetKind::PlayerReversible) {
     menu.addSeparator();
     menu.addItem(9, TRANS("Empty"), proc_.playerCombinations().reversibleSet(static_cast<int>(targetId)));
+  } else if (kind == MidiTargetKind::StepperDigit) {
+    // This one general of the level shown on its own button, whatever level
+    // is shown later (#1408): a console with more buttons than a level.
+    const int perLevel = proc_.levelStep();
+    const int base = PlayerCombinations::shownNumber(std::max(proc_.playerCombinations().frame(), 1)) / perLevel * perLevel;
+    const int frame = base + static_cast<int>(targetId) + 1;
+    const auto own = map.bindingsFor(MidiTargetKind::StepperFrame, static_cast<Id>(frame));
+    menu.addSeparator();
+    for (const MidiBinding* binding : own) menu.addSectionHeader(describe(*binding));
+    menu.addItem(10, TRANS("Learn level %1").replace("%1", juce::String(base / perLevel + 1)),
+                 frame <= PlayerCombinations::kMaxFrames);
+    menu.addItem(11, TRANS("Clear level %1").replace("%1", juce::String(base / perLevel + 1)), !own.empty());
   }
 
   const juce::String name = b.getButtonText();
   showMenu(menu,
       juce::PopupMenu::Options().withTargetComponent(&b),
       [this, kind, targetId, name](int choice) {
+        if (choice == 10 || choice == 11) {
+          const int perLevel = proc_.levelStep();
+          const int base = PlayerCombinations::shownNumber(std::max(proc_.playerCombinations().frame(), 1)) / perLevel * perLevel;
+          const Id frame = static_cast<Id>(base + static_cast<int>(targetId) + 1);
+          if (choice == 10) proc_.beginLearnAs(MidiTargetKind::StepperFrame, frame, MidiTrigger::Momentary);
+          else proc_.clearObjectMapping(MidiTargetKind::StepperFrame, frame);
+          return;
+        }
         switch (choice) {
           case 5:
             nameGeneral(static_cast<int>(targetId));

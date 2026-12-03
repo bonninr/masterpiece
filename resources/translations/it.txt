@@ -1202,6 +1202,10 @@ countries: it ch sm va
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Coppia %1"
+"the frame number" = "il numero del passo"
+"Send frame 001" = "Invia passo 001"
+"Frame 001: %1" = "Passo 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Inviato ogni volta che il sequencer passa a un altro passo: il numero del passo, per un display della console. Salvato con questo organo."
 
 # src/mp_ui/CombinationsWindow.cpp (#1329)
 "Reversibles" = "Reversibili"
@@ -1209,3 +1213,12 @@ countries: it ch sm va
 "Show ten reversibles more" = "Mostra dieci reversibili in più"
 "Click to fold or open" = "Clic per chiudere o aprire"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibile %1: con Set memorizza i registri inseriti; poi li inserisce e alla pressione successiva li esclude"
+"Show recordings" = "Mostra registrazioni"
+"Voicing..." = "Intonazione..."
+"Treble" = "Acuti"
+"Expression pedal %1" = "Pedale d'espressione %1"
+"Move the pedal now" = "Muovi il pedale ora"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Ogni pedale della tua consolle, appreso una volta: su ogni organo il primo pedale comanda la prima cassa espressiva, il secondo la successiva, a meno che l'organo non assegni quella cassa da sé."
+"Automatic limit" = "Limite automatico"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Quando suonare occupa quasi tutto il tempo di un blocco audio, suonano meno canne insieme, prima le code di rilascio, perché il suono non si interrompa. Il limite risale quando il computer recupera. La barra di stato lo mostra finché è abbassato."
+"limit %1, %2 held in time" = "limite %1, %2 in tempo"

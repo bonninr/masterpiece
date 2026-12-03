@@ -56,6 +56,27 @@ private:
   std::function<int()> contentHeight_;
 };
 
+// A scrolling tab with a row of buttons pinned under it, always in sight
+// (#1394): Revert, Keep and Load stayed at the end of a long page.
+class FooterHost : public juce::Component {
+public:
+  FooterHost(juce::Viewport& scroll, juce::Component& footer, int footerHeight)
+      : scroll_(scroll), footer_(footer), footerHeight_(footerHeight) {
+    addAndMakeVisible(scroll_);
+    addAndMakeVisible(footer_);
+  }
+  void resized() override {
+    auto r = getLocalBounds();
+    footer_.setBounds(r.removeFromBottom(footerHeight_));
+    scroll_.setBounds(r);
+  }
+
+private:
+  juce::Viewport& scroll_;
+  juce::Component& footer_;
+  int footerHeight_;
+};
+
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
   // Which rows the panel shows. Organ: how this organ is loaded and what it
@@ -66,6 +87,11 @@ public:
   explicit EnginePanel(MasterpieceProcessor& p, Part part = Part::Organ);
   // The height its rows need, for the scrolling tab around it.
   int contentHeight() const;
+  // Revert, Keep, Load and the two saves, in a row of their own that the
+  // Loading tab pins under its scrolling rows (#1394). Shown only on the
+  // organ's part; the window around the panel places it.
+  juce::Component& footer() { return footer_; }
+  static constexpr int kFooterHeight = 40;
   ~EnginePanel() override;
   // Loads the organ again with what this panel now says. Given by a window
   // that can do that; without it, no button is offered.
@@ -96,6 +122,12 @@ private:
   void showFasterUnit();
   void showRealtimeUnit();
   void layoutFooter(juce::Rectangle<int> footer);
+  struct Footer : juce::Component {
+    std::function<void()> onResize;
+    void resized() override {
+      if (onResize) onResize();
+    }
+  } footer_;
   // Shows the rows of this part, fewer in Simple mode (General > Display mode).
   void applyPart();
 
@@ -242,6 +274,8 @@ private:
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
+  // The limit lowered while the computer falls behind (#1388).
+  juce::ToggleButton autoVoices_{TRANS("Automatic limit")};
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
   // This organ's own sample cache choice (#1033).
   juce::Label organCacheLabel_;
@@ -312,8 +346,13 @@ private:
   void timerCallback() override;
 
   MasterpieceProcessor& proc_;
-  juce::ToggleButton enabled_{TRANS("Metronome")};
-  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_;
+  // Start and stop, large enough for a quick tap (#1415).
+  juce::TextButton enabled_;
+  // The tempo a step at a time, beside its slider.
+  juce::TextButton minus5_{"-5"}, minus1_{"-1"}, plus1_{"+1"}, plus5_{"+5"};
+  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_, outputLabel_;
+  juce::ComboBox output_;
+  void showRunning(bool on);
   juce::Slider tempo_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider beats_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -367,6 +406,8 @@ private:
   juce::TextButton audioRecord_{TRANS("Record audio")};
   juce::TextButton audioStop_{TRANS("Stop")};
   juce::TextButton audioFolder_{TRANS("Folder...")};
+  // Opens the folder with the last take selected, to hear it at once (#1392).
+  juce::TextButton audioShow_{TRANS("Show recordings")};
   juce::Label audioStatus_;
   juce::Label audioNote_;
   std::unique_ptr<juce::FileChooser> audioChooser_;
@@ -438,6 +479,15 @@ private:
   // The device each one comes from, or any device (#942).
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleDevices_;
   void showDefaultChannels();
+  // The console's expression pedals, learned once for every organ (#1389):
+  // each organ's swell shoes take them in order.
+  juce::Label pedalsLabel_;
+  std::array<juce::Label, kConsolePedals> pedalNames_, pedalSources_;
+  std::array<juce::TextButton, kConsolePedals> pedalLearn_, pedalClear_;
+  int pedalLearning_ = 0;  // the pedal a learn waits for, 1-based; 0 none
+  void showPedals();
+  int pedalNameWidth() const;
+  void followPedalLearn();
   // The MIDI outputs, a tick box each beside the inputs (#942, #1020): the
   // connected ports, then ticked ports that are disconnected.
   std::vector<std::unique_ptr<juce::ToggleButton>> outputs_;
@@ -610,6 +660,9 @@ private:
   void setDeskRange();
   juce::TextButton abSwap_{"A / B"};
   juce::TextButton abCopy_{TRANS("Copy to other")};
+  // The rank shown, its voicing given to other ranks (#1390).
+  juce::TextButton copyTo_{TRANS("Copy to ranks...")};
+  void copyToMenu();
   juce::TextButton resetOne_{TRANS("Reset this")};
   juce::TextButton resetAll_{TRANS("Reset everything")};
   juce::TextButton save_{TRANS("Save for this organ")};

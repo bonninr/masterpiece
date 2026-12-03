@@ -1,8 +1,8 @@
 // Masterpiece -- a voice's decoded frames of a sample held coded (#447).
 //
 // A sample held split Rice coded is read through a window: a few thousand of
-// its frames, decoded, in the storage the voice reads for a sample held as
-// plain counts (16-bit, or 24-bit for anything wider). The voice's own code
+// its frames, decoded, as 32-bit floats of the counts: the voice reads them
+// with no unpacking and the decoder writes them with one conversion. The voice's own code
 // reads the window as it reads a sample held whole, counting frames from the
 // frame the window starts at.
 //
@@ -20,6 +20,7 @@
 // JUCE-free, like the rest of mp_sampler.
 #pragma once
 
+#include "DecodedBlockCache.h"
 #include "SplitRice.h"
 
 #include <atomic>
@@ -35,9 +36,10 @@ inline constexpr int64_t kWindowMargin = 32;
 // The most frames a window holds.
 inline constexpr int64_t kWindowFrames = kWindowMargin + kSplitRiceBlockFrames;
 // Zeroed frames after the last one held: the vector code reads 32 bits for a
-// 16- or 24-bit tap, so up to two bytes past it.
+// 16-bit tap, so up to two bytes past it.
 inline constexpr int64_t kWindowPad = 4;
-// What one window takes, at the widest: two channels of three bytes.
+// What one window takes, at the widest the engine stores: two channels of
+// three bytes, a 24-bit sample (ValueForm::I24). Floats are for the tests.
 inline constexpr size_t kWindowBytes =
     static_cast<size_t>(kWindowFrames + kWindowPad) * kSplitRiceMaxChannels * 3;
 
@@ -47,8 +49,10 @@ struct DecodedWindow {
   int64_t start = 0;                        // the first frame held
   int64_t count = 0;                        // how many
   int64_t block = -1;                       // the block the frames end with
-  bool wide = false;                        // three bytes a value; two otherwise
-  unsigned char* data = nullptr;            // kWindowBytes, owned by the engine
+  ValueForm form = ValueForm::I16;          // how its values lie: the sample's own width
+  unsigned char* data = nullptr;            // what is read: own, or a cached block's
+  unsigned char* own = nullptr;             // kWindowBytes, owned by the engine
+  CachedBlock* pinned = nullptr;            // the cached block read, when it is one
 
   bool holds(const SplitRiceStream* s, int64_t first, int64_t last) const {
     return serial != 0 && serial == s->serial && first >= start && last < start + count;
@@ -57,6 +61,9 @@ struct DecodedWindow {
     return serial != 0 && serial == s->serial && frame >= start && frame < start + count;
   }
   void clear() {
+    DecodedBlockCache::release(pinned);
+    pinned = nullptr;
+    data = own;
     stream = nullptr;
     serial = 0;
     count = 0;
@@ -65,11 +72,15 @@ struct DecodedWindow {
   // The raw count of a frame the window holds.
   int32_t value(int64_t frame, int channel) const {
     const size_t i = static_cast<size_t>((frame - start) * stream->channels + channel);
-    if (wide) {
+    if (form == ValueForm::I24) {
       const unsigned char* p = data + i * 3;
-      int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
-      if (v & 0x800000) v -= 0x1000000;
-      return v;
+      const int32_t v = p[0] | (p[1] << 8) | (p[2] << 16);
+      return (v ^ 0x800000) - 0x800000;
+    }
+    if (form == ValueForm::F32) {
+      float f;
+      std::memcpy(&f, data + i * 4, 4);
+      return static_cast<int32_t>(f);
     }
     int16_t v;
     std::memcpy(&v, data + i * 2, 2);
@@ -81,7 +92,6 @@ struct DecodedWindow {
 struct DecodeScratch {
   DecodeScratch();
   SplitRiceScratch rice;
-  std::vector<int32_t> decoded;  // one block, both channels
   // Two decoded blocks for the reads no window holds: a loop's seam, a
   // release's level, where a release starts in phase. Taken in turn.
   struct Block {
@@ -91,7 +101,18 @@ struct DecodeScratch {
   };
   Block blocks[2];
   int next = 0;
+  // The shared blocks the frame-by-frame reads hold on to (loop seams,
+  // crossfades): pinned until replaced, so a seam every held voice reads
+  // round after round is decoded once. Kept with the cache's generation.
+  struct Pin {
+    CachedBlock* block = nullptr;
+    uint64_t generation = 0;
+  };
+  Pin pins[4];
+  int nextPin = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
+  // The blocks every voice shares, when the engine keeps them (#1343).
+  DecodedBlockCache* cache = nullptr;
 };
 
 // Makes the window hold frames `first` to `last` of the sample, both clamped

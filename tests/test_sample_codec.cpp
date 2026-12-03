@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <random>
 #include <string>
 #include <vector>
@@ -508,26 +509,31 @@ public:
 
   void run() override {
     std::mt19937 rng(5u);
-    for (bool wide : {false, true})
+    for (mp::ValueForm form : {mp::ValueForm::I16, mp::ValueForm::I24, mp::ValueForm::F32})
       for (size_t count : {size_t{0}, size_t{1}, size_t{7}, size_t{8}, size_t{13}, size_t{8192}}) {
+        const bool wide = form != mp::ValueForm::I16;
         std::uniform_int_distribution<int32_t> d(wide ? -8388608 : -32768, wide ? 8388607 : 32767);
         std::vector<int32_t> v(count);
         for (auto& x : v) x = d(rng);
-        const size_t bytes = count * (wide ? 3 : 2);
+        const size_t bytes = count * mp::valueBytes(form);
         std::vector<unsigned char> plain(bytes + 16, 0xAA), fast(bytes + 16, 0xAA);
         mp::setSplitRiceVectorKernels(false);
-        mp::storeSplitRiceValues(v.data(), count, wide, plain.data());
+        mp::storeSplitRiceValues(v.data(), count, form, plain.data());
         mp::setSplitRiceVectorKernels(true);
-        mp::storeSplitRiceValues(v.data(), count, wide, fast.data());
-        const std::string label = std::to_string(count) + (wide ? " wide" : " narrow");
+        mp::storeSplitRiceValues(v.data(), count, form, fast.data());
+        const std::string label = std::to_string(count) + " " + std::to_string(mp::valueBytes(form)) + " bytes";
         MP_CHECK(std::equal(plain.begin(), plain.begin() + static_cast<std::ptrdiff_t>(bytes), fast.begin()),
                  label + ": the two stores agree");
         bool back = true;
         for (size_t i = 0; i < count && back; ++i) {
           int32_t x;
-          if (wide) {
-            x = plain[3 * i] | (plain[3 * i + 1] << 8) | (plain[3 * i + 2] << 16);
-            if (x & 0x800000) x -= 0x1000000;
+          if (form == mp::ValueForm::I24) {
+            const int32_t u = plain[3 * i] | (plain[3 * i + 1] << 8) | (plain[3 * i + 2] << 16);
+            x = (u ^ 0x800000) - 0x800000;
+          } else if (form == mp::ValueForm::F32) {
+            float f;
+            std::memcpy(&f, plain.data() + 4 * i, 4);
+            x = static_cast<int32_t>(f);
           } else {
             x = static_cast<int16_t>(plain[2 * i] | (plain[2 * i + 1] << 8));
           }
@@ -796,6 +802,21 @@ public:
     std::printf("    split Rice: %.1f %% of plain 24-bit, light %.1f %%\n",
                 100.0 * static_cast<double>(stream.bytes()) / (static_cast<double>(frames) * 6.0),
                 100.0 * static_cast<double>(light.bytes()) / (static_cast<double>(frames) * 6.0));
+    // Coding speed per level: what an organ's load waits for.
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
+                             mp::SplitRiceLevel::Medium}) {
+      mp::SplitRiceStream s;
+      const auto t0 = std::chrono::steady_clock::now();
+      int rounds = 0;
+      double seconds = 0.0;
+      do {
+        mp::encodeSplitRice(input.data(), frames, 2, 24, s, nullptr, level);
+        ++rounds;
+        seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      } while (seconds < 0.5);
+      std::printf("    %s encode: %.0f M frames/s\n", mp::splitRiceLevelName(level),
+                  static_cast<double>(rounds) * static_cast<double>(frames) / seconds / 1e6);
+    }
     mp::SplitRiceScratch scratch;
     std::vector<int32_t> out(mp::kSplitRiceBlockFrames * 2);
     auto rateOf = [&](const mp::SplitRiceStream& stream, bool useVector) {
@@ -819,6 +840,47 @@ public:
     std::printf("    light decode: %.0f M frames/s plain, %.0f M frames/s vector\n", lightPlain / 1e6,
                 lightFast / 1e6);
     MP_CHECK(lightPlain > 0.0 && lightFast > 0.0, "light decodes");
+    // The levels past Medium code 16 bits: the same signal at 16 bits, each
+    // level's size and decode rate beside Medium's.
+    {
+      std::vector<int32_t> narrow(input.size());
+      for (size_t i = 0; i < input.size(); ++i) narrow[i] = input[i] / 16;
+      for (const auto level : {mp::SplitRiceLevel::Light, mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::High,
+                               mp::SplitRiceLevel::Max}) {
+        mp::SplitRiceStream s;
+        MP_CHECK(mp::encodeSplitRice(narrow.data(), frames, 2, 16, s, nullptr, level), "16-bit encode");
+        std::printf("    %s at 16 bits: %.1f %% of plain 16-bit, decode %.0f M frames/s\n",
+                    mp::splitRiceLevelName(level),
+                    100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 4.0),
+                    rateOf(s, true) / 1e6);
+      }
+    }
+    // Ultra light (#1343): whole and half bytes, stereo in lanes.
+    for (const auto level : {mp::SplitRiceLevel::UltraLight}) {
+      mp::SplitRiceStream s;
+      MP_CHECK(mp::encodeSplitRice(input.data(), frames, 2, 24, s, nullptr, level), "aligned encode");
+      const double rate = rateOf(s, true);
+      std::printf("    %s: %.1f %% of plain 24-bit, %.0f M frames/s\n", mp::splitRiceLevelName(level),
+                  100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 6.0), rate / 1e6);
+      const bool ultra = level == mp::SplitRiceLevel::UltraLight;
+      {
+        // Straight into a voice's storage, three bytes a value, as the engine decodes a 24-bit sample.
+        std::vector<unsigned char> store(mp::kSplitRiceBlockFrames * 2 * 4 + 64);
+        const auto t0 = std::chrono::steady_clock::now();
+        int rounds = 0;
+        double seconds = 0.0;
+        do {
+          for (size_t b = 0; b < s.blockCount(); ++b) mp::decodeSplitRiceBlockInto(s, b, mp::ValueForm::I24, store.data(), scratch);
+          ++rounds;
+          seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        } while (seconds < 0.5);
+        std::printf("    %s into float storage: %.0f M frames/s\n", mp::splitRiceLevelName(level),
+                    static_cast<double>(rounds) * static_cast<double>(frames) / seconds / 1e6);
+      }
+      MP_CHECK(rate > (ultra ? lightFast : 0.85 * lightFast),
+               std::string(mp::splitRiceLevelName(level)) + (ultra ? " decodes faster than light" : " decodes as fast as light"));
+    }
+    mp::setSplitRiceVectorKernels(true);
     MP_CHECK(plain > 0.0 && fast > 0.0, "both decode");
     if (mp::splitRiceVectorKernels())
       MP_CHECK(fast > 0.8 * plain, "the vector kernels are no slower than the plain ones");
@@ -842,5 +904,65 @@ static SplitRiceHighTest g_splitRiceHigh;
 static SplitRiceMaxTest g_splitRiceMax;
 static SplitRiceRatioTest g_splitRiceRatio;
 static SplitRiceSpeedTest g_splitRiceSpeed;
+// Ultra light (#1343): every block back exact, at 16 and 24
+// bits, one and two channels, a short last block, and full-scale noise
+// whose differences need the 32-bit width; a width code past the last is
+// refused.
+class SplitRiceAlignedTest : public mp::test::Test {
+public:
+  SplitRiceAlignedTest() : mp::test::Test("functional.codec.split-rice-aligned", Category::Functional) {}
+  void run() override {
+    std::mt19937 rng(5u);
+    for (const auto level : {mp::SplitRiceLevel::UltraLight})
+      for (const int width : {16, 24})
+        for (const int channels : {1, 2})
+          for (const bool noise : {false, true}) {
+            const uint64_t frames = 3 * mp::kSplitRiceBlockFrames + 777;
+            const int64_t top = mp::codecSampleMax(width), bottom = mp::codecSampleMin(width);
+            std::uniform_int_distribution<int64_t> any(bottom, top);
+            std::vector<int32_t> in(static_cast<size_t>(frames) * static_cast<size_t>(channels));
+            for (uint64_t f = 0; f < frames; ++f)
+              for (int c = 0; c < channels; ++c)
+                in[f * static_cast<uint64_t>(channels) + static_cast<uint64_t>(c)] = static_cast<int32_t>(
+                    noise ? any(rng)
+                          : std::lround(0.3 * static_cast<double>(top) *
+                                        std::sin(static_cast<double>(f) / (37.3 + c))));
+            const std::string label = std::string(mp::splitRiceLevelName(level)) + ", " + std::to_string(width) +
+                                      " bits, " + std::to_string(channels) + (noise ? " channels, noise" : " channels, tone");
+            mp::SplitRiceStream s;
+            MP_CHECK(mp::encodeSplitRice(in.data(), frames, channels, width, s, nullptr, level), label + ": codes");
+            MP_CHECK((s.data[s.blockOffsets[0]] & 12) == 12, label + ": packed and aligned");
+            mp::SplitRiceScratch scratch;
+            std::vector<int32_t> out(mp::kSplitRiceBlockFrames * 2);
+            // With the vector kernels and with the scalar ones ARM builds use.
+            for (const bool vector : {true, false}) {
+              mp::setSplitRiceVectorKernels(vector);
+              bool exact = true;
+              for (size_t b = 0; b < s.blockCount() && exact; ++b) {
+                exact = mp::decodeSplitRiceBlock(s, b, out.data(), scratch);
+                const size_t n = static_cast<size_t>(s.framesInBlock(b)) * static_cast<size_t>(channels);
+                for (size_t i = 0; i < n && exact; ++i)
+                  exact = out[i] == in[b * mp::kSplitRiceBlockFrames * static_cast<size_t>(channels) + i];
+              }
+              MP_CHECK(exact, label + (vector ? ", vector" : ", scalar") + ": every block back exact");
+            }
+            mp::setSplitRiceVectorKernels(true);
+            if (!noise && channels == 2 && width == 24)
+              std::printf("    %s, a 24-bit tone: %.1f %% of plain\n", mp::splitRiceLevelName(level),
+                          100.0 * static_cast<double>(s.data.size()) / (static_cast<double>(frames) * 6.0));
+          }
+    // A width code of 7 says nothing: the block is refused.
+    std::vector<int32_t> tone(mp::kSplitRiceBlockFrames);
+    for (size_t i = 0; i < tone.size(); ++i) tone[i] = static_cast<int32_t>(i % 100);
+    mp::SplitRiceStream s;
+    MP_CHECK(mp::encodeSplitRice(tone.data(), tone.size(), 1, 16, s, nullptr, mp::SplitRiceLevel::UltraLight), "a ramp codes");
+    const size_t codes = s.blockOffsets[0] + 2 + 4 * static_cast<size_t>(s.data[s.blockOffsets[0] + 1] & 15);
+    s.data[codes] |= 7;
+    mp::SplitRiceScratch scratch;
+    std::vector<int32_t> out(mp::kSplitRiceBlockFrames);
+    MP_CHECK(!mp::decodeSplitRiceBlock(s, 0, out.data(), scratch), "a width code of 7 is refused");
+  }
+};
+static SplitRiceAlignedTest g_splitRiceAligned;
 
 #endif // MP_TEST_HAS_SAMPLER

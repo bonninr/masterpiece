@@ -140,12 +140,7 @@ jobs:
           ]'
           plugins='[
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-plugins-linux-x86_64"},
-            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-arm64",
-             "mac": true, "macarch": "arm64", "pr": false, "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-x86_64",
-             "mac": true, "macarch": "x86_64", "pr": false,
-             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64"}
+            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"}
           ]'
           keep='if env.PR == "true" then map(select(.pr != false)) else . end | map(del(.pr))'
           echo "build=$(jq -c "$keep" <<<"$build")" >> "$GITHUB_OUTPUT"
@@ -584,6 +579,33 @@ jobs:
           # A CI build is worth keeping only until someone has looked at it.
           # The default is 90 days, and at a few hundred megabytes a run that
           # fills the account's storage on its own.
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
+      # The Mac plugins in the same job as the Mac program: macOS runners are
+      # few, and a dev push with a job each for the program and the plugins of
+      # both Macs waited for runners until it was cancelled. A build folder of
+      # its own, with the plugins job's settings.
+      - name: Plugins (macOS)
+        if: matrix.mac
+        run: |
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --build build/mac-plugins --config Release
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          stage=dist/plugins/Masterpiece-plugins
+          mkdir -p "$stage"
+          for b in AU/Masterpiece.component VST3/Masterpiece.vst3; do
+            test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+            file "$out/$b/Contents/MacOS/Masterpiece" | grep -q "${{ matrix.macarch }}"
+            cp -R "$out/$b" "$stage/"
+          done
+          ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: masterpiece-plugins-macos-${{ matrix.macarch }}
+          path: dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip
+          if-no-files-found: error
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
       # The Windows zip and the Linux tarballs as one folder, the way the Mac

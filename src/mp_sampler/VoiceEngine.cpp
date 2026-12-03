@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
@@ -213,11 +214,21 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   windows_.clear();
   windowBytes_.clear();
   decodeScratch_.clear();
+  blockCache_.reset(0, 0);
+  blockCache_.onWantArg = this;
+  blockCache_.onWant = [](void* self) {
+    auto* e = static_cast<VoiceEngine*>(self);
+    e->streamKick_.store(true, std::memory_order_release);
+    e->streamCv_.notify_one();
+  };
   if (codedWindows_) {
     windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
     windows_.assign(voices_.size() * 2, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
-      windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+      windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+    const size_t fixed = fixedBlockCacheBytes();
+    blockCache_.reset(fixed != 0 ? fixed : kBlockCacheStartBytes,
+                      fixed != 0 ? fixed : std::max(kBlockCacheStartBytes, blockCacheCeiling_));
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
   }
@@ -231,11 +242,20 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   startStreamer();
 }
 
+size_t VoiceEngine::fixedBlockCacheBytes() {
+  const char* e = std::getenv("MP_BLOCK_CACHE_MB");
+  if (e == nullptr || *e == '\0') return 0;
+  return static_cast<size_t>(std::strtoull(e, nullptr, 10)) << 20;
+}
+
 void VoiceEngine::makeDecodeScratch(size_t threads) {
   if (windows_.empty()) return;
   threads = std::min(threads, decodeScratch_.size());
   for (size_t t = 0; t < threads; ++t)
-    if (decodeScratch_[t] == nullptr) decodeScratch_[t] = std::make_unique<DecodeScratch>();
+    if (decodeScratch_[t] == nullptr) {
+      decodeScratch_[t] = std::make_unique<DecodeScratch>();
+      decodeScratch_[t]->cache = &blockCache_;
+    }
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {
@@ -342,7 +362,8 @@ uint64_t VoiceEngine::blocksDecoded() const {
   uint64_t n = 0;
   for (const auto& s : decodeScratch_)
     if (s != nullptr) n += s->decodes.load(std::memory_order_relaxed);
-  return n;
+  // And what the streamer thread decoded ahead of the voices.
+  return n + aheadScratch_.decodes.load(std::memory_order_relaxed);
 }
 
 void VoiceEngine::setStreamSeconds(double seconds) {
@@ -492,7 +513,7 @@ void VoiceEngine::streamerLoop() {
       // costs, and the resident head of a sample is far longer.
       if (streaming_.load(std::memory_order_acquire) == 0)
         streamCv_.wait_for(lock, std::chrono::milliseconds(50), [this] {
-          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0;
+          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0 || blockCache_.wanted();
         });
       // A pass that read something goes round again at once: there may be
       // more due. One that found every ring full enough waits a little, and
@@ -500,10 +521,15 @@ void VoiceEngine::streamerLoop() {
       // short has no ten milliseconds to give.
       else if (!worked)
         streamCv_.wait_for(lock, std::chrono::milliseconds(10), [this] {
-          return streamQuit_ || streamKick_.load(std::memory_order_acquire);
+          return streamQuit_ || streamKick_.load(std::memory_order_acquire) || blockCache_.wanted();
         });
       if (streamQuit_) return;
     }
+    // The decoded blocks' watchdog: a chunk more when the cache is too small
+    // for what plays. Every pass, streaming or not: an organ loaded whole
+    // streams nothing, and its coded samples need the cache all the same.
+    blockCache_.watch();
+    blockCache_.decodeAhead(aheadScratch_);
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);
@@ -751,6 +777,13 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.gain = start.gain;
   v.releaseGain = 1.0f;
   v.layer = start.layer;
+  // The releases the note may end on, decoded ahead (#1343): a release
+  // starts at its first block, tens of milliseconds after the strike at the
+  // soonest, and the streamer thread has them ready by then.
+  if (start.layer != nullptr && provider_ && blockCache_.active())
+    for (const auto& r : start.layer->releases)
+      if (const SampleBuffer* rb = provider_(r.sample.sampleId); rb != nullptr && rb->coded != nullptr)
+        blockCache_.want(*rb->coded, 0);
   v.pipeBassDb = start.pipeBassDb;
   v.pipeBrightDb = start.pipeBrightDb;
   // The pitch the pipe sounds: its recording's, else its key's at its rank's
@@ -1506,10 +1539,11 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
       disarmStream(index);
       return;
     }
-    if (v.buffer->wide())
-      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
-    else
+    // Its windows hold the sample's own width, as a plain sample does.
+    if (v.buffer->coded->bitDepth <= 16)
       renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
+    else
+      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
     publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;
@@ -1795,6 +1829,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         DecodedWindow& w = wins[v.window];
         if (!w.holds(coded, first, last) && !holdFrames(w, *coded, first, last, *scratch))
           return false;
+        // At the loop's last block, its first one decoded ahead for the wrap.
+        constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+        if (scratch->cache != nullptr && v.phase != VoicePhase::Release && v.loops() &&
+            wins[v.window].block == (v.loopEnd - 1) / kBlockFrames)
+          scratch->cache->want(*coded, v.loopStart / kBlockFrames);
       }
       const DecodedWindow& w = wins[v.window];
       frames = reinterpret_cast<const T*>(w.data);
@@ -1815,6 +1854,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                           double& limit) -> bool {
     if ((ob.coded != nullptr) != Coded) return false;
     if constexpr (Coded) {
+      if (valueFormFor(ob.coded->bitDepth) != valueFormFor(coded->bitDepth)) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
       int64_t last = o + kHoldAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)

@@ -4,6 +4,7 @@
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "PathCase.h"
+#include "StopVoicing.h"
 
 #include "BmpImage.h"
 #include "MpAssets.h"
@@ -1464,12 +1465,15 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
   menu.addSeparator();
   // Everything at once: several messages, what the console is sent, a key.
   menu.addItem(7, TRANS("MIDI window..."));
+  // The stop's level, treble and bass, without Organ settings (#1391).
+  const bool sounds = !ranksOfSwitch(proc.organModel(), switchId).empty();
+  if (sounds) menu.addItem(9, TRANS("Voicing..."));
   menu.addSeparator();
   menu.addItem(5, TRANS("Clear mapping"), mapped);
 
   showMenu(menu,
       juce::PopupMenu::Options().withTargetScreenArea(area),
-      [&proc, switchId, latching, after = std::move(after)](int choice) {
+      [&proc, switchId, latching, area, after = std::move(after)](int choice) {
         if (choice == 6) choice = latching ? 1 : 2;
         if (choice == 7) {
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
@@ -1477,6 +1481,10 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
         }
         if (choice == 8) {
           MidiEventDialog::showLearnOnOff(proc, switchId);
+          return;
+        }
+        if (choice == 9) {
+          StopVoicing::show(proc, switchId, MidiEventDialog::targetName(proc, MidiTargetKind::Switch, switchId), area);
           return;
         }
         switch (choice) {

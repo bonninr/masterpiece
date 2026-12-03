@@ -24,8 +24,8 @@
 namespace mp::ui {
 namespace {
 
-// A compression level's item in the level list.
-int levelItem(SplitRiceLevel level) { return static_cast<int>(level) + 1; }
+// A compression level's item in the list of three: light, medium, maximum.
+int levelItem(SplitRiceLevel level) { return static_cast<int>(compressPreset(level)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
 // the part file of a write that stopped.
@@ -614,18 +614,16 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // a computer that runs short of time at medium. High and Max hold 16-bit
   // samples in less memory for more work; a 24-bit sample is coded medium.
   addAndMakeVisible(compressLevel_);
-  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::SplitRiceLevel::Light));
-  compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::SplitRiceLevel::Medium));
-  compressLevel_.addItem(TRANS("High compression"), levelItem(mp::SplitRiceLevel::High));
-  compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::SplitRiceLevel::Max));
+  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
+  compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
+  compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression takes the least processor time per voice. Medium compression "
-            "holds the samples in about a third of their memory. High and Maximum compression "
-            "hold 16-bit samples in less memory for more processor time. Changes apply at the "
-            "next load."));
+      TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
+            "processor cost. Medium compression holds them in about half. Maximum compression holds "
+            "them in about a third, for more processor time per voice. Changes apply at the next load."));
   compressLevel_.onChange = [this] {
-    proc_.setCodeLevel(static_cast<mp::SplitRiceLevel>(compressLevel_.getSelectedId() - 1));
+    proc_.setCodeLevel(mp::presetLevel(static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1)));
   };
   enableCompress();
 
@@ -735,6 +733,12 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     proc_.setMemoryLimitMB(id == 1 ? 0 : id - 1000);
   };
 
+  addAndMakeVisible(autoVoices_);
+  autoVoices_.setToggleState(proc_.autoVoiceLimit(), juce::dontSendNotification);
+  autoVoices_.setTooltip(TRANS("When playing takes nearly all the time an audio block lasts, fewer pipes sound at "
+                               "once, release tails first, so the sound does not break up. The limit goes back up "
+                               "as the computer catches up. The status bar shows it while it is lowered."));
+  autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -785,10 +789,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // player's to say: forget them, keep them for this session, give them to
   // this organ, or make them where every organ starts.
   for (auto* b : {&revert_, &keep_, &saveOrgan_, &saveGlobal_})
-    addAndMakeVisible(*b);
+    footer_.addAndMakeVisible(*b);
+  footer_.onResize = [this] { layoutFooter(footer_.getLocalBounds().reduced(12, 0)); };
   revert_.onClick = [this] { revert(); };
   keep_.onClick = [this] { closeDialog(); };
-  addChildComponent(reload_);
+  footer_.addChildComponent(reload_);
   reload_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff8a5a12));
   reload_.setTooltip(TRANS("These settings take effect when the organ is loaded; this loads it again now"));
   reload_.onClick = [this] {
@@ -1193,10 +1198,6 @@ void EnginePanel::enableCompress() {
   const bool coded = st == SampleStorage::Int16 || st == SampleStorage::Int24;
   compress_.setEnabled(coded);
   compressLevel_.setEnabled(coded && proc_.codeSamples());
-  // High and Max pack 16-bit samples; a 24-bit one would come out medium.
-  const bool narrow = st == SampleStorage::Int16;
-  compressLevel_.setItemEnabled(levelItem(SplitRiceLevel::High), narrow);
-  compressLevel_.setItemEnabled(levelItem(SplitRiceLevel::Max), narrow);
 }
 
 void EnginePanel::syncProfile() {
@@ -1313,6 +1314,10 @@ void EnginePanel::enableStreamControls(bool on) {
   releaseBufferLabel_.setEnabled(on);
 }
 
+// The buttons at their full height, whatever the rows above need (#149).
+// Read left to right they go from discarding to committing hardest. "Load
+// the organ" is laid out even while it is hidden, so the others do not jump
+// when it appears.
 void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
   // Widths in proportion to the labels as they first read.
   const std::pair<juce::TextButton*, int> buttons[] = {
@@ -1340,10 +1345,10 @@ void EnginePanel::applyPart() {
                    &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
                    &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_, &mono_, &compress_,
                    &compressLevel_, &programCouplers_, &goTremulantPitch_, &goSwellFilter_, &portable_, &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_, &organRootChoose_,
-                   &organRootDefault_, &memory_, &revert_, &keep_, &saveOrgan_, &saveGlobal_};
-  const List organSimple{&profileLabel_, &profile_, &memory_, &revert_, &keep_, &saveOrgan_, &saveGlobal_};
+                   &organRootDefault_, &memory_};
+  const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1373,25 +1378,16 @@ void EnginePanel::applyPart() {
 }
 
 int EnginePanel::contentHeight() const {
-  // The lowest row's bottom, as resized() last placed them, and the footer.
+  // The lowest row's bottom, as resized() last placed them. The buttons are
+  // in the footer, outside the scrolling rows (#1394).
   int bottom = 0;
   for (auto* c : getChildren())
-    if (c->isVisible() && c != &reload_ && c != &revert_ && c != &keep_ && c != &saveOrgan_ &&
-        c != &saveGlobal_)
-      bottom = juce::jmax(bottom, c->getBottom());
-  return bottom + 12 + (part_ == Part::Organ ? kRow + 4 + kGap : 0);
+    if (c->isVisible()) bottom = juce::jmax(bottom, c->getBottom());
+  return bottom + 12;
 }
 
 void EnginePanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  // The buttons first, at their full height, whatever the rows above need
-  // (#149). Read left to right they go from discarding to committing hardest.
-  // "Load the organ" is laid out even while it is hidden, so the others do
-  // not jump when it appears.
-  if (part_ == Part::Organ) {
-    layoutFooter(r.removeFromBottom(kRow + 4));
-    r.removeFromBottom(kGap);
-  }
   // Every row at its full height however little room is left, so that
   // contentHeight() can say what the rows need and the tab around them scroll
   // to all of them. Cut to the room, the last rows came out with no height
@@ -1499,6 +1495,7 @@ void EnginePanel::resized() {
   line(everyProcessor_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
+  line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
 
@@ -1762,10 +1759,23 @@ void ReverbPanel::resized() {
 
 MetronomePanel::MetronomePanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(enabled_);
-  enabled_.setToggleState(proc_.metronome().enabled(), juce::dontSendNotification);
+  enabled_.setClickingTogglesState(true);
+  enabled_.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2e7d32));
+  showRunning(proc_.metronome().enabled());
   enabled_.onClick = [this] {
     proc_.metronome().setEnabled(enabled_.getToggleState());
+    showRunning(enabled_.getToggleState());
   };
+  for (auto [b, step] : {std::pair{&minus5_, -5}, {&minus1_, -1}, {&plus1_, 1}, {&plus5_, 5}}) {
+    addAndMakeVisible(*b);
+    b->onClick = [this, step = step] {
+      tempo_.setValue(tempo_.getValue() + step, juce::sendNotificationSync);
+    };
+  }
+  minus5_.setTooltip(TRANS("5 beats a minute slower"));
+  minus1_.setTooltip(TRANS("1 beat a minute slower"));
+  plus1_.setTooltip(TRANS("1 beat a minute faster"));
+  plus5_.setTooltip(TRANS("5 beats a minute faster"));
 
   addAndMakeVisible(tempoLabel_);
   styleLabel(tempoLabel_, TRANS("Tempo"));
@@ -1808,9 +1818,36 @@ MetronomePanel::MetronomePanel(MasterpieceProcessor& p) : proc_(p) {
       proc_.metronome().setSound(static_cast<Metronome::Sound>(sound_.getSelectedId() - 1));
   };
 
+  // The pair the click goes to (#1415): headphones on another pair hear it,
+  // and the speakers on the main pair do not.
+  addAndMakeVisible(outputLabel_);
+  styleLabel(outputLabel_, TRANS("Output"));
+  addAndMakeVisible(output_);
+  output_.addItem(TRANS("Main"), 1);
+  const int outs = proc_.getTotalNumOutputChannels();
+  for (int pair = 1; 2 * pair + 1 < outs; ++pair)
+    output_.addItem(TRANS("Outputs %1-%2").replace("%1", juce::String(2 * pair + 1)).replace("%2", juce::String(2 * pair + 2)),
+                    pair + 1);
+  if (proc_.metronomePair() > 0 && output_.indexOfItemId(proc_.metronomePair() + 1) < 0)
+    output_.addItem(TRANS("Outputs %1-%2").replace("%1", juce::String(2 * proc_.metronomePair() + 1))
+                        .replace("%2", juce::String(2 * proc_.metronomePair() + 2)),
+                    proc_.metronomePair() + 1);
+  output_.setSelectedId(proc_.metronomePair() + 1, juce::dontSendNotification);
+  output_.setTooltip(TRANS("The pair the click plays on. Headphones on another pair let the player hear it "
+                           "while the organ plays on the speakers. A pair the device does not have plays on "
+                           "the main pair."));
+  output_.onChange = [this] {
+    if (output_.getSelectedId() > 0) proc_.setMetronomePair(output_.getSelectedId() - 1);
+  };
+
   addAndMakeVisible(beat_);
   styleLabel(beat_, "");
   startTimerHz(12);
+}
+
+void MetronomePanel::showRunning(bool on) {
+  enabled_.setToggleState(on, juce::dontSendNotification);
+  enabled_.setButtonText(on ? TRANS("Stop") : TRANS("Start"));
 }
 
 MetronomePanel::~MetronomePanel() {
@@ -1824,7 +1861,7 @@ void MetronomePanel::timerCallback() {
   // The metronome can be changed elsewhere while this is on show: over MIDI,
   // or in the Metronome window and the Settings tab, which are two panels.
   auto& m = proc_.metronome();
-  if (enabled_.getToggleState() != m.enabled()) enabled_.setToggleState(m.enabled(), juce::dontSendNotification);
+  if (enabled_.getToggleState() != m.enabled()) showRunning(m.enabled());
   if (!tempo_.isMouseButtonDown() && tempo_.getValue() != m.tempo())
     tempo_.setValue(m.tempo(), juce::dontSendNotification);
   if (!beats_.isMouseButtonDown() && static_cast<int>(beats_.getValue()) != m.beatsPerBar())
@@ -1839,12 +1876,16 @@ void MetronomePanel::timerCallback() {
 
 void MetronomePanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  enabled_.setBounds(r.removeFromTop(kRow));
+  enabled_.setBounds(r.removeFromTop(2 * kRow).withWidth(juce::jmin(r.getWidth(), 440)));
   r.removeFromTop(kGap);
   auto row = [&r]() { auto x = r.removeFromTop(kRow); r.removeFromTop(4); return x; };
   auto a = row();
   tempoLabel_.setBounds(a.removeFromLeft(120));
   tempo_.setBounds(a.removeFromLeft(320));
+  // The steps under the slider, each as wide as a finger.
+  auto steps = row().withTrimmedLeft(120).withWidth(320);
+  const int w = steps.getWidth() / 4;
+  for (auto* b : {&minus5_, &minus1_, &plus1_, &plus5_}) b->setBounds(steps.removeFromLeft(w).reduced(2, 0));
   auto b = row();
   beatsLabel_.setBounds(b.removeFromLeft(120));
   beats_.setBounds(b.removeFromLeft(320));
@@ -1854,6 +1895,9 @@ void MetronomePanel::resized() {
   auto d = row();
   soundLabel_.setBounds(d.removeFromLeft(120));
   sound_.setBounds(d.removeFromLeft(320));
+  auto e = row();
+  outputLabel_.setBounds(e.removeFromLeft(120));
+  output_.setBounds(e.removeFromLeft(320));
   beat_.setBounds(row());
 }
 
@@ -1921,6 +1965,14 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(audioHeading_);
   styleLabel(audioHeading_, TRANS("Audio"));
   for (auto* b : {&audioRecord_, &audioStop_, &audioFolder_}) addAndMakeVisible(*b);
+  // A phone or tablet has no file manager to open (#1392).
+  if (!kMobile) addAndMakeVisible(audioShow_);
+  audioShow_.onClick = [this] {
+    const juce::File f = MasterpieceProcessor::recordingToShow(proc_.audioRecorder().file(),
+                                                               proc_.audioRecordingFolder());
+    if (f.existsAsFile()) f.revealToUser();
+    else if (f.createDirectory()) f.startAsProcess();
+  };
   addAndMakeVisible(audioStatus_);
   styleLabel(audioStatus_, "");
   addAndMakeVisible(audioNote_);
@@ -2072,6 +2124,7 @@ void RecorderPanel::timerCallback() {
   audioRecord_.setEnabled(!on);
   audioStop_.setEnabled(on);
   audioFolder_.setEnabled(!on);
+  audioShow_.setEnabled(!on);
 }
 
 // Places a row of buttons, each as wide as its own text. A row that is
@@ -2103,7 +2156,7 @@ int RecorderPanel::preferredWidth() {
   for (auto row : {std::initializer_list<juce::TextButton*>{&record_, &play_, &stop_},
                    std::initializer_list<juce::TextButton*>{&save_, &load_, &clear_, &midi_},
                    std::initializer_list<juce::TextButton*>{&saveForSequencer_},
-                   std::initializer_list<juce::TextButton*>{&audioRecord_, &audioStop_, &audioFolder_}})
+                   std::initializer_list<juce::TextButton*>{&audioRecord_, &audioStop_, &audioFolder_, &audioShow_}})
     widest = juce::jmax(widest, rowWidth(row, font));
   return widest + 2 * kMargin;
 }
@@ -2131,7 +2184,8 @@ void RecorderPanel::resized() {
   r.removeFromTop(kGap * 2);
   audioHeading_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(2);
-  h = placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_});
+  h = kMobile ? placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_})
+              : placeRow(r.removeFromTop(kRow), {&audioRecord_, &audioStop_, &audioFolder_, &audioShow_});
   r.removeFromTop(h - kRow + kGap);
   audioStatus_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
@@ -2195,6 +2249,40 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
     };
   }
   showDefaultChannels();
+  addAndMakeVisible(pedalsLabel_);
+  styleLabel(pedalsLabel_, TRANS("Expression pedals"));
+  pedalsLabel_.setTooltip(TRANS("Each pedal of your console, learned once: on every organ the first pedal works "
+                                "the first swell box, the second the next, unless the organ maps that box itself."));
+  for (int i = 0; i < kConsolePedals; ++i) {
+    const int n = i + 1;
+    auto& name = pedalNames_[static_cast<size_t>(i)];
+    name.setText(TRANS("Expression pedal %1").replace("%1", juce::String(n)), juce::dontSendNotification);
+    name.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(name);
+    auto& source = pedalSources_[static_cast<size_t>(i)];
+    source.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(source);
+    auto& learn = pedalLearn_[static_cast<size_t>(i)];
+    addAndMakeVisible(learn);
+    learn.onClick = [this, n] {
+      if (pedalLearning_ == n) {
+        proc_.cancelMidiListen();
+        pedalLearning_ = 0;
+      } else {
+        pedalLearning_ = n;
+        proc_.beginMidiListen();
+      }
+      showPedals();
+    };
+    auto& clear = pedalClear_[static_cast<size_t>(i)];
+    clear.setButtonText(TRANS("Clear"));
+    addAndMakeVisible(clear);
+    clear.onClick = [this, n] {
+      proc_.setConsolePedal(n, std::nullopt);
+      showPedals();
+    };
+  }
+  showPedals();
   addAndMakeVisible(keyboardsLabel_);
   styleLabel(keyboardsLabel_, TRANS("Keyboards"));
 
@@ -2483,6 +2571,12 @@ void MidiPanel::applyPart() {
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
+  console.push_back(&pedalsLabel_);
+  for (int i = 0; i < kConsolePedals; ++i)
+    for (juce::Component* c : std::initializer_list<juce::Component*>{
+             &pedalNames_[static_cast<size_t>(i)], &pedalSources_[static_cast<size_t>(i)],
+             &pedalLearn_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
+      console.push_back(c);
   std::vector<juce::Component*> organ{&keyboardsLabel_, &sharedNote_, &useAsDefault_, &clearDefault_,
                                       &defaultNote_, &keyboardsHeading_, &learnManuals_, &noPistons_};
   for (auto& v : keyboardLabels_) organ.push_back(v.get());
@@ -2801,6 +2895,44 @@ void MidiPanel::showDefaultChannels() {
   }
 }
 
+int MidiPanel::pedalNameWidth() const {
+  int w = 90;
+  for (const auto& name : pedalNames_)
+    w = juce::jmax(w, juce::GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 12);
+  return w;
+}
+
+void MidiPanel::showPedals() {
+  for (int i = 0; i < kConsolePedals; ++i) {
+    const int n = i + 1;
+    const auto b = proc_.consolePedal(n);
+    juce::String text = b ? MidiEventDialog::describeBinding(*b) : TRANS("Not mapped");
+    if (pedalLearning_ == n) text = TRANS("Move the pedal now");
+    pedalSources_[static_cast<size_t>(i)].setText(text, juce::dontSendNotification);
+    pedalLearn_[static_cast<size_t>(i)].setButtonText(pedalLearning_ == n ? TRANS("Cancel") : TRANS("Learn"));
+    pedalClear_[static_cast<size_t>(i)].setEnabled(b.has_value());
+  }
+}
+
+void MidiPanel::followPedalLearn() {
+  if (pedalLearning_ == 0) return;
+  MidiSource heard;
+  int value = 0;
+  if (proc_.takeHeardMidi(heard, value)) {
+    // A pedal sends a controller: anything else is heard again.
+    if (heard.kind != MidiSourceKind::ControlChange) {
+      proc_.beginMidiListen();
+      return;
+    }
+    proc_.setConsolePedal(pedalLearning_, heard);
+    pedalLearning_ = 0;
+    showPedals();
+  } else if (!proc_.midiListening()) {
+    pedalLearning_ = 0;
+    showPedals();
+  }
+}
+
 void MidiPanel::showSharedChannels() {
   std::map<int, juce::StringArray> byChannel;
   for (const auto& b : proc_.channelAssignments()) {
@@ -2998,6 +3130,7 @@ void MidiPanel::timerCallback() {
   if (map.learning()) s += "  -  " + TRANS("LEARNING: move a control now");
   mapStatus_.setText(s, juce::dontSendNotification);
   showLearnState();
+  followPedalLearn();
 }
 
 bool MidiPanel::powerOffAllowed() const { return proc_.remoteSettings().allowPowerOff; }
@@ -3056,6 +3189,21 @@ void MidiPanel::resized() {
         defaultRoleDevices_[static_cast<size_t>(k)].setBounds(line.removeFromLeft(deviceWidth).reduced(0, 1));
         line.removeFromLeft(24);
       }
+      r.removeFromTop(2);
+    }
+    // The expression pedals, a row each: what it sends, Learn, Clear.
+    r.removeFromTop(4);
+    pedalsLabel_.setBounds(r.removeFromTop(kRow));
+    for (size_t i = 0; i < pedalNames_.size(); ++i) {
+      auto line = r.removeFromTop(kRow).reduced(12, 0);
+      // As wide as the longest name, so a language's longer word is not squeezed.
+      pedalNames_[i].setBounds(line.removeFromLeft(pedalNameWidth()));
+      line.removeFromLeft(6);
+      pedalClear_[i].setBounds(line.removeFromRight(70).reduced(0, 1));
+      line.removeFromRight(6);
+      pedalLearn_[i].setBounds(line.removeFromRight(80).reduced(0, 1));
+      line.removeFromRight(6);
+      pedalSources_[i].setBounds(line);
       r.removeFromTop(2);
     }
   } else if (part_ == Part::Organ) {
@@ -3654,6 +3802,9 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     loadCurrentIntoSliders();
     updateStatus();
   };
+  addAndMakeVisible(copyTo_);
+  copyTo_.setTooltip(TRANS("Gives the rank shown, with each of its pipes, to the ranks you choose"));
+  copyTo_.onClick = [this] { copyToMenu(); };
   addAndMakeVisible(abCopy_);
   abCopy_.onClick = [this] {
     proc_.voicing().copyToOther();
@@ -3760,6 +3911,39 @@ void VoicingPanel::fillChoices() {
       break;
   }
   if (!choiceRanks_.empty()) rank_.setSelectedId(1, juce::dontSendNotification);
+}
+
+void VoicingPanel::copyToMenu() {
+  const VoicingTarget t = target();
+  if (t.ranks.size() != 1) {
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, TRANS("Copy to ranks"),
+                                           TRANS("Choose one rank to copy from."), {}, this);
+    return;
+  }
+  const Id from = t.ranks.front();
+  // Every other rank, by name, and all of them at once.
+  std::vector<std::pair<std::string, Id>> ranks;
+  for (const auto& [id, r] : proc_.organModel().ranks)
+    if (id != from && !r.pipes.empty()) ranks.emplace_back(r.name, id);
+  std::sort(ranks.begin(), ranks.end());
+  std::vector<Id> all;
+  for (const auto& r : ranks) all.push_back(r.second);
+  juce::Component::SafePointer<VoicingPanel> self(this);
+  const auto copy = [self, from](std::vector<Id> to) {
+    if (self == nullptr) return;
+    self->proc_.copyRankVoicingTo(from, to);
+    self->updateStatus();
+  };
+  juce::PopupMenu menu;
+  menu.addSectionHeader(TRANS("Copy to"));
+  menu.addItem(TRANS("Every other rank"), [copy, all] { copy(all); });
+  menu.addSeparator();
+  for (const auto& entry : ranks) {
+    const Id to = entry.second;
+    // Ranks of one name told apart as in the rank lists.
+    menu.addItem(rankTitle(proc_.organModel(), to), [copy, to] { copy({to}); });
+  }
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&copyTo_));
 }
 
 VoicingTarget VoicingPanel::target() const {
@@ -4088,7 +4272,7 @@ void VoicingPanel::resized() {
   {
     auto buttons = desk.removeFromLeft(170);
     buttons.removeFromTop(kRow);
-    for (auto* b : {&abSwap_, &abCopy_, &resetOne_, &resetAll_, &save_}) {
+    for (auto* b : {&abSwap_, &abCopy_, &copyTo_, &resetOne_, &resetAll_, &save_}) {
       b->setBounds(buttons.removeFromTop(kRow + 4).reduced(2, 2));
     }
   }

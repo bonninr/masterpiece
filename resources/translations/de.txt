@@ -1202,6 +1202,10 @@ countries: de at ch li lu
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+"the frame number" = "die Schrittnummer"
+"Send frame 001" = "Schritt 001 senden"
+"Frame 001: %1" = "Schritt 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Gesendet bei jedem Wechsel des Sequenzers zu einem anderen Schritt: die Schrittnummer, für ein Display an Ihrem Spieltisch. Mit dieser Orgel gespeichert."
 
 # src/mp_ui/CombinationsWindow.cpp (#1329)
 "Reversibles" = "Wechseltritte"
@@ -1209,3 +1213,12 @@ countries: de at ch li lu
 "Show ten reversibles more" = "Zehn Wechseltritte mehr anzeigen"
 "Click to fold or open" = "Klicken zum Ein- oder Ausklappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wechseltritt %1: mit Set speichert er die gezogenen Register; dann zieht er sie und stößt sie beim nächsten Druck ab"
+"Show recordings" = "Aufnahmen zeigen"
+"Voicing..." = "Intonation..."
+"Treble" = "Höhen"
+"Expression pedal %1" = "Schwellpedal %1"
+"Move the pedal now" = "Bewegen Sie jetzt das Pedal"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Jedes Pedal Ihres Spieltischs, einmal angelernt: auf jeder Orgel bedient das erste Pedal den ersten Schwellkasten, das zweite den nächsten, außer die Orgel belegt diesen Kasten selbst."
+"Automatic limit" = "Automatische Grenze"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Braucht das Spielen fast die ganze Zeit, die ein Audioblock dauert, klingen weniger Pfeifen gleichzeitig, zuerst Ausklänge, damit der Klang nicht abreißt. Die Grenze steigt wieder, sobald der Computer aufholt. Die Statusleiste zeigt sie, solange sie gesenkt ist."
+"limit %1, %2 held in time" = "Grenze %1, %2 rechtzeitig"

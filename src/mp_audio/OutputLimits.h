@@ -5,8 +5,10 @@
 
 namespace mp {
 
-// Device channels the program plays on: 64 is a 32-pair interface.
-inline constexpr int kMaxOutputChannels = 64;
+// Device channels the program plays on: 1024, for a speaker array or a
+// network audio rig (#1396). What is not in use takes no memory: the rank
+// EQ and an output's EQ keep filter memory for the outputs there are.
+inline constexpr int kMaxOutputChannels = 1024;
 // Pairs of device channels: the limiter and the compressor work a pair at a time.
 inline constexpr int kMaxOutputPairs = kMaxOutputChannels / 2;
 // The mixer's outputs: one per device channel at most, each in mono.

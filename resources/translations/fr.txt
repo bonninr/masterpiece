@@ -1202,6 +1202,10 @@ countries: fr be ca ch lu mc
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paire %1"
+"the frame number" = "le numéro d'étape"
+"Send frame 001" = "Envoyer l'étape 001"
+"Frame 001: %1" = "Étape 001 : %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Envoyé chaque fois que le séquenceur passe à une autre étape : le numéro d'étape, pour un afficheur de votre console. Enregistré avec cet orgue."
 
 # src/mp_ui/CombinationsWindow.cpp (#1329)
 "Reversibles" = "Réversibles"
@@ -1209,3 +1213,12 @@ countries: fr be ca ch lu mc
 "Show ten reversibles more" = "Afficher dix réversibles de plus"
 "Click to fold or open" = "Cliquer pour replier ou déplier"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Réversible %1 : avec Set, retient les jeux tirés ; puis les tire, et les repousse à la pression suivante"
+"Show recordings" = "Afficher les enregistrements"
+"Voicing..." = "Harmonisation..."
+"Treble" = "Aigus"
+"Expression pedal %1" = "Pédale d'expression %1"
+"Move the pedal now" = "Bougez la pédale maintenant"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Chaque pédale de votre console, apprise une fois : sur chaque orgue la première pédale commande la première boîte expressive, la deuxième la suivante, sauf si l'orgue affecte lui-même cette boîte."
+"Automatic limit" = "Limite automatique"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Quand le jeu prend presque tout le temps que dure un bloc audio, moins de tuyaux sonnent à la fois, les extinctions d'abord, pour que le son ne se coupe pas. La limite remonte quand l'ordinateur rattrape son retard. La barre d'état l'affiche tant qu'elle est baissée."
+"limit %1, %2 held in time" = "limite %1, %2 à temps"

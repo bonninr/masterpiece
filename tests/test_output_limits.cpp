@@ -27,6 +27,16 @@ public:
                  mp::MasterpieceProcessor::kMaxOutputPairs == mp::kMaxOutputPairs &&
                  mp::MasterpieceProcessor::kMaxOutputs == mp::kMaxOutputs,
              "the processor's names are the same limits");
+    MP_CHECK(mp::kMaxOutputChannels == 1024 && mp::kMaxOutputPairs == 512, "1024 channels, 512 pairs");
+    // Memory for the outputs in use, not for 1024.
+    mp::RankEq eq;
+    eq.configure({0}, 1, 1, 48000.0);
+    eq.setPairs(4);
+    MP_CHECK(eq.pairs() == 4, "the rank EQ keeps memory for the 4 outputs in use");
+    eq.setPairs(100000);
+    MP_CHECK(eq.pairs() == mp::RankEq::kMaxPairs, "and never past the limit");
+    MP_CHECK(mp::VoicingEq(2).channels() == 2, "an output's EQ: two channels of memory");
+    MP_CHECK(mp::VoicingEq().channels() == mp::kMaxOutputChannels, "the organ's EQ: every channel");
     // No header sizes outputs with a number of its own.
     const std::regex local(R"(kMax(Output\w*|Pairs)\s*=\s*[0-9])");
     const juce::File src = juce::File(juce::String(MP_TEST_SOURCE_DIR)).getChildFile("src");

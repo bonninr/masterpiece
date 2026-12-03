@@ -210,6 +210,7 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::Panic: return "panic";
     case MidiTargetKind::ConsoleDisplay: return "console-display";
     case MidiTargetKind::StepperCurrent: return "stepper-current";
+    case MidiTargetKind::StepperFrame: return "stepper-frame";
     case MidiTargetKind::CrescendoUp: return "crescendo-up";
     case MidiTargetKind::CrescendoDown: return "crescendo-down";
     case MidiTargetKind::None: break;
@@ -277,6 +278,7 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "panic") return MidiTargetKind::Panic;
   if (s == "console-display") return MidiTargetKind::ConsoleDisplay;
   if (s == "stepper-current") return MidiTargetKind::StepperCurrent;
+  if (s == "stepper-frame") return MidiTargetKind::StepperFrame;
   if (s == "crescendo-up") return MidiTargetKind::CrescendoUp;
   if (s == "crescendo-down") return MidiTargetKind::CrescendoDown;
   return MidiTargetKind::None;
@@ -643,6 +645,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:
     case MidiTargetKind::StepperCurrent:
+    case MidiTargetKind::StepperFrame:
     case MidiTargetKind::CrescendoUp:
     case MidiTargetKind::CrescendoDown:
     case MidiTargetKind::ConsoleNextPage:
