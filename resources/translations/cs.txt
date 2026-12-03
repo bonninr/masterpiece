@@ -1208,6 +1208,6 @@ countries: cz
 "Show ten reversibles more" = "Zobrazit o deset reversiblů více"
 "Click to fold or open" = "Klepnutím sbalit nebo rozbalit"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibl %1: se Set uloží vytažené rejstříky; pak je vytáhne a dalším stiskem zasune"
-"Lower the limit when the computer falls behind" = "Snížit limit, když počítač nestíhá"
+"Automatic limit" = "Automatický limit"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Když hraní zabere téměř všechen čas, který trvá zvukový blok, zní najednou méně píšťal, nejdříve doznívání, aby se zvuk netrhal. Limit se vrací nahoru, jak počítač dohání. Stavový řádek ho ukazuje, dokud je snížen."
 "limit %1, %2 held in time" = "limit %1, %2 včas"

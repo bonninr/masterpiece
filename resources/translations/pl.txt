@@ -1208,6 +1208,6 @@ countries: pl
 "Show ten reversibles more" = "Pokaż o dziesięć przełączników więcej"
 "Click to fold or open" = "Kliknij, aby zwinąć lub rozwinąć"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Przełącznik %1: z Set zapamiętuje włączone głosy; potem je włącza, a przy następnym naciśnięciu wyłącza"
-"Lower the limit when the computer falls behind" = "Obniż limit, gdy komputer nie nadąża"
+"Automatic limit" = "Limit automatyczny"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Gdy granie zajmuje prawie cały czas trwania bloku audio, naraz brzmi mniej piszczałek, najpierw wybrzmienia, żeby dźwięk się nie rwał. Limit wraca w górę, gdy komputer nadrobi. Pasek stanu pokazuje go, dopóki jest obniżony."
 "limit %1, %2 held in time" = "limit %1, %2 na czas"

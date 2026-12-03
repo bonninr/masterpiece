@@ -1209,6 +1209,6 @@ countries: nl be sr
 "Show ten reversibles more" = "Tien wisselknoppen meer tonen"
 "Click to fold or open" = "Klik om in of uit te klappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wisselknop %1: met Set onthoudt hij de getrokken registers; daarna trekt hij ze, en stoot ze af bij de volgende druk"
-"Lower the limit when the computer falls behind" = "De limiet verlagen als de computer achterraakt"
+"Automatic limit" = "Automatische limiet"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Als spelen bijna alle tijd van een audioblok kost, klinken er minder pijpen tegelijk, eerst de uitklanken, zodat het geluid niet hapert. De limiet gaat weer omhoog als de computer bijkomt. De statusbalk toont hem zolang hij verlaagd is."
 "limit %1, %2 held in time" = "limiet %1, %2 op tijd"

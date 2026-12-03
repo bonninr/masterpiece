@@ -1208,6 +1208,6 @@ countries: de at ch li lu
 "Show ten reversibles more" = "Zehn Wechseltritte mehr anzeigen"
 "Click to fold or open" = "Klicken zum Ein- oder Ausklappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wechseltritt %1: mit Set speichert er die gezogenen Register; dann zieht er sie und stößt sie beim nächsten Druck ab"
-"Lower the limit when the computer falls behind" = "Grenze senken, wenn der Computer nicht nachkommt"
+"Automatic limit" = "Automatische Grenze"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Braucht das Spielen fast die ganze Zeit, die ein Audioblock dauert, klingen weniger Pfeifen gleichzeitig, zuerst Ausklänge, damit der Klang nicht abreißt. Die Grenze steigt wieder, sobald der Computer aufholt. Die Statusleiste zeigt sie, solange sie gesenkt ist."
 "limit %1, %2 held in time" = "Grenze %1, %2 rechtzeitig"

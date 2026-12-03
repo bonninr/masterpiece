@@ -1208,6 +1208,6 @@ countries: it ch sm va
 "Show ten reversibles more" = "Mostra dieci reversibili in più"
 "Click to fold or open" = "Clic per chiudere o aprire"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibile %1: con Set memorizza i registri inseriti; poi li inserisce e alla pressione successiva li esclude"
-"Lower the limit when the computer falls behind" = "Abbassa il limite quando il computer resta indietro"
+"Automatic limit" = "Limite automatico"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Quando suonare occupa quasi tutto il tempo di un blocco audio, suonano meno canne insieme, prima le code di rilascio, perché il suono non si interrompa. Il limite risale quando il computer recupera. La barra di stato lo mostra finché è abbassato."
 "limit %1, %2 held in time" = "limite %1, %2 in tempo"
