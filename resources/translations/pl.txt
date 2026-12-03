@@ -809,6 +809,8 @@ countries: pl
 "Set: choose a piston or a step, draw the stops, then press Set to store them there" = "Set: wybierz przycisk lub krok, włącz głosy, a potem naciśnij Set, aby je tam zapisać"
 "Set: store what is drawn into %1" = "Set: zapisz włączone głosy w %1"
 "voices %1" = "głosy: %1"
+"highest %1" = "najwięcej %1"
+"Clear the highest voice count and the late blocks" = "Wyzeruj najwyższą liczbę głosów i opóźnione bloki"
 "creating the sample cache" = "tworzenie pamięci podręcznej próbek"
 "about %1 min left" = "zostało ok. %1 min"
 "about %1 s left" = "zostało ok. %1 s"

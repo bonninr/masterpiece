@@ -6816,6 +6816,11 @@ bool MasterpieceProcessor::resetControlPedalRange(Id controlId) {
   return true;
 }
 
+void MasterpieceProcessor::resetCounters() {
+  highestVoices_.store(0, std::memory_order_relaxed);
+  lateBlocks_.store(0, std::memory_order_relaxed);
+}
+
 MasterpieceProcessor::AudioLoad MasterpieceProcessor::takeAudioLoad() {
   AudioLoad load;
   load.blocks = audioBlocks_.load(std::memory_order_relaxed);
@@ -9789,6 +9794,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // A mono device must not leave the right lamp lit at whatever it last was.
   for (int c = chans; c < 2; ++c) outPeak_[c].store(0.0f, std::memory_order_relaxed);
   soundingVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
+  if (voices_.stats().activeVoices > highestVoices_.load(std::memory_order_relaxed))
+    highestVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
 }
 
 // While no block renders: at a load, once the live levels know the organ.
@@ -11279,6 +11286,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   if (sampleRate_ > 0.0)
     prepareToPlay(sampleRate_, juce::jmax(1, maxBlock_));
   phases.mark("audio");
+  // The highest voice count and the late blocks are this organ's own.
+  resetCounters();
 
   // A mapping and a set of combinations saved for this organ come back with
   // it. Missing is normal: it means the player has not saved any yet.

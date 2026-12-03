@@ -809,6 +809,8 @@ countries: cz
 "Set: choose a piston or a step, draw the stops, then press Set to store them there" = "Set: zvolte tlačítko nebo krok, zapněte rejstříky a poté stiskněte Set, čímž je tam uložíte"
 "Set: store what is drawn into %1" = "Set: uložit zapnuté rejstříky do %1"
 "voices %1" = "hlasy: %1"
+"highest %1" = "maximum %1"
+"Clear the highest voice count and the late blocks" = "Vynulovat nejvyšší počet hlasů a opožděné bloky"
 "creating the sample cache" = "vytváří se mezipaměť vzorků"
 "about %1 min left" = "zbývá asi %1 min"
 "about %1 s left" = "zbývá asi %1 s"
