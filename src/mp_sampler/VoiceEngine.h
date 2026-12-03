@@ -1372,6 +1372,22 @@ private:
     uint32_t bus, from, to;
   };
   std::vector<Chunk> chunks_;
+  // Dynamic chunks each render into a slot of their own, whichever thread
+  // takes them, and the slots are summed in chunk order: the same voices give
+  // the same samples on every run. Made with the workers, never grown.
+  std::vector<float> chunkScratch_;
+  std::vector<float*> chunkPlanes_;  // numChannels_ a slot
+  size_t chunkSlots_ = 0;
+  float* const* chunkSlot(size_t k, int channels, int frames) {
+    float* const* planes = chunkPlanes_.data() + k * static_cast<size_t>(numChannels_);
+    for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + frames, 0.0f);
+    return planes;
+  }
+  void sumChunkSlot(size_t k, float* const* out, int channels, int frames) const {
+    const float* const* planes = chunkPlanes_.data() + k * static_cast<size_t>(numChannels_);
+    for (int c = 0; c < channels; ++c)
+      for (int i = 0; i < frames; ++i) out[c][i] += planes[c][i];
+  }
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
