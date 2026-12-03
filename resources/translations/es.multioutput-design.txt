@@ -42,7 +42,6 @@
 "The voiced level, saved with the organ: the whole rank, or the pipes chosen in Applies to" = "El nivel de armonización, guardado con el órgano: la hilera entera, o los tubos elegidos en Se aplica a"
 "Group %1" = "Grupo %1"
 "A mix is a set of ranks with a fader of its own on the mixer" = "Una mezcla es un conjunto de hileras con un fader propio en el mezclador"
-"Put the ticked ranks in a mix..." = "Poner las hileras marcadas en una mezcla..."
 "New mix" = "Nueva mezcla"
 "No mix" = "Sin mezcla"
 "Add selected ranks to mix..." = "Añadir hileras elegidas a mezcla..."

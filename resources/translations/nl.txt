@@ -119,7 +119,6 @@ countries: nl be sr
 "Longest only" = "Alleen de langste"
 "Shortest only" = "Alleen de kortste"
 "None" = "Geen"
-"None: notes fade when let go" = "Geen: tonen sterven uit bij loslaten"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Welke releases van elke pijp worden geladen. Veel orgels hebben per pijp een korte en een lange release; één ervan gebruikt minder geheugen en laadt sneller."
 "Release length" = "Releaselengte"
 "Short note release" = "Release van korte noten"

@@ -119,7 +119,6 @@ countries: de at ch li lu
 "Longest only" = "Nur die längste"
 "Shortest only" = "Nur die kürzeste"
 "None" = "Keine"
-"None: notes fade when let go" = "Keine: Töne klingen beim Loslassen aus"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Welche Releases jeder Pfeife geladen werden. Viele Orgeln haben für jede Pfeife ein kurzes und ein langes Release; eines davon braucht weniger Speicher und lädt schneller."
 "Release length" = "Release-Länge"
 "Short note release" = "Release kurzer Noten"

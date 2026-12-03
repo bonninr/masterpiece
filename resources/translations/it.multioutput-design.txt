@@ -42,7 +42,6 @@
 "The voiced level, saved with the organ: the whole rank, or the pipes chosen in Applies to" = "Il livello di intonazione, salvato con l'organo: l'intera fila, o le canne scelte in Si applica a"
 "Group %1" = "Gruppo %1"
 "A mix is a set of ranks with a fader of its own on the mixer" = "Un mix è un insieme di file con un proprio fader nel mixer"
-"Put the ticked ranks in a mix..." = "Metti le file spuntate in un mix..."
 "New mix" = "Nuovo mix"
 "No mix" = "Nessun mix"
 "Add selected ranks to mix..." = "Aggiungi file selezionate al mix..."

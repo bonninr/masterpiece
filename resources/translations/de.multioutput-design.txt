@@ -42,7 +42,6 @@
 "The voiced level, saved with the organ: the whole rank, or the pipes chosen in Applies to" = "Der intonierte Pegel, mit der Orgel gespeichert: die ganze Reihe oder die unter Gilt für gewählten Pfeifen"
 "Group %1" = "Gruppe %1"
 "A mix is a set of ranks with a fader of its own on the mixer" = "Eine Mischung ist eine Gruppe von Reihen mit einem eigenen Fader im Mischpult"
-"Put the ticked ranks in a mix..." = "Die angekreuzten Reihen in eine Mischung legen..."
 "New mix" = "Neue Mischung"
 "No mix" = "Keine Mischung"
 "Add selected ranks to mix..." = "Gewählte Reihen zur Mischung..."

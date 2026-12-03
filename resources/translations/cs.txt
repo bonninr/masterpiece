@@ -119,7 +119,6 @@ countries: cz
 "Longest only" = "Jen nejdelší"
 "Shortest only" = "Jen nejkratší"
 "None" = "Žádné"
-"None: notes fade when let go" = "Žádné: tóny po puštění odezní"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Která doznění každé píšťaly se načtou. Mnoho varhan má pro každou píšťalu krátké a dlouhé doznění; jedno z nich zabere méně paměti a načte se rychleji."
 "Release length" = "Délka doznění"
 "Short note release" = "Doznění krátkého tónu"

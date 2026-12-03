@@ -42,7 +42,6 @@
 "The voiced level, saved with the organ: the whole rank, or the pipes chosen in Applies to" = "Het intonatieniveau, opgeslagen met het orgel: de hele pijpenrij, of de pijpen gekozen bij Geldt voor"
 "Group %1" = "Groep %1"
 "A mix is a set of ranks with a fader of its own on the mixer" = "Een mix is een set pijpenrijen met een eigen fader op de mixer"
-"Put the ticked ranks in a mix..." = "De aangevinkte pijpenrijen in een mix zetten..."
 "New mix" = "Nieuwe mix"
 "No mix" = "Geen mix"
 "Add selected ranks to mix..." = "Gekozen pijpenrijen aan mix toevoegen..."

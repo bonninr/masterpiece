@@ -1,6 +1,8 @@
 // A stop voiced from its right-click menu (#1391): the ranks its switch
 // sounds, and the volume, treble and bass written on each of them.
 #include "MpTest.h"
+
+#include <cmath>
 #include "../src/mp_audio/VoicingSelection.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -47,7 +49,9 @@ public:
     }
     MP_CHECK(proc.voicing().live().rank(13).isNeutral(), "a rank of another stop is left alone");
     mp::ui::StopVoicing again(proc, {11, 12}, "Trompette");
-    MP_CHECK(again.level().getValue() == -4.0 && again.treble().getValue() == 3.0,
+    // A slider snaps to its 0.1 steps counted from its lowest value: -4 reads back
+    // within a rounding error of -4.
+    MP_CHECK(std::abs(again.level().getValue() + 4.0) < 0.05 && std::abs(again.treble().getValue() - 3.0) < 0.05,
              "the window opens on the stop's values");
 #endif
   }

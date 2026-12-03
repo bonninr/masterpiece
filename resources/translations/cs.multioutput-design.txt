@@ -42,7 +42,6 @@
 "The voiced level, saved with the organ: the whole rank, or the pipes chosen in Applies to" = "Úroveň intonace, uložená s varhanami: celá řada, nebo píšťaly zvolené v Platí pro"
 "Group %1" = "Skupina %1"
 "A mix is a set of ranks with a fader of its own on the mixer" = "Mix je sada řad s vlastním faderem v mixu"
-"Put the ticked ranks in a mix..." = "Dát zaškrtnuté řady do mixu..."
 "New mix" = "Nový mix"
 "No mix" = "Bez mixu"
 "Add selected ranks to mix..." = "Přidat vybrané řady do mixu..."
