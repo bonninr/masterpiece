@@ -99,6 +99,17 @@ jobs:
           "$RUNNER_TEMP/mdbook" build manual --dest-dir site/docs
           test -f site/docs/index.html
 
+      # The whole manual as one PDF, printed from mdBook's print page by a
+      # headless browser: a browser's own Save as PDF of that page left some
+      # readers a file that would not open.
+      - name: Print the manual to PDF
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.65.2 >/dev/null
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium >/dev/null
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .github/manual-pdf.js site/docs/print.html site/docs/masterpiece-manual.pdf
+          test "$(head -c 5 site/docs/masterpiece-manual.pdf)" = "%PDF-"
+          ls -la site/docs/masterpiece-manual.pdf
+
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

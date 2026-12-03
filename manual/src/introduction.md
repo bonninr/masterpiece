@@ -9,6 +9,9 @@ platform, and is published under the GPL-3.0 licence.
 
 ![The Nancy demo in Masterpiece](images/console-nancy.jpg)
 
+The whole manual is also one PDF to download, read offline or print:
+[masterpiece-manual.pdf](masterpiece-manual.pdf).
+
 This manual has two parts. The **user guide** covers installing the program,
 opening sample sets, playing, connecting a console, audio, and the memory and
 loading choices that decide which organs a computer can hold, followed by a
