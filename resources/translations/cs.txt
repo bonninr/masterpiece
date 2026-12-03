@@ -1209,3 +1209,5 @@ countries: cz
 "Click to fold or open" = "Klepnutím sbalit nebo rozbalit"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibl %1: se Set uloží vytažené rejstříky; pak je vytáhne a dalším stiskem zasune"
 "Show recordings" = "Zobrazit nahrávky"
+"Voicing..." = "Intonace..."
+"Treble" = "Výšky"

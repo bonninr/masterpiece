@@ -1,0 +1,57 @@
+// A stop voiced from its right-click menu (#1391): the ranks its switch
+// sounds, and the volume, treble and bass written on each of them.
+#include "MpTest.h"
+#include "../src/mp_audio/VoicingSelection.h"
+
+#ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_ui/StopVoicing.h"
+#endif
+
+namespace {
+
+class StopVoicingTest final : public mp::test::Test {
+public:
+  StopVoicingTest() : Test("unit.voicing.stop-menu", mp::test::Category::Functional) {}
+  void run() override {
+    mp::OrganModel model;
+    for (const mp::Id r : {11, 12, 13}) model.ranks[r].rankId = r;
+    auto& trumpet = model.stops[1];
+    trumpet.controllingSwitchId = 100;
+    trumpet.ranks.push_back({});
+    trumpet.ranks.back().rankId = 11;
+    trumpet.ranks.push_back({});
+    trumpet.ranks.back().rankId = 12;
+    auto& twin = model.stops[2];  // a second stop on the same switch
+    twin.controllingSwitchId = 100;
+    twin.ranks.push_back({});
+    twin.ranks.back().rankId = 12;
+    twin.ranks.push_back({});
+    twin.ranks.back().rankId = 13;
+    const auto ranks = mp::ranksOfSwitch(model, 100);
+    MP_CHECK(ranks.size() == 3, "every rank of the switch's stops, each once: " + std::to_string(ranks.size()));
+    MP_CHECK(mp::ranksOfSwitch(model, 200).empty(), "a switch that sounds nothing has no ranks");
+    MP_CHECK(mp::ranksOfSwitch(model, 0).empty(), "no switch, no ranks");
+
+#ifdef MP_TEST_HAS_AUDIO
+    juce::MessageManager::getInstance();
+    mp::MasterpieceProcessor proc;
+    mp::ui::StopVoicing window(proc, {11, 12}, "Trompette");
+    window.setSize(300, 190);
+    window.level().setValue(-4.0, juce::sendNotificationSync);
+    window.treble().setValue(3.0, juce::sendNotificationSync);
+    window.bass().setValue(-2.0, juce::sendNotificationSync);
+    for (const mp::Id r : {11, 12}) {
+      const auto v = proc.voicing().live().rank(r);
+      MP_CHECK(v.gainDb == -4.0f && v.brightnessDb == 3.0f && v.bassDb == -2.0f,
+               "rank " + std::to_string(r) + " takes the volume, treble and bass");
+    }
+    MP_CHECK(proc.voicing().live().rank(13).isNeutral(), "a rank of another stop is left alone");
+    mp::ui::StopVoicing again(proc, {11, 12}, "Trompette");
+    MP_CHECK(again.level().getValue() == -4.0 && again.treble().getValue() == 3.0,
+             "the window opens on the stop's values");
+#endif
+  }
+};
+static StopVoicingTest g_stopVoicing;
+
+}  // namespace

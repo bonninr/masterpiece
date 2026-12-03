@@ -1209,3 +1209,5 @@ countries: pl
 "Click to fold or open" = "Kliknij, aby zwinąć lub rozwinąć"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Przełącznik %1: z Set zapamiętuje włączone głosy; potem je włącza, a przy następnym naciśnięciu wyłącza"
 "Show recordings" = "Pokaż nagrania"
+"Voicing..." = "Intonacja..."
+"Treble" = "Soprany"

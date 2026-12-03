@@ -1209,3 +1209,5 @@ countries: fr be ca ch lu mc
 "Click to fold or open" = "Cliquer pour replier ou déplier"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Réversible %1 : avec Set, retient les jeux tirés ; puis les tire, et les repousse à la pression suivante"
 "Show recordings" = "Afficher les enregistrements"
+"Voicing..." = "Harmonisation..."
+"Treble" = "Aigus"

@@ -1210,3 +1210,5 @@ countries: nl be sr
 "Click to fold or open" = "Klik om in of uit te klappen"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wisselknop %1: met Set onthoudt hij de getrokken registers; daarna trekt hij ze, en stoot ze af bij de volgende druk"
 "Show recordings" = "Opnamen tonen"
+"Voicing..." = "Intonatie..."
+"Treble" = "Hoog"

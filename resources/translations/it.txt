@@ -1209,3 +1209,5 @@ countries: it ch sm va
 "Click to fold or open" = "Clic per chiudere o aprire"
 "Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Reversibile %1: con Set memorizza i registri inseriti; poi li inserisce e alla pressione successiva li esclude"
 "Show recordings" = "Mostra registrazioni"
+"Voicing..." = "Intonazione..."
+"Treble" = "Acuti"

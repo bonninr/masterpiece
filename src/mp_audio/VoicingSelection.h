@@ -165,6 +165,18 @@ inline std::vector<Id> ranksOfStop(const OrganModel& model, Id stopId) {
   return out;
 }
 
+// The ranks a stop's switch sounds (#1391): those of every stop it controls,
+// each once, as a right-click on the stop voices them.
+inline std::vector<Id> ranksOfSwitch(const OrganModel& model, Id switchId) {
+  std::vector<Id> out;
+  if (switchId == 0) return out;
+  for (const auto& [stopId, stop] : model.stops)
+    if (stop.controllingSwitchId == switchId)
+      for (const Id rankId : ranksOfStop(model, stopId))
+        if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+  return out;
+}
+
 // A division's ranks: those of every stop it holds, by id.
 inline std::vector<Id> ranksOfDivision(const OrganModel& model, Id divisionId) {
   std::vector<Id> out;
