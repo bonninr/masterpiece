@@ -1,0 +1,3 @@
+"Tick or untick the %1 ranks of this division and position" = "Marcar o desmarcar las %1 hileras de esta división y posición"
+"Tick whole stop" = "Marcar registro entero"
+"Untick whole stop" = "Desmarcar registro entero"

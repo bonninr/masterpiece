@@ -15,6 +15,7 @@
 #include "MidiEventDialog.h"
 #include "../mp_control/GrandOrgueMidi.h"
 #include "../mp_core/Perspectives.h"
+#include "../mp_core/RankMatrix.h"
 #include "Ui.h"
 #include "UpdateCheck.h"
 #include "Mobile.h"
@@ -5187,6 +5188,11 @@ public:
     }
     division_.setSelectedId(1, juce::dontSendNotification);
     division_.onChange = [this] { resized(); };
+    buildMatrix(divisionName);
+    for (auto& row : rows_) {
+      row.tick->onClick = [this] { refreshMatrix(); };
+      row.tick->addMouseListener(this, false);
+    }
     addAndMakeVisible(filter_);
     filter_.setTextToShowWhenEmpty(TRANS("Filter, for example: Rear, tremmed"), juce::Colours::grey);
     filter_.onTextChange = [this] { resized(); };
@@ -5194,10 +5200,12 @@ public:
     tickShown_.onClick = [this] {
       for (auto& row : rows_)
         if (shown(row)) row.tick->setToggleState(true, juce::dontSendNotification);
+      refreshMatrix();
     };
     addAndMakeVisible(untick_);
     untick_.onClick = [this] {
       for (auto& row : rows_) row.tick->setToggleState(false, juce::dontSendNotification);
+      refreshMatrix();
     };
     addAndMakeVisible(sendTo_);
     sendTo_.setTextWhenNothingSelected(TRANS("Send the ticked ranks to..."));
@@ -5224,6 +5232,21 @@ public:
     line.removeFromLeft(kGap);
     filter_.setBounds(line.reduced(0, 1));
     r.removeFromTop(4);
+    if (matrix_.useful()) {
+      // The grid: a column of division names, a column for each position.
+      const int cols = static_cast<int>(matrix_.perspectives.size());
+      const int colW = std::min(110, (r.getWidth() - kMatrixNameW) / std::max(1, cols));
+      auto head = r.removeFromTop(kRow);
+      head.removeFromLeft(kMatrixNameW);
+      for (auto& l : matrixColumns_) l->setBounds(head.removeFromLeft(colW));
+      for (size_t d = 0; d < matrix_.divisions.size(); ++d) {
+        auto line2 = r.removeFromTop(kRow);
+        matrixRows_[d]->setBounds(line2.removeFromLeft(kMatrixNameW));
+        for (auto& c : cells_)
+          if (c.row == d) c.box->setBounds(line2.getX() + c.column * colW, line2.getY(), colW, kRow);
+      }
+      r.removeFromTop(4);
+    }
     auto boxes = r.removeFromBottom(kRow);
     sendTo_.setBounds(boxes.removeFromLeft((boxes.getWidth() - kGap) / 2).reduced(0, 1));
     boxes.removeFromLeft(kGap);
@@ -5258,7 +5281,112 @@ public:
 
   std::function<void()> onChanged;
 
+  // Ticked ranks in the routing panel, for the test.
+  std::vector<Id> tickedForTest() const {
+    std::vector<Id> out;
+    for (const auto& row : rows_)
+      if (row.tick->getToggleState()) out.push_back(row.rankId);
+    return out;
+  }
+
 private:
+  // The grid of divisions and mic positions (#1387): a cell ticks or unticks
+  // its ranks, and shows ticked while all of them are.
+  void buildMatrix(const std::map<int, juce::String>& divisionName) {
+    std::vector<RankMatrixRow> in;
+    for (const auto& row : rows_) in.push_back({row.rankId, row.division, row.perspective});
+    matrix_ = rankMatrix(std::move(in));
+    if (!matrix_.useful()) return;
+    for (const auto& p : matrix_.perspectives) {
+      auto l = std::make_unique<juce::Label>();
+      auto text = juce::String::fromUTF8(p.c_str());
+      styleLabel(*l, text.substring(0, 1).toUpperCase() + text.substring(1));
+      l->setColour(juce::Label::textColourId, juce::Colours::grey);
+      addAndMakeVisible(*l);
+      matrixColumns_.push_back(std::move(l));
+    }
+    for (size_t d = 0; d < matrix_.divisions.size(); ++d) {
+      const int division = matrix_.divisions[d];
+      auto l = std::make_unique<juce::Label>();
+      const auto name = divisionName.find(division);
+      styleLabel(*l, name != divisionName.end() ? name->second : TRANS("Other"));
+      addAndMakeVisible(*l);
+      matrixRows_.push_back(std::move(l));
+      for (size_t c = 0; c < matrix_.perspectives.size(); ++c) {
+        const auto ranks = matrix_.ranks(division, matrix_.perspectives[c]);
+        if (ranks.empty()) continue;
+        Cell cell;
+        cell.row = d;
+        cell.column = static_cast<int>(c);
+        cell.ranks = ranks;
+        cell.box = std::make_unique<juce::ToggleButton>(juce::String(static_cast<int>(ranks.size())));
+        cell.box->setTooltip(TRANS("Tick or untick the %1 ranks of this division and position")
+                                 .replace("%1", juce::String(static_cast<int>(ranks.size()))));
+        auto* box = cell.box.get();
+        cell.box->onClick = [this, box, ranks] {
+          for (auto& row : rows_)
+            if (std::find(ranks.begin(), ranks.end(), row.rankId) != ranks.end())
+              row.tick->setToggleState(box->getToggleState(), juce::dontSendNotification);
+          refreshMatrix();
+        };
+        addAndMakeVisible(*cell.box);
+        cells_.push_back(std::move(cell));
+      }
+    }
+  }
+
+  void refreshMatrix() {
+    for (auto& c : cells_) {
+      bool all = true;
+      for (const auto& row : rows_)
+        if (std::find(c.ranks.begin(), c.ranks.end(), row.rankId) != c.ranks.end() && !row.tick->getToggleState())
+          all = false;
+      c.box->setToggleState(all, juce::dontSendNotification);
+    }
+  }
+
+  // A rank's right-click: every mic position of its stop in one click.
+  void mouseDown(const juce::MouseEvent& e) override {
+    if (!e.mods.isPopupMenu()) return;
+    for (const auto& row : rows_) {
+      if (row.tick.get() != e.eventComponent) continue;
+      const Id rank = row.rankId;
+      juce::PopupMenu menu;
+      menu.addItem(TRANS("Tick whole stop"), [this, rank] { tickStop(rank, true); });
+      menu.addItem(TRANS("Untick whole stop"), [this, rank] { tickStop(rank, false); });
+      showMenu(menu, juce::PopupMenu::Options().withTargetComponent(row.tick.get()));
+      return;
+    }
+  }
+
+public:
+  void tickStop(Id rank, bool on) {
+    const auto ranks = stopSiblings(proc_.organModel(), rank);
+    for (auto& row : rows_)
+      if (std::find(ranks.begin(), ranks.end(), row.rankId) != ranks.end())
+        row.tick->setToggleState(on, juce::dontSendNotification);
+    refreshMatrix();
+  }
+  // The grid's cell of a division and position, for the test: null when none.
+  juce::ToggleButton* cellForTest(int division, const std::string& perspective) {
+    for (auto& c : cells_)
+      if (matrix_.divisions[c.row] == division && matrix_.perspectives[static_cast<size_t>(c.column)] == perspective)
+        return c.box.get();
+    return nullptr;
+  }
+
+private:
+  static constexpr int kMatrixNameW = 140;
+  struct Cell {
+    size_t row = 0;
+    int column = 0;
+    std::vector<Id> ranks;
+    std::unique_ptr<juce::ToggleButton> box;
+  };
+  RankMatrix matrix_;
+  std::vector<std::unique_ptr<juce::Label>> matrixColumns_, matrixRows_;
+  std::vector<Cell> cells_;
+
   static constexpr int kDivisionItem = 100;
   // A division and a perspective, or every division (-1) and a perspective.
   static constexpr int kCombinationItem = 100000;

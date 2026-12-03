@@ -1,0 +1,3 @@
+"Tick or untick the %1 ranks of this division and position" = "Seleziona o deseleziona le %1 file di questa divisione e posizione"
+"Tick whole stop" = "Seleziona tutto il registro"
+"Untick whole stop" = "Deseleziona tutto il registro"

@@ -1,0 +1,3 @@
+"Tick or untick the %1 ranks of this division and position" = "Cocher ou décocher les %1 rangs de cette division et position"
+"Tick whole stop" = "Cocher tout le jeu"
+"Untick whole stop" = "Décocher tout le jeu"

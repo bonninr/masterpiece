@@ -1,0 +1,3 @@
+"Tick or untick the %1 ranks of this division and position" = "Die %1 Reihen dieses Werks und dieser Position an- oder abhaken"
+"Tick whole stop" = "Ganzes Register anhaken"
+"Untick whole stop" = "Ganzes Register abhaken"

@@ -1,0 +1,43 @@
+// Ranks by division and mic position (#1387): the grid's rows and columns,
+// each cell's ranks, and a stop's ranks from every position.
+#include "MpTest.h"
+
+#include "../src/mp_core/Perspectives.h"
+#include "../src/mp_core/RankMatrix.h"
+
+class RankMatrixTest final : public mp::test::Test {
+public:
+  RankMatrixTest() : Test("functional.ui.rank-matrix", mp::test::Category::Functional) {}
+
+  void run() override {
+    // Two positions in two divisions, and a rank of one place only.
+    auto m = mp::rankMatrix({{1, 0, "front"}, {2, 0, "rear"}, {3, 1, "front"}, {4, 1, "rear"}, {5, 1, "rear"}, {9, 2, ""}});
+    MP_CHECK(m.useful(), "two positions make a grid");
+    MP_CHECK((m.divisions == std::vector<int>{0, 1}), "a row for each division with positions");
+    MP_CHECK((m.perspectives == std::vector<std::string>{"front", "rear"}), "a column for each position");
+    MP_CHECK((m.ranks(1, "rear") == std::vector<mp::Id>{4, 5}), "a cell holds its division's ranks of that position");
+    MP_CHECK(m.ranks(2, "front").empty(), "a rank of one place is in no cell");
+    MP_CHECK(!mp::rankMatrix({{1, 0, "front"}, {2, 1, "front"}}).useful(), "one position makes no grid");
+
+    // Positions as the set's names give them, with their usual spellings.
+    MP_CHECK(mp::perspectiveOf("Principal 8 Rear") == "rear", "Rear at the end");
+    MP_CHECK(mp::perspectiveOf("Rear: Ped Octave 4") == "rear", "Rear as a prefix");
+    MP_CHECK(mp::perspectiveOf("Difuse: 1. Principal 8") == "diffuse", "a misspelt Diffuse");
+    MP_CHECK(mp::perspectiveOf("Trompette 8").empty(), "a stop's own name is no position");
+
+    // One click for every position of a stop: its ranks, front and rear.
+    mp::OrganModel model;
+    auto& stop = model.stops[10];
+    for (mp::Id r : {21, 22, 23}) {
+      stop.ranks.push_back({});
+      stop.ranks.back().rankId = r;
+    }
+    auto& other = model.stops[11];
+    other.ranks.push_back({});
+    other.ranks.back().rankId = 30;
+    MP_CHECK((mp::stopSiblings(model, 22) == std::vector<mp::Id>{21, 22, 23}), "the stop's ranks from every position");
+    MP_CHECK((mp::stopSiblings(model, 30) == std::vector<mp::Id>{30}), "a stop of one rank gives that rank");
+    MP_CHECK((mp::stopSiblings(model, 99) == std::vector<mp::Id>{99}), "a rank of no stop gives itself");
+  }
+};
+static RankMatrixTest g_rankMatrix;

@@ -1,0 +1,3 @@
+"Tick or untick the %1 ranks of this division and position" = "De %1 pijpenrijen van dit werk en deze positie aan- of uitvinken"
+"Tick whole stop" = "Heel register aanvinken"
+"Untick whole stop" = "Heel register uitvinken"
