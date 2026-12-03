@@ -789,7 +789,8 @@ public:
       if (onOff_) event_.addItem(TRANS("Hex messages, SysEx or any other"), kSendHex);
       // A console's text displays, in the GrandOrgue messages: a stop's or a
       // control's name, or a control's value.
-      if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl) {
+      // On a sequencer button, the frame number (#1369).
+      if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl || showsFrame(kind_)) {
         event_.addItem(TRANS("Display, 32 characters"), kSendLcd);
         event_.addItem(TRANS("Display, 16 characters"), kSendText);
       }

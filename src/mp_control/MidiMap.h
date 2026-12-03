@@ -159,6 +159,14 @@ enum class ScoreCommandId : int {
 };
 inline constexpr int kScoreCommandCount = 7;
 
+// The sequencer's buttons: a display sent from one of them shows the frame
+// number (#1369).
+inline bool showsFrame(MidiTargetKind k) {
+  return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
+         k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+}
+
 // What a ConsoleDisplay shows.
 enum ConsoleText : int {
   kTextOrganName = 1,
