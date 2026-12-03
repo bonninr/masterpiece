@@ -6966,6 +6966,14 @@ bool MasterpieceProcessor::playerElementEngaged(
     const PlayerCombinations::Element& e) const {
   if (e.kind != PlayerCombinations::ElementKind::Stop) return switchEngaged(e.id);
   if (stopEngaged(e.id)) return true;
+  // A stop silent behind a call while its knob is drawn -- a reed with its
+  // division's Appel d'anches in -- is drawn as its knob is: Set stores what
+  // the hands drew, and the call decides whether it speaks (Caen, #1366).
+  if (const Id knob = stopKnobFor(e.id); knob != 0 && knobTwins_.find(e.id) == knobTwins_.end()) {
+    const auto s = model_.stops.find(e.id);
+    if (s != model_.stops.end() && s->second.controllingSwitchId != 0 && s->second.controllingSwitchId != knob)
+      return switchEngaged(knob);
+  }
   // A twin silent while its knob is in (the tremmed copy with the tremulant
   // off) is drawn as its knob is. Read as off, the crescendo took the knob
   // the hands drew for its own and pushed it in on the way back, with both

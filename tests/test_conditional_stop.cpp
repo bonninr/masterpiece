@@ -170,6 +170,40 @@ public:
 };
 static ConditionalStopTest g_conditionalStop;
 
+// Set stores the knobs the hands drew: a reed drawn while its division's
+// Appel d'anches is in is silent, and still part of the registration. Caen,
+// St. Etienne: the reeds of a division without its call fell out of the step
+// (#1366).
+class SetBehindCallTest final : public mp::test::Test {
+public:
+  SetBehindCallTest() : Test("functional.combinations.set-behind-call", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-set-behind-call");
+    const juce::File odf = writeOrgan(root);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      proc.setSwitchEngaged(1131, false);
+      proc.setSwitchEngaged(1116, true);
+      MP_CHECK(!proc.stopEngaged(902), "the Clairon drawn, its call in: silent");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      proc.setSwitchEngaged(1116, false);
+      proc.pressGeneral(1);
+      MP_CHECK(proc.switchEngaged(1116), "General 1 draws the Clairon's knob again");
+      proc.setSwitchEngaged(1131, true);
+      MP_CHECK(proc.stopEngaged(902), "and with the call drawn, the Clairon speaks");
+      settings.deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static SetBehindCallTest g_setBehindCall;
+
 }  // namespace
 
 #endif
