@@ -4069,6 +4069,13 @@ void VoicingPanel::resized() {
 
 // ----------------------------------------------------------------- mixer
 
+juce::String outputTickText(const MixerConfig& mixer, int busId) {
+  for (const auto& b : mixer.buses)
+    if (b.id.value == busId && !b.name.empty())
+      return juce::String(busId) + juce::String::fromUTF8(" Â· ") + juce::String::fromUTF8(b.name.c_str());
+  return juce::String(busId);
+}
+
 namespace {
 // An output as the player names it, or by its number.
 juce::String outputName(const MixerConfig& mixer, int busId) {
@@ -4627,9 +4634,9 @@ public:
       g.remove->setBounds(line.removeFromLeft(90).reduced(0, 1));
       y += kRow + 2;
       for (size_t i = 0; i < g.pairs.size(); ++i) {
-        const int col = static_cast<int>(i) % kPerLine;
+        const int col = static_cast<int>(i) % perLine();
         if (i > 0 && col == 0) y += kRow;
-        g.pairs[i]->setBounds(col * kTick, y, kTick, kRow);
+        g.pairs[i]->setBounds(col * tick(), y, tick(), kRow);
       }
       y += kRow + kGap + 6;
     }
@@ -4640,6 +4647,14 @@ public:
 private:
   static constexpr int kPerLine = 12;
   static constexpr int kTick = 46;
+  // With names, four to a line, each as wide as three numbers (#1364).
+  bool named() const {
+    for (const auto& b : proc_.mixer().buses)
+      if (!b.name.empty()) return true;
+    return false;
+  }
+  int perLine() const { return named() ? kPerLine / 3 : kPerLine; }
+  int tick() const { return named() ? kTick * 3 : kTick; }
   struct Group {
     int id = 0;
     std::unique_ptr<juce::Label> name;
@@ -4649,7 +4664,7 @@ private:
   };
 
   int pairCount() const { return juce::jmax(1, static_cast<int>(proc_.mixer().buses.size())); }
-  int linesPerGroup() const { return 1 + (pairCount() + kPerLine - 1) / kPerLine; }
+  int linesPerGroup() const { return 1 + (pairCount() + perLine() - 1) / perLine(); }
   int holderHeight() const {
     return static_cast<int>(groups_.size()) * (linesPerGroup() * kRow + kGap + 8);
   }
@@ -4691,7 +4706,7 @@ private:
         });
       };
       for (int p = 1; p <= pairCount(); ++p) {
-        auto t = std::make_unique<juce::ToggleButton>(juce::String(p));
+        auto t = std::make_unique<juce::ToggleButton>(outputTickText(proc_.mixer(), p));
         t->setTooltip(outputName(proc_.mixer(), p));
         t->setToggleState(std::find(bg.members.begin(), bg.members.end(), BusId{p}) != bg.members.end(),
                           juce::dontSendNotification);
