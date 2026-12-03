@@ -276,7 +276,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(releasesLabel_);
   styleLabel(releasesLabel_, TRANS("Releases"));
   addAndMakeVisible(releases_);
-  releases_.addItem(TRANS("As the organ has them"), 1);
+  releases_.addItem(TRANS("Organ default"), 1);
   releases_.addItem(TRANS("The longest only"), 2);
   releases_.addItem(TRANS("The shortest only"), 3);
   releases_.addItem(TRANS("None: notes fade when let go"), 4);
