@@ -2,8 +2,10 @@
 
 #include <pugixml.hpp>
 
+#include <algorithm>
 #include <map>
 #include <sstream>
+#include <vector>
 
 namespace mp {
 
@@ -101,6 +103,7 @@ bool ScoreMarks::load(const std::string& musicXml) {
   i.byId.clear();
   noteIds_.clear();
   marks.clear();
+  staffTexts.clear();
   settings.clear();
   engraving_ = musicXml;
   // The line ends kept as they are, so a file is written back as it was read.
@@ -159,6 +162,38 @@ bool ScoreMarks::load(const std::string& musicXml) {
       m.states = afterFirstLine(rest);
     }
     marks.push_back(std::move(m));
+  }
+  // The score's own words, for the manual changes they may name. A part's
+  // staves follow the staves of the parts before it.
+  {
+    int offset = 0;
+    for (const auto& px : i.doc.select_nodes("//part")) {
+      const auto part = px.node();
+      int staves = 1;
+      if (const auto s = part.select_node(".//attributes/staves")) staves = std::max(1, s.node().text().as_int(1));
+      for (const auto& dx : part.select_nodes(".//direction")) {
+        const auto direction = dx.node();
+        if (std::find(taken.begin(), taken.end(), direction) != taken.end()) continue;
+        std::string words;
+        for (const auto& w : direction.select_nodes("direction-type/words")) words += w.node().child_value();
+        if (words.empty() || words.size() > 24) continue;
+        const int staff = direction.child("staff") ? direction.child("staff").text().as_int(1) : 1;
+        // The next note on its staff, else the next note.
+        pugi::xml_node note, any;
+        for (auto n = direction.next_sibling(); n && !note; n = n.next_sibling()) {
+          if (std::string(n.name()) != "note") continue;
+          if (!any) any = n;
+          if ((n.child("staff") ? n.child("staff").text().as_int(1) : 1) == staff) note = n;
+        }
+        if (!note) note = any;
+        if (!note) continue;
+        size_t index = 0;
+        while (index < i.notes.size() && i.notes[index] != note) ++index;
+        if (index == i.notes.size()) continue;
+        staffTexts.push_back({noteIds_[index], offset + staff, words});
+      }
+      offset += staves;
+    }
   }
   // The settings, out of the score until it is saved again.
   for (const auto& x : i.doc.select_nodes("//identification/miscellaneous/miscellaneous-field")) {
@@ -267,6 +302,75 @@ std::string ScoreMarks::save() const {
   std::string out = i.text();
   for (auto it = added.rbegin(); it != added.rend(); ++it) it->first.remove_child(it->second);
   return out;
+}
+
+namespace {
+std::string lowerAscii(std::string s) {
+  for (char& c : s)
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  return s;
+}
+}  // namespace
+
+int manualWordCode(const std::string& words, const std::vector<std::pair<int, std::string>>& keyboards) {
+  // The words, lower-case, without their dots, colons and spaces at the ends.
+  std::string w = lowerAscii(words);
+  const auto strip = [](char c) { return c == ' ' || c == '.' || c == ':' || c == '\t' || c == '\n' || c == '\r'; };
+  while (!w.empty() && strip(w.back())) w.pop_back();
+  size_t start = 0;
+  while (start < w.size() && strip(w[start])) ++start;
+  w = w.substr(start);
+  if (w.empty()) return -1;
+  // "Man. II", "Manual 2", "II": the keyboard by its place, as Hauptwerk counts
+  // (1 the pedal, 2 the first manual).
+  {
+    std::string rest = w;
+    for (const char* lead : {"manual", "man.", "man"})
+      if (rest.rfind(lead, 0) == 0) {
+        rest = rest.substr(std::string(lead).size());
+        while (!rest.empty() && strip(rest.front())) rest.erase(rest.begin());
+        break;
+      }
+    static const char* roman[] = {"i", "ii", "iii", "iv", "v", "vi"};
+    int place = 0;
+    for (int k = 0; k < 6; ++k)
+      if (rest == roman[k]) place = k + 1;
+    if (place == 0 && rest.size() == 1 && rest[0] >= '1' && rest[0] <= '6') place = rest[0] - '0';
+    if (place > 0 && rest != w)  // a bare "II" says nothing of a manual
+      for (const auto& [code, name] : keyboards)
+        if (code == place + 1) return code;
+  }
+  // Each kind of manual: the words a score writes, and what its name holds.
+  struct Kind {
+    std::vector<const char*> words, names;
+  };
+  static const std::vector<Kind> kinds = {
+      {{"gt", "gr", "great", "go", "g.o", "gd-o", "grand-orgue", "grand orgue", "hw", "hauptwerk", "hw.", "gw"},
+       {"great", "grand", "haupt", "g.o", "hw", "hoofdwerk", "organo"}},
+      {{"sw", "swell", "rec", "rec.", "récit", "recit", "réc", "sw.", "schw", "schwellwerk", "sw-"},
+       {"swell", "récit", "recit", "schwell", "zwel", "expressif", "espressivo"}},
+      {{"pos", "positif", "positiv", "pos.", "rp", "rückpositiv", "ruckpositiv", "rück", "rueckpositiv", "ch", "choir"},
+       {"posit", "rück", "ruck", "rueck", "choir", "rugwerk"}},
+      {{"solo", "so", "bomb", "bombarde"}, {"solo", "bombard"}},
+      {{"ob", "oberwerk", "ow"}, {"ober"}},
+      {{"bw", "brustwerk", "brust"}, {"brust", "borstwerk"}},
+      {{"echo", "ec"}, {"echo"}},
+      {{"ped", "pedal", "pédale", "pedale", "péd", "pd"}, {"ped", "péd"}},
+  };
+  for (const auto& kind : kinds) {
+    if (std::none_of(kind.words.begin(), kind.words.end(), [&w](const char* x) { return w == x; })) continue;
+    for (const auto& [code, name] : keyboards) {
+      const std::string n = lowerAscii(name);
+      if (std::any_of(kind.names.begin(), kind.names.end(),
+                      [&n](const char* x) { return n.find(x) != std::string::npos; }))
+        return code;
+    }
+    // The pedal by its code when no keyboard is named so.
+    if (kind.names.front() == std::string("ped"))
+      for (const auto& [code, name] : keyboards)
+        if (code == 1) return code;
+  }
+  return -1;
 }
 
 }  // namespace mp

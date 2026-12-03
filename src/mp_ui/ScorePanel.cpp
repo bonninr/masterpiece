@@ -771,6 +771,7 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
     readTimeline();
     // The score's own settings: its tempo, manuals, mutes and view.
     applySettings(marks_.settings);
+    addStaffTextManuals();
     engrave();
     startTimer(33);
   }
@@ -1544,6 +1545,28 @@ void ScorePanel::setMarkKeyboardForStaff(int markIndex, int staff, Id keyboard) 
   staves[staff] = keyboard == 0 ? 0 : proc_.assignmentCodeOf(keyboard);
   setMarkStates(markIndex, writeManuals(staves));
   if (playing()) restart();
+}
+
+void ScorePanel::addStaffTextManuals() {
+  std::vector<std::pair<int, std::string>> keyboards;
+  for (const Id kb : proc_.playableKeyboards()) keyboards.emplace_back(proc_.assignmentCodeOf(kb), proc_.keyboardName(kb));
+  for (const auto& t : marks_.staffTexts) {
+    const int code = manualWordCode(t.words, keyboards);
+    if (code < 1) continue;
+    const auto it = std::find_if(marks_.marks.begin(), marks_.marks.end(), [&t](const ScoreMark& m) {
+      return m.kind == ScoreMark::Kind::Manuals && m.note == t.note;
+    });
+    if (it == marks_.marks.end()) {
+      ScoreMark m;
+      m.kind = ScoreMark::Kind::Manuals;
+      m.note = t.note;
+      m.states = writeManuals({{t.staff, code}});
+      marks_.marks.push_back(std::move(m));
+    } else if (auto staves = parseManuals(it->states); staves.count(t.staff) == 0) {
+      staves[t.staff] = code;
+      it->states = writeManuals(staves);
+    }
+  }
 }
 
 Id ScorePanel::keyboardForStaffAt(int staff, double ms) const {
