@@ -1733,9 +1733,11 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
     int32_t* counts = narrow != nullptr && form != ValueForm::F32 ? scratch.cycle.data() : out;
     unsigned char* floats = narrow != nullptr && form == ValueForm::F32 ? narrow : nullptr;
     CodecError lanesWhy;
+#if defined(MP_SR_X86)
     if constexpr (kFusedPacked<K>)
       lanesWhy = decodeLanesAvx2(lanes, n, bitDepth, counts, floats);
     else
+#endif
       lanesWhy = decodeLanesPlain(lanes, n, bitDepth, counts, floats);
     if (lanesWhy == CodecError::None && narrow != nullptr && form != ValueForm::F32)
       storeSplitRiceValues(counts, static_cast<size_t>(n) * static_cast<size_t>(channels), form, narrow);
