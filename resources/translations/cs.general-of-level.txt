@@ -1,0 +1,2 @@
+"Learn for level %1 only" = "Učit jen pro úroveň %1"
+"Clear level %1 mapping" = "Smazat přiřazení úrovně %1"

@@ -2081,6 +2081,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperCurrent:
           stepperGoto(std::max(player_.frame(), 1));
           continue;
+        case MidiTargetKind::StepperFrame:
+          stepperGoto(static_cast<int>(action.targetId));
+          continue;
         case MidiTargetKind::CrescendoUp:
           gotoCrescendoStep(playerCrescendoStep() + 1);
           continue;
@@ -12742,6 +12745,7 @@ int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
       const int frame = player_.frame();
       return frame >= 1 && PlayerCombinations::shownNumber(frame) % 10 == static_cast<int>(id) ? 1 : 0;
     }
+    case MidiTargetKind::StepperFrame: return player_.frame() == static_cast<int>(id) ? 1 : 0;
     default: return -1;
   }
 }
@@ -12959,6 +12963,7 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::StepperBack10: stepperJump(-10); break;
         case MidiTargetKind::StepperDigit: stepperDigit(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::StepperCurrent: stepperGoto(std::max(player_.frame(), 1)); break;
+        case MidiTargetKind::StepperFrame: stepperGoto(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::CrescendoUp: gotoCrescendoStep(playerCrescendoStep() + 1); break;
         case MidiTargetKind::CrescendoDown: gotoCrescendoStep(playerCrescendoStep() - 1); break;
         case MidiTargetKind::TransposeUp: setTranspose(juce::jlimit(-12, 12, transpose() + 1)); break;

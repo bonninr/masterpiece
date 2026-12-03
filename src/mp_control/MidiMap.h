@@ -151,6 +151,9 @@ enum class MidiTargetKind {
   // and < (#1371).
   CrescendoUp,
   CrescendoDown,
+  // One general of a level on its own button (#1408): id = the frame, from
+  // 1, called whatever level is shown.
+  StepperFrame,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -560,6 +563,7 @@ public:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
