@@ -14,6 +14,7 @@
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "../mp_control/GrandOrgueMidi.h"
+#include "../mp_core/Perspectives.h"
 #include "Ui.h"
 #include "UpdateCheck.h"
 #include "Mobile.h"
@@ -5094,10 +5095,12 @@ public:
       const auto& d = model.divisions.at(id);
       divisionName[proc_.liveDivisionIndexOf(id)] = d.name.empty() ? juce::String(static_cast<int>(id)) : juce::String(d.name);
     }
+    const auto perspectiveOfRank = perspectiveByRank(model);
     for (const auto& [id, rank] : model.ranks) {
       Row row;
       row.rankId = id;
       row.division = proc_.liveDivisionOfRank(proc_.liveRankIndexOf(id));
+      if (const auto p = perspectiveOfRank.find(id); p != perspectiveOfRank.end()) row.perspective = p->second;
       row.tick = std::make_unique<juce::ToggleButton>(rankTitle(model, id));
       row.tick->setTooltip(TRANS("Rank %1").replace("%1", juce::String(static_cast<int>(id))));
       row.divisionLabel = std::make_unique<juce::Label>();
@@ -5120,9 +5123,26 @@ public:
 
     addAndMakeVisible(division_);
     division_.addItem(TRANS("Every division"), 1);
-    for (const auto& [index, name] : divisionName)
-      if (std::any_of(rows_.begin(), rows_.end(), [i = index](const Row& r) { return r.division == i; }))
-        division_.addItem(name, kDivisionItem + index);
+    // A perspective in every division, and in each one (#1341): a surround
+    // organ's rear in the Swell goes to its speakers in one move.
+    std::set<std::string> perspectives;
+    for (const auto& row : rows_)
+      if (!row.perspective.empty()) perspectives.insert(row.perspective);
+    const auto addCombination = [this](int division, const std::string& perspective, const juce::String& text) {
+      if (!std::any_of(rows_.begin(), rows_.end(), [&](const Row& r) {
+            return r.perspective == perspective && (division < 0 || r.division == division);
+          }))
+        return;
+      combinations_.emplace_back(division, perspective);
+      division_.addItem(text, kCombinationItem + static_cast<int>(combinations_.size()) - 1);
+    };
+    for (const auto& p : perspectives)
+      addCombination(-1, p, TRANS("Every division") + ", " + juce::String::fromUTF8(p.c_str()));
+    for (const auto& [index, name] : divisionName) {
+      if (!std::any_of(rows_.begin(), rows_.end(), [i = index](const Row& r) { return r.division == i; })) continue;
+      division_.addItem(name, kDivisionItem + index);
+      for (const auto& p : perspectives) addCombination(index, p, name + ", " + juce::String::fromUTF8(p.c_str()));
+    }
     division_.setSelectedId(1, juce::dontSendNotification);
     division_.onChange = [this] { resized(); };
     addAndMakeVisible(filter_);
@@ -5198,17 +5218,26 @@ public:
 
 private:
   static constexpr int kDivisionItem = 100;
+  // A division and a perspective, or every division (-1) and a perspective.
+  static constexpr int kCombinationItem = 100000;
+  std::vector<std::pair<int, std::string>> combinations_;
   static constexpr int kNewMix = 1, kNoMix = 2, kMixItem = 100;
   struct Row {
     Id rankId = 0;
     int division = -1;
+    std::string perspective;  // empty when the organ has none
     std::unique_ptr<juce::ToggleButton> tick;
     std::unique_ptr<juce::Label> divisionLabel, dest;
   };
 
   bool shown(const Row& row) const {
     const int d = division_.getSelectedId();
-    if (d >= kDivisionItem && row.division != d - kDivisionItem) return false;
+    if (d >= kCombinationItem) {
+      const auto& [division, perspective] = combinations_[static_cast<size_t>(d - kCombinationItem)];
+      if (row.perspective != perspective || (division >= 0 && row.division != division)) return false;
+    } else if (d >= kDivisionItem && row.division != d - kDivisionItem) {
+      return false;
+    }
     const auto text = filter_.getText().trim();
     return text.isEmpty() || row.tick->getButtonText().containsIgnoreCase(text) ||
            row.divisionLabel->getText().containsIgnoreCase(text);
