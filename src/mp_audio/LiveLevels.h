@@ -22,6 +22,8 @@
 // JUCE-free, so the fast tests can drive it without audio.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -40,7 +42,7 @@ public:
   static constexpr float kBoostDb = 24.0f;
   // Output pairs: a fixed table, so the mixer can gain or lose pairs while
   // the audio runs without the table moving under it.
-  static constexpr int kMaxPairs = 64;
+  static constexpr int kMaxPairs = kMaxOutputs;  // the mixer's outputs (OutputLimits.h)
   // Mixes: sets of ranks the player names, each with its fader. A rank is
   // in one mix at most. Fixed like the pairs, since the player makes and
   // changes them while the audio runs.
