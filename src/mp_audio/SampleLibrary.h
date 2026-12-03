@@ -91,13 +91,16 @@ inline CompressPreset compressPreset(SplitRiceLevel level) {
     default: return CompressPreset::Maximum;
   }
 }
-// A settings file's number to a level: one of the presets', the levels of
-// before the presets to the preset nearest them.
+// A settings file's number to a level, as it was saved. High and max are no
+// longer offered but still decode: an organ saved at one keeps it, and with it
+// the sample cache written at it, until the player chooses another.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
-    case 5: return presetLevel(CompressPreset::Light);
-    case 2: return presetLevel(CompressPreset::Medium);
-    default: return presetLevel(CompressPreset::Maximum);
+    case 5: return SplitRiceLevel::UltraLight;
+    case 2: return SplitRiceLevel::Light;
+    case 3: return SplitRiceLevel::High;
+    case 4: return SplitRiceLevel::Max;
+    default: return SplitRiceLevel::Medium;
   }
 }
 
