@@ -1,7 +1,6 @@
 <p align="center">
-  <img width="800" alt="Nancy in Masterpiece" src="manual/src/images/console-nancy.jpg" />
+  <img width="500" alt="Masterpiece, virtual pipe organ" src="screenshots/logo.png" />
 </p>
-<p align="center"><sub><a href="https://piotrgrabowski.pl/nancy/">Nancy</a>, sample set by Piotr Grabowski</sub></p>
 
 ### High-performance pipe organ sampler for Hauptwerk, GrandOrgue and jOrgan sample sets.
 
