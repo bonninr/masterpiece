@@ -301,4 +301,11 @@ bool groupedByWindchest(const OrganModel& model) {
   return !groups.empty() && groups == windchestsOf(model);
 }
 
+std::map<Id, std::string> perspectiveByRank(const OrganModel& model) {
+  std::map<Id, std::string> by;
+  for (const auto& [name, ranks] : perspectivesOf(model))
+    for (Id id : ranks) by[id] = name;
+  return by;
+}
+
 }  // namespace mp

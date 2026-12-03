@@ -36,14 +36,14 @@ public:
     auto* plus = buttonCalled(panel, "+");
     MP_CHECK(insert != nullptr && !insert->isVisible(), "Simple: no Insert");
     MP_CHECK(plus != nullptr && plus->isVisible(), "Simple: + steps through the generals");
-    // The player's generals 1 to n are a second row of generals: hidden.
+    // The player's generals in their own row, as in 0.9: beside the stepper's 1.
     auto* one = buttonCalled(panel, "1");
     int onesShown = 0;
     for (auto* c : panel.getChildren())
       if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->getButtonText() == "1" && b->isVisible())
         ++onesShown;
     MP_CHECK(one != nullptr, "the general 1 is there");
-    MP_CHECK(onesShown == 1, "Simple: one row of generals, got " + std::to_string(onesShown) + " buttons \"1\"");
+    MP_CHECK(onesShown == 2, "Simple: the generals' row and the stepper's, got " + std::to_string(onesShown) + " buttons \"1\"");
 
     proc.setSimpleMode(false, false);
     panel.refresh();

@@ -778,6 +778,10 @@ private:
 // wind system and tremulants as the program read them.
 juce::String diagnosticsReport(MasterpieceProcessor& p);
 
+// An output as a speaker group's tick shows it: its number, then its name
+// when the player gave it one (#1364).
+juce::String outputTickText(const MixerConfig& mixer, int busId);
+
 class LogPanel : public juce::Component {
 public:
   explicit LogPanel(MasterpieceProcessor& p);

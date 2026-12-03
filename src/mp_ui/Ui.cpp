@@ -3891,6 +3891,12 @@ void MasterpieceEditor::timerCallback() {
     }
     if (unplayedText_.isNotEmpty() && now < unplayedUntil_) live += "  |  " + unplayedText_;
   }
+  // Why a quit or power-off button did nothing (#1368), for eight seconds.
+  if (auto notice = proc_.takePowerNotice(); notice.isNotEmpty()) {
+    powerText_ = notice;
+    powerUntil_ = now + 8000;
+  }
+  if (powerText_.isNotEmpty() && now < powerUntil_) live += "  |  " + powerText_;
   // The switch is on and the system said no: the log says so once, with its
   // answer, since the line written at the start only knew how it would ask.
   if (proc_.realtimeThreads() && !realtimeRefusalLogged_)

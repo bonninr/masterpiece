@@ -906,6 +906,9 @@ countries: nl be sr
 "The two shortest end a note quickly, as a tracker action does: for fast repeated notes." = "De twee kortste beëindigen een noot snel, zoals een mechanische tractuur: voor snel herhaalde noten."
 "Power" = "Aan/uit"
 "For a console with no screen. Obeyed once Masterpiece has run two minutes, and only when the button is held three seconds; a button whose message has no release is pressed twice within two seconds. Masterpiece saves before it quits." = "Voor een speeltafel zonder scherm. Uitgevoerd zodra Masterpiece twee minuten draait, en alleen als de knop drie seconden wordt vastgehouden; een knop waarvan het bericht geen loslaten kent, wordt twee keer binnen twee seconden ingedrukt. Masterpiece slaat op voordat het afsluit."
+"Quit and power-off buttons work once Masterpiece has run two minutes: %1 s left" = "Knoppen voor afsluiten en uitschakelen werken zodra Masterpiece twee minuten draait: nog %1 s"
+"Hold the quit or power-off button three seconds" = "Houd de knop voor afsluiten of uitschakelen drie seconden ingedrukt"
+"Shutting the computer down is not allowed: turn it on in Settings, Remote control" = "Uitschakelen van de computer is niet toegestaan: zet dit aan in Instellingen, Afstandsbediening"
 "Ready lamp" = "Gereedlamp"
 "A message on the MIDI output that lights a lamp once the organ is ready, blinks while one loads and while a quit or power-off button is held, and goes out with no organ" = "Een bericht op de MIDI-uitgang dat een lamp laat branden zodra het orgel gereed is, knippert tijdens het laden en zolang een knop voor afsluiten of uitschakelen wordt vastgehouden, en uitgaat zonder orgel"
 "Learn quit" = "Afsluiten leren"
@@ -1199,6 +1202,13 @@ countries: nl be sr
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+
+# src/mp_ui/CombinationsWindow.cpp (#1329)
+"Reversibles" = "Wisselknoppen"
+"Show ten reversibles fewer" = "Tien wisselknoppen minder tonen"
+"Show ten reversibles more" = "Tien wisselknoppen meer tonen"
+"Click to fold or open" = "Klik om in of uit te klappen"
+"Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wisselknop %1: met Set onthoudt hij de getrokken registers; daarna trekt hij ze, en stoot ze af bij de volgende druk"
 "Lower the limit when the computer falls behind" = "De limiet verlagen als de computer achterraakt"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Als spelen bijna alle tijd van een audioblok kost, klinken er minder pijpen tegelijk, eerst de uitklanken, zodat het geluid niet hapert. De limiet gaat weer omhoog als de computer bijkomt. De statusbalk toont hem zolang hij verlaagd is."
 "limit %1, %2 held in time" = "limiet %1, %2 op tijd"

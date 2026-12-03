@@ -158,6 +158,8 @@ public:
   // One pair's device channels, counted from 0, and whether it is mono.
   void setPairLayout(int busId, bool mono, std::vector<int> channels);
   void setSpeakerGroups(std::vector<BusGroup> groups);
+  // A speaker group's name, shown in place of its number (#1363).
+  void setSpeakerGroupName(int groupId, std::string name);
   // Each rank's destination: a pair, or a speaker group by its id.
   void setRankRoutes(const std::vector<std::pair<Id, std::variant<BusId, int>>>& routes);
   // These ranks lose their own routes and follow the default destination.
@@ -680,7 +682,7 @@ public:
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
   struct StoreTarget {
-    enum class Kind { None, General, Divisional, Step, Crescendo };
+    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible };
     Kind kind = Kind::None;
     Id divisionId = 0;
     int n = 0;
@@ -700,6 +702,13 @@ public:
   void setDivisionalName(Id divisionId, int n, const juce::String& name);
   void clearDivisional(Id divisionId, int n);
   void pressGeneralCancel();
+  // A reversible piston (#1329): with Set, stores what is drawn as its scope;
+  // otherwise draws what of its scope is off, or, all of it on, pushes in
+  // what it drew.
+  void pressReversible(int n);
+  bool reversibleLit(int n) const;
+  void setReversibleCount(int n);
+  void clearReversible(int n);
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -1167,6 +1176,13 @@ public:
     combinationsView_ = view;
     writeGlobalFile();
   }
+  // The combinations window's sections folded away, one bit each
+  // (CombinationsPanel::Fold).
+  int combinationsFolded() const { return combinationsFolded_; }
+  void setCombinationsFolded(int bits) {
+    combinationsFolded_ = bits;
+    writeGlobalFile();
+  }
   // Whether Set lets go once a piston has stored, so the next press recalls
   // instead of overwriting a combination by mistake (#130, #591): pistons on
   // the console, over MIDI and in the combinations window alike. Off by
@@ -1470,6 +1486,9 @@ public:
   // off (through onPowerRequest) -- and logs a button pressed before it was
   // armed.
   void serviceMidiRequests();
+  // Why a quit or power-off button did nothing, for the status line, once (#1368);
+  // empty when nothing new.
+  juce::String takePowerNotice();
   // Whether a day has passed since the last check, and its time noted.
   bool updateCheckDue() const;
   void markUpdateChecked();
@@ -3376,6 +3395,13 @@ private:
     a.fill(1.0f);
     return a;
   }();
+  // What a solo left of an output that plays into others, on its own
+  // output, last block (#1368).
+  std::array<float, LiveLevels::kMaxPairs> soloWas_ = [] {
+    std::array<float, LiveLevels::kMaxPairs> a{};
+    a.fill(1.0f);
+    return a;
+  }();
   void refreshSends();
   void sizeSendTaps();
   // Adds a rendered bus to its channels and to its copies' channels.
@@ -3453,6 +3479,8 @@ private:
   std::atomic<int> pendingPower_{0};
   std::atomic<int64_t> pendingTemperament_{0};
   std::atomic<int> powerNotArmedSeconds_{0};
+  std::atomic<bool> powerTooShort_{false};
+  juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
   void pumpReadyLamp(int numFrames);
   std::atomic<int> pendingRecorder_{0};
@@ -3732,6 +3760,7 @@ private:
   void learnFromPress(const MidiSource& source, int value);
   bool combinationsOnTop_ = false;
   int combinationsView_ = 0;
+  int combinationsFolded_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
   SampleLibrary::CacheMode cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   std::optional<SampleLibrary::CacheMode> cacheOverride_;
