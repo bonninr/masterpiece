@@ -8,7 +8,7 @@ namespace {
 
 class RecordingsShowTest final : public mp::test::Test {
 public:
-  RecordingsShowTest() : Test("unit.recorder.show-recordings", mp::test::Category::Unit) {}
+  RecordingsShowTest() : Test("unit.recorder.show-recordings", mp::test::Category::Functional) {}
   void run() override {
     const juce::File folder =
         juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-show-recordings");
