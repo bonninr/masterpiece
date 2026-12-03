@@ -5208,11 +5208,11 @@ public:
       refreshMatrix();
     };
     addAndMakeVisible(sendTo_);
-    sendTo_.setTextWhenNothingSelected(TRANS("Send the ticked ranks to..."));
-    sendTo_.setTitle(TRANS("Send the ticked ranks to..."));  // a screen reader's name for it
+    sendTo_.setTextWhenNothingSelected(TRANS("Send selected ranks to..."));
+    sendTo_.setTitle(TRANS("Send selected ranks to..."));  // a screen reader's name for it
     sendTo_.onChange = [this] { send(sendTo_.getSelectedId()); };
     addAndMakeVisible(mixTo_);
-    mixTo_.setTitle(TRANS("Put the ticked ranks in a mix..."));
+    mixTo_.setTitle(TRANS("Add selected ranks to mix..."));
     mixTo_.setTooltip(TRANS("A mix is a set of ranks with a fader of its own on the mixer"));
     mixTo_.onChange = [this] { putInMix(mixTo_.getSelectedId()); };
     addAndMakeVisible(viewport_);
@@ -5320,7 +5320,7 @@ private:
         cell.column = static_cast<int>(c);
         cell.ranks = ranks;
         cell.box = std::make_unique<juce::ToggleButton>(juce::String(static_cast<int>(ranks.size())));
-        cell.box->setTooltip(TRANS("Tick or untick the %1 ranks of this division and position")
+        cell.box->setTooltip(TRANS("Select or deselect the %1 ranks of this division and position")
                                  .replace("%1", juce::String(static_cast<int>(ranks.size()))));
         auto* box = cell.box.get();
         cell.box->onClick = [this, box, ranks] {
@@ -5352,8 +5352,8 @@ private:
       if (row.tick.get() != e.eventComponent) continue;
       const Id rank = row.rankId;
       juce::PopupMenu menu;
-      menu.addItem(TRANS("Tick whole stop"), [this, rank] { tickStop(rank, true); });
-      menu.addItem(TRANS("Untick whole stop"), [this, rank] { tickStop(rank, false); });
+      menu.addItem(TRANS("Select whole stop"), [this, rank] { tickStop(rank, true); });
+      menu.addItem(TRANS("Deselect whole stop"), [this, rank] { tickStop(rank, false); });
       showMenu(menu, juce::PopupMenu::Options().withTargetComponent(row.tick.get()));
       return;
     }
@@ -5431,7 +5431,7 @@ private:
     fillDestinationBox(sendTo_, mixer, true);
     sendTo_.setSelectedId(0, juce::dontSendNotification);
     mixTo_.clear(juce::dontSendNotification);
-    mixTo_.setTextWhenNothingSelected(TRANS("Put the ticked ranks in a mix..."));
+    mixTo_.setTextWhenNothingSelected(TRANS("Add selected ranks to mix..."));
     mixTo_.addItem(TRANS("A new mix"), kNewMix);
     mixTo_.setItemEnabled(kNewMix, static_cast<int>(mixes.size()) < LiveLevels::kMaxMixes);
     for (const auto& m : mixes) mixTo_.addItem(mixName(m), kMixItem + m.id);
@@ -5505,8 +5505,8 @@ private:
   juce::Label heading_, note_;
   juce::ComboBox division_;
   juce::TextEditor filter_;
-  juce::TextButton tickShown_{TRANS("Tick the ranks on show")};
-  juce::TextButton untick_{TRANS("Untick all")};
+  juce::TextButton tickShown_{TRANS("Select shown ranks")};
+  juce::TextButton untick_{TRANS("Deselect all")};
   juce::ComboBox sendTo_;
   juce::ComboBox mixTo_;
   juce::Viewport viewport_;
