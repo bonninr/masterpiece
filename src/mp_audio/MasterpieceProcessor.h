@@ -2400,6 +2400,9 @@ public:
   }
 
   VoicingAB& voicing() { return voicing_; }
+  // One rank's voicing given to others (#1390): its rank values, and each
+  // pipe's to the pipe on the same key (copyRankVoicing). Message thread.
+  void copyRankVoicingTo(Id from, const std::vector<Id>& to);
   // After the voicing's EQ has changed -- a rank's or a division's
   // brightness or bass, a swap of A and B, a reset: hands it to the audio
   // (RankEq.h). Message thread.

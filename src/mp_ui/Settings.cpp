@@ -3706,6 +3706,9 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     loadCurrentIntoSliders();
     updateStatus();
   };
+  addAndMakeVisible(copyTo_);
+  copyTo_.setTooltip(TRANS("Gives the rank shown, with each of its pipes, to the ranks you choose"));
+  copyTo_.onClick = [this] { copyToMenu(); };
   addAndMakeVisible(abCopy_);
   abCopy_.onClick = [this] {
     proc_.voicing().copyToOther();
@@ -3812,6 +3815,39 @@ void VoicingPanel::fillChoices() {
       break;
   }
   if (!choiceRanks_.empty()) rank_.setSelectedId(1, juce::dontSendNotification);
+}
+
+void VoicingPanel::copyToMenu() {
+  const VoicingTarget t = target();
+  if (t.ranks.size() != 1) {
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, TRANS("Copy to ranks"),
+                                           TRANS("Choose one rank to copy from."), {}, this);
+    return;
+  }
+  const Id from = t.ranks.front();
+  // Every other rank, by name, and all of them at once.
+  std::vector<std::pair<std::string, Id>> ranks;
+  for (const auto& [id, r] : proc_.organModel().ranks)
+    if (id != from && !r.pipes.empty()) ranks.emplace_back(r.name, id);
+  std::sort(ranks.begin(), ranks.end());
+  std::vector<Id> all;
+  for (const auto& r : ranks) all.push_back(r.second);
+  juce::Component::SafePointer<VoicingPanel> self(this);
+  const auto copy = [self, from](std::vector<Id> to) {
+    if (self == nullptr) return;
+    self->proc_.copyRankVoicingTo(from, to);
+    self->updateStatus();
+  };
+  juce::PopupMenu menu;
+  menu.addSectionHeader(TRANS("Copy to"));
+  menu.addItem(TRANS("Every other rank"), [copy, all] { copy(all); });
+  menu.addSeparator();
+  for (const auto& entry : ranks) {
+    const Id to = entry.second;
+    // Ranks of one name told apart as in the rank lists.
+    menu.addItem(rankTitle(proc_.organModel(), to), [copy, to] { copy({to}); });
+  }
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&copyTo_));
 }
 
 VoicingTarget VoicingPanel::target() const {
@@ -4140,7 +4176,7 @@ void VoicingPanel::resized() {
   {
     auto buttons = desk.removeFromLeft(170);
     buttons.removeFromTop(kRow);
-    for (auto* b : {&abSwap_, &abCopy_, &resetOne_, &resetAll_, &save_}) {
+    for (auto* b : {&abSwap_, &abCopy_, &copyTo_, &resetOne_, &resetAll_, &save_}) {
       b->setBounds(buttons.removeFromTop(kRow + 4).reduced(2, 2));
     }
   }

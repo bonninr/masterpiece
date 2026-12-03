@@ -653,6 +653,9 @@ private:
   void setDeskRange();
   juce::TextButton abSwap_{"A / B"};
   juce::TextButton abCopy_{TRANS("Copy to other")};
+  // The rank shown, its voicing given to other ranks (#1390).
+  juce::TextButton copyTo_{TRANS("Copy to ranks...")};
+  void copyToMenu();
   juce::TextButton resetOne_{TRANS("Reset this")};
   juce::TextButton resetAll_{TRANS("Reset everything")};
   juce::TextButton save_{TRANS("Save for this organ")};

@@ -13083,4 +13083,20 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
   return !hits.empty();
 }
 
+void MasterpieceProcessor::copyRankVoicingTo(Id from, const std::vector<Id>& to) {
+  const auto keys = [this](Id rank) {
+    std::vector<std::pair<int, Id>> pipes;
+    if (const auto it = model_.ranks.find(rank); it != model_.ranks.end())
+      for (const auto& p : it->second.pipes) pipes.emplace_back(p.midiNote, p.pipeId);
+    return pipes;
+  };
+  {
+    const AudioLock audio(*this);
+    const auto source = keys(from);
+    for (const Id t : to) copyRankVoicing(voicing_.live(), from, source, t, keys(t));
+  }
+  applyVoicingEq();
+  voicingChanged();
+}
+
 } // namespace mp
