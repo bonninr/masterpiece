@@ -3740,9 +3740,10 @@ void VoicingPanel::copyToMenu() {
   menu.addSectionHeader(TRANS("Copy to"));
   menu.addItem(TRANS("Every other rank"), [copy, all] { copy(all); });
   menu.addSeparator();
-  for (const auto& [name, id] : ranks) {
-    const Id to = id;
-    menu.addItem(juce::String::fromUTF8(name.c_str()), [copy, to] { copy({to}); });
+  for (const auto& entry : ranks) {
+    const Id to = entry.second;
+    // Ranks of one name told apart as in the rank lists.
+    menu.addItem(rankTitle(proc_.organModel(), to), [copy, to] { copy({to}); });
   }
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&copyTo_));
 }
