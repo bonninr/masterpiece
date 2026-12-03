@@ -718,6 +718,12 @@ void MasterpieceProcessor::refreshSends() {
 }
 
 void MasterpieceProcessor::sizeSendTaps() {
+  // The outputs that play into others keep playing into them under another
+  // output's solo (#1368).
+  uint64_t sources = 0;
+  for (size_t i = 0; i < busSends_.size() && i < static_cast<size_t>(LiveLevels::kMaxPairs); ++i)
+    if (busSends_[i] != 0) sources |= uint64_t{1} << i;
+  liveLevels_.setSendSources(sources);
   sendTap_.resize(busSends_.size());
   for (size_t i = 0; i < busSends_.size(); ++i)
     if (busSends_[i] != 0)
@@ -1617,6 +1623,12 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
         if (tap.getNumSamples() >= numFrames)
           for (int ch = 0; ch < juce::jmin(dest.getNumChannels(), tap.getNumChannels()); ++ch)
             tap.copyFrom(ch, 0, dest, ch, 0, numFrames);
+        // Silent on its own output under another's solo, after its sends.
+        const size_t k = static_cast<size_t>(juce::jlimit(0, LiveLevels::kMaxPairs - 1, i));
+        const float solo = liveLevels_.pairSoloGain(i);
+        if (solo != 1.0f || soloWas_[k] != 1.0f)
+          for (int ch = 0; ch < dest.getNumChannels(); ++ch) dest.applyGainRamp(ch, 0, numFrames, soloWas_[k], solo);
+        soloWas_[k] = solo;
       }
       // The output's own EQ (#1188): its speaker's correction, after what it
       // sends to the others, which have their own; before its meter, which
@@ -2071,6 +2083,12 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
           continue;
         case MidiTargetKind::StepperCurrent:
           stepperGoto(std::max(player_.frame(), 1));
+          continue;
+        case MidiTargetKind::CrescendoUp:
+          gotoCrescendoStep(playerCrescendoStep() + 1);
+          continue;
+        case MidiTargetKind::CrescendoDown:
+          gotoCrescendoStep(playerCrescendoStep() - 1);
           continue;
         case MidiTargetKind::PlayerGeneral:
           pressGeneral(static_cast<int>(action.targetId));
@@ -6849,6 +6867,11 @@ bool MasterpieceProcessor::resetControlPedalRange(Id controlId) {
   return true;
 }
 
+void MasterpieceProcessor::resetCounters() {
+  highestVoices_.store(0, std::memory_order_relaxed);
+  lateBlocks_.store(0, std::memory_order_relaxed);
+}
+
 MasterpieceProcessor::AudioLoad MasterpieceProcessor::takeAudioLoad() {
   AudioLoad load;
   load.blocks = audioBlocks_.load(std::memory_order_relaxed);
@@ -9867,6 +9890,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // A mono device must not leave the right lamp lit at whatever it last was.
   for (int c = chans; c < 2; ++c) outPeak_[c].store(0.0f, std::memory_order_relaxed);
   soundingVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
+  if (voices_.stats().activeVoices > highestVoices_.load(std::memory_order_relaxed))
+    highestVoices_.store(voices_.stats().activeVoices, std::memory_order_relaxed);
 }
 
 // While no block renders: at a load, once the live levels know the organ.
@@ -11357,6 +11382,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   if (sampleRate_ > 0.0)
     prepareToPlay(sampleRate_, juce::jmax(1, maxBlock_));
   phases.mark("audio");
+  // The highest voice count and the late blocks are this organ's own.
+  resetCounters();
 
   // A mapping and a set of combinations saved for this organ come back with
   // it. Missing is normal: it means the player has not saved any yet.
@@ -12128,6 +12155,7 @@ void MasterpieceProcessor::powerButton(MidiTargetKind kind, bool pressed, bool h
     }
   } else if (powerHeld_ == kind) {
     powerHeld_ = MidiTargetKind::None;  // let go in time: nothing happens
+    powerTooShort_.store(true, std::memory_order_release);
   }
 }
 
@@ -12138,8 +12166,13 @@ void MasterpieceProcessor::serviceMidiRequests() {
     const AudioLock audio(*this);
     applyTakenCapture();
   }
-  if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0)
+  if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0) {
     juce::Logger::writeToLog("midi: quit/power-off button ignored, armed in " + juce::String(left) + " s");
+    powerNotice_ = TRANS("Quit and power-off buttons work once Masterpiece has run two minutes: %1 s left")
+                       .replace("%1", juce::String(left));
+  }
+  if (powerTooShort_.exchange(false, std::memory_order_acq_rel))
+    powerNotice_ = TRANS("Hold the quit or power-off button three seconds");
   if (const int cents = pendingPitchCents_.exchange(0, std::memory_order_acq_rel); cents != 0)
     setMasterPitchHz(masterPitchHz() * std::pow(2.0, cents / 1200.0));
   if (pendingPanic_.exchange(false, std::memory_order_acq_rel)) releaseAllKeys();
@@ -12162,6 +12195,7 @@ void MasterpieceProcessor::serviceMidiRequests() {
     if (p == 2 && !remote_.allowPowerOff) {
       juce::Logger::writeToLog("midi: power-off button held, refused: shutting the computer down is not "
                                "allowed (Settings, Remote control)");
+      powerNotice_ = TRANS("Shutting the computer down is not allowed: turn it on in Settings, Remote control");
       return;
     }
     juce::Logger::writeToLog(p == 2 ? "midi: power-off button held, shutting down"
@@ -12169,6 +12203,8 @@ void MasterpieceProcessor::serviceMidiRequests() {
     if (onPowerRequest) onPowerRequest(p == 2);
   }
 }
+
+juce::String MasterpieceProcessor::takePowerNotice() { return std::exchange(powerNotice_, {}); }
 
 bool MasterpieceProcessor::stopLoad(int timeoutMs) {
   if (!organLoading()) return true;
@@ -12926,6 +12962,8 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::StepperBack10: stepperJump(-10); break;
         case MidiTargetKind::StepperDigit: stepperDigit(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::StepperCurrent: stepperGoto(std::max(player_.frame(), 1)); break;
+        case MidiTargetKind::CrescendoUp: gotoCrescendoStep(playerCrescendoStep() + 1); break;
+        case MidiTargetKind::CrescendoDown: gotoCrescendoStep(playerCrescendoStep() - 1); break;
         case MidiTargetKind::TransposeUp: setTranspose(juce::jlimit(-12, 12, transpose() + 1)); break;
         case MidiTargetKind::TransposeDown: setTranspose(juce::jlimit(-12, 12, transpose() - 1)); break;
         case MidiTargetKind::TemperamentNext: stepTemperament(1); break;

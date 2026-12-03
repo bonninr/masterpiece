@@ -486,6 +486,10 @@ struct Voice {
   // last took it, every gain applied. Measured only while the mixer's meters
   // are on (setMetering).
   float meterPeak = 0.0f;
+  // The wind's tilt on this pipe's upper harmonics last block, and its
+  // low-pass state per channel (#1322).
+  float windTiltWas = 0.0f;
+  float windTiltLp[2] = {0.0f, 0.0f};
 
   bool active() const { return phase != VoicePhase::Idle; }
   bool loops() const {
@@ -972,6 +976,11 @@ public:
   // here, once a block.
   void gatherWindDemand(float* out, int count, double dtSeconds);
 
+  // The tilt for a chest's level deviation: 3 makes a 10 % sag take 30 % off
+  // the harmonics above about 1.5 kHz. 0 turns it off.
+  void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
+  float windBrightness_ = 3.0f;
+  float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
     return windMods_[index];
@@ -1046,7 +1055,11 @@ private:
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      int thread, DecodeScratch* scratch, bool meter);
+                      int thread, DecodeScratch* scratch, bool meter, float tilt);
+  // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
+  // sagging chest darkens them, above 0 a rising one brightens them. 0 off
+  // the wind model and while the chest holds its pressure.
+  float windTiltFor(const Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       DecodeScratch* scratch);
   // A release to or from a coded sample, started in phase (Voice::alignPending).

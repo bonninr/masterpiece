@@ -180,7 +180,7 @@ private:
 
   // The player's crescendo (#1221), on an organ with none of its own.
   juce::Label crescendoLabel_;
-  juce::TextButton crescendoDown_{"<"}, crescendoUp_{">"};
+  PistonButton crescendoDown_{"<"}, crescendoUp_{">"};
   juce::Label crescendoStep_;
   juce::TextButton crescendoClear_{TRANS("Clear step")};
   juce::TextButton crescendoFill_{TRANS("Ready-made...")};
