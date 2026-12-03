@@ -12152,6 +12152,7 @@ void MasterpieceProcessor::powerButton(MidiTargetKind kind, bool pressed, bool h
     }
   } else if (powerHeld_ == kind) {
     powerHeld_ = MidiTargetKind::None;  // let go in time: nothing happens
+    powerTooShort_.store(true, std::memory_order_release);
   }
 }
 
@@ -12162,8 +12163,13 @@ void MasterpieceProcessor::serviceMidiRequests() {
     const AudioLock audio(*this);
     applyTakenCapture();
   }
-  if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0)
+  if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0) {
     juce::Logger::writeToLog("midi: quit/power-off button ignored, armed in " + juce::String(left) + " s");
+    powerNotice_ = TRANS("Quit and power-off buttons work once Masterpiece has run two minutes: %1 s left")
+                       .replace("%1", juce::String(left));
+  }
+  if (powerTooShort_.exchange(false, std::memory_order_acq_rel))
+    powerNotice_ = TRANS("Hold the quit or power-off button three seconds");
   if (const int cents = pendingPitchCents_.exchange(0, std::memory_order_acq_rel); cents != 0)
     setMasterPitchHz(masterPitchHz() * std::pow(2.0, cents / 1200.0));
   if (pendingPanic_.exchange(false, std::memory_order_acq_rel)) releaseAllKeys();
@@ -12186,6 +12192,7 @@ void MasterpieceProcessor::serviceMidiRequests() {
     if (p == 2 && !remote_.allowPowerOff) {
       juce::Logger::writeToLog("midi: power-off button held, refused: shutting the computer down is not "
                                "allowed (Settings, Remote control)");
+      powerNotice_ = TRANS("Shutting the computer down is not allowed: turn it on in Settings, Remote control");
       return;
     }
     juce::Logger::writeToLog(p == 2 ? "midi: power-off button held, shutting down"
@@ -12193,6 +12200,8 @@ void MasterpieceProcessor::serviceMidiRequests() {
     if (onPowerRequest) onPowerRequest(p == 2);
   }
 }
+
+juce::String MasterpieceProcessor::takePowerNotice() { return std::exchange(powerNotice_, {}); }
 
 bool MasterpieceProcessor::stopLoad(int timeoutMs) {
   if (!organLoading()) return true;
