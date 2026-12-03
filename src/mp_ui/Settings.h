@@ -365,6 +365,8 @@ private:
   juce::TextButton audioRecord_{TRANS("Record audio")};
   juce::TextButton audioStop_{TRANS("Stop")};
   juce::TextButton audioFolder_{TRANS("Folder...")};
+  // Opens the folder with the last take selected, to hear it at once (#1392).
+  juce::TextButton audioShow_{TRANS("Show recordings")};
   juce::Label audioStatus_;
   juce::Label audioNote_;
   std::unique_ptr<juce::FileChooser> audioChooser_;
