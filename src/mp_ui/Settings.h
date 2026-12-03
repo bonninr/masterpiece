@@ -443,6 +443,7 @@ private:
   std::array<juce::TextButton, kConsolePedals> pedalLearn_, pedalClear_;
   int pedalLearning_ = 0;  // the pedal a learn waits for, 1-based; 0 none
   void showPedals();
+  int pedalNameWidth() const;
   void followPedalLearn();
   // The MIDI outputs, a tick box each beside the inputs (#942, #1020): the
   // connected ports, then ticked ports that are disconnected.

@@ -2792,6 +2792,13 @@ void MidiPanel::showDefaultChannels() {
   }
 }
 
+int MidiPanel::pedalNameWidth() const {
+  int w = 90;
+  for (const auto& name : pedalNames_)
+    w = juce::jmax(w, juce::GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 12);
+  return w;
+}
+
 void MidiPanel::showPedals() {
   for (int i = 0; i < kConsolePedals; ++i) {
     const int n = i + 1;
@@ -3086,7 +3093,8 @@ void MidiPanel::resized() {
     pedalsLabel_.setBounds(r.removeFromTop(kRow));
     for (size_t i = 0; i < pedalNames_.size(); ++i) {
       auto line = r.removeFromTop(kRow).reduced(12, 0);
-      pedalNames_[i].setBounds(line.removeFromLeft(90));
+      // As wide as the longest name, so a language's longer word is not squeezed.
+      pedalNames_[i].setBounds(line.removeFromLeft(pedalNameWidth()));
       line.removeFromLeft(6);
       pedalClear_[i].setBounds(line.removeFromRight(70).reduced(0, 1));
       line.removeFromRight(6);
