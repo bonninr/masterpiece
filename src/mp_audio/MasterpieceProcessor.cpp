@@ -12608,7 +12608,10 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
     const MidiSend& s = sends[i];
     if (sysExOnly && s.kind != MidiSourceKind::SysEx) continue;
     int now;
-    if (s.targetKind == MidiTargetKind::Switch)
+    const bool frameDisplay = s.display != MidiDisplay::None && showsFrame(s.targetKind);
+    if (frameDisplay)
+      now = 0;
+    else if (s.targetKind == MidiTargetKind::Switch)
       now = switches_.engaged(s.targetId) ? 1 : 0;
     // The recorder's lamps: lit while it records, and while it plays.
     else if (s.targetKind == MidiTargetKind::RecorderRecord)
@@ -12630,8 +12633,8 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
     // A display showing the object's name is written once, as the console
     // starts over; one showing the program's state, whenever its text changes.
     std::string text;
-    if (s.targetKind == MidiTargetKind::ConsoleDisplay) {
-      text = consoleText(static_cast<int>(s.targetId));
+    if (s.targetKind == MidiTargetKind::ConsoleDisplay || frameDisplay) {
+      text = consoleText(frameDisplay ? kTextFrame : static_cast<int>(s.targetId));
       now = static_cast<int>(std::hash<std::string>{}(text) & 0x3fffffffu);
     } else if (s.display != MidiDisplay::None && !s.showsValue()) {
       now = 0;
@@ -12644,7 +12647,7 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
     juce::MidiBuffer* into = sendBuffer(s.device);
     if (into == nullptr) continue;
     if (s.targetKind == MidiTargetKind::ConsoleDisplay || s.display != MidiDisplay::None) {
-      if (s.targetKind != MidiTargetKind::ConsoleDisplay)
+      if (s.targetKind != MidiTargetKind::ConsoleDisplay && !frameDisplay)
         text = MidiMap::displayText(s, displayNameOf(s.targetKind, s.targetId), now);
       // A send that writes part of a display shares its line with the
       // others that write there: its part changes, and the whole line goes.

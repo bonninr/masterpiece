@@ -165,6 +165,14 @@ enum class ScoreCommandId : int {
 };
 inline constexpr int kScoreCommandCount = 7;
 
+// The sequencer's buttons: a display sent from one of them shows the frame
+// number (#1369).
+inline bool showsFrame(MidiTargetKind k) {
+  return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
+         k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+}
+
 // What a ConsoleDisplay shows.
 enum ConsoleText : int {
   kTextOrganName = 1,
@@ -711,9 +719,11 @@ public:
   // program's buttons that light, a general or the setter among them.
   static bool sendsOnOff(MidiTargetKind k);
   // Whether a target has a state for a send to follow at all: the on/off ones,
-  // a control and a manual. A button that only acts, a page turn, has none.
+  // a control and a manual. A button that only acts, a page turn, has none;
+  // a sequencer button has the frame number, for a display (#1369).
   static bool hasSendState(MidiTargetKind k) {
-    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard ||
+           showsFrame(k);
   }
 
   // --- computer keyboard ----------------------------------------------------

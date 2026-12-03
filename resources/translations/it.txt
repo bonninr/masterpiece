@@ -1201,6 +1201,10 @@ countries: it ch sm va
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Coppia %1"
+"the frame number" = "il numero del passo"
+"Send frame 001" = "Invia passo 001"
+"Frame 001: %1" = "Passo 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Inviato ogni volta che il sequencer passa a un altro passo: il numero del passo, per un display della console. Salvato con questo organo."
 
 # src/mp_ui/CombinationsWindow.cpp (#1329)
 "Reversibles" = "Reversibili"
