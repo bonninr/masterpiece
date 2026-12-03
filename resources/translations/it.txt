@@ -119,8 +119,6 @@ countries: it ch sm va
 "Longest only" = "Solo la più lunga"
 "Shortest only" = "Solo la più corta"
 "None" = "Nessuno"
-"The longest only" = "Solo il più lungo"
-"The shortest only" = "Solo il più corto"
 "None: notes fade when let go" = "Nessuno: le note si spengono al rilascio"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Quali rilasci di ogni canna vengono caricati. Molti organi registrano un rilascio corto e uno lungo per canna; uno solo usa meno memoria e si carica più in fretta."
 "Release length" = "Durata del rilascio"

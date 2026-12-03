@@ -46,8 +46,6 @@
 "New mix" = "Nueva mezcla"
 "No mix" = "Sin mezcla"
 "Add selected ranks to mix..." = "Añadir hileras elegidas a mezcla..."
-"A new mix" = "Una mezcla nueva"
-"Out of their mix" = "Fuera de su mezcla"
 "Every rank loses its own route and plays through the default" = "Cada hilera pierde su propia ruta y suena por el destino predeterminado"
 "Default: %1" = "Predeterminado: %1"
 "A mix is a set of ranks with a fader of its own. To make one, open Rank routing, tick the ranks and choose a mix for them." = "Una mezcla es un conjunto de hileras con un fader propio. Para crear una, abrir Enrutamiento de hileras, marcar las hileras y elegirles una mezcla."

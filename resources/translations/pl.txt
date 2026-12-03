@@ -119,8 +119,6 @@ countries: pl
 "Longest only" = "Tylko najdłuższe"
 "Shortest only" = "Tylko najkrótsze"
 "None" = "Brak"
-"The longest only" = "Tylko najdłuższe"
-"The shortest only" = "Tylko najkrótsze"
 "None: notes fade when let go" = "Brak: dźwięki wygasają po puszczeniu klawisza"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Które wybrzmienia każdej piszczałki są wczytywane. Wiele organów ma dla każdej piszczałki wybrzmienie krótkie i długie; jedno z nich zajmuje mniej pamięci i wczytuje się szybciej."
 "Release length" = "Długość wybrzmienia"

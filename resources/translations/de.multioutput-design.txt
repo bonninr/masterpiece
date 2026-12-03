@@ -46,8 +46,6 @@
 "New mix" = "Neue Mischung"
 "No mix" = "Keine Mischung"
 "Add selected ranks to mix..." = "Gewählte Reihen zur Mischung..."
-"A new mix" = "Eine neue Mischung"
-"Out of their mix" = "Aus ihrer Mischung"
 "Every rank loses its own route and plays through the default" = "Jede Reihe verliert ihre eigene Zuweisung und spielt über den Standard"
 "Default: %1" = "Standard: %1"
 "A mix is a set of ranks with a fader of its own. To make one, open Rank routing, tick the ranks and choose a mix for them." = "Eine Mischung ist eine Gruppe von Reihen mit einem eigenen Fader. Zum Anlegen Reihen-Routing öffnen, die Reihen ankreuzen und eine Mischung für sie wählen."

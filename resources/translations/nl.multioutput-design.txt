@@ -46,8 +46,6 @@
 "New mix" = "Nieuwe mix"
 "No mix" = "Geen mix"
 "Add selected ranks to mix..." = "Gekozen pijpenrijen aan mix toevoegen..."
-"A new mix" = "Een nieuwe mix"
-"Out of their mix" = "Uit hun mix"
 "Every rank loses its own route and plays through the default" = "Elke pijpenrij verliest de eigen route en speelt via de standaardbestemming"
 "Default: %1" = "Standaard: %1"
 "A mix is a set of ranks with a fader of its own. To make one, open Rank routing, tick the ranks and choose a mix for them." = "Een mix is een set pijpenrijen met een eigen fader. Open om er een te maken Routering van pijpenrijen, vink de pijpenrijen aan en kies er een mix voor."

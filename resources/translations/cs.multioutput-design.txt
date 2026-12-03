@@ -46,8 +46,6 @@
 "New mix" = "Nový mix"
 "No mix" = "Bez mixu"
 "Add selected ranks to mix..." = "Přidat vybrané řady do mixu..."
-"A new mix" = "Nový mix"
-"Out of their mix" = "Mimo jejich mix"
 "Every rank loses its own route and plays through the default" = "Každá řada ztratí vlastní směrování a hraje přes výchozí cíl"
 "Default: %1" = "Výchozí: %1"
 "A mix is a set of ranks with a fader of its own. To make one, open Rank routing, tick the ranks and choose a mix for them." = "Mix je sada řad s vlastním faderem. Pro vytvoření otevřete Směrování řad, zaškrtněte řady a zvolte pro ně mix."

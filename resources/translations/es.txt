@@ -119,8 +119,6 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Longest only" = "Solo la más larga"
 "Shortest only" = "Solo la más corta"
 "None" = "Ninguna"
-"The longest only" = "Solo la más larga"
-"The shortest only" = "Solo la más corta"
 "None: notes fade when let go" = "Ninguna: las notas se apagan al soltarlas"
 "Which of each pipe's releases are loaded. Many organs record a short and a long release for each pipe; one of them uses less memory and loads faster." = "Qué liberaciones de cada tubo se cargan. Muchos órganos graban una liberación corta y una larga por tubo; una sola usa menos memoria y carga más rápido."
 "Release length" = "Duración de la liberación"
