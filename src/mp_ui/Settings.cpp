@@ -4085,6 +4085,13 @@ juce::String outputName(const MixerConfig& mixer, int busId) {
   return TRANS("Output %1").replace("%1", juce::String(busId));
 }
 
+// A speaker group as the player names it, or by its number (#1363).
+juce::String groupName(const MixerConfig& mixer, int groupId, bool compact = false) {
+  for (const auto& g : mixer.groups)
+    if (g.groupId == groupId && !g.name.empty()) return juce::String::fromUTF8(g.name.c_str());
+  return (compact ? TRANS("Group %1") : TRANS("Speaker group %1")).replace("%1", juce::String(groupId));
+}
+
 // The live divisions with pipes: a strip on the mixer and a row in Division
 // EQ each. A division of noises alone has none, its noises' levels being
 // their ranks', on the Voicing tab (#1023, #1188, #1245).
@@ -4630,6 +4637,8 @@ public:
     for (auto& g : groups_) {
       auto line = juce::Rectangle<int>(0, y, w, kRow);
       g.name->setBounds(line.removeFromLeft(130));
+      g.title->setBounds(line.removeFromLeft(200).reduced(0, 1));
+      line.removeFromLeft(kGap);
       g.method->setBounds(line.removeFromLeft(180).reduced(0, 1));
       line.removeFromLeft(kGap);
       g.remove->setBounds(line.removeFromLeft(90).reduced(0, 1));
@@ -4648,6 +4657,8 @@ public:
 private:
   static constexpr int kPerLine = 12;
   static constexpr int kTick = 46;
+  // A group's first line: number, name, method and Remove, with the gaps.
+  static constexpr int kHeadLine = 130 + 200 + kGap + 180 + kGap + 90;
   // With names, four to a line, each as wide as three numbers (#1364).
   bool named() const {
     for (const auto& b : proc_.mixer().buses)
@@ -4659,6 +4670,7 @@ private:
   struct Group {
     int id = 0;
     std::unique_ptr<juce::Label> name;
+    std::unique_ptr<juce::TextEditor> title;
     std::unique_ptr<juce::ComboBox> method;
     std::unique_ptr<juce::TextButton> remove;
     std::vector<std::unique_ptr<juce::ToggleButton>> pairs;
@@ -4693,6 +4705,17 @@ private:
       g.method->onChange = [this] { apply(); };
       g.remove = std::make_unique<juce::TextButton>(TRANS("Remove"));
       const int id = bg.groupId;
+      g.title = std::make_unique<juce::TextEditor>();
+      g.title->setText(juce::String::fromUTF8(bg.name.c_str()), false);
+      g.title->setTextToShowWhenEmpty(TRANS("Name, for example: Swell box"), juce::Colours::grey);
+      g.title->setTooltip(TRANS("The group's name, in every list of where ranks play"));
+      auto* title = g.title.get();
+      auto rename = [this, id, title] {
+        proc_.setSpeakerGroupName(id, title->getText().trim().toStdString());
+        if (onChanged) onChanged();
+      };
+      g.title->onReturnKey = rename;
+      g.title->onFocusLost = rename;
       g.remove->onClick = [this, id] {
         auto groups = proc_.mixer().groups;
         groups.erase(std::remove_if(groups.begin(), groups.end(), [id](const BusGroup& x) { return x.groupId == id; }),
@@ -4715,13 +4738,15 @@ private:
         holder_.addAndMakeVisible(*t);
         g.pairs.push_back(std::move(t));
       }
-      for (juce::Component* c : {static_cast<juce::Component*>(g.name.get()), static_cast<juce::Component*>(g.method.get()),
-                                 static_cast<juce::Component*>(g.remove.get())})
+      for (juce::Component* c : {static_cast<juce::Component*>(g.name.get()), static_cast<juce::Component*>(g.title.get()),
+                                 static_cast<juce::Component*>(g.method.get()), static_cast<juce::Component*>(g.remove.get())})
         holder_.addAndMakeVisible(*c);
       groups_.push_back(std::move(g));
     }
     const int rows = juce::jmin(kPanelRowsMax, juce::jmax(kRow, holderHeight()));
-    setSize(kPerLine * kTick + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
+    // As wide as the ticks or the first line, whichever is wider: the name
+    // field must not push Remove out of sight.
+    setSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
     resized();
   }
 
@@ -4730,6 +4755,8 @@ private:
     for (const auto& g : groups_) {
       BusGroup bg;
       bg.groupId = g.id;
+      for (const auto& old : proc_.mixer().groups)
+        if (old.groupId == g.id) bg.name = old.name;
       const int m = g.method->getSelectedId();
       bg.algorithm = m == 2   ? AllocationAlgorithm::StaticChromatic
                      : m == 4 ? AllocationAlgorithm::StaticByRank
@@ -4770,7 +4797,7 @@ constexpr int kDestDefault = 900;
 constexpr int kDestGroup = 1000;
 
 juce::String destinationName(const MixerConfig& mixer, const std::variant<BusId, int>& dest) {
-  if (const int* g = std::get_if<int>(&dest)) return TRANS("Speaker group %1").replace("%1", juce::String(*g));
+  if (const int* g = std::get_if<int>(&dest)) return groupName(mixer, *g);
   return outputName(mixer, std::get<BusId>(dest).value);
 }
 
@@ -4786,8 +4813,7 @@ void fillDestinationBox(juce::ComboBox& box, const MixerConfig& mixer, bool with
   if (mixer.groups.empty()) return;
   box.addSectionHeading(TRANS("Speaker groups"));
   for (const auto& g : mixer.groups)
-    box.addItem((compact ? TRANS("Group %1") : TRANS("Speaker group %1")).replace("%1", juce::String(g.groupId)),
-                kDestGroup + g.groupId);
+    box.addItem(groupName(mixer, g.groupId, compact), kDestGroup + g.groupId);
 }
 
 int destinationItemOf(const std::variant<BusId, int>& dest) {

@@ -359,10 +359,12 @@ public:
     b.members = {mp::BusId{2}, mp::BusId{3}};
     b.algorithm = mp::AllocationAlgorithm::StaticByRank;
     proc.setSpeakerGroups({a, b});
+    proc.setSpeakerGroupName(2, " Gallery\tright ");
     MP_CHECK(proc.saveGlobalDefaults(), "the global file is written");
     const auto text = global.file.loadFileAsString();
     MP_CHECK(text.contains("buses 1:0,1 2m:4,5 3:6,7,10,11"), "the pairs line: " + text.toStdString());
     MP_CHECK(text.contains("groups 1:1,2 2:2,3/rank"), "the groups line: " + text.toStdString());
+    MP_CHECK(text.contains("groupname 2 Gallery right"), "the group's name line: " + text.toStdString());
 
     mp::MasterpieceProcessor next;
     next.loadGlobalDefaults();
@@ -377,6 +379,8 @@ public:
                  m.groups[1].algorithm == mp::AllocationAlgorithm::StaticByRank &&
                  m.groups[1].members == (std::vector<mp::BusId>{mp::BusId{2}, mp::BusId{3}}),
              "the two groups with their methods");
+    MP_CHECK(m.groups.size() == 2 && m.groups[1].name == "Gallery right" && m.groups[0].name.empty(),
+             "the name comes back");
 
     // A file from before: no mono, no method.
     global.file.replaceWithText("buses 1:0,1 2:2,3\ngroups 5:1,2\n");

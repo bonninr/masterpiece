@@ -1196,3 +1196,10 @@ countries: fr be ca ch lu mc
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paire %1"
+
+# src/mp_ui/CombinationsWindow.cpp (#1329)
+"Reversibles" = "Réversibles"
+"Show ten reversibles fewer" = "Afficher dix réversibles de moins"
+"Show ten reversibles more" = "Afficher dix réversibles de plus"
+"Click to fold or open" = "Cliquer pour replier ou déplier"
+"Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Réversible %1 : avec Set, retient les jeux tirés ; puis les tire, et les repousse à la pression suivante"

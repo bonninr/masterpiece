@@ -853,6 +853,11 @@ void MasterpieceProcessor::setSpeakerGroups(std::vector<BusGroup> groups) {
     g.members.erase(std::remove_if(g.members.begin(), g.members.end(), [](BusId m) { return m.value <= 0; }),
                     g.members.end());
   const AudioLock lock(*this);
+  // A group sent without a name keeps the one it had.
+  for (auto& g : groups)
+    if (g.name.empty())
+      for (const auto& old : mixer_.groups)
+        if (old.groupId == g.groupId) g.name = old.name;
   mixer_.groups = std::move(groups);
   for (auto& [rankId, r] : mixer_.rankRoutings)
     if (const int* g = std::get_if<int>(&r.perspectives[0].dest); g != nullptr && mixer_.group(*g) == nullptr)
@@ -929,6 +934,17 @@ void MasterpieceProcessor::setOutputName(int busId, std::string name) {
   const AudioLock lock(*this);
   for (auto& b : mixer_.buses)
     if (b.id.value == busId) b.name = std::move(name);
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setSpeakerGroupName(int groupId, std::string name) {
+  // Same sanitising as an output's name: one line in the settings file.
+  for (char& c : name)
+    if (static_cast<unsigned char>(c) < 0x20) c = ' ';
+  name = juce::String::fromUTF8(name.c_str()).trim().toStdString();
+  const AudioLock lock(*this);
+  for (auto& g : mixer_.groups)
+    if (g.groupId == groupId) g.name = name;
   markMixerDirty();
 }
 
@@ -2059,6 +2075,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::PlayerGeneralCancel:
           pressGeneralCancel();
           continue;
+        case MidiTargetKind::PlayerReversible:
+          pressReversible(static_cast<int>(action.targetId));
+          continue;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
@@ -2836,7 +2855,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
 }
 
 bool MasterpieceProcessor::isMixerKey(const juce::String& key) {
-  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups";
+  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups" || key == "groupname";
 }
 
 juce::String MasterpieceProcessor::mixerLines() const {
@@ -2924,6 +2943,9 @@ juce::String MasterpieceProcessor::mixerLines() const {
       if (g.algorithm != AllocationAlgorithm::StaticOctaveCycled) text << "/" << allocationToken(g.algorithm);
     }
     text << "\n";
+    // A group's name, last on its line because it can hold spaces (#1363).
+    for (const auto& g : mixer_.groups)
+      if (!g.name.empty()) text << "groupname " << g.groupId << " " << juce::String::fromUTF8(g.name.c_str()) << "\n";
   }
   return text;
 }
@@ -3022,6 +3044,11 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
     const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
     for (auto& b : mixer_.buses)
       if (b.id.value == busId) b.name = name.toStdString();
+  } else if (key == "groupname") {
+    const int groupId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
+    for (auto& g : mixer_.groups)
+      if (g.groupId == groupId) g.name = name.toStdString();
   } else if (key == "defaultroute") {
     const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
     const int id = val.fromFirstOccurrenceOf(" ", false, false).trim().getIntValue();
@@ -3722,6 +3749,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (archiveDays_ != 90) text << "archivedays " << archiveDays_ << "\n";
   if (combinationsOnTop_) text << "combinationsontop 1\n";
   if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
+  if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
@@ -3966,6 +3994,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       combinationsOnTop_ = val.getIntValue() != 0;
     } else if (key == "combinationsview") {
       combinationsView_ = juce::jlimit(0, 2, val.getIntValue());
+    } else if (key == "combinationsfolded") {
+      combinationsFolded_ = val.getIntValue();
     } else if (key == "setoffafterstore") {
       setOffAfterStore_.store(val.getIntValue() != 0);
     } else if (key == "pistonsleavebass") {
@@ -6966,6 +6996,14 @@ bool MasterpieceProcessor::playerElementEngaged(
     const PlayerCombinations::Element& e) const {
   if (e.kind != PlayerCombinations::ElementKind::Stop) return switchEngaged(e.id);
   if (stopEngaged(e.id)) return true;
+  // A stop silent behind a call while its knob is drawn -- a reed with its
+  // division's Appel d'anches in -- is drawn as its knob is: Set stores what
+  // the hands drew, and the call decides whether it speaks (Caen, #1366).
+  if (const Id knob = stopKnobFor(e.id); knob != 0 && knobTwins_.find(e.id) == knobTwins_.end()) {
+    const auto s = model_.stops.find(e.id);
+    if (s != model_.stops.end() && s->second.controllingSwitchId != 0 && s->second.controllingSwitchId != knob)
+      return switchEngaged(knob);
+  }
   // A twin silent while its knob is in (the tremmed copy with the tremulant
   // off) is drawn as its knob is. Read as off, the crescendo took the knob
   // the hands drew for its own and pushed it in on the way back, with both
@@ -7033,6 +7071,39 @@ void MasterpieceProcessor::pressGeneral(int n) {
   player_.lightGeneral(n);
 }
 
+void MasterpieceProcessor::pressReversible(int n) {
+  const AudioLock audio(*this);
+  const auto read = [this](const PlayerCombinations::Element& e) {
+    return playerElementEngaged(e);
+  };
+  storeTarget_ = {StoreTarget::Kind::Reversible, 0, n};
+  if (captureMode()) {
+    if (player_.captureReversible(n, read))
+      combinationsDirty_.store(true, std::memory_order_release);
+    afterPistonStore();
+    return;
+  }
+  playerScratch_.clear();
+  player_.fireReversible(n, read, playerScratch_);
+  applyPlayerChanges();
+}
+
+bool MasterpieceProcessor::reversibleLit(int n) const {
+  return player_.reversibleLit(n, [this](const PlayerCombinations::Element& e) { return playerElementEngaged(e); });
+}
+
+void MasterpieceProcessor::setReversibleCount(int n) {
+  player_.setReversibleCount(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::clearReversible(int n) {
+  const AudioLock audio(*this);
+  if (!player_.reversibleSet(n)) return;
+  player_.clearReversible(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
 MasterpieceProcessor::StoreTarget MasterpieceProcessor::storeTarget() const {
   const AudioLock audio(const_cast<MasterpieceProcessor&>(*this));
   return storeTarget_;
@@ -7044,6 +7115,7 @@ std::string MasterpieceProcessor::storeTargetName() const {
     case StoreTarget::Kind::General: return "General " + std::to_string(t.n);
     case StoreTarget::Kind::Step: return "Step " + std::to_string(t.n);
     case StoreTarget::Kind::Crescendo: return "Crescendo step " + std::to_string(t.n);
+    case StoreTarget::Kind::Reversible: return "Reversible " + std::to_string(t.n);
     case StoreTarget::Kind::Divisional: {
       const auto d = model_.divisions.find(t.divisionId);
       const std::string div = d != model_.divisions.end() && !d->second.name.empty()
@@ -7066,6 +7138,9 @@ bool MasterpieceProcessor::storeIntoTarget() {
     case StoreTarget::Kind::General:
       stored = player_.captureGeneral(storeTarget_.n, read);
       if (stored) player_.lightGeneral(storeTarget_.n);
+      break;
+    case StoreTarget::Kind::Reversible:
+      stored = player_.captureReversible(storeTarget_.n, read);
       break;
     case StoreTarget::Kind::Divisional:
       stored = player_.captureDivisional(storeTarget_.divisionId, storeTarget_.n, read);
@@ -12618,6 +12693,7 @@ std::string MasterpieceProcessor::consoleText(int which) const {
 int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
   switch (kind) {
     case MidiTargetKind::PlayerGeneral: return player_.litGeneral() == static_cast<int>(id) ? 1 : 0;
+    case MidiTargetKind::PlayerReversible: return reversibleLit(static_cast<int>(id)) ? 1 : 0;
     case MidiTargetKind::PlayerDivisional:
       return player_.litDivisional(playerDivisionalDivision(id)) == playerDivisionalPiston(id) ? 1 : 0;
     case MidiTargetKind::Setter: return captureMode() ? 1 : 0;
@@ -12833,6 +12909,7 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
       switch (k.targetKind) {
         case MidiTargetKind::PlayerGeneral: pressGeneral(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::PlayerGeneralCancel: pressGeneralCancel(); break;
+        case MidiTargetKind::PlayerReversible: pressReversible(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(k.targetId), playerDivisionalPiston(k.targetId));
           break;

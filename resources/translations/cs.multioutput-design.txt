@@ -6,6 +6,8 @@
 "The default: %1" = "Výchozí: %1"
 "Pick an output, then tick its device channels and the outputs it also plays into. Stereo takes the channels two at a time: the first two are the output, the rest copies." = "Vyberte výstup a zaškrtněte jeho kanály zařízení a výstupy, do kterých také hraje. Stereo bere kanály po dvou: první dva jsou výstup, ostatní kopie."
 "Name, for example: Gallery left" = "Název, například: Kůr vlevo"
+"Name, for example: Swell box" = "Název, například: Expresní skříň"
+"The group's name, in every list of where ranks play" = "Název skupiny, v každém seznamu, kde hrají rejstříky"
 "The output's name, on its strip and in every list" = "Název výstupu, na jeho kanálu a v každém seznamu"
 "Device channel %1" = "Kanál zařízení %1"
 "%1 plays on the device channels" = "%1 hraje na kanálech zařízení"

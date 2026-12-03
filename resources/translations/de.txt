@@ -1196,3 +1196,10 @@ countries: de at ch li lu
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+
+# src/mp_ui/CombinationsWindow.cpp (#1329)
+"Reversibles" = "Wechseltritte"
+"Show ten reversibles fewer" = "Zehn Wechseltritte weniger anzeigen"
+"Show ten reversibles more" = "Zehn Wechseltritte mehr anzeigen"
+"Click to fold or open" = "Klicken zum Ein- oder Ausklappen"
+"Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wechseltritt %1: mit Set speichert er die gezogenen Register; dann zieht er sie und stößt sie beim nächsten Druck ab"
