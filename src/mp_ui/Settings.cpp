@@ -741,10 +741,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // player's to say: forget them, keep them for this session, give them to
   // this organ, or make them where every organ starts.
   for (auto* b : {&revert_, &keep_, &saveOrgan_, &saveGlobal_})
-    addAndMakeVisible(*b);
+    footer_.addAndMakeVisible(*b);
+  footer_.onResize = [this] { layoutFooter(footer_.getLocalBounds().reduced(12, 0)); };
   revert_.onClick = [this] { revert(); };
   keep_.onClick = [this] { closeDialog(); };
-  addChildComponent(reload_);
+  footer_.addChildComponent(reload_);
   reload_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff8a5a12));
   reload_.setTooltip(TRANS("These settings take effect when the organ is loaded; this loads it again now"));
   reload_.onClick = [this] {
@@ -1268,6 +1269,10 @@ void EnginePanel::enableStreamControls(bool on) {
   releaseBufferLabel_.setEnabled(on);
 }
 
+// The buttons at their full height, whatever the rows above need (#149).
+// Read left to right they go from discarding to committing hardest. "Load
+// the organ" is laid out even while it is hidden, so the others do not jump
+// when it appears.
 void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
   // Widths in proportion to the labels as they first read.
   const std::pair<juce::TextButton*, int> buttons[] = {
@@ -1295,8 +1300,8 @@ void EnginePanel::applyPart() {
                    &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseCutoffLabel_, &releaseCutoff_,
                    &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_, &mono_, &compress_,
                    &compressLevel_, &programCouplers_, &goTremulantPitch_, &goSwellFilter_, &portable_, &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_, &organRootChoose_,
-                   &organRootDefault_, &memory_, &revert_, &keep_, &saveOrgan_, &saveGlobal_};
-  const List organSimple{&profileLabel_, &profile_, &memory_, &revert_, &keep_, &saveOrgan_, &saveGlobal_};
+                   &organRootDefault_, &memory_};
+  const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
                          &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1328,25 +1333,16 @@ void EnginePanel::applyPart() {
 }
 
 int EnginePanel::contentHeight() const {
-  // The lowest row's bottom, as resized() last placed them, and the footer.
+  // The lowest row's bottom, as resized() last placed them. The buttons are
+  // in the footer, outside the scrolling rows (#1394).
   int bottom = 0;
   for (auto* c : getChildren())
-    if (c->isVisible() && c != &reload_ && c != &revert_ && c != &keep_ && c != &saveOrgan_ &&
-        c != &saveGlobal_)
-      bottom = juce::jmax(bottom, c->getBottom());
-  return bottom + 12 + (part_ == Part::Organ ? kRow + 4 + kGap : 0);
+    if (c->isVisible()) bottom = juce::jmax(bottom, c->getBottom());
+  return bottom + 12;
 }
 
 void EnginePanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  // The buttons first, at their full height, whatever the rows above need
-  // (#149). Read left to right they go from discarding to committing hardest.
-  // "Load the organ" is laid out even while it is hidden, so the others do
-  // not jump when it appears.
-  if (part_ == Part::Organ) {
-    layoutFooter(r.removeFromBottom(kRow + 4));
-    r.removeFromBottom(kGap);
-  }
   // Every row at its full height however little room is left, so that
   // contentHeight() can say what the rows need and the tab around them scroll
   // to all of them. Cut to the room, the last rows came out with no height

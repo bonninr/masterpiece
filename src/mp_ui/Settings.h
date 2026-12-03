@@ -56,6 +56,27 @@ private:
   std::function<int()> contentHeight_;
 };
 
+// A scrolling tab with a row of buttons pinned under it, always in sight
+// (#1394): Revert, Keep and Load stayed at the end of a long page.
+class FooterHost : public juce::Component {
+public:
+  FooterHost(juce::Viewport& scroll, juce::Component& footer, int footerHeight)
+      : scroll_(scroll), footer_(footer), footerHeight_(footerHeight) {
+    addAndMakeVisible(scroll_);
+    addAndMakeVisible(footer_);
+  }
+  void resized() override {
+    auto r = getLocalBounds();
+    footer_.setBounds(r.removeFromBottom(footerHeight_));
+    scroll_.setBounds(r);
+  }
+
+private:
+  juce::Viewport& scroll_;
+  juce::Component& footer_;
+  int footerHeight_;
+};
+
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
   // Which rows the panel shows. Organ: how this organ is loaded and what it
@@ -66,6 +87,11 @@ public:
   explicit EnginePanel(MasterpieceProcessor& p, Part part = Part::Organ);
   // The height its rows need, for the scrolling tab around it.
   int contentHeight() const;
+  // Revert, Keep, Load and the two saves, in a row of their own that the
+  // Loading tab pins under its scrolling rows (#1394). Shown only on the
+  // organ's part; the window around the panel places it.
+  juce::Component& footer() { return footer_; }
+  static constexpr int kFooterHeight = 40;
   ~EnginePanel() override;
   // Loads the organ again with what this panel now says. Given by a window
   // that can do that; without it, no button is offered.
@@ -96,6 +122,12 @@ private:
   void showFasterUnit();
   void showRealtimeUnit();
   void layoutFooter(juce::Rectangle<int> footer);
+  struct Footer : juce::Component {
+    std::function<void()> onResize;
+    void resized() override {
+      if (onResize) onResize();
+    }
+  } footer_;
   // Shows the rows of this part, fewer in Simple mode (General > Display mode).
   void applyPart();
 
