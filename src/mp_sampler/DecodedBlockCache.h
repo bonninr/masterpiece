@@ -26,6 +26,7 @@
 #pragma once
 
 #include "SplitRice.h"
+#include "WaitLock.h"
 
 #include <atomic>
 #include <cstddef>
@@ -91,14 +92,7 @@ public:
   static constexpr size_t kChunkBytes = size_t{64} << 20;
 
 private:
-  struct Lock {
-    std::atomic_flag& f;
-    explicit Lock(std::atomic_flag& flag) : f(flag) {
-      while (f.test_and_set(std::memory_order_acquire)) {
-      }
-    }
-    ~Lock() { f.clear(std::memory_order_release); }
-  };
+  using Lock = WaitLock::Scoped;
   struct Chunk {
     std::vector<unsigned char> bytes;
     std::unique_ptr<CachedBlock[]> blocks;
@@ -126,7 +120,7 @@ private:
   size_t hand_ = 0;
   // Keys of blocks given up, one per slot: a decode of one of them is a refault.
   std::vector<uint64_t> ghosts_;
-  std::atomic_flag lock_ = ATOMIC_FLAG_INIT;
+  WaitLock lock_;
   std::atomic<uint64_t> hits_{0}, fills_{0}, refaults_{0};
   struct Want {
     const SplitRiceStream* stream = nullptr;
