@@ -721,8 +721,13 @@ public:
   // each per bus. The voices, their shares and the order things are summed
   // in are those of render() per bus, so the output is the same.
   // More buses than setBusCount() prepared go bus by bus.
+  //
+  // With mixBuses > 0, every output pair at once: numBuses is mixBuses
+  // groups of numBuses / mixBuses, and a voice plays into bus
+  // mixBus * (numBuses / mixBuses) + busIndex. One hand-off for the whole
+  // block, where a call per pair made one each.
   void renderBuses(float* const* const* busOut, int numBuses, int numChannels, int numFrames,
-                   int mixBus = -1);
+                   int mixBus = -1, int mixBuses = 0);
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
@@ -1034,6 +1039,12 @@ public:
   // start waking now. Nothing otherwise.
   void alertWorkers();
 
+  // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
+  // each task on one thread, in no set order; back when all are done. Tasks
+  // are taken one at a time, so a slow one does not hold up the others.
+  // Audio thread only, between renders.
+  void runTasks(int count, void (*fn)(void*, int), void* ctx);
+
   // Run on each render worker, on its own thread, before the next share it
   // renders: what the platform asks of a thread that works to the audio
   // deadline (on Apple, joining the audio device's workgroup, so the
@@ -1327,6 +1338,9 @@ private:
   // and how many there are this job.
   ParallelTuning tuning_;
   bool jobDynamic_ = false;
+  // A runTasks() job: the function and its argument.
+  void (*jobTask_)(void*, int) = nullptr;
+  void* jobTaskCtx_ = nullptr;
   size_t jobCount_ = 0;
   alignas(64) std::atomic<size_t> cursor_{0};
   std::atomic<uint32_t> alertSeq_{0};

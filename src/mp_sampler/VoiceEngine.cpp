@@ -2767,6 +2767,17 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
 
         // Dynamic chunks of every bus: each into its bus's planes, cleared
         // when the first chunk of that bus arrives.
+        // Tasks: one at a time until none are left.
+        if (jobTask_ != nullptr) {
+          for (;;) {
+            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+            if (k >= jobCount_) break;
+            jobTask_(jobTaskCtx_, static_cast<int>(k));
+          }
+          finishJob();
+          continue;
+        }
+
         if (jobBuses_ > 0 && jobDynamic_) {
           const int buses = std::min(jobBuses_, static_cast<int>(wk->touched.size()));
           std::fill(wk->touched.begin(), wk->touched.begin() + buses, uint8_t{0});
@@ -2972,6 +2983,32 @@ void VoiceEngine::wakeWorkers(size_t helpers) {
   }
 }
 
+void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx) {
+  if (count <= 0 || fn == nullptr) return;
+  const size_t helpers = std::min(workers_.size(), static_cast<size_t>(count - 1));
+  if (helpers == 0) {
+    for (int k = 0; k < count; ++k) fn(ctx, k);
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    jobTask_ = fn;
+    jobTaskCtx_ = ctx;
+    jobCount_ = static_cast<size_t>(count);
+    cursor_.store(0, std::memory_order_relaxed);
+    jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
+    for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+  }
+  wakeWorkers(helpers);
+  for (;;) {
+    const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+    if (k >= static_cast<size_t>(count)) break;
+    fn(ctx, static_cast<int>(k));
+  }
+  waitForWorkers();
+  jobTask_ = nullptr;
+}
+
 void VoiceEngine::noteHandout(int numFrames) {
   if (tuning_.prewakeUs <= 0) return;
   handoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -3028,13 +3065,18 @@ void VoiceEngine::waitForWorkers() {
 }
 
 void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int numChannels,
-                              int numFrames, int mixBus) {
+                              int numFrames, int mixBus, int mixBuses) {
   if (busOut == nullptr || numBuses <= 0 || numFrames <= 0 || numChannels <= 0) return;
   // More buses than the threads were given room for, or the lists not made
   // yet: bus by bus, as before.
   if (numBuses > static_cast<int>(busLists_.size()) ||
       (!workers_.empty() && numBuses > static_cast<int>(workers_.front()->busBegin.size()))) {
-    for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b, mixBus);
+    if (mixBuses > 0) {
+      const int perPair = numBuses / mixBuses;
+      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b % perPair, b / perPair);
+    } else {
+      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b, mixBus);
+    }
     return;
   }
 
@@ -3056,6 +3098,12 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
     lastActive = i + 1;
     if (v.buffer == nullptr) continue;
+    if (mixBuses > 0) {
+      const int perPair = numBuses / mixBuses;
+      if (v.mixBus < 0 || v.mixBus >= mixBuses || v.busIndex < 0 || v.busIndex >= perPair) continue;
+      busLists_[static_cast<size_t>(v.mixBus * perPair + v.busIndex)].push_back(static_cast<uint32_t>(i));
+      continue;
+    }
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
     busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
