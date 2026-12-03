@@ -6595,10 +6595,11 @@ void RemotePanel::timerCallback() {
 }
 
 void RemotePanel::resized() {
-  // Simple mode keeps the web console in the browser; quitting from the
-  // network, MIDI and OSC are for Advanced (#634).
+  // Simple mode keeps the web console in the browser; MIDI and OSC are for
+  // Advanced (#634). Quitting and shutting down stay: Simple mode learns the
+  // console's power buttons, and their notice sends the player here (#1368).
   shownSimple_ = proc_.simpleMode();
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&power_, &local_, &sysex_, &osc_, &oscPort_,
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&local_, &sysex_, &osc_, &oscPort_,
                                                                      &oscPortLabel_})
     c->setVisible(!shownSimple_);
   auto r = getLocalBounds().reduced(16);
@@ -6606,8 +6607,8 @@ void RemotePanel::resized() {
   r.removeFromTop(6);
   enable_.setBounds(r.removeFromTop(28));
   write_.setBounds(r.removeFromTop(28));
+  power_.setBounds(r.removeFromTop(28));
   if (!shownSimple_) {
-    power_.setBounds(r.removeFromTop(28));
     local_.setBounds(r.removeFromTop(28));
     sysex_.setBounds(r.removeFromTop(28));
   }
