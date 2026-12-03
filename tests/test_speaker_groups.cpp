@@ -1197,7 +1197,8 @@ public:
     proc.setOutputName(1, "Gallery left");
     const auto& mixer = proc.mixer();
     MP_CHECK(!mixer.buses.empty(), "an output to name");
-    MP_CHECK(mp::ui::outputTickText(mixer, 1) == juce::String::fromUTF8("1 Â· Gallery left"),
+    // The middle dot by its code point, whatever the source file's encoding.
+    MP_CHECK(mp::ui::outputTickText(mixer, 1) == "1 " + juce::String::charToString(0x00B7) + " Gallery left",
              "a named output shows its number and name: " + mp::ui::outputTickText(mixer, 1).toStdString());
     if (mixer.buses.size() > 1)
       MP_CHECK(mp::ui::outputTickText(mixer, 2) == "2", "an output with no name shows its number");

@@ -4072,7 +4072,8 @@ void VoicingPanel::resized() {
 juce::String outputTickText(const MixerConfig& mixer, int busId) {
   for (const auto& b : mixer.buses)
     if (b.id.value == busId && !b.name.empty())
-      return juce::String(busId) + juce::String::fromUTF8(" Â· ") + juce::String::fromUTF8(b.name.c_str());
+      return juce::String(busId) + " " + juce::String::charToString(0x00B7) + " " +
+             juce::String::fromUTF8(b.name.c_str());
   return juce::String(busId);
 }
 
