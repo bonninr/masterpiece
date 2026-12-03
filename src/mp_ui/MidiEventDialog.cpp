@@ -751,7 +751,9 @@ juce::String describeSend(MidiTargetKind kind, const MidiSend& s) {
     case kSendText: {
       juce::String t = (s.display == MidiDisplay::Lcd ? TRANS("Display %1") : TRANS("Text display %1"))
                            .replace("%1", juce::String(s.number));
-      return t + ", " + (s.showsValue() ? TRANS("its value") : TRANS("its name"));
+      return t + ", " + (showsFrame(kind) ? TRANS("the frame number")
+                         : s.showsValue()   ? TRANS("its value")
+                                            : TRANS("its name"));
     }
     case kSendProgram: what = TRANS("Program %1").replace("%1", juce::String(programText(s.number))); break;
     case kSendRpn: what = TRANS("RPN %1").replace("%1", juce::String(s.number)); break;
@@ -881,7 +883,10 @@ public:
     testOn_.setTooltip(TRANS("Sends it now, to check the lamp or the fader"));
     testOff_.setTooltip(TRANS("Sends it now, to check the lamp or the fader"));
     const bool keys = kind_ == MidiTargetKind::Keyboard;
-    testOn_.setButtonText(keys ? TRANS("Send middle C") : onOff_ ? TRANS("Send on") : TRANS("Send open"));
+    testOn_.setButtonText(keys                 ? TRANS("Send middle C")
+                          : showsFrame(kind_) ? TRANS("Send frame 001")
+                          : onOff_            ? TRANS("Send on")
+                                              : TRANS("Send open"));
     testOff_.setButtonText(keys ? TRANS("Release it") : onOff_ ? TRANS("Send off") : TRANS("Send closed"));
   }
 
@@ -1037,7 +1042,7 @@ private:
     copy_.setButtonText(TRANS("Copy the received event"));
     copy_.setEnabled(received_.has_value() && !h && !d);
     testOn_.setVisible(true);
-    testOff_.setVisible(true);
+    testOff_.setVisible(!showsFrame(kind_));  // a frame has no closed state
     showBytes();
     resized();
   }
@@ -1050,6 +1055,8 @@ private:
       return {raw.bytes, raw.bytes + raw.size};
     }
     const int value = onOff_ ? (on ? 1 : 0) : (on ? 127 : 0);
+    // A sequencer button's display shows the frame number: frame 1 stands in.
+    if (display() && showsFrame(kind_)) return MidiMap::displayBytes(send_, "001");
     if (display()) return MidiMap::displayBytes(send_, MidiMap::displayText(send_, name_, value));
     return MidiMap::sendBytes(send_, value);
   }
@@ -1066,6 +1073,10 @@ private:
              juce::String(chars).trimEnd() + "\" F7";
     };
     const bool keys = kind_ == MidiTargetKind::Keyboard;
+    if (showsFrame(kind_)) {
+      bytes_.setText(TRANS("Frame 001: %1").replace("%1", text(bytesFor(true))), juce::dontSendNotification);
+      return;
+    }
     juce::String on = keys ? TRANS("Middle C: %1") : onOff_ ? TRANS("When on: %1") : TRANS("Open: %1");
     juce::String off = keys ? TRANS("Its release: %1") : onOff_ ? TRANS("When off: %1") : TRANS("Closed: %1");
     bytes_.setText(on.replace("%1", text(bytesFor(true))) + "\n" + off.replace("%1", text(bytesFor(false))),
@@ -1196,6 +1207,9 @@ public:
                           "console, a piston, the crescendo or a click. For the lamp in a drawstop "
                           "or an LED by a piston. When off \"none\" sends nothing when it goes off. "
                           "Saved with this organ.")
+              : showsFrame(kind)
+                  ? TRANS("Sent whenever the sequencer moves to another frame: the frame number, "
+                          "for a display on your console. Saved with this organ.")
               : kind == MidiTargetKind::Keyboard
                   ? TRANS("Every key played on this manual is sent as a note on the channel, moved "
                           "by Transpose: to play a sound module or a second program from it. Saved "

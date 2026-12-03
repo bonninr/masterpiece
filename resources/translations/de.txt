@@ -1196,3 +1196,7 @@ countries: de at ch li lu
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+"the frame number" = "die Schrittnummer"
+"Send frame 001" = "Schritt 001 senden"
+"Frame 001: %1" = "Schritt 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Gesendet bei jedem Wechsel des Sequenzers zu einem anderen Schritt: die Schrittnummer, für ein Display an Ihrem Spieltisch. Mit dieser Orgel gespeichert."

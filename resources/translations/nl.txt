@@ -1197,3 +1197,7 @@ countries: nl be sr
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+"the frame number" = "het stapnummer"
+"Send frame 001" = "Stap 001 verzenden"
+"Frame 001: %1" = "Stap 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Verzonden telkens als de sequencer naar een andere stap gaat: het stapnummer, voor een display op uw speeltafel. Opgeslagen bij dit orgel."

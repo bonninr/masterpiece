@@ -1196,3 +1196,7 @@ countries: cz
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Pár %1"
+"the frame number" = "číslo kroku"
+"Send frame 001" = "Odeslat krok 001"
+"Frame 001: %1" = "Krok 001: %1"
+"Sent whenever the sequencer moves to another frame: the frame number, for a display on your console. Saved with this organ." = "Odesílá se pokaždé, když sekvencer přejde na jiný krok: číslo kroku, pro displej na vašem hracím stole. Uloženo s těmito varhanami."
