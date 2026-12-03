@@ -1299,6 +1299,22 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
 
 // The six menus for the menu bar: each built as it opens, so its ticks are
 // current, and its choice acted on as under the button.
+// The menu bar drawn in the font of the buttons it stands for, each name as
+// wide as the band measured it: its own font left Window and Help cut off.
+class MenuBarLook final : public juce::LookAndFeel_V4 {
+public:
+  explicit MenuBarLook(juce::TextButton& like) : like_(like) {}
+  juce::Font getMenuBarFont(juce::MenuBarComponent&, int, const juce::String&) override {
+    return like_.getLookAndFeel().getTextButtonFont(like_, 32);
+  }
+  int getMenuBarItemWidth(juce::MenuBarComponent& bar, int index, const juce::String& name) override {
+    return juce::GlyphArrangement::getStringWidthInt(getMenuBarFont(bar, index, name), name) + kMenuPadding;
+  }
+
+private:
+  juce::TextButton& like_;
+};
+
 class MasterpieceEditor::TopMenus final : public juce::MenuBarModel {
 public:
   explicit TopMenus(MasterpieceEditor& e) : editor_(e) {}
@@ -1468,7 +1484,9 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     }
 #endif
     if (!macMenuBar_) {
+      menuLook_ = std::make_unique<MenuBarLook>(fileMenu_);
       menuBar_ = std::make_unique<juce::MenuBarComponent>(menuModel_.get());
+      menuBar_->setLookAndFeel(menuLook_.get());
       addAndMakeVisible(*menuBar_);
     }
     for (auto* b : {&fileMenu_, &organMenu_, &viewMenu_, &settingsButton_, &windowMenu_, &helpMenu_})

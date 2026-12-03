@@ -603,6 +603,9 @@ private:
   void showTopMenu(size_t index);
   class TopMenus;
   std::unique_ptr<juce::MenuBarModel> menuModel_;
+  // The bar's names in the buttons' font and padding, so each name takes
+  // the width the band gave it. Outlives the bar.
+  std::unique_ptr<juce::LookAndFeel_V4> menuLook_;
   std::unique_ptr<juce::MenuBarComponent> menuBar_;
   bool macMenuBar_ = false;
   void checkForUpdatesNow();
