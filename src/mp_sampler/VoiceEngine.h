@@ -1016,7 +1016,9 @@ public:
   // on a slower core, or one the system took away, takes fewer. Setting it
   // restarts the workers: call it while nothing renders.
   struct ParallelTuning {
-    bool dynamic = false;
+    // Chunks of voices taken in turn: with several outputs the threads
+    // finish together, where fixed shares wait on the busiest.
+    bool dynamic = true;
     int chunk = 16;          // voices a chunk, when dynamic
     int workerSpinUs = 40;   // a worker looks for its next job this long before it sleeps
     int barrierSpinUs = 150; // the audio thread looks for its workers this long

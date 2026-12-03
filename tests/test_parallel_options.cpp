@@ -511,6 +511,10 @@ public:
   }
 
   void run() override {
+    // Chunks of 16 by default: on the box they kept several outputs at the
+    // one-output time, where fixed shares took twice as long.
+    MP_CHECK(mp::VoiceEngine::ParallelTuning{}.dynamic && mp::VoiceEngine::ParallelTuning{}.chunk == 16,
+             "the render threads take chunks of 16 voices by default");
     Bank bank(64, 24000);
     for (const int buses : {1, 5}) {
       const auto one = render(bank, {}, 1, buses);
