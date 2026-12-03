@@ -647,6 +647,8 @@ void MasterpieceProcessor::refreshMixerBuses() {  mixBusOrder_.clear();
     mixBusIndexOf_[1] = 0;
   }
   busOutputs_.assign(mixBusOrder_.size(), BusOutput{});
+  // The rank EQ's filter memory for the outputs there are (#1396).
+  rankEq_.setPairs(static_cast<int>(mixBusOrder_.size()));
   placeRanksInGroups();
   const auto valid = [](int ch) { return ch >= 0 && ch < kMaxOutputChannels; };
   for (size_t i = 0; i < mixBusOrder_.size(); ++i)
@@ -778,7 +780,8 @@ void MasterpieceProcessor::refreshBusEq() {
         busEq_[i] = std::move(before[j]);
         break;
       }
-    if (busEq_[i] == nullptr) busEq_[i] = std::make_unique<VoicingEq>();
+    // An output is a pair, or mono: two channels of filter memory.
+    if (busEq_[i] == nullptr) busEq_[i] = std::make_unique<VoicingEq>(2);
     busEq_[i]->configure(*e, rate);
     busEqIds_[i] = id;
   }

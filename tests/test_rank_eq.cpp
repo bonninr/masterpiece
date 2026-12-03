@@ -82,6 +82,7 @@ public:
     {
       RankEq f;
       f.configure({-1}, 0, 1, 48000.0);
+      f.setPairs(24);
       f.setParams({ShelfEq{12.0f, 0.0f}}, {});
       const int bus = f.busFor(0, 0);
       MP_CHECK(bus > 0, "the shelf makes a group");
