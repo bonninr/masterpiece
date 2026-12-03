@@ -172,6 +172,7 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::TemperamentNext: return "temperament-next";
     case MidiTargetKind::TemperamentPrev: return "temperament-prev";
     case MidiTargetKind::PlayerGeneral: return "general";
+    case MidiTargetKind::PlayerReversible: return "reversible";
     case MidiTargetKind::PlayerGeneralCancel: return "general-cancel";
     case MidiTargetKind::PlayerDivisional: return "divisional";
     case MidiTargetKind::PlayerDivisionalCancel: return "divisional-cancel";
@@ -239,6 +240,7 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "temperament-next") return MidiTargetKind::TemperamentNext;
   if (s == "temperament-prev") return MidiTargetKind::TemperamentPrev;
   if (s == "general") return MidiTargetKind::PlayerGeneral;
+  if (s == "reversible") return MidiTargetKind::PlayerReversible;
   if (s == "general-cancel") return MidiTargetKind::PlayerGeneralCancel;
   if (s == "divisional") return MidiTargetKind::PlayerDivisional;
   if (s == "divisional-cancel") return MidiTargetKind::PlayerDivisionalCancel;
@@ -654,6 +656,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::TemperamentNext:
     case MidiTargetKind::TemperamentPrev:
     case MidiTargetKind::PlayerGeneral:
+    case MidiTargetKind::PlayerReversible:
     case MidiTargetKind::PlayerGeneralCancel:
     case MidiTargetKind::VoicingEqPreset:
     case MidiTargetKind::VoicingEqPresetNext:
@@ -1067,6 +1070,7 @@ bool MidiMap::sendsOnOff(MidiTargetKind k) {
     case MidiTargetKind::RecorderRecord:
     case MidiTargetKind::RecorderPlay:
     case MidiTargetKind::PlayerGeneral:
+    case MidiTargetKind::PlayerReversible:
     case MidiTargetKind::PlayerDivisional:
     case MidiTargetKind::PlayerGeneralCancel:  // lit briefly at each press (#1058)
     case MidiTargetKind::Setter:
