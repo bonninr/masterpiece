@@ -2211,7 +2211,7 @@ void MasterpieceEditor::showMetronome(bool show) {
     if (!kMobile) {
       // A place on a screen no longer there is forgotten.
       const bool onScreen =
-          place.w > 0 && juce::Desktop::getInstance().getDisplays().getDisplayForPoint({place.x + 40, place.y + 20}) != nullptr;
+          place.w > 0 && juce::Desktop::getInstance().getDisplays().getDisplayForPoint(juce::Point<int>(place.x + 40, place.y + 20)) != nullptr;
       if (onScreen) metronomeWindow_->setTopLeftPosition(place.x, place.y);
       else metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
     }
