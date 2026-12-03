@@ -10,6 +10,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/Settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1188,6 +1189,28 @@ public:
   }
 };
 static OutputFuzzTest g_outputFuzz;
+
+// A speaker group's ticks: each output by its number and the name the player
+// typed in Outputs (#1364).
+class OutputTickNamesTest final : public mp::test::Test {
+public:
+  OutputTickNamesTest() : Test("functional.output.speaker-groups.output-names", Category::Functional) {}
+
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.setOutputName(1, "Gallery left");
+    const auto& mixer = proc.mixer();
+    MP_CHECK(!mixer.buses.empty(), "an output to name");
+    // The middle dot by its code point, whatever the source file's encoding.
+    MP_CHECK(mp::ui::outputTickText(mixer, 1) == "1 " + juce::String::charToString(0x00B7) + " Gallery left",
+             "a named output shows its number and name: " + mp::ui::outputTickText(mixer, 1).toStdString());
+    if (mixer.buses.size() > 1)
+      MP_CHECK(mp::ui::outputTickText(mixer, 2) == "2", "an output with no name shows its number");
+    proc.setOutputName(1, "");
+    MP_CHECK(mp::ui::outputTickText(proc.mixer(), 1) == "1", "a cleared name leaves the number");
+  }
+};
+static OutputTickNamesTest g_outputTickNames;
 
 }  // namespace
 
