@@ -37,17 +37,16 @@ public:
     MP_CHECK(proc.highestVoices() == 0, "none before a note, got " + std::to_string(proc.highestVoices()));
 
     juce::MidiBuffer chord, off;
-    for (const int n : {60, 64, 67}) {
-      chord.addEvent(juce::MidiMessage::noteOn(1, n, 0.8f), 0);
-      off.addEvent(juce::MidiMessage::noteOff(1, n), 0);
-    }
+    // The fixture's one pipe, on note 36.
+    chord.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
+    off.addEvent(juce::MidiMessage::noteOff(1, 36), 0);
     play(8, chord);
     const int held = proc.voiceStats().activeVoices;
-    MP_CHECK(held >= 3, "the chord sounds, " + std::to_string(held) + " voices");
-    MP_CHECK(proc.highestVoices() >= held, "the highest count holds the chord's, got " +
+    MP_CHECK(held >= 1, "the note sounds, " + std::to_string(held) + " voices");
+    MP_CHECK(proc.highestVoices() >= held, "the highest count holds the note's, got " +
                                                std::to_string(proc.highestVoices()));
     play(800, off);
-    MP_CHECK(proc.voiceStats().activeVoices == 0, "the chord ends");
+    MP_CHECK(proc.voiceStats().activeVoices == 0, "the note ends");
     MP_CHECK(proc.highestVoices() >= held, "the highest count stays after the notes end, got " +
                                                std::to_string(proc.highestVoices()));
 
@@ -56,7 +55,7 @@ public:
     MP_CHECK(proc.lateBlocksTotal() == 0, "and the late blocks");
 
     play(8, chord);
-    MP_CHECK(proc.highestVoices() >= 3, "it counts again after a reset");
+    MP_CHECK(proc.highestVoices() >= 1, "it counts again after a reset");
     MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads again");
     MP_CHECK(proc.highestVoices() == 0, "a load starts the count again, got " + std::to_string(proc.highestVoices()));
     settings.deleteFile();
