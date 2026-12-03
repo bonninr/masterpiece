@@ -306,7 +306,7 @@ public:
 
   static std::vector<std::pair<juce::String, int>> columns(MidiTargetKind kind) {
     if (pressable(kind))
-      return {{TRANS("Device"), 120}, {TRANS("Channel"), 64}, {TRANS("Event"), 160}, {TRANS("Number"), 90},
+      return {{TRANS("Device"), 120}, {TRANS("Channel"), 64}, {TRANS("Event"), 150}, {TRANS("Number"), 130},
               {TRANS("What it does"), 140}, {TRANS("Off at"), 84}, {TRANS("On at"), 84},
               {TRANS("Debounce ms"), 84}, {"", 84}, {"", 28}};
     return {{TRANS("Device"), 150}, {TRANS("Channel"), 64}, {TRANS("Event"), 116}, {TRANS("Number"), 150},
