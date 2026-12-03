@@ -2059,6 +2059,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::PlayerGeneralCancel:
           pressGeneralCancel();
           continue;
+        case MidiTargetKind::PlayerReversible:
+          pressReversible(static_cast<int>(action.targetId));
+          continue;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
@@ -3722,6 +3725,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (archiveDays_ != 90) text << "archivedays " << archiveDays_ << "\n";
   if (combinationsOnTop_) text << "combinationsontop 1\n";
   if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
+  if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
@@ -3966,6 +3970,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       combinationsOnTop_ = val.getIntValue() != 0;
     } else if (key == "combinationsview") {
       combinationsView_ = juce::jlimit(0, 2, val.getIntValue());
+    } else if (key == "combinationsfolded") {
+      combinationsFolded_ = val.getIntValue();
     } else if (key == "setoffafterstore") {
       setOffAfterStore_.store(val.getIntValue() != 0);
     } else if (key == "pistonsleavebass") {
@@ -7033,6 +7039,39 @@ void MasterpieceProcessor::pressGeneral(int n) {
   player_.lightGeneral(n);
 }
 
+void MasterpieceProcessor::pressReversible(int n) {
+  const AudioLock audio(*this);
+  const auto read = [this](const PlayerCombinations::Element& e) {
+    return playerElementEngaged(e);
+  };
+  storeTarget_ = {StoreTarget::Kind::Reversible, 0, n};
+  if (captureMode()) {
+    if (player_.captureReversible(n, read))
+      combinationsDirty_.store(true, std::memory_order_release);
+    afterPistonStore();
+    return;
+  }
+  playerScratch_.clear();
+  player_.fireReversible(n, read, playerScratch_);
+  applyPlayerChanges();
+}
+
+bool MasterpieceProcessor::reversibleLit(int n) const {
+  return player_.reversibleLit(n, [this](const PlayerCombinations::Element& e) { return playerElementEngaged(e); });
+}
+
+void MasterpieceProcessor::setReversibleCount(int n) {
+  player_.setReversibleCount(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::clearReversible(int n) {
+  const AudioLock audio(*this);
+  if (!player_.reversibleSet(n)) return;
+  player_.clearReversible(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
 MasterpieceProcessor::StoreTarget MasterpieceProcessor::storeTarget() const {
   const AudioLock audio(const_cast<MasterpieceProcessor&>(*this));
   return storeTarget_;
@@ -7044,6 +7083,7 @@ std::string MasterpieceProcessor::storeTargetName() const {
     case StoreTarget::Kind::General: return "General " + std::to_string(t.n);
     case StoreTarget::Kind::Step: return "Step " + std::to_string(t.n);
     case StoreTarget::Kind::Crescendo: return "Crescendo step " + std::to_string(t.n);
+    case StoreTarget::Kind::Reversible: return "Reversible " + std::to_string(t.n);
     case StoreTarget::Kind::Divisional: {
       const auto d = model_.divisions.find(t.divisionId);
       const std::string div = d != model_.divisions.end() && !d->second.name.empty()
@@ -7066,6 +7106,9 @@ bool MasterpieceProcessor::storeIntoTarget() {
     case StoreTarget::Kind::General:
       stored = player_.captureGeneral(storeTarget_.n, read);
       if (stored) player_.lightGeneral(storeTarget_.n);
+      break;
+    case StoreTarget::Kind::Reversible:
+      stored = player_.captureReversible(storeTarget_.n, read);
       break;
     case StoreTarget::Kind::Divisional:
       stored = player_.captureDivisional(storeTarget_.divisionId, storeTarget_.n, read);
@@ -12618,6 +12661,7 @@ std::string MasterpieceProcessor::consoleText(int which) const {
 int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
   switch (kind) {
     case MidiTargetKind::PlayerGeneral: return player_.litGeneral() == static_cast<int>(id) ? 1 : 0;
+    case MidiTargetKind::PlayerReversible: return reversibleLit(static_cast<int>(id)) ? 1 : 0;
     case MidiTargetKind::PlayerDivisional:
       return player_.litDivisional(playerDivisionalDivision(id)) == playerDivisionalPiston(id) ? 1 : 0;
     case MidiTargetKind::Setter: return captureMode() ? 1 : 0;
@@ -12833,6 +12877,7 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
       switch (k.targetKind) {
         case MidiTargetKind::PlayerGeneral: pressGeneral(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::PlayerGeneralCancel: pressGeneralCancel(); break;
+        case MidiTargetKind::PlayerReversible: pressReversible(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(k.targetId), playerDivisionalPiston(k.targetId));
           break;

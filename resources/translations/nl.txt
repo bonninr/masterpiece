@@ -1197,3 +1197,10 @@ countries: nl be sr
 "RPN" = "RPN"
 "NRPN" = "NRPN"
 "Pair %1" = "Paar %1"
+
+# src/mp_ui/CombinationsWindow.cpp (#1329)
+"Reversibles" = "Wisselknoppen"
+"Show ten reversibles fewer" = "Tien wisselknoppen minder tonen"
+"Show ten reversibles more" = "Tien wisselknoppen meer tonen"
+"Click to fold or open" = "Klik om in of uit te klappen"
+"Reversible %1: with Set, stores the stops drawn; then draws them, and at the next press pushes them in" = "Wisselknop %1: met Set onthoudt hij de getrokken registers; daarna trekt hij ze, en stoot ze af bij de volgende druk"
