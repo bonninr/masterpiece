@@ -1218,3 +1218,6 @@ countries: it ch sm va
 "Expression pedal %1" = "Pedale d'espressione %1"
 "Move the pedal now" = "Muovi il pedale ora"
 "Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Ogni pedale della tua consolle, appreso una volta: su ogni organo il primo pedale comanda la prima cassa espressiva, il secondo la successiva, a meno che l'organo non assegni quella cassa da sé."
+"Automatic limit" = "Limite automatico"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Quando suonare occupa quasi tutto il tempo di un blocco audio, suonano meno canne insieme, prima le code di rilascio, perché il suono non si interrompa. Il limite risale quando il computer recupera. La barra di stato lo mostra finché è abbassato."
+"limit %1, %2 held in time" = "limite %1, %2 in tempo"

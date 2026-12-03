@@ -1219,3 +1219,6 @@ countries: nl be sr
 "Expression pedal %1" = "Zwelpedaal %1"
 "Move the pedal now" = "Beweeg nu het pedaal"
 "Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Elk pedaal van uw speeltafel, één keer geleerd: op elk orgel bedient het eerste pedaal de eerste zwelkast, het tweede de volgende, tenzij het orgel die kast zelf toewijst."
+"Automatic limit" = "Automatische limiet"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Als spelen bijna alle tijd van een audioblok kost, klinken er minder pijpen tegelijk, eerst de uitklanken, zodat het geluid niet hapert. De limiet gaat weer omhoog als de computer bijkomt. De statusbalk toont hem zolang hij verlaagd is."
+"limit %1, %2 held in time" = "limiet %1, %2 op tijd"

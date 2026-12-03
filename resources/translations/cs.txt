@@ -1218,3 +1218,6 @@ countries: cz
 "Expression pedal %1" = "Expresní pedál %1"
 "Move the pedal now" = "Pohněte teď pedálem"
 "Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Každý pedál vašeho hracího stolu, naučený jednou: na každých varhanách ovládá první pedál první žaluzii, druhý další, pokud varhany tu žaluzii nemapují samy."
+"Automatic limit" = "Automatický limit"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Když hraní zabere téměř všechen čas, který trvá zvukový blok, zní najednou méně píšťal, nejdříve doznívání, aby se zvuk netrhal. Limit se vrací nahoru, jak počítač dohání. Stavový řádek ho ukazuje, dokud je snížen."
+"limit %1, %2 held in time" = "limit %1, %2 včas"

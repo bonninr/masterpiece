@@ -1218,3 +1218,6 @@ countries: pl
 "Expression pedal %1" = "Pedał ekspresji %1"
 "Move the pedal now" = "Porusz teraz pedałem"
 "Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Każdy pedał twojego kontuaru, nauczony raz: na każdych organach pierwszy pedał porusza pierwszą szafą ekspresyjną, drugi następną, chyba że organy przypisują tę szafę same."
+"Automatic limit" = "Limit automatyczny"
+"When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Gdy granie zajmuje prawie cały czas trwania bloku audio, naraz brzmi mniej piszczałek, najpierw wybrzmienia, żeby dźwięk się nie rwał. Limit wraca w górę, gdy komputer nadrobi. Pasek stanu pokazuje go, dopóki jest obniżony."
+"limit %1, %2 held in time" = "limit %1, %2 na czas"

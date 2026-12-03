@@ -690,6 +690,12 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     proc_.setMemoryLimitMB(id == 1 ? 0 : id - 1000);
   };
 
+  addAndMakeVisible(autoVoices_);
+  autoVoices_.setToggleState(proc_.autoVoiceLimit(), juce::dontSendNotification);
+  autoVoices_.setTooltip(TRANS("When playing takes nearly all the time an audio block lasts, fewer pipes sound at "
+                               "once, release tails first, so the sound does not break up. The limit goes back up "
+                               "as the computer catches up. The status bar shows it while it is lowered."));
+  autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -1297,7 +1303,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1442,6 +1448,7 @@ void EnginePanel::resized() {
   line(everyProcessor_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
+  line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
 
