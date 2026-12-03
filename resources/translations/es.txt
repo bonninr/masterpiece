@@ -1215,3 +1215,6 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Show recordings" = "Mostrar grabaciones"
 "Voicing..." = "Armonización..."
 "Treble" = "Agudos"
+"Expression pedal %1" = "Pedal de expresión %1"
+"Move the pedal now" = "Mueva el pedal ahora"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Cada pedal de su consola, aprendido una vez: en cada órgano el primer pedal mueve la primera caja expresiva, el segundo la siguiente, salvo que el órgano asigne esa caja por su cuenta."

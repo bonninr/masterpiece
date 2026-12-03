@@ -1216,3 +1216,6 @@ countries: nl be sr
 "Show recordings" = "Opnamen tonen"
 "Voicing..." = "Intonatie..."
 "Treble" = "Hoog"
+"Expression pedal %1" = "Zwelpedaal %1"
+"Move the pedal now" = "Beweeg nu het pedaal"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Elk pedaal van uw speeltafel, één keer geleerd: op elk orgel bedient het eerste pedaal de eerste zwelkast, het tweede de volgende, tenzij het orgel die kast zelf toewijst."

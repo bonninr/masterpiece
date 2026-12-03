@@ -1215,3 +1215,6 @@ countries: cz
 "Show recordings" = "Zobrazit nahrávky"
 "Voicing..." = "Intonace..."
 "Treble" = "Výšky"
+"Expression pedal %1" = "Expresní pedál %1"
+"Move the pedal now" = "Pohněte teď pedálem"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Každý pedál vašeho hracího stolu, naučený jednou: na každých varhanách ovládá první pedál první žaluzii, druhý další, pokud varhany tu žaluzii nemapují samy."

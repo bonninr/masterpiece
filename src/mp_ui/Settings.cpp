@@ -2147,6 +2147,40 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
     };
   }
   showDefaultChannels();
+  addAndMakeVisible(pedalsLabel_);
+  styleLabel(pedalsLabel_, TRANS("Expression pedals"));
+  pedalsLabel_.setTooltip(TRANS("Each pedal of your console, learned once: on every organ the first pedal works "
+                                "the first swell box, the second the next, unless the organ maps that box itself."));
+  for (int i = 0; i < kConsolePedals; ++i) {
+    const int n = i + 1;
+    auto& name = pedalNames_[static_cast<size_t>(i)];
+    name.setText(TRANS("Expression pedal %1").replace("%1", juce::String(n)), juce::dontSendNotification);
+    name.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(name);
+    auto& source = pedalSources_[static_cast<size_t>(i)];
+    source.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(source);
+    auto& learn = pedalLearn_[static_cast<size_t>(i)];
+    addAndMakeVisible(learn);
+    learn.onClick = [this, n] {
+      if (pedalLearning_ == n) {
+        proc_.cancelMidiListen();
+        pedalLearning_ = 0;
+      } else {
+        pedalLearning_ = n;
+        proc_.beginMidiListen();
+      }
+      showPedals();
+    };
+    auto& clear = pedalClear_[static_cast<size_t>(i)];
+    clear.setButtonText(TRANS("Clear"));
+    addAndMakeVisible(clear);
+    clear.onClick = [this, n] {
+      proc_.setConsolePedal(n, std::nullopt);
+      showPedals();
+    };
+  }
+  showPedals();
   addAndMakeVisible(keyboardsLabel_);
   styleLabel(keyboardsLabel_, TRANS("Keyboards"));
 
@@ -2435,6 +2469,12 @@ void MidiPanel::applyPart() {
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
+  console.push_back(&pedalsLabel_);
+  for (int i = 0; i < kConsolePedals; ++i)
+    for (juce::Component* c : std::initializer_list<juce::Component*>{
+             &pedalNames_[static_cast<size_t>(i)], &pedalSources_[static_cast<size_t>(i)],
+             &pedalLearn_[static_cast<size_t>(i)], &pedalClear_[static_cast<size_t>(i)]})
+      console.push_back(c);
   std::vector<juce::Component*> organ{&keyboardsLabel_, &sharedNote_, &useAsDefault_, &clearDefault_,
                                       &defaultNote_, &keyboardsHeading_, &learnManuals_, &noPistons_};
   for (auto& v : keyboardLabels_) organ.push_back(v.get());
@@ -2753,6 +2793,44 @@ void MidiPanel::showDefaultChannels() {
   }
 }
 
+int MidiPanel::pedalNameWidth() const {
+  int w = 90;
+  for (const auto& name : pedalNames_)
+    w = juce::jmax(w, juce::GlyphArrangement::getStringWidthInt(name.getFont(), name.getText()) + 12);
+  return w;
+}
+
+void MidiPanel::showPedals() {
+  for (int i = 0; i < kConsolePedals; ++i) {
+    const int n = i + 1;
+    const auto b = proc_.consolePedal(n);
+    juce::String text = b ? MidiEventDialog::describeBinding(*b) : TRANS("Not mapped");
+    if (pedalLearning_ == n) text = TRANS("Move the pedal now");
+    pedalSources_[static_cast<size_t>(i)].setText(text, juce::dontSendNotification);
+    pedalLearn_[static_cast<size_t>(i)].setButtonText(pedalLearning_ == n ? TRANS("Cancel") : TRANS("Learn"));
+    pedalClear_[static_cast<size_t>(i)].setEnabled(b.has_value());
+  }
+}
+
+void MidiPanel::followPedalLearn() {
+  if (pedalLearning_ == 0) return;
+  MidiSource heard;
+  int value = 0;
+  if (proc_.takeHeardMidi(heard, value)) {
+    // A pedal sends a controller: anything else is heard again.
+    if (heard.kind != MidiSourceKind::ControlChange) {
+      proc_.beginMidiListen();
+      return;
+    }
+    proc_.setConsolePedal(pedalLearning_, heard);
+    pedalLearning_ = 0;
+    showPedals();
+  } else if (!proc_.midiListening()) {
+    pedalLearning_ = 0;
+    showPedals();
+  }
+}
+
 void MidiPanel::showSharedChannels() {
   std::map<int, juce::StringArray> byChannel;
   for (const auto& b : proc_.channelAssignments()) {
@@ -2950,6 +3028,7 @@ void MidiPanel::timerCallback() {
   if (map.learning()) s += "  -  " + TRANS("LEARNING: move a control now");
   mapStatus_.setText(s, juce::dontSendNotification);
   showLearnState();
+  followPedalLearn();
 }
 
 bool MidiPanel::powerOffAllowed() const { return proc_.remoteSettings().allowPowerOff; }
@@ -3008,6 +3087,21 @@ void MidiPanel::resized() {
         defaultRoleDevices_[static_cast<size_t>(k)].setBounds(line.removeFromLeft(deviceWidth).reduced(0, 1));
         line.removeFromLeft(24);
       }
+      r.removeFromTop(2);
+    }
+    // The expression pedals, a row each: what it sends, Learn, Clear.
+    r.removeFromTop(4);
+    pedalsLabel_.setBounds(r.removeFromTop(kRow));
+    for (size_t i = 0; i < pedalNames_.size(); ++i) {
+      auto line = r.removeFromTop(kRow).reduced(12, 0);
+      // As wide as the longest name, so a language's longer word is not squeezed.
+      pedalNames_[i].setBounds(line.removeFromLeft(pedalNameWidth()));
+      line.removeFromLeft(6);
+      pedalClear_[i].setBounds(line.removeFromRight(70).reduced(0, 1));
+      line.removeFromRight(6);
+      pedalLearn_[i].setBounds(line.removeFromRight(80).reduced(0, 1));
+      line.removeFromRight(6);
+      pedalSources_[i].setBounds(line);
       r.removeFromTop(2);
     }
   } else if (part_ == Part::Organ) {

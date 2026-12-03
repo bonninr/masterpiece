@@ -9,6 +9,7 @@
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/MidiMap.h"
+#include "../mp_control/ConsolePedals.h"
 #include "../mp_control/Combinations.h"
 #include "../mp_control/GrandOrgueSettings.h"
 #include "../mp_control/StageSwitches.h"
@@ -955,6 +956,14 @@ public:
     else defaultConsoleDevice_.erase(role);
     writeGlobalFile();
   }
+  // The console's expression pedals, for every organ (#1389, ConsolePedals.h):
+  // pedal n, 1-based, works each organ's n-th swell shoe unless the organ maps
+  // that shoe itself. Kept in the console file. Message thread.
+  std::optional<MidiBinding> consolePedal(int n) const;
+  // A source sets the pedal, none clears it; the organ loaded follows at once.
+  void setConsolePedal(int n, std::optional<MidiSource> source);
+  // The swell shoe pedal n works on the organ loaded, 0 for none.
+  Id consolePedalShoe(int n) const;
   // The role a keyboard plays on a console: 0 the pedal, 1 the first manual,
   // -1 none.
   int consoleRoleOf(Id keyboardId) const;
@@ -3200,6 +3209,10 @@ private:
   std::unordered_map<Id, std::vector<Id>> stopSources_;
   bool stopSourcesEngaged(Id stopId) const;
   std::map<int, int> defaultConsole_;  // role -> channel
+  // The console's pedals put on this organ's shoes (#1389): kept out of the
+  // organ's own file, and taken back before they are put on again.
+  std::vector<std::pair<Id, MidiSource>> pedalsFromConsole_;
+  void applyConsolePedals(const MidiMap& console);
   bool consoleAsked_ = false;          // see consoleAsked
   std::map<int, std::string> defaultConsoleDevice_;  // role -> device name
   void applyDefaultConsole();

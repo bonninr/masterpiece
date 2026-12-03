@@ -1215,3 +1215,6 @@ countries: de at ch li lu
 "Show recordings" = "Aufnahmen zeigen"
 "Voicing..." = "Intonation..."
 "Treble" = "Höhen"
+"Expression pedal %1" = "Schwellpedal %1"
+"Move the pedal now" = "Bewegen Sie jetzt das Pedal"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Jedes Pedal Ihres Spieltischs, einmal angelernt: auf jeder Orgel bedient das erste Pedal den ersten Schwellkasten, das zweite den nächsten, außer die Orgel belegt diesen Kasten selbst."

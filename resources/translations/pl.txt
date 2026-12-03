@@ -1215,3 +1215,6 @@ countries: pl
 "Show recordings" = "Pokaż nagrania"
 "Voicing..." = "Intonacja..."
 "Treble" = "Soprany"
+"Expression pedal %1" = "Pedał ekspresji %1"
+"Move the pedal now" = "Porusz teraz pedałem"
+"Each pedal of your console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself." = "Każdy pedał twojego kontuaru, nauczony raz: na każdych organach pierwszy pedał porusza pierwszą szafą ekspresyjną, drugi następną, chyba że organy przypisują tę szafę same."
