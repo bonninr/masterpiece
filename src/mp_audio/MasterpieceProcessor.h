@@ -2804,7 +2804,8 @@ private:
   // Sound one load-progress tap when a 10% threshold passes and render any
   // tap in flight. Audio thread only, after the recorder: taps are a
   // monitoring aid, not the performance.
-  void maybeLoadTick(juce::AudioBuffer<float>& buffer);  void renderOneMixBus(juce::AudioBuffer<float>& dest, int mixBusFilter);
+  void maybeLoadTick(juce::AudioBuffer<float>& buffer);
+  void renderOneMixBus(juce::AudioBuffer<float>& dest, int mixBusFilter);
   // Which bus a pipe belongs to: its enclosure's index, or the unenclosed bus.
   int busForPipe(Id pipeId) const;
   // Which MIXER bus a pipe of this rank speaks through, as a dense index into
@@ -4340,6 +4341,27 @@ private:
   // VoiceEngine::renderBuses(); and where each bus's channels begin.
   juce::AudioBuffer<float> busScratchAll_;
   std::vector<float* const*> busOuts_;
+  // Every output pair's voices in one job (prerenderPairs()): each pair's
+  // buses and EQ groups, stereo, and what each pair finishes into before it
+  // is added to the output. Sized in prepareToPlay for the pairs there were;
+  // more pairs since go a job per pair, as before.
+  juce::AudioBuffer<float> pairPlanes_;
+  std::vector<float* const*> pairBusOuts_;
+  std::vector<juce::AudioBuffer<float>> pairOut_;
+  int pairsPrepared_ = 0;
+  int prePairs_ = 0;   // nonzero while this block's pairs are rendered
+  int prePerPair_ = 0; // buses and groups a pair
+  bool prerenderPairs(int pairs, int numFrames);
+  void finishPair(juce::AudioBuffer<float>& dest, int pair);
+  // One pair finished on whichever thread takes it: renderMixBuses' tasks.
+  struct PairJob {
+    MasterpieceProcessor* self;
+    const int* order;
+    int numFrames;
+    bool rooms;  // its room, EQ and filters, as a device's own output
+    bool meter;
+  };
+  static void finishPairTask(void* job, int k);
   // EQ per rank and division (RankEq.h): its group buses, numCh channels
   // each, after the enclosure buses; each rank's place in its tables; and
   // the ranks and divisions in that order.
