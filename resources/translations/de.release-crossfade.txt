@@ -1,5 +1,5 @@
 "Release crossfade" = "Release-Überblendung"
-"As the organ has it" = "Wie die Orgel es vorgibt"
+"Organ default" = "Orgel-Standard"
 "At least %1 ms" = "Mindestens %1 ms"
 "How long the held sound and its release overlap when a key is let go. A definition that gives no overlap, or a very short one, can click or cut the sound off abruptly." = "Wie lange sich der gehaltene Klang und sein Release beim Loslassen einer Taste überlappen. Eine Definition ohne oder mit sehr kurzer Überlappung kann knacken oder den Klang abrupt abschneiden."
 "Release crossfade curve" = "Kurve der Release-Überblendung"

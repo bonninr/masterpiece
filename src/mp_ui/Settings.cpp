@@ -345,7 +345,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     addAndMakeVisible(releaseXfadeLabel_);
     styleLabel(releaseXfadeLabel_, TRANS("Release crossfade"));
     addAndMakeVisible(releaseXfade_);
-    releaseXfade_.addItem(TRANS("As the organ has it"), 1);
+    releaseXfade_.addItem(TRANS("Organ default"), 1);
     for (int i = 1; i < 6; ++i) releaseXfade_.addItem(TRANS("At least %1 ms").replace("%1", juce::String(kMs[i])), i + 1);
     int id = 1;
     for (int i = 0; i < 6; ++i)

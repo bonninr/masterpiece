@@ -1,5 +1,5 @@
 "Release crossfade" = "Przenikanie wybrzmienia"
-"As the organ has it" = "Tak jak w organach"
+"Organ default" = "Domyślne organów"
 "At least %1 ms" = "Co najmniej %1 ms"
 "How long the held sound and its release overlap when a key is let go. A definition that gives no overlap, or a very short one, can click or cut the sound off abruptly." = "Jak długo trzymany dźwięk i jego wybrzmienie nakładają się po puszczeniu klawisza. Definicja bez nakładania lub z bardzo krótkim może trzaskać albo nagle ucinać dźwięk."
 "Release crossfade curve" = "Krzywa przenikania wybrzmienia"
