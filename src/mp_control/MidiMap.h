@@ -706,9 +706,11 @@ public:
   // program's buttons that light, a general or the setter among them.
   static bool sendsOnOff(MidiTargetKind k);
   // Whether a target has a state for a send to follow at all: the on/off ones,
-  // a control and a manual. A button that only acts, a page turn, has none.
+  // a control and a manual. A button that only acts, a page turn, has none;
+  // a sequencer button has the frame number, for a display (#1369).
   static bool hasSendState(MidiTargetKind k) {
-    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard ||
+           showsFrame(k);
   }
 
   // --- computer keyboard ----------------------------------------------------

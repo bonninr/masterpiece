@@ -777,7 +777,11 @@ public:
         outputs_(std::move(outputs)), receivedOutput_(std::move(receivedOutput)) {
     device_.onChange = [this] { changed(); };
     device_.setTooltip(TRANS("The MIDI output this event goes to: one console, or every MIDI output"));
-    if (kind_ != MidiTargetKind::Keyboard) {
+    if (showsFrame(kind_)) {
+      // A sequencer button has only the frame number to show (#1369).
+      event_.addItem(TRANS("Display, 32 characters"), kSendLcd);
+      event_.addItem(TRANS("Display, 16 characters"), kSendText);
+    } else if (kind_ != MidiTargetKind::Keyboard) {
       event_.addItem(TRANS("Note"), kSendNote);
       if (onOff_) event_.addItem(TRANS("Note, off as a Note Off (8n)"), kSendNoteOff);
       event_.addItem(TRANS("Controller"), kSendController);
@@ -789,8 +793,7 @@ public:
       if (onOff_) event_.addItem(TRANS("Hex messages, SysEx or any other"), kSendHex);
       // A console's text displays, in the GrandOrgue messages: a stop's or a
       // control's name, or a control's value.
-      // On a sequencer button, the frame number (#1369).
-      if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl || showsFrame(kind_)) {
+      if (kind_ == MidiTargetKind::Switch || kind_ == MidiTargetKind::ContinuousControl) {
         event_.addItem(TRANS("Display, 32 characters"), kSendLcd);
         event_.addItem(TRANS("Display, 16 characters"), kSendText);
       }
@@ -1156,9 +1159,10 @@ public:
     add_.onClick = [this] {
       MidiSend s;
       if (kind_ == MidiTargetKind::ContinuousControl) s.kind = MidiSourceKind::ControlChange;
+      if (showsFrame(kind_)) applySendEvent(kSendLcd, s);
       // A lamp most often answers on the message that works the stop.
       if (const auto* b = proc_.midiMap().bindingFor(kind_, id_)) {
-        if (kind_ != MidiTargetKind::Keyboard && b->source.kind != MidiSourceKind::SysEx) {
+        if (kind_ != MidiTargetKind::Keyboard && !showsFrame(kind_) && b->source.kind != MidiSourceKind::SysEx) {
           s.kind = b->source.kind;
           s.number = b->source.number;
           // A console that toggles on one program change expects it back both ways.

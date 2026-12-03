@@ -32,6 +32,12 @@ public:
         texts.push_back(t);
       }
     };
+    // The MIDI window offers the display: a Send tab on every sequencer button.
+    for (const auto k : {mp::MidiTargetKind::StepperNext, mp::MidiTargetKind::StepperPrev,
+                         mp::MidiTargetKind::StepperFirst, mp::MidiTargetKind::StepperLast,
+                         mp::MidiTargetKind::StepperForward10, mp::MidiTargetKind::StepperBack10,
+                         mp::MidiTargetKind::StepperCurrent})
+      MP_CHECK(mp::MidiMap::hasSendState(k), "a sequencer button has a Send tab");
     mp::MidiSend send;
     send.kind = mp::MidiSourceKind::SysEx;
     send.display = mp::MidiDisplay::Text;
