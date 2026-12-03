@@ -1,2 +1,2 @@
-"Learn for level %1 only" = "Aprender solo para el nivel %1"
-"Clear level %1 mapping" = "Borrar asignación del nivel %1"
+"Learn level %1" = "Aprender nivel %1"
+"Clear level %1" = "Borrar nivel %1"

@@ -1,2 +1,2 @@
-"Learn for level %1 only" = "Apprendre pour le niveau %1 seulement"
-"Clear level %1 mapping" = "Effacer l'association du niveau %1"
+"Learn level %1" = "Apprendre niveau %1"
+"Clear level %1" = "Effacer niveau %1"

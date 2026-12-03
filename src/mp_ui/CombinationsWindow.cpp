@@ -951,9 +951,9 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
     const auto own = map.bindingsFor(MidiTargetKind::StepperFrame, static_cast<Id>(frame));
     menu.addSeparator();
     for (const MidiBinding* binding : own) menu.addSectionHeader(describe(*binding));
-    menu.addItem(10, TRANS("Learn for level %1 only").replace("%1", juce::String(base / perLevel + 1)),
+    menu.addItem(10, TRANS("Learn level %1").replace("%1", juce::String(base / perLevel + 1)),
                  frame <= PlayerCombinations::kMaxFrames);
-    menu.addItem(11, TRANS("Clear level %1 mapping").replace("%1", juce::String(base / perLevel + 1)), !own.empty());
+    menu.addItem(11, TRANS("Clear level %1").replace("%1", juce::String(base / perLevel + 1)), !own.empty());
   }
 
   const juce::String name = b.getButtonText();

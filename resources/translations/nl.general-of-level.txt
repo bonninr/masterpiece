@@ -1,2 +1,2 @@
-"Learn for level %1 only" = "Alleen voor niveau %1 leren"
-"Clear level %1 mapping" = "Koppeling voor niveau %1 wissen"
+"Learn level %1" = "Niveau %1 leren"
+"Clear level %1" = "Niveau %1 wissen"
