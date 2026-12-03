@@ -310,6 +310,162 @@ public:
 
 static ParallelOptionsPerfTest g_parallelOptions;
 
+// A surround organ: several output pairs, each with effects of its own on
+// the audio thread (enclosures, EQ, filters, a room). Rendered a job per
+// pair, as the player does, against one job for every pair.
+class PairsOneJobPerfTest final : public mp::test::Test {
+public:
+  PairsOneJobPerfTest() : Test("perf.voice.pairs-one-job", Category::Perf) {}
+
+  static Times run(Bank& bank, const mp::VoiceEngine::ParallelTuning& tuning, int threads, int voices, int pairs,
+                   int buses, bool oneJob, int effectsUs, int blocks) {
+    constexpr int kBlock = 256;
+    constexpr double kRate = 48000.0;
+    const double period = kBlock / kRate;
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, voices, 2, kBlock);
+    eng.setSampleProvider(bank.provider());
+    eng.setBusCount(oneJob ? pairs * buses : buses);
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 32);
+    for (int i = 0; i < voices; ++i) {
+      const auto s = static_cast<size_t>(i % bank.sampleCount);
+      mp::VoiceStart st;
+      st.pipe = &bank.pipes[s];
+      st.layer = &bank.pipes[s].layers[0];
+      st.ratio = 1.0 + 0.0007 * (i % 89);
+      st.gain = 0.001f;
+      st.mixBus = i % pairs;
+      st.busIndex = (i / pairs) % buses;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    const int slots = pairs * buses;
+    std::vector<float> planes(static_cast<size_t>(slots) * 2 * kBlock, 0.0f);
+    std::vector<float*> chans(static_cast<size_t>(slots) * 2);
+    for (size_t c = 0; c < chans.size(); ++c) chans[c] = planes.data() + c * kBlock;
+    std::vector<float* const*> busOut(static_cast<size_t>(slots));
+    for (int b = 0; b < slots; ++b) busOut[static_cast<size_t>(b)] = chans.data() + b * 2;
+
+    std::vector<double> took;
+    auto next = Clock::now();
+    const auto step = std::chrono::nanoseconds(static_cast<int64_t>(period * 1e9));
+    for (int k = -30; k < blocks; ++k) {
+      next += step;
+      waitUntil(next);
+      std::fill(planes.begin(), planes.end(), 0.0f);
+      const auto t0 = Clock::now();
+      eng.alertWorkers();
+      busyFor(std::chrono::microseconds(150));
+      eng.beginBlock(kBlock);
+      if (oneJob) {
+        eng.renderBuses(busOut.data(), slots, 2, kBlock, -1, pairs);
+        for (int p = 0; p < pairs; ++p) busyFor(std::chrono::microseconds(effectsUs));
+      } else {
+        for (int p = 0; p < pairs; ++p) {
+          eng.renderBuses(busOut.data() + p * buses, buses, 2, kBlock, p);
+          busyFor(std::chrono::microseconds(effectsUs));
+        }
+      }
+      const double sec = std::chrono::duration<double>(Clock::now() - t0).count();
+      if (k >= 0) took.push_back(sec / period);
+    }
+    Times t;
+    for (const double x : took)
+      if (x > 1.0) ++t.late;
+    std::sort(took.begin(), took.end());
+    t.p50 = took[took.size() / 2];
+    t.p99 = took[std::min(took.size() - 1, took.size() * 99 / 100)];
+    t.worst = took.back();
+    return t;
+  }
+
+  void run() override {
+    const int hw = static_cast<int>(std::max(2u, std::thread::hardware_concurrency()));
+    const auto voiceCounts = listFromEnv("MP_PAR_VOICES", {1000, 3000});
+    const int blocks = listFromEnv("MP_PAR_BLOCKS", {200}).front();
+    Bank bank;
+    mp::VoiceEngine::ParallelTuning today;
+    mp::VoiceEngine::ParallelTuning chunks;
+    chunks.dynamic = true;
+    chunks.earlyWake = true;
+    std::printf("        %d threads; 4 pairs of 2 buses, 100 us of effects a pair; %% of the block\n", hw);
+    for (const int voices : voiceCounts)
+      for (const bool oneJob : {false, true})
+        for (const bool dyn : {false, true}) {
+          const Times t = run(bank, dyn ? chunks : today, hw, voices, 4, 2, oneJob, 100, blocks);
+          std::printf("        %5d voices, %-12s %-28s p50 %6.1f  p99 %6.1f  worst %6.1f  late %d\n", voices,
+                      oneJob ? "one job" : "job per pair", dyn ? "chunks of 16, alerted early" : "fixed shares (today)",
+                      t.p50 * 100, t.p99 * 100, t.worst * 100, t.late);
+          std::fflush(stdout);
+        }
+    MP_CHECK(true, "measured");
+  }
+};
+
+static PairsOneJobPerfTest g_pairsOneJob;
+
+// Every pair at once renders what a call per pair renders.
+class PairsOneJobAgreeTest final : public mp::test::Test {
+public:
+  PairsOneJobAgreeTest() : Test("functional.voice.pairs-one-job-agree", Category::Functional) {}
+  static std::vector<float> render(Bank& bank, bool oneJob, int threads, bool dynamic) {
+    constexpr int kBlock = 128, kVoices = 600, kPairs = 3, kBuses = 2, kBlocks = 10;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, kVoices, 2, kBlock);
+    eng.setSampleProvider(bank.provider());
+    eng.setBusCount(oneJob ? kPairs * kBuses : kBuses);
+    mp::VoiceEngine::ParallelTuning t;
+    t.dynamic = dynamic;
+    eng.setParallelTuning(t);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < kVoices; ++i) {
+      const auto s = static_cast<size_t>(i % bank.sampleCount);
+      mp::VoiceStart st;
+      st.pipe = &bank.pipes[s];
+      st.layer = &bank.pipes[s].layers[0];
+      st.ratio = 1.0 + 0.0007 * (i % 89);
+      st.gain = 0.001f;
+      st.mixBus = i % kPairs;
+      st.busIndex = (i / kPairs) % kBuses;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    const int slots = kPairs * kBuses;
+    std::vector<float> planes(static_cast<size_t>(slots) * 2 * kBlock), all;
+    std::vector<float*> chans(static_cast<size_t>(slots) * 2);
+    for (size_t c = 0; c < chans.size(); ++c) chans[c] = planes.data() + c * kBlock;
+    std::vector<float* const*> busOut(static_cast<size_t>(slots));
+    for (int b = 0; b < slots; ++b) busOut[static_cast<size_t>(b)] = chans.data() + b * 2;
+    for (int k = 0; k < kBlocks; ++k) {
+      std::fill(planes.begin(), planes.end(), 0.0f);
+      eng.beginBlock(kBlock);
+      if (oneJob)
+        eng.renderBuses(busOut.data(), slots, 2, kBlock, -1, kPairs);
+      else
+        for (int p = 0; p < kPairs; ++p) eng.renderBuses(busOut.data() + p * kBuses, kBuses, 2, kBlock, p);
+      all.insert(all.end(), planes.begin(), planes.end());
+    }
+    return all;
+  }
+  void run() override {
+    Bank bank(64, 24000);
+    const auto ref = render(bank, false, 1, false);
+    double peak = 0.0;
+    for (const float x : ref) peak = std::max(peak, static_cast<double>(std::fabs(x)));
+    MP_CHECK(peak > 0.01, "the pairs sound");
+    for (const int threads : {1, 4})
+      for (const bool dynamic : {false, true}) {
+        const auto one = render(bank, true, threads, dynamic);
+        double diff = 0.0;
+        for (size_t i = 0; i < ref.size(); ++i) diff = std::max(diff, static_cast<double>(std::fabs(ref[i] - one[i])));
+        MP_CHECK(diff < 1e-4 * peak, "one job, " + std::to_string(threads) + " threads" +
+                                         (dynamic ? ", chunks" : "") + ": as a call per pair, off by " +
+                                         std::to_string(diff));
+      }
+  }
+};
+
+static PairsOneJobAgreeTest g_pairsOneJobAgree;
+
 // Every option renders what one thread renders: the same voices, summed in
 // another order, so equal to rounding.
 class ParallelOptionsAgreeTest final : public mp::test::Test {
