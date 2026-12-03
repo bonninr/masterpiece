@@ -16,6 +16,8 @@
 // plugin leaves the output to the host's own effects.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <array>
 #include <atomic>
 
@@ -24,7 +26,7 @@ namespace mp {
 class OutputCompressor {
 public:
   // The most pairs it handles, as for the limiter.
-  static constexpr int kMaxPairs = 32;
+  static constexpr int kMaxPairs = kMaxOutputPairs;
 
   // The width of the soft knee, in dB, centred on the threshold.
   static constexpr float kKneeDb = 6.0f;

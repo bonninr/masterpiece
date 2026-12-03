@@ -123,13 +123,12 @@ public:
   // on a loaded Linux machine the heap was corrupted (#267).
   void releaseResources() override;
   void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
-  // Any number of discrete outputs up to 48, and no input: a mixer pair with
-  // device channels of its own plays on them when the output has them. 48 is
-  // a 24-pair interface (#1007).
-  static constexpr int kMaxOutputChannels = 64;
-  static constexpr int kMaxOutputPairs = kMaxOutputChannels / 2;
-  // The mixer's outputs: one per device channel at most, each in mono.
-  static constexpr int kMaxOutputs = kMaxOutputChannels;
+  // Any number of discrete outputs, and no input: a mixer pair with device
+  // channels of its own plays on them when the output has them (#1007). The
+  // limits are in OutputLimits.h.
+  static constexpr int kMaxOutputChannels = mp::kMaxOutputChannels;
+  static constexpr int kMaxOutputPairs = mp::kMaxOutputPairs;
+  static constexpr int kMaxOutputs = mp::kMaxOutputs;
   bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
   // The output channels the mixer asks for: one past the highest device
   // channel a bus names, and two at the least.
