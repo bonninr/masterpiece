@@ -342,6 +342,43 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     proc_.setReleaseShortNoteGain(releaseShort_.getSelectedId() == 2);
     proc_.markSettingsDirty();
   };
+  // The crossfade into a release (#1411): a definition that gives none, or
+  // a very short one, swaps to the release at once and clicks.
+  {
+    static const int kMs[] = {0, 10, 25, 50, 100, 200};
+    addAndMakeVisible(releaseXfadeLabel_);
+    styleLabel(releaseXfadeLabel_, TRANS("Release crossfade"));
+    addAndMakeVisible(releaseXfade_);
+    releaseXfade_.addItem(TRANS("Organ default"), 1);
+    for (int i = 1; i < 6; ++i) releaseXfade_.addItem(TRANS("%1 ms").replace("%1", juce::String(kMs[i])), i + 1);
+    int id = 1;
+    for (int i = 0; i < 6; ++i)
+      if (kMs[i] == proc_.releaseCrossfadeMinMs()) id = i + 1;
+    releaseXfade_.setSelectedId(id, juce::dontSendNotification);
+    releaseXfade_.setTooltip(TRANS("How long the held sound and its release overlap when a key is let go. "
+                                   "A definition that gives no overlap, or a very short one, can click "
+                                   "or cut the sound off abruptly."));
+    releaseXfade_.onChange = [this] {
+      static const int kMss[] = {0, 10, 25, 50, 100, 200};
+      const int i = releaseXfade_.getSelectedId() - 1;
+      if (i >= 0 && i < 6) proc_.setReleaseCrossfade(kMss[i], proc_.releaseCrossfadeCurve());
+      proc_.markSettingsDirty();
+    };
+    addAndMakeVisible(releaseCurveLabel_);
+    styleLabel(releaseCurveLabel_, TRANS("Crossfade curve"));
+    addAndMakeVisible(releaseCurve_);
+    releaseCurve_.addItem(TRANS("Straight"), 1);
+    releaseCurve_.addItem(TRANS("Equal power"), 2);
+    releaseCurve_.addItem(TRANS("Exponential"), 3);
+    releaseCurve_.setSelectedId(proc_.releaseCrossfadeCurve() + 1, juce::dontSendNotification);
+    releaseCurve_.setTooltip(TRANS("Straight: each side's level moves evenly. Equal power: the loudness "
+                                   "stays even through the overlap. Exponential: the held sound dies "
+                                   "away as a pipe does, and the release takes over."));
+    releaseCurve_.onChange = [this] {
+      proc_.setReleaseCrossfade(proc_.releaseCrossfadeMinMs(), releaseCurve_.getSelectedId() - 1);
+      proc_.markSettingsDirty();
+    };
+  }
   releaseLength_.onChange = [this] {
     const int id = releaseLength_.getSelectedId();
     if (id >= 1 && id <= kReleaseLengthCount) proc_.setReleaseMaxMs(kReleaseLengthsMs[id - 1]);
@@ -1300,7 +1337,7 @@ void EnginePanel::applyPart() {
   const List organ{&simpleWav_, &wind_, &bellows_, &tremulant_, &enclosure_, &voicing_, &originalPitch_,
                    &profileLabel_, &profile_, &preloadLabel_, &preload_, &storageLabel_, &storage_,
                    &rateLabel_, &rate_, &sparseLabel_, &sparse_, &releasesLabel_, &releases_,
-                   &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseCutoffLabel_, &releaseCutoff_,
+                   &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
                    &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_, &mono_, &compress_,
                    &compressLevel_, &programCouplers_, &goTremulantPitch_, &goSwellFilter_, &portable_, &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_, &organRootChoose_,
                    &organRootDefault_, &memory_, &revert_, &keep_, &saveOrgan_, &saveGlobal_};
@@ -1431,6 +1468,8 @@ void EnginePanel::resized() {
   pair(releaseLengthLabel_, releaseLength_, 300);
   pair(releaseCutoffLabel_, releaseCutoff_, 300);
   pair(releaseShortLabel_, releaseShort_, 300);
+  pair(releaseXfadeLabel_, releaseXfade_, 300);
+  pair(releaseCurveLabel_, releaseCurve_, 300);
   pair(releaseBufferLabel_, releaseBuffer_, 300);
   line(programCouplers_);
   line(portable_);
