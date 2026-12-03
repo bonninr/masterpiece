@@ -1523,6 +1523,17 @@ public:
   // with the organ; -90 unless the player chose: at -80 the tails of a
   // final chord, each below it alone, ended together audibly.
   int releaseCutoffDb() const { return releaseCutoffDb_; }
+  // The crossfade into a release (#1411): at least this many milliseconds,
+  // 0 as the organ has it, and its curve (VoiceEngine::ReleaseCurve). Saved
+  // with the organ.
+  int releaseCrossfadeMinMs() const { return releaseXfadeMinMs_; }
+  int releaseCrossfadeCurve() const { return releaseCurve_; }
+  void setReleaseCrossfade(int minMs, int curve) {
+    releaseXfadeMinMs_ = std::clamp(minMs, 0, 1000);
+    releaseCurve_ = std::clamp(curve, 0, 2);
+    voices_.setReleaseCrossfade(static_cast<float>(releaseXfadeMinMs_),
+                                static_cast<VoiceEngine::ReleaseCurve>(releaseCurve_));
+  }
   void setReleaseCutoffDb(int db) {
     releaseCutoffDb_ = db < 0 ? db : 0;
     voices_.setReleaseCutoff(releaseCutoffDb_ < 0 ? std::pow(10.0f, releaseCutoffDb_ / 20.0f) : 0.0f);
@@ -3752,6 +3763,8 @@ private:
   SampleLibrary::CacheMode cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   std::optional<SampleLibrary::CacheMode> cacheOverride_;
   int releaseCutoffDb_ = -90;
+  int releaseXfadeMinMs_ = 0;
+  int releaseCurve_ = 0;
   bool releaseShortGain_ = false;
   // MASTERPIECE_BLOCKLOG=<file>: every block's stages timed, with its note-ons,
   // note-offs and voices, kept in memory made at start and written to the
