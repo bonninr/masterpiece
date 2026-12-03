@@ -346,7 +346,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     styleLabel(releaseXfadeLabel_, TRANS("Release crossfade"));
     addAndMakeVisible(releaseXfade_);
     releaseXfade_.addItem(TRANS("Organ default"), 1);
-    for (int i = 1; i < 6; ++i) releaseXfade_.addItem(TRANS("At least %1 ms").replace("%1", juce::String(kMs[i])), i + 1);
+    for (int i = 1; i < 6; ++i) releaseXfade_.addItem(TRANS("%1 ms").replace("%1", juce::String(kMs[i])), i + 1);
     int id = 1;
     for (int i = 0; i < 6; ++i)
       if (kMs[i] == proc_.releaseCrossfadeMinMs()) id = i + 1;
@@ -361,7 +361,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       proc_.markSettingsDirty();
     };
     addAndMakeVisible(releaseCurveLabel_);
-    styleLabel(releaseCurveLabel_, TRANS("Release crossfade curve"));
+    styleLabel(releaseCurveLabel_, TRANS("Crossfade curve"));
     addAndMakeVisible(releaseCurve_);
     releaseCurve_.addItem(TRANS("Straight"), 1);
     releaseCurve_.addItem(TRANS("Equal power"), 2);
