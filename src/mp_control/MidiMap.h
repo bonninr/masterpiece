@@ -145,6 +145,10 @@ enum class MidiTargetKind {
   MixLevel,
   // The score panel's buttons on a console (#1012): id = a ScoreCommand.
   ScoreCommand,
+  // The player's crescendo a stage on or back, as the crescendo window's >
+  // and < (#1371).
+  CrescendoUp,
+  CrescendoDown,
 };
 
 // What a ScoreCommand target does, by its id.
