@@ -11,7 +11,7 @@ namespace {
 
 class StopVoicingTest final : public mp::test::Test {
 public:
-  StopVoicingTest() : Test("unit.voicing.stop-menu", mp::test::Category::Unit) {}
+  StopVoicingTest() : Test("unit.voicing.stop-menu", mp::test::Category::Functional) {}
   void run() override {
     mp::OrganModel model;
     for (const mp::Id r : {11, 12, 13}) model.ranks[r].rankId = r;
