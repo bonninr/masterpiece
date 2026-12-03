@@ -355,6 +355,7 @@
       <h2>Feeling adventurous? <span class="tone">Preview 0.11.0</span></h2>
       <a class="more" href="https://github.com/bonninr/masterpiece/releases/tag/0.11.0-dev">This build on GitHub</a>
     </div>
+    <p class="dev-stamp" id="dev-stamp" hidden></p>
     <p class="lead">The newest features as they arrive, built again after each series of changes toward 0.11.0. Some can still have rough edges: for services and concerts, the release above is the one to play. Reports from this build are welcome on <a href="https://github.com/bonninr/masterpiece/issues">GitHub</a>.</p>
     <!-- Fixed addresses: .github/workflows/dev-latest.yml replaces the files of
          the prerelease 0.11.0-dev under the same names after each build of dev.
@@ -866,6 +867,24 @@
   });
   show(0);
 })();
+</script>
+<script>
+// The dev build on offer: its commit and when it was built, from the
+// prerelease itself, so a player whose organ computer stays offline can
+// tell whether the copy they have is the newest.
+fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev')
+  .then(r => r.ok ? r.json() : null)
+  .then(rel => {
+    if (!rel) return;
+    const build = (rel.name.match(/build ([0-9a-f]{7})/) || [])[1];
+    const when = new Date(rel.published_at);
+    const el = document.getElementById('dev-stamp');
+    el.textContent = 'Released ' +
+      when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'}) +
+      (build ? ' · build ' + build : '');
+    el.hidden = false;
+  })
+  .catch(() => {});
 </script>
 </body>
 </html>

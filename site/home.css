@@ -443,3 +443,6 @@ pre code { font-size: 14px; }
 }
 
 .dev-build .platforms { margin-top: 32px; }
+
+/* The dev build on offer and when it was released (filled from GitHub). */
+.dev-stamp { margin: 14px 0 0; font: 500 15px/1.4 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
