@@ -1397,6 +1397,10 @@ public:
   void setSpeakerKeepAlive(float levelDb);
   float speakerKeepAlive() const { return keepAliveDb_.load(std::memory_order_relaxed); }
   void setReopenLastOrgan(bool on);
+  // Whether a manual mapped from now on ignores velocity, for every organ
+  // (#1426). Mappings already made keep theirs.
+  bool newKeyboardsIgnoreVelocity() const { return mp::newKeyboardsIgnoreVelocity(); }
+  void setNewKeyboardsIgnoreVelocity(bool on);
   // Once a day the application reads the newest version's number from the
   // project's site and offers it when it is newer (ui::checkForUpdate). On
   // unless the player turns it off, here or in the offer itself.
