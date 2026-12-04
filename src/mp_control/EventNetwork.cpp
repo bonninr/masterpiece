@@ -281,6 +281,31 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     byKb.emplace_back(src->second, static_cast<int32_t>(actions_.size()));
     actions_.push_back(x);
   }
+  // A keyboard no key action leaves and no key switch of its own plays the
+  // division the organ names as its own, as Classic plays it.
+  {
+    std::vector<uint8_t> hasAction(kbs.size(), 0);
+    for (const auto& [kb, a] : byKb) hasAction[static_cast<size_t>(kb)] = 1;
+    for (const auto& kv : model.keyboardKeys)
+      if (const auto k = keyboardSlot_.find(kv.second.keyboardId); k != keyboardSlot_.end())
+        hasAction[static_cast<size_t>(k->second)] = 1;
+    for (size_t i = 0; i < kbs.size(); ++i) {
+      if (hasAction[i] != 0) continue;
+      const auto kb = model.keyboards.find(kbs[i]);
+      if (kb == model.keyboards.end() || kb->second.primaryDivisionHint == 0) continue;
+      const auto d = divisionSlot_.find(kb->second.primaryDivisionHint);
+      if (d == divisionSlot_.end()) continue;
+      Action x;
+      x.destDiv = d->second;
+      x.cond = kNoCondition;
+      x.first = 0;
+      x.num = 0;
+      x.inc = 0;
+      x.type = 1;
+      byKb.emplace_back(static_cast<int32_t>(i), static_cast<int32_t>(actions_.size()));
+      actions_.push_back(x);
+    }
+  }
   actionsByKeyboard_.build(kbs.size(), byKb);
   programCouplers_.clear();
   programByKeyboard_.build(kbs.size(), {});
