@@ -3925,8 +3925,8 @@ private:
   std::atomic<int> playerVoiceLimit_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
-  // The event network by default (2026-12-04); Classic in Settings > Performance.
-  std::atomic<bool> useEventNetwork_{true};
+  // Classic by default; the event network, experimental, in Settings > Performance.
+  std::atomic<bool> useEventNetwork_{false};
   std::optional<OrganNetwork::Kind> networkOverride_;
   bool leaveBassAndMelody_ = false;
   bool pistonsStayLit_ = false;

@@ -1,4 +1,4 @@
 "Organ model" = "Model organów"
-"Event-driven (default)" = "Zdarzeniowy (domyślny)"
-"Classic" = "Klasyczny"
-"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Event-driven follows each change as the organ's definition describes it; Classic is the model of earlier versions. Takes effect when an organ is next loaded." = "Jak program śledzi okablowanie organów: głosy, połączenia, kombinacje, żaluzje i przełączniki. Zdarzeniowy śledzi każdą zmianę tak, jak opisuje ją definicja organów; Klasyczny to model wcześniejszych wersji. Działa od następnego wczytania organów."
+"Classic (default)" = "Klasyczny (domyślny)"
+"Event-driven (experimental)" = "Zdarzeniowy (eksperymentalny)"
+"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Classic is the model of earlier versions. Event-driven is a new and much cleaner model, still experimental: testers, please choose it, play organs with complex couplers, combinations, pistons and crescendos, and report any control that does not work as it should. Takes effect when an organ is next loaded." = "Jak program śledzi okablowanie organów: głosy, połączenia, pistony, żaluzje i przełączniki. Klasyczny to model wcześniejszych wersji. Zdarzeniowy to nowy i znacznie czystszy model, wciąż eksperymentalny: testerzy, wybierzcie go, grajcie na organach ze złożonymi połączeniami, kombinacjami, pistonami i crescendami i zgłaszajcie każdy element sterujący, który nie działa tak, jak powinien. Działa przy następnym wczytaniu organów."

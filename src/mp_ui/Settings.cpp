@@ -743,13 +743,15 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(organModelLabel_);
   styleLabel(organModelLabel_, TRANS("Organ model"));
   addAndMakeVisible(organModel_);
-  organModel_.addItem(TRANS("Event-driven (default)"), 1);
-  organModel_.addItem(TRANS("Classic"), 2);
+  organModel_.addItem(TRANS("Classic (default)"), 2);
+  organModel_.addItem(TRANS("Event-driven (experimental)"), 1);
   organModel_.setSelectedId(proc_.useEventNetwork() ? 1 : 2, juce::dontSendNotification);
   organModel_.setTooltip(TRANS("How the program follows the organ's wiring: stops, couplers, pistons, swells "
-                               "and switches. Event-driven follows each change as the organ's definition "
-                               "describes it; Classic is the model of earlier versions. Takes effect when an "
-                               "organ is next loaded."));
+                               "and switches. Classic is the model of earlier versions. Event-driven is a new "
+                               "and much cleaner model, still experimental: testers, please choose it, play "
+                               "organs with complex couplers, combinations, pistons and crescendos, and report "
+                               "any control that does not work as it should. Takes effect when an organ is next "
+                               "loaded."));
   organModel_.onChange = [this] { proc_.setUseEventNetwork(organModel_.getSelectedId() == 1); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));

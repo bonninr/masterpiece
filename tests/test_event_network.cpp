@@ -620,10 +620,11 @@ public:
       proc.setRateAndBufferSizeDetails(48000.0, 256);
       proc.prepareToPlay(48000.0, 256);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with no variable set");
-      MP_CHECK(proc.networkKind() == Kind::Event, "the event network by default");
-      proc.setUseEventNetwork(false);
+      MP_CHECK(proc.networkKind() == Kind::Legacy, "Classic by default");
+      proc.setUseEventNetwork(true);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "and loads again");
-      MP_CHECK(proc.networkKind() == Kind::Legacy, "Classic when chosen");
+      MP_CHECK(proc.networkKind() == Kind::Event, "the event network when chosen");
+      proc.setUseEventNetwork(false);
       proc.setUseEventNetwork(true);
       proc.settingsFileFor(odf).deleteFile();
     }
