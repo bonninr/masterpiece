@@ -436,12 +436,13 @@ public:
     p.loadGlobalDefaults();
     MP_CHECK(p.roomCorrection(1).file.empty() && p.roomCorrection(2).file.empty(), "no pair has a correction");
     MP_CHECK(p.roomCorrectionLatency() == 0, "and no latency");
+    MP_CHECK(p.eqProfileNames().empty() && p.busEqProfile(2).empty(), "no EQ profile, and no pair follows one");
     MP_CHECK(p.busEq(2).on && p.busEq(2).gainDb == -2.0 && p.busEq(2).bandsDb[0] == 6.0 && p.busFilters(2).highPassHz == 80.0f,
              "the EQ and the filters are read as before");
     MP_CHECK(p.saveGlobalDefaults(), "written again");
     const auto text = file.loadFileAsString();
     MP_CHECK(text.contains("buseq 2 1 -2 6 -4 3 -6 0 9 -3 0 5 -8") && text.contains("busname 2 Gallery") &&
-                 !text.contains("buscorr"),
+                 !text.contains("buscorr") && !text.contains("eqprofile") && !text.contains("busprofile"),
              "the same outputs, and no correction line: " + text.toStdString());
     file.deleteFile();
   }
@@ -498,6 +499,9 @@ public:
     std::vector<std::string> left;
     const auto eq = text.toEq(left);
     MP_CHECK(left.empty(), "every filter fits the EQ");
+    MP_CHECK(eq.count == 10 && eq.type[0] == mp::EqBandType::LowShelf && eq.type[1] == mp::EqBandType::Peak &&
+                 eq.type[9] == mp::EqBandType::HighShelf,
+             "each filter a band of its own type, in the file's order");
     MP_CHECK(eq.on && eq.gainDb == -6.4, "the preamp is the EQ's gain");
     // Every 1/24 octave from 20 Hz to 20 kHz.
     double worstDb = 0.0, at = 0.0;
@@ -511,28 +515,35 @@ public:
                                  " dB at " + std::to_string(at) + " Hz");
 
     // REW's other forms: a shelf with a slope, a peak by bandwidth, an OFF
-    // filter, and what the EQ cannot hold.
+    // filter, a high-pass and a notch, and a line that is no filter.
     const auto rew = mp::EqText::parse("Filter Settings file\n"
                                        "Filter 1: ON HS 12dB Fc 8000 Hz Gain 2 dB\n"
                                        "Filter 2: ON PK Fc 1000 Hz Gain 2 dB BW Oct 1.0\n"
                                        "Filter 3: OFF PK Fc 300 Hz Gain -4 dB Q 2\n"
                                        "Filter 4: ON HP Fc 30 Hz\n"
-                                       "Filter 5: ON NO Fc 50 Hz\n");
-    MP_CHECK(rew.filters.size() == 3 && rew.skipped.size() == 3, "three filters read, three lines skipped");
+                                       "Filter 5: ON NO Fc 50 Hz Q 10\n"
+                                       "Filter 6: ON BP Fc 50 Hz\n");
+    MP_CHECK(rew.filters.size() == 5 && rew.skipped.size() == 2, "five filters read, two lines skipped");
     std::vector<std::string> named;
     const auto e2 = rew.toEq(named);
-    MP_CHECK(e2.bandsDb[9] == 2.0 && std::fabs(e2.q[9] - mp::VoicingEqSettings::kDefaultQ) < 1e-9,
+    MP_CHECK(e2.count == 5, "five bands");
+    MP_CHECK(e2.type[0] == mp::EqBandType::HighShelf && e2.bandsDb[0] == 2.0 &&
+                 std::fabs(e2.q[0] - mp::VoicingEqSettings::kDefaultQ) < 1e-9,
              "a 12 dB shelf is the EQ's steepest");
     MP_CHECK(std::fabs(e2.q[1] - std::sqrt(2.0)) < 1e-9 && e2.bandsDb[1] == 2.0, "one octave is Q 1.41");
     MP_CHECK(e2.bandsDb[2] == 0.0 && e2.hz[2] == 300.0 && e2.q[2] == 2.0, "the OFF filter is kept at 0 dB");
-    MP_CHECK(named.size() == 4, "the OFF filter and the three skipped lines are named: " + std::to_string(named.size()));
+    MP_CHECK(e2.type[3] == mp::EqBandType::HighPass && e2.hz[3] == 30.0 && std::fabs(e2.q[3] - 1.0 / std::sqrt(2.0)) < 1e-9,
+             "a high-pass, Butterworth");
+    MP_CHECK(e2.type[4] == mp::EqBandType::Notch && e2.q[4] == 10.0, "a notch");
+    MP_CHECK(named.size() == 3, "the OFF filter and the two skipped lines are named: " + std::to_string(named.size()));
 
-    // More peaks than the EQ's eight: the rest named.
+    // More than the EQ's 32 bands: the rest named.
     std::string many;
-    for (int i = 0; i < 11; ++i) many += "Filter " + std::to_string(i + 1) + ": ON PK Fc " + std::to_string(100 * (i + 1)) + " Hz Gain 1 dB Q 1\n";
+    for (int i = 0; i < 40; ++i)
+      many += "Filter " + std::to_string(i + 1) + ": ON PK Fc " + std::to_string(100 * (i + 1)) + " Hz Gain 1 dB Q 1\n";
     named.clear();
     const auto e3 = mp::EqText::parse(many).toEq(named);
-    MP_CHECK(e3.bandsDb[8] == 1.0 && e3.hz[8] == 800.0 && named.size() == 3, "eight peaks taken, three named");
+    MP_CHECK(e3.count == 32 && e3.hz[31] == 3200.0 && named.size() == 8, "32 bands taken, eight named");
   }
 };
 static ApoImportTest g_apoImport;
@@ -555,6 +566,90 @@ public:
   }
 };
 static ApoExportTest g_apoExport;
+
+// --- EQ profiles (#1463) ---------------------------------------------------
+
+class ProfilesTest final : public mp::test::Test {
+public:
+  ProfilesTest() : Test("functional.room-correction.eq-profiles", Category::Functional) {}
+  void run() override {
+    mp::VoicingEqSettings bookshelf;
+    bookshelf.on = true;
+    bookshelf.bandsDb[2] = -3.0;
+    bookshelf.addBand();
+    bookshelf.type[10] = mp::EqBandType::HighPass;
+    bookshelf.hz[10] = 45.0;
+    {
+      mp::MasterpieceProcessor p;
+      p.setPairCount(3);
+      MP_CHECK(!p.saveEqProfile("  ", bookshelf), "an empty name is refused");
+      MP_CHECK(p.saveEqProfile("Bookshelf | KH 80", bookshelf), "a profile is made");
+      MP_CHECK(!p.setBusEqProfile(1, "None such"), "a profile there is not is refused");
+      MP_CHECK(p.setBusEqProfile(1, "Bookshelf | KH 80") && p.setBusEqProfile(2, "Bookshelf | KH 80"),
+               "pairs 1 and 2 follow it");
+      MP_CHECK(p.busEq(2).sameShape(bookshelf) && p.busEq(2).bandsDb == bookshelf.bandsDb, "and take its EQ");
+      // A change on one pair changes the profile, and the other pair with it.
+      auto louder = bookshelf;
+      louder.bandsDb[5] = 4.0;
+      p.setBusEq(1, louder);
+      mp::VoicingEqSettings kept;
+      MP_CHECK(p.eqProfile("Bookshelf | KH 80", kept) && kept.bandsDb[5] == 4.0, "the profile follows the EQ");
+      MP_CHECK(p.busEq(2).bandsDb[5] == 4.0, "and so does the other pair");
+      MP_CHECK(p.busEq(3).flat(), "pair 3 has none");
+      MP_CHECK(p.saveGlobalDefaults(), "the global file is written");
+    }
+    {
+      mp::MasterpieceProcessor next;
+      next.loadGlobalDefaults();
+      mp::VoicingEqSettings back;
+      MP_CHECK(next.eqProfileNames().size() == 1 && next.eqProfile("Bookshelf | KH 80", back),
+               "the profile comes back by its name");
+      MP_CHECK(back.count == 11 && back.type[10] == mp::EqBandType::HighPass && back.hz[10] == 45.0 &&
+                   back.bandsDb[5] == 4.0 && back.on,
+               "with its 11 bands");
+      MP_CHECK(next.busEqProfile(1) == "Bookshelf | KH 80" && next.busEqProfile(2) == "Bookshelf | KH 80" &&
+                   next.busEqProfile(3).empty(),
+               "and the pairs that follow it");
+      MP_CHECK(next.busEq(2).count == 11 && next.busEq(2).bandsDb[5] == 4.0, "their EQ as it was");
+      // Gone: the pairs keep its EQ as their own.
+      next.removeEqProfile("Bookshelf | KH 80");
+      MP_CHECK(next.eqProfileNames().empty() && next.busEqProfile(1).empty() && next.busEq(1).bandsDb[5] == 4.0,
+               "a profile deleted leaves its EQ on the pairs");
+      MP_CHECK(next.saveGlobalDefaults(), "written again");
+      const auto text = next.globalSettingsFile().loadFileAsString();
+      MP_CHECK(!text.contains("eqprofile") && !text.contains("busprofile"), "with no profile lines");
+    }
+  }
+};
+static ProfilesTest g_profiles;
+
+class ProfileImportTest final : public mp::test::Test {
+public:
+  ProfileImportTest() : Test("functional.room-correction.profile-import", Category::Functional) {}
+  void run() override {
+    mp::MasterpieceProcessor p;
+    p.setPairCount(2);
+    std::vector<std::string> left;
+    MP_CHECK(!p.importEqProfile("Nothing", "Preamp: -3 dB\n", left), "text with no filter makes no profile");
+    MP_CHECK(p.eqProfileNames().empty(), "and none is there");
+    MP_CHECK(p.importEqProfile("Headphones", kAutoEq, left) && left.empty(), "an AutoEQ file becomes a profile");
+    MP_CHECK(p.setBusEqProfile(2, "Headphones"), "pair 2 follows it");
+    const auto eq = p.busEq(2);
+    MP_CHECK(eq.on && eq.gainDb == -6.4 && eq.count == 10, "the pair's EQ is the file's");
+    const auto text = mp::EqText::parse(kAutoEq);
+    double worstDb = 0.0;
+    for (double hz = 20.0; hz <= 20000.0; hz *= std::pow(2.0, 1.0 / 24.0)) {
+      double want = text.preampDb;
+      for (const auto& f : text.filters) want += apoDb(f, hz);
+      worstDb = std::max(worstDb, std::fabs(mp::VoicingEq::responseDb(eq, hz) - want));
+    }
+    MP_CHECK(worstDb < 0.01, "its response the file's within 0.01 dB: " + std::to_string(worstDb));
+    // Read again: the profile replaced, the pair with it.
+    MP_CHECK(p.importEqProfile("Headphones", "Filter 1: ON PK Fc 1000 Hz Gain 3 dB Q 2\n", left), "read again");
+    MP_CHECK(p.busEq(2).count == 1 && p.busEq(2).bandsDb[0] == 3.0, "the pair follows the new file");
+  }
+};
+static ProfileImportTest g_profileImport;
 
 // --- cost --------------------------------------------------------------------
 

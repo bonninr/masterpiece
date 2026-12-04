@@ -1,4 +1,5 @@
 #include "MasterpieceProcessor.h"
+#include "EqText.h"
 #include "../mp_control/ConsoleProfile.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
@@ -1195,6 +1196,68 @@ void MasterpieceProcessor::applyRankMixes() {
 }
 
 void MasterpieceProcessor::setBusEq(int busId, const VoicingEqSettings& eq) {
+  const auto followed = mixer_.busProfile.find(busId);
+  if (followed == mixer_.busProfile.end()) {
+    applyBusEq(busId, eq);
+    return;
+  }
+  const std::string name = followed->second;
+  saveEqProfile(name, eq);
+}
+
+std::vector<std::string> MasterpieceProcessor::eqProfileNames() const {
+  std::vector<std::string> names;
+  for (const auto& [name, eq] : mixer_.eqProfiles) names.push_back(name);
+  return names;
+}
+
+bool MasterpieceProcessor::eqProfile(const std::string& name, VoicingEqSettings& out) const {
+  const auto it = mixer_.eqProfiles.find(name);
+  if (it == mixer_.eqProfiles.end()) return false;
+  out = it->second;
+  return true;
+}
+
+bool MasterpieceProcessor::saveEqProfile(const std::string& name, const VoicingEqSettings& eq) {
+  const auto clean = juce::String::fromUTF8(name.c_str()).trim().toStdString();
+  if (clean.empty() || clean.find('\n') != std::string::npos || clean.find('\r') != std::string::npos) return false;
+  mixer_.eqProfiles[clean] = eq;
+  std::vector<int> pairs;
+  for (const auto& [busId, p] : mixer_.busProfile)
+    if (p == clean) pairs.push_back(busId);
+  for (int busId : pairs) applyBusEq(busId, eq);
+  markMixerDirty();
+  return true;
+}
+
+void MasterpieceProcessor::removeEqProfile(const std::string& name) {
+  if (mixer_.eqProfiles.erase(name) == 0) return;
+  for (auto it = mixer_.busProfile.begin(); it != mixer_.busProfile.end();)
+    it = it->second == name ? mixer_.busProfile.erase(it) : std::next(it);
+  markMixerDirty();
+}
+
+bool MasterpieceProcessor::setBusEqProfile(int busId, const std::string& name) {
+  if (name.empty()) {
+    if (mixer_.busProfile.erase(busId) != 0) markMixerDirty();
+    return true;
+  }
+  const auto it = mixer_.eqProfiles.find(name);
+  if (it == mixer_.eqProfiles.end() || busId <= 0) return false;
+  mixer_.busProfile[busId] = name;
+  applyBusEq(busId, it->second);
+  markMixerDirty();
+  return true;
+}
+
+bool MasterpieceProcessor::importEqProfile(const std::string& name, const std::string& text,
+                                           std::vector<std::string>& skipped) {
+  const auto parsed = EqText::parse(text);
+  if (parsed.filters.empty()) return false;
+  return saveEqProfile(name, parsed.toEq(skipped));
+}
+
+void MasterpieceProcessor::applyBusEq(int busId, const VoicingEqSettings& eq) {
   // A fader moved on an output whose EQ is already heard: its figures are
   // handed to the audio thread as the organ's EQ's are, without the lock.
   // The audio thread reads busEq_, never the mixer's map.
@@ -3178,7 +3241,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
 }
 
 bool MasterpieceProcessor::isMixerKey(const juce::String& key) {
-  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "buscorr" || key == "livepair" || key == "groups" || key == "groupname";
+  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "buscorr" || key == "eqprofile" || key == "busprofile" || key == "livepair" || key == "groups" || key == "groupname";
 }
 
 juce::String MasterpieceProcessor::mixerLines() const {
@@ -3230,6 +3293,18 @@ juce::String MasterpieceProcessor::mixerLines() const {
       text << "busir " << busId << " " << (r.enabled ? 1 : 0) << " "
            << juce::String(r.mix, 3) << " " << juce::String(r.irFile) << "\n";
     }
+  }
+  // EQ profiles (#1463): "eqprofile <the voicing EQ's line> | <name>", the
+  // name last because it can hold anything; "busprofile <busId> <name>", the
+  // profile a pair follows. The pair's own buseq line holds the same EQ.
+  for (const auto& [name, eq] : mixer_.eqProfiles)
+    text << "eqprofile " << eq.toLine() << " | " << juce::String::fromUTF8(name.c_str()) << "\n";
+  {
+    std::vector<int> ids;
+    for (const auto& [busId, name] : mixer_.busProfile) ids.push_back(busId);
+    std::sort(ids.begin(), ids.end());
+    for (int busId : ids)
+      text << "busprofile " << busId << " " << juce::String::fromUTF8(mixer_.busProfile.at(busId).c_str()) << "\n";
   }
   // A pair's room correction (#1434): "buscorr <busId> <on> <level dB>
   // <path...>", the path last because it can hold spaces.
@@ -3421,6 +3496,15 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
       if (f.active()) mixer_.busFilters[parts[0].getIntValue()] = f;
       refreshMixerBuses();
     }
+  } else if (key == "eqprofile") {
+    const auto eqLine = val.upToFirstOccurrenceOf(" | ", false, false).trim();
+    const auto name = val.fromFirstOccurrenceOf(" | ", false, false).trim();
+    VoicingEqSettings e;
+    if (name.isNotEmpty() && e.fromLine(eqLine.toStdString())) mixer_.eqProfiles[name.toStdString()] = e;
+  } else if (key == "busprofile") {
+    const int busId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
+    if (busId > 0 && name.isNotEmpty()) mixer_.busProfile[busId] = name.toStdString();
   } else if (key == "buscorr") {
     auto rest = val.trim();
     const int busId = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();

@@ -7,12 +7,12 @@
 //   Filter 3: ON HS 12dB Fc 8000 Hz Gain 2 dB
 //   Filter 4: ON PK Fc 1000 Hz Gain 2 dB BW Oct 1.0
 //
-// Read into an output's EQ: the preamp its gain, a low shelf its first band,
-// a high shelf its last, the peaks the eight between, in the file's order.
-// What the EQ cannot hold (more filters than its bands, low-pass, high-pass,
-// notch, unknown lines) is named in `skipped`; an OFF filter keeps its
-// frequency and width at 0 dB, and is named too. Written back out in the same
-// format, for a second program or a backup.
+// Read into an output's EQ: the preamp its gain, each filter a band of its
+// own type in the file's order, up to the EQ's 32 (#1439). What the EQ cannot
+// hold (filters past the 32nd, other filter types, unknown lines) is named in
+// `skipped`; an OFF peak or shelf keeps its frequency and width at 0 dB, and
+// is named too. Written back out in the same format, for a second program or
+// a backup.
 //
 // Every filter is the RBJ cookbook's, as Equalizer APO's: a shelf's Q is
 // turned into the EQ's slope exactly, up to the steepest shelf without a
@@ -34,7 +34,7 @@
 namespace mp {
 
 struct EqTextFilter {
-  enum Type { Peak, LowShelf, HighShelf, Other };
+  enum Type { Peak, LowShelf, HighShelf, LowPass, HighPass, Notch, Other };
   Type type = Peak;
   std::string typeName;  // as written: "PK", "LSC", ...
   bool on = true;
@@ -125,6 +125,9 @@ struct EqText {
       if (t == "PK" || t == "PEQ" || t == "MODAL") f.type = EqTextFilter::Peak;
       else if (t == "LS" || t == "LSC" || t == "LSQ") f.type = EqTextFilter::LowShelf;
       else if (t == "HS" || t == "HSC" || t == "HSQ") f.type = EqTextFilter::HighShelf;
+      else if (t == "LP" || t == "LPQ") f.type = EqTextFilter::LowPass;
+      else if (t == "HP" || t == "HPQ") f.type = EqTextFilter::HighPass;
+      else if (t == "NO") f.type = EqTextFilter::Notch;
       else f.type = EqTextFilter::Other;
       bool hasHz = false;
       for (; k < tok.size(); ++k) {
@@ -157,38 +160,57 @@ struct EqText {
     return out;
   }
 
-  // Into `eq`, which keeps nothing of what it held. Lines not taken are
-  // added to `skipped`.
+  // An EQ of the file's filters. Lines not taken are added to `skipped`.
   VoicingEqSettings toEq(std::vector<std::string>& skipped) const {
     VoicingEqSettings eq;
     eq.on = true;
     const double m = VoicingEqSettings::kMaxDb;
     const auto clampDb = [&](double v, const std::string& line) {
-      if (v > m || v < -m) skipped.push_back(line + " (gain limited to +-12 dB)");
+      if (v > m || v < -m) skipped.push_back(line + " (gain limited to +-" + std::to_string(static_cast<int>(m)) + " dB)");
       return std::clamp(v, -m, m);
     };
     eq.gainDb = clampDb(preampDb, "Preamp");
-    const auto place = [&](size_t band, const EqTextFilter& f, double q) {
-      eq.hz[band] = std::clamp(f.hz, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz);
-      eq.q[band] = std::clamp(q, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ);
-      eq.bandsDb[band] = f.on ? clampDb(f.db, f.line) : 0.0;
-      if (!f.on) skipped.push_back(f.line + " (off: kept at 0 dB)");
-    };
-    constexpr size_t kLast = VoicingEqSettings::kBands - 1;
-    bool low = false, high = false;
-    size_t peak = 1;
+    int n = 0;
     for (const auto& f : filters) {
-      if (f.type == EqTextFilter::LowShelf && !low) {
-        place(0, f, f.shelfSlope() * VoicingEqSettings::kDefaultQ);
-        low = true;
-      } else if (f.type == EqTextFilter::HighShelf && !high) {
-        place(kLast, f, f.shelfSlope() * VoicingEqSettings::kDefaultQ);
-        high = true;
-      } else if (f.type == EqTextFilter::Peak && peak < kLast) {
-        place(peak++, f, f.peakQ());
-      } else {
-        skipped.push_back(f.line + " (more filters than the EQ's bands)");
+      const bool gain = f.type == EqTextFilter::Peak || f.type == EqTextFilter::LowShelf ||
+                        f.type == EqTextFilter::HighShelf;
+      if (!f.on && !gain) {
+        skipped.push_back(f.line + " (off)");
+        continue;
       }
+      if (n >= VoicingEqSettings::kMaxBands) {
+        skipped.push_back(f.line + " (more filters than the EQ's 32 bands)");
+        continue;
+      }
+      const auto b = static_cast<size_t>(n++);
+      double q = f.q > 0.0 ? f.q : 1.0 / std::sqrt(2.0);
+      switch (f.type) {
+        case EqTextFilter::LowShelf: eq.type[b] = EqBandType::LowShelf; break;
+        case EqTextFilter::HighShelf: eq.type[b] = EqBandType::HighShelf; break;
+        case EqTextFilter::LowPass: eq.type[b] = EqBandType::LowPass; break;
+        case EqTextFilter::HighPass: eq.type[b] = EqBandType::HighPass; break;
+        case EqTextFilter::Notch:
+          eq.type[b] = EqBandType::Notch;
+          q = f.q > 0.0 ? f.q : 30.0;
+          break;
+        default: eq.type[b] = EqBandType::Peak; break;
+      }
+      if (f.type == EqTextFilter::LowShelf || f.type == EqTextFilter::HighShelf)
+        q = f.shelfSlope() * VoicingEqSettings::kDefaultQ;
+      else if (f.type == EqTextFilter::Peak)
+        q = f.peakQ();
+      eq.hz[b] = std::clamp(f.hz, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz);
+      eq.q[b] = std::clamp(q, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ);
+      eq.bandsDb[b] = gain && f.on ? clampDb(f.db, f.line) : 0.0;
+      if (!f.on) skipped.push_back(f.line + " (off: kept at 0 dB)");
+    }
+    // At least one band; the ones past the list as a band added comes.
+    eq.count = std::max(1, n);
+    for (size_t b = static_cast<size_t>(n); b < static_cast<size_t>(VoicingEqSettings::kMaxBands); ++b) {
+      eq.type[b] = EqBandType::Peak;
+      eq.hz[b] = VoicingEqSettings::kNewBandHz;
+      eq.q[b] = VoicingEqSettings::kDefaultQ;
+      eq.bandsDb[b] = 0.0;
     }
     for (const auto& s : this->skipped) skipped.push_back(s);
     return eq;
@@ -199,20 +221,31 @@ struct EqText {
     std::ostringstream o;
     o.setf(std::ios::fixed);
     o.precision(2);
-    o << "Preamp: " << eq.gainDb << " dB\n";
-    for (int i = 0; i < VoicingEqSettings::kBands; ++i) {
+    o << "Preamp: " << eq.gainDb << " dB
+";
+    for (int i = 0; i < eq.count; ++i) {
       const auto b = static_cast<size_t>(i);
-      const bool shelf = i == 0 || i == VoicingEqSettings::kBands - 1;
+      const EqBandType t = eq.type[b];
       double q = eq.q[b];
-      if (shelf) {
+      const char* name = "PK";
+      switch (t) {
+        case EqBandType::LowShelf: name = "LSC"; break;
+        case EqBandType::HighShelf: name = "HSC"; break;
+        case EqBandType::LowPass: name = "LPQ"; break;
+        case EqBandType::HighPass: name = "HPQ"; break;
+        case EqBandType::Notch: name = "NO"; break;
+        default: break;
+      }
+      if (t == EqBandType::LowShelf || t == EqBandType::HighShelf) {
         // The slope S back to the cookbook's Q at this gain.
         const double A = std::pow(10.0, eq.bandsDb[b] / 40.0);
         const double s = std::min(1.0, eq.q[b] / VoicingEqSettings::kDefaultQ);
         q = 1.0 / std::sqrt((A + 1.0 / A) * (1.0 / s - 1.0) + 2.0);
       }
-      o << "Filter " << i + 1 << ": " << (eq.on ? "ON" : "OFF") << " "
-        << (i == 0 ? "LSC" : shelf ? "HSC" : "PK") << " Fc " << eq.hz[b] << " Hz Gain " << eq.bandsDb[b]
-        << " dB Q " << std::setprecision(3) << q << std::setprecision(2) << "\n";
+      o << "Filter " << i + 1 << ": " << (eq.on ? "ON" : "OFF") << " " << name << " Fc " << eq.hz[b] << " Hz";
+      if (eqTypeHasGain(t)) o << " Gain " << eq.bandsDb[b] << " dB";
+      o << " Q " << std::setprecision(3) << q << std::setprecision(2) << "
+";
     }
     return o.str();
   }

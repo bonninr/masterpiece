@@ -4513,10 +4513,33 @@ public:
     addAndMakeVisible(gainName_);
     styleLabel(gainName_, TRANS("Gain"));
     gainName_.setJustificationType(juce::Justification::centred);
+    // The speaker's profile (#1463): a named EQ, the same on every organ.
+    addAndMakeVisible(profileName_);
+    styleLabel(profileName_, TRANS("Profile"));
+    addAndMakeVisible(profile_);
+    profile_.setTooltip(TRANS("A named EQ for the speaker on this pair, the same on every organ. Each change to the "
+                              "EQ changes the profile, on every pair that follows it."));
+    profile_.onChange = [this] {
+      const int id = profile_.getSelectedId();
+      const auto names = proc_.eqProfileNames();
+      const std::string name =
+          id >= 2 && id - 2 < static_cast<int>(names.size()) ? names[static_cast<size_t>(id - 2)] : std::string();
+      proc_.setBusEqProfile(busId(), name);
+      showValues();
+    };
+    addAndMakeVisible(saveProfile_);
+    saveProfile_.setTooltip(TRANS("Keep this EQ as a profile, by name, for this pair and any other"));
+    saveProfile_.onClick = [this] { nameProfile(); };
+    addAndMakeVisible(deleteProfile_);
+    deleteProfile_.setTooltip(TRANS("Delete the profile; the pairs that follow it keep its EQ as their own"));
+    deleteProfile_.onClick = [this] {
+      proc_.removeEqProfile(proc_.busEqProfile(busId()));
+      showValues();
+    };
     // A correction from a room measurement program (#1433), and back out.
     addAndMakeVisible(import_);
-    import_.setTooltip(TRANS("Read a room correction into this EQ: Equalizer APO text, as Room EQ Wizard and AutoEQ "
-                             "write it"));
+    import_.setTooltip(TRANS("Read a room correction into a profile for this pair: Equalizer APO text, as Room EQ "
+                             "Wizard and AutoEQ write it"));
     import_.onClick = [this] { importText(); };
     addAndMakeVisible(export_);
     export_.setTooltip(TRANS("Write this EQ as Equalizer APO text, for another program or a backup"));
@@ -4557,7 +4580,7 @@ public:
       juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
     };
     showValues();
-    setSize(760, 470 + kRow + kGap);
+    setSize(760, 470 + 2 * (kRow + kGap));
   }
 
   void resized() override {
@@ -4572,6 +4595,14 @@ public:
     export_.setBounds(top.removeFromRight(90).reduced(0, 1));
     top.removeFromRight(kGap);
     import_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    r.removeFromTop(kGap);
+    auto prof = r.removeFromTop(kRow);
+    profileName_.setBounds(prof.removeFromLeft(100));
+    profile_.setBounds(prof.removeFromLeft(200).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
     auto corr = r.removeFromBottom(kRow);
     r.removeFromBottom(kGap);
     corrName_.setBounds(corr.removeFromLeft(120));
@@ -4653,7 +4684,42 @@ private:
   }
   void showValues() {
     show(proc_.busEq(busId()));
+    showProfiles();
     showCorrection();
+  }
+  void showProfiles() {
+    profile_.clear(juce::dontSendNotification);
+    profile_.addItem(TRANS("No profile"), 1);
+    const auto names = proc_.eqProfileNames();
+    const auto own = proc_.busEqProfile(busId());
+    int chosen = 1;
+    for (size_t i = 0; i < names.size(); ++i) {
+      profile_.addItem(juce::String::fromUTF8(names[i].c_str()), static_cast<int>(i) + 2);
+      if (names[i] == own) chosen = static_cast<int>(i) + 2;
+    }
+    profile_.setSelectedId(chosen, juce::dontSendNotification);
+    deleteProfile_.setEnabled(chosen > 1);
+  }
+  void nameProfile() {
+    const auto own = proc_.busEqProfile(busId());
+    prompt_ = std::make_unique<juce::AlertWindow>(TRANS("Save as profile"),
+                                                  TRANS("A name for this EQ, such as the speaker's."),
+                                                  juce::MessageBoxIconType::NoIcon);
+    prompt_->addTextEditor("name",
+                           own.empty() ? outputName(proc_.mixer(), busId()) : juce::String::fromUTF8(own.c_str()),
+                           TRANS("Name"));
+    prompt_->addButton(TRANS("Save"), 1);
+    prompt_->addButton(TRANS("Cancel"), 0);
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    prompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
+      if (self == nullptr) return;
+      if (result == 1 && self->prompt_ != nullptr) {
+        const auto name = self->prompt_->getTextEditorContents("name").trim().toStdString();
+        if (self->proc_.saveEqProfile(name, self->shown())) self->proc_.setBusEqProfile(self->busId(), name);
+        self->showValues();
+      }
+      self->prompt_.reset();
+    }));
   }
   void apply() {
     proc_.setBusEq(busId(), shown());
@@ -4699,16 +4765,17 @@ private:
                             if (self == nullptr || fc.getURLResults().isEmpty()) return;
                             const auto f = pickedFile(fc);
                             self->proc_.rememberDialogFolder("roomcorrection", f);
-                            const auto text = EqText::parse(f.loadFileAsString().toStdString());
-                            if (text.filters.empty()) {
+                            // A profile named after the file, for this pair.
+                            std::vector<std::string> left;
+                            const auto name = f.getFileNameWithoutExtension().toStdString();
+                            if (!self->proc_.importEqProfile(name, f.loadFileAsString().toStdString(), left)) {
                               juce::AlertWindow::showMessageBoxAsync(
                                   juce::MessageBoxIconType::WarningIcon, TRANS("The room correction was not read"),
                                   TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", f.getFileName()));
                               return;
                             }
-                            std::vector<std::string> left;
-                            self->show(text.toEq(left));
-                            self->apply();
+                            self->proc_.setBusEqProfile(self->busId(), name);
+                            self->showValues();
                             if (left.empty()) return;
                             juce::String lines;
                             for (const auto& l : left) lines << juce::String::fromUTF8(l.c_str()) << "\n";
@@ -4746,6 +4813,10 @@ private:
   juce::Slider gain_;
   juce::Rectangle<int> curveArea_;
   juce::TextButton import_{TRANS("Import...")}, export_{TRANS("Export...")};
+  juce::Label profileName_;
+  juce::ComboBox profile_;
+  juce::TextButton saveProfile_{TRANS("Save as profile...")}, deleteProfile_{TRANS("Delete profile")};
+  std::unique_ptr<juce::AlertWindow> prompt_;
   juce::Label corrName_, corrFile_;
   juce::TextButton corrLoad_{TRANS("Load...")}, corrClear_{TRANS("Clear")}, corrHelp_{"?"};
   juce::ToggleButton corrOn_{TRANS("On")};
