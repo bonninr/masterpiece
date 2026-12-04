@@ -595,6 +595,66 @@ public:
 };
 static RealSetMirrorStopsProbe g_realSetMirrorStops;
 
+// The stop list's click (#1438: on Alessandria a stop clicked in the list
+// flashed on and off, and only a second click drew it; stops lit at load
+// sounded nothing). Each playable stop, clicked as the list clicks it, is
+// drawn and stays drawn; a stop shown drawn at load is drawn.
+class RealSetStopListClicksProbe final : public mp::test::Test {
+public:
+  RealSetStopListClicksProbe() : Test("probe.real-set.stop-list-clicks", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto list = r.proc.stopList();
+    int litAtLoad = 0, litSilent = 0;
+    for (const auto& e : list) {
+      const auto it = m.stops.find(e.stopId);
+      const mp::Id sw = it != m.stops.end() ? it->second.controllingSwitchId : 0;
+      const bool shownSw = sw != 0 && r.proc.shownSwitchEngaged(sw);
+      if (r.proc.shownStopEngaged(e.stopId) || shownSw) ++litAtLoad;
+      if (shownSw != r.proc.stopEngaged(e.stopId)) {
+        if (++litSilent <= 8)
+          std::printf("    at load %s: switch %s, stop %s\n", e.name.c_str(), shownSw ? "on" : "off",
+                      r.proc.stopEngaged(e.stopId) ? "drawn" : "not drawn");
+      }
+    }
+    int checked = 0, flashed = 0, locked = 0;
+    for (const auto& e : list) {
+      if (e.control) continue;
+      if (!e.playable || r.proc.stopLocked(e.stopId)) {
+        ++locked;
+        continue;
+      }
+      ++checked;
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+      r.proc.setStopEngaged(e.stopId, true);
+      r.blocks(8);
+      const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
+      bool second = false;
+      if (!drawn || !shown) {
+        r.proc.setStopEngaged(e.stopId, true);
+        r.blocks(8);
+        second = r.proc.stopEngaged(e.stopId);
+        if (++flashed <= 12)
+          std::printf("    %s (%lld): one click leaves it %s, shown %s; a second click %s\n", e.name.c_str(),
+                      static_cast<long long>(e.stopId), drawn ? "drawn" : "not drawn", shown ? "on" : "off",
+                      second ? "draws it" : "does not either");
+      }
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+    }
+    std::printf("  stop-list-clicks: %zu stops, %d lit at load, %d lit but not drawn, %d checked, %d locked, %d wrong\n",
+                list.size(), litAtLoad, litSilent, checked, locked, flashed);
+    MP_CHECK(litSilent == 0, std::to_string(litSilent) + " stops show drawn at load and are not");
+    MP_CHECK(flashed == 0, std::to_string(flashed) + " of " + std::to_string(checked) + " stops do not stay drawn on a click");
+  }
+};
+static RealSetStopListClicksProbe g_realSetStopListClicks;
+
 class RealSetTubaProbe final : public mp::test::Test {
 public:
   RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}
