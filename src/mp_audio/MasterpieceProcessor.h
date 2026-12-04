@@ -4369,6 +4369,10 @@ private:
   juce::AudioBuffer<float> eqScratch_;
   std::unordered_map<Id, int> rankEqIndex_;
   std::vector<Id> rankEqRanks_, rankEqDivisions_;
+  // The pipes with an EQ of their own heard (#1453), each its slot in
+  // RankEq::setPipeEqs. Empty while no pipe has one: a note start looks no
+  // further.
+  std::unordered_map<Id, int> pipeEqSlot_;
   void configureRankEq();
   // The live voicing's EQ to the audio, flat while the voicing or the DSP is
   // switched off. Under the audio lock, or while no block renders.

@@ -3379,6 +3379,103 @@ constexpr int kVoicingFaderW = 72, kVoicingFaderH = 170;
 // A fader per pipe, lowest note on the left, a gap before each C (#1188).
 // The panel reads and writes the values; the desk lays the faders out, marks
 // the pipe chosen and says which one was touched.
+// A pipe's own parametric EQ (#1453): the bands of the pipes the Voicing tab
+// has chosen, the first one's shown, every one of them set. Heard at once on
+// the pipes sounding.
+class PipeEqPanel final : public juce::Component {
+public:
+  PipeEqPanel(MasterpieceProcessor& p, const VoicingTarget& t) : proc_(p) {
+    for (const auto& [rank, pipe] : pipesOf(proc_.organModel(), t)) pipes_.push_back(pipe);
+    addAndMakeVisible(heading_);
+    heading_.setText(pipes_.size() == 1 ? TRANS("Pipe EQ") : TRANS("Pipe EQ") + " (" + juce::String(pipes_.size()) + ")",
+                     juce::dontSendNotification);
+    addAndMakeVisible(on_);
+    on_.setTooltip(TRANS("The pipe's own EQ, on its attack, sustain and release"));
+    on_.onClick = [this] { apply(); };
+    addAndMakeVisible(flat_);
+    flat_.setTooltip(TRANS("Two bands at 0 dB, as the pipe's EQ comes"));
+    flat_.onClick = [this] {
+      auto eq = VoicingSet::pipeEqAsComes();
+      eq.on = on_.getToggleState();
+      strip_.show(eq);
+      apply();
+    };
+    strip_.onEdit = [this] {
+      on_.setToggleState(true, juce::dontSendNotification);
+      apply();
+    };
+    addAndMakeVisible(strip_);
+    const auto eq = pipes_.empty() ? VoicingSet::pipeEqAsComes() : proc_.voicing().live().pipeEq(pipes_.front());
+    on_.setToggleState(eq.on, juce::dontSendNotification);
+    strip_.show(eq);
+    setSize(640, 420);
+  }
+
+  void resized() override {
+    auto r = getLocalBounds().reduced(12);
+    auto top = r.removeFromTop(kRow);
+    heading_.setBounds(top.removeFromLeft(160));
+    on_.setBounds(top.removeFromLeft(70));
+    flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    r.removeFromTop(kGap);
+    curveArea_ = r.removeFromTop(110);
+    r.removeFromTop(kGap);
+    strip_.setBounds(r);
+  }
+
+  // The curve on +-24 dB, 20 Hz to 20 kHz on a log scale; grey while off.
+  void paint(juce::Graphics& g) override {
+    g.fillAll(juce::Colour(0xff15171c));
+    const auto a = curveArea_.toFloat();
+    g.setColour(juce::Colour(0xff1f232b));
+    g.fillRoundedRectangle(a, 4.0f);
+    const auto yOf = [&](double db) {
+      return a.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, (db + 24.0) / 48.0)) * a.getHeight();
+    };
+    g.setColour(juce::Colour(0xff3a4150));
+    g.drawHorizontalLine(juce::roundToInt(yOf(0.0)), a.getX(), a.getRight());
+    VoicingEqSettings eq = shown();
+    const bool on = eq.on;
+    eq.on = true;
+    const int columns = juce::jmax(2, juce::roundToInt(a.getWidth()));
+    juce::Path curve;
+    for (int c = 0; c < columns; ++c) {
+      const double hz = 20.0 * std::pow(1000.0, static_cast<double>(c) / (columns - 1));
+      const float x = a.getX() + a.getWidth() * static_cast<float>(c) / (columns - 1);
+      const float y = yOf(VoicingEq::responseDb(eq, hz));
+      if (c == 0) curve.startNewSubPath(x, y);
+      else curve.lineTo(x, y);
+    }
+    g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+    g.strokePath(curve, juce::PathStrokeType(1.5f));
+  }
+
+private:
+  VoicingEqSettings shown() const {
+    VoicingEqSettings eq;
+    strip_.read(eq);
+    eq.on = on_.getToggleState();
+    return eq;
+  }
+  void apply() {
+    const auto eq = shown();
+    {
+      const MasterpieceProcessor::AudioLock audio(proc_);
+      for (const Id pipe : pipes_) proc_.voicing().live().setPipeEq(pipe, eq);
+    }
+    proc_.applyVoicingEq();
+    repaint(curveArea_);
+  }
+
+  MasterpieceProcessor& proc_;
+  std::vector<Id> pipes_;
+  juce::Label heading_;
+  juce::ToggleButton on_{TRANS("On")};
+  juce::TextButton flat_{TRANS("Flat")};
+  EqBandStrip strip_{fader::evenTicks(-VoicingEqSettings::kMaxDb, VoicingEqSettings::kMaxDb), fader::kChannel};
+  juce::Rectangle<int> curveArea_;
+};
+
 class VoicingPipeDesk final : public juce::Component, public juce::SettableTooltipClient {
 public:
   // kNameH matches the value box under the rank's fader beside the desk.
@@ -3724,6 +3821,14 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   deskField_.addItem(TRANS("Brightness"), 3);
   deskField_.addItem(TRANS("Bass"), 4);
   deskField_.setSelectedId(1, juce::dontSendNotification);
+  addAndMakeVisible(pipeEq_);
+  pipeEq_.setTooltip(TRANS("A parametric EQ of the chosen pipe's own"));
+  pipeEq_.onClick = [this] {
+    VoicingTarget t = target();
+    if (t.ranks.empty()) return;
+    if (t.scope == VoicingScope::Rank) t.scope = VoicingScope::Pipe, t.note = static_cast<int>(note_.getValue());
+    juce::CallOutBox::launchAsynchronously(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds(), nullptr);
+  };
   deskField_.onChange = [this] {
     setDeskRange();
     refreshDesk();
@@ -4285,6 +4390,8 @@ void VoicingPanel::resized() {
   pipesLabel_.setBounds(row.removeFromLeft(220));
   deskFieldLabel_.setBounds(row.removeFromLeft(56));
   deskField_.setBounds(row.removeFromLeft(120).reduced(0, 1));
+  row.removeFromLeft(kGap);
+  pipeEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   status_.setBounds(r.removeFromBottom(kRow));
   auto pipes = r.removeFromTop(std::min(r.getHeight(), 190));
   // The rank's track and the pipes' tracks level with each other: the

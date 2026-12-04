@@ -16,6 +16,7 @@
 #pragma once
 #include <set>
 #include "../mp_core/OrganModel.h"
+#include "VoicingEq.h"
 
 #include <algorithm>
 #include <cmath>
@@ -74,12 +75,48 @@ class VoicingSet {
 
   // Cheap enough to ask per note-on, which is the point: an organ nobody has
   // voiced must not pay two hash lookups for every pipe of every chord.
-  bool empty() const { return ranks_.empty() && pipes_.empty(); }
+  bool empty() const { return ranks_.empty() && pipes_.empty() && pipeEqs_.empty(); }
+
+  // A pipe's own parametric EQ (#1453): two bands as it comes, more as the
+  // organ EQ has (#1439). Kept while it is on or shaped; an EQ off and flat
+  // is not kept.
+  static VoicingEqSettings pipeEqAsComes() {
+    VoicingEqSettings eq;
+    eq.count = 2;
+    for (size_t i = 0; i < eq.bandsDb.size(); ++i) {
+      eq.type[i] = EqBandType::Peak;
+      eq.hz[i] = VoicingEqSettings::kNewBandHz;
+      eq.q[i] = VoicingEqSettings::kDefaultQ;
+      eq.bandsDb[i] = 0.0;
+    }
+    eq.hz[0] = 500.0;
+    eq.hz[1] = 2000.0;
+    return eq;
+  }
+  void setPipeEq(Id pipeId, const VoicingEqSettings& eq) {
+    if (pipeId == 0) return;
+    if (!eq.on && eq.flat()) pipeEqs_.erase(pipeId);
+    else pipeEqs_[pipeId] = eq;
+  }
+  VoicingEqSettings pipeEq(Id pipeId) const {
+    const auto it = pipeEqs_.find(pipeId);
+    return it == pipeEqs_.end() ? pipeEqAsComes() : it->second;
+  }
+  // Heard: on, and some band doing something.
+  static bool pipeEqHeard(const VoicingEqSettings& eq) { return eq.on && !eq.flat(); }
+  const std::unordered_map<Id, VoicingEqSettings>& pipeEqs() const { return pipeEqs_; }
+  std::vector<Id> pipeEqIds() const {
+    std::vector<Id> out;
+    for (const auto& [id, eq] : pipeEqs_) out.push_back(id);
+    std::sort(out.begin(), out.end());
+    return out;
+  }
 
   void clear() {
     ranks_.clear();
     pipes_.clear();
     divisions_.clear();
+    pipeEqs_.clear();
   }
 
   const std::unordered_map<Id, PipeVoicing>& ranks() const { return ranks_; }
@@ -116,6 +153,7 @@ class VoicingSet {
   Map ranks_;
   Map pipes_;
   Map divisions_;
+  std::unordered_map<Id, VoicingEqSettings> pipeEqs_;
 };
 
 // The adjustments a pipe of its own has, as the desk of every pipe of a rank

@@ -651,6 +651,7 @@ private:
   // between octaves. A click on a pipe's fader chooses that pipe above.
   juce::Label pipesLabel_, deskFieldLabel_;
   juce::ComboBox deskField_;  // level or tuning
+  juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   std::unique_ptr<VoicingPipeDesk> desk_;

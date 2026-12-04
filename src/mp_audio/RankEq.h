@@ -23,10 +23,15 @@
 // before. A group whose EQ is taken away stays until the last of its pipes
 // has stopped, and then goes.
 //
+// A pipe with a parametric EQ of its own (#1453) plays into a group of its
+// own the same way: its rank's shelves and pan, then the pipe's bands. While
+// no pipe has one, nothing of it runs.
+//
 // JUCE-free: the tests drive it without audio.
 #pragma once
 
 #include "OutputLimits.h"
+#include "VoicingEq.h"
 
 #include <algorithm>
 #include <array>
@@ -50,7 +55,7 @@ struct ShelfEq {
 
 class RankEq {
 public:
-  static constexpr int kMaxGroups = 16;    // buses at once
+  static constexpr int kMaxGroups = 32;    // buses at once: EQ'd ranks and sounding EQ'd pipes
   static constexpr int kMaxPairs = kMaxOutputs;  // mixer outputs, each its own filter memory
   static constexpr int kMaxChannels = 8;   // channels of a bus filtered
   static constexpr double kBassHz = 200.0;
@@ -105,13 +110,25 @@ public:
     }
     // Groups that exist follow their owner's EQ now, so a held note hears it.
     for (auto& g : groups_)
-      if (g.used) design(g, paramsOf(g.owner));
+      if (g.used) {
+        if (g.pipe >= 0) designPipe(g);
+        else design(g, paramsOf(g.owner));
+      }
   }
 
   ShelfEq rank(int i) const { return i >= 0 && i < rankCount() ? ranks_[static_cast<size_t>(i)] : ShelfEq{}; }
   ShelfEq division(int i) const {
     return i >= 0 && i < divisionCount() ? divisions_[static_cast<size_t>(i)] : ShelfEq{};
   }
+
+  // Every pipe's own EQ, by a slot the caller keeps for each pipe; groups that
+  // exist follow at once. Only while no block is rendered.
+  void setPipeEqs(std::vector<VoicingEqSettings> pipes) {
+    pipeEqs_ = std::move(pipes);
+    for (auto& g : groups_)
+      if (g.used && g.pipe >= 0) designPipe(g);
+  }
+  int pipeEqCount() const { return static_cast<int>(pipeEqs_.size()); }
 
   // Whether any rank has an EQ: only then does a starting note need busFor().
   bool wanted() const { return wanted_; }
@@ -124,14 +141,18 @@ public:
 
   // Audio thread, as a note starts: the bus a pipe of this rank plays into,
   // given the enclosure bus it would otherwise play into.
-  int busFor(int rank, int parentBus) {
-    if (rank < 0 || rank >= rankCount()) return parentBus;
-    const int owner = ownerOfRank_[static_cast<size_t>(rank)];
-    if (owner < 0) return parentBus;
+  // `pipe` the pipe's slot in setPipeEqs(), or -1: a pipe with an EQ heard
+  // plays into a group of its own, with its rank's shelves too.
+  int busFor(int rank, int parentBus, int pipe = -1) {
+    if (rank >= rankCount()) rank = -1;
+    if (pipe >= 0 && !pipeWanted(pipe)) pipe = -1;
+    const int owner = pipe >= 0 ? -1 : rank < 0 ? -1 : ownerOfRank_[static_cast<size_t>(rank)];
+    if (owner < 0 && pipe < 0) return parentBus;
     int free = -1;
     for (int i = 0; i < kMaxGroups; ++i) {
       const Group& g = groups_[static_cast<size_t>(i)];
-      if (g.used && g.owner == owner && g.parent == parentBus) return baseBuses_ + i;
+      if (g.used && g.parent == parentBus && (pipe >= 0 ? g.pipe == pipe : g.pipe < 0 && g.owner == owner))
+        return baseBuses_ + i;
       if (!g.used && free < 0) free = i;
     }
     if (free < 0) return parentBus;  // every bus taken: this pipe plays without its EQ
@@ -144,7 +165,10 @@ public:
     g.used = true;
     g.owner = owner;
     g.parent = parentBus;
-    design(g, paramsOf(owner));
+    g.pipe = pipe;
+    g.rank = rank;
+    if (pipe >= 0) designPipe(g);
+    else design(g, paramsOf(owner));
     highWater_ = std::max(highWater_, free + 1);
     return baseBuses_ + free;
   }
@@ -157,7 +181,8 @@ public:
     if (highWater_ == 0) return;
     for (int i = 0; i < highWater_; ++i) {
       Group& g = groups_[static_cast<size_t>(i)];
-      if (g.used && !ownerWanted(g.owner) && voicesOn(baseBuses_ + i) == 0) g.used = false;
+      const bool wanted = g.pipe >= 0 ? pipeWanted(g.pipe) : ownerWanted(g.owner);
+      if (g.used && !wanted && voicesOn(baseBuses_ + i) == 0) g.used = false;
     }
     while (highWater_ > 0 && !groups_[static_cast<size_t>(highWater_ - 1)].used) --highWater_;
   }
@@ -172,10 +197,10 @@ public:
     if (g.state.size() < stateSize()) return;
     for (int c = 0; c < channels; ++c) {
       float* x = planes[c];
-      for (int s = 0; s < 2; ++s) {
+      for (int s = 0; s < g.filters; ++s) {
         const Biquad& f = g.filter[static_cast<size_t>(s)];
         if (f.unity) continue;
-        float* z = g.state[(static_cast<size_t>(pair) * kMaxChannels + static_cast<size_t>(c)) * 2 + static_cast<size_t>(s)].data();
+        float* z = g.state[(static_cast<size_t>(pair) * kMaxChannels + static_cast<size_t>(c)) * kFilters + static_cast<size_t>(s)].data();
         float z1 = z[0], z2 = z[1];
         for (int i = 0; i < numFrames; ++i) {
           const float in = x[i];
@@ -215,12 +240,17 @@ private:
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     bool unity = true;
   };
+  // A group's filters: the two shelves, then a pipe's bands.
+  static constexpr size_t kFilters = 2 + VoicingEqSettings::kMaxBands;
   struct Group {
     bool used = false;
-    int owner = -1;   // a rank's index, or rankCount() + a division's
+    int owner = -1;   // a rank's index, or rankCount() + a division's; -1 for a pipe's
+    int pipe = -1;    // a pipe's slot, for a pipe's own EQ
+    int rank = -1;    // that pipe's rank
     int parent = 0;   // the enclosure bus it adds into
     bool bypass = true;
-    std::array<Biquad, 2> filter{};
+    int filters = 2;  // in use, from the first
+    std::array<Biquad, kFilters> filter{};
     float pan = 0.0f, width = 1.0f;
     float gainLeft = 1.0f, gainRight = 1.0f;
     // Transposed direct form II memory, [pair][channel][filter] each two
@@ -268,8 +298,38 @@ private:
     return d < divisionCount() ? divisions_[static_cast<size_t>(d)] : e;
   }
 
+  bool pipeWanted(int pipe) const {
+    return pipe >= 0 && pipe < pipeEqCount() && pipeEqs_[static_cast<size_t>(pipe)].on &&
+           !pipeEqs_[static_cast<size_t>(pipe)].flat();
+  }
+  // A pipe's group: its rank's shelves, pan and width, then its own bands; a
+  // band at 0 dB is passed over.
+  void designPipe(Group& g) const {
+    design(g, g.rank >= 0 ? paramsOf(ownerOfRank_[static_cast<size_t>(g.rank)]) : ShelfEq{});
+    g.filters = 2;
+    if (g.pipe < 0 || g.pipe >= pipeEqCount()) return;
+    const VoicingEqSettings& eq = pipeEqs_[static_cast<size_t>(g.pipe)];
+    if (eq.on) {
+      const auto c = VoicingEq::designAll(eq, sampleRate_);
+      for (int b = 0; b < c.count; ++b) {
+        Biquad& f = g.filter[static_cast<size_t>(g.filters++)];
+        f = Biquad{};
+        if (!c.active[static_cast<size_t>(b)]) continue;
+        const auto& q = c.bands[static_cast<size_t>(b)];
+        f = {static_cast<float>(q.b0), static_cast<float>(q.b1), static_cast<float>(q.b2), static_cast<float>(q.a1),
+             static_cast<float>(q.a2), false};
+        g.bypass = false;
+      }
+      // The EQ's own gain, as a band that only scales.
+      if (c.gain != 1.0f) {
+        g.filter[static_cast<size_t>(g.filters++)] = {c.gain, 0.0f, 0.0f, 0.0f, 0.0f, false};
+        g.bypass = false;
+      }
+    }
+  }
   // The two shelves, as the Audio EQ Cookbook gives them, with a slope of 1.
   void design(Group& g, const ShelfEq& e) const {
+    g.filters = 2;
     g.filter[0] = shelf(false, kBassHz, e.bassDb);
     g.filter[1] = shelf(true, kBrightHz, e.brightDb);
     g.pan = e.pan;
@@ -324,7 +384,8 @@ private:
   double sampleRate_ = 48000.0;
   std::array<Group, kMaxGroups> groups_{};
   int pairs_ = 1;
-  size_t stateSize() const { return static_cast<size_t>(pairs_) * kMaxChannels * 2; }
+  size_t stateSize() const { return static_cast<size_t>(pairs_) * kMaxChannels * kFilters; }
+  std::vector<VoicingEqSettings> pipeEqs_;
   int highWater_ = 0;
   bool wanted_ = false;
 };
