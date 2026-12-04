@@ -566,10 +566,16 @@ AbFixturesTest g_abFixtures;
 #ifdef MP_TEST_HAS_AUDIO
 void setNetworkEnv(bool on) {
 #ifdef _WIN32
-  _putenv_s("MP_EVENT_NETWORK", on ? "1" : "");
+  _putenv_s("MP_EVENT_NETWORK", on ? "1" : "0");
 #else
-  if (on) setenv("MP_EVENT_NETWORK", "1", 1);
-  else unsetenv("MP_EVENT_NETWORK");
+  setenv("MP_EVENT_NETWORK", on ? "1" : "0", 1);
+#endif
+}
+void clearNetworkEnv() {
+#ifdef _WIN32
+  _putenv_s("MP_EVENT_NETWORK", "");
+#else
+  unsetenv("MP_EVENT_NETWORK");
 #endif
 }
 
@@ -594,7 +600,7 @@ public:
       proc.prepareToPlay(48000.0, 256);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
       MP_CHECK(proc.networkKind() == (on ? Kind::Event : Kind::Legacy),
-               std::string("the network follows MP_EVENT_NETWORK=") + (on ? "1" : "unset"));
+               std::string("the network follows MP_EVENT_NETWORK=") + (on ? "1" : "0"));
       proc.setSwitchEngaged(1368, false);
       MP_CHECK(!proc.switchEngaged(1368), "a switch moves through it");
       proc.setSwitchEngaged(5060, true);
@@ -602,7 +608,20 @@ public:
       proc.setSwitchEngaged(5060, false);
       settings.deleteFile();
     }
-    setNetworkEnv(false);
+    // Neither: the setting decides, and the event network is its default.
+    clearNetworkEnv();
+    {
+      mp::MasterpieceProcessor proc;
+      proc.setRateAndBufferSizeDetails(48000.0, 256);
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with no variable set");
+      MP_CHECK(proc.networkKind() == Kind::Event, "the event network by default");
+      proc.setUseEventNetwork(false);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "and loads again");
+      MP_CHECK(proc.networkKind() == Kind::Legacy, "Classic when chosen");
+      proc.setUseEventNetwork(true);
+      proc.settingsFileFor(odf).deleteFile();
+    }
     root.deleteRecursively();
   }
 };

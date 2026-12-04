@@ -1204,7 +1204,7 @@ public:
   }
   // Whether organs play through the event network (Hauptwerk's object model,
   // event-driven: EventNetwork) instead of the legacy one. Off by default;
-  // read at the next load. MP_EVENT_NETWORK=1 turns it on for one run
+  // read at the next load. MP_EVENT_NETWORK=1 or 0 chooses it for one run
   // without saving it. The program's, for every organ.
   bool useEventNetwork() const { return useEventNetwork_.load(std::memory_order_relaxed); }
   void setUseEventNetwork(bool on) {
@@ -3918,7 +3918,8 @@ private:
   std::atomic<int> playerVoiceLimit_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
-  std::atomic<bool> useEventNetwork_{false};
+  // The event network by default (2026-12-04); Classic in Settings > Performance.
+  std::atomic<bool> useEventNetwork_{true};
   std::optional<OrganNetwork::Kind> networkOverride_;
   bool leaveBassAndMelody_ = false;
   bool pistonsStayLit_ = false;

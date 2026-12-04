@@ -739,6 +739,18 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                "once, release tails first, so the sound does not break up. The limit goes back up "
                                "as the computer catches up. The status bar shows it while it is lowered."));
   autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
+
+  addAndMakeVisible(organModelLabel_);
+  styleLabel(organModelLabel_, TRANS("Organ model"));
+  addAndMakeVisible(organModel_);
+  organModel_.addItem(TRANS("Event-driven (default)"), 1);
+  organModel_.addItem(TRANS("Classic"), 2);
+  organModel_.setSelectedId(proc_.useEventNetwork() ? 1 : 2, juce::dontSendNotification);
+  organModel_.setTooltip(TRANS("How the program follows the organ's wiring: stops, couplers, pistons, swells "
+                               "and switches. Event-driven follows each change as the organ's definition "
+                               "describes it; Classic is the model of earlier versions. Takes effect when an "
+                               "organ is next loaded."));
+  organModel_.onChange = [this] { proc_.setUseEventNetwork(organModel_.getSelectedId() == 1); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -1348,7 +1360,8 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
+                         &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1498,6 +1511,8 @@ void EnginePanel::resized() {
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
+  if (memLimit_.isVisible()) r.removeFromTop(4);
+  pair(organModelLabel_, organModel_, 300);
 
   // General: the display mode, start, folders and the cache, for every organ.
   pair(displayModeLabel_, displayMode_, 300);
@@ -6909,11 +6924,6 @@ LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
                             "when it is newer. Nothing about you is sent."));
   updates_.onClick = [this] { proc_.setUpdateCheckEnabled(updates_.getToggleState()); };
   addAndMakeVisible(updates_);
-  network_.setToggleState(proc_.useEventNetwork(), juce::dontSendNotification);
-  network_.setTooltip(TRANS("A new model of the organ's wiring, to compare with the one in use. Takes effect "
-                            "when an organ is next loaded."));
-  network_.onClick = [this] { proc_.setUseEventNetwork(network_.getToggleState()); };
-  addAndMakeVisible(network_);
 }
 
 void LogPanel::resized() {
@@ -6931,7 +6941,6 @@ void LogPanel::resized() {
   midi_.setBounds(r.removeFromTop(28));
   releases_.setBounds(r.removeFromTop(28));
   updates_.setBounds(r.removeFromTop(28));
-  network_.setBounds(r.removeFromTop(28));
   r.removeFromTop(8);
   report_.setBounds(r);
 }

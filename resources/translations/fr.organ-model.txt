@@ -1,0 +1,4 @@
+"Organ model" = "Modèle de l'orgue"
+"Event-driven (default)" = "Par événements (par défaut)"
+"Classic" = "Classique"
+"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Event-driven follows each change as the organ's definition describes it; Classic is the model of earlier versions. Takes effect when an organ is next loaded." = "Comment le programme suit le câblage de l'orgue : jeux, accouplements, combinaisons, boîtes expressives et commutateurs. Par événements suit chaque changement tel que la définition de l'orgue le décrit ; Classique est le modèle des versions précédentes. Prend effet au prochain chargement d'un orgue."

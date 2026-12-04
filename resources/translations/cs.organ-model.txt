@@ -1,0 +1,4 @@
+"Organ model" = "Model varhan"
+"Event-driven (default)" = "Událostní (výchozí)"
+"Classic" = "Klasický"
+"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Event-driven follows each change as the organ's definition describes it; Classic is the model of earlier versions. Takes effect when an organ is next loaded." = "Jak program sleduje zapojení varhan: rejstříky, spojky, kombinace, žaluzie a přepínače. Událostní sleduje každou změnu tak, jak ji popisuje definice varhan; Klasický je model dřívějších verzí. Platí od příštího načtení varhan."

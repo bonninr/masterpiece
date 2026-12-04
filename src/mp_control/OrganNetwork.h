@@ -191,8 +191,9 @@ protected:
 };
 
 std::unique_ptr<OrganNetwork> makeOrganNetwork(OrganNetwork::Kind kind);
-// MP_EVENT_NETWORK=1 in the environment: for tests and the command line.
-bool eventNetworkFromEnvironment();
+// MP_EVENT_NETWORK in the environment, for tests and the command line: 1 the
+// event network, 0 the classic one, -1 when it is not set (the setting decides).
+int networkFromEnvironment();
 const char* organNetworkName(OrganNetwork::Kind kind);
 
 } // namespace mp

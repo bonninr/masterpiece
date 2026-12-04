@@ -276,6 +276,9 @@ private:
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
   // The limit lowered while the computer falls behind (#1388).
   juce::ToggleButton autoVoices_{TRANS("Automatic limit")};
+  // How the organ's wiring is followed: the event network or the classic one.
+  juce::Label organModelLabel_;
+  juce::ComboBox organModel_;
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
   // This organ's own sample cache choice (#1033).
   juce::Label organCacheLabel_;
@@ -856,7 +859,6 @@ private:
   juce::ToggleButton midi_{TRANS("Log every MIDI message and what became of it")};
   juce::ToggleButton releases_{TRANS("Log every key release: the release played, its length and start")};
   juce::ToggleButton updates_{TRANS("Check for updates daily")};
-  juce::ToggleButton network_{TRANS("Play organs through the event network (test)")};
 };
 
 // The control API and the web console it serves (src/mp_api): on or off, the
