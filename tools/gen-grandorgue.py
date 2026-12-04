@@ -180,7 +180,7 @@ def label(n):
     save(img, w, h, 'label%02d' % n)
 
 
-# ---- swell shoes: frame 0 closed, the last one fully open ------------------
+# ---- swell shoes: frame 0 closed (full length), the last open (flat) -------
 SHOE_STYLES = {'A': ((58, 36, 22), (30, 20, 14)), 'B': ((24, 22, 20), (60, 56, 50)),
                'C': ((150, 118, 60), (90, 70, 36)), 'D': ((110, 70, 40), (50, 32, 20))}
 
@@ -190,10 +190,10 @@ def shoe(style, frame, frames):
     img, d = canvas(w, h)
     top, edge = SHOE_STYLES[style]
     s = SS
-    t = frame / max(1, frames - 1)          # 0 closed (toe down) .. 1 open (heel down)
-    # The shoe seen from the player: its visible length shrinks and its shade
-    # changes as it tilts from toe-down to heel-down.
-    span = (0.30 + 0.62 * t) * h * s
+    t = frame / max(1, frames - 1)          # 0 closed (toe raised) .. 1 open (toe down)
+    # The shoe seen from the player: closed, its toe raised, it stands at its
+    # full length; opening, it tips forward and foreshortens to almost flat.
+    span = (0.92 - 0.62 * t) * h * s
     cy = h * s * 0.5
     y0, y1 = cy - span / 2, cy + span / 2
     x0, x1 = 5 * s, (w - 5) * s
