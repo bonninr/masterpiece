@@ -503,6 +503,11 @@ if(TARGET mp_audio AND NOT MP_MOBILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app
   add_subdirectory(apps/mp-render)
 endif()
 
+if(MP_BUILD_PLUGHOST AND TARGET juce::juce_audio_processors
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/plughost")
+  add_subdirectory(tools/plughost)
+endif()
+
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   include(CTest)
   enable_testing()
