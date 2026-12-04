@@ -387,7 +387,7 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   // inverting 7/4 wire holding its destination on).
   // The defaults are the starting state, not moves: no wire sees an edge.
   for (size_t i = 0; i < n; ++i) {
-    if (!model.switches.at(ids[i]).defaultEngaged) continue;
+    if (const auto sw = model.switches.find(ids[i]); sw == model.switches.end() || !sw->second.defaultEngaged) continue;
     on_[i] = 1;
     engagedSet_.insert(ids[i]);
     const auto s = static_cast<int32_t>(i);
