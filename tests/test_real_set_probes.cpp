@@ -320,6 +320,13 @@ public:
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
                 plain.out.size());
+    // The plain render to a file, raw floats, for a bit-for-bit check of an
+    // engine change against the build before it.
+    if (const char* dump = std::getenv("MP_PROBE_DUMP"); dump != nullptr && *dump != 0)
+      if (std::FILE* f = std::fopen(dump, "wb")) {
+        std::fwrite(plain.out.data(), sizeof(float), plain.out.size(), f);
+        std::fclose(f);
+      }
     // Plain at other widths: 16 bits reads two bytes a sample, floats four.
     // How the cost follows the width says how much of it is memory.
     if (std::getenv("MP_PROBE_STORAGES") != nullptr) {
