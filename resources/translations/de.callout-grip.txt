@@ -1,1 +1,0 @@
-"Drag to make this bigger" = "Ziehen, um dies zu vergrößern"

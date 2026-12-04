@@ -16,7 +16,6 @@ public:
   explicit CalloutGrip(juce::Component& panel) : panel_(panel), corner_(&panel, &limits_) {
     panel.addAndMakeVisible(corner_);
     corner_.setAlwaysOnTop(true);
-    corner_.setTooltip(TRANS("Drag to make this bigger"));
   }
 
   // The size the content asks for; the player's extra stays on top of it.
