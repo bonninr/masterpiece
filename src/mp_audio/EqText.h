@@ -221,8 +221,7 @@ struct EqText {
     std::ostringstream o;
     o.setf(std::ios::fixed);
     o.precision(2);
-    o << "Preamp: " << eq.gainDb << " dB
-";
+    o << "Preamp: " << eq.gainDb << " dB\n";
     for (int i = 0; i < eq.count; ++i) {
       const auto b = static_cast<size_t>(i);
       const EqBandType t = eq.type[b];
@@ -244,8 +243,7 @@ struct EqText {
       }
       o << "Filter " << i + 1 << ": " << (eq.on ? "ON" : "OFF") << " " << name << " Fc " << eq.hz[b] << " Hz";
       if (eqTypeHasGain(t)) o << " Gain " << eq.bandsDb[b] << " dB";
-      o << " Q " << std::setprecision(3) << q << std::setprecision(2) << "
-";
+      o << " Q " << std::setprecision(3) << q << std::setprecision(2) << "\n";
     }
     return o.str();
   }
