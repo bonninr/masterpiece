@@ -102,6 +102,13 @@ void showInPlace(juce::TopLevelWindow& window);
 // the window is hidden (#140: on top the first time, not after reopening, and
 // a window remade on every change of focus caught clicks where it had been).
 void showFloating(juce::DocumentWindow& window, bool show, bool onTop);
+// macOS: the system's full screen and View > Full screen are one (#1429).
+// Whether the console takes the system's state `now`: the same at the check
+// before, so not a window on its way in or out, different from the
+// console's, and no change the program asked for still settling.
+inline bool followsSystemFullScreen(bool now, bool before, bool console, bool settling) {
+  return !settling && now == before && now != console;
+}
 
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
