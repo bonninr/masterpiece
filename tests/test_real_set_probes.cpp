@@ -550,7 +550,7 @@ public:
     for (const auto& [sid, stop] : m.stops)
       if (stop.controllingSwitchId != 0) stopSwitches.insert(stop.controllingSwitchId);
     const std::string tag = "__mirror of ";
-    int checked = 0, failed = 0;
+    int checked = 0, failed = 0, mirrors = 0;
     auto click = [&](mp::Id id) {
       if (const auto* why = r.proc.unavailableFor(id); why != nullptr && why->noPipes && !r.proc.shownSwitchEngaged(id))
         return false;
@@ -561,7 +561,10 @@ public:
     for (const auto& [mid, sw] : m.switches) {
       if (sw.name.rfind(tag, 0) != 0) continue;
       const mp::Id orig = std::atoll(sw.name.c_str() + tag.size());
-      if (stopSwitches.count(orig) == 0) continue;
+      ++mirrors;
+      // Every latching switch drawn twice: a stop's knob, a coupler's, a
+      // tremulant's. Pistons spring back and are not compared.
+      if (m.switches.count(orig) == 0 || !m.switches.at(orig).latching || !sw.latching) continue;
       ++checked;
       const auto name = m.switches.count(orig) ? m.switches.at(orig).name : std::to_string(orig);
       r.proc.setSwitchEngaged(orig, false);
@@ -585,7 +588,8 @@ public:
                                       static_cast<long long>(mid), bad.c_str());
       }
     }
-    std::printf("  mirror-stops: %d mirrored stops, %d wrong\n", checked, failed);
+    std::printf("  mirror-stops: %d mirrors, %d latching checked, %d wrong, %zu stops\n", mirrors, checked, failed,
+                stopSwitches.size());
     MP_CHECK(failed == 0, std::to_string(failed) + " of " + std::to_string(checked) + " mirrored stops do not follow a click");
   }
 };
