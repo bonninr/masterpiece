@@ -593,7 +593,7 @@ jobs:
       - name: Plugins (macOS)
         if: matrix.mac
         run: |
-          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF -DMP_BUILD_PLUGHOST=ON             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
           cmake --build build/mac-plugins --config Release
           out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
           stage=dist/plugins/Masterpiece-plugins
@@ -604,6 +604,21 @@ jobs:
             cp -R "$out/$b" "$stage/"
           done
           ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      # The Audio Unit is found once installed; auval checks it there too.
+      - name: Plugin host (macOS)
+        if: matrix.mac
+        run: |
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/mac-plugins/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          au=~/Library/Audio/Plug-Ins/Components
+          mkdir -p $au && cp -R "$out/AU/Masterpiece.component" $au/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          $host "$out/VST3/Masterpiece.vst3" --test-sound --buses 2
+          $host $au/Masterpiece.component --test-sound --buses 2
+          if command -v auval > /dev/null; then auval -v aumu Msp1 Mspc; fi
 
       - uses: actions/upload-artifact@v4
         if: matrix.mac
@@ -702,6 +717,7 @@ jobs:
           -DMP_BUILD_STANDALONE=OFF
           -DMP_BUILD_TESTS=OFF
           -DMP_BUILD_VALIDATOR=OFF
+          -DMP_BUILD_PLUGHOST=ON
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
@@ -746,6 +762,17 @@ jobs:
             fi
             find "$stage" -maxdepth 3 | sort
           fi
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      - name: Plugin host
+        shell: bash
+        run: |
+          out=build/${{ matrix.preset }}/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/${{ matrix.preset }}/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          for b in VST3/Masterpiece.vst3 LV2/Masterpiece.lv2; do
+            echo "== $b"; "$host" "$out/$b" --test-sound --buses 2
+          done
 
       - uses: actions/upload-artifact@v4
         if: matrix.mac
