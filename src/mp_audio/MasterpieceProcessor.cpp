@@ -6526,6 +6526,20 @@ void MasterpieceProcessor::updateCoupledKeys() {
       lit[(static_cast<size_t>(kb->second) & 63u) * 2u + static_cast<size_t>(note >> 6)] |= uint64_t{1} << (note & 63);
     }
   }
+  // In event mode the keys held are the network's, not soundingNotes_.
+  if (eventMode())
+    for (const auto& [key, k] : eventKeys_) {
+      expandScratch_.clear();
+      couplers_.expandInto(static_cast<int>(k.first), k.second, 1.0f, engagedSwitches_, keyFlow_, expandScratch_, 0);
+      for (const ExpandedNote& reached : expandScratch_) {
+        if (reached.couplerSwitch == 0) continue;
+        const auto kb = std::find_if(keyboardOfDivision_.begin(), keyboardOfDivision_.end(),
+                                     [&reached](const auto& d) { return d.first == reached.divisionId; });
+        const int note = reached.midiNote;
+        if (kb == keyboardOfDivision_.end() || note < 0 || note > 127) continue;
+        lit[(static_cast<size_t>(kb->second) & 63u) * 2u + static_cast<size_t>(note >> 6)] |= uint64_t{1} << (note & 63);
+      }
+    }
   for (size_t i = 0; i < lit.size(); ++i) keysCoupled_[i].store(lit[i], std::memory_order_relaxed);
 }
 
