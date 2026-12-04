@@ -37,7 +37,7 @@ void bar(juce::Graphics& g, juce::Rectangle<int> row, const juce::String& label,
   g.setColour(kDim);
   g.drawText(label, row.removeFromLeft(130), juce::Justification::centredLeft);
   g.setColour(kText);
-  g.drawText(figure, row.removeFromRight(70), juce::Justification::centredRight);
+  g.drawText(figure, row.removeFromRight(110), juce::Justification::centredRight);
   const auto track = row.reduced(4, 5).toFloat();
   g.setColour(kTrack);
   g.fillRoundedRectangle(track, 2.0f);
