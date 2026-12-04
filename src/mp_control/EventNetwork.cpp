@@ -1,3 +1,4 @@
+#include <iterator>
 #include "EventNetwork.h"
 
 #include <algorithm>
@@ -149,8 +150,29 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   changes_.clear();
   engagedSet_.clear();
 
-  // Switches, by id so that everything built from them has a stable order.
-  const std::vector<Id> ids = sortedIds(model.switches);
+  // Switches, by id so that everything built from them has a stable order:
+  // the declared ones, and those an organ only names (a key, a division's
+  // input, a link's ends, a pallet), which SwitchNetwork moves as any other.
+  std::vector<Id> ids = sortedIds(model.switches);
+  {
+    std::vector<Id> named;
+    for (const auto& kv : model.keyboardKeys) named.push_back(kv.first);
+    for (const DivisionInput& in : model.divisionInputs) named.push_back(in.switchId);
+    for (const SwitchLinkage& l : model.switchLinkages) {
+      named.push_back(l.sourceSwitchId);
+      named.push_back(l.destSwitchId);
+    }
+    for (const auto& kv : model.ranks)
+      for (const auto& pipe : kv.second.pipes) named.push_back(pipe.palletSwitchId);
+    for (const auto& kv : model.stops) named.push_back(kv.second.controllingSwitchId);
+    std::sort(named.begin(), named.end());
+    named.erase(std::unique(named.begin(), named.end()), named.end());
+    std::vector<Id> all;
+    all.reserve(ids.size() + named.size());
+    std::set_union(ids.begin(), ids.end(), named.begin(), named.end(), std::back_inserter(all));
+    all.erase(std::remove(all.begin(), all.end(), Id{0}), all.end());
+    ids = std::move(all);
+  }
   const size_t n = ids.size();
   switchSlot_.clear();
   switchSlot_.reserve(n);
