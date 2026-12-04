@@ -174,7 +174,7 @@ public:
     MP_CHECK(in != nullptr && in->readEntireStreamAsString() == "the report\nUnderruns: 3",
              "the report as given");
     std::unique_ptr<juce::InputStream> second(read.createStreamForEntry(1));
-    MP_CHECK(second != nullptr && second->readEntireStreamAsString() == "a log line\n", "the log as on disk");
+    MP_CHECK(second != nullptr && second->readEntireStreamAsString() == log.loadFileAsString(), "the log as on disk");
     dir.deleteRecursively();
   }
 };
