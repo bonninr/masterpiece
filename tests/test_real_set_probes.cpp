@@ -646,15 +646,13 @@ public:
           return it == m.switches.end() ? std::string("-")
                                          : it->second.name + (it->second.latching ? " latching" : " momentary");
         };
-        std::printf("      switch %lld (%s) %s; player %lld (%s) %s; knob %lld (%s) %s
-", (long long)ctl,
+        std::printf("      switch %lld (%s) %s; player %lld (%s) %s; knob %lld (%s) %s\n", (long long)ctl,
                     nm(ctl).c_str(), r.proc.switchEngaged(ctl) ? "on" : "off", (long long)ps, nm(ps).c_str(),
                     r.proc.switchEngaged(ps) ? "on" : "off", (long long)knob, nm(knob).c_str(),
                     r.proc.switchEngaged(knob) ? "on" : "off");
         for (const auto& l : m.switchLinkages)
           if (l.sourceSwitchId == ctl || l.destSwitchId == ctl || l.sourceSwitchId == ps || l.destSwitchId == ps)
-            std::printf("        link %lld -> %lld (%d/%d, cond %lld) %s -> %s
-", (long long)l.sourceSwitchId,
+            std::printf("        link %lld -> %lld (%d/%d, cond %lld) %s -> %s\n", (long long)l.sourceSwitchId,
                         (long long)l.destSwitchId, l.engageAction, l.disengageAction, (long long)l.conditionSwitchId,
                         nm(l.sourceSwitchId).c_str(), nm(l.destSwitchId).c_str());
       }
