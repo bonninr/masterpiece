@@ -635,6 +635,29 @@ public:
       r.blocks(8);
       const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
       bool second = false;
+      if ((!drawn || !shown) && flashed < 4) {
+        // Which switches the click moved, and where they stand now.
+        const auto st = m.stops.find(e.stopId);
+        const mp::Id ctl = st != m.stops.end() ? st->second.controllingSwitchId : 0;
+        const mp::Id ps = ctl != 0 ? r.proc.playerSwitchFor(ctl) : 0;
+        const mp::Id knob = r.proc.stopKnobFor(e.stopId);
+        auto nm = [&](mp::Id id) {
+          const auto it = m.switches.find(id);
+          return it == m.switches.end() ? std::string("-")
+                                         : it->second.name + (it->second.latching ? " latching" : " momentary");
+        };
+        std::printf("      switch %lld (%s) %s; player %lld (%s) %s; knob %lld (%s) %s
+", (long long)ctl,
+                    nm(ctl).c_str(), r.proc.switchEngaged(ctl) ? "on" : "off", (long long)ps, nm(ps).c_str(),
+                    r.proc.switchEngaged(ps) ? "on" : "off", (long long)knob, nm(knob).c_str(),
+                    r.proc.switchEngaged(knob) ? "on" : "off");
+        for (const auto& l : m.switchLinkages)
+          if (l.sourceSwitchId == ctl || l.destSwitchId == ctl || l.sourceSwitchId == ps || l.destSwitchId == ps)
+            std::printf("        link %lld -> %lld (%d/%d, cond %lld) %s -> %s
+", (long long)l.sourceSwitchId,
+                        (long long)l.destSwitchId, l.engageAction, l.disengageAction, (long long)l.conditionSwitchId,
+                        nm(l.sourceSwitchId).c_str(), nm(l.destSwitchId).c_str());
+      }
       if (!drawn || !shown) {
         r.proc.setStopEngaged(e.stopId, true);
         r.blocks(8);
