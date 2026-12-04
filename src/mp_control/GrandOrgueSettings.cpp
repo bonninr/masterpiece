@@ -226,6 +226,10 @@ GrandOrgueSettings readGrandOrgueSettings(const std::string& text, const OrganMo
   // GrandOrgue's own reader decides (is_cmb_on_file).
   for (const auto& s : sections) {
     if (!s.has("NumberOfStops")) continue;
+    // GrandOrgue writes every setter place, empty or not: the report counts
+    // the ones that hold something.
+    const bool holds = s.yes("IsFull", false) || s.num("NumberOfStops", 0) > 0 || s.num("NumberOfCouplers", 0) > 0 ||
+                       s.num("NumberOfTremulants", 0) > 0 || s.num("NumberOfSwitches", 0) > 0;
     const std::string name = lower(s.name);
     int a = 0, b = 0;
     char tail = 0;
@@ -234,39 +238,46 @@ GrandOrgueSettings readGrandOrgueSettings(const std::string& text, const OrganMo
       // a bank.
       const Id division = r.divisionOfManual(a);
       if (division == 0 || b + 1 > 20) {
-        ++report.divisionalsLeftOut;
+        if (holds) ++report.divisionalsLeftOut;
         continue;
       }
       out.divisionals[{division, b + 1}] = r.divisional(s, a);
-      ++report.divisionals;
+      if (holds) ++report.divisionals;
     } else if (std::sscanf(name.c_str(), "settercrescendo%d_%d%c", &a, &b, &tail) == 2) {
-      ++report.crescendoStages;
+      // Bank a (A to D as 1 to 4), step b: bank A becomes the player's
+      // crescendo (#1221); the other banks have nowhere to go.
+      if (a != 1 || b < 1 || b > 32) {
+        if (holds) ++report.crescendoStages;
+        continue;
+      }
+      out.crescendo[b] = r.general(s);
+      if (holds) ++report.crescendoSteps;
     } else if (std::sscanf(name.c_str(), "settergeneral%d%c", &a, &tail) == 1) {
       if (a < 1 || a > 100) {
-        ++report.generalsLeftOut;
+        if (holds) ++report.generalsLeftOut;
         continue;
       }
       out.generals[a] = r.general(s);
-      ++report.generals;
+      if (holds) ++report.generals;
     } else if (std::sscanf(name.c_str(), "framegeneral%d%c", &a, &tail) == 1) {
       if (a < 1 || a > 999) {
-        ++report.framesLeftOut;
+        if (holds) ++report.framesLeftOut;
         continue;
       }
       out.frames[a] = r.general(s);
-      ++report.frames;
+      if (holds) ++report.frames;
     } else if (std::sscanf(name.c_str(), "general%d%c", &a, &tail) == 1) {
       // The organ's own general, as the player set it.
       const Id piston = r.switchOf(s.name);
       if (piston == 0) continue;
       out.organPistons[piston] = r.general(s);
-      ++report.organPistons;
+      if (holds) ++report.organPistons;
     } else if (std::sscanf(name.c_str(), "divisional%d%c", &a, &tail) == 1) {
       const Id piston = r.switchOf(s.name);
       const int m = r.manualOfDivisional(s.name);
       if (piston == 0 || m < 0) continue;
       out.organPistons[piston] = r.divisional(s, m);
-      ++report.organPistons;
+      if (holds) ++report.organPistons;
     }
   }
 
@@ -339,7 +350,7 @@ GrandOrgueSettings readGrandOrgueSettings(const std::string& text, const OrganMo
                (startsWith(key, "stop") || startsWith(key, "coupler") || startsWith(key, "tremulant") ||
                 startsWith(key, "switch"))) {
       out.drawn[object.id] = s->yes("DefaultToEngaged", false);
-      ++report.drawn;
+      if (out.drawn[object.id]) ++report.drawn;
     }
   }
   if (const Section* m = r.section("Metronome")) {

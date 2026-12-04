@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Masterpiece VERSION 0.9.0 LANGUAGES C CXX)
+project(Masterpiece VERSION 0.10.0 LANGUAGES C CXX)
 
 # A release build linked to the DLL C runtime needs the Visual C++
 # Redistributable installed on the machine it runs on; a plain download of
@@ -122,7 +122,23 @@ if(MP_NATIVE_ARCH)
   endif()
 endif()
 
-set(MP_JUCE_TAG "9.0.1" CACHE STRING "JUCE git tag for FetchContent")
+# A FetchContent pin as a cache variable. A build folder keeps the tag of its
+# first configure, so a cached release older than the default is raised to it:
+# an existing build gets the fixes too. A branch or commit is kept.
+function(mp_pin var default doc)
+  set(doc "${doc} (an older release is raised to the default)")
+  set(${var} "${default}" CACHE STRING "${doc}")
+  string(REGEX REPLACE "^v" "" have "${${var}}")
+  string(REGEX REPLACE "^v" "" want "${default}")
+  if(have MATCHES "^[0-9]+(\\.[0-9]+)*$" AND have VERSION_LESS want)
+    message(STATUS "${var} ${${var}} is older than ${default}: using ${default}")
+    set(${var} "${default}" CACHE STRING "${doc}" FORCE)
+  endif()
+endfunction()
+
+# 9.0.5 hardened the JSON, XML, OSC, ZIP, WAV, AIFF and PNG readers: the
+# control API parses network JSON and takes OSC.
+mp_pin(MP_JUCE_TAG "9.0.6" "JUCE git tag for FetchContent")
 set(MP_JUCE_REPO_URL "https://github.com/juce-framework/JUCE.git" CACHE STRING "JUCE repo URL")
 set(MP_JUCE_SOURCE_DIR "" CACHE PATH "Use local JUCE checkout instead of fetching (empty = fetch)")
 
@@ -146,7 +162,7 @@ endif()
 
 # ---- pugixml (ODF XML parsing in mp_core, ADR-014) ----
 option(MP_FETCH_PUGIXML "Fetch pugixml via FetchContent" ON)
-set(MP_PUGIXML_TAG "v1.16" CACHE STRING "pugixml git tag for FetchContent")
+mp_pin(MP_PUGIXML_TAG "v1.16" "pugixml git tag for FetchContent")
 if(MP_FETCH_PUGIXML)
   include(FetchContent)
   FetchContent_Declare(
@@ -171,7 +187,9 @@ else()
   set(MP_ENABLE_API_DEFAULT ON)
 endif()
 option(MP_ENABLE_API "The control API and web console (HTTP)" ${MP_ENABLE_API_DEFAULT})
-set(MP_HTTPLIB_TAG "v0.18.1" CACHE STRING "cpp-httplib git tag for FetchContent")
+# v0.44.0 stopped percent-decoding header values, which refused a cookie holding
+# %0A (#1278); later releases closed more advisories on the server side.
+mp_pin(MP_HTTPLIB_TAG "v0.67.0" "cpp-httplib git tag for FetchContent")
 if(MP_ENABLE_API)
   include(FetchContent)
   # Only the header: its own CMake project would look for OpenSSL, zlib and
@@ -192,7 +210,7 @@ endif()
 # BSD-licensed, which is what lets it ship inside a GPL program -- unlike the
 # RAR project's own unrar source.
 option(MP_FETCH_LIBARCHIVE "Fetch libarchive via FetchContent" ON)
-set(MP_LIBARCHIVE_TAG "v3.8.10" CACHE STRING "libarchive git tag for FetchContent")
+mp_pin(MP_LIBARCHIVE_TAG "v3.8.11" "libarchive git tag for FetchContent")
 if(MP_FETCH_LIBARCHIVE)
   include(FetchContent)
   foreach(opt ENABLE_MBEDTLS ENABLE_NETTLE ENABLE_OPENSSL ENABLE_LIBB2 ENABLE_LZ4
@@ -206,10 +224,10 @@ if(MP_FETCH_LIBARCHIVE)
   # The regex library only serves the command-line tools; searching for one
   # stops the configure on Windows.
   set(POSIX_REGEX_LIB "NONE" CACHE STRING "" FORCE)
-  # 3.8.10 reports every file after an empty last RAR5 block as damaged; the
-  # upstream fix, applied as the source is fetched (#1204).
+  # 3.8.10 and 3.8.11 report every file after an empty last RAR5 block as
+  # damaged; the upstream fix, applied as the source is fetched (#1204).
   set(_mp_libarchive_patch)
-  if(MP_LIBARCHIVE_TAG STREQUAL "v3.8.10")
+  if(MP_LIBARCHIVE_TAG MATCHES "^v3\\.8\\.1[01]$")
     list(APPEND _mp_libarchive_patch PATCH_COMMAND
       "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibarchiveRar5.cmake")
@@ -242,15 +260,18 @@ endif()
 #
 # Only its RAR 4 reader is built, from the sources, rather than through its
 # own CMake: that one asks for CMake 3.25 and builds 7z, ZIP and tar besides.
-# Pinned to a commit: the library is small and the RAR code rarely changes.
+# v1.2.0 fixed an out-of-bounds write in its RAR filters and an out-of-bounds
+# read in its RAR file names (GHSA-r5fr-9636-6xpp, GHSA-3pwm-h93f-p4qh), both
+# in the reader built here. A tag now, so an older one in a build folder is
+# raised; the commit pinned before had neither fix.
 option(MP_FETCH_UNARR "Fetch unarr via FetchContent" ON)
-set(MP_UNARR_COMMIT "9c8e898bb3dc2ee9d368b0e945d5bb453e15c187" CACHE STRING "unarr commit")
+mp_pin(MP_UNARR_TAG "v1.2.1" "unarr git tag for FetchContent")
 if(MP_FETCH_UNARR)
   include(FetchContent)
   FetchContent_Declare(
     unarr
     GIT_REPOSITORY https://github.com/selmf/unarr.git
-    GIT_TAG ${MP_UNARR_COMMIT}
+    GIT_TAG ${MP_UNARR_TAG}
     # Fetched, not configured: nothing lives in this subdirectory, so
     # MakeAvailable adds no project of its own.
     SOURCE_SUBDIR not-built
@@ -258,8 +279,8 @@ if(MP_FETCH_UNARR)
   FetchContent_MakeAvailable(unarr)
   set(unarr_VERSION_MAJOR 1)
   set(unarr_VERSION_MINOR 2)
-  set(unarr_VERSION_PATCH 0)
-  set(unarr_VERSION 1.2.0)
+  set(unarr_VERSION_PATCH 1)
+  set(unarr_VERSION 1.2.1)
   configure_file(${unarr_SOURCE_DIR}/unarr.h.in ${CMAKE_BINARY_DIR}/unarr-include/unarr.h @ONLY)
   # One fix to unarr's RAR 3 decoder, compiled from a copy in the build tree.
   # A block's new LZ tables start the repeated low distance afresh, as the
@@ -320,7 +341,7 @@ endif()
 # The decoder library only: no programs, plugins or hand-written assembly.
 # BSD-licensed.
 option(MP_FETCH_WAVPACK "Fetch WavPack via FetchContent" ON)
-set(MP_WAVPACK_TAG "5.8.1" CACHE STRING "WavPack git tag for FetchContent")
+mp_pin(MP_WAVPACK_TAG "5.9.0" "WavPack git tag for FetchContent")
 if(MP_FETCH_WAVPACK)
   include(FetchContent)
   foreach(opt WAVPACK_BUILD_PROGRAMS WAVPACK_BUILD_COOLEDIT_PLUGIN
@@ -360,6 +381,12 @@ if(TARGET juce::juce_core)
     # replace one: that switch changes parameter-automation IDs, and JUCE
     # raises a hard #error when it is left on without a VST2 target.
     JUCE_VST3_CAN_REPLACE_VST2=0
+    # On by default since JUCE 9.0.2 and 9.0.3. No organ set ships MP3 or
+    # Opus, and samples from a package are matched by their content against
+    # every registered format: a damaged WAV must stay a failed sample, not
+    # one an MP3 decoder makes something of.
+    JUCE_USE_MP3AUDIOFORMAT=0
+    JUCE_USE_OPUS=0
   )
   # ASIO, on Windows only. It is the driver model a player with a real audio
   # interface will look for, and without it the lowest latency on offer is

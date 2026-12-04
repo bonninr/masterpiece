@@ -72,8 +72,9 @@ public:
     MP_CHECK(mp::MidiMap::hasSendState(K::ContinuousControl) && mp::MidiMap::hasSendState(K::Keyboard) &&
                  !mp::MidiMap::sendsOnOff(K::ContinuousControl),
              "a control and a manual send, with no on and off");
-    MP_CHECK(!mp::MidiMap::hasSendState(K::ConsoleNextPage) && !mp::MidiMap::hasSendState(K::StepperNext),
-             "a button that only acts has nothing to send");
+    MP_CHECK(!mp::MidiMap::hasSendState(K::ConsoleNextPage), "a button that only acts has nothing to send");
+    MP_CHECK(mp::MidiMap::hasSendState(K::StepperNext) && !mp::MidiMap::sendsOnOff(K::StepperNext),
+             "a sequencer button sends the frame number, with no on and off (#1369)");
 
     // Saved and read back, each by its own word.
     mp::MidiMap saved;

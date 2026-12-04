@@ -51,6 +51,21 @@
 //       padded to a byte
 //     the values, run after run, each run 8 * width bytes
 //
+// The ultra light level (#1343) holds a block packed and aligned: bit 3 of
+// the mode byte set as well as bit 2. A run's width is one of 0, 8, 12, 16,
+// 20, 24 or 32 bits, as a 3-bit code (0 to 6), so the values are whole
+// bytes (8, 16, 24, 32) or pairs of them in 3 or 5 bytes (12, 20). A mono
+// block takes predictors of order 0 and 1; its channel body is:
+//
+//     the code of each run, 3 bits each, least significant bit first,
+//       padded to a byte
+//     the values, run after run, each run 8 * width bytes
+//
+// A stereo block is held in lanes, bit 4 of the mode byte set too: each
+// group of 256 frames as eight lanes of 64 frames, first differences from
+// each lane's frame before, so a decoder adds eight values a step and
+// carries nothing from group to group. See encodeLanesBlock.
+//
 // The high level adds a cycle stage to split Rice: a pipe repeats itself
 // every period, so a channel may hold its residuals less a share of the
 // residual one period back, r[i] = e[i] - (e[i - lag] * g >> 2) from frame
@@ -138,15 +153,24 @@ struct SplitRiceScratch {
   std::vector<int16_t> lpc;    // a channel with a linear predictor: its taps and values
 };
 
-// How hard the encoder packs. Light packs every block at a fixed width per
-// run, for the least work at decode; Medium codes every block split Rice;
+// How hard the encoder packs. Ultra light packs every block at a width of
+// whole or half bytes per run, stereo in lanes, for the least work at
+// decode, about 1.5x; Light packs every block at a fixed width per run,
+// about 2x; Medium codes every block split Rice;
 // High adds the cycle stage where it pays; Max adds the linear predictor.
 // High and Max code samples of 16 bits or fewer; wider ones are coded
 // Medium.
-enum class SplitRiceLevel : uint8_t { Light, Medium, High, Max };
+// How decoded values lie for a voice to read (#1343): as wide as the sample
+// and no wider, so a coded sample reads the bytes a plain one does. 16-bit
+// counts, 24-bit counts in three bytes, or floats for the tests.
+enum class ValueForm : uint8_t { I16 = 2, I24 = 3, F32 = 4 };
+inline size_t valueBytes(ValueForm f) { return static_cast<size_t>(f); }
+inline ValueForm valueFormFor(int bitDepth) { return bitDepth <= 16 ? ValueForm::I16 : ValueForm::I24; }
 
-// The level's name in settings and on the command line: "light", "medium",
-// "high", "max".
+enum class SplitRiceLevel : uint8_t { UltraLight, Light, Medium, High, Max };
+
+// The level's name in settings and on the command line: "ultra-light",
+// "light", "medium", "high", "max".
 const char* splitRiceLevelName(SplitRiceLevel level);
 // The level a name gives; false for a name that is none of them.
 bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level);
@@ -163,10 +187,15 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
 bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* out,
                           SplitRiceScratch& scratch, CodecError* error = nullptr);
 
-// Stores `count` decoded values in a voice's storage: three bytes each,
-// least significant first, when `wide`, otherwise 16-bit counts. A wide store
-// writes up to four bytes past the last value.
-void storeSplitRiceValues(const int32_t* values, size_t count, bool wide, unsigned char* out);
+// Stores `count` decoded values in a voice's storage: the counts as 32-bit
+// floats when `wide`, otherwise as 16-bit counts.
+void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, unsigned char* out);
+
+// Decodes block `index` straight into a voice's storage, as
+// storeSplitRiceValues would leave it, a group at a time: the block never
+// lies whole as 32 bits.
+bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
+                              SplitRiceScratch& scratch, CodecError* error = nullptr);
 
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,

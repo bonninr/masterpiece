@@ -771,6 +771,7 @@ bool ScorePanel::openData(const juce::MemoryBlock& bytes, const juce::String& na
     readTimeline();
     // The score's own settings: its tempo, manuals, mutes and view.
     applySettings(marks_.settings);
+    addStaffTextManuals();
     engrave();
     startTimer(33);
   }
@@ -1188,7 +1189,7 @@ void ScorePanel::chooseConsoleButtons() {
       {ScoreCommandId::PageForward, TRANS("Page forward")},
   };
   juce::PopupMenu menu;
-  menu.addSectionHeader(TRANS("Learn a console button for"));
+  menu.addSectionHeader(TRANS("Learn button for"));
   for (const auto& item : items) {
     const auto id = static_cast<int>(item.id);
     // The page turns are the program's page buttons, which also turn a score
@@ -1546,6 +1547,28 @@ void ScorePanel::setMarkKeyboardForStaff(int markIndex, int staff, Id keyboard) 
   if (playing()) restart();
 }
 
+void ScorePanel::addStaffTextManuals() {
+  std::vector<std::pair<int, std::string>> keyboards;
+  for (const Id kb : proc_.playableKeyboards()) keyboards.emplace_back(proc_.assignmentCodeOf(kb), proc_.keyboardName(kb));
+  for (const auto& t : marks_.staffTexts) {
+    const int code = manualWordCode(t.words, keyboards);
+    if (code < 1) continue;
+    const auto it = std::find_if(marks_.marks.begin(), marks_.marks.end(), [&t](const ScoreMark& m) {
+      return m.kind == ScoreMark::Kind::Manuals && m.note == t.note;
+    });
+    if (it == marks_.marks.end()) {
+      ScoreMark m;
+      m.kind = ScoreMark::Kind::Manuals;
+      m.note = t.note;
+      m.states = writeManuals({{t.staff, code}});
+      marks_.marks.push_back(std::move(m));
+    } else if (auto staves = parseManuals(it->states); staves.count(t.staff) == 0) {
+      staves[t.staff] = code;
+      it->states = writeManuals(staves);
+    }
+  }
+}
+
 Id ScorePanel::keyboardForStaffAt(int staff, double ms) const {
   // The last manual change reached by this moment, on any pass of a repeat.
   int last = -1;
@@ -1565,20 +1588,29 @@ Id ScorePanel::keyboardForStaffAt(int staff, double ms) const {
 
 // --- playing -------------------------------------------------------------
 
-std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds) const {
+std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds,
+                                                             std::array<int, ScorePlayer::kDirectSlots>* slots) const {
+  // A manual no channel reaches, as the pedal of a console that has none
+  // (#1319), is played directly, through a slot of its own.
+  std::array<int, ScorePlayer::kDirectSlots> direct{};
+  const auto target = [&](Id kb) {
+    if (kb == 0) return 0;
+    if (const int ch = proc_.clickChannelForKeyboard(kb); ch >= 1) return ch;
+    for (int i = 0; i < ScorePlayer::kDirectSlots; ++i) {
+      if (direct[static_cast<size_t>(i)] == 0) direct[static_cast<size_t>(i)] = kb;
+      if (direct[static_cast<size_t>(i)] == kb) return ScorePlayer::kFirstDirect + i;
+    }
+    return 0;
+  };
   std::map<int, int> channels;
-  for (const auto& s : staves_) {
-    const Id kb = keyboardForStaff(s.number);
-    channels[s.number] = kb != 0 ? proc_.clickChannelForKeyboard(kb) : 0;
-  }
+  for (const auto& s : staves_) channels[s.number] = target(keyboardForStaff(s.number));
   // With manual changes (#1273), each note asks for the manual in force when
   // it starts.
   const bool changes = std::any_of(marks_.marks.begin(), marks_.marks.end(),
                                    [](const ScoreMark& m) { return m.kind == ScoreMark::Kind::Manuals; });
   const auto channelAt = [&](int staff, double seconds) {
     if (!changes) return channels[staff];
-    const Id kb = keyboardForStaffAt(staff, seconds * 1000.0);
-    return kb != 0 ? proc_.clickChannelForKeyboard(kb) : 0;
+    return target(keyboardForStaffAt(staff, seconds * 1000.0));
   };
   std::vector<ScorePlayer::Event> events;
   events.reserve(notes_.size() * 2);
@@ -1589,7 +1621,7 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds)
     const auto& n = notes_[k];
     if (muted(n.staff)) continue;
     const int ch = channelAt(n.staff, n.on);
-    if (ch < 1 || ch > 16) continue;
+    if (ch < 1 || ch >= ScorePlayer::kFirstDirect + ScorePlayer::kDirectSlots) continue;
     const auto c = static_cast<uint8_t>(ch);
     const double off = std::max(n.off, n.on);
     // A note already sounding where the playing starts is struck there: a
@@ -1632,6 +1664,7 @@ std::vector<ScorePlayer::Event> ScorePanel::eventsForPlaying(double fromSeconds)
     note(t, off, n.pitch);
   }
   ScorePlayer::orderEvents(events);
+  if (slots != nullptr) *slots = direct;
   return events;
 }
 
@@ -1647,7 +1680,9 @@ void ScorePanel::play() {
   // A note the time map places at the start may sit a rounding below it in
   // the MIDI: start a moment earlier so it is played.
   const double from = std::max(0.0, (startMs_ - 2.0) / 1000.0);
-  proc_.scorePlayer().play(eventsForPlaying(from), from);
+  std::array<int, ScorePlayer::kDirectSlots> slots{};
+  auto events = eventsForPlaying(from, &slots);
+  proc_.scorePlayer().play(std::move(events), from, slots);
   wasPlaying_ = true;
   startTimer(33);
   refreshButtons();

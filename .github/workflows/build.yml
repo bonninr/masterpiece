@@ -16,7 +16,7 @@ on:
   # Tags are built by release.yml. A build of dev is published as the rolling
   # prerelease by dev-latest.yml. A branch named preview/<name> is a test
   # build for players: it is built on each push and published as the
-  # prerelease 0.10.0-<name> by the preview job at the end.
+  # prerelease 0.11.0-<name> by the preview job at the end.
   push:
     branches: [main, dev, 'preview/**']
     paths-ignore:
@@ -100,7 +100,7 @@ jobs:
       # merge is built, profile-guided, and published.
       - name: Wait for the rest of a series of merges
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        run: sleep 900
+        run: sleep 60
 
       - id: lists
         env:
@@ -128,9 +128,9 @@ jobs:
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-linux-x86_64"},
             {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-windows"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm64", "artifact": "masterpiece-linux-arm64",
-             "arm": true, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
+             "arm": true, "pr": false, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm", "artifact": "masterpiece-linux-armhf",
-             "arm": true, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
+             "arm": true, "pr": false, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
             {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-arm64",
              "mac": true, "macarch": "arm64", "pr": false,
              "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
@@ -140,12 +140,7 @@ jobs:
           ]'
           plugins='[
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-plugins-linux-x86_64"},
-            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-arm64",
-             "mac": true, "macarch": "arm64", "pr": false, "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-x86_64",
-             "mac": true, "macarch": "x86_64", "pr": false,
-             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64"}
+            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"}
           ]'
           keep='if env.PR == "true" then map(select(.pr != false)) else . end | map(del(.pr))'
           echo "build=$(jq -c "$keep" <<<"$build")" >> "$GITHUB_OUTPUT"
@@ -287,6 +282,11 @@ jobs:
         timeout-minutes: ${{ matrix.arm && 120 || 40 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
+          # The threading benchmark (#1385) tries 192 ways of sharing the
+          # voices by default, past the step's time limit on a CI runner; the
+          # training needs only the ways the program uses.
+          MP_PAR_QUICK: "1"
+          MP_PAR_BLOCKS: "60"
         run: |
           B=build/${{ matrix.preset }}
           # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
@@ -586,6 +586,33 @@ jobs:
           # fills the account's storage on its own.
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
+      # The Mac plugins in the same job as the Mac program: macOS runners are
+      # few, and a dev push with a job each for the program and the plugins of
+      # both Macs waited for runners until it was cancelled. A build folder of
+      # its own, with the plugins job's settings.
+      - name: Plugins (macOS)
+        if: matrix.mac
+        run: |
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --build build/mac-plugins --config Release
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          stage=dist/plugins/Masterpiece-plugins
+          mkdir -p "$stage"
+          for b in AU/Masterpiece.component VST3/Masterpiece.vst3; do
+            test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+            file "$out/$b/Contents/MacOS/Masterpiece" | grep -q "${{ matrix.macarch }}"
+            cp -R "$out/$b" "$stage/"
+          done
+          ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: masterpiece-plugins-macos-${{ matrix.macarch }}
+          path: dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
       # The Windows zip and the Linux tarballs as one folder, the way the Mac
       # zip is. The plugins have packages of their own (the plugins job).
       - name: Package (Windows and Linux)
@@ -622,7 +649,8 @@ jobs:
   plugins:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.
-    if: github.event.action != 'labeled'
+    # Pull requests leave the plugins to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -742,10 +770,12 @@ jobs:
   # packaging/flatpak; the bundle installs with "flatpak install".
   # Built for what is merged into dev and main, and for a build started by
   # hand; not for a pull request, which it only slowed, nor for a preview.
+  # On dev the Flatpak builds in flatpak-dev.yml, at its own pace: the dev
+  # release does not wait for it.
   flatpak:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
     container:
@@ -952,7 +982,8 @@ jobs:
   # will not publish an APK without it. The first step installs JUCE for the
   # runner itself (see android/README.md), which is what takes the time.
   android:
-    if: github.event.action != 'labeled'
+    # Pull requests leave Android to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     env:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -1038,7 +1069,7 @@ jobs:
 
   # A preview branch's builds, at addresses that never change, as dev's are
   # in dev-latest.yml: preview/audio-routing becomes the prerelease
-  # 0.10.0-audio-routing, its files replaced on each push. Testers download
+  # 0.11.0-audio-routing, its files replaced on each push. Testers download
   # without signing in. A prerelease is never the latest release, so the
   # site and the update check stay on the tagged release.
   preview:
@@ -1057,7 +1088,7 @@ jobs:
 
       - name: Package
         run: |
-          TAG="0.10.0-${GITHUB_REF_NAME#preview/}"
+          TAG="0.11.0-${GITHUB_REF_NAME#preview/}"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           mkdir -p dist
           for d in artifacts/*/; do

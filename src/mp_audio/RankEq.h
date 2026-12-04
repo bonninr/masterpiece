@@ -26,6 +26,8 @@
 // JUCE-free: the tests drive it without audio.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -49,7 +51,7 @@ struct ShelfEq {
 class RankEq {
 public:
   static constexpr int kMaxGroups = 16;    // buses at once
-  static constexpr int kMaxPairs = 64;     // mixer outputs, each its own filter memory
+  static constexpr int kMaxPairs = kMaxOutputs;  // mixer outputs, each its own filter memory
   static constexpr int kMaxChannels = 8;   // channels of a bus filtered
   static constexpr double kBassHz = 200.0;
   static constexpr double kBrightHz = 3000.0;
@@ -68,10 +70,22 @@ public:
     ownerOfRank_.assign(rankDivision_.size(), -1);
     baseBuses_ = std::max(1, baseBuses);
     sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
-    for (auto& g : groups_) g = Group{};
+    for (auto& g : groups_) {
+      g = Group{};
+      g.state.assign(stateSize(), {0.0f, 0.0f});
+    }
     highWater_ = 0;
     wanted_ = false;
   }
+
+  // The mixer's outputs in use: each group keeps filter memory for this many
+  // (#1396), not for every output the program could have. Only while no
+  // block is rendered.
+  void setPairs(int pairs) {
+    pairs_ = std::clamp(pairs, 1, kMaxPairs);
+    for (auto& g : groups_) g.state.assign(stateSize(), {0.0f, 0.0f});
+  }
+  int pairs() const { return pairs_; }
 
   int rankCount() const { return static_cast<int>(ranks_.size()); }
   int divisionCount() const { return static_cast<int>(divisions_.size()); }
@@ -122,7 +136,11 @@ public:
     }
     if (free < 0) return parentBus;  // every bus taken: this pipe plays without its EQ
     Group& g = groups_[static_cast<size_t>(free)];
+    // Its memory kept, cleared: the audio thread makes nothing.
+    auto state = std::move(g.state);
     g = Group{};
+    g.state = std::move(state);
+    std::fill(g.state.begin(), g.state.end(), std::array<float, 2>{0.0f, 0.0f});
     g.used = true;
     g.owner = owner;
     g.parent = parentBus;
@@ -149,14 +167,15 @@ public:
   void process(int group, int pair, float* const* planes, int numChannels, int numFrames) {
     Group& g = groups_[static_cast<size_t>(group)];
     if (!g.used || g.bypass) return;
-    pair = std::clamp(pair, 0, kMaxPairs - 1);
+    pair = std::clamp(pair, 0, pairs_ - 1);
     const int channels = std::min(numChannels, kMaxChannels);
+    if (g.state.size() < stateSize()) return;
     for (int c = 0; c < channels; ++c) {
       float* x = planes[c];
       for (int s = 0; s < 2; ++s) {
         const Biquad& f = g.filter[static_cast<size_t>(s)];
         if (f.unity) continue;
-        float* z = g.state[static_cast<size_t>(pair)][static_cast<size_t>(c)][static_cast<size_t>(s)].data();
+        float* z = g.state[(static_cast<size_t>(pair) * kMaxChannels + static_cast<size_t>(c)) * 2 + static_cast<size_t>(s)].data();
         float z1 = z[0], z2 = z[1];
         for (int i = 0; i < numFrames; ++i) {
           const float in = x[i];
@@ -204,8 +223,9 @@ private:
     std::array<Biquad, 2> filter{};
     float pan = 0.0f, width = 1.0f;
     float gainLeft = 1.0f, gainRight = 1.0f;
-    // Transposed direct form II memory: [pair][channel][filter][2].
-    std::array<std::array<std::array<std::array<float, 2>, 2>, kMaxChannels>, kMaxPairs> state{};
+    // Transposed direct form II memory, [pair][channel][filter] each two
+    // floats, for the pairs in use (setPairs).
+    std::vector<std::array<float, 2>> state;
   };
 
   static ShelfEq clamp(ShelfEq e) {
@@ -303,6 +323,8 @@ private:
   int baseBuses_ = 1;
   double sampleRate_ = 48000.0;
   std::array<Group, kMaxGroups> groups_{};
+  int pairs_ = 1;
+  size_t stateSize() const { return static_cast<size_t>(pairs_) * kMaxChannels * 2; }
   int highWater_ = 0;
   bool wanted_ = false;
 };

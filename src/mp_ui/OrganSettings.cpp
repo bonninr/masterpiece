@@ -567,7 +567,6 @@ void StopsLoadPanel::refreshFigures() {
     everything.push_back(id);
   }
   const int64_t all = bytesOfAll(everything);
-  for (const auto& p : perspectives_) p.size->setText(megabytes(bytesOfAll(p.samples)), juce::dontSendNotification);
   for (const auto& r : rows_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   for (const auto& r : ranks_) r.size->setText(megabytes(bytesOfAll(r.samples)), juce::dontSendNotification);
   // The ranks the load reads, worked out as the load works it out
@@ -591,6 +590,21 @@ void StopsLoadPanel::refreshFigures() {
     for (Id id : proc_.samplesOfRanks(read)) readFiles.insert(readAs(id));
     for (Id id : proc_.samplesOfRanks(skipped))
       if (const Id first = readAs(id); readFiles.insert(first).second) total -= bytesOf(first);
+  }
+
+  // Each perspective: what it costs whole, and, when ranks of it are left
+  // out one by one (Load only shown ranks), the part of it that loads.
+  for (const auto& p : perspectives_) {
+    const int64_t whole = bytesOfAll(p.samples);
+    juce::String size = megabytes(whole);
+    if (p.toggle->getToggleState() && (!plan.onlyRanks.empty() || plan.readsNothing)) {
+      std::vector<Id> loads;
+      for (Id rankId : p.ranks)
+        if (plan.onlyRanks.count(rankId) != 0) loads.push_back(rankId);
+      const int64_t part = loads.size() == p.ranks.size() ? whole : bytesOfAll(proc_.samplesOfRanks(loads));
+      if (part != whole) size = TRANS("%1 of %2").replace("%1", megabytes(part)).replace("%2", size);
+    }
+    p.size->setText(size, juce::dontSendNotification);
   }
 
   const int64_t limit = proc_.memoryLimitBytes();
@@ -1150,7 +1164,7 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
   engine_.onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
   stops_.alsoPending = [this] { return engine_.changesPending(); };
-  tabs_.addTab(TRANS("Loading"), kBackground, &engineScroll_, false);
+  tabs_.addTab(TRANS("Loading"), kBackground, &engineTab_, false);
   // Named for all three, so a first-time player finds the ranks here (#565).
   tabs_.addTab(TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
   tabs_.addTab(TRANS("Outputs"), kBackground, &outputs_, false);
@@ -1162,6 +1176,18 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
     tabs_.addTab(TRANS("MIDI"), kBackground, midiScroll_.get(), false);
   }
+  help_ = std::make_unique<TabHelpButton>(
+      tabs_,
+      std::map<juce::String, juce::String>{
+          {TRANS("Loading"), "guide/organ-settings.html#loading"},
+          {TRANS("Stops, ranks and perspectives"), "guide/organ-settings.html#stops-ranks-and-perspectives"},
+          {TRANS("Outputs"), "guide/organ-settings.html#outputs"},
+          {TRANS("Voicing"), "guide/organ-settings.html#voicing"},
+          {TRANS("Organ EQ"), "guide/organ-settings.html#equalizer"},
+          {TRANS("Reverb"), "guide/audio.html#the-room"},
+          {TRANS("MIDI"), "guide/organ-settings.html#midi"}},
+      "guide/organ-settings.html");
+  addAndMakeVisible(*help_);
   // Wide enough for a keyboard's row on the MIDI tab: name, what plays it and
   // its MIDI window button (#493, #850). The tabs scroll, so
   // the height stays what a 720-pixel screen holds whole.
@@ -1190,8 +1216,10 @@ OrganSettingsWindow::~OrganSettingsWindow() {
               .withTitle(TRANS("Rebuild the sample cache?"))
               .withMessage(TRANS("This changes the samples the cache holds. The organ is loaded again "
                                  "now, and its cache is built anew."))
-              .withButton(TRANS("Rebuild and load again"))
-              .withButton(TRANS("Back to settings")),
+              .withButton(juce::MessageBoxButtonOptions(TRANS("Rebuild and load again"), 1)
+                              .withPreferredAction())
+              .withButton(juce::MessageBoxButtonOptions(TRANS("Back to settings"), 0)
+                              .withRole(juce::MessageBoxButtonRole::cancel)),
           [reload, reopen](int result) {
             if (result == 1) {
               if (reload) reload();
@@ -1209,6 +1237,9 @@ void OrganSettingsWindow::reloadOnClose() {
 }
 
 void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
-void OrganSettingsWindow::resized() { tabs_.setBounds(getLocalBounds()); }
+void OrganSettingsWindow::resized() {
+  tabs_.setBounds(getLocalBounds());
+  if (help_ != nullptr) help_->place();
+}
 
 }  // namespace mp::ui

@@ -8,7 +8,9 @@ config="-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/app -DMP_BUI
 if [ -f .pgo ]; then
   cmake -S . -B _build $config -DMP_PGO=GENERATE
   cmake --build _build
-  _build/tests/mp_tests > _build/train-tests.log 2>&1 || echo "training -- some tests failed"
+  # The threading benchmark (#1385) in its quick mode: in full it tries 192
+  # ways of sharing the voices and ran past the job's time limit.
+  MP_PAR_QUICK=1 MP_PAR_BLOCKS=60 _build/tests/mp_tests > _build/train-tests.log 2>&1 || echo "training -- some tests failed"
   _build/apps/MasterpieceApp/MasterpieceApp_artefacts/Release/Masterpiece --train-profile \
     || echo "training -- the program's exercise did not run"
   cmake _build -DMP_PGO=USE

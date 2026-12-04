@@ -73,4 +73,64 @@ public:
 };
 static WizardOrganTest g_wizardOrgan;
 
+// Channels set in the wizard play the organ loaded before it opened, from the
+// command line, at once: they reached it only at the next start.
+class WizardChannelsTest final : public mp::test::Test {
+public:
+  WizardChannelsTest() : Test("functional.ui.wizard-channels-loaded-organ", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    mp::MasterpieceProcessor proc;
+    const juce::File global = proc.globalSettingsFile();
+    const bool had = global.existsAsFile();
+    const juce::String before = had ? global.loadFileAsString() : juce::String();
+    proc.clearDefaultConsole();
+
+    // A manual and a pedal with their assignment codes, so each has a role.
+    const juce::File organ(juce::String(MP_TEST_FIXTURES_DIR) + "/recorder-keyboards.Organ_Hauptwerk_xml");
+    proc.prepareToPlay(48000.0, 256);
+    const auto loaded = proc.loadOrgan(organ, 0, false);
+    MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
+    mp::Id keyboard = 0;
+    for (const mp::Id kb : proc.playableKeyboards())
+      if (keyboard == 0 && proc.consoleRoleOf(kb) >= 0) keyboard = kb;
+    MP_CHECK(keyboard != 0, "the organ has a keyboard with a console role");
+    if (!loaded.ok || keyboard == 0) return;
+    const int role = proc.consoleRoleOf(keyboard);
+    MP_CHECK(role >= 0 && proc.channelAssignments().empty(),
+             "no channel plays it before the wizard: role " + std::to_string(role) + ", " +
+                 std::to_string(proc.channelAssignments().size()) + " channels");
+
+    {
+      juce::AudioDeviceManager devices;
+      mp::ui::WizardPanel panel(proc, devices);
+      panel.setSize(560, 520);
+      HidingDialog window;
+      window.setContentNonOwned(&panel, true);
+      window.setVisible(true);
+      auto* next = findButton(panel, TRANS("Next"));
+      MP_CHECK(next != nullptr, "the wizard has a Next button");
+      if (next != nullptr) {
+        next->onClick();
+        next->onClick();
+        // The keyboard step: the channel box sets the default as it changes.
+        proc.setDefaultConsoleChannel(role, 3);
+        next->onClick();
+        next->onClick();  // Finish
+      }
+      window.clearContentComponent();
+    }
+
+    bool plays = false;
+    for (const auto& b : proc.channelAssignments()) plays |= b.keyboardId == keyboard && b.channel == 3;
+    MP_CHECK(plays, "channel 3, set in the wizard, plays the loaded organ's keyboard at once");
+
+    proc.settingsFileFor(organ).deleteFile();
+    if (had) global.replaceWithText(before);
+    else global.deleteFile();
+  }
+};
+static WizardChannelsTest g_wizardChannels;
+
 #endif  // MP_TEST_HAS_AUDIO

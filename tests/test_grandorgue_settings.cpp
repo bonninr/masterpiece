@@ -64,11 +64,15 @@ const char* const kCmb =
     // The setter: general 1 kept, general 101 beyond Masterpiece's hundred.
     "[SetterGeneral001]\r\nNumberOfStops=1\r\nStopManual001=1\r\nStopNumber001=1\r\nIsFull=Y\r\n"
     "[SetterGeneral101]\r\nNumberOfStops=1\r\nStopManual001=1\r\nStopNumber001=1\r\n"
+    // Empty places, as GrandOrgue writes all of them: taken, not counted.
+    "[SetterGeneral002]\r\nIsFull=N\r\nNumberOfStops=0\r\nNumberOfCouplers=0\r\n"
+    "[SetterGeneral102]\r\nIsFull=N\r\nNumberOfStops=0\r\n"
+    "[FrameGeneral003]\r\nIsFull=N\r\nNumberOfStops=0\r\n"
     // A sequencer frame, and the Great's divisionals 1 and 21.
     "[FrameGeneral002]\r\nNumberOfStops=1\r\nStopManual001=2\r\nStopNumber001=1\r\n"
     "[Setter001Divisional000]\r\nNumberOfStops=1\r\nStop001=2\r\nNumberOfSwitches=1\r\nSwitch001=1\r\n"
     "[Setter001Divisional020]\r\nNumberOfStops=1\r\nStop001=1\r\n"
-    // A crescendo stage: no programmable crescendo here.
+    // The crescendo's bank A, step 1: the player's crescendo (#1221).
     "[SetterCrescendo1_001]\r\nNumberOfStops=1\r\nStopManual001=1\r\nStopNumber001=1\r\n"
     // The voicing: the windchest 3 dB down from its own -2, the rank at half
     // its own 80 per cent and 10 cents up, darker, and grouped; its second
@@ -136,8 +140,10 @@ public:
       MP_CHECK(rep.generals == 1 && rep.generalsLeftOut == 1, "setter general 1 kept, 101 left out");
       MP_CHECK(s.generals.at(1).full, "IsFull is read");
       MP_CHECK(rep.frames == 1 && s.frames.count(2) == 1, "the sequencer frame 2");
+      MP_CHECK(s.generals.count(2) == 1 && s.frames.count(3) == 1, "empty places are taken, not counted");
       MP_CHECK(rep.divisionals == 1 && rep.divisionalsLeftOut == 1, "the Great's divisional 1 kept, 21 left out");
-      MP_CHECK(rep.crescendoStages == 1, "the crescendo stage is counted");
+      MP_CHECK(rep.crescendoSteps == 1 && rep.crescendoStages == 0 && s.crescendo.count(1) == 1,
+               "the crescendo's bank A step 1, for the player's crescendo (#1221)");
 
       // The organ's piston recalls what the file names, the definition's
       // own element and the others alike.
@@ -183,6 +189,7 @@ public:
       MP_CHECK(s.drawn.count(principal) == 1 && s.drawn.at(principal) && s.drawn.count(octave) == 1 &&
                    !s.drawn.at(octave),
                "the drawstops as GrandOrgue left them");
+      MP_CHECK(rep.drawn == 1, "the report counts the drawn stops: " + std::to_string(rep.drawn));
       MP_CHECK(s.metronomeBpm == 100 && s.metronomeBeats == 3, "the metronome");
       MP_CHECK(mp::temperamentFromGrandOrgue("Original temperament") == std::string(),
                "the organ's own temperament");
@@ -201,6 +208,9 @@ public:
       }
       MP_CHECK(principalOn && octaveOff, "the player's general 1: the Principal, and the rest retired");
       MP_CHECK(proc.playerCombinations().frameSet(2), "the sequencer's step 2 is set");
+      // No crescendo in the organ: the player's, with GrandOrgue's step 1.
+      MP_CHECK(proc.playerCrescendoControl() != 0 && proc.playerCrescendoStepSet(1),
+               "the player's crescendo, its step 1 from the file (#1221)");
       MP_CHECK(near(proc.voicing().live().rank(rank).gainDb, rv.gainDb) &&
                    near(proc.voicing().live().rank(rank).tuningCents, 10.0),
                "the rank's voicing is on the Voicing page");

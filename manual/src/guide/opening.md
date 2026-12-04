@@ -1,6 +1,6 @@
 # Opening an organ
 
-This page covers every way an organ reaches the console: the file formats Masterpiece reads, organs installed in folders, organs played straight from their packages, sample sets that live in several places, demo sets, licences, the favourites window, and the load itself with its progress dialog. It tells you which file to pick, where Masterpiece looks for the rest of a set, and what the log says when something is missing.
+This page covers every way an organ reaches the console: the file formats Masterpiece reads, organs installed in folders, organs played straight from their packages, sample sets that live in several places, demo sets, licences, the Open window, installing an organ package, and the load itself with its progress dialog. It tells you which file to pick, where Masterpiece looks for the rest of a set, and what the log says when something is missing.
 
 Settings that decide how much memory an organ takes, and whether release tails stream from disk, are chosen at load time and are described in [Memory, loading and streaming](memory.md).
 
@@ -15,7 +15,7 @@ Settings that decide how much memory an organ takes, and whether release tails s
 | GrandOrgue organ definition | `.organ` | Converted in memory as it loads, console included. The converted definition is never written to disk. |
 | GrandOrgue package | `.orgue` | Read in place. Packages that depend on other packages need those beside them. |
 | jOrgan disposition | `.disposition` | Converted in memory as it loads, as GrandOrgue organs are; its SoundFont samples written as WAV files. See [jOrgan organs](#jorgan-organs). |
-| Hauptwerk-format package | `.rar`, for example `Name.CompPkg.Hauptwerk.rar` | Read in place. See [Playing from packages](#playing-from-packages). |
+| Hauptwerk-format package | `.rar`, for example `Name.CompPkg.Hauptwerk.rar`, or a name ending in `_Hauptwerk_rar`, for example `Name.CompPkg_Hauptwerk_rar` | Read in place. See [Playing from packages](#playing-from-packages). |
 
 GrandOrgue files may be encoded in UTF-8 or in the Western code page of their author; Masterpiece detects which. A GrandOrgue organ has no organ id, so Masterpiece derives one from a hash of the file: the same file is always the same organ and keeps its own settings.
 
@@ -24,32 +24,37 @@ GrandOrgue files may be encoded in UTF-8 or in the Western code page of their au
 | Format | Notes |
 |---|---|
 | WAV | Read with the file's own loop and release markers. |
-| WavPack | Recognised by the content of the file, whatever its extension. GrandOrgue sets often name WavPack files `.wav`. The loop, cue and pitch chunks inside are read as they are in a WAV file. |
+| WavPack | Recognised by the content of the file, whatever its extension. GrandOrgue sets often name WavPack files `.wav`. Loaded at full length; the loop, cue and pitch chunks inside are read as they are in a WAV file. |
 | `.hbw`, `.hbx` | Encrypted. Never decoded. See [Encrypted samples](#encrypted-samples). |
 
-Samples may have any sample rate. They are held at the rate they were recorded in unless the **Sample rate** option on the **Loading** tab of Organ settings is set to **48 kHz** or **44.1 kHz**; a file whose rate differs from the chosen one is then converted at load time with Lagrange interpolation, and its loop points and release marker move with the audio. The option takes effect at the next load. See [Memory, loading and streaming](memory.md).
+Samples may have any sample rate. They are held at the rate they were recorded in unless the **Sample rate** option on the **Loading** tab of Organ settings is set to **48 kHz** or **44.1 kHz**; a file whose rate differs from the chosen one is then converted at load time with Lagrange interpolation, and its loop points and release marker move with the audio. The option takes effect at the next load. A file that several pipes name, as in a GrandOrgue rank whose keys all sound one file, is read once and held once. See [Memory, loading and streaming](memory.md).
 
 ## Ways to open an organ
 
-### File > Open...
+### File > Open organ...
 
-**File > Open...** opens the [favourites window](#the-favourites-window). When the favourites list is empty, it opens the file dialog directly.
+**File > Open organ...** opens the [Open window](#the-favourites-window): the favourites, the organs installed, and the file dialog. When there is no favourite to show and no organ loaded, it opens the file dialog directly.
 
-![The File menu](../images/menu-file.jpg)
+![The File menu](../images/menu-file.png)
 
-The **File** menu holds three items:
+The **File** menu holds:
 
 | Item | What it does |
 |---|---|
-| **Open...** | The favourites window, or the file dialog when there are no favourites. |
+| **Open organ...** | The Open window, or the file dialog when there is nothing to list. |
 | **Other versions of this organ** | A submenu, present only when the loaded organ has more than one definition beside it. See [Other versions of an organ](#other-versions-of-an-organ). |
-| **Recorder...** | Opens the recorder window. |
+| **Open score...** | The score and its file dialog. See [The score](window.md#the-score). |
+| **Install organ package...**, **Uninstall organ...** | See [Installing an organ package](#installing-an-organ-package). Absent on phones and tablets. |
+| **Import settings...**, **Export settings...**, **Export organ settings...** | The settings archives; see [Settings](general-settings.md#back-up-and-restore). Absent on phones and tablets. |
+| **Exit** (Windows), **Quit** (Linux) | Closes the program, as the window's close button does. Absent on macOS, where quitting is in the application menu, on phones and tablets, and in the plugins. |
+
+The recorder, the metronome and the tuner are in the **Window** menu; see [A tour of the window](window.md#window).
 
 ### The file dialog
 
 The file dialog is titled **Choose an organ definition file** (**Choose an organ package** on phones and tablets). It lists these patterns:
 
-`*.Organ_Hauptwerk_xml`, `*.CustomOrgan_Hauptwerk_xml`, `*.Organ.Hauptwerk.xml`, `*.CustomOrgan.Hauptwerk.xml`, `*.organ`, `*.disposition`, `*.rar`, `*.orgue`
+`*.Organ_Hauptwerk_xml`, `*.CustomOrgan_Hauptwerk_xml`, `*.Organ.Hauptwerk.xml`, `*.CustomOrgan.Hauptwerk.xml`, `*.organ`, `*.disposition`, `*.rar`, `*.CompPkg_Hauptwerk_rar`, `*.orgue`
 
 On phones and tablets the list is `*.rar` and `*.orgue`, and any other file is ignored. The dialog starts in the folder the last organ was chosen from; that folder is stored as `openfolder` in `settings.mpglobal`. On macOS the dialog also lets you navigate into tagged folders from search results.
 
@@ -60,7 +65,7 @@ On phones and tablets the list is `*.rar` and `*.orgue`, and any other file is i
 | Command line | Desktop | `Masterpiece <file>` or `Masterpiece --odf <file>` opens the file at start. A file named on the command line takes precedence over **Reopen the last organ when Masterpiece starts**. See [Command line](command-line.md). |
 | Open with | Windows, Linux, macOS | The installer registers `.Organ_Hauptwerk_xml`, `.CustomOrgan_Hauptwerk_xml`, `.organ`, `.orgue` and `.rar` for the Open with list. On Windows Masterpiece appears in that list and is never made the default, so a `.rar` keeps the program that already opens it. On Linux the desktop file declares the same types. On macOS the application declares the same extensions. On macOS, a file chosen with Open With while Masterpiece is running loads in the running window. On Windows and Linux each launch starts a separate instance, which loads the file. |
 | Reopen at start | Standalone application | See [Reopening the last organ](#reopening-the-last-organ). |
-| First-run wizard | Standalone application | The last step has a **Choose an organ...** button that opens the file dialog. |
+| First-run wizard | Standalone application | The last step has a **Choose an organ...** button that closes the wizard and opens the file dialog, so the console is in view while the organ loads. |
 
 Masterpiece does not accept files dropped on its window.
 
@@ -86,7 +91,21 @@ Libraries come from two places:
 
 Libraries are collected automatically. Masterpiece has no setting that lists them by hand.
 
-For a layout that cannot be worked out from the path, the **Organ folder** row on the **Loading** tab of Organ settings names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
+For a layout that cannot be worked out from the path, the **Organ folder** row on the **Loading** tab of Organ settings, shown in the Advanced display mode, names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
+
+## Installing an organ package
+
+**File > Install organ package...** puts an organ's packages into the organs folder, as an installed organ. It asks for the package first, reads it (**Reading the package...**), and lists its components: organ definitions, sample packages and other files. Each row has the **Action**, the **Type**, the version **In the package**, the version **Installed**, and the **Size**. The action is **Install**, **Upgrade**, **Reinstall**, **Install the older version**, **Skip** or **Leave as it is**, as the versions say. The file dialog offers `.rar`, `.orgue`, `.CompPkg_Hauptwerk_rar`, `.HauptwerkOrgan` and `.zip` files.
+
+- The organs folder: `Documents/Masterpiece/Organs` by default, on any drive. The first install asks where organs go before anything is written: **Organs folder: \<folder\> (\<free\> free)**, with **Install here** and **Choose a folder...**.
+- A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
+- At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
+- A package that brings no definition Masterpiece opens, such as an encrypted `.hbx` or sample packages for another organ: **Installed: \<package\>. No organ definition Masterpiece opens came with it.**
+- A package that is not an organ's: **This package cannot be installed: \<reason\>**, or **This package holds no organ to install.**
+
+**File > Uninstall organ...** lists what the organs folder holds (**Organs installed in the organs folder**), with the organs that need each package (**Needed by**), and removes what is ticked. The organ on the console is marked **On the console now**. The question **Remove N component(s), \<size\>, from \<folder\>? Removed files cannot be recovered.** comes first. Both items are absent on phones and tablets.
+
+The folder is stored as `organsfolder` in `settings.mpglobal`, absent for the default.
 
 ## Playing from packages
 
@@ -98,7 +117,7 @@ At the first open of a set of packages, Masterpiece reads the file lists and unp
 
 Because the samples have no file of their own, a packaged organ keeps them resident in memory. Release tails of such an organ do not stream from disk. See [Memory, loading and streaming](memory.md).
 
-The unpacked files live in `Packaged/<identity>`: in the **Cache folder** chosen in **Organ settings > Loading**, or else inside the Masterpiece folder in the user's application data (see [Files and folders](files.md)). The identity is a hash of the archives' lower-case file names and sizes, so the same packages open the same folder wherever they are kept. The folder holds:
+The unpacked files live in `Packaged/<identity>`: in the **Cache folder** chosen on the **General** tab of Settings, or else in the Masterpiece folder in the user's application data (see [Files and folders](files.md)). The identity is a hash of the archives' lower-case file names and sizes, so the same packages open the same folder wherever they are kept. The folder holds:
 
 | File | Purpose |
 |---|---|
@@ -149,7 +168,7 @@ When the unpacked folder holds more than one definition (perspectives, full and 
 
 ### Phones and tablets
 
-On phones and tablets an organ is opened as a package: a `.rar` or `.orgue`. On Android the chosen document is copied into the application's storage under `Masterpiece/Organs` before it opens; a copy of the same size is reused. On iPhone and iPad the Files app lends the document, and a volume of a multi-volume set asks for the folder that holds the rest (**The rest of `<file>`**). See [Phones and tablets](mobile.md).
+On phones and tablets an organ is opened as a package: a `.rar` or `.orgue`. On Android the chosen document is copied into the application's storage under `Masterpiece/Organs` before it opens; a copy of the same size is reused. On iPhone and iPad the Files app lends the document, and a volume of a multi-volume set asks for the folder that holds the rest (**The rest of `<file>`**). On iPhone and iPad a load waits while the app is in the background and goes on when it returns. See [Phones and tablets](mobile.md).
 
 ## Packages found elsewhere
 
@@ -168,7 +187,7 @@ The log records the search: `load: N package(s) not with the organ; looking in <
 
 ### The package folder setting
 
-**Package folder** is on the **Loading** tab of Organ settings. It names a folder where you keep packages. The folder and the folders directly in it are searched. The default is **None**; **Choose...** sets it and **Clear** removes it. The setting is stored at once in `settings.mpglobal` (key `packagedir`) and applies to every organ at its next load.
+**Package folder** is on **Settings > General...**, shown in the Advanced display mode. It names a folder where you keep packages. The folder and the folders directly in it are searched. The default is **None**; **Choose...** sets it and **Clear** removes it. The setting is stored at once in `settings.mpglobal` (key `packagedir`) and applies to every organ at its next load.
 
 ### The missing-package dialog
 
@@ -178,7 +197,7 @@ When a package is still missing after the search, a dialog titled **A package th
 |---|---|
 | **Choose an archive...** | Opens a file dialog for the package's RAR archive. The archive is joined to the organ's and its path is appended to `joined-packages.txt`. |
 | **Choose a folder...** | Opens a folder dialog. A folder that holds `OrganInstallationPackages/<id>` is recorded in `package-folders.txt`. A folder that holds archives has the matching archives joined and recorded in `joined-packages.txt`. |
-| **Play without it** | The organ loads and the pipes of that package are silent. |
+| **Play without it** | The organ loads and the pipes of that package are silent. The button counts down, **Play without it (10 s)**; with no answer in 10 seconds the organ loads without the package, so a load started from a console, a favourite or the control API reaches the console with no one at the screen. The log says `package: no answer in 10 s; the organ plays without it`. |
 
 ### package-folders.txt and joined-packages.txt
 
@@ -205,6 +224,8 @@ Sets found in archives are joined to the composite's own archives and read from 
 
 A GrandOrgue organ opens from its `.organ` file in a folder or from an `.orgue` package. The converter translates the organ's manuals, stops, ranks, couplers, tremulants, enclosures and panels into the model the loader reads. Sample and image paths stay relative to the folder of the `.organ` file. Where the two formats differ, the semantics are GrandOrgue's: a manual is a keyboard and a division at once, a pipe's release defaults to the tail of its own attack file found at the file's cue point, and an enclosure lowers the level of its windchest groups with no filter.
 
+Every manual of a GrandOrgue organ plays, each on a channel of its own by default. In a package whose `.organ` file lies in a folder below the package's root, the samples are found in the archive.
+
 ![A GrandOrgue organ](../images/console-grandorgue.jpg)
 
 ## jOrgan organs
@@ -215,7 +236,7 @@ A jOrgan organ opens from its `.disposition` file.
 - sfArk SoundFonts (`.sfArk`, self-extracting `.sfArk.exe`) beside the disposition, in place of a missing `.sf2`: unpacked once into the organ's folder
 - Skins (a folder or `.zip` beside the disposition, as the console names it): a page per console, drawn by its skin; then the stock page with keys and every drawstop
 - Conversion on opening, as for GrandOrgue organs: the disposition to a definition in memory; each SoundFont sample a rank uses to a WAV file with its loop and release tail
-- Location: a folder per organ in the `jOrgan` folder of the [settings folder](files.md#the-settings-folder)
+- Location of the converted samples: a folder per organ in the `jOrgan` folder of the data folder (see [Files and folders](files.md))
 - Conversion again only when the disposition, a SoundFont or a skin changes
 - Favourites, recent organs and settings: under the disposition
 - Formats read: jOrgan 3.0 to 3.21
@@ -233,7 +254,20 @@ A jOrgan organ opens from its `.disposition` file.
 
 Left out, each named in the log: combinations, memories, activators, captors, keyers, incrementers, regulators, sequences, the recorder, sounds without a SoundFont (LinuxSampler, generic MIDI), NRPN tone filters, SoundFont filters, extra layers. On skinned consoles: combinations, pistons and other controls drawn but not clickable.
 
-Approximations and omissions in the log: lines starting with `load: jOrgan import:`.
+Approximations and omissions go to the log, on lines starting with `load: jOrgan import:`.
+
+## The Test Sound organ
+
+The Test Sound organ is a small organ Masterpiece generates on the device, so the program sounds before a sample set is installed: to check the audio and the MIDI setup.
+
+| Part | What it is |
+|---|---|
+| Console | One manual (C2 to C7, 61 keys), one stop, one swell pedal |
+| Samples | 44.1 kHz, 16-bit stereo; one key in three generated, the others retuned from the nearest |
+| Room | An 8-second stereo impulse response, set as the organ's reverb at 0.5 wet the first time it loads |
+| Size | About 25 MB, in the `Test Sound` folder of the data folder: `TestSound.organ` and the folder `TestSound` |
+
+To create it, tick **Create the Test Sound organ** on the **Organ** step of the first-run wizard. The box is off on a computer and on on a phone or tablet. **Finish** or **Skip setup** then shows **Creating the Test Sound organ** with a progress bar and **Cancel**, and loads the organ when it is ready, in a few seconds. A cancelled creation leaves nothing behind. When it fails, a box titled **Test Sound organ not created** gives the reason. The organ opens later as any GrandOrgue organ, from `TestSound.organ`.
 
 ## Demo sets
 
@@ -246,7 +280,7 @@ A demonstration set ships the definition of the whole organ and the samples of s
 - Locked stops also stay in when anything else would draw them: a general, a piston, the crescendo, a tutti, a MIDI message or the organ's own wiring. The switch network holds their switches off. A switch that also draws a stop with pipes stays free, and so does a switch the organ starts engaged.
 - Copies of a locked stop's knob on other console pages follow it.
 - An organ in which no stop has pipes is not treated as a demo, and its stops are left as they are.
-- In the stop list, a locked stop is greyed and its tooltip reads **This stop's ranks ship no pipes in this sample set**. In Organ settings, **Stops and perspectives**, its checkbox is disabled with the same tooltip.
+- In the stop list, a locked stop is greyed and its tooltip reads **This stop's ranks ship no pipes in this sample set**. In Organ settings, **Stops, ranks and perspectives**, its checkbox is disabled with the same tooltip.
 
 A stop left out by your own choice in Organ settings is a different case. It is dimmed on the console, and its tooltip reads **`<stop>` is not loaded: chosen in Organ settings, Stops**.
 
@@ -263,7 +297,7 @@ The question is asked on the loading thread, after the definition is read and be
 | **Load the samples** | The licensed samples load. The answer is stored with the organ (`licenceconfirmed 1` in its settings file) and the question is not asked again. The log says `licence: the player confirmed a licence for this organ`. |
 | **Cancel** | The licensed samples are left out. The status line gains **licensed samples not loaded**, and the count shows **N awaiting a licence**. The question is asked again at the next load. |
 
-The **Settings** menu holds **Licence confirmed for this organ** when the loaded organ has licensed samples. A tick shows that the licence is confirmed. Choosing it while ticked withdraws the licence and loads the organ again without the licensed samples. Choosing it while unticked asks the question again, and a yes loads the organ again with the samples.
+The **Organ** menu holds **Licence accepted** when the loaded organ has licensed samples. A tick shows that the licence is confirmed. Choosing it while ticked withdraws the licence and loads the organ again without the licensed samples. Choosing it while unticked asks the question again, and a yes loads the organ again with the samples.
 
 The sample cache is kept separately for the two states, so withdrawing and confirming does not mix them.
 
@@ -279,23 +313,29 @@ Files with the extensions `.hbw` and `.hbx` are encrypted for another program. M
 
 A licence confirmation has no effect on encrypted files.
 
-## The favourites window
+## The Open window {#the-favourites-window}
 
-**File > Open...** shows the favourites window, titled **Open**. It is resizable and keeps up to 64 organs in numbered slots.
+**File > Open organ...** shows the window titled **Open**. It lists the favourites, up to 64 organs in numbered slots, or the organs installed in the organs folder, and is resizable.
 
-![The favourites window](../images/open-window.png)
+![The Open window, listing the organs installed](../images/open-window.png)
+
+Started with no organ to open, the program shows this window at once, its search box ready for typing, when there is a favourite or an installed organ to choose from. With no favourite yet and organs installed, the window opens on **Installed**.
 
 | Element | What it does |
 |---|---|
-| Search field | Placeholder **Search the favourites**. Filters the list by a case-insensitive part of the name or of the file name. **Return** opens the first organ shown. **Escape** closes the window. On computers the field has the keyboard focus when the window opens. |
+| List box | What the window lists: the favourites in **Slot order**, by **Last used** or by **Most used**; or **Installed**: the organs in the organs folder and in the sample libraries Masterpiece knows, and the organs played from their RAR packages while the package is still there. The folders Masterpiece unpacks packages into are never counted as a library. The order of the favourites is kept. |
+| Search field | Placeholder **Search the favourites**, or **Search the installed organs**. Filters the list by a case-insensitive part of the name or of the file name. **Return** opens the first organ shown. **Escape** closes the window. On computers the field has the keyboard focus when the window opens. |
 | A row | Shows the slot number, the name, and the file name below it. A click anywhere on the row opens the organ. When two favourites have the same name, the file name is prefixed with the format of the file. |
 | Up and down arrows | Swap the favourite with its neighbour in the list. The two slots swap numbers, so gaps left on purpose stay. The arrows are active only while the search field is empty. The status line reports `<name> is on slot N`. |
 | **Rename** | Opens a dialog titled **Rename** with the text **The name this favourite shows.** An empty name is ignored. |
 | **Remove** | Removes the favourite at once, with no confirmation. The organ's files stay where they are. |
 | **Add the organ now loaded** | Adds the loaded organ under the organ's own name to the lowest free slot. The status line reads **Added on slot N**, or **All 64 slots are taken**. The button is disabled when no organ is loaded or the organ is already listed. |
 | **Open an organ file...** | Closes the window and opens the [file dialog](#the-file-dialog). |
+| **Install organ package...**, **Uninstall organ...** | Shown with **Installed**, on computers, in place of **Add the organ now loaded**. See [Installing an organ package](#installing-an-organ-package). |
 
-A favourite whose file is gone shows **not found: `<path>`** on its row. Clicking it shows **Not found: `<path>`** in the status line, and the favourite is kept, so a set on a drive that is not plugged in is still listed. When the organ has a kept copy (**Keep this organ playable without its installation files** on the **Loading** tab of Organ settings), a click opens the copy.
+Quitting with an organ that is not among the favourites asks once, for that organ, **Add to the favourites?**, with **Add and quit** and **Quit**. The question is not asked again for that organ, whatever the answer. The organs asked about are kept as `favouriteoffered` lines in `settings.mpglobal`.
+
+A favourite whose file is gone shows **not found: `<path>`** on its row. Clicking it shows **Not found: `<path>`** in the status line, and the favourite is kept, so a set on a drive that is not plugged in is still listed. When the organ has a kept copy (**Keep a portable copy of this organ** on the **Loading** tab of Organ settings), a click opens the copy.
 
 The list is stored in `settings.mpglobal` as `favourite organ <slot> <name> | <file>` lines and is written at once. The same file holds favourites of temperaments and combination sets. An organ is listed once: the list is matched by file path.
 
@@ -310,7 +350,7 @@ The patterns are `*.Organ_Hauptwerk_xml`, `*.CustomOrgan_Hauptwerk_xml`, `*.orga
 
 ## Reopening the last organ
 
-**Reopen the last organ when Masterpiece starts** is on the **Loading** tab of Organ settings. It is off by default, applies to the standalone application, and is stored at once in `settings.mpglobal` (key `reopenlastorgan`). The last organ is recorded when a load completes; a cancelled or failed load leaves the record as it was. At start, a file named on the command line takes precedence. Otherwise the recorded organ opens, provided its file still exists; when it does not, nothing opens.
+**Reopen the last organ when Masterpiece starts** is on **Settings > General...**. It is off by default, applies to the standalone application, and is stored at once in `settings.mpglobal` (key `reopenlastorgan`). The last organ is recorded when a load completes; a cancelled or failed load leaves the record as it was. At start, a file named on the command line takes precedence. Otherwise the recorded organ opens, provided its file still exists; when it does not, nothing opens.
 
 ### The crash guard
 
@@ -325,7 +365,7 @@ start: the last session did not end cleanly while <file> was loaded
 with `; reopened` appended when that organ was opened again by **Reopen the last organ when Masterpiece starts**. The crash writes this log line and changes nothing else: no dialog is shown, and the setting reopens the last organ as after a clean exit.
 ## First load of an organ
 
-The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose the resident format, streaming, mono and which stops to load before any memory is spent. Closing Organ settings (**Keep changes**) loads the audio. Later loads of the same organ use the stored choices. See [Organ settings](organ-settings.md).
+The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose the resident format, streaming, mono and which stops to load before any memory is spent. Closing Organ settings, with **Keep changes** or otherwise, loads the audio. Later loads of the same organ use the stored choices. See [Organ settings](organ-settings.md).
 
 Organ settings and the other settings files are stored by the organ's identity (its name and unique id; for a definition with no id, its name and a hash of its path), so renaming or moving the set keeps its settings.
 
@@ -333,7 +373,7 @@ Organ settings and the other settings files are stored by the organ's identity (
 
 ![The loading dialog](../images/loading-dialog.png)
 
-While a load runs, the **Loading** dialog stays in front. It shows the file name of the organ, the current phase, a progress bar, a line of detail and a button. The dialog has a native title bar and a fixed size (460 by 190 pixels). It ignores Escape and the title bar's close button; it closes when the load ends. The status line shows `Opening <file>...` for a package and `Loading <file>...` for a definition. The bar moves like a barber pole in a phase with nothing to count.
+While a load runs, the **Loading** dialog stays in front. It shows the file name of the organ, the current phase, a progress bar, a line of detail and a button. The dialog has a native title bar and a fixed size (460 by 190 pixels). It ignores Escape and closes when the load ends. A close by the system while the load runs counts as **Cancel**. The status line shows `Opening <file>...` for a package and `Loading <file>...` for a definition. The bar moves like a barber pole in a phase with nothing to count.
 
 ### Phases
 
@@ -346,12 +386,16 @@ While a load runs, the **Loading** dialog stays in front. It shows the file name
 | **Building the wind model** | Empty. |
 | **Wiring the console** | Empty. |
 | **Finding the samples** | Empty. |
+| **Loading samples from the cache** | `N of M samples`, read from the organ's sample cache. |
 | **Loading samples** | `N of M samples`, followed after three seconds and 2% by the estimate `-   about N minutes left`, `about a minute left` or `less than a minute left`. The estimate is smoothed and is timed from the start of the phase. |
 | **Creating the sample cache** | `N of M MB written   -   N MB/s   -   about N minutes left`. |
-| **Preparing to play** | Empty. |
+| **Preparing to play** | The step under way: **Letting the previous organ go**, **Setting up N voices**, **Checking the releases**, **Checking which stops have samples** or **Restoring the combinations**. |
+| **Building the console** | Empty. |
 | **Ready**, **Cancelled**, **Failed** | The dialog closes. |
 
-**Creating the sample cache** writes the sample cache and runs only when the cache has to be written and **Save the sample cache** is set to **Before the organ plays**. With **In silence, while it plays**, the organ opens first and the status line shows `creating the sample cache` with a percentage. See [Memory, loading and streaming](memory.md).
+In a phase with no count, the detail line adds the seconds spent in it (`N s`) after 2 seconds.
+
+**Creating the sample cache** writes the sample cache and runs only when the cache has to be written and **Cache saving** is set to **Before playing**. With **During silences**, the organ opens first and the status line shows `creating the sample cache` with a percentage. See [Memory, loading and streaming](memory.md).
 
 The log records the time in each phase after the load, as `stage: <phase name>  N s` lines, and ends with `load: TOTAL  N ms  (<file>)`.
 
@@ -361,9 +405,11 @@ The log records the time in each phase after the load, as `stage: <phase name>  
 |---|---|---|
 | Opening a package | **Cancel** | The archive work stops at a file boundary. The status line reads **Archive opening cancelled**. |
 | Any other phase | **Cancel** | The button changes to **Cancelling...**, and the detail line reads **Finishing the file it is reading**. The load stops after the current file. |
-| Saving the cache | **Skip the cache** | The organ opens, and the detail line reads **The organ opens without its cache**. The next load reads the samples again. |
+| Saving the cache | **Skip cache** | The organ opens, and the detail line reads **The organ opens without its cache**. The next load reads the samples again. |
 
-A cancelled load discards the partly loaded organ, because half an instrument that silently drops notes is worse than none. The status line reads **Load cancelled - no organ is loaded**. Masterpiece then loads the console of the same organ without audio, so Organ settings can be opened from the **Settings** menu. The same happens when a load stops at the memory limit, after the dialog **Not enough memory for this organ**.
+A load cancelled while samples are being read keeps the samples already read. The organ plays with the stops whose samples arrived, and the status line ends with **INCOMPLETE (load cancelled)**.
+
+A load cancelled before any sample is read leaves no organ. The status line reads **Load cancelled - no organ is loaded**. Masterpiece then loads the console of the same organ without audio, so Organ settings can be opened from the **Organ** menu. The same happens when the computer has too little memory free for the samples, after the dialog **Not enough memory for this organ**.
 
 ### Failures
 
@@ -372,8 +418,10 @@ A cancelled load discards the partly loaded organ, because half an instrument th
 | The file is not there | If a kept copy exists for it, the copy opens and the log says `load: <file> is not there; opening its kept copy <copy>`. Otherwise the load fails with `no such file: <path>`, and the organ already loaded stays loaded. |
 | The definition cannot be parsed | The status line reads **Failed to load `<file>`: `<reason>`**. The organ already loaded stays loaded. |
 | A package cannot be opened | A dialog titled **Could not open `<file>`** gives the reason and offers **Show the log**. |
-| Samples missing or unreadable | The organ plays. The status line shows **N missing (named in the log)** and **N unreadable (named in the log)**. A dialog titled **Some samples could not be read** shows the first three. |
-| The memory limit is reached | The dialog **Only part of this organ fits** appears, the status line shows **INCOMPLETE (memory limit)**, and the organ plays with the samples that fit. |
+| Samples missing | The organ plays. The status line shows **N missing (named in the log)**. A dialog titled **Some samples are missing** gives the count and the first three files, and says the organ was installed in part or a package it needs is missing; installing it again, with every package, usually puts it right. A stop with none of its samples does not respond. |
+| Samples unreadable | The organ plays. The status line shows **N unreadable (named in the log)**. A dialog titled **Some samples could not be read** shows the first three, and says whether the archive they come from is damaged. |
+| The memory limit is reached | The dialog **Only part of this organ fits** appears, the status line shows **INCOMPLETE (memory limit)**, and the organ plays with the samples that fit. The limit is on **Settings > Performance...**. |
+| The computer's free memory runs low | Loading stops with memory kept free for the program and the system. The dialog **Only part of this organ fits** gives the count loaded, the status line shows **INCOMPLETE (memory low)**, and the organ plays with the samples that fit. |
 | An exception in the load | Logged as `load: stopped: <message>` and treated as a failed load. |
 
 The status line after a successful load reads `N stops, N ranks, N samples (N MB)`, followed by the counts above when they apply.
@@ -389,7 +437,7 @@ Every session writes `masterpiece.log` in the Masterpiece folder; the session be
 | `samples:` | `missing <file>`, `unreadable <file>`, and the stand-in noise count. |
 | `stage:` | Time spent in each phase. |
 | `cache:` | Cache reads and writes, and a skipped save. |
-| `portable:` | The kept copy of an organ made with **Keep this organ playable without its installation files**. |
+| `portable:` | The kept copy of an organ made with **Keep a portable copy of this organ**. |
 | `licence:` | A licence confirmed during the load. |
 | `start:` | An unclean end of the previous session. |
 

@@ -8,12 +8,17 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -25,9 +30,20 @@ const char* probeDefinition() {
   return p != nullptr && *p != 0 ? p : nullptr;
 }
 
+// The stops a player's registration holds: what the player draws and puts
+// in. A stop the organ holds on itself (Alessandria's "GO Tuba 8'" on its
+// hidden switch) is left as the organ sets it.
+std::unordered_set<mp::Id> registrationStops(const mp::MasterpieceProcessor& proc) {
+  std::unordered_set<mp::Id> out;
+  for (const auto& e : proc.playerCombinations().elements())
+    if (e.kind == mp::PlayerCombinations::ElementKind::Stop) out.insert(e.id);
+  return out;
+}
+
 struct Rig {
   mp::MasterpieceProcessor proc;
   juce::AudioBuffer<float> buf{2, 256};
+  mp::MasterpieceProcessor::LoadResult last;
   void block(const juce::MidiBuffer& m = {}) {
     buf.clear();
     juce::MidiBuffer copy(m);
@@ -38,7 +54,21 @@ struct Rig {
   }
   bool load(const char* path) {
     proc.prepareToPlay(48000.0, 256);
-    if (!proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false).ok) return false;
+    juce::File odf(juce::String::fromUTF8(path));
+    // A package as it ships: opened, and its first definition played from
+    // the archive.
+    if (odf.hasFileExtension(".rar")) {
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(odf, error);
+      if (definitions.isEmpty()) {
+        std::printf("    package did not open: %s\n", error.toRawUTF8());
+        return false;
+      }
+      odf = definitions[0];
+      std::printf("    package definition: %s\n", odf.getFileName().toRawUTF8());
+    }
+    last = proc.loadOrgan(odf, 0, false);
+    if (!last.ok) return false;
     blocks(1200);  // the blower and the start-up chains, 6 s
     return true;
   }
@@ -198,6 +228,423 @@ public:
   }
 };
 static RealSetCrescendoProbe g_realSetCrescendo;
+
+// Lossless compression on a real set (#1343): each level's memory, load
+// time and render time against plain, and the render the same to the bit.
+// Every playable stop drawn, a passage on the first manual: eight chords of
+// eight keys, each held 250 blocks of 256 frames (1.3 s at 48 kHz), then the
+// releases, 2,400 blocks in all. Played three times: the first pass decodes
+// every attack, the next two read loops already decoded; the time is the
+// first pass and the fastest. Every sample of the first pass is compared.
+class RealSetCompressionProbe final : public mp::test::Test {
+public:
+  RealSetCompressionProbe() : Test("probe.real-set.compression", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    struct Result {
+      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0;
+      int64_t bytes = 0;
+      std::vector<float> out;
+    };
+    // The width plain samples are held at: 24 bits unless a run asks for
+    // another, to see how much of plain's cost is reading memory.
+    mp::SampleStorage plainStorage = mp::SampleStorage::Int24;
+    const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res) {
+      Rig r;
+      // A run on packages keeps each setting's samples in a cache, so only
+      // the first load reads the archive.
+      if (const char* dir = std::getenv("MP_PROBE_CACHE_DIR"); dir != nullptr && *dir != 0) {
+        mp::MasterpieceProcessor::setCacheDirectoryForTests(juce::File(juce::String::fromUTF8(dir)));
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      } else {
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      }
+      if (!coded) r.proc.setSampleStorage(plainStorage);
+      r.proc.setCodeSamples(coded);
+      r.proc.setCodeLevel(level);
+      const auto t0 = std::chrono::steady_clock::now();
+      if (!r.load(path)) return false;
+      res.loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+      res.bytes = r.proc.sampleLibrary().residentBytes();
+      std::printf("    load: %d of %d samples, %d missing, %d failed, %zu resident, stopped at the memory limit %d\n",
+                  r.last.samples.loaded, r.last.samples.wanted, r.last.samples.missing, r.last.samples.failed,
+                  r.proc.sampleLibrary().residentCount(), r.last.outOfMemory ? 1 : 0);
+      for (const auto& s : r.proc.stopList()) r.proc.setStopEngaged(s.stopId, s.playable && !s.control);
+      mp::Id first = 0;
+      for (const auto& [id, kb] : r.proc.organModel().keyboards) {
+        (void)kb;
+        if (first == 0 || id < first) first = id;
+      }
+      r.proc.clearChannelAssignments();
+      r.proc.setKeyboardForChannel(1, first);
+      r.blocks(40);
+      static constexpr int kChord[8] = {36, 43, 48, 55, 60, 64, 67, 72};
+      static constexpr int kShift[8] = {0, 5, 7, 2, 9, 4, 11, 3};
+      res.out.clear();
+      res.renderSeconds = 1e9;
+      for (int pass = 0; pass < 3; ++pass) {
+        double seconds = 0;
+        for (int b = 0; b < 2400; ++b) {
+          juce::MidiBuffer events;
+          if (b % 250 == 0 && b <= 2000) {
+            const int k = b / 250;
+            if (k > 0)
+              for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOff(1, n + kShift[k - 1]), 0);
+            if (k < 8)
+              for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n + kShift[k], 0.8f), 0);
+          }
+          const auto s0 = std::chrono::steady_clock::now();
+          r.block(events);
+          seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
+          if (pass == 0)
+            for (int c = 0; c < 2; ++c) {
+              const float* d = r.buf.getReadPointer(c);
+              res.out.insert(res.out.end(), d, d + r.buf.getNumSamples());
+            }
+        }
+        if (pass == 0) res.firstSeconds = seconds;
+        res.renderSeconds = std::min(res.renderSeconds, seconds);
+        const auto& cache = r.proc.voiceEngine().blockCache();
+        if (coded)
+          std::printf("    pass %d: %.3f s, cache %zu MB: %llu hits, %llu decoded, %llu decoded again;"
+                      " %llu blocks decoded in all\n",
+                      pass + 1, seconds, cache.bytes() >> 20, static_cast<unsigned long long>(cache.hits()),
+                      static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()),
+                      static_cast<unsigned long long>(r.proc.voiceEngine().blocksDecoded()));
+      }
+      return true;
+    };
+    Result plain;
+    MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, plain), std::string("the set loads: ") + path);
+    std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
+                static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
+                plain.out.size());
+    // Plain at other widths: 16 bits reads two bytes a sample, floats four.
+    // How the cost follows the width says how much of it is memory.
+    if (std::getenv("MP_PROBE_STORAGES") != nullptr) {
+      for (const auto storage : {mp::SampleStorage::Int16, mp::SampleStorage::Float32}) {
+        plainStorage = storage;
+        Result w;
+        MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, w), "the set loads at another width");
+        std::printf("  plain at %s: %.0f MB, render %.3f s first (%.2fx 24-bit), %.3f s fastest (%.2fx 24-bit)\n",
+                    storage == mp::SampleStorage::Int16 ? "16 bits" : "float", static_cast<double>(w.bytes) / 1e6,
+                    w.firstSeconds, w.firstSeconds / plain.firstSeconds, w.renderSeconds,
+                    w.renderSeconds / plain.renderSeconds);
+      }
+      plainStorage = mp::SampleStorage::Int24;
+      return;
+    }
+    // Plain again: a set that renders differently each time it loads
+    // differs from itself, and no level can match it.
+    if (std::getenv("MP_PROBE_PLAIN_TWICE") != nullptr) {
+      Result again;
+      MP_CHECK(measure(false, mp::SplitRiceLevel::Medium, again), "the set loads again");
+      size_t differ = 0;
+      for (size_t i = 0; i < std::min(again.out.size(), plain.out.size()); ++i)
+        if (std::memcmp(&again.out[i], &plain.out[i], sizeof(float)) != 0) ++differ;
+      std::printf("  plain again: %.0f MB, %zu of %zu samples differ\n", static_cast<double>(again.bytes) / 1e6,
+                  differ, again.out.size());
+    }
+    // Every level is measured before any is judged: one that differs from
+    // plain still leaves the others' figures.
+    std::string differs;
+    for (const auto level : {mp::SplitRiceLevel::UltraLight, mp::SplitRiceLevel::Light,
+                             mp::SplitRiceLevel::Medium}) {
+      // The lane codec left out on request: the comparison with 0.10 is of
+      // the two codecs both have.
+      if (level == mp::SplitRiceLevel::UltraLight && std::getenv("MP_PROBE_NO_LANES") != nullptr) continue;
+      // One level only, by name, for a profile of its decoding.
+      if (const char* only = std::getenv("MP_PROBE_LEVEL");
+          only != nullptr && *only != 0 && std::string(only) != mp::splitRiceLevelName(level))
+        continue;
+      Result res;
+      MP_CHECK(measure(true, level, res), "the set loads coded");
+      size_t differ = 0;
+      float worst = 0;
+      for (size_t i = 0; i < std::min(res.out.size(), plain.out.size()); ++i)
+        if (std::memcmp(&res.out[i], &plain.out[i], sizeof(float)) != 0) {
+          ++differ;
+          worst = std::max(worst, std::abs(res.out[i] - plain.out[i]));
+        }
+      std::printf("  %s: %.0f MB (%.2fx smaller), load %.1f s, render %.3f s first (%.2fx plain), %.3f s fastest"
+                  " (%.2fx plain); %zu of %zu samples differ, at most %g\n",
+                  mp::splitRiceLevelName(level), static_cast<double>(res.bytes) / 1e6,
+                  static_cast<double>(plain.bytes) / static_cast<double>(std::max<int64_t>(res.bytes, 1)),
+                  res.loadSeconds, res.firstSeconds, res.firstSeconds / plain.firstSeconds, res.renderSeconds,
+                  res.renderSeconds / plain.renderSeconds, differ, res.out.size(), static_cast<double>(worst));
+      if (res.out.size() != plain.out.size() || differ != 0)
+        differs += std::string(differs.empty() ? "" : ", ") + mp::splitRiceLevelName(level);
+    }
+    MP_CHECK(differs.empty(), "every level renders what plain renders, to the bit; differ: " + differs);
+  }
+};
+static RealSetCompressionProbe g_realSetCompression;
+// Couplers drawn before the crescendo are still drawn after it has been to
+// the top and back to 0 (#1356: Alessandria lost II 8 I, III 8 I, I 8 Ped).
+class RealSetCrescendoCouplersProbe final : public mp::test::Test {
+public:
+  RealSetCrescendoCouplersProbe() : Test("probe.real-set.crescendo-keeps-couplers", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    // The organ's crescendo, or the player's on an organ with none (#1332),
+    // its steps filled as a new player's are.
+    mp::Id cres = r.proc.stageSwitches().crescendoControl();
+    if (cres == 0) {
+      r.proc.fillCrescendoSteps();
+      cres = r.proc.playerCrescendoControl();
+      std::printf("  the player's crescendo\n");
+    }
+    if (cres == 0) {
+      std::printf("  no crescendo\n");
+      return;
+    }
+    // The console's coupler knobs: "II 8 I", "Coupler: I 8 Ped", "55. II 8 I".
+    std::vector<std::pair<mp::Id, std::string>> couplers;
+    for (const auto& [id, sw] : r.proc.organModel().switches) {
+      const std::string& n = sw.name;
+      if (n.rfind("__", 0) == 0 || n.find("Piston") != std::string::npos) continue;
+      const auto at = n.find_first_of("I");
+      if (at == std::string::npos) continue;
+      const std::string tail = n.substr(at);
+      const bool coupler = (tail.find(" 16 ") != std::string::npos || tail.find(" 8 ") != std::string::npos ||
+                            tail.find(" 4 ") != std::string::npos) &&
+                           tail.find_first_not_of("IV816 4Pedl") == std::string::npos;
+      if (coupler) couplers.emplace_back(id, n);
+    }
+    r.proc.setControlValue(cres, 0);
+    r.blocks(4);
+    for (const auto& c : couplers) r.proc.setSwitchEngaged(c.first, true);
+    r.blocks(4);
+    std::set<mp::Id> seenOff;
+    for (int v = 0; v <= 127; v += 4) {
+      r.proc.setControlValue(cres, v);
+      r.blocks(2);
+      for (const auto& c : couplers)
+        if (!r.proc.switchEngaged(c.first) && seenOff.insert(c.first).second)
+          std::printf("  off on the way up, at %d: %s\n", v, c.second.c_str());
+    }
+    for (int v = 127; v >= 0; v -= 4) {
+      r.proc.setControlValue(cres, v);
+      r.blocks(2);
+    }
+    r.proc.setControlValue(cres, 0);
+    r.blocks(4);
+    int lost = 0;
+    for (const auto& c : couplers)
+      if (!r.proc.switchEngaged(c.first)) {
+        ++lost;
+        std::printf("  off after the crescendo: %s\n", c.second.c_str());
+      }
+    std::printf("  %zu couplers drawn, %d off after the crescendo went to the top and back\n", couplers.size(), lost);
+    MP_CHECK(lost == 0, "every coupler drawn before the crescendo still drawn after it");
+  }
+};
+static RealSetCrescendoCouplersProbe g_realSetCrescendoCouplers;
+
+// The blowers a player started stay running through General Cancel, a
+// general stored and recalled and the crescendo (#1218: on Alessandria the
+// first press of a combination stopped the blower, twice now).
+class RealSetBlowerProbe final : public mp::test::Test {
+public:
+  RealSetBlowerProbe() : Test("probe.real-set.blower-through-combinations", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    // The blower switches a player can work: "Motore (Main Blower)",
+    // "Motore Tuba", "Blower".
+    std::vector<std::pair<mp::Id, std::string>> blowers;
+    for (const auto& [id, sw] : m.switches) {
+      const std::string& n = sw.name;
+      const bool named = n.find("lower") != std::string::npos || n.find("otore") != std::string::npos;
+      if (!named || n.rfind("__", 0) == 0 || n.find("load") != std::string::npos) continue;
+      if (sw.clickable || sw.accessibleForInput || sw.dispInstanceId != 0) blowers.emplace_back(id, n);
+    }
+    if (blowers.empty()) {
+      std::printf("  no blower a player can work\n");
+      return;
+    }
+    // What a general holds, as a record of the set.
+    for (const auto& e : r.proc.playerCombinations().elements())
+      std::printf("  registration: %s %lld %s\n", e.kind == mp::PlayerCombinations::ElementKind::Stop ? "stop" : "switch",
+                  static_cast<long long>(e.id), e.name.c_str());
+    // Started by hand, as with "Start blower on organ load" off.
+    for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, false);
+    r.blocks(200);
+    for (const auto& b : blowers) r.proc.setSwitchEngaged(b.first, true);
+    r.blocks(400);
+    // And the organ's own settings: hidden switches on from load that nothing
+    // drives, Alessandria's "NoiseSwitch" that keeps its Tuba division open.
+    std::unordered_set<mp::Id> driven;
+    for (const auto& l : m.switchLinkages)
+      if (l.sourceSwitchId != l.destSwitchId) driven.insert(l.destSwitchId);
+    for (const auto& st : m.controlStageSwitches) driven.insert(st.controlledSwitchId);
+    for (const auto& [id, sw] : m.switches)
+      if (sw.defaultEngaged && driven.count(id) == 0 && !sw.clickable && !sw.accessibleForInput &&
+          sw.dispInstanceId == 0 && r.proc.switchEngaged(id))
+        blowers.emplace_back(id, sw.name);
+    std::string stopped;
+    const auto check = [&](const char* step) {
+      r.blocks(100);
+      for (const auto& b : blowers)
+        if (!r.proc.switchEngaged(b.first)) {
+          std::printf("  %s stopped %s\n", step, b.second.c_str());
+          stopped += std::string(stopped.empty() ? "" : "; ") + step + ": " + b.second;
+          r.proc.setSwitchEngaged(b.first, true);
+          r.blocks(100);
+        }
+    };
+    check("starting by hand");
+    r.proc.pressGeneralCancel();
+    check("General Cancel");
+    // A general of a few stops, stored and recalled.
+    const auto stops = r.proc.stopList();
+    int drawn = 0;
+    const auto registered = registrationStops(r.proc);
+    for (const auto& s : stops)
+      if (s.playable && registered.count(s.stopId) != 0 && drawn < 4) {
+        r.proc.setStopEngaged(s.stopId, true);
+        ++drawn;
+      }
+    r.blocks(20);
+    r.proc.setCaptureMode(true);
+    r.proc.pressGeneral(1);
+    r.proc.setCaptureMode(false);
+    check("storing general 1");
+    r.proc.pressGeneralCancel();
+    check("General Cancel after the store");
+    r.proc.pressGeneral(1);
+    check("general 1");
+    r.proc.pressGeneral(1);
+    check("general 1 again");
+    std::printf("  %zu blowers and settings of the organ, checked after each step\n", blowers.size());
+    MP_CHECK(stopped.empty(), "every blower started by hand and every setting of the organ still on; off: " + stopped);
+  }
+};
+static RealSetBlowerProbe g_realSetBlower;
+
+// Every Tuba a player draws sounds from some keyboard, its blower running
+// (#1240: Alessandria's lit on every division and sounded on none, twice now).
+class RealSetTubaProbe final : public mp::test::Test {
+public:
+  RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    for (const auto& [id, sw] : m.switches)
+      if ((sw.name.find("lower") != std::string::npos || sw.name.find("otore") != std::string::npos) &&
+          sw.name.find("load") == std::string::npos && (sw.clickable || sw.accessibleForInput))
+        r.proc.setSwitchEngaged(id, true);
+    r.blocks(600);
+    // The knobs a player draws: a Tuba stop's, or a switch named Tuba that
+    // reaches a Tuba division (Alessandria's four, one a keyboard, into a
+    // division whose one stop the organ keeps drawn).
+    const auto stops = r.proc.stopList();
+    std::vector<std::pair<mp::Id, std::string>> knobs;
+    for (const auto& [id, sw] : m.switches)
+      if (sw.name.find("Tuba") != std::string::npos && sw.name.rfind("__", 0) != 0 &&
+          sw.name.find("lower") == std::string::npos && sw.name.find("load") == std::string::npos &&
+          (sw.clickable || sw.dispInstanceId != 0))
+        knobs.emplace_back(id, sw.name);
+    std::sort(knobs.begin(), knobs.end());
+    const auto heard = [&] {
+      Rig::Heard best;
+      for (const auto& [kid, kb] : m.keyboards) {
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, kid);
+        r.blocks(10);
+        juce::MidiBuffer down;
+        down.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        r.block(down);
+        r.blocks(40);
+        const Rig::Heard h = r.tonePipes();
+        // The pipes it opens, and the wind they get: a pallet open on an
+        // empty windchest sounds nothing.
+        if (h.pallets > 0 && best.pallets == 0)
+          for (const auto& [rankId, rank] : m.ranks) {
+            if (rank.isNoise || rank.noiseEffect) continue;
+            for (const auto& pipe : rank.pipes)
+              if (pipe.palletSwitchId != 0 && r.proc.switchEngaged(pipe.palletSwitchId)) {
+                const mp::Id c = r.proc.wind().compartmentForPipe(pipe);
+                std::printf("    keyboard %lld opens %s, wind %lld at %.2f of %.2f\n", static_cast<long long>(kid),
+                            rank.name.c_str(), static_cast<long long>(c), r.proc.wind().pressureFor(c),
+                            r.proc.wind().nominalFor(c));
+                break;
+              }
+          }
+        juce::MidiBuffer up;
+        up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        r.block(up);
+        r.blocks(100);
+        best.voices = std::max(best.voices, h.voices);
+        best.pallets = std::max(best.pallets, h.pallets);
+      }
+      return best;
+    };
+    const auto registered = registrationStops(r.proc);
+    const auto allIn = [&] {
+      for (const auto& s : stops)
+        if (registered.count(s.stopId) != 0) r.proc.setStopEngaged(s.stopId, false);
+      for (const auto& k : knobs) r.proc.setSwitchEngaged(k.first, false);
+    };
+    // What a plain stop sounds, to know what this machine can hear of it.
+    for (const auto& s : stops)
+      if (s.playable && registered.count(s.stopId) != 0) {
+        allIn();
+        r.proc.setStopEngaged(s.stopId, true);
+        r.blocks(40);
+        const Rig::Heard h = heard();
+        std::printf("  for reference, %s: tone voices %d, tone pallets %d\n", s.name.c_str(), h.voices, h.pallets);
+        break;
+      }
+    std::string silent;
+    int tubas = 0;
+    for (const auto& [knob, name] : knobs) {
+      ++tubas;
+      allIn();
+      r.proc.setSwitchEngaged(knob, true);
+      r.blocks(40);
+      const Rig::Heard best = heard();
+      std::printf("  %s: tone voices %d, tone pallets %d\n", name.c_str(), best.voices, best.pallets);
+      if (best.voices == 0 && best.pallets == 0) silent += (silent.empty() ? "" : ", ") + name;
+    }
+    if (tubas == 0) std::printf("  no Tuba\n");
+    MP_CHECK(silent.empty(), "every Tuba drawn sounds from a keyboard; silent: " + silent);
+  }
+};
+static RealSetTubaProbe g_realSetTuba;
+
+// Unpacks a set's definitions and artwork with Masterpiece's own archive
+// reader, solid RAR included, where no other tool on the machine reads them:
+//
+//   MP_PROBE_ARCHIVE=/path/Set.CompPkg.Hauptwerk.rar MP_PROBE_UNPACK=/dir mp_tests --only probe.archive.unpack
+class ArchiveUnpackProbe final : public mp::test::Test {
+public:
+  ArchiveUnpackProbe() : Test("probe.archive.unpack", Category::Functional) {}
+  void run() override {
+    const char* archive = std::getenv("MP_PROBE_ARCHIVE");
+    const char* dir = std::getenv("MP_PROBE_UNPACK");
+    if (archive == nullptr || *archive == 0 || dir == nullptr || *dir == 0) return;
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(a.open(archive, error), "the archive opens: " + error);
+    MP_CHECK(a.index(error, {}, dir), "the archive is read: " + error);
+    std::vector<std::string> damaged;
+    MP_CHECK(a.unpackSmallFiles(dir, error, damaged), "its small files unpack: " + error);
+    for (const auto& d : a.definitions()) std::printf("  definition: %s\n", d.c_str());
+    std::printf("  %zu entries, %zu damaged\n", a.entries().size(), damaged.size());
+  }
+};
+static ArchiveUnpackProbe g_archiveUnpack;
 
 }  // namespace
 

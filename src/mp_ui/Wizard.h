@@ -30,7 +30,11 @@ namespace mp::ui {
 
 class WizardPanel : public juce::Component {
 public:
-  WizardPanel(MasterpieceProcessor& proc, juce::AudioDeviceManager& devices);
+  // `keyboardsOnly`: the MIDI step alone, for an installation from before a
+  // MIDI device played only what is set for it (#942). Its channels are
+  // filled in as the organs numbered them up to 0.9, the pedal on 1 and the
+  // first manual on 2, and saved on Done.
+  WizardPanel(MasterpieceProcessor& proc, juce::AudioDeviceManager& devices, bool keyboardsOnly = false);
 
   void resized() override;
   void paint(juce::Graphics& g) override;
@@ -47,8 +51,16 @@ public:
   // Whether this installation has been through the wizard. A file the player
   // has never had is the only honest signal of a first run.
   static bool isFirstRun(const MasterpieceProcessor& proc);
+  // Whether to ask for the keyboards' channels once: an installation set up
+  // before 0.10, with a MIDI input open and no default channels, whose
+  // console has played no manual since (#942). Asked once, whatever the
+  // answer.
+  static bool needsKeyboardStep(const MasterpieceProcessor& proc);
 
 private:
+  bool keyboardsOnly_ = false;
+  // Keyboards only: the channels shown, saved as the default console.
+  void keepChannels();
   void showStep(int step);
   // Closes the wizard; with `testSound`, the Test Sound organ is created and
   // loaded after it.

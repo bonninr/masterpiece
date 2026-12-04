@@ -1,0 +1,2 @@
+"Again" = "Opnieuw"
+"The current frame again: its registration back after a change by hand" = "De huidige stap opnieuw: zijn registratie terug na een wijziging met de hand"

@@ -149,7 +149,7 @@ public:
           "  --console-page <n>       show this console page once the organ is up (from 1)\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
-          "  --compress-samples <light|medium|high|max|on|off>  hold samples compressed, lossless\n"
+          "  --compress-samples <light|medium|max|on|off>  hold samples compressed, lossless\n"
           "  --stream-releases <on|off>  stream release tails from disk\n"
           "  --preload-head <frames>  minimum head of every sample (0 = whole file)\n"
           "  --load-rate <Hz>         convert samples to this rate as they load\n"
@@ -459,7 +459,10 @@ public:
       juce::Logger::writeToLog(powerOff ? "control API: shutting the computer down" : "control API: quitting");
       if (powerOff) {
 #if JUCE_WINDOWS
-        juce::ChildProcess().start("shutdown /s /t 10");
+        const auto shutdownExe =
+            juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("shutdown.exe");
+        if (!juce::ChildProcess().start(juce::StringArray{shutdownExe.getFullPathName(), "/s", "/t", "10"}, 0))
+          juce::Logger::writeToLog("control API: " + shutdownExe.getFullPathName() + " could not be started");
 #elif JUCE_MAC
         juce::ChildProcess().start(juce::StringArray{
             "/bin/sh", "-c", "(sleep 5; osascript -e 'tell application \"System Events\" to shut down') &"});
@@ -468,7 +471,7 @@ public:
             juce::StringArray{"/bin/sh", "-c", "(sleep 5; systemctl poweroff) >/dev/null 2>&1 &"});
 #endif
       }
-      systemRequestedQuit();
+      quit();  // asked from afar: no favourites question on the screen
     };
     // A favourite organ chosen in the web console (#1097), opened once the
     // request has been answered: the load holds the message thread a while.
@@ -588,7 +591,7 @@ public:
             // and the usual reason to script this is to record more than one
             // thing on the same organ.
             juce::Logger::writeToLog("recital finished");
-            if (!stayOpen) juce::JUCEApplication::getInstance()->systemRequestedQuit();
+            if (!stayOpen) juce::JUCEApplicationBase::quit();
             return;
           }
           const Take& t = (*list)[index];
@@ -759,9 +762,15 @@ public:
         proc_->overrideSetting("mono");
       } else if (args[i] == "--compress-samples" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
-        mp::SplitRiceLevel level = mp::SplitRiceLevel::Medium;
-        const bool named = mp::splitRiceLevelFromName(v.toRawUTF8(), level);
-        const bool numbered = v.containsOnly("01234") && v.getIntValue() >= 1;
+        // The presets by name; the codec's own levels by theirs.
+        mp::SplitRiceLevel level = mp::presetLevel(mp::CompressPreset::Maximum);
+        const bool preset = v == "light" || v == "medium" || v == "max" || v == "maximum";
+        if (preset)
+          level = mp::presetLevel(v == "light"    ? mp::CompressPreset::Light
+                                  : v == "medium" ? mp::CompressPreset::Medium
+                                                  : mp::CompressPreset::Maximum);
+        const bool named = preset || mp::splitRiceLevelFromName(v.toRawUTF8(), level);
+        const bool numbered = v.containsOnly("0123456") && v.getIntValue() >= 1;
         if (numbered) level = mp::levelFromCompressSetting(v.getIntValue());
         proc_->setCodeSamples(named || numbered || v == "on" || v == "true" || v == "yes");
         proc_->setCodeLevel(level);
@@ -904,6 +913,23 @@ public:
     // and a modal dialog over the console would defeat both.
     if (!guiOnly && mp::ui::WizardPanel::isFirstRun(*proc_))
       win_->showWizard(*proc_);
+    // An installation from before a MIDI device played only what is set for
+    // it (#942): its console has played no manual since. Its channels are
+    // asked for once, filled in as the organs numbered them up to 0.9.
+    else if (!guiOnly && mp::ui::WizardPanel::needsKeyboardStep(*proc_)) {
+      proc_->setConsoleAsked();
+      win_->showWizard(*proc_, true);
+    }
+    // No organ to open: straight to Open, its search box taking the keys
+    // (#1271). Only with something to choose from: with no favourite and no
+    // installed organ the Open window is a file dialog, which is not a thing
+    // to put up unasked.
+    else if (!guiOnly && !mp::ui::kMobile && odf == juce::File() &&
+             (!proc_->favourites().organs.used().empty() || !proc_->installedOrgans().isEmpty()))
+      juce::MessageManager::callAsync([this] {
+        if (win_ != nullptr && proc_ != nullptr && proc_->loadedOrganFile() == juce::File())
+          win_->editor().showOpenMenu();
+      });
   }
 
   // Beside the player's own data, with the organ settings and the MIDI maps.
@@ -1053,7 +1079,30 @@ public:
     mp::ui::removeTouchLook();
   }
 
-  void systemRequestedQuit() override { quit(); }
+  // The window's close button, File > Quit and the system's own quit. An organ
+  // on no favourite slot is offered once before quitting (#1286): a player who
+  // only ever opens and quits never sees the Favourites list otherwise. Asked
+  // once per organ; any answer quits.
+  void systemRequestedQuit() override {
+    if (mp::ui::kMobile || !proc_ || quitAsked_ || !proc_->shouldOfferFavourite()) {
+      quit();
+      return;
+    }
+    quitAsked_ = true;
+    proc_->markFavouriteOffered();
+    const auto& organ = proc_->organModel().organName;
+    const auto name = organ.empty() ? proc_->loadedOrganFile().getFileNameWithoutExtension()
+                                    : juce::String::fromUTF8(organ.c_str());
+    juce::AlertWindow::showOkCancelBox(
+        juce::MessageBoxIconType::QuestionIcon, TRANS("Add to the favourites?"),
+        TRANS("%1 is not among the favourites. A favourite opens from the Open window's list, or from a piston, "
+              "without looking for the organ again.")
+            .replace("%1", name),
+        TRANS("Add and quit"), TRANS("Quit"), win_.get(), juce::ModalCallbackFunction::create([this](int result) {
+          if (result == 1 && proc_) proc_->addCurrentOrganToFavourites();
+          quit();
+        }));
+  }
 
   // A phone or tablet ends a backgrounded app whenever it wants its memory,
   // without calling shutdown(): to the crash guard that looked like a crash,
@@ -1088,11 +1137,12 @@ private:
       if (quitSignalled == 0) return;
       stopTimer();
       juce::Logger::writeToLog("quit: asked by the system (signal)");
-      if (auto* app = juce::JUCEApplication::getInstance()) app->systemRequestedQuit();
+      juce::JUCEApplicationBase::quit();  // no favourites question: nobody is at the screen
     }
   };
   std::unique_ptr<QuitWatch> quitWatch_;
   bool loadStillRunning_ = false;
+  bool quitAsked_ = false;  // the favourites question is up: a second quit goes at once
   // An input the player wants and another program holds (Windows gives a MIDI
   // port to one program at a time) is opened as soon as it is free: before,
   // it stayed shut until Masterpiece was started again (#305).
@@ -1346,8 +1396,8 @@ private:
       if (!modal) organSettings_ = dialog;
     }
 
-    void showWizard(mp::MasterpieceProcessor& proc) {
-      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_);
+    void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
+      auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
       panel->setSize(560, 520);
       // Opening the organ is the application's business: the file dialog and
       // what happens after a load both live out here.
@@ -1355,7 +1405,7 @@ private:
       panel->onLoadOrgan = [this](const juce::File& organ) { editor_->loadOrgan(organ); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
-      opts.dialogTitle = TRANS("Welcome to Masterpiece");
+      opts.dialogTitle = keyboardsOnly ? TRANS("MIDI keyboards") : TRANS("Welcome to Masterpiece");
       opts.dialogBackgroundColour = juce::Colour(0xff15171c);
       opts.escapeKeyTriggersCloseButton = true;
       opts.useNativeTitleBar = true;

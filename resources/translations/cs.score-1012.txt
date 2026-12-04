@@ -13,7 +13,7 @@
 "The next jump mark" = "Další značka skoku"
 "Page back" = "Stránka zpět"
 "Page forward" = "Stránka vpřed"
-"Learn a console button for" = "Učit tlačítko hracího stolu pro"
+"Learn button for" = "Naučit tlačítko pro"
 "Line" = "Řádek"
 "Jump" = "Skok"
 "Step" = "Krok"

@@ -344,6 +344,7 @@ struct Voice {
   int64_t xfadeOldLoopFade = 0;
   int relXfadeLeft = 0;
   int relXfadeLength = 0;
+  uint8_t relXfadeCurve = 0;  // ReleaseCurve, chosen at the note-off
 
   uint64_t startedAtBlock = 0; // for stealing (oldest first)
   // The block its note-off came in. Releasing voices are stolen by this, the
@@ -486,6 +487,10 @@ struct Voice {
   // last took it, every gain applied. Measured only while the mixer's meters
   // are on (setMetering).
   float meterPeak = 0.0f;
+  // The wind's tilt on this pipe's upper harmonics last block, and its
+  // low-pass state per channel (#1322).
+  float windTiltWas = 0.0f;
+  float windTiltLp[2] = {0.0f, 0.0f};
 
   bool active() const { return phase != VoicePhase::Idle; }
   bool loops() const {
@@ -563,6 +568,8 @@ struct VoiceStart {
 };
 
 struct EngineStats {
+  // Samples sounding, as Hauptwerk counts polyphony: a voice crossfading into
+  // its release counts twice.
   int activeVoices = 0;
   int stolenVoices = 0;    // cumulative; a rising count means under-provisioned
   int startsDropped = 0;   // note-ons that found no voice at all
@@ -605,6 +612,37 @@ public:
   // note costs. Read at each block from sixteen of the frames the voice is
   // about to play.
   void setReleaseCutoff(float level) { releaseCutoff_ = level > 0.0f ? level : 0.0f; }
+  // The crossfade from the held sound into its release (#1411): at least
+  // `minMs` whatever the organ gives, and its curve. 0 and Linear: as the
+  // organ has it.
+  enum class ReleaseCurve : uint8_t { Linear, EqualPower, Exponential };
+  void setReleaseCrossfade(float minMs, ReleaseCurve curve) {
+    releaseXfadeMinMs_ = minMs > 0.0f ? minMs : 0.0f;
+    releaseCurve_ = curve;
+  }
+  // The release's gain coming in and the held sound's going out, `t` from 0
+  // to 1 across the crossfade.
+  static void releaseXfadeGains(uint8_t curve, float t, float& in, float& out) {
+    switch (static_cast<ReleaseCurve>(curve)) {
+      case ReleaseCurve::EqualPower:
+        in = std::sin(t * 1.5707963f);
+        out = std::cos(t * 1.5707963f);
+        return;
+      case ReleaseCurve::Exponential: {
+        // The held sound dies away as a pipe's sound does, 43 dB down by the
+        // end; the release takes what it leaves.
+        constexpr float kEnd = 0.006737947f;  // e^-5
+        out = (std::exp(-5.0f * t) - kEnd) / (1.0f - kEnd);
+        in = 1.0f - out;
+        return;
+      }
+      case ReleaseCurve::Linear:
+      default:
+        in = t;
+        out = 1.0f - t;
+        return;
+    }
+  }
 
   void setSimd(bool on) {
     simdWanted_ = on;
@@ -719,8 +757,13 @@ public:
   // each per bus. The voices, their shares and the order things are summed
   // in are those of render() per bus, so the output is the same.
   // More buses than setBusCount() prepared go bus by bus.
+  //
+  // With mixBuses > 0, every output pair at once: numBuses is mixBuses
+  // groups of numBuses / mixBuses, and a voice plays into bus
+  // mixBus * (numBuses / mixBuses) + busIndex. One hand-off for the whole
+  // block, where a call per pair made one each.
   void renderBuses(float* const* const* busOut, int numBuses, int numChannels, int numFrames,
-                   int mixBus = -1);
+                   int mixBus = -1, int mixBuses = 0);
   // How many buses renderBuses() is given, so each thread has room for a
   // share of every one. Off the audio thread; restarts the threads.
   void setBusCount(int buses);
@@ -878,7 +921,8 @@ public:
   // counted as a sample not resident.
   void setCodedWindows(bool on) { codedWindows_ = on; }
   bool codedWindows() const { return codedWindows_; }
-  // Blocks of coded samples decoded since prepare(), on every render thread.
+  // Blocks of coded samples decoded since prepare(), on every render thread
+  // and ahead of them on the streamer thread.
   uint64_t blocksDecoded() const;
   // What one voice of the pool holds in memory, with or without its ring and
   // its windows.
@@ -972,6 +1016,11 @@ public:
   // here, once a block.
   void gatherWindDemand(float* out, int count, double dtSeconds);
 
+  // The tilt for a chest's level deviation: 3 makes a 10 % sag take 30 % off
+  // the harmonics above about 1.5 kHz. 0 turns it off.
+  void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
+  float windBrightness_ = 3.0f;
+  float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
     return windMods_[index];
@@ -1002,6 +1051,43 @@ public:
   // audio thread would be exactly the kind of stall this is meant to avoid.
   void setRenderThreads(int numThreads, int minVoicesPerThread = 32);
   int renderThreads() const { return static_cast<int>(workers_.size()) + 1; }
+
+  // How a block's voices are shared out among the render threads. Fixed
+  // shares give each thread an equal slice of the list; dynamic chunks let
+  // each thread take the next few voices until none are left, so a thread
+  // on a slower core, or one the system took away, takes fewer. Setting it
+  // restarts the workers: call it while nothing renders.
+  struct ParallelTuning {
+    // Chunks of voices taken in turn: with several outputs the threads
+    // finish together, where fixed shares wait on the busiest.
+    bool dynamic = true;
+    int chunk = 16;          // voices a chunk, when dynamic
+    int workerSpinUs = 40;   // a worker looks for its next job this long before it sleeps
+    int barrierSpinUs = 150; // the audio thread looks for its workers this long
+    // Workers sleep on their ticket and the audio thread on the count of
+    // jobs outstanding (futex, WaitOnAddress, __ulock), with no lock.
+    bool atomicWait = false;
+    // alertWorkers() wakes every worker, which then looks for its job for
+    // alertSpinUs: the wake overlaps the audio thread's own work before the
+    // voices (MIDI, controls, wind).
+    bool earlyWake = false;
+    int alertSpinUs = 1000;
+    // A worker that found no job wakes on its own this long before the next
+    // block is due (a block's period after the last one was handed out) and
+    // looks for it from then on. 0: off.
+    int prewakeUs = 0;
+  };
+  void setParallelTuning(const ParallelTuning& tuning);
+  const ParallelTuning& parallelTuning() const { return tuning_; }
+  // Called at the start of an audio callback: with earlyWake, the workers
+  // start waking now. Nothing otherwise.
+  void alertWorkers();
+
+  // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
+  // each task on one thread, in no set order; back when all are done. Tasks
+  // are taken one at a time, so a slow one does not hold up the others.
+  // Audio thread only, between renders.
+  void runTasks(int count, void (*fn)(void*, int), void* ctx);
 
   // Run on each render worker, on its own thread, before the next share it
   // renders: what the platform asks of a thread that works to the audio
@@ -1046,7 +1132,11 @@ private:
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      int thread, DecodeScratch* scratch, bool meter);
+                      int thread, DecodeScratch* scratch, bool meter, float tilt);
+  // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
+  // sagging chest darkens them, above 0 a rising one brightens them. 0 off
+  // the wind model and while the chest holds its pressure.
+  float windTiltFor(const Voice& v) const;
   void renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
                       DecodeScratch* scratch);
   // A release to or from a coded sample, started in phase (Voice::alignPending).
@@ -1076,6 +1166,8 @@ private:
   size_t scanEnd_ = 0;
   int meterSlice_ = 0, meterSlices_ = 0;
   float releaseCutoff_ = 0.0f;
+  float releaseXfadeMinMs_ = 0.0f;
+  ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;
   int polyphony_ = 0;
   // The voices to take when there is no free slot, in the order to take
   // them, made once a block: stage 1 is the voices dying away, 2 the rest.
@@ -1176,6 +1268,8 @@ private:
   // Set when a voice starts streaming: the streamer's short wait ends for it,
   // and a voice armed while a pass runs gets a pass of its own straight after.
   std::atomic<bool> streamKick_{false};
+  // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
+  DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
@@ -1183,6 +1277,21 @@ private:
   bool codedWindows_ = false;
   std::vector<unsigned char> windowBytes_;
   std::vector<DecodedWindow> windows_;
+  // Decoded blocks every voice reads, so a held note's loop is decoded once
+  // (#1343). Made with the windows.
+  DecodedBlockCache blockCache_;
+public:
+  // The shared decoded blocks start at 128 MB when samples are held coded,
+  // and the streamer's watchdog grows them up to the ceiling as refaults ask.
+  // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
+  static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
+  static size_t fixedBlockCacheBytes();
+  // The most the cache may grow to; set before prepare(). 1 GB by default:
+  // a cache that thrashes never runs away with the memory the samples need.
+  void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }
+  const DecodedBlockCache& blockCache() const { return blockCache_; }
+private:
+  size_t blockCacheCeiling_ = size_t{1} << 30;
   std::vector<std::unique_ptr<DecodeScratch>> decodeScratch_;
   void makeDecodeScratch(size_t threads);
   // The voicing shelves (#815): a biquad's figures per voice, its state per
@@ -1263,6 +1372,13 @@ private:
     // this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
+    // Dynamic chunks: whether it rendered any voice this job, and into which
+    // buses, so the audio thread sums only those planes.
+    bool rendered = false;
+    std::vector<uint8_t> touched;
+    // Rung for a job, an alert or the end: what a worker sleeps on with
+    // atomicWait.
+    std::atomic<uint32_t> bell{0};
   };
   std::vector<std::unique_ptr<Worker>> workers_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
@@ -1285,11 +1401,49 @@ private:
   int jobFrames_ = 0;
   // A renderBuses() job: how many buses, each with its own list.
   int jobBuses_ = 0;
+  // Dynamic chunks: the next voice (or, for buses, the next chunk) to take,
+  // and how many there are this job.
+  ParallelTuning tuning_;
+  bool jobDynamic_ = false;
+  // A runTasks() job: the function and its argument.
+  void (*jobTask_)(void*, int) = nullptr;
+  void* jobTaskCtx_ = nullptr;
+  size_t jobCount_ = 0;
+  alignas(64) std::atomic<size_t> cursor_{0};
+  std::atomic<uint32_t> alertSeq_{0};
+  // When the last job was handed out and the block's period, for prewakeUs.
+  std::atomic<int64_t> handoutNs_{0};
+  std::atomic<int64_t> periodNs_{0};
+  void noteHandout(int numFrames);
+  struct Chunk {
+    uint32_t bus, from, to;
+  };
+  std::vector<Chunk> chunks_;
+  // Dynamic chunks each render into a slot of their own, whichever thread
+  // takes them, and the slots are summed in chunk order: the same voices give
+  // the same samples on every run. Made with the workers, never grown.
+  std::vector<float> chunkScratch_;
+  std::vector<float*> chunkPlanes_;  // numChannels_ a slot
+  size_t chunkSlots_ = 0;
+  float* const* chunkSlot(size_t k, int channels, int frames) {
+    float* const* planes = chunkPlanes_.data() + k * static_cast<size_t>(numChannels_);
+    for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + frames, 0.0f);
+    return planes;
+  }
+  void sumChunkSlot(size_t k, float* const* out, int channels, int frames) const {
+    const float* const* planes = chunkPlanes_.data() + k * static_cast<size_t>(numChannels_);
+    for (int c = 0; c < channels; ++c)
+      for (int i = 0; i < frames; ++i) out[c][i] += planes[c][i];
+  }
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
   // The audio thread's wait for its workers, shared by both kinds of job.
   void waitForWorkers();
+  // A worker's end of a job, and the audio thread's wake of its helpers, by
+  // the lock and condition variables or by the atomics themselves.
+  void finishJob();
+  void wakeWorkers(size_t helpers);
   // Whether the threads look before they sleep, and for how many more
   // renders they do not: see kSpinHoldoffRenders.
   std::atomic<bool> spinning_{true};

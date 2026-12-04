@@ -223,6 +223,7 @@ private:
   // (about 740 without the note, which runs to six paragraphs); a smaller
   // window scrolls.
   ScrollHost engineScroll_{engine_, 0, [this] { return engine_.contentHeight(); }};
+  FooterHost engineTab_{engineScroll_, engine_.footer(), EnginePanel::kFooterHeight};
   StopsLoadPanel stops_;
   MixerPanel outputs_;
   VoicingPanel voicing_;
@@ -235,6 +236,7 @@ private:
   // The room: saved with this organ, so it is here with the rest of it
   // (#637). Its combination sets are in the Combinations window (#853).
   ReverbPanel reverb_;
+  std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 
 }  // namespace mp::ui

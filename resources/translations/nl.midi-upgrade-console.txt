@@ -1,0 +1,6 @@
+"%1 plays no manual on channel %2: set its channel in Settings > MIDI" = "%1 speelt op kanaal %2 geen klavier: stel het kanaal in onder Instellingen > MIDI"
+"A MIDI device" = "Een MIDI-apparaat"
+"Keyboard channels" = "Kanalen van de klavieren"
+"A MIDI device plays a manual only once a channel is set for it. Up to version 0.9 each keyboard played on the organ's own channel: the pedal on 1, the first manual on 2, and so on, as filled in below.\n\nDone keeps these channels for every organ without its own. Also in Settings > MIDI." = "Een MIDI-apparaat speelt een klavier pas als er een kanaal voor is ingesteld. Tot versie 0.9 speelde elk klavier op het eigen kanaal van het orgel: het pedaal op 1, het eerste klavier op 2, enzovoort, zoals hieronder ingevuld.\n\nKlaar bewaart deze kanalen voor elk orgel zonder eigen kanalen. Ook in Instellingen > MIDI."
+"Not now" = "Niet nu"
+"MIDI keyboards" = "MIDI-klavieren"

@@ -144,7 +144,7 @@ void LoadingDialog::timerCallback() {
       detail_.setText(text, juce::dontSendNotification);
     }
   } else if (phase == LoadProgress::Phase::SavingCache) {
-    if (cancel_.getButtonText() != TRANS("Skip the cache")) cancel_.setButtonText(TRANS("Skip the cache"));
+    if (cancel_.getButtonText() != TRANS("Skip cache")) cancel_.setButtonText(TRANS("Skip cache"));
     if (!cancelling_) {
       const double mb = 1024.0 * 1024.0;
       const auto done = static_cast<double>(proc_.cacheBytesDone());

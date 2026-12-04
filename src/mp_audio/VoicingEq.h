@@ -16,6 +16,8 @@
 // Bands at 0 dB are skipped; off, it does nothing.
 #pragma once
 
+#include "OutputLimits.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -23,6 +25,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace mp {
 
@@ -116,7 +119,12 @@ private:
 
 class VoicingEq {
 public:
-  static constexpr int kMaxChannels = 64;  // output channels, each its own filter memory
+  static constexpr int kMaxChannels = kMaxOutputChannels;  // each its own filter memory
+  VoicingEq() = default;
+  // An EQ for this many channels at most: an output's own takes two.
+  explicit VoicingEq(int channels)
+      : state_(static_cast<size_t>(std::clamp(channels, 1, kMaxChannels))) {}
+  int channels() const { return static_cast<int>(state_.size()); }
   struct Biquad {
     double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
   };
@@ -214,11 +222,11 @@ public:
         const bool wasOn = live_.on;
         live_ = pending_;
         dirty_.store(false, std::memory_order_relaxed);
-        if (live_.on && !wasOn) state_ = {};
+        if (live_.on && !wasOn) reset();
       }
     }
     if (!live_.on) return;
-    const int chans = numChannels < kMaxChannels ? numChannels : kMaxChannels;
+    const int chans = std::min(numChannels, static_cast<int>(state_.size()));
     for (int ch = 0; ch < chans; ++ch) {
       float* x = channels[ch];
       for (int b = 0; b < VoicingEqSettings::kBands; ++b) {
@@ -238,13 +246,19 @@ public:
     }
   }
 
-  void reset() { state_ = {}; }
+  void reset() {
+    for (auto& bands : state_)
+      for (auto& z : bands) z = {0.0, 0.0};
+  }
 
 private:
   std::mutex mutex_;
   std::atomic<bool> dirty_{false};
   Coefficients pending_, live_;
-  std::array<std::array<std::array<double, 2>, VoicingEqSettings::kBands>, kMaxChannels> state_{};
+  // Filter memory for the channels this EQ is made for (#1396): an output's
+  // two, or every device channel for the organ's own.
+  std::vector<std::array<std::array<double, 2>, VoicingEqSettings::kBands>> state_ =
+      std::vector<std::array<std::array<double, 2>, VoicingEqSettings::kBands>>(kMaxChannels);
 };
 
 }  // namespace mp
