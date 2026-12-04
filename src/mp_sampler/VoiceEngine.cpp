@@ -209,6 +209,13 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   underruns_.store(0, std::memory_order_relaxed);
   streaming_.store(0, std::memory_order_relaxed);
   streamReads_.store(0, std::memory_order_relaxed);
+  streamSamples_.store(0, std::memory_order_relaxed);
+  streamPeak_.store(0, std::memory_order_relaxed);
+  queueNow_.store(0, std::memory_order_relaxed);
+  queuePeak_.store(0, std::memory_order_relaxed);
+  lastUnderrunMs_.store(-1.0, std::memory_order_relaxed);
+  preparedMs_.store(steadyMs(), std::memory_order_relaxed);
+  readMicros_.reset();
 
   // Two windows a voice for samples held coded, and the audio thread's
   // scratch; the workers' scratch comes with the workers.
@@ -437,7 +444,11 @@ void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
   st.channels = buf.numChannels;
   st.tail = buf.tail;
   st.armed.store(true, std::memory_order_release);
-  streaming_.fetch_add(1, std::memory_order_relaxed);
+  {
+    const int64_t now = streaming_.fetch_add(1, std::memory_order_relaxed) + 1;
+    int64_t peak = streamPeak_.load(std::memory_order_relaxed);
+    while (now > peak && !streamPeak_.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {}
+  }
   streamKick_.store(true, std::memory_order_release);
   streamCv_.notify_one();
 }
@@ -470,8 +481,10 @@ float VoiceEngine::streamedSample(size_t voiceIndex, const SampleBuffer& buf,
     // a release that goes quiet halfway is exactly the fault a player would
     // hear and have no way to diagnose. Counted once per shortfall: this
     // runs for every frame, channel and interpolation tap.
-    if (!st.starved.exchange(true, std::memory_order_relaxed))
+    if (!st.starved.exchange(true, std::memory_order_relaxed)) {
       underruns_.fetch_add(1, std::memory_order_relaxed);
+      lastUnderrunMs_.store(steadyMs(), std::memory_order_relaxed);
+    }
     return 0.0f;
   }
   if (st.starved.load(std::memory_order_relaxed))
@@ -535,7 +548,10 @@ void VoiceEngine::streamerLoop() {
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);
     worked = false;
-    if (streaming_.load(std::memory_order_acquire) == 0) continue;
+    if (streaming_.load(std::memory_order_acquire) == 0) {
+      queueNow_.store(0, std::memory_order_relaxed);
+      continue;
+    }
     streamPasses_.fetch_add(1, std::memory_order_relaxed);
 
     // Which rings are due. A ring is topped up once half of it is free, in
@@ -558,6 +574,12 @@ void VoiceEngine::streamerLoop() {
       if (room <= 0 || remaining <= 0) continue;
       if (room < capacity / 2 && room < remaining) continue;
       due.push_back({filled - readFrom, i});
+    }
+    {
+      const auto waiting = static_cast<int64_t>(due.size());
+      queueNow_.store(waiting, std::memory_order_relaxed);
+      int64_t peak = queuePeak_.load(std::memory_order_relaxed);
+      while (waiting > peak && !queuePeak_.compare_exchange_weak(peak, waiting, std::memory_order_relaxed)) {}
     }
     if (due.empty()) continue;
     // The voice closest to running out first. A pass takes a few of them and
@@ -593,9 +615,12 @@ void VoiceEngine::streamerLoop() {
         const int64_t at = filled % capacity;
         const int64_t want = std::min({room, capacity - at, remaining});
         float* dest = st.ring.data() + static_cast<size_t>(at) * static_cast<size_t>(channels);
+        const double readStart = steadyMs();
         const int64_t got = tail->read(base + filled, static_cast<int>(want), dest, channels);
+        readMicros_.record(static_cast<int>((steadyMs() - readStart) * 1000.0));
         if (got <= 0) break;
         streamReads_.fetch_add(1, std::memory_order_relaxed);
+        streamSamples_.fetch_add(got * channels, std::memory_order_relaxed);
         worked = true;
         // Publish only if the slot is still this voice's: taken over while
         // the read ran, the frames just written belong to nobody, and the
@@ -3342,6 +3367,26 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
       }
     }
+}
+
+
+double VoiceEngine::steadyMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+VoiceEngine::StreamDiagnostics VoiceEngine::streamDiagnostics() const {
+  StreamDiagnostics d;
+  d.underruns = underruns_.load(std::memory_order_relaxed);
+  d.lastUnderrunMs = lastUnderrunMs_.load(std::memory_order_relaxed);
+  d.sinceMs = preparedMs_.load(std::memory_order_relaxed);
+  d.reads = streamReads_.load(std::memory_order_relaxed);
+  d.samplesRead = streamSamples_.load(std::memory_order_relaxed);
+  d.streamingNow = streaming_.load(std::memory_order_relaxed);
+  d.streamingPeak = streamPeak_.load(std::memory_order_relaxed);
+  d.queueNow = queueNow_.load(std::memory_order_relaxed);
+  d.queuePeak = queuePeak_.load(std::memory_order_relaxed);
+  d.readMicros = readMicros_.summary();
+  return d;
 }
 
 } // namespace mp

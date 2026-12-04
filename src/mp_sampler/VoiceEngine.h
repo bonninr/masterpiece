@@ -18,6 +18,7 @@
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
+#include "Spread.h"
 
 #include <algorithm>
 #include <array>
@@ -998,6 +999,20 @@ public:
   }
   // Reads the streamer has made from the disk since prepare().
   int64_t streamReads() const { return streamReads_.load(std::memory_order_relaxed); }
+  // What the streamer has done since prepare(), for Settings > Diagnostics
+  // (#1455). Times are on the steady clock, in milliseconds.
+  struct StreamDiagnostics {
+    int64_t underruns = 0;
+    double lastUnderrunMs = -1.0;  // -1: none
+    double sinceMs = 0.0;          // when the engine was prepared
+    int64_t reads = 0;
+    int64_t samplesRead = 0;       // frames times channels
+    int64_t streamingNow = 0, streamingPeak = 0;
+    int64_t queueNow = 0, queuePeak = 0;  // rings due a read
+    Spread<100, 1000>::Summary readMicros;  // the time one read took
+  };
+  StreamDiagnostics streamDiagnostics() const;
+  static double steadyMs();
   // How many times the streamer has gone over the voices looking for a ring
   // to fill. It stands still while nothing streams.
   int64_t streamerPasses() const {
@@ -1337,6 +1352,13 @@ private:
   std::atomic<int64_t> streaming_{0};
   std::atomic<int64_t> streamPasses_{0};
   std::atomic<int64_t> streamReads_{0};
+  std::atomic<int64_t> streamSamples_{0};
+  std::atomic<int64_t> streamPeak_{0};
+  std::atomic<int64_t> queueNow_{0};
+  std::atomic<int64_t> queuePeak_{0};
+  mutable std::atomic<double> lastUnderrunMs_{-1.0};
+  std::atomic<double> preparedMs_{0.0};
+  Spread<100, 1000> readMicros_;
 
   void startStreamer();
   void stopStreamer();
