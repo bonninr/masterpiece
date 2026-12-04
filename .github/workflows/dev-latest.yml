@@ -29,8 +29,9 @@ concurrency:
 jobs:
   publish:
     # A push to dev only: a pull request's build is never published.
-    # A build whose only failed jobs are the Intel Mac's publishes too: macOS
-    # runners are scarce, and the Intel Mac is not needed for a dev build.
+    # A build whose only failed jobs are the Intel Mac's or the Flatpak's
+    # publishes too: macOS runners are scarce, the Flatpak takes up to its
+    # 3-hour limit, and neither is needed for a dev build.
     if: >-
       (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' ||
        github.event.workflow_run.conclusion == 'cancelled') &&
@@ -50,7 +51,7 @@ jobs:
           RUN: ${{ github.event.workflow_run.id }}
         run: |
           bad=$(gh api "repos/${{ github.repository }}/actions/runs/$RUN/jobs?per_page=100" --paginate             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | .name' |
-            grep -v 'macos-x86_64' || true)
+            grep -v -e 'macos-x86_64' -e '^flatpak$' || true)
           if [ -n "$bad" ]; then echo "not published, failed: $bad"; echo "ok=false" >> "$GITHUB_OUTPUT"
           else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
 
