@@ -4524,7 +4524,7 @@ public:
       const auto names = proc_.eqProfileNames();
       const std::string name =
           id >= 2 && id - 2 < static_cast<int>(names.size()) ? names[static_cast<size_t>(id - 2)] : std::string();
-      proc_.setBusEqProfile(busId(), name);
+      proc_.setBusEqProfile(this->busId(), name);
       showValues();
     };
     addAndMakeVisible(saveProfile_);
@@ -4533,7 +4533,7 @@ public:
     addAndMakeVisible(deleteProfile_);
     deleteProfile_.setTooltip(TRANS("Delete the profile; the pairs that follow it keep its EQ as their own"));
     deleteProfile_.onClick = [this] {
-      proc_.removeEqProfile(proc_.busEqProfile(busId()));
+      proc_.removeEqProfile(proc_.busEqProfile(this->busId()));
       showValues();
     };
     // A correction from a room measurement program (#1433), and back out.
@@ -4556,7 +4556,7 @@ public:
     corrFile_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
     addAndMakeVisible(corrOn_);
     corrOn_.setTooltip(TRANS("The correction filter heard on this pair, after its EQ"));
-    corrOn_.onClick = [this] { proc_.setRoomCorrectionOn(busId(), corrOn_.getToggleState()); };
+    corrOn_.onClick = [this] { proc_.setRoomCorrectionOn(this->busId(), corrOn_.getToggleState()); };
     addAndMakeVisible(corrLevel_);
     corrLevel_.setSliderStyle(juce::Slider::LinearHorizontal);
     corrLevel_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 20);
@@ -4565,12 +4565,12 @@ public:
     corrLevel_.setDoubleClickReturnValue(true, 0.0);
     corrLevel_.setTooltip(TRANS("The correction's level, on top of the file's own"));
     corrLevel_.onValueChange = [this] {
-      proc_.setRoomCorrectionLevelDb(busId(), static_cast<float>(corrLevel_.getValue()));
+      proc_.setRoomCorrectionLevelDb(this->busId(), static_cast<float>(corrLevel_.getValue()));
     };
     addAndMakeVisible(corrClear_);
     corrClear_.setTooltip(TRANS("Take the correction filter away from this pair"));
     corrClear_.onClick = [this] {
-      proc_.clearRoomCorrection(busId());
+      proc_.clearRoomCorrection(this->busId());
       showCorrection();
     };
     addAndMakeVisible(corrHelp_);
