@@ -163,6 +163,9 @@ public:
     juce::Array<juce::File> files{log, settings, big, dir.getChildFile("missing.log"), log};
     MP_CHECK(mp::MasterpieceProcessor::writeDiagnosticsZip(zip, "the report\nUnderruns: 3", files),
              "the .zip is written");
+    const auto nested = dir.getChildFile("no-such-folder").getChildFile("Documents").getChildFile("out.zip");
+    MP_CHECK(mp::MasterpieceProcessor::writeDiagnosticsZip(nested, "the report", files) && nested.existsAsFile(),
+             "the .zip is written into a folder that did not exist");
 
     juce::ZipFile read(zip);
     juce::StringArray names;

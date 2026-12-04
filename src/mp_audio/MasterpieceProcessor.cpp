@@ -13365,6 +13365,8 @@ bool MasterpieceProcessor::writeDiagnosticsZip(const juce::File& zip, const juce
     names.add(f.getFileName());
     builder.addFile(f, 9, f.getFileName());
   }
+  // A missing folder (no Documents folder yet) is made.
+  if (!zip.getParentDirectory().createDirectory()) return false;
   zip.deleteFile();
   juce::FileOutputStream stream(zip);
   if (!stream.openedOk()) return false;
