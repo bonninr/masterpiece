@@ -59,6 +59,7 @@ public:
       c.addSeparator();
       c.addItem(TRANS("Remove band"), kRemove);
       c.setTooltip(TRANS("The band's filter"));
+      c.setLookAndFeel(&FaderLook::shared());
       c.onChange = [this, i] {
         if (type_[i].getSelectedId() == kRemove) {
           auto eq = read();
@@ -81,6 +82,7 @@ public:
   ~EqBandStrip() override {
     for (auto& k : hz_) k.setLookAndFeel(nullptr);
     for (auto& k : q_) k.setLookAndFeel(nullptr);
+    for (auto& c : type_) c.setLookAndFeel(nullptr);
   }
 
   // A band moved, added, taken out or of another type.
