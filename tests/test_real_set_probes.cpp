@@ -581,13 +581,11 @@ public:
       r.blocks(8);
       if (!bad.empty()) {
         ++failed;
-        if (failed <= 12) std::printf("    %s (%lld, mirror %lld):%s
-", name.c_str(), static_cast<long long>(orig),
+        if (failed <= 12) std::printf("    %s (%lld, mirror %lld):%s\n", name.c_str(), static_cast<long long>(orig),
                                       static_cast<long long>(mid), bad.c_str());
       }
     }
-    std::printf("  mirror-stops: %d mirrored stops, %d wrong
-", checked, failed);
+    std::printf("  mirror-stops: %d mirrored stops, %d wrong\n", checked, failed);
     MP_CHECK(failed == 0, std::to_string(failed) + " of " + std::to_string(checked) + " mirrored stops do not follow a click");
   }
 };
