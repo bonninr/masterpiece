@@ -25374,6 +25374,40 @@ public:
 };
 static DiagnosticsReportTest g_diagnosticsReport;
 
+// Log types switched on one by one in Diagnostics, off by default, each in
+// the report (#1423).
+class LogTypesTest final : public mp::test::Test {
+public:
+  LogTypesTest() : Test("functional.diagnostics.log-types", Category::Functional) {}
+  void run() override {
+    using T = mp::MasterpieceProcessor::LogType;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    bool anyOn = false;
+    for (int t = 0; t < static_cast<int>(T::Count); ++t) anyOn = anyOn || proc.logType(static_cast<T>(t));
+    MP_CHECK(!anyOn, "every log type is off by default");
+    MP_CHECK(proc.writeLogTypes() == 0, "and none writes a line");
+    proc.setLogType(T::Voices, true);
+    proc.setLogType(T::DiskStreaming, true);
+    MP_CHECK(proc.logType(T::Voices) && proc.logType(T::DiskStreaming) && !proc.logType(T::Memory),
+             "a type goes on alone");
+    MP_CHECK(proc.writeLogTypes() == 2, "each type on writes its line, the others none");
+    MP_CHECK(proc.logTypeLine(T::DiskStreaming).contains("underruns"), "disk streaming counts underruns");
+    MP_CHECK(proc.logTypeLine(T::AudioBlocks).contains("late"), "audio blocks count late ones");
+    proc.setLogType(T::Midi, true);
+    MP_CHECK(proc.midiLogging(), "MIDI is the MIDI log");
+    proc.setLogType(T::Midi, false);
+    MP_CHECK(!proc.midiLogging(), "and goes off with it");
+    const auto text = mp::ui::diagnosticsReport(proc);
+    for (const char* name : {"Audio blocks", "Render threads", "Voices", "Compression", "Disk streaming", "MIDI",
+                             "Memory"})
+      MP_CHECK(text.contains(juce::String("Log ") + name + ": "), std::string("the report has ") + name);
+    proc.setLogType(T::Voices, false);
+    proc.setLogType(T::DiskStreaming, false);
+  }
+};
+static LogTypesTest g_logTypes;
+
 // Version 3 of the format named a definition "Name.Organ.Hauptwerk.xml", dots
 // where later versions use underscores (Wildervank). It is offered beside the
 // others.

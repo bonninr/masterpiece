@@ -7023,6 +7023,89 @@ bool MasterpieceProcessor::setTemperament(const std::string& choice,
   return true;
 }
 
+const char* MasterpieceProcessor::logTypeName(LogType t) {
+  switch (t) {
+    case LogType::AudioBlocks: return "Audio blocks";
+    case LogType::RenderThreads: return "Render threads";
+    case LogType::Voices: return "Voices";
+    case LogType::Compression: return "Compression";
+    case LogType::DiskStreaming: return "Disk streaming";
+    case LogType::Midi: return "MIDI";
+    case LogType::Memory: return "Memory";
+    case LogType::Count: break;
+  }
+  return "";
+}
+
+bool MasterpieceProcessor::logType(LogType t) const {
+  if (t == LogType::Midi) return midiLogging();
+  return (logTypes_.load(std::memory_order_relaxed) >> static_cast<int>(t)) & 1u;
+}
+
+void MasterpieceProcessor::setLogType(LogType t, bool on) {
+  if (t == LogType::Count) return;
+  if (t == LogType::Midi) {
+    setMidiLogging(on);
+    return;
+  }
+  const uint32_t bit = 1u << static_cast<int>(t);
+  const uint32_t now = on ? (logTypes_.fetch_or(bit) | bit) : (logTypes_.fetch_and(~bit) & ~bit);
+  juce::Logger::writeToLog(juce::String("log: ") + logTypeName(t) + (on ? " on" : " off"));
+  if (now == 0) {
+    logTypesTimer_.reset();
+    return;
+  }
+  if (logTypesTimer_ != nullptr) return;
+  struct Every : juce::Timer {
+    explicit Every(MasterpieceProcessor& p) : proc(p) {}
+    void timerCallback() override { proc.writeLogTypes(); }
+    MasterpieceProcessor& proc;
+  };
+  logTypesTimer_ = std::make_unique<Every>(*this);
+  logTypesTimer_->startTimer(1000);
+}
+
+juce::String MasterpieceProcessor::logTypeLine(LogType t) const {
+  const double rate = getSampleRate();
+  const int block = getBlockSize();
+  switch (t) {
+    case LogType::AudioBlocks:
+      return juce::String(audioBlocks_.load(std::memory_order_relaxed)) + " blocks of " + juce::String(block) +
+             " at " + juce::String(rate, 0) + " Hz, " + juce::String(lateBlocksTotal()) + " late, slowest " +
+             juce::String(worstBlockPermille_.load(std::memory_order_relaxed) / 10.0, 1) + "% of its time";
+    case LogType::RenderThreads:
+      return juce::String(renderThreadCount()) + " render threads";
+    case LogType::Voices:
+      return juce::String(soundingVoices()) + " sounding, " + juce::String(highestVoices()) + " at most, pool " +
+             juce::String(voicePoolSize());
+    case LogType::Compression:
+      return juce::String(samples_.codeSamples() ? "on" : "off") + ", storage " +
+             juce::String(static_cast<int>(samples_.storage()));
+    case LogType::DiskStreaming:
+      return juce::String(samples_.streamReleases() ? "on" : "off") + ", " + juce::String(streamingVoices()) +
+             " voices reading, " + juce::String(streamReads()) + " reads, " + juce::String(streamUnderruns()) +
+             " underruns, rings " + juce::String(streamSeconds(), 2) + " s";
+    case LogType::Midi:
+      return juce::String(midiLogging() ? "every message logged" : "off");
+    case LogType::Memory:
+      return juce::String(static_cast<double>(samples_.residentBytes()) / (1024.0 * 1024.0), 1) +
+             " MB of samples resident";
+    case LogType::Count: break;
+  }
+  return {};
+}
+
+int MasterpieceProcessor::writeLogTypes() {
+  int lines = 0;
+  for (int i = 0; i < static_cast<int>(LogType::Count); ++i) {
+    const auto t = static_cast<LogType>(i);
+    if (t == LogType::Midi || !logType(t)) continue;
+    juce::Logger::writeToLog(juce::String("log: ") + logTypeName(t) + ": " + logTypeLine(t));
+    ++lines;
+  }
+  return lines;
+}
+
 void MasterpieceProcessor::setReleaseLogging(bool on) {
   if (on == releaseLogging()) return;
   voices_.setReleaseLogging(on);

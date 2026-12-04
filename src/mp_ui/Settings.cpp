@@ -6839,6 +6839,14 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto pressures = [&wind](mp::Id id) { return std::make_pair(wind.nominalFor(id), wind.pressureFor(id)); };
     out.addLines(juce::String::fromUTF8(mp::windAndTremulantReport(p.organModel(), pressures).c_str()).trimEnd());
   }
+  // Every log type, on or off, with its figures now (#1423).
+  out.add({});
+  using T = MasterpieceProcessor::LogType;
+  for (int i = 0; i < static_cast<int>(T::Count); ++i) {
+    const auto t = static_cast<T>(i);
+    out.add(juce::String("Log ") + MasterpieceProcessor::logTypeName(t) + ": " + (p.logType(t) ? "on" : "off") +
+            "; " + p.logTypeLine(t));
+  }
   return out.joinIntoString("\n");
 }
 
@@ -6899,6 +6907,21 @@ LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
   midi_.setTooltip(TRANS("For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed."));
   midi_.onClick = [this] { proc_.setMidiLogging(midi_.getToggleState()); };
   addAndMakeVisible(midi_);
+  using T = MasterpieceProcessor::LogType;
+  const std::pair<T, juce::String> types[] = {
+      {T::AudioBlocks, TRANS("Log audio blocks: late ones and the slowest, once a second")},
+      {T::RenderThreads, TRANS("Log render threads, once a second")},
+      {T::Voices, TRANS("Log voices: sounding, the most at once, the pool, once a second")},
+      {T::Compression, TRANS("Log compression, once a second")},
+      {T::DiskStreaming, TRANS("Log disk streaming: reads and underruns, once a second")},
+      {T::Memory, TRANS("Log memory: the samples resident, once a second")}};
+  for (const auto& [type, text] : types) {
+    auto& b = logTypes_.emplace_back(std::make_unique<juce::ToggleButton>(text));
+    b->setToggleState(proc_.logType(type), juce::dontSendNotification);
+    b->setTooltip(TRANS("Off by default. Until Masterpiece is closed; in Copy the report too."));
+    b->onClick = [this, type = type, btn = b.get()] { proc_.setLogType(type, btn->getToggleState()); };
+    addAndMakeVisible(*b);
+  }
   releases_.setToggleState(proc_.releaseLogging(), juce::dontSendNotification);
   releases_.setTooltip(TRANS("For a click, a noise or a note that goes on sounding when keys are let go. "
                              "Until Masterpiece is closed."));
@@ -6924,6 +6947,7 @@ void LogPanel::resized() {
   if (send_.isVisible()) send_.setBounds(buttons.removeFromLeft(220).reduced(0, 1));
   r.removeFromTop(12);
   midi_.setBounds(r.removeFromTop(28));
+  for (auto& b : logTypes_) b->setBounds(r.removeFromTop(28));
   releases_.setBounds(r.removeFromTop(28));
   updates_.setBounds(r.removeFromTop(28));
   r.removeFromTop(8);
