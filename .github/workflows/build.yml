@@ -770,10 +770,12 @@ jobs:
   # packaging/flatpak; the bundle installs with "flatpak install".
   # Built for what is merged into dev and main, and for a build started by
   # hand; not for a pull request, which it only slowed, nor for a preview.
+  # On dev the Flatpak builds in flatpak-dev.yml, at its own pace: the dev
+  # release does not wait for it.
   flatpak:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
     container:
