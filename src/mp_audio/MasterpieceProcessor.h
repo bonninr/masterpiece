@@ -135,6 +135,10 @@ public:
   static constexpr int kMaxOutputPairs = mp::kMaxOutputPairs;
   static constexpr int kMaxOutputs = mp::kMaxOutputs;
   bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+  // In a plugin, one stereo bus per output pair (#1464): bus 1 the main
+  // pair, the others off until the host turns them on. A pair whose bus is
+  // off plays on the main bus. The standalone app keeps its one bus.
+  static constexpr int kPluginPairBuses = 16;
   // The output channels the mixer asks for: one past the highest device
   // channel a bus names, and two at the least.
   int outputChannelsWanted() const;
@@ -3642,6 +3646,18 @@ private:
   // when the output has them, otherwise the first pair.
   std::pair<int, int> busOutputFor(int index, int numCh) const;
   bool anyBusOnItsOwnChannels(int numCh) const;
+  // The plugin's extra buses: made once in the constructor, then fixed.
+  bool canAddBus(bool isInput) const override { return !isInput && addingPairBuses_; }
+  bool canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) override;
+  bool addingPairBuses_ = false;
+  // Each plugin bus's first channel in the block's buffer, -1 while off;
+  // read from the bus layout at the top of every block.
+  std::array<int, kPluginPairBuses> pluginBusChannel_{};
+  void readPluginBuses();
+  // The pair's own plugin bus: its first channel, or -1 to fold into the main bus.
+  int pluginBusFor(int index, int numCh) const;
+  // The channels the device-channel routing sees: in a plugin, the main bus.
+  int deviceChannels(int numCh) const { return hostOwnsOutput_ ? juce::jmin(2, numCh) : numCh; }
   // Built on the message thread, drained by the audio thread into outgoing_ so
   // there is one sender to the port. The audio thread takes this with
   // try_lock and simply waits a block if it is contended — an LCD line arriving

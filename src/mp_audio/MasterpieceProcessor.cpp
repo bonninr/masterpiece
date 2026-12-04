@@ -117,6 +117,37 @@ MasterpieceProcessor::MasterpieceProcessor()
     blockLogPath_ = path;
     blockLog_.resize(400000);
   }
+  // A plugin's further pairs, one stereo bus each, off by default (#1464).
+  pluginBusChannel_.fill(-1);
+  if (hostOwnsOutput_) {
+    addingPairBuses_ = true;
+    for (int k = 1; k < kPluginPairBuses; ++k) addBus(false);
+    addingPairBuses_ = false;
+  }
+}
+
+bool MasterpieceProcessor::canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) {
+  if (isInput || !isAdding || !addingPairBuses_) return false;
+  props.busName = TRANS("Pair %1").replace("%1", juce::String(getBusCount(false) + 1));
+  props.defaultLayout = juce::AudioChannelSet::stereo();
+  props.isActivatedByDefault = false;
+  return true;
+}
+
+void MasterpieceProcessor::readPluginBuses() {
+  if (!hostOwnsOutput_) return;
+  const int count = juce::jmin(kPluginPairBuses, getBusCount(false));
+  for (int k = 0; k < kPluginPairBuses; ++k) {
+    const Bus* bus = k < count ? getBus(false, k) : nullptr;
+    pluginBusChannel_[static_cast<size_t>(k)] =
+        bus != nullptr && bus->getNumberOfChannels() == 2 ? getChannelIndexInProcessBlockBuffer(false, k, 0) : -1;
+  }
+}
+
+int MasterpieceProcessor::pluginBusFor(int index, int numCh) const {
+  if (!hostOwnsOutput_ || index < 1 || index >= kPluginPairBuses) return -1;
+  const int first = pluginBusChannel_[static_cast<size_t>(index)];
+  return first >= 2 && first + 1 < numCh ? first : -1;
 }
 
 void MasterpieceProcessor::writeBlockLog() {
@@ -801,6 +832,8 @@ void MasterpieceProcessor::sizeSendTaps() {
 }
 
 std::pair<int, int> MasterpieceProcessor::busOutputFor(int index, int numCh) const {
+  if (const int first = pluginBusFor(index, numCh); first >= 0) return {first, first + 1};
+  numCh = deviceChannels(numCh);
   if (index >= 0 && index < static_cast<int>(busOutputs_.size())) {
     const auto& own = busOutputs_[static_cast<size_t>(index)];
     if (own.left >= 0 && own.left < numCh && own.right < numCh) return {own.left, own.right};
@@ -819,6 +852,11 @@ void MasterpieceProcessor::addBusToOutput(int index, const juce::AudioBuffer<flo
     output.addFrom(left, 0, bus, 0, 0, numFrames, g);
     output.addFrom(right, 0, bus, juce::jmin(1, last), 0, numFrames, g);
   };
+  // A plugin bus of its own: the pair as it is, in stereo (#1464).
+  if (const int first = pluginBusFor(index, numCh); first >= 0) {
+    add(first, first + 1, false);
+    return;
+  }
   const auto [left, right] = busOutputFor(index, numCh);
   const BusOutput* own = index >= 0 && index < static_cast<int>(busOutputs_.size())
                              ? &busOutputs_[static_cast<size_t>(index)]
@@ -826,8 +864,9 @@ void MasterpieceProcessor::addBusToOutput(int index, const juce::AudioBuffer<flo
   const bool onOwn = own != nullptr && own->left == left && own->right == right && own->left >= 0;
   add(left, right, onOwn && own->mono);
   if (!onOwn) return;
+  const int devCh = deviceChannels(numCh);
   for (const auto& [l, r] : own->copies)
-    if (l < numCh && r < numCh) add(l, r, own->mono);
+    if (l < devCh && r < devCh) add(l, r, own->mono);
 }
 
 void MasterpieceProcessor::refreshBusEq() {
@@ -1319,7 +1358,7 @@ bool MasterpieceProcessor::anyBusOnItsOwnChannels(int numCh) const {
     const auto at = busOutputFor(static_cast<int>(i), numCh);
     if (at.first != 0 || at.second != 1) return true;
     for (const auto& [l, r] : busOutputs_[i].copies)
-      if (l < numCh && r < numCh) return true;
+      if (l < deviceChannels(numCh) && r < deviceChannels(numCh)) return true;
   }
   return false;
 }
@@ -1335,6 +1374,15 @@ int MasterpieceProcessor::outputChannelsWanted() const {
 bool MasterpieceProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
   for (const auto& in : layouts.inputBuses)
     if (!in.isDisabled()) return false;
+  if (hostOwnsOutput_) {
+    // A plugin: the main bus stereo, each further pair's bus stereo or off.
+    if (layouts.outputBuses.isEmpty() || layouts.outputBuses.size() > kPluginPairBuses) return false;
+    if (layouts.outputBuses[0] != juce::AudioChannelSet::stereo()) return false;
+    for (int k = 1; k < layouts.outputBuses.size(); ++k)
+      if (!layouts.outputBuses[k].isDisabled() && layouts.outputBuses[k] != juce::AudioChannelSet::stereo())
+        return false;
+    return true;
+  }
   if (layouts.outputBuses.size() != 1) return false;
   const int outs = layouts.outputBuses[0].size();
   return outs >= 1 && outs <= kMaxOutputChannels;
@@ -2017,7 +2065,8 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
       // An output with no channels of its own that plays into others is
       // heard through them only.
       const bool sendsOnly = ordered && busSends_[static_cast<size_t>(i)] != 0 &&
-                             i < static_cast<int>(busOutputs_.size()) && busOutputs_[static_cast<size_t>(i)].left < 0;
+                             i < static_cast<int>(busOutputs_.size()) && busOutputs_[static_cast<size_t>(i)].left < 0 &&
+                             pluginBusFor(i, outCh) < 0;
       if (!sendsOnly) addBusToOutput(i, dest, output, numFrames);
     }
     return;
@@ -10350,6 +10399,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
+  readPluginBuses();
 
   // Real-time render threads turned on or off, or a new device: the audio
   // thread follows, once (it does anything only on Linux).
@@ -10690,8 +10740,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // On its own pair when one is chosen and the device has it (#1415).
   {
     const int pair = metronomePair_.load(std::memory_order_relaxed);
-    if (pair > 0 && 2 * pair + 1 < buffer.getNumChannels()) {
-      juce::AudioBuffer<float> own(buffer.getArrayOfWritePointers() + 2 * pair, 2, buffer.getNumSamples());
+    const int n = buffer.getNumChannels();
+    const int first = pair <= 0 ? -1 : hostOwnsOutput_ ? pluginBusFor(pair, n) : (2 * pair + 1 < n ? 2 * pair : -1);
+    if (first >= 0) {
+      juce::AudioBuffer<float> own(buffer.getArrayOfWritePointers() + first, 2, buffer.getNumSamples());
       metronome_.process(own);
     } else {
       metronome_.process(firstPair);
