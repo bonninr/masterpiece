@@ -333,7 +333,8 @@ EventKeysToPipesTest g_eventKeysToPipes;
 
 // The program's own couplers: a key action the organ never declared, from the
 // keyboard played, behind a switch of the program's; a bass coupler carries
-// the lowest key held only.
+// the lowest key held only, once the chord has settled (25 ms, as dev waits).
+// `settle` lets that time pass after each key.
 class EventProgramCouplersTest final : public mp::test::Test {
 public:
   EventProgramCouplersTest() : Test("functional.network.event-program-couplers", Category::Functional) {}
@@ -342,18 +343,22 @@ public:
     for (const int extreme : {0, 1}) {
       mp::EventNetwork n;
       loadNetwork(n, m);
+      const auto settle = [&n] { n.advance(0.03); };
       n.setProgramCouplers({{50, 1, 2, 12, extreme}});
       n.set(32, true);  // the Gamba, on the Swell
       n.keyDown(1, 48, 100);
+      settle();
       MP_CHECK(n.soundingPipes() == 0, "the coupler not drawn: nothing on the Swell");
       n.set(50, true);
       MP_CHECK(n.soundingPipes() == 1, "drawn under the held key: the Swell an octave up, its Gamba C4");
       n.keyDown(1, 41, 100);
+      settle();
       if (extreme == 0)
         MP_CHECK(n.soundingPipes() == 1, "a second key below: no Swell pipe at its note, still one");
       else
         MP_CHECK(n.soundingPipes() == 0, "bass: a lower key takes the coupler from C3, which had C4");
       n.keyUp(1, 41);
+      settle();
       MP_CHECK(n.soundingPipes() == 1, "and gives it back when it lets go");
       n.keyUp(1, 48);
       MP_CHECK(n.soundingPipes() == 0, "all keys up, silent");
