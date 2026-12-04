@@ -6944,8 +6944,7 @@ juce::String LogPanel::streamLatency() const {
   int output = -1;
   if (devices_ != nullptr)
     if (auto* dev = devices_->getCurrentAudioDevice()) output = juce::jmax(0, dev->getOutputLatencyInSamples());
-  return proc_.streamLatencyReport(output).joinIntoString("
-");
+  return proc_.streamLatencyReport(output).joinIntoString("\n");
 }
 
 void LogPanel::timerCallback() { live_.setText(streamLatency(), juce::dontSendNotification); }
@@ -6976,10 +6975,7 @@ void LogPanel::exportDiagnostics() {
                           files.add(log, log.getSiblingFile("masterpiece.previous.log"));
                           for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
                             files.add(f);
-                          const auto report = reportWithLog() + "
-
-" + streamLatency() + "
-";
+                          const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
                           if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
                             zip.revealToUser();
                           else
