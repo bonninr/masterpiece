@@ -26,6 +26,7 @@ add_library(mp_audio STATIC
   DataFolder.h DataFolder.cpp
   SystemMemory.h SystemMemory.cpp
   Convolver.h Convolver.cpp
+  RoomCorrection.h RoomCorrection.cpp
   Translations.h Translations.cpp
   SettingsArchive.h SettingsArchive.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.h

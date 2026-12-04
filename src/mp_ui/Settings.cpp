@@ -21,6 +21,7 @@
 #include "UpdateCheck.h"
 #include "Mobile.h"
 #include "../mp_audio/Translations.h"
+#include "../mp_audio/EqText.h"
 
 namespace mp::ui {
 namespace {
@@ -4512,8 +4513,51 @@ public:
     addAndMakeVisible(gainName_);
     styleLabel(gainName_, TRANS("Gain"));
     gainName_.setJustificationType(juce::Justification::centred);
+    // A correction from a room measurement program (#1433), and back out.
+    addAndMakeVisible(import_);
+    import_.setTooltip(TRANS("Read a room correction into this EQ: Equalizer APO text, as Room EQ Wizard and AutoEQ "
+                             "write it"));
+    import_.onClick = [this] { importText(); };
+    addAndMakeVisible(export_);
+    export_.setTooltip(TRANS("Write this EQ as Equalizer APO text, for another program or a backup"));
+    export_.onClick = [this] { exportText(); };
+    // The pair's FIR room correction (#1434).
+    addAndMakeVisible(corrName_);
+    styleLabel(corrName_, TRANS("Room correction"));
+    addAndMakeVisible(corrLoad_);
+    corrLoad_.setTooltip(TRANS("A correction filter for this output pair: an impulse response in WAV, AIFF or FLAC, "
+                               "mono, or left and right"));
+    corrLoad_.onClick = [this] { loadCorrection(); };
+    addAndMakeVisible(corrFile_);
+    styleLabel(corrFile_, "");
+    corrFile_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(corrOn_);
+    corrOn_.setTooltip(TRANS("The correction filter heard on this pair, after its EQ"));
+    corrOn_.onClick = [this] { proc_.setRoomCorrectionOn(busId(), corrOn_.getToggleState()); };
+    addAndMakeVisible(corrLevel_);
+    corrLevel_.setSliderStyle(juce::Slider::LinearHorizontal);
+    corrLevel_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 20);
+    corrLevel_.setRange(RoomCorrectionSettings::kMinDb, RoomCorrectionSettings::kMaxDb, 0.1);
+    corrLevel_.setTextValueSuffix(" dB");
+    corrLevel_.setDoubleClickReturnValue(true, 0.0);
+    corrLevel_.setTooltip(TRANS("The correction's level, on top of the file's own"));
+    corrLevel_.onValueChange = [this] {
+      proc_.setRoomCorrectionLevelDb(busId(), static_cast<float>(corrLevel_.getValue()));
+    };
+    addAndMakeVisible(corrClear_);
+    corrClear_.setTooltip(TRANS("Take the correction filter away from this pair"));
+    corrClear_.onClick = [this] {
+      proc_.clearRoomCorrection(busId());
+      showCorrection();
+    };
+    addAndMakeVisible(corrHelp_);
+    corrHelp_.setTooltip(TRANS("Help: room correction in the manual"));
+    corrHelp_.setTitle(TRANS("Help"));
+    corrHelp_.onClick = [] {
+      juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
+    };
     showValues();
-    setSize(720, 470);
+    setSize(760, 470 + kRow + kGap);
   }
 
   void resized() override {
@@ -4524,6 +4568,24 @@ public:
     top.removeFromLeft(kGap);
     on_.setBounds(top.removeFromLeft(70));
     flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    top.removeFromRight(kGap);
+    export_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    top.removeFromRight(kGap);
+    import_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    auto corr = r.removeFromBottom(kRow);
+    r.removeFromBottom(kGap);
+    corrName_.setBounds(corr.removeFromLeft(120));
+    corrLoad_.setBounds(corr.removeFromLeft(80).reduced(0, 1));
+    corr.removeFromLeft(kGap);
+    corrHelp_.setBounds(corr.removeFromRight(kRow).reduced(3));
+    corr.removeFromRight(kGap);
+    corrClear_.setBounds(corr.removeFromRight(70).reduced(0, 1));
+    corr.removeFromRight(kGap);
+    corrLevel_.setBounds(corr.removeFromRight(170).reduced(0, 3));
+    corr.removeFromRight(kGap);
+    corrOn_.setBounds(corr.removeFromRight(60));
+    corr.removeFromRight(kGap);
+    corrFile_.setBounds(corr);
     r.removeFromTop(kGap);
     curveArea_ = r.removeFromTop(120);
     r.removeFromTop(kGap);
@@ -4589,10 +4651,88 @@ private:
     gain_.setValue(eq.gainDb, juce::dontSendNotification);
     repaint();
   }
-  void showValues() { show(proc_.busEq(busId())); }
+  void showValues() {
+    show(proc_.busEq(busId()));
+    showCorrection();
+  }
   void apply() {
     proc_.setBusEq(busId(), shown());
     repaint(curveArea_);
+  }
+  void showCorrection() {
+    const auto c = proc_.roomCorrection(busId());
+    const bool has = !c.file.empty();
+    const juce::File f(juce::String::fromUTF8(c.file.c_str()));
+    juce::String text = has ? f.getFileName() : TRANS("No correction filter");
+    if (has && c.on && !proc_.roomCorrectionHeard(busId())) text = TRANS("%1 (not read)").replace("%1", f.getFileName());
+    corrFile_.setText(text, juce::dontSendNotification);
+    corrFile_.setTooltip(has ? f.getFullPathName() : juce::String());
+    corrOn_.setToggleState(has && c.on, juce::dontSendNotification);
+    corrOn_.setEnabled(has);
+    corrLevel_.setValue(c.levelDb, juce::dontSendNotification);
+    corrLevel_.setEnabled(has);
+    corrClear_.setEnabled(has);
+  }
+  void loadCorrection() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a correction filter"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.wav;*.aiff;*.aif;*.flac");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    const int bus = busId();
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self, bus](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            juce::String why;
+                            if (!self->proc_.setRoomCorrection(bus, f, &why))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The correction filter was not loaded"), why);
+                            self->showCorrection();
+                          });
+  }
+  void importText() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a room correction"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            const auto text = EqText::parse(f.loadFileAsString().toStdString());
+                            if (text.filters.empty()) {
+                              juce::AlertWindow::showMessageBoxAsync(
+                                  juce::MessageBoxIconType::WarningIcon, TRANS("The room correction was not read"),
+                                  TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", f.getFileName()));
+                              return;
+                            }
+                            std::vector<std::string> left;
+                            self->show(text.toEq(left));
+                            self->apply();
+                            if (left.empty()) return;
+                            juce::String lines;
+                            for (const auto& l : left) lines << juce::String::fromUTF8(l.c_str()) << "\n";
+                            juce::AlertWindow::showMessageBoxAsync(
+                                juce::MessageBoxIconType::InfoIcon, TRANS("Room correction read"),
+                                TRANS("These lines were left out or changed:") + "\n\n" + lines);
+                          });
+  }
+  void exportText() {
+    chooser_ = std::make_unique<juce::FileChooser>(
+        TRANS("Save the EQ as Equalizer APO text"),
+        proc_.dialogFolder("roomcorrection").getChildFile(juce::File::createLegalFileName(outputName(proc_.mixer(), busId()) + " EQ.txt")), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::warnAboutOverwriting,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            if (!f.replaceWithText(juce::String::fromUTF8(EqText::fromEq(self->shown()).c_str())))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The EQ was not saved"),
+                                                                     TRANS("The file could not be written."));
+                          });
   }
 
   MasterpieceProcessor& proc_;
@@ -4605,6 +4745,12 @@ private:
                      fader::kChannel};
   juce::Slider gain_;
   juce::Rectangle<int> curveArea_;
+  juce::TextButton import_{TRANS("Import...")}, export_{TRANS("Export...")};
+  juce::Label corrName_, corrFile_;
+  juce::TextButton corrLoad_{TRANS("Load...")}, corrClear_{TRANS("Clear")}, corrHelp_{"?"};
+  juce::ToggleButton corrOn_{TRANS("On")};
+  juce::Slider corrLevel_;
+  std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 // The rows of a box that grows with the pairs, in a viewport that scrolls

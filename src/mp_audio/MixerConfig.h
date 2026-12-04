@@ -39,6 +39,21 @@ struct BusReverb {
   bool active() const { return enabled && !irFile.empty(); }
 };
 
+// An output pair's FIR room correction (#1434): an impulse response file,
+// on or off, with a level trim. Kept while it names a file, on or off; heard
+// only while on. RoomCorrection.h does the filtering.
+struct RoomCorrectionSettings {
+  static constexpr float kMinDb = -24.0f, kMaxDb = 12.0f;
+  std::string file;  // empty: none
+  bool on = true;
+  float levelDb = 0.0f;
+
+  bool active() const { return on && !file.empty(); }
+  bool operator==(const RoomCorrectionSettings& o) const {
+    return file == o.file && on == o.on && levelDb == o.levelDb;
+  }
+};
+
 // An output's own EQ (#1188): the ten bands of the organ's voicing EQ, for
 // the speaker on that output. Heard only while it is on and not flat; kept
 // while it is on or shaped, so a band moved and the EQ turned off comes back
