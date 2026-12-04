@@ -11,6 +11,7 @@
 #include <iterator>
 #include <limits>
 
+#include "EqBandStrip.h"
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "../mp_control/GrandOrgueMidi.h"
@@ -4502,41 +4503,17 @@ public:
       };
       addAndMakeVisible(k);
     };
-    for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i) {
-      style(bands_[i], fader::kChannel);
-      auto& f = hz_[i];
-      knob(f, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz, 632.0, VoicingEqSettings::kFrequencies[i],
-           TRANS("The band's frequency. Double-click for the frequency it came with."));
-      f.textFromValueFunction = [](double v) {
-        if (v >= 1000.0)
-          return juce::String(v / 1000.0, v >= 10000.0 ? 1 : 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + "k";
-        return juce::String(v, v < 100.0 ? 1 : 0).upToFirstOccurrenceOf(".0", false, false);
-      };
-      f.valueFromTextFunction = [](const juce::String& t) {
-        const auto v = t.trim().toLowerCase().removeCharacters(" hz");
-        return v.endsWithChar('k') ? v.dropLastCharacters(1).getDoubleValue() * 1000.0 : v.getDoubleValue();
-      };
-      auto& w = q_[i];
-      knob(w, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ, VoicingEqSettings::kDefaultQ,
-           VoicingEqSettings::kDefaultQ,
-           i == 0 || i + 1 == static_cast<size_t>(VoicingEqSettings::kBands)
-               ? TRANS("The shelf's slope as a Q: 1.4 the steepest, less a gentler slope. Double-click for 1.4.")
-               : TRANS("The band's width as a Q: more is narrower. Double-click for 1.4."));
-      w.textFromValueFunction = [](double v) { return "Q " + juce::String(v, 1); };
-      w.valueFromTextFunction = [](const juce::String& t) {
-        return t.trim().toLowerCase().removeCharacters("q ").getDoubleValue();
-      };
-    }
+    strip_.onEdit = [this] {
+      on_.setToggleState(true, juce::dontSendNotification);
+      apply();
+    };
+    addAndMakeVisible(strip_);
     style(gain_, fader::kMaster);
     addAndMakeVisible(gainName_);
     styleLabel(gainName_, TRANS("Gain"));
     gainName_.setJustificationType(juce::Justification::centred);
     showValues();
     setSize(720, 470);
-  }
-  ~OutputEqPanel() override {
-    for (auto& k : hz_) k.setLookAndFeel(nullptr);
-    for (auto& k : q_) k.setLookAndFeel(nullptr);
   }
 
   void resized() override {
@@ -4550,23 +4527,10 @@ public:
     r.removeFromTop(kGap);
     curveArea_ = r.removeFromTop(120);
     r.removeFromTop(kGap);
-    const int columns = VoicingEqSettings::kBands + 1;
-    const int w = r.getWidth() / columns;
-    constexpr int kKnob = 40;
-    auto knobs = r.removeFromTop(2 * kKnob + 4);
-    for (int i = 0; i < columns; ++i) {
-      auto col = r.withX(r.getX() + i * w).withWidth(w);
-      auto head = knobs.withX(knobs.getX() + i * w).withWidth(w);
-      if (i < VoicingEqSettings::kBands) {
-        hz_[static_cast<size_t>(i)].setBounds(head.removeFromTop(kKnob).reduced(2, 0));
-        head.removeFromTop(4);
-        q_[static_cast<size_t>(i)].setBounds(head.removeFromTop(kKnob).reduced(2, 0));
-        bands_[static_cast<size_t>(i)].setBounds(col.reduced(2, 0));
-      } else {
-        gainName_.setBounds(head.removeFromBottom(20));
-        gain_.setBounds(col.reduced(2, 0));
-      }
-    }
+    auto gainCol = r.removeFromRight(juce::jmax(48, r.getWidth() / (VoicingEqSettings::kBands + 1)));
+    gainName_.setBounds(gainCol.removeFromTop(EqBandStrip::kHeadHeight).removeFromBottom(20));
+    gain_.setBounds(gainCol.reduced(2, 0));
+    strip_.setBounds(r);
   }
 
   // The EQ's curve on +-18 dB, 20 Hz to 20 kHz on a log scale, with the
@@ -4615,21 +4579,13 @@ private:
   VoicingEqSettings shown() const {
     VoicingEqSettings eq;
     eq.on = on_.getToggleState();
-    for (size_t i = 0; i < bands_.size(); ++i) {
-      eq.bandsDb[i] = bands_[i].getValue();
-      eq.hz[i] = hz_[i].getValue();
-      eq.q[i] = q_[i].getValue();
-    }
+    strip_.read(eq);
     eq.gainDb = gain_.getValue();
     return eq;
   }
   void show(const VoicingEqSettings& eq) {
     on_.setToggleState(eq.on, juce::dontSendNotification);
-    for (size_t i = 0; i < bands_.size(); ++i) {
-      bands_[i].setValue(eq.bandsDb[i], juce::dontSendNotification);
-      hz_[i].setValue(eq.hz[i], juce::dontSendNotification);
-      q_[i].setValue(eq.q[i], juce::dontSendNotification);
-    }
+    strip_.show(eq);
     gain_.setValue(eq.gainDb, juce::dontSendNotification);
     repaint();
   }
@@ -4644,7 +4600,9 @@ private:
   juce::ComboBox output_;
   juce::ToggleButton on_{TRANS("On")};
   juce::TextButton flat_{TRANS("Flat")};
-  std::array<juce::Slider, VoicingEqSettings::kBands> bands_, hz_, q_;
+  EqBandStrip strip_{{-VoicingEqSettings::kMaxDb, -VoicingEqSettings::kMaxDb * 0.5, 0.0,
+                      VoicingEqSettings::kMaxDb * 0.5, VoicingEqSettings::kMaxDb},
+                     fader::kChannel};
   juce::Slider gain_;
   juce::Rectangle<int> curveArea_;
 };
