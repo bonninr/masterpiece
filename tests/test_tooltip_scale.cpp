@@ -22,6 +22,7 @@ public:
   void run() override {
     juce::Component window;
     window.setSize(800, 600);
+    window.setTransform(juce::AffineTransform::scale(1.5f));  // text size 150 %
     Tipped page;
     page.setTooltip("Positivo: channel 2");
     page.setBounds(0, 0, 2400, 1800);
@@ -30,7 +31,7 @@ public:
     mp::ui::DesktopTooltips tips;
     MP_CHECK(tips.getTipFor(page) == "Positivo: channel 2", "the page's tip");
     const float own = juce::Component::getApproximateScaleFactorForComponent(&window);
-    MP_CHECK(std::abs(tips.getDesktopScaleFactor() - own) < 0.01f,
+    MP_CHECK(std::abs(own - 1.5f) < 0.01f && std::abs(tips.getDesktopScaleFactor() - own) < 0.01f,
              "sized by the window: " + std::to_string(tips.getDesktopScaleFactor()) + ", window " +
                  std::to_string(own));
   }
