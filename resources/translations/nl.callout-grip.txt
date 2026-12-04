@@ -1,0 +1,1 @@
+"Drag to make this bigger" = "Sleep om dit groter te maken"

@@ -1,0 +1,1 @@
+"Drag to make this bigger" = "Trascina per ingrandire"

@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "CalloutGrip.h"
 #include "../mp_audio/DataFolder.h"
 #include "../mp_audio/MidiPorts.h"
 #include "../mp_audio/SystemMemory.h"
@@ -4854,10 +4855,12 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     rebuild();
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(kRow));
@@ -4980,7 +4983,7 @@ private:
     const int rows = juce::jmin(kPanelRowsMax, juce::jmax(kRow, holderHeight()));
     // As wide as the ticks or the first line, whichever is wider: the name
     // field must not push Remove out of sight.
-    setSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
+    grip_.setNaturalSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
     resized();
   }
 
@@ -5009,6 +5012,7 @@ private:
   juce::Viewport viewport_;
   juce::Component holder_;
   std::vector<Group> groups_;
+  CalloutGrip grip_{*this};
 };
 
 // Device channels counted from 1, "1-2, 7-8" or "3, 4".
@@ -5076,6 +5080,7 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     addAndMakeVisible(channelsHeading_);
     addAndMakeVisible(sendsHeading_);
     for (auto* h : {&channelsHeading_, &sendsHeading_}) h->setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
@@ -5161,12 +5166,13 @@ public:
     }
 
     const int list = juce::jmin(kListMax, static_cast<int>(rows_.size()) * (kRow + 4));
-    setSize(kWidth, 12 + 3 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
+    grip_.setNaturalSize(kWidth, 12 + 3 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
                         kGap + kRow + linesOf(static_cast<int>(sends_.size()), kSendsPerLine) * kRow + 12);
     pick(rows_.empty() ? 0 : rows_.front().busId);
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(2 * kRow));
@@ -5347,6 +5353,7 @@ private:
   std::vector<std::unique_ptr<juce::Slider>> sendLevels_;
   int channelCount_ = 2;
   int selected_ = 0;
+  CalloutGrip grip_{*this};
 };
 
 // The ranks, each with a box to tick and where it plays. The ticked ranks go
@@ -5450,11 +5457,13 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     showDestinations();
-    setSize(660, 590);
+    grip_.setNaturalSize(660, 590);
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(kRow));
@@ -5744,6 +5753,7 @@ private:
   juce::Viewport viewport_;
   juce::Component holder_;
   std::vector<Row> rows_;
+  CalloutGrip grip_{*this};
 };
 }  // namespace
 
