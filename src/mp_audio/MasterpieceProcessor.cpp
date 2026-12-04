@@ -6124,7 +6124,12 @@ void MasterpieceProcessor::releaseChannel(int channel, int deviceId) {
     if (fromHere(held.channel, held.device)) keys.push_back(key);
   for (const auto& [key, origin] : heldKeySwitchOrigin_)
     if (fromHere(origin.first, origin.second)) keys.push_back(key);
-  for (int key : keys) stopNoteByKey(key, 0);
+  for (const auto& [key, origin] : eventKeyOrigin_)
+    if (fromHere(origin.first, origin.second)) keys.push_back(key);
+  for (int key : keys) {
+    sustainedKeys_.erase(std::remove(sustainedKeys_.begin(), sustainedKeys_.end(), key), sustainedKeys_.end());
+    stopNoteByKey(key, 0);
+  }
 }
 
 void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
@@ -6138,6 +6143,7 @@ void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
     if (pressed == eventKeys_.end()) return;
     const auto [keyboard, note] = pressed->second;
     eventKeys_.erase(pressed);
+    eventKeyOrigin_.erase(key);
     const bool stillHeld = std::any_of(eventKeys_.begin(), eventKeys_.end(), [&](const auto& k) {
       return k.second.first == keyboard && k.second.second == note;
     });
@@ -6548,6 +6554,7 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
       return k.second.first == keyboard && k.second.second == midiNote;
     });
     eventKeys_[noteKeyId] = {keyboard, midiNote};
+    eventKeyOrigin_[noteKeyId] = {noteChannel_, noteDeviceId_};
     if (!already) {
       palletVelocity_ = velocity;
       setKeyDown(keyboard, playedNote, true);
@@ -10081,6 +10088,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // a pipe a drawn switch holds sounds on.
   if (panic && eventMode()) {
     eventKeys_.clear();
+    eventKeyOrigin_.clear();
+    sustainedKeys_.clear();
     net().releaseAllKeys();
     drainNetworkMoves();
   } else if (panic) {
@@ -10762,6 +10771,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     networkMoves_.clear();
     networkMoves_.reserve(kNetworkMoves);
     eventKeys_.clear();
+    eventKeyOrigin_.clear();
     eventKeys_.reserve(256);
   }
   net().resetSwitches(model_);

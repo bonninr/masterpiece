@@ -3270,6 +3270,9 @@ private:
   size_t networkMovesDropped_ = 0;
   // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
   std::unordered_map<int, std::pair<Id, int>> eventKeys_;
+  // Where each of those came from, channel and device: All Notes Off on one
+  // channel lets go of that channel's keys only (#33), in event mode too.
+  std::unordered_map<int, std::pair<int, int>> eventKeyOrigin_;
   void followSwitch(Id movedId, bool nowEngaged);
   void drainNetworkMoves();
   static uint64_t networkNoteId(Id rankId, Id pipeId) {
