@@ -3106,10 +3106,17 @@ void MasterpieceEditor::setScoreDetached(bool detached) {
     if (scoreWindowBounds_.getWidth() > 100) scoreWindow_->setBounds(scoreWindowBounds_);
     else scoreWindow_->centreWithSize(1100, 760);
     // Over the console's window, when the player asks (#1012).
-    scoreWindow_->setAlwaysOnTop(score_->keptOnTop());
-    score_->onKeepOnTop = [this](bool top) {
-      if (scoreWindow_ != nullptr) scoreWindow_->setAlwaysOnTop(top);
+    // Above the console only: not over other programs (#1427).
+    auto keepOnTop = [this](bool top) {
+      if (scoreWindow_ == nullptr) return;
+      if (top)
+        scoreWindow_->getProperties().set(kFollowsFront, true);
+      else
+        scoreWindow_->getProperties().remove(kFollowsFront);
+      scoreWindow_->setAlwaysOnTop(top && juce::Process::isForegroundProcess());
     };
+    keepOnTop(score_->keptOnTop());
+    score_->onKeepOnTop = keepOnTop;
     score_->setVisible(true);
     scoreWindow_->setVisible(true);
     // The score's tab goes: from it, back to the base view.
@@ -3899,22 +3906,8 @@ void MasterpieceEditor::timerCallback() {
     const bool front = combinations_->onTopNow();
     if (combinations_->isAlwaysOnTop() != front) combinations_->setAlwaysOnTop(front);
   }
-  if (kLiveOnTop && couplersWindow_ != nullptr && couplersWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (couplersWindow_->isAlwaysOnTop() != front) couplersWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && recorderWindow_ != nullptr && recorderWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (recorderWindow_->isAlwaysOnTop() != front) recorderWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && tunerWindow_ != nullptr && tunerWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (tunerWindow_->isAlwaysOnTop() != front) tunerWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && metronomeWindow_ != nullptr && metronomeWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (metronomeWindow_->isAlwaysOnTop() != front) metronomeWindow_->setAlwaysOnTop(front);
-  }
+  // Every other floating window, and the score kept on top (#1427).
+  followFront(juce::Process::isForegroundProcess(), combinations_.get());
 
   // The swell strip follows a pedal moved over MIDI.
   if (expression_.isVisible()) expression_.refresh();

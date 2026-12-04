@@ -102,6 +102,13 @@ void showInPlace(juce::TopLevelWindow& window);
 // the window is hidden (#140: on top the first time, not after reopening, and
 // a window remade on every change of focus caught clicks where it had been).
 void showFloating(juce::DocumentWindow& window, bool show, bool onTop);
+// Every window showFloating showed, and any other marked kFollowsFront, above
+// the console while this program is in front and not above anyone else's
+// windows when it is not (#1427): the split, the learning windows and the
+// console profiles were left above other programs. `except` keeps a rule of
+// its own (the combinations window). The main window's timer calls it.
+void followFront(bool front, const juce::Component* except = nullptr);
+inline const juce::Identifier kFollowsFront{"mpFollowsFront"};
 
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
