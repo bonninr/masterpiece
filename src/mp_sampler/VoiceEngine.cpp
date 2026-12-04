@@ -1,4 +1,5 @@
 #include "VoiceEngine.h"
+#include "AtomicWait.h"
 #include "ReleaseAlign.h"
 
 #include <algorithm>
@@ -2714,7 +2715,7 @@ void VoiceEngine::stopWorkers() {
   for (auto& w : workers_) {
     w->wake.notify_all();
     w->bell.fetch_add(1, std::memory_order_release);
-    w->bell.notify_all();
+    atomicNotifyAll(w->bell);
   }
   for (auto& w : workers_)
     if (w->thread.joinable()) w->thread.join();
@@ -2820,7 +2821,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           }
           for (uint32_t b = wk->bell.load(std::memory_order_acquire); !calledOrAlerted();
                b = wk->bell.load(std::memory_order_acquire))
-            wk->bell.wait(b, std::memory_order_acquire);
+            atomicWait(wk->bell, b, std::memory_order_acquire);
           return;
         }
         std::unique_lock<std::mutex> lock(jobMutex_);
@@ -3064,7 +3065,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
 void VoiceEngine::finishJob() {
   if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
   if (tuning_.atomicWait) {
-    jobsOutstanding_.notify_one();
+    atomicNotifyOne(jobsOutstanding_);
     return;
   }
   // Under the lock, so the audio thread cannot miss it between its test and
@@ -3077,7 +3078,7 @@ void VoiceEngine::wakeWorkers(size_t helpers) {
   for (size_t w = 0; w < helpers; ++w) {
     if (tuning_.atomicWait) {
       workers_[w]->bell.fetch_add(1, std::memory_order_release);
-      workers_[w]->bell.notify_one();
+      atomicNotifyOne(workers_[w]->bell);
     } else {
       workers_[w]->wake.notify_one();
     }
@@ -3125,7 +3126,7 @@ void VoiceEngine::alertWorkers() {
     alertSeq_.fetch_add(1, std::memory_order_acq_rel);
     for (auto& w : workers_) {
       w->bell.fetch_add(1, std::memory_order_release);
-      w->bell.notify_one();
+      atomicNotifyOne(w->bell);
     }
     return;
   }
@@ -3142,7 +3143,7 @@ void VoiceEngine::waitForWorkers() {
     if (tuning_.atomicWait) {
       for (int n = jobsOutstanding_.load(std::memory_order_acquire); n != 0;
            n = jobsOutstanding_.load(std::memory_order_acquire))
-        jobsOutstanding_.wait(n, std::memory_order_acquire);
+        atomicWait(jobsOutstanding_, n, std::memory_order_acquire);
       return;
     }
     std::unique_lock<std::mutex> lock(jobMutex_);
