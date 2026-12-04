@@ -116,6 +116,7 @@ void EventNetwork::handle(const Event& e) {
     case Ev::EvalDouble: evalDouble(e.target); return;
     case Ev::WillisStep: willisStep(e.target); return;
     case Ev::InertiaTick: inertiaTick(e.target); return;
+    case Ev::Extremes: settleExtremes(e.target, e.value); return;
     case Ev::LandLink: {
       const Link& k = links_[static_cast<size_t>(e.target)];
       if (linkLive(e.target)) writeControl(k.dst, k.target);
@@ -212,6 +213,9 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     keySwitch_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(k.midiNote)] = s;
   }
   keyHeld_.assign(kbs.size() * kNotes, 0);
+  keyExtreme_.assign(kbs.size() * kNotes, 0);
+  extremeGen_.assign(kbs.size(), 0);
+  hasExtremes_ = false;
   keyDown_.assign(kbs.size() * kNotes, 0);
   keyDownNext_.assign(kbs.size() * kNotes, 0);
 
@@ -250,6 +254,7 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     x.num = a.numKeys;
     x.inc = a.midiIncrement;
     x.type = a.actionType;
+    hasExtremes_ = hasExtremes_ || x.type == 2 || x.type == 3;
     if (x.cond >= 0) soundSwitch_[static_cast<size_t>(x.cond)] = 1;
     byKb.emplace_back(src->second, static_cast<int32_t>(actions_.size()));
     actions_.push_back(x);
@@ -850,6 +855,11 @@ void EventNetwork::startUp() {
     const auto cc = model_->continuousControls.find(controlId_[i]);
     if (cc == model_->continuousControls.end() || cc->second.imageSetInstanceId != 0) continue;
     if (staged(c)) writeControl(c, hi_[i]);
+    // A "Hidden OffToOn" that nothing drives is the start signal itself, as
+    // the legacy start-up reads it (#263): it goes to its top once. Driven
+    // -- "Hidden On" through an inertia linkage, as on the sets at hand --
+    // it follows its driver (TimedStart).
+    else if (cc->second.name.rfind("Hidden OffToOn", 0) == 0) writeControl(c, hi_[i]);
   }
   // NetworkRules::namedStartPair: the "Hidden OffToOn" / "Hidden OnToOff"
   // pair, put at rest and then moved once, whatever drives it, as the legacy
@@ -874,6 +884,7 @@ void EventNetwork::keyDown(Id keyboardId, int midiNote, int /*velocity*/) {
   uint8_t& held = keyHeld_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote)];
   if (held != 0) return;
   held = 1;
+  keyChanged(kb->second, midiNote);
   soundDirty_ = true;
   run(now_);
 }
@@ -884,8 +895,32 @@ void EventNetwork::keyUp(Id keyboardId, int midiNote) {
   uint8_t& held = keyHeld_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote)];
   if (held == 0) return;
   held = 0;
+  keyChanged(kb->second, midiNote);
   soundDirty_ = true;
   run(now_);
+}
+
+void EventNetwork::keyChanged(int32_t kb, int note) {
+  if (!hasExtremes_) return;
+  keyExtreme_[static_cast<size_t>(kb) * kNotes + static_cast<size_t>(note)] = 0;
+  push(now_ + kExtremeSettle, Ev::Extremes, kb, ++extremeGen_[static_cast<size_t>(kb)]);
+}
+
+void EventNetwork::settleExtremes(int32_t kb, int32_t gen) {
+  if (gen != extremeGen_[static_cast<size_t>(kb)]) return;
+  const size_t base = static_cast<size_t>(kb) * kNotes;
+  int lowest = -1, highest = -1;
+  for (int n = 0; n < kNotes; ++n)
+    if (keyHeld_[base + static_cast<size_t>(n)] != 0) {
+      if (lowest < 0) lowest = n;
+      highest = n;
+    }
+  for (int n = 0; n < kNotes; ++n)
+    keyExtreme_[base + static_cast<size_t>(n)] =
+        keyHeld_[base + static_cast<size_t>(n)] == 0
+            ? 0
+            : static_cast<uint8_t>((n == lowest ? kLowest : 0) | (n == highest ? kHighest : 0));
+  soundDirty_ = true;
 }
 
 void EventNetwork::setProgramCouplers(const std::vector<ProgramCouplerSpec>& couplers) {
@@ -899,6 +934,7 @@ void EventNetwork::setProgramCouplers(const std::vector<ProgramCouplerSpec>& cou
     soundSwitch_[static_cast<size_t>(sw)] = 1;  // drawing it re-sounds the keys held
     byKb.emplace_back(kb->second, static_cast<int32_t>(programCouplers_.size()));
     programCouplers_.push_back({sw, div->second, s.shift, s.extreme});
+    hasExtremes_ = hasExtremes_ || s.extreme != 0;
   }
   programByKeyboard_.build(keyHeld_.size() / kNotes, byKb);
 }
@@ -943,14 +979,9 @@ void EventNetwork::settleSounding() {
   const auto keyboards = static_cast<int32_t>(keyHeld_.size() / kNotes);
   for (int32_t kb = 0; kb < keyboards; ++kb) {
     const uint8_t* held = keyHeld_.data() + static_cast<size_t>(kb) * kNotes;
-    int lowest = -1, highest = -1;
+    const uint8_t* extreme = keyExtreme_.data() + static_cast<size_t>(kb) * kNotes;
     for (int n = 0; n < kNotes; ++n)
-      if (held[n] != 0) {
-        if (lowest < 0) lowest = n;
-        highest = n;
-      }
-    for (int n = lowest; n >= 0 && n <= highest; ++n)
-      if (held[n] != 0) walkKey(kb, n, 0, (n == lowest ? kLowest : 0) | (n == highest ? kHighest : 0));
+      if (held[n] != 0) walkKey(kb, n, 0, extreme[n]);
   }
 
   // A key down, played or coupled, engages its key switch.
@@ -1025,6 +1056,7 @@ void EventNetwork::settleSounding() {
 void EventNetwork::releaseAllKeys() {
   if (std::find(keyHeld_.begin(), keyHeld_.end(), uint8_t{1}) == keyHeld_.end()) return;
   std::fill(keyHeld_.begin(), keyHeld_.end(), 0);
+  std::fill(keyExtreme_.begin(), keyExtreme_.end(), 0);
   soundDirty_ = true;
   run(now_);
 }

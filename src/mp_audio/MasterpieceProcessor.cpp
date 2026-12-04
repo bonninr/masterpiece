@@ -625,6 +625,18 @@ void MasterpieceProcessor::releaseResources() {
   releaseAllDirectInputs();
   sustainedKeys_.clear();
   sustainDown_ = false;
+  // In event mode the network lets the keys go too: a key still down there
+  // took the next press of it for one already held, and nothing sounded.
+  if (eventMode()) {
+    eventKeys_.clear();
+    eventKeyOrigin_.clear();
+    keyMoves_ = true;
+    net().releaseAllKeys();
+    keyMoves_ = false;
+    heldOrphans_.clear();
+    eventSounding_.clear();
+    drainNetworkMoves();
+  }
 }
 
 void MasterpieceProcessor::maybeLoadTick(juce::AudioBuffer<float>& buffer) {
@@ -6125,7 +6137,7 @@ void MasterpieceProcessor::releaseChannel(int channel, int deviceId) {
   for (const auto& [key, origin] : heldKeySwitchOrigin_)
     if (fromHere(origin.first, origin.second)) keys.push_back(key);
   for (const auto& [key, origin] : eventKeyOrigin_)
-    if (fromHere(origin.first, origin.second)) keys.push_back(key);
+    if (fromHere(origin.channel, origin.device)) keys.push_back(key);
   for (int key : keys) {
     sustainedKeys_.erase(std::remove(sustainedKeys_.begin(), sustainedKeys_.end(), key), sustainedKeys_.end());
     stopNoteByKey(key, 0);
@@ -6149,7 +6161,7 @@ void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
     });
     if (stillHeld) return;
     palletVelocity_ = velocity;
-    net().keyUp(keyboard, note);
+    keyMoved(keyboard, note, false);
     setKeyDown(keyboard, note, false);
     drainNetworkMoves();
     return;
@@ -6554,11 +6566,11 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
       return k.second.first == keyboard && k.second.second == midiNote;
     });
     eventKeys_[noteKeyId] = {keyboard, midiNote};
-    eventKeyOrigin_[noteKeyId] = {noteChannel_, noteDeviceId_};
+    eventKeyOrigin_[noteKeyId] = HeldNote{0, keyboard, midiNote, velocity, noteChannel_, noteDeviceId_, playedNote, 0};
     if (!already) {
       palletVelocity_ = velocity;
       setKeyDown(keyboard, playedNote, true);
-      net().keyDown(keyboard, midiNote, velocity);
+      keyMoved(keyboard, midiNote, true);
       drainNetworkMoves();
     }
     return;
@@ -7565,6 +7577,8 @@ void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
         rerouteScratch_.clear();
         for (const auto& [key, held] : soundingNotes_)
           if (held.channel == channel) rerouteScratch_.emplace_back(key, held);
+        for (const auto& [key, held] : eventKeyOrigin_)
+          if (held.channel == channel) rerouteScratch_.emplace_back(key, held);
         releaseChannel(channel, MidiDeviceMap::kAnyDevice);
         // Only this channel changes manual. Another keyboard already on the
         // manual keeps it: two keyboards both switched to the Solo play it
@@ -8366,12 +8380,61 @@ void MasterpieceProcessor::NetworkSink::pipeMoved(Id rankId, Id pipeId, bool on,
   // speaking once it is live.
   if (pipe == nullptr || !owner->palletsLive_.load(std::memory_order_acquire)) return;
   const uint64_t noteId = networkNoteId(rankId, pipeId);
+  // A keyed pipe a stop change moves while keys are down: left as it is when
+  // stop changes leave the held notes alone. A pipe on a pallet -- a noise a
+  // switch sounds -- follows its switch as ever.
+  if (!owner->keyMoves_ && pipe->palletSwitchId == 0 && owner->stopsLeaveHeldNotes() &&
+      !owner->eventKeys_.empty()) {
+    if (!on && owner->eventSounding_.count(noteId) != 0 && owner->heldOrphans_.count(noteId) == 0) {
+      std::vector<std::pair<Id, int>> held;
+      for (const auto& [key, k] : owner->eventKeys_)
+        if (std::find(held.begin(), held.end(), k) == held.end()) held.push_back(k);
+      owner->heldOrphans_.emplace(noteId, std::make_pair(pipeId, std::move(held)));
+    }
+    return;
+  }
   if (on) {
+    // Sounding already, kept by a key that is still down: it goes on.
+    if (owner->heldOrphans_.erase(noteId) != 0) return;
+    owner->eventSounding_.insert(noteId);
     owner->startPipeLayers(*pipe, rankId, pipe->midiNote, owner->palletVelocity_, noteId);
   } else {
+    if (owner->heldOrphans_.count(noteId) != 0) return;
+    if (owner->eventSounding_.erase(noteId) == 0) return;
     NoteRelease rel;
     rel.velocity = owner->palletVelocity_;
     owner->voices_.noteOffPipe(noteId, pipeId, rel);
+  }
+}
+
+void MasterpieceProcessor::keyMoved(Id keyboard, int note, bool down) {
+  keyMoves_ = true;
+  if (down)
+    net().keyDown(keyboard, note, palletVelocity_);
+  else
+    net().keyUp(keyboard, note);
+  keyMoves_ = false;
+  if (down || heldOrphans_.empty()) return;
+  for (auto& [id, orphan] : heldOrphans_) {
+    auto& keys = orphan.second;
+    keys.erase(std::remove(keys.begin(), keys.end(), std::make_pair(keyboard, note)), keys.end());
+  }
+  releaseHeldOrphans(false);
+}
+
+void MasterpieceProcessor::releaseHeldOrphans(bool all) {
+  for (auto it = heldOrphans_.begin(); it != heldOrphans_.end();) {
+    if (!all && !it->second.second.empty()) {
+      ++it;
+      continue;
+    }
+    const uint64_t noteId = it->first;
+    const Id pipeId = it->second.first;
+    it = heldOrphans_.erase(it);
+    eventSounding_.erase(noteId);
+    NoteRelease rel;
+    rel.velocity = palletVelocity_;
+    voices_.noteOffPipe(noteId, pipeId, rel);
   }
 }
 
@@ -10090,7 +10153,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     eventKeys_.clear();
     eventKeyOrigin_.clear();
     sustainedKeys_.clear();
+    keyMoves_ = true;
     net().releaseAllKeys();
+    keyMoves_ = false;
+    releaseHeldOrphans(true);
     drainNetworkMoves();
   } else if (panic) {
     voices_.releaseAll([this](uint64_t noteId) {
@@ -10773,6 +10839,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     eventKeys_.clear();
     eventKeyOrigin_.clear();
     eventKeys_.reserve(256);
+    eventSounding_.clear();
+    heldOrphans_.clear();
   }
   net().resetSwitches(model_);
   // The program's own couplers, in event mode: each a key action from every

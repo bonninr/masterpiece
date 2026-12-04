@@ -126,7 +126,7 @@ public:
 
 private:
   // ---- the queue ----
-  enum class Ev : uint8_t { SetSwitch, ToggleSwitch, EvalLink, EvalDouble, WillisStep, InertiaTick, LandLink };
+  enum class Ev : uint8_t { SetSwitch, ToggleSwitch, EvalLink, EvalDouble, WillisStep, InertiaTick, LandLink, Extremes };
   struct Event {
     double time = 0.0;
     uint64_t seq = 0;
@@ -282,6 +282,16 @@ private:
   Csr programByKeyboard_;
   std::vector<int32_t> keySwitch_;            // keyboard * 128 + note -> switch, -1
   std::vector<uint8_t> keyHeld_;              // played keys
+  // Bass and melody: a chord settles first (kExtremeSettle, as the legacy
+  // network waits). A key pressed carries no extreme; once its keyboard has
+  // been still that long, each key held takes its place, lowest or highest.
+  // extremeGen_ counts the keyboard's changes, so only the last one settles.
+  static constexpr double kExtremeSettle = 0.025;
+  bool hasExtremes_ = false;
+  std::vector<uint8_t> keyExtreme_;
+  std::vector<int32_t> extremeGen_;
+  void keyChanged(int32_t kb, int note);
+  void settleExtremes(int32_t kb, int32_t gen);
   std::vector<uint16_t> keyDown_, keyDownNext_;   // played or coupled, per keyboard note
   std::vector<uint16_t> divInput_;            // division inputs engaged, per division note
   std::vector<uint16_t> divNote_, divNoteNext_;

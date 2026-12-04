@@ -3270,9 +3270,16 @@ private:
   size_t networkMovesDropped_ = 0;
   // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
   std::unordered_map<int, std::pair<Id, int>> eventKeys_;
-  // Where each of those came from, channel and device: All Notes Off on one
-  // channel lets go of that channel's keys only (#33), in event mode too.
-  std::unordered_map<int, std::pair<int, int>> eventKeyOrigin_;
+  // "Stop changes leave the notes already held alone" in event mode. Pipe
+  // moves the keys cause (keyMoves_) sound as the network says; a stop or
+  // tremulant moved while keys are down leaves their keyed pipes as they
+  // were. A pipe the network shut that way still sounds, and lets go once
+  // every key held at the time has let go (heldOrphans_).
+  bool keyMoves_ = false;
+  std::unordered_set<uint64_t> eventSounding_;
+  std::unordered_map<uint64_t, std::pair<Id, std::vector<std::pair<Id, int>>>> heldOrphans_;
+  void keyMoved(Id keyboard, int note, bool down);
+  void releaseHeldOrphans(bool all);
   void followSwitch(Id movedId, bool nowEngaged);
   void drainNetworkMoves();
   static uint64_t networkNoteId(Id rankId, Id pipeId) {
@@ -4088,6 +4095,10 @@ private:
   void settleExtremes();
   std::vector<std::pair<Id, double>> extremesDue_;  // keyboard, when
   std::unordered_map<int, HeldNote> soundingNotes_;
+  // Event mode's keys as pressed, channel and device included: All Notes Off
+  // on one channel lets go of that channel's keys only (#33), and a manual
+  // switch moves the keys held on its channel.
+  std::unordered_map<int, HeldNote> eventKeyOrigin_;
   // Which keys are down on which manual, by manual id (low six bits) and key.
   // Written on the audio thread where a note starts or stops on a manual,
   // read by the drawn manuals, so a key lights on the manual it reached
