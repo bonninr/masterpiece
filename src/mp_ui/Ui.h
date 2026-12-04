@@ -19,6 +19,7 @@
 #include "ConsoleProfileWindow.h"
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
+#include "StatisticsWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
 #include "PageWindow.h"
@@ -684,6 +685,9 @@ private:
   void toggleRecorder();
   std::unique_ptr<juce::DocumentWindow> tunerWindow_;
   void toggleTuner();
+  // Live statistics (#1421): the computer and the engine while playing.
+  std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
+  void toggleStatistics();
   // The metronome beside the console (#1180): stops and couplers stay at
   // hand while it is open, which the Settings window holds back.
   std::unique_ptr<juce::DocumentWindow> metronomeWindow_;

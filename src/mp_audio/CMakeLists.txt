@@ -16,6 +16,8 @@ add_library(mp_audio STATIC
   OutputCompressor.h OutputCompressor.cpp
   OutputDynamicsPresets.h
   SpectrumTap.h SpectrumTap.cpp
+  LiveStats.h
+  SystemStats.h SystemStats.cpp
   AudioRecorder.h AudioRecorder.cpp
   MidiRecorder.h MidiRecorder.cpp
   ScorePlayer.h ScorePlayer.cpp
@@ -63,6 +65,8 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TuningPanel.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MixerStrip.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MixerStrip.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Wizard.cpp

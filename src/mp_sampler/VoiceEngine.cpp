@@ -2853,6 +2853,20 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
         seen = wk->ticket.load(std::memory_order_acquire);
+        // Live statistics: the time this job takes, while they are on.
+        struct Busy {
+          Worker* w;
+          bool on;
+          std::chrono::steady_clock::time_point t0;
+          ~Busy() {
+            if (on)
+              w->busyNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - t0)
+                                      .count(),
+                                  std::memory_order_relaxed);
+          }
+        } busyTime{wk, timing_.load(std::memory_order_relaxed), {}};
+        if (busyTime.on) busyTime.t0 = std::chrono::steady_clock::now();
         // setWorkerHook() was called since this worker last looked: run the
         // hook here, on this thread.
         const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
@@ -3341,6 +3355,23 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
       }
     }
+}
+
+std::vector<int64_t> VoiceEngine::threadBusyNs() const {
+  std::vector<int64_t> out;
+  out.reserve(workers_.size());
+  for (const auto& w : workers_) out.push_back(w->busyNs.load(std::memory_order_relaxed));
+  return out;
+}
+
+VoiceEngine::PhaseCount VoiceEngine::countPhases() const {
+  PhaseCount c;
+  for (const Voice& v : voices_) {
+    if (v.phase == VoicePhase::Attack) ++c.attack;
+    else if (v.phase == VoicePhase::Loop) ++c.loop;
+    else if (v.phase == VoicePhase::Release) ++c.release;
+  }
+  return c;
 }
 
 } // namespace mp
