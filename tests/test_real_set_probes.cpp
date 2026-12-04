@@ -531,6 +531,68 @@ static RealSetBlowerProbe g_realSetBlower;
 
 // Every Tuba a player draws sounds from some keyboard, its blower running
 // (#1240: Alessandria's lit on every division and sounded on none, twice now).
+// A stop drawn on two panels (GrandOrgue's console and a jamb): the second
+// drawing is a mirror switch wired both ways (#570). A click on either, as
+// the console makes it, draws the stop and both knobs, and stays (#1438:
+// Alessandria's GrandOrgue console knobs lit without sound, its jamb's knobs
+// flashed on and off).
+class RealSetMirrorStopsProbe final : public mp::test::Test {
+public:
+  RealSetMirrorStopsProbe() : Test("probe.real-set.mirror-stops", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    // The switches a stop is drawn by.
+    std::unordered_set<mp::Id> stopSwitches;
+    for (const auto& [sid, stop] : m.stops)
+      if (stop.controllingSwitchId != 0) stopSwitches.insert(stop.controllingSwitchId);
+    const std::string tag = "__mirror of ";
+    int checked = 0, failed = 0;
+    auto click = [&](mp::Id id) {
+      if (const auto* why = r.proc.unavailableFor(id); why != nullptr && why->noPipes && !r.proc.shownSwitchEngaged(id))
+        return false;
+      r.proc.setSwitchEngaged(id, !r.proc.shownSwitchEngaged(id));
+      r.blocks(8);
+      return true;
+    };
+    for (const auto& [mid, sw] : m.switches) {
+      if (sw.name.rfind(tag, 0) != 0) continue;
+      const mp::Id orig = std::atoll(sw.name.c_str() + tag.size());
+      if (stopSwitches.count(orig) == 0) continue;
+      ++checked;
+      const auto name = m.switches.count(orig) ? m.switches.at(orig).name : std::to_string(orig);
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      std::string bad;
+      if (!click(mid)) bad += " the mirror's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the mirror leaves the stop " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!click(orig)) bad += " the stop's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the stop leaves it " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!bad.empty()) {
+        ++failed;
+        if (failed <= 12) std::printf("    %s (%lld, mirror %lld):%s
+", name.c_str(), static_cast<long long>(orig),
+                                      static_cast<long long>(mid), bad.c_str());
+      }
+    }
+    std::printf("  mirror-stops: %d mirrored stops, %d wrong
+", checked, failed);
+    MP_CHECK(failed == 0, std::to_string(failed) + " of " + std::to_string(checked) + " mirrored stops do not follow a click");
+  }
+};
+static RealSetMirrorStopsProbe g_realSetMirrorStops;
+
 class RealSetTubaProbe final : public mp::test::Test {
 public:
   RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}
