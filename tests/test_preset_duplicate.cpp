@@ -5,10 +5,13 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/VoicingEqPresets.h"
 
 #include <cmath>
+
+using mp::test::Category;
 
 namespace {
 
