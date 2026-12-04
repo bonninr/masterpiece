@@ -46,6 +46,8 @@
 // brings in more names than this file wants.
 extern "C" __declspec(dllimport) void* __stdcall GetCurrentThread();
 extern "C" __declspec(dllimport) int __stdcall SetThreadPriority(void* thread, int priority);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetProcessHeaps(unsigned long count, void** heaps);
+extern "C" __declspec(dllimport) size_t __stdcall HeapCompact(void* heap, unsigned long flags);
 #endif
 
 namespace mp {
@@ -316,6 +318,15 @@ void SampleLibrary::retireOldGenerations() {
   // milliseconds, at a load or an unload, with no voice sounding.
 #if defined(__GLIBC__)
   if (dropped > 0) malloc_trim(0);
+#elif defined(_WIN32)
+  // Windows keeps freed blocks committed in the heap: after a long session
+  // the next load found the memory of the one before still counted (117 MB of
+  // 167 in the test suite). Compacting each heap gives its free pages back.
+  if (dropped > 0) {
+    void* heaps[64];
+    const unsigned long n = GetProcessHeaps(64, heaps);
+    for (unsigned long i = 0; i < n && i < 64; ++i) HeapCompact(heaps[i], 0);
+  }
 #else
   (void)dropped;
 #endif
