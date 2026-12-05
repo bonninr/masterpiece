@@ -113,6 +113,8 @@ MasterpieceProcessor::MasterpieceProcessor()
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
   setReleaseCutoffDb(releaseCutoffDb_);
+  // After masterGain and simpleWavOnly, which keep their places.
+  hostParams_ = std::make_unique<HostParameters>(*this);
   if (const char* path = std::getenv("MASTERPIECE_BLOCKLOG"); path != nullptr && *path != 0) {
     blockLogPath_ = path;
     blockLog_.resize(400000);
@@ -4823,6 +4825,7 @@ void MasterpieceProcessor::getStateInformation(juce::MemoryBlock& destData) {
   juce::XmlElement state("MasterpieceState");
   state.setAttribute("version", 1);
   if (loadedOdf_.getFullPathName().isNotEmpty()) state.setAttribute("organ", loadedOdf_.getFullPathName());
+  hostParams_->saveState(state);
   copyXmlToBinary(state, destData);
 }
 
@@ -4830,6 +4833,7 @@ void MasterpieceProcessor::setStateInformation(const void* data, int sizeInBytes
   const auto state = getXmlFromBinary(data, sizeInBytes);
   if (state == nullptr || !state->hasTagName("MasterpieceState")) return;
   const juce::File organ(state->getStringAttribute("organ"));
+  hostParams_->restoreState(*state, organ);
   if (organ.getFullPathName().isEmpty() || organ == loadedOdf_) return;
   // Hosts call this from any thread; the load starts on the message thread.
   std::weak_ptr<std::atomic<bool>> alive = alive_;
@@ -10350,6 +10354,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
+  hostParams_->onBlock();
 
   // Real-time render threads turned on or off, or a new device: the audio
   // thread follows, once (it does anything only on Linux).

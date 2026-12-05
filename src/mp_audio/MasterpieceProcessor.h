@@ -48,6 +48,7 @@
 #include "LiveLevels.h"
 #include "VoicingEq.h"
 #include "VoicingEqPresets.h"
+#include "HostParameters.h"
 #include "Favourites.h"
 #include "../mp_core/OdfLoader.h"
 #include "../mp_sampler/StreamingEngine.h" // ParallelConfig
@@ -488,6 +489,8 @@ public:
   int engageAllStops();
 
   juce::AudioProcessorValueTreeState& apvts() { return apvts_; }
+  // The pool of parameters a plugin host automates (#1465).
+  HostParameters& hostParameters() { return *hostParams_; }
 
   // The organ's own level for a layer, as a linear gain factor.
   //
@@ -4568,6 +4571,9 @@ private:
   std::vector<MidiRecorder::Playback> recordedPlayback_;
   // Panic's releases for this block, sent after everything else in it.
   std::vector<juce::MidiMessage> panicNotes_;
+
+  // Last, so it goes first: its timer reads everything above.
+  std::unique_ptr<HostParameters> hostParams_;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MasterpieceProcessor)
 };
