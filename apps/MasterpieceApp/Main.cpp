@@ -1227,6 +1227,13 @@ private:
       // with no title bar, and back where it was.
       if (!mp::ui::kMobile)
         ed->onFullScreen = [this](bool on) {
+         #if JUCE_MAC
+          // The system's own full screen, in a space of its own, the same as
+          // the green button's (#1429).
+          fullScreenAsked_ = juce::Time::getMillisecondCounter();
+          if (isFullScreen() != on) setFullScreen(on);
+          return;
+         #endif
           if (on) {
             setTitleBarHeight(0);
             setResizable(false, false);
@@ -1278,6 +1285,9 @@ private:
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
+     #if JUCE_MAC
+      fullScreenSync_.startTimer(250);
+     #endif
     }
 
     void closeButtonPressed() override {
@@ -1417,6 +1427,26 @@ private:
     juce::AudioDeviceManager& devices_;
     mp::ui::MasterpieceEditor* editor_ = nullptr;
     juce::Component::SafePointer<juce::DialogWindow> organSettings_;
+   #if JUCE_MAC
+    // The console follows the system's full screen, entered or left with the
+    // green button, Ctrl-Cmd-F or the window menu (#1429): it thought itself
+    // full screen in a window, or in a window while the system's was on.
+    juce::uint32 fullScreenAsked_ = 0;
+    bool fullScreenSeen_ = false;
+    struct FullScreenSync final : juce::Timer {
+      explicit FullScreenSync(DocWindow& w) : window(w) {}
+      void timerCallback() override {
+        auto* ed = window.editor_;
+        if (ed == nullptr) return;
+        const bool now = window.isFullScreen();
+        const bool settling = juce::Time::getMillisecondCounter() - window.fullScreenAsked_ < 2000;
+        if (mp::ui::followsSystemFullScreen(now, window.fullScreenSeen_, ed->fullScreen(), settling))
+          ed->setFullScreen(now);
+        window.fullScreenSeen_ = now;
+      }
+      DocWindow& window;
+    } fullScreenSync_{*this};
+   #endif
   };
 
   std::unique_ptr<mp::MasterpieceProcessor> proc_;

@@ -901,7 +901,8 @@ void EventNetwork::startUp() {
     if (driven[i] != 0) continue;
     const auto cc = model_->continuousControls.find(controlId_[i]);
     if (cc == model_->continuousControls.end() || cc->second.imageSetInstanceId != 0) continue;
-    if (staged(c)) writeControl(c, hi_[i]);
+    // A pedal the player can assign is the player's, drawn or not (#1386).
+    if (staged(c) && !cc->second.accessibleForInput) writeControl(c, hi_[i]);
     // A "Hidden OffToOn" that nothing drives is the start signal itself, as
     // the legacy start-up reads it (#263): it goes to its top once. Driven
     // -- "Hidden On" through an inertia linkage, as on the sets at hand --

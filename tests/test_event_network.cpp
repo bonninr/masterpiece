@@ -633,6 +633,63 @@ public:
 };
 ProcessorEventNetworkTest g_processorEventNetwork;
 
+// A pedal the player can assign stays where the organ says at load (#1386).
+// Washington's Crescendo is drawn nowhere, driven by nothing and has stage
+// switches, like a hidden start control; its top stage turns on two 4'
+// couplers. The organ marks it AccessibleForInput, so the start signal leaves
+// it at 0. A hidden control marked otherwise still moves to its top.
+class PlayerPedalAtRestTest final : public mp::test::Test {
+public:
+  PlayerPedalAtRestTest() : Test("functional.control.player-pedal-at-rest", Category::Functional) {}
+  void run() override {
+    const juce::File fixture(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    juce::String xml = fixture.loadFileAsString();
+    juce::String sw;
+    for (const int id : {150, 151})
+      sw << "<Switch><SwitchID>" << id << "</SwitchID><Name>Stage " << id
+         << "</Name><Latching>Y</Latching><DefaultToEngaged>N</DefaultToEngaged></Switch>";
+    xml = xml.replaceFirstOccurrenceOf("<ObjectList ObjectType=\"Switch\">", "<ObjectList ObjectType=\"Switch\">" + sw);
+    auto stage = [](int control, int value, int sw, bool up) {
+      return "<ContinuousControlStageSwitch><ContinuousControlID>" + juce::String(control) +
+             "</ContinuousControlID><ContinuousControlValue>" + juce::String(value) +
+             "</ContinuousControlValue><ControlledSwitchID>" + juce::String(sw) + "</ControlledSwitchID>" +
+             (up ? "<EngageWhenValueIncreasing>Y</EngageWhenValueIncreasing>"
+                 : "<DisengageWhenValueDecreasing>Y</DisengageWhenValueDecreasing>") +
+             "</ContinuousControlStageSwitch>";
+    };
+    const juce::String extra =
+        "<ObjectList ObjectType=\"ContinuousControl\">"
+        "<ContinuousControl><ControlID>2000</ControlID><Name>Crescendo</Name><DefaultValue>0</DefaultValue>"
+        "<AccessibleForInput>Y</AccessibleForInput></ContinuousControl>"
+        "<ContinuousControl><ControlID>9100</ControlID><Name>__EncNoise Speed</Name><DefaultValue>0</DefaultValue>"
+        "<AccessibleForInput>N</AccessibleForInput></ContinuousControl>"
+        "</ObjectList><ObjectList ObjectType=\"ContinuousControlStageSwitch\">" +
+        stage(2000, 127, 150, true) + stage(2000, 126, 150, false) + stage(9100, 127, 151, true) +
+        stage(9100, 126, 151, false) + "</ObjectList></Hauptwerk>";
+    xml = xml.replaceFirstOccurrenceOf("</Hauptwerk>", extra);
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-player-pedal");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto odf = dir.getChildFile("pedal.Organ_Hauptwerk_xml");
+    odf.replaceWithText(xml);
+    for (const bool on : {false, true}) {
+      setNetworkEnv(on);
+      const std::string model = on ? " (event-driven)" : " (classic)";
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads" + model);
+      MP_CHECK(proc.continuousControlValue(2000) == 0,
+               "the crescendo pedal stays at 0, got " + std::to_string(proc.continuousControlValue(2000)) + model);
+      MP_CHECK(!proc.switchEngaged(150), "and its top stage stays off" + model);
+      MP_CHECK(proc.continuousControlValue(9100) == 127, "a hidden start control still moves to its top" + model);
+      MP_CHECK(proc.switchEngaged(151), "and fires its stage" + model);
+      proc.settingsFileFor(odf).deleteFile();
+    }
+    clearNetworkEnv();
+    dir.deleteRecursively();
+  }
+};
+PlayerPedalAtRestTest g_playerPedalAtRest;
+
 // Each pipe of a fixture given a layer and an attack on one stand-in sample,
 // so the processor starts voices for it.
 std::string withSamples(const std::string& xml) {

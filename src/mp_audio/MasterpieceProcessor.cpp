@@ -119,6 +119,37 @@ MasterpieceProcessor::MasterpieceProcessor()
     blockLogPath_ = path;
     blockLog_.resize(400000);
   }
+  // A plugin's further pairs, one stereo bus each, off by default (#1464).
+  pluginBusChannel_.fill(-1);
+  if (hostOwnsOutput_) {
+    addingPairBuses_ = true;
+    for (int k = 1; k < kPluginPairBuses; ++k) addBus(false);
+    addingPairBuses_ = false;
+  }
+}
+
+bool MasterpieceProcessor::canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) {
+  if (isInput || !isAdding || !addingPairBuses_) return false;
+  props.busName = TRANS("Pair %1").replace("%1", juce::String(getBusCount(false) + 1));
+  props.defaultLayout = juce::AudioChannelSet::stereo();
+  props.isActivatedByDefault = false;
+  return true;
+}
+
+void MasterpieceProcessor::readPluginBuses() {
+  if (!hostOwnsOutput_) return;
+  const int count = juce::jmin(kPluginPairBuses, getBusCount(false));
+  for (int k = 0; k < kPluginPairBuses; ++k) {
+    const Bus* bus = k < count ? getBus(false, k) : nullptr;
+    pluginBusChannel_[static_cast<size_t>(k)] =
+        bus != nullptr && bus->getNumberOfChannels() == 2 ? getChannelIndexInProcessBlockBuffer(false, k, 0) : -1;
+  }
+}
+
+int MasterpieceProcessor::pluginBusFor(int index, int numCh) const {
+  if (!hostOwnsOutput_ || index < 1 || index >= kPluginPairBuses) return -1;
+  const int first = pluginBusChannel_[static_cast<size_t>(index)];
+  return first >= 2 && first + 1 < numCh ? first : -1;
 }
 
 void MasterpieceProcessor::writeBlockLog() {
@@ -295,7 +326,10 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // Worker pool (ADR-012). The audio thread renders a share itself, so the
   // total doing voice work is the count. Threads are started here, never in
   // the callback.
-  int threads = graph_.parallel.renderThreads;
+  // The player's number first (#1483), then the engine's own, then the
+  // automatic count.
+  int threads = renderThreadsChosen_.load();
+  if (threads <= 0) threads = graph_.parallel.renderThreads;
   if (threads <= 0) threads = autoRenderThreads(usableCores(), everyProcessor_.load());
   static const VoiceEngine::ParallelTuning tuning = parallelTuningFromEnv();
   voices_.setParallelTuning(tuning);
@@ -309,15 +343,16 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
                              (tuning.prewakeUs > 0 ? ", up " + juce::String(tuning.prewakeUs) + " us ahead" : ""));
   juce::Logger::writeToLog("render threads: " + juce::String(voices_.renderThreads()) + " of " +
                            juce::String(usableCores()) + " logical processors" +
-                           (everyProcessor_.load() ? ", every processor chosen" : ""));
+                           (renderThreadsChosen_.load() > 0 ? juce::String(", the number chosen")
+                            : everyProcessor_.load()        ? juce::String(", every processor chosen")
+                                                            : juce::String()) +
+                           (bindThreads_.load() ? ", each worker bound to a processor of its own" : ""));
   // New workers, and the length of a block may be new: each sets itself
   // again, and the audio thread with them.
   blockSeconds_.store(juce::jmax(1, blockFrames) / sampleRate_);
   realtimeGeneration_.fetch_add(1);
-  if (realtimeThreads_.load()) {
-    voices_.setWorkerHook([this] { realtimeHere(); });
-    juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
-  }
+  if (realtimeThreads_.load() || bindThreads_.load()) voices_.setWorkerHook([this] { realtimeHere(); });
+  if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
 }
 
 // For the log: how the switch works here, or that the system will not let it.
@@ -336,9 +371,11 @@ juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realt
 // one is, down when it stops or its thread ends.
 static std::atomic<int> realtimeWorkersNow{0};
 static std::atomic<int> workgroupWorkersNow{0};
+static std::atomic<int> boundWorkersNow{0};
 
 int MasterpieceProcessor::realtimeWorkers() { return realtimeWorkersNow.load(); }
 int MasterpieceProcessor::workgroupWorkers() { return workgroupWorkersNow.load(); }
+int MasterpieceProcessor::boundWorkers() { return boundWorkersNow.load(); }
 
 void MasterpieceProcessor::realtimeHere() {
   // The thread's own: the workgroup token is left on the thread that joined,
@@ -347,6 +384,14 @@ void MasterpieceProcessor::realtimeHere() {
     juce::WorkgroupToken token;
     bool inGroup = false;
     bool realtime = false;
+    bool bound = false;
+    void unbind() {
+      if (bound) {
+        realtime::unbind();
+        boundWorkersNow.fetch_sub(1);
+      }
+      bound = false;
+    }
     void leaveGroup() {
       token.reset();
       if (inGroup) workgroupWorkersNow.fetch_sub(1);
@@ -360,9 +405,23 @@ void MasterpieceProcessor::realtimeHere() {
       }
       realtime = false;
     }
-    ~State() { normal(); }
+    ~State() {
+      normal();
+      unbind();
+    }
   };
   thread_local State here;
+
+  // Bound or placed by the system (#1483), whatever the priority. The audio
+  // thread is never bound, and the first processor in the order is left to
+  // it: worker n takes the n-th.
+  if (const int worker = VoiceEngine::currentRenderThread(); bindThreads_.load() && worker > 0) {
+    const bool was = here.bound;
+    here.bound = realtime::bindToSlot(worker);
+    if (here.bound != was) boundWorkersNow.fetch_add(here.bound ? 1 : -1);
+  } else {
+    here.unbind();
+  }
 
   if (!realtimeThreads_.load()) {
     here.normal();
@@ -399,6 +458,32 @@ void MasterpieceProcessor::setRealtimeThreads(bool on) {
 }
 
 bool MasterpieceProcessor::realtimeThreadsSupported() { return realtime::supported(); }
+
+bool MasterpieceProcessor::bindThreadsSupported() { return realtime::bindingSupported(); }
+
+void MasterpieceProcessor::setBindThreads(bool on) {
+  on = on && bindThreadsSupported();
+  bindThreads_.store(on);
+  // Run on every worker, to be bound or let go.
+  voices_.setWorkerHook([this] { realtimeHere(); });
+  juce::Logger::writeToLog(juce::String("render threads: ") +
+                           (on ? "each worker bound to a processor of its own" : "placed by the system"));
+  writeGlobalFile();
+}
+
+int MasterpieceProcessor::automaticRenderThreads() const {
+  return autoRenderThreads(usableCores(), everyProcessor_.load());
+}
+
+void MasterpieceProcessor::setRenderThreadsChosen(int threads) {
+  threads = std::clamp(threads, 0, kMaxRenderThreads);
+  if (renderThreadsChosen_.exchange(threads) == threads) return;
+  {
+    const AudioLock lock(*this);
+    startRenderThreads(getBlockSize());
+  }
+  writeGlobalFile();
+}
 
 void MasterpieceProcessor::setEveryProcessor(bool on) {
   if (everyProcessor_.load() == on) return;
@@ -803,6 +888,8 @@ void MasterpieceProcessor::sizeSendTaps() {
 }
 
 std::pair<int, int> MasterpieceProcessor::busOutputFor(int index, int numCh) const {
+  if (const int first = pluginBusFor(index, numCh); first >= 0) return {first, first + 1};
+  numCh = deviceChannels(numCh);
   if (index >= 0 && index < static_cast<int>(busOutputs_.size())) {
     const auto& own = busOutputs_[static_cast<size_t>(index)];
     if (own.left >= 0 && own.left < numCh && own.right < numCh) return {own.left, own.right};
@@ -821,6 +908,11 @@ void MasterpieceProcessor::addBusToOutput(int index, const juce::AudioBuffer<flo
     output.addFrom(left, 0, bus, 0, 0, numFrames, g);
     output.addFrom(right, 0, bus, juce::jmin(1, last), 0, numFrames, g);
   };
+  // A plugin bus of its own: the pair as it is, in stereo (#1464).
+  if (const int first = pluginBusFor(index, numCh); first >= 0) {
+    add(first, first + 1, false);
+    return;
+  }
   const auto [left, right] = busOutputFor(index, numCh);
   const BusOutput* own = index >= 0 && index < static_cast<int>(busOutputs_.size())
                              ? &busOutputs_[static_cast<size_t>(index)]
@@ -828,8 +920,9 @@ void MasterpieceProcessor::addBusToOutput(int index, const juce::AudioBuffer<flo
   const bool onOwn = own != nullptr && own->left == left && own->right == right && own->left >= 0;
   add(left, right, onOwn && own->mono);
   if (!onOwn) return;
+  const int devCh = deviceChannels(numCh);
   for (const auto& [l, r] : own->copies)
-    if (l < numCh && r < numCh) add(l, r, own->mono);
+    if (l < devCh && r < devCh) add(l, r, own->mono);
 }
 
 void MasterpieceProcessor::refreshBusEq() {
@@ -1321,7 +1414,7 @@ bool MasterpieceProcessor::anyBusOnItsOwnChannels(int numCh) const {
     const auto at = busOutputFor(static_cast<int>(i), numCh);
     if (at.first != 0 || at.second != 1) return true;
     for (const auto& [l, r] : busOutputs_[i].copies)
-      if (l < numCh && r < numCh) return true;
+      if (l < deviceChannels(numCh) && r < deviceChannels(numCh)) return true;
   }
   return false;
 }
@@ -1337,6 +1430,15 @@ int MasterpieceProcessor::outputChannelsWanted() const {
 bool MasterpieceProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
   for (const auto& in : layouts.inputBuses)
     if (!in.isDisabled()) return false;
+  if (hostOwnsOutput_) {
+    // A plugin: the main bus stereo, each further pair's bus stereo or off.
+    if (layouts.outputBuses.isEmpty() || layouts.outputBuses.size() > kPluginPairBuses) return false;
+    if (layouts.outputBuses[0] != juce::AudioChannelSet::stereo()) return false;
+    for (int k = 1; k < layouts.outputBuses.size(); ++k)
+      if (!layouts.outputBuses[k].isDisabled() && layouts.outputBuses[k] != juce::AudioChannelSet::stereo())
+        return false;
+    return true;
+  }
   if (layouts.outputBuses.size() != 1) return false;
   const int outs = layouts.outputBuses[0].size();
   return outs >= 1 && outs <= kMaxOutputChannels;
@@ -2019,7 +2121,8 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
       // An output with no channels of its own that plays into others is
       // heard through them only.
       const bool sendsOnly = ordered && busSends_[static_cast<size_t>(i)] != 0 &&
-                             i < static_cast<int>(busOutputs_.size()) && busOutputs_[static_cast<size_t>(i)].left < 0;
+                             i < static_cast<int>(busOutputs_.size()) && busOutputs_[static_cast<size_t>(i)].left < 0 &&
+                             pluginBusFor(i, outCh) < 0;
       if (!sendsOnly) addBusToOutput(i, dest, output, numFrames);
     }
     return;
@@ -4157,6 +4260,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (savesHeld()) return false;
   const auto f = globalSettingsFile();
   f.getParentDirectory().createDirectory();
+  // Another instance may have saved a favourite since this one looked: its
+  // list is the one written (#1486).
+  refreshFavourites();
   juce::String text;
   text << "# Masterpiece defaults for organs that have no settings of their own\n";
   text << globalBody_;
@@ -4246,6 +4352,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // Written either way too: on is the default since 0.9.0.
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
+  // #1483. A file from before has neither: unbound, the automatic count.
+  text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
+  text << "renderthreads " << renderThreadsChosen_.load() << "\n";
   for (const auto& name : inputsOff_) text << "midiinputoff " << name << "\n";
   for (const auto& name : midiOutputNames_) text << "midioutput " << name << "\n";
   if (const auto page = scorePageMessage(); !(page == ScorePageMessage{}))
@@ -4316,7 +4425,87 @@ bool MasterpieceProcessor::writeGlobalFile() const {
     if (!tab.empty())
       text << "lasttab " << juce::String::fromUTF8(tab.c_str()).replaceCharacter('|', '/') << " | "
            << juce::String::fromUTF8(path.c_str()) << "\n";
-  return mp::writeTextFile(f, text);
+  const bool written = mp::writeTextFile(f, text);
+  if (written) {
+    globalSeen_ = f.loadFileAsString();
+    globalSeenSet_ = true;
+  }
+  return written;
+}
+
+bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
+                                             std::set<std::string>& offered) {
+  if (key == "favourite") {
+    // "favourite <kind> <slot> <name> | <target>". The bar separates them
+    // because both halves are free text and the target can contain spaces;
+    // a bar inside a name is rewritten on the way out rather than escaped.
+    auto rest = val.trim();
+    const auto kindKey = rest.upToFirstOccurrenceOf(" ", false, false).trim();
+    rest = rest.fromFirstOccurrenceOf(" ", false, false);
+    const int slot = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    rest = rest.fromFirstOccurrenceOf(" ", false, false);
+    Favourite fav;
+    fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
+    fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
+    if (slot > 0 && !fav.target.empty())
+      favs.bank(Favourites::kindFromKey(kindKey.toStdString())).set(slot, std::move(fav));
+    return true;
+  }
+  if (key == "favouriteuse") {
+    // "favouriteuse <kind> <slot> <uses> <last used>", after its favourite.
+    const auto parts = juce::StringArray::fromTokens(val, " ", "");
+    if (parts.size() == 4) {
+      auto& bank = favs.bank(Favourites::kindFromKey(parts[0].toStdString()));
+      const int slot = parts[1].getIntValue();
+      auto fav = bank.at(slot);
+      fav.uses = parts[2].getIntValue();
+      fav.lastUsed = parts[3].getLargeIntValue();
+      if (!fav.empty()) bank.set(slot, std::move(fav));
+    }
+    return true;
+  }
+  if (key == "favouriteoffered") {
+    if (val.isNotEmpty()) offered.insert(val.toStdString());
+    return true;
+  }
+  return false;
+}
+
+bool MasterpieceProcessor::refreshFavourites() const {
+  const auto f = globalSettingsFile();
+  if (!f.existsAsFile()) return false;
+  // A plugin reads the global file only with its first organ: until then
+  // the list on disk is the list, unless favourites were set here already.
+  if (!globalSeenSet_ && (favourites_.organs.count() > 0 || favourites_.temperaments.count() > 0 ||
+                          favourites_.combinationSets.count() > 0 || !favouriteOffered_.empty()))
+    return false;
+  const auto now = f.loadFileAsString();
+  if (globalSeenSet_ && now == globalSeen_) return false;
+  globalSeenSet_ = true;
+  globalSeen_ = now;
+  Favourites favs;
+  std::set<std::string> offered;
+  for (const auto& line : juce::StringArray::fromLines(now)) {
+    const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+    const auto val = line.fromFirstOccurrenceOf(" ", false, false).trim();
+    readFavouriteLine(key, val, favs, offered);
+  }
+  // This instance's openings since it last wrote stay counted.
+  for (auto kind : {FavouriteKind::Organ, FavouriteKind::Temperament, FavouriteKind::CombinationSet}) {
+    auto& bank = favs.bank(kind);
+    const auto& mine = favourites_.bank(kind);
+    for (int slot : bank.used()) {
+      const int was = mine.slotOf(bank.at(slot).target);
+      if (was == 0) continue;
+      auto fav = bank.at(slot);
+      fav.uses = std::max(fav.uses, mine.at(was).uses);
+      fav.lastUsed = std::max(fav.lastUsed, mine.at(was).lastUsed);
+      bank.set(slot, std::move(fav));
+    }
+  }
+  favourites_ = std::move(favs);
+  favouriteOffered_ = std::move(offered);
+  return true;
 }
 
 bool MasterpieceProcessor::saveGlobalDefaults() {
@@ -4355,7 +4544,13 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
   midiOutputNames_.clear();
-  for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+  // The favourites, shared with every instance (#1486): read when the file
+  // changed since this instance last read or wrote it.
+  refreshFavourites();
+  const auto fileText = f.loadFileAsString();
+  globalSeen_ = fileText;
+  globalSeenSet_ = true;
+  for (const auto& line : juce::StringArray::fromLines(fileText)) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
     // A path may contain spaces, so the value is taken whole, not tokenised.
@@ -4516,6 +4711,15 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         const AudioLock lock(*this);
         startRenderThreads(getBlockSize());
       }
+    } else if (key == "bindthreads") {
+      bindThreads_.store(val.getIntValue() != 0 && bindThreadsSupported());
+      voices_.setWorkerHook([this] { realtimeHere(); });
+    } else if (key == "renderthreads") {
+      const int threads = std::clamp(val.getIntValue(), 0, kMaxRenderThreads);
+      if (renderThreadsChosen_.exchange(threads) != threads) {
+        const AudioLock lock(*this);
+        startRenderThreads(getBlockSize());
+      }
     } else if (key == "midiinputoff") {
       if (val.isNotEmpty()) inputsOff_.addIfNotAlreadyThere(val);
     } else if (key == "scorepage") {
@@ -4649,34 +4853,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" ", false, false).trim();
       if (kind.isNotEmpty() && path.isNotEmpty()) dialogFolders_[kind] = juce::File(path);
-    } else if (key == "favourite") {
-      // "favourite <kind> <slot> <name> | <target>". The bar separates them
-      // because both halves are free text and the target can contain spaces;
-      // a bar inside a name is rewritten on the way out rather than escaped.
-      auto rest = val.trim();
-      const auto kindKey = rest.upToFirstOccurrenceOf(" ", false, false).trim();
-      rest = rest.fromFirstOccurrenceOf(" ", false, false);
-      const int slot = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-      rest = rest.fromFirstOccurrenceOf(" ", false, false);
-      Favourite fav;
-      fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
-      fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
-      if (slot > 0 && !fav.target.empty())
-        favourites_.bank(Favourites::kindFromKey(kindKey.toStdString()))
-            .set(slot, std::move(fav));
-    } else if (key == "favouriteuse") {
-      // "favouriteuse <kind> <slot> <uses> <last used>", after its favourite.
-      const auto parts = juce::StringArray::fromTokens(val, " ", "");
-      if (parts.size() == 4) {
-        auto& bank = favourites_.bank(Favourites::kindFromKey(parts[0].toStdString()));
-        const int slot = parts[1].getIntValue();
-        auto fav = bank.at(slot);
-        fav.uses = parts[2].getIntValue();
-        fav.lastUsed = parts[3].getLargeIntValue();
-        if (!fav.empty()) bank.set(slot, std::move(fav));
-      }
-    } else if (key == "favouriteoffered") {
-      if (val.isNotEmpty()) favouriteOffered_.insert(val.toStdString());
+    } else if (key == "favourite" || key == "favouriteuse" || key == "favouriteoffered") {
+      // Read above.
     } else if (key == "lasttab") {
       const auto tab = val.upToFirstOccurrenceOf(" | ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
@@ -4780,6 +4958,8 @@ bool MasterpieceProcessor::resetVoicingEqToDefault() {
 int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
   if (loadedOdf_.getFullPathName().isEmpty()) return 0;
   const std::string target = loadedOdf_.getFullPathName().toStdString();
+  // Added to the list as the other instances left it (#1486).
+  refreshFavourites();
 
   // Already on a slot? Return that one rather than making a second copy: the
   // same organ under two names is a way to wonder later which is the real one.
@@ -4802,6 +4982,7 @@ int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
 
 bool MasterpieceProcessor::shouldOfferFavourite() const {
   if (loadedOdf_.getFullPathName().isEmpty()) return false;
+  refreshFavourites();
   const std::string target = loadedOdf_.getFullPathName().toStdString();
   return favourites_.organs.slotOf(target) == 0 && favourites_.organs.firstFree() != 0 &&
          favouriteOffered_.count(target) == 0;
@@ -4809,6 +4990,7 @@ bool MasterpieceProcessor::shouldOfferFavourite() const {
 
 void MasterpieceProcessor::markFavouriteOffered() {
   if (loadedOdf_.getFullPathName().isEmpty()) return;
+  refreshFavourites();
   if (favouriteOffered_.insert(loadedOdf_.getFullPathName().toStdString()).second) writeGlobalFile();
 }
 
@@ -10355,6 +10537,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   buffer.clear();
   ++blockSerial_;
   hostParams_->onBlock();
+  readPluginBuses();
 
   // Real-time render threads turned on or off, or a new device: the audio
   // thread follows, once (it does anything only on Linux).
@@ -10419,6 +10602,15 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     sentValues_.clear();
     displayLines_.clear();  // the displays start over blank with each organ
     emitSends(true);
+  }
+
+  // Reset (#1484), at the top of every block, quiet ones too: what the
+  // automatic limit learned, the notes it dropped or took, and the engine
+  // back to the player's own limit, which the automatic limit lowered.
+  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) {
+    autoVoices_.reset();
+    voices_.clearCounters();
+    voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
   }
 
   // The runtime DSP switch is also a plain parameter, so a host can drop to
@@ -10695,8 +10887,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // On its own pair when one is chosen and the device has it (#1415).
   {
     const int pair = metronomePair_.load(std::memory_order_relaxed);
-    if (pair > 0 && 2 * pair + 1 < buffer.getNumChannels()) {
-      juce::AudioBuffer<float> own(buffer.getArrayOfWritePointers() + 2 * pair, 2, buffer.getNumSamples());
+    const int n = buffer.getNumChannels();
+    const int first = pair <= 0 ? -1 : hostOwnsOutput_ ? pluginBusFor(pair, n) : (2 * pair + 1 < n ? 2 * pair : -1);
+    if (first >= 0) {
+      juce::AudioBuffer<float> own(buffer.getArrayOfWritePointers() + first, 2, buffer.getNumSamples());
       metronome_.process(own);
     } else {
       metronome_.process(firstPair);
@@ -10735,9 +10929,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 }
 
 void MasterpieceProcessor::followBlockLoad(int permille) {
-  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) autoVoices_.reset();
-  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
   // Lowered, the engine's next notes take release tails first; lifted, the
@@ -11557,6 +11750,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       const auto cit = model_.continuousControls.find(id);
       if (cit == model_.continuousControls.end()) continue;
       if (cit->second.imageSetInstanceId != 0) continue;
+      // A pedal the player can assign is the player's, drawn or not (#1386).
+      if (cit->second.accessibleForInput) continue;
       setControlValue(id, std::max(cit->second.maxValue, cit->second.minValue));
     }
     // The organ's own start signal. Sets built on one template (Nancy,

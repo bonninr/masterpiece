@@ -8,9 +8,9 @@ The settings on this page are in three places.
 
 | Place | What it holds |
 |---|---|
-| **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Lossless compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
+| **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
-| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Memory limit** and **Polyphony limit**. The same for every organ. |
+| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Memory limit** and **Polyphony limit**. The same for every organ. |
 | **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
@@ -23,9 +23,9 @@ The choices take effect in four ways.
 
 | Group | Takes effect |
 |---|---|
-| **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Lossless compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
+| **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
 | **Tail cutoff** | At once, and saved with the organ. |
-| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Polyphony limit** | At once. Written to `settings.mpglobal`. |
+| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Polyphony limit** | At once. Written to `settings.mpglobal`. |
 | **Memory limit**, **Sample cache**, **Cache saving**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
 
 A change on the Loading tab stays live for the session. **Revert changes** puts back the values the window opened with. **Keep changes** closes the window. **Save for this organ** writes the choices to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save as default** writes them to `settings.mpglobal`, where an organ without settings of its own starts. An organ that has settings of its own keeps them.
@@ -66,9 +66,9 @@ Measured on 60 files chosen at random from Friesach, 24-bit is bit-for-bit ident
 > [!TIP]
 > Advice: 16-bit is the usual choice when the organ does not fit at 24-bit. 32-bit float costs a third more than 24-bit and adds no content to a 24-bit set; keep it for a set whose files are floating point.
 
-### Lossless compression in memory
+### Compression in memory
 
-The toggle **Lossless compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play. The sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
+The toggle **Compression in memory** holds 16-bit and 24-bit samples in a compressed form and decodes them as they play. The sound is identical to the bit. The codec is split Rice coding: blocks of 4,096 frames, each standing alone so a loop can jump back into any block, with a fixed predictor of order 0 to 3 per block and channel, and stereo held as left and right or as left and side, whichever is smaller. On a tenth of the Friesach set the compressed bytes are a third of plain 24-bit storage.
 
 **Default:** off. **Takes effect:** at the next load. The settings file stores `compress 1` or `compress 0`. The toggle is greyed out while **Bits per sample** is 20-bit or 32-bit float, which are held as they are; it keeps its tick, so a return to 16-bit or **As recorded** finds it as it was. The command line option is `--compress-samples <on | off>`.
 
@@ -88,7 +88,7 @@ The compression box holds two experimental entries after the three lossless ones
 - The same number of bits removed on both sides of every loop's seam: a loop stays seamless.
 - Decoding: one shift per value on top of **Maximum compression**'s work.
 
-The settings file stores `compress 6` for **Lossy light** and `compress 7` for **Lossy max**. The sample cache records the level and is rebuilt when it changes. The entries are greyed with the rest of the box while **Lossless compression in memory** is off.
+The settings file stores `compress 6` for **Lossy light** and `compress 7` for **Lossy max**. The sample cache records the level and is rebuilt when it changes. The entries are greyed with the rest of the box while **Compression in memory** is off.
 
 ### Quality
 
@@ -319,7 +319,7 @@ The settings multiply, and each step is an exact ratio of the one before.
 
 Relative to 24-bit resident, which equals about the size of the WAV files on disk, the other configurations take 1.33 (32-bit float) and 0.43 (24-bit streamed). These ratios depend on how much of a set is release data. [Small, medium and large organs](sizing.md) uses them to estimate organs of other sizes. The figures in this section were measured with Masterpiece 0.3.3.
 
-**Lossless compression in memory** multiplies again. The estimate counts a compressed sample at half its size; on the whole reference set the codec holds about a third. Measured with Masterpiece 0.9.0, every stop loaded, opened straight from its RAR package, so every release is held whole:
+**Compression in memory** multiplies again. The estimate counts a compressed sample at half its size; on the whole reference set the codec holds about a third. Measured with Masterpiece 0.9.0, every stop loaded, opened straight from its RAR package, so every release is held whole:
 
 | Configuration | Plain | Compressed | Ratio |
 |---|---:|---:|---:|
@@ -383,7 +383,7 @@ A cache is read only when its stored fingerprint equals the fingerprint of the l
 
 - The organ's stamp, `loadedStamp`: the definition's path, its size and its modification time. For a GrandOrgue organ the stamp also holds a hash of the converted sample table, so a cache made by an older importer has a different fingerprint. For an organ opened from its kept copy (see below) the stamp is the original's.
 - The resident format, mono, the load rate and **Preload**.
-- **Lossless compression in memory**: a compressed organ's cache holds the samples compressed.
+- **Compression in memory**: a compressed organ's cache holds the samples compressed.
 - The loop selection.
 - Release streaming, the fixed head, the hold share, **Releases** and **Release length**.
 - **Notes loaded**.

@@ -19,6 +19,7 @@
 #include "ConsoleProfileWindow.h"
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
+#include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
 #include "PageWindow.h"
@@ -689,6 +690,10 @@ private:
   void toggleRecorder();
   std::unique_ptr<juce::DocumentWindow> tunerWindow_;
   void toggleTuner();
+  // The performance check (#1422): the best settings for this computer and
+  // this organ, measured on it.
+  std::unique_ptr<juce::DocumentWindow> perfCheckWindow_;
+  void togglePerfCheck();
   // The metronome beside the console (#1180): stops and couplers stay at
   // hand while it is open, which the Settings window holds back.
   std::unique_ptr<juce::DocumentWindow> metronomeWindow_;

@@ -170,6 +170,8 @@ private:
   bool openFaster_ = true;
   bool openRealtime_ = false;
   bool openEveryProcessor_ = false;
+  bool openBindThreads_ = false;
+  int openRenderThreads_ = 0;
   int openMemLimit_ = 0;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
@@ -264,7 +266,7 @@ private:
   void enableStreamControls(bool on);
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
-  juce::ToggleButton compress_{TRANS("Lossless compression in memory")};
+  juce::ToggleButton compress_{TRANS("Compression in memory")};
   // Full or light compression, beside the box.
   juce::ComboBox compressLevel_;
   // Greys out compression for the resident formats it does not code (#591),
@@ -275,6 +277,11 @@ private:
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
+  // Bound to processors or placed by the system, and how many (#1483).
+  juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
+  juce::Label renderThreadsLabel_;
+  juce::ComboBox renderThreads_;
+  void fillRenderThreads();
   // The limit lowered while the computer falls behind (#1388).
   juce::ToggleButton autoVoices_{TRANS("Automatic limit")};
   // How the organ's wiring is followed: the event network or the classic one.
