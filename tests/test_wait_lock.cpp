@@ -67,8 +67,11 @@ public:
       lock.unlock();
       for (auto& t : waiters) t.join();
       MP_CHECK(got.load() == 2 * cores, "every waiter takes it once it is let go");
-      // Spinning, the waiters burn every core for the whole 300 ms.
-      MP_CHECK(used < 0.1, std::to_string(2 * cores) + " waiters on a held lock use " +
+      // Spinning, the waiters burn every core for the whole 300 ms. Where
+      // waits poll (the Intel Mac build, from macOS 10.15), each waiter wakes
+      // every 50 us: a few percent of a core each, far below spinning.
+      const double budget = MP_ATOMIC_WAIT_POLLS ? 0.15 * cores * 0.3 : 0.1;
+      MP_CHECK(used < budget, std::to_string(2 * cores) + " waiters on a held lock use " +
                                std::to_string(static_cast<int>(used * 1000)) + " ms of CPU in 300 ms");
     }
 
