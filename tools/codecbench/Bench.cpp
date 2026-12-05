@@ -14,6 +14,7 @@
 // last note-off and the last chord fall) and X.wav.stats (sizes).
 #include "Analysis.h"
 #include "Codec.h"
+#include "RateStage.h"
 
 #include "mp_audio/MasterpieceProcessor.h"
 #include "mp_audio/SampleLibrary.h"
@@ -33,6 +34,7 @@
 #include <mutex>
 #include <random>
 #include <set>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,16 @@ struct HookState {
   int collectEvery = 4;
   std::atomic<int64_t> samples{0}, skipped{0}, frames{0}, pcm24Bytes{0}, losslessBytes{0}, codecBytes{0};
   std::atomic<int64_t> counter{0}, keptValues{0}, mismatched{0};
+  double rateDb = 0;  // the rate stage: 0 off, else the dB under the peak
+  const cb::Codec* source = nullptr;  // the install format: a lossy round trip before everything else
+  double sourceQ = 0;
+  std::atomic<int64_t> sourceBytes{0};
+  std::atomic<int64_t> rateSamples[5], rateFrames[5];
+  double bitsSum = 0, bitsValues = 0, loopStartErrMax = 0, loopLenErrMax = 0, loopLenErrSum = 0, loopStartErrSum = 0;
+  int64_t loops = 0;
+  HookState() {
+    for (int i = 0; i < 5; ++i) rateSamples[i] = rateFrames[i] = 0;
+  }
   std::mutex mutex;
   std::vector<Kept> kept;
 };
@@ -84,19 +96,32 @@ bool toCounts(const mp::SampleBuffer& b, std::vector<int32_t>& out, int& depth) 
   return true;
 }
 
-void fromCounts(mp::SampleBuffer& b, const std::vector<int32_t>& v) {
-  const size_t n = static_cast<size_t>(b.numFrames) * static_cast<size_t>(b.numChannels);
+// Puts `v` (24-bit counts, `frames` frames) into the buffer's own storage,
+// resized to fit.
+void fromCounts(mp::SampleBuffer& b, const std::vector<int32_t>& v, int64_t frames) {
+  const size_t n = static_cast<size_t>(frames) * static_cast<size_t>(b.numChannels);
+  b.numFrames = frames;
   if (!b.pcm16.empty()) {
+    b.pcm16.resize(n);
     for (size_t i = 0; i < n; ++i) b.pcm16[i] = static_cast<int16_t>(std::clamp((v[i] + 128) >> 8, -32768, 32767));
   } else if (!b.pcm24.empty()) {
+    b.pcm24.resize(n);
     for (size_t i = 0; i < n; ++i) {
       b.pcm24[i].b[0] = static_cast<unsigned char>(v[i]);
       b.pcm24[i].b[1] = static_cast<unsigned char>(v[i] >> 8);
       b.pcm24[i].b[2] = static_cast<unsigned char>(v[i] >> 16);
     }
   } else {
+    b.frames.resize(n);
     for (size_t i = 0; i < n; ++i) b.frames[i] = static_cast<float>(v[i]) / 8388608.0f;
   }
+}
+
+constexpr int kRates[5] = {48000, 32000, 24000, 16000, 12000};
+int rateIndex(int rate) {
+  for (int i = 0; i < 5; ++i)
+    if (kRates[i] == rate) return i;
+  return 0;
 }
 
 void sampleHook(mp::SampleBuffer& b, void* user) {
@@ -112,9 +137,10 @@ void sampleHook(mp::SampleBuffer& b, void* user) {
     return;
   }
   const int64_t frames = b.numFrames;
+  const int channels = b.numChannels;
   st.samples.fetch_add(1);
   st.frames.fetch_add(frames);
-  st.pcm24Bytes.fetch_add(frames * b.numChannels * 3);
+  st.pcm24Bytes.fetch_add(frames * channels * 3);
   {
     // What the engine holds today: split rice at the file's own depth.
     std::vector<int32_t> native = pcm;
@@ -122,50 +148,126 @@ void sampleHook(mp::SampleBuffer& b, void* user) {
       for (auto& v : native) v >>= 8;
     mp::SplitRiceStream s;
     mp::CodecError err;
-    if (mp::encodeSplitRice(native.data(), static_cast<uint64_t>(frames), b.numChannels, depth, s, &err,
+    if (mp::encodeSplitRice(native.data(), static_cast<uint64_t>(frames), channels, depth, s, &err,
                             mp::SplitRiceLevel::Medium))
       st.losslessBytes.fetch_add(static_cast<int64_t>(s.bytes()));
     else
-      st.losslessBytes.fetch_add(frames * b.numChannels * (depth == 16 ? 2 : 3));
+      st.losslessBytes.fetch_add(frames * channels * (depth == 16 ? 2 : 3));
   }
   if (st.collect) {
     const int64_t c = st.counter.fetch_add(1);
     if (c % st.collectEvery == 0 && st.keptValues.load() < st.collectCapValues) {
-      st.keptValues.fetch_add(frames * b.numChannels);
+      st.keptValues.fetch_add(frames * channels);
       std::lock_guard<std::mutex> lock(st.mutex);
       Kept k;
       k.pcm = pcm;
-      k.channels = b.numChannels;
+      k.channels = channels;
       k.rate = static_cast<int>(std::lround(b.sampleRate));
       k.frames = frames;
       st.kept.push_back(std::move(k));
     }
   }
-  if (st.codec == nullptr) return;
-  const cb::Bytes enc = st.codec->encode(pcm.data(), frames, b.numChannels, static_cast<int>(std::lround(b.sampleRate)),
-                                         st.quality);
-  if (enc.empty()) {
-    st.skipped.fetch_add(1);
-    st.codecBytes.fetch_add(frames * b.numChannels * 3);  // kept as it was
-    return;
+
+  // The install format: a lossy source the cache is made from.
+  if (st.source != nullptr) {
+    const cb::Bytes inst = st.source->encode(pcm.data(), frames, channels, static_cast<int>(std::lround(b.sampleRate)), st.sourceQ);
+    if (!inst.empty()) {
+      auto back = st.source->decodeAll(inst);
+      if (back.size() == pcm.size()) {
+        pcm = std::move(back);
+        if (depth == 16)
+          for (auto& v : pcm) v = cb::clamp24(static_cast<int64_t>((v + 128) >> 8) * 256);
+      }
+      st.sourceBytes.fetch_add(static_cast<int64_t>(inst.size()));
+    } else {
+      st.sourceBytes.fetch_add(frames * channels * 3);
+    }
   }
-  st.codecBytes.fetch_add(static_cast<int64_t>(enc.size()));
-  const std::vector<int32_t> dec = st.codec->decodeAll(enc);
-  if (dec.size() != pcm.size()) {
-    st.mismatched.fetch_add(1);
-    return;
+
+  // The rate stage: the lowest rate that keeps what the sample has.
+  int outRate = 48000;
+  int64_t outFrames = frames;
+  std::vector<int32_t> work;
+  const int32_t* in = pcm.data();
+  if (st.rateDb > 0 && std::fabs(b.sampleRate - 48000.0) < 1.0) {
+    outRate = cb::chooseRate(pcm.data(), frames, channels, st.rateDb);
+    if (outRate != 48000) {
+      work = cb::resample(pcm.data(), frames, channels, outRate, outFrames);
+      if (depth == 16)  // held at the file's own 16 bits
+        for (auto& v : work) v = cb::clamp24(static_cast<int64_t>((v + 128) >> 8) * 256);
+      in = work.data();
+    }
   }
-  fromCounts(b, dec);
+  const int ri = rateIndex(outRate);
+  st.rateSamples[ri].fetch_add(1);
+  st.rateFrames[ri].fetch_add(frames);
+
+  if (st.codec == nullptr && outRate == 48000) return;
+  std::vector<int32_t> dec;
+  if (st.codec != nullptr) {
+    const cb::Bytes enc = st.codec->encode(in, outFrames, channels, outRate, st.quality);
+    if (enc.empty()) {
+      st.skipped.fetch_add(1);
+      st.codecBytes.fetch_add(frames * channels * 3);  // kept as it was
+      if (outRate == 48000) return;
+      dec.assign(in, in + static_cast<size_t>(outFrames) * static_cast<size_t>(channels));
+    } else {
+      st.codecBytes.fetch_add(static_cast<int64_t>(enc.size()));
+      const double ms = st.codec->meanShift(enc.data(), enc.size());
+      if (ms >= 0) {
+        const double values = static_cast<double>(outFrames) * channels;
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.bitsSum += std::max(0.0, ms - (24 - depth)) * values;
+        st.bitsValues += values;
+      }
+      dec = st.codec->decodeAll(enc);
+      if (dec.size() != static_cast<size_t>(outFrames) * static_cast<size_t>(channels)) {
+        st.mismatched.fetch_add(1);
+        return;
+      }
+    }
+  } else {
+    dec.assign(in, in + static_cast<size_t>(outFrames) * static_cast<size_t>(channels));
+  }
+
+  if (outRate != 48000) {
+    // The buffer now runs at its own rate: the engine's interpolation plays
+    // it at pitch, and the loop points move with the frames.
+    const double ratio = static_cast<double>(outRate) / 48000.0;
+    auto scale = [&](int64_t x) { return x < 0 ? x : static_cast<int64_t>(std::llround(static_cast<double>(x) * ratio)); };
+    if (b.loopStart >= 0 && b.loopEnd > b.loopStart) {
+      const int64_t s = scale(b.loopStart), e = std::min(scale(b.loopEnd), outFrames);
+      const double es = std::fabs(static_cast<double>(s) - static_cast<double>(b.loopStart) * ratio);
+      const double el = std::fabs(static_cast<double>(e - s) - static_cast<double>(b.loopEnd - b.loopStart) * ratio);
+      {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        st.loops++;
+        st.loopStartErrMax = std::max(st.loopStartErrMax, es);
+        st.loopLenErrMax = std::max(st.loopLenErrMax, el);
+        st.loopLenErrSum += el;
+        st.loopStartErrSum += es;
+      }
+      b.loopStart = s;
+      b.loopEnd = e;
+    }
+    for (auto& span : b.allLoops) {
+      span.start = scale(span.start);
+      span.end = std::min(scale(span.end), outFrames);
+    }
+    if (b.releaseCue >= 0) b.releaseCue = scale(b.releaseCue);
+    b.sampleRate = outRate;
+  }
+  fromCounts(b, dec, outFrames);
 }
 
 // ---- options ---------------------------------------------------------------
 
 struct Options {
   std::string organ, midi, out, codec = "none";
-  double quality = 0, from = 0, to = 30, tail = 4, gainDb = 0;
+  double quality = 0, from = 0, to = 30, tail = 4, gainDb = 0, rateDb = 0;
   int definition = 0;
   bool speed = false, list = false, noSoundCheck = false;
-  std::string speedOut, codecs, cmpRef, cmpTest;
+  std::string speedOut, codecs, cmpRef, cmpTest, source;
   int speedEvery = 4;
   long long speedCap = 60'000'000;
 };
@@ -182,6 +284,8 @@ bool parse(int argc, char** argv, Options& o) {
     else if (a == "--out") o.out = next();
     else if (a == "--codec") o.codec = next();
     else if (a == "--gain") o.gainDb = std::atof(next().c_str());
+    else if (a == "--rate") o.rateDb = std::atof(next().c_str());
+    else if (a == "--source") o.source = next();
     else if (a == "--quality") o.quality = std::atof(next().c_str());
     else if (a == "--definition") o.definition = std::atoi(next().c_str());
     else if (a == "--speed") o.speed = true;
@@ -254,6 +358,18 @@ int doRender(const Options& o) {
   HookState st;
   st.codec = codec.get();
   st.quality = o.quality;
+  st.rateDb = o.rateDb;
+  std::unique_ptr<cb::Codec> source;
+  if (!o.source.empty()) {
+    const size_t colon = o.source.find(':');
+    source = cb::makeCodec(o.source.substr(0, colon));
+    if (!source) {
+      std::fprintf(stderr, "unknown source codec %s\n", o.source.c_str());
+      return 2;
+    }
+    st.source = source.get();
+    st.sourceQ = colon == std::string::npos ? 0.0 : std::atof(o.source.c_str() + colon + 1);
+  }
   mp::SampleLibrary::setSampleHook(sampleHook, &st);
 
   auto proc = std::make_unique<mp::MasterpieceProcessor>();
@@ -373,11 +489,22 @@ int doRender(const Options& o) {
                  static_cast<long long>(st.mismatched.load()), static_cast<long long>(st.frames.load()),
                  static_cast<long long>(st.pcm24Bytes.load()), static_cast<long long>(st.losslessBytes.load()),
                  static_cast<long long>(st.codecBytes.load()), loadSeconds, renderSeconds);
+    for (int i = 0; i < 5; ++i)
+      std::fprintf(f, "rate_%d_samples %lld\nrate_%d_frames %lld\n", kRates[i] / 1000,
+                   static_cast<long long>(st.rateSamples[i].load()), kRates[i] / 1000,
+                   static_cast<long long>(st.rateFrames[i].load()));
+    std::fprintf(f, "install_bytes %lld\n", static_cast<long long>(st.sourceBytes.load()));
+    std::fprintf(f, "bits_removed_mean %.4f\n", st.bitsValues > 0 ? st.bitsSum / st.bitsValues : -1.0);
+    std::fprintf(f, "loops_moved %lld\nloop_start_err_max_frames %.3f\nloop_start_err_mean_frames %.3f\n"
+                    "loop_len_err_max_frames %.3f\nloop_len_err_mean_frames %.3f\n",
+                 static_cast<long long>(st.loops), st.loopStartErrMax,
+                 st.loops ? st.loopStartErrSum / static_cast<double>(st.loops) : 0.0, st.loopLenErrMax,
+                 st.loops ? st.loopLenErrSum / static_cast<double>(st.loops) : 0.0);
     std::fclose(f);
   }
   const double pcm24 = static_cast<double>(st.pcm24Bytes.load());
   const double lossless = static_cast<double>(st.losslessBytes.load());
-  const double enc = o.codec == "none" ? pcm24 : static_cast<double>(st.codecBytes.load());
+  const double enc = static_cast<double>(st.codecBytes.load());
   std::printf("SIZE codec=%s quality=%g samples=%lld pcm24=%.1f MB lossless=%.1f MB (%.2fx) encoded=%.1f MB "
               "(%.2fx vs 24-bit, %.2fx vs lossless)\n",
               o.codec.c_str(), o.quality, static_cast<long long>(st.samples.load()), pcm24 / 1e6, lossless / 1e6,
@@ -439,6 +566,32 @@ int doSpeed(const Options& o) {
         enc.push_back(std::move(e));
       }
       if (enc.empty()) continue;
+      // Encode time, single thread and with every thread, on the kept samples.
+      double mbps1 = 0, mbpsN = 0;
+      {
+        double kept24 = 0;
+        for (const auto& k : st.kept) kept24 += static_cast<double>(k.frames * k.channels * 3);
+        const auto t1 = Clock::now();
+        for (const auto& k : st.kept) {
+          const cb::Bytes e = codec->encode(k.pcm.data(), k.frames, k.channels, k.rate, q);
+          (void)e;
+        }
+        mbps1 = kept24 / 1e6 / std::max(1e-9, secondsSince(t1));
+        const unsigned nThreads = std::max(1u, std::thread::hardware_concurrency());
+        std::atomic<size_t> nextSample{0};
+        const auto tN = Clock::now();
+        std::vector<std::thread> pool;
+        for (unsigned t = 0; t < nThreads; ++t)
+          pool.emplace_back([&] {
+            for (size_t i; (i = nextSample.fetch_add(1)) < st.kept.size();) {
+              const auto& k = st.kept[i];
+              const cb::Bytes e = codec->encode(k.pcm.data(), k.frames, k.channels, k.rate, q);
+              (void)e;
+            }
+          });
+        for (auto& t : pool) t.join();
+        mbpsN = kept24 / 1e6 / std::max(1e-9, secondsSince(tN));
+      }
       // Straight through, in the engine's 64-frame reads.
       std::vector<double> nsRuns;
       std::vector<int32_t> buf(64 * 2);

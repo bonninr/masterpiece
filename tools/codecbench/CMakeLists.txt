@@ -9,9 +9,15 @@ pkg_check_modules(MP_OPUS REQUIRED IMPORTED_TARGET opus)
 add_library(mp_codecbench_lib STATIC
   Codec.h Codec.cpp
   Analysis.h Analysis.cpp
+  RateStage.h RateStage.cpp
+  NoiseFloor.h NoiseFloor.cpp
+  Shaper.h
   codecs/Simple.cpp
   codecs/SplitRiceCodecs.cpp
   codecs/Adpcm.cpp
+  codecs/Packed.cpp
+  codecs/Delta.cpp
+  Unpack.h
   codecs/Qoa.cpp
   codecs/QoaImpl.c
   codecs/Opus.cpp

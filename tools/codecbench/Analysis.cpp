@@ -18,7 +18,7 @@ uint32_t rd32(const unsigned char* p) {
 }
 uint32_t rd16(const unsigned char* p) { return static_cast<uint32_t>(p[0]) | static_cast<uint32_t>(p[1]) << 8; }
 
-void fft(std::vector<std::complex<double>>& a) {
+void fftImpl(std::vector<std::complex<double>>& a) {
   const size_t n = a.size();
   for (size_t i = 1, j = 0; i < n; ++i) {
     size_t bit = n >> 1;
@@ -51,6 +51,8 @@ double snrDb(double sig, double noise) {
 }
 
 }  // namespace
+
+void fft(std::vector<std::complex<double>>& a) { fftImpl(a); }
 
 bool readWav(const std::string& path, Wav& out) {
   FILE* f = std::fopen(path.c_str(), "rb");
@@ -201,8 +203,8 @@ bool compareWavs(const Wav& ref, const Wav& test, long long tailFrom, Comparison
         A[static_cast<size_t>(i)] = a * hann[static_cast<size_t>(i)];
         E[static_cast<size_t>(i)] = e * hann[static_cast<size_t>(i)];
       }
-      fft(A);
-      fft(E);
+      fftImpl(A);
+      fftImpl(E);
       for (int k = 1; k < N / 2; ++k) {
         const double hz = static_cast<double>(k) * ref.rate / N;
         for (size_t b = 0; b < r.bandCentres.size(); ++b) {

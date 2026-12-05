@@ -1,10 +1,14 @@
 // Masterpiece codec benchmark (#1469): comparing two renders.
 #pragma once
 
+#include <complex>
 #include <string>
 #include <vector>
 
 namespace cb {
+
+// In-place radix-2 FFT, size a power of two.
+void fft(std::vector<std::complex<double>>& a);
 
 struct Wav {
   int rate = 0;

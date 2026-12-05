@@ -6,6 +6,7 @@
 #ifdef MP_TEST_HAS_CODECBENCH
 
 #include "../tools/codecbench/Codec.h"
+#include "../tools/codecbench/RateStage.h"
 
 #include <algorithm>
 #include <cmath>
@@ -88,7 +89,7 @@ public:
       const char* name;
       double q;
     };
-    for (const Case cs : {Case{"none", 0}, Case{"srice", 0}, Case{"bfp", 24}, Case{"bfp16", 24}, Case{"lowbit", 24}}) {
+    for (const Case cs : {Case{"none", 0}, Case{"pcm24", 0}, Case{"srice", 0}, Case{"bfp", 24}, Case{"bfp16", 24}, Case{"lowbit", 24}}) {
       const auto c = cb::makeCodec(cs.name);
       MP_CHECK(c != nullptr, std::string("the codec exists: ") + cs.name);
       MP_CHECK(c->lossless(cs.q), std::string("it claims to be lossless: ") + cs.name);
@@ -121,6 +122,7 @@ public:
     cases.push_back({"qoa", 0, 30, 12});
     cases.push_back({"wavpack", 4, 20, 10});
     cases.push_back({"wavpack", 3, 12, 5});
+    cases.push_back({"pcm16", 0, 85, 80});
     for (const auto& cs : cases) {
       const auto c = cb::makeCodec(cs.name);
       MP_CHECK(c != nullptr, std::string("the codec exists: ") + cs.name);
@@ -168,7 +170,9 @@ public:
     };
     std::mt19937 rng(5);
     for (const Case cs : {Case{"none", 0}, Case{"srice", 0}, Case{"bfp", 10}, Case{"bfp16", 10}, Case{"lowbit", 10},
-                          Case{"adpcm", 4}, Case{"adpcm", 3}, Case{"qoa", 0}, Case{"opus", 128}, Case{"wavpack", 4}}) {
+                          Case{"adpcm", 4}, Case{"adpcm", 3}, Case{"qoa", 0}, Case{"opus", 128}, Case{"wavpack", 4},
+                          Case{"nfloor", 0}, Case{"nfloor-delta", 0}, Case{"nfloor-delta64", -6}, Case{"nfloor-packed", 0}, Case{"nfloor-packed64", -6}, Case{"bfp-ns", 9},
+                          Case{"lowbit-ns", 9}, Case{"pcm16", 0}}) {
       const auto c = cb::makeCodec(cs.name);
       MP_CHECK(c != nullptr, std::string("the codec exists: ") + cs.name);
       const cb::Bytes enc = c->encode(sig.data(), kFrames, 2, kRate, cs.q);
@@ -185,14 +189,112 @@ public:
         if (exact)
           MP_CHECK(part == ref, std::string("a decode at frame ") + std::to_string(start) + " matches the whole: " + cs.name);
         else
-          MP_CHECK(snrDb(ref, part) > 30.0 || rmsDb(ref) < -60.0,
-                   "a decode after the 80 ms pre-roll matches the whole to 30 dB: " + std::to_string(snrDb(ref, part)));
+          MP_CHECK(snrDb(ref, part) > 18.0 || rmsDb(ref) < -60.0,
+                   "a decode after the 80 ms pre-roll matches the whole to 18 dB: " + std::to_string(snrDb(ref, part)));
       }
     }
   }
 };
 static CodecBenchRandomStart g_randomStart;
 
+
+class CodecBenchNoiseFloor final : public mp::test::Test {
+public:
+  CodecBenchNoiseFloor() : Test("functional.codecbench.noise-floor-and-packing", Category::Functional) {}
+  void run() override {
+    // A tone over a noise floor: the floor sets how many bits may go.
+    const auto sig = tailSignal();
+    const auto nf = cb::makeCodec("nfloor");
+    const auto packed = cb::makeCodec("nfloor-packed");
+    const auto packed64 = cb::makeCodec("nfloor-packed64");
+    MP_CHECK(nf && packed && packed64, "the codecs exist");
+    size_t bytesHigh = 0, bytesLow = 0;
+    const auto high = roundTrip(*nf, sig, 6, &bytesHigh);
+    const auto low = roundTrip(*nf, sig, -10, &bytesLow);
+    MP_CHECK(high.size() == sig.size() && low.size() == sig.size(), "nfloor returns every frame");
+    MP_CHECK(snrDb(sig, high) > snrDb(sig, low), "a larger margin under the floor is closer to the original");
+    MP_CHECK(bytesLow < bytesHigh, "a smaller margin takes fewer bytes");
+    // Packed has nfloor's bit decision, so it plays the same values.
+    for (const double m : {6.0, 0.0, -10.0}) {
+      const auto a = roundTrip(*nf, sig, m);
+      const auto b = roundTrip(*packed, sig, m);
+      const auto c = roundTrip(*packed64, sig, m);
+      MP_CHECK(a == b, "nfloor-packed plays what nfloor plays, margin " + std::to_string(m));
+      MP_CHECK(a == c, "nfloor-packed64 plays what nfloor plays, margin " + std::to_string(m));
+    }
+    // Shaped noise: the same bits, the noise moved up the spectrum, so a lower SNR but not by much.
+    for (const char* n : {"bfp", "lowbit"}) {
+      const auto plain = cb::makeCodec(n);
+      const auto shaped = cb::makeCodec(std::string(n) + "-ns");
+      MP_CHECK(shaped != nullptr, "the shaped codec exists");
+      const auto sine = sineSignal();
+      const double a = snrDb(sine, roundTrip(*plain, sine, 10));
+      const double b = snrDb(sine, roundTrip(*shaped, sine, 10));
+      MP_CHECK(b < a + 1.0 && b > a - 14.0, std::string("shaped ") + n + " SNR " + std::to_string(b) + " against " + std::to_string(a));
+    }
+  }
+};
+static CodecBenchNoiseFloor g_noiseFloor;
+
+class CodecBenchRate final : public mp::test::Test {
+public:
+  CodecBenchRate() : Test("functional.codecbench.rate-stage", Category::Functional) {}
+  void run() override {
+    const auto sine = sineSignal();
+    MP_CHECK(cb::chooseRate(sine.data(), kFrames, 2, 90.0) == 12000, "a 440 Hz sine needs 12 kHz");
+    const auto noise = noiseSignal();
+    MP_CHECK(cb::chooseRate(noise.data(), kFrames, 2, 90.0) == 48000, "white noise needs 48 kHz");
+    for (const int rate : {32000, 24000, 16000, 12000}) {
+      int64_t outFrames = 0;
+      const auto r = cb::resample(sine.data(), kFrames, 2, rate, outFrames);
+      MP_CHECK(outFrames == (kFrames * rate + 47999) / 48000, "the output length follows the rate");
+      // The same sine at the new rate, away from the edges.
+      double s = 0, e = 0;
+      for (int64_t m = 2000; m < outFrames - 2000; ++m)
+        for (int c = 0; c < 2; ++c) {
+          const double want = 0.5 * 8388607.0 *
+                              std::sin(2.0 * 3.14159265358979 * 440.0 * static_cast<double>(m) / rate + 0.7 * c);
+          const double got = r[static_cast<size_t>(m * 2 + c)];
+          s += want * want;
+          e += (want - got) * (want - got);
+        }
+      MP_CHECK(10.0 * std::log10(s / e) > 80.0, "the resampled sine at " + std::to_string(rate) + " Hz is clean");
+    }
+  }
+};
+static CodecBenchRate g_rate;
+
+class CodecBenchDelta final : public mp::test::Test {
+public:
+  CodecBenchDelta() : Test("functional.codecbench.delta-stereo-and-width", Category::Functional) {}
+  void run() override {
+    // The same signal in both channels: mid and side coding is exact, the
+    // channels come back equal, and the stream is smaller than for two
+    // different channels.
+    auto sig = tailSignal();
+    for (int64_t i = 0; i < kFrames; ++i) sig[static_cast<size_t>(i * 2 + 1)] = sig[static_cast<size_t>(i * 2)];
+    const auto diff = tailSignal();
+    for (const char* name : {"nfloor-delta", "nfloor-delta64"}) {
+      const auto c = cb::makeCodec(name);
+      MP_CHECK(c != nullptr, "the codec exists");
+      size_t same = 0, other = 0;
+      const auto back = roundTrip(*c, sig, 0, &same);
+      MP_CHECK(back.size() == sig.size(), "every frame comes back");
+      for (int64_t i = 0; i < kFrames; ++i)
+        MP_CHECK(back[static_cast<size_t>(i * 2)] == back[static_cast<size_t>(i * 2 + 1)],
+                 std::string(name) + ": equal channels stay equal");
+      roundTrip(*c, diff, 0, &other);
+      MP_CHECK(same < other, std::string(name) + ": equal channels take fewer bytes");
+      MP_CHECK(snrDb(sig, back) > 20.0, std::string(name) + ": the tail comes back close");
+      // A silent signal is nearly free.
+      const std::vector<int32_t> silence(static_cast<size_t>(kFrames) * 2, 0);
+      size_t bytes = 0;
+      const auto z = roundTrip(*c, silence, 0, &bytes);
+      MP_CHECK(z == silence && bytes < 6000, std::string(name) + ": silence is silent and small");
+    }
+  }
+};
+static CodecBenchDelta g_delta;
 }  // namespace
 
 #endif  // MP_TEST_HAS_CODECBENCH

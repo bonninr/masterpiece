@@ -43,6 +43,9 @@ public:
   virtual Bytes encode(const int32_t* pcm, int64_t frames, int channels, int rate,
                        double quality) const = 0;
   virtual std::unique_ptr<Decoder> open(const uint8_t* bytes, size_t size) const = 0;
+  // The mean number of low bits dropped per sample, from the stream; -1 when
+  // the codec does not drop bits.
+  virtual double meanShift(const uint8_t* /*bytes*/, size_t /*size*/) const { return -1.0; }
 
   // `n` frames from `start`, as the engine's loop jump asks for them.
   int64_t decodeBlock(const uint8_t* bytes, size_t size, int64_t start, int64_t n,
