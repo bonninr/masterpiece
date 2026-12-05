@@ -45,6 +45,25 @@ juce::File tempDir(const juce::String& name) {
   return d;
 }
 
+// The global settings file as it was before a test, put back after it: a
+// test that writes the file must not leave its settings (sample storage
+// among them) to the tests after it.
+struct KeepGlobal {
+  juce::File file;
+  bool existed = false;
+  juce::String content;
+  KeepGlobal() : file(mp::MasterpieceProcessor().globalSettingsFile()) {
+    existed = file.existsAsFile();
+    if (existed) content = file.loadFileAsString();
+  }
+  ~KeepGlobal() {
+    if (existed)
+      file.replaceWithText(content);
+    else
+      file.deleteFile();
+  }
+};
+
 // A filter as a 32-bit float WAV.
 void writeWav(const juce::File& f, const juce::AudioBuffer<float>& taps, double rate) {
   f.deleteFile();
@@ -389,6 +408,7 @@ class SettingsTest final : public mp::test::Test {
 public:
   SettingsTest() : Test("functional.room-correction.settings", Category::Functional) {}
   void run() override {
+    KeepGlobal kept;
     const auto dir = tempDir("mp-room-correction settings");
     const auto ir = dir.getChildFile("my room.wav");
     writeWav(ir, impulse(2, 512, {{0, 1.0f}}), kRate);
@@ -424,6 +444,7 @@ class OldSettingsTest final : public mp::test::Test {
 public:
   OldSettingsTest() : Test("functional.room-correction.old-settings", Category::Functional) {}
   void run() override {
+    KeepGlobal kept;
     mp::MasterpieceProcessor probe;
     const auto file = probe.globalSettingsFile();
     file.getParentDirectory().createDirectory();
@@ -444,7 +465,6 @@ public:
     MP_CHECK(text.contains("buseq 2 1 -2 6 -4 3 -6 0 9 -3 0 5 -8") && text.contains("busname 2 Gallery") &&
                  !text.contains("buscorr") && !text.contains("eqprofile") && !text.contains("busprofile"),
              "the same outputs, and no correction line: " + text.toStdString());
-    file.deleteFile();
   }
 };
 static OldSettingsTest g_oldSettings;
@@ -573,6 +593,7 @@ class ProfilesTest final : public mp::test::Test {
 public:
   ProfilesTest() : Test("functional.room-correction.eq-profiles", Category::Functional) {}
   void run() override {
+    KeepGlobal kept;
     mp::VoicingEqSettings bookshelf;
     bookshelf.on = true;
     bookshelf.bandsDb[2] = -3.0;
