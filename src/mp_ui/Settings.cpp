@@ -21,12 +21,14 @@
 #include "UpdateCheck.h"
 #include "Mobile.h"
 #include "../mp_audio/Translations.h"
+#include "../mp_audio/EqText.h"
 
 namespace mp::ui {
 namespace {
 
-// A compression level's item in the list of three: light, medium, maximum.
-int levelItem(SplitRiceLevel level) { return static_cast<int>(compressPreset(level)) + 1; }
+// A compression level's item in the list: light, medium, maximum, lossy
+// light, lossy max.
+int levelItem(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) { return static_cast<int>(compressPreset(level, lossy)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
 // the part file of a write that stopped.
@@ -147,6 +149,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openMono_ = proc_.loadMono();
   openCompress_ = proc_.codeSamples();
   openLevel_ = proc_.codeLevel();
+  openLossy_ = proc_.codeLossy();
   openProgramCouplers_ = proc_.programCouplers();
   addAndMakeVisible(programCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
@@ -618,13 +621,24 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
   compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
-  compressLevel_.setSelectedId(levelItem(proc_.codeLevel()), juce::dontSendNotification);
+  // The lossy entries (#1477): the bits under the recording's own noise
+  // rounded away, then coded as maximum is.
+  for (const auto preset : {mp::CompressPreset::LossyLight, mp::CompressPreset::LossyMax})
+    compressLevel_.addItem(preset == mp::CompressPreset::LossyLight ? TRANS("Lossy light") : TRANS("Lossy max"),
+                           levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
+  compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
       TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
             "processor cost. Medium compression holds them in about half. Maximum compression holds "
-            "them in about a third, for more processor time per voice. Changes apply at the next load."));
+            "them in about a third, for more processor time per voice. Changes apply at the next load.") +
+      "\n" +
+      TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
+            "recording's own noise floor before compression, for less memory still. Lossy light keeps "
+            "the added noise 6 dB under that floor, Lossy max at it."));
   compressLevel_.onChange = [this] {
-    proc_.setCodeLevel(mp::presetLevel(static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1)));
+    const auto preset = static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1);
+    proc_.setCodeLevel(mp::presetLevel(preset));
+    proc_.setCodeLossy(mp::presetLossy(preset));
   };
   enableCompress();
 
@@ -740,6 +754,20 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                "once, release tails first, so the sound does not break up. The limit goes back up "
                                "as the computer catches up. The status bar shows it while it is lowered."));
   autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
+
+  addAndMakeVisible(organModelLabel_);
+  styleLabel(organModelLabel_, TRANS("Organ model"));
+  addAndMakeVisible(organModel_);
+  organModel_.addItem(TRANS("Classic (default)"), 2);
+  organModel_.addItem(TRANS("Event-driven (experimental)"), 1);
+  organModel_.setSelectedId(proc_.useEventNetwork() ? 1 : 2, juce::dontSendNotification);
+  organModel_.setTooltip(TRANS("How the program follows the organ's wiring: stops, couplers, pistons, swells "
+                               "and switches. Classic is the model of earlier versions. Event-driven is a new "
+                               "and much cleaner model, still experimental: testers, please choose it, play "
+                               "organs with complex couplers, combinations, pistons and crescendos, and report "
+                               "any control that does not work as it should. Takes effect when an organ is next "
+                               "loaded."));
+  organModel_.onChange = [this] { proc_.setUseEventNetwork(organModel_.getSelectedId() == 1); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -890,7 +918,8 @@ void EnginePanel::revert() {
   proc_.setCodeSamples(openCompress_);
   compress_.setToggleState(openCompress_, juce::dontSendNotification);
   proc_.setCodeLevel(openLevel_);
-  compressLevel_.setSelectedId(levelItem(openLevel_), juce::dontSendNotification);
+  proc_.setCodeLossy(openLossy_);
+  compressLevel_.setSelectedId(levelItem(openLevel_, openLossy_), juce::dontSendNotification);
   proc_.setProgramCouplers(openProgramCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
   proc_.setGrandOrgueTremulantPitch(openGoTremulantPitch_);
@@ -1023,6 +1052,7 @@ bool EnginePanel::loadingChanged() const {
          proc_.releaseBufferSeconds() != openReleaseBuffer_ ||
          proc_.loadMono() != openMono_ || proc_.loadSampleRate() != openRate_ ||
          proc_.codeSamples() != openCompress_ || proc_.codeLevel() != openLevel_ ||
+         proc_.codeLossy() != openLossy_ ||
          proc_.programCouplers() != openProgramCouplers_ ||
          proc_.grandOrgueTremulantPitch() != openGoTremulantPitch_ ||
          proc_.grandOrgueSwellFilter() != openGoSwellFilter_ ||
@@ -1349,7 +1379,8 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
+                         &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1499,6 +1530,8 @@ void EnginePanel::resized() {
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
+  if (memLimit_.isVisible()) r.removeFromTop(4);
+  pair(organModelLabel_, organModel_, 300);
 
   // General: the display mode, start, folders and the cache, for every organ.
   pair(displayModeLabel_, displayMode_, 300);
@@ -4512,8 +4545,74 @@ public:
     addAndMakeVisible(gainName_);
     styleLabel(gainName_, TRANS("Gain"));
     gainName_.setJustificationType(juce::Justification::centred);
+    // The speaker's profile (#1463): a named EQ, the same on every organ.
+    addAndMakeVisible(profileName_);
+    styleLabel(profileName_, TRANS("Profile"));
+    addAndMakeVisible(profile_);
+    profile_.setTooltip(TRANS("A named EQ for the speaker on this pair, the same on every organ. Each change to the "
+                              "EQ changes the profile, on every pair that follows it."));
+    profile_.onChange = [this] {
+      const int id = profile_.getSelectedId();
+      const auto names = proc_.eqProfileNames();
+      const std::string name =
+          id >= 2 && id - 2 < static_cast<int>(names.size()) ? names[static_cast<size_t>(id - 2)] : std::string();
+      proc_.setBusEqProfile(this->busId(), name);
+      showValues();
+    };
+    addAndMakeVisible(saveProfile_);
+    saveProfile_.setTooltip(TRANS("Keep this EQ as a profile, by name, for this pair and any other"));
+    saveProfile_.onClick = [this] { nameProfile(); };
+    addAndMakeVisible(deleteProfile_);
+    deleteProfile_.setTooltip(TRANS("Delete the profile; the pairs that follow it keep its EQ as their own"));
+    deleteProfile_.onClick = [this] {
+      proc_.removeEqProfile(proc_.busEqProfile(this->busId()));
+      showValues();
+    };
+    // A correction from a room measurement program (#1433), and back out.
+    addAndMakeVisible(import_);
+    import_.setTooltip(TRANS("Read a room correction into a profile for this pair: Equalizer APO text, as Room EQ "
+                             "Wizard and AutoEQ write it"));
+    import_.onClick = [this] { importText(); };
+    addAndMakeVisible(export_);
+    export_.setTooltip(TRANS("Write this EQ as Equalizer APO text, for another program or a backup"));
+    export_.onClick = [this] { exportText(); };
+    // The pair's FIR room correction (#1434).
+    addAndMakeVisible(corrName_);
+    styleLabel(corrName_, TRANS("Room correction"));
+    addAndMakeVisible(corrLoad_);
+    corrLoad_.setTooltip(TRANS("A correction filter for this output pair: an impulse response in WAV, AIFF or FLAC, "
+                               "mono, or left and right"));
+    corrLoad_.onClick = [this] { loadCorrection(); };
+    addAndMakeVisible(corrFile_);
+    styleLabel(corrFile_, "");
+    corrFile_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(corrOn_);
+    corrOn_.setTooltip(TRANS("The correction filter heard on this pair, after its EQ"));
+    corrOn_.onClick = [this] { proc_.setRoomCorrectionOn(this->busId(), corrOn_.getToggleState()); };
+    addAndMakeVisible(corrLevel_);
+    corrLevel_.setSliderStyle(juce::Slider::LinearHorizontal);
+    corrLevel_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 20);
+    corrLevel_.setRange(RoomCorrectionSettings::kMinDb, RoomCorrectionSettings::kMaxDb, 0.1);
+    corrLevel_.setTextValueSuffix(" dB");
+    corrLevel_.setDoubleClickReturnValue(true, 0.0);
+    corrLevel_.setTooltip(TRANS("The correction's level, on top of the file's own"));
+    corrLevel_.onValueChange = [this] {
+      proc_.setRoomCorrectionLevelDb(this->busId(), static_cast<float>(corrLevel_.getValue()));
+    };
+    addAndMakeVisible(corrClear_);
+    corrClear_.setTooltip(TRANS("Take the correction filter away from this pair"));
+    corrClear_.onClick = [this] {
+      proc_.clearRoomCorrection(this->busId());
+      showCorrection();
+    };
+    addAndMakeVisible(corrHelp_);
+    corrHelp_.setTooltip(TRANS("Help: room correction in the manual"));
+    corrHelp_.setTitle(TRANS("Help"));
+    corrHelp_.onClick = [] {
+      juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
+    };
     showValues();
-    setSize(720, 470);
+    setSize(760, 470 + 2 * (kRow + kGap));
   }
 
   void resized() override {
@@ -4524,6 +4623,32 @@ public:
     top.removeFromLeft(kGap);
     on_.setBounds(top.removeFromLeft(70));
     flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    top.removeFromRight(kGap);
+    export_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    top.removeFromRight(kGap);
+    import_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    r.removeFromTop(kGap);
+    auto prof = r.removeFromTop(kRow);
+    profileName_.setBounds(prof.removeFromLeft(100));
+    profile_.setBounds(prof.removeFromLeft(200).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
+    auto corr = r.removeFromBottom(kRow);
+    r.removeFromBottom(kGap);
+    corrName_.setBounds(corr.removeFromLeft(120));
+    corrLoad_.setBounds(corr.removeFromLeft(80).reduced(0, 1));
+    corr.removeFromLeft(kGap);
+    corrHelp_.setBounds(corr.removeFromRight(kRow).reduced(3));
+    corr.removeFromRight(kGap);
+    corrClear_.setBounds(corr.removeFromRight(70).reduced(0, 1));
+    corr.removeFromRight(kGap);
+    corrLevel_.setBounds(corr.removeFromRight(170).reduced(0, 3));
+    corr.removeFromRight(kGap);
+    corrOn_.setBounds(corr.removeFromRight(60));
+    corr.removeFromRight(kGap);
+    corrFile_.setBounds(corr);
     r.removeFromTop(kGap);
     curveArea_ = r.removeFromTop(120);
     r.removeFromTop(kGap);
@@ -4589,10 +4714,124 @@ private:
     gain_.setValue(eq.gainDb, juce::dontSendNotification);
     repaint();
   }
-  void showValues() { show(proc_.busEq(busId())); }
+  void showValues() {
+    show(proc_.busEq(busId()));
+    showProfiles();
+    showCorrection();
+  }
+  void showProfiles() {
+    profile_.clear(juce::dontSendNotification);
+    profile_.addItem(TRANS("No profile"), 1);
+    const auto names = proc_.eqProfileNames();
+    const auto own = proc_.busEqProfile(busId());
+    int chosen = 1;
+    for (size_t i = 0; i < names.size(); ++i) {
+      profile_.addItem(juce::String::fromUTF8(names[i].c_str()), static_cast<int>(i) + 2);
+      if (names[i] == own) chosen = static_cast<int>(i) + 2;
+    }
+    profile_.setSelectedId(chosen, juce::dontSendNotification);
+    deleteProfile_.setEnabled(chosen > 1);
+  }
+  void nameProfile() {
+    const auto own = proc_.busEqProfile(busId());
+    prompt_ = std::make_unique<juce::AlertWindow>(TRANS("Save as profile"),
+                                                  TRANS("A name for this EQ, such as the speaker's."),
+                                                  juce::MessageBoxIconType::NoIcon);
+    prompt_->addTextEditor("name",
+                           own.empty() ? outputName(proc_.mixer(), busId()) : juce::String::fromUTF8(own.c_str()),
+                           TRANS("Name"));
+    prompt_->addButton(TRANS("Save"), 1);
+    prompt_->addButton(TRANS("Cancel"), 0);
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    prompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
+      if (self == nullptr) return;
+      if (result == 1 && self->prompt_ != nullptr) {
+        const auto name = self->prompt_->getTextEditorContents("name").trim().toStdString();
+        if (self->proc_.saveEqProfile(name, self->shown())) self->proc_.setBusEqProfile(self->busId(), name);
+        self->showValues();
+      }
+      self->prompt_.reset();
+    }));
+  }
   void apply() {
     proc_.setBusEq(busId(), shown());
     repaint(curveArea_);
+  }
+  void showCorrection() {
+    const auto c = proc_.roomCorrection(busId());
+    const bool has = !c.file.empty();
+    const juce::File f(juce::String::fromUTF8(c.file.c_str()));
+    juce::String text = has ? f.getFileName() : TRANS("No correction filter");
+    if (has && c.on && !proc_.roomCorrectionHeard(busId())) text = TRANS("%1 (not read)").replace("%1", f.getFileName());
+    corrFile_.setText(text, juce::dontSendNotification);
+    corrFile_.setTooltip(has ? f.getFullPathName() : juce::String());
+    corrOn_.setToggleState(has && c.on, juce::dontSendNotification);
+    corrOn_.setEnabled(has);
+    corrLevel_.setValue(c.levelDb, juce::dontSendNotification);
+    corrLevel_.setEnabled(has);
+    corrClear_.setEnabled(has);
+  }
+  void loadCorrection() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a correction filter"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.wav;*.aiff;*.aif;*.flac");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    const int bus = busId();
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self, bus](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            juce::String why;
+                            if (!self->proc_.setRoomCorrection(bus, f, &why))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The correction filter was not loaded"), why);
+                            self->showCorrection();
+                          });
+  }
+  void importText() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a room correction"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            // A profile named after the file, for this pair.
+                            std::vector<std::string> left;
+                            const auto name = f.getFileNameWithoutExtension().toStdString();
+                            if (!self->proc_.importEqProfile(name, f.loadFileAsString().toStdString(), left)) {
+                              juce::AlertWindow::showMessageBoxAsync(
+                                  juce::MessageBoxIconType::WarningIcon, TRANS("The room correction was not read"),
+                                  TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", f.getFileName()));
+                              return;
+                            }
+                            self->proc_.setBusEqProfile(self->busId(), name);
+                            self->showValues();
+                            if (left.empty()) return;
+                            juce::String lines;
+                            for (const auto& l : left) lines << juce::String::fromUTF8(l.c_str()) << "\n";
+                            juce::AlertWindow::showMessageBoxAsync(
+                                juce::MessageBoxIconType::InfoIcon, TRANS("Room correction read"),
+                                TRANS("These lines were left out or changed:") + "\n\n" + lines);
+                          });
+  }
+  void exportText() {
+    chooser_ = std::make_unique<juce::FileChooser>(
+        TRANS("Save the EQ as Equalizer APO text"),
+        proc_.dialogFolder("roomcorrection").getChildFile(juce::File::createLegalFileName(outputName(proc_.mixer(), busId()) + " EQ.txt")), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::warnAboutOverwriting,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            if (!f.replaceWithText(juce::String::fromUTF8(EqText::fromEq(self->shown()).c_str())))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The EQ was not saved"),
+                                                                     TRANS("The file could not be written."));
+                          });
   }
 
   MasterpieceProcessor& proc_;
@@ -4605,6 +4844,16 @@ private:
                      fader::kChannel};
   juce::Slider gain_;
   juce::Rectangle<int> curveArea_;
+  juce::TextButton import_{TRANS("Import...")}, export_{TRANS("Export...")};
+  juce::Label profileName_;
+  juce::ComboBox profile_;
+  juce::TextButton saveProfile_{TRANS("Save as profile...")}, deleteProfile_{TRANS("Delete profile")};
+  std::unique_ptr<juce::AlertWindow> prompt_;
+  juce::Label corrName_, corrFile_;
+  juce::TextButton corrLoad_{TRANS("Load...")}, corrClear_{TRANS("Clear")}, corrHelp_{"?"};
+  juce::ToggleButton corrOn_{TRANS("On")};
+  juce::Slider corrLevel_;
+  std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 // The rows of a box that grows with the pairs, in a viewport that scrolls
@@ -6797,6 +7046,14 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto pressures = [&wind](mp::Id id) { return std::make_pair(wind.nominalFor(id), wind.pressureFor(id)); };
     out.addLines(juce::String::fromUTF8(mp::windAndTremulantReport(p.organModel(), pressures).c_str()).trimEnd());
   }
+  // Every log type, on or off, with its figures now (#1423).
+  out.add({});
+  using T = MasterpieceProcessor::LogType;
+  for (int i = 0; i < static_cast<int>(T::Count); ++i) {
+    const auto t = static_cast<T>(i);
+    out.add(juce::String("Log ") + MasterpieceProcessor::logTypeName(t) + ": " + (p.logType(t) ? "on" : "off") +
+            "; " + p.logTypeLine(t));
+  }
   return out.joinIntoString("\n");
 }
 
@@ -6811,7 +7068,13 @@ juce::String LogPanel::reportWithLog() {
   return report_.getText() + "\n\n---- the end of the log ----\n" + lines.joinIntoString("\n");
 }
 
-LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
+LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) : proc_(p), devices_(devices) {
+  live_.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
+  live_.setJustificationType(juce::Justification::topLeft);
+  addAndMakeVisible(live_);
+  export_.setTooltip(TRANS("A .zip with the report, the logs, the settings and these counters, to attach to a bug report"));
+  export_.onClick = [this] { exportDiagnostics(); };
+  addAndMakeVisible(export_);
   const juce::File file = logFile();
   check_.setTooltip(TRANS("The folders Masterpiece writes to, the audio, the organ and its files"));
   check_.onClick = [this] { runChecks(); };
@@ -6857,6 +7120,21 @@ LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
   midi_.setTooltip(TRANS("For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed."));
   midi_.onClick = [this] { proc_.setMidiLogging(midi_.getToggleState()); };
   addAndMakeVisible(midi_);
+  using T = MasterpieceProcessor::LogType;
+  const std::pair<T, juce::String> types[] = {
+      {T::AudioBlocks, TRANS("Log audio blocks: late ones and the slowest, once a second")},
+      {T::RenderThreads, TRANS("Log render threads, once a second")},
+      {T::Voices, TRANS("Log voices: sounding, the most at once, the pool, once a second")},
+      {T::Compression, TRANS("Log compression, once a second")},
+      {T::DiskStreaming, TRANS("Log disk streaming: reads and underruns, once a second")},
+      {T::Memory, TRANS("Log memory: the samples resident, once a second")}};
+  for (const auto& [type, text] : types) {
+    auto& b = logTypes_.emplace_back(std::make_unique<juce::ToggleButton>(text));
+    b->setToggleState(proc_.logType(type), juce::dontSendNotification);
+    b->setTooltip(TRANS("Off by default. Until Masterpiece is closed; in Copy the report too."));
+    b->onClick = [this, type = type, btn = b.get()] { proc_.setLogType(type, btn->getToggleState()); };
+    addAndMakeVisible(*b);
+  }
   releases_.setToggleState(proc_.releaseLogging(), juce::dontSendNotification);
   releases_.setTooltip(TRANS("For a click, a noise or a note that goes on sounding when keys are let go. "
                              "Until Masterpiece is closed."));
@@ -6879,13 +7157,63 @@ void LogPanel::resized() {
   buttons.removeFromLeft(8);
   copy_.setBounds(buttons.removeFromLeft(140).reduced(0, 1));
   buttons.removeFromLeft(8);
+  export_.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+  buttons.removeFromLeft(8);
   if (send_.isVisible()) send_.setBounds(buttons.removeFromLeft(220).reduced(0, 1));
   r.removeFromTop(12);
   midi_.setBounds(r.removeFromTop(28));
+  for (auto& b : logTypes_) b->setBounds(r.removeFromTop(28));
   releases_.setBounds(r.removeFromTop(28));
   updates_.setBounds(r.removeFromTop(28));
   r.removeFromTop(8);
+  live_.setBounds(r.removeFromTop(13 * 16));
+  r.removeFromTop(8);
   report_.setBounds(r);
+}
+
+juce::String LogPanel::streamLatency() const {
+  int output = -1;
+  if (devices_ != nullptr)
+    if (auto* dev = devices_->getCurrentAudioDevice()) output = juce::jmax(0, dev->getOutputLatencyInSamples());
+  return proc_.streamLatencyReport(output).joinIntoString("\n");
+}
+
+void LogPanel::timerCallback() { live_.setText(streamLatency(), juce::dontSendNotification); }
+
+void LogPanel::visibilityChanged() {
+  if (isShowing()) {
+    timerCallback();
+    startTimer(500);
+  } else {
+    stopTimer();
+  }
+}
+
+void LogPanel::exportDiagnostics() {
+  const auto name = "masterpiece-diagnostics-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d-%H%M") + ".zip";
+  chooser_ = std::make_unique<juce::FileChooser>(
+      TRANS("Export the diagnostics"),
+      juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(name), "*.zip");
+  chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                            juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc) {
+                          const auto zip = fc.getResult();
+                          if (zip == juce::File()) return;
+                          // Only Masterpiece's own files: the logs, and the
+                          // settings at the top of its folder.
+                          juce::Array<juce::File> files;
+                          const auto log = logFile();
+                          files.add(log, log.getSiblingFile("masterpiece.previous.log"));
+                          for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
+                            files.add(f);
+                          const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
+                          if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
+                            zip.revealToUser();
+                          else
+                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                   TRANS("Export the diagnostics"),
+                                                                   TRANS("The file could not be written."));
+                        });
 }
 
 RemotePanel::RemotePanel(MasterpieceProcessor& p) : proc_(p) {
@@ -7336,7 +7664,7 @@ void TabHelpButton::place() {
 SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
                                juce::AudioDeviceManager* devices)
     : performance_(p, EnginePanel::Part::Performance), general_(p, EnginePanel::Part::General),
-      language_(p), display_(p), log_(p) {
+      language_(p), display_(p), log_(p, devices) {
   const auto bg = juce::Colour(0xff1b1e24);
   addAndMakeVisible(tabs_);
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);

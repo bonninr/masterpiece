@@ -331,10 +331,66 @@ inline void tapsSse(const Pcm20* data, int channels, int64_t k, __m128* ch) {
   }
 }
 
+// Two outputs, as nearly every player has, from a mono or a stereo sample:
+// the run below with the channel counts fixed, so each group's taps stay in
+// registers and both output pointers are set once for the run, where the
+// general loop reloads them for every group. The same arithmetic in the same
+// order: the result is the same to the bit.
+template <typename T, int Channels>
+double runSse2Two(const T* data, double cursor, double ratio, float env, float* const* out,
+                  int start, int frames, PerFrame pf, int64_t base) {
+  const __m128 envv = _mm_set1_ps(env);
+  float* const o0 = out[0] + start;
+  float* const o1 = out[1] + start;
+  double p = cursor;
+  int j = 0;
+  for (; j + 4 <= frames; j += 4) {
+    __m128 rows[4][2];
+    alignas(16) float frac[4];
+    int64_t ks[4];
+    for (int l = 0; l < 4; ++l) {
+      ks[l] = static_cast<int64_t>(p);
+      frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
+      p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    }
+    const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
+    if (slide) {
+      tapsSse(data, Channels, ks[0] - base, rows[0]);
+      tapsSse(data, Channels, ks[3] - base, rows[3]);
+    } else {
+      for (int l = 0; l < 4; ++l) tapsSse(data, Channels, ks[l] - base, rows[l]);
+    }
+    const __m128 t = _mm_load_ps(frac);
+    const __m128 level = pf.envs != nullptr ? _mm_loadu_ps(pf.envs + j) : envv;
+    __m128 y[2];
+    for (int c = 0; c < Channels; ++c) {
+      __m128 xm1, x0, x1, x2;
+      if (slide) {
+        slideTaps(rows[0][c], rows[3][c], xm1, x0, x1, x2);
+      } else {
+        xm1 = rows[0][c];
+        x0 = rows[1][c];
+        x1 = rows[2][c];
+        x2 = rows[3][c];
+        _MM_TRANSPOSE4_PS(xm1, x0, x1, x2);
+      }
+      y[c] = _mm_mul_ps(hermite4(xm1, x0, x1, x2, t), level);
+    }
+    // A mono sample sounds the same in both outputs.
+    _mm_storeu_ps(o0 + j, _mm_add_ps(_mm_loadu_ps(o0 + j), y[0]));
+    _mm_storeu_ps(o1 + j, _mm_add_ps(_mm_loadu_ps(o1 + j), y[Channels - 1]));
+  }
+  return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, base);
+}
+
 template <typename T>
 double runSse2(const T* data, int channels, double cursor, double ratio, float env,
                float* const* out, int numChannels, int start, int frames, PerFrame pf,
                int64_t base) {
+  if (numChannels == 2 && channels == 1)
+    return runSse2Two<T, 1>(data, cursor, ratio, env, out, start, frames, pf, base);
+  if (numChannels == 2 && channels == 2)
+    return runSse2Two<T, 2>(data, cursor, ratio, env, out, start, frames, pf, base);
   const __m128 envv = _mm_set1_ps(env);
   double p = cursor;
   int j = 0;

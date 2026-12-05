@@ -197,7 +197,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   // player's crescendo "drew" Alessandria's II-I piston and so flipped II 8 I
   // off, then took the mirror back and the coupler with it (#1356).
   std::unordered_map<Id, std::vector<Id>> knobsInto;
-  for (const auto& l : model.switchLinkages) {
+  for (const auto& l : readableSwitchLinkages(model.switchLinkages)) {
     if (l.sourceSwitchId == l.destSwitchId || !l.sourceWhenEngaged) continue;
     if (l.engageAction != 1 || l.disengageAction != 2) continue;
     const auto it = model.switches.find(l.sourceSwitchId);

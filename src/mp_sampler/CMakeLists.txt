@@ -6,6 +6,7 @@ add_library(mp_sampler STATIC
   SampleCodec.h SampleCodec.cpp
   SampleCodecBuiltins.h SampleCodecBuiltins.cpp
   SplitRice.h SplitRice.cpp
+  NoiseFloor.h NoiseFloor.cpp
   DecodedWindow.h DecodedWindow.cpp
   DecodedBlockCache.h DecodedBlockCache.cpp
 )

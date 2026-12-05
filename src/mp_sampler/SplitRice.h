@@ -117,6 +117,8 @@ inline constexpr uint32_t kSplitRiceBlockFrames = 4096;
 inline constexpr int kSplitRiceMaxChannels = 2;
 inline constexpr int kSplitRiceMinBitDepth = 8;
 inline constexpr int kSplitRiceMaxBitDepth = 24;
+// The frames that share one shift of a lossy stream (NoiseFloor.h).
+inline constexpr uint32_t kSplitRiceShiftFrames = 512;
 
 // A number no other stream made in this run has. A decoder that keeps
 // decoded blocks knows a stream by it: once a stream is freed, its address
@@ -133,13 +135,17 @@ struct SplitRiceStream {
   uint64_t numFrames = 0;
   int channels = 0;
   int bitDepth = 0;
+  // A lossy stream (#1477): per kSplitRiceShiftFrames frames, the bits the
+  // coded values were shifted down by; the decoder shifts them back up.
+  // Empty for a lossless stream, which decodes as it always has.
+  std::vector<uint8_t> shifts;
 
   size_t blockCount() const { return blockOffsets.size(); }
   // The frames in a block: all of them but the last are full.
   uint32_t framesInBlock(size_t index) const;
   // What the sample costs in memory: what is held, used or not.
   size_t bytes() const {
-    return data.capacity() + blockOffsets.capacity() * sizeof(uint32_t);
+    return data.capacity() + blockOffsets.capacity() * sizeof(uint32_t) + shifts.capacity();
   }
 };
 
@@ -151,6 +157,7 @@ struct SplitRiceScratch {
   std::vector<int32_t> work;   // the residuals and each channel's values
   std::vector<int32_t> cycle;  // a cycle-coded channel's residuals, the whole block
   std::vector<int16_t> lpc;    // a channel with a linear predictor: its taps and values
+  std::vector<int32_t> lossy;  // a lossy stream's block, before its shifts are undone
 };
 
 // How hard the encoder packs. Ultra light packs every block at a width of
