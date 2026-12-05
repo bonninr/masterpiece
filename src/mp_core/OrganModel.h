@@ -708,6 +708,9 @@ struct ContinuousControl {
   // but a swell shoe and a crescendo must start where the organ says rather
   // than where they were left. Nancy marks 49 of its 55 drawn controls.
   bool rememberState = false;
+  // A pedal or knob the player can assign to the console (AccessibleForInput).
+  // The start signal leaves it where the organ puts it, drawn or not (#1386).
+  bool accessibleForInput = false;
 };
 
 // How a control's 0..127 shows on its image: a staircase of value bands, each
