@@ -279,7 +279,7 @@ jobs:
         # the compression levels (#1009), over 40 after, and from 28 to past 75
         # on the same program in November 2026, as the runners vary: 120 keeps
         # a slow runner from failing a build that is fine.
-        timeout-minutes: ${{ matrix.arm && 120 || 40 }}
+        timeout-minutes: ${{ matrix.arm && 120 || 60 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
           # The threading benchmark (#1385) tries 192 ways of sharing the
@@ -304,11 +304,13 @@ jobs:
           if [ -n "${{ matrix.arm }}" ]; then
             prefixes="functional.voice functional.dsp functional.playing functional.load"
           else
-            prefixes="perf.voice perf.codec perf.output functional.voice functional.codec functional.dsp functional.output functional.playing functional.load functional.samples"
+            prefixes="functional.voice functional.codec functional.dsp functional.output functional.playing functional.load"
           fi
           : > train-tests.log
           for p in $prefixes; do
+            t=$SECONDS
             "$TESTS" --only "$p" >> train-tests.log 2>&1 || echo "training: some $p tests failed"
+            echo "training: $p $((SECONDS - t)) s"
           done
           grep -F -A1 '[FAIL]' train-tests.log || true
           tail -3 train-tests.log
