@@ -1308,9 +1308,9 @@ void MasterpieceProcessor::advanceTremulants(int numFrames) {
     TremEnds ends;
     ends.phaseStart = lfo.phase01();
     ends.depthStart = lfo.currentDepth();
-    float end = start;
-    for (int f = 1; f < numFrames; ++f)
-      end = lfo.nextSample(t, engaged, graph_.engineSwitch);
+    // The frames between move the phase and the ramps only: the sine is
+    // worked out at the end alone.
+    const float end = numFrames > 1 ? lfo.advance(t, engaged, graph_.engineSwitch, numFrames - 1) : start;
     ends.phaseEnd = lfo.phase01();
     ends.depthEnd = lfo.currentDepth();
     if (i < tremEnds_.size()) tremEnds_[i] = ends;

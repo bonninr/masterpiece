@@ -1966,12 +1966,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           double attackSteps[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
+          float ins[kXfadeChunk];
+          float gones[kXfadeChunk];
+          releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
-            const float t = 1.0f - static_cast<float>(left - k) / length;
-            float in, gone;
-            releaseXfadeGains(v.relXfadeCurve, t, in, gone);
-            tailLevels[k] = (level * in) * storeScale;
-            attackLevels[k] = level * oldScale * gone;
+            tailLevels[k] = (level * ins[k]) * storeScale;
+            attackLevels[k] = level * oldScale * gones[k];
             tailSteps[k] = windRatio;
             attackSteps[k] = oldRatio;
           }
@@ -1980,11 +1980,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       attackSteps, attackLevels, out, numChannels, i, n, oldBase);
-          {
-            float in, gone;
-            releaseXfadeGains(v.relXfadeCurve, 1.0f - static_cast<float>(left - (n - 1)) / length, in, gone);
-            v.releaseGain = in;
-          }
+          // The last frame's gain, worked out with the run's.
+          v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2047,23 +2044,20 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const int left = v.relXfadeLeft;
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
+          float ins[kXfadeChunk];
+          float gones[kXfadeChunk];
+          releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
-            const float t = 1.0f - static_cast<float>(left - k) / length;
-            float in, gone;
-            releaseXfadeGains(v.relXfadeCurve, t, in, gone);
-            tailLevels[k] = (levels[k] * in) * storeScale;
-            attackLevels[k] = levels[k] * oldScale * gone;
+            tailLevels[k] = (levels[k] * ins[k]) * storeScale;
+            attackLevels[k] = levels[k] * oldScale * gones[k];
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
                                              tailLevels, out, numChannels, i, n, fbase);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       oldRatios, attackLevels, out, numChannels, i, n, oldBase);
-          {
-            float in, gone;
-            releaseXfadeGains(v.relXfadeCurve, 1.0f - static_cast<float>(left - (n - 1)) / length, in, gone);
-            v.releaseGain = in;
-          }
+          // The last frame's gain, worked out with the run's.
+          v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           tremPhase = phase;

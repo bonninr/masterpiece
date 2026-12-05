@@ -645,6 +645,24 @@ public:
     }
   }
 
+  // The crossfade's gains for `n` frames, the first `left` frames before its
+  // end, as releaseXfadeGains frame by frame: the curve chosen once for the
+  // run, and the linear ramp, the usual one, in a loop the compiler puts in
+  // vector registers.
+  static void releaseXfadeRamp(uint8_t curve, int left, float length, int n, float* in, float* out) {
+    switch (static_cast<ReleaseCurve>(curve)) {
+      case ReleaseCurve::EqualPower: releaseXfadeRampOf<ReleaseCurve::EqualPower>(left, length, n, in, out); return;
+      case ReleaseCurve::Exponential: releaseXfadeRampOf<ReleaseCurve::Exponential>(left, length, n, in, out); return;
+      case ReleaseCurve::Linear:
+      default: releaseXfadeRampOf<ReleaseCurve::Linear>(left, length, n, in, out); return;
+    }
+  }
+  template <ReleaseCurve Curve>
+  static void releaseXfadeRampOf(int left, float length, int n, float* in, float* out) {
+    for (int k = 0; k < n; ++k)
+      releaseXfadeGains(static_cast<uint8_t>(Curve), 1.0f - static_cast<float>(left - k) / length, in[k], out[k]);
+  }
+
   void setSimd(bool on) {
     simdWanted_ = on;
     isa_ = on ? simd::detect() : simd::Isa::None;
