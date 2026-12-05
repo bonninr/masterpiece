@@ -183,6 +183,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openFaster_ = proc_.fasterEngine();
   openRealtime_ = proc_.realtimeThreads();
   openEveryProcessor_ = proc_.everyProcessor();
+  openBindThreads_ = proc_.bindThreads();
+  openRenderThreads_ = proc_.renderThreadsChosen();
   openMemLimit_ = proc_.memoryLimitSettingMB();
   openPolyphony_ = proc_.polyphonyLimit();
 
@@ -695,6 +697,30 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                    "doing nothing else. Off: every processor but one, eight at most."));
   everyProcessor_.onClick = [this] {
     proc_.setEveryProcessor(everyProcessor_.getToggleState());
+    fillRenderThreads();
+    syncPerformance();
+  };
+  // Apart from the priority: the system places the threads, or each keeps
+  // to a processor of its own (#1483). Windows and Linux.
+  if (MasterpieceProcessor::bindThreadsSupported())
+    addAndMakeVisible(bindThreads_);
+  else
+    addChildComponent(bindThreads_);
+  bindThreads_.setToggleState(proc_.bindThreads(), juce::dontSendNotification);
+  bindThreads_.setTooltip(TRANS("Keeps each render thread on a processor of its own: one on each core first, the "
+                                "fastest cores first. Can help an older computer. Off: the system places the "
+                                "threads, on any core, efficiency cores included."));
+  bindThreads_.onClick = [this] { proc_.setBindThreads(bindThreads_.getToggleState()); };
+  addAndMakeVisible(renderThreadsLabel_);
+  styleLabel(renderThreadsLabel_, TRANS("Render threads"));
+  addAndMakeVisible(renderThreads_);
+  renderThreads_.setTooltip(TRANS("How many threads render the organ, the audio thread included. Automatic follows "
+                                  "Render on every logical processor."));
+  fillRenderThreads();
+  renderThreads_.onChange = [this] {
+    const int id = renderThreads_.getSelectedId();
+    proc_.setRenderThreadsChosen(id <= 1 ? 0 : id - 1);
+    everyProcessor_.setEnabled(proc_.renderThreadsChosen() == 0);
     syncPerformance();
   };
   addAndMakeVisible(portable_);
@@ -879,6 +905,19 @@ void EnginePanel::fillMemLimit() {
   memLimit_.setSelectedId(current == 0 ? 1 : 1000 + current, juce::dontSendNotification);
 }
 
+// Automatic, with the count it gives here, then every number up to the
+// logical processors, and a number from the file beyond them as itself.
+void EnginePanel::fillRenderThreads() {
+  renderThreads_.clear(juce::dontSendNotification);
+  renderThreads_.addItem(
+      TRANS("Automatic: %1").replace("%1", juce::String(proc_.automaticRenderThreads())), 1);
+  const int chosen = proc_.renderThreadsChosen();
+  const int most = juce::jmax(1, MasterpieceProcessor::usableProcessors(), chosen);
+  for (int n = 1; n <= most; ++n) renderThreads_.addItem(juce::String(n), 1 + n);
+  renderThreads_.setSelectedId(chosen <= 0 ? 1 : 1 + chosen, juce::dontSendNotification);
+  everyProcessor_.setEnabled(chosen == 0);
+}
+
 void EnginePanel::fillPolyphony() {
   polyphony_.clear(juce::dontSendNotification);
   const auto mb = [this](int voices) {
@@ -939,6 +978,10 @@ void EnginePanel::revert() {
   showRealtimeUnit();
   proc_.setEveryProcessor(openEveryProcessor_);
   everyProcessor_.setToggleState(openEveryProcessor_, juce::dontSendNotification);
+  if (proc_.bindThreads() != openBindThreads_) proc_.setBindThreads(openBindThreads_);
+  bindThreads_.setToggleState(openBindThreads_, juce::dontSendNotification);
+  proc_.setRenderThreadsChosen(openRenderThreads_);
+  fillRenderThreads();
   proc_.setMemoryLimitMB(openMemLimit_);
   fillMemLimit();
   proc_.setPolyphonyLimit(openPolyphony_);
@@ -1204,6 +1247,9 @@ void EnginePanel::applyPerformance(int id) {
   }
   proc_.setEveryProcessor(p.everyProcessor);
   everyProcessor_.setToggleState(p.everyProcessor, juce::dontSendNotification);
+  // A preset's processors are the automatic count's.
+  proc_.setRenderThreadsChosen(0);
+  fillRenderThreads();
   proc_.setPolyphonyLimit(p.polyphony);
   fillPolyphony();
 }
@@ -1214,7 +1260,7 @@ void EnginePanel::syncPerformance() {
     const auto& p = kPerformance[i];
     const bool realtime = !MasterpieceProcessor::realtimeThreadsSupported() || proc_.realtimeThreads() == p.realtime;
     if (proc_.fasterEngine() == p.faster && realtime && proc_.everyProcessor() == p.everyProcessor &&
-        proc_.polyphonyLimit() == p.polyphony) {
+        proc_.renderThreadsChosen() == 0 && proc_.polyphonyLimit() == p.polyphony) {
       id = static_cast<int>(i) + 1;
       break;
     }
@@ -1380,6 +1426,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
+                         &bindThreads_, &renderThreadsLabel_, &renderThreads_,
                          &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
                          &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1401,6 +1448,7 @@ void EnginePanel::applyPart() {
     if (c == &reload_ || c == &rebuildNote_) continue;
     bool show = in(mine, c) && (!simple || in(few, c));
     if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
+    if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
     if (c == &goTremulantPitch_ || c == &goSwellFilter_) show = show && proc_.grandOrgueSet();
     c->setVisible(show);
   }
@@ -1526,7 +1574,9 @@ void EnginePanel::resized() {
   line(faster_, kIndent);
   line(realtime_, kIndent);
   line(everyProcessor_, kIndent);
+  line(bindThreads_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
+  pair(renderThreadsLabel_, renderThreads_, 300, kIndent);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
