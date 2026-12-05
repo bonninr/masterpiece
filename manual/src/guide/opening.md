@@ -99,6 +99,16 @@ For a layout that cannot be worked out from the path, the **Organ folder** row o
 
 - The organs folder: `Documents/Masterpiece/Organs` by default, on any drive. The first install asks where organs go before anything is written: **Organs folder: \<folder\> (\<free\> free)**, with **Install here** and **Choose a folder...**.
 - A line under the list gives the size of the install and the room on the drive: **Installs N component(s), \<size\>**.
+- **Sample storage** sets how the installed samples are stored:
+
+  | Choice | Storage |
+  |---|---|
+  | **As shipped** | The samples as the package holds them. The default. |
+  | **WavPack lossless** | Every sample re-encoded with WavPack, bit for bit. |
+  | **WavPack light** | WavPack hybrid at 4 bits per sample. Lossy. |
+  | **WavPack max** | WavPack hybrid at 3 bits per sample. Lossy. |
+
+  Each sample is encoded beside the original, decoded back and checked before it replaces the original: identical for lossless; for light and max, the same length, loops and markers, and a signal-to-noise ratio of at least 40 dB. A sample that fails the check, a sample already in WavPack, and a sample in another format than 16- or 24-bit PCM stay as shipped. A converted sample keeps its file name, so the organ definition stays as it is. **Storing the samples with WavPack...** shows the progress. **Cancel** stops the conversion: the organ stays installed, and each sample is either as shipped or fully converted. At the end, **Install report** gives the size of the samples before and after, the time taken, and each sample kept as shipped with the reason. Other programs that read the same organs folder need WavPack support for converted samples.
 - At the end: **Installed: \<organ\>. It is listed in Open, under Installed.**, with a button that opens it. **Install another package...** closes the window and asks for the next package, for several organs or packages in a row.
 - A package that brings no definition Masterpiece opens, such as an encrypted `.hbx` or sample packages for another organ: **Installed: \<package\>. No organ definition Masterpiece opens came with it.**
 - A package that is not an organ's: **This package cannot be installed: \<reason\>**, or **This package holds no organ to install.**
