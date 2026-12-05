@@ -172,6 +172,7 @@ private:
   // The headphone corrections (#1440): typing filters them into the list,
   // after the presets. Their ids from kCorrectionId, by place in the bundle.
   static constexpr int kCorrectionId = 1000000;
+  static constexpr int kCorrectionNote = kCorrectionId - 1;  // a greyed-out line in the list
   static constexpr size_t kShownCorrections = 200;
   juce::TextEditor search_;
   int correction_ = -1;         // the one last chosen

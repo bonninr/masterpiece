@@ -965,6 +965,11 @@ void VoicingEqPanel::fillPresets() {
   // The headphones the search finds, after the presets.
   const auto& corrections = bundledEqCorrections();
   const auto query = search_.getText().trim();
+  // A line that only tells: greyed out, one id for all of them.
+  const auto addNote = [this](const juce::String& text) {
+    presets_.addItem(text, kCorrectionNote);
+    presets_.setItemEnabled(kCorrectionNote, false);
+  };
   if (!corrections.empty() && query.isNotEmpty()) {
     size_t total = 0;
     const auto found = corrections.search(query.toStdString(), kShownCorrections, &total,
@@ -973,10 +978,9 @@ void VoicingEqPanel::fillPresets() {
     presets_.addSectionHeading(TRANS("Headphone corrections"));
     for (const int i : found) presets_.addItem(correctionName(i), kCorrectionId + i);
     if (found.empty())
-      presets_.addItem(TRANS("No headphones match %1").replace("%1", query), -1, false);
+      addNote(TRANS("No headphones match %1").replace("%1", query));
     else if (total > found.size())
-      presets_.addItem(TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())), -1,
-                       false);
+      addNote(TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())));
   }
   const int now = proc_.currentVoicingEqPreset();
   if (now != 0)
