@@ -678,6 +678,9 @@ public:
     isa_ = isa;
   }
   simd::Isa simd() const { return isa_; }
+  // Whether the per-frame path reads a streamed voice's ring a run of frames
+  // at a time (the default) or one sample at a time, for the equivalence test.
+  void setRingRunReads(bool on) { ringRunReads_ = on; }
   // Voice-frames rendered by the vector code since prepare(). Counted once
   // per run, not per frame, so it costs nothing to keep.
   uint64_t simdFrames() const { return simdFrames_.load(std::memory_order_relaxed); }
@@ -1309,6 +1312,7 @@ private:
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
+  bool ringRunReads_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
