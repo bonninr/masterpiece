@@ -297,11 +297,19 @@ jobs:
             armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
           esac
           start=$SECONDS
+          # The playing paths only: voices, codecs, filters, output, loading.
+          # The whole suite took past 40 minutes on x86 and 120 on emulated
+          # ARM; the rest of it (MIDI, UI, archives, settings) is not where the
+          # program spends its time while it plays.
           if [ -n "${{ matrix.arm }}" ]; then
-            "$TESTS" --no-perf > train-tests.log 2>&1 || echo "training: some tests failed"
+            prefixes="functional.voice functional.dsp functional.playing functional.load"
           else
-            "$TESTS" > train-tests.log 2>&1 || echo "training: some tests failed"
+            prefixes="perf.voice perf.codec perf.output functional.voice functional.codec functional.dsp functional.output functional.playing functional.load functional.samples"
           fi
+          : > train-tests.log
+          for p in $prefixes; do
+            "$TESTS" --only "$p" >> train-tests.log 2>&1 || echo "training: some $p tests failed"
+          done
           grep -F -A1 '[FAIL]' train-tests.log || true
           tail -3 train-tests.log
           echo "test suite: $((SECONDS - start)) s"
