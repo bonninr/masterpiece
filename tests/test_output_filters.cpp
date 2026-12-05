@@ -783,7 +783,7 @@ public:
     organ.root.deleteRecursively();
   }
 
-private:
+public:  // the EQ bands' test (#1439) times with them too
   static constexpr int kPerfBlocks = 1875;  // 10 s at 48 kHz in 256-frame blocks
 
   // Seconds of CPU per second of audio, the best of three.
@@ -818,6 +818,165 @@ private:
   }
 };
 static OutputFiltersPerfTest g_outputFiltersPerf;
+
+#ifdef MP_OUTPUT_FILTERS
+// 32 bands of the organ EQ (#1439): the render on one core within the time of
+// today's ten.
+class EqBandsPerfTest final : public mp::test::Test {
+public:
+  EqBandsPerfTest() : Test("perf.eq.32-bands", Category::Perf) {}
+  void run() override {
+    const BroadbandOrgan organ("mp-eq-bands-perf", 8, 61);
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    auto ten = shapedEq();
+    for (auto& b : ten.bandsDb)
+      if (b == 0.0) b = 1.0;  // every one of the ten heard
+    const double plain = OutputFiltersPerfTest::best(organ, [](mp::MasterpieceProcessor&) {});
+    const double tenOn = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) { p.setVoicingEq(ten); });
+    mp::VoicingEqSettings many;
+    many.on = true;
+    many.gainDb = -2.0;
+    while (many.addBand()) {
+    }
+    for (int b = 0; b < mp::VoicingEqSettings::kMaxBands; ++b) {
+      const auto i = static_cast<size_t>(b);
+      many.hz[i] = 25.0 * std::pow(700.0, b / 31.0);
+      many.bandsDb[i] = b % 2 == 0 ? 3.0 : -3.0;
+      many.q[i] = 4.0;
+    }
+    many.type[0] = mp::EqBandType::HighPass;
+    many.type[31] = mp::EqBandType::LowPass;
+    many.type[15] = mp::EqBandType::Notch;
+    const double manyOn = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) { p.setVoicingEq(many); });
+    OutputFiltersPerfTest::report("no EQ", plain, plain);
+    OutputFiltersPerfTest::report("10 bands", tenOn, plain);
+    OutputFiltersPerfTest::report("32 bands", manyOn, plain);
+#ifdef NDEBUG
+    // The noise of a shared machine is about 10 %.
+    MP_CHECK(manyOn < tenOn * 1.25, "32 bands render within the time of ten");
+#endif
+    organ.root.deleteRecursively();
+  }
+};
+static EqBandsPerfTest g_eqBandsPerf;
+#endif  // MP_OUTPUT_FILTERS
+
+// A pipe's own parametric EQ (#1453): only that pipe sounds otherwise, an EQ
+// taken away leaves the render as it was, and the bands come back after a
+// save and a reload.
+class PipeEqTest final : public mp::test::Test {
+public:
+  PipeEqTest() : Test("functional.voicing.pipe-eq", Category::Functional) {}
+  void run() override {
+    const BroadbandOrgan organ("mp-pipe-eq", 1, 2);
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    organSettings.file.deleteFile();
+    auto eq = mp::VoicingSet::pipeEqAsComes();
+    eq.on = true;
+    eq.bandsDb[0] = 12.0;
+    eq.q[0] = 2.0;
+    eq.type[1] = mp::EqBandType::LowPass;
+    eq.hz[1] = 3000.0;
+    const auto none = [](mp::MasterpieceProcessor&) {};
+    const auto withEq = [&](mp::MasterpieceProcessor& p) {
+      p.voicing().live().setPipeEq(3000, eq);
+      p.applyVoicingEq();
+    };
+    const auto setAndTaken = [&](mp::MasterpieceProcessor& p) {
+      withEq(p);
+      p.voicing().live().setPipeEq(3000, mp::VoicingEqSettings{});
+      p.applyVoicingEq();
+    };
+    const auto plain36 = render(organ.odf, 2, none, {}, 36)[0];
+    const auto plain37 = render(organ.odf, 2, none, {}, 37)[0];
+    const auto eq36 = render(organ.odf, 2, withEq, {}, 36)[0];
+    const auto eq37 = render(organ.odf, 2, withEq, {}, 37)[0];
+    const auto taken36 = render(organ.odf, 2, setAndTaken, {}, 36)[0];
+    MP_CHECK(eq37 == plain37, "another pipe's EQ leaves this pipe's sound as it was, sample for sample");
+    MP_CHECK(taken36 == plain36, "an EQ taken away leaves the render as it was, sample for sample");
+    // The pipe with the EQ: its 1 kHz lifted, its top cut.
+    const size_t from = plain36.size() - kFft;
+    const auto a = spectrum(plain36, from), b = spectrum(eq36, from);
+    // The power of the tones between two frequencies.
+    auto band = [&](const std::vector<double>& m, double lo, double hi) {
+      double p = 0.0;
+      for (size_t i = static_cast<size_t>(lo * kFft / kRate); i <= static_cast<size_t>(hi * kFft / kRate); ++i)
+        p += m[i] * m[i];
+      return 10.0 * std::log10(p + 1e-24);
+    };
+    const double lift = band(b, 450.0, 560.0) - band(a, 450.0, 560.0),
+                 cut = band(b, 10000.0, 14000.0) - band(a, 10000.0, 14000.0);
+    std::printf("        pipe EQ: %+.1f dB at 500 Hz, %+.1f dB at 12 kHz\n", lift, cut);
+    MP_CHECK(lift > 8.0, "the pipe's peak lifts its 500 Hz");
+    MP_CHECK(cut < -15.0, "the pipe's low pass cuts its top");
+    // Saved with the organ's voicing, and back after a reload.
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(kRate, kBlock);
+      MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      withEq(proc);
+      MP_CHECK(proc.saveSettings(), "the organ's settings saved");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(kRate, kBlock);
+      MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads again");
+      const auto back = proc.voicing().live().pipeEq(3000);
+      MP_CHECK(back.on && back.count == 2 && back.sameShape(eq) && back.bandsDb == eq.bandsDb,
+               "the pipe's bands back after a reload: " + back.toLine());
+      MP_CHECK(proc.voicing().live().pipeEqs().size() == 1, "no other pipe given an EQ");
+    }
+    organ.root.deleteRecursively();
+  }
+};
+static PipeEqTest g_pipeEq;
+
+#ifdef MP_OUTPUT_FILTERS
+// No pipe with an EQ costs what it did; a sounding pipe with one costs its
+// group, not its voices (#1453).
+class PipeEqPerfTest final : public mp::test::Test {
+public:
+  PipeEqPerfTest() : Test("perf.voicing.pipe-eq", Category::Perf) {}
+  void run() override {
+    const BroadbandOrgan organ("mp-pipe-eq-perf", 8, 61);
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    const double plain = OutputFiltersPerfTest::best(organ, [](mp::MasterpieceProcessor&) {});
+    // Pipes voiced, none with an EQ: the voicing's lookups only.
+    const double voiced = OutputFiltersPerfTest::best(organ, [](mp::MasterpieceProcessor& p) {
+      mp::PipeVoicing level;
+      level.gainDb = -1.0f;
+      for (int r = 0; r < 8; ++r)
+        for (int k = 0; k < 61; ++k) p.voicing().live().setPipe(static_cast<mp::Id>(3000 + 1000 * r + k), level);
+      p.applyVoicingEq();
+    });
+    auto eq = mp::VoicingSet::pipeEqAsComes();
+    eq.on = true;
+    eq.bandsDb[0] = 6.0;
+    eq.bandsDb[1] = -6.0;
+    const double some = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) {
+      for (int r = 0; r < 8; ++r) p.voicing().live().setPipeEq(static_cast<mp::Id>(3000 + 1000 * r + 4), eq);
+      p.applyVoicingEq();
+    });
+    OutputFiltersPerfTest::report("no pipe EQ", voiced, plain);
+    OutputFiltersPerfTest::report("8 pipes with EQ", some, plain);
+#ifdef NDEBUG
+    MP_CHECK(voiced < plain * 1.25, "no pipe EQ costs what nothing set does");
+    MP_CHECK(some < plain * 1.5, "8 sounding pipes with EQ cost their groups");
+#endif
+    organ.root.deleteRecursively();
+  }
+};
+static PipeEqPerfTest g_pipeEqPerf;
+#endif  // MP_OUTPUT_FILTERS
 
 }  // namespace
 

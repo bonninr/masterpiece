@@ -166,14 +166,33 @@ inline std::vector<Id> ranksOfStop(const OrganModel& model, Id stopId) {
 }
 
 // The ranks a stop's switch sounds (#1391): those of every stop it controls,
-// each once, as a right-click on the stop voices them.
+// each once, as a right-click on the stop voices them. A knob that works its
+// stop through the organ's wiring -- a Hauptwerk drawstop whose own switch
+// follows into the stop's (St. Davids, #1442) -- reaches it through plain
+// follow links, a few steps at most; an inverting link is not followed.
 inline std::vector<Id> ranksOfSwitch(const OrganModel& model, Id switchId) {
   std::vector<Id> out;
   if (switchId == 0) return out;
-  for (const auto& [stopId, stop] : model.stops)
-    if (stop.controllingSwitchId == switchId)
-      for (const Id rankId : ranksOfStop(model, stopId))
-        if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+  auto addStopsOf = [&](Id sw) {
+    for (const auto& [stopId, stop] : model.stops)
+      if (stop.controllingSwitchId == sw)
+        for (const Id rankId : ranksOfStop(model, stopId))
+          if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+  };
+  addStopsOf(switchId);
+  if (!out.empty()) return out;
+  std::unordered_set<Id> seen{switchId};
+  std::vector<Id> level{switchId};
+  for (int depth = 0; depth < 4 && out.empty() && !level.empty(); ++depth) {
+    std::vector<Id> next;
+    for (const auto& l : model.switchLinkages)
+      if (l.sourceWhenEngaged && l.engageAction == 1 && l.disengageAction == 2 &&
+          std::find(level.begin(), level.end(), l.sourceSwitchId) != level.end() &&
+          seen.insert(l.destSwitchId).second)
+        next.push_back(l.destSwitchId);
+    for (const Id sw : next) addStopsOf(sw);
+    level = std::move(next);
+  }
   return out;
 }
 

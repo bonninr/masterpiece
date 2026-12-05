@@ -2080,7 +2080,8 @@ SplitRiceScratch::SplitRiceScratch()
     : marks(kMarkStride * kSplitRiceMaxChannels, 0),
       work(static_cast<size_t>(kGroup) * (4 + kSplitRiceMaxChannels), 0),
       cycle(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0),
-      lpc(kLpcStride * kSplitRiceMaxChannels, 0) {}
+      lpc(kLpcStride * kSplitRiceMaxChannels, 0),
+      lossy(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0) {}
 
 uint64_t newSplitRiceSerial() {
   static std::atomic<uint64_t> last{0};
@@ -2273,6 +2274,27 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
   return true;
 }
 
+namespace {
+// A lossy stream's values from `firstFrame` on, shifted back up by their
+// blocks' shifts.
+void undoShifts(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count, int32_t* values) {
+  const auto ch = static_cast<size_t>(stream.channels);
+  uint64_t f = firstFrame;
+  const uint64_t end = firstFrame + count;
+  while (f < end) {
+    const size_t blk = static_cast<size_t>(f / kSplitRiceShiftFrames);
+    const uint64_t stop = std::min<uint64_t>(end, (static_cast<uint64_t>(blk) + 1) * kSplitRiceShiftFrames);
+    const int s = blk < stream.shifts.size() ? stream.shifts[blk] : 0;
+    if (s != 0) {
+      int32_t* v = values + static_cast<size_t>(f - firstFrame) * ch;
+      const size_t n = static_cast<size_t>(stop - f) * ch;
+      for (size_t i = 0; i < n; ++i) v[i] = static_cast<int32_t>(static_cast<uint32_t>(v[i]) << s);
+    }
+    f = stop;
+  }
+}
+}  // namespace
+
 bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* out,
                           SplitRiceScratch& scratch, CodecError* error) {
   const CodecError why = out == nullptr ? CodecError::BadHeader
@@ -2280,17 +2302,31 @@ bool decodeSplitRiceBlock(const SplitRiceStream& stream, size_t index, int32_t* 
                                                          stream.blockOffsets.data(), stream.blockOffsets.size(),
                                                          stream.numFrames, stream.channels, stream.bitDepth,
                                                          index, out, scratch);
+  if (why == CodecError::None && !stream.shifts.empty())
+    undoShifts(stream, static_cast<uint64_t>(index) * kBlock, stream.framesInBlock(index), out);
   if (error) *error = why;
   return why == CodecError::None;
 }
 
 bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
                               SplitRiceScratch& scratch, CodecError* error) {
-  const CodecError why = out == nullptr ? CodecError::BadHeader
-                                        : decodeBlockRaw(stream.data.data(), stream.data.size(),
-                                                         stream.blockOffsets.data(), stream.blockOffsets.size(),
-                                                         stream.numFrames, stream.channels, stream.bitDepth,
-                                                         index, nullptr, scratch, out, form);
+  CodecError why = CodecError::BadHeader;
+  if (out != nullptr && !stream.shifts.empty()) {
+    // Lossy: the block as 32 bits, shifted back, then stored.
+    why = decodeBlockRaw(stream.data.data(), stream.data.size(), stream.blockOffsets.data(),
+                         stream.blockOffsets.size(), stream.numFrames, stream.channels, stream.bitDepth,
+                         index, scratch.lossy.data(), scratch);
+    if (why == CodecError::None) {
+      const uint32_t n = stream.framesInBlock(index);
+      undoShifts(stream, static_cast<uint64_t>(index) * kBlock, n, scratch.lossy.data());
+      storeSplitRiceValues(scratch.lossy.data(), static_cast<size_t>(n) * static_cast<size_t>(stream.channels),
+                           form, out);
+    }
+  } else if (out != nullptr) {
+    why = decodeBlockRaw(stream.data.data(), stream.data.size(), stream.blockOffsets.data(),
+                         stream.blockOffsets.size(), stream.numFrames, stream.channels, stream.bitDepth, index,
+                         nullptr, scratch, out, form);
+  }
   if (error) *error = why;
   return why == CodecError::None;
 }
@@ -2302,6 +2338,7 @@ bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, u
                      : decodeFramesRaw(stream.data.data(), stream.data.size(), stream.blockOffsets.data(),
                                        stream.blockOffsets.size(), stream.numFrames, stream.channels,
                                        stream.bitDepth, firstFrame, count, out);
+  if (why == CodecError::None && !stream.shifts.empty()) undoShifts(stream, firstFrame, count, out);
   if (error) *error = why;
   return why == CodecError::None;
 }

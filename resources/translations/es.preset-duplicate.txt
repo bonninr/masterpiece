@@ -1,0 +1,2 @@
+"A copy of the preset last chosen, as one of your own" = "Una copia del preajuste elegido por última vez, como uno propio"
+"A copy of the preset chosen, in the first free slot of your own" = "Una copia del preajuste elegido, en el primer lugar libre de los suyos"

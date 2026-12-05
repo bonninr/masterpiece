@@ -1,3 +1,4 @@
+#include <atomic>
 #include "MidiMap.h"
 #include "LcdPanel.h"
 
@@ -1051,6 +1052,14 @@ std::string programText(int number) {
   return text;
 }
 
+namespace {
+std::atomic<bool> g_newKeyboardsIgnoreVelocity{true};
+}  // namespace
+
+bool newKeyboardsIgnoreVelocity() { return g_newKeyboardsIgnoreVelocity.load(std::memory_order_relaxed); }
+
+void setNewKeyboardsIgnoreVelocity(bool on) { g_newKeyboardsIgnoreVelocity.store(on, std::memory_order_relaxed); }
+
 int parseProgramText(const std::string& text) {
   int program = 0, bank = 0;
   char rest = 0;
@@ -1573,6 +1582,7 @@ bool MidiMap::fromText(const std::string& text) {
         KeyboardBinding b;
         b.channel = channel;
         b.keyboardId = static_cast<Id>(keyboardId);
+        b.ignoreVelocity = true;  // saved before the field existed
         if ((kl >> dev) && dev != "any") b.deviceId = readDevice(dev, kl);
         addKeyboardBinding(b);
       } else {

@@ -414,6 +414,11 @@ public:
   // while the mouse is at the top edge, with a button to leave; Escape and
   // F11 leave too.
   void setFullScreen(bool on);
+  // The window a View menu command acts on (#1431): of the detached page and
+  // panel windows, the one in front, or nullptr for the main window.
+  static juce::ResizableWindow* menuTarget(const std::vector<juce::ResizableWindow*>& detached,
+                                           const juce::Component* active);
+  juce::ResizableWindow* frontDetachedWindow() const;
   bool fullScreen() const { return fullScreen_; }
   // For tests: the band brought over the console, or taken away, as the
   // mouse at the top edge does; and where the menus and the console are.

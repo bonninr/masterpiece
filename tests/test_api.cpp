@@ -440,6 +440,53 @@ public:
 };
 static ApiLateAnswerTest g_apiLateAnswer;
 
+// A GrandOrgue stop worked through an "And" of a switch already on (the
+// blower) and its drawstop: one click on the drawstop draws it, and the stop
+// follows the blower both ways (#1438).
+class GoAndSwitchFollowsInputsTest final : public mp::test::Test {
+public:
+  GoAndSwitchFollowsInputsTest() : Test("functional.go.and-switch-follows-inputs", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=AndGate\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=2\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch002]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=002\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=1\r\nSwitch001=002\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-and-switch");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("andgate.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const mp::Id stop = 2001;
+      MP_CHECK(!proc.stopEngaged(stop), "the stop starts off");
+      proc.setSwitchEngaged(8002, true);
+      MP_CHECK(proc.stopEngaged(stop), "one click on the drawstop draws it, the blower on");
+      proc.setSwitchEngaged(8001, false);
+      MP_CHECK(!proc.stopEngaged(stop), "the blower off takes it back");
+      proc.setSwitchEngaged(8001, true);
+      MP_CHECK(proc.stopEngaged(stop), "and on again draws it, the drawstop still out");
+      proc.setSwitchEngaged(8002, false);
+      MP_CHECK(!proc.stopEngaged(stop), "the drawstop in puts it off");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoAndSwitchFollowsInputsTest g_goAndSwitchFollowsInputs;
+
 // The console's switches on a GrandOrgue set: a stop drawn on two panels is
 // listed once, and a stop worked through an "And" lists its drawstop, with
 // the undrawn switch named first (#570).
