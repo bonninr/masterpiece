@@ -1,0 +1,3 @@
+"Lossy light" = "Verlustbehaftet leicht"
+"Lossy max" = "Verlustbehaftet maximal"
+"Lossy light and Lossy max are experimental: they round away the low bits under the recording's own noise floor before compression, for less memory still. Lossy light keeps the added noise 6 dB under that floor, Lossy max at it." = "Verlustbehaftet leicht und Verlustbehaftet maximal sind experimentell: Sie runden vor der Kompression die untersten Bits unter dem Eigenrauschen der Aufnahme weg, für noch weniger Speicher. Verlustbehaftet leicht hält das zusätzliche Rauschen 6 dB unter diesem Pegel, Verlustbehaftet maximal auf ihm."

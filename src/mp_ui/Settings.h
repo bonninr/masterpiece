@@ -148,6 +148,7 @@ private:
   bool openMono_ = false;
   bool openCompress_ = false;
   mp::SplitRiceLevel openLevel_ = mp::SplitRiceLevel::Medium;
+  mp::LossyLevel openLossy_ = mp::LossyLevel::None;
   // Whether the program couplers are offered. Off by default.
   bool openProgramCouplers_ = false;
   juce::ToggleButton programCouplers_{TRANS("Extra couplers")};

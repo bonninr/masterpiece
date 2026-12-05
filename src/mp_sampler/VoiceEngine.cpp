@@ -1010,7 +1010,7 @@ bool narrowSampleBuffer(SampleBuffer& buf) {
   return true;
 }
 
-bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level) {
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy) {
   if (buf.coded != nullptr) return true;
   if (buf.numFrames <= 0 || buf.numChannels < 1 || buf.numChannels > kSplitRiceMaxChannels)
     return false;
@@ -1043,10 +1043,23 @@ bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level) {
   if (shift > 0)
     for (auto& v : values) v >>= shift;  // exact: the bits shifted out are zero
   const int depth = wide && shift < 8 ? 24 : 16;
+  const auto frames = static_cast<uint64_t>(buf.numFrames);
+  std::vector<uint8_t> shifts;
+  if (lossy != LossyLevel::None) {
+    std::vector<LoopSeam> seams;
+    if (buf.loopStart >= 0 && buf.loopEnd > buf.loopStart) seams.emplace_back(buf.loopStart, buf.loopEnd);
+    for (const SampleBuffer::LoopSpan& loop : buf.allLoops) seams.emplace_back(loop.start, loop.end);
+    NoiseFloorPlan plan = planNoiseFloor(values.data(), frames, buf.numChannels, depth, buf.sampleRate,
+                                         lossyMarginDb(lossy), seams);
+    if (std::any_of(plan.shifts.begin(), plan.shifts.end(), [](uint8_t s) { return s != 0; })) {
+      applyNoiseFloorShifts(values.data(), frames, buf.numChannels, depth, plan.shifts);
+      shifts = std::move(plan.shifts);
+    }
+  }
   auto stream = std::make_shared<SplitRiceStream>();
-  if (!encodeSplitRice(values.data(), static_cast<uint64_t>(buf.numFrames), buf.numChannels,
-                       depth, *stream, nullptr, level))
+  if (!encodeSplitRice(values.data(), frames, buf.numChannels, depth, *stream, nullptr, level))
     return false;
+  stream->shifts = std::move(shifts);
   buf.coded = std::move(stream);
   buf.pcmScale = std::ldexp(buf.pcmScale, shift);
   std::vector<Pcm24>().swap(buf.pcm24);

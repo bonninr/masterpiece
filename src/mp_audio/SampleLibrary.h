@@ -64,8 +64,11 @@ struct SampleLoadReport {
 
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
-// levels, 2 light, 3 high, 4 max, 5 ultra light (#1343).
-inline int compressSetting(SplitRiceLevel level) {
+// levels, 2 light, 3 high, 4 max, 5 ultra light (#1343), 6 lossy light and
+// 7 lossy max (#1477), each over kLossyCodecLevel.
+inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
+  if (lossy == LossyLevel::Light) return 6;
+  if (lossy == LossyLevel::Max) return 7;
   switch (level) {
     case SplitRiceLevel::Light: return 2;
     case SplitRiceLevel::High: return 3;
@@ -74,17 +77,27 @@ inline int compressSetting(SplitRiceLevel level) {
     default: return 1;
   }
 }
-// The three presets the player chooses from (#1343): light about 1.5x at
-// almost no processor cost, medium about 2x, maximum about 3x.
-enum class CompressPreset { Light, Medium, Maximum };
+// The presets the player chooses from (#1343): light about 1.5x at almost no
+// processor cost, medium about 2x, maximum about 3x; then the lossy ones
+// (#1477), which round away the bits under the recording's noise first.
+enum class CompressPreset { Light, Medium, Maximum, LossyLight, LossyMax };
 inline SplitRiceLevel presetLevel(CompressPreset p) {
   switch (p) {
     case CompressPreset::Light: return SplitRiceLevel::UltraLight;
     case CompressPreset::Medium: return SplitRiceLevel::Light;
+    case CompressPreset::LossyLight:
+    case CompressPreset::LossyMax: return kLossyCodecLevel;
     default: return SplitRiceLevel::Medium;
   }
 }
-inline CompressPreset compressPreset(SplitRiceLevel level) {
+inline LossyLevel presetLossy(CompressPreset p) {
+  return p == CompressPreset::LossyLight ? LossyLevel::Light
+         : p == CompressPreset::LossyMax ? LossyLevel::Max
+                                         : LossyLevel::None;
+}
+inline CompressPreset compressPreset(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
+  if (lossy == LossyLevel::Light) return CompressPreset::LossyLight;
+  if (lossy == LossyLevel::Max) return CompressPreset::LossyMax;
   switch (level) {
     case SplitRiceLevel::UltraLight: return CompressPreset::Light;
     case SplitRiceLevel::Light: return CompressPreset::Medium;
@@ -100,8 +113,13 @@ inline SplitRiceLevel levelFromCompressSetting(int setting) {
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
+    case 6:
+    case 7: return kLossyCodecLevel;
     default: return SplitRiceLevel::Medium;
   }
+}
+inline LossyLevel lossyFromCompressSetting(int setting) {
+  return setting == 6 ? LossyLevel::Light : setting == 7 ? LossyLevel::Max : LossyLevel::None;
 }
 
 class SampleLibrary {
@@ -195,6 +213,12 @@ public:
   // Read only while the samples are coded.
   void setCodeLevel(mp::SplitRiceLevel level) { codeLevel_ = level; }
   mp::SplitRiceLevel codeLevel() const { return codeLevel_; }
+  // The lossy level (#1477): None keeps every count; Light and Max round
+  // away the bits under each block's noise floor, then code at
+  // kLossyCodecLevel whatever the level above. Read only while the samples
+  // are coded; the cache keeps it and is written again when it changes.
+  void setCodeLossy(mp::LossyLevel lossy) { codeLossy_ = lossy; }
+  mp::LossyLevel codeLossy() const { return codeLossy_; }
   // The samples loaded that are held coded.
   size_t codedCount() const;
 
@@ -540,6 +564,11 @@ private:
   SampleStorage storage_ = SampleStorage::Int24;
   bool codeSamples_ = false;
   mp::SplitRiceLevel codeLevel_ = mp::SplitRiceLevel::Medium;
+  mp::LossyLevel codeLossy_ = mp::LossyLevel::None;
+  // The level samples are coded at: a lossy level's own, or the one chosen.
+  mp::SplitRiceLevel codingLevel() const {
+    return codeLossy_ != mp::LossyLevel::None ? mp::kLossyCodecLevel : codeLevel_;
+  }
   bool loadMono_ = false;
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.

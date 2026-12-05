@@ -18,6 +18,7 @@
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
+#include "NoiseFloor.h"
 
 #include <algorithm>
 #include <array>
@@ -274,8 +275,11 @@ struct SampleBuffer {
 // The buffer's 16-bit or 24-bit counts, coded split Rice in their place
 // (#447). The counts play back the same to the bit. False, and the buffer
 // left as it was, for any other storage or when the coding fails. Light
-// packs the blocks for less work at decode.
-bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium);
+// packs the blocks for less work at decode. A lossy level (#1477) rounds
+// away the bits under each block's noise floor first, the same shift on both
+// sides of every loop's seam; None codes the counts as they are.
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium,
+                      LossyLevel lossy = LossyLevel::None);
 
 // A 16-bit recording held at 24 bits, moved to 16-bit counts: every value
 // has eight zero bits under it, so the counts shift down by eight and the

@@ -76,6 +76,20 @@ Each voice that plays a compressed sample decodes into two windows of its own, a
 
 Compression combines with every other setting: 16-bit and compressed, or as recorded and compressed with releases streamed, are presets of the **Quality** box. The sample cache holds compressed samples compressed, so a compressed organ's cache is smaller too.
 
+### Lossy levels
+
+The compression box holds two experimental entries after the three lossless ones: **Lossy light** and **Lossy max**. Each rounds away the low bits that lie under the recording's own noise, then codes the samples as **Maximum compression** does. The sound is no longer identical to the bit; the added noise stays under the noise already in the recording.
+
+- Blocks of 512 frames, each with its own number of bits removed.
+- Noise floor per block: the lowest smoothed spectral level over Hann-windowed FFTs of 32, 64 and 1,024 points, up to 16 kHz.
+- **Lossy light**: added noise at least 6 dB under the floor. **Lossy max**: added noise up to the floor.
+- A safety margin of 2 bits under what the floor allows; at most 2 bits of change from one block to the next.
+- Triangular dither on blocks that lose more than 4 bits, so the added noise does not follow the signal.
+- The same number of bits removed on both sides of every loop's seam: a loop stays seamless.
+- Decoding: one shift per value on top of **Maximum compression**'s work.
+
+The settings file stores `compress 6` for **Lossy light** and `compress 7` for **Lossy max**. The sample cache records the level and is rebuilt when it changes. The entries are greyed with the rest of the box while **Lossless compression in memory** is off.
+
 ### Quality
 
 The **Quality** box sets five choices at once: the resident format, mono, release streaming, compression and **Releases**. It also sets **Preload** to **Whole samples**.
