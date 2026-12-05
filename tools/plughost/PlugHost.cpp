@@ -15,7 +15,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <memory>
 
 #if JUCE_MAC
 #include <CoreFoundation/CoreFoundation.h>
@@ -152,7 +151,7 @@ juce::String organOf(juce::AudioPluginInstance& p) {
 
 // Waits for the organ to load: the plugin loads it on its message thread and
 // names it in its state once it is in.
-bool waitForOrgan(juce::AudioPluginInstance& p, const juce::File& organ, int timeoutMs = 180000) {
+bool waitForOrgan(juce::AudioPluginInstance& p, const juce::File& organ, int timeoutMs = 60000) {
   const auto until = juce::Time::getMillisecondCounter() + (juce::uint32)timeoutMs;
   while (juce::Time::getMillisecondCounter() < until) {
     pump(100);
@@ -212,7 +211,8 @@ struct Played {
 };
 
 // `seconds` of blocks: a C major chord from 0.1 s to two thirds in, then its
-// release.
+// release, on channels 1 to 4. An organ's channels count from the pedal: with
+// a pedal, its first manual is channel 2.
 Played play(juce::AudioPluginInstance& p, double seconds) {
   Played r;
   const int channels = std::max(1, std::max(p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()));
@@ -222,10 +222,11 @@ Played play(juce::AudioPluginInstance& p, double seconds) {
   const int on = (int)(0.1 * kRate / kBlock), off = blocks * 2 / 3;
   for (int b = 0; b < blocks; ++b) {
     juce::MidiBuffer midi;
-    for (int note : {60, 64, 67}) {
-      if (b == on) midi.addEvent(juce::MidiMessage::noteOn(1, note, (juce::uint8)100), 0);
-      if (b == off) midi.addEvent(juce::MidiMessage::noteOff(1, note), 0);
-    }
+    for (int channel = 1; channel <= 4; ++channel)
+      for (int note : {60, 64, 67}) {
+        if (b == on) midi.addEvent(juce::MidiMessage::noteOn(channel, note, (juce::uint8)100), 0);
+        if (b == off) midi.addEvent(juce::MidiMessage::noteOff(channel, note), 0);
+      }
     buffer.clear();
     p.processBlock(buffer, midi);
     for (int c = 0; c < channels; ++c) {
@@ -239,11 +240,20 @@ Played play(juce::AudioPluginInstance& p, double seconds) {
   return r;
 }
 
-// Prepares, plays and releases; checks the output.
-void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::String& step, bool organ,
-                  bool expectSound) {
+// prepareToPlay, then the organ again: a host may rebuild the plugin there
+// and restore its state (JUCE's LV2 host does, as REAPER does), and the
+// organ then loads anew.
+bool prepare(juce::AudioPluginInstance& p, const juce::File& organ) {
   p.setNonRealtime(false);
   p.prepareToPlay(kRate, kBlock);
+  return organ == juce::File() || waitForOrgan(p, organ);
+}
+
+// Prepares, plays and releases; checks the output.
+void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::String& step, const juce::File& organFile,
+                  bool expectSound) {
+  const bool organ = organFile != juce::File();
+  if (!prepare(p, organFile)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
   const auto r = play(p, seconds);
   p.releaseResources();
   check(r.finite, step + ", finite output", r.finite ? "no NaN or Inf" : "NaN or Inf in the output");
@@ -290,11 +300,16 @@ int main(int argc, char** argv) {
   const juce::File plugin = juce::File::getCurrentWorkingDirectory().getChildFile(pluginPath);
 
   juce::File organ;
-  std::unique_ptr<juce::TemporaryFile> scratch;
+  // The generated organ's folder, removed on the way out.
+  struct Scratch {
+    juce::File folder;
+    ~Scratch() { folder.deleteRecursively(); }
+  } scratch;
   if (testSound) {
-    scratch = std::make_unique<juce::TemporaryFile>("plughost");
-    const auto folder = scratch->getFile();
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                            .getNonexistentChildFile("mp_plughost", {});
     folder.createDirectory();
+    scratch.folder = folder;
     mp::TestSoundOptions o;
     o.sampleRate = (int)kRate;
     o.firstKey = 48;
@@ -355,7 +370,7 @@ int main(int argc, char** argv) {
   } else {
     info("organ", "none given: plays with no organ; --test-sound or --organ for a sound check");
   }
-  playAndCheck(*p, seconds, "play", hasOrgan, testSound);
+  playAndCheck(*p, seconds, "play", organ, testSound);
 
   // 5. The state, into a fresh instance.
   juce::MemoryBlock saved;
@@ -373,7 +388,7 @@ int main(int argc, char** argv) {
       juce::MemoryBlock raw;
       check(rawState(*q, raw), "state restored", "the plugin's state reads back");
     }
-    playAndCheck(*q, seconds, "play after restore", hasOrgan, testSound);
+    playAndCheck(*q, seconds, "play after restore", organ, testSound);
   }
 
   // 6. Unload and load again, twice.
@@ -383,7 +398,7 @@ int main(int argc, char** argv) {
     if (r == nullptr) continue;
     r->setBusesLayout(stereoBuses(*r, 1));
     if (hasOrgan) check(loadOrgan(*r, organ), step + ", organ");
-    r->prepareToPlay(kRate, kBlock);
+    if (!prepare(*r, organ)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
     const auto played = play(*r, 0.5);
     r->releaseResources();
     r.reset();
