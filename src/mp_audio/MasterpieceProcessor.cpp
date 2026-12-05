@@ -4204,6 +4204,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (savesHeld()) return false;
   const auto f = globalSettingsFile();
   f.getParentDirectory().createDirectory();
+  // Another instance may have saved a favourite since this one looked: its
+  // list is the one written (#1486).
+  refreshFavourites();
   juce::String text;
   text << "# Masterpiece defaults for organs that have no settings of their own\n";
   text << globalBody_;
@@ -4363,7 +4366,87 @@ bool MasterpieceProcessor::writeGlobalFile() const {
     if (!tab.empty())
       text << "lasttab " << juce::String::fromUTF8(tab.c_str()).replaceCharacter('|', '/') << " | "
            << juce::String::fromUTF8(path.c_str()) << "\n";
-  return mp::writeTextFile(f, text);
+  const bool written = mp::writeTextFile(f, text);
+  if (written) {
+    globalSeen_ = f.loadFileAsString();
+    globalSeenSet_ = true;
+  }
+  return written;
+}
+
+bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
+                                             std::set<std::string>& offered) {
+  if (key == "favourite") {
+    // "favourite <kind> <slot> <name> | <target>". The bar separates them
+    // because both halves are free text and the target can contain spaces;
+    // a bar inside a name is rewritten on the way out rather than escaped.
+    auto rest = val.trim();
+    const auto kindKey = rest.upToFirstOccurrenceOf(" ", false, false).trim();
+    rest = rest.fromFirstOccurrenceOf(" ", false, false);
+    const int slot = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    rest = rest.fromFirstOccurrenceOf(" ", false, false);
+    Favourite fav;
+    fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
+    fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
+    if (slot > 0 && !fav.target.empty())
+      favs.bank(Favourites::kindFromKey(kindKey.toStdString())).set(slot, std::move(fav));
+    return true;
+  }
+  if (key == "favouriteuse") {
+    // "favouriteuse <kind> <slot> <uses> <last used>", after its favourite.
+    const auto parts = juce::StringArray::fromTokens(val, " ", "");
+    if (parts.size() == 4) {
+      auto& bank = favs.bank(Favourites::kindFromKey(parts[0].toStdString()));
+      const int slot = parts[1].getIntValue();
+      auto fav = bank.at(slot);
+      fav.uses = parts[2].getIntValue();
+      fav.lastUsed = parts[3].getLargeIntValue();
+      if (!fav.empty()) bank.set(slot, std::move(fav));
+    }
+    return true;
+  }
+  if (key == "favouriteoffered") {
+    if (val.isNotEmpty()) offered.insert(val.toStdString());
+    return true;
+  }
+  return false;
+}
+
+bool MasterpieceProcessor::refreshFavourites() const {
+  const auto f = globalSettingsFile();
+  if (!f.existsAsFile()) return false;
+  // A plugin reads the global file only with its first organ: until then
+  // the list on disk is the list, unless favourites were set here already.
+  if (!globalSeenSet_ && (favourites_.organs.count() > 0 || favourites_.temperaments.count() > 0 ||
+                          favourites_.combinationSets.count() > 0 || !favouriteOffered_.empty()))
+    return false;
+  const auto now = f.loadFileAsString();
+  if (globalSeenSet_ && now == globalSeen_) return false;
+  globalSeenSet_ = true;
+  globalSeen_ = now;
+  Favourites favs;
+  std::set<std::string> offered;
+  for (const auto& line : juce::StringArray::fromLines(now)) {
+    const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+    const auto val = line.fromFirstOccurrenceOf(" ", false, false).trim();
+    readFavouriteLine(key, val, favs, offered);
+  }
+  // This instance's openings since it last wrote stay counted.
+  for (auto kind : {FavouriteKind::Organ, FavouriteKind::Temperament, FavouriteKind::CombinationSet}) {
+    auto& bank = favs.bank(kind);
+    const auto& mine = favourites_.bank(kind);
+    for (int slot : bank.used()) {
+      const int was = mine.slotOf(bank.at(slot).target);
+      if (was == 0) continue;
+      auto fav = bank.at(slot);
+      fav.uses = std::max(fav.uses, mine.at(was).uses);
+      fav.lastUsed = std::max(fav.lastUsed, mine.at(was).lastUsed);
+      bank.set(slot, std::move(fav));
+    }
+  }
+  favourites_ = std::move(favs);
+  favouriteOffered_ = std::move(offered);
+  return true;
 }
 
 bool MasterpieceProcessor::saveGlobalDefaults() {
@@ -4402,7 +4485,13 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
   midiOutputNames_.clear();
-  for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+  // The favourites, shared with every instance (#1486): read when the file
+  // changed since this instance last read or wrote it.
+  refreshFavourites();
+  const auto fileText = f.loadFileAsString();
+  globalSeen_ = fileText;
+  globalSeenSet_ = true;
+  for (const auto& line : juce::StringArray::fromLines(fileText)) {
     if (line.trim().isEmpty() || line.trimStart().startsWith("#")) continue;
     const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
     // A path may contain spaces, so the value is taken whole, not tokenised.
@@ -4696,34 +4785,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" ", false, false).trim();
       if (kind.isNotEmpty() && path.isNotEmpty()) dialogFolders_[kind] = juce::File(path);
-    } else if (key == "favourite") {
-      // "favourite <kind> <slot> <name> | <target>". The bar separates them
-      // because both halves are free text and the target can contain spaces;
-      // a bar inside a name is rewritten on the way out rather than escaped.
-      auto rest = val.trim();
-      const auto kindKey = rest.upToFirstOccurrenceOf(" ", false, false).trim();
-      rest = rest.fromFirstOccurrenceOf(" ", false, false);
-      const int slot = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
-      rest = rest.fromFirstOccurrenceOf(" ", false, false);
-      Favourite fav;
-      fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
-      fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
-      if (slot > 0 && !fav.target.empty())
-        favourites_.bank(Favourites::kindFromKey(kindKey.toStdString()))
-            .set(slot, std::move(fav));
-    } else if (key == "favouriteuse") {
-      // "favouriteuse <kind> <slot> <uses> <last used>", after its favourite.
-      const auto parts = juce::StringArray::fromTokens(val, " ", "");
-      if (parts.size() == 4) {
-        auto& bank = favourites_.bank(Favourites::kindFromKey(parts[0].toStdString()));
-        const int slot = parts[1].getIntValue();
-        auto fav = bank.at(slot);
-        fav.uses = parts[2].getIntValue();
-        fav.lastUsed = parts[3].getLargeIntValue();
-        if (!fav.empty()) bank.set(slot, std::move(fav));
-      }
-    } else if (key == "favouriteoffered") {
-      if (val.isNotEmpty()) favouriteOffered_.insert(val.toStdString());
+    } else if (key == "favourite" || key == "favouriteuse" || key == "favouriteoffered") {
+      // Read above.
     } else if (key == "lasttab") {
       const auto tab = val.upToFirstOccurrenceOf(" | ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
@@ -4827,6 +4890,8 @@ bool MasterpieceProcessor::resetVoicingEqToDefault() {
 int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
   if (loadedOdf_.getFullPathName().isEmpty()) return 0;
   const std::string target = loadedOdf_.getFullPathName().toStdString();
+  // Added to the list as the other instances left it (#1486).
+  refreshFavourites();
 
   // Already on a slot? Return that one rather than making a second copy: the
   // same organ under two names is a way to wonder later which is the real one.
@@ -4849,6 +4914,7 @@ int MasterpieceProcessor::addCurrentOrganToFavourites(int slot) {
 
 bool MasterpieceProcessor::shouldOfferFavourite() const {
   if (loadedOdf_.getFullPathName().isEmpty()) return false;
+  refreshFavourites();
   const std::string target = loadedOdf_.getFullPathName().toStdString();
   return favourites_.organs.slotOf(target) == 0 && favourites_.organs.firstFree() != 0 &&
          favouriteOffered_.count(target) == 0;
@@ -4856,6 +4922,7 @@ bool MasterpieceProcessor::shouldOfferFavourite() const {
 
 void MasterpieceProcessor::markFavouriteOffered() {
   if (loadedOdf_.getFullPathName().isEmpty()) return;
+  refreshFavourites();
   if (favouriteOffered_.insert(loadedOdf_.getFullPathName().toStdString()).second) writeGlobalFile();
 }
 
