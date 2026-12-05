@@ -11552,6 +11552,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       const auto cit = model_.continuousControls.find(id);
       if (cit == model_.continuousControls.end()) continue;
       if (cit->second.imageSetInstanceId != 0) continue;
+      // A pedal the player can assign is the player's, drawn or not (#1386).
+      if (cit->second.accessibleForInput) continue;
       setControlValue(id, std::max(cit->second.maxValue, cit->second.minValue));
     }
     // The organ's own start signal. Sets built on one template (Nancy,
