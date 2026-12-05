@@ -182,3 +182,94 @@ public:
   }
 };
 static DiagnosticsZipTest g_diagnosticsZip;
+
+// A burst of releases (#1443): a chord let go on a large registration arms a
+// few hundred streamed releases in one block, and each has only its resident
+// head, 0.3 s here, before it plays from its ring. The "disk" takes 1 ms a
+// read plus 3 ms a second of sound, what a converted tail cost on the
+// reporter's computer. Read whole, one after another, the last ring of 200
+// was filled 0.8 s after the chord.
+class StreamBurstTest final : public mp::test::Test {
+public:
+  StreamBurstTest() : Test("functional.sampler.stream-burst", mp::test::Category::Functional) {}
+
+  void run() override {
+    constexpr int kVoices = 200;
+    constexpr int kHead = 14400;  // 0.3 s
+    constexpr int kFrames = 48000 * 3;
+    auto all = std::make_shared<std::vector<float>>(static_cast<size_t>(kFrames));
+    for (int i = 0; i < kFrames; ++i)
+      (*all)[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * 3.141592653589793 * 110.0 * i / 48000.0));
+    mp::SampleBuffer sample;
+    sample.numChannels = 1;
+    sample.sampleRate = 48000.0;
+    sample.numFrames = kHead;
+    sample.frames.assign(all->begin(), all->begin() + kHead);
+    auto tail = std::make_shared<mp::SampleTail>();
+    tail->totalFrames = kFrames;
+    tail->read = [all](int64_t start, int n, float* dest, int ch) -> int64_t {
+      std::this_thread::sleep_for(std::chrono::microseconds(1000 + static_cast<int64_t>(n) * 3000 / 48000));
+      for (int f = 0; f < n; ++f)
+        for (int c = 0; c < ch; ++c) {
+          const auto src = static_cast<size_t>(start + f);
+          dest[static_cast<size_t>(f) * static_cast<size_t>(ch) + static_cast<size_t>(c)] =
+              src < all->size() ? (*all)[src] : 0.0f;
+        }
+      return n;
+    };
+    sample.tail = std::move(tail);
+
+    mp::Pipe pipe;
+    mp::PipeLayer layer;
+    layer.layerId = 1;
+    mp::AttackSample a;
+    a.id = 11;
+    a.sample.sampleId = 1;
+    layer.attacks.push_back(a);
+    pipe.pipeId = 100;
+    pipe.midiNote = 45;
+    pipe.layers.push_back(std::move(layer));
+
+    mp::VoiceEngine eng;
+    eng.setStreamSeconds(1.0);
+    eng.prepare(48000.0, 256, 1, kHead + 256);
+    eng.setSampleProvider([&sample](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &sample : nullptr; });
+    mp::VoiceStart st;
+    st.pipe = &pipe;
+    st.layer = &pipe.layers[0];
+    st.ratio = 1.0;
+    st.gain = 1.0f / kVoices;
+    st.oneShot = true;
+    const auto chord = std::chrono::steady_clock::now();
+    for (int i = 0; i < kVoices; ++i) eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    MP_CHECK(eng.streamingVoices() == kVoices, "every release streams: " + std::to_string(eng.streamingVoices()));
+    // The head plays for 0.3 s; then every voice reads its ring.
+    std::this_thread::sleep_until(chord + std::chrono::milliseconds(300));
+    std::vector<float> out(static_cast<size_t>(kHead + 256), 0.0f);
+    float* ptr[1] = {out.data()};
+    eng.render(ptr, 1, kHead + 256);
+    MP_CHECK(eng.streamUnderruns() == 0,
+             "every ring had its first frames when its head ran out; short: " +
+                 std::to_string(eng.streamUnderruns()) + " of " + std::to_string(kVoices));
+
+    // Played on at the pace of the audio, the 200 voices sum to the tone
+    // itself, frame for frame: the rings hold the file as it is.
+    double worst = 0.0;
+    int64_t frame = kHead + 256;
+    std::vector<float> block(256);
+    float* bp[1] = {block.data()};
+    auto next = std::chrono::steady_clock::now();
+    for (int b = 0; b < 120; ++b) {
+      next += std::chrono::microseconds(5333);
+      std::this_thread::sleep_until(next);
+      std::fill(block.begin(), block.end(), 0.0f);
+      eng.render(bp, 1, 256);
+      for (int f = 0; f < 256; ++f, ++frame)
+        worst = std::max(worst, static_cast<double>(std::fabs(block[static_cast<size_t>(f)] -
+                                                               (*all)[static_cast<size_t>(frame)])));
+    }
+    MP_CHECK(eng.streamUnderruns() == 0, "and none ran short after: " + std::to_string(eng.streamUnderruns()));
+    MP_CHECK(worst < 1e-4, "the releases play the file: worst difference " + std::to_string(worst));
+  }
+};
+static StreamBurstTest g_streamBurst;
