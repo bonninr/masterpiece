@@ -286,12 +286,21 @@ void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::Stri
 
 // ---- parameters -------------------------------------------------------------
 
-// The first registration slot, "reg001": right after the two parameters the
-// plugin had before the pool (masterGain, simpleWavOnly). A format may put
-// parameters of its own ahead of them (a VST3 host sees one), so the slot is
-// found after "Simple WAV (no DSP)"; -1 when the plugin has none.
-int firstStopSlot(const juce::AudioPluginInstance& p) {
+// The first registration slot, "reg001". Each format orders and names the
+// parameters its own way (LV2 lists them in another order, with the names
+// of the build), so the slot is found by its id, by its name ("reg001", or
+// the stop it carries once an organ is loaded), and last by its place right
+// after "Simple WAV (no DSP)"; -1 when the plugin has none.
+int firstStopSlot(const juce::AudioPluginInstance& p, const juce::String& stop) {
   const auto& params = p.getParameters();
+  for (int i = 0; i < params.size(); ++i) {
+    if (auto* h = dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]))
+      if (h->getParameterID() == "reg001" || h->getParameterID().endsWith("/reg001") ||
+          h->getParameterID().endsWith("#reg001"))
+        return i;
+    const auto name = params[i]->getName(64);
+    if (name == "reg001" || (stop.isNotEmpty() && name == stop)) return i;
+  }
   for (int i = 0; i + 1 < params.size(); ++i)
     if (params[i]->getName(64) == "Simple WAV (no DSP)") return i + 1;
   return -1;
@@ -324,10 +333,12 @@ void checkParameters(juce::AudioPluginInstance& p, const juce::File& organ,
                      const std::function<std::unique_ptr<juce::AudioPluginInstance>(const juce::String&)>& create) {
   const auto& params = p.getParameters();
   check(params.size() >= 900, "parameters", juce::String(params.size()) + " parameters");
-  const int firstSlot = firstStopSlot(p);
-  check(firstSlot >= 0, "parameters, first slot found", "after \"Simple WAV (no DSP)\"");
-  if (firstSlot < 0) return;
   if (!prepare(p, organ, true)) check(false, "parameters, prepared", "the organ is not back after prepareToPlay");
+  pump(300);
+  // The Test Sound organ's one stop carries its own name.
+  const int firstSlot = firstStopSlot(p, organ.getFileNameWithoutExtension() == "TestSound" ? "Test Sound" : "");
+  check(firstSlot >= 0, "parameters, first slot found", firstSlot >= 0 ? "index " + juce::String(firstSlot) : "none");
+  if (firstSlot < 0) return;
   info("parameters, first slot", "\"" + params[firstSlot]->getName(64) + "\" reads " +
                                      params[firstSlot]->getCurrentValueAsText());
   setParameter(p, firstSlot, 0.0f);
