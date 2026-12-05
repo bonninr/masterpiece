@@ -1949,8 +1949,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   int64_t ringHi = 0;
   bool ringShort = false;
   int ringAt = -1;
+  // Offline the frames go one at a time through streamedSample(), which waits
+  // for the disk; a run would play what the streamer has not reached yet as
+  // a shortfall (#1466).
   const VoiceStream* const ringSt =
-      streaming && ringRunReads_ && voiceIndex < streams_.size() && bufChannels <= kRingRunChannels &&
+      streaming && ringRunReads_ && !waitForStreams_.load(std::memory_order_relaxed) &&
+              voiceIndex < streams_.size() && bufChannels <= kRingRunChannels &&
               streams_[voiceIndex]->channels == bufChannels
           ? streams_[voiceIndex].get()
           : nullptr;
