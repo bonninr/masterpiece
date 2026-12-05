@@ -275,47 +275,37 @@ jobs:
         shell: bash
         # An instrumented MSVC program that cannot find the profiling runtime
         # waits on a message box; the time limit ends the job in that case.
-        # The ARM builds train under emulation: 24 to 31 minutes on dev before
-        # the compression levels (#1009), over 40 after, and from 28 to past 75
-        # on the same program in November 2026, as the runners vary: 120 keeps
-        # a slow runner from failing a build that is fine.
-        timeout-minutes: ${{ matrix.arm && 120 || 40 }}
+        # The training is one session of real playing (src/mp_audio/
+        # ProfileSession.h): a generated organ played as an organist plays
+        # it, in the settings players use, about four minutes of music.
+        timeout-minutes: ${{ matrix.arm && 60 || 30 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
-          # The threading benchmark (#1385) tries 192 ways of sharing the
-          # voices by default, past the step's time limit on a CI runner; the
-          # training needs only the ways the program uses.
-          MP_PAR_QUICK: "1"
-          MP_PAR_BLOCKS: "60"
         run: |
           B=build/${{ matrix.preset }}
-          # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
-          TESTS=$(find $B/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
-          test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
-          case "${{ matrix.debarch }}" in
-            arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
-            armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
-          esac
-          start=$SECONDS
-          if [ -n "${{ matrix.arm }}" ]; then
-            "$TESTS" --no-perf > train-tests.log 2>&1 || echo "training: some tests failed"
-          else
-            "$TESTS" > train-tests.log 2>&1 || echo "training: some tests failed"
-          fi
-          grep -F -A1 '[FAIL]' train-tests.log || true
-          tail -3 train-tests.log
-          echo "test suite: $((SECONDS - start)) s"
           start=$SECONDS
           apps=$B/apps/MasterpieceApp/MasterpieceApp_artefacts/Release
-          case "${{ runner.os }}" in
-            Windows) "$apps/Masterpiece.exe" --train-profile ;;
-            macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
-            Linux)
-              if [ -z "${{ matrix.arm }}" ]; then
-                xvfb-run -a "$apps/Masterpiece" --train-profile
-              fi ;;
-          esac
-          echo "program: $((SECONDS - start)) s"
+          if [ -n "${{ matrix.arm }}" ]; then
+            # Under emulation, through the test program (GCC keeps one profile
+            # per object file, so the libraries it trains are the program's),
+            # on the small organ.
+            TESTS=$(find $B/tests -type f -name mp_tests | head -1)
+            test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+            case "${{ matrix.debarch }}" in
+              arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
+              armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
+            esac
+            MP_TRAIN_SMALL=1 "$TESTS" --only train.session
+          else
+            # The program itself: MSVC keeps one profile per program file, so
+            # only the program's own run reaches it.
+            case "${{ runner.os }}" in
+              Windows) "$apps/Masterpiece.exe" --train-profile ;;
+              macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
+              Linux)   xvfb-run -a "$apps/Masterpiece" --train-profile ;;
+            esac
+          fi
+          echo "training: $((SECONDS - start)) s"
           if [ "${{ runner.os }}" = macOS ]; then
             xcrun llvm-profdata merge -output=$B/pgo/default.profdata $B/pgo/*.profraw
           fi
