@@ -38,8 +38,8 @@
 #     gain lo, gain hi      per filter: i16 tenths of a decibel
 #     q lo, q hi            per filter: u16 hundredths
 #
-# Speakers: none yet. The source named for them publishes its data under the
-# GPL, which this bundle does not take.
+# Speakers: none yet. spinorama publishes its measurements and EQs under
+# CC BY-NC-SA 4.0; the App Store builds need its author's permission first.
 import argparse
 import os
 import re
