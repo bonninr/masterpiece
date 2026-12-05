@@ -11267,9 +11267,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     };
     // One stop recorded once per state of a switch: Alessandria's Principale
     // 16' is two stops of that name, one gated on its drawstop and Tremulant
-    // 2, one on its drawstop and Not Tremulant 2. The drawstop draws the stop
-    // whichever take speaks; read as the condition's, a click on the first
-    // with the tremulant off flashed and drew nothing (#1438).
+    // 2, one on its drawstop and Not Tremulant 2. The drawstop, named as the
+    // stop, draws the stop whichever take speaks; read as the condition's, a
+    // click on the first with the tremulant off flashed and drew nothing
+    // (#1438). A drawstop of another name leaves each take to its own gate,
+    // as the player's crescendo keeps them apart (#1294).
     std::map<std::pair<Id, std::string>, std::set<Id>> takes;
     for (const auto& [stopId, stop] : model_.stops)
       if (const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
@@ -11283,7 +11285,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       const auto twins = takes.find({player, stop.name});
       standsFor(player, stopId,
                 gate == onlyOnCondition.end() || !gate->second ||
-                    (twins != takes.end() && twins->second.size() > 1 && isKnob(player)));
+                    (twins != takes.end() && twins->second.size() > 1 && isKnob(player) &&
+                     knobByName.count(tidy(stop.name)) != 0 && knobByName.at(tidy(stop.name)) == player));
       const auto knob = stopKnob_.find(stopId);
       if (knob != stopKnob_.end()) standsFor(knob->second, stopId);
     }
