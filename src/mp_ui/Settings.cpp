@@ -26,7 +26,7 @@ namespace {
 
 // A compression level's item in the list: light, medium, maximum, lossy
 // light, lossy max.
-int levelItem(SplitRiceLevel level, LossyLevel lossy) { return static_cast<int>(compressPreset(level, lossy)) + 1; }
+int levelItem(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) { return static_cast<int>(compressPreset(level, lossy)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
 // the part file of a write that stopped.
@@ -629,8 +629,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
             "processor cost. Medium compression holds them in about half. Maximum compression holds "
             "them in about a third, for more processor time per voice. Changes apply at the next load.") +
-      "
-" +
+      "\n" +
       TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
             "recording's own noise floor before compression, for less memory still. Lossy light keeps "
             "the added noise 6 dB under that floor, Lossy max at it."));
