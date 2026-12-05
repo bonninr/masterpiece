@@ -148,7 +148,7 @@ public:
     MP_CHECK(finds("s\xc3\xa9nnheiser 600", "Sennheiser HD 600"), "accents ignored in the query");
     MP_CHECK(!finds("600 speakers", "Sennheiser HD 600"), "every word must be in");
     MP_CHECK(bank.search("", 10).empty() && bank.search("   ", 10).empty(), "nothing typed finds nothing");
-    MP_CHECK(mp::EqCorrections::fold("\xc3\x85ngstr\xc3\xb6m \xc5\x81\xc3\xb3d\xc5\xba") == "angstrom lodz",
+    MP_CHECK(mp::EqCorrections::fold("\xc3\x85ngstr\xc3\xb6m \xc5\x81\xc3\xb3" "d\xc5\xba") == "angstrom lodz",
              "Latin letters to plain ones");
     // An accented name in the bundle, found by its plain spelling.
     int accented = 0;
