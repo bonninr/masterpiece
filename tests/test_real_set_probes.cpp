@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -243,7 +244,7 @@ public:
     const char* path = probeDefinition();
     if (path == nullptr) return;
     struct Result {
-      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0;
+      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0, cpuSeconds = 0;
       int64_t bytes = 0;
       std::vector<float> out;
     };
@@ -263,6 +264,12 @@ public:
       if (!coded) r.proc.setSampleStorage(plainStorage);
       r.proc.setCodeSamples(coded);
       r.proc.setCodeLevel(level);
+      // Disk streaming, on request: release tails and every sample past a
+      // fifth of a second read from disk while they play.
+      if (std::getenv("MP_PROBE_STREAM") != nullptr) {
+        r.proc.setStreamReleases(true);
+        r.proc.setStreamHeadFrames(9600);
+      }
       const auto t0 = std::chrono::steady_clock::now();
       if (!r.load(path)) return false;
       res.loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -285,6 +292,9 @@ public:
       res.renderSeconds = 1e9;
       for (int pass = 0; pass < 3; ++pass) {
         double seconds = 0;
+        // Processor time across every thread of the program: the render
+        // thread, its workers and the streamer.
+        double cpu = 0;
         for (int b = 0; b < 2400; ++b) {
           juce::MidiBuffer events;
           if (b % 250 == 0 && b <= 2000) {
@@ -295,7 +305,9 @@ public:
               for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n + kShift[k], 0.8f), 0);
           }
           const auto s0 = std::chrono::steady_clock::now();
+          const std::clock_t c0 = std::clock();
           r.block(events);
+          cpu += static_cast<double>(std::clock() - c0) / CLOCKS_PER_SEC;
           seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
           if (pass == 0)
             for (int c = 0; c < 2; ++c) {
@@ -305,6 +317,7 @@ public:
         }
         if (pass == 0) res.firstSeconds = seconds;
         res.renderSeconds = std::min(res.renderSeconds, seconds);
+        res.cpuSeconds = pass == 0 ? cpu : std::min(res.cpuSeconds, cpu);
         const auto& cache = r.proc.voiceEngine().blockCache();
         if (coded)
           std::printf("    pass %d: %.3f s, cache %zu MB: %llu hits, %llu decoded, %llu decoded again;"
@@ -313,6 +326,8 @@ public:
                       static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()),
                       static_cast<unsigned long long>(r.proc.voiceEngine().blocksDecoded()));
       }
+      std::printf("    cpu: %.3f s in the fastest pass, every thread; %lld stream underruns\n", res.cpuSeconds,
+                  static_cast<long long>(r.proc.streamUnderruns()));
       return true;
     };
     Result plain;
