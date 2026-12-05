@@ -28,6 +28,7 @@
 #endif
 
 #include "Convolver.h"
+#include "RoomCorrection.h"
 #include "Metronome.h"
 #include "OutputCompressor.h"
 #include "OutputDynamicsPresets.h"
@@ -140,7 +141,30 @@ public:
   // An output's own EQ (#1188), the ten bands of the voicing EQ for the
   // speaker on it; a fader moved is heard at once. Kept with the outputs, the
   // machine's. Off or flat, the output is not filtered at all.
+  // A pair that follows a profile (#1463) changes the profile with it, and
+  // every other pair that follows it.
   void setBusEq(int busId, const VoicingEqSettings& eq);
+  // EQ profiles for speakers (#1463): named EQs of up to 32 bands, kept with
+  // the outputs in the global settings, each chosen per output pair, the same
+  // on every organ. The organ EQ and its presets are apart from them.
+  std::vector<std::string> eqProfileNames() const;
+  bool eqProfile(const std::string& name, VoicingEqSettings& out) const;
+  // Made, or replaced: every pair that follows it hears it at once. An empty
+  // name is refused.
+  bool saveEqProfile(const std::string& name, const VoicingEqSettings& eq);
+  // Gone; the pairs that followed it keep its EQ as their own.
+  void removeEqProfile(const std::string& name);
+  // The pair follows the profile and takes its EQ; an empty name, none, and
+  // the pair keeps the EQ it has. False for a profile there is not.
+  bool setBusEqProfile(int busId, const std::string& name);
+  std::string busEqProfile(int busId) const {
+    const auto it = mixer_.busProfile.find(busId);
+    return it == mixer_.busProfile.end() ? std::string() : it->second;
+  }
+  // Equalizer APO text (#1433) read into the profile `name`, made or
+  // replaced; what the EQ cannot hold is named in `skipped`. False when the
+  // text holds no filter.
+  bool importEqProfile(const std::string& name, const std::string& text, std::vector<std::string>& skipped);
   VoicingEqSettings busEq(int busId) const {
     const auto* e = mixer_.eqFor(BusId{busId});
     return e != nullptr ? *e : VoicingEqSettings{};
@@ -183,6 +207,34 @@ public:
   void setBusReverb(int busId, const std::string& irFile, float mix, bool enabled);
   // Only the wet level, heard at once, without reading the file again.
   void setBusReverbMix(int busId, float mix);
+  // An output pair's FIR room correction (#1434), by the pair's bus id (1 the
+  // first pair, as Organ settings > Outputs numbers them). The file is a WAV,
+  // AIFF or FLAC impulse response at any rate, resampled on load: mono for
+  // both sides, or two channels, the first the pair's left and the second its
+  // right. It runs after the pair's EQ, before its crossover filters and the
+  // output limiter, with the file's own level and a trim on top. Kept with the
+  // outputs, by path, with on/off and the trim; the room measurement (#1436)
+  // writes its WAV and calls setRoomCorrection(). Message thread: the file is
+  // read and the engine built before the audio thread is held.
+  // False, with the reason in `why`, when the file holds no filter; the
+  // setting is then left as it was.
+  bool setRoomCorrection(int busId, const juce::File& ir, juce::String* why = nullptr);
+  // The pair's correction taken away.
+  void clearRoomCorrection(int busId);
+  // The pair's correction; an empty file for none.
+  RoomCorrectionSettings roomCorrection(int busId) const {
+    const auto* c = mixer_.correctionFor(BusId{busId});
+    return c != nullptr ? *c : RoomCorrectionSettings{};
+  }
+  void setRoomCorrectionOn(int busId, bool on);
+  // The level trim in dB, RoomCorrectionSettings::kMinDb to kMaxDb, heard at once.
+  void setRoomCorrectionLevelDb(int busId, float db);
+  // The delay the corrections add to every pair, in frames at the device
+  // rate: the latest filter's peak. 0 with none. Reported to a plugin's host
+  // as the processor's latency, and in the note delay figures.
+  int roomCorrectionLatency() const { return correctionLatency_; }
+  // Whether a pair's correction is in effect: on, with a filter read.
+  bool roomCorrectionHeard(int busId) const;
   // Told on the message thread's side when that number changes, so the
   // program that owns the device can open the channels.
   std::function<void()> onOutputChannelsWanted;
@@ -3555,6 +3607,26 @@ private:
   std::vector<std::unique_ptr<OutputFilters>> busFilters_;
   void refreshBusEq();
   void refreshBusFilters();
+  // One pair's EQ, without its profile (#1463).
+  void applyBusEq(int busId, const VoicingEqSettings& eq);
+  // The pairs' room corrections (#1434) and the delays that keep the other
+  // pairs in time with them; null where a pair has none. Built aside and
+  // swapped in under the audio lock; a filter already made is kept while its
+  // pair, file, rate and block size stay.
+  std::vector<std::unique_ptr<RoomCorrection>> busCorrection_;
+  std::vector<int> busCorrectionIds_;
+  std::vector<juce::String> busCorrectionFiles_;
+  std::vector<std::unique_ptr<AlignDelay>> busAlign_;
+  int correctionLatency_ = 0;
+  void refreshRoomCorrections();
+  // A pair's correction and alignment, audio thread.
+  void correctPair(int index, float* const* channels, int numChannels, int numFrames) {
+    const size_t i = static_cast<size_t>(index);
+    if (index < 0) return;
+    if (i < busCorrection_.size() && busCorrection_[i] != nullptr)
+      busCorrection_[i]->process(channels, numChannels, numFrames);
+    if (i < busAlign_.size() && busAlign_[i] != nullptr) busAlign_[i]->process(channels, numChannels, numFrames);
+  }
   bool anyBusFilter() const;
   // Whether any bus has its own channels, or an EQ or crossover of its own:
   // then the buses are rendered one by one to where they go.

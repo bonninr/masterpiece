@@ -39,7 +39,7 @@ public:
         p.id = static_cast<int>(v.size()) + 1;
         p.name = name;
         p.eq.on = true;
-        p.eq.bandsDb = bands;
+        for (size_t i = 0; i < bands.size(); ++i) p.eq.bandsDb[i] = bands[i];
         p.eq.gainDb = gain;
         v.push_back(p);
       };
@@ -98,7 +98,7 @@ public:
   int matching(const VoicingEqSettings& eq) const {
     auto same = [&eq](const VoicingEqSettings& p) {
       if (std::fabs(p.gainDb - eq.gainDb) > 0.05 || !p.sameShape(eq)) return false;
-      for (size_t i = 0; i < p.bandsDb.size(); ++i)
+      for (size_t i = 0; i < static_cast<size_t>(p.count); ++i)
         if (std::fabs(p.bandsDb[i] - eq.bandsDb[i]) > 0.05) return false;
       return true;
     };
@@ -177,7 +177,7 @@ public:
     for (const auto& p : own_) {
       std::ostringstream o;
       o << "eqpreset " << p.id << " " << p.eq.gainDb;
-      for (double b : p.eq.bandsDb) o << " " << b;
+      for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i) o << " " << p.eq.bandsDb[i];
       o << " " << p.name;
       lines.push_back(o.str());
       if (!p.eq.shapeAsDefault()) lines.push_back("eqpresetshape " + std::to_string(p.id) + " " + p.eq.shapeLine());
@@ -191,8 +191,8 @@ public:
     std::istringstream in(value);
     VoicingEqPreset p;
     if (!(in >> p.id >> p.eq.gainDb) || p.id < kFirstOwn) return false;
-    for (double& b : p.eq.bandsDb)
-      if (!(in >> b)) return false;
+    for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i)
+      if (!(in >> p.eq.bandsDb[i])) return false;
     std::getline(in >> std::ws, p.name);
     if (p.name.empty() || find(p.id) != nullptr) return false;
     auto clamp = [](double v) {

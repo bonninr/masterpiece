@@ -24967,7 +24967,7 @@ public:
     for (int b = 0; b < mp::VoicingEqSettings::kBands; ++b)
       for (double db : {-12.0, -3.5, 4.0, 12.0}) {
         const auto want = fixed(b, db);
-        const auto got = mp::VoicingEq::design(b, db, kRate, asCome.hz[static_cast<size_t>(b)],
+        const auto got = mp::VoicingEq::design(mp::VoicingEqSettings::defaultType(b), db, kRate, asCome.hz[static_cast<size_t>(b)],
                                                asCome.q[static_cast<size_t>(b)]);
         same = same && got.b0 == want.b0 && got.b1 == want.b1 && got.b2 == want.b2 && got.a1 == want.a1 &&
                got.a2 == want.a2;

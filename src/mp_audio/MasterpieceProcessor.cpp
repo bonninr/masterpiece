@@ -1,4 +1,5 @@
 #include "MasterpieceProcessor.h"
+#include "EqText.h"
 #include "../mp_control/ConsoleProfile.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
@@ -741,6 +742,7 @@ void MasterpieceProcessor::refreshMixerBuses() {  mixBusOrder_.clear();
   refreshBusReverbs();
   refreshBusEq();
   refreshBusFilters();
+  refreshRoomCorrections();
   if (const int wanted = outputChannelsWanted(); wanted != lastOutputChannelsWanted_) {
     lastOutputChannelsWanted_ = wanted;
     if (onOutputChannelsWanted) onOutputChannelsWanted();
@@ -871,7 +873,127 @@ bool MasterpieceProcessor::anyBusFilter() const {
     if (e != nullptr) return true;
   for (const auto& f : busFilters_)
     if (f != nullptr) return true;
+  for (const auto& c : busCorrection_)
+    if (c != nullptr) return true;
+  for (const auto& a : busAlign_)
+    if (a != nullptr) return true;
   return false;
+}
+
+void MasterpieceProcessor::refreshRoomCorrections() {
+  // Made aside, on this thread: reading a filter and building its engine
+  // take a while. A filter already made for the same pair, file, rate and
+  // block size is kept, and with it its memory: a change elsewhere in the
+  // mixer does not click.
+  const size_t n = mixBusOrder_.size();
+  std::vector<std::unique_ptr<RoomCorrection>> next(n);
+  std::vector<int> ids(n, 0), kept(n, -1);
+  std::vector<juce::String> files(n);
+  const double rate = sampleRate_;
+  const int block = maxBlock_;
+  for (size_t i = 0; i < n && rate > 0.0 && block > 0; ++i) {
+    ids[i] = mixBusOrder_[i].value;
+    const RoomCorrectionSettings* s = mixer_.correctionFor(mixBusOrder_[i]);
+    if (s == nullptr || !s->active()) continue;
+    files[i] = juce::String::fromUTF8(s->file.c_str());
+    for (size_t j = 0; j < busCorrection_.size() && j < busCorrectionIds_.size() && j < busCorrectionFiles_.size(); ++j)
+      if (const auto& c = busCorrection_[j]; c != nullptr && busCorrectionIds_[j] == ids[i] &&
+                                             busCorrectionFiles_[j] == files[i] && c->rate() == rate &&
+                                             c->maxBlock() == block) {
+        kept[i] = static_cast<int>(j);
+        c->setLevelDb(s->levelDb);
+        break;
+      }
+    if (kept[i] >= 0) continue;
+    RoomCorrection::Filter filter;
+    juce::String why;
+    if (!RoomCorrection::read(juce::File(files[i]), rate, filter, &why)) {
+      juce::Logger::writeToLog("room correction not loaded: " + files[i] + ": " + why);
+      continue;
+    }
+    auto c = std::make_unique<RoomCorrection>();
+    c->setLevelDb(s->levelDb);
+    if (!c->load(std::move(filter), rate, block)) continue;
+    next[i] = std::move(c);
+  }
+  // Every pair in time with the latest filter's peak.
+  int latest = 0;
+  for (size_t i = 0; i < n; ++i) {
+    if (kept[i] >= 0) latest = juce::jmax(latest, busCorrection_[static_cast<size_t>(kept[i])]->delay());
+    if (next[i] != nullptr) latest = juce::jmax(latest, next[i]->delay());
+  }
+  std::vector<std::unique_ptr<AlignDelay>> align(n);
+  std::vector<int> alignKept(n, -1);
+  for (size_t i = 0; i < n && latest > 0; ++i) {
+    const int own = kept[i] >= 0 ? busCorrection_[static_cast<size_t>(kept[i])]->delay()
+                    : next[i] != nullptr ? next[i]->delay()
+                                         : 0;
+    const int need = latest - own;
+    if (need <= 0) continue;
+    for (size_t j = 0; j < busAlign_.size() && j < busCorrectionIds_.size(); ++j)
+      if (busAlign_[j] != nullptr && busCorrectionIds_[j] == ids[i] && busAlign_[j]->frames() == need) {
+        alignKept[i] = static_cast<int>(j);
+        break;
+      }
+    if (alignKept[i] < 0) align[i] = std::make_unique<AlignDelay>(need);
+  }
+  {
+    const AudioLock audio(*this);
+    for (size_t i = 0; i < n; ++i) {
+      if (kept[i] >= 0) next[i] = std::move(busCorrection_[static_cast<size_t>(kept[i])]);
+      if (alignKept[i] >= 0) align[i] = std::move(busAlign_[static_cast<size_t>(alignKept[i])]);
+    }
+    busCorrection_.swap(next);
+    busAlign_.swap(align);
+  }
+  // The old ones go here, after the lock is let go.
+  busCorrectionIds_ = std::move(ids);
+  busCorrectionFiles_ = std::move(files);
+  if (latest != correctionLatency_) {
+    correctionLatency_ = latest;
+    setLatencySamples(latest);
+  }
+}
+
+bool MasterpieceProcessor::setRoomCorrection(int busId, const juce::File& ir, juce::String* why) {
+  RoomCorrection::Filter probe;
+  if (busId <= 0 || !RoomCorrection::read(ir, sampleRate_ > 0.0 ? sampleRate_ : 48000.0, probe, why)) return false;
+  auto& s = mixer_.busCorrection[busId];
+  s.file = ir.getFullPathName().toStdString();
+  s.on = true;
+  refreshRoomCorrections();
+  markMixerDirty();
+  return true;
+}
+
+void MasterpieceProcessor::clearRoomCorrection(int busId) {
+  if (mixer_.busCorrection.erase(busId) == 0) return;
+  refreshRoomCorrections();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setRoomCorrectionOn(int busId, bool on) {
+  const auto it = mixer_.busCorrection.find(busId);
+  if (it == mixer_.busCorrection.end() || it->second.on == on) return;
+  it->second.on = on;
+  refreshRoomCorrections();
+  markMixerDirty();
+}
+
+void MasterpieceProcessor::setRoomCorrectionLevelDb(int busId, float db) {
+  const auto it = mixer_.busCorrection.find(busId);
+  if (it == mixer_.busCorrection.end()) return;
+  it->second.levelDb = juce::jlimit(RoomCorrectionSettings::kMinDb, RoomCorrectionSettings::kMaxDb, db);
+  const auto at = mixBusIndexOf_.find(busId);
+  if (at != mixBusIndexOf_.end() && at->second < static_cast<int>(busCorrection_.size()))
+    if (auto& c = busCorrection_[static_cast<size_t>(at->second)]; c != nullptr) c->setLevelDb(it->second.levelDb);
+  markMixerDirty();
+}
+
+bool MasterpieceProcessor::roomCorrectionHeard(int busId) const {
+  const auto at = mixBusIndexOf_.find(busId);
+  return at != mixBusIndexOf_.end() && at->second < static_cast<int>(busCorrection_.size()) &&
+         busCorrection_[static_cast<size_t>(at->second)] != nullptr;
 }
 
 void MasterpieceProcessor::setPairCount(int pairs) {
@@ -1086,6 +1208,68 @@ void MasterpieceProcessor::applyRankMixes() {
 }
 
 void MasterpieceProcessor::setBusEq(int busId, const VoicingEqSettings& eq) {
+  const auto followed = mixer_.busProfile.find(busId);
+  if (followed == mixer_.busProfile.end()) {
+    applyBusEq(busId, eq);
+    return;
+  }
+  const std::string name = followed->second;
+  saveEqProfile(name, eq);
+}
+
+std::vector<std::string> MasterpieceProcessor::eqProfileNames() const {
+  std::vector<std::string> names;
+  for (const auto& [name, eq] : mixer_.eqProfiles) names.push_back(name);
+  return names;
+}
+
+bool MasterpieceProcessor::eqProfile(const std::string& name, VoicingEqSettings& out) const {
+  const auto it = mixer_.eqProfiles.find(name);
+  if (it == mixer_.eqProfiles.end()) return false;
+  out = it->second;
+  return true;
+}
+
+bool MasterpieceProcessor::saveEqProfile(const std::string& name, const VoicingEqSettings& eq) {
+  const auto clean = juce::String::fromUTF8(name.c_str()).trim().toStdString();
+  if (clean.empty() || clean.find('\n') != std::string::npos || clean.find('\r') != std::string::npos) return false;
+  mixer_.eqProfiles[clean] = eq;
+  std::vector<int> pairs;
+  for (const auto& [busId, p] : mixer_.busProfile)
+    if (p == clean) pairs.push_back(busId);
+  for (int busId : pairs) applyBusEq(busId, eq);
+  markMixerDirty();
+  return true;
+}
+
+void MasterpieceProcessor::removeEqProfile(const std::string& name) {
+  if (mixer_.eqProfiles.erase(name) == 0) return;
+  for (auto it = mixer_.busProfile.begin(); it != mixer_.busProfile.end();)
+    it = it->second == name ? mixer_.busProfile.erase(it) : std::next(it);
+  markMixerDirty();
+}
+
+bool MasterpieceProcessor::setBusEqProfile(int busId, const std::string& name) {
+  if (name.empty()) {
+    if (mixer_.busProfile.erase(busId) != 0) markMixerDirty();
+    return true;
+  }
+  const auto it = mixer_.eqProfiles.find(name);
+  if (it == mixer_.eqProfiles.end() || busId <= 0) return false;
+  mixer_.busProfile[busId] = name;
+  applyBusEq(busId, it->second);
+  markMixerDirty();
+  return true;
+}
+
+bool MasterpieceProcessor::importEqProfile(const std::string& name, const std::string& text,
+                                           std::vector<std::string>& skipped) {
+  const auto parsed = EqText::parse(text);
+  if (parsed.filters.empty()) return false;
+  return saveEqProfile(name, parsed.toEq(skipped));
+}
+
+void MasterpieceProcessor::applyBusEq(int busId, const VoicingEqSettings& eq) {
   // A fader moved on an output whose EQ is already heard: its figures are
   // handed to the audio thread as the organ's EQ's are, without the lock.
   // The audio thread reads busEq_, never the mixer's map.
@@ -1568,6 +1752,7 @@ void MasterpieceProcessor::finishPairTask(void* job, int k) {
   if (j.rooms) {
     if (i < static_cast<int>(p.busEq_.size()) && p.busEq_[static_cast<size_t>(i)] != nullptr)
       p.busEq_[static_cast<size_t>(i)]->process(view.getArrayOfWritePointers(), 2, j.numFrames);
+    p.correctPair(i, view.getArrayOfWritePointers(), 2, j.numFrames);
     if (i < static_cast<int>(p.busFilters_.size()) && p.busFilters_[static_cast<size_t>(i)] != nullptr)
       p.busFilters_[static_cast<size_t>(i)]->process(view.getArrayOfWritePointers(), 2, j.numFrames);
   }
@@ -1811,6 +1996,9 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
       // shows what the speaker is given. Null while it is off or flat.
       if (i < static_cast<int>(busEq_.size()) && busEq_[static_cast<size_t>(i)] != nullptr)
         busEq_[static_cast<size_t>(i)]->process(dest.getArrayOfWritePointers(), dest.getNumChannels(), numFrames);
+      // Its room correction (#1434), after the EQ, and the delay that keeps
+      // it in time with the other pairs' corrections. Null while none is on.
+      correctPair(i, dest.getArrayOfWritePointers(), dest.getNumChannels(), numFrames);
       // Its high-pass, low-pass, polarity and delay (#1188): the band its
       // driver is given, so the meter shows that band.
       if (i < static_cast<int>(busFilters_.size()) && busFilters_[static_cast<size_t>(i)] != nullptr)
@@ -3065,7 +3253,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
 }
 
 bool MasterpieceProcessor::isMixerKey(const juce::String& key) {
-  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "livepair" || key == "groups" || key == "groupname";
+  return key == "buses" || key == "busname" || key == "defaultroute" || key == "busir" || key == "buseq" || key == "busfilt" || key == "buscorr" || key == "eqprofile" || key == "busprofile" || key == "livepair" || key == "groups" || key == "groupname";
 }
 
 juce::String MasterpieceProcessor::mixerLines() const {
@@ -3116,6 +3304,31 @@ juce::String MasterpieceProcessor::mixerLines() const {
       const auto& r = mixer_.busReverb.at(busId);
       text << "busir " << busId << " " << (r.enabled ? 1 : 0) << " "
            << juce::String(r.mix, 3) << " " << juce::String(r.irFile) << "\n";
+    }
+  }
+  // EQ profiles (#1463): "eqprofile <the voicing EQ's line> | <name>", the
+  // name last because it can hold anything; "busprofile <busId> <name>", the
+  // profile a pair follows. The pair's own buseq line holds the same EQ.
+  for (const auto& [name, eq] : mixer_.eqProfiles)
+    text << "eqprofile " << eq.toLine() << " | " << juce::String::fromUTF8(name.c_str()) << "\n";
+  {
+    std::vector<int> ids;
+    for (const auto& [busId, name] : mixer_.busProfile) ids.push_back(busId);
+    std::sort(ids.begin(), ids.end());
+    for (int busId : ids)
+      text << "busprofile " << busId << " " << juce::String::fromUTF8(mixer_.busProfile.at(busId).c_str()) << "\n";
+  }
+  // A pair's room correction (#1434): "buscorr <busId> <on> <level dB>
+  // <path...>", the path last because it can hold spaces.
+  {
+    std::vector<int> ids;
+    for (const auto& [busId, c] : mixer_.busCorrection)
+      if (!c.file.empty()) ids.push_back(busId);
+    std::sort(ids.begin(), ids.end());
+    for (int busId : ids) {
+      const auto& c = mixer_.busCorrection.at(busId);
+      text << "buscorr " << busId << " " << (c.on ? 1 : 0) << " " << juce::String(c.levelDb, 2) << " "
+           << juce::String::fromUTF8(c.file.c_str()) << "\n";
     }
   }
   // The outputs' faders not at full (#1197): "livepair <place from 1> <value>".
@@ -3294,6 +3507,31 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
       f = f.clamped();
       if (f.active()) mixer_.busFilters[parts[0].getIntValue()] = f;
       refreshMixerBuses();
+    }
+  } else if (key == "eqprofile") {
+    const auto eqLine = val.upToFirstOccurrenceOf(" | ", false, false).trim();
+    const auto name = val.fromFirstOccurrenceOf(" | ", false, false).trim();
+    VoicingEqSettings e;
+    if (name.isNotEmpty() && e.fromLine(eqLine.toStdString())) mixer_.eqProfiles[name.toStdString()] = e;
+  } else if (key == "busprofile") {
+    const int busId = val.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    const auto name = val.fromFirstOccurrenceOf(" ", false, false).trim();
+    if (busId > 0 && name.isNotEmpty()) mixer_.busProfile[busId] = name.toStdString();
+  } else if (key == "buscorr") {
+    auto rest = val.trim();
+    const int busId = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue();
+    rest = rest.fromFirstOccurrenceOf(" ", false, false).trim();
+    const bool on = rest.upToFirstOccurrenceOf(" ", false, false).getIntValue() != 0;
+    rest = rest.fromFirstOccurrenceOf(" ", false, false).trim();
+    const float db = rest.upToFirstOccurrenceOf(" ", false, false).getFloatValue();
+    const juce::String path = rest.fromFirstOccurrenceOf(" ", false, false).trim();
+    if (busId > 0 && path.isNotEmpty()) {
+      RoomCorrectionSettings c;
+      c.on = on;
+      c.levelDb = juce::jlimit(RoomCorrectionSettings::kMinDb, RoomCorrectionSettings::kMaxDb, db);
+      c.file = path.toStdString();
+      mixer_.busCorrection[busId] = std::move(c);
+      refreshRoomCorrections();
     }
   } else if (key == "busir") {
     // "busir <busId> <enabled> <mix> <path...>". The path is last because it

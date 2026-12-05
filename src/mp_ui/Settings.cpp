@@ -11,6 +11,7 @@
 #include <iterator>
 #include <limits>
 
+#include "EqBandStrip.h"
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "../mp_control/GrandOrgueMidi.h"
@@ -20,6 +21,7 @@
 #include "UpdateCheck.h"
 #include "Mobile.h"
 #include "../mp_audio/Translations.h"
+#include "../mp_audio/EqText.h"
 
 namespace mp::ui {
 namespace {
@@ -4519,41 +4521,83 @@ public:
       };
       addAndMakeVisible(k);
     };
-    for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i) {
-      style(bands_[i], fader::kChannel);
-      auto& f = hz_[i];
-      knob(f, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz, 632.0, VoicingEqSettings::kFrequencies[i],
-           TRANS("The band's frequency. Double-click for the frequency it came with."));
-      f.textFromValueFunction = [](double v) {
-        if (v >= 1000.0)
-          return juce::String(v / 1000.0, v >= 10000.0 ? 1 : 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + "k";
-        return juce::String(v, v < 100.0 ? 1 : 0).upToFirstOccurrenceOf(".0", false, false);
-      };
-      f.valueFromTextFunction = [](const juce::String& t) {
-        const auto v = t.trim().toLowerCase().removeCharacters(" hz");
-        return v.endsWithChar('k') ? v.dropLastCharacters(1).getDoubleValue() * 1000.0 : v.getDoubleValue();
-      };
-      auto& w = q_[i];
-      knob(w, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ, VoicingEqSettings::kDefaultQ,
-           VoicingEqSettings::kDefaultQ,
-           i == 0 || i + 1 == static_cast<size_t>(VoicingEqSettings::kBands)
-               ? TRANS("The shelf's slope as a Q: 1.4 the steepest, less a gentler slope. Double-click for 1.4.")
-               : TRANS("The band's width as a Q: more is narrower. Double-click for 1.4."));
-      w.textFromValueFunction = [](double v) { return "Q " + juce::String(v, 1); };
-      w.valueFromTextFunction = [](const juce::String& t) {
-        return t.trim().toLowerCase().removeCharacters("q ").getDoubleValue();
-      };
-    }
+    strip_.onEdit = [this] {
+      on_.setToggleState(true, juce::dontSendNotification);
+      apply();
+    };
+    addAndMakeVisible(strip_);
     style(gain_, fader::kMaster);
     addAndMakeVisible(gainName_);
     styleLabel(gainName_, TRANS("Gain"));
     gainName_.setJustificationType(juce::Justification::centred);
+    // The speaker's profile (#1463): a named EQ, the same on every organ.
+    addAndMakeVisible(profileName_);
+    styleLabel(profileName_, TRANS("Profile"));
+    addAndMakeVisible(profile_);
+    profile_.setTooltip(TRANS("A named EQ for the speaker on this pair, the same on every organ. Each change to the "
+                              "EQ changes the profile, on every pair that follows it."));
+    profile_.onChange = [this] {
+      const int id = profile_.getSelectedId();
+      const auto names = proc_.eqProfileNames();
+      const std::string name =
+          id >= 2 && id - 2 < static_cast<int>(names.size()) ? names[static_cast<size_t>(id - 2)] : std::string();
+      proc_.setBusEqProfile(this->busId(), name);
+      showValues();
+    };
+    addAndMakeVisible(saveProfile_);
+    saveProfile_.setTooltip(TRANS("Keep this EQ as a profile, by name, for this pair and any other"));
+    saveProfile_.onClick = [this] { nameProfile(); };
+    addAndMakeVisible(deleteProfile_);
+    deleteProfile_.setTooltip(TRANS("Delete the profile; the pairs that follow it keep its EQ as their own"));
+    deleteProfile_.onClick = [this] {
+      proc_.removeEqProfile(proc_.busEqProfile(this->busId()));
+      showValues();
+    };
+    // A correction from a room measurement program (#1433), and back out.
+    addAndMakeVisible(import_);
+    import_.setTooltip(TRANS("Read a room correction into a profile for this pair: Equalizer APO text, as Room EQ "
+                             "Wizard and AutoEQ write it"));
+    import_.onClick = [this] { importText(); };
+    addAndMakeVisible(export_);
+    export_.setTooltip(TRANS("Write this EQ as Equalizer APO text, for another program or a backup"));
+    export_.onClick = [this] { exportText(); };
+    // The pair's FIR room correction (#1434).
+    addAndMakeVisible(corrName_);
+    styleLabel(corrName_, TRANS("Room correction"));
+    addAndMakeVisible(corrLoad_);
+    corrLoad_.setTooltip(TRANS("A correction filter for this output pair: an impulse response in WAV, AIFF or FLAC, "
+                               "mono, or left and right"));
+    corrLoad_.onClick = [this] { loadCorrection(); };
+    addAndMakeVisible(corrFile_);
+    styleLabel(corrFile_, "");
+    corrFile_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+    addAndMakeVisible(corrOn_);
+    corrOn_.setTooltip(TRANS("The correction filter heard on this pair, after its EQ"));
+    corrOn_.onClick = [this] { proc_.setRoomCorrectionOn(this->busId(), corrOn_.getToggleState()); };
+    addAndMakeVisible(corrLevel_);
+    corrLevel_.setSliderStyle(juce::Slider::LinearHorizontal);
+    corrLevel_.setTextBoxStyle(juce::Slider::TextBoxRight, false, 64, 20);
+    corrLevel_.setRange(RoomCorrectionSettings::kMinDb, RoomCorrectionSettings::kMaxDb, 0.1);
+    corrLevel_.setTextValueSuffix(" dB");
+    corrLevel_.setDoubleClickReturnValue(true, 0.0);
+    corrLevel_.setTooltip(TRANS("The correction's level, on top of the file's own"));
+    corrLevel_.onValueChange = [this] {
+      proc_.setRoomCorrectionLevelDb(this->busId(), static_cast<float>(corrLevel_.getValue()));
+    };
+    addAndMakeVisible(corrClear_);
+    corrClear_.setTooltip(TRANS("Take the correction filter away from this pair"));
+    corrClear_.onClick = [this] {
+      proc_.clearRoomCorrection(this->busId());
+      showCorrection();
+    };
+    addAndMakeVisible(corrHelp_);
+    corrHelp_.setTooltip(TRANS("Help: room correction in the manual"));
+    corrHelp_.setTitle(TRANS("Help"));
+    corrHelp_.onClick = [] {
+      juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
+    };
     showValues();
-    setSize(720, 470);
-  }
-  ~OutputEqPanel() override {
-    for (auto& k : hz_) k.setLookAndFeel(nullptr);
-    for (auto& k : q_) k.setLookAndFeel(nullptr);
+    setSize(760, 470 + 2 * (kRow + kGap));
   }
 
   void resized() override {
@@ -4564,26 +4608,39 @@ public:
     top.removeFromLeft(kGap);
     on_.setBounds(top.removeFromLeft(70));
     flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    top.removeFromRight(kGap);
+    export_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    top.removeFromRight(kGap);
+    import_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    r.removeFromTop(kGap);
+    auto prof = r.removeFromTop(kRow);
+    profileName_.setBounds(prof.removeFromLeft(100));
+    profile_.setBounds(prof.removeFromLeft(200).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
+    prof.removeFromLeft(kGap);
+    deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
+    auto corr = r.removeFromBottom(kRow);
+    r.removeFromBottom(kGap);
+    corrName_.setBounds(corr.removeFromLeft(120));
+    corrLoad_.setBounds(corr.removeFromLeft(80).reduced(0, 1));
+    corr.removeFromLeft(kGap);
+    corrHelp_.setBounds(corr.removeFromRight(kRow).reduced(3));
+    corr.removeFromRight(kGap);
+    corrClear_.setBounds(corr.removeFromRight(70).reduced(0, 1));
+    corr.removeFromRight(kGap);
+    corrLevel_.setBounds(corr.removeFromRight(170).reduced(0, 3));
+    corr.removeFromRight(kGap);
+    corrOn_.setBounds(corr.removeFromRight(60));
+    corr.removeFromRight(kGap);
+    corrFile_.setBounds(corr);
     r.removeFromTop(kGap);
     curveArea_ = r.removeFromTop(120);
     r.removeFromTop(kGap);
-    const int columns = VoicingEqSettings::kBands + 1;
-    const int w = r.getWidth() / columns;
-    constexpr int kKnob = 40;
-    auto knobs = r.removeFromTop(2 * kKnob + 4);
-    for (int i = 0; i < columns; ++i) {
-      auto col = r.withX(r.getX() + i * w).withWidth(w);
-      auto head = knobs.withX(knobs.getX() + i * w).withWidth(w);
-      if (i < VoicingEqSettings::kBands) {
-        hz_[static_cast<size_t>(i)].setBounds(head.removeFromTop(kKnob).reduced(2, 0));
-        head.removeFromTop(4);
-        q_[static_cast<size_t>(i)].setBounds(head.removeFromTop(kKnob).reduced(2, 0));
-        bands_[static_cast<size_t>(i)].setBounds(col.reduced(2, 0));
-      } else {
-        gainName_.setBounds(head.removeFromBottom(20));
-        gain_.setBounds(col.reduced(2, 0));
-      }
-    }
+    auto gainCol = r.removeFromRight(juce::jmax(48, r.getWidth() / (VoicingEqSettings::kBands + 1)));
+    gainName_.setBounds(gainCol.removeFromTop(EqBandStrip::kHeadHeight).removeFromBottom(20));
+    gain_.setBounds(gainCol.reduced(2, 0));
+    strip_.setBounds(r);
   }
 
   // The EQ's curve on +-18 dB, 20 Hz to 20 kHz on a log scale, with the
@@ -4632,28 +4689,134 @@ private:
   VoicingEqSettings shown() const {
     VoicingEqSettings eq;
     eq.on = on_.getToggleState();
-    for (size_t i = 0; i < bands_.size(); ++i) {
-      eq.bandsDb[i] = bands_[i].getValue();
-      eq.hz[i] = hz_[i].getValue();
-      eq.q[i] = q_[i].getValue();
-    }
+    strip_.read(eq);
     eq.gainDb = gain_.getValue();
     return eq;
   }
   void show(const VoicingEqSettings& eq) {
     on_.setToggleState(eq.on, juce::dontSendNotification);
-    for (size_t i = 0; i < bands_.size(); ++i) {
-      bands_[i].setValue(eq.bandsDb[i], juce::dontSendNotification);
-      hz_[i].setValue(eq.hz[i], juce::dontSendNotification);
-      q_[i].setValue(eq.q[i], juce::dontSendNotification);
-    }
+    strip_.show(eq);
     gain_.setValue(eq.gainDb, juce::dontSendNotification);
     repaint();
   }
-  void showValues() { show(proc_.busEq(busId())); }
+  void showValues() {
+    show(proc_.busEq(busId()));
+    showProfiles();
+    showCorrection();
+  }
+  void showProfiles() {
+    profile_.clear(juce::dontSendNotification);
+    profile_.addItem(TRANS("No profile"), 1);
+    const auto names = proc_.eqProfileNames();
+    const auto own = proc_.busEqProfile(busId());
+    int chosen = 1;
+    for (size_t i = 0; i < names.size(); ++i) {
+      profile_.addItem(juce::String::fromUTF8(names[i].c_str()), static_cast<int>(i) + 2);
+      if (names[i] == own) chosen = static_cast<int>(i) + 2;
+    }
+    profile_.setSelectedId(chosen, juce::dontSendNotification);
+    deleteProfile_.setEnabled(chosen > 1);
+  }
+  void nameProfile() {
+    const auto own = proc_.busEqProfile(busId());
+    prompt_ = std::make_unique<juce::AlertWindow>(TRANS("Save as profile"),
+                                                  TRANS("A name for this EQ, such as the speaker's."),
+                                                  juce::MessageBoxIconType::NoIcon);
+    prompt_->addTextEditor("name",
+                           own.empty() ? outputName(proc_.mixer(), busId()) : juce::String::fromUTF8(own.c_str()),
+                           TRANS("Name"));
+    prompt_->addButton(TRANS("Save"), 1);
+    prompt_->addButton(TRANS("Cancel"), 0);
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    prompt_->enterModalState(true, juce::ModalCallbackFunction::create([self](int result) {
+      if (self == nullptr) return;
+      if (result == 1 && self->prompt_ != nullptr) {
+        const auto name = self->prompt_->getTextEditorContents("name").trim().toStdString();
+        if (self->proc_.saveEqProfile(name, self->shown())) self->proc_.setBusEqProfile(self->busId(), name);
+        self->showValues();
+      }
+      self->prompt_.reset();
+    }));
+  }
   void apply() {
     proc_.setBusEq(busId(), shown());
     repaint(curveArea_);
+  }
+  void showCorrection() {
+    const auto c = proc_.roomCorrection(busId());
+    const bool has = !c.file.empty();
+    const juce::File f(juce::String::fromUTF8(c.file.c_str()));
+    juce::String text = has ? f.getFileName() : TRANS("No correction filter");
+    if (has && c.on && !proc_.roomCorrectionHeard(busId())) text = TRANS("%1 (not read)").replace("%1", f.getFileName());
+    corrFile_.setText(text, juce::dontSendNotification);
+    corrFile_.setTooltip(has ? f.getFullPathName() : juce::String());
+    corrOn_.setToggleState(has && c.on, juce::dontSendNotification);
+    corrOn_.setEnabled(has);
+    corrLevel_.setValue(c.levelDb, juce::dontSendNotification);
+    corrLevel_.setEnabled(has);
+    corrClear_.setEnabled(has);
+  }
+  void loadCorrection() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a correction filter"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.wav;*.aiff;*.aif;*.flac");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    const int bus = busId();
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self, bus](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            juce::String why;
+                            if (!self->proc_.setRoomCorrection(bus, f, &why))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The correction filter was not loaded"), why);
+                            self->showCorrection();
+                          });
+  }
+  void importText() {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose a room correction"),
+                                                   proc_.dialogFolder("roomcorrection"), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            // A profile named after the file, for this pair.
+                            std::vector<std::string> left;
+                            const auto name = f.getFileNameWithoutExtension().toStdString();
+                            if (!self->proc_.importEqProfile(name, f.loadFileAsString().toStdString(), left)) {
+                              juce::AlertWindow::showMessageBoxAsync(
+                                  juce::MessageBoxIconType::WarningIcon, TRANS("The room correction was not read"),
+                                  TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", f.getFileName()));
+                              return;
+                            }
+                            self->proc_.setBusEqProfile(self->busId(), name);
+                            self->showValues();
+                            if (left.empty()) return;
+                            juce::String lines;
+                            for (const auto& l : left) lines << juce::String::fromUTF8(l.c_str()) << "\n";
+                            juce::AlertWindow::showMessageBoxAsync(
+                                juce::MessageBoxIconType::InfoIcon, TRANS("Room correction read"),
+                                TRANS("These lines were left out or changed:") + "\n\n" + lines);
+                          });
+  }
+  void exportText() {
+    chooser_ = std::make_unique<juce::FileChooser>(
+        TRANS("Save the EQ as Equalizer APO text"),
+        proc_.dialogFolder("roomcorrection").getChildFile(juce::File::createLegalFileName(outputName(proc_.mixer(), busId()) + " EQ.txt")), "*.txt");
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::warnAboutOverwriting,
+                          [self](const juce::FileChooser& fc) {
+                            if (self == nullptr || fc.getURLResults().isEmpty()) return;
+                            const auto f = pickedFile(fc);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            if (!f.replaceWithText(juce::String::fromUTF8(EqText::fromEq(self->shown()).c_str())))
+                              juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                     TRANS("The EQ was not saved"),
+                                                                     TRANS("The file could not be written."));
+                          });
   }
 
   MasterpieceProcessor& proc_;
@@ -4661,9 +4824,21 @@ private:
   juce::ComboBox output_;
   juce::ToggleButton on_{TRANS("On")};
   juce::TextButton flat_{TRANS("Flat")};
-  std::array<juce::Slider, VoicingEqSettings::kBands> bands_, hz_, q_;
+  EqBandStrip strip_{{-VoicingEqSettings::kMaxDb, -VoicingEqSettings::kMaxDb * 0.5, 0.0,
+                      VoicingEqSettings::kMaxDb * 0.5, VoicingEqSettings::kMaxDb},
+                     fader::kChannel};
   juce::Slider gain_;
   juce::Rectangle<int> curveArea_;
+  juce::TextButton import_{TRANS("Import...")}, export_{TRANS("Export...")};
+  juce::Label profileName_;
+  juce::ComboBox profile_;
+  juce::TextButton saveProfile_{TRANS("Save as profile...")}, deleteProfile_{TRANS("Delete profile")};
+  std::unique_ptr<juce::AlertWindow> prompt_;
+  juce::Label corrName_, corrFile_;
+  juce::TextButton corrLoad_{TRANS("Load...")}, corrClear_{TRANS("Clear")}, corrHelp_{"?"};
+  juce::ToggleButton corrOn_{TRANS("On")};
+  juce::Slider corrLevel_;
+  std::unique_ptr<juce::FileChooser> chooser_;
 };
 
 // The rows of a box that grows with the pairs, in a viewport that scrolls
