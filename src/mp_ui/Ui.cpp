@@ -3762,7 +3762,9 @@ void MasterpieceEditor::showAbout() {
   juce::AlertWindow::showMessageBoxAsync(
       juce::MessageBoxIconType::NoIcon, TRANS("About Masterpiece"),
       "Masterpiece " + buildLabel() + "\n" + TRANS("Pipe organ sample player") +
-          "\n\nmasterpieceorgan.com\n" + TRANS("Licence: GNU General Public License, version 3"),
+          "\n\nmasterpieceorgan.com\n" + TRANS("Licence: GNU General Public License, version 3") + "\n\n" +
+          TRANS("Headphone corrections: AutoEq, github.com/jaakkopasanen/AutoEq, "
+                "Copyright (c) 2018-2022 Jaakko Pasanen, MIT licence"),
       TRANS("Close"), this);
 }
 
