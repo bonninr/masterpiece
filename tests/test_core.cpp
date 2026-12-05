@@ -9822,7 +9822,7 @@ public:
         w.reset();
         mp::SampleRef r;
         r.sampleId = 9 + variant;
-        r.fileName = f.getFileName();
+        r.fileName = f.getFileName().toStdString();
         mp::OrganModel om;
         om.samples[r.sampleId] = r;
         mp::SampleLibrary lib;
