@@ -734,6 +734,12 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     proc_.updateVoicingEqPreset(proc_.lastVoicingEqPreset());
     fillPresets();
   };
+  addAndMakeVisible(duplicatePreset_);
+  duplicatePreset_.setTooltip(TRANS("A copy of the preset last chosen, as one of your own"));
+  duplicatePreset_.onClick = [this] {
+    proc_.duplicateVoicingEqPreset(proc_.lastVoicingEqPreset());
+    fillPresets();
+  };
   addAndMakeVisible(renamePreset_);
   renamePreset_.onClick = [this] {
     const auto* p = proc_.voicingEqPresets().find(proc_.lastVoicingEqPreset());
@@ -956,6 +962,7 @@ void VoicingEqPanel::fillPresets() {
   updatePreset_.setEnabled(own && now != last->id);
   renamePreset_.setEnabled(own);
   deletePreset_.setEnabled(own);
+  duplicatePreset_.setEnabled(last != nullptr);
   updatePreset_.setTooltip(own ? TRANS("Store the EQ as it is now in %1").replace("%1", voicingEqPresetName(*last))
                                : TRANS("Store the EQ as it is now in the preset of your own last chosen"));
 }
@@ -1051,6 +1058,7 @@ void VoicingEqPanel::resized() {
   midiPreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
   deletePreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
   renamePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
+  duplicatePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
   updatePreset_.setBounds(row.removeFromRight(80).reduced(2, 0));
   savePreset_.setBounds(row.removeFromRight(130).reduced(2, 0));
   presets_.setBounds(row.reduced(2, 0));

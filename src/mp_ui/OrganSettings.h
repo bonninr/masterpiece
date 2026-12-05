@@ -168,7 +168,8 @@ private:
   juce::Label presetLabel_;
   juce::ComboBox presets_;
   juce::TextButton savePreset_{TRANS("Save as preset...")}, updatePreset_{TRANS("Update")},
-      renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")};
+      renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")},
+      duplicatePreset_{TRANS("Duplicate")};
   std::array<juce::Slider, VoicingEqSettings::kBands> bands_;
   // Each band's frequency and width, as small knobs over its fader.
   std::array<juce::Slider, VoicingEqSettings::kBands> hz_, q_;

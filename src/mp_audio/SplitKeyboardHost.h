@@ -85,6 +85,10 @@ public:
   // The organ's layout into a player's slot (3..8), under this name.
   void saveAsPreset(int slot, const std::string& name);
   void deletePreset(int slot);
+  // A copy of a preset, the program's included, in the first free slot of the
+  // player's, named "<name> copy". Returns the slot, or -1: no such preset, or
+  // no free slot.
+  int duplicatePreset(int slot);
   std::string presetName(int slot) const;
   // The keyboard read, by input name; empty: any input.
   void setSource(const std::string& inputName);
