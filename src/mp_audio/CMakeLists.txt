@@ -9,6 +9,7 @@
 add_library(mp_audio STATIC
   MasterpieceProcessor.h MasterpieceProcessor.cpp
   ProcessorTrace.h ProcessorTrace.cpp
+  ProfileSession.h ProfileSession.cpp
   SampleLibrary.h SampleLibrary.cpp
   RealtimeThread.h RealtimeThread.cpp
   WavPackFormat.h WavPackFormat.cpp
