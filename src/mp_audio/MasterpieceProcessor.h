@@ -2262,11 +2262,18 @@ public:
   // inside the organ you are leaving would be useless.
   Favourites& favourites() { return favourites_; }
   const Favourites& favourites() const { return favourites_; }
+  // One list for every instance on the computer, the program and each plugin
+  // (#1486): the global file holds it. Read again when another instance has
+  // written the file since this one last read or wrote it; true when the
+  // file changed.
+  bool refreshFavourites() const;
+  // The favourites as they stand, written to the global file.
+  bool saveFavourites() { return writeGlobalFile(); }
   // How the Open window shows the organs; kept in the global file.
   FavouriteSort favouriteSort() const { return favouriteSort_; }
   void setFavouriteSort(FavouriteSort sort) {
     favouriteSort_ = sort;
-    saveGlobalDefaults();
+    writeGlobalFile();
   }
   // Put the organ now loaded on a slot, or on the first free one when slot is
   // 0. Returns the slot used, or 0 when the bank is full or nothing is loaded.
@@ -3533,7 +3540,7 @@ private:
   std::atomic<int> attackMs_{40};
   VoicingEq voicingEq_;
   SpectrumTap spectrum_;
-  Favourites favourites_;
+  mutable Favourites favourites_;  // shared with every instance (#1486)
   // Empty means the organ's default set.
   std::vector<PagePlace> pageWindows_;
   std::string combinationSet_;
@@ -3776,7 +3783,7 @@ private:
   int textSize_ = 100;
   juce::String textFont_;
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
-  std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
+  mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)
   juce::File cacheDir_; // empty: the default place
   juce::File organsDir_; // empty: the default place
@@ -3830,6 +3837,14 @@ private:
   // file for any other reason cannot rewrite them from whatever is loaded.
   juce::String globalBody_;
   bool writeGlobalFile() const;
+  // The global file as this instance last read or wrote it, to see when
+  // another instance has written it (#1486). Unset until the first.
+  mutable juce::String globalSeen_;
+  mutable bool globalSeenSet_ = false;
+  // A favourite line of the global file read into `favs` or `offered`;
+  // false for any other key.
+  static bool readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
+                                std::set<std::string>& offered);
   // Reused every block so the audio thread never allocates one.
   juce::MidiBuffer outgoing_;
   // Page turns asked for and not yet sent, and the message, packed so the
