@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 // Real-time scheduling for the threads that render audio, the way each system
 // offers it: MMCSS "Pro Audio" on Windows (and never slowed down to save
@@ -37,5 +38,37 @@ void makeNormal();
 // was. Elsewhere the system's audio thread is real-time already and this
 // does nothing.
 void setAudioThread(bool on, double blockSeconds);
+
+// Binding a render thread to one logical processor (#1483), a choice of its
+// own beside real-time priority. Off, the system places the threads, on any
+// core. On, each worker keeps to its own processor, the fastest first.
+
+// A logical processor as the system describes it: its id here, how fast its
+// core is (higher is faster: the efficiency class on Windows, the highest
+// clock on Linux), and which physical core it is part of.
+struct Processor {
+  int id = 0;
+  int speed = 0;
+  int core = 0;
+};
+
+// The order the workers take the processors in: one on each physical core
+// first, the fastest cores first, then the second thread of each core the
+// same way. A worker on a core of its own renders more than one sharing a
+// core with another worker.
+std::vector<int> bindingOrder(const std::vector<Processor>& processors);
+
+// Whether this system lets a thread be bound: Windows and Linux. macOS and
+// iOS place every thread themselves.
+bool bindingSupported();
+
+// Binds the calling thread to the slot-th processor of bindingOrder() over
+// the processors this program may use, counting round when there are more
+// threads than processors. False where the system refused.
+bool bindToSlot(int slot);
+
+// Undoes bindToSlot() on the calling thread: every processor the program may
+// use again. Nothing if it was never bound.
+void unbind();
 
 } // namespace mp::realtime

@@ -324,7 +324,10 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // Worker pool (ADR-012). The audio thread renders a share itself, so the
   // total doing voice work is the count. Threads are started here, never in
   // the callback.
-  int threads = graph_.parallel.renderThreads;
+  // The player's number first (#1483), then the engine's own, then the
+  // automatic count.
+  int threads = renderThreadsChosen_.load();
+  if (threads <= 0) threads = graph_.parallel.renderThreads;
   if (threads <= 0) threads = autoRenderThreads(usableCores(), everyProcessor_.load());
   static const VoiceEngine::ParallelTuning tuning = parallelTuningFromEnv();
   voices_.setParallelTuning(tuning);
@@ -338,15 +341,16 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
                              (tuning.prewakeUs > 0 ? ", up " + juce::String(tuning.prewakeUs) + " us ahead" : ""));
   juce::Logger::writeToLog("render threads: " + juce::String(voices_.renderThreads()) + " of " +
                            juce::String(usableCores()) + " logical processors" +
-                           (everyProcessor_.load() ? ", every processor chosen" : ""));
+                           (renderThreadsChosen_.load() > 0 ? juce::String(", the number chosen")
+                            : everyProcessor_.load()        ? juce::String(", every processor chosen")
+                                                            : juce::String()) +
+                           (bindThreads_.load() ? ", each worker bound to a processor of its own" : ""));
   // New workers, and the length of a block may be new: each sets itself
   // again, and the audio thread with them.
   blockSeconds_.store(juce::jmax(1, blockFrames) / sampleRate_);
   realtimeGeneration_.fetch_add(1);
-  if (realtimeThreads_.load()) {
-    voices_.setWorkerHook([this] { realtimeHere(); });
-    juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
-  }
+  if (realtimeThreads_.load() || bindThreads_.load()) voices_.setWorkerHook([this] { realtimeHere(); });
+  if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
 }
 
 // For the log: how the switch works here, or that the system will not let it.
@@ -365,9 +369,11 @@ juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realt
 // one is, down when it stops or its thread ends.
 static std::atomic<int> realtimeWorkersNow{0};
 static std::atomic<int> workgroupWorkersNow{0};
+static std::atomic<int> boundWorkersNow{0};
 
 int MasterpieceProcessor::realtimeWorkers() { return realtimeWorkersNow.load(); }
 int MasterpieceProcessor::workgroupWorkers() { return workgroupWorkersNow.load(); }
+int MasterpieceProcessor::boundWorkers() { return boundWorkersNow.load(); }
 
 void MasterpieceProcessor::realtimeHere() {
   // The thread's own: the workgroup token is left on the thread that joined,
@@ -376,6 +382,14 @@ void MasterpieceProcessor::realtimeHere() {
     juce::WorkgroupToken token;
     bool inGroup = false;
     bool realtime = false;
+    bool bound = false;
+    void unbind() {
+      if (bound) {
+        realtime::unbind();
+        boundWorkersNow.fetch_sub(1);
+      }
+      bound = false;
+    }
     void leaveGroup() {
       token.reset();
       if (inGroup) workgroupWorkersNow.fetch_sub(1);
@@ -389,9 +403,23 @@ void MasterpieceProcessor::realtimeHere() {
       }
       realtime = false;
     }
-    ~State() { normal(); }
+    ~State() {
+      normal();
+      unbind();
+    }
   };
   thread_local State here;
+
+  // Bound or placed by the system (#1483), whatever the priority. The audio
+  // thread is never bound, and the first processor in the order is left to
+  // it: worker n takes the n-th.
+  if (const int worker = VoiceEngine::currentRenderThread(); bindThreads_.load() && worker > 0) {
+    const bool was = here.bound;
+    here.bound = realtime::bindToSlot(worker);
+    if (here.bound != was) boundWorkersNow.fetch_add(here.bound ? 1 : -1);
+  } else {
+    here.unbind();
+  }
 
   if (!realtimeThreads_.load()) {
     here.normal();
@@ -428,6 +456,32 @@ void MasterpieceProcessor::setRealtimeThreads(bool on) {
 }
 
 bool MasterpieceProcessor::realtimeThreadsSupported() { return realtime::supported(); }
+
+bool MasterpieceProcessor::bindThreadsSupported() { return realtime::bindingSupported(); }
+
+void MasterpieceProcessor::setBindThreads(bool on) {
+  on = on && bindThreadsSupported();
+  bindThreads_.store(on);
+  // Run on every worker, to be bound or let go.
+  voices_.setWorkerHook([this] { realtimeHere(); });
+  juce::Logger::writeToLog(juce::String("render threads: ") +
+                           (on ? "each worker bound to a processor of its own" : "placed by the system"));
+  writeGlobalFile();
+}
+
+int MasterpieceProcessor::automaticRenderThreads() const {
+  return autoRenderThreads(usableCores(), everyProcessor_.load());
+}
+
+void MasterpieceProcessor::setRenderThreadsChosen(int threads) {
+  threads = std::clamp(threads, 0, kMaxRenderThreads);
+  if (renderThreadsChosen_.exchange(threads) == threads) return;
+  {
+    const AudioLock lock(*this);
+    startRenderThreads(getBlockSize());
+  }
+  writeGlobalFile();
+}
 
 void MasterpieceProcessor::setEveryProcessor(bool on) {
   if (everyProcessor_.load() == on) return;
@@ -4296,6 +4350,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // Written either way too: on is the default since 0.9.0.
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
+  // #1483. A file from before has neither: unbound, the automatic count.
+  text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
+  text << "renderthreads " << renderThreadsChosen_.load() << "\n";
   for (const auto& name : inputsOff_) text << "midiinputoff " << name << "\n";
   for (const auto& name : midiOutputNames_) text << "midioutput " << name << "\n";
   if (const auto page = scorePageMessage(); !(page == ScorePageMessage{}))
@@ -4649,6 +4706,15 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // workers it started are started again for the saved choice.
       const bool every = val.getIntValue() != 0;
       if (everyProcessor_.exchange(every) != every) {
+        const AudioLock lock(*this);
+        startRenderThreads(getBlockSize());
+      }
+    } else if (key == "bindthreads") {
+      bindThreads_.store(val.getIntValue() != 0 && bindThreadsSupported());
+      voices_.setWorkerHook([this] { realtimeHere(); });
+    } else if (key == "renderthreads") {
+      const int threads = std::clamp(val.getIntValue(), 0, kMaxRenderThreads);
+      if (renderThreadsChosen_.exchange(threads) != threads) {
         const AudioLock lock(*this);
         startRenderThreads(getBlockSize());
       }

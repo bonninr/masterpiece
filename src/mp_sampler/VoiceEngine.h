@@ -1133,6 +1133,10 @@ public:
   // every worker; empty does nothing. The engine knows nothing of what it
   // does. One atomic load per share while nothing changes.
   void setWorkerHook(std::function<void()> hook);
+  // Which render thread the caller is: 1 and up on a worker, 0 anywhere
+  // else, the audio thread among them. For a hook that gives each worker a
+  // processor of its own (#1483).
+  static int currentRenderThread();
 
   const EngineStats& stats() const { return stats_; }
   // How many voices sound through one bus, releases included.

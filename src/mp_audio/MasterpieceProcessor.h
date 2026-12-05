@@ -1421,6 +1421,24 @@ public:
   // once.
   bool everyProcessor() const { return everyProcessor_.load(); }
   void setEveryProcessor(bool on);
+  // Render threads bound to processors (#1483), apart from their priority:
+  // off, the system places them, on any core; on, each worker keeps to a
+  // processor of its own, one on each physical core first, the fastest
+  // first. Off by default, as before the choice existed. Windows and Linux;
+  // takes effect at each worker's next share.
+  bool bindThreads() const { return bindThreads_.load(); }
+  void setBindThreads(bool on);
+  static bool bindThreadsSupported();
+  // The number of render threads chosen, the audio thread included, or 0 for
+  // the automatic count, which follows everyProcessor() (#1483). Takes
+  // effect at once.
+  static constexpr int kMaxRenderThreads = 256;
+  int renderThreadsChosen() const { return renderThreadsChosen_.load(); }
+  void setRenderThreadsChosen(int threads);
+  // The automatic count on this computer, with everyProcessor() as it is.
+  int automaticRenderThreads() const;
+  // How many render workers are bound to a processor now.
+  static int boundWorkers();
   // The threads that render, the audio thread included.
   int renderThreadCount() const { return voices_.renderThreads(); }
   // The automatic count of render threads for this many logical processors.
@@ -4089,6 +4107,9 @@ private:
   // On wherever the system has them, since 0.9.0.
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
+  // setBindThreads(), setRenderThreadsChosen().
+  std::atomic<bool> bindThreads_{false};
+  std::atomic<int> renderThreadsChosen_{0};
   std::mutex workgroupMutex_;
   juce::AudioWorkgroup workgroup_;
   std::atomic<double> blockSeconds_{0.0};

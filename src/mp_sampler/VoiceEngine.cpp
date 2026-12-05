@@ -2783,6 +2783,12 @@ void VoiceEngine::setParallelTuning(const ParallelTuning& tuning) {
   if (running) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
+namespace {
+thread_local int renderThreadHere = 0;
+}  // namespace
+
+int VoiceEngine::currentRenderThread() { return renderThreadHere; }
+
 void VoiceEngine::setWorkerHook(std::function<void()> hook) {
   {
     std::lock_guard<std::mutex> lock(workerHookMutex_);
@@ -2844,6 +2850,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
     // Thread 0 is the audio thread; worker n renders as thread n + 1.
     const int thread = static_cast<int>(n) + 1;
     wk->thread = std::thread([this, wk, scratchFrames, thread]() {
+      renderThreadHere = thread;
       uint32_t seen = 0;
       uint32_t hookSeen = 0;
       const auto called = [&] {
