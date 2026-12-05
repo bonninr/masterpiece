@@ -8,6 +8,7 @@
 # target so existing link lines keep working.
 add_library(mp_audio STATIC
   MasterpieceProcessor.h MasterpieceProcessor.cpp
+  HostParameters.h HostParameters.cpp
   ProcessorTrace.h ProcessorTrace.cpp
   ProfileSession.h ProfileSession.cpp
   SampleLibrary.h SampleLibrary.cpp
