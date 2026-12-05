@@ -38,11 +38,16 @@ struct Take {
 // The organ played as a host plays it: idle blocks, then a chord held for
 // most of a second and released. Live, the idle blocks come at the pace of a
 // device, and the room is in by the time the chord starts; offline they come
-// back to back. `head`: the frames of each sample held, 0 for all of them.
+// back to back. `head`: 0 holds every release whole; above 0, the releases
+// stream from the disk past a head of that many frames.
 Take play(const juce::File& odf, const juce::File& room, bool offline, int64_t head) {
   Take t;
   mp::MasterpieceProcessor proc;
-  proc.setPreloadHeadFrames(head);
+  // Each take reads the files: a cache from the take before would hold the
+  // releases whole.
+  proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+  proc.setStreamReleases(head > 0);
+  if (head > 0) proc.setStreamHeadFrames(head);
   proc.prepareToPlay(kRate, kBlock);
   proc.setNonRealtime(offline);
   MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
@@ -111,6 +116,38 @@ public:
     MP_CHECK(r.ok, "the organ is written: " + r.error);
     const juce::File odf(juce::String::fromUTF8(r.organFile.u8string().c_str()));
     const juce::File room(juce::String::fromUTF8(r.roomFile.u8string().c_str()));
+    // Only a release in a file of its own, with no loop and no marker,
+    // streams: every pipe gets the same one, two seconds of a fading tone, in
+    // every take.
+    {
+      const juce::File rel = odf.getParentDirectory().getChildFile("release.wav");
+      juce::AudioBuffer<float> tone(2, static_cast<int>(kRate * 2));
+      for (int i = 0; i < tone.getNumSamples(); ++i) {
+        const double t = i / kRate;
+        const auto v = static_cast<float>(0.1 * std::exp(-2.0 * t) * std::sin(2.0 * 3.14159265358979 * 220.0 * t));
+        tone.setSample(0, i, v);
+        tone.setSample(1, i, v);
+      }
+      {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(
+            new juce::FileOutputStream(rel), kRate, 2, 16, {}, 0));
+        MP_CHECK(w != nullptr && w->writeFromAudioSampleBuffer(tone, 0, tone.getNumSamples()),
+                 "the release file is written");
+      }
+      juce::StringArray lines;
+      lines.addLines(odf.loadFileAsString());
+      juce::StringArray out;
+      for (const auto& line : lines) {
+        out.add(line);
+        if (!line.startsWith("Pipe") || !line.endsWith(".wav")) continue;
+        const juce::String key = line.upToFirstOccurrenceOf("=", false, false);
+        out.add(key + "LoadRelease=N");
+        out.add(key + "ReleaseCount=1");
+        out.add(key + "Release001=release.wav");
+      }
+      MP_CHECK(odf.replaceWithText(out.joinIntoString("\r\n")), "the organ gets its release file");
+    }
 
     const Take live = play(odf, room, false, 0);
     MP_CHECK(peakOf(live) > 0.01f, "live, the chord sounds: peak " + std::to_string(peakOf(live)));
@@ -124,12 +161,15 @@ public:
     const double whole = worstOf(live, bounce);
     MP_CHECK(whole == 0.0, "offline, bit for bit the live take: worst " + std::to_string(whole));
 
-    // Offline, samples streamed past a head of 2048 frames.
-    const Take streamed = play(odf, room, true, 2048);
+    // Offline, the releases streamed past a head of 4096 frames, the least
+    // the loader keeps.
+    const Take streamed = play(odf, room, true, 4096);
     MP_CHECK(streamed.reads > 0, "the streamed bounce reads from the disk: " + std::to_string(streamed.reads));
     MP_CHECK(streamed.underruns == 0, "with no underrun: " + std::to_string(streamed.underruns));
     const double viaDisk = worstOf(live, streamed);
-    MP_CHECK(viaDisk == 0.0, "streamed, bit for bit the live take: worst " + std::to_string(viaDisk));
+    // The ring holds the file's frames as read, the resident copy as stored:
+    // the two conversions round apart by a few parts in a billion.
+    MP_CHECK(viaDisk < 1e-6, "streamed, the live take within -120 dB: worst " + juce::String(viaDisk, 12).toStdString());
 
     fs::remove_all(dir, ec);
   }
