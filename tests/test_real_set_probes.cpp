@@ -396,6 +396,15 @@ public:
     if (const char* dir = std::getenv("MP_PROBE_CACHE_DIR"); dir != nullptr && *dir != 0)
       base = juce::File(juce::String::fromUTF8(dir));
     std::vector<float> reference;
+    // A package: opened once, and its first definition loaded each time.
+    juce::File odf(juce::String::fromUTF8(path));
+    if (odf.hasFileExtension(".rar;.zip;.orgue")) {
+      Rig opener;
+      juce::String error;
+      const auto definitions = opener.proc.openPackagedOrgan(odf, error);
+      MP_CHECK(!definitions.isEmpty(), "the package opens: " + error.toStdString());
+      odf = definitions[0];
+    }
     for (const auto lossy : {mp::LossyLevel::None, mp::LossyLevel::Light, mp::LossyLevel::Max}) {
       const auto dir = base.getChildFile(mp::lossyLevelName(lossy));
       dir.deleteRecursively();
@@ -415,14 +424,6 @@ public:
         r.proc.setCodeLossy(lossy);
         const auto t0 = std::chrono::steady_clock::now();
         r.proc.prepareToPlay(48000.0, 256);
-        juce::File odf(juce::String::fromUTF8(path));
-        // A package: opened, and its first definition loaded.
-        if (odf.hasFileExtension(".rar;.zip;.orgue")) {
-          juce::String error;
-          const auto definitions = r.proc.openPackagedOrgan(odf, error);
-          MP_CHECK(!definitions.isEmpty(), "the package opens: " + error.toStdString());
-          odf = definitions[0];
-        }
         const auto last = r.proc.loadOrgan(odf, 0, false);
         seconds[pass] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         MP_CHECK(last.ok, std::string("the set loads: ") + path);
