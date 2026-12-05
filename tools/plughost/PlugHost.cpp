@@ -243,17 +243,34 @@ Played play(juce::AudioPluginInstance& p, double seconds) {
 // prepareToPlay, then the organ again: a host may rebuild the plugin there
 // and restore its state (JUCE's LV2 host does, as REAPER does), and the
 // organ then loads anew.
-bool prepare(juce::AudioPluginInstance& p, const juce::File& organ) {
+// The state names the organ from the middle of its load on, and a load on a
+// thread of the plugin's own (LV2) goes on after that: with an organ that
+// must sound, short chords until it does; with another, a second's grace.
+bool prepare(juce::AudioPluginInstance& p, const juce::File& organ, bool expectSound) {
   p.setNonRealtime(false);
   p.prepareToPlay(kRate, kBlock);
-  return organ == juce::File() || waitForOrgan(p, organ);
+  if (organ == juce::File()) return true;
+  if (!waitForOrgan(p, organ)) return false;
+  if (!expectSound) {
+    pump(1000);
+    return true;
+  }
+  const auto until = juce::Time::getMillisecondCounter() + 60000u;
+  while (juce::Time::getMillisecondCounter() < until) {
+    pump(50);
+    if (play(p, 0.3).peak > 1.0e-4f) {
+      play(p, 1.0);  // nothing held: the chord is released two thirds in
+      return true;
+    }
+  }
+  return true;  // the playing check reports the silence
 }
 
 // Prepares, plays and releases; checks the output.
 void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::String& step, const juce::File& organFile,
                   bool expectSound) {
   const bool organ = organFile != juce::File();
-  if (!prepare(p, organFile)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
+  if (!prepare(p, organFile, expectSound)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
   const auto r = play(p, seconds);
   p.releaseResources();
   check(r.finite, step + ", finite output", r.finite ? "no NaN or Inf" : "NaN or Inf in the output");
@@ -398,7 +415,7 @@ int main(int argc, char** argv) {
     if (r == nullptr) continue;
     r->setBusesLayout(stereoBuses(*r, 1));
     if (hasOrgan) check(loadOrgan(*r, organ), step + ", organ");
-    if (!prepare(*r, organ)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
+    if (!prepare(*r, organ, testSound)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
     const auto played = play(*r, 0.5);
     r->releaseResources();
     r.reset();
