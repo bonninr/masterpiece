@@ -10532,14 +10532,11 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
-<<<<<<< HEAD
   // A bounce faster than real time (#1466): streamed samples waited for,
   // and the block's time no measure of the computer keeping up.
   const bool offline = isNonRealtime();
   voices_.setWaitForStreams(offline);
-=======
   readPluginBuses();
->>>>>>> origin/dev
 
   // Real-time render threads turned on or off, or a new device: the audio
   // thread follows, once (it does anything only on Linux).
