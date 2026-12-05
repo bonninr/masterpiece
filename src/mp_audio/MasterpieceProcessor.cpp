@@ -10730,9 +10730,15 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 }
 
 void MasterpieceProcessor::followBlockLoad(int permille) {
-  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) autoVoices_.reset();
-  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
+  // Reset (#1484): what the limit learned, the notes it dropped, and the
+  // engine back to the player's own limit, which the limit lowered.
+  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) {
+    autoVoices_.reset();
+    voices_.clearCounters();
+    voices_.setPolyphony(player);
+  }
+  autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
   // Lowered, the engine's next notes take release tails first; lifted, the

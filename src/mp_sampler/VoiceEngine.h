@@ -1135,6 +1135,12 @@ public:
   void setWorkerHook(std::function<void()> hook);
 
   const EngineStats& stats() const { return stats_; }
+  // The stolen and dropped counts back to zero, for the status line's Reset
+  // (#1484). Audio thread, or with it stopped.
+  void clearCounters() {
+    stats_.stolenVoices = 0;
+    stats_.startsDropped = 0;
+  }
   // How many voices sound through one bus, releases included.
   int voicesOnBus(int bus) const {
     int n = 0;

@@ -392,9 +392,17 @@ public:
   }
   int autoVoiceCap() const { return autoVoiceCap_.load(std::memory_order_relaxed); }
   int voicesHeldInTime() const { return voicesInTime_.load(std::memory_order_relaxed); }
-  // The highest voice count and the late blocks back to zero, to measure a
-  // change of settings from here. A load does it too.
+  // The highest voice count, the late blocks, the dropped notes and the
+  // automatic limit back to zero, to measure a change of settings from here
+  // (#1484). The engine's own counts clear at the next block. A load does it
+  // too.
   void resetCounters();
+  // The engine held to `voices` as the automatic limit would hold it, until
+  // the next Reset or change of the limit. For tests.
+  void capVoicesForTests(int voices) {
+    const AudioLock lock(*this);
+    voices_.setPolyphony(voices);
+  }
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;

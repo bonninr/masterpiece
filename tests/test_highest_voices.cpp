@@ -1,6 +1,8 @@
 // The status line's highest voice count (#1370): the most voices sounding at
 // once since the organ was loaded, kept after the notes end, back to zero
-// with Reset or a new load, with the late blocks.
+// with Reset or a new load, with the late blocks. Reset also clears what the
+// automatic voice limit added (#1484): the dropped and stolen notes, and the
+// engine held below the player's limit.
 
 #include "MpTest.h"
 
@@ -76,6 +78,35 @@ public:
     proc.resetCounters();
     MP_CHECK(proc.highestVoices() == 0, "Reset clears the highest count, got " + std::to_string(proc.highestVoices()));
     MP_CHECK(proc.lateBlocksTotal() == 0, "and the late blocks");
+
+    // The engine held to one voice, as the automatic limit holds it on a
+    // computer that falls behind: notes pressed and repressed in one block
+    // find no voice.
+    proc.capVoicesForTests(1);
+    {
+      juce::MidiBuffer busy;
+      for (int i = 0; i < 6; ++i) {
+        busy.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 4 * i);
+        busy.addEvent(juce::MidiMessage::noteOff(1, 36), 4 * i + 2);
+      }
+      busy.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 40);
+      play(4, busy);
+    }
+    const auto before = proc.voiceStats();
+    MP_CHECK(before.startsDropped + before.stolenVoices > 0,
+             "the limit drops or takes notes: dropped " + std::to_string(before.startsDropped) + ", taken " +
+                 std::to_string(before.stolenVoices));
+    proc.resetCounters();
+    play(1, off);
+    MP_CHECK(proc.voiceStats().startsDropped == 0,
+             "Reset clears the dropped notes, got " + std::to_string(proc.voiceStats().startsDropped));
+    MP_CHECK(proc.voiceStats().stolenVoices == 0,
+             "and the notes taken, got " + std::to_string(proc.voiceStats().stolenVoices));
+    MP_CHECK(proc.voiceEngine().polyphony() == 0,
+             "and gives the player's limit back, got " + std::to_string(proc.voiceEngine().polyphony()));
+    MP_CHECK(proc.autoVoiceCap() == 0, "the automatic limit starts over");
+    play(800, off);
+    proc.resetCounters();
 
     play(8, chord);
     MP_CHECK(proc.highestVoices() >= 1, "it counts again after a reset");
