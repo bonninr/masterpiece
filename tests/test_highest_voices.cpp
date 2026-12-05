@@ -78,6 +78,7 @@ public:
     proc.resetCounters();
     MP_CHECK(proc.highestVoices() == 0, "Reset clears the highest count, got " + std::to_string(proc.highestVoices()));
     MP_CHECK(proc.lateBlocksTotal() == 0, "and the late blocks");
+    play(1, off);  // the Reset reaches the engine at the next block
 
     // The engine held to one voice, as the automatic limit holds it on a
     // computer that falls behind: notes pressed and repressed in one block
