@@ -139,6 +139,13 @@ public:
       transpose.setValue(14.0f / 24.0f);
       reverb.setValue(0.25f);
       hp.update();
+      // The fader glides to 0 over a few blocks, so a fast turn does not
+      // click; the note starts once it is down.
+      for (int b = 0; b < 20; ++b) {
+        buf.clear();
+        juce::MidiBuffer none;
+        proc.processBlock(buf, none);
+      }
       MP_CHECK(live >= 0 && proc.liveRankLevel(live) == 0, "the rank's level is down");
       const auto pv = proc.voicing().live().rank(rankId);
       MP_CHECK(std::abs(pv.balance - 0.5f) < 1.0e-4f, "panned half right, got " + std::to_string(pv.balance));
