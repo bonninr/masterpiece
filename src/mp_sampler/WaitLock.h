@@ -10,6 +10,8 @@
 
 #include <atomic>
 
+#include "AtomicWait.h"
+
 #if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
 #include <immintrin.h>
 #elif defined(_MSC_VER) && defined(_M_ARM64)
@@ -31,14 +33,14 @@ public:
       // sees it counted.
       waiting_.fetch_add(1, std::memory_order_seq_cst);
       std::atomic_thread_fence(std::memory_order_seq_cst);
-      flag_.wait(true, std::memory_order_relaxed);
+      flagWait(flag_, true, std::memory_order_relaxed);
       waiting_.fetch_sub(1, std::memory_order_relaxed);
     }
   }
   void unlock() {
     flag_.clear(std::memory_order_release);
     std::atomic_thread_fence(std::memory_order_seq_cst);
-    if (waiting_.load(std::memory_order_relaxed) != 0) flag_.notify_one();
+    if (waiting_.load(std::memory_order_relaxed) != 0) atomicNotifyOne(flag_);
   }
 
   class Scoped {

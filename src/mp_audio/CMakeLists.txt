@@ -8,9 +8,11 @@
 # target so existing link lines keep working.
 add_library(mp_audio STATIC
   MasterpieceProcessor.h MasterpieceProcessor.cpp
+  ProcessorTrace.h ProcessorTrace.cpp
   SampleLibrary.h SampleLibrary.cpp
   RealtimeThread.h RealtimeThread.cpp
   WavPackFormat.h WavPackFormat.cpp
+  InstallStorage.h InstallStorage.cpp
   Metronome.h Metronome.cpp
   OutputLimiter.h OutputLimiter.cpp
   OutputCompressor.h OutputCompressor.cpp
@@ -28,6 +30,7 @@ add_library(mp_audio STATIC
   DataFolder.h DataFolder.cpp
   SystemMemory.h SystemMemory.cpp
   Convolver.h Convolver.cpp
+  RoomCorrection.h RoomCorrection.cpp
   Translations.h Translations.cpp
   SettingsArchive.h SettingsArchive.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.h

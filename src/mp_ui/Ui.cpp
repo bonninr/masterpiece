@@ -1001,6 +1001,17 @@ void AudioSettingsPanel::showLatency() {
   const int buffer = dev->getCurrentBufferSizeSamples();
   const int output = juce::jmax(0, dev->getOutputLatencyInSamples());
   auto ms = [rate](int samples) { return juce::String(juce::roundToInt(1000.0 * samples / rate)); };
+  // The room corrections' filter delay (#1434), every pair's.
+  const int correction = proc_.roomCorrectionLatency();
+  if (correction > 0) {
+    latency_.setText(TRANS("Note delay: %1 ms (buffer %2 ms, output %3 ms, room correction %4 ms)")
+                         .replace("%1", ms(buffer + output + correction))
+                         .replace("%2", ms(buffer))
+                         .replace("%3", ms(output))
+                         .replace("%4", ms(correction)),
+                     juce::dontSendNotification);
+    return;
+  }
   latency_.setText(TRANS("Note delay: %1 ms (buffer %2 ms, output %3 ms)")
                        .replace("%1", ms(buffer + output))
                        .replace("%2", ms(buffer))
