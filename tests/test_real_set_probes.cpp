@@ -415,7 +415,15 @@ public:
         r.proc.setCodeLossy(lossy);
         const auto t0 = std::chrono::steady_clock::now();
         r.proc.prepareToPlay(48000.0, 256);
-        const auto last = r.proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+        juce::File odf(juce::String::fromUTF8(path));
+        // A package: opened, and its first definition loaded.
+        if (odf.hasFileExtension(".rar;.zip;.orgue")) {
+          juce::String error;
+          const auto definitions = r.proc.openPackagedOrgan(odf, error);
+          MP_CHECK(!definitions.isEmpty(), "the package opens: " + error.toStdString());
+          odf = definitions[0];
+        }
+        const auto last = r.proc.loadOrgan(odf, 0, false);
         seconds[pass] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         MP_CHECK(last.ok, std::string("the set loads: ") + path);
         while (r.proc.cacheWriting()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
