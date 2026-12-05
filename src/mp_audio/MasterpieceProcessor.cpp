@@ -1677,6 +1677,15 @@ void MasterpieceProcessor::pushVoicingEq() {
     }
   }
   rankEq_.setParams(ranks, divisions);
+  pipeEqSlot_.clear();
+  std::vector<VoicingEqSettings> pipes;
+  if (graph_.engineSwitch.enableVoicing && !graph_.engineSwitch.simpleWavOnly)
+    for (const auto& [id, eq] : voicing_.live().pipeEqs())
+      if (VoicingSet::pipeEqHeard(eq)) {
+        pipeEqSlot_[id] = static_cast<int>(pipes.size());
+        pipes.push_back(eq);
+      }
+  rankEq_.setPipeEqs(std::move(pipes));
 }
 
 // One mixer bus, summed ADDITIVELY into `dest`. Does not touch the block
@@ -3754,6 +3763,9 @@ bool MasterpieceProcessor::saveSettings() const {
       for (Id id : v.pipeIds()) line("pipe", id, v.pipe(id));
       // A key of its own: a version that knows no division EQ skips it,
       // where a "division" kind on voicingadj would be read as a rank.
+      // A pipe's own EQ (#1453): "voicingpipeeq a|b <pipeId> <eq line>".
+      for (Id id : v.pipeEqIds())
+        text << "voicingpipeeq " << slot << " " << juce::String(id) << " " << v.pipeEq(id).toLine() << "\n";
       for (Id id : v.divisionIds()) {
         const PipeVoicing pv = v.division(id);
         text << "voicingdiv " << slot << " " << juce::String(id) << " " << juce::String(pv.brightnessDb, 3)
@@ -3928,6 +3940,15 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       const Id id = static_cast<Id>(tok[2].getLargeIntValue());
       if (tok[1] == "pipe") set.setPipe(id, pv);
       else set.setRank(id, pv);
+      continue;
+    }
+    if (key == "voicingpipeeq") {
+      const auto slot = val.upToFirstOccurrenceOf(" ", false, false);
+      const auto rest = val.fromFirstOccurrenceOf(" ", false, false).trim();
+      const Id id = static_cast<Id>(rest.upToFirstOccurrenceOf(" ", false, false).getLargeIntValue());
+      VoicingEqSettings eq;
+      if (id != 0 && eq.fromLine(rest.fromFirstOccurrenceOf(" ", false, false).trim().toStdString()))
+        (slot == "b" ? voicing_.b : voicing_.a).setPipeEq(id, eq);
       continue;
     }
     if (key == "voicingdiv") {
@@ -6665,9 +6686,16 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     }
     vs.busIndex = busForPipe(pipe.pipeId);
     // A rank with an EQ plays into its group's bus, which adds into this one.
-    if (rankEq_.wanted()) {
+    // A pipe with an EQ of its own plays into its own group (#1453): one
+    // check while no pipe has one.
+    int pipeEq = -1;
+    if (!pipeEqSlot_.empty()) {
+      const auto slot = pipeEqSlot_.find(pipe.pipeId);
+      if (slot != pipeEqSlot_.end()) pipeEq = slot->second;
+    }
+    if (rankEq_.wanted() || pipeEq >= 0) {
       const auto eq = rankEqIndex_.find(rankId);
-      if (eq != rankEqIndex_.end()) vs.busIndex = rankEq_.busFor(eq->second, vs.busIndex);
+      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
     }
     vs.mixBus = mixBusForPipe(rankId, midiNote);
     vs.rankIndex = liveRankIndexOf(rankId);
