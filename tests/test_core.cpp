@@ -13514,6 +13514,79 @@ static DetuningTest g_detuning;
 static RankPitchRatioTest g_rankPitch;
 static TremulantVoiceTest g_tremVoice;
 static StreamingTest g_streaming;
+
+// Offline render (#1466): a bounce runs faster than real time, so a disk
+// that keeps up with live playing falls behind it. With the engine told it
+// renders offline, a voice waits for its streamed frames: the bounce plays
+// what a fully loaded sample plays, sample for sample, with no underrun.
+class OfflineStreamingTest final : public mp::test::Test {
+public:
+  OfflineStreamingTest() : Test("functional.samples.streaming-offline", Category::Functional) {}
+
+  struct Result {
+    std::vector<float> out;
+    int64_t underruns = 0;
+  };
+  // One voice of `buf`, as blocks of 256 rendered back to back with no
+  // pause between them: a bounce.
+  static Result bounce(const mp::SampleBuffer& buf, int frames, bool offline) {
+    voicetest::Fixture fx;
+    fx.attack = buf;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4, 1, 256);
+    eng.setWaitForStreams(offline);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.oneShot = true;
+    eng.startVoice(st, 1);
+    Result r;
+    std::vector<float> block(256);
+    float* ptr[1] = {block.data()};
+    for (int done = 0; done < frames; done += 256) {
+      std::fill(block.begin(), block.end(), 0.0f);
+      eng.render(ptr, 1, 256);
+      r.out.insert(r.out.end(), block.begin(), block.end());
+    }
+    r.out.resize(static_cast<size_t>(frames));
+    r.underruns = eng.streamUnderruns();
+    return r;
+  }
+
+  void run() override {
+    constexpr int kFrames = 12000;
+    const auto whole = voicetest::makeTone(220.0, 48000.0, kFrames, 1, false);
+    auto disk = std::make_shared<StreamingTest::FakeDisk>();
+    disk->all = whole.frames;
+    // A head of 1000 frames, and a disk that takes 30 ms a read: the voice
+    // reaches the end of the head in four blocks, long before the first read
+    // is back.
+    auto slow = StreamingTest::headOf(whole, 1000, disk);
+    auto tail = std::make_shared<mp::SampleTail>(*slow.tail);
+    const auto fast = tail->read;
+    tail->read = [fast](int64_t start, int n, float* dest, int ch) -> int64_t {
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      return fast(start, n, dest, ch);
+    };
+    slow.tail = tail;
+
+    const auto plain = bounce(whole, kFrames - 8, false);
+    const auto live = bounce(slow, kFrames - 8, false);
+    MP_CHECK(live.underruns > 0, "live, the slow disk falls behind a bounce: " +
+                                     std::to_string(live.underruns) + " underrun(s)");
+    const auto offline = bounce(slow, kFrames - 8, true);
+    MP_CHECK(offline.underruns == 0, "offline, no underrun: " + std::to_string(offline.underruns));
+    double worst = 0.0;
+    for (size_t i = 0; i < plain.out.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(plain.out[i] - offline.out[i])));
+    MP_CHECK(worst == 0.0, "offline, the streamed sample bit for bit the loaded one: worst " + std::to_string(worst));
+    MP_CHECK(disk->reads.load() > 0, "and the frames came from the disk");
+  }
+};
+static OfflineStreamingTest g_offlineStreaming;
 static CompactStorageTest g_compactStorage;
 static VoiceEngineInterpolationTest g_voiceInterp;
 static VoiceEngineThreadingTest g_voiceThreading;
