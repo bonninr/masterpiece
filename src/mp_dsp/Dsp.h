@@ -20,6 +20,7 @@
 #pragma once
 #include "../mp_core/OrganModel.h"
 
+#include <cmath>
 #include <vector>
 
 #include <juce_dsp/juce_dsp.h>
@@ -41,6 +42,9 @@ public:
   // engaged<->disengaged; depth envelopes in and out over the start/stop %
   // ramps.
   float nextSample(const Tremulant& t, bool engaged, const EngineSwitch& sw);
+  // `frames` calls of nextSample at once, answering what the last would
+  // have: the same phase and ramps frame by frame, the sine only at the end.
+  float advance(const Tremulant& t, bool engaged, const EngineSwitch& sw, int frames);
   // Jump straight to the steady state for `engaged` (registration recall, or
   // starting a render with the tremulant already drawn).
   void snapTo(const Tremulant& t, bool engaged);
@@ -57,6 +61,14 @@ public:
 
 private:
   static float depthRampSeconds(double percent);
+  // The ramps re-armed when the request or the file's ramp settings change.
+  void rearm(const Tremulant& t, bool engaged);
+  // The phase moved on a frame at `hz`.
+  void step(double hz) {
+    phase_ += kTwoPi * hz / sampleRate_;
+    if (phase_ >= kTwoPi) phase_ -= kTwoPi * std::floor(phase_ / kTwoPi);
+  }
+  static constexpr double kTwoPi = juce::MathConstants<double>::twoPi;
 
   double sampleRate_ = 48000.0;
   double phase_ = 0.0; // radians, wrapped to [0, 2pi)

@@ -18,6 +18,8 @@
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
+#include "NoiseFloor.h"
+#include "Spread.h"
 
 #include <algorithm>
 #include <array>
@@ -274,8 +276,11 @@ struct SampleBuffer {
 // The buffer's 16-bit or 24-bit counts, coded split Rice in their place
 // (#447). The counts play back the same to the bit. False, and the buffer
 // left as it was, for any other storage or when the coding fails. Light
-// packs the blocks for less work at decode.
-bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium);
+// packs the blocks for less work at decode. A lossy level (#1477) rounds
+// away the bits under each block's noise floor first, the same shift on both
+// sides of every loop's seam; None codes the counts as they are.
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level = SplitRiceLevel::Medium,
+                      LossyLevel lossy = LossyLevel::None);
 
 // A 16-bit recording held at 24 bits, moved to 16-bit counts: every value
 // has eight zero bits under it, so the counts shift down by eight and the
@@ -644,6 +649,24 @@ public:
     }
   }
 
+  // The crossfade's gains for `n` frames, the first `left` frames before its
+  // end, as releaseXfadeGains frame by frame: the curve chosen once for the
+  // run, and the linear ramp, the usual one, in a loop the compiler puts in
+  // vector registers.
+  static void releaseXfadeRamp(uint8_t curve, int left, float length, int n, float* in, float* out) {
+    switch (static_cast<ReleaseCurve>(curve)) {
+      case ReleaseCurve::EqualPower: releaseXfadeRampOf<ReleaseCurve::EqualPower>(left, length, n, in, out); return;
+      case ReleaseCurve::Exponential: releaseXfadeRampOf<ReleaseCurve::Exponential>(left, length, n, in, out); return;
+      case ReleaseCurve::Linear:
+      default: releaseXfadeRampOf<ReleaseCurve::Linear>(left, length, n, in, out); return;
+    }
+  }
+  template <ReleaseCurve Curve>
+  static void releaseXfadeRampOf(int left, float length, int n, float* in, float* out) {
+    for (int k = 0; k < n; ++k)
+      releaseXfadeGains(static_cast<uint8_t>(Curve), 1.0f - static_cast<float>(left - k) / length, in[k], out[k]);
+  }
+
   void setSimd(bool on) {
     simdWanted_ = on;
     isa_ = on ? simd::detect() : simd::Isa::None;
@@ -998,6 +1021,20 @@ public:
   }
   // Reads the streamer has made from the disk since prepare().
   int64_t streamReads() const { return streamReads_.load(std::memory_order_relaxed); }
+  // What the streamer has done since prepare(), for Settings > Diagnostics
+  // (#1455). Times are on the steady clock, in milliseconds.
+  struct StreamDiagnostics {
+    int64_t underruns = 0;
+    double lastUnderrunMs = -1.0;  // -1: none
+    double sinceMs = 0.0;          // when the engine was prepared
+    int64_t reads = 0;
+    int64_t samplesRead = 0;       // frames times channels
+    int64_t streamingNow = 0, streamingPeak = 0;
+    int64_t queueNow = 0, queuePeak = 0;  // rings due a read
+    Spread<100, 1000>::Summary readMicros;  // the time one read took
+  };
+  StreamDiagnostics streamDiagnostics() const;
+  static double steadyMs();
   // How many times the streamer has gone over the voices looking for a ring
   // to fill. It stands still while nothing streams.
   int64_t streamerPasses() const {
@@ -1337,6 +1374,13 @@ private:
   std::atomic<int64_t> streaming_{0};
   std::atomic<int64_t> streamPasses_{0};
   std::atomic<int64_t> streamReads_{0};
+  std::atomic<int64_t> streamSamples_{0};
+  std::atomic<int64_t> streamPeak_{0};
+  std::atomic<int64_t> queueNow_{0};
+  std::atomic<int64_t> queuePeak_{0};
+  mutable std::atomic<double> lastUnderrunMs_{-1.0};
+  std::atomic<double> preparedMs_{0.0};
+  Spread<100, 1000> readMicros_;
 
   void startStreamer();
   void stopStreamer();

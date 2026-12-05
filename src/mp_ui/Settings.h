@@ -148,6 +148,7 @@ private:
   bool openMono_ = false;
   bool openCompress_ = false;
   mp::SplitRiceLevel openLevel_ = mp::SplitRiceLevel::Medium;
+  mp::LossyLevel openLossy_ = mp::LossyLevel::None;
   // Whether the program couplers are offered. Off by default.
   bool openProgramCouplers_ = false;
   juce::ToggleButton programCouplers_{TRANS("Extra couplers")};
@@ -276,6 +277,9 @@ private:
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
   // The limit lowered while the computer falls behind (#1388).
   juce::ToggleButton autoVoices_{TRANS("Automatic limit")};
+  // How the organ's wiring is followed: the event network or the classic one.
+  juce::Label organModelLabel_;
+  juce::ComboBox organModel_;
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
   // This organ's own sample cache choice (#1033).
   juce::Label organCacheLabel_;
@@ -836,18 +840,28 @@ juce::String diagnosticsReport(MasterpieceProcessor& p);
 // when the player gave it one (#1364).
 juce::String outputTickText(const MixerConfig& mixer, int busId);
 
-class LogPanel : public juce::Component {
+class LogPanel : public juce::Component, private juce::Timer {
 public:
-  explicit LogPanel(MasterpieceProcessor& p);
+  LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices);
   void resized() override;
 
 private:
+  void timerCallback() override;
+  void visibilityChanged() override;
+  // Disk streaming and latency, as streamLatencyReport() gives them (#1455).
+  juce::String streamLatency() const;
+  // The report, the logs, the settings and the counters in one .zip.
+  void exportDiagnostics();
   void runChecks();
   // The checks, then the end of the log.
   juce::String reportWithLog();
 
   MasterpieceProcessor& proc_;
+  juce::AudioDeviceManager* devices_ = nullptr;
   juce::Label about_;
+  juce::Label live_;
+  juce::TextButton export_{TRANS("Export the diagnostics")};
+  std::unique_ptr<juce::FileChooser> chooser_;
   juce::TextButton open_{TRANS("Open the log folder")};
   juce::TextButton check_{TRANS("Run the checks")};
   juce::TextButton copy_{TRANS("Copy the report")};
@@ -856,6 +870,7 @@ private:
   juce::ScopedMessageBox sending_;
   juce::ToggleButton midi_{TRANS("Log every MIDI message and what became of it")};
   juce::ToggleButton releases_{TRANS("Log every key release: the release played, its length and start")};
+  std::vector<std::unique_ptr<juce::ToggleButton>> logTypes_;  // one per log type but MIDI (#1423)
   juce::ToggleButton updates_{TRANS("Check for updates daily")};
 };
 

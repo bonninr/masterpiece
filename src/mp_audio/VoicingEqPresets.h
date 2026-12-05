@@ -119,6 +119,18 @@ public:
     own_.push_back(p);
     return p.id;
   }
+  // A copy of any preset, the program's included, as a new one of the
+  // player's: "<name> copy", then "<name> copy 2" and on. Returns its id, or
+  // 0 when there is no such preset.
+  int duplicate(int id) {
+    const VoicingEqPreset* p = find(id);
+    if (p == nullptr) return 0;
+    const VoicingEqSettings eq = p->eq;
+    const std::string base = p->name + " copy";
+    std::string name = base;
+    for (int n = 2; findNamed(name) != nullptr; ++n) name = base + " " + std::to_string(n);
+    return add(name, eq);
+  }
   // The player's own only; the program's stay as they come.
   bool update(int id, const VoicingEqSettings& eq) {
     VoicingEqPreset* p = ownPreset(id);
