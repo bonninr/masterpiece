@@ -198,6 +198,14 @@ public:
   // The samples loaded that are held coded.
   size_t codedCount() const;
 
+  // A hook on every sample as it is read, before it is coded or kept: the
+  // codec benchmark (tools/codecbench) round-trips the counts through a
+  // lossy codec here, so the engine plays the degraded audio. It runs on the
+  // reading threads, several at a time, so it must be thread-safe. Unset
+  // (the default), nothing is called and nothing changes. Process-wide.
+  using SampleHook = void (*)(SampleBuffer& buffer, void* user);
+  static void setSampleHook(SampleHook hook, void* user);
+
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third. A note that is not loaded plays its nearest
   // loaded neighbour's samples, retuned to its own pitch, so the samples it

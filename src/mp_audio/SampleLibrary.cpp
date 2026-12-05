@@ -51,6 +51,16 @@ extern "C" __declspec(dllimport) size_t __stdcall HeapCompact(void* heap, unsign
 #endif
 
 namespace mp {
+
+namespace {
+std::atomic<SampleLibrary::SampleHook> gSampleHook{nullptr};
+std::atomic<void*> gSampleHookUser{nullptr};
+void runSampleHook(SampleBuffer& b) {
+  const auto hook = gSampleHook.load(std::memory_order_acquire);
+  if (hook != nullptr) hook(b, gSampleHookUser.load(std::memory_order_acquire));
+}
+}  // namespace
+
 namespace {
 
 // The thread that saves the sample cache while the organ plays runs only on
@@ -1481,6 +1491,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // A 16-bit file read at 24 bits is held at the 16 it has (#676), then
       // compressed, when asked: both here, on the reading thread.
       if (ok) narrowSampleBuffer(*buffer);
+      if (ok) runSampleHook(*buffer);
       if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
 
       // Against the memory ceiling, before it is kept: the sample that would
@@ -1642,6 +1653,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_);
           if (ok) narrowSampleBuffer(*buffer);
+          if (ok) runSampleHook(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
             std::lock_guard<std::mutex> lock(queueMutex);
@@ -2658,6 +2670,11 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   is.close();
   dropFromFileCache(path);
   return true;
+}
+
+void SampleLibrary::setSampleHook(SampleHook hook, void* user) {
+  gSampleHookUser.store(user, std::memory_order_release);
+  gSampleHook.store(hook, std::memory_order_release);
 }
 
 size_t SampleLibrary::codedCount() const {
