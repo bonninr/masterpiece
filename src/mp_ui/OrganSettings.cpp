@@ -713,6 +713,10 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
                             "and turns it on; Save for this organ or Save as default keeps it."));
   presets_.onChange = [this] {
     const int id = presets_.getSelectedId();
+    if (id >= kCorrectionId) {
+      chooseCorrection(id - kCorrectionId);
+      return;
+    }
     if (id <= 0 || id == proc_.currentVoicingEqPreset()) return;
     proc_.recallVoicingEqPreset(id);
     showValues();
@@ -720,6 +724,14 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     saveDefault_.setButtonText(TRANS("Save as default"));
     repaint(curveArea_);
   };
+  addAndMakeVisible(search_);
+  search_.setTextToShowWhenEmpty(TRANS("Search headphones"), juce::Colour(0xff7f8896));
+  search_.setTooltip(TRANS("Type part of a name, in any order (\"600 senn\"): the preset list then holds "
+                           "the headphones it finds, each with the correction that makes it sound neutral. "
+                           "Return opens the list."));
+  search_.setEnabled(!bundledEqCorrections().empty());
+  search_.onTextChange = [this] { fillPresets(); };
+  search_.onReturnKey = [this] { presets_.showPopup(); };
   addAndMakeVisible(savePreset_);
   savePreset_.setTooltip(TRANS("Keep the EQ as it is now as a preset of your own, for every organ"));
   savePreset_.onClick = [this] {
@@ -912,6 +924,31 @@ void VoicingEqPanel::apply() {
   repaint(curveArea_);
 }
 
+// "Headphones · Sennheiser · HD 600".
+juce::String VoicingEqPanel::correctionName(int index) const {
+  const auto& all = bundledEqCorrections().entries();
+  if (index < 0 || static_cast<size_t>(index) >= all.size()) return {};
+  const auto& c = all[static_cast<size_t>(index)];
+  const juce::String dot = juce::String::fromUTF8(" \xc2\xb7 ");
+  return (c.kind == EqCorrection::Speakers ? TRANS("Speakers") : TRANS("Headphones")) + dot +
+         juce::String::fromUTF8(c.brand.c_str()) + dot + juce::String::fromUTF8(c.model.c_str());
+}
+
+// A correction from the search: its filters as the EQ's bands and its preamp
+// as the gain, on at once, to adjust from there.
+void VoicingEqPanel::chooseCorrection(int index) {
+  const auto& all = bundledEqCorrections().entries();
+  if (index < 0 || static_cast<size_t>(index) >= all.size()) return;
+  proc_.setVoicingEq(all[static_cast<size_t>(index)].eq());
+  juce::Logger::writeToLog("voicing EQ: headphone correction " + correctionName(index));
+  correction_ = index;
+  correctionChanges_ = proc_.voicingEqChanges();
+  showValues();
+  save_.setButtonText(TRANS("Save for this organ"));
+  saveDefault_.setButtonText(TRANS("Save as default"));
+  repaint(curveArea_);
+}
+
 // The list, with the preset the EQ is now chosen; "Edited" when the sliders
 // have moved away from every preset. Update, Rename and Delete act on the
 // player's preset last chosen.
@@ -925,9 +962,27 @@ void VoicingEqPanel::fillPresets() {
     presets_.addSectionHeading(TRANS("Your presets"));
     for (const auto& p : bank.own()) presets_.addItem(voicingEqPresetName(p), p.id);
   }
+  // The headphones the search finds, after the presets.
+  const auto& corrections = bundledEqCorrections();
+  const auto query = search_.getText().trim();
+  if (!corrections.empty() && query.isNotEmpty()) {
+    size_t total = 0;
+    const auto found = corrections.search(query.toStdString(), kShownCorrections, &total,
+                                          TRANS("Headphones").toStdString(), TRANS("Speakers").toStdString());
+    presets_.addSeparator();
+    presets_.addSectionHeading(TRANS("Headphone corrections"));
+    for (const int i : found) presets_.addItem(correctionName(i), kCorrectionId + i);
+    if (found.empty())
+      presets_.addItem(TRANS("No headphones match %1").replace("%1", query), -1, false);
+    else if (total > found.size())
+      presets_.addItem(TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())), -1,
+                       false);
+  }
   const int now = proc_.currentVoicingEqPreset();
   if (now != 0)
     presets_.setSelectedId(now, juce::dontSendNotification);
+  else if (correction_ >= 0 && proc_.voicingEqChanges() == correctionChanges_)
+    presets_.setText(correctionName(correction_), juce::dontSendNotification);
   else
     presets_.setText(proc_.voicingEq().on ? TRANS("Edited") : TRANS("Off"), juce::dontSendNotification);
 
@@ -1035,6 +1090,7 @@ void VoicingEqPanel::resized() {
   duplicatePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
   updatePreset_.setBounds(row.removeFromRight(80).reduced(2, 0));
   savePreset_.setBounds(row.removeFromRight(130).reduced(2, 0));
+  search_.setBounds(row.removeFromLeft(juce::jmin(180, row.getWidth() / 2)).reduced(2, 0));
   presets_.setBounds(row.reduced(2, 0));
   curveArea_ = r.removeFromTop(130).reduced(0, 4);
   r.removeFromTop(6);
