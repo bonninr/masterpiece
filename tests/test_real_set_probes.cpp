@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <set>
 #include <string>
 #include <unordered_set>
@@ -243,7 +244,7 @@ public:
     const char* path = probeDefinition();
     if (path == nullptr) return;
     struct Result {
-      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0;
+      double loadSeconds = 0, renderSeconds = 0, firstSeconds = 0, cpuSeconds = 0;
       int64_t bytes = 0;
       std::vector<float> out;
     };
@@ -263,6 +264,12 @@ public:
       if (!coded) r.proc.setSampleStorage(plainStorage);
       r.proc.setCodeSamples(coded);
       r.proc.setCodeLevel(level);
+      // Disk streaming, on request: release tails and every sample past a
+      // fifth of a second read from disk while they play.
+      if (std::getenv("MP_PROBE_STREAM") != nullptr) {
+        r.proc.setStreamReleases(true);
+        r.proc.setStreamHeadFrames(9600);
+      }
       const auto t0 = std::chrono::steady_clock::now();
       if (!r.load(path)) return false;
       res.loadSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
@@ -285,6 +292,9 @@ public:
       res.renderSeconds = 1e9;
       for (int pass = 0; pass < 3; ++pass) {
         double seconds = 0;
+        // Processor time across every thread of the program: the render
+        // thread, its workers and the streamer.
+        double cpu = 0;
         for (int b = 0; b < 2400; ++b) {
           juce::MidiBuffer events;
           if (b % 250 == 0 && b <= 2000) {
@@ -295,7 +305,9 @@ public:
               for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n + kShift[k], 0.8f), 0);
           }
           const auto s0 = std::chrono::steady_clock::now();
+          const std::clock_t c0 = std::clock();
           r.block(events);
+          cpu += static_cast<double>(std::clock() - c0) / CLOCKS_PER_SEC;
           seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - s0).count();
           if (pass == 0)
             for (int c = 0; c < 2; ++c) {
@@ -305,6 +317,7 @@ public:
         }
         if (pass == 0) res.firstSeconds = seconds;
         res.renderSeconds = std::min(res.renderSeconds, seconds);
+        res.cpuSeconds = pass == 0 ? cpu : std::min(res.cpuSeconds, cpu);
         const auto& cache = r.proc.voiceEngine().blockCache();
         if (coded)
           std::printf("    pass %d: %.3f s, cache %zu MB: %llu hits, %llu decoded, %llu decoded again;"
@@ -313,6 +326,8 @@ public:
                       static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()),
                       static_cast<unsigned long long>(r.proc.voiceEngine().blocksDecoded()));
       }
+      std::printf("    cpu: %.3f s in the fastest pass, every thread; %lld stream underruns\n", res.cpuSeconds,
+                  static_cast<long long>(r.proc.streamUnderruns()));
       return true;
     };
     Result plain;
@@ -320,6 +335,13 @@ public:
     std::printf("  plain: %.0f MB, load %.1f s, render %.3f s first, %.3f s fastest, %zu samples\n",
                 static_cast<double>(plain.bytes) / 1e6, plain.loadSeconds, plain.firstSeconds, plain.renderSeconds,
                 plain.out.size());
+    // The plain render to a file, raw floats, for a bit-for-bit check of an
+    // engine change against the build before it.
+    if (const char* dump = std::getenv("MP_PROBE_DUMP"); dump != nullptr && *dump != 0)
+      if (std::FILE* f = std::fopen(dump, "wb")) {
+        std::fwrite(plain.out.data(), sizeof(float), plain.out.size(), f);
+        std::fclose(f);
+      }
     // Plain at other widths: 16 bits reads two bytes a sample, floats four.
     // How the cost follows the width says how much of it is memory.
     if (std::getenv("MP_PROBE_STORAGES") != nullptr) {
@@ -531,6 +553,157 @@ static RealSetBlowerProbe g_realSetBlower;
 
 // Every Tuba a player draws sounds from some keyboard, its blower running
 // (#1240: Alessandria's lit on every division and sounded on none, twice now).
+// A stop drawn on two panels (GrandOrgue's console and a jamb): the second
+// drawing is a mirror switch wired both ways (#570). A click on either, as
+// the console makes it, draws the stop and both knobs, and stays (#1438:
+// Alessandria's GrandOrgue console knobs lit without sound, its jamb's knobs
+// flashed on and off).
+class RealSetMirrorStopsProbe final : public mp::test::Test {
+public:
+  RealSetMirrorStopsProbe() : Test("probe.real-set.mirror-stops", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    // The switches a stop is drawn by.
+    std::unordered_set<mp::Id> stopSwitches;
+    for (const auto& [sid, stop] : m.stops)
+      if (stop.controllingSwitchId != 0) stopSwitches.insert(stop.controllingSwitchId);
+    const std::string tag = "__mirror of ";
+    int checked = 0, failed = 0, mirrors = 0, locked = 0;
+    auto click = [&](mp::Id id) {
+      if (const auto* why = r.proc.unavailableFor(id); why != nullptr && why->noPipes && !r.proc.shownSwitchEngaged(id))
+        return false;
+      r.proc.setSwitchEngaged(id, !r.proc.shownSwitchEngaged(id));
+      r.blocks(8);
+      return true;
+    };
+    for (const auto& [mid, sw] : m.switches) {
+      if (sw.name.rfind(tag, 0) != 0) continue;
+      const mp::Id orig = std::atoll(sw.name.c_str() + tag.size());
+      ++mirrors;
+      // Every latching switch drawn twice: a stop's knob, a coupler's, a
+      // tremulant's. Pistons spring back and are not compared.
+      if (m.switches.count(orig) == 0 || !m.switches.at(orig).latching || !sw.latching) continue;
+      // A stop the set has no pipes for refuses the click on every drawing
+      // by design (#53); the stop list's probe skips it too.
+      if (const auto* why = r.proc.unavailableFor(orig); why != nullptr && why->noPipes) {
+        ++locked;
+        continue;
+      }
+      ++checked;
+      const auto name = m.switches.count(orig) ? m.switches.at(orig).name : std::to_string(orig);
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      std::string bad;
+      if (!click(mid)) bad += " the mirror's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the mirror leaves the stop " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!click(orig)) bad += " the stop's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the stop leaves it " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!bad.empty()) {
+        ++failed;
+        if (failed <= 12) std::printf("    %s (%lld, mirror %lld):%s\n", name.c_str(), static_cast<long long>(orig),
+                                      static_cast<long long>(mid), bad.c_str());
+      }
+    }
+    std::printf("  mirror-stops: %d mirrors, %d latching checked, %d locked, %d wrong, %zu stops\n", mirrors, checked,
+                locked, failed, stopSwitches.size());
+    MP_CHECK(failed == 0, std::to_string(failed) + " of " + std::to_string(checked) + " mirrored stops do not follow a click");
+  }
+};
+static RealSetMirrorStopsProbe g_realSetMirrorStops;
+
+// The stop list's click (#1438: on Alessandria a stop clicked in the list
+// flashed on and off, and only a second click drew it; stops lit at load
+// sounded nothing). Each playable stop, clicked as the list clicks it, is
+// drawn and stays drawn; a stop shown drawn at load is drawn.
+class RealSetStopListClicksProbe final : public mp::test::Test {
+public:
+  RealSetStopListClicksProbe() : Test("probe.real-set.stop-list-clicks", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto list = r.proc.stopList();
+    int litAtLoad = 0, litSilent = 0;
+    for (const auto& e : list) {
+      const auto it = m.stops.find(e.stopId);
+      const mp::Id sw = it != m.stops.end() ? it->second.controllingSwitchId : 0;
+      const bool shownSw = sw != 0 && r.proc.shownSwitchEngaged(sw);
+      if (r.proc.shownStopEngaged(e.stopId) || shownSw) ++litAtLoad;
+      if (shownSw != r.proc.stopEngaged(e.stopId)) {
+        if (++litSilent <= 8)
+          std::printf("    at load %s: switch %s, stop %s\n", e.name.c_str(), shownSw ? "on" : "off",
+                      r.proc.stopEngaged(e.stopId) ? "drawn" : "not drawn");
+      }
+    }
+    int checked = 0, flashed = 0, locked = 0;
+    for (const auto& e : list) {
+      if (e.control) continue;
+      if (!e.playable || r.proc.stopLocked(e.stopId)) {
+        ++locked;
+        continue;
+      }
+      ++checked;
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+      r.proc.setStopEngaged(e.stopId, true);
+      r.blocks(8);
+      const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
+      bool second = false;
+      if ((!drawn || !shown) && flashed < 4) {
+        // Which switches the click moved, and where they stand now.
+        const auto st = m.stops.find(e.stopId);
+        const mp::Id ctl = st != m.stops.end() ? st->second.controllingSwitchId : 0;
+        const mp::Id ps = ctl != 0 ? r.proc.playerSwitchFor(ctl) : 0;
+        const mp::Id knob = r.proc.stopKnobFor(e.stopId);
+        auto nm = [&](mp::Id id) {
+          const auto it = m.switches.find(id);
+          return it == m.switches.end() ? std::string("-")
+                                         : it->second.name + (it->second.latching ? " latching" : " momentary");
+        };
+        std::printf("      switch %lld (%s) %s; player %lld (%s) %s; knob %lld (%s) %s\n", (long long)ctl,
+                    nm(ctl).c_str(), r.proc.switchEngaged(ctl) ? "on" : "off", (long long)ps, nm(ps).c_str(),
+                    r.proc.switchEngaged(ps) ? "on" : "off", (long long)knob, nm(knob).c_str(),
+                    r.proc.switchEngaged(knob) ? "on" : "off");
+        for (const auto& l : m.switchLinkages)
+          if (l.sourceSwitchId == ctl || l.destSwitchId == ctl || l.sourceSwitchId == ps || l.destSwitchId == ps)
+            std::printf("        link %lld -> %lld (%d/%d, cond %lld) %s -> %s\n", (long long)l.sourceSwitchId,
+                        (long long)l.destSwitchId, l.engageAction, l.disengageAction, (long long)l.conditionSwitchId,
+                        nm(l.sourceSwitchId).c_str(), nm(l.destSwitchId).c_str());
+      }
+      if (!drawn || !shown) {
+        r.proc.setStopEngaged(e.stopId, true);
+        r.blocks(8);
+        second = r.proc.stopEngaged(e.stopId);
+        if (++flashed <= 12)
+          std::printf("    %s (%lld): one click leaves it %s, shown %s; a second click %s\n", e.name.c_str(),
+                      static_cast<long long>(e.stopId), drawn ? "drawn" : "not drawn", shown ? "on" : "off",
+                      second ? "draws it" : "does not either");
+      }
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+    }
+    std::printf("  stop-list-clicks: %zu stops, %d lit at load, %d lit but not drawn, %d checked, %d locked, %d wrong\n",
+                list.size(), litAtLoad, litSilent, checked, locked, flashed);
+    MP_CHECK(litSilent == 0, std::to_string(litSilent) + " stops show drawn at load and are not");
+    MP_CHECK(flashed == 0, std::to_string(flashed) + " of " + std::to_string(checked) + " stops do not stay drawn on a click");
+  }
+};
+static RealSetStopListClicksProbe g_realSetStopListClicks;
+
 class RealSetTubaProbe final : public mp::test::Test {
 public:
   RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}

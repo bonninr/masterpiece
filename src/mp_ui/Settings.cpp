@@ -741,6 +741,20 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                "once, release tails first, so the sound does not break up. The limit goes back up "
                                "as the computer catches up. The status bar shows it while it is lowered."));
   autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
+
+  addAndMakeVisible(organModelLabel_);
+  styleLabel(organModelLabel_, TRANS("Organ model"));
+  addAndMakeVisible(organModel_);
+  organModel_.addItem(TRANS("Classic (default)"), 2);
+  organModel_.addItem(TRANS("Event-driven (experimental)"), 1);
+  organModel_.setSelectedId(proc_.useEventNetwork() ? 1 : 2, juce::dontSendNotification);
+  organModel_.setTooltip(TRANS("How the program follows the organ's wiring: stops, couplers, pistons, swells "
+                               "and switches. Classic is the model of earlier versions. Event-driven is a new "
+                               "and much cleaner model, still experimental: testers, please choose it, play "
+                               "organs with complex couplers, combinations, pistons and crescendos, and report "
+                               "any control that does not work as it should. Takes effect when an organ is next "
+                               "loaded."));
+  organModel_.onChange = [this] { proc_.setUseEventNetwork(organModel_.getSelectedId() == 1); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -1350,7 +1364,8 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
+                         &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1500,6 +1515,8 @@ void EnginePanel::resized() {
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
+  if (memLimit_.isVisible()) r.removeFromTop(4);
+  pair(organModelLabel_, organModel_, 300);
 
   // General: the display mode, start, folders and the cache, for every organ.
   pair(displayModeLabel_, displayMode_, 300);
@@ -7014,6 +7031,14 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto pressures = [&wind](mp::Id id) { return std::make_pair(wind.nominalFor(id), wind.pressureFor(id)); };
     out.addLines(juce::String::fromUTF8(mp::windAndTremulantReport(p.organModel(), pressures).c_str()).trimEnd());
   }
+  // Every log type, on or off, with its figures now (#1423).
+  out.add({});
+  using T = MasterpieceProcessor::LogType;
+  for (int i = 0; i < static_cast<int>(T::Count); ++i) {
+    const auto t = static_cast<T>(i);
+    out.add(juce::String("Log ") + MasterpieceProcessor::logTypeName(t) + ": " + (p.logType(t) ? "on" : "off") +
+            "; " + p.logTypeLine(t));
+  }
   return out.joinIntoString("\n");
 }
 
@@ -7028,7 +7053,13 @@ juce::String LogPanel::reportWithLog() {
   return report_.getText() + "\n\n---- the end of the log ----\n" + lines.joinIntoString("\n");
 }
 
-LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
+LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) : proc_(p), devices_(devices) {
+  live_.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
+  live_.setJustificationType(juce::Justification::topLeft);
+  addAndMakeVisible(live_);
+  export_.setTooltip(TRANS("A .zip with the report, the logs, the settings and these counters, to attach to a bug report"));
+  export_.onClick = [this] { exportDiagnostics(); };
+  addAndMakeVisible(export_);
   const juce::File file = logFile();
   check_.setTooltip(TRANS("The folders Masterpiece writes to, the audio, the organ and its files"));
   check_.onClick = [this] { runChecks(); };
@@ -7074,6 +7105,21 @@ LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
   midi_.setTooltip(TRANS("For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed."));
   midi_.onClick = [this] { proc_.setMidiLogging(midi_.getToggleState()); };
   addAndMakeVisible(midi_);
+  using T = MasterpieceProcessor::LogType;
+  const std::pair<T, juce::String> types[] = {
+      {T::AudioBlocks, TRANS("Log audio blocks: late ones and the slowest, once a second")},
+      {T::RenderThreads, TRANS("Log render threads, once a second")},
+      {T::Voices, TRANS("Log voices: sounding, the most at once, the pool, once a second")},
+      {T::Compression, TRANS("Log compression, once a second")},
+      {T::DiskStreaming, TRANS("Log disk streaming: reads and underruns, once a second")},
+      {T::Memory, TRANS("Log memory: the samples resident, once a second")}};
+  for (const auto& [type, text] : types) {
+    auto& b = logTypes_.emplace_back(std::make_unique<juce::ToggleButton>(text));
+    b->setToggleState(proc_.logType(type), juce::dontSendNotification);
+    b->setTooltip(TRANS("Off by default. Until Masterpiece is closed; in Copy the report too."));
+    b->onClick = [this, type = type, btn = b.get()] { proc_.setLogType(type, btn->getToggleState()); };
+    addAndMakeVisible(*b);
+  }
   releases_.setToggleState(proc_.releaseLogging(), juce::dontSendNotification);
   releases_.setTooltip(TRANS("For a click, a noise or a note that goes on sounding when keys are let go. "
                              "Until Masterpiece is closed."));
@@ -7096,13 +7142,63 @@ void LogPanel::resized() {
   buttons.removeFromLeft(8);
   copy_.setBounds(buttons.removeFromLeft(140).reduced(0, 1));
   buttons.removeFromLeft(8);
+  export_.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+  buttons.removeFromLeft(8);
   if (send_.isVisible()) send_.setBounds(buttons.removeFromLeft(220).reduced(0, 1));
   r.removeFromTop(12);
   midi_.setBounds(r.removeFromTop(28));
+  for (auto& b : logTypes_) b->setBounds(r.removeFromTop(28));
   releases_.setBounds(r.removeFromTop(28));
   updates_.setBounds(r.removeFromTop(28));
   r.removeFromTop(8);
+  live_.setBounds(r.removeFromTop(13 * 16));
+  r.removeFromTop(8);
   report_.setBounds(r);
+}
+
+juce::String LogPanel::streamLatency() const {
+  int output = -1;
+  if (devices_ != nullptr)
+    if (auto* dev = devices_->getCurrentAudioDevice()) output = juce::jmax(0, dev->getOutputLatencyInSamples());
+  return proc_.streamLatencyReport(output).joinIntoString("\n");
+}
+
+void LogPanel::timerCallback() { live_.setText(streamLatency(), juce::dontSendNotification); }
+
+void LogPanel::visibilityChanged() {
+  if (isShowing()) {
+    timerCallback();
+    startTimer(500);
+  } else {
+    stopTimer();
+  }
+}
+
+void LogPanel::exportDiagnostics() {
+  const auto name = "masterpiece-diagnostics-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d-%H%M") + ".zip";
+  chooser_ = std::make_unique<juce::FileChooser>(
+      TRANS("Export the diagnostics"),
+      juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(name), "*.zip");
+  chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                            juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc) {
+                          const auto zip = fc.getResult();
+                          if (zip == juce::File()) return;
+                          // Only Masterpiece's own files: the logs, and the
+                          // settings at the top of its folder.
+                          juce::Array<juce::File> files;
+                          const auto log = logFile();
+                          files.add(log, log.getSiblingFile("masterpiece.previous.log"));
+                          for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
+                            files.add(f);
+                          const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
+                          if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
+                            zip.revealToUser();
+                          else
+                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                   TRANS("Export the diagnostics"),
+                                                                   TRANS("The file could not be written."));
+                        });
 }
 
 RemotePanel::RemotePanel(MasterpieceProcessor& p) : proc_(p) {
@@ -7553,7 +7649,7 @@ void TabHelpButton::place() {
 SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
                                juce::AudioDeviceManager* devices)
     : performance_(p, EnginePanel::Part::Performance), general_(p, EnginePanel::Part::General),
-      language_(p), display_(p), log_(p) {
+      language_(p), display_(p), log_(p, devices) {
   const auto bg = juce::Colour(0xff1b1e24);
   addAndMakeVisible(tabs_);
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);

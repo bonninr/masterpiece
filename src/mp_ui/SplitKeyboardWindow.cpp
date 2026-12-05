@@ -275,6 +275,12 @@ public:
     delete_.onClick = [this] {
       if (host_.preset() >= split::kFactoryPresets) host_.deletePreset(host_.preset());
     };
+    addAndMakeVisible(duplicate_);
+    duplicate_.setButtonText(TRANS("Duplicate"));
+    duplicate_.setTooltip(TRANS("A copy of the preset chosen, in the first free slot of your own"));
+    duplicate_.onClick = [this] {
+      if (host_.preset() >= 0) host_.duplicatePreset(host_.preset());
+    };
 
     addAndMakeVisible(keys_);
     keys_.onSplitMoved = [this](int i, int note) {
@@ -522,6 +528,7 @@ public:
       saveAs_.setBounds(x.removeFromLeft(100));
       x.removeFromLeft(6);
       delete_.setBounds(x.removeFromLeft(80));
+      duplicate_.setBounds(x.removeFromLeft(90));
     }
     r.removeFromTop(6);
     keys_.setBounds(row(110));
@@ -713,6 +720,7 @@ private:
                   host_.preset() == i ? juce::Colour(0xff4a90d9) : juce::Colour(0xff2a2d33));
     }
     delete_.setEnabled(host_.preset() >= split::kFactoryPresets);
+    duplicate_.setEnabled(host_.preset() >= 0);
 
     for (int c = 0; c < split::kControlCount; ++c) {
       const auto ci = static_cast<size_t>(c);
@@ -822,7 +830,7 @@ private:
   juce::ComboBox source_;
   juce::Label presetsHeading_;
   std::array<juce::TextButton, split::kPresetCount> presets_;
-  juce::TextButton saveAs_, delete_;
+  juce::TextButton saveAs_, delete_, duplicate_;
   KeysView keys_;
   juce::Label layoutHeading_, splitCountLabel_, transposeLabel_;
   juce::ComboBox splitCount_;

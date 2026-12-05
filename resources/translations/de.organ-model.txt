@@ -1,0 +1,4 @@
+"Organ model" = "Orgelmodell"
+"Classic (default)" = "Klassisch (Standard)"
+"Event-driven (experimental)" = "Ereignisgesteuert (experimentell)"
+"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Classic is the model of earlier versions. Event-driven is a new and much cleaner model, still experimental: testers, please choose it, play organs with complex couplers, combinations, pistons and crescendos, and report any control that does not work as it should. Takes effect when an organ is next loaded." = "Wie das Programm der Verdrahtung der Orgel folgt: Register, Koppeln, Pistons, Schweller und Schalter. Klassisch ist das Modell früherer Versionen. Ereignisgesteuert ist ein neues, viel saubereres Modell, noch experimentell: Tester, bitte wählt es, spielt Orgeln mit komplexen Koppeln, Kombinationen, Pistons und Crescendos und meldet jedes Bedienelement, das nicht richtig funktioniert. Wirkt beim nächsten Laden einer Orgel."
