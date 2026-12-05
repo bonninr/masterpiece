@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "PerformanceCheck.h"
+
+#include <algorithm>
+
+namespace mp {
+
+std::string describeSetup(const PerfSetup& s) {
+  std::string out;
+  const auto add = [&out](const char* what, bool on) {
+    if (!out.empty()) out += ", ";
+    out += what;
+    out += on ? " on" : " off";
+  };
+  add("faster engine", s.faster);
+  add("real-time threads", s.realtime);
+  add("every processor", s.everyProcessor);
+  add("bypass all effects", s.bypassEffects);
+  return out;
+}
+
+const char* PerformanceCheck::optionName(Option o) {
+  switch (o) {
+    case Option::None: return "Your settings";
+    case Option::Faster: return "Faster engine";
+    case Option::Realtime: return "Real-time render threads";
+    case Option::EveryProcessor: return "Every logical processor";
+    case Option::BypassEffects: return "Bypass all effects";
+    case Option::Best: return "Best combination";
+  }
+  return "";
+}
+
+namespace {
+
+PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
+  using O = PerformanceCheck::Option;
+  if (o == O::Faster) s.faster = !s.faster;
+  if (o == O::Realtime) s.realtime = !s.realtime;
+  if (o == O::EveryProcessor) s.everyProcessor = !s.everyProcessor;
+  if (o == O::BypassEffects) s.bypassEffects = !s.bypassEffects;
+  return s;
+}
+
+bool better(int voices, int than) {
+  return static_cast<int64_t>(voices) * 100 > static_cast<int64_t>(than) * (100 + PerformanceCheck::kGainPercent);
+}
+
+}  // namespace
+
+PerformanceCheck::~PerformanceCheck() { cancel(); }
+
+int PerformanceCheck::nextChord(int keys, int top) { return std::min(top, keys + std::max(1, keys / 3)); }
+
+void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available) {
+  if (running()) return;
+  runs_.clear();
+  cancelled_ = false;
+  bestPlanned_ = false;
+  plan_.clear();
+  plan_.push_back(Option::None);
+  for (const Option o : available)
+    if (o != Option::None && o != Option::Best) plan_.push_back(o);
+  player_ = rig_.save();
+  combined_ = player_;
+  rig_.fullOrgan();
+  startedMs_ = nowMs;
+  beginRun(nowMs);
+}
+
+void PerformanceCheck::beginRun(int64_t nowMs) {
+  const Option o = plan_.front();
+  plan_.erase(plan_.begin());
+  run_ = Run{};
+  run_.option = o;
+  run_.setup = o == Option::Best ? combined_ : flipped(player_, o);
+  keys_ = 0;
+  rig_.hold(0);
+  rig_.apply(run_.setup);
+  phase_ = Phase::Settle;
+  phaseMs_ = nowMs;
+}
+
+bool PerformanceCheck::tick(int64_t nowMs) {
+  if (!running()) return false;
+  if (nowMs - startedMs_ > t_.maxMs) {
+    cancelled_ = true;
+    finish();
+    return false;
+  }
+  if (phase_ == Phase::Settle) {
+    // The tails of the run before die away first: a chord struck over them
+    // would be measured with their voices.
+    const int64_t waited = nowMs - phaseMs_;
+    if (waited < t_.settleMs || (rig_.voices() > 0 && waited < 10 * static_cast<int64_t>(t_.settleMs)))
+      return true;
+    phase_ = Phase::Level;
+    phaseMs_ = nowMs;
+    lateAt_ = rig_.lateBlocks();
+    keys_ = std::min(1, rig_.keyCount());
+    levelVoices_ = 0;
+    if (keys_ == 0) {
+      endRun(nowMs);
+      return running();
+    }
+    rig_.hold(keys_);
+    struck_ = true;
+    strikeMs_ = nowMs;
+    return true;
+  }
+  // A level: the chord held, let go, struck again.
+  if (rig_.lateBlocks() > lateAt_) {
+    // Late: everything up at once, before the next block is late too.
+    rig_.hold(0);
+    run_.late = true;
+    endRun(nowMs);
+    return running();
+  }
+  levelVoices_ = std::max(levelVoices_, rig_.voices());
+  if (struck_ && nowMs - strikeMs_ >= t_.strikeMs) {
+    rig_.hold(0);
+    struck_ = false;
+  } else if (!struck_) {
+    rig_.hold(keys_);
+    struck_ = true;
+    strikeMs_ = nowMs;
+  }
+  if (nowMs - phaseMs_ >= t_.levelMs) {
+    // The whole level in time.
+    run_.voices = std::max(run_.voices, levelVoices_);
+    run_.keys = keys_;
+    const int limit = rig_.voiceLimit();
+    if (keys_ >= rig_.keyCount() || (limit > 0 && levelVoices_ >= limit)) {
+      rig_.hold(0);
+      run_.reachedTop = true;
+      endRun(nowMs);
+      return running();
+    }
+    keys_ = nextChord(keys_, rig_.keyCount());
+    phaseMs_ = nowMs;
+    levelVoices_ = 0;
+    rig_.hold(keys_);
+    struck_ = true;
+    strikeMs_ = nowMs;
+  }
+  return true;
+}
+
+void PerformanceCheck::endRun(int64_t nowMs) {
+  runs_.push_back(run_);
+  if (plan_.empty() && !bestPlanned_) {
+    // The options that helped, together.
+    bestPlanned_ = true;
+    const int base = runs_.front().voices;
+    int helped = 0;
+    PerfSetup s = player_;
+    for (const auto& r : runs_)
+      if (r.option != Option::None && better(r.voices, base)) {
+        s = flipped(s, r.option);
+        ++helped;
+      }
+    combined_ = s;
+    if (helped >= 2) plan_.push_back(Option::Best);
+  }
+  if (plan_.empty()) {
+    finish();
+    return;
+  }
+  beginRun(nowMs);
+}
+
+void PerformanceCheck::finish() {
+  rig_.hold(0);
+  rig_.restore();
+  phase_ = Phase::Done;
+}
+
+void PerformanceCheck::cancel() {
+  if (!running()) return;
+  cancelled_ = true;
+  finish();
+}
+
+const PerformanceCheck::Run* PerformanceCheck::best() const {
+  if (runs_.empty()) return nullptr;
+  const Run* top = &runs_.front();
+  for (const auto& r : runs_)
+    if (r.voices > top->voices) top = &r;
+  // The player's own unless another did clearly better.
+  if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
+  return top;
+}
+
+}  // namespace mp
