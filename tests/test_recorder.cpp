@@ -615,6 +615,85 @@ public:
 };
 static AudioRecordDatedTest g_audioRecordDated;
 
+// A MIDI file written by another organ program (#1360): every event of it,
+// the stop changes among them, plays through the path live MIDI takes, so the
+// organ's own mapping draws the stop. One unnamed track, as such a program
+// writes it; the stop change as a note on its own channel, a controller, an
+// NRPN, a program change and a system exclusive message in turn.
+class MidiFileStopEventsTest final : public mp::test::Test {
+public:
+  MidiFileStopEventsTest() : Test("functional.audio.midi-file-stop-events", Category::Functional) {}
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(juce::File(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml"), 0, true).ok,
+             "the organ loads");
+    proc.clearChannelAssignments();
+    const juce::uint8 sysex[] = {0x7d, 0x10, 0x01, 0x05, 0x7f};
+    using K = mp::MidiSourceKind;
+    struct Case {
+      const char* name;
+      K kind;
+      int channel;
+      int number;
+      std::vector<juce::MidiMessage> events;
+    };
+    const std::vector<Case> cases = {
+        {"a note on channel 16", K::Note, 16, 36, {juce::MidiMessage::noteOn(16, 36, 100.0f)}},
+        {"a controller", K::ControlChange, 16, 30, {juce::MidiMessage::controllerEvent(16, 30, 127)}},
+        {"an NRPN", K::Nrpn, 16, 5 << 7 | 9,
+         {juce::MidiMessage::controllerEvent(16, 99, 5), juce::MidiMessage::controllerEvent(16, 98, 9),
+          juce::MidiMessage::controllerEvent(16, 6, 127)}},
+        {"a program change", K::ProgramChange, 16, 4, {juce::MidiMessage::programChange(16, 4)}},
+        {"a system exclusive message", K::SysEx, 0, mp::sysExId(sysex, 5),
+         {juce::MidiMessage::createSysExMessage(sysex, 5)}},
+    };
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-midi-file-stops");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    for (const auto& c : cases) {
+      proc.midiMap().removeBindings([](const mp::MidiBinding&) { return true; });
+      mp::MidiBinding stop;
+      stop.source.kind = c.kind;
+      stop.source.channel = c.channel;
+      stop.source.number = c.number;
+      stop.targetKind = mp::MidiTargetKind::Switch;
+      stop.targetId = 1101;
+      stop.trigger = mp::MidiTrigger::EngageOnly;
+      proc.midiMap().setBindingsFor(mp::MidiTargetKind::Switch, 1101, {stop});
+      proc.setSwitchEngaged(1101, false);
+      for (int i = 0; i < 4; ++i) render(proc);
+      MP_CHECK(!proc.switchEngaged(1101), std::string("the stop starts off: ") + c.name);
+
+      // Format 1, 480 ticks a quarter at 120 bpm: the stop change at 0.1 s,
+      // a note after it.
+      juce::MidiFile mf;
+      mf.setTicksPerQuarterNote(480);
+      juce::MidiMessageSequence track;
+      for (const auto& e : c.events) {
+        juce::MidiMessage m = e;
+        m.setTimeStamp(96.0);
+        track.addEvent(m);
+      }
+      track.addEvent(juce::MidiMessage::noteOn(1, 60, 100.0f), 192.0);
+      track.addEvent(juce::MidiMessage::noteOff(1, 60), 384.0);
+      track.updateMatchedPairs();
+      mf.addTrack(track);
+      const juce::File f = dir.getChildFile(juce::String(c.name).replaceCharacter(' ', '-') + ".mid");
+      {
+        std::unique_ptr<juce::FileOutputStream> out(f.createOutputStream());
+        MP_CHECK(out != nullptr && mf.writeTo(*out), "the file is written");
+      }
+      MP_CHECK(proc.loadTake(f), std::string("the file loads: ") + c.name);
+      proc.recorder().startPlayback();
+      for (int i = 0; i < 120; ++i) render(proc);
+      MP_CHECK(proc.switchEngaged(1101), std::string("the file draws the stop through the mapping: ") + c.name);
+    }
+    dir.deleteRecursively();
+  }
+};
+static MidiFileStopEventsTest g_midiFileStopEvents;
+
 }  // namespace
 
 #endif  // MP_TEST_HAS_AUDIO
