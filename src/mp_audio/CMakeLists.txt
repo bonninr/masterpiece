@@ -12,6 +12,7 @@ add_library(mp_audio STATIC
   SampleLibrary.h SampleLibrary.cpp
   RealtimeThread.h RealtimeThread.cpp
   WavPackFormat.h WavPackFormat.cpp
+  InstallStorage.h InstallStorage.cpp
   Metronome.h Metronome.cpp
   OutputLimiter.h OutputLimiter.cpp
   OutputCompressor.h OutputCompressor.cpp
