@@ -11356,7 +11356,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   std::unordered_map<Id, std::vector<Id>> feeders;
   // The switches a linkage waits on, for the second look below.
   std::unordered_map<Id, std::vector<Id>> conditions;
-  for (const auto& l : model_.switchLinkages) {
+  const std::vector<SwitchLinkage> readLinks = readableSwitchLinkages(model_.switchLinkages);
+  for (const auto& l : readLinks) {
     if (l.sourceSwitchId != l.destSwitchId && l.sourceWhenEngaged)
       feeders[l.destSwitchId].push_back(l.sourceSwitchId);
     if (l.conditionSwitchId != 0 && l.conditionSwitchId != l.destSwitchId && l.conditionWhenEngaged)
@@ -11376,6 +11377,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (stop.controllingSwitchId != 0) ++controlsOf[stop.controllingSwitchId];
   std::unordered_map<Id, int> stopsFed;
   std::set<std::pair<Id, Id>> wired;
+  // The wiring as it is, not as an And reads: Alessandria draws each stop
+  // twice, an And of its drawstop, the Blower and one of two tremulant
+  // switches, so read as the drawstop into both gates the drawstop passed for
+  // an aid, and Principale 16' and Gamba 8' lost their knob (#1438).
   for (const auto& l : model_.switchLinkages)
     if (l.sourceSwitchId != l.destSwitchId && controlsOf.count(l.destSwitchId) != 0 &&
         wired.emplace(l.sourceSwitchId, l.destSwitchId).second)
@@ -11574,7 +11579,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   stopSources_.clear();
   {
     std::unordered_map<Id, bool> onlyOnCondition;
-    for (const auto& l : model_.switchLinkages) {
+    for (const auto& l : readLinks) {
       if (l.sourceSwitchId == l.destSwitchId) continue;
       const auto [it, added] = onlyOnCondition.emplace(l.destSwitchId, l.conditionSwitchId != 0);
       if (!added && l.conditionSwitchId == 0) it->second = false;
@@ -11589,12 +11594,28 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       if (std::find(sources.begin(), sources.end(), switchId) == sources.end())
         sources.push_back(switchId);
     };
+    // One stop recorded once per state of a switch: Alessandria's Principale
+    // 16' is two stops of that name, one gated on its drawstop and Tremulant
+    // 2, one on its drawstop and Not Tremulant 2. The drawstop, named as the
+    // stop, draws the stop whichever take speaks; read as the condition's, a
+    // click on the first with the tremulant off flashed and drew nothing
+    // (#1438). A drawstop of another name leaves each take to its own gate,
+    // as the player's crescendo keeps them apart (#1294).
+    std::map<std::pair<Id, std::string>, std::set<Id>> takes;
+    for (const auto& [stopId, stop] : model_.stops)
+      if (const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
+          gate != onlyOnCondition.end() && gate->second)
+        takes[{playerSwitchFor(stop.controllingSwitchId), stop.name}].insert(stop.controllingSwitchId);
     for (const auto& [stopId, stop] : model_.stops) {
       if (stop.controllingSwitchId == 0) continue;
       standsFor(stop.controllingSwitchId, stopId);
+      const Id player = playerSwitchFor(stop.controllingSwitchId);
       const auto gate = onlyOnCondition.find(stop.controllingSwitchId);
-      standsFor(playerSwitchFor(stop.controllingSwitchId), stopId,
-                gate == onlyOnCondition.end() || !gate->second);
+      const auto twins = takes.find({player, stop.name});
+      standsFor(player, stopId,
+                gate == onlyOnCondition.end() || !gate->second ||
+                    (twins != takes.end() && twins->second.size() > 1 && isKnob(player) &&
+                     knobByName.count(tidy(stop.name)) != 0 && knobByName.at(tidy(stop.name)) == player));
       const auto knob = stopKnob_.find(stopId);
       if (knob != stopKnob_.end()) standsFor(knob->second, stopId);
     }

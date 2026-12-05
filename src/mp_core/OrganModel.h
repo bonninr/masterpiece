@@ -402,6 +402,54 @@ struct SwitchLinkage {
   bool reevaluateOnCondition = true;
 };
 
+// The linkages as the knob walks read them. An "And" wired as Not(any input
+// off) -- every input into one switch through an inverting 1/2, and that
+// switch into the gate through another -- reads as its first input into the
+// gate, waiting on each of the others: who feeds the gate and who it waits
+// on, as a chain of conditional links says it. Inverted wires name no feeder,
+// and the gate lost its drawstop: the stop listed twice, and followed its
+// drawstop without the blower (#1438, #570, #1027).
+inline std::vector<SwitchLinkage> readableSwitchLinkages(const std::vector<SwitchLinkage>& links) {
+  auto inverting = [](const SwitchLinkage& l) {
+    return !l.sourceWhenEngaged && l.conditionSwitchId == 0 && l.engageAction == 1 && l.disengageAction == 2 &&
+           l.sourceSwitchId != l.destSwitchId;
+  };
+  std::unordered_map<Id, std::vector<size_t>> into, outOf;
+  for (size_t i = 0; i < links.size(); ++i) {
+    into[links[i].destSwitchId].push_back(i);
+    outOf[links[i].sourceSwitchId].push_back(i);
+  }
+  std::vector<char> dropped(links.size(), 0);
+  std::unordered_map<size_t, std::vector<SwitchLinkage>> readAs;  // in place of the gate's own wire
+  for (size_t i = 0; i < links.size(); ++i) {
+    const SwitchLinkage& last = links[i];
+    if (!inverting(last)) continue;
+    const Id anyOff = last.sourceSwitchId, gate = last.destSwitchId;
+    if (into[gate].size() != 1 || outOf[anyOff].size() != 1) continue;
+    const auto& inputs = into[anyOff];
+    if (inputs.size() < 2) continue;
+    bool allInverting = true;
+    for (size_t k : inputs) allInverting = allInverting && inverting(links[k]);
+    if (!allInverting) continue;
+    dropped[i] = 1;
+    for (size_t k : inputs) dropped[k] = 1;
+    for (size_t k = 1; k < inputs.size(); ++k) {
+      SwitchLinkage l;
+      l.sourceSwitchId = links[inputs.front()].sourceSwitchId;
+      l.destSwitchId = gate;
+      l.conditionSwitchId = links[inputs[k]].sourceSwitchId;
+      readAs[i].push_back(l);
+    }
+  }
+  std::vector<SwitchLinkage> out;
+  out.reserve(links.size());
+  for (size_t i = 0; i < links.size(); ++i) {
+    if (const auto r = readAs.find(i); r != readAs.end()) out.insert(out.end(), r->second.begin(), r->second.end());
+    else if (!dropped[i]) out.push_back(links[i]);
+  }
+  return out;
+}
+
 struct Division {
   Id divisionId = 0;
   std::string name;
