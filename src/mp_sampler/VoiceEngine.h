@@ -678,6 +678,9 @@ public:
     isa_ = isa;
   }
   simd::Isa simd() const { return isa_; }
+  // Whether the per-frame path reads a streamed voice's ring a run of frames
+  // at a time (the default) or one sample at a time, for the equivalence test.
+  void setRingRunReads(bool on) { ringRunReads_ = on; }
   // Voice-frames rendered by the vector code since prepare(). Counted once
   // per run, not per frame, so it costs nothing to keep.
   uint64_t simdFrames() const { return simdFrames_.load(std::memory_order_relaxed); }
@@ -1140,8 +1143,18 @@ public:
   // every worker; empty does nothing. The engine knows nothing of what it
   // does. One atomic load per share while nothing changes.
   void setWorkerHook(std::function<void()> hook);
+  // Which render thread the caller is: 1 and up on a worker, 0 anywhere
+  // else, the audio thread among them. For a hook that gives each worker a
+  // processor of its own (#1483).
+  static int currentRenderThread();
 
   const EngineStats& stats() const { return stats_; }
+  // The stolen and dropped counts back to zero, for the status line's Reset
+  // (#1484). Audio thread, or with it stopped.
+  void clearCounters() {
+    stats_.stolenVoices = 0;
+    stats_.startsDropped = 0;
+  }
   // How many voices sound through one bus, releases included.
   int voicesOnBus(int bus) const {
     int n = 0;
@@ -1317,6 +1330,7 @@ private:
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
+  bool ringRunReads_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;

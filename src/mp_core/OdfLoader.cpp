@@ -1737,6 +1737,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         fieldBool(row, "ClickingHigherIncreasesValue", "i", !compactRow);
     c.rememberState =
         fieldBool(row, "RememberStateFromLastLoad", "g", false);
+    c.accessibleForInput = fieldBool(row, "AccessibleForInput", "d", false);
     if (c.controlId == 0) return;
     if (c.minValue > c.maxValue) {
       outDiag.warnings.emplace_back(

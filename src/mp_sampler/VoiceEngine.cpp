@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
@@ -1933,6 +1934,66 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     return true;
   };
 
+  // A streamed voice's ring, for the frames the per-frame path reads from
+  // it: copied out a run at a time, in file order and with the wrap undone,
+  // so each tap is one load. Read a sample at a time, every tap of every
+  // frame and channel took a call, its checks and a division to find its
+  // place: a fifth of the render thread's time on a set that streams. The
+  // run holds file frames [ringLo, ringHi), all of them published; a run
+  // cut short by what is published or by the file's end says so, and the
+  // frames past it are silence, looked at again on the next frame.
+  constexpr int kRingRun = 64;
+  constexpr int kRingRunChannels = 8;
+  float ringRun[kRingRun * kRingRunChannels];
+  int64_t ringLo = 0;
+  int64_t ringHi = 0;
+  bool ringShort = false;
+  int ringAt = -1;
+  const VoiceStream* const ringSt =
+      streaming && ringRunReads_ && voiceIndex < streams_.size() && bufChannels <= kRingRunChannels &&
+              streams_[voiceIndex]->channels == bufChannels
+          ? streams_[voiceIndex].get()
+          : nullptr;
+  const auto gatherRing = [&](int64_t f, int at) {
+    ringLo = ringHi = f;
+    ringShort = true;
+    ringAt = at;
+    const VoiceStream& st = *ringSt;
+    if (!st.armed.load(std::memory_order_acquire)) return;
+    const int64_t first = f - st.base;
+    if (first < 0) return;
+    // Acquire: every frame below what is published was written before it.
+    const int64_t end = std::min({first + kRingRun, st.filled(), total - st.base});
+    if (end <= first) return;
+    const int64_t lap = st.frames();
+    const auto chans = static_cast<size_t>(bufChannels);
+    float* dest = ringRun;
+    for (int64_t o = first; o < end;) {
+      const int64_t at0 = o % lap;
+      const int64_t n = std::min(end - o, lap - at0);
+      std::memcpy(dest, st.ring.data() + static_cast<size_t>(at0) * chans,
+                  static_cast<size_t>(n) * chans * sizeof(float));
+      dest += static_cast<size_t>(n) * chans;
+      o += n;
+    }
+    ringHi = st.base + end;
+    ringShort = end < first + kRingRun;
+    // Read in time: a shortfall counted before is over.
+    if (st.starved.load(std::memory_order_relaxed)) st.starved.store(false, std::memory_order_relaxed);
+  };
+  // A frame past what the run holds, as streamedSample() answers it: silence,
+  // and a shortfall counted once when the frame is in the file and the
+  // streamer has not reached it.
+  const auto ringShortfall = [&](int64_t f) -> float {
+    const VoiceStream& st = *ringSt;
+    if (!st.armed.load(std::memory_order_acquire) || f - st.base < 0 || f >= total) return 0.0f;
+    if (!st.starved.load(std::memory_order_relaxed) && !st.starved.exchange(true, std::memory_order_relaxed)) {
+      underruns_.fetch_add(1, std::memory_order_relaxed);
+      lastUnderrunMs_.store(steadyMs(), std::memory_order_relaxed);
+    }
+    return 0.0f;
+  };
+
   for (int i = 0; i < numFrames; ++i) {
     if (v.phase == VoicePhase::Idle) return;
 
@@ -2614,10 +2675,16 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // frames before the seam it answers with silence, and every streamed
         // sample gets a three-frame hole punched in it exactly once. Small
         // enough to pass a render comparison, loud enough to be a click.
-        const auto tap = [&](int64_t f, int srcCh) {
-          return f < resident
-                     ? raw(f, srcCh) * storeScale
-                     : streamedSample(voiceIndex, buf, f, srcCh);
+        const auto tap = [&](int64_t f, int srcCh) -> float {
+          if (f < resident) return raw(f, srcCh) * storeScale;
+          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh);
+          if (f < ringLo || f >= ringHi) {
+            // Past a run cut short: looked at again once a frame.
+            if (!(ringShort && ringAt == i && f >= ringHi)) gatherRing(f, i);
+            if (f < ringLo || f >= ringHi) return ringShortfall(f);
+          }
+          return ringRun[static_cast<size_t>(f - ringLo) * static_cast<size_t>(bufChannels) +
+                         static_cast<size_t>(srcCh)];
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
@@ -2806,6 +2873,12 @@ void VoiceEngine::setParallelTuning(const ParallelTuning& tuning) {
   if (running) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
+namespace {
+thread_local int renderThreadHere = 0;
+}  // namespace
+
+int VoiceEngine::currentRenderThread() { return renderThreadHere; }
+
 void VoiceEngine::setWorkerHook(std::function<void()> hook) {
   {
     std::lock_guard<std::mutex> lock(workerHookMutex_);
@@ -2867,6 +2940,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
     // Thread 0 is the audio thread; worker n renders as thread n + 1.
     const int thread = static_cast<int>(n) + 1;
     wk->thread = std::thread([this, wk, scratchFrames, thread]() {
+      renderThreadHere = thread;
       uint32_t seen = 0;
       uint32_t hookSeen = 0;
       const auto called = [&] {

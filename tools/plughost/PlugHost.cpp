@@ -246,8 +246,13 @@ Played play(juce::AudioPluginInstance& p, double seconds) {
 // The state names the organ from the middle of its load on, and a load on a
 // thread of the plugin's own (LV2) goes on after that: with an organ that
 // must sound, short chords until it does; with another, a second's grace.
+<<<<<<< HEAD
 bool prepare(juce::AudioPluginInstance& p, const juce::File& organ, bool expectSound, bool offline = false) {
   p.setNonRealtime(offline);
+=======
+bool prepare(juce::AudioPluginInstance& p, const juce::File& organ, bool expectSound) {
+  p.setNonRealtime(false);
+>>>>>>> origin/dev
   p.prepareToPlay(kRate, kBlock);
   if (organ == juce::File()) return true;
   if (!waitForOrgan(p, organ)) return false;
@@ -389,6 +394,7 @@ int main(int argc, char** argv) {
   }
   playAndCheck(*p, seconds, "play", organ, testSound);
 
+<<<<<<< HEAD
   // 4b. An offline bounce, as a DAW exports: non-realtime, blocks back to
   // back from the first one (#1466).
   {
@@ -405,6 +411,8 @@ int main(int argc, char** argv) {
       info("bounce, sound on the main bus", level);
   }
 
+=======
+>>>>>>> origin/dev
   // 5. The state, into a fresh instance.
   juce::MemoryBlock saved;
   p->getStateInformation(saved);

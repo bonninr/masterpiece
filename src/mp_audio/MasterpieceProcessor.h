@@ -135,6 +135,10 @@ public:
   static constexpr int kMaxOutputPairs = mp::kMaxOutputPairs;
   static constexpr int kMaxOutputs = mp::kMaxOutputs;
   bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+  // In a plugin, one stereo bus per output pair (#1464): bus 1 the main
+  // pair, the others off until the host turns them on. A pair whose bus is
+  // off plays on the main bus. The standalone app keeps its one bus.
+  static constexpr int kPluginPairBuses = 16;
   // The output channels the mixer asks for: one past the highest device
   // channel a bus names, and two at the least.
   int outputChannelsWanted() const;
@@ -392,9 +396,17 @@ public:
   }
   int autoVoiceCap() const { return autoVoiceCap_.load(std::memory_order_relaxed); }
   int voicesHeldInTime() const { return voicesInTime_.load(std::memory_order_relaxed); }
-  // The highest voice count and the late blocks back to zero, to measure a
-  // change of settings from here. A load does it too.
+  // The highest voice count, the late blocks, the dropped notes and the
+  // automatic limit back to zero, to measure a change of settings from here
+  // (#1484). The engine's own counts clear at the next block. A load does it
+  // too.
   void resetCounters();
+  // The engine held to `voices` as the automatic limit would hold it, until
+  // the next Reset or change of the limit. For tests.
+  void capVoicesForTests(int voices) {
+    const AudioLock lock(*this);
+    voices_.setPolyphony(voices);
+  }
   // Voices of tone pipes sounding, noises and effects left out: what a
   // coupler or a stop is heard to add. Between blocks, for tests and probes.
   int soundingTonePipes() const;
@@ -1417,6 +1429,24 @@ public:
   // once.
   bool everyProcessor() const { return everyProcessor_.load(); }
   void setEveryProcessor(bool on);
+  // Render threads bound to processors (#1483), apart from their priority:
+  // off, the system places them, on any core; on, each worker keeps to a
+  // processor of its own, one on each physical core first, the fastest
+  // first. Off by default, as before the choice existed. Windows and Linux;
+  // takes effect at each worker's next share.
+  bool bindThreads() const { return bindThreads_.load(); }
+  void setBindThreads(bool on);
+  static bool bindThreadsSupported();
+  // The number of render threads chosen, the audio thread included, or 0 for
+  // the automatic count, which follows everyProcessor() (#1483). Takes
+  // effect at once.
+  static constexpr int kMaxRenderThreads = 256;
+  int renderThreadsChosen() const { return renderThreadsChosen_.load(); }
+  void setRenderThreadsChosen(int threads);
+  // The automatic count on this computer, with everyProcessor() as it is.
+  int automaticRenderThreads() const;
+  // How many render workers are bound to a processor now.
+  static int boundWorkers();
   // The threads that render, the audio thread included.
   int renderThreadCount() const { return voices_.renderThreads(); }
   // The automatic count of render threads for this many logical processors.
@@ -2262,11 +2292,18 @@ public:
   // inside the organ you are leaving would be useless.
   Favourites& favourites() { return favourites_; }
   const Favourites& favourites() const { return favourites_; }
+  // One list for every instance on the computer, the program and each plugin
+  // (#1486): the global file holds it. Read again when another instance has
+  // written the file since this one last read or wrote it; true when the
+  // file changed.
+  bool refreshFavourites() const;
+  // The favourites as they stand, written to the global file.
+  bool saveFavourites() { return writeGlobalFile(); }
   // How the Open window shows the organs; kept in the global file.
   FavouriteSort favouriteSort() const { return favouriteSort_; }
   void setFavouriteSort(FavouriteSort sort) {
     favouriteSort_ = sort;
-    saveGlobalDefaults();
+    writeGlobalFile();
   }
   // Put the organ now loaded on a slot, or on the first free one when slot is
   // 0. Returns the slot used, or 0 when the bank is full or nothing is loaded.
@@ -3533,7 +3570,7 @@ private:
   std::atomic<int> attackMs_{40};
   VoicingEq voicingEq_;
   SpectrumTap spectrum_;
-  Favourites favourites_;
+  mutable Favourites favourites_;  // shared with every instance (#1486)
   // Empty means the organ's default set.
   std::vector<PagePlace> pageWindows_;
   std::string combinationSet_;
@@ -3642,6 +3679,18 @@ private:
   // when the output has them, otherwise the first pair.
   std::pair<int, int> busOutputFor(int index, int numCh) const;
   bool anyBusOnItsOwnChannels(int numCh) const;
+  // The plugin's extra buses: made once in the constructor, then fixed.
+  bool canAddBus(bool isInput) const override { return !isInput && addingPairBuses_; }
+  bool canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) override;
+  bool addingPairBuses_ = false;
+  // Each plugin bus's first channel in the block's buffer, -1 while off;
+  // read from the bus layout at the top of every block.
+  std::array<int, kPluginPairBuses> pluginBusChannel_{};
+  void readPluginBuses();
+  // The pair's own plugin bus: its first channel, or -1 to fold into the main bus.
+  int pluginBusFor(int index, int numCh) const;
+  // The channels the device-channel routing sees: in a plugin, the main bus.
+  int deviceChannels(int numCh) const { return hostOwnsOutput_ ? juce::jmin(2, numCh) : numCh; }
   // Built on the message thread, drained by the audio thread into outgoing_ so
   // there is one sender to the port. The audio thread takes this with
   // try_lock and simply waits a block if it is contended — an LCD line arriving
@@ -3776,7 +3825,7 @@ private:
   int textSize_ = 100;
   juce::String textFont_;
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
-  std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
+  mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)
   juce::File cacheDir_; // empty: the default place
   juce::File organsDir_; // empty: the default place
@@ -3830,6 +3879,14 @@ private:
   // file for any other reason cannot rewrite them from whatever is loaded.
   juce::String globalBody_;
   bool writeGlobalFile() const;
+  // The global file as this instance last read or wrote it, to see when
+  // another instance has written it (#1486). Unset until the first.
+  mutable juce::String globalSeen_;
+  mutable bool globalSeenSet_ = false;
+  // A favourite line of the global file read into `favs` or `offered`;
+  // false for any other key.
+  static bool readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
+                                std::set<std::string>& offered);
   // Reused every block so the audio thread never allocates one.
   juce::MidiBuffer outgoing_;
   // Page turns asked for and not yet sent, and the message, packed so the
@@ -4058,6 +4115,9 @@ private:
   // On wherever the system has them, since 0.9.0.
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
+  // setBindThreads(), setRenderThreadsChosen().
+  std::atomic<bool> bindThreads_{false};
+  std::atomic<int> renderThreadsChosen_{0};
   std::mutex workgroupMutex_;
   juce::AudioWorkgroup workgroup_;
   std::atomic<double> blockSeconds_{0.0};

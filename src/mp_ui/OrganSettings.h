@@ -15,6 +15,7 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "Settings.h"
 #include "EqBandStrip.h"
+#include "../mp_audio/EqCorrections.h"
 
 #include <functional>
 #include <atomic>
@@ -168,6 +169,16 @@ private:
       save_{TRANS("Save for this organ")};
   juce::Label presetLabel_;
   juce::ComboBox presets_;
+  // The headphone corrections (#1440): typing filters them into the list,
+  // after the presets. Their ids from kCorrectionId, by place in the bundle.
+  static constexpr int kCorrectionId = 1000000;
+  static constexpr int kCorrectionNote = kCorrectionId - 1;  // a greyed-out line in the list
+  static constexpr size_t kShownCorrections = 200;
+  juce::TextEditor search_;
+  int correction_ = -1;         // the one last chosen
+  int correctionChanges_ = -1;  // the EQ's change count it left
+  juce::String correctionName(int index) const;
+  void chooseCorrection(int index);
   juce::TextButton savePreset_{TRANS("Save as preset...")}, updatePreset_{TRANS("Update")},
       renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")},
       duplicatePreset_{TRANS("Duplicate")};
