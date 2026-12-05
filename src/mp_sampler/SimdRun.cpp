@@ -163,10 +163,76 @@ MP_AVX2 inline __m256 gather8(const Pcm20* data, __m256i e) {
   return _mm256_cvtepi32_ps(_mm256_srai_epi32(_mm256_slli_epi32(v, 12), 12));
 }
 
+// Two outputs from a mono or a stereo sample, as runSse2Two below: the
+// channel counts fixed, each group's taps in registers and both output
+// pointers set once for the run. The same arithmetic in the same order as the
+// general loop: the result is the same to the bit.
+template <typename T, int Channels>
+MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
+                          float* const* out, int start, int frames, PerFrame pf, int64_t origin) {
+  alignas(32) int32_t base[8];
+  alignas(32) float frac[8];
+  const __m256 envv = _mm256_set1_ps(env);
+  const __m256i step = _mm256_set1_epi32(Channels);
+  float* const o0 = out[0] + start;
+  float* const o1 = out[1] + start;
+  double p = cursor;
+  int j = 0;
+  for (; j + 8 <= frames; j += 8) {
+    int64_t k0 = 0;
+    bool slide = true;
+    for (int l = 0; l < 8; ++l) {
+      const auto k = static_cast<int64_t>(p);
+      if (l == 0) k0 = k;
+      slide = slide && k == k0 + l;
+      frac[l] = static_cast<float>(p - static_cast<double>(k));
+      base[l] = static_cast<int32_t>((k - 1 - origin) * Channels);
+      p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    }
+    const __m256 t = _mm256_load_ps(frac);
+    const __m256 level = pf.envs != nullptr ? _mm256_loadu_ps(pf.envs + j) : envv;
+    __m256 y[2];
+    if (slide) {
+      __m128 a0[2], a3[2], b0[2], b3[2];
+      tapsSse(data, Channels, k0 - origin, a0);
+      tapsSse(data, Channels, k0 + 3 - origin, a3);
+      tapsSse(data, Channels, k0 + 4 - origin, b0);
+      tapsSse(data, Channels, k0 + 7 - origin, b3);
+      for (int c = 0; c < Channels; ++c) {
+        __m128 lm1, l0, l1, l2, hm1, h0, h1, h2;
+        slideTaps(a0[c], a3[c], lm1, l0, l1, l2);
+        slideTaps(b0[c], b3[c], hm1, h0, h1, h2);
+        y[c] = _mm256_mul_ps(hermite8(_mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
+                                      _mm256_set_m128(h1, l1), _mm256_set_m128(h2, l2), t),
+                             level);
+      }
+    } else {
+      const __m256i b = _mm256_load_si256(reinterpret_cast<const __m256i*>(base));
+      for (int c = 0; c < Channels; ++c) {
+        const __m256i e0 = _mm256_add_epi32(b, _mm256_set1_epi32(c));
+        const __m256i e1 = _mm256_add_epi32(e0, step);
+        const __m256i e2 = _mm256_add_epi32(e1, step);
+        const __m256i e3 = _mm256_add_epi32(e2, step);
+        y[c] = _mm256_mul_ps(
+            hermite8(gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
+            level);
+      }
+    }
+    // A mono sample sounds the same in both outputs.
+    _mm256_storeu_ps(o0 + j, _mm256_add_ps(_mm256_loadu_ps(o0 + j), y[0]));
+    _mm256_storeu_ps(o1 + j, _mm256_add_ps(_mm256_loadu_ps(o1 + j), y[Channels - 1]));
+  }
+  return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, origin);
+}
+
 template <typename T>
 MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio, float env,
                        float* const* out, int numChannels, int start, int frames, PerFrame pf,
                        int64_t origin) {
+  if (numChannels == 2 && channels == 1)
+    return runAvx2Two<T, 1>(data, cursor, ratio, env, out, start, frames, pf, origin);
+  if (numChannels == 2 && channels == 2)
+    return runAvx2Two<T, 2>(data, cursor, ratio, env, out, start, frames, pf, origin);
   // `origin` is the run's base frame; `base` the element each lane reads from.
   alignas(32) int32_t base[8];
   alignas(32) float frac[8];
