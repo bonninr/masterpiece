@@ -183,13 +183,11 @@ public:
       for (const auto& part : juce::StringArray::fromTokens(ids, ",", "")) {
         const mp::Id id = part.trim().getLargeIntValue();
         const auto sw = m.switches.find(id);
-        std::printf("  %s: switch %lld %s: %s
-", when, static_cast<long long>(id),
+        std::printf("  %s: switch %lld %s: %s\n", when, static_cast<long long>(id),
                     sw != m.switches.end() ? sw->second.name.c_str() : "?", r.proc.switchEngaged(id) ? "ON" : "off");
       }
       for (const auto& [id, cc] : m.continuousControls)
-        std::printf("  %s: control %lld %s = %d
-", when, static_cast<long long>(id), cc.name.c_str(),
+        std::printf("  %s: control %lld %s = %d\n", when, static_cast<long long>(id), cc.name.c_str(),
                     r.proc.continuousControlValue(id));
     };
     show("loaded");
