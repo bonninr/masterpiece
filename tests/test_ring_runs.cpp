@@ -322,8 +322,7 @@ public:
     const auto isa = mp::simd::detect();
     const double heldV = fastest(memory, isa, true);
     const double keptUp = fastest(disk, isa, true);
-    std::printf("        %s, %d voices: %.3f s held in memory, %.3f s streamed (%.2fx)
-", mp::simd::isaName(isa),
+    std::printf("        %s, %d voices: %.3f s held in memory, %.3f s streamed (%.2fx)\n", mp::simd::isaName(isa),
                 kVoices, heldV, keptUp, keptUp / heldV);
     const double shortOne = fastest(slow, isa, false);
     const double shortRuns = fastest(slow, isa, true);
