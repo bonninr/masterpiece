@@ -32,3 +32,4 @@
 "A name for this EQ, such as the speaker's." = "Un nome per questo EQ, come quello del diffusore."
 "Save as profile..." = "Salva come profilo..."
 "Delete profile" = "Elimina profilo"
+"Load..." = "Carica..."

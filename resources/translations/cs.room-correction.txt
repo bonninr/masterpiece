@@ -32,3 +32,4 @@
 "A name for this EQ, such as the speaker's." = "Jméno tohoto ekvalizéru, například jméno reproduktoru."
 "Save as profile..." = "Uložit jako profil..."
 "Delete profile" = "Smazat profil"
+"Load..." = "Načíst..."
