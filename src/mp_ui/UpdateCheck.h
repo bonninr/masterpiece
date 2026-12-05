@@ -70,11 +70,17 @@ public:
   void paint(juce::Graphics& g) override;
   // Called when it appears or goes, for the bar to lay itself out again.
   std::function<void()> onShownOrHidden;
+  // Whether its buttons take a press yet: not in the first moments after
+  // it appears, while the bar moves to make room. A finger already on its
+  // way to the status bar lands on Download otherwise.
+  bool takesPresses() const;
+  static constexpr int kSettleMs = 1500;
 
 private:
   void timerCallback() override;
   void hide();
   MasterpieceProcessor& proc_;
+  juce::uint32 shownAt_ = 0;
   juce::Label text_;
   juce::TextButton download_{TRANS("Download")};
   juce::TextButton never_{TRANS("Never check again")};

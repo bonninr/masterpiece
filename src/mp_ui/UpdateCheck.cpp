@@ -117,12 +117,14 @@ UpdateNotice::UpdateNotice(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(text_);
   download_.setTooltip(TRANS("Opens the download page in the browser"));
   download_.onClick = [this] {
+    if (!takesPresses()) return;
     juce::URL(kDownloadUrl).launchInDefaultBrowser();
     hide();
   };
   addAndMakeVisible(download_);
   never_.setTooltip(TRANS("No more checks; Settings, Diagnostics turns them on again"));
   never_.onClick = [this] {
+    if (!takesPresses()) return;
     proc_.setUpdateCheckEnabled(false);
     hide();
   };
@@ -135,12 +137,17 @@ UpdateNotice::UpdateNotice(MasterpieceProcessor& p) : proc_(p) {
 
 void UpdateNotice::show(const juce::String& latest) {
   text_.setText(TRANS("Masterpiece %1 is out").replace("%1", latest), juce::dontSendNotification);
+  shownAt_ = juce::Time::getMillisecondCounter();
   setVisible(true);
   // Kept through a load, which can take minutes: the countdown starts when
   // it ends (loadFinished).
   if (isLoading && isLoading()) stopTimer();
   else startTimer(kShownMs);
   if (onShownOrHidden) onShownOrHidden();
+}
+
+bool UpdateNotice::takesPresses() const {
+  return isVisible() && juce::Time::getMillisecondCounter() - shownAt_ >= static_cast<juce::uint32>(kSettleMs);
 }
 
 void UpdateNotice::loadFinished() {
