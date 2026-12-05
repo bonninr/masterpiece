@@ -11027,7 +11027,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   std::unordered_map<Id, std::vector<Id>> feeders;
   // The switches a linkage waits on, for the second look below.
   std::unordered_map<Id, std::vector<Id>> conditions;
-  for (const auto& l : model_.switchLinkages) {
+  const std::vector<SwitchLinkage> readLinks = readableSwitchLinkages(model_.switchLinkages);
+  for (const auto& l : readLinks) {
     if (l.sourceSwitchId != l.destSwitchId && l.sourceWhenEngaged)
       feeders[l.destSwitchId].push_back(l.sourceSwitchId);
     if (l.conditionSwitchId != 0 && l.conditionSwitchId != l.destSwitchId && l.conditionWhenEngaged)
@@ -11047,7 +11048,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (stop.controllingSwitchId != 0) ++controlsOf[stop.controllingSwitchId];
   std::unordered_map<Id, int> stopsFed;
   std::set<std::pair<Id, Id>> wired;
-  for (const auto& l : model_.switchLinkages)
+  for (const auto& l : readLinks)
     if (l.sourceSwitchId != l.destSwitchId && controlsOf.count(l.destSwitchId) != 0 &&
         wired.emplace(l.sourceSwitchId, l.destSwitchId).second)
       stopsFed[l.sourceSwitchId] += controlsOf[l.destSwitchId];
@@ -11245,7 +11246,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   stopSources_.clear();
   {
     std::unordered_map<Id, bool> onlyOnCondition;
-    for (const auto& l : model_.switchLinkages) {
+    for (const auto& l : readLinks) {
       if (l.sourceSwitchId == l.destSwitchId) continue;
       const auto [it, added] = onlyOnCondition.emplace(l.destSwitchId, l.conditionSwitchId != 0);
       if (!added && l.conditionSwitchId == 0) it->second = false;
