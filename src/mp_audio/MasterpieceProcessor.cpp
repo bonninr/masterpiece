@@ -7284,6 +7284,7 @@ void MasterpieceProcessor::resetCounters() {
   voicesInTime_.store(0, std::memory_order_relaxed);
   autoVoicesReset_.store(true, std::memory_order_relaxed);
   lateBlocks_.store(0, std::memory_order_relaxed);
+  blockPermille_.reset();
 }
 
 MasterpieceProcessor::AudioLoad MasterpieceProcessor::takeAudioLoad() {
@@ -10106,6 +10107,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
           juce::Time::getHighResolutionTicks() - start);
       const int permille = static_cast<int>(1000.0 * took / budget);
       p.audioBlocks_.fetch_add(1, std::memory_order_relaxed);
+      p.blockPermille_.record(permille);
       if (permille >= 1000) p.lateBlocks_.fetch_add(1, std::memory_order_relaxed);
       if (p.blockRendered_.exchange(false, std::memory_order_relaxed)) p.followBlockLoad(permille);
       int worst = p.worstBlockPermille_.load(std::memory_order_relaxed);
@@ -13620,6 +13622,84 @@ void MasterpieceProcessor::copyRankVoicingTo(Id from, const std::vector<Id>& to)
   }
   applyVoicingEq();
   voicingChanged();
+}
+
+
+juce::StringArray MasterpieceProcessor::streamLatencyReport(int outputLatency) const {
+  juce::StringArray out;
+  const auto d = voices_.streamDiagnostics();
+  const double now = VoiceEngine::steadyMs();
+  const double minutes = std::max(1.0 / 60.0, (now - d.sinceMs) / 60000.0);
+  const auto ms = [](double v) { return juce::String(v, 1) + " ms"; };
+  out.add(TRANS("Disk streaming"));
+  juce::String underruns = "  " + TRANS("Underruns: %1 (%2 a minute)")
+                                      .replace("%1", juce::String(d.underruns))
+                                      .replace("%2", juce::String(d.underruns / minutes, 2));
+  if (d.lastUnderrunMs >= 0.0)
+    underruns << ", " << TRANS("the last %1 s ago").replace("%1", juce::String((now - d.lastUnderrunMs) / 1000.0, 1));
+  out.add(underruns);
+  const double readSeconds = d.readMicros.average * static_cast<double>(d.readMicros.count) / 1e6;
+  out.add("  " + TRANS("Reads: %1, %2 MB a second while reading")
+                     .replace("%1", juce::String(d.reads))
+                     .replace("%2", readSeconds > 0.0
+                                        ? juce::String(static_cast<double>(d.samplesRead) * 4.0 / 1e6 / readSeconds, 1)
+                                        : juce::String("-")));
+  out.add("  " + TRANS("One read: %1 on average, %2 at the 99th percentile, %3 at worst")
+                     .replace("%1", ms(d.readMicros.average / 1000.0))
+                     .replace("%2", ms(d.readMicros.p99 / 1000.0))
+                     .replace("%3", ms(d.readMicros.worst / 1000.0)));
+  out.add("  " + TRANS("Voices streaming: %1 now, %2 at most; waiting for a read: %3 now, %4 at most")
+                     .replace("%1", juce::String(d.streamingNow))
+                     .replace("%2", juce::String(d.streamingPeak))
+                     .replace("%3", juce::String(d.queueNow))
+                     .replace("%4", juce::String(d.queuePeak)));
+  if (d.underruns > 0)
+    out.add("  " + TRANS("Advice: keep more of every sample in memory, or move the organ to a faster disk."));
+
+  out.add(TRANS("Latency"));
+  const double rate = sampleRate_;
+  const int block = maxBlock_;
+  const double blockMs = rate > 0.0 ? 1000.0 * block / rate : 0.0;
+  out.add("  " + TRANS("Block: %1 samples at %2 Hz, %3")
+                     .replace("%1", juce::String(block))
+                     .replace("%2", juce::String(juce::roundToInt(rate)))
+                     .replace("%3", ms(blockMs)));
+  if (outputLatency >= 0 && rate > 0.0)
+    out.add("  " + TRANS("Device output latency: %1; key to sound: about %2")
+                       .replace("%1", ms(1000.0 * outputLatency / rate))
+                       .replace("%2", ms(1000.0 * (block + outputLatency) / rate)));
+  const auto t = blockTiming();
+  const auto pct = [](double permille) { return juce::String(permille / 10.0, 1) + "%"; };
+  out.add("  " + TRANS("Render time per block: %1 on average, %2 at the 99th percentile, %3 at worst")
+                     .replace("%1", pct(t.average))
+                     .replace("%2", pct(t.p99))
+                     .replace("%3", pct(t.worst)));
+  const auto late = lateBlocksTotal();
+  out.add("  " + TRANS("Late blocks: %1 of %2").replace("%1", juce::String(late)).replace("%2", juce::String(t.count)));
+  if (late > 0) out.add("  " + TRANS("Advice: raise the buffer size, or use fewer voices."));
+  return out;
+}
+
+bool MasterpieceProcessor::writeDiagnosticsZip(const juce::File& zip, const juce::String& report,
+                                               const juce::Array<juce::File>& files) {
+  constexpr juce::int64 kMaxFile = 8 * 1024 * 1024;
+  juce::ZipFile::Builder builder;
+  builder.addEntry(new juce::MemoryInputStream(report.toRawUTF8(), report.getNumBytesAsUTF8(), true), 9,
+                   "report.txt", juce::Time::getCurrentTime());
+  juce::StringArray names{"report.txt"};
+  for (const auto& f : files) {
+    if (!f.existsAsFile() || f.getSize() > kMaxFile || names.contains(f.getFileName())) continue;
+    names.add(f.getFileName());
+    builder.addFile(f, 9, f.getFileName());
+  }
+  // A missing folder (no Documents folder yet) is made.
+  if (!zip.getParentDirectory().createDirectory()) return false;
+  zip.deleteFile();
+  juce::FileOutputStream stream(zip);
+  if (!stream.openedOk()) return false;
+  if (!builder.writeToStream(stream, nullptr)) return false;
+  stream.flush();
+  return stream.getStatus().wasOk();
 }
 
 } // namespace mp

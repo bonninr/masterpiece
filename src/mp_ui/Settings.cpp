@@ -6878,7 +6878,13 @@ juce::String LogPanel::reportWithLog() {
   return report_.getText() + "\n\n---- the end of the log ----\n" + lines.joinIntoString("\n");
 }
 
-LogPanel::LogPanel(MasterpieceProcessor& p) : proc_(p) {
+LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) : proc_(p), devices_(devices) {
+  live_.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
+  live_.setJustificationType(juce::Justification::topLeft);
+  addAndMakeVisible(live_);
+  export_.setTooltip(TRANS("A .zip with the report, the logs, the settings and these counters, to attach to a bug report"));
+  export_.onClick = [this] { exportDiagnostics(); };
+  addAndMakeVisible(export_);
   const juce::File file = logFile();
   check_.setTooltip(TRANS("The folders Masterpiece writes to, the audio, the organ and its files"));
   check_.onClick = [this] { runChecks(); };
@@ -6961,6 +6967,8 @@ void LogPanel::resized() {
   buttons.removeFromLeft(8);
   copy_.setBounds(buttons.removeFromLeft(140).reduced(0, 1));
   buttons.removeFromLeft(8);
+  export_.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+  buttons.removeFromLeft(8);
   if (send_.isVisible()) send_.setBounds(buttons.removeFromLeft(220).reduced(0, 1));
   r.removeFromTop(12);
   midi_.setBounds(r.removeFromTop(28));
@@ -6968,7 +6976,54 @@ void LogPanel::resized() {
   releases_.setBounds(r.removeFromTop(28));
   updates_.setBounds(r.removeFromTop(28));
   r.removeFromTop(8);
+  live_.setBounds(r.removeFromTop(13 * 16));
+  r.removeFromTop(8);
   report_.setBounds(r);
+}
+
+juce::String LogPanel::streamLatency() const {
+  int output = -1;
+  if (devices_ != nullptr)
+    if (auto* dev = devices_->getCurrentAudioDevice()) output = juce::jmax(0, dev->getOutputLatencyInSamples());
+  return proc_.streamLatencyReport(output).joinIntoString("\n");
+}
+
+void LogPanel::timerCallback() { live_.setText(streamLatency(), juce::dontSendNotification); }
+
+void LogPanel::visibilityChanged() {
+  if (isShowing()) {
+    timerCallback();
+    startTimer(500);
+  } else {
+    stopTimer();
+  }
+}
+
+void LogPanel::exportDiagnostics() {
+  const auto name = "masterpiece-diagnostics-" + juce::Time::getCurrentTime().formatted("%Y-%m-%d-%H%M") + ".zip";
+  chooser_ = std::make_unique<juce::FileChooser>(
+      TRANS("Export the diagnostics"),
+      juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(name), "*.zip");
+  chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                            juce::FileBrowserComponent::warnAboutOverwriting,
+                        [this](const juce::FileChooser& fc) {
+                          const auto zip = fc.getResult();
+                          if (zip == juce::File()) return;
+                          // Only Masterpiece's own files: the logs, and the
+                          // settings at the top of its folder.
+                          juce::Array<juce::File> files;
+                          const auto log = logFile();
+                          files.add(log, log.getSiblingFile("masterpiece.previous.log"));
+                          for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
+                            files.add(f);
+                          const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
+                          if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
+                            zip.revealToUser();
+                          else
+                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                                   TRANS("Export the diagnostics"),
+                                                                   TRANS("The file could not be written."));
+                        });
 }
 
 RemotePanel::RemotePanel(MasterpieceProcessor& p) : proc_(p) {
@@ -7419,7 +7474,7 @@ void TabHelpButton::place() {
 SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
                                juce::AudioDeviceManager* devices)
     : performance_(p, EnginePanel::Part::Performance), general_(p, EnginePanel::Part::General),
-      language_(p), display_(p), log_(p) {
+      language_(p), display_(p), log_(p, devices) {
   const auto bg = juce::Colour(0xff1b1e24);
   addAndMakeVisible(tabs_);
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);

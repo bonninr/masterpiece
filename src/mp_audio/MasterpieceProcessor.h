@@ -2759,6 +2759,18 @@ public:
   };
   AudioLoad takeAudioLoad();
 
+  // Settings > Diagnostics, disk streaming and latency (#1455): what the
+  // streamer and the audio blocks have done since the engine was prepared,
+  // as lines for the report. `outputLatency` is the device's, in samples;
+  // -1 when there is no device.
+  juce::StringArray streamLatencyReport(int outputLatency) const;
+  // The render time of every block, in thousandths of the block's time.
+  Spread<10, 400>::Summary blockTiming() const { return blockPermille_.summary(); }
+  // A .zip for a bug report: the report, then every file in `files` under
+  // its own name. Files over 8 MB are left out. True when it was written.
+  static bool writeDiagnosticsZip(const juce::File& zip, const juce::String& report,
+                                  const juce::Array<juce::File>& files);
+
   // Where the organ was loaded from — the console needs it to resolve artwork
   // out of the same installation packages the audio comes from.
   const std::string& organRootDir() const { return organRootDir_; }
@@ -3182,6 +3194,7 @@ private:
   juce::StringArray overridden_;   // settings the command line has claimed
   juce::File clearedRunning_;      // the running mark, set aside in the background
   std::atomic<int64_t> audioBlocks_{0};
+  Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
   std::atomic<int> worstBlockPermille_{0};
   juce::MidiKeyboardState keyboardState_;
