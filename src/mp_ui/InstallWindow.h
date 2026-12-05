@@ -9,6 +9,7 @@
 
 #include "../mp_archive/OrganInstaller.h"
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "../mp_audio/InstallStorage.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -69,7 +70,11 @@ private:
   // The first install asks where organs go before anything is written: the
   // folder offered and the room on its drive, or another folder (#1245).
   void askWhere();
-  void finishInstall(bool ok, const juce::String& error);
+  void finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report = nullptr,
+                     InstallStorage storage = InstallStorage::AsShipped);
+  // The storage chosen for the samples installed (#1470).
+  InstallStorage storageChoice() const;
+  juce::String storageReportText(const StorageReport& r, InstallStorage storage) const;
   void finishUninstall(bool ok, const juce::String& error);
   void setBusy(bool busy, const juce::String& what = {});
   juce::String actionText(const Row& r, bool act) const;
@@ -83,6 +88,9 @@ private:
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::shared_ptr<std::atomic<bool>> cancel_ = std::make_shared<std::atomic<bool>>(false);
   std::shared_ptr<std::atomic<double>> fraction_ = std::make_shared<std::atomic<double>>(0.0);
+  // 0 while the package is written, 1 while its samples are re-encoded.
+  std::shared_ptr<std::atomic<int>> phase_ = std::make_shared<std::atomic<int>>(0);
+  int shownPhase_ = 0;
   std::shared_ptr<OrganArchive> archive_;
   juce::File smallFiles_;       // where the package's definitions were unpacked
   bool smallFilesOwned_ = false;  // made for this install, removed after it
@@ -92,6 +100,8 @@ private:
 
   juce::Label heading_, folderLabel_, summary_, status_;
   juce::TextButton folderButton_{TRANS("Change...")};
+  juce::Label storageLabel_;
+  juce::ComboBox storage_;
   juce::TableListBox table_;
   double progress_ = 0.0;
   juce::ProgressBar bar_{progress_};
