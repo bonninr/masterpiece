@@ -10416,6 +10416,15 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     emitSends(true);
   }
 
+  // Reset (#1484), at the top of every block, quiet ones too: what the
+  // automatic limit learned, the notes it dropped or took, and the engine
+  // back to the player's own limit, which the automatic limit lowered.
+  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) {
+    autoVoices_.reset();
+    voices_.clearCounters();
+    voices_.setPolyphony(playerVoiceLimit_.load(std::memory_order_relaxed));
+  }
+
   // The runtime DSP switch is also a plain parameter, so a host can drop to
   // the simple-WAV path without a rebuild (ADR-005). The organ's own switch
   // is the one that is saved and loaded, so the parameter moves it only when
@@ -10731,13 +10740,6 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 
 void MasterpieceProcessor::followBlockLoad(int permille) {
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
-  // Reset (#1484): what the limit learned, the notes it dropped, and the
-  // engine back to the player's own limit, which the limit lowered.
-  if (autoVoicesReset_.exchange(false, std::memory_order_relaxed)) {
-    autoVoices_.reset();
-    voices_.clearCounters();
-    voices_.setPolyphony(player);
-  }
   autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();
   const int cap = autoVoices_.onBlock(permille, voices_.stats().activeVoices, player > 0 ? player : voices_.poolSize());
