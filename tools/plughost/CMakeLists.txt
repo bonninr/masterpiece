@@ -17,3 +17,9 @@ target_compile_definitions(mp_plughost PRIVATE
 target_link_libraries(mp_plughost PRIVATE mp_core
   juce::juce_audio_processors
   juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
+
+# JUCE's AU hosting shows AUGenericView, from CoreAudioKit, which
+# juce_audio_processors does not link for a console app.
+if(APPLE)
+  target_link_libraries(mp_plughost PRIVATE "-framework CoreAudioKit")
+endif()
