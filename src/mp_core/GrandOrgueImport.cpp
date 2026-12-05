@@ -737,12 +737,13 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     if ((fn == "and" || fn == "or") && in.size() == 1) {
       g = in[0];
     } else if (fn == "and") {
-      g = in[0];
-      for (size_t i = 1; i < in.size(); ++i) {
-        const int next = fresh();
-        link(g, next, in[i], true);
-        g = next;
-      }
+      // Not (any input off): plain links that follow every input both ways.
+      // A chain of conditional links missed an input that moved after the
+      // first one, and the stop it controls needed a second click (#1438).
+      const int anyOff = fresh();
+      for (int i : in) link(i, anyOff, 0, false);
+      g = fresh();
+      link(anyOff, g, 0, false);
     } else if (fn == "not" || fn == "nand" || fn == "nor") {
       const int inner = in.size() == 1 ? in[0] : gate(fn == "nor" ? "or" : "and", in);
       g = fresh();

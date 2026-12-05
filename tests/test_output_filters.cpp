@@ -783,7 +783,7 @@ public:
     organ.root.deleteRecursively();
   }
 
-private:
+public:  // the EQ bands' test (#1439) times with them too
   static constexpr int kPerfBlocks = 1875;  // 10 s at 48 kHz in 256-frame blocks
 
   // Seconds of CPU per second of audio, the best of three.
@@ -818,6 +818,51 @@ private:
   }
 };
 static OutputFiltersPerfTest g_outputFiltersPerf;
+
+#ifdef MP_OUTPUT_FILTERS
+// 32 bands of the organ EQ (#1439): the render on one core within the time of
+// today's ten.
+class EqBandsPerfTest final : public mp::test::Test {
+public:
+  EqBandsPerfTest() : Test("perf.eq.32-bands", Category::Perf) {}
+  void run() override {
+    const BroadbandOrgan organ("mp-eq-bands-perf", 8, 61);
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    auto ten = shapedEq();
+    for (auto& b : ten.bandsDb)
+      if (b == 0.0) b = 1.0;  // every one of the ten heard
+    const double plain = OutputFiltersPerfTest::best(organ, [](mp::MasterpieceProcessor&) {});
+    const double tenOn = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) { p.setVoicingEq(ten); });
+    mp::VoicingEqSettings many;
+    many.on = true;
+    many.gainDb = -2.0;
+    while (many.addBand()) {
+    }
+    for (int b = 0; b < mp::VoicingEqSettings::kMaxBands; ++b) {
+      const auto i = static_cast<size_t>(b);
+      many.hz[i] = 25.0 * std::pow(700.0, b / 31.0);
+      many.bandsDb[i] = b % 2 == 0 ? 3.0 : -3.0;
+      many.q[i] = 4.0;
+    }
+    many.type[0] = mp::EqBandType::HighPass;
+    many.type[31] = mp::EqBandType::LowPass;
+    many.type[15] = mp::EqBandType::Notch;
+    const double manyOn = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) { p.setVoicingEq(many); });
+    OutputFiltersPerfTest::report("no EQ", plain, plain);
+    OutputFiltersPerfTest::report("10 bands", tenOn, plain);
+    OutputFiltersPerfTest::report("32 bands", manyOn, plain);
+#ifdef NDEBUG
+    // The noise of a shared machine is about 10 %.
+    MP_CHECK(manyOn < tenOn * 1.25, "32 bands render within the time of ten");
+#endif
+    organ.root.deleteRecursively();
+  }
+};
+static EqBandsPerfTest g_eqBandsPerf;
+#endif  // MP_OUTPUT_FILTERS
 
 }  // namespace
 

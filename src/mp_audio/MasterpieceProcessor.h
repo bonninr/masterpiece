@@ -17,6 +17,8 @@
 #include "../mp_control/PedalCoupling.h"
 #include "../mp_control/LcdPanel.h"
 #include "../mp_control/WindSolver.h"
+#include "../mp_control/EventNetwork.h"
+#include "../mp_control/LegacyNetwork.h"
 #include "../mp_control/SwitchNetwork.h"
 #include "../mp_core/Temperament.h"
 #include "../mp_core/Perspectives.h"
@@ -26,6 +28,7 @@
 #endif
 
 #include "Convolver.h"
+#include "RoomCorrection.h"
 #include "Metronome.h"
 #include "OutputCompressor.h"
 #include "OutputDynamicsPresets.h"
@@ -138,7 +141,30 @@ public:
   // An output's own EQ (#1188), the ten bands of the voicing EQ for the
   // speaker on it; a fader moved is heard at once. Kept with the outputs, the
   // machine's. Off or flat, the output is not filtered at all.
+  // A pair that follows a profile (#1463) changes the profile with it, and
+  // every other pair that follows it.
   void setBusEq(int busId, const VoicingEqSettings& eq);
+  // EQ profiles for speakers (#1463): named EQs of up to 32 bands, kept with
+  // the outputs in the global settings, each chosen per output pair, the same
+  // on every organ. The organ EQ and its presets are apart from them.
+  std::vector<std::string> eqProfileNames() const;
+  bool eqProfile(const std::string& name, VoicingEqSettings& out) const;
+  // Made, or replaced: every pair that follows it hears it at once. An empty
+  // name is refused.
+  bool saveEqProfile(const std::string& name, const VoicingEqSettings& eq);
+  // Gone; the pairs that followed it keep its EQ as their own.
+  void removeEqProfile(const std::string& name);
+  // The pair follows the profile and takes its EQ; an empty name, none, and
+  // the pair keeps the EQ it has. False for a profile there is not.
+  bool setBusEqProfile(int busId, const std::string& name);
+  std::string busEqProfile(int busId) const {
+    const auto it = mixer_.busProfile.find(busId);
+    return it == mixer_.busProfile.end() ? std::string() : it->second;
+  }
+  // Equalizer APO text (#1433) read into the profile `name`, made or
+  // replaced; what the EQ cannot hold is named in `skipped`. False when the
+  // text holds no filter.
+  bool importEqProfile(const std::string& name, const std::string& text, std::vector<std::string>& skipped);
   VoicingEqSettings busEq(int busId) const {
     const auto* e = mixer_.eqFor(BusId{busId});
     return e != nullptr ? *e : VoicingEqSettings{};
@@ -181,6 +207,34 @@ public:
   void setBusReverb(int busId, const std::string& irFile, float mix, bool enabled);
   // Only the wet level, heard at once, without reading the file again.
   void setBusReverbMix(int busId, float mix);
+  // An output pair's FIR room correction (#1434), by the pair's bus id (1 the
+  // first pair, as Organ settings > Outputs numbers them). The file is a WAV,
+  // AIFF or FLAC impulse response at any rate, resampled on load: mono for
+  // both sides, or two channels, the first the pair's left and the second its
+  // right. It runs after the pair's EQ, before its crossover filters and the
+  // output limiter, with the file's own level and a trim on top. Kept with the
+  // outputs, by path, with on/off and the trim; the room measurement (#1436)
+  // writes its WAV and calls setRoomCorrection(). Message thread: the file is
+  // read and the engine built before the audio thread is held.
+  // False, with the reason in `why`, when the file holds no filter; the
+  // setting is then left as it was.
+  bool setRoomCorrection(int busId, const juce::File& ir, juce::String* why = nullptr);
+  // The pair's correction taken away.
+  void clearRoomCorrection(int busId);
+  // The pair's correction; an empty file for none.
+  RoomCorrectionSettings roomCorrection(int busId) const {
+    const auto* c = mixer_.correctionFor(BusId{busId});
+    return c != nullptr ? *c : RoomCorrectionSettings{};
+  }
+  void setRoomCorrectionOn(int busId, bool on);
+  // The level trim in dB, RoomCorrectionSettings::kMinDb to kMaxDb, heard at once.
+  void setRoomCorrectionLevelDb(int busId, float db);
+  // The delay the corrections add to every pair, in frames at the device
+  // rate: the latest filter's peak. 0 with none. Reported to a plugin's host
+  // as the processor's latency, and in the note delay figures.
+  int roomCorrectionLatency() const { return correctionLatency_; }
+  // Whether a pair's correction is in effect: on, with a filter read.
+  bool roomCorrectionHeard(int busId) const;
   // Told on the message thread's side when that number changes, so the
   // program that owns the device can open the channels.
   std::function<void()> onOutputChannelsWanted;
@@ -457,14 +511,14 @@ public:
     if (layer.ampScalingControlId == 0) return 1.0f;
     if (model_.continuousControls.count(layer.ampScalingControlId) == 0)
       return 1.0f;
-    return static_cast<float>(controls_.normalised(layer.ampScalingControlId));
+    return static_cast<float>(net().normalised(layer.ampScalingControlId));
   }
 
   // The value a layer's attack or release rows are chosen by. A layer naming no
   // control, or one the definition does not hold, asks for the top row.
   int selectionValue(Id controlId) const {
     if (controlId == 0 || model_.continuousControls.count(controlId) == 0) return 127;
-    return controls_.value(controlId);
+    return net().value(controlId);
   }
 
   // The same answers the voice engine uses, for tools that want to report on
@@ -545,7 +599,7 @@ public:
   // Switches latch, so there is one state and this is it. Moving one travels
   // through the organ's own wiring; see SwitchNetwork.
   bool switchEngaged(Id switchId) const;
-  const SwitchNetwork& switchNetwork() const { return switches_; }
+  const OrganNetwork& switchNetwork() const { return *network_; }
   // The switch a PLAYER would move to change this one: the drawn knob at the
   // top of the wiring, or the switch itself when nothing feeds it. Engaging an
   // internal node directly leaves the knob out and the organ inconsistent —
@@ -772,7 +826,7 @@ public:
   bool stepperInsertFrame();
   bool stepperDeleteFrame();
   int continuousControlValue(Id controlId) const {
-    return controls_.value(controlId);
+    return net().value(controlId);
   }
 
   // MIDI mapping. The player's console is not the organ's, so this is edited by
@@ -1031,6 +1085,19 @@ public:
   // the audio thread is not real-time safe, so this is a diagnostic to turn
   // on deliberately (--log-midi), not something left running.
   void setMidiLogging(bool on) { logMidi_.store(on, std::memory_order_release); }
+  // Log types (#1423), switched on one by one in Settings > Diagnostics, off
+  // by default, until Masterpiece is closed. Each writes one line a second
+  // to the log, built on the message thread from counters the audio thread
+  // keeps anyway: nothing more is asked of it, on or off. MIDI is the MIDI
+  // log above.
+  enum class LogType { AudioBlocks, RenderThreads, Voices, Compression, DiskStreaming, Midi, Memory, Count };
+  static const char* logTypeName(LogType t);
+  void setLogType(LogType t, bool on);
+  bool logType(LogType t) const;
+  // The type's figures now, as its log line has them. Message thread.
+  juce::String logTypeLine(LogType t) const;
+  // One line to the log for each type on; how many. Message thread.
+  int writeLogTypes();
   bool midiLogging() const { return logMidi_.load(std::memory_order_acquire); }
   int midiMapRepairedOnLoad() const { return midiMapRepaired_; }
   // The switch whose MIDI a drawn switch shows and learns: the stop itself
@@ -1200,6 +1267,23 @@ public:
     setOffAfterStore_.store(on, std::memory_order_relaxed);
     writeGlobalFile();
   }
+  // Whether organs play through the event network (Hauptwerk's object model,
+  // event-driven: EventNetwork) instead of the legacy one. Off by default;
+  // read at the next load. MP_EVENT_NETWORK=1 or 0 chooses it for one run
+  // without saving it. The program's, for every organ.
+  bool useEventNetwork() const { return useEventNetwork_.load(std::memory_order_relaxed); }
+  void setUseEventNetwork(bool on) {
+    useEventNetwork_.store(on, std::memory_order_relaxed);
+    writeGlobalFile();
+  }
+  // The network the loaded organ plays through.
+  OrganNetwork::Kind networkKind() const { return network_->kind(); }
+  // The network for the next loads, for the A/B harness: not saved, and it
+  // wins over the setting and the environment until cleared (nullopt).
+  void setNetworkOverride(std::optional<OrganNetwork::Kind> kind) { networkOverride_ = kind; }
+  // Silent stand-ins for every sample on the next loads (SampleLibrary::
+  // setStandIns): the A/B harness needs pipe events, not audio.
+  void setSampleStandIns(bool on) { samples_.setStandIns(on); }
   // Whether the player's pistons and sequencer leave the bass and melody
   // couplers alone: not stored, not recalled (PlayerCombinations). Off by
   // default. The program's, for every organ.
@@ -2357,6 +2441,9 @@ public:
   int saveVoicingEqPreset(const juce::String& name);
   bool updateVoicingEqPreset(int id);
   bool renameVoicingEqPreset(int id, const juce::String& name);
+  // A copy of any preset as one of the player's, the one last chosen after.
+  // Returns its id, 0 when there is no such preset.
+  int duplicateVoicingEqPreset(int id);
   bool deleteVoicingEqPreset(int id);
   // A preset a MIDI button asked for, collected on the message thread: an id,
   // -1 for the next, -2 for the one before, or 0 when none is waiting. Reading
@@ -2572,6 +2659,9 @@ public:
   // How hard: Light is the least work at decode, Max the least memory.
   void setCodeLevel(SplitRiceLevel level) { samples_.setCodeLevel(level); }
   SplitRiceLevel codeLevel() const { return samples_.codeLevel(); }
+  // The lossy level over it (#1477): None keeps every count.
+  void setCodeLossy(LossyLevel lossy) { samples_.setCodeLossy(lossy); }
+  LossyLevel codeLossy() const { return samples_.codeLossy(); }
 
   // --- sparse loading -----------------------------------------------------
   // How many notes of a rank are loaded: 1 for every note, 2 for every second
@@ -2724,6 +2814,18 @@ public:
   };
   AudioLoad takeAudioLoad();
 
+  // Settings > Diagnostics, disk streaming and latency (#1455): what the
+  // streamer and the audio blocks have done since the engine was prepared,
+  // as lines for the report. `outputLatency` is the device's, in samples;
+  // -1 when there is no device.
+  juce::StringArray streamLatencyReport(int outputLatency) const;
+  // The render time of every block, in thousandths of the block's time.
+  Spread<10, 400>::Summary blockTiming() const { return blockPermille_.summary(); }
+  // A .zip for a bug report: the report, then every file in `files` under
+  // its own name. Files over 8 MB are left out. True when it was written.
+  static bool writeDiagnosticsZip(const juce::File& zip, const juce::String& report,
+                                  const juce::Array<juce::File>& files);
+
   // Where the organ was loaded from — the console needs it to resolve artwork
   // out of the same installation packages the audio comes from.
   const std::string& organRootDir() const { return organRootDir_; }
@@ -2774,6 +2876,8 @@ public:
     voices_.setSampleProvider(std::move(provider));
   }
   const EngineStats& voiceStats() const { return voices_.stats(); }
+  // The voice pool, read-only: the trace harness lists the pipes speaking.
+  const VoiceEngine& voiceEngine() const { return voices_; }
 
   // Runtime DSP toggles (ADR-005). DSP always ships; this is how a slow
   // machine turns it off without a rebuild.
@@ -2889,7 +2993,7 @@ private:
   int detuneControlValue(const PipeLayer& layer) const {
     if (graph_.engineSwitch.simpleWavOnly || layer.pitchControlId == 0)
       return 0;
-    return controls_.value(layer.pitchControlId);
+    return net().value(layer.pitchControlId);
   }
 
   // The middle of that control's travel, which is where "no detuning" sits.
@@ -3137,17 +3241,15 @@ private:
   // stay silent behind a drawn picture. Built at load; read on the audio
   // thread, never written there.
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
-  ContinuousControlBank controls_;
+  // The continuous controls live in the network (network_ below).
   VoiceEngine voices_;
-public:
-  const VoiceEngine& voiceEngine() const { return voices_; }
-private:
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
   std::vector<Id> preloadRanks_;
   juce::StringArray overridden_;   // settings the command line has claimed
   juce::File clearedRunning_;      // the running mark, set aside in the background
   std::atomic<int64_t> audioBlocks_{0};
+  Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
   std::atomic<int> worstBlockPermille_{0};
   juce::MidiKeyboardState keyboardState_;
@@ -3214,6 +3316,8 @@ private:
   // rows. Audio thread only.
   std::array<int, 17 * 16> programBank_{};
   std::unique_ptr<juce::Timer> releaseLog_;
+  std::atomic<uint32_t> logTypes_{0};
+  std::unique_ptr<juce::Timer> logTypesTimer_;
   // How many manual assignments the last load had to discard from a saved
   // mapping. Shown to the player, because a mapping that changes under them
   // without a word would cost more trust than the fault it fixes.
@@ -3225,7 +3329,49 @@ private:
   // drives anything directly: it drives an internal node, and everything else
   // reads that. `engagedSwitches_` is the network's answer, kept as a set
   // because the key-flow walk consults it on the audio thread.
-  SwitchNetwork switches_;
+  // Legacy or event (OrganNetwork), chosen at load from useEventNetwork_ or
+  // MP_EVENT_NETWORK=1. Both live as long as the processor, so the audio
+  // thread never reads one that is gone.
+  LegacyNetwork legacyNetwork_;
+  EventNetwork eventNetwork_;
+  OrganNetwork* network_ = &legacyNetwork_;
+  OrganNetwork& net() { return *network_; }
+  const OrganNetwork& net() const { return *network_; }
+  bool eventMode() const { return network_ == &eventNetwork_; }
+  // Event mode: what the event network tells the processor. A switch it moved
+  // on its own is queued and followed (drainNetworkMoves); a pipe it opened or
+  // shut starts or releases that pipe's voices, under a note id of its own.
+  struct NetworkSink final : NetworkListener {
+    MasterpieceProcessor* owner = nullptr;
+    void switchMoved(Id switchId, bool engaged, double time) override;
+    void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
+    // A division's note played or let go: its key action noises, the
+    // StopRank rows that sound on the key's edges (#998), as the legacy key
+    // walk plays them.
+    void divisionNote(Id divisionId, int midiNote, bool on, double time) override;
+  };
+  NetworkSink networkSink_;
+  static constexpr size_t kNetworkMoves = 8192;
+  std::vector<std::pair<Id, bool>> networkMoves_;  // reserved at load, never grown
+  size_t networkMovesDropped_ = 0;
+  // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
+  std::unordered_map<int, std::pair<Id, int>> eventKeys_;
+  // "Stop changes leave the notes already held alone" in event mode. Pipe
+  // moves the keys cause (keyMoves_) sound as the network says; a stop or
+  // tremulant moved while keys are down leaves their keyed pipes as they
+  // were. A pipe the network shut that way still sounds, and lets go once
+  // every key held at the time has let go (heldOrphans_).
+  bool keyMoves_ = false;
+  std::unordered_set<uint64_t> eventSounding_;
+  std::unordered_map<uint64_t, std::pair<Id, std::vector<std::pair<Id, int>>>> heldOrphans_;
+  void keyMoved(Id keyboard, int note, bool down);
+  void releaseHeldOrphans(bool all);
+  void followSwitch(Id movedId, bool nowEngaged);
+  void drainNetworkMoves();
+  static uint64_t networkNoteId(Id rankId, Id pipeId) {
+    return (uint64_t{1} << 62) | (static_cast<uint64_t>(static_cast<uint32_t>(rankId)) << 31) |
+           static_cast<uint32_t>(pipeId);
+  }
   std::unordered_set<Id> engagedSwitches_;
   std::string organRootDir_;
   juce::File organRootOverride_;
@@ -3464,6 +3610,26 @@ private:
   std::vector<std::unique_ptr<OutputFilters>> busFilters_;
   void refreshBusEq();
   void refreshBusFilters();
+  // One pair's EQ, without its profile (#1463).
+  void applyBusEq(int busId, const VoicingEqSettings& eq);
+  // The pairs' room corrections (#1434) and the delays that keep the other
+  // pairs in time with them; null where a pair has none. Built aside and
+  // swapped in under the audio lock; a filter already made is kept while its
+  // pair, file, rate and block size stay.
+  std::vector<std::unique_ptr<RoomCorrection>> busCorrection_;
+  std::vector<int> busCorrectionIds_;
+  std::vector<juce::String> busCorrectionFiles_;
+  std::vector<std::unique_ptr<AlignDelay>> busAlign_;
+  int correctionLatency_ = 0;
+  void refreshRoomCorrections();
+  // A pair's correction and alignment, audio thread.
+  void correctPair(int index, float* const* channels, int numChannels, int numFrames) {
+    const size_t i = static_cast<size_t>(index);
+    if (index < 0) return;
+    if (i < busCorrection_.size() && busCorrection_[i] != nullptr)
+      busCorrection_[i]->process(channels, numChannels, numFrames);
+    if (i < busAlign_.size() && busAlign_[i] != nullptr) busAlign_[i]->process(channels, numChannels, numFrames);
+  }
   bool anyBusFilter() const;
   // Whether any bus has its own channels, or an EQ or crossover of its own:
   // then the buses are rendered one by one to where they go.
@@ -3634,7 +3800,7 @@ private:
   void applySettingsLine(const juce::String& key, const juce::String& val,
                          EngineSwitch& sw);
   // Control positions read from the organ's file, held until the bank exists.
-  // loadSettingsFor runs at the top of loadOrgan, but controls_.reset() is
+  // loadSettingsFor runs at the top of loadOrgan, but net().resetControls() is
   // much further down and would wipe anything set before it — so these wait
   // and are applied on the far side of it.
   std::vector<std::pair<Id, int>> pendingControlValues_;
@@ -3865,6 +4031,9 @@ private:
   std::atomic<int> playerVoiceLimit_{0};
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
+  // Classic by default; the event network, experimental, in Settings > Performance.
+  std::atomic<bool> useEventNetwork_{false};
+  std::optional<OrganNetwork::Kind> networkOverride_;
   bool leaveBassAndMelody_ = false;
   bool pistonsStayLit_ = false;
   std::atomic<bool> showPlayedKeys_{true};
@@ -3973,6 +4142,7 @@ private:
     SampleStorage storage = SampleStorage::Float32;
     bool mono = false, stream = false, code = false;
     SplitRiceLevel level = SplitRiceLevel::Medium;
+    LossyLevel lossy = LossyLevel::None;
     int64_t streamHead = 0, preload = 0;
     int streamHeadPercent = 0;
     double releaseBuffer = 0.0;
@@ -4032,6 +4202,10 @@ private:
   void settleExtremes();
   std::vector<std::pair<Id, double>> extremesDue_;  // keyboard, when
   std::unordered_map<int, HeldNote> soundingNotes_;
+  // Event mode's keys as pressed, channel and device included: All Notes Off
+  // on one channel lets go of that channel's keys only (#33), and a manual
+  // switch moves the keys held on its channel.
+  std::unordered_map<int, HeldNote> eventKeyOrigin_;
   // Which keys are down on which manual, by manual id (low six bits) and key.
   // Written on the audio thread where a note starts or stops on a manual,
   // read by the drawn manuals, so a key lights on the manual it reached

@@ -14,6 +14,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "Settings.h"
+#include "EqBandStrip.h"
 
 #include <functional>
 #include <atomic>
@@ -168,10 +169,10 @@ private:
   juce::Label presetLabel_;
   juce::ComboBox presets_;
   juce::TextButton savePreset_{TRANS("Save as preset...")}, updatePreset_{TRANS("Update")},
-      renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")};
-  std::array<juce::Slider, VoicingEqSettings::kBands> bands_;
-  // Each band's frequency and width, as small knobs over its fader.
-  std::array<juce::Slider, VoicingEqSettings::kBands> hz_, q_;
+      renamePreset_{TRANS("Rename...")}, deletePreset_{TRANS("Delete")}, midiPreset_{TRANS("MIDI...")},
+      duplicatePreset_{TRANS("Duplicate")};
+  // The bands: each its type, frequency and width over its fader.
+  EqBandStrip strip_{fader::evenTicks(-VoicingEqSettings::kMaxDb, VoicingEqSettings::kMaxDb), fader::kChannel};
   // The EQ the sliders and knobs show now.
   VoicingEqSettings shown() const;
   juce::Slider gain_;

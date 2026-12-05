@@ -1,6 +1,6 @@
 # Audio, room and mixer
 
-This page covers everything between the organ and the loudspeakers: the audio device and its latency, the signal chain, the outputs and the mixer, the impulse-response room, the player's voicing of ranks and pipes, the master level, the metronome, and what to do when the sound breaks up. Use it to set up a device for low latency, to place a dry organ in a room, and to find the cause of dropouts.
+This page covers everything between the organ and the loudspeakers: the audio device and its latency, the signal chain, the outputs and the mixer, the impulse-response room, the player's voicing of ranks and pipes, the master level, the metronome, and what to do when the sound breaks up. Use it to set up a device for low latency, to place a dry organ in a room, and to find the cause of dropouts. To even out what your speakers and your room do to the sound, see [Room correction](room-correction.md).
 
 The controls described here are on the **Audio** and **Performance** tabs of **Settings**, on the **Outputs**, **Voicing**, **Organ EQ** and **Reverb** tabs of Organ settings (each opened from the **Organ** menu), and in **Window > Metronome**. The memory and loading choices that decide how many voices a machine can render are in **Organ settings > Loading**; see [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md).
 

@@ -19,6 +19,7 @@
 #include <ctime>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -402,6 +403,112 @@ public:
   }
 };
 static RealSetCompressionProbe g_realSetCompression;
+
+// The lossy levels on a real set (#1477): for None, Light and Max, the cache
+// built from the files and its size, the load from it, the memory, the bits
+// removed per sample, and the render against None's. Each level in a cache
+// folder of its own under MP_PROBE_CACHE_DIR (or the temporary folder).
+class RealSetLossyProbe final : public mp::test::Test {
+public:
+  RealSetLossyProbe() : Test("probe.real-set.lossy", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    juce::File base = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_lossy_probe");
+    if (const char* dir = std::getenv("MP_PROBE_CACHE_DIR"); dir != nullptr && *dir != 0)
+      base = juce::File(juce::String::fromUTF8(dir));
+    std::vector<float> reference;
+    // A package: opened once, and its first definition loaded each time.
+    juce::File odf(juce::String::fromUTF8(path));
+    if (odf.hasFileExtension(".rar;.zip;.orgue")) {
+      Rig opener;
+      juce::String error;
+      const auto definitions = opener.proc.openPackagedOrgan(odf, error);
+      MP_CHECK(!definitions.isEmpty(), "the package opens: " + error.toStdString());
+      odf = definitions[0];
+    }
+    for (const auto lossy : {mp::LossyLevel::None, mp::LossyLevel::Light, mp::LossyLevel::Max}) {
+      const auto dir = base.getChildFile(mp::lossyLevelName(lossy));
+      dir.deleteRecursively();
+      dir.createDirectory();
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(dir);
+      double seconds[2] = {};
+      int64_t cacheBytes = 0, resident = 0;
+      double removed = 0, frames = 0;
+      std::vector<float> out;
+      for (int pass = 0; pass < 2; ++pass) {
+        Rig r;
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+        r.proc.setCodeSamples(true);
+        r.proc.setCodeLevel(mp::presetLevel(lossy == mp::LossyLevel::None ? mp::CompressPreset::Maximum
+                                            : lossy == mp::LossyLevel::Light ? mp::CompressPreset::LossyLight
+                                                                             : mp::CompressPreset::LossyMax));
+        r.proc.setCodeLossy(lossy);
+        const auto t0 = std::chrono::steady_clock::now();
+        r.proc.prepareToPlay(48000.0, 256);
+        const auto last = r.proc.loadOrgan(odf, 0, false);
+        seconds[pass] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        MP_CHECK(last.ok, std::string("the set loads: ") + path);
+        while (r.proc.cacheWriting()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (pass == 1) continue;
+        const auto& lib = r.proc.sampleLibrary();
+        resident = static_cast<int64_t>(lib.residentBytes());
+        auto of = lib.provider();
+        for (const auto& [id, ref] : r.proc.organModel().samples) {
+          (void)ref;
+          const mp::SampleBuffer* b = of(id);
+          if (b == nullptr || b->coded == nullptr) continue;
+          const auto& c = *b->coded;
+          frames += static_cast<double>(c.numFrames) * c.channels;
+          for (size_t i = 0; i < c.shifts.size(); ++i) {
+            const uint64_t first = i * mp::kSplitRiceShiftFrames;
+            removed += static_cast<double>(c.shifts[i]) * c.channels *
+                       static_cast<double>(std::min<uint64_t>(mp::kSplitRiceShiftFrames, c.numFrames - first));
+          }
+        }
+        for (const auto& s : r.proc.stopList()) r.proc.setStopEngaged(s.stopId, s.playable && !s.control);
+        mp::Id first = 0;
+        for (const auto& [id, kb] : r.proc.organModel().keyboards) {
+          (void)kb;
+          if (first == 0 || id < first) first = id;
+        }
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, first);
+        r.blocks(1240);
+        static constexpr int kChord[4] = {36, 48, 55, 64};
+        for (int b = 0; b < 1200; ++b) {
+          juce::MidiBuffer events;
+          if (b == 0)
+            for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n, 0.8f), 0);
+          if (b == 500)
+            for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+          r.block(events);
+          for (int ch = 0; ch < 2; ++ch) {
+            const float* d = r.buf.getReadPointer(ch);
+            out.insert(out.end(), d, d + r.buf.getNumSamples());
+          }
+        }
+      }
+      juce::Array<juce::File> files;
+      dir.findChildFiles(files, juce::File::findFiles, true);
+      for (const auto& f : files) cacheBytes += f.getSize();
+      double signal = 0, noise = 0;
+      if (lossy == mp::LossyLevel::None) reference = out;
+      for (size_t i = 0; i < std::min(out.size(), reference.size()); ++i) {
+        signal += static_cast<double>(reference[i]) * reference[i];
+        const double e = static_cast<double>(out[i]) - reference[i];
+        noise += e * e;
+      }
+      std::printf("  %s: cache %.1f MB, resident %.1f MB, load from the files %.1f s (cache written), from the "
+                  "cache %.1f s, %.2f bits removed per sample, render SNR against None %.1f dB\n",
+                  mp::lossyLevelName(lossy), static_cast<double>(cacheBytes) / 1e6, static_cast<double>(resident) / 1e6,
+                  seconds[0], seconds[1], frames > 0 ? removed / frames : 0.0,
+                  noise > 0 ? 10.0 * std::log10(signal / noise) : 999.0);
+      dir.deleteRecursively();
+    }
+  }
+};
+static RealSetLossyProbe g_realSetLossy;
 // Couplers drawn before the crescendo are still drawn after it has been to
 // the top and back to 0 (#1356: Alessandria lost II 8 I, III 8 I, I 8 Ped).
 class RealSetCrescendoCouplersProbe final : public mp::test::Test {
@@ -553,6 +660,157 @@ static RealSetBlowerProbe g_realSetBlower;
 
 // Every Tuba a player draws sounds from some keyboard, its blower running
 // (#1240: Alessandria's lit on every division and sounded on none, twice now).
+// A stop drawn on two panels (GrandOrgue's console and a jamb): the second
+// drawing is a mirror switch wired both ways (#570). A click on either, as
+// the console makes it, draws the stop and both knobs, and stays (#1438:
+// Alessandria's GrandOrgue console knobs lit without sound, its jamb's knobs
+// flashed on and off).
+class RealSetMirrorStopsProbe final : public mp::test::Test {
+public:
+  RealSetMirrorStopsProbe() : Test("probe.real-set.mirror-stops", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    // The switches a stop is drawn by.
+    std::unordered_set<mp::Id> stopSwitches;
+    for (const auto& [sid, stop] : m.stops)
+      if (stop.controllingSwitchId != 0) stopSwitches.insert(stop.controllingSwitchId);
+    const std::string tag = "__mirror of ";
+    int checked = 0, failed = 0, mirrors = 0, locked = 0;
+    auto click = [&](mp::Id id) {
+      if (const auto* why = r.proc.unavailableFor(id); why != nullptr && why->noPipes && !r.proc.shownSwitchEngaged(id))
+        return false;
+      r.proc.setSwitchEngaged(id, !r.proc.shownSwitchEngaged(id));
+      r.blocks(8);
+      return true;
+    };
+    for (const auto& [mid, sw] : m.switches) {
+      if (sw.name.rfind(tag, 0) != 0) continue;
+      const mp::Id orig = std::atoll(sw.name.c_str() + tag.size());
+      ++mirrors;
+      // Every latching switch drawn twice: a stop's knob, a coupler's, a
+      // tremulant's. Pistons spring back and are not compared.
+      if (m.switches.count(orig) == 0 || !m.switches.at(orig).latching || !sw.latching) continue;
+      // A stop the set has no pipes for refuses the click on every drawing
+      // by design (#53); the stop list's probe skips it too.
+      if (const auto* why = r.proc.unavailableFor(orig); why != nullptr && why->noPipes) {
+        ++locked;
+        continue;
+      }
+      ++checked;
+      const auto name = m.switches.count(orig) ? m.switches.at(orig).name : std::to_string(orig);
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      std::string bad;
+      if (!click(mid)) bad += " the mirror's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the mirror leaves the stop " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!click(orig)) bad += " the stop's click is refused;";
+      else if (!r.proc.shownSwitchEngaged(orig) || !r.proc.shownSwitchEngaged(mid))
+        bad += " a click on the stop leaves it " + std::string(r.proc.shownSwitchEngaged(orig) ? "on" : "off") +
+               " and the mirror " + (r.proc.shownSwitchEngaged(mid) ? "on" : "off") + ";";
+      r.proc.setSwitchEngaged(orig, false);
+      r.blocks(8);
+      if (!bad.empty()) {
+        ++failed;
+        if (failed <= 12) std::printf("    %s (%lld, mirror %lld):%s\n", name.c_str(), static_cast<long long>(orig),
+                                      static_cast<long long>(mid), bad.c_str());
+      }
+    }
+    std::printf("  mirror-stops: %d mirrors, %d latching checked, %d locked, %d wrong, %zu stops\n", mirrors, checked,
+                locked, failed, stopSwitches.size());
+    MP_CHECK(failed == 0, std::to_string(failed) + " of " + std::to_string(checked) + " mirrored stops do not follow a click");
+  }
+};
+static RealSetMirrorStopsProbe g_realSetMirrorStops;
+
+// The stop list's click (#1438: on Alessandria a stop clicked in the list
+// flashed on and off, and only a second click drew it; stops lit at load
+// sounded nothing). Each playable stop, clicked as the list clicks it, is
+// drawn and stays drawn; a stop shown drawn at load is drawn.
+class RealSetStopListClicksProbe final : public mp::test::Test {
+public:
+  RealSetStopListClicksProbe() : Test("probe.real-set.stop-list-clicks", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto list = r.proc.stopList();
+    int litAtLoad = 0, litSilent = 0;
+    for (const auto& e : list) {
+      const auto it = m.stops.find(e.stopId);
+      const mp::Id sw = it != m.stops.end() ? it->second.controllingSwitchId : 0;
+      const bool shownSw = sw != 0 && r.proc.shownSwitchEngaged(sw);
+      if (r.proc.shownStopEngaged(e.stopId) || shownSw) ++litAtLoad;
+      if (shownSw != r.proc.stopEngaged(e.stopId)) {
+        if (++litSilent <= 8)
+          std::printf("    at load %s: switch %s, stop %s\n", e.name.c_str(), shownSw ? "on" : "off",
+                      r.proc.stopEngaged(e.stopId) ? "drawn" : "not drawn");
+      }
+    }
+    int checked = 0, flashed = 0, locked = 0;
+    for (const auto& e : list) {
+      if (e.control) continue;
+      if (!e.playable || r.proc.stopLocked(e.stopId)) {
+        ++locked;
+        continue;
+      }
+      ++checked;
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+      r.proc.setStopEngaged(e.stopId, true);
+      r.blocks(8);
+      const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
+      bool second = false;
+      if ((!drawn || !shown) && flashed < 4) {
+        // Which switches the click moved, and where they stand now.
+        const auto st = m.stops.find(e.stopId);
+        const mp::Id ctl = st != m.stops.end() ? st->second.controllingSwitchId : 0;
+        const mp::Id ps = ctl != 0 ? r.proc.playerSwitchFor(ctl) : 0;
+        const mp::Id knob = r.proc.stopKnobFor(e.stopId);
+        auto nm = [&](mp::Id id) {
+          const auto it = m.switches.find(id);
+          return it == m.switches.end() ? std::string("-")
+                                         : it->second.name + (it->second.latching ? " latching" : " momentary");
+        };
+        std::printf("      switch %lld (%s) %s; player %lld (%s) %s; knob %lld (%s) %s\n", (long long)ctl,
+                    nm(ctl).c_str(), r.proc.switchEngaged(ctl) ? "on" : "off", (long long)ps, nm(ps).c_str(),
+                    r.proc.switchEngaged(ps) ? "on" : "off", (long long)knob, nm(knob).c_str(),
+                    r.proc.switchEngaged(knob) ? "on" : "off");
+        for (const auto& l : m.switchLinkages)
+          if (l.sourceSwitchId == ctl || l.destSwitchId == ctl || l.sourceSwitchId == ps || l.destSwitchId == ps)
+            std::printf("        link %lld -> %lld (%d/%d, cond %lld) %s -> %s\n", (long long)l.sourceSwitchId,
+                        (long long)l.destSwitchId, l.engageAction, l.disengageAction, (long long)l.conditionSwitchId,
+                        nm(l.sourceSwitchId).c_str(), nm(l.destSwitchId).c_str());
+      }
+      if (!drawn || !shown) {
+        r.proc.setStopEngaged(e.stopId, true);
+        r.blocks(8);
+        second = r.proc.stopEngaged(e.stopId);
+        if (++flashed <= 12)
+          std::printf("    %s (%lld): one click leaves it %s, shown %s; a second click %s\n", e.name.c_str(),
+                      static_cast<long long>(e.stopId), drawn ? "drawn" : "not drawn", shown ? "on" : "off",
+                      second ? "draws it" : "does not either");
+      }
+      r.proc.setStopEngaged(e.stopId, false);
+      r.blocks(8);
+    }
+    std::printf("  stop-list-clicks: %zu stops, %d lit at load, %d lit but not drawn, %d checked, %d locked, %d wrong\n",
+                list.size(), litAtLoad, litSilent, checked, locked, flashed);
+    MP_CHECK(litSilent == 0, std::to_string(litSilent) + " stops show drawn at load and are not");
+    MP_CHECK(flashed == 0, std::to_string(flashed) + " of " + std::to_string(checked) + " stops do not stay drawn on a click");
+  }
+};
+static RealSetStopListClicksProbe g_realSetStopListClicks;
+
 class RealSetTubaProbe final : public mp::test::Test {
 public:
   RealSetTubaProbe() : Test("probe.real-set.tuba-sounds", Category::Functional) {}
