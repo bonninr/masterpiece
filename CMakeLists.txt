@@ -517,7 +517,7 @@ endif()
 
 include(cmake/MpPgo.cmake)
 mp_pgo(mp_core mp_sampler mp_control mp_dsp mp_audio mp_archive mp_split mp_score
-       MasterpieceApp mp_tests)
+       MasterpieceApp mp_tests mp-trace)
 
 # Installers (NSIS on Windows, .deb on Linux). See cmake/Packaging.cmake.
 if(NOT MP_MOBILE)
