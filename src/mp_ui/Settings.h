@@ -858,6 +858,7 @@ private:
   juce::ScopedMessageBox sending_;
   juce::ToggleButton midi_{TRANS("Log every MIDI message and what became of it")};
   juce::ToggleButton releases_{TRANS("Log every key release: the release played, its length and start")};
+  std::vector<std::unique_ptr<juce::ToggleButton>> logTypes_;  // one per log type but MIDI (#1423)
   juce::ToggleButton updates_{TRANS("Check for updates daily")};
 };
 

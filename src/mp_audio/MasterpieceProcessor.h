@@ -1033,6 +1033,19 @@ public:
   // the audio thread is not real-time safe, so this is a diagnostic to turn
   // on deliberately (--log-midi), not something left running.
   void setMidiLogging(bool on) { logMidi_.store(on, std::memory_order_release); }
+  // Log types (#1423), switched on one by one in Settings > Diagnostics, off
+  // by default, until Masterpiece is closed. Each writes one line a second
+  // to the log, built on the message thread from counters the audio thread
+  // keeps anyway: nothing more is asked of it, on or off. MIDI is the MIDI
+  // log above.
+  enum class LogType { AudioBlocks, RenderThreads, Voices, Compression, DiskStreaming, Midi, Memory, Count };
+  static const char* logTypeName(LogType t);
+  void setLogType(LogType t, bool on);
+  bool logType(LogType t) const;
+  // The type's figures now, as its log line has them. Message thread.
+  juce::String logTypeLine(LogType t) const;
+  // One line to the log for each type on; how many. Message thread.
+  int writeLogTypes();
   bool midiLogging() const { return logMidi_.load(std::memory_order_acquire); }
   int midiMapRepairedOnLoad() const { return midiMapRepaired_; }
   // The switch whose MIDI a drawn switch shows and learns: the stop itself
@@ -3232,6 +3245,8 @@ private:
   // rows. Audio thread only.
   std::array<int, 17 * 16> programBank_{};
   std::unique_ptr<juce::Timer> releaseLog_;
+  std::atomic<uint32_t> logTypes_{0};
+  std::unique_ptr<juce::Timer> logTypesTimer_;
   // How many manual assignments the last load had to discard from a saved
   // mapping. Shown to the player, because a mapping that changes under them
   // without a word would cost more trust than the fault it fixes.
