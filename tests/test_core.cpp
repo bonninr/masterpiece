@@ -9798,6 +9798,43 @@ public:
         MP_CHECK(b && b->releaseCue < 0, "and marks no release");
       }
 
+      // Held notes that stopped after about 5 s (#1461): a cue on the loop's
+      // own last frame, and a loop end one past the file's last frame. Both
+      // keep the loop; the first still starts the release at that cue.
+      for (const int variant : {0, 1}) {
+        const auto f = root.getChildFile(variant == 0 ? "cue-on-loop-end.wav" : "end-past-file.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        juce::StringPairArray m;
+        m.set("NumSampleLoops", "1");
+        m.set("Loop0Start", "500");
+        m.set("Loop0End", variant == 0 ? "1499" : "2000");
+        if (variant == 0) {
+          m.set("NumCuePoints", "1");
+          m.set("Cue0Identifier", "1"); m.set("Cue0Offset", "1499");
+        }
+        std::unique_ptr<juce::AudioFormatWriter> w(
+            fmt.createWriterFor(os.release(), 48000.0, 1, 16, m, 0));
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i)
+          tone.setSample(0, i, static_cast<float>(0.5 * std::sin(0.05 * i)));
+        w->writeFromAudioSampleBuffer(tone, 0, 2000);
+        w.reset();
+        mp::SampleRef r;
+        r.sampleId = 9 + variant;
+        r.fileName = f.getFileName();
+        mp::OrganModel om;
+        om.samples[r.sampleId] = r;
+        mp::SampleLibrary lib;
+        lib.loadAll(om, rootPath, 0, mp::LoopSelection::Longest);
+        const mp::SampleBuffer* b = lib.provider()(r.sampleId);
+        MP_CHECK(b && b->loops() && b->loopStart == 500,
+                 variant == 0 ? "a cue on the loop's last frame keeps the loop"
+                              : "a loop end one past the last frame keeps the loop");
+        MP_CHECK(b && b->loopEnd == (variant == 0 ? 1500 : 2000),
+                 "and the loop ends where the file says");
+      }
+
       // The preload head is a MINIMUM, not a cap. A head of 500 frames would
       // cut off every loop in this file, and a sample whose loop is missing
       // does not sustain — the note simply dies. So the read is extended to

@@ -649,15 +649,23 @@ std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
   //    the others. A file whose loops are all apart keeps them all.
   // Judged on the whole file, so the read that sizes the head and the one
   // that applies it choose from the same loops.
+  //
+  // Two marks that end a loop keep it (#1461, held notes that stopped after
+  // about 5 s): a cue on the loop's last frame, written by editors as the
+  // loop's end marker, starts no release inside the loop; and an end one
+  // past the file's last frame, from tools that count the end exclusive,
+  // loops to the file's end.
   const int64_t lastCue = lastCueInFile(reader);
+  const int64_t fileFrames = reader.lengthInSamples;
   const int cap = juce::jmin(declared, 64);
   for (int i = 0; i < cap; ++i) {
     const juce::String prefix = "Loop" + juce::String(i);
     const int64_t s = md.getValue(prefix + "Start", "-1").getLargeIntValue();
-    const int64_t lastSample = md.getValue(prefix + "End", "-1").getLargeIntValue();
+    int64_t lastSample = md.getValue(prefix + "End", "-1").getLargeIntValue();
     if (s < 0 || lastSample <= s) continue;
+    if (fileFrames > 0 && lastSample == fileFrames && s < fileFrames - 1) lastSample = fileFrames - 1;
     const int64_t e = lastSample + 1; // dwEnd is inclusive; see below
-    if (lastCue > s && e > lastCue) continue;
+    if (lastCue > s && lastSample > lastCue) continue;
     loops.push_back({s, e});
   }
   if (loops.size() > 1) {
