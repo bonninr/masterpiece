@@ -782,6 +782,10 @@ public:
 // vector kernels and with the plain ones, on a stereo 24-bit signal shaped
 // like a pipe (a tone and a little noise).
 class SplitRiceSpeedTest : public mp::test::Test {
+  // Ultra light without AVX2: its lanes on the plain path, light on four-wide
+  // kernels.
+  static constexpr double kUltraFloorWithoutAvx2 = 0.35;  // measured 0.47 on SSE4.1 (Xeon E5-1660 v3)
+
 public:
   SplitRiceSpeedTest() : mp::test::Test("perf.codec.split-rice-decode", Category::Perf) {}
 
@@ -862,7 +866,6 @@ public:
       const double rate = rateOf(s, true);
       std::printf("    %s: %.1f %% of plain 24-bit, %.0f M frames/s\n", mp::splitRiceLevelName(level),
                   100.0 * static_cast<double>(s.bytes()) / (static_cast<double>(frames) * 6.0), rate / 1e6);
-      const bool ultra = level == mp::SplitRiceLevel::UltraLight;
       {
         // Straight into a voice's storage, three bytes a value, as the engine decodes a 24-bit sample.
         std::vector<unsigned char> store(mp::kSplitRiceBlockFrames * 2 * 4 + 64);
@@ -877,8 +880,28 @@ public:
         std::printf("    %s into float storage: %.0f M frames/s\n", mp::splitRiceLevelName(level),
                     static_cast<double>(rounds) * static_cast<double>(frames) / seconds / 1e6);
       }
-      MP_CHECK(rate > (ultra ? lightFast : 0.85 * lightFast),
-               std::string(mp::splitRiceLevelName(level)) + (ultra ? " decodes faster than light" : " decodes as fast as light"));
+      // Against light on the kernels the machine picks, and on each set it
+      // can be made to take. The lanes have a kernel of their own with AVX2,
+      // eight values at a time, and there ultra light is the faster; without
+      // AVX2 they decode on the plain path while light keeps its four-wide
+      // kernels, and ultra light is held to a floor under light.
+      for (const bool avx2 : {true, false}) {
+        mp::setSplitRiceAvx2Kernels(avx2);
+        if (avx2 && !mp::splitRiceAvx2Kernels()) continue;
+        const double lightRate = rateOf(light, true);
+        const double ultraRate = rateOf(s, true);
+        const bool eightWide = mp::splitRiceAvx2Kernels();
+        const char* kernels = eightWide ? "AVX2" : mp::splitRiceVectorKernels() ? "SSE4.1" : "plain";
+        std::printf("    %s kernels: light %.0f M frames/s, %s %.0f M frames/s (%.2fx)\n", kernels, lightRate / 1e6,
+                    mp::splitRiceLevelName(level), ultraRate / 1e6, ultraRate / lightRate);
+        const std::string what = std::string(mp::splitRiceLevelName(level)) + ", " + kernels + " kernels: ";
+        if (eightWide)
+          MP_CHECK(ultraRate > lightRate, what + "decodes faster than light");
+        else
+          MP_CHECK(ultraRate > kUltraFloorWithoutAvx2 * lightRate,
+                   what + "decodes at least a third as fast as light");
+      }
+      mp::setSplitRiceAvx2Kernels(true);
     }
     mp::setSplitRiceVectorKernels(true);
     MP_CHECK(plain > 0.0 && fast > 0.0, "both decode");

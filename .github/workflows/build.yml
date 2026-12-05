@@ -282,6 +282,11 @@ jobs:
         timeout-minutes: ${{ matrix.arm && 120 || 40 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
+          # The threading benchmark (#1385) tries 192 ways of sharing the
+          # voices by default, past the step's time limit on a CI runner; the
+          # training needs only the ways the program uses.
+          MP_PAR_QUICK: "1"
+          MP_PAR_BLOCKS: "60"
         run: |
           B=build/${{ matrix.preset }}
           # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
@@ -765,10 +770,12 @@ jobs:
   # packaging/flatpak; the bundle installs with "flatpak install".
   # Built for what is merged into dev and main, and for a build started by
   # hand; not for a pull request, which it only slowed, nor for a preview.
+  # On dev the Flatpak builds in flatpak-dev.yml, at its own pace: the dev
+  # release does not wait for it.
   flatpak:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
     container:
