@@ -503,6 +503,11 @@ if(TARGET mp_audio AND NOT MP_MOBILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app
   add_subdirectory(apps/mp-render)
 endif()
 
+if(MP_BUILD_PLUGHOST AND TARGET juce::juce_audio_processors
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/plughost")
+  add_subdirectory(tools/plughost)
+endif()
+
 # The network trace simulator, beside the test suite: mp_core and mp_control
 # only, no JUCE.
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mp-trace")
@@ -517,7 +522,7 @@ endif()
 
 include(cmake/MpPgo.cmake)
 mp_pgo(mp_core mp_sampler mp_control mp_dsp mp_audio mp_archive mp_split mp_score
-       MasterpieceApp mp_tests mp-trace)
+       MasterpieceApp mp_tests mp-trace mp_plughost)
 
 # Installers (NSIS on Windows, .deb on Linux). See cmake/Packaging.cmake.
 if(NOT MP_MOBILE)
