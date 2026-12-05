@@ -4482,6 +4482,14 @@ bool MasterpieceProcessor::updateVoicingEqPreset(int id) {
   return eqPresets_.update(id, voicingEqSettings_) && writeGlobalFile();
 }
 
+int MasterpieceProcessor::duplicateVoicingEqPreset(int id) {
+  const int copy = eqPresets_.duplicate(id);
+  if (copy == 0) return 0;
+  lastEqPreset_ = copy;
+  writeGlobalFile();
+  return copy;
+}
+
 bool MasterpieceProcessor::renameVoicingEqPreset(int id, const juce::String& name) {
   return eqPresets_.rename(id, name.trim().toStdString()) && writeGlobalFile();
 }

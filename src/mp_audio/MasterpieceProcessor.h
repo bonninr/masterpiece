@@ -2389,6 +2389,9 @@ public:
   int saveVoicingEqPreset(const juce::String& name);
   bool updateVoicingEqPreset(int id);
   bool renameVoicingEqPreset(int id, const juce::String& name);
+  // A copy of any preset as one of the player's, the one last chosen after.
+  // Returns its id, 0 when there is no such preset.
+  int duplicateVoicingEqPreset(int id);
   bool deleteVoicingEqPreset(int id);
   // A preset a MIDI button asked for, collected on the message thread: an id,
   // -1 for the next, -2 for the one before, or 0 when none is waiting. Reading
