@@ -683,7 +683,13 @@ bool inOwnTooltips(const juce::Component& component) {
 }
 
 juce::String DesktopTooltips::getTipFor(juce::Component& component) {
+  window_ = component.getTopLevelComponent();
   return inOwnTooltips(component) ? juce::String() : juce::TooltipWindow::getTipFor(component);
+}
+
+float DesktopTooltips::getDesktopScaleFactor() const {
+  if (auto* w = window_.getComponent()) return juce::Component::getApproximateScaleFactorForComponent(w);
+  return juce::Component::getDesktopScaleFactor();
 }
 
 void giveOwnTooltips(juce::Component& content) {

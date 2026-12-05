@@ -171,6 +171,14 @@ class DesktopTooltips : public juce::TooltipWindow {
 public:
   DesktopTooltips() : juce::TooltipWindow(nullptr, 700) {}
   juce::String getTipFor(juce::Component& component) override;
+  // The size of the window the tip belongs to (#1432). JUCE takes it from the
+  // component under the mouse, transforms and all: over the console, a page
+  // drawn at a third of its size, the tip came out a third of its size and,
+  // placed by the same factor, far from the pointer.
+  float getDesktopScaleFactor() const override;
+
+private:
+  juce::Component::SafePointer<juce::Component> window_;
 };
 
 // Gives a dialog's content tooltips of its own, which go with it.
