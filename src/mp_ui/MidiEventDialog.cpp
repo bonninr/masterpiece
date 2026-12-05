@@ -130,13 +130,24 @@ void fillNumbers(juce::ComboBox& box, MidiSourceKind kind, int selected, bool of
 }
 
 // The number a box holds: its item, or for a program, the text typed into
-// it, with its bank (#1395).
-int numberIn(const juce::ComboBox& box, MidiSourceKind kind) {
-  if (kind == MidiSourceKind::ProgramChange && box.getSelectedId() == 0) {
-    const int typed = parseProgramText(box.getText().toStdString());
-    if (typed >= 0) return typed;
+// it, with its bank (#1395); text that names no program keeps `previous`
+// (#1428).
+int numberIn(const juce::ComboBox& box, MidiSourceKind kind, int previous) {
+  return MidiEventDialog::numberFrom(kind, box.getSelectedId(), box.getText(), previous);
+}
+
+// A program box whose text names no program is outlined red and says what
+// it takes (#1428); a good one is plain again.
+void markProgramText(juce::ComboBox& box, MidiSourceKind kind) {
+  bool valid = true;
+  MidiEventDialog::numberFrom(kind, box.getSelectedId(), box.getText(), 0, &valid);
+  if (valid) {
+    box.removeColour(juce::ComboBox::outlineColourId);
+    box.setTooltip({});
+  } else {
+    box.setColour(juce::ComboBox::outlineColourId, juce::Colours::red);
+    box.setTooltip(TRANS("A program from 1 to 128, or a program and bank: \"21 bank 1024\", the bank from 0 to 16383"));
   }
-  return juce::jmax(0, box.getSelectedId() - 1);
 }
 
 void fillChannels(juce::ComboBox& box, bool any) {
@@ -245,6 +256,10 @@ public:
       addAndMakeVisible(*c);
       c->onChange = [this] { changed(); };
     }
+    number_.onChange = [this] {
+      markProgramText(number_, eventKind(event_.getSelectedId()));
+      changed();
+    };
     event_.onChange = [this] {
       fillNumbers(number_, eventKind(event_.getSelectedId()), number_.getSelectedId() - 1,
                   kind_ == MidiTargetKind::ContinuousControl);
@@ -351,7 +366,8 @@ public:
       b.source.number = b.source.kind == MidiSourceKind::SysEx ? binding_.source.number
                         : isParameter(b.source.kind) ? juce::jlimit(0, 16383, number_.getText().getIntValue())
                         : number_.getSelectedId() == kAnyNoteItem    ? kAnyNote
-                                                                      : numberIn(number_, b.source.kind);
+                                                                      : numberIn(number_, b.source.kind,
+                                                                                 binding_.source.number);
     }
     if (pressable(kind_)) {
       const int a = action_.getSelectedId();
@@ -821,7 +837,10 @@ public:
     }
     fillChannels(channel_, false);
     channel_.onChange = [this] { changed(); };
-    number_.onChange = [this] { changed(); };
+    number_.onChange = [this] {
+      markProgramText(number_, send_.kind);
+      changed();
+    };
     offProgram_.addItem(TRANS("none"), 1);
     for (int n = 0; n < 128; ++n) offProgram_.addItem(juce::String(n + 1), n + 2);
     offProgram_.onChange = [this] { changed(); };
@@ -1124,7 +1143,7 @@ private:
       s.low = juce::jmax(0, static_cast<int>(low_.getValue()));
     } else {
       s.number = parameterSend() || display() ? static_cast<int>(parameter_.getValue())
-                                              : numberIn(number_, s.kind);
+                                              : numberIn(number_, s.kind, send_.number);
       s.low = static_cast<int>(low_.getValue());
       s.high = display() ? (kind_ == MidiTargetKind::ContinuousControl && shows_.getSelectedId() == 2 ? 1 : 0)
                          : static_cast<int>(high_.getValue());
@@ -1707,6 +1726,18 @@ void MidiEventDialog::showLearnOnOff(MasterpieceProcessor& p, Id switchId) {
 std::unique_ptr<juce::Component> MidiEventDialog::makeSendPanel(MasterpieceProcessor& p,
                                                                 MidiTargetKind kind, Id id) {
   return std::make_unique<SendPanel>(p, kind, id);
+}
+
+int MidiEventDialog::numberFrom(MidiSourceKind kind, int selectedId, const juce::String& text, int previous,
+                                bool* valid) {
+  if (valid != nullptr) *valid = true;
+  if (kind == MidiSourceKind::ProgramChange && selectedId == 0) {
+    const int typed = parseProgramText(text.toStdString());
+    if (typed >= 0) return typed;
+    if (valid != nullptr) *valid = false;
+    return previous;
+  }
+  return juce::jmax(0, selectedId - 1);
 }
 
 } // namespace mp::ui
