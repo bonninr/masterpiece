@@ -34,7 +34,7 @@ has, or holds one the code no longer has.
 
 `mp_plughost` (in `tools/plughost/`) loads the built plugin the way a DAW does
 and checks it step by step: scan and load, buses and layouts, playing a chord,
-state saved and restored into a fresh instance, two unloads and reloads. Each
+an offline bounce, state saved and restored into a fresh instance, two unloads and reloads. Each
 step prints `PASS`, `FAIL` or `INFO`; any failure gives exit code 1. It hosts
 the formats the plugin is built in: VST3 and LV2 on Linux and Windows, VST3
 and the Audio Unit on macOS.

@@ -10536,6 +10536,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   voices_.alertWorkers();
   buffer.clear();
   ++blockSerial_;
+  // A bounce faster than real time (#1466): streamed samples waited for,
+  // and the block's time no measure of the computer keeping up.
+  const bool offline = isNonRealtime();
+  voices_.setWaitForStreams(offline);
   hostParams_->onBlock();
   readPluginBuses();
 
@@ -10580,7 +10584,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
              !p.worstBlockPermille_.compare_exchange_weak(worst, permille,
                                                           std::memory_order_relaxed)) {}
     }
-  } timed(*this, getSampleRate() > 0.0 ? buffer.getNumSamples() / getSampleRate() : 0.0);
+  } timed(*this, getSampleRate() > 0.0 && !offline ? buffer.getNumSamples() / getSampleRate() : 0.0);
   // The ready lamp, every block: it blinks through a load, when nothing
   // else runs.
   pumpReadyLamp(buffer.getNumSamples());
@@ -10822,7 +10826,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // device channels of their own are summed into.
   juce::AudioBuffer<float> firstPair(buffer.getArrayOfWritePointers(),
                                      juce::jmin(2, buffer.getNumChannels()), buffer.getNumSamples());
-  if (!graph_.engineSwitch.simpleWavOnly) convolver_.process(firstPair);
+  if (!graph_.engineSwitch.simpleWavOnly) {
+    if (offline) convolver_.settleOffline(buffer.getNumSamples(), 5000);
+    convolver_.process(firstPair);
+  }
   if (logBlocks) {
     const juce::int64 t5 = tick();
     BlockRecord& r = blockLog_[blockLogCount_++];

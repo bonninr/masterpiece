@@ -946,6 +946,13 @@ public:
   // scratch. Without them a coded sample does not sound: its start is
   // counted as a sample not resident.
   void setCodedWindows(bool on) { codedWindows_ = on; }
+  // Offline render, a bounce faster than real time (#1466): a voice that
+  // reaches streamed material not read yet waits for the streamer, up to
+  // kStreamWaitMs, in place of playing silence. Off: live playing, where
+  // the audio thread never waits.
+  void setWaitForStreams(bool on) { waitForStreams_.store(on, std::memory_order_relaxed); }
+  bool waitsForStreams() const { return waitForStreams_.load(std::memory_order_relaxed); }
+  static constexpr int kStreamWaitMs = 5000;
   bool codedWindows() const { return codedWindows_; }
   // Blocks of coded samples decoded since prepare(), on every render thread
   // and ahead of them on the streamer thread.
@@ -1313,11 +1320,12 @@ private:
   std::vector<std::unique_ptr<VoiceStream>> streams_;
   std::thread streamer_;
   std::mutex streamMutex_;
-  std::condition_variable streamCv_;
+  mutable std::condition_variable streamCv_;
   bool streamQuit_ = false;
   // Set when a voice starts streaming: the streamer's short wait ends for it,
   // and a voice armed while a pass runs gets a pass of its own straight after.
-  std::atomic<bool> streamKick_{false};
+  mutable std::atomic<bool> streamKick_{false};
+  std::atomic<bool> waitForStreams_{false};
   // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
@@ -1407,6 +1415,9 @@ private:
   // One frame of a streaming voice, or 0 when the streamer has not reached it.
   float streamedSample(size_t voiceIndex, const SampleBuffer& buf,
                        int64_t frame, int channel) const;
+  // Offline: waits until the stream holds `offset`, the slot changes hands,
+  // or kStreamWaitMs pass; returns what the ring then holds.
+  int64_t awaitStream(const VoiceStream& st, int64_t offset) const;
   EngineStats stats_;
 
   // --- worker pool ---
