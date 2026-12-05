@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <functional>
 
 #if JUCE_MAC
 #include <CoreFoundation/CoreFoundation.h>
@@ -283,6 +284,75 @@ void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::Stri
     info(step + ", sound on the main bus", level + (r.peak > 1.0e-4f ? "" : " (silent: no stop drawn or no samples)"));
 }
 
+// ---- parameters -------------------------------------------------------------
+
+// The first registration slot, "reg001": after the two parameters the plugin
+// had before the pool (masterGain, simpleWavOnly). A host keeps a slot by its
+// place and its id, which hold on every organ.
+constexpr int kFirstStopSlot = 2;
+
+// Empty blocks: the room rings out.
+void rest(juce::AudioPluginInstance& p, double seconds) {
+  const int channels = std::max(1, std::max(p.getTotalNumInputChannels(), p.getTotalNumOutputChannels()));
+  juce::AudioBuffer<float> buffer(channels, kBlock);
+  for (int b = 0, n = (int)std::ceil(seconds * kRate / kBlock); b < n; ++b) {
+    juce::MidiBuffer none;
+    buffer.clear();
+    p.processBlock(buffer, none);
+  }
+}
+
+// A value set as a DAW sets it: handed over with the next block, applied by
+// the plugin once that block is over.
+void setParameter(juce::AudioPluginInstance& p, int index, float value) {
+  p.getParameters()[index]->setValue(value);
+  rest(p, 0.05);
+  pump(300);
+  rest(p, 2.0);
+}
+
+// The pool a DAW automates: the first stop retired through its slot falls
+// silent, drawn again it sounds, and a project saved with it off opens with
+// it off.
+void checkParameters(juce::AudioPluginInstance& p, const juce::File& organ,
+                     const std::function<std::unique_ptr<juce::AudioPluginInstance>(const juce::String&)>& create) {
+  const auto& params = p.getParameters();
+  check(params.size() >= 900, "parameters", juce::String(params.size()) + " parameters");
+  if (params.size() <= kFirstStopSlot) return;
+  if (!prepare(p, organ, true)) check(false, "parameters, prepared", "the organ is not back after prepareToPlay");
+  info("parameters, first slot", "\"" + params[kFirstStopSlot]->getName(64) + "\" reads " +
+                                     params[kFirstStopSlot]->getCurrentValueAsText());
+  setParameter(p, kFirstStopSlot, 0.0f);
+  const float off = play(p, 1.0).peak;
+  check(off < 1.0e-3f, "parameters, stop retired by its slot",
+        "peak " + juce::String(juce::Decibels::gainToDecibels(off, -200.0f), 1) + " dBFS");
+  rest(p, 2.0);
+  juce::MemoryBlock saved;
+  p.getStateInformation(saved);
+  setParameter(p, kFirstStopSlot, 1.0f);
+  const float on = play(p, 1.0).peak;
+  check(on > 1.0e-4f, "parameters, stop drawn by its slot",
+        "peak " + juce::String(juce::Decibels::gainToDecibels(on, -200.0f), 1) + " dBFS");
+  p.releaseResources();
+
+  auto q = create("parameters, fresh instance");
+  if (q == nullptr) return;
+  q->setBusesLayout(stereoBuses(*q, 1));
+  q->setStateInformation(saved.getData(), (int)saved.getSize());
+  check(waitForOrgan(*q, organ), "parameters, project reopened", "the organ is back");
+  prepare(*q, organ, false);
+  pump(500);
+  rest(*q, 2.0);
+  const float back = play(*q, 1.0).peak;
+  const float slot = q->getParameters().size() > kFirstStopSlot ? q->getParameters()[kFirstStopSlot]->getValue() : -1.0f;
+  check(back < 1.0e-3f && slot < 0.5f, "parameters, registration recalled",
+        "slot " + juce::String(slot, 2) + ", peak " + juce::String(juce::Decibels::gainToDecibels(back, -200.0f), 1) +
+            " dBFS");
+  // Drawn again for the runs after this one: the organ keeps its last registration.
+  setParameter(*q, kFirstStopSlot, 1.0f);
+  q->releaseResources();
+}
+
 int usage() {
   std::fprintf(stderr,
                "usage: mp_plughost <plugin path> [--organ <file> | --test-sound] [--buses N] [--seconds S]\n"
@@ -424,7 +494,15 @@ int main(int argc, char** argv) {
     playAndCheck(*q, seconds, "play after restore", organ, testSound);
   }
 
-  // 6. Unload and load again, twice.
+  // 6. The parameters a DAW automates, with an organ that sounds.
+  if (testSound)
+    if (auto pp = create("parameters")) {
+      pp->setBusesLayout(stereoBuses(*pp, 1));
+      check(loadOrgan(*pp, organ), "parameters, organ");
+      checkParameters(*pp, organ, create);
+    }
+
+  // 7. Unload and load again, twice.
   for (int round = 1; round <= 2; ++round) {
     const auto step = "reload " + juce::String(round);
     auto r = create(step);
