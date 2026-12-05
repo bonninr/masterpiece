@@ -68,6 +68,7 @@ option(MP_BUILD_STANDALONE "Build Masterpiece standalone app" ON)
 option(MP_BUILD_PLUGIN "Build Masterpiece plugin (VST3 and AU on macOS, VST3 and LV2 elsewhere)" ON)
 option(MP_BUILD_VALIDATOR "Build mp-validate-odf CLI" ON)
 option(MP_BUILD_TESTS "Build + register CTest unit tests" ON)
+option(MP_BUILD_CODECBENCH "Build tools/codecbench, the lossy-codec benchmark (#1469); needs libopus" OFF)
 option(MP_ENABLE_DSP "Compile full DSP (wind/trem/enclosure/voicing/IR). Runtime-togglable." ON)
 option(MP_ENABLE_STREAMING "Compile disk-streaming sampler (for low-memory machines)" ON)
 option(MP_BUILD_ASAN "Enable ASan+UBSan (GNU/Clang: Linux/macOS CI jobs)" OFF)
@@ -501,6 +502,10 @@ endif()
 # availability rule as the app rather than the JUCE-free validator.
 if(TARGET mp_audio AND NOT MP_MOBILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/apps/mp-render")
   add_subdirectory(apps/mp-render)
+endif()
+
+if(MP_BUILD_CODECBENCH AND TARGET mp_audio AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/codecbench")
+  add_subdirectory(tools/codecbench)
 endif()
 
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")

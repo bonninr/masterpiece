@@ -53,5 +53,11 @@ if(TARGET mp_audio)
   endif()
 endif()
 
+# The codec benchmark's own checks (tools/codecbench), when it is built.
+if(TARGET mp_codecbench_lib)
+  target_link_libraries(mp_tests PRIVATE mp_codecbench_lib)
+  target_compile_definitions(mp_tests PRIVATE MP_TEST_HAS_CODECBENCH=1)
+endif()
+
 add_test(NAME MpFunctional COMMAND mp_tests --no-perf)
 add_test(NAME MpPerf COMMAND mp_tests --perf-only)
