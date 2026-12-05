@@ -178,7 +178,10 @@ bool loadOrgan(juce::AudioPluginInstance& p, const juce::File& organ) {
 juce::AudioProcessor::BusesLayout stereoBuses(const juce::AudioProcessor& p, int buses) {
   juce::AudioProcessor::BusesLayout l;
   for (int i = 0; i < p.getBusCount(true); ++i) l.inputBuses.add(juce::AudioChannelSet::disabled());
-  for (int i = 0; i < std::max(buses, p.getBusCount(false)); ++i)
+  // AU has no bus that is off: its host takes the bus away instead, where
+  // the plugin lets the bus count change.
+  const int count = p.canRemoveBus(false) ? buses : std::max(buses, p.getBusCount(false));
+  for (int i = 0; i < count; ++i)
     l.outputBuses.add(i < buses ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
   return l;
 }
@@ -460,7 +463,7 @@ int main(int argc, char** argv) {
   // 3. Layouts.
   check(p->setBusesLayout(stereoBuses(*p, 1)), "layout: main stereo only");
   if (buses > 1) {
-    const bool fits = p->getBusCount(false) >= buses;
+    const bool fits = p->getBusCount(false) >= buses || p->canAddBus(false);
     info("layout: " + juce::String(buses) + " stereo buses",
          !fits ? "not accepted: the plugin has " + juce::String(p->getBusCount(false)) + " output bus(es)"
                : (p->setBusesLayout(stereoBuses(*p, buses)) ? "accepted" : "not accepted"));
