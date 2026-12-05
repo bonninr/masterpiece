@@ -1,9 +1,8 @@
-// Samples stored with WavPack at install (#1470): each sample encoded,
+// Samples stored with lossless WavPack at install (#1470): each sample encoded,
 // decoded back and checked before it replaces the original.
 //
 //   lossless   bit-exact, 16 and 24 bit, mono and stereo, every chunk of the
 //              WAV kept in the wrapper (loops, cue, a chunk after the audio)
-//   hybrid     the signal-to-noise ratio above the floor, the loops kept
 //   load       the converted set loads as the same samples, bit for bit
 //   cancel     every sample either as shipped or fully converted
 //   skip       a sample already in WavPack left alone
@@ -187,60 +186,17 @@ public:
         const auto name = juce::String(bits) + "-" + juce::String(channels) + ".wav";
         const auto original = writeFile(dir, "orig-" + name, m.bytes);
         const auto file = writeFile(dir, name, m.bytes);
-        const auto o = mp::storeSample(file, mp::InstallStorage::WavPackLossless);
+        const auto o = mp::storeSample(file);
         MP_CHECK(o.result == mp::StoreResult::Converted, what + ": converted, got " + std::to_string(int(o.result)));
         MP_CHECK(startsWithWvpk(file), what + ": the file is WavPack now, under its own name");
         MP_CHECK(o.bytesAfter < o.bytesBefore, what + ": and smaller");
         MP_CHECK(!juce::File(file.getFullPathName() + ".mp-wavpack").exists(), what + ": no file left beside it");
-        double snr = 0.0;
-        MP_CHECK(mp::verifyWavPack(original, file, mp::InstallStorage::WavPackLossless, snr) ==
+        MP_CHECK(mp::verifyWavPack(original, file) ==
                      mp::StoreResult::Converted,
                  what + ": decodes bit for bit to the original");
         checkWrapper(file, m, what);
         checkMarkers(file, what);
       }
-    dir.deleteRecursively();
-  }
-};
-
-class HybridTest final : public mp::test::Test {
-public:
-  HybridTest() : Test("functional.files.wavpack-install-hybrid", Category::Functional) {}
-  void run() override {
-    const auto dir = freshDir("mp-wavpack-install-hybrid");
-    for (auto storage : {mp::InstallStorage::WavPackLight, mp::InstallStorage::WavPackMax})
-      for (int bits : {16, 24}) {
-        const std::string what = std::string(storage == mp::InstallStorage::WavPackLight ? "light" : "max") + ", " +
-                                 std::to_string(bits) + " bit";
-        const Made m = makeWav(bits, 2, 96000, 7);
-        const auto original = writeFile(dir, "orig.wav", m.bytes);
-        const auto file = writeFile(dir, "pipe.wav", m.bytes);
-        const auto o = mp::storeSample(file, storage);
-        MP_CHECK(o.result == mp::StoreResult::Converted, what + ": converted, got " + std::to_string(int(o.result)));
-        MP_CHECK(o.snrDb >= mp::kWavPackHybridSnrFloorDb,
-                 what + ": the signal-to-noise ratio is above the floor: " + std::to_string(o.snrDb));
-        // About bits-per-sample over the source's bits, plus headers.
-        const double ratio = static_cast<double>(o.bytesAfter) / static_cast<double>(o.bytesBefore);
-        MP_CHECK(ratio < (mp::bitsPerSampleOf(storage) + 1.0) / bits,
-                 what + ": the file is about its bit rate's size: " + std::to_string(ratio));
-        double snr = 0.0;
-        MP_CHECK(mp::verifyWavPack(original, file, storage, snr) == mp::StoreResult::Converted &&
-                     std::abs(snr - o.snrDb) < 1e-9,
-                 what + ": the same ratio measured again");
-        checkMarkers(file, what);
-        checkWrapper(file, m, what);
-      }
-    // A floor that cannot be met keeps the sample as shipped: white noise has
-    // nothing to predict, and 3 bits a sample leave far less than 40 dB.
-    const Made noise = makeWav(24, 1, 48000, 3, 0.3);
-    const auto file = writeFile(dir, "noise.wav", noise.bytes);
-    const auto o = mp::storeSample(file, mp::InstallStorage::WavPackMax);
-    MP_CHECK(o.result == mp::StoreResult::BelowFloor, "noise: below the floor, got " + std::to_string(int(o.result)) +
-                                                          " at " + std::to_string(o.snrDb) + " dB");
-    juce::MemoryBlock after;
-    file.loadFileAsData(after);
-    MP_CHECK(after.getSize() == noise.bytes.size() && std::memcmp(after.getData(), noise.bytes.data(), after.getSize()) == 0,
-             "noise: kept as shipped, byte for byte");
     dir.deleteRecursively();
   }
 };
@@ -308,7 +264,7 @@ public:
       const Made m = makeWav(24, 2, 400000, 1);
       const auto file = writeFile(dir, "one.wav", m.bytes);
       int calls = 0;
-      const auto o = mp::storeSample(file, mp::InstallStorage::WavPackLossless, [&] { return ++calls < 3; });
+      const auto o = mp::storeSample(file, [&] { return ++calls < 3; });
       MP_CHECK(o.result == mp::StoreResult::Cancelled, "a cancel inside a sample stops it");
       MP_CHECK(sameBytes(file, m.bytes), "and leaves it as shipped");
       MP_CHECK(!juce::File(file.getFullPathName() + ".mp-wavpack").exists(), "with nothing beside it");
@@ -338,8 +294,7 @@ public:
       const auto f = dir.getChildFile("s" + juce::String(i) + ".wav");
       MP_CHECK(!juce::File(f.getFullPathName() + ".mp-wavpack").exists(), "nothing left beside a sample");
       if (startsWithWvpk(f)) {
-        double snr = 0.0;
-        MP_CHECK(mp::verifyWavPack(orig.getChildFile(f.getFileName()), f, mp::InstallStorage::WavPackLossless, snr) ==
+        MP_CHECK(mp::verifyWavPack(orig.getChildFile(f.getFileName()), f) ==
                      mp::StoreResult::Converted,
                  "a converted sample is whole: " + f.getFileName().toStdString());
         ++converted;
@@ -361,11 +316,11 @@ public:
   void run() override {
     const auto dir = freshDir("mp-wavpack-install-skip");
     const auto file = writeFile(dir, "pipe.wav", makeWav(16, 1, 48000, 5).bytes);
-    MP_CHECK(mp::storeSample(file, mp::InstallStorage::WavPackLossless).result == mp::StoreResult::Converted,
+    MP_CHECK(mp::storeSample(file).result == mp::StoreResult::Converted,
              "converted once");
     juce::MemoryBlock once;
     file.loadFileAsData(once);
-    const auto again = mp::storeSamples({dir}, mp::InstallStorage::WavPackMax);
+    const auto again = mp::storeSamples({dir}, mp::InstallStorage::WavPackLossless);
     MP_CHECK(again.alreadyWavPack == 1 && again.converted == 0 && again.kept.empty(),
              "a sample already in WavPack is left alone");
     juce::MemoryBlock twice;
@@ -389,7 +344,6 @@ public:
 };
 
 LosslessTest g_lossless;
-HybridTest g_hybrid;
 LoadTest g_load;
 CancelTest g_cancel;
 SkipTest g_skip;

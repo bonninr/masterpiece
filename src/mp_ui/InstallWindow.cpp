@@ -23,7 +23,7 @@ juce::String sizeText(int64_t bytes) {
 juce::String utf8(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
 
 // The storage choices, in the order the list shows them.
-enum StorageItem { kAsShipped = 1, kLossless, kLight, kMax };
+enum StorageItem { kAsShipped = 1, kLossless };
 
 juce::String timeText(double seconds) {
   const int whole = static_cast<int>(seconds + 0.5);
@@ -39,10 +39,6 @@ juce::String keptReason(const StorageReport::Kept& k) {
     case StoreResult::EncodeFailed: return TRANS("could not be encoded");
     case StoreResult::WriteFailed: return TRANS("could not be written");
     case StoreResult::Differs: return TRANS("the decoded copy differs");
-    case StoreResult::BelowFloor:
-      return TRANS("signal-to-noise ratio %1 dB, under the %2 dB floor")
-          .replace("%1", juce::String(k.snrDb, 1))
-          .replace("%2", juce::String(kWavPackHybridSnrFloorDb, 0));
     case StoreResult::LoopsDiffer: return TRANS("length, loops or markers changed");
     default: break;
   }
@@ -108,14 +104,12 @@ InstallPanel::InstallPanel(MasterpieceProcessor& p, Mode mode, juce::File packag
     storageLabel_.setColour(juce::Label::textColourId, kDim);
     storageLabel_.setText(TRANS("Sample storage"), juce::dontSendNotification);
     addAndMakeVisible(storage_);
-    storage_.addItem(TRANS("As shipped"), kAsShipped);
-    storage_.addItem(TRANS("WavPack lossless"), kLossless);
-    storage_.addItem(TRANS("WavPack light"), kLight);
-    storage_.addItem(TRANS("WavPack max"), kMax);
+    storage_.addItem(TRANS("Keep as shipped"), kAsShipped);
+    storage_.addItem(TRANS("Lossless WavPack"), kLossless);
     storage_.setSelectedId(kAsShipped, juce::dontSendNotification);
     storage_.setTitle(TRANS("Sample storage"));
-    storage_.setTooltip(TRANS("How the installed samples are stored. WavPack lossless keeps every bit; light and max "
-                              "are smaller and lossy. Each sample is decoded and checked before it replaces the original."));
+    storage_.setTooltip(TRANS("How the installed samples are stored. Lossless WavPack keeps every bit in less space. "
+                              "Each sample is decoded and checked before it replaces the original."));
     storageLabel_.attachToComponent(&storage_, true);
   }
 
@@ -527,7 +521,7 @@ void InstallPanel::start() {
         }));
       }
       juce::MessageManager::callAsync([=] {
-        if (safe != nullptr) safe->finishInstall(ok, utf8(error), report, storage);
+        if (safe != nullptr) safe->finishInstall(ok, utf8(error), report);
       });
     });
     return;
@@ -556,20 +550,11 @@ void InstallPanel::start() {
 }
 
 InstallStorage InstallPanel::storageChoice() const {
-  switch (storage_.getSelectedId()) {
-    case kLossless: return InstallStorage::WavPackLossless;
-    case kLight: return InstallStorage::WavPackLight;
-    case kMax: return InstallStorage::WavPackMax;
-    default: break;
-  }
-  return InstallStorage::AsShipped;
+  return storage_.getSelectedId() == kLossless ? InstallStorage::WavPackLossless : InstallStorage::AsShipped;
 }
 
-juce::String InstallPanel::storageReportText(const StorageReport& r, InstallStorage storage) const {
-  const juce::String name = storage == InstallStorage::WavPackLossless ? TRANS("WavPack lossless")
-                            : storage == InstallStorage::WavPackLight  ? TRANS("WavPack light")
-                                                                      : TRANS("WavPack max");
-  juce::String text = TRANS("Sample storage: %1").replace("%1", name) + "\n";
+juce::String InstallPanel::storageReportText(const StorageReport& r) const {
+  juce::String text;
   text << TRANS("%1 sample(s) converted, %2 already in WavPack, %3 kept as shipped.")
               .replace("%1", juce::String(r.converted))
               .replace("%2", juce::String(r.alreadyWavPack))
@@ -580,8 +565,6 @@ juce::String InstallPanel::storageReportText(const StorageReport& r, InstallStor
               .replace("%2", sizeText(r.bytesAfter))
        << "\n";
   text << TRANS("Time taken: %1.").replace("%1", timeText(r.seconds)) << "\n";
-  if (isHybrid(storage) && r.converted > 0 && r.lowestSnrDb > 0.0)
-    text << TRANS("Lowest signal-to-noise ratio: %1 dB.").replace("%1", juce::String(r.lowestSnrDb, 1)) << "\n";
   if (r.cancelled) text << TRANS("Cancelled: the samples not reached are kept as shipped.") << "\n";
   if (!r.kept.empty()) {
     text << "\n" << TRANS("Kept as shipped:") << "\n";
@@ -596,8 +579,7 @@ juce::String InstallPanel::storageReportText(const StorageReport& r, InstallStor
   return text.trimEnd();
 }
 
-void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report,
-                                 InstallStorage storage) {
+void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report) {
   setBusy(false);
   if (!ok) {
     status_.setText(error == "cancelled" ? TRANS("Cancelled. The organs folder is as it was.")
@@ -648,7 +630,7 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared
   // The install report: what the storage choice did to the samples.
   if (report != nullptr)
     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, TRANS("Install report"),
-                                           storageReportText(*report, storage), {}, this);
+                                           storageReportText(*report), {}, this);
 }
 
 void InstallPanel::finishUninstall(bool ok, const juce::String& error) {

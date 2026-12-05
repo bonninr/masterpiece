@@ -70,11 +70,10 @@ private:
   // The first install asks where organs go before anything is written: the
   // folder offered and the room on its drive, or another folder (#1245).
   void askWhere();
-  void finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report = nullptr,
-                     InstallStorage storage = InstallStorage::AsShipped);
+  void finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report = nullptr);
   // The storage chosen for the samples installed (#1470).
   InstallStorage storageChoice() const;
-  juce::String storageReportText(const StorageReport& r, InstallStorage storage) const;
+  juce::String storageReportText(const StorageReport& r) const;
   void finishUninstall(bool ok, const juce::String& error);
   void setBusy(bool busy, const juce::String& what = {});
   juce::String actionText(const Row& r, bool act) const;

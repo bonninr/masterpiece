@@ -9,10 +9,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <cmath>
 #include <cstring>
 #include <filesystem>
-#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -119,20 +117,7 @@ bool sameMarkers(const juce::StringPairArray& original, const juce::StringPairAr
 
 }  // namespace
 
-bool isHybrid(InstallStorage storage) {
-  return storage == InstallStorage::WavPackLight || storage == InstallStorage::WavPackMax;
-}
-
-double bitsPerSampleOf(InstallStorage storage) {
-  switch (storage) {
-    case InstallStorage::WavPackLight: return kWavPackLightBitsPerSample;
-    case InstallStorage::WavPackMax: return kWavPackMaxBitsPerSample;
-    default: return 0.0;
-  }
-}
-
-StoreResult encodeWavPack(const juce::File& wav, const juce::File& out, InstallStorage storage,
-                          const std::function<bool()>& keepGoing) {
+StoreResult encodeWavPack(const juce::File& wav, const juce::File& out, const std::function<bool()>& keepGoing) {
   juce::MemoryBlock bytes;
   if (!wav.loadFileAsData(bytes)) return StoreResult::NotWav;
   const auto* p = static_cast<const uint8_t*>(bytes.getData());
@@ -153,10 +138,6 @@ StoreResult encodeWavPack(const juce::File& wav, const juce::File& out, InstallS
   cfg.channel_mask = static_cast<int32_t>(w.channelMask);
   cfg.num_channels = w.channels;
   cfg.sample_rate = static_cast<int32_t>(w.rate);
-  if (isHybrid(storage)) {
-    cfg.flags |= CONFIG_HYBRID_FLAG;
-    cfg.bitrate = static_cast<float>(bitsPerSampleOf(storage));
-  }
   bool ok = WavpackSetConfiguration64(wpc, &cfg, frames, nullptr) != 0;
   // The header -- fmt, smpl, cue and the rest before the audio -- goes in as
   // the wrapper, and what follows the audio after it, so the file can be
@@ -198,8 +179,7 @@ StoreResult encodeWavPack(const juce::File& wav, const juce::File& out, InstallS
   return stream.getStatus().wasOk() ? StoreResult::Converted : StoreResult::WriteFailed;
 }
 
-StoreResult verifyWavPack(const juce::File& wav, const juce::File& wv, InstallStorage storage, double& snrDb) {
-  snrDb = 0.0;
+StoreResult verifyWavPack(const juce::File& wav, const juce::File& wv) {
   auto a = openWav(wav);
   auto b = openWavPack(wv);
   if (a == nullptr) return StoreResult::NotWav;
@@ -218,40 +198,18 @@ StoreResult verifyWavPack(const juce::File& wav, const juce::File& wv, InstallSt
     ptrA[static_cast<size_t>(c)] = bufA[static_cast<size_t>(c)].data();
     ptrB[static_cast<size_t>(c)] = bufB[static_cast<size_t>(c)].data();
   }
-  const bool lossless = !isHybrid(storage);
-  double signal = 0.0, noise = 0.0;
   for (juce::int64 pos = 0; pos < a->lengthInSamples; pos += kBlockFrames) {
     const int count = static_cast<int>(std::min<juce::int64>(kBlockFrames, a->lengthInSamples - pos));
     if (!a->read(ptrA.data(), channels, pos, count, false) || !b->read(ptrB.data(), channels, pos, count, false))
       return StoreResult::Differs;
-    for (int c = 0; c < channels; ++c) {
-      const int* x = ptrA[static_cast<size_t>(c)];
-      const int* y = ptrB[static_cast<size_t>(c)];
-      if (lossless) {
-        if (std::memcmp(x, y, sizeof(int) * static_cast<size_t>(count)) != 0) return StoreResult::Differs;
-        continue;
-      }
-      for (int i = 0; i < count; ++i) {
-        const double s = static_cast<double>(x[i]);
-        const double e = static_cast<double>(y[i]) - s;
-        signal += s * s;
-        noise += e * e;
-      }
-    }
+    for (int c = 0; c < channels; ++c)
+      if (std::memcmp(ptrA[static_cast<size_t>(c)], ptrB[static_cast<size_t>(c)], sizeof(int) * static_cast<size_t>(count)) != 0)
+        return StoreResult::Differs;
   }
-  if (lossless) {
-    snrDb = std::numeric_limits<double>::infinity();
-    return StoreResult::Converted;
-  }
-  if (noise == 0.0) {
-    snrDb = std::numeric_limits<double>::infinity();
-    return StoreResult::Converted;
-  }
-  snrDb = signal > 0.0 ? 10.0 * std::log10(signal / noise) : -std::numeric_limits<double>::infinity();
-  return snrDb >= kWavPackHybridSnrFloorDb ? StoreResult::Converted : StoreResult::BelowFloor;
+  return StoreResult::Converted;
 }
 
-StoreOutcome storeSample(const juce::File& file, InstallStorage storage, const std::function<bool()>& keepGoing) {
+StoreOutcome storeSample(const juce::File& file, const std::function<bool()>& keepGoing) {
   StoreOutcome o;
   o.bytesBefore = o.bytesAfter = file.getSize();
   if (isWavPackFile(file)) {
@@ -259,8 +217,8 @@ StoreOutcome storeSample(const juce::File& file, InstallStorage storage, const s
     return o;
   }
   const juce::File temp(file.getFullPathName() + kTempSuffix);
-  o.result = encodeWavPack(file, temp, storage, keepGoing);
-  if (o.result == StoreResult::Converted) o.result = verifyWavPack(file, temp, storage, o.snrDb);
+  o.result = encodeWavPack(file, temp, keepGoing);
+  if (o.result == StoreResult::Converted) o.result = verifyWavPack(file, temp);
   if (o.result == StoreResult::Converted) {
     // The one step that changes the sample: a rename over it, whole or not at all.
     std::error_code ec;
@@ -326,7 +284,7 @@ StorageReport storeSamples(const std::vector<juce::File>& roots, InstallStorage 
     for (;;) {
       const size_t i = next.fetch_add(1);
       if (i >= files.size() || cancel.load()) return;
-      outcomes[i] = storeSample(files[i], storage, keepGoing);
+      outcomes[i] = storeSample(files[i], keepGoing);
       {
         std::lock_guard<std::mutex> lock(reachedMutex);
         reached[i] = true;
@@ -353,8 +311,6 @@ StorageReport storeSamples(const std::vector<juce::File>& roots, InstallStorage 
   }
   for (auto& t : pool) t.join();
 
-  report.lowestSnrDb = 0.0;
-  bool anySnr = false;
   for (size_t i = 0; i < files.size(); ++i) {
     const auto& o = outcomes[i];
     if (!reached[i]) {
@@ -365,16 +321,10 @@ StorageReport storeSamples(const std::vector<juce::File>& roots, InstallStorage 
     report.bytesBefore += o.bytesBefore;
     report.bytesAfter += o.bytesAfter;
     switch (o.result) {
-      case StoreResult::Converted:
-        ++report.converted;
-        if (isHybrid(storage) && std::isfinite(o.snrDb)) {
-          report.lowestSnrDb = anySnr ? std::min(report.lowestSnrDb, o.snrDb) : o.snrDb;
-          anySnr = true;
-        }
-        break;
+      case StoreResult::Converted: ++report.converted; break;
       case StoreResult::AlreadyWavPack: ++report.alreadyWavPack; break;
       case StoreResult::Cancelled: break;
-      default: report.kept.push_back({files[i].getFullPathName().toStdString(), o.result, o.snrDb}); break;
+      default: report.kept.push_back({files[i].getFullPathName().toStdString(), o.result}); break;
     }
   }
   report.cancelled = cancel.load();
