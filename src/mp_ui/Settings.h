@@ -478,6 +478,8 @@ private:
   // pedal and the first manuals, each a channel or none.
   static constexpr int kDefaultRoles = 6;
   juce::Label defaultChannelsLabel_;
+  // Whether a manual mapped from now on ignores velocity (#1426).
+  juce::ToggleButton newIgnoreVelocity_{TRANS("Ignore velocity on newly mapped manuals")};
   std::array<juce::Label, kDefaultRoles> defaultRoleLabels_;
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleChannels_;
   // The device each one comes from, or any device (#942).

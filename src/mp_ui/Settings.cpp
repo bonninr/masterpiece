@@ -2254,6 +2254,14 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   addAndMakeVisible(defaultNote_);
   defaultNote_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   showDefaultConsole();
+  addAndMakeVisible(newIgnoreVelocity_);
+  newIgnoreVelocity_.setToggleState(proc_.newKeyboardsIgnoreVelocity(), juce::dontSendNotification);
+  newIgnoreVelocity_.setTooltip(TRANS("For every organ: a manual mapped from now on plays every key at the same "
+                                      "strength. Off for velocity-sensitive keyboards. Manuals already mapped keep "
+                                      "their own setting, in their MIDI window."));
+  newIgnoreVelocity_.onClick = [this] {
+    proc_.setNewKeyboardsIgnoreVelocity(newIgnoreVelocity_.getToggleState());
+  };
   addAndMakeVisible(defaultChannelsLabel_);
   styleLabel(defaultChannelsLabel_, TRANS("Default channels"));
   defaultChannelsLabel_.setTooltip(TRANS("The channel each keyboard of an organ comes in on, for organs with "
@@ -2602,6 +2610,7 @@ void MidiPanel::applyPart() {
   if (outputs_.empty()) console.push_back(&noOutputs_);
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
+  console.push_back(&newIgnoreVelocity_);
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
@@ -3210,6 +3219,7 @@ void MidiPanel::resized() {
     // The default channels, each with its device, as many to a row as fit.
     r.removeFromTop(4);
     defaultChannelsLabel_.setBounds(r.removeFromTop(kRow));
+    newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
     const int deviceWidth = juce::jlimit(120, 260, lineWidth / perRow - 90 - 6 - 70 - 6 - 24);

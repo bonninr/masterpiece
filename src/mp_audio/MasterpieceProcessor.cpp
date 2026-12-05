@@ -4162,6 +4162,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // A new key: the old one was written on every save, whether or not anyone
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
+  if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
   if (remote_.enabled) text << "api 1\n";
@@ -4362,6 +4363,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // reopen off and turns it on only by choosing to.
     } else if (key == "reopenlastorgan") {
       reopenLastOrgan_ = val.getIntValue() != 0;
+    } else if (key == "newkeyboardsignorevelocity") {
+      mp::setNewKeyboardsIgnoreVelocity(val.getIntValue() != 0);
     } else if (key == "updatecheck") {
       updateCheck_ = val.getIntValue() != 0;
     } else if (key == "api") {
@@ -5184,6 +5187,12 @@ bool MasterpieceProcessor::updateCheckDue() const {
 
 void MasterpieceProcessor::markUpdateChecked() {
   updateCheckedAt_ = juce::Time::currentTimeMillis() / 1000;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setNewKeyboardsIgnoreVelocity(bool on) {
+  if (mp::newKeyboardsIgnoreVelocity() == on) return;
+  mp::setNewKeyboardsIgnoreVelocity(on);
   writeGlobalFile();
 }
 
