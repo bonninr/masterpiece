@@ -61,24 +61,71 @@ KNOB_STYLES = [
 
 
 def drawstop(n, on):
+    # A drawknob seen from the front, lit from the top left: a wooden or
+    # ebony collar with fine turning lines, a dark groove, and a flat face
+    # with a fine bevel at its edge, close to the jamb with a soft contact
+    # shadow. Drawn out, it comes towards the player: a little larger and
+    # brighter.
+    import numpy as np
     w = h = 65
-    img, d = canvas(w, h)
-    rim, face, ring = KNOB_STYLES[n - 1]
     s = SS
-    cx, cy, r = 32.5 * s, 32.5 * s, 30 * s
-    # shadow: a drawn knob stands out from the jamb and throws a longer one
-    off = (4 if on else 1.5) * s
-    d.ellipse((cx - r + off, cy - r + off, cx + r + off, cy + r + off), fill=(0, 0, 0, 110))
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=rim + (255,))
-    d.ellipse((cx - r * 0.86, cy - r * 0.86, cx + r * 0.86, cy + r * 0.86), fill=ring + (255,))
-    f = face if on else shade(face, 0.72)[:3]
-    d.ellipse((cx - r * 0.78, cy - r * 0.78, cx + r * 0.78, cy + r * 0.78), fill=tuple(f) + (255,))
-    # a soft highlight, stronger on a drawn knob
-    hl = Image.new('RGBA', img.size, (0, 0, 0, 0))
-    hd = ImageDraw.Draw(hl)
-    hd.ellipse((cx - r * 0.62, cy - r * 0.70, cx + r * 0.20, cy - r * 0.05),
-               fill=(255, 255, 255, 90 if on else 35))
-    img = Image.alpha_composite(img, hl.filter(ImageFilter.GaussianBlur(3 * s)))
+    W = w * s
+    rim, face, ring = KNOB_STYLES[n - 1]
+    cx = cy = 32.5 * s
+    # Drawn out, the face comes towards the player: a little larger.
+    r = (28.0 if on else 27.0) * s
+    yy, xx = np.mgrid[0:W, 0:W].astype(np.float32)
+    dx, dy = (xx - cx) / r, (yy - cy) / r
+    d = np.sqrt(dx * dx + dy * dy)
+    # Light from the top left, as a direction in the picture's plane.
+    lx, ly = -0.62, -0.78
+    out = np.zeros((W, W, 4), np.float32)
+
+    # A contact shadow: soft and close, where the collar meets the jamb.
+    off = 0.6 * s
+    blur = (2.2 if on else 1.6) * s
+    sd = np.sqrt(((xx - cx - off) / r) ** 2 + ((yy - cy - off) / r) ** 2)
+    shadow = np.clip((1.0 + blur / r - sd) / (2 * blur / r), 0, 1) ** 1.6 * 0.42
+    out[..., 3] = shadow
+
+    def paint(mask, rgb):
+        a = mask[..., None]
+        out[..., :3] = out[..., :3] * (1 - a) + rgb * a
+        out[..., 3] = out[..., 3] * (1 - mask) + mask
+
+    def edge(inner, outer):
+        # 1 inside [inner, outer], with one supersampled pixel of soft edge.
+        e = 1.0 / r
+        return np.clip((d - inner) / e + 0.5, 0, 1) * np.clip((outer - d) / e + 0.5, 0, 1)
+
+    # Collar: rim colour blended to the ring colour, lit along the slope.
+    col_rim = np.array(rim, np.float32)
+    col_ring = np.array(ring, np.float32)
+    t = np.clip((1.0 - d) / 0.11, 0, 1)[..., None]
+    base = col_rim * (1 - t) + col_ring * t
+    lit = 0.80 + 0.30 * np.clip((dx * lx + dy * ly) / np.maximum(d, 1e-3), -1, 1)[..., None]
+    turning = 1.0 + 0.05 * np.sin(d * 140.0)[..., None]
+    paint(edge(0.0, 1.0), np.clip(base * lit * turning, 0, 255))
+
+    # Groove between collar and face.
+    paint(edge(0.86, 0.89), np.array(rim, np.float32) * 0.45)
+
+    # Face: a flat disc with a narrow bevel at its edge. The flat part is lit
+    # evenly with a slight fall-off away from the light; the bevel catches
+    # the light at the top left and turns away from it at the bottom right.
+    fr = 0.86
+    fd = d / fr
+    along = (dx * lx + dy * ly) / np.sqrt(lx * lx + ly * ly)   # +1 towards the light
+    col_face = np.array(face, np.float32) * (1.0 if on else 0.80)
+    flat = 0.97 + 0.08 * (-along * fr)                           # brighter towards the light
+    bevel_t = np.clip((fd - 0.90) / 0.10, 0, 1)                  # 0 inside, 1 at the edge
+    slope = np.clip((dx * lx + dy * ly) / np.maximum(d, 1e-3) / np.sqrt(lx * lx + ly * ly), -1, 1)
+    bevel = 1.0 + 0.35 * slope * bevel_t
+    sheen = np.exp(-((dx + 0.30) ** 2 + (dy + 0.35) ** 2) / 0.10) * (0.10 if on else 0.05)
+    rgb = col_face * (flat * bevel)[..., None] + 255.0 * sheen[..., None]
+    paint(edge(0.0, fr), np.clip(rgb, 0, 255))
+
+    img = Image.fromarray(np.clip(out * np.array([1, 1, 1, 255], np.float32), 0, 255).astype(np.uint8), 'RGBA')
     save(img, w, h, 'drawstop%02d_%s' % (n, 'on' if on else 'off'))
 
 
@@ -133,7 +180,7 @@ def label(n):
     save(img, w, h, 'label%02d' % n)
 
 
-# ---- swell shoes: frame 0 closed, the last one fully open ------------------
+# ---- swell shoes: frame 0 closed (full length), the last open (flat) -------
 SHOE_STYLES = {'A': ((58, 36, 22), (30, 20, 14)), 'B': ((24, 22, 20), (60, 56, 50)),
                'C': ((150, 118, 60), (90, 70, 36)), 'D': ((110, 70, 40), (50, 32, 20))}
 
@@ -143,10 +190,10 @@ def shoe(style, frame, frames):
     img, d = canvas(w, h)
     top, edge = SHOE_STYLES[style]
     s = SS
-    t = frame / max(1, frames - 1)          # 0 closed (toe down) .. 1 open (heel down)
-    # The shoe seen from the player: its visible length shrinks and its shade
-    # changes as it tilts from toe-down to heel-down.
-    span = (0.30 + 0.62 * t) * h * s
+    t = frame / max(1, frames - 1)          # 0 closed (toe raised) .. 1 open (toe down)
+    # The shoe seen from the player: closed, its toe raised, it stands at its
+    # full length; opening, it tips forward and foreshortens to almost flat.
+    span = (0.92 - 0.62 * t) * h * s
     cy = h * s * 0.5
     y0, y1 = cy - span / 2, cy + span / 2
     x0, x1 = 5 * s, (w - 5) * s
