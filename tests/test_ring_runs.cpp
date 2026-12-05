@@ -16,6 +16,8 @@
 #include <thread>
 #include <vector>
 
+using mp::test::Category;
+
 namespace {
 
 constexpr double kRate = 48000.0;
