@@ -60,6 +60,9 @@ void readWrapperChunks(const uint8_t* p, size_t n, juce::StringPairArray& md) {
     const size_t avail = n - (pos + 8);
     if (std::memcmp(id, "data", 4) == 0) {
       pos += 8;
+      // Audio of an odd length (24-bit mono, an odd count of frames) has its
+      // pad byte in the trailing part; no chunk name starts with a zero.
+      if ((size & 1) != 0 && pos < n && p[pos] == 0) ++pos;
       continue;
     }
     if (std::memcmp(id, "smpl", 4) == 0 && size >= 36 && avail >= 36) {

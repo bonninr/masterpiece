@@ -1211,7 +1211,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       if (ref.licenceRequired) ++licensedLeftOut;
   const std::string fingerprint =
       cacheFingerprint(onlyRanks, maxFramesPerSample, loopSelection, licensedLeftOut);
-  if (cacheMode_ != CacheMode::Off && !cacheDir_.empty()) {
+  if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
     auto cached = std::make_shared<Store>();
     // A cache that throws as it is read -- damaged, or more than memory
     // allows -- is passed over, and the samples are read from their files.
@@ -1334,6 +1334,35 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
 
   auto next = std::make_shared<Store>();
   next->reserve(samplesWanted);
+
+  // Stand-ins (setStandIns): every sample a short silent recording, one
+  // buffer shared by all, looped for an attack and not for a release. The
+  // voices start, sustain and stop as they would, and nothing is read: a
+  // network trace of a large set needs the pipe events, not gigabytes of
+  // audio.
+  if (standIns_) {
+    auto silent = [](bool looped) {
+      auto b = std::make_shared<SampleBuffer>();
+      b->pcm16.assign(512, 0);
+      b->numFrames = 512;
+      if (looped) {
+        b->loopStart = 64;
+        b->loopEnd = 448;
+      }
+      return b;
+    };
+    const auto attack = silent(true), release = silent(false);
+    for (Id id : wanted) {
+      const auto& buffer = releaseIds.count(id) != 0 ? release : attack;
+      (*next)[id] = buffer;
+      if (const auto it = sharers.find(id); it != sharers.end())
+        for (Id other : it->second) (*next)[other] = buffer;
+    }
+    report.wanted = static_cast<int>(samplesWanted);
+    report.loaded = static_cast<int>(samplesWanted);
+    publish(std::move(next));
+    return report;
+  }
 
   // Decoding is I/O bound, and on a network or 9p-backed path overwhelmingly
   // so, which is why this uses more threads than cores by default.
@@ -1481,7 +1510,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // A 16-bit file read at 24 bits is held at the 16 it has (#676), then
       // compressed, when asked: both here, on the reading thread.
       if (ok) narrowSampleBuffer(*buffer);
-      if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
+      if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
 
       // Against the memory ceiling, before it is kept: the sample that would
       // take the load past it is not added, and the load stops here.
@@ -1642,7 +1671,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_);
           if (ok) narrowSampleBuffer(*buffer);
-          if (ok && codeSamples_) codeSampleBuffer(*buffer, codeLevel_);
+          if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
             std::lock_guard<std::mutex> lock(queueMutex);
             stop = true;
@@ -2162,11 +2191,12 @@ bool getStr(std::istream& is, std::string& s, uint32_t cap = 64u * 1024u) {
   return static_cast<bool>(is);
 }
 
-// 0 float32, 1 int24, 2 int16, 3 int20, 4 split Rice coded — written rather
-// than the enum's ordinal, so reordering SampleStorage cannot silently
-// reinterpret an old cache.
+// 0 float32, 1 int24, 2 int16, 3 int20, 4 split Rice coded, 5 split Rice
+// coded lossy, with its shifts (#1477) — written rather than the enum's
+// ordinal, so reordering SampleStorage cannot silently reinterpret an old
+// cache.
 uint8_t widthCode(const mp::SampleBuffer& b) {
-  if (b.coded != nullptr) return 4;
+  if (b.coded != nullptr) return b.coded->shifts.empty() ? 4 : 5;
   if (!b.pcm24.empty()) return 1;
   if (!b.pcm16.empty()) return 2;
   if (!b.pcm20.empty()) return 3;
@@ -2215,7 +2245,9 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // written with plain storage stays as good as it was, and a program that
   // cannot read a coded one never takes one for its own. Medium keeps the
   // tag it had before there were levels.
-  if (codeSamples_) s += "|z" + std::to_string(compressSetting(codeLevel_));
+  // A lossy level has a number of its own, so a change of it writes the
+  // cache again.
+  if (codeSamples_) s += "|z" + std::to_string(compressSetting(codeLevel_, codeLossy_));
   // A partial load holds a different set of samples from a full one, and the
   // two must never be mistaken for each other: a cache written by
   // --preload-drawn would otherwise come back as a whole organ with most of
@@ -2426,6 +2458,11 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
         putPod<uint8_t>(os, static_cast<uint8_t>(c.bitDepth));
         putPod<uint64_t>(os, static_cast<uint64_t>(c.blockOffsets.size()));
         for (const uint32_t o : c.blockOffsets) putPod<uint32_t>(os, o);
+        // Lossy: the shift of each run of frames.
+        if (!c.shifts.empty()) {
+          putPod<uint64_t>(os, static_cast<uint64_t>(c.shifts.size()));
+          os.write(reinterpret_cast<const char*>(c.shifts.data()), static_cast<std::streamsize>(c.shifts.size()));
+        }
         data = reinterpret_cast<const char*>(c.data.data());
         bytes = c.data.size();
       } else if (!buf->pcm24.empty()) {
@@ -2564,7 +2601,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     buf->numChannels = channels;
     // A coded sample: its width and its block offsets come before its data.
     std::shared_ptr<SplitRiceStream> coded;
-    if (width == 4) {
+    if (width == 4 || width == 5) {
       uint8_t depth = 0;
       uint64_t blocks = 0;
       if (!getPod(is, depth) || !getPod(is, blocks)) return false;
@@ -2580,6 +2617,17 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       coded->blockOffsets.resize(static_cast<size_t>(blocks));
       for (auto& o : coded->blockOffsets)
         if (!getPod(is, o)) return false;
+      if (width == 5) {
+        uint64_t shiftCount = 0;
+        if (!getPod(is, shiftCount) ||
+            shiftCount != (frames + kSplitRiceShiftFrames - 1) / kSplitRiceShiftFrames)
+          return false;
+        coded->shifts.resize(static_cast<size_t>(shiftCount));
+        is.read(reinterpret_cast<char*>(coded->shifts.data()), static_cast<std::streamsize>(shiftCount));
+        if (!is) return false;
+        for (const uint8_t sh : coded->shifts)
+          if (sh > depth - 2) return false;
+      }
     }
     if (!getPod(is, bytes)) return false;
     if (bytes > (uint64_t)1 << 34) return false;   // 16 GB for one sample: corrupt

@@ -523,6 +523,7 @@ void showFloating(juce::DocumentWindow& window, bool show, bool onTop) {
   window.toFront(true);
   return;
  #endif
+  window.getProperties().set(kFollowsFront, true);
   if (!kLiveOnTop) {
     window.setVisible(false);
     window.removeFromDesktop();
@@ -536,6 +537,15 @@ void showFloating(juce::DocumentWindow& window, bool show, bool onTop) {
   }
   window.setVisible(show);
   if (show) window.toFront(true);
+}
+
+void followFront(bool front, const juce::Component* except) {
+  if (!kLiveOnTop) return;
+  for (int i = juce::TopLevelWindow::getNumTopLevelWindows(); --i >= 0;) {
+    auto* w = juce::TopLevelWindow::getTopLevelWindow(i);
+    if (w == nullptr || w == except || !w->isVisible() || !w->getProperties().contains(kFollowsFront)) continue;
+    if (w->isAlwaysOnTop() != front) w->setAlwaysOnTop(front);
+  }
 }
 
 namespace {
@@ -673,7 +683,13 @@ bool inOwnTooltips(const juce::Component& component) {
 }
 
 juce::String DesktopTooltips::getTipFor(juce::Component& component) {
+  window_ = component.getTopLevelComponent();
   return inOwnTooltips(component) ? juce::String() : juce::TooltipWindow::getTipFor(component);
+}
+
+float DesktopTooltips::getDesktopScaleFactor() const {
+  if (auto* w = window_.getComponent()) return juce::Component::getApproximateScaleFactorForComponent(w);
+  return juce::Component::getDesktopScaleFactor();
 }
 
 void giveOwnTooltips(juce::Component& content) {

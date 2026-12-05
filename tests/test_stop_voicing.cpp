@@ -32,6 +32,20 @@ public:
     const auto ranks = mp::ranksOfSwitch(model, 100);
     MP_CHECK(ranks.size() == 3, "every rank of the switch's stops, each once: " + std::to_string(ranks.size()));
     MP_CHECK(mp::ranksOfSwitch(model, 200).empty(), "a switch that sounds nothing has no ranks");
+    // A knob whose own switch follows into the stop's (#1442): 300 -> 310 -> 100.
+    auto link = [&](mp::Id from, mp::Id to, bool inverted) {
+      mp::SwitchLinkage l;
+      l.sourceSwitchId = from;
+      l.destSwitchId = to;
+      l.sourceWhenEngaged = !inverted;
+      model.switchLinkages.push_back(l);
+    };
+    link(300, 310, false);
+    link(310, 100, false);
+    MP_CHECK(mp::ranksOfSwitch(model, 300).size() == 3, "a knob reaches its stop through the wiring: " +
+                                                            std::to_string(mp::ranksOfSwitch(model, 300).size()));
+    link(400, 100, true);
+    MP_CHECK(mp::ranksOfSwitch(model, 400).empty(), "an inverting link is not followed");
     MP_CHECK(mp::ranksOfSwitch(model, 0).empty(), "no switch, no ranks");
 
 #ifdef MP_TEST_HAS_AUDIO
