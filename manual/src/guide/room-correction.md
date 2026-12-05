@@ -1,6 +1,6 @@
 # Room correction
 
-Room correction is a filter that evens out what your speakers and your room do to the organ's sound. This page explains what it corrects, how you make a correction in a measurement program such as Room EQ Wizard (REW), and how you load it on an output pair in Masterpiece and listen to the result.
+Room correction is a filter that evens out what your speakers and your room do to the organ's sound. This page explains what it corrects, how you make a correction in a measurement program, and how you load it on an output pair in Masterpiece and listen to the result.
 
 ## What room correction is
 
@@ -18,7 +18,7 @@ Room correction works best in the bass, where the room's modes are strongest and
 
 ## Making a correction
 
-Masterpiece reads a correction as a WAV impulse response. Any measurement program that writes one will do; the steps here follow REW, which is free.
+Masterpiece reads a correction as an impulse response in a WAV, AIFF or FLAC file, at any sample rate. Any measurement program that writes one will do.
 
 What you need:
 
@@ -32,15 +32,15 @@ Then:
 3. **Measure a few positions.** Move the microphone a little, some 30 to 50 cm around the bench, and measure again. Averaging three to five positions gives a correction that suits the whole bench.
 4. **Choose a target.** A flat target is a good start. Many players prefer a target that falls gently towards the treble, because a room usually sounds a little bright with a flat response at the bench.
 5. **Make the filter.** Let the program match the response to the target. Keep the boosts small, at most about +6 dB, and let it cut as much as it needs: a boost into a deep dip only spends the amplifier's power. Limit the correction to the bass, for example up to 300 or 500 Hz, unless you know you want more.
-6. **Export it as a WAV file.** In REW, the EQ window exports the filters as an impulse response in WAV. Choose the sample rate your audio device runs at in Masterpiece (see [The audio device](audio.md#the-audio-device)).
+6. **Export it as a WAV file.** Export the filter as an impulse response. Masterpiece converts it to the sample rate of your audio device (see [The audio device](audio.md#the-audio-device)).
 
-A mono file corrects both speakers of the pair in the same way. A two-channel file corrects them separately: the first channel for the left speaker, the second for the right. <!-- CHECK: channels of a stereo correction file, on feat/room-correction-fir -->
+A mono file corrects both speakers of the pair in the same way. A two-channel file corrects them separately: the first channel for the left speaker, the second for the right.
 
-FIR filters from rePhase or DRC-FIR are WAV impulse responses too, and load in the same way. A linear-phase filter delays the sound by half its length: 32768 taps at 48 kHz add about 0.34 s, which you feel at the keys. A minimum-phase filter adds almost no delay, so choose minimum phase for playing, and keep linear-phase filters for recording.
+FIR filters from filter design programs are impulse responses too, and load in the same way. A linear-phase filter delays the sound by half its length: 32768 taps at 48 kHz add about 0.34 s, which you feel at the keys. A minimum-phase filter adds almost no delay, so choose minimum phase for playing, and keep linear-phase filters for recording.
 
 ## Loading the correction
 
-Each output pair has its own correction, so the main speakers and a pair at the back of the room can each have theirs. You find them in **Settings > Outputs**, on the pair's room correction row. <!-- CHECK: exact place and labels of the room correction row, from the UI code of feat/room-correction-fir -->
+Each output pair has its own correction, so the main speakers and a pair at the back of the room can each have theirs. You find them in **Organ settings > Outputs**: open **Output EQ...** for the pair, and the **Room correction** row is at the bottom.
 
 | Control | What it does |
 |---|---|
@@ -48,8 +48,24 @@ Each output pair has its own correction, so the main speakers and a pair at the 
 | **On** | Switches the correction on and off, so you can compare |
 | Level | The level of the corrected pair, to match it with the uncorrected sound |
 | **Clear** | Removes the correction from the pair |
+| **?** | Opens this page |
 
-Masterpiece keeps the correction with the outputs, for every organ you open. It stores the file by its path, so keep the WAV file where you loaded it from. <!-- CHECK: stored with the outputs in the global file, on feat/room-correction-fir -->
+Masterpiece keeps the correction in its own settings, with the outputs, so it applies to every organ you open. It stores the file by its path, so keep the WAV file where you loaded it from.
+
+## Filters as EQ bands
+
+Many measurement programs also export the correction as a list of parametric filters in a text file. **Import...** in the Output EQ window reads such a file: each filter becomes one band of the output EQ, up to 32 bands. Masterpiece lists any filter it skips.
+
+The imported bands are saved as an EQ profile named after the file. **Export...** writes the pair's bands back to a text file.
+
+## Speaker profiles
+
+An EQ profile is a set of output EQ bands with a name, such as "Studio monitors" or "Church speakers". Profiles belong to your speakers, so every organ uses them.
+
+- **Save as profile...** keeps the pair's bands under a name.
+- The **Profile** list chooses the profile a pair follows; **No profile** gives the pair its own bands again.
+- A change to the bands of a pair that follows a profile changes the profile, and every pair that follows it.
+- **Delete profile** removes the profile from the list.
 
 ## Checking the result
 
