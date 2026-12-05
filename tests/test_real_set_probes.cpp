@@ -166,6 +166,39 @@ public:
 };
 static RealSetCouplersProbe g_realSetCouplers;
 
+// The switches named in MP_PROBE_SWITCHES (ids, comma separated) and each
+// continuous control, after a load and after the load settles: what is on
+// before anyone touches the console (#1386).
+class RealSetSwitchesProbe final : public mp::test::Test {
+public:
+  RealSetSwitchesProbe() : Test("probe.real-set.switches", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    const char* ids = std::getenv("MP_PROBE_SWITCHES");
+    if (path == nullptr || ids == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    const auto show = [&](const char* when) {
+      for (const auto& part : juce::StringArray::fromTokens(ids, ",", "")) {
+        const mp::Id id = part.trim().getLargeIntValue();
+        const auto sw = m.switches.find(id);
+        std::printf("  %s: switch %lld %s: %s
+", when, static_cast<long long>(id),
+                    sw != m.switches.end() ? sw->second.name.c_str() : "?", r.proc.switchEngaged(id) ? "ON" : "off");
+      }
+      for (const auto& [id, cc] : m.continuousControls)
+        std::printf("  %s: control %lld %s = %d
+", when, static_cast<long long>(id), cc.name.c_str(),
+                    r.proc.continuousControlValue(id));
+    };
+    show("loaded");
+    r.blocks(200);
+    show("settled");
+  }
+};
+static RealSetSwitchesProbe g_realSetSwitches;
+
 // The crescendo plays the same registration at a value whichever way the
 // shoe came to it (#1274: Düren's stayed on its highest step going back).
 class RealSetCrescendoProbe final : public mp::test::Test {
