@@ -1040,6 +1040,8 @@ public:
   int64_t streamerPasses() const {
     return streamPasses_.load(std::memory_order_relaxed);
   }
+  // How many threads fill the rings: half the processors, two to four.
+  size_t streamThreads() const { return streamThreads_; }
 
   // How much air every windchest is being asked for right now, in kilograms
   // per second. Writes `count` entries; the caller owns the array.
@@ -1296,9 +1298,17 @@ private:
     // once however many frames and taps it lasts. Set from the const read
     // path, hence mutable.
     mutable std::atomic<bool> starved{false};
+    // Held by the streaming thread filling this ring, so two threads never
+    // write the same one (#1443).
+    std::atomic<bool> busy{false};
   };
   std::vector<std::unique_ptr<VoiceStream>> streams_;
-  std::thread streamer_;
+  // The streaming threads: the first also decodes ahead for samples held
+  // coded; the others only fill rings. A burst of releases is read in
+  // parallel, and a converted tail's arithmetic runs on several cores.
+  std::vector<std::thread> streamers_;
+  // Their number, set before the first starts: what each thread reads.
+  size_t streamThreads_ = 1;
   std::mutex streamMutex_;
   std::condition_variable streamCv_;
   bool streamQuit_ = false;
@@ -1384,7 +1394,7 @@ private:
 
   void startStreamer();
   void stopStreamer();
-  void streamerLoop();
+  void streamerLoop(size_t thread);
   // Arm a voice's ring for a streaming sample, or disarm it. Audio thread.
   void armStream(size_t voiceIndex, const SampleBuffer& buf, int64_t fromFrame);
   void disarmStream(size_t voiceIndex);

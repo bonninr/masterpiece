@@ -389,16 +389,22 @@ void VoiceEngine::startStreamer() {
   // costs that pass, never the program: an exception leaving this thread
   // would end it. The loop starts again after a pause, and a voice whose
   // file is gone runs out of its ring and falls silent.
-  streamer_ = std::thread([this] {
-    for (;;) {
-      try {
-        streamerLoop();
-        return;
-      } catch (...) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  // Several threads (#1443): one read at a time left a chord of releases
+  // waiting in line, each for every ring before it to be read whole.
+  const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+  streamThreads_ = std::clamp<size_t>(cores / 2, 2, 4);
+  streamers_.clear();
+  for (size_t t = 0; t < streamThreads_; ++t)
+    streamers_.emplace_back([this, t] {
+      for (;;) {
+        try {
+          streamerLoop(t);
+          return;
+        } catch (...) {
+          std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
       }
-    }
-  });
+    });
 }
 
 void VoiceEngine::stopStreamer() {
@@ -407,7 +413,9 @@ void VoiceEngine::stopStreamer() {
     streamQuit_ = true;
   }
   streamCv_.notify_all();
-  if (streamer_.joinable()) streamer_.join();
+  for (auto& t : streamers_)
+    if (t.joinable()) t.join();
+  streamers_.clear();
 }
 
 int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool rings,
@@ -450,7 +458,7 @@ void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
     while (now > peak && !streamPeak_.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {}
   }
   streamKick_.store(true, std::memory_order_release);
-  streamCv_.notify_one();
+  streamCv_.notify_all();
 }
 
 void VoiceEngine::disarmStream(size_t voiceIndex) {
@@ -507,7 +515,10 @@ void VoiceEngine::publishReadPosition(size_t voiceIndex, const Voice& v) {
     st.readFrom.store(at, std::memory_order_release);
 }
 
-void VoiceEngine::streamerLoop() {
+void VoiceEngine::streamerLoop(size_t thread) {
+  // The first thread looks after the decoded blocks as well; the others only
+  // fill rings, and wait for nothing else.
+  const bool decodes = thread == 0;
   // The voices with room in their rings, and how much each has read ahead of
   // where it plays. Kept between passes so a pass does not allocate.
   struct Due {
@@ -526,24 +537,28 @@ void VoiceEngine::streamerLoop() {
       // fall between the test and the sleep; the timeout bounds what that
       // costs, and the resident head of a sample is far longer.
       if (streaming_.load(std::memory_order_acquire) == 0)
-        streamCv_.wait_for(lock, std::chrono::milliseconds(50), [this] {
-          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0 || blockCache_.wanted();
+        streamCv_.wait_for(lock, std::chrono::milliseconds(50), [this, decodes] {
+          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0 ||
+                 (decodes && blockCache_.wanted());
         });
       // A pass that read something goes round again at once: there may be
       // more due. One that found every ring full enough waits a little, and
       // a voice that starts streaming ends the wait: a release whose head is
       // short has no ten milliseconds to give.
       else if (!worked)
-        streamCv_.wait_for(lock, std::chrono::milliseconds(10), [this] {
-          return streamQuit_ || streamKick_.load(std::memory_order_acquire) || blockCache_.wanted();
+        streamCv_.wait_for(lock, std::chrono::milliseconds(10), [this, decodes] {
+          return streamQuit_ || streamKick_.load(std::memory_order_acquire) ||
+                 (decodes && blockCache_.wanted());
         });
       if (streamQuit_) return;
     }
     // The decoded blocks' watchdog: a chunk more when the cache is too small
     // for what plays. Every pass, streaming or not: an organ loaded whole
     // streams nothing, and its coded samples need the cache all the same.
-    blockCache_.watch();
-    blockCache_.decodeAhead(aheadScratch_);
+    if (decodes) {
+      blockCache_.watch();
+      blockCache_.decodeAhead(aheadScratch_);
+    }
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);
@@ -563,6 +578,8 @@ void VoiceEngine::streamerLoop() {
     for (size_t i = 0; i < streams_.size(); ++i) {
       VoiceStream& st = *streams_[i];
       if (!st.armed.load(std::memory_order_acquire)) continue;
+      // Another thread is reading into it.
+      if (st.busy.load(std::memory_order_relaxed)) continue;
       const auto tail = st.tail;
       if (!tail || !tail->read) continue;
       const int64_t capacity = st.frames();
@@ -575,7 +592,7 @@ void VoiceEngine::streamerLoop() {
       if (room < capacity / 2 && room < remaining) continue;
       due.push_back({filled - readFrom, i});
     }
-    {
+    if (decodes) {
       const auto waiting = static_cast<int64_t>(due.size());
       queueNow_.store(waiting, std::memory_order_relaxed);
       int64_t peak = queuePeak_.load(std::memory_order_relaxed);
@@ -584,14 +601,31 @@ void VoiceEngine::streamerLoop() {
     if (due.empty()) continue;
     // The voice closest to running out first. A pass takes a few of them and
     // then looks again, so a voice that comes due while a slow disk works
-    // through the others waits for a few reads at most.
+    // through the others waits for a few reads at most. The threads go down
+    // the same list, each taking the first rings no other has taken.
     constexpr size_t kPerPass = 8;
-    const size_t take = std::min(due.size(), kPerPass);
-    std::partial_sort(due.begin(), due.begin() + static_cast<std::ptrdiff_t>(take), due.end(),
-                      [](const Due& a, const Due& b) { return a.ahead < b.ahead; });
+    const size_t threads = streamThreads_;
+    const size_t sorted = std::min(due.size(), kPerPass * threads);
+    std::partial_sort(due.begin(), due.begin() + static_cast<std::ptrdiff_t>(sorted), due.end(),
+                      [](const Due& a, const Due& b) {
+                        return a.ahead != b.ahead ? a.ahead < b.ahead : a.index < b.index;
+                      });
+    // More rings due than the threads take in a pass, as when a chord of
+    // releases arms a few hundred at once (#1443): each read brings a quarter
+    // of a ring, at least a quarter of a second, so every voice has its first
+    // frames before the first ones are read whole. A ring was read whole at
+    // once, and the last of 200 waited 0.8 s for it.
+    const bool crowded = due.size() > kPerPass * threads;
+    size_t taken = 0;
 
-    for (size_t d = 0; d < take; ++d) {
+    for (size_t d = 0; d < sorted && taken < kPerPass; ++d) {
       VoiceStream& st = *streams_[due[d].index];
+      if (st.busy.exchange(true, std::memory_order_acquire)) continue;
+      ++taken;
+      struct Release {
+        VoiceStream& s;
+        ~Release() { s.busy.store(false, std::memory_order_release); }
+      } release{st};
       // The word first, then the slot: a word of the voice now armed comes
       // with that voice's base, channels and tail, all set before it was
       // armed. The voice's own fields are taken once, here.
@@ -606,19 +640,23 @@ void VoiceEngine::streamerLoop() {
       // Acquire: the voice has finished with every place below this, so they
       // can be written again.
       const int64_t readFrom = st.readFrom.load(std::memory_order_acquire);
+      int64_t budget = crowded ? std::min(capacity, std::max(capacity / 4,
+                                                             static_cast<int64_t>(sampleRate_ / 4.0)))
+                               : capacity;
       // Up to the ring's end, then on from its start: two reads at most.
-      for (int piece = 0; piece < 2; ++piece) {
+      for (int piece = 0; piece < 2 && budget > 0; ++piece) {
         const auto filled = static_cast<int64_t>(word & VoiceStream::kFillMask);
         const int64_t room = std::min(capacity, readFrom + capacity - filled);
         const int64_t remaining = tail->totalFrames - (base + filled);
         if (room <= 0 || remaining <= 0) break;
         const int64_t at = filled % capacity;
-        const int64_t want = std::min({room, capacity - at, remaining});
+        const int64_t want = std::min({room, capacity - at, remaining, budget});
         float* dest = st.ring.data() + static_cast<size_t>(at) * static_cast<size_t>(channels);
         const double readStart = steadyMs();
         const int64_t got = tail->read(base + filled, static_cast<int>(want), dest, channels);
         readMicros_.record(static_cast<int>((steadyMs() - readStart) * 1000.0));
         if (got <= 0) break;
+        budget -= got;
         streamReads_.fetch_add(1, std::memory_order_relaxed);
         streamSamples_.fetch_add(got * channels, std::memory_order_relaxed);
         worked = true;

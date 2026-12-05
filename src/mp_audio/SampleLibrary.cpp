@@ -1936,8 +1936,8 @@ void SampleLibrary::attachTail(SampleBuffer& out, const std::string& path,
   tail->read = [shared, foldToMono, rateRatio](int64_t startFrame, int numFrames,
                                                float* dest, int channels) -> int64_t {
     if (dest == nullptr || numFrames <= 0 || channels <= 0) return 0;
-    // One reader, one thread at a time. The streamer is single-threaded today;
-    // the lock is what makes that a choice rather than an assumption.
+    // One reader, one thread at a time: the streaming threads take different
+    // voices, and two voices of one release can still come due together.
     std::lock_guard<std::mutex> lock(shared->mutex);
     if (shared->reader == nullptr && shared->direct == nullptr) {
       if (shared->tried) return 0; // already failed once; do not retry per block
