@@ -286,10 +286,16 @@ void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::Stri
 
 // ---- parameters -------------------------------------------------------------
 
-// The first registration slot, "reg001": after the two parameters the plugin
-// had before the pool (masterGain, simpleWavOnly). A host keeps a slot by its
-// place and its id, which hold on every organ.
-constexpr int kFirstStopSlot = 2;
+// The first registration slot, "reg001": right after the two parameters the
+// plugin had before the pool (masterGain, simpleWavOnly). A format may put
+// parameters of its own ahead of them (a VST3 host sees one), so the slot is
+// found after "Simple WAV (no DSP)"; -1 when the plugin has none.
+int firstStopSlot(const juce::AudioPluginInstance& p) {
+  const auto& params = p.getParameters();
+  for (int i = 0; i + 1 < params.size(); ++i)
+    if (params[i]->getName(64) == "Simple WAV (no DSP)") return i + 1;
+  return -1;
+}
 
 // Empty blocks: the room rings out.
 void rest(juce::AudioPluginInstance& p, double seconds) {
@@ -318,18 +324,20 @@ void checkParameters(juce::AudioPluginInstance& p, const juce::File& organ,
                      const std::function<std::unique_ptr<juce::AudioPluginInstance>(const juce::String&)>& create) {
   const auto& params = p.getParameters();
   check(params.size() >= 900, "parameters", juce::String(params.size()) + " parameters");
-  if (params.size() <= kFirstStopSlot) return;
+  const int firstSlot = firstStopSlot(p);
+  check(firstSlot >= 0, "parameters, first slot found", "after \"Simple WAV (no DSP)\"");
+  if (firstSlot < 0) return;
   if (!prepare(p, organ, true)) check(false, "parameters, prepared", "the organ is not back after prepareToPlay");
-  info("parameters, first slot", "\"" + params[kFirstStopSlot]->getName(64) + "\" reads " +
-                                     params[kFirstStopSlot]->getCurrentValueAsText());
-  setParameter(p, kFirstStopSlot, 0.0f);
+  info("parameters, first slot", "\"" + params[firstSlot]->getName(64) + "\" reads " +
+                                     params[firstSlot]->getCurrentValueAsText());
+  setParameter(p, firstSlot, 0.0f);
   const float off = play(p, 1.0).peak;
   check(off < 1.0e-3f, "parameters, stop retired by its slot",
         "peak " + juce::String(juce::Decibels::gainToDecibels(off, -200.0f), 1) + " dBFS");
   rest(p, 2.0);
   juce::MemoryBlock saved;
   p.getStateInformation(saved);
-  setParameter(p, kFirstStopSlot, 1.0f);
+  setParameter(p, firstSlot, 1.0f);
   const float on = play(p, 1.0).peak;
   check(on > 1.0e-4f, "parameters, stop drawn by its slot",
         "peak " + juce::String(juce::Decibels::gainToDecibels(on, -200.0f), 1) + " dBFS");
@@ -344,12 +352,12 @@ void checkParameters(juce::AudioPluginInstance& p, const juce::File& organ,
   pump(500);
   rest(*q, 2.0);
   const float back = play(*q, 1.0).peak;
-  const float slot = q->getParameters().size() > kFirstStopSlot ? q->getParameters()[kFirstStopSlot]->getValue() : -1.0f;
+  const float slot = q->getParameters().size() > firstSlot ? q->getParameters()[firstSlot]->getValue() : -1.0f;
   check(back < 1.0e-3f && slot < 0.5f, "parameters, registration recalled",
         "slot " + juce::String(slot, 2) + ", peak " + juce::String(juce::Decibels::gainToDecibels(back, -200.0f), 1) +
             " dBFS");
   // Drawn again for the runs after this one: the organ keeps its last registration.
-  setParameter(*q, kFirstStopSlot, 1.0f);
+  setParameter(*q, firstSlot, 1.0f);
   q->releaseResources();
 }
 
