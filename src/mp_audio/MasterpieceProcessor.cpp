@@ -4436,8 +4436,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
   midiOutputNames_.clear();
-  favourites_ = Favourites{};
-  favouriteOffered_.clear();
+  // The favourites, shared with every instance (#1486): read when the file
+  // changed since this instance last read or wrote it.
+  refreshFavourites();
   const auto fileText = f.loadFileAsString();
   globalSeen_ = fileText;
   globalSeenSet_ = true;
@@ -4735,8 +4736,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const auto kind = val.upToFirstOccurrenceOf(" ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" ", false, false).trim();
       if (kind.isNotEmpty() && path.isNotEmpty()) dialogFolders_[kind] = juce::File(path);
-    } else if (readFavouriteLine(key, val, favourites_, favouriteOffered_)) {
-      // The favourites, shared with every instance (#1486).
+    } else if (key == "favourite" || key == "favouriteuse" || key == "favouriteoffered") {
+      // Read above.
     } else if (key == "lasttab") {
       const auto tab = val.upToFirstOccurrenceOf(" | ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
