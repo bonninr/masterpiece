@@ -18,6 +18,7 @@
 #include <cstring>
 #include <set>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -380,6 +381,103 @@ public:
   }
 };
 static RealSetCompressionProbe g_realSetCompression;
+
+// The lossy levels on a real set (#1477): for None, Light and Max, the cache
+// built from the files and its size, the load from it, the memory, the bits
+// removed per sample, and the render against None's. Each level in a cache
+// folder of its own under MP_PROBE_CACHE_DIR (or the temporary folder).
+class RealSetLossyProbe final : public mp::test::Test {
+public:
+  RealSetLossyProbe() : Test("probe.real-set.lossy", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    juce::File base = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_lossy_probe");
+    if (const char* dir = std::getenv("MP_PROBE_CACHE_DIR"); dir != nullptr && *dir != 0)
+      base = juce::File(juce::String::fromUTF8(dir));
+    std::vector<float> reference;
+    for (const auto lossy : {mp::LossyLevel::None, mp::LossyLevel::Light, mp::LossyLevel::Max}) {
+      const auto dir = base.getChildFile(mp::lossyLevelName(lossy));
+      dir.deleteRecursively();
+      dir.createDirectory();
+      mp::MasterpieceProcessor::setCacheDirectoryForTests(dir);
+      double seconds[2] = {};
+      int64_t cacheBytes = 0, resident = 0;
+      double removed = 0, frames = 0;
+      std::vector<float> out;
+      for (int pass = 0; pass < 2; ++pass) {
+        Rig r;
+        r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+        r.proc.setCodeSamples(true);
+        r.proc.setCodeLevel(mp::presetLevel(lossy == mp::LossyLevel::None ? mp::CompressPreset::Maximum
+                                            : lossy == mp::LossyLevel::Light ? mp::CompressPreset::LossyLight
+                                                                             : mp::CompressPreset::LossyMax));
+        r.proc.setCodeLossy(lossy);
+        const auto t0 = std::chrono::steady_clock::now();
+        r.proc.prepareToPlay(48000.0, 256);
+        const auto last = r.proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+        seconds[pass] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        MP_CHECK(last.ok, std::string("the set loads: ") + path);
+        while (r.proc.cacheWriting()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        if (pass == 1) continue;
+        const auto& lib = r.proc.sampleLibrary();
+        resident = static_cast<int64_t>(lib.residentBytes());
+        auto of = lib.provider();
+        for (const auto& [id, ref] : r.proc.organModel().samples) {
+          (void)ref;
+          const mp::SampleBuffer* b = of(id);
+          if (b == nullptr || b->coded == nullptr) continue;
+          const auto& c = *b->coded;
+          frames += static_cast<double>(c.numFrames) * c.channels;
+          for (size_t i = 0; i < c.shifts.size(); ++i) {
+            const uint64_t first = i * mp::kSplitRiceShiftFrames;
+            removed += static_cast<double>(c.shifts[i]) * c.channels *
+                       static_cast<double>(std::min<uint64_t>(mp::kSplitRiceShiftFrames, c.numFrames - first));
+          }
+        }
+        for (const auto& s : r.proc.stopList()) r.proc.setStopEngaged(s.stopId, s.playable && !s.control);
+        mp::Id first = 0;
+        for (const auto& [id, kb] : r.proc.organModel().keyboards) {
+          (void)kb;
+          if (first == 0 || id < first) first = id;
+        }
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, first);
+        r.blocks(1240);
+        static constexpr int kChord[4] = {36, 48, 55, 64};
+        for (int b = 0; b < 1200; ++b) {
+          juce::MidiBuffer events;
+          if (b == 0)
+            for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOn(1, n, 0.8f), 0);
+          if (b == 500)
+            for (const int n : kChord) events.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+          r.block(events);
+          for (int ch = 0; ch < 2; ++ch) {
+            const float* d = r.buf.getReadPointer(ch);
+            out.insert(out.end(), d, d + r.buf.getNumSamples());
+          }
+        }
+      }
+      juce::Array<juce::File> files;
+      dir.findChildFiles(files, juce::File::findFiles, true);
+      for (const auto& f : files) cacheBytes += f.getSize();
+      double signal = 0, noise = 0;
+      if (lossy == mp::LossyLevel::None) reference = out;
+      for (size_t i = 0; i < std::min(out.size(), reference.size()); ++i) {
+        signal += static_cast<double>(reference[i]) * reference[i];
+        const double e = static_cast<double>(out[i]) - reference[i];
+        noise += e * e;
+      }
+      std::printf("  %s: cache %.1f MB, resident %.1f MB, load from the files %.1f s (cache written), from the "
+                  "cache %.1f s, %.2f bits removed per sample, render SNR against None %.1f dB\n",
+                  mp::lossyLevelName(lossy), static_cast<double>(cacheBytes) / 1e6, static_cast<double>(resident) / 1e6,
+                  seconds[0], seconds[1], frames > 0 ? removed / frames : 0.0,
+                  noise > 0 ? 10.0 * std::log10(signal / noise) : 999.0);
+      dir.deleteRecursively();
+    }
+  }
+};
+static RealSetLossyProbe g_realSetLossy;
 // Couplers drawn before the crescendo are still drawn after it has been to
 // the top and back to 0 (#1356: Alessandria lost II 8 I, III 8 I, I 8 Ped).
 class RealSetCrescendoCouplersProbe final : public mp::test::Test {
