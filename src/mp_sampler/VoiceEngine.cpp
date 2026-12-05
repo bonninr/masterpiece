@@ -476,7 +476,13 @@ float VoiceEngine::streamedSample(size_t voiceIndex, const SampleBuffer& buf,
   if (frame >= buf.totalFrames()) return 0.0f;
   // Acquire: everything the streamer wrote before publishing `filled` is
   // visible here. This one load is the whole synchronisation.
-  const int64_t filled = st.filled();
+  int64_t filled = st.filled();
+  // Offline the render waits for the disk, once per shortfall: a wait that
+  // ran out leaves the stream starved, and the frames after it play silence
+  // with no wait of their own until the ring catches up.
+  if (offset >= filled && waitForStreams_.load(std::memory_order_relaxed) &&
+      !st.starved.load(std::memory_order_relaxed))
+    filled = awaitStream(st, offset);
   if (offset >= filled) {
     // The disk did not keep up. Silence for this frame, and a count, because
     // a release that goes quiet halfway is exactly the fault a player would
@@ -493,6 +499,23 @@ float VoiceEngine::streamedSample(size_t voiceIndex, const SampleBuffer& buf,
   const int ch = channel < st.channels ? channel : st.channels - 1;
   const size_t idx = st.place(offset) + static_cast<size_t>(ch);
   return idx < st.ring.size() ? st.ring[idx] : 0.0f;
+}
+
+int64_t VoiceEngine::awaitStream(const VoiceStream& st, int64_t offset) const {
+  // Beyond the ring's reach from where the voice last read: the streamer
+  // cannot fill it before the voice moves on, so no wait.
+  if (offset - st.readFrom.load(std::memory_order_acquire) >= st.frames()) return st.filled();
+  const uint64_t generation = st.fill.load(std::memory_order_acquire) >> VoiceStream::kFillBits;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kStreamWaitMs);
+  for (int64_t filled = st.filled();; filled = st.filled()) {
+    if (offset < filled || !st.armed.load(std::memory_order_acquire) ||
+        (st.fill.load(std::memory_order_acquire) >> VoiceStream::kFillBits) != generation ||
+        std::chrono::steady_clock::now() >= until)
+      return filled;
+    streamKick_.store(true, std::memory_order_release);
+    streamCv_.notify_one();
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+  }
 }
 
 void VoiceEngine::publishReadPosition(size_t voiceIndex, const Voice& v) {
