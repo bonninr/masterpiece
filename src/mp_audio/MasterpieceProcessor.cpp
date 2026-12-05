@@ -3388,6 +3388,7 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
   else if (key == "compress") {
     samples_.setCodeSamples(on);
     samples_.setCodeLevel(levelFromCompressSetting(val.getIntValue()));
+    samples_.setCodeLossy(lossyFromCompressSetting(val.getIntValue()));
   }
   else if (key == "programcouplers") programCouplers_ = on;
   else if (key == "basscouplers") bassCouplers_ = on;
@@ -7449,7 +7450,7 @@ std::string MasterpieceProcessor::cacheChoices() const {
          std::to_string(static_cast<int>(samples_.releaseChoice())) + "/" +
          std::to_string(samples_.releaseMaxMs()) + "/" +
          std::to_string(sparseEvery_) +
-         (!samples_.codeSamples() ? "" : "/z" + std::to_string(compressSetting(samples_.codeLevel())));
+         (!samples_.codeSamples() ? "" : "/z" + std::to_string(compressSetting(samples_.codeLevel(), samples_.codeLossy())));
 }
 
 void MasterpieceProcessor::keepLoadingChoiceForSession() {
@@ -7460,6 +7461,7 @@ void MasterpieceProcessor::keepLoadingChoiceForSession() {
   c.mono = samples_.loadMono();
   c.code = samples_.codeSamples();
   c.level = samples_.codeLevel();
+  c.lossy = samples_.codeLossy();
   c.stream = samples_.streamReleases();
   c.streamHead = samples_.streamHeadFrames();
   c.streamHeadPercent = samples_.streamHeadPercent();
@@ -11029,6 +11031,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     samples_.setLoadMono(c.mono);
     samples_.setCodeSamples(c.code);
     samples_.setCodeLevel(c.level);
+    samples_.setCodeLossy(c.lossy);
     samples_.setStreamReleases(c.stream);
     samples_.setStreamHeadFrames(c.streamHead);
     samples_.setStreamHeadPercent(c.streamHeadPercent);
@@ -12446,7 +12449,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
          : samples_.storage() == SampleStorage::Int24 ? "int24"
                                                       : "float32") +
         ", mono=" + (samples_.loadMono() ? "on" : "off") +
-        ", compressed=" + (!samples_.codeSamples() ? "off" : splitRiceLevelName(samples_.codeLevel())) +
+        ", compressed=" +
+        (!samples_.codeSamples()                             ? "off"
+         : samples_.codeLossy() != LossyLevel::None ? lossyLevelName(samples_.codeLossy())
+                                                             : splitRiceLevelName(samples_.codeLevel())) +
         ", rate=" + (samples_.loadSampleRate() > 0.0
                          ? juce::String(samples_.loadSampleRate(), 0)
                          : juce::String("as recorded")) +

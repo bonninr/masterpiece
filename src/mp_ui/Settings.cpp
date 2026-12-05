@@ -26,8 +26,9 @@
 namespace mp::ui {
 namespace {
 
-// A compression level's item in the list of three: light, medium, maximum.
-int levelItem(SplitRiceLevel level) { return static_cast<int>(compressPreset(level)) + 1; }
+// A compression level's item in the list: light, medium, maximum, lossy
+// light, lossy max.
+int levelItem(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) { return static_cast<int>(compressPreset(level, lossy)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
 // the part file of a write that stopped.
@@ -148,6 +149,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openMono_ = proc_.loadMono();
   openCompress_ = proc_.codeSamples();
   openLevel_ = proc_.codeLevel();
+  openLossy_ = proc_.codeLossy();
   openProgramCouplers_ = proc_.programCouplers();
   addAndMakeVisible(programCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
@@ -619,13 +621,24 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
   compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
-  compressLevel_.setSelectedId(levelItem(proc_.codeLevel()), juce::dontSendNotification);
+  // The lossy entries (#1477): the bits under the recording's own noise
+  // rounded away, then coded as maximum is.
+  for (const auto preset : {mp::CompressPreset::LossyLight, mp::CompressPreset::LossyMax})
+    compressLevel_.addItem(preset == mp::CompressPreset::LossyLight ? TRANS("Lossy light") : TRANS("Lossy max"),
+                           levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
+  compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
       TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
             "processor cost. Medium compression holds them in about half. Maximum compression holds "
-            "them in about a third, for more processor time per voice. Changes apply at the next load."));
+            "them in about a third, for more processor time per voice. Changes apply at the next load.") +
+      "\n" +
+      TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
+            "recording's own noise floor before compression, for less memory still. Lossy light keeps "
+            "the added noise 6 dB under that floor, Lossy max at it."));
   compressLevel_.onChange = [this] {
-    proc_.setCodeLevel(mp::presetLevel(static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1)));
+    const auto preset = static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1);
+    proc_.setCodeLevel(mp::presetLevel(preset));
+    proc_.setCodeLossy(mp::presetLossy(preset));
   };
   enableCompress();
 
@@ -905,7 +918,8 @@ void EnginePanel::revert() {
   proc_.setCodeSamples(openCompress_);
   compress_.setToggleState(openCompress_, juce::dontSendNotification);
   proc_.setCodeLevel(openLevel_);
-  compressLevel_.setSelectedId(levelItem(openLevel_), juce::dontSendNotification);
+  proc_.setCodeLossy(openLossy_);
+  compressLevel_.setSelectedId(levelItem(openLevel_, openLossy_), juce::dontSendNotification);
   proc_.setProgramCouplers(openProgramCouplers_);
   programCouplers_.setToggleState(openProgramCouplers_, juce::dontSendNotification);
   proc_.setGrandOrgueTremulantPitch(openGoTremulantPitch_);
@@ -1038,6 +1052,7 @@ bool EnginePanel::loadingChanged() const {
          proc_.releaseBufferSeconds() != openReleaseBuffer_ ||
          proc_.loadMono() != openMono_ || proc_.loadSampleRate() != openRate_ ||
          proc_.codeSamples() != openCompress_ || proc_.codeLevel() != openLevel_ ||
+         proc_.codeLossy() != openLossy_ ||
          proc_.programCouplers() != openProgramCouplers_ ||
          proc_.grandOrgueTremulantPitch() != openGoTremulantPitch_ ||
          proc_.grandOrgueSwellFilter() != openGoSwellFilter_ ||
