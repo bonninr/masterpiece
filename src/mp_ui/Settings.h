@@ -264,7 +264,7 @@ private:
   void enableStreamControls(bool on);
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
-  juce::ToggleButton compress_{TRANS("Lossless compression in memory")};
+  juce::ToggleButton compress_{TRANS("Compression in memory")};
   // Full or light compression, beside the box.
   juce::ComboBox compressLevel_;
   // Greys out compression for the resident formats it does not code (#591),

@@ -603,21 +603,24 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     syncProfile();
   };
 
-  // Lossless compression of the resident samples (#447): what plays is the
-  // same to the bit, for less memory and a little more work per voice.
+  // Compression of the resident samples (#447): less memory, more work per
+  // voice. The three levels are lossless; the two lossy entries are not, so
+  // the tick no longer promises it (#1277).
   addAndMakeVisible(compress_);
   compress_.setToggleState(proc_.codeSamples(), juce::dontSendNotification);
   compress_.setTooltip(
-      TRANS("16- and 24-bit samples are held in a lossless compressed form and decoded as "
-            "they play. The sound is identical; memory use is lower. Applies at the next load."));
+      TRANS("16- and 24-bit samples are held compressed and decoded as they play: less memory, more "
+            "processor time per voice. Light, Medium and Maximum compression are lossless: the sound is "
+            "identical. Greyed for 20-bit and 32-bit float samples, which are held as they are. Applies "
+            "at the next load."));
   compress_.onClick = [this] {
     proc_.setCodeSamples(compress_.getToggleState());
     enableCompress();
     syncProfile();
   };
-  // Light holds a little more in memory and decodes with the least work, for
-  // a computer that runs short of time at medium. High and Max hold 16-bit
-  // samples in less memory for more work; a 24-bit sample is coded medium.
+  // Light holds the most in memory and decodes with the least work, Maximum
+  // the reverse; every level codes 16- and 24-bit samples alike, so none is
+  // greyed for the width.
   addAndMakeVisible(compressLevel_);
   compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
@@ -629,9 +632,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
-            "processor cost. Medium compression holds them in about half. Maximum compression holds "
-            "them in about a third, for more processor time per voice. Changes apply at the next load.") +
+      TRANS("Light compression holds the samples in about two thirds of their memory, Medium "
+            "compression in about half, Maximum compression in a third to a half, depending on the "
+            "recording's noise. Light costs the least processor time per voice, Maximum the most. "
+            "Greyed while Compression in memory is off. Changes apply at the next load.") +
       "\n" +
       TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
             "recording's own noise floor before compression, for less memory still. Lossy light keeps "

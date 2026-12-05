@@ -197,7 +197,7 @@ After a load, the voice pool is built in the memory left. When fewer voices fit 
 Remedies, in the order of their effect:
 
 1. **Stream releases from disk** (needs an SSD).
-2. **Lossless compression in memory** (24-bit and 16-bit).
+2. **Compression in memory** (24-bit and 16-bit).
 3. **Bits per sample**: 16-bit.
 4. **Notes loaded**: **Every 2nd** or **Every 3rd**.
 5. **Load in mono (halves memory, gives up the stereo image)**.

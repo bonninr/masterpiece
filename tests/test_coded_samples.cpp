@@ -687,6 +687,81 @@ public:
 };
 static CodedPlaybackPerfTest g_codedPlaybackPerf;
 
+// The choices of the compression box side by side (#1343): for each, at 16
+// and 24 bits, how many times smaller the samples are held and what 256
+// voices cost to render against plain samples and against Medium compression,
+// the median of three playings each. Light and Medium have to stay lighter
+// on the processor than the level above them, and each has to hold its size.
+class CompressPresetsPerfTest final : public mp::test::Test {
+public:
+  CompressPresetsPerfTest() : Test("perf.voice.compress-presets", Category::Perf) {}
+
+  void run() override {
+    struct Choice {
+      const char* name;
+      mp::SplitRiceLevel level;
+      mp::LossyLevel lossy;
+      double leastSmaller;  // the size the box's text gives it
+    };
+    static constexpr Choice kChoices[] = {
+        {"Light compression", mp::SplitRiceLevel::UltraLight, mp::LossyLevel::None, 1.4},
+        {"Medium compression", mp::SplitRiceLevel::Light, mp::LossyLevel::None, 1.8},
+        {"Maximum compression", mp::SplitRiceLevel::Medium, mp::LossyLevel::None, 1.9},
+        {"Lossy light", mp::SplitRiceLevel::Medium, mp::LossyLevel::Light, 1.9},
+        {"Lossy max", mp::SplitRiceLevel::Medium, mp::LossyLevel::Max, 1.9},
+    };
+    const auto isa = units().back();
+    auto median = [](const Playing& p, bool windows, mp::simd::Isa unit) {
+      double t[3];
+      for (double& s : t) s = play(p, windows, unit).seconds;
+      std::sort(std::begin(t), std::end(t));
+      return t[1];
+    };
+    for (const Width width : {Width::Int16, Width::Int24}) {
+      auto attackPlain = plainBuffer(width, 96000, 2, 220.0, 41);
+      attackPlain.loopStart = 24000;
+      attackPlain.loopEnd = 95000;
+      const auto releasePlain = plainBuffer(width, 48000, 2, 220.0, 42);
+      Playing a;
+      a.attack = &attackPlain;
+      a.release = &releasePlain;
+      a.ratios.clear();
+      for (int i = 0; i < 256; ++i) a.ratios.push_back(0.5 + 1.5 * i / 255.0);
+      a.loopCrossfade = 64;
+      a.holdBlocks = 375;
+      a.totalBlocks = 563;
+      const double plainSeconds = median(a, false, isa);
+      const double plainBytes = static_cast<double>(attackPlain.residentBytes() + releasePlain.residentBytes());
+      constexpr size_t kCount = std::size(kChoices);
+      double seconds[kCount] = {}, smaller[kCount] = {};
+      for (size_t i = 0; i < kCount; ++i) {
+        const Choice& c = kChoices[i];
+        mp::SampleBuffer attack = attackPlain, release = releasePlain;
+        MP_CHECK(mp::codeSampleBuffer(attack, c.level, c.lossy) && mp::codeSampleBuffer(release, c.level, c.lossy),
+                 std::string(c.name) + ": the buffers code");
+        Playing b = a;
+        b.attack = &attack;
+        b.release = &release;
+        seconds[i] = median(b, true, isa);
+        smaller[i] = plainBytes / static_cast<double>(attack.residentBytes() + release.residentBytes());
+      }
+      for (size_t i = 0; i < kCount; ++i) {
+        const Choice& c = kChoices[i];
+        std::printf("    | %s | %s | %.2fx smaller | CPU %.2fx plain | %.2f of Medium |\n", c.name,
+                    widthName(width), smaller[i], seconds[i] / plainSeconds, seconds[i] / seconds[1]);
+        MP_CHECK(smaller[i] >= c.leastSmaller, std::string(c.name) + ", " + widthName(width) + ": " +
+                                                   std::to_string(smaller[i]) + "x smaller, under " +
+                                                   std::to_string(c.leastSmaller) + "x");
+      }
+      // Each lighter level is there for the processor time it saves; 10 %
+      // of slack for a busy machine.
+      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Light costs no more than Medium");
+      MP_CHECK(seconds[1] < 1.1 * seconds[2], std::string(widthName(width)) + ": Medium costs no more than Maximum");
+    }
+  }
+};
+static CompressPresetsPerfTest g_compressPresetsPerf;
+
 // A sample whose head is resident and whose rest streams from the disk: the
 // head coded, the rest arriving as it does for any sample.
 class CodedStreamingTest final : public mp::test::Test {
