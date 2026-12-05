@@ -2191,6 +2191,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
       if (held && v.cursor < limit) {
         double steps[kTremChunk];
+        double left[kTremChunk];
+        float levels[kTremChunk];
         float ownEnvs[kTremChunk];
         float earlierEnvs[kTremChunk];
         const int want = std::min(numFrames - i, kTremChunk);
@@ -2201,7 +2203,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         float phase = tremPhase;
         double swing = tremRatio;
         int n = 0;
-        // Every frame of the run reads short of the limit.
+        // Every frame of the run reads short of the limit. The positions and
+        // the tremulant's levels go a frame after another; the fade's ramp,
+        // a division a frame, is worked out after them in a loop of its own,
+        // which the compiler puts in vector registers.
         for (; n < want && p < limit; ++n) {
           float e = base;
           if (tremMoving) {
@@ -2209,12 +2214,16 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (e < 0.0f) e = 0.0f;
             phase += ampStep;
           }
-          const float own = loopFadeOwn(static_cast<float>((end - p) / fade));
-          ownEnvs[n] = (e * own) * storeScale;
-          earlierEnvs[n] = (e * (1.0f - own)) * storeScale;
+          levels[n] = e;
+          left[n] = end - p;
           steps[n] = tremMoving ? windRatio * swing : windRatio;
           p += steps[n];
           if (tremMoving) swing *= tremRatioStep;
+        }
+        for (int m = 0; m < n; ++m) {
+          const float own = loopFadeOwn(static_cast<float>(left[m] / fade));
+          ownEnvs[m] = (levels[m] * own) * storeScale;
+          earlierEnvs[m] = (levels[m] * (1.0f - own)) * storeScale;
         }
         if (n >= kMinSimdRun) {
           const double before = v.cursor - static_cast<double>(loopLen);
