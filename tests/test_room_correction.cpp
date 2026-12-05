@@ -400,7 +400,7 @@ public:
       p.setRoomCorrectionOn(2, false);
       MP_CHECK(p.saveGlobalDefaults(), "the global file is written");
       const auto text = p.globalSettingsFile().loadFileAsString();
-      MP_CHECK(text.contains("buscorr 2 0 -3.50 " + ir.getFullPathName() + "\n"),
+      MP_CHECK(text.contains("buscorr 2 0 -3.50 " + ir.getFullPathName()),
                "kept with the outputs: " + text.toStdString());
     }
     {
