@@ -55,3 +55,21 @@ endif()
 
 add_test(NAME MpFunctional COMMAND mp_tests --no-perf)
 add_test(NAME MpPerf COMMAND mp_tests --perf-only)
+
+# The render-thread benchmarks alone (bench/bench_main.cpp): the voice engine
+# and the real-time thread helper, no player and no JUCE, for sweeps on
+# machines that only need these (.github/workflows/perf-os.yml).
+if(TARGET mp_sampler)
+  add_executable(mp_bench_threads
+    MpTest.h MpTest.cpp
+    bench/bench_main.cpp
+    test_parallel_options.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/mp_audio/RealtimeThread.cpp)
+  target_compile_features(mp_bench_threads PRIVATE cxx_std_20)
+  target_link_libraries(mp_bench_threads PRIVATE mp_sampler)
+  if(WIN32)
+    target_link_libraries(mp_bench_threads PRIVATE avrt)
+  else()
+    target_link_libraries(mp_bench_threads PRIVATE ${CMAKE_DL_LIBS})
+  endif()
+endif()

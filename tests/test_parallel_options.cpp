@@ -89,8 +89,16 @@ std::vector<int> listFromEnv(const char* name, std::vector<int> fallback) {
   return out;
 }
 
+// MP_PAR_MIX=1: voices of unequal cost, as in an organ: the first three
+// quarters of the voices mono, the last quarter stereo, heavy voices
+// together at the end of the list.
+bool mixedCost() {
+  static const bool mixed = listFromEnv("MP_PAR_MIX", {0}).front() != 0;
+  return mixed;
+}
+
 // Many samples, each its own, together far larger than any cache: every tap
-// a miss, as in a full organ.
+// a miss, as in a full organ. With mixedCost(), the first half mono.
 struct Bank {
   int sampleCount = 256;
   int frameCount = 120000; // 2.5 s at 48 kHz
@@ -103,15 +111,16 @@ struct Bank {
     pipes.reserve(sampleCount);
     for (int i = 0; i < sampleCount; ++i) {
       mp::SampleBuffer b;
-      b.numChannels = 2;
+      b.numChannels = mixedCost() && i < sampleCount / 2 ? 1 : 2;
       b.sampleRate = 48000.0;
       b.numFrames = frameCount;
-      b.frames.resize(static_cast<size_t>(frameCount) * 2);
+      const auto ch = static_cast<size_t>(b.numChannels);
+      b.frames.resize(static_cast<size_t>(frameCount) * ch);
       const double hz = 110.0 + i * 3.7;
       for (int f = 0; f < frameCount; ++f) {
         const auto x = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * f / 48000.0));
-        b.frames[static_cast<size_t>(f) * 2] = x;
-        b.frames[static_cast<size_t>(f) * 2 + 1] = 0.9f * x;
+        b.frames[static_cast<size_t>(f) * ch] = x;
+        if (ch == 2) b.frames[static_cast<size_t>(f) * 2 + 1] = 0.9f * x;
       }
       b.loopStart = frameCount / 2;
       b.loopEnd = frameCount;
@@ -199,7 +208,10 @@ Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses,
   if (opt.realtime) mp::realtime::makeRealtime(period);
 
   for (int i = 0; i < voices; ++i) {
-    const auto s = static_cast<size_t>(i % bank.sampleCount);
+    const int half = bank.sampleCount / 2;
+    const auto s = static_cast<size_t>(!mixedCost() ? i % bank.sampleCount
+                                       : i < voices * 3 / 4 ? i % half
+                                                            : half + i % half);
     mp::VoiceStart st;
     st.pipe = &bank.pipes[s];
     st.layer = &bank.pipes[s].layers[0];
@@ -389,6 +401,13 @@ public:
                     std::to_string(spin.first) + "/" + std::to_string(spin.second) + ", " +
                     (atomicWait ? "atomic" : "lock") + (rt ? ", real-time" : ""),
                 chunk, spin.first, spin.second, atomicWait, false, 0, rt);
+    // The heaviest voices handed out first, at today's spins.
+    for (const int chunk : {16, 32, 64})
+      for (const bool rt : {false, true}) {
+        add("chunks of " + std::to_string(chunk) + ", heavy first" + (rt ? ", real-time" : ""), chunk,
+            def.workerSpinUs, def.barrierSpinUs, def.atomicWait, false, 0, rt);
+        options.back().tuning.heavyFirst = true;
+      }
     if (const char* only = std::getenv("MP_POLY_ONLY_TODAY"); only != nullptr) options.resize(2);
     // Each again with every worker bound to a processor of its own.
     if (mp::realtime::bindingSupported()) {
@@ -656,8 +675,11 @@ public:
       for (const bool dynamic : {false, true})
         for (const bool atomicWait : {false, true})
           for (const int spin : {0, 40})
-            for (const int wake : {0, 1, 2}) {
+            for (const int wake : {0, 1, 2})
+              for (const bool heavy : {false, true}) {
+            if (heavy && !dynamic) continue;
             mp::VoiceEngine::ParallelTuning t;
+            t.heavyFirst = heavy;
             t.earlyWake = wake == 1;
             t.prewakeUs = wake == 2 ? 300 : 0;
             t.dynamic = dynamic;
@@ -671,7 +693,8 @@ public:
               diff = std::max(diff, static_cast<double>(std::fabs(one[i] - many[i])));
             MP_CHECK(diff < 1e-4 * peak, std::string(dynamic ? "dynamic" : "fixed") +
                                              (atomicWait ? ", atomic" : ", lock") + ", spin " +
-                                             std::to_string(spin) + ", wake " + std::to_string(wake) + ", " + std::to_string(buses) +
+                                             std::to_string(spin) + ", wake " + std::to_string(wake) + (heavy ? ", heavy first" : "") +
+                                             ", " + std::to_string(buses) +
                                              " buses: as one thread renders, off by " + std::to_string(diff));
           }
     }

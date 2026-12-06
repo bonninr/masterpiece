@@ -1123,6 +1123,11 @@ public:
     // block is due (a block's period after the last one was handed out) and
     // looks for it from then on. 0: off.
     int prewakeUs = 0;
+    // With dynamic chunks: the voices that cost most (two samples in a
+    // crossfade, stereo, coded) handed out first, so the last chunks of a
+    // block are cheap ones and the threads finish together. One counting
+    // pass; the order stays the same for the same voices.
+    bool heavyFirst = false;
   };
   void setParallelTuning(const ParallelTuning& tuning);
   const ParallelTuning& parallelTuning() const { return tuning_; }
@@ -1430,6 +1435,10 @@ private:
   // rendering, because parallel partial sums group float additions
   // differently.
   std::vector<uint32_t> jobList_;
+  static constexpr int kWeightClasses = 8;
+  static int voiceWeight(const Voice& v);
+  void orderHeaviestFirst();
+  std::vector<uint32_t> jobSorted_;  // jobList_ heaviest first (heavyFirst)
   struct Worker {
     std::thread thread;
     std::vector<float> scratch; // buses * numChannels * maxFrames, planar

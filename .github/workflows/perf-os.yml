@@ -52,8 +52,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       # Release with link-time optimisation, as players get it, without the
-      # profile: the same build on every leg.
-      - name: Build the test suite
+      # profile: the same build on every leg. Only the render-thread
+      # benchmarks: the voice engine, none of the player.
+      - name: Build the benchmarks
         shell: bash
         run: |
           preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || startsWith(matrix.leg, 'macos') && 'ci-macos' || 'ci-windows' }}
@@ -63,9 +64,9 @@ jobs:
           [ "${{ matrix.leg }}" = macos-intel ] && extra="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"
           cmake --preset $preset -DMP_BUILD_PLUGIN=OFF -DMP_ENABLE_LTO=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $extra
-          cmake --build --preset $preset --target mp_tests
+          cmake --build --preset $preset --target mp_bench_threads
           mkdir -p suite
-          cp "$(find build/$preset/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)" suite/
+          cp "$(find build/$preset/tests -type f \( -name mp_bench_threads -o -name mp_bench_threads.exe \) | head -1)" suite/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -113,8 +114,8 @@ jobs:
           MP_PAR_THREADS: "2,3,4"
           MP_PAR_BLOCKS: "100"
         run: |
-          chmod +x suite/mp_tests 2>/dev/null || true
-          T=$(ls suite/mp_tests* | head -1)
+          chmod +x suite/mp_bench_threads 2>/dev/null || true
+          T=$(ls suite/mp_bench_threads* | head -1)
           mkdir -p out
           "$T" --only perf.voice.parallel-options | tee "out/${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}-${{ matrix.buses }}.txt"
 
@@ -128,7 +129,7 @@ jobs:
   # The most voices each system keeps inside the block, today's settings and
   # the strongest alternatives, on all four threads.
   maxpoly:
-    name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }}
+    name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} mix${{ matrix.mix }}
     needs: build
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
@@ -138,26 +139,30 @@ jobs:
         leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
+        mix: [0, 1]
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: suite-${{ matrix.leg }}
           path: suite
+      # mix 1: three quarters of the voices mono, the heavy stereo quarter
+      # last in the list, as an organ's registration leaves them.
       - name: Maximum polyphony
         shell: bash
         env:
           MP_PAR_FRAMES: ${{ matrix.frames }}
           MP_PAR_LOAD: ${{ matrix.load }}
+          MP_PAR_MIX: ${{ matrix.mix }}
           MP_PAR_BLOCKS: "150"
         run: |
-          chmod +x suite/mp_tests 2>/dev/null || true
-          T=$(ls suite/mp_tests* | head -1)
+          chmod +x suite/mp_bench_threads 2>/dev/null || true
+          T=$(ls suite/mp_bench_threads* | head -1)
           mkdir -p out
-          "$T" --only perf.voice.max-polyphony | tee "out/max-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}.txt"
+          "$T" --only perf.voice.max-polyphony | tee "out/max-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}-${{ matrix.mix }}.txt"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: maxpoly-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}
+          name: maxpoly-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}-${{ matrix.mix }}
           path: out
           retention-days: 30
 

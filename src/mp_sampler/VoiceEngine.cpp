@@ -3,6 +3,7 @@
 #include "ReleaseAlign.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -176,6 +177,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldReleaseCount_ = 0;
   jobList_.clear();
   jobList_.reserve(voices_.size());
+  jobSorted_.assign(voices_.size(), 0);
   for (auto& list : busLists_) {
     list.clear();
     list.reserve(voices_.size());
@@ -3146,6 +3148,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // count give the same shares on every run. Or chunks, each into its slot.
   const size_t helpers = shares - 1;
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
+  if (dynamic && tuning_.heavyFirst) orderHeaviestFirst();
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
@@ -3202,6 +3205,27 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
       for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
     }
   }
+}
+
+// A voice's cost in samples read a frame: channels of the sample, twice for
+// a coded one, and the release's too while the attack crossfades into it.
+int VoiceEngine::voiceWeight(const Voice& v) {
+  int w = v.buffer->numChannels * (v.buffer->coded ? 2 : 1);
+  if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) w += v.xfadeBuf->numChannels * (v.xfadeBuf->coded ? 2 : 1);
+  return std::min(w, kWeightClasses - 1);
+}
+
+void VoiceEngine::orderHeaviestFirst() {
+  const size_t count = jobList_.size();
+  if (jobSorted_.size() < count) return;  // sized at prepare(); never grown here
+  std::array<size_t, kWeightClasses + 1> start{};
+  for (size_t i = 0; i < count; ++i) ++start[static_cast<size_t>(kWeightClasses - 1 - voiceWeight(voices_[jobList_[i]])) + 1];
+  for (size_t k = 1; k <= kWeightClasses; ++k) start[k] += start[k - 1];
+  for (size_t i = 0; i < count; ++i) {
+    const uint32_t j = jobList_[i];
+    jobSorted_[start[static_cast<size_t>(kWeightClasses - 1 - voiceWeight(voices_[j]))]++] = j;
+  }
+  std::copy(jobSorted_.begin(), jobSorted_.begin() + static_cast<std::ptrdiff_t>(count), jobList_.begin());
 }
 
 void VoiceEngine::finishJob() {
