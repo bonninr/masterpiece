@@ -42,6 +42,9 @@ public:
     // A bass or a melody coupler: a key action that carries the lowest or
     // the highest key held.
     bool bassOrMelody = false;
+    // A unison off: drawn, it silences its division's own keys (#1515). No
+    // ready-made Tutti or crescendo step draws one.
+    bool unisonOff = false;
     // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
     int cancelState = 0;
   };

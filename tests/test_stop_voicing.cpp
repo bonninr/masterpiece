@@ -47,6 +47,23 @@ public:
     link(400, 100, true);
     MP_CHECK(mp::ranksOfSwitch(model, 400).empty(), "an inverting link is not followed");
     MP_CHECK(mp::ranksOfSwitch(model, 0).empty(), "no switch, no ranks");
+    // A knob that works its stop through a delay (#1503, Friesach): knob 500
+    // conditions ramp 900, whose top stage engages the stop's switch 100.
+    {
+      mp::ContinuousControlLinkage ramp;
+      ramp.sourceControlId = 901;
+      ramp.destControlId = 900;
+      ramp.conditionSwitchId = 500;
+      model.controlLinkages.push_back(ramp);
+      mp::ContinuousControlStageSwitch top;
+      top.controlId = 900;
+      top.value = 127;
+      top.controlledSwitchId = 100;
+      top.engageWhenIncreasing = true;
+      model.controlStageSwitches.push_back(top);
+      MP_CHECK(mp::ranksOfSwitch(model, 500).size() == 3, "a knob reaches its stop through a delay: " +
+                                                              std::to_string(mp::ranksOfSwitch(model, 500).size()));
+    }
 
 #ifdef MP_TEST_HAS_AUDIO
     juce::MessageManager::getInstance();

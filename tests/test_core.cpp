@@ -6957,9 +6957,14 @@ public:
         u.switchLinkages.push_back(l);
       }
       mp::Id division = 0;
+      bool marked = false;
       for (const auto& e : PC::collect(u, nullptr))
-        if (e.kind == K::Switch && e.id == 803) division = e.divisionId;
+        if (e.kind == K::Switch && e.id == 803) {
+          division = e.divisionId;
+          marked = e.unisonOff;
+        }
       MP_CHECK(division == 2, "a unison off written into the keys' wires is the Great's coupler");
+      MP_CHECK(marked, "and known as a unison off, for the ready-made Tutti (#1515)");
 
       // Bückeburg: a compass switch gates only the top keys' wires. It
       // belongs to the console, and stays out of the combinations.

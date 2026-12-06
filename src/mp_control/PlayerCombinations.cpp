@@ -207,19 +207,24 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
 
   std::map<Id, Vote> couplers;
   std::unordered_set<Id> bassOrMelody;
-  // One switch the keys wait on, played from division `div`.
-  auto addCondition = [&](Id conditionSwitchId, Id div, bool extreme) {
+  // Switches whose keys play while they are off: unison offs.
+  std::unordered_set<Id> unisonOffs;
+  // One switch the keys wait on, played from division `div`. `off`: the keys
+  // play while it is off.
+  auto addCondition = [&](Id conditionSwitchId, Id div, bool extreme, bool off = false) {
     Id condition = conditionSwitchId;
     if (const auto d = delayedBy.find(condition); d != delayedBy.end()) condition = d->second;
     const Id sw = player(condition);
     if (notRegistration.count(sw) != 0 || notRegistration.count(conditionSwitchId) != 0) return;
     couplers[sw].add(div);
     if (extreme) bassOrMelody.insert(sw);
+    if (off) unisonOffs.insert(sw);
     if (const auto k = knobsInto.find(condition); k != knobsInto.end())
       for (Id knob : k->second)
         if (knob != sw && notRegistration.count(knob) == 0) {
           couplers[knob].add(div);
           if (extreme) bassOrMelody.insert(knob);
+          if (off) unisonOffs.insert(knob);
         }
   };
   auto addActions = [&](const std::vector<KeyAction>& actions, Id fallbackDivision) {
@@ -228,7 +233,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       Id div = ka.sourceDivision != 0 ? ka.sourceDivision
                                       : divisionOfKeyboard(model, ka.sourceKeyboard);
       if (div == 0) div = fallbackDivision;
-      addCondition(ka.conditionSwitchId, div, ka.actionType == 2 || ka.actionType == 3);
+      addCondition(ka.conditionSwitchId, div, ka.actionType == 2 || ka.actionType == 3, !ka.conditionWhenEngaged);
     }
   };
   addActions(model.keyActions, 0);
@@ -249,13 +254,16 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       ++inputsOf[in.divisionId];
     }
     std::map<std::pair<Id, Id>, int> gated;  // (knob, division) -> inputs gated
+    std::set<Id> gatedOff;                   // knobs whose inputs play while they are off
     for (const auto& l : model.switchLinkages) {
       if (l.conditionSwitchId == 0) continue;
       const auto d = inputDivision.find(l.destSwitchId);
-      if (d != inputDivision.end()) ++gated[{l.conditionSwitchId, d->second}];
+      if (d == inputDivision.end()) continue;
+      ++gated[{l.conditionSwitchId, d->second}];
+      if (!l.conditionWhenEngaged) gatedOff.insert(l.conditionSwitchId);
     }
     for (const auto& [key, n] : gated)
-      if (2 * n >= inputsOf[key.second]) addCondition(key.first, key.second, false);
+      if (2 * n >= inputsOf[key.second]) addCondition(key.first, key.second, false, gatedOff.count(key.first) != 0);
   }
 
   // Tremulants: the division of the stops whose pipes they shake.
@@ -313,6 +321,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
     const auto it = model.switches.find(sw);
     e.name = it != model.switches.end() ? it->second.name : std::string();
     e.bassOrMelody = bassOrMelody.count(sw) != 0 || (it != model.switches.end() && it->second.bassOrMelody);
+    e.unisonOff = unisonOffs.count(sw) != 0;
     e.cancelState = cancelStateOf(sw);
     out.push_back(std::move(e));
   };
@@ -1064,7 +1073,7 @@ std::vector<PlayerCombinations::Suggestion> PlayerCombinations::suggestRegistrat
     if (e.kind == ElementKind::Stop)
       tutti[i] = traits[i].family != ToneFamily::Celeste && traits[i].family != ToneFamily::Percussion;
     else
-      tutti[i] = !e.bassOrMelody && !(isTremulant && isTremulant(e.id));
+      tutti[i] = !e.bassOrMelody && !e.unisonOff && !(isTremulant && isTremulant(e.id));
   }
   out.push_back({"Tutti", tutti, kept});
   return out;

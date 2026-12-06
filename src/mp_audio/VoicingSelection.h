@@ -183,13 +183,20 @@ inline std::vector<Id> ranksOfSwitch(const OrganModel& model, Id switchId) {
   if (!out.empty()) return out;
   std::unordered_set<Id> seen{switchId};
   std::vector<Id> level{switchId};
+  const auto inLevel = [&](Id id) { return std::find(level.begin(), level.end(), id) != level.end(); };
   for (int depth = 0; depth < 4 && out.empty() && !level.empty(); ++depth) {
     std::vector<Id> next;
     for (const auto& l : model.switchLinkages)
-      if (l.sourceWhenEngaged && l.engageAction == 1 && l.disengageAction == 2 &&
-          std::find(level.begin(), level.end(), l.sourceSwitchId) != level.end() &&
+      if (l.sourceWhenEngaged && l.engageAction == 1 && l.disengageAction == 2 && inLevel(l.sourceSwitchId) &&
           seen.insert(l.destSwitchId).second)
         next.push_back(l.destSwitchId);
+    // A stop worked through a delay (Friesach): the knob conditions a ramp,
+    // and the ramp's stages engage the stop's switch (#1503).
+    for (const auto& cl : model.controlLinkages)
+      if (cl.conditionSwitchId != 0 && inLevel(cl.conditionSwitchId))
+        for (const auto& st : model.controlStageSwitches)
+          if (st.controlId == cl.destControlId && seen.insert(st.controlledSwitchId).second)
+            next.push_back(st.controlledSwitchId);
     for (const Id sw : next) addStopsOf(sw);
     level = std::move(next);
   }

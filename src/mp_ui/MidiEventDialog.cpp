@@ -843,7 +843,15 @@ public:
     };
     offProgram_.addItem(TRANS("none"), 1);
     for (int n = 0; n < 128; ++n) offProgram_.addItem(juce::String(n + 1), n + 2);
-    offProgram_.onChange = [this] { changed(); };
+    // A program in a bank, as "When on" takes it: "21 bank 1024" (#1511).
+    offProgram_.setEditableText(true);
+    offProgram_.onChange = [this] {
+      if (offProgram_.getSelectedId() == 0 && !offProgram_.getText().trim().equalsIgnoreCase(TRANS("none")))
+        markProgramText(offProgram_, MidiSourceKind::ProgramChange);
+      else
+        markProgramText(offProgram_, MidiSourceKind::Note);
+      changed();
+    };
     shows_.addItem(TRANS("Name"), 1);
     shows_.addItem(TRANS("Value (%)"), 2);
     shows_.onChange = [this] { changed(); };
@@ -1006,6 +1014,14 @@ private:
   // A program change on an on/off target sends one program when on and
   // another when off: its two values are programs.
   bool programPair() const { return onOff_ && send_.kind == MidiSourceKind::ProgramChange; }
+  // "When off": none (-1), a program, or one typed with its bank; text that
+  // names none keeps `previous`.
+  int offProgramIn(int previous) const {
+    const int id = offProgram_.getSelectedId();
+    if (id > 0) return id - 2;
+    if (offProgram_.getText().trim().equalsIgnoreCase(TRANS("none"))) return -1;
+    return MidiEventDialog::numberFrom(MidiSourceKind::ProgramChange, 0, offProgram_.getText(), previous);
+  }
 
   // Every output, then each the system has, and the one this event names
   // when it is not plugged in.
@@ -1147,7 +1163,7 @@ private:
       s.low = static_cast<int>(low_.getValue());
       s.high = display() ? (kind_ == MidiTargetKind::ContinuousControl && shows_.getSelectedId() == 2 ? 1 : 0)
                          : static_cast<int>(high_.getValue());
-      if (programPair()) s.offProgram = offProgram_.getSelectedId() - 2;
+      if (programPair()) s.offProgram = offProgramIn(send_.offProgram);
       if (hex()) {
         // A message that does not read keeps the one before.
         std::vector<uint8_t> bytes;
