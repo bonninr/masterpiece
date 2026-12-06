@@ -613,19 +613,14 @@ public:
       proc.setSwitchEngaged(5060, false);
       settings.deleteFile();
     }
-    // Neither: the setting decides, and the event network is its default.
+    // Neither: organs play through the event network.
     clearNetworkEnv();
     {
       mp::MasterpieceProcessor proc;
       proc.setRateAndBufferSizeDetails(48000.0, 256);
       proc.prepareToPlay(48000.0, 256);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with no variable set");
-      MP_CHECK(proc.networkKind() == Kind::Legacy, "Classic by default");
-      proc.setUseEventNetwork(true);
-      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "and loads again");
-      MP_CHECK(proc.networkKind() == Kind::Event, "the event network when chosen");
-      proc.setUseEventNetwork(false);
-      proc.setUseEventNetwork(true);
+      MP_CHECK(proc.networkKind() == Kind::Event, "the event network by default");
       proc.settingsFileFor(odf).deleteFile();
     }
     root.deleteRecursively();

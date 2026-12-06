@@ -786,19 +786,6 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                "as the computer catches up. The status bar shows it while it is lowered."));
   autoVoices_.onClick = [this] { proc_.setAutoVoiceLimit(autoVoices_.getToggleState()); };
 
-  addAndMakeVisible(organModelLabel_);
-  styleLabel(organModelLabel_, TRANS("Organ model"));
-  addAndMakeVisible(organModel_);
-  organModel_.addItem(TRANS("Classic (default)"), 2);
-  organModel_.addItem(TRANS("Event-driven (experimental)"), 1);
-  organModel_.setSelectedId(proc_.useEventNetwork() ? 1 : 2, juce::dontSendNotification);
-  organModel_.setTooltip(TRANS("How the program follows the organ's wiring: stops, couplers, pistons, swells "
-                               "and switches. Classic is the model of earlier versions. Event-driven is a new "
-                               "and much cleaner model, still experimental: testers, please choose it, play "
-                               "organs with complex couplers, combinations, pistons and crescendos, and report "
-                               "any control that does not work as it should. Takes effect when an organ is next "
-                               "loaded."));
-  organModel_.onChange = [this] { proc_.setUseEventNetwork(organModel_.getSelectedId() == 1); };
   addAndMakeVisible(polyphonyLabel_);
   styleLabel(polyphonyLabel_, TRANS("Polyphony limit"));
   addAndMakeVisible(polyphony_);
@@ -1431,8 +1418,7 @@ void EnginePanel::applyPart() {
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
                          &bindThreads_, &renderThreadsLabel_, &renderThreads_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
-                         &organModelLabel_, &organModel_};
+                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1586,7 +1572,6 @@ void EnginePanel::resized() {
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
   if (memLimit_.isVisible()) r.removeFromTop(4);
-  pair(organModelLabel_, organModel_, 300);
 
   // General: the display mode, start, folders and the cache, for every organ.
   pair(displayModeLabel_, displayMode_, 300);
