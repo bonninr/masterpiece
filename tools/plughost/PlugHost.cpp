@@ -287,16 +287,19 @@ void playAndCheck(juce::AudioPluginInstance& p, double seconds, const juce::Stri
 // ---- parameters -------------------------------------------------------------
 
 // The first registration slot, "reg001". Each format orders and names the
-// parameters its own way (LV2 lists them in another order, with the names
-// of the build), so the slot is found by its id, by its name ("reg001", or
-// the stop it carries once an organ is loaded), and last by its place right
-// after "Simple WAV (no DSP)"; -1 when the plugin has none.
+// parameters its own way (LV2 lists them in another order, labelled
+// "unused" until an organ names them), so the slot is found by its id, by
+// its name ("reg001", or the stop it carries once an organ is loaded), and
+// last by its place right after "Simple WAV (no DSP)"; -1 when the plugin
+// has none.
 int firstStopSlot(const juce::AudioPluginInstance& p, const juce::String& stop) {
   const auto& params = p.getParameters();
   for (int i = 0; i < params.size(); ++i) {
     if (auto* h = dynamic_cast<const juce::HostedAudioProcessorParameter*>(params[i]))
-      if (h->getParameterID() == "reg001" || h->getParameterID().endsWith("/reg001") ||
-          h->getParameterID().endsWith("#reg001"))
+      // VST3 "reg001"; LV2 the parameter's URI, ending in ":reg001".
+      if (const auto id = h->getParameterID();
+          id == "reg001" || (id.endsWith("reg001") && !juce::CharacterFunctions::isLetterOrDigit(
+                                                          id[id.length() - 7])))
         return i;
     const auto name = params[i]->getName(64);
     if (name == "reg001" || (stop.isNotEmpty() && name == stop)) return i;
