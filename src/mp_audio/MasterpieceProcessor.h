@@ -35,6 +35,7 @@
 #include "OutputLimiter.h"
 #include "AutoVoiceLimit.h"
 #include "SpectrumTap.h"
+#include "LiveStats.h"
 #include "AudioRecorder.h"
 #include "MidiArchive.h"
 #include "MidiRecorder.h"
@@ -386,6 +387,19 @@ public:
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
+  // Live statistics (#1421), counted only while the statistics window is
+  // open: block times in 5% steps of the time a block may take, the render
+  // workers' busy time, the voices by phase.
+  void setLiveStats(bool on);
+  bool liveStats() const { return liveStats_.load(std::memory_order_relaxed); }
+  struct LiveReading {
+    std::array<int64_t, kLoadBuckets> blocks{};  // so far, while on
+    std::vector<int64_t> workerBusyNs;            // so far, while on
+    VoiceEngine::PhaseCount phases;
+    int renderThreads = 1;
+    double blockSeconds = 0.0;
+  };
+  LiveReading liveReading() const;
   // The voice limit that follows the computer (#1388, AutoVoiceLimit.h):
   // whether it is on, for every organ; the limit it holds now, 0 while the
   // player's own is in force; and the most voices rendered in time since the
@@ -3295,6 +3309,9 @@ private:
   std::atomic<int64_t> audioBlocks_{0};
   Spread<10, 400> blockPermille_;
   std::atomic<int64_t> lateBlocks_{0};
+  std::atomic<bool> liveStats_{false};
+  std::array<std::atomic<int64_t>, kLoadBuckets> loadHist_{};
+  std::atomic<int> phaseAttack_{0}, phaseLoop_{0}, phaseRelease_{0};
   std::atomic<int> worstBlockPermille_{0};
   juce::MidiKeyboardState keyboardState_;
   // Raised by releaseAllKeys(), consumed at the top of the next block.

@@ -1098,6 +1098,18 @@ public:
   // audio thread would be exactly the kind of stall this is meant to avoid.
   void setRenderThreads(int numThreads, int minVoicesPerThread = 32);
   int renderThreads() const { return static_cast<int>(workers_.size()) + 1; }
+  // Live statistics (#1421). While on, each render worker adds the time it
+  // spends on a block's job; off, nothing is timed.
+  void setTiming(bool on) { timing_.store(on, std::memory_order_relaxed); }
+  bool timing() const { return timing_.load(std::memory_order_relaxed); }
+  // Each worker's busy time so far, in nanoseconds; the audio thread, thread
+  // 0, is not among them.
+  std::vector<int64_t> threadBusyNs() const;
+  struct PhaseCount {
+    int attack = 0, loop = 0, release = 0;
+  };
+  // The sounding voices by phase: on the audio thread, or between blocks.
+  PhaseCount countPhases() const;
 
   // How a block's voices are shared out among the render threads. Fixed
   // shares give each thread an equal slice of the list; dynamic chunks let
@@ -1448,7 +1460,10 @@ private:
     // Rung for a job, an alert or the end: what a worker sleeps on with
     // atomicWait.
     std::atomic<uint32_t> bell{0};
+    // Live statistics: its time on jobs, in nanoseconds, while timing_ is on.
+    std::atomic<int64_t> busyNs{0};
   };
+  std::atomic<bool> timing_{false};
   std::vector<std::unique_ptr<Worker>> workers_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
   // the lock only when the count moved.
