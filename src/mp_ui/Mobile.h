@@ -203,6 +203,14 @@ void keepFileDialogsWithProgram();
 inline void keepFileDialogsWithProgram() {}
 #endif
 
+// macOS: the system's thermal state ("nominal", "fair", "serious",
+// "critical"), for the performance check. Empty elsewhere.
+#if JUCE_MAC
+juce::String macThermalState();
+#else
+inline juce::String macThermalState() { return {}; }
+#endif
+
 // Closes the front-most window other than `mainWindow`, as its own close
 // button would: Android's back button. False when there was none, so the
 // system's own back behaviour applies. A window whose properties set

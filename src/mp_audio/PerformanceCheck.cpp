@@ -2,6 +2,7 @@
 #include "PerformanceCheck.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace mp {
 
@@ -19,6 +20,26 @@ std::string describeSetup(const PerfSetup& s) {
   return out;
 }
 
+double processorSpeed() {
+  using Clock = std::chrono::steady_clock;
+  constexpr int kOps = 200000;
+  double best = 0.0;
+  for (int pass = 0; pass < 7; ++pass) {
+    volatile double sink = 0.0;
+    double x = 1.0001, acc = 0.0;
+    const auto t0 = Clock::now();
+    for (int i = 0; i < kOps; ++i) {
+      acc = acc * x + 1e-9;  // a chain of dependent multiply-adds
+      x = x * 0.9999999 + 1e-12;
+    }
+    sink = acc;
+    (void)sink;
+    const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+    if (us > 0.0) best = std::max(best, kOps / us);
+  }
+  return best;
+}
+
 const char* PerformanceCheck::optionName(Option o) {
   switch (o) {
     case Option::None: return "Your settings";
@@ -27,6 +48,7 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::EveryProcessor: return "Every logical processor";
     case Option::BypassEffects: return "Bypass all effects";
     case Option::Best: return "Best combination";
+    case Option::Again: return "Your settings again";
   }
   return "";
 }
@@ -57,6 +79,7 @@ void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available
   runs_.clear();
   cancelled_ = false;
   bestPlanned_ = false;
+  againPlanned_ = false;
   plan_.clear();
   plan_.push_back(Option::None);
   for (const Option o : available)
@@ -73,7 +96,7 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   plan_.erase(plan_.begin());
   run_ = Run{};
   run_.option = o;
-  run_.setup = o == Option::Best ? combined_ : flipped(player_, o);
+  run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   keys_ = 0;
   rig_.hold(0);
   rig_.apply(run_.setup);
@@ -94,6 +117,9 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     const int64_t waited = nowMs - phaseMs_;
     if (waited < t_.settleMs || (rig_.voices() > 0 && waited < 10 * static_cast<int64_t>(t_.settleMs)))
       return true;
+    // Every key up and the tails gone: the processor's speed and heat now.
+    run_.speed = rig_.speed();
+    run_.heat = rig_.heat();
     phase_ = Phase::Level;
     phaseMs_ = nowMs;
     lateAt_ = rig_.lateBlocks();
@@ -133,6 +159,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     if (keys_ >= rig_.keyCount() || (limit > 0 && levelVoices_ >= limit)) {
       rig_.hold(0);
       run_.reachedTop = true;
+      run_.atLimit = limit > 0 && levelVoices_ >= limit;
       endRun(nowMs);
       return running();
     }
@@ -162,6 +189,10 @@ void PerformanceCheck::endRun(int64_t nowMs) {
     combined_ = s;
     if (helped >= 2) plan_.push_back(Option::Best);
   }
+  if (plan_.empty() && !againPlanned_ && runs_.size() > 1) {
+    againPlanned_ = true;
+    plan_.push_back(Option::Again);
+  }
   if (plan_.empty()) {
     finish();
     return;
@@ -185,7 +216,7 @@ const PerformanceCheck::Run* PerformanceCheck::best() const {
   if (runs_.empty()) return nullptr;
   const Run* top = &runs_.front();
   for (const auto& r : runs_)
-    if (r.voices > top->voices) top = &r;
+    if (r.option != Option::Again && r.voices > top->voices) top = &r;
   // The player's own unless another did clearly better.
   if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
   return top;

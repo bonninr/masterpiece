@@ -87,7 +87,7 @@ public:
       MP_CHECK(rig.restored && rig.now == rig.player && rig.held == 0,
                "the player's settings back and every key up");
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 6, "your settings, four options, the best combination: " + std::to_string(runs.size()));
+      MP_CHECK(runs.size() == 7, "your settings, four options, the best combination, your settings again: " + std::to_string(runs.size()));
       MP_CHECK(runs[0].option == O::None && runs[0].late, "your settings first, stopped by a late block");
       MP_CHECK(runs[0].voices <= 200 && runs[0].voices >= 150,
                "the voices held in time below the capacity of 200: " + std::to_string(runs[0].voices));
@@ -97,6 +97,8 @@ public:
                    runs[5].setup.faster && runs[5].setup.everyProcessor,
                "the best combination: the two that helped, the rest as the player has them");
       MP_CHECK(c.best() == &runs[5], "the combination measured best, " + std::to_string(runs[5].voices) + " voices");
+      MP_CHECK(runs[6].option == O::Again && runs[6].setup == rig.player && runs[6].voices == runs[0].voices,
+               "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
     }
     {
@@ -106,7 +108,8 @@ public:
       int64_t t = 0;
       c.start(t, {O::Faster, O::EveryProcessor});
       runToEnd(c, rig, t);
-      MP_CHECK(c.runs().size() == 3, "no combination run when no two options helped");
+      MP_CHECK(c.runs().size() == 4 && c.runs()[3].option == O::Again,
+               "no combination run when no two options helped; your settings again at the end");
       MP_CHECK(c.best() == &c.runs()[0], "your settings stay the best");
     }
     {
@@ -119,7 +122,8 @@ public:
       runToEnd(c, rig, t);
       MP_CHECK(c.runs().size() == 1 && c.runs()[0].reachedTop && !c.runs()[0].late,
                "every key held in time: the top reached");
-      MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120, "all 12 keys, 120 voices");
+      MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120 && !c.runs()[0].atLimit, "all 12 keys, 120 voices");
+      MP_CHECK(c.runs()[0].speed == 0.0 && c.runs()[0].heat.empty(), "a rig that measures no speed or heat reports none");
     }
     {
       // The voice limit reached first.
@@ -129,7 +133,8 @@ public:
       int64_t t = 0;
       c.start(t, {});
       runToEnd(c, rig, t);
-      MP_CHECK(c.runs()[0].reachedTop && c.runs()[0].voices == 100, "stopped at the player's voice limit");
+      MP_CHECK(c.runs()[0].reachedTop && c.runs()[0].atLimit && c.runs()[0].voices == 100,
+               "stopped at the player's voice limit");
     }
     {
       // Cancelled half-way.
@@ -163,6 +168,24 @@ public:
   }
 };
 static PerformanceCheckTest g_performanceCheck;
+
+}  // namespace
+
+namespace {
+
+// The processor's speed reads the same order of figure twice in a row.
+class ProcessorSpeedTest final : public mp::test::Test {
+public:
+  ProcessorSpeedTest() : Test("unit.engine.processor-speed", mp::test::Category::Functional) {}
+  void run() override {
+    const double a = mp::processorSpeed();
+    const double b = mp::processorSpeed();
+    MP_CHECK(a > 0.0 && b > 0.0, "a speed measured: " + std::to_string(a) + ", " + std::to_string(b));
+    MP_CHECK(a < 4.0 * b && b < 4.0 * a, "two readings agree within a factor of four");
+  }
+};
+
+ProcessorSpeedTest g_processorSpeed;
 
 }  // namespace
 

@@ -119,6 +119,22 @@ void ProcessorPerfRig::restore() {
   saved_ = false;
 }
 
+// The hottest of the system's thermal zones on Linux, the thermal state on
+// macOS; Windows gives none to a program without administrator rights.
+std::string ProcessorPerfRig::heat() {
+#if JUCE_MAC
+  return macThermalState().toStdString();
+#elif JUCE_LINUX || JUCE_BSD
+  int hottest = 0;
+  for (const auto& zone : juce::File("/sys/class/thermal").findChildFiles(juce::File::findDirectories, false, "thermal_zone*"))
+    hottest = std::max(hottest, zone.getChildFile("temp").loadFileAsString().trim().getIntValue());
+  if (hottest <= 0) return {};
+  return (juce::String(hottest / 1000) + juce::String::fromUTF8(" \xc2\xb0C")).toStdString();
+#else
+  return {};
+#endif
+}
+
 void ProcessorPerfRig::organChanged() {
   // Another organ's stops and keys: none of them to touch.
   stops_.clear();
@@ -153,13 +169,15 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::EveryProcessor: return juce::String("Every logical processor") + " " + onOff(!player.everyProcessor);
     case O::BypassEffects: return juce::String("Bypass all effects") + " " + onOff(!player.bypassEffects);
     case O::Best: return juce::String("Best combination");
+    case O::Again: return juce::String("Your settings again");
   }
   return {};
 }
 
 juce::String endedBy(const PerformanceCheck::Run& r) {
   if (r.late) return juce::String("late block");
-  if (r.reachedTop) return juce::String("no late block");
+  if (r.atLimit) return juce::String("voice limit");
+  if (r.reachedTop) return juce::String("every key");
   return juce::String("stopped");
 }
 
@@ -192,11 +210,22 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   const auto& player = c.playerSetup();
   int width = 10;
   for (const auto& r : c.runs()) width = std::max(width, optionLabel(r, player).length() + 2);
-  out << padRight(juce::String("Setup"), width) << padLeft(juce::String("Voices"), 8) << padLeft(juce::String("Keys"), 6) << "  "
+  // Speed: each run's processor speed against the first run's.
+  const double first = c.runs().empty() ? 0.0 : c.runs().front().speed;
+  bool heat = false;
+  for (const auto& r : c.runs()) heat = heat || !r.heat.empty();
+  out << padRight(juce::String("Setup"), width) << padLeft(juce::String("Voices"), 8) << padLeft(juce::String("Keys"), 6)
+      << padLeft(juce::String("Speed"), 7) << (heat ? padLeft(juce::String("Heat"), 10) : juce::String()) << "  "
       << juce::String("Ended by") << "\n";
-  for (const auto& r : c.runs())
+  for (const auto& r : c.runs()) {
+    const juce::String speed = first > 0.0 && r.speed > 0.0
+                                   ? juce::String(juce::roundToInt(100.0 * r.speed / first)) + "%"
+                                   : juce::String("-");
     out << padRight(optionLabel(r, player), width) << padLeft(juce::String(r.voices), 8)
-        << padLeft(juce::String(r.keys), 6) << "  " << endedBy(r) << "\n";
+        << padLeft(juce::String(r.keys), 6) << padLeft(speed, 7)
+        << (heat ? padLeft(juce::String::fromUTF8(r.heat.c_str()), 10) : juce::String()) << "  " << endedBy(r)
+        << "\n";
+  }
   if (const auto* best = c.best()) {
     out << "\n" << juce::String("Best") << ": " << optionLabel(*best, player) << ", " << best->voices << " "
         << juce::String("voices") << "\n";

@@ -36,6 +36,11 @@ struct PerfSetup {
 // the report.
 std::string describeSetup(const PerfSetup& s);
 
+// A fixed piece of arithmetic timed several times, the fastest kept:
+// operations a microsecond on the core the caller runs on. Two readings
+// compare the processor's speed at two moments (clock, heat, power).
+double processorSpeed();
+
 class PerformanceCheck {
 public:
   class Rig {
@@ -57,9 +62,17 @@ public:
     virtual int voiceLimit() const = 0;
     // The player's settings and registration back, every key up.
     virtual void restore() = 0;
+    // The processor's speed now (processorSpeed()), 0 when unknown: a run on
+    // a processor slowed by heat reads lower than the first.
+    virtual double speed() { return 0.0; }
+    // What the system says of the processor's heat ("71 °C", "serious"),
+    // empty when it says nothing.
+    virtual std::string heat() { return {}; }
   };
 
-  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, Best };
+  // Again: the player's settings measured once more at the end, against
+  // the first run: a gap between the two is the computer slowing down.
+  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, Best, Again };
   static const char* optionName(Option o);
 
   // One setup measured.
@@ -70,6 +83,9 @@ public:
     int keys = 0;         // the largest chord held with every block in time
     bool late = false;    // stopped by a late block
     bool reachedTop = false;  // every key, or the voice limit, with no late block
+    bool atLimit = false;     // stopped by the player's voice limit
+    double speed = 0.0;       // processorSpeed() as the run began, 0 unknown
+    std::string heat;         // Rig::heat() as the run began
   };
 
   struct Timing {
@@ -123,6 +139,7 @@ private:
   PerfSetup player_;
   std::vector<Option> plan_;  // the options still to measure
   bool bestPlanned_ = false;
+  bool againPlanned_ = false;
   PerfSetup combined_;        // the options that helped, together
   std::vector<Run> runs_;
   Run run_;
