@@ -142,6 +142,9 @@ struct Option {
   std::string name;
   mp::VoiceEngine::ParallelTuning tuning;
   bool realtime = false;
+  // Each worker on a processor of its own (Settings: bind the render
+  // threads), where the system otherwise places them.
+  bool bound = false;
 };
 
 struct Times {
@@ -186,7 +189,12 @@ Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses,
   eng.setSampleProvider(bank.provider());
   eng.setBusCount(buses);
   eng.setParallelTuning(opt.tuning);
-  if (opt.realtime) eng.setWorkerHook([period] { mp::realtime::makeRealtime(period); });
+  if (opt.realtime || opt.bound)
+    eng.setWorkerHook([period, rt = opt.realtime, bound = opt.bound] {
+      if (rt) mp::realtime::makeRealtime(period);
+      if (const int worker = mp::VoiceEngine::currentRenderThread(); bound && worker > 0)
+        mp::realtime::bindToSlot(worker);
+    });
   if (threads > 1) eng.setRenderThreads(threads, 32);
   if (opt.realtime) mp::realtime::makeRealtime(period);
 
@@ -278,11 +286,14 @@ public:
       for (const auto& spin : spins)
         for (const bool atomicWait : {false, true})
           for (const auto& wake : wakes)
-            for (const bool rt : {false, true}) {
+            for (const bool rt : {false, true})
+              for (const bool bound : {false, true}) {
               const bool today = chunk == defChunk && spin.first == def.workerSpinUs &&
                                  spin.second == def.barrierSpinUs && atomicWait == def.atomicWait &&
-                                 wake.early == def.earlyWake && wake.prewake == def.prewakeUs && !rt;
-              const bool plain = spin.first == 40 && !atomicWait && !wake.early && wake.prewake == 0 && !rt;
+                                 wake.early == def.earlyWake && wake.prewake == def.prewakeUs && !rt && !bound;
+              const bool plain = spin.first == 40 && !atomicWait && !wake.early && wake.prewake == 0 && !rt && !bound;
+              if (bound && !sweep && !full) continue;
+              if (bound && !mp::realtime::bindingSupported()) continue;
               // Chunks of 4 and 64 against the default of everything else,
               // unless asked for in full.
               if (!full && !sweep && (chunk == 4 || chunk == 64) && !plain) continue;
@@ -296,9 +307,11 @@ public:
               o.tuning.earlyWake = wake.early;
               o.tuning.prewakeUs = wake.prewake;
               o.realtime = rt;
+              o.bound = bound;
               o.name = std::string(chunk > 0 ? "chunks of " + std::to_string(chunk) : "fixed shares") + ", spin " +
                        std::to_string(spin.first) + "/" + std::to_string(spin.second) + ", " +
                        (atomicWait ? "atomic" : "lock") + ", " + wake.name + (rt ? ", real-time" : "") +
+                       (bound ? ", bound" : "") +
                        (today ? " (today)" : "");
               options.push_back(o);
             }
@@ -377,6 +390,16 @@ public:
                     (atomicWait ? "atomic" : "lock") + (rt ? ", real-time" : ""),
                 chunk, spin.first, spin.second, atomicWait, false, 0, rt);
     if (const char* only = std::getenv("MP_POLY_ONLY_TODAY"); only != nullptr) options.resize(2);
+    // Each again with every worker bound to a processor of its own.
+    if (mp::realtime::bindingSupported()) {
+      const size_t n = options.size();
+      for (size_t i = 0; i < n; ++i) {
+        Option o = options[i];
+        o.bound = true;
+        o.name += ", bound";
+        options.push_back(o);
+      }
+    }
 
     const int loaded = listFromEnv("MP_PAR_LOAD", {0}).front();
     std::unique_ptr<Busy> load;
