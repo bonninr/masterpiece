@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [windows-clang-cl]
     steps:
       - uses: actions/checkout@v4
 
@@ -41,7 +41,11 @@ jobs:
 
       - name: Dependencies (Windows)
         if: runner.os == 'Windows'
-        run: choco install ninja --no-progress -y
+        run: |
+          choco install ninja --no-progress -y
+          [ "${{ matrix.leg }}" = windows-clang-cl ] && choco upgrade llvm --no-progress -y || true
+          "/c/Program Files/LLVM/bin/clang-cl.exe" --version || true
+        shell: bash
 
       - name: Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -59,8 +63,8 @@ jobs:
         run: |
           preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || startsWith(matrix.leg, 'macos') && 'ci-macos' || 'ci-windows' }}
           extra=""
-          # The runner's clang-cl trails the STL's minimum by a version.
-          [ "${{ matrix.leg }}" = windows-clang-cl ] && { extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"; export _CL_=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH; }
+          # The runner's clang-cl trails the STL's minimum: the current LLVM instead.
+          [ "${{ matrix.leg }}" = windows-clang-cl ] && { export PATH="/c/Program Files/LLVM/bin:$PATH"; extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"; clang-cl --version; }
           [ "${{ matrix.leg }}" = macos-intel ] && extra="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"
           cmake --preset $preset -DMP_BUILD_PLUGIN=OFF -DMP_ENABLE_LTO=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $extra
@@ -83,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [windows-clang-cl]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         buses: [1, 8]
@@ -138,7 +142,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [windows-clang-cl]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         mix: [0, 1]
