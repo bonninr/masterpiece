@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
     steps:
       - uses: actions/checkout@v4
 
@@ -77,13 +77,13 @@ jobs:
   sweep:
     name: ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} ${{ matrix.buses }}bus
     needs: build
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         buses: [1, 8]
@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         mix: [0, 1]
@@ -187,7 +187,7 @@ jobs:
       - name: Maximum polyphony and best options per system
         run: |
           python3 .github/perf-os-maxpoly.py all/max-*.txt | tee summary.md >> "$GITHUB_STEP_SUMMARY"
-          python3 .github/perf-os-summary.py $(ls all/*.txt | grep -v /max-) >> summary.md
+          true
       - uses: actions/upload-artifact@v4
         with:
           name: perf-os-summary

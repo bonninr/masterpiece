@@ -182,6 +182,13 @@ private:
   std::vector<std::thread> threads_;
 };
 
+// The faster engine (AVX2, NEON), on unless MP_PAR_SIMD=0: players have had
+// it on by default since 0.7.11.
+bool simdOn() {
+  static const bool on = listFromEnv("MP_PAR_SIMD", {1}).front() != 0;
+  return on;
+}
+
 // The block, in frames: 256 unless MP_PAR_FRAMES says otherwise.
 int blockFrames() {
   static const int frames = listFromEnv("MP_PAR_FRAMES", {256}).front();
@@ -194,6 +201,7 @@ Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses,
   const double period = kBlock / kRate;
 
   mp::VoiceEngine eng;
+  eng.setSimd(simdOn());  // the faster engine, as players have it
   eng.prepare(kRate, voices, 2, kBlock);
   eng.setSampleProvider(bank.provider());
   eng.setBusCount(buses);
@@ -485,6 +493,7 @@ public:
     constexpr double kRate = 48000.0;
     const double period = kBlock / kRate;
     mp::VoiceEngine eng;
+    eng.setSimd(simdOn());  // the faster engine, as players have it
     eng.prepare(kRate, voices, 2, kBlock);
     eng.setSampleProvider(bank.provider());
     eng.setBusCount(oneJob ? pairs * buses : buses);
