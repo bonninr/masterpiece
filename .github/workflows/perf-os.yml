@@ -14,12 +14,12 @@ on:
 jobs:
   build:
     name: build ${{ matrix.leg }}
-    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +43,10 @@ jobs:
         if: runner.os == 'Windows'
         run: choco install ninja --no-progress -y
 
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ninja ccache || true
+
       - name: MSVC environment
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
@@ -52,9 +56,11 @@ jobs:
       - name: Build the test suite
         shell: bash
         run: |
-          preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || 'ci-windows' }}
+          preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || startsWith(matrix.leg, 'macos') && 'ci-macos' || 'ci-windows' }}
           extra=""
-          [ "${{ matrix.leg }}" = windows-clang-cl ] && extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
+          # The runner's clang-cl trails the STL's minimum by a version.
+          [ "${{ matrix.leg }}" = windows-clang-cl ] && { extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"; export _CL_=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH; }
+          [ "${{ matrix.leg }}" = macos-intel ] && extra="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"
           cmake --preset $preset -DMP_BUILD_PLUGIN=OFF -DMP_ENABLE_LTO=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $extra
           cmake --build --preset $preset --target mp_tests
@@ -70,12 +76,12 @@ jobs:
   sweep:
     name: ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} ${{ matrix.buses }}bus
     needs: build
-    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         buses: [1, 8]
@@ -90,6 +96,7 @@ jobs:
         run: |
           case "${{ runner.os }}" in
             Linux)   lscpu | grep -E "Model name|^CPU\(s\)|Thread" ;;
+            macOS)   sysctl -n machdep.cpu.brand_string hw.ncpu hw.perflevel0.logicalcpu hw.perflevel1.logicalcpu 2>/dev/null ;;
             Windows) powershell -c "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_Processor).NumberOfLogicalProcessors" ;;
           esac
 
@@ -123,12 +130,12 @@ jobs:
   maxpoly:
     name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }}
     needs: build
-    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
     steps:
