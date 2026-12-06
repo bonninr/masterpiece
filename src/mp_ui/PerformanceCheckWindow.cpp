@@ -56,13 +56,26 @@ PerfSetup ProcessorPerfRig::save() {
   // taken a key of each manual in turn.
   keys_.clear();
   std::map<Id, std::vector<int>> byManual;
-  for (const auto& [id, kb] : proc_.organModel().keyboards) {
-    if (!kb.accessibleForInput || kb.numKeys <= 0) continue;
+  const auto& model = proc_.organModel();
+  for (const auto& [id, kb] : model.keyboards) {
+    if (!kb.accessibleForInput) continue;
+    // A manual's notes: its generated range, or else the notes of its own
+    // key switches (Nancy draws every key as a switch and states no range).
+    std::vector<int> range;
+    for (int i = 0; i < kb.numKeys; ++i) range.push_back(kb.firstMidiNote + i);
+    if (range.empty()) {
+      for (const auto& [sw, key] : model.keyboardKeys)
+        if (key.keyboardId == id) range.push_back(key.midiNote);
+      std::sort(range.begin(), range.end());
+      range.erase(std::unique(range.begin(), range.end()), range.end());
+    }
+    if (range.empty()) continue;
     auto& notes = byManual[id];
-    const int mid = kb.numKeys / 2;
-    for (int step = 0; step < kb.numKeys; ++step) {
+    const int n = static_cast<int>(range.size());
+    const int mid = n / 2;
+    for (int step = 0; step < n; ++step) {
       const int i = (step % 2 == 0) ? mid + step / 2 : mid - (step + 1) / 2;
-      if (i >= 0 && i < kb.numKeys) notes.push_back(kb.firstMidiNote + i);
+      if (i >= 0 && i < n) notes.push_back(range[static_cast<size_t>(i)]);
     }
   }
   for (size_t i = 0; static_cast<int>(keys_.size()) < kMaxKeys; ++i) {
