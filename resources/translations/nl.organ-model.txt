@@ -1,4 +1,0 @@
-"Organ model" = "Orgelmodel"
-"Classic (default)" = "Klassiek (standaard)"
-"Event-driven (experimental)" = "Gebeurtenisgestuurd (experimenteel)"
-"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Classic is the model of earlier versions. Event-driven is a new and much cleaner model, still experimental: testers, please choose it, play organs with complex couplers, combinations, pistons and crescendos, and report any control that does not work as it should. Takes effect when an organ is next loaded." = "Hoe het programma de bedrading van het orgel volgt: registers, koppels, pistons, zwellers en schakelaars. Klassiek is het model van eerdere versies. Gebeurtenisgestuurd is een nieuw en veel schoner model, nog experimenteel: testers, kies het, speel orgels met complexe koppels, combinaties, pistons en crescendo's en meld elke bediening die niet werkt zoals het hoort. Werkt bij het volgende laden van een orgel."

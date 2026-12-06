@@ -487,6 +487,67 @@ public:
 };
 static GoAndSwitchFollowsInputsTest g_goAndSwitchFollowsInputs;
 
+// GrandOrgue "And" and "Or" switches whatever the order of their inputs:
+// Alessandria names the drawstop first and the Blower second, and every stop
+// opened at load, its drawstop in (#1491). An Or of two switches off stays
+// off, and follows either input.
+class GoLogicSwitchOrderTest final : public mp::test::Test {
+public:
+  GoLogicSwitchOrderTest() : Test("functional.go.logic-switch-order", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=LogicOrder\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=4\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Switch002]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch003]\r\nName=Not Tremulant\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch004]\r\nName=Flute\r\nDisplayed=Y\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=2\r\nStop001=1\r\nStop002=2\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=3\r\nSwitch001=001\r\nSwitch002=002\r\nSwitch003=003\r\n"
+        "[Stop002]\r\nName=Either\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=Or\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=004\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=2\r\nSwitch001=001\r\nSwitch002=004\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-logic-order");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("logicorder.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const mp::Id principal = 2001, either = 2002;
+      MP_CHECK(!proc.stopEngaged(principal), "the And starts off, its drawstop in and the Blower on");
+      MP_CHECK(!proc.stopEngaged(either), "the Or starts off, both inputs off");
+      proc.setSwitchEngaged(8001, true);
+      MP_CHECK(proc.stopEngaged(principal), "the drawstop out draws the And");
+      MP_CHECK(proc.stopEngaged(either), "and the Or");
+      proc.setSwitchEngaged(8003, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the third input off takes the And back");
+      proc.setSwitchEngaged(8003, true);
+      MP_CHECK(proc.stopEngaged(principal), "and on again draws it");
+      proc.setSwitchEngaged(8002, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the Blower off takes it back");
+      proc.setSwitchEngaged(8002, true);
+      proc.setSwitchEngaged(8004, true);
+      proc.setSwitchEngaged(8001, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the drawstop in puts the And off");
+      MP_CHECK(proc.stopEngaged(either), "the Or holds on its other input");
+      proc.setSwitchEngaged(8004, false);
+      MP_CHECK(!proc.stopEngaged(either), "both inputs off put the Or off");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoLogicSwitchOrderTest g_goLogicSwitchOrder;
+
 // The console's switches on a GrandOrgue set: a stop drawn on two panels is
 // listed once, and a stop worked through an "And" lists its drawstop, with
 // the undrawn switch named first (#570).

@@ -4338,7 +4338,6 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
-  text << "eventnetwork " << (useEventNetwork_.load() ? 1 : 0) << "\n";
   if (leaveBassAndMelody_) text << "pistonsleavebass 1\n";
   if (pistonsStayLit_) text << "pistonsstaylit 1\n";
   if (!showPlayedKeys_.load()) text << "showkeys 0\n";
@@ -4673,8 +4672,6 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       combinationsOnTop_ = val.getIntValue() != 0;
     } else if (key == "combinationsview") {
       combinationsView_ = juce::jlimit(0, 2, val.getIntValue());
-    } else if (key == "eventnetwork") {
-      useEventNetwork_.store(val.getIntValue() != 0);
     } else if (key == "combinationsfolded") {
       combinationsFolded_ = val.getIntValue();
     } else if (key == "setoffafterstore") {
@@ -11415,8 +11412,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   {
     const bool event = networkOverride_.has_value()
                            ? *networkOverride_ == OrganNetwork::Kind::Event
-                           : networkFromEnvironment() >= 0 ? networkFromEnvironment() == 1
-                                                           : useEventNetwork_.load(std::memory_order_relaxed);
+                           : networkFromEnvironment() != 0;
     network_ = event ? static_cast<OrganNetwork*>(&eventNetwork_) : static_cast<OrganNetwork*>(&legacyNetwork_);
     // In event mode the network plays the keys, pipes and stage switches,
     // and tells the processor what moved (NetworkSink).

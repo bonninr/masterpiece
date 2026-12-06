@@ -1282,19 +1282,10 @@ public:
     setOffAfterStore_.store(on, std::memory_order_relaxed);
     writeGlobalFile();
   }
-  // Whether organs play through the event network (Hauptwerk's object model,
-  // event-driven: EventNetwork) instead of the legacy one. Off by default;
-  // read at the next load. MP_EVENT_NETWORK=1 or 0 chooses it for one run
-  // without saving it. The program's, for every organ.
-  bool useEventNetwork() const { return useEventNetwork_.load(std::memory_order_relaxed); }
-  void setUseEventNetwork(bool on) {
-    useEventNetwork_.store(on, std::memory_order_relaxed);
-    writeGlobalFile();
-  }
   // The network the loaded organ plays through.
   OrganNetwork::Kind networkKind() const { return network_->kind(); }
   // The network for the next loads, for the A/B harness: not saved, and it
-  // wins over the setting and the environment until cleared (nullopt).
+  // wins over the environment until cleared (nullopt).
   void setNetworkOverride(std::optional<OrganNetwork::Kind> kind) { networkOverride_ = kind; }
   // Silent stand-ins for every sample on the next loads (SampleLibrary::
   // setStandIns): the A/B harness needs pipe events, not audio.
@@ -3373,8 +3364,9 @@ private:
   // drives anything directly: it drives an internal node, and everything else
   // reads that. `engagedSwitches_` is the network's answer, kept as a set
   // because the key-flow walk consults it on the audio thread.
-  // Legacy or event (OrganNetwork), chosen at load from useEventNetwork_ or
-  // MP_EVENT_NETWORK=1. Both live as long as the processor, so the audio
+  // Organs play through the event network (Hauptwerk's object model,
+  // event-driven: EventNetwork). The legacy one stays for comparison only:
+  // MP_EVENT_NETWORK=0 or the A/B harness's override chooses it at load. Both live as long as the processor, so the audio
   // thread never reads one that is gone.
   LegacyNetwork legacyNetwork_;
   EventNetwork eventNetwork_;
@@ -4096,7 +4088,6 @@ private:
   // Read on the audio thread, where console and MIDI pistons are pressed.
   std::atomic<bool> setOffAfterStore_{false};
   // Classic by default; the event network, experimental, in Settings > Performance.
-  std::atomic<bool> useEventNetwork_{false};
   std::optional<OrganNetwork::Kind> networkOverride_;
   bool leaveBassAndMelody_ = false;
   bool pistonsStayLit_ = false;
