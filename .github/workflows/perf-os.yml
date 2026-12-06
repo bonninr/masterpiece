@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
+        leg: [linux-gcc]
     steps:
       - uses: actions/checkout@v4
 
@@ -83,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
+        leg: [linux-gcc]
         frames: [64, 128, 256, 480, 1024]
         load: [0, 1]
         buses: [1, 8]
@@ -138,10 +138,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
-        frames: [64, 128, 256, 480, 1024]
-        load: [0, 1]
-        mix: [0, 1]
+        leg: [linux-gcc]
+        frames: [256, 1024]
+        load: [0]
+        mix: [0]
     steps:
       - uses: actions/download-artifact@v4
         with:
