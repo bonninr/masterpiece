@@ -331,10 +331,16 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   int threads = renderThreadsChosen_.load();
   if (threads <= 0) threads = graph_.parallel.renderThreads;
   if (threads <= 0) threads = autoRenderThreads(usableCores(), everyProcessor_.load());
-  static const VoiceEngine::ParallelTuning tuning = parallelTuningFromEnv();
+  static const VoiceEngine::ParallelTuning fromEnv = parallelTuningFromEnv();
+  VoiceEngine::ParallelTuning tuning = fromEnv;
+  if (quickSleep_.load() && std::getenv("MP_PARALLEL") == nullptr) {
+    tuning.workerSpinUs = 0;
+    tuning.barrierSpinUs = 0;
+    tuning.atomicWait = true;
+  }
   voices_.setParallelTuning(tuning);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
-  if (std::getenv("MP_PARALLEL") != nullptr)
+  if (std::getenv("MP_PARALLEL") != nullptr || quickSleep_.load())
     juce::Logger::writeToLog(juce::String("render sharing: ") +
                              (tuning.dynamic ? "chunks of " + juce::String(tuning.chunk) : juce::String("fixed shares")) +
                              ", spin " + juce::String(tuning.workerSpinUs) + "/" + juce::String(tuning.barrierSpinUs) +
@@ -470,6 +476,19 @@ void MasterpieceProcessor::setBindThreads(bool on) {
                            (on ? "each worker bound to a processor of its own" : "placed by the system"));
   writeGlobalFile();
 }
+
+void MasterpieceProcessor::setQuickSleep(bool on) {
+  if (quickSleep_.load() == on) return;
+  quickSleep_.store(on);
+  {
+    const AudioLock lock(*this);
+    startRenderThreads(getBlockSize());
+  }
+  writeGlobalFile();
+}
+
+juce::String MasterpieceProcessor::lastPerformanceCheck() const { return lastPerformanceCheck_; }
+void MasterpieceProcessor::setLastPerformanceCheck(const juce::String& text) { lastPerformanceCheck_ = text; }
 
 int MasterpieceProcessor::automaticRenderThreads() const {
   return autoRenderThreads(usableCores(), everyProcessor_.load());
@@ -4352,6 +4371,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // Written either way too: on is the default since 0.9.0.
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
+  text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
   // #1483. A file from before has neither: unbound, the automatic count.
   text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
   text << "renderthreads " << renderThreadsChosen_.load() << "\n";
@@ -4708,6 +4728,12 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // workers it started are started again for the saved choice.
       const bool every = val.getIntValue() != 0;
       if (everyProcessor_.exchange(every) != every) {
+        const AudioLock lock(*this);
+        startRenderThreads(getBlockSize());
+      }
+    } else if (key == "quicksleep") {
+      const bool quick = val.getIntValue() != 0;
+      if (quickSleep_.exchange(quick) != quick) {
         const AudioLock lock(*this);
         startRenderThreads(getBlockSize());
       }

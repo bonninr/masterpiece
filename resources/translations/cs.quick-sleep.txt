@@ -1,0 +1,2 @@
+"Quick sleep" = "Rychlé uspání"
+"Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it." = "Renderovací vlákna bez práce ihned usnou a probudí se na signál. Na některých Macích dává mnohem více hlasů. Test výkonu to vyzkouší."

@@ -184,6 +184,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openRealtime_ = proc_.realtimeThreads();
   openEveryProcessor_ = proc_.everyProcessor();
   openBindThreads_ = proc_.bindThreads();
+  openQuickSleep_ = proc_.quickSleep();
   openRenderThreads_ = proc_.renderThreadsChosen();
   openMemLimit_ = proc_.memoryLimitSettingMB();
   openPolyphony_ = proc_.polyphonyLimit();
@@ -715,6 +716,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                 "fastest cores first. Can help an older computer. Off: the system places the "
                                 "threads, on any core, efficiency cores included."));
   bindThreads_.onClick = [this] { proc_.setBindThreads(bindThreads_.getToggleState()); };
+  addAndMakeVisible(quickSleep_);
+  quickSleep_.setToggleState(proc_.quickSleep(), juce::dontSendNotification);
+  quickSleep_.setTooltip(TRANS("Render threads with no work left sleep at once and wake on a signal. Gives far more "
+                               "voices on some Macs. The performance check tries it."));
+  quickSleep_.onClick = [this] { proc_.setQuickSleep(quickSleep_.getToggleState()); };
   addAndMakeVisible(renderThreadsLabel_);
   styleLabel(renderThreadsLabel_, TRANS("Render threads"));
   addAndMakeVisible(renderThreads_);
@@ -984,6 +990,8 @@ void EnginePanel::revert() {
   everyProcessor_.setToggleState(openEveryProcessor_, juce::dontSendNotification);
   if (proc_.bindThreads() != openBindThreads_) proc_.setBindThreads(openBindThreads_);
   bindThreads_.setToggleState(openBindThreads_, juce::dontSendNotification);
+  if (proc_.quickSleep() != openQuickSleep_) proc_.setQuickSleep(openQuickSleep_);
+  quickSleep_.setToggleState(openQuickSleep_, juce::dontSendNotification);
   proc_.setRenderThreadsChosen(openRenderThreads_);
   fillRenderThreads();
   proc_.setMemoryLimitMB(openMemLimit_);
@@ -1430,7 +1438,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &bindThreads_, &renderThreadsLabel_, &renderThreads_,
+                         &bindThreads_, &quickSleep_, &renderThreadsLabel_, &renderThreads_,
                          &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
                          &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1579,6 +1587,7 @@ void EnginePanel::resized() {
   line(realtime_, kIndent);
   line(everyProcessor_, kIndent);
   line(bindThreads_, kIndent);
+  line(quickSleep_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
   pair(renderThreadsLabel_, renderThreads_, 300, kIndent);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
@@ -7135,6 +7144,14 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
           juce::SystemStats::getDeviceDescription());
   out.add(juce::String(juce::SystemStats::getNumCpus()) + " processors, " +
           juce::String(juce::SystemStats::getMemorySizeInMegabytes()) + " MB of memory");
+  {
+    const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
+    out.add("Render threads " + juce::String(p.renderThreadCount()) + ", faster engine " + onOff(p.fasterEngine()) +
+            ", real-time threads " + onOff(p.realtimeThreads()) + ", every processor " + onOff(p.everyProcessor()) +
+            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()));
+    const juce::String check = p.lastPerformanceCheck();
+    out.add("Performance check: " + (check.isEmpty() ? juce::String("none since start") : "best " + check));
+  }
   out.add("Checked " + juce::Time::getCurrentTime().toISO8601(true));
   out.add({});
 

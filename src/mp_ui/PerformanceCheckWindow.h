@@ -26,6 +26,8 @@ public:
   int voices() const override { return proc_.soundingVoices(); }
   int voiceLimit() const override { return proc_.voicePool(); }
   void restore() override;
+  double speed() override { return processorSpeed(); }
+  std::string heat() override;
   // An organ loaded under the check: its registration and keys forgotten,
   // the settings alone put back.
   void organChanged();

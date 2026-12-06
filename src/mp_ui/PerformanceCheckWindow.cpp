@@ -28,6 +28,7 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available() {
   if (MasterpieceProcessor::realtimeThreadsSupported()) out.push_back(O::Realtime);
   if (MasterpieceProcessor::usableProcessors() > 1) out.push_back(O::EveryProcessor);
   out.push_back(O::BypassEffects);
+  if (MasterpieceProcessor::usableProcessors() > 1) out.push_back(O::QuickSleep);
   return out;
 }
 
@@ -35,6 +36,7 @@ PerfSetup ProcessorPerfRig::save() {
   setup_.faster = proc_.fasterEngine();
   setup_.realtime = proc_.realtimeThreads();
   setup_.everyProcessor = proc_.everyProcessor();
+  setup_.quickSleep = proc_.quickSleep();
   engine_ = proc_.engineSwitch();
   setup_.bypassEffects = engine_.simpleWavOnly;
   autoVoices_ = proc_.autoVoiceLimit();
@@ -54,13 +56,26 @@ PerfSetup ProcessorPerfRig::save() {
   // taken a key of each manual in turn.
   keys_.clear();
   std::map<Id, std::vector<int>> byManual;
-  for (const auto& [id, kb] : proc_.organModel().keyboards) {
-    if (!kb.accessibleForInput || kb.numKeys <= 0) continue;
+  const auto& model = proc_.organModel();
+  for (const auto& [id, kb] : model.keyboards) {
+    if (!kb.accessibleForInput) continue;
+    // A manual's notes: its generated range, or else the notes of its own
+    // key switches (Nancy draws every key as a switch and states no range).
+    std::vector<int> range;
+    for (int i = 0; i < kb.numKeys; ++i) range.push_back(kb.firstMidiNote + i);
+    if (range.empty()) {
+      for (const auto& [sw, key] : model.keyboardKeys)
+        if (key.keyboardId == id) range.push_back(key.midiNote);
+      std::sort(range.begin(), range.end());
+      range.erase(std::unique(range.begin(), range.end()), range.end());
+    }
+    if (range.empty()) continue;
     auto& notes = byManual[id];
-    const int mid = kb.numKeys / 2;
-    for (int step = 0; step < kb.numKeys; ++step) {
+    const int n = static_cast<int>(range.size());
+    const int mid = n / 2;
+    for (int step = 0; step < n; ++step) {
       const int i = (step % 2 == 0) ? mid + step / 2 : mid - (step + 1) / 2;
-      if (i >= 0 && i < kb.numKeys) notes.push_back(kb.firstMidiNote + i);
+      if (i >= 0 && i < n) notes.push_back(range[static_cast<size_t>(i)]);
     }
   }
   for (size_t i = 0; static_cast<int>(keys_.size()) < kMaxKeys; ++i) {
@@ -90,6 +105,7 @@ void ProcessorPerfRig::apply(const PerfSetup& s) {
   if (proc_.realtimeThreads() != s.realtime && MasterpieceProcessor::realtimeThreadsSupported())
     proc_.setRealtimeThreads(s.realtime);
   if (proc_.everyProcessor() != s.everyProcessor) proc_.setEveryProcessor(s.everyProcessor);
+  if (proc_.quickSleep() != s.quickSleep) proc_.setQuickSleep(s.quickSleep);
   auto sw = proc_.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -119,6 +135,22 @@ void ProcessorPerfRig::restore() {
   saved_ = false;
 }
 
+// The hottest of the system's thermal zones on Linux, the thermal state on
+// macOS; Windows gives none to a program without administrator rights.
+std::string ProcessorPerfRig::heat() {
+#if JUCE_MAC
+  return macThermalState().toStdString();
+#elif JUCE_LINUX || JUCE_BSD
+  int hottest = 0;
+  for (const auto& zone : juce::File("/sys/class/thermal").findChildFiles(juce::File::findDirectories, false, "thermal_zone*"))
+    hottest = std::max(hottest, zone.getChildFile("temp").loadFileAsString().trim().getIntValue());
+  if (hottest <= 0) return {};
+  return (juce::String(hottest / 1000) + juce::String::fromUTF8(" \xc2\xb0C")).toStdString();
+#else
+  return {};
+#endif
+}
+
 void ProcessorPerfRig::organChanged() {
   // Another organ's stops and keys: none of them to touch.
   stops_.clear();
@@ -132,6 +164,7 @@ void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s) {
   if (p.realtimeThreads() != s.realtime && MasterpieceProcessor::realtimeThreadsSupported())
     p.setRealtimeThreads(s.realtime);
   if (p.everyProcessor() != s.everyProcessor) p.setEveryProcessor(s.everyProcessor);
+  if (p.quickSleep() != s.quickSleep) p.setQuickSleep(s.quickSleep);
   auto sw = p.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -152,14 +185,17 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::Realtime: return juce::String("Real-time render threads") + " " + onOff(!player.realtime);
     case O::EveryProcessor: return juce::String("Every logical processor") + " " + onOff(!player.everyProcessor);
     case O::BypassEffects: return juce::String("Bypass all effects") + " " + onOff(!player.bypassEffects);
+    case O::QuickSleep: return juce::String("Quick sleep") + " " + onOff(!player.quickSleep);
     case O::Best: return juce::String("Best combination");
+    case O::Again: return juce::String("Your settings again");
   }
   return {};
 }
 
 juce::String endedBy(const PerformanceCheck::Run& r) {
   if (r.late) return juce::String("late block");
-  if (r.reachedTop) return juce::String("no late block");
+  if (r.atLimit) return juce::String("voice limit");
+  if (r.reachedTop) return juce::String("every key");
   return juce::String("stopped");
 }
 
@@ -192,11 +228,22 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   const auto& player = c.playerSetup();
   int width = 10;
   for (const auto& r : c.runs()) width = std::max(width, optionLabel(r, player).length() + 2);
-  out << padRight(juce::String("Setup"), width) << padLeft(juce::String("Voices"), 8) << padLeft(juce::String("Keys"), 6) << "  "
+  // Speed: each run's processor speed against the first run's.
+  const double first = c.runs().empty() ? 0.0 : c.runs().front().speed;
+  bool heat = false;
+  for (const auto& r : c.runs()) heat = heat || !r.heat.empty();
+  out << padRight(juce::String("Setup"), width) << padLeft(juce::String("Voices"), 8) << padLeft(juce::String("Keys"), 6)
+      << padLeft(juce::String("Speed"), 7) << (heat ? padLeft(juce::String("Heat"), 10) : juce::String()) << "  "
       << juce::String("Ended by") << "\n";
-  for (const auto& r : c.runs())
+  for (const auto& r : c.runs()) {
+    const juce::String speed = first > 0.0 && r.speed > 0.0
+                                   ? juce::String(juce::roundToInt(100.0 * r.speed / first)) + "%"
+                                   : juce::String("-");
     out << padRight(optionLabel(r, player), width) << padLeft(juce::String(r.voices), 8)
-        << padLeft(juce::String(r.keys), 6) << "  " << endedBy(r) << "\n";
+        << padLeft(juce::String(r.keys), 6) << padLeft(speed, 7)
+        << (heat ? padLeft(juce::String::fromUTF8(r.heat.c_str()), 10) : juce::String()) << "  " << endedBy(r)
+        << "\n";
+  }
   if (const auto* best = c.best()) {
     out << "\n" << juce::String("Best") << ": " << optionLabel(*best, player) << ", " << best->voices << " "
         << juce::String("voices") << "\n";
@@ -310,6 +357,9 @@ void PerformanceCheckPanel::showResult() {
   const bool other = best != nullptr && best->setup != check_->playerSetup();
   apply_.setEnabled(other && !check_->cancelled());
   copy_.setEnabled(!check_->runs().empty());
+  if (best != nullptr && !check_->cancelled())
+    proc_.setLastPerformanceCheck(optionLabel(*best, check_->playerSetup()) + ", " + juce::String(best->voices) +
+                                  " voices (" + juce::String(describeSetup(best->setup)) + ")");
   status_.setText(check_->cancelled() ? TRANS("Stopped. Your settings are back.")
                   : other             ? TRANS("Done. Your settings are back; the best can be applied.")
                                       : TRANS("Done. Your settings are the best measured."),

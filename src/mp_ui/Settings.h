@@ -171,6 +171,7 @@ private:
   bool openRealtime_ = false;
   bool openEveryProcessor_ = false;
   bool openBindThreads_ = false;
+  bool openQuickSleep_ = false;
   int openRenderThreads_ = 0;
   int openMemLimit_ = 0;
   int openPolyphony_ = 0;
@@ -279,6 +280,7 @@ private:
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
   // Bound to processors or placed by the system, and how many (#1483).
   juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
+  juce::ToggleButton quickSleep_{TRANS("Quick sleep")};
   juce::Label renderThreadsLabel_;
   juce::ComboBox renderThreads_;
   void fillRenderThreads();
