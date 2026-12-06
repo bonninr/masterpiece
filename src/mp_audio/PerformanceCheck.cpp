@@ -2,6 +2,7 @@
 #include "PerformanceCheck.h"
 
 #include <algorithm>
+#include <chrono>
 
 namespace mp {
 
@@ -16,7 +17,30 @@ std::string describeSetup(const PerfSetup& s) {
   add("real-time threads", s.realtime);
   add("every processor", s.everyProcessor);
   add("bypass all effects", s.bypassEffects);
+  add("quick sleep", s.quickSleep);
+  out += s.sharing == 1 ? ", fixed shares" : s.sharing == 2 ? ", chunks of 32" : ", chunks of 16";
+  add("prefetch", s.prefetch > 0);
   return out;
+}
+
+double processorSpeed() {
+  using Clock = std::chrono::steady_clock;
+  constexpr int kOps = 200000;
+  double best = 0.0;
+  for (int pass = 0; pass < 7; ++pass) {
+    volatile double sink = 0.0;
+    double x = 1.0001, acc = 0.0;
+    const auto t0 = Clock::now();
+    for (int i = 0; i < kOps; ++i) {
+      acc = acc * x + 1e-9;  // a chain of dependent multiply-adds
+      x = x * 0.9999999 + 1e-12;
+    }
+    sink = acc;
+    (void)sink;
+    const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+    if (us > 0.0) best = std::max(best, kOps / us);
+  }
+  return best;
 }
 
 const char* PerformanceCheck::optionName(Option o) {
@@ -26,7 +50,12 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::Realtime: return "Real-time render threads";
     case Option::EveryProcessor: return "Every logical processor";
     case Option::BypassEffects: return "Bypass all effects";
+    case Option::QuickSleep: return "Quick sleep";
+    case Option::FixedShares: return "Fixed shares";
+    case Option::Chunks32: return "Chunks of 32";
+    case Option::Prefetch: return "Prefetch";
     case Option::Best: return "Best combination";
+    case Option::Again: return "Your settings again";
   }
   return "";
 }
@@ -39,6 +68,10 @@ PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
   if (o == O::Realtime) s.realtime = !s.realtime;
   if (o == O::EveryProcessor) s.everyProcessor = !s.everyProcessor;
   if (o == O::BypassEffects) s.bypassEffects = !s.bypassEffects;
+  if (o == O::QuickSleep) s.quickSleep = !s.quickSleep;
+  if (o == O::FixedShares) s.sharing = s.sharing == 1 ? 0 : 1;
+  if (o == O::Chunks32) s.sharing = s.sharing == 2 ? 0 : 2;
+  if (o == O::Prefetch) s.prefetch = s.prefetch > 0 ? 0 : PerformanceCheck::kPrefetchVoices;
   return s;
 }
 
@@ -52,11 +85,28 @@ PerformanceCheck::~PerformanceCheck() { cancel(); }
 
 int PerformanceCheck::nextChord(int keys, int top) { return std::min(top, keys + std::max(1, keys / 3)); }
 
+int64_t PerformanceCheck::estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter) {
+  constexpr int64_t kFirstGuess = 25000, kLaterShare = 60;  // percent of the first run
+  const int64_t first = finishedMs.empty() ? kFirstGuess : finishedMs.front();
+  int64_t later = first * kLaterShare / 100;
+  if (finishedMs.size() >= 2) {
+    int64_t sum = 0;
+    for (size_t i = 1; i < finishedMs.size(); ++i) sum += finishedMs[i];
+    later = sum / static_cast<int64_t>(finishedMs.size() - 1);
+  }
+  const int64_t current = finishedMs.empty() ? first : later;
+  // A run past its expected length has a second or so to go, not less.
+  const int64_t thisRun = std::max<int64_t>(1000, current - currentMs);
+  return thisRun + std::max(0, runsAfter) * later;
+}
+
 void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available) {
   if (running()) return;
   runs_.clear();
   cancelled_ = false;
   bestPlanned_ = false;
+  againPlanned_ = false;
+  startKeys_ = 1;
   plan_.clear();
   plan_.push_back(Option::None);
   for (const Option o : available)
@@ -73,8 +123,9 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   plan_.erase(plan_.begin());
   run_ = Run{};
   run_.option = o;
-  run_.setup = o == Option::Best ? combined_ : flipped(player_, o);
+  run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   keys_ = 0;
+  fromOne_ = false;
   rig_.hold(0);
   rig_.apply(run_.setup);
   phase_ = Phase::Settle;
@@ -94,10 +145,13 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     const int64_t waited = nowMs - phaseMs_;
     if (waited < t_.settleMs || (rig_.voices() > 0 && waited < 10 * static_cast<int64_t>(t_.settleMs)))
       return true;
+    // Every key up and the tails gone: the processor's speed and heat now.
+    run_.speed = rig_.speed();
+    run_.heat = rig_.heat();
     phase_ = Phase::Level;
     phaseMs_ = nowMs;
     lateAt_ = rig_.lateBlocks();
-    keys_ = std::min(1, rig_.keyCount());
+    keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
     levelVoices_ = 0;
     if (keys_ == 0) {
       endRun(nowMs);
@@ -112,6 +166,13 @@ bool PerformanceCheck::tick(int64_t nowMs) {
   if (rig_.lateBlocks() > lateAt_) {
     // Late: everything up at once, before the next block is late too.
     rig_.hold(0);
+    if (run_.keys == 0 && keys_ > 1 && !fromOne_) {
+      // Late on the first chord, a large one: the run again from one key.
+      fromOne_ = true;
+      phase_ = Phase::Settle;
+      phaseMs_ = nowMs;
+      return true;
+    }
     run_.late = true;
     endRun(nowMs);
     return running();
@@ -133,6 +194,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     if (keys_ >= rig_.keyCount() || (limit > 0 && levelVoices_ >= limit)) {
       rig_.hold(0);
       run_.reachedTop = true;
+      run_.atLimit = limit > 0 && levelVoices_ >= limit;
       endRun(nowMs);
       return running();
     }
@@ -148,19 +210,31 @@ bool PerformanceCheck::tick(int64_t nowMs) {
 
 void PerformanceCheck::endRun(int64_t nowMs) {
   runs_.push_back(run_);
+  if (runs_.size() == 1) startKeys_ = std::max(1, run_.keys / 2);
   if (plan_.empty() && !bestPlanned_) {
     // The options that helped, together.
     bestPlanned_ = true;
     const int base = runs_.front().voices;
     int helped = 0;
     PerfSetup s = player_;
+    // The two ways of sharing exclude each other: the one that helped more.
+    const Run* sharing = nullptr;
     for (const auto& r : runs_)
-      if (r.option != Option::None && better(r.voices, base)) {
-        s = flipped(s, r.option);
-        ++helped;
-      }
+      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && better(r.voices, base) &&
+          (sharing == nullptr || r.voices > sharing->voices))
+        sharing = &r;
+    for (const auto& r : runs_) {
+      if (r.option == Option::None || !better(r.voices, base)) continue;
+      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && &r != sharing) continue;
+      s = flipped(s, r.option);
+      ++helped;
+    }
     combined_ = s;
     if (helped >= 2) plan_.push_back(Option::Best);
+  }
+  if (plan_.empty() && !againPlanned_ && runs_.size() > 1) {
+    againPlanned_ = true;
+    plan_.push_back(Option::Again);
   }
   if (plan_.empty()) {
     finish();
@@ -185,7 +259,7 @@ const PerformanceCheck::Run* PerformanceCheck::best() const {
   if (runs_.empty()) return nullptr;
   const Run* top = &runs_.front();
   for (const auto& r : runs_)
-    if (r.voices > top->voices) top = &r;
+    if (r.option != Option::Again && r.voices > top->voices) top = &r;
   // The player's own unless another did clearly better.
   if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
   return top;

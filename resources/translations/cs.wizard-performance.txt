@@ -1,0 +1,8 @@
+"Once the first organ loads, Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Also in Settings > Diagnostics." = "Po načtení prvních varhan Masterpiece změří tento počítač na vygenerovaných varhanách, potichu, jednu až dvě minuty, a ponechá nastavení, které dává nejvíce hlasů. Také v Nastavení > Diagnostika."
+"Preparing the performance check..." = "Příprava testu výkonu..."
+"Measuring %1 of %2: %3 voices" = "Měření %1 z %2: %3 hlasů"
+"Performance check stopped." = "Test výkonu zastaven."
+"Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Your organ stays as it is." = "Masterpiece změří tento počítač na vygenerovaných varhanách, potichu, jednu až dvě minuty, a ponechá nastavení, které dává nejvíce hlasů. Vaše varhany zůstanou, jak jsou."
+"Silent performance check" = "Tichý test výkonu"
+"Measures this computer on a generated organ, with no sound, and keeps the settings that give the most voices. Your organ stays as it is." = "Změří tento počítač na vygenerovaných varhanách bez zvuku a ponechá nastavení, které dává nejvíce hlasů. Vaše varhany zůstanou, jak jsou."
+"About %1 left" = "Zbývá asi %1"

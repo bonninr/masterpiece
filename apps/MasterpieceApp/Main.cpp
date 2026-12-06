@@ -287,7 +287,9 @@ public:
     // for an organ, so a rate below 44.1 kHz moves to 48 kHz, or 44.1 kHz,
     // whatever was saved. And a setup Masterpiece picked itself -- a first
     // start, or the defaults after a saved one failed -- gets a buffer of
-    // about 10 ms: small enough to play, large enough not to crackle.
+    // 128 frames, or the size nearest it: about 3 ms at 48 kHz, and in the
+    // benchmarks of 2026-12-06 as many voices on Linux as 256 and 14% fewer
+    // on Windows. The performance check then sets the rest.
     if (auto* dev = devices_->getCurrentAudioDevice()) {
       auto setup = devices_->getAudioDeviceSetup();
       bool change = false;
@@ -302,8 +304,7 @@ public:
         }
       }
       if (pickedHere) {
-        const double rate = setup.sampleRate > 0.0 ? setup.sampleRate : dev->getCurrentSampleRate();
-        const int wanted = juce::roundToInt(rate * 0.010);
+        const int wanted = 128;
         int best = 0;
         for (int size : dev->getAvailableBufferSizes())
           if (best == 0 || std::abs(size - wanted) < std::abs(best - wanted)) best = size;
@@ -1413,6 +1414,7 @@ private:
       // what happens after a load both live out here.
       panel->onOpenOrgan = [this] { editor_->chooseAndLoadOrgan(); };
       panel->onLoadOrgan = [this](const juce::File& organ) { editor_->loadOrgan(organ); };
+      panel->onCheckPerformance = [this] { editor_->checkPerformanceAfterLoad(); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
       opts.dialogTitle = keyboardsOnly ? TRANS("MIDI keyboards") : TRANS("Welcome to Masterpiece");

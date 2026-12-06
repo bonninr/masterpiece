@@ -1071,7 +1071,7 @@ countries: de at ch li lu
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Tonverzögerung: %1 ms (Puffer %2 ms, Ausgang %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Einfach: die wichtigsten Einstellungen, mit Voreinstellungen.\nErweitert: alle Einstellungen.\n\nAuch unter Einstellungen > Allgemein."
 "Audio device" = "Audiogerät"
-"Output device and buffer size. 256 or 512 samples suit most computers.\n\nAlso in Settings > Audio." = "Ausgabegerät und Puffergröße. 256 oder 512 Samples passen für die meisten Computer.\n\nAuch unter Einstellungen > Audio."
+"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Ausgabegerät und Puffergröße. 128 Samples passen für die meisten Computer; 256, wenn der Klang knackt.\n\nAuch unter Einstellungen > Audio."
 "MIDI configuration" = "MIDI-Konfiguration"
 "Definition file or package. The first load of a large set takes longer." = "Definitionsdatei oder Paket. Das erste Laden eines großen Sets dauert länger."
 

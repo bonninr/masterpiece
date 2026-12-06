@@ -2351,6 +2351,22 @@ void MasterpieceEditor::togglePerfCheck() {
   else showFloating(*perfCheckWindow_, true, juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::runFirstPerfCheck() {
+  // Two seconds for the audio to settle after the load; then the bench
+  // organ, measured on an engine of its own while this organ waits.
+  juce::Component::SafePointer<MasterpieceEditor> self(this);
+  juce::Timer::callAfterDelay(2000, [self] {
+    if (self == nullptr || self->loading_ || kMobile) return;
+    if (self->benchWindow_ == nullptr) {
+      self->benchWindow_ = std::make_unique<BenchCheckWindow>(self->proc_);
+      const auto b = self->getScreenBounds();
+      self->benchWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+    }
+    showFloating(*self->benchWindow_, true, juce::Process::isForegroundProcess());
+    self->benchWindow_->start();
+  });
+}
+
 void MasterpieceEditor::toggleSplitKeyboard() {
   if (splitWindow_ == nullptr) {
     splitWindow_ = std::make_unique<SplitKeyboardWindow>(proc_);
@@ -2759,6 +2775,10 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                       ? odf.getFileNameWithoutExtension()
                       : juce::String(m.organName));
   if (!graphicsOnly) MasterpieceProcessor::rememberDefinition(odf);
+  if (!graphicsOnly && perfCheckAfterLoad_) {
+    perfCheckAfterLoad_ = false;
+    runFirstPerfCheck();
+  }
   if (then) then();
 }
 

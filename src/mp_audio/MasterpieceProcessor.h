@@ -1437,6 +1437,29 @@ public:
   // once.
   bool everyProcessor() const { return everyProcessor_.load(); }
   void setEveryProcessor(bool on);
+  // Quick sleep: a render thread with no work left sleeps at once and wakes
+  // on an atomic signal (futex, WaitOnAddress, __ulock), where by default it
+  // looks for work 40 us (the audio thread 150 us) first. Measured 2-20x
+  // more voices on the cloud Macs, about even on Windows (perf-os runs,
+  // 2026-12-06). Off by default; the performance check tries it. Takes
+  // effect at once.
+  bool quickSleep() const { return quickSleep_.load(); }
+  void setQuickSleep(bool on);
+  // How the voices are shared among the render threads (#1422): 0 chunks of
+  // 16 voices taken in turn (the engine's default), 1 fixed shares, 2 chunks
+  // of 32. Which wins depends on the computer and the block size (perf-os
+  // runs, 2026-12-06); the performance check finds it. Saved; takes effect
+  // at once. MP_PARALLEL in the environment overrides it.
+  int renderSharing() const { return renderSharing_.load(); }
+  void setRenderSharing(int sharing);
+  // Software prefetch of the next voices' state and samples: 0 off, or how
+  // many voices ahead, four cache lines of each. Saved; takes effect at once.
+  int prefetchVoices() const { return prefetchVoices_.load(); }
+  void setPrefetchVoices(int ahead);
+  // The last performance check's best setup and voices, for the
+  // diagnostics report; empty before one.
+  juce::String lastPerformanceCheck() const;
+  void setLastPerformanceCheck(const juce::String& text);
   // Render threads bound to processors (#1483), apart from their priority:
   // off, the system places them, on any core; on, each worker keeps to a
   // processor of its own, one on each physical core first, the fastest
@@ -4131,6 +4154,10 @@ private:
   // On wherever the system has them, since 0.9.0.
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
+  std::atomic<bool> quickSleep_{false};
+  std::atomic<int> renderSharing_{0};
+  std::atomic<int> prefetchVoices_{0};
+  juce::String lastPerformanceCheck_;  // message thread
   // setBindThreads(), setRenderThreadsChosen().
   std::atomic<bool> bindThreads_{false};
   std::atomic<int> renderThreadsChosen_{0};

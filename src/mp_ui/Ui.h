@@ -389,8 +389,15 @@ private:
   // Run once the load in progress has finished: a first load reads the
   // organ without its audio, then asks for Organ settings, then loads.
   std::function<void()> afterLoad_;
+  // Armed by checkPerformanceAfterLoad(): run at the next load with audio.
+  bool perfCheckAfterLoad_ = false;
+  void runFirstPerfCheck();
+  std::unique_ptr<BenchCheckWindow> benchWindow_;
 
 public:
+  // The first-run wizard's check: once the next organ plays, the silent
+  // performance check runs on the bench organ and applies the best setup.
+  void checkPerformanceAfterLoad() { perfCheckAfterLoad_ = true; }
   // Fired once an organ is on screen, with its name. The host puts it in the
   // window title, which is the only load-progress signal visible from outside
   // the process — the status bar cannot be read, and a fixed wait is a guess

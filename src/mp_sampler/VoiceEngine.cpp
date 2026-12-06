@@ -2835,10 +2835,51 @@ constexpr int kSpinHoldoffRenders = 256;
 constexpr int kSpinMissesBeforeHoldoff = 4;
 } // namespace
 
+namespace {
+inline void prefetchLine(const void* p) {
+#if defined(_M_X64) || defined(__x86_64__)
+  _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0);
+#elif defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(p, 0, 3);
+#else
+  (void)p;
+#endif
+}
+}  // namespace
+
+// The voice's state and the sample bytes at its read position, ahead of its
+// turn: with thousands of voices each one's first lines miss every cache.
+void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
+  prefetchLine(&v);
+  prefetchLine(reinterpret_cast<const char*>(&v) + 64);
+  const SampleBuffer* b = v.buffer;
+  if (b == nullptr || b->coded != nullptr) return;
+  const auto frame = static_cast<int64_t>(v.cursor);
+  if (frame < 0 || frame >= b->numFrames) return;
+  const auto at = static_cast<size_t>(frame) * static_cast<size_t>(b->numChannels);
+  const char* p = nullptr;
+  if (!b->pcm16.empty()) p = reinterpret_cast<const char*>(b->pcm16.data() + at);
+  else if (!b->pcm24.empty()) p = reinterpret_cast<const char*>(b->pcm24.data() + at);
+  else if (!b->pcm20.empty()) p = reinterpret_cast<const char*>(b->pcm20.data()) + ((at * 5) >> 1);
+  else if (!b->frames.empty()) p = reinterpret_cast<const char*>(b->frames.data() + at);
+  if (p == nullptr) return;
+  for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
+}
+
 void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
                              int numChannels, int numFrames, int thread) {
-  for (size_t i = 0; i < count; ++i)
+  const auto ahead = static_cast<size_t>(tuning_.prefetch);
+  if (ahead == 0) {
+    for (size_t i = 0; i < count; ++i)
+      renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+    return;
+  }
+  const int lines = tuning_.prefetchLines;
+  for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchVoice(voices_[list[i]], lines);
+  for (size_t i = 0; i < count; ++i) {
+    if (i + ahead < count) prefetchVoice(voices_[list[i + ahead]], lines);
     renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+  }
 }
 
 void VoiceEngine::stopWorkers() {

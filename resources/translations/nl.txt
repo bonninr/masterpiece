@@ -1072,7 +1072,7 @@ countries: nl be sr
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Nootvertraging: %1 ms (buffer %2 ms, uitgang %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Eenvoudig: de belangrijkste instellingen, met voorinstellingen.\nUitgebreid: alle instellingen.\n\nOok in Instellingen > Algemeen."
 "Audio device" = "Audioapparaat"
-"Output device and buffer size. 256 or 512 samples suit most computers.\n\nAlso in Settings > Audio." = "Uitvoerapparaat en buffergrootte. 256 of 512 samples passen bij de meeste computers.\n\nOok in Instellingen > Audio."
+"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Uitvoerapparaat en buffergrootte. 128 samples passen bij de meeste computers; 256 als het geluid kraakt.\n\nOok in Instellingen > Audio."
 "MIDI configuration" = "MIDI-configuratie"
 "Definition file or package. The first load of a large set takes longer." = "Definitiebestand of pakket. De eerste keer laden van een grote set duurt langer."
 

@@ -47,6 +47,9 @@ public:
   std::function<void()> onOpenOrgan;
   // Loads an organ the wizard made: the Test Sound organ.
   std::function<void(const juce::File&)> onLoadOrgan;
+  // Asks the host to run the performance check once the first organ plays,
+  // and keep the best settings.
+  std::function<void()> onCheckPerformance;
 
   // Whether this installation has been through the wizard. A file the player
   // has never had is the only honest signal of a first run.
@@ -97,6 +100,9 @@ private:
   // longest to bring in.
   juce::ToggleButton testSound_{TRANS("Create the Test Sound organ")};
   juce::Label testSoundNote_;
+  // The performance check runs on the first organ loaded and
+  // keeps the best settings. Every platform, phones and tablets too.
+  juce::Label checkPerfNote_;
 
   juce::TextButton back_{TRANS("Back")};
   juce::TextButton next_{TRANS("Next")};

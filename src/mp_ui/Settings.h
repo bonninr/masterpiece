@@ -171,6 +171,7 @@ private:
   bool openRealtime_ = false;
   bool openEveryProcessor_ = false;
   bool openBindThreads_ = false;
+  bool openQuickSleep_ = false;
   int openRenderThreads_ = 0;
   int openMemLimit_ = 0;
   int openPolyphony_ = 0;
@@ -279,6 +280,7 @@ private:
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
   // Bound to processors or placed by the system, and how many (#1483).
   juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
+  juce::ToggleButton quickSleep_{TRANS("Quick sleep")};
   juce::Label renderThreadsLabel_;
   juce::ComboBox renderThreads_;
   void fillRenderThreads();
@@ -873,6 +875,9 @@ private:
   juce::TextButton check_{TRANS("Run the checks")};
   juce::TextButton copy_{TRANS("Copy the report")};
   juce::TextButton send_{TRANS("Send the report and the log")};
+  // The performance check on the generated organ, silent.
+  juce::TextButton silentCheck_{TRANS("Silent performance check")};
+  std::unique_ptr<juce::DocumentWindow> benchWindow_;
   juce::TextEditor report_;
   juce::ScopedMessageBox sending_;
   juce::ToggleButton midi_{TRANS("Log every MIDI message and what became of it")};

@@ -19,6 +19,7 @@ using mp::PerfSetup;
 
 // A computer that keeps up with `capacity` voices; each key sounds 10.
 struct ModelRig final : PerformanceCheck::Rig {
+  int prefetchCost = 60;
   PerfSetup player{true, false, true, false};
   PerfSetup now = player;
   bool saved = false, full = false, restored = false;
@@ -33,6 +34,10 @@ struct ModelRig final : PerformanceCheck::Rig {
     if (now.realtime) c += 60;       // helps
     if (now.bypassEffects) c += 40;  // helps
     if (!now.faster) c -= 80;        // hurts
+    if (now.quickSleep) c += 60;     // helps
+    if (now.sharing == 1) c += 30;   // helps
+    if (now.sharing == 2) c += 100;  // helps more
+    if (now.prefetch > 0) c -= prefetchCost;  // hurts
     return c;
   }
   PerfSetup save() override {
@@ -87,7 +92,7 @@ public:
       MP_CHECK(rig.restored && rig.now == rig.player && rig.held == 0,
                "the player's settings back and every key up");
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 6, "your settings, four options, the best combination: " + std::to_string(runs.size()));
+      MP_CHECK(runs.size() == 7, "your settings, four options, the best combination, your settings again: " + std::to_string(runs.size()));
       MP_CHECK(runs[0].option == O::None && runs[0].late, "your settings first, stopped by a late block");
       MP_CHECK(runs[0].voices <= 200 && runs[0].voices >= 150,
                "the voices held in time below the capacity of 200: " + std::to_string(runs[0].voices));
@@ -97,6 +102,8 @@ public:
                    runs[5].setup.faster && runs[5].setup.everyProcessor,
                "the best combination: the two that helped, the rest as the player has them");
       MP_CHECK(c.best() == &runs[5], "the combination measured best, " + std::to_string(runs[5].voices) + " voices");
+      MP_CHECK(runs[6].option == O::Again && runs[6].setup == rig.player && runs[6].voices == runs[0].voices,
+               "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
     }
     {
@@ -106,8 +113,25 @@ public:
       int64_t t = 0;
       c.start(t, {O::Faster, O::EveryProcessor});
       runToEnd(c, rig, t);
-      MP_CHECK(c.runs().size() == 3, "no combination run when no two options helped");
+      MP_CHECK(c.runs().size() == 4 && c.runs()[3].option == O::Again,
+               "no combination run when no two options helped; your settings again at the end");
       MP_CHECK(c.best() == &c.runs()[0], "your settings stay the best");
+    }
+    {
+      // Quick sleep of the render threads: measured, picked, applied by the
+      // window from best(), the player's own back at the end.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::QuickSleep});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 3 && runs[1].option == O::QuickSleep && runs[1].setup.quickSleep,
+               "quick sleep measured on: " + std::to_string(runs.size()));
+      MP_CHECK(runs[1].voices > runs[0].voices && c.best() == &runs[1], "quick sleep measured best");
+      MP_CHECK(!rig.now.quickSleep, "the player's quick sleep back off");
+      MP_CHECK(mp::describeSetup(runs[1].setup).find("quick sleep on") != std::string::npos,
+               "the report names quick sleep: " + mp::describeSetup(runs[1].setup));
     }
     {
       // A computer that keeps up with every key: the top, no late block.
@@ -119,7 +143,8 @@ public:
       runToEnd(c, rig, t);
       MP_CHECK(c.runs().size() == 1 && c.runs()[0].reachedTop && !c.runs()[0].late,
                "every key held in time: the top reached");
-      MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120, "all 12 keys, 120 voices");
+      MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120 && !c.runs()[0].atLimit, "all 12 keys, 120 voices");
+      MP_CHECK(c.runs()[0].speed == 0.0 && c.runs()[0].heat.empty(), "a rig that measures no speed or heat reports none");
     }
     {
       // The voice limit reached first.
@@ -129,7 +154,8 @@ public:
       int64_t t = 0;
       c.start(t, {});
       runToEnd(c, rig, t);
-      MP_CHECK(c.runs()[0].reachedTop && c.runs()[0].voices == 100, "stopped at the player's voice limit");
+      MP_CHECK(c.runs()[0].reachedTop && c.runs()[0].atLimit && c.runs()[0].voices == 100,
+               "stopped at the player's voice limit");
     }
     {
       // Cancelled half-way.
@@ -148,6 +174,65 @@ public:
       MP_CHECK(rig.restored && rig.held == 0 && rig.now == rig.player, "cancelled: keys up, settings back");
     }
     {
+      // Stopped after real-time threads were measured: the best so far is
+      // there to keep, as the first-start check keeps it.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime, O::Faster, O::EveryProcessor});
+      for (int i = 0; i < 100000 && c.running() && c.runs().size() < 2; ++i) {
+        t += 20;
+        rig.block();
+        c.tick(t);
+      }
+      c.cancel();
+      MP_CHECK(c.cancelled() && c.runs().size() == 2, "stopped after two runs");
+      MP_CHECK(c.best() != nullptr && c.best()->option == O::Realtime && c.best()->setup.realtime,
+               "the best so far: real-time threads");
+    }
+    {
+      // Both ways of sharing help: the combination takes the better one.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::FixedShares, O::Chunks32, O::Prefetch});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 5, "your settings, three options, again; no combination of one: " + std::to_string(runs.size()));
+      MP_CHECK(runs[1].setup.sharing == 1 && runs[2].setup.sharing == 2 && runs[3].setup.prefetch > 0,
+               "fixed shares, chunks of 32, prefetch, each alone");
+      MP_CHECK(runs[3].voices < runs[0].voices, "prefetch holds fewer here: " + std::to_string(runs[3].voices));
+      MP_CHECK(c.best() == &runs[2], "the best: chunks of 32, " + std::to_string(runs[2].voices) + " voices");
+      MP_CHECK(describeSetup(runs[2].setup).find("chunks of 32") != std::string::npos, "described: " + describeSetup(runs[2].setup));
+    }
+    {
+      // Later runs start at half the first run's chord; one that cannot hold
+      // even that starts over from one key, and still measures what it holds.
+      ModelRig rig;
+      rig.prefetchCost = 160;  // 40 voices: below the 80 of the starting chord
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Prefetch});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() >= 2 && runs[1].option == O::Prefetch, "your settings, then prefetch");
+      if (runs.size() >= 2) {
+        MP_CHECK(runs[0].keys >= 16, "the first run grows to the computer's chord: " + std::to_string(runs[0].keys));
+        MP_CHECK(runs[1].voices > 0 && runs[1].voices <= 40,
+                 "a slow run starts over from one key and measures what it holds: " + std::to_string(runs[1].voices));
+      }
+    }
+    {
+      // Time left: a guess before the first run ends, then measured lengths.
+      const auto left = [](std::vector<int64_t> done, int64_t now, int after) {
+        return PerformanceCheck::estimateLeftMs(done, now, after);
+      };
+      MP_CHECK(left({}, 0, 7) == 25000 + 7 * 15000, "a first guess before any run ends");
+      MP_CHECK(left({40000}, 5000, 6) == 24000 - 5000 + 6 * 24000, "later runs at 60% of the first");
+      MP_CHECK(left({40000, 10000, 20000}, 3000, 2) == 15000 - 3000 + 2 * 15000, "later runs at their measured mean");
+      MP_CHECK(left({40000}, 90000, 0) == 1000, "an overdue run still has a second to go");
+    }
+    {
       // Destroyed while running, as when the window closes.
       ModelRig rig;
       {
@@ -163,6 +248,24 @@ public:
   }
 };
 static PerformanceCheckTest g_performanceCheck;
+
+}  // namespace
+
+namespace {
+
+// The processor's speed reads the same order of figure twice in a row.
+class ProcessorSpeedTest final : public mp::test::Test {
+public:
+  ProcessorSpeedTest() : Test("unit.engine.processor-speed", mp::test::Category::Functional) {}
+  void run() override {
+    const double a = mp::processorSpeed();
+    const double b = mp::processorSpeed();
+    MP_CHECK(a > 0.0 && b > 0.0, "a speed measured: " + std::to_string(a) + ", " + std::to_string(b));
+    MP_CHECK(a < 4.0 * b && b < 4.0 * a, "two readings agree within a factor of four");
+  }
+};
+
+ProcessorSpeedTest g_processorSpeed;
 
 }  // namespace
 

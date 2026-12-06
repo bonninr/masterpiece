@@ -4,7 +4,7 @@
 // again and again so the release tails pile up, the chord growing until a
 // block comes late; then the same with each option turned the other way:
 // the faster engine, real-time render threads, every logical processor,
-// bypass of all effects. The most voices each setup sounded with every block
+// bypass of all effects, quick sleep of the render threads. The most voices each setup sounded with every block
 // in time, the best combination of the options that helped, and the
 // player's own settings back at the end.
 //
@@ -25,9 +25,13 @@ struct PerfSetup {
   bool realtime = false;       // real-time render threads
   bool everyProcessor = true;  // render on every logical processor
   bool bypassEffects = false;  // bypass all effects (wind, tremulant, swell, voicing)
+  bool quickSleep = false;     // render threads sleep at once on an atomic wait
+  int sharing = 0;             // 0 chunks of 16, 1 fixed shares, 2 chunks of 32
+  int prefetch = 0;            // software prefetch, voices ahead; 0 off
   bool operator==(const PerfSetup& o) const {
     return faster == o.faster && realtime == o.realtime && everyProcessor == o.everyProcessor &&
-           bypassEffects == o.bypassEffects;
+           bypassEffects == o.bypassEffects && quickSleep == o.quickSleep && sharing == o.sharing &&
+           prefetch == o.prefetch;
   }
   bool operator!=(const PerfSetup& o) const { return !(*this == o); }
 };
@@ -35,6 +39,11 @@ struct PerfSetup {
 // "Faster engine on, real-time threads off, ...": the setup in words, for
 // the report.
 std::string describeSetup(const PerfSetup& s);
+
+// A fixed piece of arithmetic timed several times, the fastest kept:
+// operations a microsecond on the core the caller runs on. Two readings
+// compare the processor's speed at two moments (clock, heat, power).
+double processorSpeed();
 
 class PerformanceCheck {
 public:
@@ -57,9 +66,21 @@ public:
     virtual int voiceLimit() const = 0;
     // The player's settings and registration back, every key up.
     virtual void restore() = 0;
+    // The processor's speed now (processorSpeed()), 0 when unknown: a run on
+    // a processor slowed by heat reads lower than the first.
+    virtual double speed() { return 0.0; }
+    // What the system says of the processor's heat ("71 °C", "serious"),
+    // empty when it says nothing.
+    virtual std::string heat() { return {}; }
   };
 
-  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, Best };
+  // Again: the player's settings measured once more at the end, against
+  // the first run: a gap between the two is the computer slowing down.
+  // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
+  // turns prefetch on (kPrefetchVoices ahead) or off.
+  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
+                      Prefetch, Best, Again };
+  static constexpr int kPrefetchVoices = 4;
   static const char* optionName(Option o);
 
   // One setup measured.
@@ -70,6 +91,9 @@ public:
     int keys = 0;         // the largest chord held with every block in time
     bool late = false;    // stopped by a late block
     bool reachedTop = false;  // every key, or the voice limit, with no late block
+    bool atLimit = false;     // stopped by the player's voice limit
+    double speed = 0.0;       // processorSpeed() as the run began, 0 unknown
+    std::string heat;         // Rig::heat() as the run began
   };
 
   struct Timing {
@@ -102,6 +126,11 @@ public:
   const PerfSetup& playerSetup() const { return player_; }
   // How far: the run in hand and how many there will be.
   int runIndex() const { return static_cast<int>(runs_.size()); }
+  // The time left, in ms: the run under way to its expected length, then
+  // `runsAfter` more. The first run grows its chord from one key and takes
+  // longest; the later ones start at half its chord. `finishedMs`: how long
+  // each finished run took, in order.
+  static int64_t estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter);
   int runCount() const { return static_cast<int>(runs_.size() + plan_.size()) + (phase_ == Phase::Settle || phase_ == Phase::Level ? 1 : 0); }
   int chordNow() const { return keys_; }
 
@@ -123,6 +152,7 @@ private:
   PerfSetup player_;
   std::vector<Option> plan_;  // the options still to measure
   bool bestPlanned_ = false;
+  bool againPlanned_ = false;
   PerfSetup combined_;        // the options that helped, together
   std::vector<Run> runs_;
   Run run_;
@@ -131,6 +161,11 @@ private:
   int64_t strikeMs_ = 0;
   int64_t lateAt_ = 0;
   int keys_ = 0;
+  // Where a run's chord starts: one key for the first run, then half the
+  // first run's chord, which spares each later run the small chords every
+  // computer holds. A run late on its first chord starts over from one key.
+  int startKeys_ = 1;
+  bool fromOne_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
 };

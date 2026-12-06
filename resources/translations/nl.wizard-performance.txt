@@ -1,0 +1,8 @@
+"Once the first organ loads, Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Also in Settings > Diagnostics." = "Zodra het eerste orgel geladen is, meet Masterpiece deze computer op een gegenereerd orgel, geluidloos, een à twee minuten, en houdt de instellingen met de meeste stemmen. Ook in Instellingen > Diagnose."
+"Preparing the performance check..." = "Prestatietest wordt voorbereid..."
+"Measuring %1 of %2: %3 voices" = "Meting %1 van %2: %3 stemmen"
+"Performance check stopped." = "Prestatietest gestopt."
+"Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Your organ stays as it is." = "Masterpiece meet deze computer op een gegenereerd orgel, geluidloos, een à twee minuten, en houdt de instellingen met de meeste stemmen. Uw orgel blijft zoals het is."
+"Silent performance check" = "Geluidloze prestatietest"
+"Measures this computer on a generated organ, with no sound, and keeps the settings that give the most voices. Your organ stays as it is." = "Meet deze computer op een gegenereerd orgel, zonder geluid, en houdt de instellingen met de meeste stemmen. Uw orgel blijft zoals het is."
+"About %1 left" = "Nog ongeveer %1"
