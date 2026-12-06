@@ -170,8 +170,14 @@ private:
   std::vector<std::thread> threads_;
 };
 
+// The block, in frames: 256 unless MP_PAR_FRAMES says otherwise.
+int blockFrames() {
+  static const int frames = listFromEnv("MP_PAR_FRAMES", {256}).front();
+  return frames;
+}
+
 Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses, int blocks) {
-  constexpr int kBlock = 256;
+  const int kBlock = blockFrames();
   constexpr double kRate = 48000.0;
   const double period = kBlock / kRate;
 
@@ -253,18 +259,33 @@ public:
     const std::vector<Wake> wakes = {
         {"woken at hand-out", false, 0}, {"alerted early", true, 0}, {"up 500 us ahead", false, 500},
         {"alerted + up ahead", true, 500}};
+    // The sweep (MP_PAR_SWEEP): every combination of the lists below, which
+    // MP_PAR_CHUNKS (0 = fixed shares) and MP_PAR_SPINS (worker,barrier
+    // pairs: "0,0,40,150") can set.
+    const bool sweep = std::getenv("MP_PAR_SWEEP") != nullptr;
+    const auto chunks = listFromEnv("MP_PAR_CHUNKS", sweep ? std::vector<int>{0, 4, 8, 16, 32, 64}
+                                                           : std::vector<int>{0, 4, 16, 64});
+    const auto spinList = listFromEnv("MP_PAR_SPINS", sweep ? std::vector<int>{0, 0, 10, 50, 40, 150, 100, 300,
+                                                                               200, 500, 500, 1000}
+                                                            : std::vector<int>{0, 0, 40, 150, 200, 500});
+    std::vector<std::pair<int, int>> spins;
+    for (size_t i = 0; i + 1 < spinList.size(); i += 2) spins.emplace_back(spinList[i], spinList[i + 1]);
+    // The engine's own defaults, so "(today)" follows them.
+    const mp::VoiceEngine::ParallelTuning def;
+    const int defChunk = def.dynamic ? def.chunk : 0;
     std::vector<Option> options;
-    for (const int chunk : {0, 4, 16, 64})
-      for (const auto& spin : std::vector<std::pair<int, int>>{{0, 0}, {40, 150}, {200, 500}})
+    for (const int chunk : chunks)
+      for (const auto& spin : spins)
         for (const bool atomicWait : {false, true})
           for (const auto& wake : wakes)
             for (const bool rt : {false, true}) {
-              const bool today = chunk == 0 && spin.first == 40 && !atomicWait && !wake.early &&
-                                 wake.prewake == 0 && !rt;
+              const bool today = chunk == defChunk && spin.first == def.workerSpinUs &&
+                                 spin.second == def.barrierSpinUs && atomicWait == def.atomicWait &&
+                                 wake.early == def.earlyWake && wake.prewake == def.prewakeUs && !rt;
               const bool plain = spin.first == 40 && !atomicWait && !wake.early && wake.prewake == 0 && !rt;
               // Chunks of 4 and 64 against the default of everything else,
               // unless asked for in full.
-              if (!full && (chunk == 4 || chunk == 64) && !plain) continue;
+              if (!full && !sweep && (chunk == 4 || chunk == 64) && !plain) continue;
               if (quick && !(today || (chunk == 16 && plain))) continue;
               Option o;
               o.tuning.dynamic = chunk > 0;
@@ -283,9 +304,11 @@ public:
             }
 
     Bank bank;
-    std::printf("        %d logical processors; block 256 at 48 kHz (%.0f us), paced; times as %% of the block\n", hw,
-                256.0 / 48000.0 * 1e6);
-    for (const int busy : {0, hw / 2}) {
+    std::printf("        %d logical processors; block %d at 48 kHz (%.0f us), paced; times as %% of the block\n", hw,
+                blockFrames(), blockFrames() / 48000.0 * 1e6);
+    // MP_PAR_LOAD: 0 a quiet machine, 1 half its threads busy beside.
+    for (const int loaded : listFromEnv("MP_PAR_LOAD", {0, 1})) {
+      const int busy = loaded ? hw / 2 : 0;
       std::unique_ptr<Busy> load;
       if (busy > 0) load = std::make_unique<Busy>(busy);
       for (const int buses : busCounts)

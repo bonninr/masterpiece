@@ -1,0 +1,140 @@
+name: perf-os
+
+# Every way of sharing a block's voices among the render threads, measured on
+# each system on GitHub's own runners. Windows and Linux run on the same class
+# of machine, so the legs compare the systems; Windows built with clang-cl
+# beside MSVC compares the compilers. Each leg builds the test suite once;
+# the sweep is shared out among jobs by block size, load and bus count.
+# Run by a push to a perf/os-* branch or by hand; nothing is published.
+on:
+  push:
+    branches: ['perf/os-**']
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: build ${{ matrix.leg }}
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: perf-os-${{ matrix.leg }}
+          max-size: 1000M
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          bash cmake/ci-apt-mirror.sh
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype6-dev \
+            libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev \
+            libjack-jackd2-dev python3-yaml fonts-dejavu-core
+
+      - name: Dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # Release with link-time optimisation, as players get it, without the
+      # profile: the same build on every leg.
+      - name: Build the test suite
+        shell: bash
+        run: |
+          preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || 'ci-windows' }}
+          extra=""
+          [ "${{ matrix.leg }}" = windows-clang-cl ] && extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"
+          cmake --preset $preset -DMP_BUILD_PLUGIN=OFF -DMP_ENABLE_LTO=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $extra
+          cmake --build --preset $preset --target mp_tests
+          mkdir -p suite
+          cp "$(find build/$preset/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)" suite/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: suite-${{ matrix.leg }}
+          path: suite
+          retention-days: 3
+
+  sweep:
+    name: ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} ${{ matrix.buses }}bus
+    needs: build
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+        frames: [64, 128, 256, 480, 1024]
+        load: [0, 1]
+        buses: [1, 8]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-${{ matrix.leg }}
+          path: suite
+
+      - name: Machine
+        shell: bash
+        run: |
+          case "${{ runner.os }}" in
+            Linux)   lscpu | grep -E "Model name|^CPU\(s\)|Thread" ;;
+            Windows) powershell -c "(Get-CimInstance Win32_Processor).Name; (Get-CimInstance Win32_Processor).NumberOfLogicalProcessors" ;;
+          esac
+
+      # Every combination: 6 chunk sizes, 6 spin pairs, lock or atomic waits,
+      # 4 ways of waking, real-time or not, at 2 to 4 threads.
+      - name: Sweep
+        shell: bash
+        env:
+          MP_PAR_SWEEP: "1"
+          MP_PAR_FRAMES: ${{ matrix.frames }}
+          MP_PAR_LOAD: ${{ matrix.load }}
+          MP_PAR_BUSES: ${{ matrix.buses }}
+          MP_PAR_VOICES: "500,1000,2000,3000"
+          MP_PAR_THREADS: "2,3,4"
+          MP_PAR_BLOCKS: "100"
+        run: |
+          chmod +x suite/mp_tests 2>/dev/null || true
+          T=$(ls suite/mp_tests* | head -1)
+          mkdir -p out
+          "$T" --only perf.voice.parallel-options | tee "out/${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}-${{ matrix.buses }}.txt"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sweep-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}-${{ matrix.buses }}
+          path: out
+          retention-days: 30
+
+  summary:
+    needs: sweep
+    if: always()
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sweep-*
+          path: all
+          merge-multiple: true
+      - name: Best options per system
+        run: python3 .github/perf-os-summary.py all/*.txt | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-os-summary
+          path: |
+            summary.md
+            all
+          retention-days: 90
