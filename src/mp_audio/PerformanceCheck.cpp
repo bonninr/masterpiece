@@ -85,12 +85,28 @@ PerformanceCheck::~PerformanceCheck() { cancel(); }
 
 int PerformanceCheck::nextChord(int keys, int top) { return std::min(top, keys + std::max(1, keys / 3)); }
 
+int64_t PerformanceCheck::estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter) {
+  constexpr int64_t kFirstGuess = 25000, kLaterShare = 60;  // percent of the first run
+  const int64_t first = finishedMs.empty() ? kFirstGuess : finishedMs.front();
+  int64_t later = first * kLaterShare / 100;
+  if (finishedMs.size() >= 2) {
+    int64_t sum = 0;
+    for (size_t i = 1; i < finishedMs.size(); ++i) sum += finishedMs[i];
+    later = sum / static_cast<int64_t>(finishedMs.size() - 1);
+  }
+  const int64_t current = finishedMs.empty() ? first : later;
+  // A run past its expected length has a second or so to go, not less.
+  const int64_t thisRun = std::max<int64_t>(1000, current - currentMs);
+  return thisRun + std::max(0, runsAfter) * later;
+}
+
 void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available) {
   if (running()) return;
   runs_.clear();
   cancelled_ = false;
   bestPlanned_ = false;
   againPlanned_ = false;
+  startKeys_ = 1;
   plan_.clear();
   plan_.push_back(Option::None);
   for (const Option o : available)
@@ -109,6 +125,7 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   run_.option = o;
   run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   keys_ = 0;
+  fromOne_ = false;
   rig_.hold(0);
   rig_.apply(run_.setup);
   phase_ = Phase::Settle;
@@ -134,7 +151,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     phase_ = Phase::Level;
     phaseMs_ = nowMs;
     lateAt_ = rig_.lateBlocks();
-    keys_ = std::min(1, rig_.keyCount());
+    keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
     levelVoices_ = 0;
     if (keys_ == 0) {
       endRun(nowMs);
@@ -149,6 +166,13 @@ bool PerformanceCheck::tick(int64_t nowMs) {
   if (rig_.lateBlocks() > lateAt_) {
     // Late: everything up at once, before the next block is late too.
     rig_.hold(0);
+    if (run_.keys == 0 && keys_ > 1 && !fromOne_) {
+      // Late on the first chord, a large one: the run again from one key.
+      fromOne_ = true;
+      phase_ = Phase::Settle;
+      phaseMs_ = nowMs;
+      return true;
+    }
     run_.late = true;
     endRun(nowMs);
     return running();
@@ -186,6 +210,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
 
 void PerformanceCheck::endRun(int64_t nowMs) {
   runs_.push_back(run_);
+  if (runs_.size() == 1) startKeys_ = std::max(1, run_.keys / 2);
   if (plan_.empty() && !bestPlanned_) {
     // The options that helped, together.
     bestPlanned_ = true;

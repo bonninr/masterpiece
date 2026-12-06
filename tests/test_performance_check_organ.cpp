@@ -104,6 +104,29 @@ public:
 };
 static PerformanceCheckOrganTest g_performanceCheckOrgan;
 
+// The silent check renders its own engine at the player's rate and block.
+// Read back as 0, its pacer rendered empty blocks and the generated organ
+// sounded no voice: every run measured nothing.
+class BenchCheckRateTest final : public mp::test::Test {
+public:
+  BenchCheckRateTest() : Test("functional.diagnostics.bench-check-rate", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    mp::MasterpieceProcessor player;
+    player.setRateAndBufferSizeDetails(44100.0, 128);
+    player.prepareToPlay(44100.0, 128);
+    mp::ui::BenchCheck check(player);
+    check.start();
+    const auto* bench = check.bench();
+    MP_CHECK(bench != nullptr && bench->getSampleRate() == 44100.0 && bench->getBlockSize() == 128,
+             "the bench engine runs at the player's rate and block: " +
+                 std::to_string(bench != nullptr ? bench->getSampleRate() : 0.0) + ", " +
+                 std::to_string(bench != nullptr ? bench->getBlockSize() : 0));
+    check.stop();
+  }
+};
+static BenchCheckRateTest g_benchCheckRate;
+
 // A Hauptwerk definition that lists each key in the KeyboardKey table and
 // states no key count for its manual, as Friesach, Alessandria, Washington
 // and Bückeburg do: the check found no key to play on them.

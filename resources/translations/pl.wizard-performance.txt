@@ -5,3 +5,4 @@
 "Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Your organ stays as it is." = "Masterpiece mierzy ten komputer na wygenerowanych organach, bezgłośnie, przez minutę lub dwie, i zachowuje ustawienia dające najwięcej głosów. Twoje organy pozostają bez zmian."
 "Silent performance check" = "Bezgłośny test wydajności"
 "Measures this computer on a generated organ, with no sound, and keeps the settings that give the most voices. Your organ stays as it is." = "Mierzy ten komputer na wygenerowanych organach, bez dźwięku, i zachowuje ustawienia dające najwięcej głosów. Twoje organy pozostają bez zmian."
+"About %1 left" = "Pozostało około %1"

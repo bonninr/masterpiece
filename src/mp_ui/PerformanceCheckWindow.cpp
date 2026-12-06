@@ -529,6 +529,10 @@ void BenchCheck::start() {
   const double rate = player_.getSampleRate() > 0.0 ? player_.getSampleRate() : 48000.0;
   const int block = player_.getBlockSize() > 0 ? player_.getBlockSize() : 256;
   bench_ = std::make_unique<MasterpieceProcessor>();
+  // The rate and block the pacer renders at: a device sets them on the
+  // player, and nothing does on this engine. Read back as 0, the pacer
+  // rendered empty blocks and the bench organ never sounded.
+  bench_->setRateAndBufferSizeDetails(rate, block);
   bench_->prepareToPlay(rate, block);
   say(TRANS("Preparing the performance check..."));
   auto alive = alive_;
@@ -555,14 +559,29 @@ void BenchCheck::prepared(const juce::File& organ, const juce::String& error) {
   pacer_->startThread(juce::Thread::Priority::highest);
   rig_ = std::make_unique<ProcessorPerfRig>(*bench_);
   check_ = std::make_unique<PerformanceCheck>(*rig_);
-  check_->start(nowMs(), ProcessorPerfRig::available(true));
+  measureStartMs_ = runStartMs_ = nowMs();
+  runMs_.clear();
+  check_->start(measureStartMs_, ProcessorPerfRig::available(true));
   phase_ = Phase::Measuring;
   startTimer(20);
+}
+
+void BenchCheck::estimate(int64_t now) {
+  while (static_cast<int>(runMs_.size()) < check_->runIndex()) {
+    runMs_.push_back(now - runStartMs_);
+    runStartMs_ = now;
+  }
+  const int after = std::max(0, check_->runCount() - check_->runIndex() - 1);
+  const int64_t left = PerformanceCheck::estimateLeftMs(runMs_, now - runStartMs_, after);
+  const int64_t done = now - measureStartMs_;
+  progress_ = static_cast<double>(done) / static_cast<double>(done + left);
+  secondsLeft_ = static_cast<int>((left + 999) / 1000);
 }
 
 void BenchCheck::timerCallback() {
   if (check_ == nullptr) return;
   if (check_->tick(nowMs())) {
+    estimate(nowMs());
     say(TRANS("Measuring %1 of %2: %3 voices")
             .replace("%1", juce::String(check_->runIndex() + 1))
             .replace("%2", juce::String(check_->runCount()))
@@ -605,6 +624,8 @@ void BenchCheck::finish() {
     if (settings.existsAsFile()) settings.deleteFile();
   }
   phase_ = Phase::Done;
+  progress_ = 1.0;
+  secondsLeft_ = -1;
   say(status);
   if (onDone) onDone();
 }
@@ -628,9 +649,25 @@ public:
       else if (auto* w = findParentComponentOfClass<juce::DocumentWindow>()) w->closeButtonPressed();
     };
     addAndMakeVisible(stop);
-    check.onStatus = [this](const juce::String& s) { status.setText(s, juce::dontSendNotification); };
-    check.onDone = [this] { stop.setButtonText(TRANS("Close")); };
-    setSize(460, 150);
+    addAndMakeVisible(bar);
+    left.setColour(juce::Label::textColourId, kDim);
+    left.setJustificationType(juce::Justification::centredRight);
+    addAndMakeVisible(left);
+    check.onStatus = [this](const juce::String& s) {
+      status.setText(s, juce::dontSendNotification);
+      shown = check.progress();
+      const int s2 = check.secondsLeft();
+      left.setText(s2 < 0 ? juce::String()
+                          : TRANS("About %1 left").replace("%1", juce::String(s2 / 60) + ":" +
+                                                                      juce::String(s2 % 60).paddedLeft('0', 2)),
+                   juce::dontSendNotification);
+    };
+    check.onDone = [this] {
+      shown = 1.0;
+      left.setText({}, juce::dontSendNotification);
+      stop.setButtonText(TRANS("Close"));
+    };
+    setSize(460, 180);
   }
   void paint(juce::Graphics& g) override { g.fillAll(kBackground); }
   void resized() override {
@@ -638,11 +675,17 @@ public:
     intro.setBounds(r.removeFromTop(56));
     r.removeFromTop(6);
     status.setBounds(r.removeFromTop(24));
-    r.removeFromTop(6);
+    r.removeFromTop(4);
+    auto row = r.removeFromTop(20);
+    left.setBounds(row.removeFromRight(130));
+    bar.setBounds(row.withTrimmedRight(8));
+    r.removeFromTop(8);
     stop.setBounds(r.removeFromTop(28).removeFromLeft(100));
   }
   BenchCheck check;
-  juce::Label intro, status;
+  double shown = 0.0;  // the bar reads it on its own timer
+  juce::Label intro, status, left;
+  juce::ProgressBar bar{shown};
   juce::TextButton stop;
 };
 

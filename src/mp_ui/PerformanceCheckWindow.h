@@ -108,9 +108,14 @@ public:
   std::function<void()> onDone;
   const PerformanceCheck* check() const { return check_.get(); }
   MasterpieceProcessor* bench() const { return bench_.get(); }
+  // How far it is, 0 to 1, and the seconds left; -1 while it prepares or
+  // once it is done.
+  double progress() const { return progress_; }
+  int secondsLeft() const { return secondsLeft_; }
 
 private:
   enum class Phase { Idle, Preparing, Measuring, Done };
+  void estimate(int64_t nowMs);
   void timerCallback() override;
   void prepared(const juce::File& organ, const juce::String& error);
   void finish();
@@ -124,6 +129,10 @@ private:
   std::unique_ptr<juce::Thread> preparer_, pacer_;
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::atomic<bool> cancelled_{false};
+  std::vector<int64_t> runMs_;
+  int64_t measureStartMs_ = 0, runStartMs_ = 0;
+  double progress_ = 0.0;
+  int secondsLeft_ = -1;
 };
 
 // A small window for the first-start check: what it does, and Stop.

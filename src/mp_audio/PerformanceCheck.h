@@ -126,6 +126,11 @@ public:
   const PerfSetup& playerSetup() const { return player_; }
   // How far: the run in hand and how many there will be.
   int runIndex() const { return static_cast<int>(runs_.size()); }
+  // The time left, in ms: the run under way to its expected length, then
+  // `runsAfter` more. The first run grows its chord from one key and takes
+  // longest; the later ones start at half its chord. `finishedMs`: how long
+  // each finished run took, in order.
+  static int64_t estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter);
   int runCount() const { return static_cast<int>(runs_.size() + plan_.size()) + (phase_ == Phase::Settle || phase_ == Phase::Level ? 1 : 0); }
   int chordNow() const { return keys_; }
 
@@ -156,6 +161,11 @@ private:
   int64_t strikeMs_ = 0;
   int64_t lateAt_ = 0;
   int keys_ = 0;
+  // Where a run's chord starts: one key for the first run, then half the
+  // first run's chord, which spares each later run the small chords every
+  // computer holds. A run late on its first chord starts over from one key.
+  int startKeys_ = 1;
+  bool fromOne_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
 };

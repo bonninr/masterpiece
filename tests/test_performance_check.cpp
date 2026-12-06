@@ -19,6 +19,7 @@ using mp::PerfSetup;
 
 // A computer that keeps up with `capacity` voices; each key sounds 10.
 struct ModelRig final : PerformanceCheck::Rig {
+  int prefetchCost = 60;
   PerfSetup player{true, false, true, false};
   PerfSetup now = player;
   bool saved = false, full = false, restored = false;
@@ -36,7 +37,7 @@ struct ModelRig final : PerformanceCheck::Rig {
     if (now.quickSleep) c += 60;     // helps
     if (now.sharing == 1) c += 30;   // helps
     if (now.sharing == 2) c += 100;  // helps more
-    if (now.prefetch > 0) c -= 60;   // hurts
+    if (now.prefetch > 0) c -= prefetchCost;  // hurts
     return c;
   }
   PerfSetup save() override {
@@ -203,6 +204,33 @@ public:
       MP_CHECK(runs[3].voices < runs[0].voices, "prefetch holds fewer here: " + std::to_string(runs[3].voices));
       MP_CHECK(c.best() == &runs[2], "the best: chunks of 32, " + std::to_string(runs[2].voices) + " voices");
       MP_CHECK(describeSetup(runs[2].setup).find("chunks of 32") != std::string::npos, "described: " + describeSetup(runs[2].setup));
+    }
+    {
+      // Later runs start at half the first run's chord; one that cannot hold
+      // even that starts over from one key, and still measures what it holds.
+      ModelRig rig;
+      rig.prefetchCost = 160;  // 40 voices: below the 80 of the starting chord
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Prefetch});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() >= 2 && runs[1].option == O::Prefetch, "your settings, then prefetch");
+      if (runs.size() >= 2) {
+        MP_CHECK(runs[0].keys >= 16, "the first run grows to the computer's chord: " + std::to_string(runs[0].keys));
+        MP_CHECK(runs[1].voices > 0 && runs[1].voices <= 40,
+                 "a slow run starts over from one key and measures what it holds: " + std::to_string(runs[1].voices));
+      }
+    }
+    {
+      // Time left: a guess before the first run ends, then measured lengths.
+      const auto left = [](std::vector<int64_t> done, int64_t now, int after) {
+        return PerformanceCheck::estimateLeftMs(done, now, after);
+      };
+      MP_CHECK(left({}, 0, 7) == 25000 + 7 * 15000, "a first guess before any run ends");
+      MP_CHECK(left({40000}, 5000, 6) == 24000 - 5000 + 6 * 24000, "later runs at 60% of the first");
+      MP_CHECK(left({40000, 10000, 20000}, 3000, 2) == 15000 - 3000 + 2 * 15000, "later runs at their measured mean");
+      MP_CHECK(left({40000}, 90000, 0) == 1000, "an overdue run still has a second to go");
     }
     {
       // Destroyed while running, as when the window closes.
