@@ -26,9 +26,12 @@ struct PerfSetup {
   bool everyProcessor = true;  // render on every logical processor
   bool bypassEffects = false;  // bypass all effects (wind, tremulant, swell, voicing)
   bool quickSleep = false;     // render threads sleep at once on an atomic wait
+  int sharing = 0;             // 0 chunks of 16, 1 fixed shares, 2 chunks of 32
+  int prefetch = 0;            // software prefetch, voices ahead; 0 off
   bool operator==(const PerfSetup& o) const {
     return faster == o.faster && realtime == o.realtime && everyProcessor == o.everyProcessor &&
-           bypassEffects == o.bypassEffects && quickSleep == o.quickSleep;
+           bypassEffects == o.bypassEffects && quickSleep == o.quickSleep && sharing == o.sharing &&
+           prefetch == o.prefetch;
   }
   bool operator!=(const PerfSetup& o) const { return !(*this == o); }
 };
@@ -73,7 +76,11 @@ public:
 
   // Again: the player's settings measured once more at the end, against
   // the first run: a gap between the two is the computer slowing down.
-  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, Best, Again };
+  // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
+  // turns prefetch on (kPrefetchVoices ahead) or off.
+  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
+                      Prefetch, Best, Again };
+  static constexpr int kPrefetchVoices = 4;
   static const char* optionName(Option o);
 
   // One setup measured.

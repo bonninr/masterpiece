@@ -18,6 +18,8 @@ std::string describeSetup(const PerfSetup& s) {
   add("every processor", s.everyProcessor);
   add("bypass all effects", s.bypassEffects);
   add("quick sleep", s.quickSleep);
+  out += s.sharing == 1 ? ", fixed shares" : s.sharing == 2 ? ", chunks of 32" : ", chunks of 16";
+  add("prefetch", s.prefetch > 0);
   return out;
 }
 
@@ -49,6 +51,9 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::EveryProcessor: return "Every logical processor";
     case Option::BypassEffects: return "Bypass all effects";
     case Option::QuickSleep: return "Quick sleep";
+    case Option::FixedShares: return "Fixed shares";
+    case Option::Chunks32: return "Chunks of 32";
+    case Option::Prefetch: return "Prefetch";
     case Option::Best: return "Best combination";
     case Option::Again: return "Your settings again";
   }
@@ -64,6 +69,9 @@ PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
   if (o == O::EveryProcessor) s.everyProcessor = !s.everyProcessor;
   if (o == O::BypassEffects) s.bypassEffects = !s.bypassEffects;
   if (o == O::QuickSleep) s.quickSleep = !s.quickSleep;
+  if (o == O::FixedShares) s.sharing = s.sharing == 1 ? 0 : 1;
+  if (o == O::Chunks32) s.sharing = s.sharing == 2 ? 0 : 2;
+  if (o == O::Prefetch) s.prefetch = s.prefetch > 0 ? 0 : PerformanceCheck::kPrefetchVoices;
   return s;
 }
 
@@ -184,11 +192,18 @@ void PerformanceCheck::endRun(int64_t nowMs) {
     const int base = runs_.front().voices;
     int helped = 0;
     PerfSetup s = player_;
+    // The two ways of sharing exclude each other: the one that helped more.
+    const Run* sharing = nullptr;
     for (const auto& r : runs_)
-      if (r.option != Option::None && better(r.voices, base)) {
-        s = flipped(s, r.option);
-        ++helped;
-      }
+      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && better(r.voices, base) &&
+          (sharing == nullptr || r.voices > sharing->voices))
+        sharing = &r;
+    for (const auto& r : runs_) {
+      if (r.option == Option::None || !better(r.voices, base)) continue;
+      if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && &r != sharing) continue;
+      s = flipped(s, r.option);
+      ++helped;
+    }
     combined_ = s;
     if (helped >= 2) plan_.push_back(Option::Best);
   }

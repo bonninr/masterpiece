@@ -6,6 +6,7 @@
 
 #ifdef MP_TEST_HAS_AUDIO
 
+#include "../src/mp_core/TestSound.h"
 #include "../src/mp_ui/PerformanceCheckWindow.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -102,6 +103,126 @@ public:
   }
 };
 static PerformanceCheckOrganTest g_performanceCheckOrgan;
+
+// A Hauptwerk definition that lists each key in the KeyboardKey table and
+// states no key count for its manual, as Friesach, Alessandria, Washington
+// and Bückeburg do: the check found no key to play on them.
+class PerformanceCheckListedKeysTest final : public mp::test::Test {
+public:
+  PerformanceCheckListedKeysTest()
+      : Test("functional.diagnostics.performance-check-listed-keys", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-performance-check-keys");
+    root.deleteRecursively();
+    const auto defs = root.getChildFile("OrganDefinitions");
+    const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+    defs.createDirectory();
+    pkg.createDirectory();
+    juce::String text = juce::File(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml").loadFileAsString();
+    const int firstNote = 30;
+    MP_CHECK(text.contains("<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys>"), "the fixture generates its keys");
+    text = text.replace("      <KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys>\n", "")
+               .replace("      <KeyGen_MIDINoteNumberOfFirstKey>30</KeyGen_MIDINoteNumberOfFirstKey>\n", "")
+               .replace("<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys>", "")
+               .replace("<KeyGen_MIDINoteNumberOfFirstKey>30</KeyGen_MIDINoteNumberOfFirstKey>", "");
+    juce::String keys = "  <ObjectList ObjectType=\"KeyboardKey\">\n";
+    for (int i = 0; i < 61; ++i)
+      keys << "    <KeyboardKey><KeyboardID>701</KeyboardID><SwitchID>" << (5000 + i)
+           << "</SwitchID><NormalMIDINoteNumber>" << (firstNote + i) << "</NormalMIDINoteNumber></KeyboardKey>\n";
+    keys << "  </ObjectList>\n";
+    text = text.replace("  <ObjectList ObjectType=\"Division\">", keys + "  <ObjectList ObjectType=\"Division\">");
+    const juce::File odf = defs.getChildFile("listed-keys.Organ_Hauptwerk_xml");
+    MP_CHECK(odf.replaceWithText(text), "the definition written");
+    for (const char* name : {"001-C.wav", "001-C_Trem.wav"}) {
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::FileOutputStream> os(pkg.getChildFile(name).createOutputStream());
+      juce::StringPairArray meta;
+      meta.set("NumSampleLoops", "1");
+      meta.set("Loop0Start", "1000");
+      meta.set("Loop0End", "47000");
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, meta, 0));
+      juce::AudioBuffer<float> tone(1, 48000);
+      for (int i = 0; i < 48000; ++i)
+        tone.setSample(0, i, static_cast<float>(0.3 * std::sin(2.0 * 3.14159265 * 130.81 * i / 48000.0)));
+      w->writeFromAudioSampleBuffer(tone, 0, 48000);
+    }
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(odf);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+    const auto& kbs = proc.organModel().keyboards;
+    MP_CHECK(!kbs.empty() && kbs.begin()->second.numKeys == 0, "the manual states no key count");
+
+    mp::ui::ProcessorPerfRig rig(proc);
+    rig.save();
+    MP_CHECK(rig.keyCount() == 61, "the chord can reach the 61 listed keys: " + std::to_string(rig.keyCount()));
+    rig.fullOrgan();
+    juce::AudioBuffer<float> buf(2, 256);
+    const auto block = [&] {
+      buf.clear();
+      juce::MidiBuffer none;
+      proc.processBlock(buf, none);
+    };
+    // The fixture's one pipe is on note 36, at the bottom: every key held.
+    rig.hold(rig.keyCount());
+    int most = 0;
+    for (int i = 0; i < 40; ++i) {
+      block();
+      most = std::max(most, proc.soundingVoices());
+    }
+    MP_CHECK(most > 0, "the listed keys sound the organ: " + std::to_string(most) + " voices");
+    rig.restore();
+    proc.releaseResources();
+    settings.deleteFile();
+    root.deleteRecursively();
+  }
+};
+static PerformanceCheckListedKeysTest g_performanceCheckListedKeys;
+
+// The bench organ the first-start check plays (TestSound.h): written, kept
+// for the next check, loaded, and every key of both manuals sounds.
+class BenchOrganTest final : public mp::test::Test {
+public:
+  BenchOrganTest() : Test("functional.diagnostics.bench-organ", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-bench-organ");
+    root.deleteRecursively();
+    mp::BenchOrganOptions o;
+    o.stopsPerManual = 2;
+    const auto made = mp::writeBenchOrgan(root.getFullPathName().toStdString(), o);
+    MP_CHECK(made.ok && made.samples == 2 * 2 * 16, "written: " + made.error + ", " + std::to_string(made.samples) + " samples");
+    const auto again = mp::writeBenchOrgan(root.getFullPathName().toStdString(), o);
+    MP_CHECK(again.ok && again.samples == 0, "kept for the next check");
+    const juce::File odf(juce::String(made.organFile.string()));
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the bench organ loads");
+    MP_CHECK(proc.organModel().keyboards.size() == 2, "two manuals");
+    mp::ui::ProcessorPerfRig rig(proc);
+    rig.save();
+    MP_CHECK(rig.keyCount() == 120, "the chord reaches 120 keys: " + std::to_string(rig.keyCount()));
+    rig.fullOrgan();
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer none;
+    rig.hold(10);
+    int most = 0;
+    for (int i = 0; i < 40; ++i) {
+      buf.clear();
+      proc.processBlock(buf, none);
+      most = std::max(most, proc.soundingVoices());
+    }
+    MP_CHECK(most >= 10 * 2, "ten keys on two stops sound: " + std::to_string(most) + " voices");
+    rig.restore();
+    const auto settings = proc.settingsFileFor(odf);
+    proc.releaseResources();
+    settings.deleteFile();
+    root.deleteRecursively();
+  }
+};
+static BenchOrganTest g_benchOrgan;
 
 }  // namespace
 

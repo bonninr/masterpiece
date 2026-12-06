@@ -194,6 +194,12 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                                "MIDI setup before a sample set is installed. One manual, one stop and a swell "
                                "pedal, in a large stone room. Created and loaded on Finish."),
                          juce::dontSendNotification);
+  addChildComponent(checkPerfNote_);
+  style(checkPerfNote_, 13.0f, juce::Colours::grey);
+  checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
+                               "organ, silently, for one or two minutes, and keeps the settings that give the most "
+                               "voices. Also in Settings > Diagnostics."),
+                         juce::dontSendNotification);
 
   addAndMakeVisible(back_);
   back_.onClick = [this] { showStep(step_ - 1); };
@@ -242,6 +248,7 @@ void WizardPanel::showStep(int step) {
   organStatus_.setVisible(step_ == 3);
   testSound_.setVisible(step_ == 3);
   testSoundNote_.setVisible(step_ == 3);
+  checkPerfNote_.setVisible(step_ == 3);
 
   switch (step_) {
     case 0:
@@ -254,7 +261,7 @@ void WizardPanel::showStep(int step) {
     case 1:
       title_.setText(TRANS("Audio device"), juce::dontSendNotification);
       body_.setText(
-          TRANS("Output device and buffer size. 256 or 512 samples suit most computers.\n\n"
+          TRANS("Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\n"
                 "Also in Settings > Audio."),
           juce::dontSendNotification);
       break;
@@ -327,6 +334,8 @@ void WizardPanel::finish(bool testSound) {
     proc_.saveGlobalDefaults();
   }
   if (onFinished) onFinished();
+  // Skipped or finished, the first organ is measured, on every platform.
+  if (!keyboardsOnly_ && onCheckPerformance) onCheckPerformance();
   // Held here: closing the dialog deletes this panel.
   auto load = onLoadOrgan;
   auto& proc = proc_;
@@ -400,6 +409,8 @@ void WizardPanel::resized() {
   r.removeFromTop(16);
   testSound_.setBounds(r.removeFromTop(kRow).withWidth(320));
   testSoundNote_.setBounds(r.removeFromTop(72).withTrimmedLeft(24));
+  r.removeFromTop(8);
+  checkPerfNote_.setBounds(r.removeFromTop(56));
 }
 
 }  // namespace mp::ui

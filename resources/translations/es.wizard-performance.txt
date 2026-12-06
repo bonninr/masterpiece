@@ -1,0 +1,7 @@
+"Once the first organ loads, Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Also in Settings > Diagnostics." = "Al cargar el primer órgano, Masterpiece mide este ordenador con un órgano generado, en silencio, durante uno o dos minutos, y conserva los ajustes que dan más voces. También en Ajustes > Diagnóstico."
+"Preparing the performance check..." = "Preparando la prueba de rendimiento..."
+"Measuring %1 of %2: %3 voices" = "Midiendo %1 de %2: %3 voces"
+"Performance check stopped." = "Prueba de rendimiento detenida."
+"Masterpiece measures this computer on a generated organ, silently, for one or two minutes, and keeps the settings that give the most voices. Your organ stays as it is." = "Masterpiece mide este ordenador con un órgano generado, en silencio, durante uno o dos minutos, y conserva los ajustes que dan más voces. Su órgano queda como está."
+"Silent performance check" = "Prueba de rendimiento silenciosa"
+"Measures this computer on a generated organ, with no sound, and keeps the settings that give the most voices. Your organ stays as it is." = "Mide este ordenador con un órgano generado, sin sonido, y conserva los ajustes que dan más voces. Su órgano queda como está."

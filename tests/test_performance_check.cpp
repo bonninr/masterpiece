@@ -34,6 +34,9 @@ struct ModelRig final : PerformanceCheck::Rig {
     if (now.bypassEffects) c += 40;  // helps
     if (!now.faster) c -= 80;        // hurts
     if (now.quickSleep) c += 60;     // helps
+    if (now.sharing == 1) c += 30;   // helps
+    if (now.sharing == 2) c += 100;  // helps more
+    if (now.prefetch > 0) c -= 60;   // hurts
     return c;
   }
   PerfSetup save() override {
@@ -168,6 +171,38 @@ public:
       c.cancel();
       MP_CHECK(c.cancelled() && !c.running(), "cancelled");
       MP_CHECK(rig.restored && rig.held == 0 && rig.now == rig.player, "cancelled: keys up, settings back");
+    }
+    {
+      // Stopped after real-time threads were measured: the best so far is
+      // there to keep, as the first-start check keeps it.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime, O::Faster, O::EveryProcessor});
+      for (int i = 0; i < 100000 && c.running() && c.runs().size() < 2; ++i) {
+        t += 20;
+        rig.block();
+        c.tick(t);
+      }
+      c.cancel();
+      MP_CHECK(c.cancelled() && c.runs().size() == 2, "stopped after two runs");
+      MP_CHECK(c.best() != nullptr && c.best()->option == O::Realtime && c.best()->setup.realtime,
+               "the best so far: real-time threads");
+    }
+    {
+      // Both ways of sharing help: the combination takes the better one.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::FixedShares, O::Chunks32, O::Prefetch});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 5, "your settings, three options, again; no combination of one: " + std::to_string(runs.size()));
+      MP_CHECK(runs[1].setup.sharing == 1 && runs[2].setup.sharing == 2 && runs[3].setup.prefetch > 0,
+               "fixed shares, chunks of 32, prefetch, each alone");
+      MP_CHECK(runs[3].voices < runs[0].voices, "prefetch holds fewer here: " + std::to_string(runs[3].voices));
+      MP_CHECK(c.best() == &runs[2], "the best: chunks of 32, " + std::to_string(runs[2].voices) + " voices");
+      MP_CHECK(describeSetup(runs[2].setup).find("chunks of 32") != std::string::npos, "described: " + describeSetup(runs[2].setup));
     }
     {
       // Destroyed while running, as when the window closes.

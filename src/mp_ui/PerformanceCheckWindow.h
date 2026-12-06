@@ -31,8 +31,10 @@ public:
   // An organ loaded under the check: its registration and keys forgotten,
   // the settings alone put back.
   void organChanged();
-  // The options this computer offers.
-  static std::vector<PerformanceCheck::Option> available();
+  // The options this computer offers, the likeliest gain for its system
+  // first, so a check stopped early has measured those. `firstStart`: the
+  // wizard's check, which leaves the effects as they are.
+  static std::vector<PerformanceCheck::Option> available(bool firstStart = false);
 
   // At most this many keys: the drawn keys' queue holds 256 presses and
   // releases between two blocks.
@@ -85,6 +87,53 @@ class PerformanceCheckWindow : public juce::DocumentWindow {
 public:
   explicit PerformanceCheckWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+};
+
+// The first-start check (#1422): the bench organ (TestSound.h) generated and
+// loaded in an engine of its own, which renders at the audio device's pace
+// and sounds nowhere; the check plays it, and the best setup goes to the
+// player's engine, at the end or when stopped, the best so far. The player's
+// organ, registration and keys stay as they are, and any organ can be
+// loaded, whatever its definition says of its keys.
+class BenchCheck : private juce::Timer {
+public:
+  explicit BenchCheck(MasterpieceProcessor& player);
+  ~BenchCheck() override;
+  void start();
+  // Stopped: the best measured so far applied.
+  void stop();
+  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring; }
+  // Each change of what it does, in words, on the message thread.
+  std::function<void(const juce::String&)> onStatus;
+  std::function<void()> onDone;
+  const PerformanceCheck* check() const { return check_.get(); }
+  MasterpieceProcessor* bench() const { return bench_.get(); }
+
+private:
+  enum class Phase { Idle, Preparing, Measuring, Done };
+  void timerCallback() override;
+  void prepared(const juce::File& organ, const juce::String& error);
+  void finish();
+  void say(const juce::String& s) { if (onStatus) onStatus(s); }
+
+  MasterpieceProcessor& player_;
+  Phase phase_ = Phase::Idle;
+  std::unique_ptr<MasterpieceProcessor> bench_;
+  std::unique_ptr<ProcessorPerfRig> rig_;
+  std::unique_ptr<PerformanceCheck> check_;
+  std::unique_ptr<juce::Thread> preparer_, pacer_;
+  std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
+  std::atomic<bool> cancelled_{false};
+};
+
+// A small window for the first-start check: what it does, and Stop.
+class BenchCheckWindow : public juce::DocumentWindow {
+public:
+  explicit BenchCheckWindow(MasterpieceProcessor& p);
+  ~BenchCheckWindow() override;
+  void start();
+  void closeButtonPressed() override;
+  bool running() const;
 };
 
 }  // namespace mp::ui

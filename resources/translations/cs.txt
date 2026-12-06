@@ -1071,7 +1071,7 @@ countries: cz
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Zpoždění tónu: %1 ms (vyrovnávací paměť %2 ms, výstup %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Jednoduchý: hlavní nastavení s předvolbami.\nPokročilý: všechna nastavení.\n\nTaké v Nastavení > Obecné."
 "Audio device" = "Zvukové zařízení"
-"Output device and buffer size. 256 or 512 samples suit most computers.\n\nAlso in Settings > Audio." = "Výstupní zařízení a velikost vyrovnávací paměti. 256 nebo 512 vzorků vyhovuje většině počítačů.\n\nTaké v Nastavení > Zvuk."
+"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Výstupní zařízení a velikost vyrovnávací paměti. 128 vzorků vyhovuje většině počítačů; 256, pokud zvuk praská.\n\nTaké v Nastavení > Zvuk."
 "MIDI configuration" = "Konfigurace MIDI"
 "Definition file or package. The first load of a large set takes longer." = "Definiční soubor nebo balíček. První načtení velké sady trvá déle."
 

@@ -333,20 +333,29 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   if (threads <= 0) threads = autoRenderThreads(usableCores(), everyProcessor_.load());
   static const VoiceEngine::ParallelTuning fromEnv = parallelTuningFromEnv();
   VoiceEngine::ParallelTuning tuning = fromEnv;
-  if (quickSleep_.load() && std::getenv("MP_PARALLEL") == nullptr) {
-    tuning.workerSpinUs = 0;
-    tuning.barrierSpinUs = 0;
-    tuning.atomicWait = true;
+  if (std::getenv("MP_PARALLEL") == nullptr) {
+    if (quickSleep_.load()) {
+      tuning.workerSpinUs = 0;
+      tuning.barrierSpinUs = 0;
+      tuning.atomicWait = true;
+    }
+    const int sharing = renderSharing_.load();
+    tuning.dynamic = sharing != 1;
+    tuning.chunk = sharing == 2 ? 32 : 16;
+    tuning.prefetch = prefetchVoices_.load();
+    tuning.prefetchLines = 4;
   }
   voices_.setParallelTuning(tuning);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
-  if (std::getenv("MP_PARALLEL") != nullptr || quickSleep_.load())
+  if (std::getenv("MP_PARALLEL") != nullptr || quickSleep_.load() || renderSharing_.load() != 0 ||
+      prefetchVoices_.load() != 0)
     juce::Logger::writeToLog(juce::String("render sharing: ") +
                              (tuning.dynamic ? "chunks of " + juce::String(tuning.chunk) : juce::String("fixed shares")) +
                              ", spin " + juce::String(tuning.workerSpinUs) + "/" + juce::String(tuning.barrierSpinUs) +
                              " us, " + (tuning.atomicWait ? "atomic wait" : "lock wait") +
                              (tuning.earlyWake ? ", alerted early" : "") +
-                             (tuning.prewakeUs > 0 ? ", up " + juce::String(tuning.prewakeUs) + " us ahead" : ""));
+                             (tuning.prewakeUs > 0 ? ", up " + juce::String(tuning.prewakeUs) + " us ahead" : "") +
+                             (tuning.prefetch > 0 ? ", prefetch " + juce::String(tuning.prefetch) + " voices" : ""));
   juce::Logger::writeToLog("render threads: " + juce::String(voices_.renderThreads()) + " of " +
                            juce::String(usableCores()) + " logical processors" +
                            (renderThreadsChosen_.load() > 0 ? juce::String(", the number chosen")
@@ -480,6 +489,26 @@ void MasterpieceProcessor::setBindThreads(bool on) {
 void MasterpieceProcessor::setQuickSleep(bool on) {
   if (quickSleep_.load() == on) return;
   quickSleep_.store(on);
+  {
+    const AudioLock lock(*this);
+    startRenderThreads(getBlockSize());
+  }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setRenderSharing(int sharing) {
+  sharing = std::clamp(sharing, 0, 2);
+  if (renderSharing_.exchange(sharing) == sharing) return;
+  {
+    const AudioLock lock(*this);
+    startRenderThreads(getBlockSize());
+  }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setPrefetchVoices(int ahead) {
+  ahead = std::clamp(ahead, 0, 16);
+  if (prefetchVoices_.exchange(ahead) == ahead) return;
   {
     const AudioLock lock(*this);
     startRenderThreads(getBlockSize());
@@ -4372,6 +4401,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
+  text << "rendersharing " << renderSharing_.load() << "\n";
+  text << "prefetchvoices " << prefetchVoices_.load() << "\n";
   // #1483. A file from before has neither: unbound, the automatic count.
   text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
   text << "renderthreads " << renderThreadsChosen_.load() << "\n";
@@ -4734,6 +4765,13 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (key == "quicksleep") {
       const bool quick = val.getIntValue() != 0;
       if (quickSleep_.exchange(quick) != quick) {
+        const AudioLock lock(*this);
+        startRenderThreads(getBlockSize());
+      }
+    } else if (key == "rendersharing" || key == "prefetchvoices") {
+      const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
+      auto& to = key == "rendersharing" ? renderSharing_ : prefetchVoices_;
+      if (to.exchange(v) != v) {
         const AudioLock lock(*this);
         startRenderThreads(getBlockSize());
       }
