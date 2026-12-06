@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [macos-arm]
     steps:
       - uses: actions/checkout@v4
 
@@ -74,10 +74,26 @@ jobs:
           path: suite
           retention-days: 3
 
+      # The benchmark for testers on Apple Silicon Macs: the program and the
+      # script that runs it, built here from this commit.
+      - name: Mac benchmark package
+        if: matrix.leg == 'macos-arm'
+        run: |
+          mkdir -p masterpiece-mac-bench
+          cp suite/mp_bench_threads tools/bench/mac-run.sh masterpiece-mac-bench/
+          mv masterpiece-mac-bench/mac-run.sh masterpiece-mac-bench/run.sh
+          shasum -a 256 masterpiece-mac-bench/*
+      - uses: actions/upload-artifact@v4
+        if: matrix.leg == 'macos-arm'
+        with:
+          name: masterpiece-mac-bench
+          path: masterpiece-mac-bench
+          retention-days: 90
+
   sweep:
     name: ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} ${{ matrix.buses }}bus
     needs: build
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
@@ -132,7 +148,7 @@ jobs:
   maxpoly:
     name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} mix${{ matrix.mix }}
     needs: build
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
@@ -170,7 +186,7 @@ jobs:
 
   summary:
     needs: [sweep, maxpoly]
-    if: always()
+    if: false
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
