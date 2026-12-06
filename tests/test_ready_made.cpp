@@ -44,6 +44,9 @@ public:
     stop(3, "Blower");
     sw("II/I");
     sw("Tremulant");
+    // #1515: a unison off silences its manual's own keys.
+    sw("Unison Off");
+    els.back().unisonOff = true;
     const auto keyboardOf = [](mp::Id div) { return div == 3 ? 0 : static_cast<int>(div); };
     const auto isTrem = [&](mp::Id id) {
       for (const auto& e : els)
@@ -80,8 +83,8 @@ public:
              "Plein jeu: the mixture and the mutation, no reed; got " + drawn(4));
     MP_CHECK(drawn(5).find("Trompete 8") != std::string::npos && drawn(5).find("Posaune 16") != std::string::npos &&
                  drawn(5).find("Vox coelestis") == std::string::npos && drawn(5).find("II/I") != std::string::npos &&
-                 drawn(5).find("Tremulant") == std::string::npos,
-             "Tutti: the reeds and the coupler, no celeste and no tremulant; got " + drawn(5));
+                 drawn(5).find("Tremulant") == std::string::npos && drawn(5).find("Unison Off") == std::string::npos,
+             "Tutti: the reeds and the coupler, no celeste, no tremulant and no unison off; got " + drawn(5));
     MP_CHECK(mp::PlayerCombinations::suggestRegistrations({}, keyboardOf, isTrem).empty(),
              "an organ with no stops gets none");
   }

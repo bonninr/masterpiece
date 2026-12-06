@@ -1561,6 +1561,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   saveStateButton_.onClick = [this] { proc_.saveCurrentState(); };
 
   combinations_ = std::make_unique<CombinationsWindow>(proc_);
+  // Shortcuts work while the combinations window has the focus too (#1510).
+  combinations_->addKeyListener(this);
 
   addAndMakeVisible(tuningButton_);
   tuningButton_.setTooltip(TRANS("Temperament, pitch and transposer for this organ"));
@@ -1629,6 +1631,7 @@ MasterpieceEditor::~MasterpieceEditor() {
   proc_.licenceAsker = nullptr;
   proc_.packageAsker = nullptr;
   if (keyWindow_ != nullptr) keyWindow_->removeKeyListener(this);
+  if (combinations_ != nullptr) combinations_->removeKeyListener(this);
   // Where the page windows are, for the next time; then they go, before the
   // console they share a processor with. The panels' windows too: one moved
   // a moment before quitting has not written its place yet.
@@ -3082,6 +3085,7 @@ void MasterpieceEditor::setPanelDetached(int index, bool detached) {
       for (size_t i = 0; i < panelWindows_.size(); ++i)
         if (panelWindows_[i].get() == w) savePanelPlace(static_cast<int>(i));
     };
+    window->addKeyListener(this);
     view.setVisible(true);
     showInPlace(*window);
   } else if (!detached && window != nullptr) {
