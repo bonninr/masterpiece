@@ -7747,6 +7747,24 @@ void MasterpieceProcessor::resetCounters() {
   blockPermille_.reset();
 }
 
+void MasterpieceProcessor::setLiveStats(bool on) {
+  liveStats_.store(on, std::memory_order_relaxed);
+  voices_.setTiming(on);
+}
+
+MasterpieceProcessor::LiveReading MasterpieceProcessor::liveReading() const {
+  LiveReading r;
+  for (size_t b = 0; b < r.blocks.size(); ++b) r.blocks[b] = loadHist_[b].load(std::memory_order_relaxed);
+  r.workerBusyNs = voices_.threadBusyNs();
+  r.phases.attack = phaseAttack_.load(std::memory_order_relaxed);
+  r.phases.loop = phaseLoop_.load(std::memory_order_relaxed);
+  r.phases.release = phaseRelease_.load(std::memory_order_relaxed);
+  r.renderThreads = voices_.renderThreads();
+  const double rate = getSampleRate();
+  r.blockSeconds = rate > 0.0 ? getBlockSize() / rate : 0.0;
+  return r;
+}
+
 MasterpieceProcessor::AudioLoad MasterpieceProcessor::takeAudioLoad() {
   AudioLoad load;
   load.blocks = audioBlocks_.load(std::memory_order_relaxed);
@@ -10575,6 +10593,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       p.audioBlocks_.fetch_add(1, std::memory_order_relaxed);
       p.blockPermille_.record(permille);
       if (permille >= 1000) p.lateBlocks_.fetch_add(1, std::memory_order_relaxed);
+      if (p.liveStats_.load(std::memory_order_relaxed)) {
+        p.loadHist_[static_cast<size_t>(loadBucket(permille))].fetch_add(1, std::memory_order_relaxed);
+        const auto phases = p.voices_.countPhases();
+        p.phaseAttack_.store(phases.attack, std::memory_order_relaxed);
+        p.phaseLoop_.store(phases.loop, std::memory_order_relaxed);
+        p.phaseRelease_.store(phases.release, std::memory_order_relaxed);
+      }
       if (p.blockRendered_.exchange(false, std::memory_order_relaxed)) p.followBlockLoad(permille);
       int worst = p.worstBlockPermille_.load(std::memory_order_relaxed);
       while (permille > worst &&

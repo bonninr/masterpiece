@@ -2322,6 +2322,15 @@ void MasterpieceEditor::toggleRecorder() {
                juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleStatistics() {
+  if (statisticsWindow_ == nullptr) {
+    statisticsWindow_ = std::make_unique<StatisticsWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) statisticsWindow_->setTopLeftPosition(b.getRight() - statisticsWindow_->getWidth() - 40, b.getY() + 80);
+  }
+  showFloating(*statisticsWindow_, !statisticsWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleTuner() {
   if (tunerWindow_ == nullptr) {
     tunerWindow_ = std::make_unique<TunerWindow>(proc_);
@@ -3662,6 +3671,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(23, TRANS("Metronome"), true, metronomeWindow_ != nullptr && metronomeWindow_->isVisible());
   menu.addItem(22, TRANS("Tuner"), true, tunerWindow_ != nullptr && tunerWindow_->isVisible());
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
+  menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
@@ -3672,6 +3682,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                          safe->showMetronome(safe->metronomeWindow_ == nullptr ||
                                              !safe->metronomeWindow_->isVisible());
                        if (c == 22) safe->toggleTuner();
+                       if (c == 24) safe->toggleStatistics();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
                      }};
