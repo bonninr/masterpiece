@@ -54,8 +54,11 @@ function(mp_pgo)
         set(_flags -fprofile-generate=${MP_PGO_DIR} -fprofile-update=prefer-atomic)
         set(_link -fprofile-generate=${MP_PGO_DIR})
       else()
-        # Code the training never ran is optimised as without a profile.
-        set(_flags -fprofile-use=${MP_PGO_DIR} -fprofile-partial-training -fprofile-correction -Wno-missing-profile)
+        # Code the training never ran is optimised as without a profile. A
+        # profile kept from an earlier build (build.yml) leaves out functions
+        # changed since: those are optimised as without one.
+        set(_flags -fprofile-use=${MP_PGO_DIR} -fprofile-partial-training -fprofile-correction -Wno-missing-profile
+                   -Wno-coverage-mismatch -Wno-error=coverage-mismatch)
         set(_link -fprofile-use=${MP_PGO_DIR})
       endif()
       target_compile_options(${_t} PRIVATE ${_flags})
