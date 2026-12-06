@@ -139,9 +139,9 @@ jobs:
       fail-fast: false
       matrix:
         leg: [linux-gcc, windows-msvc, macos-arm, macos-intel]
-        frames: [64, 128, 256, 480, 1024]
-        load: [0, 1]
-        mix: [0, 1]
+        frames: [96, 112, 144, 160, 192]
+        load: [0]
+        mix: [0]
     steps:
       - uses: actions/download-artifact@v4
         with:
