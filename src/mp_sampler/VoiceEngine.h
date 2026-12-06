@@ -678,6 +678,9 @@ public:
     isa_ = isa;
   }
   simd::Isa simd() const { return isa_; }
+  // Whether the per-frame path reads a streamed voice's ring a run of frames
+  // at a time (the default) or one sample at a time, for the equivalence test.
+  void setRingRunReads(bool on) { ringRunReads_ = on; }
   // Voice-frames rendered by the vector code since prepare(). Counted once
   // per run, not per frame, so it costs nothing to keep.
   uint64_t simdFrames() const { return simdFrames_.load(std::memory_order_relaxed); }
@@ -943,6 +946,13 @@ public:
   // scratch. Without them a coded sample does not sound: its start is
   // counted as a sample not resident.
   void setCodedWindows(bool on) { codedWindows_ = on; }
+  // Offline render, a bounce faster than real time (#1466): a voice that
+  // reaches streamed material not read yet waits for the streamer, up to
+  // kStreamWaitMs, in place of playing silence. Off: live playing, where
+  // the audio thread never waits.
+  void setWaitForStreams(bool on) { waitForStreams_.store(on, std::memory_order_relaxed); }
+  bool waitsForStreams() const { return waitForStreams_.load(std::memory_order_relaxed); }
+  static constexpr int kStreamWaitMs = 5000;
   bool codedWindows() const { return codedWindows_; }
   // Blocks of coded samples decoded since prepare(), on every render thread
   // and ahead of them on the streamer thread.
@@ -1145,8 +1155,18 @@ public:
   // every worker; empty does nothing. The engine knows nothing of what it
   // does. One atomic load per share while nothing changes.
   void setWorkerHook(std::function<void()> hook);
+  // Which render thread the caller is: 1 and up on a worker, 0 anywhere
+  // else, the audio thread among them. For a hook that gives each worker a
+  // processor of its own (#1483).
+  static int currentRenderThread();
 
   const EngineStats& stats() const { return stats_; }
+  // The stolen and dropped counts back to zero, for the status line's Reset
+  // (#1484). Audio thread, or with it stopped.
+  void clearCounters() {
+    stats_.stolenVoices = 0;
+    stats_.startsDropped = 0;
+  }
   // How many voices sound through one bus, releases included.
   int voicesOnBus(int bus) const {
     int n = 0;
@@ -1312,15 +1332,17 @@ private:
   std::vector<std::unique_ptr<VoiceStream>> streams_;
   std::thread streamer_;
   std::mutex streamMutex_;
-  std::condition_variable streamCv_;
+  mutable std::condition_variable streamCv_;
   bool streamQuit_ = false;
   // Set when a voice starts streaming: the streamer's short wait ends for it,
   // and a voice armed while a pass runs gets a pass of its own straight after.
-  std::atomic<bool> streamKick_{false};
+  mutable std::atomic<bool> streamKick_{false};
+  std::atomic<bool> waitForStreams_{false};
   // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
+  bool ringRunReads_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
@@ -1405,6 +1427,9 @@ private:
   // One frame of a streaming voice, or 0 when the streamer has not reached it.
   float streamedSample(size_t voiceIndex, const SampleBuffer& buf,
                        int64_t frame, int channel) const;
+  // Offline: waits until the stream holds `offset`, the slot changes hands,
+  // or kStreamWaitMs pass; returns what the ring then holds.
+  int64_t awaitStream(const VoiceStream& st, int64_t offset) const;
   EngineStats stats_;
 
   // --- worker pool ---

@@ -275,47 +275,37 @@ jobs:
         shell: bash
         # An instrumented MSVC program that cannot find the profiling runtime
         # waits on a message box; the time limit ends the job in that case.
-        # The ARM builds train under emulation: 24 to 31 minutes on dev before
-        # the compression levels (#1009), over 40 after, and from 28 to past 75
-        # on the same program in November 2026, as the runners vary: 120 keeps
-        # a slow runner from failing a build that is fine.
-        timeout-minutes: ${{ matrix.arm && 120 || 40 }}
+        # The training is one session of real playing (src/mp_audio/
+        # ProfileSession.h): a generated organ played as an organist plays
+        # it, in the settings players use, about four minutes of music.
+        timeout-minutes: ${{ matrix.arm && 60 || 30 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
-          # The threading benchmark (#1385) tries 192 ways of sharing the
-          # voices by default, past the step's time limit on a CI runner; the
-          # training needs only the ways the program uses.
-          MP_PAR_QUICK: "1"
-          MP_PAR_BLOCKS: "60"
         run: |
           B=build/${{ matrix.preset }}
-          # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
-          TESTS=$(find $B/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
-          test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
-          case "${{ matrix.debarch }}" in
-            arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
-            armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
-          esac
-          start=$SECONDS
-          if [ -n "${{ matrix.arm }}" ]; then
-            "$TESTS" --no-perf > train-tests.log 2>&1 || echo "training: some tests failed"
-          else
-            "$TESTS" > train-tests.log 2>&1 || echo "training: some tests failed"
-          fi
-          grep -F -A1 '[FAIL]' train-tests.log || true
-          tail -3 train-tests.log
-          echo "test suite: $((SECONDS - start)) s"
           start=$SECONDS
           apps=$B/apps/MasterpieceApp/MasterpieceApp_artefacts/Release
-          case "${{ runner.os }}" in
-            Windows) "$apps/Masterpiece.exe" --train-profile ;;
-            macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
-            Linux)
-              if [ -z "${{ matrix.arm }}" ]; then
-                xvfb-run -a "$apps/Masterpiece" --train-profile
-              fi ;;
-          esac
-          echo "program: $((SECONDS - start)) s"
+          if [ -n "${{ matrix.arm }}" ]; then
+            # Under emulation, through the test program (GCC keeps one profile
+            # per object file, so the libraries it trains are the program's),
+            # on the small organ.
+            TESTS=$(find $B/tests -type f -name mp_tests | head -1)
+            test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+            case "${{ matrix.debarch }}" in
+              arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
+              armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
+            esac
+            MP_TRAIN_SMALL=1 "$TESTS" --only train.session
+          else
+            # The program itself: MSVC keeps one profile per program file, so
+            # only the program's own run reaches it.
+            case "${{ runner.os }}" in
+              Windows) "$apps/Masterpiece.exe" --train-profile ;;
+              macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
+              Linux)   xvfb-run -a "$apps/Masterpiece" --train-profile ;;
+            esac
+          fi
+          echo "training: $((SECONDS - start)) s"
           if [ "${{ runner.os }}" = macOS ]; then
             xcrun llvm-profdata merge -output=$B/pgo/default.profdata $B/pgo/*.profraw
           fi
@@ -593,7 +583,7 @@ jobs:
       - name: Plugins (macOS)
         if: matrix.mac
         run: |
-          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF -DMP_BUILD_PLUGHOST=ON             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
           cmake --build build/mac-plugins --config Release
           out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
           stage=dist/plugins/Masterpiece-plugins
@@ -604,6 +594,21 @@ jobs:
             cp -R "$out/$b" "$stage/"
           done
           ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      # The Audio Unit is found once installed; auval checks it there too.
+      - name: Plugin host (macOS)
+        if: matrix.mac
+        run: |
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/mac-plugins/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          au=~/Library/Audio/Plug-Ins/Components
+          mkdir -p $au && cp -R "$out/AU/Masterpiece.component" $au/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          $host "$out/VST3/Masterpiece.vst3" --test-sound --buses 2
+          $host $au/Masterpiece.component --test-sound --buses 2
+          if command -v auval > /dev/null; then auval -v aumu Msp1 Mspc; fi
 
       - uses: actions/upload-artifact@v4
         if: matrix.mac
@@ -702,6 +707,7 @@ jobs:
           -DMP_BUILD_STANDALONE=OFF
           -DMP_BUILD_TESTS=OFF
           -DMP_BUILD_VALIDATOR=OFF
+          -DMP_BUILD_PLUGHOST=ON
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
@@ -746,6 +752,17 @@ jobs:
             fi
             find "$stage" -maxdepth 3 | sort
           fi
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      - name: Plugin host
+        shell: bash
+        run: |
+          out=build/${{ matrix.preset }}/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/${{ matrix.preset }}/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          for b in VST3/Masterpiece.vst3 LV2/Masterpiece.lv2; do
+            echo "== $b"; "$host" "$out/$b" --test-sound --buses 2
+          done
 
       - uses: actions/upload-artifact@v4
         if: matrix.mac

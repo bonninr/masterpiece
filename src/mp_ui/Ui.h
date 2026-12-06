@@ -20,6 +20,7 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
 #include "PageWindow.h"
@@ -415,6 +416,11 @@ public:
   // while the mouse is at the top edge, with a button to leave; Escape and
   // F11 leave too.
   void setFullScreen(bool on);
+  // The window a View menu command acts on (#1431): of the detached page and
+  // panel windows, the one in front, or nullptr for the main window.
+  static juce::ResizableWindow* menuTarget(const std::vector<juce::ResizableWindow*>& detached,
+                                           const juce::Component* active);
+  juce::ResizableWindow* frontDetachedWindow() const;
   bool fullScreen() const { return fullScreen_; }
   // For tests: the band brought over the console, or taken away, as the
   // mouse at the top edge does; and where the menus and the console are.
@@ -688,6 +694,10 @@ private:
   // Live statistics (#1421): the computer and the engine while playing.
   std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
   void toggleStatistics();
+  // The performance check (#1422): the best settings for this computer and
+  // this organ, measured on it.
+  std::unique_ptr<juce::DocumentWindow> perfCheckWindow_;
+  void togglePerfCheck();
   // The metronome beside the console (#1180): stops and couplers stay at
   // hand while it is open, which the Settings window holds back.
   std::unique_ptr<juce::DocumentWindow> metronomeWindow_;

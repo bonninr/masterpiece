@@ -122,11 +122,15 @@ How the audio engine uses the processor, and how many pipes sound at once. Every
 | **Performance** | Sets the audio engine's threads and the number of voices together. Start with **Balanced**. If the sound crackles in a full chord, move down the list until it plays clean. **Steady** helps when other programs run beside the organ. Reads **Custom** when the four settings below match no preset. | **Balanced (default)** | The presets below, and **Custom** | At once | Both |
 | **Faster audio engine** | Renders several samples at a time with the processor's vector unit. The sound is the same, with more polyphony to spare. The label reads **Faster audio engine: using AVX2** (or SSE2, NEON) when the unit is found. | On | On, off | At once | Advanced |
 | **Real-time render threads** | Makes the threads that render the organ real-time threads, so the system runs them first, on the fastest cores: MMCSS on Windows, SCHED_FIFO or rtkit on Linux, the audio workgroup on macOS. The label says what it found: **Real-time render threads: using ...**. Hidden where the system offers none. | On | On, off | At once | Advanced |
-| **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. | On | On, off | At once | Advanced |
+| **Render on every logical processor** | Renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off: every processor but one, eight at most. Greyed out while **Render threads** has a number. | On | On, off | At once | Advanced |
+| **Bind render threads to processors** | Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Off: the system places the threads, on any core, efficiency cores included. Apart from **Real-time render threads**. Hidden on macOS, iOS and Android. | Off | On, off | At once | Advanced |
+| **Render threads** | How many threads render the organ, the audio thread included. **Automatic** follows **Render on every logical processor** and shows the count it gives. | **Automatic: N** | **Automatic**, or 1 to the number of logical processors | At once | Advanced |
 | **Polyphony limit** | The most pipes that sound at once. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take, which is larger with release streaming on. A lower number keeps a small computer from falling behind on a full organ. A number can be typed in the box. | **Default: N voices (N MB)**: 725 voices for each logical processor, at least 1,536, at most 16,384; 1,536 while releases stream | 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240 voices, or a number typed, from 64 to 16,384 | At once | Advanced |
 | **Memory limit** | A load that would take more than this stops and says so, and loads nothing. The voice pool counts toward the figure. | **Default: 80% (N GB)**, with at least 512 MB | **Default: 80% of memory**, **50%**, **60%**, **70%** and **90% of memory**, each with its size; a size set in the file shows as itself | At the next load | Advanced |
 
 The presets:
+
+Each preset sets **Render threads** to **Automatic** and leaves **Bind render threads to processors** as it is.
 
 | Preset | Faster audio engine | Real-time render threads | Every logical processor | Polyphony limit |
 |---|---|---|---|---|
@@ -136,7 +140,7 @@ The presets:
 | **Fewer voices** | On | On | Off | 1024 |
 | **Fewest voices** | On | On | Off | 512 |
 
-**Stored.** In the global file: `fasterengine`, `realtimethreads` and `everyprocessor`, each always written as `1` or `0`; `polyphony` and `memlimit`, written only when set. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
+**Stored.** In the global file: `fasterengine`, `realtimethreads`, `everyprocessor` and `bindthreads`, each always written as `1` or `0`; `renderthreads`, always written, `0` for automatic; `polyphony` and `memlimit`, written only when set. [Audio, room and mixer](audio.md#the-audio-engine) describes the engine and the threads.
 
 ## MIDI
 
@@ -346,7 +350,8 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `stoplistsize`, `pistonsize`, `bigframenumber` | The sizes of the stop list and the pistons, `1` Large or `2` Larger, and the large frame number. Written only when not the default. | **View > Stop list size**, **Piston size**, **Large frame number** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
 | `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |
-| `fasterengine`, `realtimethreads`, `everyprocessor` | `1` or `0`. Always written. | The Performance tab |
+| `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
+| `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance tab |
 | `midiinputoff` | A device name. One line per unticked input. | **MIDI inputs** |
 | `midioutput` | The name of a ticked MIDI output port, a line each. A port that is not plugged in keeps its name. | **MIDI outputs** |
 | `scorepage` | `<kind> <channel> <next> <before>`. | **Score app** on the Console MIDI tab |

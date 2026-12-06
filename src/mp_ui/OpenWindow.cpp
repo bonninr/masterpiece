@@ -48,7 +48,7 @@ public:
     addAndMakeVisible(remove_);
     remove_.onClick = [this] {
       owner_.proc_.favourites().organs.clear(slot_);
-      owner_.proc_.saveGlobalDefaults();
+      owner_.proc_.saveFavourites();
       owner_.refresh();
     };
     // An installed organ is not a favourite: it has no place in the list to
@@ -128,6 +128,8 @@ private:
 OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::File&)> open,
                      std::function<void()> browse)
     : proc_(p), open_(std::move(open)), browse_(std::move(browse)) {
+  // The list as the program and every plugin left it (#1486).
+  proc_.refreshFavourites();
   addAndMakeVisible(search_);
   search_.setTextToShowWhenEmpty(TRANS("Search the favourites"), kDim);
   search_.setColour(juce::TextEditor::backgroundColourId, kRowBg);
@@ -209,9 +211,18 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
   if (proc_.favourites().organs.used().empty() && !proc_.installedOrgans().isEmpty())
     sort_.setSelectedId(kInstalled, juce::dontSendNotification);
   refresh();
+  // A favourite saved or removed in another instance shows while the window
+  // is open.
+  startTimer(1000);
 }
 
 OpenPanel::~OpenPanel() = default;
+
+void OpenPanel::timerCallback() {
+  // Not while a row is held: it is inside what a refresh rebuilds.
+  if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return;
+  if (proc_.refreshFavourites() && !showsInstalled()) refresh();
+}
 
 void OpenPanel::refresh() {
   rowViews_.clear();
@@ -321,7 +332,7 @@ void OpenPanel::move(int slot, int by) {
   const Favourite a = bank.at(slot), b = bank.at(other);
   bank.set(slot, b);
   bank.set(other, a);
-  proc_.saveGlobalDefaults();
+  proc_.saveFavourites();
   status_.setText(TRANS("%1 is on slot %2")
                       .replace("%1", juce::String::fromUTF8(a.name.c_str()))
                       .replace("%2", juce::String(other)),
@@ -339,7 +350,7 @@ void OpenPanel::dragRow(Row& row, int y) {
 
 void OpenPanel::dropRow(int slot, int y) {
   auto& bank = proc_.favourites().organs;
-  if (bank.moveToPlace(slot, y / kRowH)) proc_.saveGlobalDefaults();
+  if (bank.moveToPlace(slot, y / kRowH)) proc_.saveFavourites();
   // Posted: the row that asked is inside what is being rebuilt.
   juce::Component::SafePointer<OpenPanel> self(this);
   juce::MessageManager::callAsync([self] {
@@ -363,7 +374,7 @@ void OpenPanel::rename(int slot) {
                        auto f = bank.at(slot);
                        f.name = name.toStdString();
                        bank.set(slot, f);
-                       self->proc_.saveGlobalDefaults();
+                       self->proc_.saveFavourites();
                        self->refresh();
                      }),
                      true);
@@ -413,6 +424,7 @@ void OpenPanel::show(MasterpieceProcessor& p, std::function<void(const juce::Fil
                      std::function<void()> browse) {
   // With an organ on the console the window opens even with no favourite,
   // for its "Add the organ now loaded" (#519).
+  p.refreshFavourites();
   if (p.favourites().organs.used().empty() && p.loadedOrganFile() == juce::File() &&
       p.installedOrgans().isEmpty()) {
     if (browse) browse();

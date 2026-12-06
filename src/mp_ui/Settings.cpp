@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "CalloutGrip.h"
 #include "../mp_audio/DataFolder.h"
 #include "../mp_audio/MidiPorts.h"
 #include "../mp_audio/SystemMemory.h"
@@ -182,6 +183,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openFaster_ = proc_.fasterEngine();
   openRealtime_ = proc_.realtimeThreads();
   openEveryProcessor_ = proc_.everyProcessor();
+  openBindThreads_ = proc_.bindThreads();
+  openRenderThreads_ = proc_.renderThreadsChosen();
   openMemLimit_ = proc_.memoryLimitSettingMB();
   openPolyphony_ = proc_.polyphonyLimit();
 
@@ -602,21 +605,24 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     syncProfile();
   };
 
-  // Lossless compression of the resident samples (#447): what plays is the
-  // same to the bit, for less memory and a little more work per voice.
+  // Compression of the resident samples (#447): less memory, more work per
+  // voice. The three levels are lossless; the two lossy entries are not, so
+  // the tick no longer promises it (#1277).
   addAndMakeVisible(compress_);
   compress_.setToggleState(proc_.codeSamples(), juce::dontSendNotification);
   compress_.setTooltip(
-      TRANS("16- and 24-bit samples are held in a lossless compressed form and decoded as "
-            "they play. The sound is identical; memory use is lower. Applies at the next load."));
+      TRANS("16- and 24-bit samples are held compressed and decoded as they play: less memory, more "
+            "processor time per voice. Light, Medium and Maximum compression are lossless: the sound is "
+            "identical. Greyed for 20-bit and 32-bit float samples, which are held as they are. Applies "
+            "at the next load."));
   compress_.onClick = [this] {
     proc_.setCodeSamples(compress_.getToggleState());
     enableCompress();
     syncProfile();
   };
-  // Light holds a little more in memory and decodes with the least work, for
-  // a computer that runs short of time at medium. High and Max hold 16-bit
-  // samples in less memory for more work; a 24-bit sample is coded medium.
+  // Light holds the most in memory and decodes with the least work, Maximum
+  // the reverse; every level codes 16- and 24-bit samples alike, so none is
+  // greyed for the width.
   addAndMakeVisible(compressLevel_);
   compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
@@ -628,9 +634,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression holds the samples in about two thirds of their memory at almost no "
-            "processor cost. Medium compression holds them in about half. Maximum compression holds "
-            "them in about a third, for more processor time per voice. Changes apply at the next load.") +
+      TRANS("Light compression holds the samples in about two thirds of their memory, Medium "
+            "compression in about half, Maximum compression in a third to a half, depending on the "
+            "recording's noise. Light costs the least processor time per voice, Maximum the most. "
+            "Greyed while Compression in memory is off. Changes apply at the next load.") +
       "\n" +
       TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
             "recording's own noise floor before compression, for less memory still. Lossy light keeps "
@@ -694,6 +701,30 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                                    "doing nothing else. Off: every processor but one, eight at most."));
   everyProcessor_.onClick = [this] {
     proc_.setEveryProcessor(everyProcessor_.getToggleState());
+    fillRenderThreads();
+    syncPerformance();
+  };
+  // Apart from the priority: the system places the threads, or each keeps
+  // to a processor of its own (#1483). Windows and Linux.
+  if (MasterpieceProcessor::bindThreadsSupported())
+    addAndMakeVisible(bindThreads_);
+  else
+    addChildComponent(bindThreads_);
+  bindThreads_.setToggleState(proc_.bindThreads(), juce::dontSendNotification);
+  bindThreads_.setTooltip(TRANS("Keeps each render thread on a processor of its own: one on each core first, the "
+                                "fastest cores first. Can help an older computer. Off: the system places the "
+                                "threads, on any core, efficiency cores included."));
+  bindThreads_.onClick = [this] { proc_.setBindThreads(bindThreads_.getToggleState()); };
+  addAndMakeVisible(renderThreadsLabel_);
+  styleLabel(renderThreadsLabel_, TRANS("Render threads"));
+  addAndMakeVisible(renderThreads_);
+  renderThreads_.setTooltip(TRANS("How many threads render the organ, the audio thread included. Automatic follows "
+                                  "Render on every logical processor."));
+  fillRenderThreads();
+  renderThreads_.onChange = [this] {
+    const int id = renderThreads_.getSelectedId();
+    proc_.setRenderThreadsChosen(id <= 1 ? 0 : id - 1);
+    everyProcessor_.setEnabled(proc_.renderThreadsChosen() == 0);
     syncPerformance();
   };
   addAndMakeVisible(portable_);
@@ -878,6 +909,19 @@ void EnginePanel::fillMemLimit() {
   memLimit_.setSelectedId(current == 0 ? 1 : 1000 + current, juce::dontSendNotification);
 }
 
+// Automatic, with the count it gives here, then every number up to the
+// logical processors, and a number from the file beyond them as itself.
+void EnginePanel::fillRenderThreads() {
+  renderThreads_.clear(juce::dontSendNotification);
+  renderThreads_.addItem(
+      TRANS("Automatic: %1").replace("%1", juce::String(proc_.automaticRenderThreads())), 1);
+  const int chosen = proc_.renderThreadsChosen();
+  const int most = juce::jmax(1, MasterpieceProcessor::usableProcessors(), chosen);
+  for (int n = 1; n <= most; ++n) renderThreads_.addItem(juce::String(n), 1 + n);
+  renderThreads_.setSelectedId(chosen <= 0 ? 1 : 1 + chosen, juce::dontSendNotification);
+  everyProcessor_.setEnabled(chosen == 0);
+}
+
 void EnginePanel::fillPolyphony() {
   polyphony_.clear(juce::dontSendNotification);
   const auto mb = [this](int voices) {
@@ -938,6 +982,10 @@ void EnginePanel::revert() {
   showRealtimeUnit();
   proc_.setEveryProcessor(openEveryProcessor_);
   everyProcessor_.setToggleState(openEveryProcessor_, juce::dontSendNotification);
+  if (proc_.bindThreads() != openBindThreads_) proc_.setBindThreads(openBindThreads_);
+  bindThreads_.setToggleState(openBindThreads_, juce::dontSendNotification);
+  proc_.setRenderThreadsChosen(openRenderThreads_);
+  fillRenderThreads();
   proc_.setMemoryLimitMB(openMemLimit_);
   fillMemLimit();
   proc_.setPolyphonyLimit(openPolyphony_);
@@ -1203,6 +1251,9 @@ void EnginePanel::applyPerformance(int id) {
   }
   proc_.setEveryProcessor(p.everyProcessor);
   everyProcessor_.setToggleState(p.everyProcessor, juce::dontSendNotification);
+  // A preset's processors are the automatic count's.
+  proc_.setRenderThreadsChosen(0);
+  fillRenderThreads();
   proc_.setPolyphonyLimit(p.polyphony);
   fillPolyphony();
 }
@@ -1213,7 +1264,7 @@ void EnginePanel::syncPerformance() {
     const auto& p = kPerformance[i];
     const bool realtime = !MasterpieceProcessor::realtimeThreadsSupported() || proc_.realtimeThreads() == p.realtime;
     if (proc_.fasterEngine() == p.faster && realtime && proc_.everyProcessor() == p.everyProcessor &&
-        proc_.polyphonyLimit() == p.polyphony) {
+        proc_.renderThreadsChosen() == 0 && proc_.polyphonyLimit() == p.polyphony) {
       id = static_cast<int>(i) + 1;
       break;
     }
@@ -1379,6 +1430,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
+                         &bindThreads_, &renderThreadsLabel_, &renderThreads_,
                          &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_,
                          &organModelLabel_, &organModel_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1400,6 +1452,7 @@ void EnginePanel::applyPart() {
     if (c == &reload_ || c == &rebuildNote_) continue;
     bool show = in(mine, c) && (!simple || in(few, c));
     if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
+    if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
     if (c == &goTremulantPitch_ || c == &goSwellFilter_) show = show && proc_.grandOrgueSet();
     c->setVisible(show);
   }
@@ -1525,7 +1578,9 @@ void EnginePanel::resized() {
   line(faster_, kIndent);
   line(realtime_, kIndent);
   line(everyProcessor_, kIndent);
+  line(bindThreads_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
+  pair(renderThreadsLabel_, renderThreads_, 300, kIndent);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
@@ -2254,6 +2309,14 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   addAndMakeVisible(defaultNote_);
   defaultNote_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   showDefaultConsole();
+  addAndMakeVisible(newIgnoreVelocity_);
+  newIgnoreVelocity_.setToggleState(proc_.newKeyboardsIgnoreVelocity(), juce::dontSendNotification);
+  newIgnoreVelocity_.setTooltip(TRANS("For every organ: a manual mapped from now on plays every key at the same "
+                                      "strength. Off for velocity-sensitive keyboards. Manuals already mapped keep "
+                                      "their own setting, in their MIDI window."));
+  newIgnoreVelocity_.onClick = [this] {
+    proc_.setNewKeyboardsIgnoreVelocity(newIgnoreVelocity_.getToggleState());
+  };
   addAndMakeVisible(defaultChannelsLabel_);
   styleLabel(defaultChannelsLabel_, TRANS("Default channels"));
   defaultChannelsLabel_.setTooltip(TRANS("The channel each keyboard of an organ comes in on, for organs with "
@@ -2602,6 +2665,7 @@ void MidiPanel::applyPart() {
   if (outputs_.empty()) console.push_back(&noOutputs_);
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
+  console.push_back(&newIgnoreVelocity_);
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
@@ -3210,6 +3274,7 @@ void MidiPanel::resized() {
     // The default channels, each with its device, as many to a row as fit.
     r.removeFromTop(4);
     defaultChannelsLabel_.setBounds(r.removeFromTop(kRow));
+    newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
     const int deviceWidth = juce::jlimit(120, 260, lineWidth / perRow - 90 - 6 - 70 - 6 - 24);
@@ -5168,10 +5233,12 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     rebuild();
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(kRow));
@@ -5294,7 +5361,7 @@ private:
     const int rows = juce::jmin(kPanelRowsMax, juce::jmax(kRow, holderHeight()));
     // As wide as the ticks or the first line, whichever is wider: the name
     // field must not push Remove out of sight.
-    setSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
+    grip_.setNaturalSize(std::max(kPerLine * kTick, kHeadLine) + 24 + 16, 12 + 2 * kRow + 4 + rows + kGap + kRow + 12);
     resized();
   }
 
@@ -5323,6 +5390,7 @@ private:
   juce::Viewport viewport_;
   juce::Component holder_;
   std::vector<Group> groups_;
+  CalloutGrip grip_{*this};
 };
 
 // Device channels counted from 1, "1-2, 7-8" or "3, 4".
@@ -5390,6 +5458,7 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     addAndMakeVisible(channelsHeading_);
     addAndMakeVisible(sendsHeading_);
     for (auto* h : {&channelsHeading_, &sendsHeading_}) h->setFont(juce::Font(juce::FontOptions(13.0f, juce::Font::bold)));
@@ -5475,12 +5544,13 @@ public:
     }
 
     const int list = juce::jmin(kListMax, static_cast<int>(rows_.size()) * (kRow + 4));
-    setSize(kWidth, 12 + 3 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
+    grip_.setNaturalSize(kWidth, 12 + 3 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
                         kGap + kRow + linesOf(static_cast<int>(sends_.size()), kSendsPerLine) * kRow + 12);
     pick(rows_.empty() ? 0 : rows_.front().busId);
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(2 * kRow));
@@ -5661,6 +5731,7 @@ private:
   std::vector<std::unique_ptr<juce::Slider>> sendLevels_;
   int channelCount_ = 2;
   int selected_ = 0;
+  CalloutGrip grip_{*this};
 };
 
 // The ranks, each with a box to tick and where it plays. The ticked ranks go
@@ -5764,11 +5835,13 @@ public:
     addAndMakeVisible(viewport_);
     viewport_.setViewedComponent(&holder_, false);
     viewport_.setScrollBarsShown(true, false);
+    viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     showDestinations();
-    setSize(660, 590);
+    grip_.setNaturalSize(660, 590);
   }
 
   void resized() override {
+    grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
     heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(kRow));
@@ -6058,6 +6131,7 @@ private:
   juce::Viewport viewport_;
   juce::Component holder_;
   std::vector<Row> rows_;
+  CalloutGrip grip_{*this};
 };
 }  // namespace
 

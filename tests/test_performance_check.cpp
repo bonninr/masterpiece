@@ -1,0 +1,169 @@
+// The performance check (#1422) against a model computer: the chord grows
+// until a block comes late, then everything is let go at once; each option
+// is measured turned the other way, the options that helped together, and
+// the player's settings and registration come back at the end, cancelled or
+// not.
+#include "MpTest.h"
+
+#ifdef MP_TEST_HAS_AUDIO
+
+#include "../src/mp_audio/PerformanceCheck.h"
+
+#include <algorithm>
+#include <string>
+
+namespace {
+
+using mp::PerformanceCheck;
+using mp::PerfSetup;
+
+// A computer that keeps up with `capacity` voices; each key sounds 10.
+struct ModelRig final : PerformanceCheck::Rig {
+  PerfSetup player{true, false, true, false};
+  PerfSetup now = player;
+  bool saved = false, full = false, restored = false;
+  int held = 0, maxHeld = 0, keys = 60, limit = 0;
+  int64_t late = 0;
+  // A late block this tick, and the ticks after one that still held keys.
+  bool lateNow = false;
+  int heldAfterLate = 0;
+
+  int capacity() const {
+    int c = 200;
+    if (now.realtime) c += 60;       // helps
+    if (now.bypassEffects) c += 40;  // helps
+    if (!now.faster) c -= 80;        // hurts
+    return c;
+  }
+  PerfSetup save() override {
+    saved = true;
+    return player;
+  }
+  void fullOrgan() override { full = true; }
+  void apply(const PerfSetup& s) override { now = s; }
+  int keyCount() const override { return keys; }
+  void hold(int k) override {
+    held = k;
+    if (k > maxHeld) maxHeld = k;
+  }
+  int64_t lateBlocks() const override { return late; }
+  int voices() const override { return limit > 0 ? std::min(limit, held * 10) : held * 10; }
+  int voiceLimit() const override { return limit; }
+  void restore() override {
+    restored = true;
+    now = player;
+    held = 0;
+  }
+  // One block: late past the capacity.
+  void block() {
+    lateNow = voices() > capacity();
+    if (lateNow) ++late;
+  }
+};
+
+void runToEnd(PerformanceCheck& c, ModelRig& rig, int64_t& t) {
+  for (int i = 0; i < 100000 && c.running(); ++i) {
+    t += 20;
+    rig.block();
+    c.tick(t);
+    if (rig.lateNow && rig.held > 0) ++rig.heldAfterLate;
+  }
+}
+
+class PerformanceCheckTest final : public mp::test::Test {
+public:
+  PerformanceCheckTest() : Test("unit.engine.performance-check", mp::test::Category::Functional) {}
+  void run() override {
+    using O = PerformanceCheck::Option;
+    const std::vector<O> all{O::Faster, O::Realtime, O::EveryProcessor, O::BypassEffects};
+    {
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, all);
+      MP_CHECK(rig.saved && rig.full, "the player's settings saved and the full organ drawn first");
+      runToEnd(c, rig, t);
+      MP_CHECK(c.done() && !c.cancelled(), "the check ends by itself");
+      MP_CHECK(rig.restored && rig.now == rig.player && rig.held == 0,
+               "the player's settings back and every key up");
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 6, "your settings, four options, the best combination: " + std::to_string(runs.size()));
+      MP_CHECK(runs[0].option == O::None && runs[0].late, "your settings first, stopped by a late block");
+      MP_CHECK(runs[0].voices <= 200 && runs[0].voices >= 150,
+               "the voices held in time below the capacity of 200: " + std::to_string(runs[0].voices));
+      MP_CHECK(runs[1].voices < runs[0].voices, "the faster engine off holds fewer: " + std::to_string(runs[1].voices));
+      MP_CHECK(runs[2].voices > runs[0].voices, "real-time threads hold more: " + std::to_string(runs[2].voices));
+      MP_CHECK(runs[5].option == O::Best && runs[5].setup.realtime && runs[5].setup.bypassEffects &&
+                   runs[5].setup.faster && runs[5].setup.everyProcessor,
+               "the best combination: the two that helped, the rest as the player has them");
+      MP_CHECK(c.best() == &runs[5], "the combination measured best, " + std::to_string(runs[5].voices) + " voices");
+      MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
+    }
+    {
+      // Nothing helps: the player's settings are the best.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Faster, O::EveryProcessor});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.runs().size() == 3, "no combination run when no two options helped");
+      MP_CHECK(c.best() == &c.runs()[0], "your settings stay the best");
+    }
+    {
+      // A computer that keeps up with every key: the top, no late block.
+      ModelRig rig;
+      rig.keys = 12;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.runs().size() == 1 && c.runs()[0].reachedTop && !c.runs()[0].late,
+               "every key held in time: the top reached");
+      MP_CHECK(c.runs()[0].keys == 12 && c.runs()[0].voices == 120, "all 12 keys, 120 voices");
+    }
+    {
+      // The voice limit reached first.
+      ModelRig rig;
+      rig.limit = 100;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.runs()[0].reachedTop && c.runs()[0].voices == 100, "stopped at the player's voice limit");
+    }
+    {
+      // Cancelled half-way.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, all);
+      for (int i = 0; i < 150; ++i) {
+        t += 20;
+        rig.block();
+        c.tick(t);
+      }
+      MP_CHECK(c.running() && rig.maxHeld > 0, "playing a chord half-way");
+      c.cancel();
+      MP_CHECK(c.cancelled() && !c.running(), "cancelled");
+      MP_CHECK(rig.restored && rig.held == 0 && rig.now == rig.player, "cancelled: keys up, settings back");
+    }
+    {
+      // Destroyed while running, as when the window closes.
+      ModelRig rig;
+      {
+        PerformanceCheck c(rig);
+        c.start(0, all);
+        c.tick(20);
+      }
+      MP_CHECK(rig.restored, "a check that goes away puts the settings back");
+    }
+    MP_CHECK(PerformanceCheck::nextChord(1, 60) == 2 && PerformanceCheck::nextChord(30, 60) == 40 &&
+                 PerformanceCheck::nextChord(50, 60) == 60,
+             "the chord grows by a third, to the top");
+  }
+};
+static PerformanceCheckTest g_performanceCheck;
+
+}  // namespace
+
+#endif  // MP_TEST_HAS_AUDIO

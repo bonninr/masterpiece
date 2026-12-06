@@ -29,4 +29,25 @@ public:
 };
 static PanelSaveTest g_panelSave;
 
+// A panel renamed keeps its name (#1430): the rename saves, as Save does.
+class PanelRenameSavesTest final : public mp::test::Test {
+public:
+  PanelRenameSavesTest() : Test("functional.ui.panel-rename-saves", Category::Functional) {}
+
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    mp::ui::PanelView panel(proc, 0, mp::ui::PanelLayout{});
+    panel.setSize(800, 600);
+    int saves = 0, renames = 0;
+    panel.onSave = [&] { ++saves; panel.markSaved(); };
+    panel.onRenamed = [&] { ++renames; };
+    panel.rename("Swell jamb");
+    MP_CHECK(panel.title() == "Swell jamb", "the new name: " + panel.title().toStdString());
+    MP_CHECK(renames == 1, "the tab and window are told");
+    MP_CHECK(saves == 1, "and the panels are saved");
+    MP_CHECK(!panel.hasUnsavedChanges(), "nothing left unsaved");
+  }
+};
+static PanelRenameSavesTest g_panelRenameSaves;
+
 #endif  // MP_TEST_HAS_AUDIO

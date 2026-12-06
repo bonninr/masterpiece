@@ -139,6 +139,30 @@ void Convolver::clear() {
   irFile_ = juce::File();
 }
 
+void Convolver::settleOffline(int numSamples, int maxMs) {
+  if (!enabled_ || !loaded_ || !prepared_ || mix_ <= 0.0f || ready()) return;
+  numSamples = juce::jmin(numSamples, right_.getNumSamples());
+  if (numSamples <= 0) return;
+  const auto silence = [&](juce::dsp::Convolution& engine) {
+    right_.clear();
+    juce::dsp::AudioBlock<float> block(right_.getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
+    engine.process(juce::dsp::ProcessContextReplacing<float>(block));
+  };
+  // JUCE fades a new engine in over 50 ms; twice that once it is in.
+  int after = -1;
+  const auto until = juce::Time::getMillisecondCounterHiRes() + maxMs;
+  while (juce::Time::getMillisecondCounterHiRes() < until) {
+    silence(fromLeft_);
+    if (trueStereo_) silence(fromRight_);
+    if (ready()) {
+      if (after < 0) after = static_cast<int>(std::ceil(0.1 * sampleRate_ / numSamples));
+      if (--after <= 0) return;
+    } else {
+      juce::Thread::sleep(1);
+    }
+  }
+}
+
 void Convolver::process(juce::AudioBuffer<float>& buffer) {
   if (!enabled_ || !loaded_ || !prepared_) return;
 

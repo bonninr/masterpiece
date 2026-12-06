@@ -1672,6 +1672,21 @@ bool MasterpieceEditor::keyPressed(const juce::KeyPress& key, juce::Component*) 
   return true;
 }
 
+juce::ResizableWindow* MasterpieceEditor::menuTarget(const std::vector<juce::ResizableWindow*>& detached,
+                                                     const juce::Component* active) {
+  if (active == nullptr) return nullptr;
+  for (auto* w : detached)
+    if (w != nullptr && w == active) return w;
+  return nullptr;
+}
+
+juce::ResizableWindow* MasterpieceEditor::frontDetachedWindow() const {
+  std::vector<juce::ResizableWindow*> detached;
+  for (const auto& w : pageWindows_) detached.push_back(w.get());
+  for (const auto& w : panelWindows_) detached.push_back(w.get());
+  return menuTarget(detached, juce::TopLevelWindow::getActiveTopLevelWindow());
+}
+
 void MasterpieceEditor::setFullScreen(bool on) {
   if (on == fullScreen_) return;
   fullScreen_ = on;
@@ -2324,6 +2339,16 @@ void MasterpieceEditor::toggleTuner() {
     if (!kMobile) tunerWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
   }
   showFloating(*tunerWindow_, !tunerWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::togglePerfCheck() {
+  if (perfCheckWindow_ == nullptr) {
+    perfCheckWindow_ = std::make_unique<PerformanceCheckWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) perfCheckWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+  }
+  if (perfCheckWindow_->isVisible()) perfCheckWindow_->closeButtonPressed();
+  else showFloating(*perfCheckWindow_, true, juce::Process::isForegroundProcess());
 }
 
 void MasterpieceEditor::toggleSplitKeyboard() {
@@ -3126,10 +3151,17 @@ void MasterpieceEditor::setScoreDetached(bool detached) {
     if (scoreWindowBounds_.getWidth() > 100) scoreWindow_->setBounds(scoreWindowBounds_);
     else scoreWindow_->centreWithSize(1100, 760);
     // Over the console's window, when the player asks (#1012).
-    scoreWindow_->setAlwaysOnTop(score_->keptOnTop());
-    score_->onKeepOnTop = [this](bool top) {
-      if (scoreWindow_ != nullptr) scoreWindow_->setAlwaysOnTop(top);
+    // Above the console only: not over other programs (#1427).
+    auto keepOnTop = [this](bool top) {
+      if (scoreWindow_ == nullptr) return;
+      if (top)
+        scoreWindow_->getProperties().set(kFollowsFront, true);
+      else
+        scoreWindow_->getProperties().remove(kFollowsFront);
+      scoreWindow_->setAlwaysOnTop(top && juce::Process::isForegroundProcess());
     };
+    keepOnTop(score_->keptOnTop());
+    score_->onKeepOnTop = keepOnTop;
     score_->setVisible(true);
     scoreWindow_->setVisible(true);
     // The score's tab goes: from it, back to the base view.
@@ -3553,11 +3585,15 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
   // Each item its own number: the handler below runs every branch that
   // matches, so a shared number does two things at once. 15 is the stop list.
   menu.addItem(17, TRANS("Scale small pages to fit"), true, proc_.smallPagesFill());
-  menu.addItem(18, TRANS("Fit window to page"), !fullScreen_);
+  // The window in front, when it is a detached page or panel (#1431).
+  auto* front = frontDetachedWindow();
+  auto* frontPage = dynamic_cast<PageWindow*>(front);
+  const bool frontFull = front != nullptr ? front->isFullScreen() : fullScreen_;
+  menu.addItem(18, TRANS("Fit window to page"), front != nullptr ? frontPage != nullptr && !frontFull : !fullScreen_);
   menu.addItem(21, TRANS("Remember window positions"), true, proc_.rememberWindowPlaces());
   if (onFullScreen) {
     juce::PopupMenu::Item full(TRANS("Full screen"));
-    full.setID(20).setTicked(fullScreen_);
+    full.setID(20).setTicked(frontFull);
     full.shortcutKeyDescription = "F11";
     menu.addItem(std::move(full));
   }
@@ -3588,7 +3624,13 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          safe->proc_.setSmallPagesFill(!safe->proc_.smallPagesFill());
                          safe->resized();
                        }
-                       if (c == 18) safe->fitWindowToPage();
+                       if (c == 18) {
+                         if (auto* w = safe->frontDetachedWindow()) {
+                           if (auto* page = dynamic_cast<PageWindow*>(w)) page->fitWindowToPage();
+                         } else {
+                           safe->fitWindowToPage();
+                         }
+                       }
                        if (c >= 24 && c <= 26) {
                          safe->proc_.setStopListSize(c - 24);
                          safe->resized();
@@ -3601,7 +3643,12 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          safe->proc_.setBigFrameNumber(!safe->proc_.bigFrameNumber());
                          safe->stepFrame_.repaint();
                        }
-                       if (c == 20) safe->setFullScreen(!safe->fullScreen_);
+                       if (c == 20) {
+                         if (auto* w = safe->frontDetachedWindow())
+                           w->setFullScreen(!w->isFullScreen());
+                         else
+                           safe->setFullScreen(!safe->fullScreen_);
+                       }
                        if (c == 21) {
                          safe->proc_.setRememberWindowPlaces(!safe->proc_.rememberWindowPlaces());
                          setRememberWindowPlaces(safe->proc_.rememberWindowPlaces());
@@ -3625,6 +3672,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(22, TRANS("Tuner"), true, tunerWindow_ != nullptr && tunerWindow_->isVisible());
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
+  menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -3636,6 +3684,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 22) safe->toggleTuner();
                        if (c == 24) safe->toggleStatistics();
                        if (c == 14) safe->toggleSplitKeyboard();
+                       if (c == 25) safe->togglePerfCheck();
                      }};
 }
 
@@ -3724,7 +3773,9 @@ void MasterpieceEditor::showAbout() {
   juce::AlertWindow::showMessageBoxAsync(
       juce::MessageBoxIconType::NoIcon, TRANS("About Masterpiece"),
       "Masterpiece " + buildLabel() + "\n" + TRANS("Pipe organ sample player") +
-          "\n\nmasterpieceorgan.com\n" + TRANS("Licence: GNU General Public License, version 3"),
+          "\n\nmasterpieceorgan.com\n" + TRANS("Licence: GNU General Public License, version 3") + "\n\n" +
+          TRANS("Headphone corrections: AutoEq, github.com/jaakkopasanen/AutoEq, "
+                "Copyright (c) 2018-2022 Jaakko Pasanen, MIT licence"),
       TRANS("Close"), this);
 }
 
@@ -3921,22 +3972,8 @@ void MasterpieceEditor::timerCallback() {
     const bool front = combinations_->onTopNow();
     if (combinations_->isAlwaysOnTop() != front) combinations_->setAlwaysOnTop(front);
   }
-  if (kLiveOnTop && couplersWindow_ != nullptr && couplersWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (couplersWindow_->isAlwaysOnTop() != front) couplersWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && recorderWindow_ != nullptr && recorderWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (recorderWindow_->isAlwaysOnTop() != front) recorderWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && tunerWindow_ != nullptr && tunerWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (tunerWindow_->isAlwaysOnTop() != front) tunerWindow_->setAlwaysOnTop(front);
-  }
-  if (kLiveOnTop && metronomeWindow_ != nullptr && metronomeWindow_->isVisible()) {
-    const bool front = juce::Process::isForegroundProcess();
-    if (metronomeWindow_->isAlwaysOnTop() != front) metronomeWindow_->setAlwaysOnTop(front);
-  }
+  // Every other floating window, and the score kept on top (#1427).
+  followFront(juce::Process::isForegroundProcess(), combinations_.get());
 
   // The swell strip follows a pedal moved over MIDI.
   if (expression_.isVisible()) expression_.refresh();

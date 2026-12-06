@@ -1,0 +1,32 @@
+# Headphones always in the bundle (tools/gen-eq-corrections.py), whatever
+# their rank: studio and home models organists play with. One AutoEq name a
+# line, as its results/README.md spells it.
+AKG K240 Studio
+AKG K271 MKII
+AKG K371
+AKG K702
+Apple AirPods Max
+Apple AirPods Pro
+Audio-Technica ATH-M40x
+Audio-Technica ATH-M50x
+Beyerdynamic DT 770 Pro
+Beyerdynamic DT 770 Pro (250 Ohm)
+Beyerdynamic DT 880
+Beyerdynamic DT 990 Pro
+Bose QuietComfort 45
+Fostex T50RP
+HIFIMAN Sundara
+KRK SYSTEMS KNS 8400
+Philips SHP9500
+Samson SR850
+Sennheiser HD 280 Pro
+Sennheiser HD 560S
+Sennheiser HD 600
+Sennheiser HD 650
+Sennheiser HD 800 S
+Shure SRH440
+Shure SRH840
+Sony MDR-7506
+Sony WH-1000XM4
+Sony WH-1000XM5
+Superlux HD 681

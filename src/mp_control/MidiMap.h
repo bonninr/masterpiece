@@ -281,6 +281,11 @@ std::string programText(int number);
 // text that reads as no program.
 int parseProgramText(const std::string& text);
 
+// Whether a manual mapped from now on ignores velocity (#1426): Settings >
+// MIDI, for every organ. On unless the player turns it off.
+bool newKeyboardsIgnoreVelocity();
+void setNewKeyboardsIgnoreVelocity(bool on);
+
 struct MidiSource {
   MidiSourceKind kind = MidiSourceKind::None;
   int channel = 0;  // 1..16; 0 = any channel, which is what most rigs want
@@ -792,9 +797,11 @@ public:
   //                     flips the sense, which is how a normally-closed
   //                     contact is handled.
   //   ignoreVelocity    Tracker action: the key is down or it is not, and a
-  //                     velocity-sensitive sample would be wrong. On by
-  //                     default: a pipe speaks the same however the key is
-  //                     struck. A saved binding keeps what it was saved with.
+  //                     velocity-sensitive sample would be wrong. A new
+  //                     binding takes the player's choice for every organ,
+  //                     on unless turned off (#1426): a pipe speaks the same
+  //                     however the key is struck. A saved binding keeps what
+  //                     it was saved with.
   //   shortOctave       Historic keyboards whose bottom octave omits the
   //                     accidentals and puts other notes on those keys.
   //   debounceMs        Old contacts chatter. Without this one key press
@@ -805,7 +812,7 @@ public:
     int lowKey = 0, highKey = 127;
     int transpose = 0;
     int lowVelocity = 1, highVelocity = 127;
-    bool ignoreVelocity = true;
+    bool ignoreVelocity = newKeyboardsIgnoreVelocity();
     bool shortOctave = false;
     int debounceMs = 0;
     Id keyboardId = 0;

@@ -102,6 +102,21 @@ void showInPlace(juce::TopLevelWindow& window);
 // the window is hidden (#140: on top the first time, not after reopening, and
 // a window remade on every change of focus caught clicks where it had been).
 void showFloating(juce::DocumentWindow& window, bool show, bool onTop);
+// macOS: the system's full screen and View > Full screen are one (#1429).
+// Whether the console takes the system's state `now`: the same at the check
+// before, so not a window on its way in or out, different from the
+// console's, and no change the program asked for still settling.
+inline bool followsSystemFullScreen(bool now, bool before, bool console, bool settling) {
+  return !settling && now == before && now != console;
+}
+
+// Every window showFloating showed, and any other marked kFollowsFront, above
+// the console while this program is in front and not above anyone else's
+// windows when it is not (#1427): the split, the learning windows and the
+// console profiles were left above other programs. `except` keeps a rule of
+// its own (the combinations window). The main window's timer calls it.
+void followFront(bool front, const juce::Component* except = nullptr);
+inline const juce::Identifier kFollowsFront{"mpFollowsFront"};
 
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
@@ -164,6 +179,14 @@ class DesktopTooltips : public juce::TooltipWindow {
 public:
   DesktopTooltips() : juce::TooltipWindow(nullptr, 700) {}
   juce::String getTipFor(juce::Component& component) override;
+  // The size of the window the tip belongs to (#1432). JUCE takes it from the
+  // component under the mouse, transforms and all: over the console, a page
+  // drawn at a third of its size, the tip came out a third of its size and,
+  // placed by the same factor, far from the pointer.
+  float getDesktopScaleFactor() const override;
+
+private:
+  juce::Component::SafePointer<juce::Component> window_;
 };
 
 // Gives a dialog's content tooltips of its own, which go with it.

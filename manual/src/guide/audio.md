@@ -121,7 +121,7 @@ A large organ is rendered by the audio thread and several render threads that sh
 
 | System | What the box does |
 |---|---|
-| Windows | Registers each render thread with MMCSS as "Pro Audio", the class Windows gives audio threads, and asks the system never to slow it down to save power. On Intel processors since the 12th generation, that keeps it off the efficiency cores. |
+| Windows | Registers each render thread with MMCSS as "Pro Audio", the class Windows gives audio threads, and asks the system never to slow it down to save power. The system still chooses the core for each thread: on a processor with performance and efficiency cores, the performance cores first, and the efficiency cores too when the performance cores are busy. **Bind render threads to processors** chooses the processors instead. |
 | Linux, Raspberry Pi | SCHED_FIFO at priority 40, or the highest the user may have, for the render threads and for the audio thread when it is an ordinary thread (ALSA). A thread JACK has made real-time keeps the priority JACK gave it. When the user has no real-time rights, the program asks rtkit, the service most desktops run for this (priority 20 by default); in the Flatpak it asks the desktop's realtime portal. |
 | macOS, iOS | The time-constraint policy for each render thread, and a place in the audio device's workgroup, so the system runs them with the audio thread, to its deadline, on the performance cores of Apple silicon. |
 | Android | Not available; the box is hidden. |
@@ -140,6 +140,20 @@ It helps when another program gets in the way of the organ. A registration too l
 ### Render threads and polyphony
 
 **Render on every logical processor** (on by default) renders the organ on every logical processor, with none kept for the interface, disk streaming and the system: more polyphony on a machine doing nothing else. Off, the organ renders on every processor but one, eight at most. It is written to `settings.mpglobal` as `everyprocessor`. The **Steady** preset turns it off, for a computer that runs other programs beside the organ.
+
+**Render threads** sets the number of threads that render the organ, the audio thread included. **Automatic: N** (the default) follows **Render on every logical processor** and shows the count it gives on this computer; a number from 1 to the number of logical processors replaces it, and **Render on every logical processor** is greyed out while a number is chosen. The threads start again at once, between two blocks. It is written to `settings.mpglobal` as `renderthreads`, `0` for automatic. A preset sets it back to automatic.
+
+**Bind render threads to processors** (off by default) keeps each render thread on a processor of its own. Off, the system places the threads, on any core, efficiency cores included. It is a choice of its own beside **Real-time render threads**: the priority and the placement combine either way.
+
+| Field | Value |
+|---|---|
+| Order | One thread on each physical core first, the fastest cores first (the efficiency class on Windows, the highest clock on Linux), then the second thread of each core the same way. The first processor in the order is left to the audio thread. With more threads than processors, the order starts again |
+| Systems | Windows (CPU sets) and Linux. Hidden on macOS, iOS and Android, where the system places every thread |
+| Takes effect | At once: each thread changes at its next share. Written to `settings.mpglobal` as `bindthreads` |
+| Log | `render threads: each worker bound to a processor of its own` when it is turned on, and at each start of the threads |
+| Advice | Off on a processor with performance and efficiency cores. On an older computer with late blocks, compare the **late blocks** count in the status bar with the box on and off on a heavy registration |
+
+A settings file from before **Render threads** and **Bind render threads to processors** plays as it did: the automatic count, the threads placed by the system.
 
 **Polyphony limit** is the most pipes that sound at once, applied as soon as it is chosen; a number can also be typed in the box. [Audio dropouts](#causes-and-remedies) gives its default and range.
 
@@ -319,7 +333,7 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 | Other work on the computer | Late blocks while other programs run | The **Steady** preset in **Settings > Performance**, which leaves one processor free |
 | Other programs | Irregular late blocks | A native low-latency driver, and the larger buffer |
 
-The voice-rendering threads follow **Render on every logical processor**: on, every logical processor; off, every processor but one, at most eight.
+The voice-rendering threads follow **Render threads**; at **Automatic**, **Render on every logical processor**: on, every logical processor; off, every processor but one, at most eight.
 
 The sample cache writing "during silences" waits for silence and takes no voices from the organ; **Cache saving** on the **General** tab of Settings chooses between this and writing before the organ plays.
 

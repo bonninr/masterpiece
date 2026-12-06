@@ -89,12 +89,12 @@ public:
                "\"" + text + "\" starts at x " + std::to_string(box->getX()) + ", the checkboxes at " +
                    std::to_string(left) + " or one step in");
       if (text == "Extra couplers") couplers = true;
-      if (text == "Lossless compression in memory") compressed = true;
+      if (text == "Compression in memory") compressed = true;
     }
     MP_CHECK(indented > 0 && indented < boxes, "some checkboxes sit under the preset, the rest at the edge");
     MP_CHECK(boxes >= 10, "the Loading tab has its checkboxes");
     MP_CHECK(couplers, "Extra couplers is on the tab");
-    MP_CHECK(compressed, "Lossless compression in memory is on the tab");
+    MP_CHECK(compressed, "Compression in memory is on the tab");
 
     // Rows were added: nothing runs into its neighbour or under the buttons.
     for (size_t i = 0; i < shown.size(); ++i)
