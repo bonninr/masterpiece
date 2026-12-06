@@ -634,7 +634,8 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression holds the samples in about two thirds of their memory, Medium "
+      TRANS("Light compression holds the samples in about two thirds of their memory at 24 bits and "
+            "three quarters at 16 bits, Medium "
             "compression in about half, Maximum compression in a third to a half, depending on the "
             "recording's noise. Light costs the least processor time per voice, Maximum the most. "
             "Greyed while Compression in memory is off. Changes apply at the next load.") +
