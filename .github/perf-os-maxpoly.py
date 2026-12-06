@@ -26,7 +26,9 @@ for path in sys.argv[1:]:
         if not r or not r.group(1):
             continue
         name, voices = r.group(2).strip(), int(r.group(3))
-        if name == "today":
+        # What players run: today's sharing with real-time threads (on by
+        # default since #533, where the system offers them).
+        if name == "today, real-time" or (name == "today" and today == 0):
             today = voices
         if voices > best:
             best, best_name = voices, name
@@ -40,9 +42,7 @@ for load in (0, 1):
             continue
         where = "quiet machine" if load == 0 else "half the threads busy beside"
         voices = "voices of equal cost" if mix == 0 else "mono and stereo voices mixed"
-        print(f"
-## Maximum voices, {where}, {voices}
-")
+        print(f"\n## Maximum voices, {where}, {voices}\n")
         print("| Block | " + " | ".join(f"{leg} today | {leg} best" for leg in legs) + " |")
         print("|---:|" + "---:|---:|" * len(legs))
         for key in rows:
@@ -51,9 +51,7 @@ for load in (0, 1):
                 today, best, _ = data[key].get(leg, (0, 0, ""))
                 cells += [str(today), str(best)]
             print(f"| {key[2]} | " + " | ".join(cells) + " |")
-        print("
-Best option per cell:
-")
+        print("\nBest option per cell:\n")
         for key in rows:
             for leg in legs:
                 if leg in data[key]:

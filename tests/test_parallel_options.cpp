@@ -18,6 +18,9 @@
 // sleep between them and are woken as in the player; each callback does
 // 150 us of its own work (MIDI, controls, wind) before the voices.
 
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 #include "MpTest.h"
 
 #include "../src/mp_audio/RealtimeThread.h"
@@ -97,6 +100,20 @@ bool mixedCost() {
   return mixed;
 }
 
+// The 2 MB-aligned middle of [p, p+bytes) in huge pages, before it is first
+// touched. Linux only; elsewhere nothing.
+inline void adviseHuge(void* p, size_t bytes) {
+#if defined(__linux__)
+  const auto a = reinterpret_cast<uintptr_t>(p);
+  const uintptr_t kHuge = 2u << 20;
+  const uintptr_t from = (a + kHuge - 1) & ~(kHuge - 1), to = (a + bytes) & ~(kHuge - 1);
+  if (to > from) madvise(reinterpret_cast<void*>(from), to - from, MADV_HUGEPAGE);
+#else
+  (void)p;
+  (void)bytes;
+#endif
+}
+
 // Many samples, each its own, together far larger than any cache: every tap
 // a miss, as in a full organ. With mixedCost(), the first half mono.
 struct Bank {
@@ -106,7 +123,12 @@ struct Bank {
   std::vector<mp::SampleBuffer> buffers;
 
   // The default far larger than any cache; the functional tests take less.
-  explicit Bank(int samples = 256, int frames = 120000) : sampleCount(samples), frameCount(frames) {
+  // int16: samples held as 16-bit counts, as the program holds most sets.
+  // huge: the sample memory in 2 MB pages where the system gives them
+  // (Linux transparent huge pages), so thousands of voices need fewer TLB
+  // entries.
+  explicit Bank(int samples = 256, int frames = 120000, bool int16 = false, bool huge = false)
+      : sampleCount(samples), frameCount(frames) {
     buffers.reserve(sampleCount);
     pipes.reserve(sampleCount);
     for (int i = 0; i < sampleCount; ++i) {
@@ -115,12 +137,27 @@ struct Bank {
       b.sampleRate = 48000.0;
       b.numFrames = frameCount;
       const auto ch = static_cast<size_t>(b.numChannels);
-      b.frames.resize(static_cast<size_t>(frameCount) * ch);
+      const size_t n = static_cast<size_t>(frameCount) * ch;
       const double hz = 110.0 + i * 3.7;
-      for (int f = 0; f < frameCount; ++f) {
-        const auto x = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * f / 48000.0));
-        b.frames[static_cast<size_t>(f) * ch] = x;
-        if (ch == 2) b.frames[static_cast<size_t>(f) * 2 + 1] = 0.9f * x;
+      if (int16) {
+        b.pcm16.reserve(n);
+        if (huge) adviseHuge(b.pcm16.data(), n * sizeof(int16_t));
+        b.pcm16.resize(n);
+        b.pcmScale = 1.0f / 32767.0f;
+        for (int f = 0; f < frameCount; ++f) {
+          const double x = std::sin(2.0 * 3.141592653589793 * hz * f / 48000.0);
+          b.pcm16[static_cast<size_t>(f) * ch] = static_cast<int16_t>(x * 32000.0);
+          if (ch == 2) b.pcm16[static_cast<size_t>(f) * 2 + 1] = static_cast<int16_t>(x * 28800.0);
+        }
+      } else {
+        b.frames.reserve(n);
+        if (huge) adviseHuge(b.frames.data(), n * sizeof(float));
+        b.frames.resize(n);
+        for (int f = 0; f < frameCount; ++f) {
+          const auto x = static_cast<float>(std::sin(2.0 * 3.141592653589793 * hz * f / 48000.0));
+          b.frames[static_cast<size_t>(f) * ch] = x;
+          if (ch == 2) b.frames[static_cast<size_t>(f) * 2 + 1] = 0.9f * x;
+        }
       }
       b.loopStart = frameCount / 2;
       b.loopEnd = frameCount;
@@ -472,6 +509,62 @@ public:
 
 static MaxPolyphonyPerfTest g_maxPolyphony;
 
+// The memory side (perf.voice.memory): the most voices in time with each
+// sample format (MP_MEM_FORMATS: 0 float, 1 int16), prefetch distance and
+// lines (MP_MEM_PREFETCH: distance,lines pairs, 0,0 off), huge pages
+// (MP_MEM_HUGE: 0,1; Linux) and quick sleep (MP_MEM_QUICK: 0,1). Real-time
+// render threads on, every logical processor.
+class MemoryOptionsPerfTest final : public mp::test::Test {
+public:
+  MemoryOptionsPerfTest() : Test("perf.voice.memory", Category::Perf) {}
+  void run() override {
+    const int hw = static_cast<int>(std::max(2u, std::thread::hardware_concurrency()));
+    const int threads = listFromEnv("MP_PAR_THREADS", {hw}).front();
+    const int blocks = listFromEnv("MP_PAR_BLOCKS", {150}).front();
+    const double p99Limit = listFromEnv("MP_POLY_P99", {80}).front() / 100.0;
+    const auto formats = listFromEnv("MP_MEM_FORMATS", {0, 1});
+    const auto pf = listFromEnv("MP_MEM_PREFETCH", {0, 0, 1, 2, 2, 2, 4, 2, 8, 2, 4, 4, 16, 2});
+    const auto huges = listFromEnv("MP_MEM_HUGE", {0});
+    const auto quicks = listFromEnv("MP_MEM_QUICK", {0, 1});
+    std::printf("        %d threads; block %d at 48 kHz\n", threads, blockFrames());
+    for (const int huge : huges)
+      for (const int format : formats) {
+        Bank bank(256, 120000, format != 0, huge != 0);
+        for (const int quick : quicks)
+          for (size_t k = 0; k + 1 < pf.size(); k += 2) {
+            Option o;
+            o.realtime = true;
+            if (quick) {
+              o.tuning.workerSpinUs = 0;
+              o.tuning.barrierSpinUs = 0;
+              o.tuning.atomicWait = true;
+            }
+            o.tuning.prefetch = pf[k];
+            o.tuning.prefetchLines = pf[k + 1];
+            const auto fits = [&](int voices) {
+              const Times t = measure(bank, o, threads, voices, 1, blocks);
+              return t.late == 0 && t.p99 <= p99Limit;
+            };
+            int lo = 0, hi = 64;
+            while (hi <= 32768 && fits(hi)) {
+              lo = hi;
+              hi *= 2;
+            }
+            while (hi - lo > std::max(16, lo / 50)) {
+              const int mid = (lo + hi) / 2;
+              (fits(mid) ? lo : hi) = mid;
+            }
+            std::printf("        %s%s, %s, prefetch %2d/%d  max voices %6d\n", format ? "int16" : "float",
+                        huge ? ", huge pages" : "", quick ? "quick sleep" : "today's waits", pf[k], pf[k + 1], lo);
+            std::fflush(stdout);
+          }
+      }
+    MP_CHECK(true, "measured");
+  }
+};
+
+static MemoryOptionsPerfTest g_memoryOptions;
+
 // A surround organ: several output pairs, each with effects of its own on
 // the audio thread (enclosures, EQ, filters, a room). Rendered a job per
 // pair, as the player does, against one job for every pair.
@@ -699,6 +792,7 @@ public:
             t.atomicWait = atomicWait;
             t.workerSpinUs = spin;
             t.barrierSpinUs = spin;
+            t.prefetch = wake == 1 ? 4 : 0;  // prefetch changes no sample
             const auto many = render(bank, t, 4, buses);
             double diff = 0.0;
             for (size_t i = 0; i < one.size(); ++i)

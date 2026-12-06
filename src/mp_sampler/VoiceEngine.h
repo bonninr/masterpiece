@@ -1123,6 +1123,11 @@ public:
     // block is due (a block's period after the last one was handed out) and
     // looks for it from then on. 0: off.
     int prewakeUs = 0;
+    // Software prefetch: while a voice renders, the voice this many places
+    // further down the list has its state and the first cache lines at its
+    // read position fetched. 0: off.
+    int prefetch = 0;
+    int prefetchLines = 2;  // cache lines of sample data fetched a voice
     // With dynamic chunks: the voices that cost most (two samples in a
     // crossfade, stereo, coded) handed out first, so the last chunks of a
     // block are cheap ones and the threads finish together. One counting
@@ -1220,6 +1225,8 @@ private:
   // twice and no locking is needed on the voices themselves.
   void renderList(const uint32_t* list, size_t count, float* const* out, int numChannels,
                   int numFrames, int thread);
+  // The voice's state and first sample lines fetched ahead (ParallelTuning::prefetch).
+  void prefetchVoice(const Voice& v, int lines) const;
   void stopWorkers();
 
   std::vector<Voice> voices_;

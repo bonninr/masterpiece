@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [linux-gcc, windows-msvc, windows-clang-cl, macos-arm, macos-intel]
+        leg: [linux-gcc, windows-msvc, macos-arm]
     steps:
       - uses: actions/checkout@v4
 
@@ -77,7 +77,7 @@ jobs:
   sweep:
     name: ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} ${{ matrix.buses }}bus
     needs: build
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
@@ -132,7 +132,7 @@ jobs:
   maxpoly:
     name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }} mix${{ matrix.mix }}
     needs: build
-    if: ${{ !cancelled() }}
+    if: false
     runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || matrix.leg == 'macos-intel' && 'macos-15-intel' || 'windows-latest' }}
     timeout-minutes: 300
     strategy:
@@ -168,9 +168,46 @@ jobs:
           path: out
           retention-days: 30
 
+  # The memory side: sample format, software prefetch, huge pages (Linux),
+  # quick sleep; the most voices in time for each.
+  memory:
+    name: memory ${{ matrix.leg }} ${{ matrix.frames }}f
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || matrix.leg == 'macos-arm' && 'macos-15' || 'windows-latest' }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [linux-gcc, windows-msvc, macos-arm]
+        frames: [128, 256]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-${{ matrix.leg }}
+          path: suite
+      - name: Memory options
+        shell: bash
+        env:
+          MP_PAR_FRAMES: ${{ matrix.frames }}
+          MP_MEM_HUGE: ${{ startsWith(matrix.leg, 'linux') && '0,1' || '0' }}
+        run: |
+          chmod +x suite/mp_bench_threads 2>/dev/null || true
+          T=$(ls suite/mp_bench_threads* | head -1)
+          mkdir -p out
+          [ "${{ runner.os }}" = Linux ] && cat /sys/kernel/mm/transparent_hugepage/enabled
+          "$T" --only functional.voice.parallel-options-agree | tail -3
+          "$T" --only perf.voice.memory | tee "out/mem-${{ matrix.leg }}-${{ matrix.frames }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: memory-${{ matrix.leg }}-${{ matrix.frames }}
+          path: out
+          retention-days: 30
+
   summary:
     needs: [sweep, maxpoly]
-    if: always()
+    if: false
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
