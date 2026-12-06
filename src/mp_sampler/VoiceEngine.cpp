@@ -3035,7 +3035,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
             if (k >= jobCount_) break;
             const Chunk& ch = chunks_[k];
             if (static_cast<int>(ch.bus) >= buses) continue;
-            renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, channels, frames), channels,
+            renderList(ch.list + ch.from, ch.to - ch.from, chunkSlot(k, channels, frames), channels,
                        frames, thread);
           }
           finishJob();
@@ -3132,6 +3132,17 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 
+  if (tuning_.dynamic && tuning_.guided && chunkSlots_ > 0 && !workers_.empty() && numFrames <= maxFrames_ &&
+      numChannels <= numChannels_ && !jobList_.empty()) {
+    orderHeaviestFirst(jobList_);
+    const size_t threads = planGuided(&jobList_, 1, workers_.size() + 1);
+    if (threads > 0) {
+      float* const* outs[1] = {out};
+      renderPlan(outs, numChannels, numFrames, threads);
+      return;
+    }
+  }
+
   // As many threads as have minVoicesPerThread voices each to render: below
   // that a thread's handoff costs more than its share saves.
   const size_t count = jobList_.size();
@@ -3148,7 +3159,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // count give the same shares on every run. Or chunks, each into its slot.
   const size_t helpers = shares - 1;
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
-  if (dynamic && tuning_.heavyFirst) orderHeaviestFirst();
+  if (dynamic && tuning_.heavyFirst) orderHeaviestFirst(jobList_);
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
@@ -3215,17 +3226,121 @@ int VoiceEngine::voiceWeight(const Voice& v) {
   return std::min(w, kWeightClasses - 1);
 }
 
-void VoiceEngine::orderHeaviestFirst() {
-  const size_t count = jobList_.size();
+void VoiceEngine::orderHeaviestFirst(std::vector<uint32_t>& list) {
+  const size_t count = list.size();
   if (jobSorted_.size() < count) return;  // sized at prepare(); never grown here
   std::array<size_t, kWeightClasses + 1> start{};
-  for (size_t i = 0; i < count; ++i) ++start[static_cast<size_t>(kWeightClasses - 1 - voiceWeight(voices_[jobList_[i]])) + 1];
+  for (size_t i = 0; i < count; ++i) ++start[static_cast<size_t>(kWeightClasses - 1 - voiceWeight(voices_[list[i]])) + 1];
   for (size_t k = 1; k <= kWeightClasses; ++k) start[k] += start[k - 1];
   for (size_t i = 0; i < count; ++i) {
-    const uint32_t j = jobList_[i];
+    const uint32_t j = list[i];
     jobSorted_[start[static_cast<size_t>(kWeightClasses - 1 - voiceWeight(voices_[j]))]++] = j;
   }
-  std::copy(jobSorted_.begin(), jobSorted_.begin() + static_cast<std::ptrdiff_t>(count), jobList_.begin());
+  std::copy(jobSorted_.begin(), jobSorted_.begin() + static_cast<std::ptrdiff_t>(count), list.begin());
+}
+
+size_t VoiceEngine::planGuided(std::vector<uint32_t>* lists, int numLists, size_t threads) {
+  chunks_.clear();
+  uint64_t total = 0;
+  for (int b = 0; b < numLists; ++b)
+    for (const uint32_t j : lists[b]) total += static_cast<uint64_t>(voiceWeight(voices_[j]));
+  if (total == 0) return 0;
+  // Half of what is left over the threads: the first chunks large, every
+  // thread busy, the last ones small so the threads finish together. The
+  // cut depends on the voices and the thread count only, never on what was
+  // measured but the smallest chunk: the same voices give the same chunks,
+  // summed in the same order.
+  const uint64_t smallest = std::max<uint32_t>(1, cost_.minWeight);
+  const uint64_t share = 2 * static_cast<uint64_t>(std::max<size_t>(1, threads));
+  uint64_t left = total;
+  for (int b = 0; b < numLists; ++b) {
+    const auto& list = lists[b];
+    const size_t count = list.size();
+    size_t from = 0;
+    uint64_t acc = 0;
+    for (size_t i = 0; i < count; ++i) {
+      acc += static_cast<uint64_t>(voiceWeight(voices_[list[i]]));
+      if (acc >= std::max(smallest, left / share) || i + 1 == count) {
+        if (chunks_.size() >= chunkSlots_) return 0;  // more chunks than slots: fixed chunks this block
+        chunks_.push_back({list.data(), static_cast<uint32_t>(b), static_cast<uint32_t>(from),
+                           static_cast<uint32_t>(i + 1), static_cast<uint32_t>(acc)});
+        left -= acc;
+        from = i + 1;
+        acc = 0;
+      }
+    }
+  }
+  // The threads that finish soonest: the block's work shared k ways, plus
+  // what each woken thread costs, least at k = sqrt(work / cost a thread).
+  // Before anything is measured a thread is taken to cost 64 units of
+  // voice, about 32 stereo voices, the old gate.
+  const double work = cost_.perWeightNs > 0 ? static_cast<double>(total) * cost_.perWeightNs : static_cast<double>(total);
+  const double helper = cost_.perWeightNs > 0 && cost_.perHelperNs > 0 ? cost_.perHelperNs
+                        : cost_.perWeightNs > 0                         ? 64.0 * cost_.perWeightNs
+                                                                         : 64.0;
+  const auto best = static_cast<size_t>(std::lround(std::sqrt(work / helper)));
+  return std::clamp<size_t>(best, 1, std::min(threads, chunks_.size()));
+}
+
+void VoiceEngine::renderPlan(float* const* const* outs, int numChannels, int numFrames, size_t threads) {
+  using Clock = std::chrono::steady_clock;
+  const size_t helpers = std::min(threads, workers_.size() + 1) - 1;
+  const auto start = Clock::now();
+  if (helpers > 0) {
+    {
+      std::lock_guard<std::mutex> lock(jobMutex_);
+      jobChannels_ = numChannels;
+      jobFrames_ = numFrames;
+      jobBuses_ = static_cast<int>(chunks_.back().bus) + 1;
+      jobDynamic_ = true;
+      jobCount_ = chunks_.size();
+      cursor_.store(0, std::memory_order_relaxed);
+      jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
+      for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+    }
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
+  } else {
+    cursor_.store(0, std::memory_order_relaxed);
+  }
+  // The audio thread's chunks, each timed: what a unit of voice costs here.
+  double ownNs = 0;
+  uint64_t ownWeight = 0, total = 0;
+  for (const Chunk& ch : chunks_) total += ch.weight;
+  for (;;) {
+    const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+    if (k >= chunks_.size()) break;
+    const Chunk& ch = chunks_[k];
+    const auto t0 = Clock::now();
+    renderList(ch.list + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames), numChannels, numFrames, 0);
+    ownNs += std::chrono::duration<double, std::nano>(Clock::now() - t0).count();
+    ownWeight += ch.weight;
+  }
+  if (helpers > 0) waitForWorkers();
+  const auto rendered = Clock::now();
+  // Every chunk in order, whichever thread rendered it.
+  for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, outs[chunks_[k].bus], numChannels, numFrames);
+  const auto summed = Clock::now();
+
+  // Smoothed over the last blocks (1/16 a block), and only from blocks with
+  // enough in them to time.
+  const auto learn = [](double& v, double sample) { v = v > 0 ? v + (sample - v) / 16.0 : sample; };
+  if (ownWeight >= 8) learn(cost_.perWeightNs, ownNs / static_cast<double>(ownWeight));
+  learn(cost_.perChunkNs, std::chrono::duration<double, std::nano>(summed - rendered).count() /
+                              static_cast<double>(chunks_.size()));
+  if (helpers > 0 && cost_.perWeightNs > 0) {
+    const double ideal = static_cast<double>(total) * cost_.perWeightNs / static_cast<double>(helpers + 1);
+    const double took = std::chrono::duration<double, std::nano>(rendered - start).count();
+    learn(cost_.perHelperNs, std::max(0.0, took - ideal) / static_cast<double>(helpers) + cost_.perChunkNs);
+  }
+  // A chunk worth its handling costs four times its handling: the power of
+  // two at or above it, so it moves seldom and the chunks with it.
+  if (cost_.perWeightNs > 0) {
+    const double units = 4.0 * cost_.perChunkNs / cost_.perWeightNs;
+    uint32_t w = 1;
+    while (w < 256 && static_cast<double>(w) < units) w *= 2;
+    cost_.minWeight = w;
+  }
 }
 
 void VoiceEngine::finishJob() {
@@ -3391,6 +3506,20 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   size_t helpers = 0;
   // Dynamic chunks: every bus's list cut into chunks, taken by whichever
   // thread is free, as many threads as the whole block's voices call for.
+  if (tuning_.dynamic && tuning_.guided && chunkSlots_ > 0 && threaded) {
+    for (int b = 0; b < numBuses; ++b) orderHeaviestFirst(busLists_[static_cast<size_t>(b)]);
+    const size_t threads = planGuided(busLists_.data(), numBuses, workers_.size() + 1);
+    if (threads > 0) {
+      renderPlan(busOut, numChannels, numFrames, threads);
+      for (int b = 0; b < numBuses; ++b)
+        for (const uint32_t idx : busLists_[static_cast<size_t>(b)])
+          if (!voices_[idx].active()) {
+            if (liveCount_ > 0) --liveCount_;
+            if (idx < freeHint_) freeHint_ = idx;
+          }
+      return;
+    }
+  }
   if (tuning_.dynamic && chunkSlots_ > 0) {
     size_t total = 0;
     chunks_.clear();
@@ -3399,8 +3528,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       const size_t count = busLists_[static_cast<size_t>(b)].size();
       total += count;
       for (size_t from = 0; from < count; from += chunk)
-        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
-                           static_cast<uint32_t>(std::min(count, from + chunk))});
+        chunks_.push_back({busLists_[static_cast<size_t>(b)].data(), static_cast<uint32_t>(b),
+                           static_cast<uint32_t>(from), static_cast<uint32_t>(std::min(count, from + chunk)), 0});
     }
     if (threaded)
       helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
@@ -3423,7 +3552,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
         if (k >= chunks_.size()) break;
         const Chunk& ch = chunks_[k];
-        renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
+        renderList(ch.list + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
                    numChannels, numFrames, 0);
       }
       waitForWorkers();

@@ -1128,6 +1128,14 @@ public:
     // block are cheap ones and the threads finish together. One counting
     // pass; the order stays the same for the same voices.
     bool heavyFirst = false;
+    // With dynamic chunks: no fixed chunk size and no fixed voices a thread.
+    // Each block the voices are put heaviest first and cut into chunks of a
+    // shrinking cost, half the cost left over the threads, down to the
+    // smallest chunk worth its handling; as many threads are woken as the
+    // block's cost pays for. The costs are measured on every block: what a
+    // unit of voice costs to render, what a chunk costs to hand out and sum,
+    // what a woken thread costs.
+    bool guided = false;
   };
   void setParallelTuning(const ParallelTuning& tuning);
   const ParallelTuning& parallelTuning() const { return tuning_; }
@@ -1437,7 +1445,7 @@ private:
   std::vector<uint32_t> jobList_;
   static constexpr int kWeightClasses = 8;
   static int voiceWeight(const Voice& v);
-  void orderHeaviestFirst();
+  void orderHeaviestFirst(std::vector<uint32_t>& list);
   std::vector<uint32_t> jobSorted_;  // jobList_ heaviest first (heavyFirst)
   struct Worker {
     std::thread thread;
@@ -1494,8 +1502,24 @@ private:
   std::atomic<int64_t> periodNs_{0};
   void noteHandout(int numFrames);
   struct Chunk {
+    const uint32_t* list;  // the bus's voices, or render()'s
     uint32_t bus, from, to;
+    uint32_t weight;       // its voices' cost (voiceWeight), with guided
   };
+  // guided: the costs measured so far, smoothed, in nanoseconds.
+  struct CostModel {
+    double perWeightNs = 0;   // a unit of voiceWeight rendered
+    double perChunkNs = 0;    // a chunk summed from its slot, and claimed
+    double perHelperNs = 0;   // a woken thread, beyond its share of work
+    uint32_t minWeight = 4;   // the smallest chunk worth handling
+  };
+  CostModel cost_;
+  // Cuts every list into chunks heaviest first, of cost halving towards the
+  // end; returns the threads worth waking, the audio thread included.
+  size_t planGuided(std::vector<uint32_t>* lists, int numLists, size_t threads);
+  // Renders a plan of chunks_ over `threads` threads into outs[bus], and
+  // learns the costs from it.
+  void renderPlan(float* const* const* outs, int numChannels, int numFrames, size_t threads);
   std::vector<Chunk> chunks_;
   // Dynamic chunks each render into a slot of their own, whichever thread
   // takes them, and the slots are summed in chunk order: the same voices give

@@ -408,7 +408,18 @@ public:
             def.workerSpinUs, def.barrierSpinUs, def.atomicWait, false, 0, rt);
         options.back().tuning.heavyFirst = true;
       }
+    // No fixed chunk or thread gate: planned from the measured costs.
+    for (const bool rt : {false, true}) {
+      add(std::string("guided") + (rt ? ", real-time" : ""), def.chunk, def.workerSpinUs, def.barrierSpinUs,
+          def.atomicWait, false, 0, rt);
+      options.back().tuning.guided = true;
+    }
     if (const char* only = std::getenv("MP_POLY_ONLY_TODAY"); only != nullptr) options.resize(2);
+    // MP_POLY_MATCH: only the options whose name holds it, and today's.
+    if (const char* match = std::getenv("MP_POLY_MATCH"); match != nullptr && *match != 0)
+      options.erase(std::remove_if(options.begin() + 1, options.end(),
+                                   [match](const Option& o) { return o.name.find(match) == std::string::npos; }),
+                    options.end());
     // Each again with every worker bound to a processor of its own.
     if (mp::realtime::bindingSupported()) {
       const size_t n = options.size();
@@ -676,10 +687,11 @@ public:
         for (const bool atomicWait : {false, true})
           for (const int spin : {0, 40})
             for (const int wake : {0, 1, 2})
-              for (const bool heavy : {false, true}) {
+              for (const int heavy : {0, 1, 2}) {
             if (heavy && !dynamic) continue;
             mp::VoiceEngine::ParallelTuning t;
-            t.heavyFirst = heavy;
+            t.heavyFirst = heavy == 1;
+            t.guided = heavy == 2;
             t.earlyWake = wake == 1;
             t.prewakeUs = wake == 2 ? 300 : 0;
             t.dynamic = dynamic;
@@ -693,7 +705,7 @@ public:
               diff = std::max(diff, static_cast<double>(std::fabs(one[i] - many[i])));
             MP_CHECK(diff < 1e-4 * peak, std::string(dynamic ? "dynamic" : "fixed") +
                                              (atomicWait ? ", atomic" : ", lock") + ", spin " +
-                                             std::to_string(spin) + ", wake " + std::to_string(wake) + (heavy ? ", heavy first" : "") +
+                                             std::to_string(spin) + ", wake " + std::to_string(wake) + (heavy == 1 ? ", heavy first" : heavy == 2 ? ", guided" : "") +
                                              ", " + std::to_string(buses) +
                                              " buses: as one thread renders, off by " + std::to_string(diff));
           }
