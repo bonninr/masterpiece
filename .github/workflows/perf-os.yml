@@ -60,7 +60,7 @@ jobs:
           preset=${{ startsWith(matrix.leg, 'linux') && 'ci-linux' || startsWith(matrix.leg, 'macos') && 'ci-macos' || 'ci-windows' }}
           extra=""
           # The runner's clang-cl trails the STL's minimum by a version.
-          [ "${{ matrix.leg }}" = windows-clang-cl ] && { extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"; export _CL_=/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH; }
+          [ "${{ matrix.leg }}" = windows-clang-cl ] && { extra="-DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl"; export _CL_=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH; }
           [ "${{ matrix.leg }}" = macos-intel ] && extra="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15"
           cmake --preset $preset -DMP_BUILD_PLUGIN=OFF -DMP_ENABLE_LTO=ON \
             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache $extra
