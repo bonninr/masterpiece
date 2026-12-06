@@ -33,6 +33,7 @@ struct ModelRig final : PerformanceCheck::Rig {
     if (now.realtime) c += 60;       // helps
     if (now.bypassEffects) c += 40;  // helps
     if (!now.faster) c -= 80;        // hurts
+    if (now.quickSleep) c += 60;     // helps
     return c;
   }
   PerfSetup save() override {
@@ -111,6 +112,22 @@ public:
       MP_CHECK(c.runs().size() == 4 && c.runs()[3].option == O::Again,
                "no combination run when no two options helped; your settings again at the end");
       MP_CHECK(c.best() == &c.runs()[0], "your settings stay the best");
+    }
+    {
+      // Quick sleep of the render threads: measured, picked, applied by the
+      // window from best(), the player's own back at the end.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::QuickSleep});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 3 && runs[1].option == O::QuickSleep && runs[1].setup.quickSleep,
+               "quick sleep measured on: " + std::to_string(runs.size()));
+      MP_CHECK(runs[1].voices > runs[0].voices && c.best() == &runs[1], "quick sleep measured best");
+      MP_CHECK(!rig.now.quickSleep, "the player's quick sleep back off");
+      MP_CHECK(mp::describeSetup(runs[1].setup).find("quick sleep on") != std::string::npos,
+               "the report names quick sleep: " + mp::describeSetup(runs[1].setup));
     }
     {
       // A computer that keeps up with every key: the top, no late block.

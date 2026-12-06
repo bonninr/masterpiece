@@ -17,6 +17,7 @@ std::string describeSetup(const PerfSetup& s) {
   add("real-time threads", s.realtime);
   add("every processor", s.everyProcessor);
   add("bypass all effects", s.bypassEffects);
+  add("quick sleep", s.quickSleep);
   return out;
 }
 
@@ -47,6 +48,7 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::Realtime: return "Real-time render threads";
     case Option::EveryProcessor: return "Every logical processor";
     case Option::BypassEffects: return "Bypass all effects";
+    case Option::QuickSleep: return "Quick sleep";
     case Option::Best: return "Best combination";
     case Option::Again: return "Your settings again";
   }
@@ -61,6 +63,7 @@ PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
   if (o == O::Realtime) s.realtime = !s.realtime;
   if (o == O::EveryProcessor) s.everyProcessor = !s.everyProcessor;
   if (o == O::BypassEffects) s.bypassEffects = !s.bypassEffects;
+  if (o == O::QuickSleep) s.quickSleep = !s.quickSleep;
   return s;
 }
 

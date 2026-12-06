@@ -28,6 +28,7 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available() {
   if (MasterpieceProcessor::realtimeThreadsSupported()) out.push_back(O::Realtime);
   if (MasterpieceProcessor::usableProcessors() > 1) out.push_back(O::EveryProcessor);
   out.push_back(O::BypassEffects);
+  if (MasterpieceProcessor::usableProcessors() > 1) out.push_back(O::QuickSleep);
   return out;
 }
 
@@ -35,6 +36,7 @@ PerfSetup ProcessorPerfRig::save() {
   setup_.faster = proc_.fasterEngine();
   setup_.realtime = proc_.realtimeThreads();
   setup_.everyProcessor = proc_.everyProcessor();
+  setup_.quickSleep = proc_.quickSleep();
   engine_ = proc_.engineSwitch();
   setup_.bypassEffects = engine_.simpleWavOnly;
   autoVoices_ = proc_.autoVoiceLimit();
@@ -90,6 +92,7 @@ void ProcessorPerfRig::apply(const PerfSetup& s) {
   if (proc_.realtimeThreads() != s.realtime && MasterpieceProcessor::realtimeThreadsSupported())
     proc_.setRealtimeThreads(s.realtime);
   if (proc_.everyProcessor() != s.everyProcessor) proc_.setEveryProcessor(s.everyProcessor);
+  if (proc_.quickSleep() != s.quickSleep) proc_.setQuickSleep(s.quickSleep);
   auto sw = proc_.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -148,6 +151,7 @@ void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s) {
   if (p.realtimeThreads() != s.realtime && MasterpieceProcessor::realtimeThreadsSupported())
     p.setRealtimeThreads(s.realtime);
   if (p.everyProcessor() != s.everyProcessor) p.setEveryProcessor(s.everyProcessor);
+  if (p.quickSleep() != s.quickSleep) p.setQuickSleep(s.quickSleep);
   auto sw = p.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -168,6 +172,7 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::Realtime: return juce::String("Real-time render threads") + " " + onOff(!player.realtime);
     case O::EveryProcessor: return juce::String("Every logical processor") + " " + onOff(!player.everyProcessor);
     case O::BypassEffects: return juce::String("Bypass all effects") + " " + onOff(!player.bypassEffects);
+    case O::QuickSleep: return juce::String("Quick sleep") + " " + onOff(!player.quickSleep);
     case O::Best: return juce::String("Best combination");
     case O::Again: return juce::String("Your settings again");
   }
@@ -339,6 +344,9 @@ void PerformanceCheckPanel::showResult() {
   const bool other = best != nullptr && best->setup != check_->playerSetup();
   apply_.setEnabled(other && !check_->cancelled());
   copy_.setEnabled(!check_->runs().empty());
+  if (best != nullptr && !check_->cancelled())
+    proc_.setLastPerformanceCheck(optionLabel(*best, check_->playerSetup()) + ", " + juce::String(best->voices) +
+                                  " voices (" + juce::String(describeSetup(best->setup)) + ")");
   status_.setText(check_->cancelled() ? TRANS("Stopped. Your settings are back.")
                   : other             ? TRANS("Done. Your settings are back; the best can be applied.")
                                       : TRANS("Done. Your settings are the best measured."),

@@ -4,7 +4,7 @@
 // again and again so the release tails pile up, the chord growing until a
 // block comes late; then the same with each option turned the other way:
 // the faster engine, real-time render threads, every logical processor,
-// bypass of all effects. The most voices each setup sounded with every block
+// bypass of all effects, quick sleep of the render threads. The most voices each setup sounded with every block
 // in time, the best combination of the options that helped, and the
 // player's own settings back at the end.
 //
@@ -25,9 +25,10 @@ struct PerfSetup {
   bool realtime = false;       // real-time render threads
   bool everyProcessor = true;  // render on every logical processor
   bool bypassEffects = false;  // bypass all effects (wind, tremulant, swell, voicing)
+  bool quickSleep = false;     // render threads sleep at once on an atomic wait
   bool operator==(const PerfSetup& o) const {
     return faster == o.faster && realtime == o.realtime && everyProcessor == o.everyProcessor &&
-           bypassEffects == o.bypassEffects;
+           bypassEffects == o.bypassEffects && quickSleep == o.quickSleep;
   }
   bool operator!=(const PerfSetup& o) const { return !(*this == o); }
 };
@@ -72,7 +73,7 @@ public:
 
   // Again: the player's settings measured once more at the end, against
   // the first run: a gap between the two is the computer slowing down.
-  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, Best, Again };
+  enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, Best, Again };
   static const char* optionName(Option o);
 
   // One setup measured.
