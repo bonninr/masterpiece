@@ -118,8 +118,44 @@ jobs:
           path: out
           retention-days: 30
 
+  # The most voices each system keeps inside the block, today's settings and
+  # the strongest alternatives, on all four threads.
+  maxpoly:
+    name: max ${{ matrix.leg }} ${{ matrix.frames }}f load${{ matrix.load }}
+    needs: build
+    runs-on: ${{ startsWith(matrix.leg, 'linux') && 'ubuntu-22.04' || 'windows-latest' }}
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [linux-gcc, windows-msvc, windows-clang-cl]
+        frames: [64, 128, 256, 480, 1024]
+        load: [0, 1]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: suite-${{ matrix.leg }}
+          path: suite
+      - name: Maximum polyphony
+        shell: bash
+        env:
+          MP_PAR_FRAMES: ${{ matrix.frames }}
+          MP_PAR_LOAD: ${{ matrix.load }}
+          MP_PAR_BLOCKS: "150"
+        run: |
+          chmod +x suite/mp_tests 2>/dev/null || true
+          T=$(ls suite/mp_tests* | head -1)
+          mkdir -p out
+          "$T" --only perf.voice.max-polyphony | tee "out/max-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maxpoly-${{ matrix.leg }}-${{ matrix.frames }}-${{ matrix.load }}
+          path: out
+          retention-days: 30
+
   summary:
-    needs: sweep
+    needs: [sweep, maxpoly]
     if: always()
     runs-on: ubuntu-22.04
     steps:
@@ -129,8 +165,15 @@ jobs:
           pattern: sweep-*
           path: all
           merge-multiple: true
-      - name: Best options per system
-        run: python3 .github/perf-os-summary.py all/*.txt | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: maxpoly-*
+          path: all
+          merge-multiple: true
+      - name: Maximum polyphony and best options per system
+        run: |
+          python3 .github/perf-os-maxpoly.py all/max-*.txt | tee summary.md >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/perf-os-summary.py $(ls all/*.txt | grep -v /max-) >> summary.md
       - uses: actions/upload-artifact@v4
         with:
           name: perf-os-summary

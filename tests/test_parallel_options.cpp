@@ -333,6 +333,92 @@ public:
 
 static ParallelOptionsPerfTest g_parallelOptions;
 
+// The most voices each way of sharing keeps inside the block: found by
+// halving, a count fitting when no block of the run is late and the 99th
+// percentile leaves a fifth of the block spare (MP_POLY_P99, in percent).
+// Block size from MP_PAR_FRAMES, threads from MP_PAR_THREADS (all of them by
+// default), load from MP_PAR_LOAD, buses from MP_PAR_BUSES.
+class MaxPolyphonyPerfTest final : public mp::test::Test {
+public:
+  MaxPolyphonyPerfTest() : Test("perf.voice.max-polyphony", Category::Perf) {}
+  void run() override {
+    const int hw = static_cast<int>(std::max(2u, std::thread::hardware_concurrency()));
+    const auto threadCounts = listFromEnv("MP_PAR_THREADS", {hw});
+    const int buses = listFromEnv("MP_PAR_BUSES", {1}).front();
+    const int blocks = listFromEnv("MP_PAR_BLOCKS", {200}).front();
+    const double p99Limit = listFromEnv("MP_POLY_P99", {80}).front() / 100.0;
+
+    const mp::VoiceEngine::ParallelTuning def;
+    std::vector<Option> options;
+    const auto add = [&](const std::string& name, int chunk, int workerSpin, int barrierSpin, bool atomicWait,
+                         bool early, int prewake, bool rt) {
+      Option o;
+      o.tuning.dynamic = chunk > 0;
+      if (chunk > 0) o.tuning.chunk = chunk;
+      o.tuning.workerSpinUs = workerSpin;
+      o.tuning.barrierSpinUs = barrierSpin;
+      o.tuning.atomicWait = atomicWait;
+      o.tuning.earlyWake = early;
+      o.tuning.prewakeUs = prewake;
+      o.realtime = rt;
+      o.name = name;
+      options.push_back(o);
+    };
+    add("today", def.dynamic ? def.chunk : 0, def.workerSpinUs, def.barrierSpinUs, def.atomicWait, def.earlyWake,
+        def.prewakeUs, false);
+    add("today, real-time", def.dynamic ? def.chunk : 0, def.workerSpinUs, def.barrierSpinUs, def.atomicWait,
+        def.earlyWake, def.prewakeUs, true);
+    for (const int chunk : {0, 4, 8, 16, 32})
+      for (const auto& spin : std::vector<std::pair<int, int>>{{0, 0}, {40, 150}, {200, 500}, {500, 1000}})
+        for (const bool atomicWait : {false, true})
+          for (const bool rt : {false, true})
+            add(std::string(chunk > 0 ? "chunks of " + std::to_string(chunk) : "fixed shares") + ", spin " +
+                    std::to_string(spin.first) + "/" + std::to_string(spin.second) + ", " +
+                    (atomicWait ? "atomic" : "lock") + (rt ? ", real-time" : ""),
+                chunk, spin.first, spin.second, atomicWait, false, 0, rt);
+    if (const char* only = std::getenv("MP_POLY_ONLY_TODAY"); only != nullptr) options.resize(2);
+
+    const int loaded = listFromEnv("MP_PAR_LOAD", {0}).front();
+    std::unique_ptr<Busy> load;
+    if (loaded) load = std::make_unique<Busy>(hw / 2);
+
+    Bank bank;
+    std::printf("        %d logical processors; block %d at 48 kHz (%.0f us); %s; fits: no late block, p99 under "
+                "%.0f%%\n",
+                hw, blockFrames(), blockFrames() / 48000.0 * 1e6,
+                loaded ? "half the threads busy beside" : "quiet machine", p99Limit * 100);
+    const auto fits = [&](const Option& o, int threads, int voices, Times& t) {
+      t = measure(bank, o, threads, voices, buses, blocks);
+      return t.late == 0 && t.p99 <= p99Limit;
+    };
+    const auto search = [&](const Option& o, int threads) {
+      int lo = 0, hi = 64; // lo fits (0 always does), hi is the next to try
+      Times t;
+      while (hi <= 32768 && fits(o, threads, hi, t)) {
+        lo = hi;
+        hi *= 2;
+      }
+      while (hi - lo > std::max(16, lo / 50)) { // to 2%
+        const int mid = (lo + hi) / 2;
+        if (fits(o, threads, mid, t))
+          lo = mid;
+        else
+          hi = mid;
+      }
+      return lo;
+    };
+    std::printf("        %-60s max voices %6d\n", "one thread, today", search(options.front(), 1));
+    for (const int threads : threadCounts)
+      for (const auto& o : options) {
+        std::printf("        %2d threads, %-48s max voices %6d\n", threads, o.name.c_str(), search(o, threads));
+        std::fflush(stdout);
+      }
+    MP_CHECK(!options.empty(), "options were measured");
+  }
+};
+
+static MaxPolyphonyPerfTest g_maxPolyphony;
+
 // A surround organ: several output pairs, each with effects of its own on
 // the audio thread (enclosures, EQ, filters, a room). Rendered a job per
 // pair, as the player does, against one job for every pair.
