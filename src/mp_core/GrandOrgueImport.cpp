@@ -733,25 +733,34 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       emitSwitch(id, "logic " + key, false);
       return id;
     };
+    // Built from wires the event network plays exactly: a wire fires while
+    // its source and its condition hold, is re-judged when either moves, and
+    // the last wire to act on a switch wins. Parallel wires into one switch
+    // are no Or, and an And made of them opened every stop at load whose
+    // Blower wire acted last (#1491).
     int g = 0;
     if ((fn == "and" || fn == "or") && in.size() == 1) {
       g = in[0];
     } else if (fn == "and") {
-      // Not (any input off): plain links that follow every input both ways.
-      // A chain of conditional links missed an input that moved after the
-      // first one, and the stop it controls needed a second click (#1438).
-      const int anyOff = fresh();
-      for (int i : in) link(i, anyOff, 0, false);
-      g = fresh();
-      link(anyOff, g, 0, false);
+      // A chain: each link passes the one before while its input holds.
+      g = in[0];
+      for (size_t i = 1; i < in.size(); ++i) {
+        const int next = fresh();
+        link(g, next, in[i], true);
+        g = next;
+      }
     } else if (fn == "not" || fn == "nand" || fn == "nor") {
       const int inner = in.size() == 1 ? in[0] : gate(fn == "nor" ? "or" : "and", in);
       g = fresh();
       link(inner, g, 0, false);
     } else {
       if (fn != "or") note("switch function '" + fn + "' is treated as Or");
+      // Not (every input off): the And of the inputs' Nots, inverted.
+      std::vector<int> offs;
+      for (int i : in) offs.push_back(gate("not", {i}));
+      const int allOff = gate("and", offs);
       g = fresh();
-      for (int i : in) link(i, g, 0, true);
+      link(allOff, g, 0, false);
     }
     gateMemo[key] = g;
     return g;

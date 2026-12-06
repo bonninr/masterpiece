@@ -1,4 +1,0 @@
-"Organ model" = "Modello dell'organo"
-"Classic (default)" = "Classico (predefinito)"
-"Event-driven (experimental)" = "A eventi (sperimentale)"
-"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Classic is the model of earlier versions. Event-driven is a new and much cleaner model, still experimental: testers, please choose it, play organs with complex couplers, combinations, pistons and crescendos, and report any control that does not work as it should. Takes effect when an organ is next loaded." = "Come il programma segue il cablaggio dell'organo: registri, unioni, pistoncini, espressioni e interruttori. Classico è il modello delle versioni precedenti. A eventi è un modello nuovo e molto più pulito, ancora sperimentale: tester, sceglietelo, suonate organi con unioni, combinazioni, pistoncini e crescendo complessi e segnalate ogni comando che non funziona come dovrebbe. Ha effetto al prossimo caricamento di un organo."

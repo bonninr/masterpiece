@@ -1,4 +1,0 @@
-"Organ model" = "Model varhan"
-"Classic (default)" = "Klasický (výchozí)"
-"Event-driven (experimental)" = "Událostní (experimentální)"
-"How the program follows the organ's wiring: stops, couplers, pistons, swells and switches. Classic is the model of earlier versions. Event-driven is a new and much cleaner model, still experimental: testers, please choose it, play organs with complex couplers, combinations, pistons and crescendos, and report any control that does not work as it should. Takes effect when an organ is next loaded." = "Jak program sleduje zapojení varhan: rejstříky, spojky, pistony, žaluzie a spínače. Klasický je model dřívějších verzí. Událostní je nový a mnohem čistší model, zatím experimentální: testeři, zvolte jej prosím, hrajte na varhany se složitými spojkami, kombinacemi, pistony a crescendy a nahlaste každý ovládací prvek, který nefunguje, jak má. Projeví se při příštím načtení varhan."
