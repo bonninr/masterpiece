@@ -129,7 +129,9 @@ MasterpieceProcessor::MasterpieceProcessor()
 }
 
 bool MasterpieceProcessor::canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) {
-  if (isInput || !isAdding || !addingPairBuses_) return false;
+  if (isInput || !hostOwnsOutput_) return false;
+  if (!isAdding) return getBusCount(false) > 1;
+  if (getBusCount(false) >= kPluginPairBuses) return false;
   props.busName = TRANS("Pair %1").replace("%1", juce::String(getBusCount(false) + 1));
   props.defaultLayout = juce::AudioChannelSet::stereo();
   props.isActivatedByDefault = false;

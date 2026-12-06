@@ -3691,8 +3691,13 @@ private:
   // when the output has them, otherwise the first pair.
   std::pair<int, int> busOutputFor(int index, int numCh) const;
   bool anyBusOnItsOwnChannels(int numCh) const;
-  // The plugin's extra buses: made once in the constructor, then fixed.
-  bool canAddBus(bool isInput) const override { return !isInput && addingPairBuses_; }
+  // The plugin's extra buses: made in the constructor. A host may take them
+  // away and add them back (an AU host switches a bus off by removing it),
+  // between the main bus and {kPluginPairBuses} buses.
+  bool canAddBus(bool isInput) const override {
+    return !isInput && hostOwnsOutput_ && getBusCount(false) < kPluginPairBuses;
+  }
+  bool canRemoveBus(bool isInput) const override { return !isInput && hostOwnsOutput_ && getBusCount(false) > 1; }
   bool canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) override;
   bool addingPairBuses_ = false;
   // Each plugin bus's first channel in the block's buffer, -1 while off;
