@@ -24,6 +24,7 @@
 #include "MpTest.h"
 
 #include "../src/mp_audio/RealtimeThread.h"
+#include "../src/mp_sampler/SimdRun.h"
 #include "../src/mp_sampler/VoiceEngine.h"
 
 #include <algorithm>
@@ -219,6 +220,20 @@ private:
   std::vector<std::thread> threads_;
 };
 
+// The faster engine (AVX2, NEON), on unless MP_PAR_SIMD=0: players have had
+// it on by default since 0.7.11.
+bool simdOn() {
+  static const bool on = listFromEnv("MP_PAR_SIMD", {1}).front() != 0;
+  return on;
+}
+
+// The voices' base playback ratio, in thousandths (MP_PAR_RATIO): 1000 a
+// sample at the output's rate, 919 a 44.1 kHz set played at 48 kHz.
+double playbackRatio() {
+  static const double r = listFromEnv("MP_PAR_RATIO", {1000}).front() / 1000.0;
+  return r;
+}
+
 // The block, in frames: 256 unless MP_PAR_FRAMES says otherwise.
 int blockFrames() {
   static const int frames = listFromEnv("MP_PAR_FRAMES", {256}).front();
@@ -231,6 +246,7 @@ Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses,
   const double period = kBlock / kRate;
 
   mp::VoiceEngine eng;
+  eng.setSimd(simdOn());  // the faster engine, as players have it
   eng.prepare(kRate, voices, 2, kBlock);
   eng.setSampleProvider(bank.provider());
   eng.setBusCount(buses);
@@ -252,7 +268,7 @@ Times measure(Bank& bank, const Option& opt, int threads, int voices, int buses,
     mp::VoiceStart st;
     st.pipe = &bank.pipes[s];
     st.layer = &bank.pipes[s].layers[0];
-    st.ratio = 1.0 + 0.0007 * (i % 89);
+    st.ratio = playbackRatio() + 0.0007 * (i % 89);
     st.gain = 0.001f;
     st.busIndex = i % buses;
     eng.startVoice(st, static_cast<uint64_t>(i + 1));
@@ -529,7 +545,8 @@ public:
     std::printf("        %d threads; block %d at 48 kHz\n", threads, blockFrames());
     for (const int huge : huges)
       for (const int format : formats) {
-        Bank bank(256, 120000, format != 0, huge != 0);
+        Bank bank(listFromEnv("MP_MEM_SAMPLES", {256}).front(), listFromEnv("MP_MEM_FRAMES", {120000}).front(),
+                  format != 0, huge != 0);
         for (const int quick : quicks)
           for (size_t k = 0; k + 1 < pf.size(); k += 2) {
             Option o;
@@ -565,6 +582,72 @@ public:
 
 static MemoryOptionsPerfTest g_memoryOptions;
 
+// Where a voice's time goes (perf.voice.cost): nanoseconds a voice-frame for
+// the whole engine on one thread, against the interpolation kernel alone on
+// the same samples, positions and ratios.
+class VoiceCostPerfTest final : public mp::test::Test {
+public:
+  VoiceCostPerfTest() : Test("perf.voice.cost", Category::Perf) {}
+  void run() override {
+    const int voices = listFromEnv("MP_COST_VOICES", {600}).front();
+    const int blocks = 300;
+    const int kBlock = blockFrames();
+    for (const int format : listFromEnv("MP_MEM_FORMATS", {0, 1})) {
+      Bank bank(256, 120000, format != 0, false);
+      std::vector<float> l(static_cast<size_t>(kBlock)), r(static_cast<size_t>(kBlock));
+      float* chans[2] = {l.data(), r.data()};
+      // The engine.
+      mp::VoiceEngine eng;
+      eng.setSimd(simdOn());  // the faster engine, as players have it
+      eng.prepare(48000.0, voices, 2, kBlock);
+      eng.setSampleProvider(bank.provider());
+      for (int i = 0; i < voices; ++i) {
+        const auto s = static_cast<size_t>(i % bank.sampleCount);
+        mp::VoiceStart st;
+        st.pipe = &bank.pipes[s];
+        st.layer = &bank.pipes[s].layers[0];
+        st.ratio = playbackRatio() + 0.0007 * (i % 89);
+        st.gain = 0.001f;
+        eng.startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+      for (int k = 0; k < 20; ++k) {
+        eng.beginBlock(kBlock);
+        eng.render(chans, 2, kBlock);
+      }
+      auto t0 = Clock::now();
+      for (int k = 0; k < blocks; ++k) {
+        std::fill(l.begin(), l.end(), 0.0f);
+        std::fill(r.begin(), r.end(), 0.0f);
+        eng.beginBlock(kBlock);
+        eng.render(chans, 2, kBlock);
+      }
+      const double engNs = std::chrono::duration<double, std::nano>(Clock::now() - t0).count() /
+                           (static_cast<double>(blocks) * voices * kBlock);
+      // The kernel alone.
+      const auto isa = mp::simd::detect();
+      std::vector<double> cursor(static_cast<size_t>(voices), 0.0);
+      t0 = Clock::now();
+      for (int k = 0; k < blocks; ++k)
+        for (int i = 0; i < voices; ++i) {
+          const auto& b = bank.buffers[static_cast<size_t>(i % bank.sampleCount)];
+          const double ratio = playbackRatio() + 0.0007 * (i % 89);
+          double& c = cursor[static_cast<size_t>(i)];
+          if (c + ratio * kBlock + 8 >= static_cast<double>(b.numFrames)) c = 1.0;
+          c = format ? mp::simd::renderRun(isa, b.pcm16.data(), b.numChannels, c, ratio, 0.001f, chans, 2, 0, kBlock)
+                     : mp::simd::renderRun(isa, b.frames.data(), b.numChannels, c, ratio, 0.001f, chans, 2, 0, kBlock);
+        }
+      const double kerNs = std::chrono::duration<double, std::nano>(Clock::now() - t0).count() /
+                           (static_cast<double>(blocks) * voices * kBlock);
+      std::printf("        %s, %d voices, block %d: engine %.2f ns a voice-frame, kernel %.2f ns (%s)\n",
+                  format ? "int16" : "float", voices, kBlock, engNs, kerNs, mp::simd::isaName(isa));
+      std::fflush(stdout);
+    }
+    MP_CHECK(true, "measured");
+  }
+};
+
+static VoiceCostPerfTest g_voiceCost;
+
 // A surround organ: several output pairs, each with effects of its own on
 // the audio thread (enclosures, EQ, filters, a room). Rendered a job per
 // pair, as the player does, against one job for every pair.
@@ -578,6 +661,7 @@ public:
     constexpr double kRate = 48000.0;
     const double period = kBlock / kRate;
     mp::VoiceEngine eng;
+    eng.setSimd(simdOn());  // the faster engine, as players have it
     eng.prepare(kRate, voices, 2, kBlock);
     eng.setSampleProvider(bank.provider());
     eng.setBusCount(oneJob ? pairs * buses : buses);
