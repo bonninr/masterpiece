@@ -18828,6 +18828,19 @@ public:
       mp::MasterpieceProcessor proc;
       MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads again");
       MP_CHECK(proc.stopEngaged(901), "the saved stop is on again after a new session");
+      MP_CHECK(proc.switchEngaged(1101), "with its knob in");
+      // A saved state from an organ whose stops are drawn by switches
+      // (#1491): the stop line alone must not sound the stop with its knob
+      // out, where no cancel can take it off.
+      proc.setStopEngaged(901, false);
+      MP_CHECK(proc.saveCurrentState(), "the state saves with nothing drawn");
+    }
+    keepSettings.file.appendText("stopon 901\n");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads a third time");
+      MP_CHECK(!proc.switchEngaged(1101), "the knob is out");
+      MP_CHECK(!proc.stopEngaged(901), "and its stop is silent, whatever the stop line says");
     }
   }
 };
