@@ -77,6 +77,13 @@ private:
   int footerHeight_;
 };
 
+// Whether the settings about samples are offered: quality, preload, storage,
+// compression, releases, the sample cache, memory and the package folders.
+// On by default. A program built on the engine whose pipes are not recorded
+// turns it off once at start; an organ that loaded no samples keeps them.
+void setSampleSettingsShown(bool shown);
+bool sampleSettingsShown();
+
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
   // Which rows the panel shows. Organ: how this organ is loaded and what it

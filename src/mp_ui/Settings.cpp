@@ -1414,6 +1414,16 @@ void EnginePanel::layoutFooter(juce::Rectangle<int> footer) {
   }
 }
 
+namespace {
+bool& sampleSettingsFlag() {
+  static bool shown = true;
+  return shown;
+}
+}  // namespace
+
+void setSampleSettingsShown(bool shown) { sampleSettingsFlag() = shown; }
+bool sampleSettingsShown() { return sampleSettingsFlag(); }
+
 void EnginePanel::applyPart() {
   shownSimple_ = proc_.simpleMode();
   const bool simple = shownSimple_;
@@ -1442,11 +1452,24 @@ void EnginePanel::applyPart() {
   const List& few = part_ == Part::Organ ? organSimple
                     : part_ == Part::Performance ? performanceSimple
                                                  : generalSimple;
+  // The rows about samples, gone when the program plays none.
+  const List samples{&profileLabel_, &profile_, &preloadLabel_, &preload_, &storageLabel_, &storage_,
+                     &rateLabel_, &rate_, &sparseLabel_, &sparse_, &releasesLabel_, &releases_,
+                     &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_,
+                     &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_,
+                     &releaseCutoffLabel_, &releaseCutoff_, &stream_, &streamHead_, &releaseBufferLabel_,
+                     &releaseBuffer_, &mono_, &compress_, &compressLevel_, &portable_, &organCacheLabel_,
+                     &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_, &organRootChoose_,
+                     &organRootDefault_, &memory_, &memLimitLabel_, &memLimit_, &cacheDirLabel_,
+                     &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
+                     &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
+                     &cacheWhenLabel_, &cacheWhen_};
+  const bool samplesShown = sampleSettingsShown();
   const auto in = [](const List& l, juce::Component* c) { return std::find(l.begin(), l.end(), c) != l.end(); };
   for (auto* c : getChildren()) {
     // The timer shows these two when they apply.
     if (c == &reload_ || c == &rebuildNote_) continue;
-    bool show = in(mine, c) && (!simple || in(few, c));
+    bool show = in(mine, c) && (!simple || in(few, c)) && (samplesShown || !in(samples, c));
     if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
     if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
     if (c == &goTremulantPitch_ || c == &goSwellFilter_) show = show && proc_.grandOrgueSet();
