@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -49,11 +50,18 @@ enum class LoopSelection {
   First,        // the file's own first loop, whatever the author intended
 };
 
+// A .wav in another program's own compressed format (#1522): format tag
+// 0xFFFF and a chunk named HWc..., which Masterpiece cannot decode.
+bool isOtherCompressedWav(const std::filesystem::path& path);
+
 struct SampleLoadReport {
   int loaded = 0;
   int missing = 0;    // referenced but not on disk
   int missingFileCount = 0;  // the files behind `missing`: one file can serve several samples
   int encrypted = 0;  // .hbw/.hbx — ADR-003, we do not decode these
+  // .wav files in another program's own compressed format (format tag
+  // 0xFFFF with an HWc chunk, #1522): a closed codec, not decoded.
+  int otherCompressed = 0;
   int wanted = 0;     // what the pipework asked for, of which `loaded` arrived
   int licensed = 0;   // left out: the publisher's licence is not confirmed
   int failed = 0;     // present but unreadable

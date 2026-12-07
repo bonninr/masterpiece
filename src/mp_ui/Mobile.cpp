@@ -4,6 +4,7 @@
  #define JUCE_CORE_INCLUDE_JNI_HELPERS 1
 #endif
 #include "Mobile.h"
+#include "CalloutGrip.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,11 @@ juce::Component::SafePointer<juce::Component>& hostPointer() {
 // closes without doing anything else (#1247).
 class TouchLook : public juce::LookAndFeel_V4 {
 public:
+  // Every scroll bar as wide as the Outputs lists' ones, easy to grab and drag
+  // (#1521); wider still where the system draws them wider.
+  int getDefaultScrollbarWidth() override {
+    return juce::jmax(CalloutGrip::kScrollBar, juce::LookAndFeel_V4::getDefaultScrollbarWidth());
+  }
   juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
     return closingClickStays(juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label));
   }

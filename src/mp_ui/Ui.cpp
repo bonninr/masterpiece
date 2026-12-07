@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "CalloutGrip.h"
 
 #include <algorithm>
 #include <map>
@@ -1592,7 +1593,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // horizontal bar only ever appeared as a stub.
   consoleView_.setScrollBarsShown(false, false);
   jambView_.setScrollBarsShown(true, false);
-  jambView_.setScrollBarThickness(10);
+  jambView_.setScrollBarThickness(CalloutGrip::kScrollBar);
   for (auto* bar : {&jambView_.getVerticalScrollBar(),
                     &jambView_.getHorizontalScrollBar()}) {
     bar->setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff4c5464));
@@ -2710,6 +2711,13 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
               "for, and Masterpiece cannot play them. The console loads, but the organ "
               "makes no sound.")
             .replace("%1", juce::String(result.samples.encrypted)));
+  } else if (!graphicsOnly && result.samples.otherCompressed > 0) {
+    juce::AlertWindow::showMessageBoxAsync(
+        juce::MessageBoxIconType::WarningIcon, TRANS("This organ's samples are in another program's format"),
+        TRANS("%1 of its samples are stored in the compressed format of the program the set was made for, "
+              "which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as "
+              "uncompressed WAV files play in Masterpiece.")
+            .replace("%1", juce::String(result.samples.otherCompressed)));
   } else if (!graphicsOnly && result.samples.failed > 0) {
     // The organ plays, with holes in it. Without this the only sign was a
     // line in the log and pipes that stay silent for no visible reason.

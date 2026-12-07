@@ -3991,7 +3991,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   desk_->onSetEnd = [this] { proc_.restartTestNote(); };
   deskView_.setViewedComponent(desk_.get(), false);
   deskView_.setScrollBarsShown(false, true);
-  deskView_.setScrollBarThickness(10);
+  deskView_.setScrollBarThickness(CalloutGrip::kScrollBar);
   addAndMakeVisible(deskView_);
   setDeskRange();
 

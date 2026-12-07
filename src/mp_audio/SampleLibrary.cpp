@@ -102,6 +102,35 @@ bool isEncrypted(const std::string& file) {
   return hasSuffixInsensitive(file, ".hbw") || hasSuffixInsensitive(file, ".hbx");
 }
 
+}  // namespace
+
+bool isOtherCompressedWav(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  unsigned char head[12];
+  if (!in.read(reinterpret_cast<char*>(head), 12)) return false;
+  if (std::memcmp(head, "RIFF", 4) != 0 || std::memcmp(head + 8, "WAVE", 4) != 0) return false;
+  bool tagged = false, chunk = false;
+  // The chunks before the data: a few, each small.
+  for (int i = 0; i < 16; ++i) {
+    unsigned char c[8];
+    if (!in.read(reinterpret_cast<char*>(c), 8)) break;
+    const uint32_t size = c[4] | (c[5] << 8) | (c[6] << 16) | (static_cast<uint32_t>(c[7]) << 24);
+    if (std::memcmp(c, "data", 4) == 0) break;
+    if (std::memcmp(c, "fmt ", 4) == 0 && size >= 2) {
+      unsigned char t[2];
+      if (!in.read(reinterpret_cast<char*>(t), 2)) break;
+      tagged = t[0] == 0xFF && t[1] == 0xFF;
+      in.seekg(static_cast<std::streamoff>(size - 2 + (size & 1)), std::ios::cur);
+      continue;
+    }
+    if (std::memcmp(c, "HWc", 3) == 0) chunk = true;
+    in.seekg(static_cast<std::streamoff>(size + (size & 1)), std::ios::cur);
+  }
+  return tagged && chunk;
+}
+
+namespace {
+
 // Resolve a sample's path under the organ root.
 //
 // Two things have to be right or nothing loads. Hauptwerk stores content in
@@ -1527,6 +1556,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
 
       std::lock_guard<std::mutex> lock(resultMutex);
       if (!ok) {
+        if (isOtherCompressedWav(path)) {
+          report.otherCompressed += readsFor(refIt->first);
+          continue;
+        }
         report.failed += readsFor(refIt->first);
         if (report.failedFiles.size() < 50)
           report.failedFiles.push_back(ref.fileName);
