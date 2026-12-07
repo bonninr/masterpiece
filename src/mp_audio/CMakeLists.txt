@@ -40,6 +40,8 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/AccessibleToggle.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Announce.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Announce.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/BmpImage.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/BmpImage.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Console.h

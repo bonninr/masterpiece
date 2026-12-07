@@ -12,6 +12,7 @@
 #include "OpenWindow.h"
 #include "InstallWindow.h"
 #include "Mobile.h"
+#include "Announce.h"
 
 #include <future>
 
@@ -308,10 +309,8 @@ void StopJamb::refresh() {
     e.button->setToggleState(on, juce::dontSendNotification);
     // A stop changed by a piston, a combination or MIDI: the screen reader
     // is told, so a player who cannot see the console knows what moved.
-    // The announcement is a no-op while no screen reader is listening.
-    juce::AccessibilityHandler::postAnnouncement(
-        (on ? TRANS("%1 drawn") : TRANS("%1 not drawn")).replace("%1", e.button->accessibleName()),
-        juce::AccessibilityHandler::AnnouncementPriority::medium);
+    // Nothing is said while no screen reader runs (Announce.h).
+    announce((on ? TRANS("%1 drawn") : TRANS("%1 not drawn")).replace("%1", e.button->accessibleName()));
   }
 }
 
