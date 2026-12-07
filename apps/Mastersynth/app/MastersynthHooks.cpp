@@ -308,10 +308,17 @@ private:
 
 std::unique_ptr<ReverbSlider> reverbSlider;
 
+void releaseUi() {
+  reverbSlider.reset();
+  watch.reset();
+}
+
 }  // namespace
 
 void attachUi(juce::Component& editor, mp::MasterpieceProcessor& proc) {
   if (!reverbSlider) reverbSlider = std::make_unique<ReverbSlider>(editor, proc);
 }
+
+void endSession() { releaseUi(); }
 
 }  // namespace mastersynth

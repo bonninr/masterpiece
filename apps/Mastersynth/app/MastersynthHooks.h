@@ -13,6 +13,9 @@ namespace mastersynth {
 // First thing in the session: the data folder is Mastersynth's own, so
 // Masterpiece's settings are never read or written.
 void beginSession();
+// Before the window goes: the reverb slider and the data watch, which hold
+// the editor and a timer, are released while both still exist.
+void endSession();
 
 // The synthetic organ's definition, written on first use (and when the pipe
 // data changed) into the data folder.

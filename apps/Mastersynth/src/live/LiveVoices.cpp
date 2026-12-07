@@ -34,7 +34,10 @@ std::mutex prepareLock;
 int nextEvict = 0;
 
 std::atomic<const Organ*> current{nullptr};
-std::vector<std::shared_ptr<const Organ>> kept;  // the organs a voice may still read
+// The organs a voice may still read. Never destroyed: at exit the audio thread
+// can still be rendering while static objects go, and a freed organ under a
+// live voice crashed the program on quit.
+auto& kept = *new std::vector<std::shared_ptr<const Organ>>();
 
 Pool* poolFor(const void* engine) {
   for (auto& p : pools) {

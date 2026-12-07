@@ -19,6 +19,8 @@ ms_replace("getApplicationName() override { return \"Masterpiece\"; }"
            "getApplicationName() override { return \"Mastersynth\"; }")
 ms_replace("    quitWatch_ = std::make_unique<QuitWatch>();"
            "    mastersynth::beginSession();\n    quitWatch_ = std::make_unique<QuitWatch>();")
+ms_replace("  void shutdown() override {\n"
+           "  void shutdown() override {\n    mastersynth::endSession();\n")
 ms_replace("std::cout << \"Masterpiece \" << MP_VERSION" "std::cout << \"Mastersynth \" << MP_VERSION")
 ms_replace("\"masterpiece.previous.log\"" "\"mastersynth.previous.log\"")
 ms_replace("\"masterpiece.log\"" "\"mastersynth.log\"")
