@@ -1,6 +1,6 @@
 # Mastersynth
 
-Mastersynth is a virtual pipe organ that synthesizes every pipe. It is based on Masterpiece and reuses its organ model, stops, couplers, combinations, MIDI, console, reverb and audio output, with the pipe synth in place of the samples.
+Mastersynth is a virtual pipe organ that synthesizes every pipe. It builds on Masterpiece and shares most of its code: organ model, stops, couplers, combinations, MIDI, console, reverb and audio output. Its own part is the organ synth engine, which replaces the samples.
 
 ## Playing
 
@@ -12,7 +12,7 @@ Mastersynth keeps its settings and expanded organs in its own folder: `%APPDATA%
 
 ## Synthesis
 
-- **Additive pipes**: up to 48 harmonics per pipe, with levels measured from the Bureå Church organ sample set by Lars Palo (`data/measured-pipes.json`, CC BY-SA 2.5 SE, see `data/ATTRIBUTION.md`).
+- **Additive pipes**: up to 48 harmonics per pipe; their levels come from measurements of the Bureå Church organ sample set by Lars Palo (`data/measured-pipes.json`, CC BY-SA 2.5 SE, see `data/ATTRIBUTION.md`).
 - **Pipe speech**: per-harmonic build-up, chiff, wind noise, onset overshoot, onset pitch glide (`data/speech.json`).
 - **Living tone**: slow level and pitch drift.
 - **Voicing rules**: by class, footage and stop type (`data/stop-types.json`, `data/styles.json`).
