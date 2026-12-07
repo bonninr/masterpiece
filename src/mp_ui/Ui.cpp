@@ -13,6 +13,7 @@
 #include "OpenWindow.h"
 #include "InstallWindow.h"
 #include "Mobile.h"
+#include "PerformanceCheckWindow.h"
 
 #include <future>
 
@@ -749,6 +750,18 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
     : proc_(p), devices_(devices), selector_(devices, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, false, false, true, false) {
   addAndMakeVisible(selector_);
   addAndMakeVisible(latency_);
+  // One button for the whole setup: engine settings, driver and buffer.
+  autoSetup_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
+                              "audio driver and the smallest buffer that plays with no stutter. Close web "
+                              "browsers and other heavy programs first."));
+  autoSetup_.onClick = [this] {
+    if (autoWindow_ == nullptr) autoWindow_ = std::make_unique<BenchCheckWindow>(proc_);
+    auto* w = static_cast<BenchCheckWindow*>(autoWindow_.get());
+    showFloating(*w, true, juce::Process::isForegroundProcess());
+    if (!w->running()) w->start();
+  };
+  addChildComponent(autoSetup_);
+  autoSetup_.setVisible(automaticSetupOffered());
   latency_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   latency_.setTooltip(TRANS("The buffer size sets the delay between a key and its sound. How many "
                             "pipes can sound is the polyphony, in Organ settings, Loading."));
@@ -1028,7 +1041,7 @@ void AudioSettingsPanel::apply() {
 }
 
 int AudioSettingsPanel::contentHeight() const {
-  return selector_.getHeight() + 28 + 40 + 34 + kCompressorHeight + 10 + 96 + 12;
+  return selector_.getHeight() + 32 + 40 + 34 + kCompressorHeight + 10 + 96 + 12;
 }
 
 void AudioSettingsPanel::updateLimiterControls() {
@@ -1046,7 +1059,11 @@ void AudioSettingsPanel::resized() {
   // type; the rest of the tab follows straight under it.
   selector_.setBounds(r);
   r.removeFromTop(selector_.getHeight());
-  latency_.setBounds(r.removeFromTop(28).reduced(12, 2));
+  {
+    auto row = r.removeFromTop(32).reduced(12, 2);
+    autoSetup_.setBounds(row.removeFromRight(160));
+    latency_.setBounds(row);
+  }
   auto keep = r.removeFromTop(40).reduced(12, 6);
   keepAwake_.setBounds(keep.removeFromLeft(240));
   level_.setBounds(keep);
@@ -2360,7 +2377,7 @@ void MasterpieceEditor::runFirstPerfCheck() {
   // organ, measured on an engine of its own while this organ waits.
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   juce::Timer::callAfterDelay(2000, [self] {
-    if (self == nullptr || self->loading_ || kMobile) return;
+    if (self == nullptr || self->loading_ || !automaticSetupOffered()) return;
     if (self->benchWindow_ == nullptr) {
       self->benchWindow_ = std::make_unique<BenchCheckWindow>(self->proc_);
       const auto b = self->getScreenBounds();

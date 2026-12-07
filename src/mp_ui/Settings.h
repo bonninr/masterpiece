@@ -876,7 +876,7 @@ private:
   juce::TextButton copy_{TRANS("Copy the report")};
   juce::TextButton send_{TRANS("Send the report and the log")};
   // The performance check on the generated organ, silent.
-  juce::TextButton silentCheck_{TRANS("Silent performance check")};
+  juce::TextButton silentCheck_{TRANS("Automatic setup")};
   std::unique_ptr<juce::DocumentWindow> benchWindow_;
   juce::TextEditor report_;
   juce::ScopedMessageBox sending_;

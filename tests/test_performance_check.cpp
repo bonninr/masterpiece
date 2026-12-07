@@ -8,6 +8,9 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/PerformanceCheck.h"
+#include "../src/mp_audio/SystemConditions.h"
+#include <chrono>
+#include <thread>
 
 #include <algorithm>
 #include <string>
@@ -92,17 +95,17 @@ public:
       MP_CHECK(rig.restored && rig.now == rig.player && rig.held == 0,
                "the player's settings back and every key up");
       const auto& runs = c.runs();
-      MP_CHECK(runs.size() == 7, "your settings, four options, the best combination, your settings again: " + std::to_string(runs.size()));
+      MP_CHECK(runs.size() == 6, "your settings, four options, your settings again: " + std::to_string(runs.size()));
       MP_CHECK(runs[0].option == O::None && runs[0].late, "your settings first, stopped by a late block");
       MP_CHECK(runs[0].voices <= 200 && runs[0].voices >= 150,
                "the voices held in time below the capacity of 200: " + std::to_string(runs[0].voices));
       MP_CHECK(runs[1].voices < runs[0].voices, "the faster engine off holds fewer: " + std::to_string(runs[1].voices));
       MP_CHECK(runs[2].voices > runs[0].voices, "real-time threads hold more: " + std::to_string(runs[2].voices));
-      MP_CHECK(runs[5].option == O::Best && runs[5].setup.realtime && runs[5].setup.bypassEffects &&
-                   runs[5].setup.faster && runs[5].setup.everyProcessor,
-               "the best combination: the two that helped, the rest as the player has them");
-      MP_CHECK(c.best() == &runs[5], "the combination measured best, " + std::to_string(runs[5].voices) + " voices");
-      MP_CHECK(runs[6].option == O::Again && runs[6].setup == rig.player && runs[6].voices == runs[0].voices,
+      MP_CHECK(runs[4].option == O::BypassEffects && runs[4].voices > runs[0].voices,
+               "bypassing the effects measured, and it holds more");
+      MP_CHECK(c.best() == &runs[2] && !c.best()->setup.bypassEffects,
+               "the best: real-time threads; bypassing the effects changes the sound and is never picked");
+      MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
     }
@@ -231,6 +234,26 @@ public:
       MP_CHECK(left({40000}, 5000, 6) == 24000 - 5000 + 6 * 24000, "later runs at 60% of the first");
       MP_CHECK(left({40000, 10000, 20000}, 3000, 2) == 15000 - 3000 + 2 * 15000, "later runs at their measured mean");
       MP_CHECK(left({40000}, 90000, 0) == 1000, "an overdue run still has a second to go");
+    }
+    {
+      // The conditions the numbers hold for: busy and hot warn, idle and cool
+      // describe themselves.
+      MP_CHECK(mp::conditionsWarning(4, 52.0).empty(), "idle and cool: no warning");
+      const auto busy = mp::conditionsWarning(35, -1.0);
+      MP_CHECK(busy.find("35%") != std::string::npos && busy.find("web browsers") != std::string::npos,
+               "busy: the share, and what to close: " + busy);
+      const auto hot = mp::conditionsWarning(3, 86.4);
+      MP_CHECK(hot.find("86") != std::string::npos && hot.find("hot processor") != std::string::npos,
+               "hot: the temperature, and that the numbers can read low: " + hot);
+      MP_CHECK(mp::describeConditions(4, 52.0) == "4% busy, 52 \xC2\xB0" "C", "busy and warm, in short");
+      MP_CHECK(mp::describeConditions(-1, -1.0) == "load unknown", "nothing known");
+      mp::ProcessorBusy b;
+      b.begin();
+      std::this_thread::sleep_for(std::chrono::milliseconds(120));
+      const int pct = b.percent();
+      MP_CHECK(pct >= -1 && pct <= 100, "a share of the processor, or unknown: " + std::to_string(pct));
+      const double t = mp::processorTemperatureC();
+      MP_CHECK(t == -1.0 || (t > 0.0 && t < 130.0), "a temperature, or none: " + std::to_string(t));
     }
     {
       // Destroyed while running, as when the window closes.
