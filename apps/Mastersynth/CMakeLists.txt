@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 # Static C runtime, as Masterpiece builds: the two must link together.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # ignored outside MSVC
-project(mastersynth VERSION 0.1.0 LANGUAGES C CXX)
+project(mastersynth VERSION 0.1.1 LANGUAGES C CXX)
 
 # The synthetic twin of Masterpiece: the program is built from Masterpiece's own
 # sources (read only, never copied) with the live pipe synth as its voice source.
