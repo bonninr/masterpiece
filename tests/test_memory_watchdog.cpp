@@ -248,6 +248,22 @@ public:
                    std::to_string(r.samples.wanted) + ")");
       proc.releaseResources();
     }
+    // Less memory free than the whole cache holds, enough for each sample:
+    // the cache is passed over and the organ read from its files, whole
+    // (#1529). Before, the cache asked for all of its size at once and the
+    // load stopped with no sample read.
+    {
+      mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      proc.prepareToPlay(48000.0, 256);
+      proc.memoryProbe = [] { return int64_t{300} * 1024; };
+      const auto r = proc.loadOrgan(odf, 0, false);
+      MP_CHECK(proc.sampleLibrary().cacheBytesRead() == 0, "a cache larger than the memory free is passed over");
+      MP_CHECK(r.ok && !r.incomplete && !r.memoryLow && r.samples.loaded == kPipes,
+               "and the samples, read from their files, all load (" + std::to_string(r.samples.loaded) + " of " +
+                   std::to_string(r.samples.wanted) + ")");
+      proc.releaseResources();
+    }
     root.deleteRecursively();
   }
 };

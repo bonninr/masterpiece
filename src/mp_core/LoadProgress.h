@@ -164,26 +164,46 @@ struct LoadProgress {
   // as well as the reserve; one made after (a sample read) is already in the
   // figure, and needing it twice only stops a little early.
   bool charge(int64_t bytes) {
+    if (!chargeCeiling(bytes)) return false;
+    return watch(bytes);
+  }
+  // The ceiling half of charge(): counts `bytes` and stops the load past the
+  // ceiling, with no question to the system.
+  bool chargeCeiling(int64_t bytes) {
     const int64_t used = usedBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
     const int64_t budget = budgetBytes.load(std::memory_order_relaxed);
     if (budget > 0 && used > budget) {
       askedAtStop.store(bytes, std::memory_order_relaxed);
       return stop(false);
     }
-    if (freeMemory) {
-      const int64_t since = sinceCheck.fetch_add(bytes, std::memory_order_relaxed) + bytes;
-      if (bytes >= checkEveryBytes || since >= checkEveryBytes) {
-        sinceCheck.store(0, std::memory_order_relaxed);
-        const int64_t free = freeMemory();
-        if (free >= 0 && free < reserveBytes + bytes) {
-          freeAtStop.store(free, std::memory_order_relaxed);
-          askedAtStop.store(bytes, std::memory_order_relaxed);
-          return stop(true);
-        }
+    return true;
+  }
+  // The watchdog half: asks the system, at most once in checkEveryBytes, and
+  // stops the load when `bytes` more would leave less than the reserve free.
+  bool watch(int64_t bytes) {
+    if (!freeMemory) return true;
+    const int64_t since = sinceCheck.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    if (bytes >= checkEveryBytes || since >= checkEveryBytes) {
+      sinceCheck.store(0, std::memory_order_relaxed);
+      const int64_t free = freeMemory();
+      if (free >= 0 && free < reserveBytes + bytes) {
+        freeAtStop.store(free, std::memory_order_relaxed);
+        askedAtStop.store(bytes, std::memory_order_relaxed);
+        return stop(true);
       }
     }
     return true;
   }
+  // Whether `bytes` more would fit in what the system has free now, the
+  // reserve kept; true when the system gives no figure. Asks without
+  // stopping anything.
+  bool fitsFree(int64_t bytes) const {
+    if (!freeMemory) return true;
+    const int64_t free = freeMemory();
+    return free < 0 || free >= reserveBytes + bytes;
+  }
+  // Takes back a charge whose bytes were never taken.
+  void refund(int64_t bytes) { usedBytes.fetch_sub(bytes, std::memory_order_relaxed); }
   // The system refused memory outright: the load stops as it does when free
   // memory runs low, keeping what it read.
   void memoryRefused() {
