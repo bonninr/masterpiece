@@ -119,13 +119,14 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
 
   styleHeading(unevennessLabel_, TRANS("Unevenness"));
   addAndMakeVisible(unevennessLabel_);
-  for (auto* l : {&detuneLabel_, &swayLabel_}) {
+  for (auto* l : {&detuneLabel_, &swayLabel_, &driftLabel_}) {
     addAndMakeVisible(*l);
     l->setColour(juce::Label::textColourId, kText);
   }
   detuneLabel_.setText(TRANS("Pipe detune"), juce::dontSendNotification);
   swayLabel_.setText(TRANS("Wind sway"), juce::dontSendNotification);
-  for (auto* s : {&detune_, &sway_}) {
+  driftLabel_.setText(TRANS("Pipe drift"), juce::dontSendNotification);
+  for (auto* s : {&detune_, &sway_, &drift_}) {
     addAndMakeVisible(*s);
     s->setRange(0.0, MasterpieceProcessor::kMaxUnevennessCents, 0.1);
     s->setDoubleClickReturnValue(true, 0.0);
@@ -139,13 +140,16 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   sway_.setTooltip(TRANS("A slow, small movement in the pitch of each division, as an organ's wind gives "
                          "it. Heard on the notes started while it is on; off, it costs nothing."));
   detune_.onValueChange = [this] { proc_.setPipeDetuneCents(static_cast<float>(detune_.getValue())); };
+  drift_.setTooltip(TRANS("Each pipe's pitch wanders slowly while it sounds, by up to this much, every "
+                          "pipe on its own. Heard on the notes started while it is on; off, it costs nothing."));
   sway_.onValueChange = [this] { proc_.setWindSwayCents(static_cast<float>(sway_.getValue())); };
+  drift_.onValueChange = [this] { proc_.setPipeDriftCents(static_cast<float>(drift_.getValue())); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 340);
+  setSize(520, 368);
   refresh();
   startTimerHz(4);
 }
@@ -187,6 +191,8 @@ void TuningPanel::refresh() {
     detune_.setValue(proc_.pipeDetuneCents(), juce::dontSendNotification);
   if (!sway_.isMouseButtonDown())
     sway_.setValue(proc_.windSwayCents(), juce::dontSendNotification);
+  if (!drift_.isMouseButtonDown())
+    drift_.setValue(proc_.pipeDriftCents(), juce::dontSendNotification);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -287,7 +293,8 @@ void TuningPanel::resized() {
   r.removeFromTop(kGap);
 
   unevennessLabel_.setBounds(r.removeFromTop(kRow));
-  for (auto [label, slider] : {std::pair{&detuneLabel_, &detune_}, std::pair{&swayLabel_, &sway_}}) {
+  for (auto [label, slider] : {std::pair{&detuneLabel_, &detune_}, std::pair{&swayLabel_, &sway_},
+                                    std::pair{&driftLabel_, &drift_}}) {
     row = r.removeFromTop(kRow);
     label->setBounds(row.removeFromLeft(kLabel));
     slider->setBounds(row.reduced(0, 2));

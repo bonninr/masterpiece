@@ -3959,6 +3959,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (transpose() != 0) text << "transpose " << transpose() << "\n";
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
+    if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4014,6 +4015,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   transpose_.store(0, std::memory_order_relaxed);
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
+  pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4161,6 +4163,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedetune") {
       pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "pipedrift") {
+      pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
     if (key == "windsway") {
@@ -6942,6 +6948,10 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       const auto s = rankSwayIndex_.find(rankId);
       vs.swayIndex = s != rankSwayIndex_.end() ? s->second : swayChannels_ - 1;
     }
+    if (const float d = pipeDriftCents_.load(std::memory_order_relaxed); d > 0.0f) {
+      vs.driftCents = d;
+      vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++driftSeedCount_;
+    }
     vs.busIndex = busForPipe(pipe.pipeId);
     // A rank with an EQ plays into its group's bus, which adds into this one.
     // A pipe with an EQ of its own plays into its own group (#1453): one
@@ -7933,6 +7943,11 @@ void MasterpieceProcessor::setTranspose(int semitones) {
 
 void MasterpieceProcessor::setPipeDetuneCents(float cents) {
   pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setPipeDriftCents(float cents) {
+  pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
   markSettingsDirty();
 }
 

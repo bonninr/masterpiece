@@ -876,6 +876,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   else
     v.flowWalk.stop();
   v.swayIndex = start.swayIndex;
+  v.driftCents = start.driftCents;
+  if (start.driftCents > 0.0)
+    v.driftWalk.start(pipeDriftWalk(), start.driftSeed);
+  else
+    v.driftWalk.stop();
   v.rankIndex = start.rankIndex;
   v.levelIndex = start.levelIndex;
   v.pitchIndex = start.pitchIndex;
@@ -1671,6 +1676,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // straight runs.
     if (swayRatios_ != nullptr && v.swayIndex >= 0 && v.swayIndex < swayCount_)
       wind.pitchRatio *= swayRatios_[v.swayIndex];
+    // Pipe drift, the same way: the pipe's own wander, a step a block.
+    if (v.driftWalk.on() && numFrames > 0) {
+      v.driftWalk.step(static_cast<double>(numFrames) / sampleRate_);
+      wind.pitchRatio *= std::exp2(v.driftCents * v.driftWalk.percent() / 120000.0);
+    }
     // The organ's pitch control, from where it stood when the pipe started:
     // a detune slider, or a key's pitch settling once it is down (#828).
     // Nothing at all while the control has not moved, so the pipe renders
