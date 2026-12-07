@@ -6,6 +6,8 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "../mp_audio/PerformanceCheck.h"
+#include "../mp_audio/SystemConditions.h"
+#include <juce_audio_devices/juce_audio_devices.h>
 
 #include <memory>
 #include <vector>
@@ -95,6 +97,18 @@ public:
 // player's engine, at the end or when stopped, the best so far. The player's
 // organ, registration and keys stay as they are, and any organ can be
 // loaded, whatever its definition says of its keys.
+// The program's audio devices, for the automatic setup's driver and buffer
+// search: set by the standalone program, none in a plugin, where the host
+// owns the device.
+void setAudioDevices(juce::AudioDeviceManager* devices);
+juce::AudioDeviceManager* audioDevices();
+
+class BenchAudioSearch;
+
+// Automatic setup: the engine settings that give the most voices, measured
+// on a generated organ at the pace of the device; then, with the program's
+// audio devices, the driver and the smallest buffer that play that organ at
+// half its measured voices with no late block. Silent throughout.
 class BenchCheck : private juce::Timer {
 public:
   explicit BenchCheck(MasterpieceProcessor& player);
@@ -102,20 +116,30 @@ public:
   void start();
   // Stopped: the best measured so far applied.
   void stop();
-  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring; }
+  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring || phase_ == Phase::Audio; }
   // Each change of what it does, in words, on the message thread.
   std::function<void(const juce::String&)> onStatus;
   std::function<void()> onDone;
+  // The conditions, whenever they change: a warning when other programs keep
+  // the processor busy or it runs hot, else how busy and warm it was.
+  std::function<void(const juce::String& text, bool warning)> onConditions;
   const PerformanceCheck* check() const { return check_.get(); }
   MasterpieceProcessor* bench() const { return bench_.get(); }
   // How far it is, 0 to 1, and the seconds left; -1 while it prepares or
   // once it is done.
   double progress() const { return progress_; }
   int secondsLeft() const { return secondsLeft_; }
+  // Whether the check changed the engine settings or the audio device, and
+  // putting back what was there before it started.
+  bool changed() const { return changed_; }
+  void restorePrevious();
 
 private:
-  enum class Phase { Idle, Preparing, Measuring, Done };
+  enum class Phase { Idle, Preparing, Measuring, Audio, Done };
   void estimate(int64_t nowMs);
+  void launch();
+  void startAudio();
+  void sampleConditions();
   void timerCallback() override;
   void prepared(const juce::File& organ, const juce::String& error);
   void finish();
@@ -133,6 +157,16 @@ private:
   int64_t measureStartMs_ = 0, runStartMs_ = 0;
   double progress_ = 0.0;
   int secondsLeft_ = -1;
+  std::unique_ptr<BenchAudioSearch> search_;
+  ProcessorBusy busy_;
+  int busyPercent_ = -1;
+  double hottest_ = -1.0;
+  bool macHot_ = false;
+  int64_t lastHeatMs_ = 0;
+  PerfSetup previous_;
+  juce::String previousType_;
+  juce::AudioDeviceManager::AudioDeviceSetup previousAudio_;
+  bool changed_ = false;
 };
 
 // A small window for the first-start check: what it does, and Stop.

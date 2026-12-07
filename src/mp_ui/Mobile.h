@@ -13,6 +13,19 @@ inline constexpr bool kMobile = true;
 inline constexpr bool kMobile = false;
 #endif
 
+// Whether the automatic setup is offered: on computers and iPads. On Android
+// and on an iPhone it would run for many minutes on a small, warm processor,
+// and its numbers would not hold for long.
+inline bool automaticSetupOffered() {
+#if JUCE_ANDROID
+  return false;
+#elif JUCE_IOS
+  return juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad");
+#else
+  return true;
+#endif
+}
+
 // Whether presses are worked as a finger's: on phones and tablets, and
 // elsewhere with MASTERPIECE_TOUCH=1, which tries it with a mouse.
 bool touchInput();

@@ -202,6 +202,8 @@ private:
   juce::AudioDeviceManager& devices_;
   juce::AudioDeviceSelectorComponent selector_;
   juce::Label latency_;
+  juce::TextButton autoSetup_{TRANS("Automatic setup")};
+  std::unique_ptr<juce::DocumentWindow> autoWindow_;
   juce::ToggleButton keepAwake_{TRANS("Keep portable speakers awake")};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   // The peak limiter on the output: the switch, the ceiling it holds the

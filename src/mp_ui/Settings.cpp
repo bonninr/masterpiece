@@ -7279,15 +7279,17 @@ LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) :
     if (previous.existsAsFile()) files.add(juce::URL(previous));
     sending_ = juce::ContentSharer::shareFilesScoped(files, [](bool, const juce::String&) {}, this);
   };
-  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, with no sound, and keeps the "
-                                "settings that give the most voices. Your organ stays as it is."));
+  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
+                                "audio driver and the smallest buffer that plays with no stutter. Close web "
+                                "browsers and other heavy programs first."));
   silentCheck_.onClick = [this] {
     if (benchWindow_ == nullptr) benchWindow_ = std::make_unique<BenchCheckWindow>(proc_);
     auto* w = static_cast<BenchCheckWindow*>(benchWindow_.get());
     showFloating(*w, true, juce::Process::isForegroundProcess());
     if (!w->running()) w->start();
   };
-  addAndMakeVisible(silentCheck_);
+  addChildComponent(silentCheck_);
+  silentCheck_.setVisible(automaticSetupOffered());
   // Only a phone or a tablet has a share sheet; a desktop opens the folder.
   addChildComponent(send_);
   send_.setVisible(kMobile);

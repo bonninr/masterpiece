@@ -37,6 +37,7 @@ add_library(mp_audio STATIC
   Translations.h Translations.cpp
   SettingsArchive.h SettingsArchive.cpp
   PerformanceCheck.h PerformanceCheck.cpp
+  SystemConditions.h SystemConditions.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/AccessibleToggle.h
@@ -163,7 +164,7 @@ if(TARGET mp_sampler)
 endif()
 # MMCSS, for real-time render threads (RealtimeThread.cpp).
 if(WIN32)
-  target_link_libraries(mp_audio PRIVATE avrt)
+  target_link_libraries(mp_audio PRIVATE avrt pdh)
 endif()
 # The control API (protocol/control.yaml) and the web console it serves.
 if(MP_ENABLE_API)

@@ -197,8 +197,8 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   addChildComponent(checkPerfNote_);
   style(checkPerfNote_, 13.0f, juce::Colours::grey);
   checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
-                               "organ, silently, for one or two minutes, and keeps the settings that give the most "
-                               "voices. Also in Settings > Diagnostics."),
+                               "organ, silently, for one or two minutes, and sets the engine, the audio driver and the "
+                               "smallest buffer that plays with no stutter. Also in Settings > Audio."),
                          juce::dontSendNotification);
 
   addAndMakeVisible(back_);
@@ -248,7 +248,7 @@ void WizardPanel::showStep(int step) {
   organStatus_.setVisible(step_ == 3);
   testSound_.setVisible(step_ == 3);
   testSoundNote_.setVisible(step_ == 3);
-  checkPerfNote_.setVisible(step_ == 3);
+  checkPerfNote_.setVisible(step_ == 3 && automaticSetupOffered());
 
   switch (step_) {
     case 0:
@@ -335,7 +335,7 @@ void WizardPanel::finish(bool testSound) {
   }
   if (onFinished) onFinished();
   // Skipped or finished, the first organ is measured, on every platform.
-  if (!keyboardsOnly_ && onCheckPerformance) onCheckPerformance();
+  if (!keyboardsOnly_ && automaticSetupOffered() && onCheckPerformance) onCheckPerformance();
   // Held here: closing the dialog deletes this panel.
   auto load = onLoadOrgan;
   auto& proc = proc_;

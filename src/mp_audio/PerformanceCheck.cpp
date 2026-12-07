@@ -224,7 +224,8 @@ void PerformanceCheck::endRun(int64_t nowMs) {
           (sharing == nullptr || r.voices > sharing->voices))
         sharing = &r;
     for (const auto& r : runs_) {
-      if (r.option == Option::None || !better(r.voices, base)) continue;
+      // Bypassing the effects changes the sound: measured and reported, never applied.
+      if (r.option == Option::None || r.option == Option::BypassEffects || !better(r.voices, base)) continue;
       if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && &r != sharing) continue;
       s = flipped(s, r.option);
       ++helped;
@@ -259,7 +260,7 @@ const PerformanceCheck::Run* PerformanceCheck::best() const {
   if (runs_.empty()) return nullptr;
   const Run* top = &runs_.front();
   for (const auto& r : runs_)
-    if (r.option != Option::Again && r.voices > top->voices) top = &r;
+    if (r.option != Option::Again && r.option != Option::BypassEffects && r.voices > top->voices) top = &r;
   // The player's own unless another did clearly better.
   if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
   return top;
