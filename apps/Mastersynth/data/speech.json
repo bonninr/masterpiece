@@ -12,7 +12,8 @@
   "levelAt": "each harmonic at the level the fitted pipe reached this many seconds in (the fits rose upper harmonics over seconds); 0: nominal levels",
   "fundamentalDb": "added to the fundamental (dB): weight in the bass",
   "brightDb": "added per octave above the fundamental (dB): brightness",
-  "wobDb": "life: each harmonic's level wanders this much (dB, std) at lifeRateHz; jitCents: pitch jitter (cents, std); wobHarmonics: only harmonics up to this one wobble (more sounds metallic)"
+  "wobDb": "life: each harmonic's level wanders this much (dB, std) at lifeRateHz; jitCents: pitch jitter (cents, std); wobHarmonics: only harmonics up to this one wobble (more sounds metallic)",
+  "lifeFit": "1: the life measured on the family's real pipes replaces the class's, under the footage and type layers; wobMax and jitMax cap it (dB, cents): on mutations and high principals the measure also caught beating"
  },
  "feet": {
   "16": {
@@ -29,6 +30,7 @@
    "ovScale": 0.8, "ovMax": 8, "ovDecayMin": 0.015, "ovDecayAttacks": 3,
    "releasePeriods": 9, "releaseMin": 0.015, "releaseMax": 0.2, "releaseTaper": 0.04,
    "wobDb": 0.4, "lifeRateHz": 2.6, "jitCents": 0.8, "wobHarmonics": 8,
+   "lifeFit": 1, "wobMax": 1.2, "jitMax": 2.5,
    "levelAt": 1.0
   },
   "principal": {"brightDb": 1.5},

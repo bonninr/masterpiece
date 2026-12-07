@@ -23,6 +23,7 @@ struct PipeParams {
   int harmonics = kMaxHarmonics;
   std::array<float, kMaxHarmonics> hDb{};  // level of each harmonic, dB re the loudest bound
   float tau1 = 0.05f, slope = 0.5f;        // rise time of harmonic 1 (s), growth with k
+  float tauMax = 0.0f;                     // cap on every harmonic's rise time (s); 0: none
   float ovDb = 0.0f, ovDecay = 0.05f;      // overshoot at the top (dB), its decay (s)
   float chiffDb = -60.0f, cMul = 4.0f, cQ = 3.0f, cDecay = 0.03f;
   float windDb = -80.0f, wMul = 4.0f;

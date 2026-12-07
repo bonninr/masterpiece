@@ -23,6 +23,7 @@ ms::PipeParams readPipe(const juce::var& p) {
   }
   q.tau1 = num(p, "tau1");
   q.slope = num(p, "slope");
+  q.tauMax = num(p, "tauMax");
   q.ovDb = num(p, "ovDb");
   q.ovDecay = num(p, "ovDecay");
   q.chiffDb = num(p, "chiffDb");
@@ -51,6 +52,7 @@ constexpr SpeechKey kSpeechKeys[] = {
     {"releaseTaper", &Speech::releaseTaper},   {"wobDb", &Speech::wobDb},
     {"lifeRateHz", &Speech::lifeRateHz},       {"jitCents", &Speech::jitCents},
     {"wobHarmonics", &Speech::wobHarmonics},   {"levelAt", &Speech::levelAt},
+    {"lifeFit", &Speech::lifeFit},             {"wobMax", &Speech::wobMax}, {"jitMax", &Speech::jitMax},
     {"attackFit", &Speech::attackFit},         {"chiffMax", &Speech::chiffMax}, {"chiffMin", &Speech::chiffMin}, {"fundamentalDb", &Speech::fundamentalDb}, {"brightDb", &Speech::brightDb},
     {"windMax", &Speech::windMax},
 };
@@ -107,6 +109,15 @@ Speech StopTypes::speechFor(const Voicing& v, const std::string& type, double fe
   const bool stopped = v.family.find("Gedackt") != std::string::npos || v.family.find("Subbass") != std::string::npos ||
                        v.family.find("Quintadena") != std::string::npos;
   layer(v.cls == "flute" && stopped ? "stopped" : v.cls);
+  // The life measured on the family's real pipes, under the footage and the
+  // type. Its wobble is capped: on mutations and high principals the
+  // measure caught beating with the reference rank as well.
+  if (s.lifeFit > 0.5f)
+    if (const auto f = families_.find(v.family); f != families_.end() && f->second.hasLife) {
+      s.wobDb = std::min(f->second.wobDb, s.wobMax);
+      s.lifeRateHz = f->second.lifeRateHz;
+      s.jitCents = std::min(f->second.jitCents, s.jitMax);
+    }
   // The footage: its own keys, then its "flue" or "reed" object.
   const juce::var* foot = nullptr;
   for (const auto& [f, o] : feetSpeech_)
@@ -186,6 +197,12 @@ bool StopTypes::load(const juce::File& dir) {
       f.feet = num(s, "harmonicNumber", 8.0f);
       f.firstKey = static_cast<int>(num(s, "firstKey", 36.0f));
       f.gainDb = num(s, "gainDb");
+      if (const auto life = s.getProperty("life", juce::var()); life.isObject()) {
+        f.hasLife = true;
+        f.wobDb = num(life, "wobDb");
+        f.lifeRateHz = num(life, "lifeRateHz", 2.6f);
+        f.jitCents = num(life, "jitCents");
+      }
       if (const auto* pipes = s.getProperty("pipes", juce::var()).getArray())
         for (const auto& p : *pipes) f.pipes.push_back(readPipe(p));
       if (!f.name.empty() && !f.pipes.empty()) families_[f.name] = std::move(f);

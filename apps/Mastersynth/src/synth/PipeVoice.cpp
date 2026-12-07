@@ -10,7 +10,8 @@ constexpr double kPi = 3.14159265358979323846;
 }
 
 double PipeVoice::riseTau(const PipeParams& p, int i) {
-  return std::max(0.002, static_cast<double>(p.tau1) * std::pow(static_cast<double>(i + 1), static_cast<double>(p.slope)));
+  const double tau = static_cast<double>(p.tau1) * std::pow(static_cast<double>(i + 1), static_cast<double>(p.slope));
+  return std::max(0.002, p.tauMax > 0.0f ? std::min(tau, static_cast<double>(p.tauMax)) : tau);
 }
 
 float PipeVoice::harmonicGain(const PipeParams& p, int i, double) {

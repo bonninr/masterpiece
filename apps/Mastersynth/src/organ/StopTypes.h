@@ -22,6 +22,8 @@ struct Family {
   double feet = 8.0;  // the pitch it was fitted at
   int firstKey = 36;  // MIDI key of pipes[0]
   float gainDb = 0.0f;
+  bool hasLife = false;  // measured on the real pipes: level wobble (dB), its rate, pitch jitter (cents)
+  float wobDb = 0.0f, lifeRateHz = 2.6f, jitCents = 0.0f;
   std::vector<ms::PipeParams> pipes;
 };
 
@@ -59,6 +61,8 @@ struct Speech {
   // Each harmonic at the level the fitted pipe really reached this many
   // seconds in (its slow fitted rise included); 0 keeps the nominal levels.
   float levelAt = 0.0f;
+  float lifeFit = 0.0f;                    // 1: the family's measured life, below the footage and type layers
+  float wobMax = 1.0e9f, jitMax = 1.0e9f;  // caps on the measured wobble (dB) and jitter (cents)
   // 1: the fundamental never rises slower than the fit; 0: the periods rule alone.
   float attackFit = 1.0f;
   // Ceilings on the fitted chiff and wind noise (dB): some fits put air
