@@ -329,6 +329,22 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   for (const auto& [sid, sw] : model.switches)
     if (sw.isCoupler && notRegistration.count(sid) == 0) addSwitch(sid, 0);
   for (const auto& [sw, vote] : tremulants) addSwitch(sw, vote.result());
+
+  // A keyboard can play more than one division: Caen's Grand Orgue keys
+  // play "GrandOrgue" (the fonds) and "GrandOrgueAnches" (the reeds), the
+  // second named by the keyboard's second division hint. They are one
+  // manual to the player, so its divisionals take both (#1523): a division
+  // played from one keyboard only belongs to that keyboard's own division.
+  {
+    std::unordered_map<Id, Id> partOf;
+    for (const auto& [id, div] : model.divisions) {
+      if (div.keyboardIds.size() != 1) continue;
+      const Id own = divisionOfKeyboard(model, div.keyboardIds.front());
+      if (own != 0 && own != id && model.divisions.count(own) != 0) partOf.emplace(id, own);
+    }
+    for (auto& e : out)
+      if (const auto it = partOf.find(e.divisionId); it != partOf.end()) e.divisionId = it->second;
+  }
   if (onConsole)
     out.erase(std::remove_if(out.begin(), out.end(),
                              [&](const Element& e) { return !onConsole(e); }),
