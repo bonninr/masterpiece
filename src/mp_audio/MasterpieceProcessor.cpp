@@ -3136,7 +3136,14 @@ void MasterpieceProcessor::takeKeyboardKey(int deviceId, int channel, int note) 
 void MasterpieceProcessor::applyTakenCapture() {
   if (!takePending_.load(std::memory_order_acquire)) return;
   if (takenFor_ == MidiCapture::MapLearn) {
-    midiMap_.learnFrom(takenSource_);
+    MidiBinding learned;
+    learned.targetKind = midiMap_.learningKind();
+    learned.targetId = midiMap_.learningTarget();
+    learned.source = takenSource_;
+    if (midiMap_.learnFrom(takenSource_)) {
+      lastLearned_ = learned;
+      ++learnedCount_;
+    }
   } else if (const Id keyboard = keyboardLearn_.load(std::memory_order_acquire);
              takenFor_ == MidiCapture::KeyboardLearn && keyboard != 0) {
     const int low = keyboardLearnLow_.load(std::memory_order_acquire);
