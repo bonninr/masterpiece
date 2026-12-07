@@ -23,6 +23,7 @@
 #include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
+#include "LearnToast.h"
 #include "PageWindow.h"
 #include "Panels.h"
 #if MP_HAS_SCORE
@@ -567,6 +568,9 @@ private:
   // blocks back to zero (#1370).
   juce::TextButton resetCounters_;
   ConsoleView console_;
+  // A learn that took, shown briefly over the console (#1508).
+  LearnToast learnToast_;
+  uint32_t shownLearned_ = 0;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A
   // viewport moves its viewed component itself, and with the console viewed

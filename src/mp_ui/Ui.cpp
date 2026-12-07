@@ -5,6 +5,7 @@
 #include <utility>
 #include "Settings.h"
 #include "OrganSettings.h"
+#include "MidiEventDialog.h"
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/SystemMemory.h"
 
@@ -1420,6 +1421,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     }
   };
   addAndMakeVisible(top_);
+  addChildComponent(learnToast_);
+  shownLearned_ = proc_.learnedCount();
   // A thin line along the bottom, the whole width of the window, instead of
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
@@ -3844,6 +3847,17 @@ void MasterpieceEditor::timerCallback() {
   if (manual_.getSelectedId() > 0) {
     const int channel = proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId()));
     if (channel != keyboard_.getMidiChannel()) keyboard_.setMidiChannel(channel);
+  }
+
+  // A MIDI learn that took (#1508): what was learned and the message that
+  // came, brief, over the console and on the status line.
+  if (proc_.learnedCount() != shownLearned_) {
+    shownLearned_ = proc_.learnedCount();
+    const auto& b = proc_.lastLearned();
+    const juce::String text = MidiEventDialog::targetName(proc_, b.targetKind, b.targetId) +
+                              juce::String::fromUTF8(" \xe2\x86\x90 ") + MidiEventDialog::describeIncoming(b);
+    learnToast_.show(text, getLocalBounds());
+    top_.setStatus(TRANS("Learned: %1").replace("%1", text));
   }
 
   // A voicing step pressed on the console, for the rank chosen on the
