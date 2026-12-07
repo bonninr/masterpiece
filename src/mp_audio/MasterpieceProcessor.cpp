@@ -4563,7 +4563,11 @@ bool MasterpieceProcessor::refreshFavourites() const {
 bool MasterpieceProcessor::saveGlobalDefaults() {
   // The one place the live state becomes everyone's starting point, and it
   // happens only because a player asked for it.
-  globalBody_ = settingsBody();
+  // Every setting but the master volume, which stays the organ's (#1526).
+  juce::String body;
+  for (const auto& line : juce::StringArray::fromLines(settingsBody()))
+    if (line.isNotEmpty() && line.upToFirstOccurrenceOf(" ", false, false).trim() != "gain") body << line << "\n";
+  globalBody_ = body;
   return writeGlobalFile();
 }
 
@@ -4927,6 +4931,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (isMixerKey(key)) {
       applySettingsLine(key, val, sw);
       mixerInGlobal_ = true;
+    } else if (key == "gain") {
+      // The master volume is no default (#1526): a new organ starts at the
+      // volume in force, never above 0 dB, and a line left by an older
+      // version is dropped from the file.
     } else {
       applySettingsLine(key, val, sw);
       body << line << "\n";
