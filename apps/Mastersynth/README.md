@@ -1,6 +1,6 @@
 # Mastersynth
 
-Mastersynth is a virtual pipe organ that synthesizes every pipe. It runs on the Masterpiece engine: organ model, stops, couplers, combinations, MIDI, console and output. The pipe synth replaces the recorded samples.
+Mastersynth is a virtual pipe organ that synthesizes every pipe. It is based on Masterpiece and reuses its organ model, stops, couplers, combinations, MIDI, console, reverb and audio output, with the pipe synth in place of the samples.
 
 ## Playing
 
