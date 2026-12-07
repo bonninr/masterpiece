@@ -114,5 +114,9 @@ jobs:
           tag=${GITHUB_REF#refs/tags/}
           ver=${tag#mastersynth-v}
           notes=apps/Mastersynth/release-notes/$ver.md
-          gh release create "$tag" dist/* --title "Mastersynth $ver" \
-            --notes-file "$notes" --latest=false
+          # A release published ahead with some platforms gets the rest.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* --title "Mastersynth $ver" --notes-file "$notes" --latest=false
+          fi
