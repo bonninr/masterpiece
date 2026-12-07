@@ -791,6 +791,11 @@ public:
   void pressReversible(int n);
   bool reversibleLit(int n) const;
   void setReversibleCount(int n);
+  // The combination screen's button counts kept for every organ (#1509), so
+  // a console's pistons are set up once: on, the counts in force now are
+  // every organ's, and a change on one organ is every organ's.
+  bool sharedPistonCounts() const { return sharedCounts_[0] > 0; }
+  void setSharedPistonCounts(bool on);
   void clearReversible(int n);
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
@@ -4045,6 +4050,11 @@ private:
   std::atomic<bool> takePending_{false};
   MidiCapture takenFor_ = MidiCapture::None;
   MidiSource takenSource_;
+  // Generals, divisionals and reversibles for every organ; 0 generals: each
+  // organ keeps its own (#1509).
+  int sharedCounts_[3] = {0, 0, 0};
+  void applySharedPistonCounts();
+  void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to
   // be written. One atomic load while nothing waits.
   MidiCapture liveCapture() const {

@@ -4321,6 +4321,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
+  if (sharedPistonCounts())
+    text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << "\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
   if (remote_.enabled) text << "api 1\n";
@@ -4592,6 +4594,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   auto sw = graph_.engineSwitch;
   // Settings written before the display mode existed: every one stays shown.
   simpleMode_.store(false);
+  // Off unless the file keeps them (#1509).
+  sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
   cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
@@ -4614,6 +4618,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       reopenLastOrgan_ = val.getIntValue() != 0;
     } else if (key == "newkeyboardsignorevelocity") {
       mp::setNewKeyboardsIgnoreVelocity(val.getIntValue() != 0);
+    } else if (key == "sharedpistoncounts") {
+      const auto parts = juce::StringArray::fromTokens(val, " ", "");
+      for (int i = 0; i < 3; ++i) sharedCounts_[i] = i < parts.size() ? std::max(0, parts[i].getIntValue()) : 0;
     } else if (key == "updatecheck") {
       updateCheck_ = val.getIntValue() != 0;
     } else if (key == "api") {
@@ -8080,6 +8087,38 @@ bool MasterpieceProcessor::reversibleLit(int n) const {
 void MasterpieceProcessor::setReversibleCount(int n) {
   player_.setReversibleCount(n);
   combinationsDirty_.store(true, std::memory_order_release);
+  keepSharedPistonCounts();
+}
+
+void MasterpieceProcessor::setSharedPistonCounts(bool on) {
+  if (on == sharedPistonCounts()) return;
+  if (on) {
+    sharedCounts_[0] = std::max(1, player_.generalCount());
+    sharedCounts_[1] = player_.divisionalCount();
+    sharedCounts_[2] = player_.reversibleCount();
+  } else {
+    sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
+  }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::keepSharedPistonCounts() {
+  if (!sharedPistonCounts()) return;
+  const int now[3] = {std::max(1, player_.generalCount()), player_.divisionalCount(), player_.reversibleCount()};
+  if (std::equal(std::begin(now), std::end(now), std::begin(sharedCounts_))) return;
+  std::copy(std::begin(now), std::end(now), std::begin(sharedCounts_));
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::applySharedPistonCounts() {
+  if (!sharedPistonCounts()) return;
+  if (player_.generalCount() == sharedCounts_[0] && player_.divisionalCount() == sharedCounts_[1] &&
+      player_.reversibleCount() == sharedCounts_[2])
+    return;
+  player_.setGeneralCount(sharedCounts_[0]);
+  player_.setDivisionalCount(sharedCounts_[1]);
+  player_.setReversibleCount(sharedCounts_[2]);
+  combinationsDirty_.store(true, std::memory_order_release);
 }
 
 void MasterpieceProcessor::clearReversible(int n) {
@@ -8316,6 +8355,7 @@ void MasterpieceProcessor::setPlayerPistonCounts(int generals, int divisionals) 
   player_.setGeneralCount(generals);
   player_.setDivisionalCount(divisionals);
   combinationsDirty_.store(true, std::memory_order_release);
+  keepSharedPistonCounts();
 }
 
 bool MasterpieceProcessor::stepperNext() {
@@ -9241,6 +9281,8 @@ void MasterpieceProcessor::showCombinationMemory() {
 
 bool MasterpieceProcessor::loadCombinations() {
   const bool ok = readCombinations();
+  // Counts kept for every organ win over the organ's own (#1509).
+  applySharedPistonCounts();
   showCombinationMemory();
   return ok;
 }
