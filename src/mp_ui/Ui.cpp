@@ -3459,8 +3459,10 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
   if (!kMobile) {
     // An organ's packages put in the organs folder, and taken out (#1024).
     menu.addSeparator();
-    menu.addItem(30, TRANS("Install organ package..."));
-    menu.addItem(31, TRANS("Uninstall organ..."));
+    if (sampleSettingsShown()) {
+      menu.addItem(30, TRANS("Install organ package..."));
+      menu.addItem(31, TRANS("Uninstall organ..."));
+    }
     menu.addSeparator();
     menu.addItem(20, TRANS("Import settings..."));
     menu.addItem(21, TRANS("Export settings..."));

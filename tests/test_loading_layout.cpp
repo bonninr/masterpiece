@@ -61,6 +61,33 @@ public:
       MP_CHECK(customState(organ) == 1, "Advanced mode: Quality's Custom can be chosen");
       MP_CHECK(customState(performance) == 1, "Advanced mode: Performance's Custom can be chosen");
     }
+    // With the sample settings off, no row about samples is left, on any
+    // part; the rows about the wind and the engine stay.
+    mp::ui::setSampleSettingsShown(false);
+    {
+      mp::ui::EnginePanel organ(proc), performance(proc, mp::ui::EnginePanel::Part::Performance),
+          general(proc, mp::ui::EnginePanel::Part::General);
+      int shownTexts = 0;
+      for (auto* panel : {static_cast<juce::Component*>(&organ), static_cast<juce::Component*>(&performance),
+                          static_cast<juce::Component*>(&general)})
+        for (auto* child : panel->getChildren()) {
+          if (!child->isVisible()) continue;
+          juce::String text;
+          if (auto* l = dynamic_cast<juce::Label*>(child)) text = l->getText();
+          if (auto* b = dynamic_cast<juce::Button*>(child)) text = b->getButtonText();
+          ++shownTexts;
+          for (const char* sample : {"Quality", "Preload", "Bits per sample", "Releases", "Sample cache",
+                                     "Memory limit", "Package folder"})
+            MP_CHECK(!text.startsWith(sample), "sample settings off: " + text.toStdString() + " hidden");
+        }
+      MP_CHECK(shownTexts > 0, "sample settings off: the other rows stay");
+      bool threads = false;
+      for (auto* child : performance.getChildren())
+        if (auto* l = dynamic_cast<juce::Label*>(child); l != nullptr && child->isVisible() && l->getText() == "Render threads")
+          threads = true;
+      MP_CHECK(threads, "sample settings off: Render threads stays");
+    }
+    mp::ui::setSampleSettingsShown(true);
     mp::ui::EnginePanel panel(proc);
     // The width of the Organ settings window and the height its Loading tab
     // gives the panel (OrganSettings.h).
