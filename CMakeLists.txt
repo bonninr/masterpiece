@@ -138,7 +138,7 @@ endfunction()
 
 # 9.0.5 hardened the JSON, XML, OSC, ZIP, WAV, AIFF and PNG readers: the
 # control API parses network JSON and takes OSC.
-mp_pin(MP_JUCE_TAG "9.0.6" "JUCE git tag for FetchContent")
+mp_pin(MP_JUCE_TAG "9.0.7" "JUCE git tag for FetchContent")
 set(MP_JUCE_REPO_URL "https://github.com/juce-framework/JUCE.git" CACHE STRING "JUCE repo URL")
 set(MP_JUCE_SOURCE_DIR "" CACHE PATH "Use local JUCE checkout instead of fetching (empty = fetch)")
 
@@ -189,7 +189,7 @@ endif()
 option(MP_ENABLE_API "The control API and web console (HTTP)" ${MP_ENABLE_API_DEFAULT})
 # v0.44.0 stopped percent-decoding header values, which refused a cookie holding
 # %0A (#1278); later releases closed more advisories on the server side.
-mp_pin(MP_HTTPLIB_TAG "v0.67.0" "cpp-httplib git tag for FetchContent")
+mp_pin(MP_HTTPLIB_TAG "v0.70.0" "cpp-httplib git tag for FetchContent")
 if(MP_ENABLE_API)
   include(FetchContent)
   # Only the header: its own CMake project would look for OpenSSL, zlib and
