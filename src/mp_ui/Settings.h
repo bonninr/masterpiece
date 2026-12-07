@@ -85,18 +85,16 @@ private:
 void setSampleSettingsShown(bool shown);
 bool sampleSettingsShown();
 
-// How the program opens an organ. Asked with every file the player opens:
-// returns the file to load in its place. With `note` set, the organ opens
-// without its sound -- console, stops and combinations only -- and the note
-// tells the player why; an empty file opens nothing. None by default: every
-// organ opens with its sound. A program built on the engine for its own
-// organs sets it once at start.
-using OrganGate = std::function<juce::File(const juce::File& chosen, juce::String& note)>;
+// Which organs the program opens. Asked with every file the player opens:
+// returns the file to load in its place, or an empty file with `refusal`
+// set to the reason told to the player. None by default: every organ opens.
+// A program built on the engine for its own organs sets it once at start.
+using OrganGate = std::function<juce::File(const juce::File& chosen, juce::String& refusal)>;
 void setOrganGate(OrganGate gate);
 const OrganGate& organGate();
-// The gate's answer for a file the player opens: the file to load (empty for
-// none), `graphicsOnly` set when it opens without its sound, and the note.
-juce::File gatedOrgan(const juce::File& chosen, bool& graphicsOnly, juce::String& note);
+// The gate's answer for a file the player opens: the file to load, or an
+// empty file and the reason.
+juce::File gatedOrgan(const juce::File& chosen, juce::String& refusal);
 
 class EnginePanel : public juce::Component, private juce::Timer {
 public:

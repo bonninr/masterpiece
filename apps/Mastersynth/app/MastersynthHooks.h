@@ -29,6 +29,8 @@ juce::File resolveOrgan(const juce::File& named);
 // The organ a file the player opens stands for: a *.synth.organ source gives
 // its playable copy, a playable copy itself; any other file, an empty one.
 juce::File gateOrgan(const juce::File& chosen);
+// Whether a definition names a synthetic stop: a StopType= line.
+bool definesSynthStop(const juce::File& file);
 
 // Called after every organ load: the pipes of a synthetic organ get their
 // sound from the pipe model. Other organs are left as they are.

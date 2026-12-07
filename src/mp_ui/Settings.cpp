@@ -1434,13 +1434,10 @@ OrganGate& organGateSlot() {
 void setOrganGate(OrganGate gate) { organGateSlot() = std::move(gate); }
 const OrganGate& organGate() { return organGateSlot(); }
 
-juce::File gatedOrgan(const juce::File& chosen, bool& graphicsOnly, juce::String& note) {
-  note.clear();
+juce::File gatedOrgan(const juce::File& chosen, juce::String& refusal) {
+  refusal.clear();
   const auto& gate = organGateSlot();
-  if (!gate) return chosen;
-  const auto file = gate(chosen, note);
-  if (file != juce::File() && note.isNotEmpty()) graphicsOnly = true;
-  return file;
+  return gate ? gate(chosen, refusal) : chosen;
 }
 
 void EnginePanel::applyPart() {

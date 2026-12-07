@@ -1,5 +1,5 @@
-// A program built on the engine plays its own organs: its gate can keep a
-// file from opening, open it without its sound, or let it load whole.
+// A program built on the engine opens only its own organs: its gate refuses
+// any other file, with the reason, and lets its own through.
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -15,27 +15,19 @@ public:
   void run() override {
     const juce::File sampleSet("C:/organs/Friesach.organ"), source("C:/data/Symphonic.synth.organ"),
         copy("C:/settings/organs/Symphonic.organ");
-    bool graphicsOnly = false;
-    juce::String note;
-    MP_CHECK(mp::ui::gatedOrgan(sampleSet, graphicsOnly, note) == sampleSet && !graphicsOnly && note.isEmpty(),
-             "with no gate every organ opens with its sound");
+    juce::String refusal;
+    MP_CHECK(mp::ui::gatedOrgan(sampleSet, refusal) == sampleSet && refusal.isEmpty(),
+             "with no gate every organ opens");
 
-    mp::ui::setOrganGate([&](const juce::File& chosen, juce::String& n) {
+    mp::ui::setOrganGate([&](const juce::File& chosen, juce::String& r) {
       if (chosen == source) return copy;
-      if (chosen.getFileName().startsWith("Keep")) return juce::File();
-      n = "synthetic organs only";
-      return chosen;
+      r = "not a synthetic organ";
+      return juce::File();
     });
-    graphicsOnly = false;
-    MP_CHECK(mp::ui::gatedOrgan(source, graphicsOnly, note) == copy && !graphicsOnly,
-             "a synthetic organ opens its playable copy, with its sound");
-    graphicsOnly = false;
-    MP_CHECK(mp::ui::gatedOrgan(sampleSet, graphicsOnly, note) == sampleSet && graphicsOnly &&
-                 note == "synthetic organs only",
-             "a sample set opens without its sound, and the note says why");
-    graphicsOnly = false;
-    MP_CHECK(mp::ui::gatedOrgan(juce::File("C:/organs/Keep.organ"), graphicsOnly, note) == juce::File(),
-             "a file the gate keeps out opens nothing");
+    MP_CHECK(mp::ui::gatedOrgan(source, refusal) == copy && refusal.isEmpty(),
+             "the program's own organ opens its playable copy");
+    MP_CHECK(mp::ui::gatedOrgan(sampleSet, refusal) == juce::File() && refusal == "not a synthetic organ",
+             "any other organ is refused, with the reason");
     mp::ui::setOrganGate({});
   }
 };

@@ -41,14 +41,15 @@ void beginSession() {
   mp::setDataFolder(juce::File::getSpecialLocation(juce::File::userApplicationDataDirectory).getChildFile("Mastersynth"));
   // Pipes from the model: no settings about samples.
   mp::ui::setSampleSettingsShown(false);
-  // A *.synth.organ source opens its playable copy. A sample set opens its
-  // console without sound: its samples belong in Masterpiece.
-  mp::ui::setOrganGate([](const juce::File& chosen, juce::String& note) {
+  // Mastersynth organs only: a *.synth.organ source opens its playable copy.
+  mp::ui::setOrganGate([](const juce::File& chosen, juce::String& refusal) {
     if (const auto organ = gateOrgan(chosen); organ != juce::File()) return organ;
-    note = TRANS("Mastersynth plays synthetic organs: the .synth.organ files in the data folder "
-                 "beside the program. This organ's console opens without its samples; they "
-                 "play in Masterpiece.");
-    return chosen;
+    refusal = definesSynthStop(chosen)
+                  ? TRANS("Mastersynth opens the organs in the data folder beside the program. "
+                          "Copy %1 there to play it.").replace("%1", chosen.getFileName())
+                  : TRANS("%1 is not a Mastersynth organ: it defines no synthetic stop.")
+                        .replace("%1", chosen.getFileName());
+    return juce::File();
   });
 }
 
@@ -83,6 +84,14 @@ juce::File defaultOrgan() {
     if (chosen == juce::File() || stem == kDefaultStem) chosen = organ;
   }
   return chosen;
+}
+
+bool definesSynthStop(const juce::File& file) {
+  juce::StringArray lines;
+  file.readLines(lines);
+  for (const auto& l : lines)
+    if (l.trimStart().startsWith("StopType=")) return true;
+  return false;
 }
 
 juce::File gateOrgan(const juce::File& chosen) {

@@ -1735,19 +1735,15 @@ void MasterpieceEditor::toggleCombinations() {
 }
 
 void MasterpieceEditor::loadOrgan(const juce::File& chosen, bool graphicsOnly) {
-  // A program built on the engine plays its own organs; any other opens
-  // without its sound, or not at all.
-  juce::String note;
-  const juce::File requested = gatedOrgan(chosen, graphicsOnly, note);
+  // A program built on the engine may open only its own organs.
+  juce::String refusal;
+  const juce::File requested = gatedOrgan(chosen, refusal);
   if (requested == juce::File()) {
-    juce::Logger::writeToLog("load: " + chosen.getFullPathName() + " not opened: " + note);
-    return;
-  }
-  if (note.isNotEmpty()) {
-    juce::Logger::writeToLog("load: " + requested.getFullPathName() + " without its sound: " + note);
+    juce::Logger::writeToLog("load: " + chosen.getFullPathName() + " refused: " + refusal);
     juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-                                           TRANS("%1 opens without sound").replace("%1", requested.getFileName()),
-                                           note);
+                                           TRANS("%1 cannot be opened").replace("%1", chosen.getFileName()),
+                                           refusal);
+    return;
   }
   // The organ's files are not here -- its drive unplugged -- but a copy of its
   // definition was kept with its cache: open that (#90).

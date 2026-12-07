@@ -1,2 +1,3 @@
-"%1 opens without sound" = "%1 opent zonder klank"
-"Mastersynth plays synthetic organs: the .synth.organ files in the data folder beside the program. This organ's console opens without its samples; they play in Masterpiece." = "Mastersynth speelt synthetische orgels: de .synth.organ-bestanden in de map data naast het programma. De speeltafel van dit orgel opent zonder samples; die spelen in Masterpiece."
+"%1 cannot be opened" = "%1 kan niet worden geopend"
+"%1 is not a Mastersynth organ: it defines no synthetic stop." = "%1 is geen Mastersynth-orgel: het definieert geen synthetisch register."
+"Mastersynth opens the organs in the data folder beside the program. Copy %1 there to play it." = "Mastersynth opent de orgels in de map data naast het programma. Kopieer %1 daarheen om het te bespelen."

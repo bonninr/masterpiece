@@ -1,2 +1,3 @@
-"%1 opens without sound" = "%1 s'ouvre sans son"
-"Mastersynth plays synthetic organs: the .synth.organ files in the data folder beside the program. This organ's console opens without its samples; they play in Masterpiece." = "Mastersynth joue des orgues de synthèse : les fichiers .synth.organ du dossier data à côté du programme. La console de cet orgue s'ouvre sans ses échantillons ; ils se jouent dans Masterpiece."
+"%1 cannot be opened" = "%1 ne peut pas être ouvert"
+"%1 is not a Mastersynth organ: it defines no synthetic stop." = "%1 n'est pas un orgue Mastersynth : il ne définit aucun jeu de synthèse."
+"Mastersynth opens the organs in the data folder beside the program. Copy %1 there to play it." = "Mastersynth ouvre les orgues du dossier data à côté du programme. Copiez-y %1 pour le jouer."
