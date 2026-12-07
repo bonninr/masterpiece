@@ -39,6 +39,8 @@ public:
       MP_CHECK(counts() == ownDefault, "off, a new organ has its own counts");
 
       MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ again");
+      proc.setPlayerPistonCounts(20, 5);
+      proc.setReversibleCount(30);
       proc.setSharedPistonCounts(true);
       MP_CHECK(proc.sharedPistonCounts(), "on");
       MP_CHECK(data.getChildFile("settings.mpglobal").loadFileAsString().contains("sharedpistoncounts 20 5 30"),
