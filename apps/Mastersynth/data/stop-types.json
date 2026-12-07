@@ -351,11 +351,25 @@
    "tiltDb": 0.0,
    "class": "principal"
   },
+  "Contraposaune": {
+   "family": "Trumpet 8'",
+   "levelDb": 5.0,
+   "tiltDb": -2.5,
+   "evenDb": -1.0,
+   "ovDb": -2.0,
+   "attack": 2.06,
+   "speech": {"wobDb": 3.2, "wobHarmonics": 16, "lifeRateHz": 8.0},
+   "_why": "the French Contre-bombarde 32 heard in the north-german style: style tilt +2, even +2, ov +2, attack 0.7 cancelled"
+  },
   "Posaune": {
    "family": "Trumpet 8'",
-   "levelDb": 4.0,
-   "tiltDb": -0.5,
-   "attack": 1.3
+   "levelDb": 5.0,
+   "tiltDb": -2.0,
+   "evenDb": -1.0,
+   "ovDb": -2.0,
+   "attack": 1.67,
+   "speech": {"wobDb": 2.6, "wobHarmonics": 14, "lifeRateHz": 7.0},
+   "_why": "the Bombarde 16 of the French style heard in the north-german style: style tilt +2, even +2, ov +2, attack 0.7 cancelled to the French values"
   },
   "Tuba": {
    "family": "Trumpet 8'",

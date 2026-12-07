@@ -25,10 +25,10 @@
  },
  "classes": {
   "all": {
-   "attackPeriods": 25, "attackMin": 0.015, "attackMax": 0.3, "slope": -0.2,
+   "attackPeriods": 35, "attackMin": 0.03, "attackMax": 0.3, "slope": -0.2,
    "glideScale": 1.3, "glideMax": 60, "glideTauMin": 0.008, "glideTauAttacks": 2,
    "ovScale": 0.8, "ovMax": 8, "ovDecayMin": 0.015, "ovDecayAttacks": 3,
-   "releasePeriods": 9, "releaseMin": 0.015, "releaseMax": 0.2, "releaseTaper": 0.04,
+   "releasePeriods": 20, "releaseMin": 0.05, "releaseMax": 0.35, "releaseTaper": 0.04,
    "wobDb": 0.4, "lifeRateHz": 2.6, "jitCents": 0.8, "wobHarmonics": 8,
    "lifeFit": 1, "wobMax": 1.2, "jitMax": 2.5,
    "levelAt": 1.0
@@ -38,6 +38,6 @@
   "flute": {"wobDb": 0.9, "lifeRateHz": 2.4, "jitCents": 1.5, "chiffDb": 4, "glideScale": 1.6},
   "stopped": {"wobDb": 0.7, "lifeRateHz": 2.9, "jitCents": 1.5, "slope": 0.3, "chiffDb": 4, "glideScale": 1.6},
   "string": {"wobDb": 0.9, "lifeRateHz": 2.6, "jitCents": 1.5},
-  "reed": {"brightDb": 1.0, "wobDb": 0.8, "lifeRateHz": 2.0, "jitCents": 1.5, "chiffMax": -40, "windMax": -60, "attackFit": 0, "attackPeriods": 4, "attackMin": 0.05, "attackMax": 0.1}
+  "reed": {"brightDb": 1.0, "wobDb": 0.8, "lifeRateHz": 2.0, "jitCents": 1.5, "chiffMax": -40, "windMax": -60, "attackFit": 0, "attackPeriods": 6, "attackMin": 0.07, "attackMax": 0.14}
  }
 }

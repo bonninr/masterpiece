@@ -296,7 +296,7 @@ Gain=-10
 
 [Rank003]
 Name=Gedackt Untersatz 16
-StopType=Subbass
+StopType=Bourdon
 Footage=16
 FirstMidiNoteNumber=36
 NumberOfLogicalPipes=30

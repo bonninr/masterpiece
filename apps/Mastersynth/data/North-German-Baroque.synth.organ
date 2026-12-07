@@ -9,7 +9,7 @@ OrganComments=A North German organ of the seventeenth century: Hauptwerk, Rückp
 RecordingDetails=
 HasPedals=Y
 NumberOfManuals=3
-NumberOfRanks=48
+NumberOfRanks=49
 NumberOfWindchestGroups=4
 NumberOfEnclosures=0
 NumberOfTremulants=1
@@ -74,7 +74,7 @@ FirstAccessibleKeyMIDINoteNumber=36
 NumberOfAccessibleKeys=27
 MIDIInputNumber=1
 Displayed=Y
-NumberOfStops=9
+NumberOfStops=10
 Stop001=1
 Stop002=2
 Stop003=3
@@ -84,6 +84,7 @@ Stop006=6
 Stop007=7
 Stop008=8
 Stop009=9
+Stop010=10
 NumberOfCouplers=3
 Coupler001=4
 Coupler002=5
@@ -100,17 +101,17 @@ NumberOfAccessibleKeys=49
 MIDIInputNumber=2
 Displayed=Y
 NumberOfStops=11
-Stop001=10
-Stop002=11
-Stop003=12
-Stop004=13
-Stop005=14
-Stop006=15
-Stop007=16
-Stop008=17
-Stop009=18
-Stop010=19
-Stop011=20
+Stop001=11
+Stop002=12
+Stop003=13
+Stop004=14
+Stop005=15
+Stop006=16
+Stop007=17
+Stop008=18
+Stop009=19
+Stop010=20
+Stop011=21
 NumberOfCouplers=2
 Coupler001=1
 Coupler002=2
@@ -126,15 +127,15 @@ NumberOfAccessibleKeys=49
 MIDIInputNumber=3
 Displayed=Y
 NumberOfStops=9
-Stop001=21
-Stop002=22
-Stop003=23
-Stop004=24
-Stop005=25
-Stop006=26
-Stop007=27
-Stop008=28
-Stop009=29
+Stop001=22
+Stop002=23
+Stop003=24
+Stop004=25
+Stop005=26
+Stop006=27
+Stop007=28
+Stop008=29
+Stop009=30
 NumberOfCouplers=1
 Coupler001=3
 NumberOfDivisionals=0
@@ -150,11 +151,11 @@ NumberOfAccessibleKeys=49
 MIDIInputNumber=4
 Displayed=Y
 NumberOfStops=5
-Stop001=30
-Stop002=31
-Stop003=32
-Stop004=33
-Stop005=34
+Stop001=31
+Stop002=32
+Stop003=33
+Stop004=34
+Stop005=35
 NumberOfCouplers=0
 NumberOfDivisionals=0
 NumberOfTremulants=0
@@ -220,7 +221,7 @@ CoupleToSubsequentDownwardIntramanualCouplers=N
 Displayed=Y
 DefaultToEngaged=N
 Function=Input
-DispDrawstopRow=2
+DispDrawstopRow=3
 DispDrawstopCol=2
 
 [Coupler005]
@@ -236,7 +237,7 @@ CoupleToSubsequentDownwardIntramanualCouplers=N
 Displayed=Y
 DefaultToEngaged=N
 Function=Input
-DispDrawstopRow=3
+DispDrawstopRow=4
 DispDrawstopCol=2
 
 [Coupler006]
@@ -252,7 +253,7 @@ CoupleToSubsequentDownwardIntramanualCouplers=N
 Displayed=Y
 DefaultToEngaged=N
 Function=Input
-DispDrawstopRow=4
+DispDrawstopRow=5
 DispDrawstopCol=2
 
 [Rank001]
@@ -399,6 +400,17 @@ AmplitudeLevel=100
 Gain=-10
 
 [Rank014]
+Name=Posaune 32
+StopType=Contraposaune
+Footage=32
+FirstMidiNoteNumber=36
+NumberOfLogicalPipes=27
+WindchestGroup=1
+Percussive=N
+AmplitudeLevel=100
+Gain=-10
+
+[Rank015]
 Name=Quintadena 16
 StopType=Quintaton
 Footage=16
@@ -409,7 +421,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank015]
+[Rank016]
 Name=Principal 8
 StopType=Principal
 Footage=8
@@ -420,7 +432,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank016]
+[Rank017]
 Name=Rohrflöte 8
 StopType=Bourdon
 Footage=8
@@ -431,7 +443,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank017]
+[Rank018]
 Name=Octave 4
 StopType=Prestant
 Footage=4
@@ -442,7 +454,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank018]
+[Rank019]
 Name=Spitzflöte 4
 StopType=Spitzflöte
 Footage=4
@@ -453,7 +465,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank019]
+[Rank020]
 Name=Nasat 2 2/3
 StopType=Nasard
 Footage=2-2/3
@@ -464,7 +476,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank020]
+[Rank021]
 Name=Octave 2
 StopType=Doublette
 Footage=2
@@ -475,7 +487,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank021]
+[Rank022]
 Name=Mixtur V 2
 StopType=Mixture
 Footage=2
@@ -487,7 +499,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank022]
+[Rank023]
 Name=Mixtur V 1-1/3
 StopType=Mixture
 Footage=1-1/3
@@ -499,7 +511,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank023]
+[Rank024]
 Name=Mixtur V 1
 StopType=Mixture
 Footage=1
@@ -511,7 +523,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank024]
+[Rank025]
 Name=Mixtur V 2/3
 StopType=Mixture
 Footage=2/3
@@ -523,7 +535,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank025]
+[Rank026]
 Name=Mixtur V 1/2
 StopType=Mixture
 Footage=1/2
@@ -535,7 +547,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank026]
+[Rank027]
 Name=Scharff III 1
 StopType=Scharf
 Footage=1
@@ -547,7 +559,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank027]
+[Rank028]
 Name=Scharff III 2/3
 StopType=Scharf
 Footage=2/3
@@ -559,7 +571,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank028]
+[Rank029]
 Name=Scharff III 1/2
 StopType=Scharf
 Footage=1/2
@@ -571,7 +583,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank029]
+[Rank030]
 Name=Trompete 16
 StopType=Posaune
 Footage=16
@@ -582,7 +594,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank030]
+[Rank031]
 Name=Trompete 8
 StopType=Trompette
 Footage=8
@@ -593,7 +605,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank031]
+[Rank032]
 Name=Principal 8
 StopType=Principal
 Footage=8
@@ -604,7 +616,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank032]
+[Rank033]
 Name=Gedackt 8
 StopType=Stopped Diapason
 Footage=8
@@ -615,7 +627,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank033]
+[Rank034]
 Name=Octave 4
 StopType=Prestant
 Footage=4
@@ -626,7 +638,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank034]
+[Rank035]
 Name=Rohrflöte 4
 StopType=Rohrflöte
 Footage=4
@@ -637,7 +649,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank035]
+[Rank036]
 Name=Sesquialtera II 2-2/3
 StopType=Sesquialtera
 Footage=2-2/3
@@ -648,7 +660,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank036]
+[Rank037]
 Name=Sesquialtera II 1-3/5
 StopType=Sesquialtera
 Footage=1-3/5
@@ -659,7 +671,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank037]
+[Rank038]
 Name=Octave 2
 StopType=Doublette
 Footage=2
@@ -670,7 +682,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank038]
+[Rank039]
 Name=Scharff IV 1
 StopType=Scharf
 Footage=1
@@ -682,7 +694,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank039]
+[Rank040]
 Name=Scharff IV 2/3
 StopType=Scharf
 Footage=2/3
@@ -694,7 +706,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank040]
+[Rank041]
 Name=Scharff IV 1/2
 StopType=Scharf
 Footage=1/2
@@ -706,7 +718,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank041]
+[Rank042]
 Name=Scharff IV 1/3
 StopType=Scharf
 Footage=1/3
@@ -718,7 +730,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank042]
+[Rank043]
 Name=Dulcian 16
 StopType=Dulzian
 Footage=16
@@ -729,7 +741,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank043]
+[Rank044]
 Name=Krummhorn 8
 StopType=Cromorne
 Footage=8
@@ -740,7 +752,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank044]
+[Rank045]
 Name=Gedackt 8
 StopType=Cor de nuit
 Footage=8
@@ -751,7 +763,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank045]
+[Rank046]
 Name=Rohrflöte 4
 StopType=Flûte douce
 Footage=4
@@ -762,7 +774,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank046]
+[Rank047]
 Name=Octave 2
 StopType=Doublette
 Footage=2
@@ -773,7 +785,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank047]
+[Rank048]
 Name=Quinte 1 1/3
 StopType=Larigot
 Footage=1-1/3
@@ -784,7 +796,7 @@ Percussive=N
 AmplitudeLevel=100
 Gain=-10
 
-[Rank048]
+[Rank049]
 Name=Regal 8
 StopType=Regal
 Footage=8
@@ -956,9 +968,25 @@ DispDrawstopRow=1
 DispDrawstopCol=2
 
 [Stop010]
-Name=Quintadena 16
+Name=Posaune 32
 NumberOfRanks=1
 Rank001=14
+Rank001FirstAccessibleKeyNumber=1
+Rank001FirstPipeNumber=1
+Rank001PipeCount=27
+FirstAccessiblePipeLogicalKeyNumber=1
+NumberOfAccessiblePipes=27
+DefaultToEngaged=N
+Displayed=Y
+DisplayInInvertedState=N
+Function=Input
+DispDrawstopRow=2
+DispDrawstopCol=2
+
+[Stop011]
+Name=Quintadena 16
+NumberOfRanks=1
+Rank001=15
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -971,10 +999,10 @@ Function=Input
 DispDrawstopRow=1
 DispDrawstopCol=3
 
-[Stop011]
+[Stop012]
 Name=Principal 8
 NumberOfRanks=1
-Rank001=15
+Rank001=16
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -987,10 +1015,10 @@ Function=Input
 DispDrawstopRow=2
 DispDrawstopCol=3
 
-[Stop012]
+[Stop013]
 Name=Rohrflöte 8
 NumberOfRanks=1
-Rank001=16
+Rank001=17
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1003,10 +1031,10 @@ Function=Input
 DispDrawstopRow=3
 DispDrawstopCol=3
 
-[Stop013]
+[Stop014]
 Name=Octave 4
 NumberOfRanks=1
-Rank001=17
+Rank001=18
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1019,10 +1047,10 @@ Function=Input
 DispDrawstopRow=4
 DispDrawstopCol=3
 
-[Stop014]
+[Stop015]
 Name=Spitzflöte 4
 NumberOfRanks=1
-Rank001=18
+Rank001=19
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1035,10 +1063,10 @@ Function=Input
 DispDrawstopRow=5
 DispDrawstopCol=3
 
-[Stop015]
+[Stop016]
 Name=Nasat 2 2/3
 NumberOfRanks=1
-Rank001=19
+Rank001=20
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1051,10 +1079,10 @@ Function=Input
 DispDrawstopRow=6
 DispDrawstopCol=3
 
-[Stop016]
+[Stop017]
 Name=Octave 2
 NumberOfRanks=1
-Rank001=20
+Rank001=21
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1067,26 +1095,26 @@ Function=Input
 DispDrawstopRow=7
 DispDrawstopCol=3
 
-[Stop017]
+[Stop018]
 Name=Mixtur V
 NumberOfRanks=5
-Rank001=21
+Rank001=22
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
-Rank002=22
+Rank002=23
 Rank002FirstAccessibleKeyNumber=1
 Rank002FirstPipeNumber=1
 Rank002PipeCount=49
-Rank003=23
+Rank003=24
 Rank003FirstAccessibleKeyNumber=1
 Rank003FirstPipeNumber=1
 Rank003PipeCount=49
-Rank004=24
+Rank004=25
 Rank004FirstAccessibleKeyNumber=1
 Rank004FirstPipeNumber=1
 Rank004PipeCount=49
-Rank005=25
+Rank005=26
 Rank005FirstAccessibleKeyNumber=1
 Rank005FirstPipeNumber=1
 Rank005PipeCount=49
@@ -1099,18 +1127,18 @@ Function=Input
 DispDrawstopRow=8
 DispDrawstopCol=3
 
-[Stop018]
+[Stop019]
 Name=Scharff III
 NumberOfRanks=3
-Rank001=26
+Rank001=27
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
-Rank002=27
+Rank002=28
 Rank002FirstAccessibleKeyNumber=1
 Rank002FirstPipeNumber=1
 Rank002PipeCount=49
-Rank003=28
+Rank003=29
 Rank003FirstAccessibleKeyNumber=1
 Rank003FirstPipeNumber=1
 Rank003PipeCount=49
@@ -1123,10 +1151,10 @@ Function=Input
 DispDrawstopRow=1
 DispDrawstopCol=4
 
-[Stop019]
+[Stop020]
 Name=Trompete 16
 NumberOfRanks=1
-Rank001=29
+Rank001=30
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1139,10 +1167,10 @@ Function=Input
 DispDrawstopRow=2
 DispDrawstopCol=4
 
-[Stop020]
+[Stop021]
 Name=Trompete 8
 NumberOfRanks=1
-Rank001=30
+Rank001=31
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1155,10 +1183,10 @@ Function=Input
 DispDrawstopRow=3
 DispDrawstopCol=4
 
-[Stop021]
+[Stop022]
 Name=Principal 8
 NumberOfRanks=1
-Rank001=31
+Rank001=32
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1171,10 +1199,10 @@ Function=Input
 DispDrawstopRow=1
 DispDrawstopCol=5
 
-[Stop022]
+[Stop023]
 Name=Gedackt 8
 NumberOfRanks=1
-Rank001=32
+Rank001=33
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1187,10 +1215,10 @@ Function=Input
 DispDrawstopRow=2
 DispDrawstopCol=5
 
-[Stop023]
+[Stop024]
 Name=Octave 4
 NumberOfRanks=1
-Rank001=33
+Rank001=34
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1203,10 +1231,10 @@ Function=Input
 DispDrawstopRow=3
 DispDrawstopCol=5
 
-[Stop024]
+[Stop025]
 Name=Rohrflöte 4
 NumberOfRanks=1
-Rank001=34
+Rank001=35
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1219,14 +1247,14 @@ Function=Input
 DispDrawstopRow=4
 DispDrawstopCol=5
 
-[Stop025]
+[Stop026]
 Name=Sesquialtera II
 NumberOfRanks=2
-Rank001=35
+Rank001=36
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
-Rank002=36
+Rank002=37
 Rank002FirstAccessibleKeyNumber=1
 Rank002FirstPipeNumber=1
 Rank002PipeCount=49
@@ -1239,10 +1267,10 @@ Function=Input
 DispDrawstopRow=5
 DispDrawstopCol=5
 
-[Stop026]
+[Stop027]
 Name=Octave 2
 NumberOfRanks=1
-Rank001=37
+Rank001=38
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1255,22 +1283,22 @@ Function=Input
 DispDrawstopRow=6
 DispDrawstopCol=5
 
-[Stop027]
+[Stop028]
 Name=Scharff IV
 NumberOfRanks=4
-Rank001=38
+Rank001=39
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
-Rank002=39
+Rank002=40
 Rank002FirstAccessibleKeyNumber=1
 Rank002FirstPipeNumber=1
 Rank002PipeCount=49
-Rank003=40
+Rank003=41
 Rank003FirstAccessibleKeyNumber=1
 Rank003FirstPipeNumber=1
 Rank003PipeCount=49
-Rank004=41
+Rank004=42
 Rank004FirstAccessibleKeyNumber=1
 Rank004FirstPipeNumber=1
 Rank004PipeCount=49
@@ -1283,10 +1311,10 @@ Function=Input
 DispDrawstopRow=7
 DispDrawstopCol=5
 
-[Stop028]
+[Stop029]
 Name=Dulcian 16
 NumberOfRanks=1
-Rank001=42
+Rank001=43
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1299,24 +1327,8 @@ Function=Input
 DispDrawstopRow=8
 DispDrawstopCol=5
 
-[Stop029]
-Name=Krummhorn 8
-NumberOfRanks=1
-Rank001=43
-Rank001FirstAccessibleKeyNumber=1
-Rank001FirstPipeNumber=1
-Rank001PipeCount=49
-FirstAccessiblePipeLogicalKeyNumber=1
-NumberOfAccessiblePipes=49
-DefaultToEngaged=N
-Displayed=Y
-DisplayInInvertedState=N
-Function=Input
-DispDrawstopRow=1
-DispDrawstopCol=6
-
 [Stop030]
-Name=Gedackt 8
+Name=Krummhorn 8
 NumberOfRanks=1
 Rank001=44
 Rank001FirstAccessibleKeyNumber=1
@@ -1329,12 +1341,28 @@ Displayed=Y
 DisplayInInvertedState=N
 Function=Input
 DispDrawstopRow=1
-DispDrawstopCol=7
+DispDrawstopCol=6
 
 [Stop031]
-Name=Rohrflöte 4
+Name=Gedackt 8
 NumberOfRanks=1
 Rank001=45
+Rank001FirstAccessibleKeyNumber=1
+Rank001FirstPipeNumber=1
+Rank001PipeCount=49
+FirstAccessiblePipeLogicalKeyNumber=1
+NumberOfAccessiblePipes=49
+DefaultToEngaged=N
+Displayed=Y
+DisplayInInvertedState=N
+Function=Input
+DispDrawstopRow=1
+DispDrawstopCol=7
+
+[Stop032]
+Name=Rohrflöte 4
+NumberOfRanks=1
+Rank001=46
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1347,10 +1375,10 @@ Function=Input
 DispDrawstopRow=2
 DispDrawstopCol=7
 
-[Stop032]
+[Stop033]
 Name=Octave 2
 NumberOfRanks=1
-Rank001=46
+Rank001=47
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1363,10 +1391,10 @@ Function=Input
 DispDrawstopRow=3
 DispDrawstopCol=7
 
-[Stop033]
+[Stop034]
 Name=Quinte 1 1/3
 NumberOfRanks=1
-Rank001=47
+Rank001=48
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
@@ -1379,10 +1407,10 @@ Function=Input
 DispDrawstopRow=4
 DispDrawstopCol=7
 
-[Stop034]
+[Stop035]
 Name=Regal 8
 NumberOfRanks=1
-Rank001=48
+Rank001=49
 Rank001FirstAccessibleKeyNumber=1
 Rank001FirstPipeNumber=1
 Rank001PipeCount=49
