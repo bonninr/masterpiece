@@ -258,9 +258,14 @@ private:
     // theatre console whose manuals are standard keys is otherwise invisible
     // and unplayable.
     bool synthetic = false;
+    // True when the key is one of the stock GrandOrgue key pictures. Their
+    // pressed frame differs from the released one by a few shades, which no
+    // one sees from a chair or on a film, so a pressed stock key is tinted.
+    bool stock = false;
     // Whether the timer last saw it down, to repaint this key alone when
     // that changes.
     bool shownDown = false;
+    double litUntilMs = 0;  // a short note's key stays lit this long
   };
 
   // A piece of engraved console text. Many sets paint the stop names into
@@ -383,6 +388,7 @@ private:
   int quietTicks_ = 0;
   // Counts the timer's looks, for the keys' every other one.
   unsigned keyTick_ = 0;
+  static constexpr double kMinLitMs = 120.0;
   // This many changes in one look are repainted as the whole console.
   static constexpr int kRepaintWhole = 24;
   // The control being learned when the timer last looked, -1 for none.

@@ -10,6 +10,7 @@
 #include "MpAssets.h"
 
 #include "../mp_core/KeyboardLayout.h"
+#include "../mp_core/GrandOrgueStockImages.h"
 
 #include <algorithm>
 #include <cmath>
@@ -235,6 +236,7 @@ void ConsoleView::rebuild() {
         key.channel = clickTarget(key.keyboardId);
         key.litChannel = proc_.litChannelForKeyboard(key.keyboardId);
         key.imageSetId = inst.imageSetFor(drawLayout_);
+        key.stock = setIt->second.name.find(MP_GRANDORGUE_STOCK_PREFIX) != std::string::npos;
         key.engagedIndex = sit->second->dispIndexEngaged;
         key.disengagedIndex = sit->second->dispIndexDisengaged;
         const int kw = setIt->second.widthPx;
@@ -685,6 +687,7 @@ void ConsoleView::buildKeyboards(const OrganModel& model, Id pageId) {
           item.engagedIndex = ks.indexEngaged;
           item.disengagedIndex = ks.indexDisengaged;
           item.sharp = isSharpPitchClass(pc);
+          item.stock = setIt->second.name.find(MP_GRANDORGUE_STOCK_PREFIX) != std::string::npos;
           // Key image sets normally declare no dimensions and let the bitmap
           // say. The images are tiny and cached, so asking is cheap, and the
           // answer is what makes a click land on the right key.
@@ -844,10 +847,17 @@ bool ConsoleView::lookForChanges() {
   // menu says: a click on a manual answers the hand that made it (#1012).
   const bool showKeys = proc_.showPlayedKeys();
   if (!showKeys || (++keyTick_ & 1) == 0) {
+    // A key struck between two looks lights all the same, and any lit key
+    // stays lit a moment: a fast passage's notes last less than a look apart,
+    // and the hands are seen playing rather than a still keyboard.
+    const double now = juce::Time::getMillisecondCounterHiRes();
     for (auto& k : keys_) {
       const bool held = heldKey_ >= 0 && k.midiNote == heldKey_ && k.channel == heldChannel_;
-      const bool down = held || (showKeys && (proc_.keyDownOnKeyboard(k.keyboardId, k.midiNote) ||
-                                              proc_.keyCoupledOnKeyboard(k.keyboardId, k.midiNote)));
+      bool down = held || (showKeys && (proc_.keyStruckOnKeyboard(k.keyboardId, k.midiNote) ||
+                                        proc_.keyDownOnKeyboard(k.keyboardId, k.midiNote) ||
+                                        proc_.keyCoupledOnKeyboard(k.keyboardId, k.midiNote)));
+      if (down) k.litUntilMs = now + kMinLitMs;
+      else if (showKeys && now < k.litUntilMs) down = true;
       if (down == k.shownDown) continue;
       k.shownDown = down;
       mark(k.bounds);
@@ -1205,6 +1215,10 @@ void ConsoleView::paint(juce::Graphics& g) {
     if (img == nullptr) continue;
     g.setOpacity(1.0f);  // whatever alpha the engraved text left set
     g.drawImageAt(*img, k.bounds.getX(), k.bounds.getY(), false);
+    if (down && k.stock) {
+      g.setColour(juce::Colour(0x8cc8a97e));
+      g.fillRect(k.bounds.reduced(1, 0));
+    }
     ++drawn;
   }
 
