@@ -1,4 +1,5 @@
 #include "CouplersWindow.h"
+#include "CalloutGrip.h"
 
 #include "Console.h"
 #include "Mobile.h"
@@ -188,7 +189,7 @@ CouplersWindow::CouplersWindow(MasterpieceProcessor& p)
   setResizable(true, false);
   viewport_.setViewedComponent(panel_.get(), false);
   viewport_.setScrollBarsShown(true, false);
-  viewport_.setScrollBarThickness(10);
+  viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
   auto& bar = viewport_.getVerticalScrollBar();
   bar.setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff4c5464));
   bar.setColour(juce::ScrollBar::trackColourId, kBack);

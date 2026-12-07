@@ -1219,3 +1219,5 @@ countries: pl
 "Automatic limit" = "Limit automatyczny"
 "When playing takes nearly all the time an audio block lasts, fewer pipes sound at once, release tails first, so the sound does not break up. The limit goes back up as the computer catches up. The status bar shows it while it is lowered." = "Gdy granie zajmuje prawie cały czas trwania bloku audio, naraz brzmi mniej piszczałek, najpierw wybrzmienia, żeby dźwięk się nie rwał. Limit wraca w górę, gdy komputer nadrobi. Pasek stanu pokazuje go, dopóki jest obniżony."
 "limit %1, %2 held in time" = "limit %1, %2 na czas"
+"This organ's samples are in another program's format" = "Sample tych organów są w formacie innego programu"
+"%1 of its samples are stored in the compressed format of the program the set was made for, which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as uncompressed WAV files play in Masterpiece." = "%1 sampli zapisano w skompresowanym formacie programu, dla którego powstał zestaw, a Masterpiece nie potrafi go odczytać. Piszczałki, do których należą, milczą. Sample zainstalowane jako nieskompresowane pliki WAV grają w Masterpiece."
