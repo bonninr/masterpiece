@@ -1424,6 +1424,25 @@ bool& sampleSettingsFlag() {
 void setSampleSettingsShown(bool shown) { sampleSettingsFlag() = shown; }
 bool sampleSettingsShown() { return sampleSettingsFlag(); }
 
+namespace {
+OrganGate& organGateSlot() {
+  static OrganGate gate;
+  return gate;
+}
+}  // namespace
+
+void setOrganGate(OrganGate gate) { organGateSlot() = std::move(gate); }
+const OrganGate& organGate() { return organGateSlot(); }
+
+juce::File gatedOrgan(const juce::File& chosen, bool& graphicsOnly, juce::String& note) {
+  note.clear();
+  const auto& gate = organGateSlot();
+  if (!gate) return chosen;
+  const auto file = gate(chosen, note);
+  if (file != juce::File() && note.isNotEmpty()) graphicsOnly = true;
+  return file;
+}
+
 void EnginePanel::applyPart() {
   shownSimple_ = proc_.simpleMode();
   const bool simple = shownSimple_;

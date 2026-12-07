@@ -29,8 +29,9 @@ ms_replace("\"Masterpiece \" MP_BUILD_LABEL \" - \" + name" "\"Mastersynth \" MP
 ms_replace("DocumentWindow(\"Masterpiece \" MP_BUILD_LABEL," "DocumentWindow(\"Mastersynth \" MP_BUILD_LABEL,")
 ms_replace("    // Nothing named on the command line: pick up where the player left off."
            "    odf = mastersynth::resolveOrgan(odf);\n    // Nothing named on the command line: pick up where the player left off.")
+# A last organ that is a sample set opens the default in its place.
 ms_replace("    if (odf != juce::File()) win_->editor().loadOrgan(odf, guiOnly);"
-           "    {\n      auto previousLoaded = std::move(win_->onLoaded);\n      win_->onLoaded = [this, previousLoaded] {\n        mastersynth::attachSynth(*proc_);\n        if (previousLoaded) previousLoaded();\n      };\n    }\n    mastersynth::attachUi(win_->editor(), *proc_);\n    if (odf != juce::File()) win_->editor().loadOrgan(odf, guiOnly);")
+           "    {\n      auto previousLoaded = std::move(win_->onLoaded);\n      win_->onLoaded = [this, previousLoaded] {\n        mastersynth::attachSynth(*proc_);\n        if (previousLoaded) previousLoaded();\n      };\n    }\n    mastersynth::attachUi(win_->editor(), *proc_);\n    if (odf != juce::File() && mastersynth::gateOrgan(odf) == juce::File()) odf = mastersynth::defaultOrgan();\n    if (odf != juce::File()) win_->editor().loadOrgan(odf, guiOnly);")
 file(WRITE "${CMAKE_BINARY_DIR}/MastersynthMain.cpp" "${_main}")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_mp_app}/Main.cpp")
 

@@ -1,0 +1,2 @@
+"%1 opens without sound" = "%1 öffnet sich ohne Klang"
+"Mastersynth plays synthetic organs: the .synth.organ files in the data folder beside the program. This organ's console opens without its samples; they play in Masterpiece." = "Mastersynth spielt synthetische Orgeln: die .synth.organ-Dateien im Ordner data neben dem Programm. Der Spieltisch dieser Orgel öffnet sich ohne ihre Samples; diese spielt Masterpiece."

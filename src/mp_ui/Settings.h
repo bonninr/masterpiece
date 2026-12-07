@@ -12,6 +12,7 @@
 
 #include <array>
 #include <functional>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -83,6 +84,19 @@ private:
 // turns it off once at start; an organ that loaded no samples keeps them.
 void setSampleSettingsShown(bool shown);
 bool sampleSettingsShown();
+
+// How the program opens an organ. Asked with every file the player opens:
+// returns the file to load in its place. With `note` set, the organ opens
+// without its sound -- console, stops and combinations only -- and the note
+// tells the player why; an empty file opens nothing. None by default: every
+// organ opens with its sound. A program built on the engine for its own
+// organs sets it once at start.
+using OrganGate = std::function<juce::File(const juce::File& chosen, juce::String& note)>;
+void setOrganGate(OrganGate gate);
+const OrganGate& organGate();
+// The gate's answer for a file the player opens: the file to load (empty for
+// none), `graphicsOnly` set when it opens without its sound, and the note.
+juce::File gatedOrgan(const juce::File& chosen, bool& graphicsOnly, juce::String& note);
 
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
