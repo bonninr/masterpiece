@@ -1,0 +1,434 @@
+{
+ "comment": "Stop types: a fitted family (data/*-pipes.json) and how its pipes are revoiced. levelDb: level against the -20 dBFS each pipe is set to; tiltDb: dB per octave of harmonic number (above 0 brighter); evenDb: on harmonics 2, 4, 6...; harmonics: at most this many; attack: speech time factor; chiffDb, windDb: added; celesteCents: detune; release: release time factor. class: principal, flute, string, reed or mixture, for the organ's style (data/styles.json); by default from the family.",
+ "types": {
+  "Montre": {
+   "family": "Principal 8'",
+   "levelDb": 1.0,
+   "tiltDb": 0.5
+  },
+  "Diapason": {
+   "family": "Principal 8'",
+   "levelDb": 0.0,
+   "tiltDb": -0.5
+  },
+  "Principal": {
+   "family": "Principal 8'",
+   "levelDb": -1.0
+  },
+  "Prestant": {
+   "family": "Principal 8'",
+   "levelDb": -1.5,
+   "tiltDb": 0.5
+  },
+  "Doublette": {
+   "family": "Principal 8'",
+   "levelDb": -3.0,
+   "tiltDb": 0.5
+  },
+  "Fourniture": {
+   "family": "Principal 8'",
+   "levelDb": -4.5,
+   "tiltDb": 3.0,
+   "chiffDb": -3.0,
+   "class": "mixture"
+  },
+  "Plein jeu": {
+   "family": "Principal 8'",
+   "levelDb": -5.5,
+   "tiltDb": 2.5,
+   "chiffDb": -3.0,
+   "class": "mixture"
+  },
+  "Cymbale": {
+   "family": "Principal 8'",
+   "levelDb": -7.5,
+   "tiltDb": 3.0,
+   "chiffDb": -3.0,
+   "class": "mixture"
+  },
+  "Contrebasse": {
+   "family": "Principal 8'",
+   "levelDb": 2.0,
+   "tiltDb": -1.0,
+   "attack": 1.4
+  },
+  "Flûte harmonique": {
+   "family": "Principal 8'",
+   "levelDb": 0.0,
+   "tiltDb": -5.0,
+   "harmonics": 8,
+   "windDb": 4.0,
+   "attack": 1.2,
+   "class": "flute",
+   "speech": {
+    "chiffMin": -50,
+    "chiffMax": -42
+   }
+  },
+  "Flûte traversière": {
+   "family": "Principal 8'",
+   "levelDb": -2.0,
+   "tiltDb": -6.0,
+   "harmonics": 6,
+   "windDb": 3.0,
+   "attack": 1.3,
+   "class": "flute"
+  },
+  "Flûte octaviante": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -1.0,
+   "tiltDb": -2.0,
+   "windDb": 3.0,
+   "speech": {
+    "chiffMin": -50,
+    "chiffMax": -42
+   }
+  },
+  "Flûte": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -1.0,
+   "tiltDb": -1.0
+  },
+  "Flûte douce": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -4.0,
+   "tiltDb": -2.0
+  },
+  "Octavin": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -4.0,
+   "tiltDb": -1.0
+  },
+  "Piccolo": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -5.0,
+   "tiltDb": -1.5
+  },
+  "Nasard": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -5.0,
+   "tiltDb": -1.5
+  },
+  "Quarte": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -5.0
+  },
+  "Tierce": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -6.0,
+   "tiltDb": -1.0
+  },
+  "Larigot": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -7.0,
+   "tiltDb": -1.0
+  },
+  "Quinte": {
+   "family": "Principal 8'",
+   "levelDb": -5.0
+  },
+  "Cornet": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -4.0,
+   "tiltDb": 0.5
+  },
+  "Bourdon": {
+   "family": "Gedackt 8'",
+   "levelDb": 0.0
+  },
+  "Cor de nuit": {
+   "family": "Gedackt 8'",
+   "levelDb": -2.0,
+   "tiltDb": -1.0
+  },
+  "Soubasse": {
+   "family": "Subbass 16'",
+   "levelDb": 1.0
+  },
+  "Bourdon de pédale": {
+   "family": "Subbass 16'",
+   "levelDb": -1.0,
+   "tiltDb": 0.5
+  },
+  "Quintaton": {
+   "family": "Quintadena 8'",
+   "levelDb": -1.0
+  },
+  "Salicional": {
+   "family": "Salicional 8'",
+   "levelDb": -2.0
+  },
+  "Gambe": {
+   "family": "Salicional 8'",
+   "levelDb": 0.0,
+   "tiltDb": 1.5,
+   "attack": 1.3
+  },
+  "Viole de gambe": {
+   "family": "Salicional 8'",
+   "levelDb": -1.0,
+   "tiltDb": 2.0,
+   "attack": 1.4
+  },
+  "Voix céleste": {
+   "family": "Salicional 8'",
+   "levelDb": -2.0,
+   "tiltDb": 1.5,
+   "celesteCents": 3.5,
+   "attack": 1.3
+  },
+  "Unda maris": {
+   "family": "Gedackt 8'",
+   "levelDb": -4.0,
+   "tiltDb": -1.0,
+   "celesteCents": -3.0,
+   "class": "flute"
+  },
+  "Violoncelle": {
+   "family": "Salicional 8'",
+   "levelDb": 1.0,
+   "tiltDb": 1.0,
+   "attack": 1.5
+  },
+  "Trompette": {
+   "family": "Trumpet 8'",
+   "levelDb": 2.0
+  },
+  "Trompette harmonique": {
+   "family": "Trumpet 8'",
+   "levelDb": 2.5,
+   "tiltDb": 0.5
+  },
+  "Clairon": {
+   "family": "Trumpet 8'",
+   "levelDb": 0.5,
+   "tiltDb": 0.5
+  },
+  "Bombarde": {
+   "family": "Trumpet 8'",
+   "levelDb": 4.0,
+   "tiltDb": -0.5,
+   "attack": 1.3
+  },
+  "Contre-bombarde": {
+   "family": "Trumpet 8'",
+   "levelDb": 4.0,
+   "tiltDb": -1.0,
+   "attack": 1.6
+  },
+  "Basson": {
+   "family": "Trumpet 8'",
+   "levelDb": -1.0,
+   "tiltDb": -1.5,
+   "attack": 1.2
+  },
+  "Hautbois": {
+   "family": "Trumpet 8'",
+   "levelDb": -3.0,
+   "tiltDb": -0.5,
+   "evenDb": -2.0
+  },
+  "Cromorne": {
+   "family": "Krummhorn 8'",
+   "levelDb": -1.0
+  },
+  "Clarinette": {
+   "family": "Krummhorn 8'",
+   "levelDb": -2.0,
+   "evenDb": -8.0,
+   "tiltDb": -1.0
+  },
+  "Voix humaine": {
+   "family": "Krummhorn 8'",
+   "levelDb": -6.0,
+   "tiltDb": -1.0,
+   "evenDb": -2.0
+  },
+  "Open Diapason": {
+   "family": "Principal 8'",
+   "levelDb": 2.0,
+   "tiltDb": -1.0
+  },
+  "Geigenprincipal": {
+   "family": "Principal 8'",
+   "levelDb": 0.0,
+   "tiltDb": 1.0
+  },
+  "Spitzflöte": {
+   "family": "Principal 8'",
+   "levelDb": -2.0,
+   "tiltDb": -2.5,
+   "windDb": 2.0,
+   "class": "flute"
+  },
+  "Gemshorn": {
+   "family": "Principal 8'",
+   "levelDb": -3.0,
+   "tiltDb": -2.0
+  },
+  "Open Wood": {
+   "family": "Principal 8'",
+   "levelDb": 2.0,
+   "tiltDb": -4.0,
+   "harmonics": 10,
+   "windDb": 4.0,
+   "attack": 1.5,
+   "class": "flute"
+  },
+  "Voce umana": {
+   "family": "Principal 8'",
+   "levelDb": -2.0,
+   "tiltDb": -0.5,
+   "celesteCents": 4.0,
+   "class": "principal"
+  },
+  "Tibia": {
+   "family": "Principal 8'",
+   "levelDb": 0.0,
+   "tiltDb": -8.0,
+   "harmonics": 4,
+   "windDb": 3.0,
+   "class": "flute"
+  },
+  "Clarabella": {
+   "family": "Gedackt 8'",
+   "levelDb": -1.0,
+   "tiltDb": -0.5,
+   "windDb": 2.0,
+   "class": "flute"
+  },
+  "Stopped Diapason": {
+   "family": "Gedackt 8'",
+   "levelDb": 0.0
+  },
+  "Rohrflöte": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -1.0
+  },
+  "Dulciana": {
+   "family": "Salicional 8'",
+   "levelDb": -5.0,
+   "tiltDb": -1.0
+  },
+  "Aeoline": {
+   "family": "Salicional 8'",
+   "levelDb": -8.0,
+   "tiltDb": -1.0
+  },
+  "Vox angelica": {
+   "family": "Salicional 8'",
+   "levelDb": -8.0,
+   "tiltDb": -1.0,
+   "celesteCents": -3.0
+  },
+  "Fugara": {
+   "family": "Salicional 8'",
+   "levelDb": -2.0,
+   "tiltDb": 0.5
+  },
+  "Sesquialtera": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -5.0,
+   "tiltDb": 0.0
+  },
+  "Scharf": {
+   "family": "Principal 8'",
+   "levelDb": -7.5,
+   "tiltDb": 3.5,
+   "chiffDb": -3.0,
+   "class": "mixture"
+  },
+  "Mixture": {
+   "family": "Principal 8'",
+   "levelDb": -5.5,
+   "tiltDb": 2.5,
+   "chiffDb": -3.0,
+   "class": "mixture"
+  },
+  "Ripieno": {
+   "family": "Principal 8'",
+   "levelDb": -4.0,
+   "tiltDb": 0.0,
+   "class": "principal"
+  },
+  "Posaune": {
+   "family": "Trumpet 8'",
+   "levelDb": 4.0,
+   "tiltDb": -0.5,
+   "attack": 1.3
+  },
+  "Tuba": {
+   "family": "Trumpet 8'",
+   "levelDb": 5.0,
+   "tiltDb": -1.5,
+   "attack": 1.2
+  },
+  "Cornopean": {
+   "family": "Trumpet 8'",
+   "levelDb": 0.5,
+   "tiltDb": -1.0
+  },
+  "Trompeta real": {
+   "family": "Trumpet 8'",
+   "levelDb": 3.0,
+   "tiltDb": 1.0
+  },
+  "Clarín": {
+   "family": "Trumpet 8'",
+   "levelDb": 3.0,
+   "tiltDb": 1.5,
+   "attack": 0.8
+  },
+  "Bajoncillo": {
+   "family": "Trumpet 8'",
+   "levelDb": 1.0,
+   "tiltDb": 1.0,
+   "attack": 0.8
+  },
+  "Dulzian": {
+   "family": "Krummhorn 8'",
+   "levelDb": -1.0,
+   "tiltDb": -1.0
+  },
+  "Regal": {
+   "family": "Krummhorn 8'",
+   "levelDb": -2.0,
+   "tiltDb": 1.5,
+   "attack": 0.7
+  },
+  "Schalmei": {
+   "family": "Krummhorn 8'",
+   "levelDb": -2.0,
+   "tiltDb": 1.0,
+   "evenDb": 3.0
+  },
+  "Tromboncini": {
+   "family": "Krummhorn 8'",
+   "levelDb": -1.0,
+   "tiltDb": 2.0,
+   "evenDb": 4.0,
+   "attack": 0.8
+  },
+  "Oboe": {
+   "family": "Trumpet 8'",
+   "levelDb": -3.0,
+   "tiltDb": -0.5,
+   "evenDb": -2.0
+  },
+  "Contrabbasso": {
+   "family": "Subbass 16'",
+   "levelDb": 2.0,
+   "tiltDb": 1.0
+  },
+  "Subbass": {
+   "family": "Subbass 16'",
+   "levelDb": 0.0
+  },
+  "Flauto": {
+   "family": "Rohrfloete 4'",
+   "levelDb": -2.0,
+   "tiltDb": -1.5,
+   "windDb": 2.0
+  }
+ }
+}

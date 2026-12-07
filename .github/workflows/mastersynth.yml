@@ -1,0 +1,118 @@
+name: Mastersynth
+
+# Mastersynth, the synthetic organ in apps/Mastersynth: a Windows zip and a
+# Linux tar.gz. A push of a mastersynth-v* tag publishes them as a release of
+# their own; pushes and pull requests that touch the app build them only.
+on:
+  push:
+    tags: ['mastersynth-v*']
+    branches: ['feat/mastersynth-app']
+    paths: ['apps/Mastersynth/**', '.github/workflows/mastersynth.yml']
+  pull_request:
+    paths: ['apps/Mastersynth/**', '.github/workflows/mastersynth.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            name: windows-x64
+          - os: ubuntu-22.04
+            name: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ccache
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: mastersynth-${{ matrix.name }}
+
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y cmake ninja-build pkg-config \
+            libasound2-dev libx11-dev libxrandr-dev libxinerama-dev \
+            libxcursor-dev libxcomposite-dev libfreetype6-dev \
+            libfontconfig1-dev libglu1-mesa-dev mesa-common-dev libxi-dev \
+            libjack-jackd2-dev python3-yaml fonts-dejavu-core
+
+      - name: Dependencies (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure
+        shell: bash
+        run: >
+          cmake -S apps/Mastersynth -B build/mastersynth -G Ninja
+          -DCMAKE_BUILD_TYPE=Release -DMP_ENABLE_LTO=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build
+        shell: bash
+        run: cmake --build build/mastersynth --target Mastersynth ms-presettest
+
+      - name: Every disposition expands
+        shell: bash
+        run: |
+          t=$(find build/mastersynth -name 'ms-presettest*' -type f -perm -u+x | head -1)
+          [ -n "$t" ] || t=$(find build/mastersynth -name 'ms-presettest.exe' | head -1)
+          "$t"
+
+      - name: Package
+        id: pkg
+        shell: bash
+        run: |
+          ver=$(grep -oP 'project\(mastersynth VERSION \K[0-9.]+' apps/Mastersynth/CMakeLists.txt)
+          dir=Mastersynth-$ver-${{ matrix.name }}
+          art=build/mastersynth/Mastersynth_artefacts/Release
+          mkdir -p "$dir"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$art/Mastersynth.exe" "$dir/"
+          else
+            cp "$art/Mastersynth" "$dir/" && strip "$dir/Mastersynth"
+          fi
+          cp -r apps/Mastersynth/data "$dir/data"
+          cp apps/Mastersynth/README.md "$dir/README.md"
+          cp COPYING "$dir/COPYING"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a -tzip "$dir.zip" "$dir" >/dev/null && echo "file=$dir.zip" >> "$GITHUB_OUTPUT"
+          else
+            tar czf "$dir.tar.gz" "$dir" && echo "file=$dir.tar.gz" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pkg.outputs.file }}
+          path: ${{ steps.pkg.outputs.file }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/mastersynth-v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${GITHUB_REF#refs/tags/}
+          ver=${tag#mastersynth-v}
+          notes=apps/Mastersynth/release-notes/$ver.md
+          gh release create "$tag" dist/* --title "Mastersynth $ver" \
+            --notes-file "$notes" --latest=false
