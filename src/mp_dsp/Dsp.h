@@ -104,6 +104,9 @@ public:
 
   // The shelf's corner, in hertz, at the shutter's current position.
   double cutoffHz() const { return cutoffHz_; }
+  // The level the shades let through now, as a gain: where the last block
+  // left it.
+  float level() const { return gain_.getCurrentValue(); }
 
 private:
   // Where one end of the shoe's travel puts the shelf, and which way round

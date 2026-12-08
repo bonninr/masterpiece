@@ -387,6 +387,12 @@ struct Voice {
   // recovers, which slid every tail in pitch the moment a chord let go.
   float heldWindAmp = 1.0f;
   double heldWindPitch = 1.0;
+  // The level its enclosure's shades let through when it last spoke. A tail
+  // is the room's: the shades opening after the key is up do not make it
+  // louder, so a releasing voice is scaled back to this level (a report on
+  // the 0.10.0 release: a closed swell opened over a released chord swelled
+  // the tail). 0 while the engine has no levels.
+  float heldEnclosureLevel = 0.0f;
   // How much of the chest's movement reaches this pipe (#821): a factor on
   // the level's deviation from unity and on the pitch's in cents. 1 is all of
   // it, and then nothing is computed at all.
@@ -854,6 +860,12 @@ public:
     if (tremMods_ == nullptr || index < 0 || index >= tremCount_) return {};
     return tremMods_[index];
   }
+  // The level each enclosure bus lets through this block, by busIndex, as
+  // its shades set it. Null: no enclosures, and tails are left alone.
+  void setEnclosureLevels(const float* levels, int count) {
+    enclosureLevels_ = levels;
+    enclosureCount_ = count;
+  }
   void setWindMods(const WindMod* mods, int count) {
     windMods_ = mods;
     windCount_ = count;
@@ -1265,6 +1277,8 @@ private:
   const WindMod* windMods_ = nullptr;
   int windCount_ = 0;
   const TremMod* tremMods_ = nullptr;
+  const float* enclosureLevels_ = nullptr;
+  int enclosureCount_ = 0;
   int tremCount_ = 0;
   const double* swayRatios_ = nullptr;
   int swayCount_ = 0;
