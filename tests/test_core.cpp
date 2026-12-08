@@ -7071,8 +7071,9 @@ public:
     MP_CHECK(pc.stepNext(false, read, out) && has(out, K::Stop, 3, true),
              "stepping forward recalls the next frame");
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.empty(),
-             "past the last frame set, an empty frame: its place is there, and the stops stay");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.size() == 6 &&
+                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
+             "past the last frame set, an empty frame: its place is there, and it cancels the organ");
     MP_CHECK(pc.gotoFrame(1, false, read, out) && pc.frame() == 1, "back to frame 1");
     MP_CHECK(pc.insertFrame() && pc.frame() == 1 && pc.frameSet(2) && pc.lastUsedFrame() == 3,
              "inserting copies the current frame into a new one after it, as GrandOrgue does");
