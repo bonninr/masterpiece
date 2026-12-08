@@ -2,6 +2,7 @@
 
 #include "VoiceEngine.h"
 
+#include <type_traits>
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -207,6 +208,8 @@ MP_AVX2 inline bool frames8(const float* p, int channels, __m256& l, __m256& r) 
 }
 MP_AVX2 inline bool frames8(const Pcm24*, int, __m256&, __m256&) { return false; }
 MP_AVX2 inline bool frames8(const Pcm20*, int, __m256&, __m256&) { return false; }
+template <typename T>
+constexpr bool kHasFrames8 = std::is_same_v<T, int16_t> || std::is_same_v<T, float>;
 
 // A run at exactly the recorded pitch from a whole frame: every fraction is
 // zero and the interpolation of four taps at zero is the second of them, so
@@ -215,8 +218,8 @@ MP_AVX2 inline bool frames8(const Pcm20*, int, __m256&, __m256&) { return false;
 template <typename T, int Channels>
 MP_AVX2 bool runAvx2Unity(const T* data, int64_t k, float env, const float* envs, float* o0,
                           float* o1, int frames, int& done) {
+  if constexpr (!kHasFrames8<T>) return false;
   __m256 l, r;
-  if (!frames8(data, Channels, l, r)) return false;
   const __m256 envv = _mm256_set1_ps(env);
   int j = 0;
   for (; j + 8 <= frames; j += 8) {
@@ -243,8 +246,7 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
   const __m256d r4 = _mm256_set1_pd(ratio);
   const __m256d lanesLo = _mm256_mul_pd(_mm256_setr_pd(0.0, 1.0, 2.0, 3.0), r4);
   const __m256d lanesHi = _mm256_mul_pd(_mm256_setr_pd(4.0, 5.0, 6.0, 7.0), r4);
-  __m256 probeL, probeR;
-  const bool whole = frames8(data, Channels, probeL, probeR);
+  constexpr bool whole = kHasFrames8<T>;
   double p = cursor;
   int j = 0;
   for (; j + 8 <= frames; j += 8) {
