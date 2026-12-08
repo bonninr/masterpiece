@@ -908,6 +908,10 @@ public:
   void beginLearn(MidiTargetKind kind, Id targetId, bool latching = true);
   void beginLearnAs(MidiTargetKind kind, Id targetId, MidiTrigger trigger);
   void cancelLearn();
+  // Map learns that took a message (#1508), counted on the message thread,
+  // and the last one's binding: the editor shows each as it lands.
+  uint32_t learnedCount() const { return learnedCount_; }
+  const MidiBinding& lastLearned() const { return lastLearned_; }
 
   // Which of the player's keyboards is meant, found by playing it: the next
   // key pressed on a console (not on screen) is taken, not played, and its
@@ -4046,6 +4050,8 @@ private:
   std::atomic<bool> takePending_{false};
   MidiCapture takenFor_ = MidiCapture::None;
   MidiSource takenSource_;
+  uint32_t learnedCount_ = 0;
+  MidiBinding lastLearned_;
   // The capture the MIDI handling acts on: none while a taken learn waits to
   // be written. One atomic load while nothing waits.
   MidiCapture liveCapture() const {
