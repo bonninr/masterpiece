@@ -7054,8 +7054,13 @@ void MasterpieceProcessor::setKeyDown(Id keyboard, int note, bool down) {
   if (note < 0 || note > 127) return;
   auto& word = keysDown_[(static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6)];
   const uint64_t bit = uint64_t{1} << (note & 63);
-  if (down) word.fetch_or(bit, std::memory_order_relaxed);
-  else word.fetch_and(~bit, std::memory_order_relaxed);
+  if (down) {
+    word.fetch_or(bit, std::memory_order_relaxed);
+    keysStruck_[(static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6)].fetch_or(
+        bit, std::memory_order_relaxed);
+  } else {
+    word.fetch_and(~bit, std::memory_order_relaxed);
+  }
 }
 
 void MasterpieceProcessor::updateCoupledKeys() {

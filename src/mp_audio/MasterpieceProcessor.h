@@ -463,6 +463,15 @@ public:
     const auto slot = (static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6);
     return (keysDown_[slot].load(std::memory_order_relaxed) >> (note & 63)) & 1u;
   }
+  // Whether the key went down since the last call, even if it is up again: a
+  // note shorter than the console's look still lights its key. Clears the mark.
+  bool keyStruckOnKeyboard(Id keyboard, int note) {
+    if (note < 0 || note > 127) return false;
+    const auto slot = (static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6);
+    const uint64_t bit = uint64_t{1} << (note & 63);
+    if ((keysStruck_[slot].load(std::memory_order_relaxed) & bit) == 0) return false;
+    return (keysStruck_[slot].fetch_and(~bit, std::memory_order_relaxed) & bit) != 0;
+  }
   // Whether a key held elsewhere reaches this key through a coupler. Worked out
   // while the keys are shown, so it follows a coupler drawn under held keys, a
   // little behind them. Any thread.
@@ -4325,6 +4334,7 @@ private:
   // read by the drawn manuals, so a key lights on the manual it reached
   // whatever device or channel brought it (#240).
   std::array<std::atomic<uint64_t>, 64 * 2> keysDown_{};
+  std::array<std::atomic<uint64_t>, 64 * 2> keysStruck_{};  // down since the console looked
   std::array<std::atomic<uint64_t>, 64 * 2> keysCoupled_{};
   // The keyboard played for each division, for showing what a coupler reaches.
   std::vector<std::pair<int, Id>> keyboardOfDivision_;
