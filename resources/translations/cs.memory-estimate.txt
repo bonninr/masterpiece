@@ -1,0 +1,1 @@
+"projected memory %1 GB, available %2 GB" = "odhad paměti %1 GB, k dispozici %2 GB"

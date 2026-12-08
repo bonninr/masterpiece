@@ -15,6 +15,8 @@
 #include "../src/mp_core/OdfLoader.h"
 #include "../src/mp_core/Temperament.h"
 #include "../src/mp_audio/AudioGraph.h"
+#include "../src/mp_core/LoadProgress.h"
+#include "../src/mp_audio/SystemMemory.h"
 #include "../src/mp_audio/MixerConfig.h"
 #include "../src/mp_audio/VoicingSet.h"
 #include "../src/mp_audio/VoicingSelection.h"
@@ -5496,6 +5498,47 @@ public:
                    std::to_string(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false)) + " bytes)");
       MP_CHECK(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, true) > 700000,
                "and a ring is the bulk of a streaming one");
+      // Decode windows are held by the voices that sound: 5,800 voices count
+      // the windows of 2,048, and the pool is the size it is held at.
+      {
+        const int64_t base = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, false);
+        const int64_t win = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, true) - base;
+        MP_CHECK(win > 40000, "two windows a voice, about 50 KB");
+        MP_CHECK(mp::VoiceEngine::poolBytes(5800, 48000.0, 2.0, false, true) ==
+                     5800 * base + mp::VoiceEngine::kWindowedVoicesCounted * win,
+                 "a large pool counts the windows of the voices that sound");
+        MP_CHECK(mp::VoiceEngine::poolBytes(1000, 48000.0, 2.0, false, true) == 1000 * (base + win),
+                 "a small one counts them all");
+        mp::ZeroPages pages;
+        MP_CHECK(pages.assign(size_t{64} << 20), "64 MB of zero pages");
+        bool zero = true;
+        for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
+        MP_CHECK(zero, "and they read zero");
+      }
+      // The system keeps 200 MB free on a desktop, whatever its memory, and
+      // the default limit is 95% of it.
+      if (mp::processMemoryCeilingBytes() <= 0) {
+        MP_CHECK(mp::memoryReserveBytes() == mp::kSystemReserveBytes, "a fixed 200 MB reserve");
+        MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
+                     juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
+                 "the default limit is 95% of the memory");
+      }
+      // The load's estimate: the mean sample without its outliers, times the
+      // samples left, beside what is in.
+      {
+        mp::LoadProgress lp;
+        lp.resetBudget(0);
+        lp.total.store(1000);
+        for (int i = 0; i < 100; ++i) {
+          const int64_t bytes = i % 50 == 49 ? 50'000'000 : 1'000'000;  // a long release now and then
+          lp.charge(bytes);
+          lp.done.store(i + 1);
+        }
+        const int64_t projected = lp.projectedBytes();
+        const int64_t expect = lp.usedBytes.load() + int64_t{1'000'000} * 900;
+        MP_CHECK(projected > expect - 2'000'000 && projected < expect + 2'000'000,
+                 "projected " + std::to_string(projected) + ", expected about " + std::to_string(expect));
+      }
       voicetest::Fixture fx;
       fx.attack = streamed;
       mp::VoiceEngine eng;

@@ -57,7 +57,7 @@ Without streaming there are no rings, and the pool takes much less. The **Polyph
 
 ## What each computer can hold
 
-The memory limit is 80% of the RAM by default. The load budget is the limit minus the pool, and the samples have to fit in it. A load also stops when the memory the system has free falls to the reserve: the larger of 256 MB and a twentieth of the RAM. The columns below use the default polyphony with streaming at the longest release buffer, 1.1 GB of rings.
+The memory limit is 95% of the RAM by default. The load budget is the limit minus the pool, and the samples have to fit in it. A load also stops when the memory the system has free falls to the reserve: 200 MB on a computer; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets. The columns below use the default polyphony with streaming at the longest release buffer, 1.1 GB of rings.
 
 | RAM | Memory limit | Room for samples with streaming at 1,536 voices | Room for samples at 512 voices |
 |---:|---:|---:|---:|
@@ -70,7 +70,7 @@ The memory limit is 80% of the RAM by default. The load budget is the limit minu
 The operating system reports somewhat less than the nominal RAM (the Friesach test computer, a 16 GB machine, reported 15.9 GB), so the real limit is a little lower. On Friesach the process also took about 1.3 GB more than the samples in both streamed runs (Masterpiece 0.3.3, Windows).
 
 > [!TIP]
-> Advice: keep the whole process at about 70% of the RAM or lower, so that the operating system and other programs keep room. The default limit of 80% is a ceiling for the samples and the pool, and the program takes more memory on top. On a computer that also runs other programs (a DAW with the plugin, for example), choose the 60% or 50% entry of **Memory limit**, on the **Performance** tab of the settings window in Advanced mode.
+> Advice: keep the whole process at about 70% of the RAM or lower, so that the operating system and other programs keep room. The default limit is a ceiling for the samples and the pool, and the program takes more memory on top. On a computer that also runs other programs (a DAW with the plugin, for example), choose the 60% or 50% entry of **Memory limit**, on the **Performance** tab of the settings window in Advanced mode.
 
 ## Recommended settings
 

@@ -18,6 +18,7 @@
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
+#include "ZeroPages.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
 
@@ -961,12 +962,19 @@ public:
   // its windows.
   static int64_t bytesPerVoice(double sampleRate, double streamSeconds, bool rings,
                                bool codedWindows = false);
+  // A pool of `voices`, counted as it is held: the windows of the most
+  // voices a large organ sounds at once, as only a voice that sounds writes
+  // to its windows (ZeroPages.h).
+  static constexpr int kWindowedVoicesCounted = 2048;
+  static int64_t poolBytes(int voices, double sampleRate, double streamSeconds, bool rings,
+                           bool codedWindows);
   double streamSeconds() const { return streamSeconds_; }
   // What the pool built now holds in rings and decode windows: freed when
   // the next is built, so a new pool may count it as room. Read while the
   // engine is suspended.
   int64_t poolBytes() const {
-    int64_t bytes = static_cast<int64_t>(windows_.capacity() * sizeof(DecodedWindow));
+    int64_t bytes = static_cast<int64_t>(windows_.capacity() * sizeof(DecodedWindow) +
+                                         windowBytes_.size());
     for (const auto& st : streams_)
       if (st != nullptr) bytes += static_cast<int64_t>(st->ring.capacity() * sizeof(float));
     return bytes;
@@ -1353,7 +1361,10 @@ private:
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
-  std::vector<unsigned char> windowBytes_;
+  // Zero pages: a window takes memory once a voice decodes into it, and
+  // free slots are taken from the lowest, so the windows held are about the
+  // most voices that sounded at once.
+  ZeroPages windowBytes_;
   std::vector<DecodedWindow> windows_;
   // Decoded blocks every voice reads, so a held note's loop is decoded once
   // (#1343). Made with the windows.

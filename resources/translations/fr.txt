@@ -448,7 +448,7 @@ countries: fr be ca ch lu mc
 "The most pipes that sound at once, applied as soon as it is chosen. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory the voices take, more with release streaming on; a lower number keeps a small computer from falling behind on full organ." = "Le plus grand nombre de tuyaux qui sonnent à la fois, appliqué dès qu'il est choisi. Au-delà, un nouveau tuyau prend la place d'un tuyau qui s'éteint ou, à défaut, du plus faible. Chaque choix indique la mémoire qu'occupent les voix, davantage avec le streaming des releases ; un nombre plus bas évite qu'un petit ordinateur ne prenne du retard au plein jeu."
 "Voice pool: %1 voices, %2 MB" = "Réserve de voix : %1 voix, %2 Mo"
 "These settings take effect when the organ is loaded; this loads it again now" = "Ces réglages prennent effet au chargement de l'orgue ; ceci le recharge maintenant"
-"Default: 80% (%1)" = "Par défaut : 80% (%1)"
+"Default: 95% (%1)" = "Par défaut : 95% (%1)"
 "%1% of memory (%2)" = "%1% de la mémoire (%2)"
 "Faster audio engine" = "Moteur audio plus rapide"
 "Faster audio engine: using %1" = "Moteur audio plus rapide : utilise %1"

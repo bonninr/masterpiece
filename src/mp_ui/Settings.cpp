@@ -889,7 +889,7 @@ void EnginePanel::fillMemLimit() {
   memLimit_.clear(juce::dontSendNotification);
   const int ram = juce::SystemStats::getMemorySizeInMegabytes();
   auto gb = [](int mb) { return juce::String(mb / 1024.0, 1) + " GB"; };
-  memLimit_.addItem(TRANS("Default: 80% (%1)")
+  memLimit_.addItem(TRANS("Default: 95% (%1)")
                         .replace("%1", gb(MasterpieceProcessor::defaultMemoryLimitMB())), 1);
   const int current = proc_.memoryLimitSettingMB();
   bool listed = current == 0;

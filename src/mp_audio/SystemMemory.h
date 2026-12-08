@@ -19,6 +19,8 @@ int64_t processMemoryCeilingBytes();
 
 // What a load leaves free for everything else the program and the system
 // need while it plays: the larger of 256 MB and 1/20 of the memory.
+// What a desktop keeps free for the system, whatever its memory.
+inline constexpr int64_t kSystemReserveBytes = int64_t{200} * 1024 * 1024;
 int64_t memoryReserveBytes();
 
 // The system's own figures behind availableMemoryBytes(), for the log: on
