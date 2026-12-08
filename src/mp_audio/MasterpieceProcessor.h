@@ -1701,7 +1701,7 @@ public:
   // is a thinner tutti on a full organ, more than the machine can render is
   // a glitch. A larger pool is built at once, the organ staying loaded; a smaller
   // number applies at once.
-  int polyphonyLimit() const { return polyphony_; }
+  int polyphonyLimit() const { return polyphonyLifted_ ? liftedFrom_ : polyphony_; }
   // The voices built now, which a larger choice rebuilds at once.
   int voicePoolSize() const { return voices_.poolSize(); }
   // Where a release tail ends: decibels below full scale, 0 for never. Saved
@@ -1724,6 +1724,12 @@ public:
     voices_.setReleaseCutoff(releaseCutoffDb_ < 0 ? std::pow(10.0f, releaseCutoffDb_ / 20.0f) : 0.0f);
   }
   void setPolyphonyLimit(int voices);
+  // The performance check measures the computer, not the player's limit:
+  // while it runs the pool is as large as the memory free allows (up to
+  // maxPolyphonySetting), with nothing written to the settings; lifted
+  // false puts the player's pool back and gives the memory back.
+  void liftPolyphonyForCheck(bool lifted);
+  bool polyphonyLifted() const { return polyphonyLifted_; }
   // What this computer is given when the player has chosen nothing: 725
   // voices a processor thread, at least 1,536; 1,536 when releases stream.
   int defaultPolyphony() const;
@@ -3873,6 +3879,9 @@ private:
   bool globalsReadOnce_ = false;
   int memoryLimitMB_ = 0;
   int polyphony_ = 0;
+  // liftPolyphonyForCheck: the player's polyphony_ while the check runs.
+  bool polyphonyLifted_ = false;
+  int liftedFrom_ = 0;
   int memoryLimitOverrideMB_ = 0;  // this session only; never written
   std::atomic<bool> loadTicks_{false};
   juce::String language_;  // empty: the system's

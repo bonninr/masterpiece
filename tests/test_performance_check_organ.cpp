@@ -54,6 +54,9 @@ public:
     proc.setAutoVoiceLimit(true);
     const bool fasterWas = proc.fasterEngine();
     MP_CHECK(!proc.stopEngaged(901), "the stop is in before the check");
+    // A small limit of the player's: the check measures past it.
+    const int polyphonyWas = proc.polyphonyLimit();
+    proc.setPolyphonyLimit(128);
 
     juce::AudioBuffer<float> buf(2, 256);
     const auto block = [&] {
@@ -73,6 +76,9 @@ public:
     MP_CHECK(rig.keyCount() == 61, "the chord can reach the manual's 61 keys: " + std::to_string(rig.keyCount()));
     MP_CHECK(proc.stopEngaged(901), "the full organ: the stop drawn");
     MP_CHECK(!proc.autoVoiceLimit(), "the voice limit that follows the computer off while it measures");
+    MP_CHECK(proc.polyphonyLifted() && proc.voicePoolSize() > 128 && rig.voiceLimit() > 128,
+             "the player's limit lifted while it measures: a pool of " + std::to_string(proc.voicePoolSize()));
+    MP_CHECK(proc.polyphonyLimit() == 128, "and the player's limit is still the one to save");
     int most = 0;
     bool sawOther = false;
     for (int i = 0; i < 20000 && check.running(); ++i) {
@@ -89,6 +95,22 @@ public:
     MP_CHECK(!proc.stopEngaged(901), "the registration back: the stop in again");
     MP_CHECK(proc.autoVoiceLimit(), "the voice limit that follows the computer on again");
     MP_CHECK(proc.fasterEngine() == fasterWas && !proc.engineSwitch().simpleWavOnly, "the player's settings back");
+    MP_CHECK(!proc.polyphonyLifted() && proc.voicePool() == 128 && proc.voicePoolSize() == 128,
+             "the player's limit back, the pool built again at it: " + std::to_string(proc.voicePoolSize()));
+    // Apply: the voices the computer reached, as the polyphony limit.
+    {
+      mp::PerformanceCheck::Run late;
+      late.voices = 900;
+      late.late = true;
+      MP_CHECK(mp::ui::applyPerfVoices(proc, late) == 900 && proc.polyphonyLimit() == 900,
+               "a run ended by a late block sets the limit to its voices");
+      mp::PerformanceCheck::Run top;
+      top.voices = 300;
+      top.reachedTop = true;
+      MP_CHECK(mp::ui::applyPerfVoices(proc, top) == 0 && proc.polyphonyLimit() == 900,
+               "a run that ran out of keys first lowers no limit");
+    }
+    proc.setPolyphonyLimit(polyphonyWas);
     for (int i = 0; i < 2000 && proc.soundingVoices() > 0; ++i) block();
     MP_CHECK(proc.soundingVoices() == 0, "every key up: silence after the releases");
     const auto report = mp::ui::perfCheckReport(proc, check);
