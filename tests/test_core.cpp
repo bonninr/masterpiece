@@ -10964,8 +10964,7 @@ public:
         MP_CHECK(off > 0.0 && on > 0.0, "both ways rendered");
         // Every voice at the pitch it was recorded at: no interpolation.
         const double recorded = realtime(isa, fx, 512, 0.0, 0.0);
-        std::printf("        512 voices, %s at the recorded pitch: %s runs %.1fx realtime (%.2fx of the runs above)
-",
+        std::printf("        512 voices, %s at the recorded pitch: %s runs %.1fx realtime (%.2fx of the runs above)\n",
                     format == 0 ? "mono float  " : "stereo 16-bit", mp::simd::isaName(isa), recorded,
                     recorded / on);
         MP_CHECK(recorded > 0.0, "the recorded pitch rendered");
