@@ -1009,6 +1009,12 @@ public:
   }
 
   Id keyboardForChannel(int channel, int deviceId = 0) const;
+  // For the diagnostic report: each keyboard a player can reach, the stops of
+  // its own division and what plays it, a learned device channel or, with no
+  // device, the organ's own channel. A keyboard that is played and has no
+  // stops of its own is marked: a manual sent there sounds only through
+  // couplers (#1535, the Positif of a demo set that ships without it).
+  std::vector<std::string> keyboardRouting() const;
   // Whether the player has given this keyboard a channel, for this console.
   bool placedByPlayer(Id keyboardId, int deviceId) const;
   // A keyboard on its default channel that another keyboard has been put on:

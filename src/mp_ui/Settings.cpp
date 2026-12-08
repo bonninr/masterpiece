@@ -7191,6 +7191,7 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     row(0, juce::String(static_cast<int>(model.ranks.size())) + " ranks, " +
                juce::String(static_cast<int>(model.stops.size())) + " stops, " +
                juce::String(static_cast<int>(model.displayPages.size())) + " console pages");
+    for (const auto& line : p.keyboardRouting()) row(0, juce::String::fromUTF8(line.c_str()));
   }
   const auto storage = p.sampleStorage();
   row(0, juce::String("Samples kept as ") +
