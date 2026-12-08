@@ -18282,6 +18282,12 @@ public:
     MP_CHECK(proc.stepperDigit(7) && pc.frame() == 8, "the eighth general of level 1 is frame 8");
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
+    // The console's displays show the place as the main window does (#1246).
+    MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
+             "an LCD line shows the level and the general: " + proc.lcdState().combination);
+    proc.setStepperLevels(false);
+    MP_CHECK(proc.lcdState().combination == "Frame 015", "the sequencer shows its frame: " + proc.lcdState().combination);
+    proc.setStepperLevels(true);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
     proc.setLevelSize(40);

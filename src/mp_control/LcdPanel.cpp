@@ -121,6 +121,9 @@ std::string LcdPanels::renderLine(const LcdLine& line, const LcdState& state,
     case LcdField::CombinationSet:
       value = state.combinationSet;
       break;
+    case LcdField::Combination:
+      value = state.combination;
+      break;
     case LcdField::PitchHz:
       std::snprintf(buf, sizeof buf, "A=%.1f Hz", state.pitchHz);
       value = buf;
