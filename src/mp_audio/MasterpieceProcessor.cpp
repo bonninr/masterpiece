@@ -5771,8 +5771,15 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (const auto& b : previous.bindings())
         if ((b.targetKind == MidiTargetKind::PlayerDivisional ||
              b.targetKind == MidiTargetKind::PlayerDivisionalCancel) &&
-            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0)
-          kept[{b.targetKind, b.targetId}].push_back(b);
+            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0) {
+          // Its device by name: the old file numbers its devices in its own
+          // order, and the number alone names another device here (#1554).
+          MidiBinding c = b;
+          if (c.source.deviceId != MidiDeviceMap::kAnyDevice)
+            c.source.deviceId = console.devices().idFor(previous.devices().nameFor(b.source.deviceId),
+                                                        previous.devices().identifierFor(b.source.deviceId));
+          kept[{b.targetKind, b.targetId}].push_back(c);
+        }
       for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
     }
     for (const auto& [key, list] : byManual) console.setBindingsFor(key.first, key.second, list);
