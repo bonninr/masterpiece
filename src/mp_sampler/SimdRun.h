@@ -110,19 +110,20 @@ double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double curso
 // it are exact, which is what lets a run make its positions all at once
 // (SimdRun.cpp, exactRun). A step moves by under 4e-9 of itself, a hundred
 // thousandth of a cent.
+inline double onGrid(double x) {
+  constexpr double kGrid = 268435456.0;
+  return x > 0.0 && x < 16777216.0 ? static_cast<double>(static_cast<int64_t>(x * kGrid + 0.5)) / kGrid : x;
+}
+
 // Whether `frames` steps of `ratio` from `cursor` are exact: both on the
 // grid and every position under 2^24 frames. cursor + j * ratio is then the
 // number the per-frame reader reaches by adding the step j times.
 inline bool gridExact(double cursor, double ratio, int frames) {
   constexpr double kGrid = 268435456.0;
   const double c = cursor * kGrid, r = ratio * kGrid;
-  return ratio > 0.0 && cursor >= 0.0 && c == static_cast<double>(static_cast<int64_t>(c)) &&
+  return ratio > 0.0 && cursor >= 0.0 && cursor < 16777216.0 && ratio < 16777216.0 && c == static_cast<double>(static_cast<int64_t>(c)) &&
          r == static_cast<double>(static_cast<int64_t>(r)) &&
          cursor + static_cast<double>(frames + 8) * ratio < 16777216.0;
-}
-inline double onGrid(double x) {
-  constexpr double kGrid = 268435456.0;
-  return x > 0.0 && x < 16777216.0 ? static_cast<double>(static_cast<int64_t>(x * kGrid + 0.5)) / kGrid : x;
 }
 
 }  // namespace simd
