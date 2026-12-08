@@ -24,6 +24,8 @@ public:
   void apply(const PerfSetup& s) override;
   int keyCount() const override { return static_cast<int>(keys_.size()); }
   void hold(int keys) override;
+  int stopCount() const override { return static_cast<int>(order_.size()); }
+  void drawStops(int n) override;
   int64_t lateBlocks() const override { return proc_.lateBlocksTotal(); }
   int voices() const override { return proc_.soundingVoices(); }
   // The pool the check runs with: lifted past the player's limit
@@ -57,6 +59,9 @@ private:
   EngineSwitch engine_;
   bool autoVoices_ = false;
   std::vector<std::pair<Id, bool>> stops_, switches_;
+  // The stops drawStops() draws, a division's at a time in turn: the first
+  // few stops sound on every manual, as the chord does.
+  std::vector<Id> order_;
 };
 
 // The report to copy: the computer, the organ, the table, the best setup.

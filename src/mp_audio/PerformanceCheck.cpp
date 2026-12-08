@@ -126,7 +126,10 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   keys_ = 0;
   fromOne_ = false;
+  byStops_ = false;
+  stops_ = rig_.stopCount();
   rig_.hold(0);
+  if (stops_ > 0) rig_.drawStops(stops_);
   rig_.apply(run_.setup);
   phase_ = Phase::Settle;
   phaseMs_ = nowMs;
@@ -151,7 +154,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     phase_ = Phase::Level;
     phaseMs_ = nowMs;
     lateAt_ = rig_.lateBlocks();
-    keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
+    if (!byStops_) keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
     levelVoices_ = 0;
     if (keys_ == 0) {
       endRun(nowMs);
@@ -173,6 +176,18 @@ bool PerformanceCheck::tick(int64_t nowMs) {
       phaseMs_ = nowMs;
       return true;
     }
+    const int all = rig_.stopCount();
+    if (!byStops_ && all > 1) {
+      // The same chord again, its stops drawn one at a time from about
+      // the voices of the chord before: run_.keys of keys_ chords' worth.
+      byStops_ = true;
+      stops_ = std::clamp(all * run_.keys / std::max(1, keys_), 1, all - 1);
+      rig_.drawStops(stops_);
+      phase_ = Phase::Settle;
+      phaseMs_ = nowMs;
+      return true;
+    }
+    if (byStops_) rig_.drawStops(all);
     run_.late = true;
     endRun(nowMs);
     return running();
@@ -188,9 +203,23 @@ bool PerformanceCheck::tick(int64_t nowMs) {
   }
   if (nowMs - phaseMs_ >= t_.levelMs) {
     // The whole level in time.
-    run_.voices = std::max(run_.voices, levelVoices_);
-    run_.keys = keys_;
+    if (levelVoices_ >= run_.voices) {
+      run_.voices = levelVoices_;
+      run_.stops = byStops_ && stops_ < rig_.stopCount() ? stops_ : 0;
+    }
     const int limit = rig_.voiceLimit();
+    if (byStops_) {
+      if (stops_ < rig_.stopCount() && (limit <= 0 || levelVoices_ < limit)) {
+        rig_.drawStops(++stops_);
+        phaseMs_ = nowMs;
+        levelVoices_ = 0;
+        return true;
+      }
+      // Every stop drawn and in time: the late block before came by chance,
+      // and the chord grows again.
+      byStops_ = false;
+    }
+    run_.keys = keys_;
     if (keys_ >= rig_.keyCount() || (limit > 0 && levelVoices_ >= limit)) {
       rig_.hold(0);
       run_.reachedTop = true;
