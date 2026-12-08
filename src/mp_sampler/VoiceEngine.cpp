@@ -914,6 +914,9 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.loopFadeWanted = static_cast<int64_t>(start.loopCrossfadeMs * 0.001 * buf->sampleRate);
     v.loopFade = std::max<int64_t>(
         0, std::min({v.loopFadeWanted, v.loopStart - 1, v.loopEnd - v.loopStart - 1}));
+    // The fade is in the frames already (SampleBuffer::loopFadeBaked).
+    if (buf->loopFadeBaked > 0 && v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd)
+      v.loopFade = 0;
     // The file's loops, when it holds several and the layer names none of its
     // own (#824). The first pass plays the buffer's loop; each wrap picks.
     if (v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd &&

@@ -170,6 +170,11 @@ struct SampleBuffer {
   // voice divides the ratio it wants by it, and one that wants exactly this
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
+  // The loop's fade written into the frames at load, this many frames before
+  // the loop's end: each is the blend of itself and the frame a loop earlier
+  // that a voice makes while it plays. A voice on the buffer's own loop then
+  // wraps with no fade to render. 0 for a loop left as recorded.
+  int64_t loopFadeBaked = 0;
   int64_t numFrames = 0;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the

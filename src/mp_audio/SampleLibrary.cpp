@@ -536,6 +536,29 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         if (rateMoves) out.sampleRate = bakeTo;
       }
     }
+    // The loop's fade, in the frames: each of the last frames before the
+    // loop's end becomes the blend a voice makes there of itself and the
+    // frame a loop earlier, on the same curve (VoiceEngine's loopFadeOwn),
+    // and the voice wraps with nothing to fade. A file with one loop only:
+    // where a voice moves between several, the end of one lies inside
+    // another.
+    if (bake->loopFadeMs > 0.0 && out.allLoops.empty() && out.loopStart > 0 &&
+        out.loopEnd > out.loopStart && out.loopEnd <= want) {
+      const int64_t len = out.loopEnd - out.loopStart;
+      const int64_t fade = std::max<int64_t>(
+          0, std::min({static_cast<int64_t>(bake->loopFadeMs * 0.001 * out.sampleRate), out.loopStart - 1,
+                       len - 1}));
+      for (int c = 0; c < channels && fade > 0; ++c) {
+        float* d = scratch.getWritePointer(c);
+        for (int64_t i = 0; i < fade; ++i) {
+          const int64_t p = out.loopEnd - fade + i;
+          const float left = static_cast<float>(static_cast<double>(fade - i) / static_cast<double>(fade));
+          const float own = left * left * (3.0f - 2.0f * left);
+          d[p] = d[p] * own + d[p - len] * (1.0f - own);
+        }
+      }
+      out.loopFadeBaked = fade;
+    }
   }
   if (targetRate > 0.0 && std::abs(targetRate - out.sampleRate) > 1.0) {
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
@@ -2558,7 +2581,10 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       }
       putPod<int64_t>(os, buf->releaseCue);
       putPod<double>(os, buf->fileMidiNote);
-      if (bakes()) putPod<double>(os, buf->bakedRatio);
+      if (bakes()) {
+        putPod<double>(os, buf->bakedRatio);
+        putPod<int64_t>(os, buf->loopFadeBaked);
+      }
       putPod<float>(os, buf->pcmScale);
       putPod<uint8_t>(os, widthCode(*buf));
 
@@ -2722,7 +2748,8 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     }
     if (!getPod(is, buf->releaseCue) || !getPod(is, buf->fileMidiNote)) return false;
     if (version == kCacheVersionBaked &&
-        (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0)))
+        (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0) ||
+         !getPod(is, buf->loopFadeBaked) || buf->loopFadeBaked < 0 || buf->loopFadeBaked > buf->numFrames))
       return false;
     if (!getPod(is, buf->pcmScale) || !getPod(is, width)) return false;
     buf->numChannels = channels;

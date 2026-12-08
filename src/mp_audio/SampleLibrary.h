@@ -218,6 +218,10 @@ public:
     bakeRatio_ = std::move(ratio);
     bakeStamp_ = bakeRatio_ ? std::move(stamp) : std::string();
   }
+  // The fade each retuned sample's loop is given in its frames, in
+  // milliseconds, from its id: what its pipe's layer asks of a voice, so the
+  // voice has none to render. 0 keeps the loop as recorded.
+  void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // How many samples the last load retuned.
   size_t bakedCount() const;
@@ -225,6 +229,7 @@ public:
   struct Bake {
     double rate = 0.0;                     // the device's, 0 to keep the file's
     std::function<double(double)> ratio;   // from the file's note
+    double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
   };
   double loadSampleRate() const { return loadRate_; }
 
@@ -611,10 +616,12 @@ private:
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
   std::function<double(Id, double)> bakeRatio_;
+  std::function<double(Id)> bakeFadeMs_;
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
     if (!bakeRatio_) return nullptr;
     one.rate = bakeRate_;
+    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
     one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
     return &one;
   }

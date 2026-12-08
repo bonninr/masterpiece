@@ -3,8 +3,11 @@
 #include "MpTest.h"
 
 #include "../src/mp_audio/BakeResampler.h"
+#include "../src/mp_sampler/VoiceEngine.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -60,6 +63,83 @@ public:
   }
 };
 static BakeResamplerTest g_bakeResampler;
+
+
+// A loop's fade written into the frames sounds as the fade a voice renders:
+// the same tone through the same loop, one with the fade made while it plays
+// and one with it in its frames and none to make.
+class BakedLoopFadeTest final : public mp::test::Test {
+public:
+  BakedLoopFadeTest() : Test("functional.samples.tuned-at-load.loop-fade", Category::Functional) {}
+
+  static std::vector<float> render(const mp::SampleBuffer& buffer, double fadeMs) {
+    mp::PipeLayer layer;
+    layer.layerId = 1;
+    mp::AttackSample a;
+    a.id = 11;
+    a.sample.sampleId = 1;
+    layer.attacks.push_back(a);
+    mp::Pipe pipe;
+    pipe.pipeId = 100;
+    pipe.midiNote = 69;
+    pipe.layers.push_back(std::move(layer));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 8, 2);
+    eng.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &buffer : nullptr; });
+    mp::VoiceStart st;
+    st.pipe = &pipe;
+    st.layer = &pipe.layers[0];
+    st.ratio = 1.0;
+    st.gain = 0.5f;
+    st.loopCrossfadeMs = fadeMs;
+    eng.startVoice(st, 1);
+    std::vector<float> all, l(256), r(256);
+    float* out[2] = {l.data(), r.data()};
+    for (int b = 0; b < 400; ++b) {
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(out, 2, 256);
+      all.insert(all.end(), l.begin(), l.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    // A tone whose loop does not close on a whole period: the fade is what
+    // makes the wrap smooth, so a fade lost or made twice shows.
+    mp::SampleBuffer plain;
+    plain.numChannels = 1;
+    plain.sampleRate = 48000.0;
+    plain.numFrames = 12000;
+    plain.frames.resize(12000);
+    for (int i = 0; i < 12000; ++i)
+      plain.frames[static_cast<size_t>(i)] = static_cast<float>(std::sin(2.0 * kPi * 441.7 * i / 48000.0));
+    plain.loopStart = 4000;
+    plain.loopEnd = 11000;
+    const double fadeMs = 20.0;
+    mp::SampleBuffer baked = plain;
+    const int64_t len = baked.loopEnd - baked.loopStart, fade = static_cast<int64_t>(fadeMs * 0.001 * 48000.0);
+    for (int64_t i = 0; i < fade; ++i) {
+      const int64_t p = baked.loopEnd - fade + i;
+      const float left = static_cast<float>(static_cast<double>(fade - i) / static_cast<double>(fade));
+      const float own = left * left * (3.0f - 2.0f * left);
+      baked.frames[static_cast<size_t>(p)] =
+          plain.frames[static_cast<size_t>(p)] * own + plain.frames[static_cast<size_t>(p - len)] * (1.0f - own);
+    }
+    baked.loopFadeBaked = fade;
+    const auto played = render(plain, fadeMs);
+    const auto stored = render(baked, fadeMs);
+    float worst = 0.0f, peak = 0.0f;
+    for (size_t i = 0; i < played.size(); ++i) {
+      worst = std::max(worst, std::fabs(played[i] - stored[i]));
+      peak = std::max(peak, std::fabs(played[i]));
+    }
+    std::printf("        fade played against fade stored: worst difference %.2e of a peak of %.2f\n", worst, peak);
+    MP_CHECK(peak > 0.2f, "the tone sounds");
+    MP_CHECK(worst < 1.0e-4f * peak, "the stored fade sounds as the played one");
+  }
+};
+static BakedLoopFadeTest g_bakedLoopFade;
 
 }  // namespace
 

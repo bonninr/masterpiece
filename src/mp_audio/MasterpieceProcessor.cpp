@@ -6304,6 +6304,7 @@ void MasterpieceProcessor::armBake() {
           if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
             mix(static_cast<double>(ref.sampleId));
             mix(target);
+            mix(layer.percussive ? 0.0 : layer.loopCrossfadeMs);
           }
         };
         for (const auto& a : layer.attacks) own(a.sample);
@@ -6313,6 +6314,12 @@ void MasterpieceProcessor::armBake() {
   // Whichever pipe came first: one layer counting the file's frames keeps
   // the sample as recorded for all.
   for (Id id : asRecorded) bakeOwners_.erase(id);
+  // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
+  // struck, which plays through its file's loop.
+  samples_.setBakeLoopFade([this](Id id) {
+    const auto it = bakeOwners_.find(id);
+    return it == bakeOwners_.end() || it->second.layer->percussive ? 0.0 : it->second.layer->loopCrossfadeMs;
+  });
   samples_.setBake(sampleRate_ > 0.0 ? sampleRate_ : 0.0,
                    [this](Id id, double note) { return bakeRatioFor(id, note); },
                    juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
