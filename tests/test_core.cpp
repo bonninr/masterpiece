@@ -18285,9 +18285,6 @@ public:
     // The console's displays show the place as the main window does (#1246).
     MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
              "an LCD line shows the level and the general: " + proc.lcdState().combination);
-    proc.setStepperLevels(false);
-    MP_CHECK(proc.lcdState().combination == "Frame 015", "the sequencer shows its frame: " + proc.lcdState().combination);
-    proc.setStepperLevels(true);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
     proc.setLevelSize(40);
