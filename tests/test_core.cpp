@@ -10642,6 +10642,8 @@ public:
       mp::VoiceEngine eng;
       eng.prepare(kSampleRate, kVoices, 2, kBlock);
       eng.setSampleProvider(fx.provider());
+      // The vector paths, as the faster engine (on by default) gives them.
+      eng.setSimd(true);
       if (threads > 1) eng.setRenderThreads(threads, 8);
       for (int i = 0; i < kVoices; ++i) {
         mp::VoiceStart st;
