@@ -24233,6 +24233,41 @@ public:
   }
 };
 static NewOrganVolumeTest g_newOrganVolume;
+// The diagnostic report names each keyboard's stops and what plays it, and
+// marks a played keyboard with no stops of its own (#1535: a demo set's
+// Positif, played from a console's manual, left that manual silent).
+class KeyboardRoutingTest final : public mp::test::Test {
+public:
+  KeyboardRoutingTest() : Test("report.keyboard-routing", Category::Functional) {}
+  void run() override {
+    const juce::String dir(MP_TEST_FIXTURES_DIR);
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/minimal.Organ_Hauptwerk_xml"), 0, true).ok, "the minimal organ loads");
+      const auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 1, "one keyboard");
+      MP_CHECK(!lines.empty() && lines[0].find("Keyboard 701 \"Manual I\": 1 stop; played by ") == 0,
+               "its stop counted: " + (lines.empty() ? std::string() : lines[0]));
+      MP_CHECK(!lines.empty() && lines[0].find("couplers") == std::string::npos, "and not marked");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/recorder-keyboards.Organ_Hauptwerk_xml"), 0, true).ok,
+               "the two-keyboard organ loads");
+      auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2, "two keyboards");
+      MP_CHECK(lines.size() == 2 &&
+                   lines[0] == "Keyboard 701 \"Manual I\": no stops of its own; played by channel 2 with no device; "
+                               "it sounds only through couplers",
+               "a keyboard with no stops, on its own channel, is marked: " + (lines.empty() ? std::string() : lines[0]));
+      proc.setKeyboardForChannel(5, 702);
+      lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2 && lines[1].find("played by channel 5 of any device") != std::string::npos,
+               "a channel set by the player is the one named: " + (lines.size() < 2 ? std::string() : lines[1]));
+    }
+  }
+};
+static KeyboardRoutingTest g_keyboardRouting;
 // TEMPORARY PROBE (#137): move each Hill swell shoe and read the shutters.
 class HillShoeProbe final : public mp::test::Test {
 public:
