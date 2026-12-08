@@ -364,7 +364,8 @@ void SampleLibrary::retireOldGenerations() {
 bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
-                             double targetRate, bool releaseOnly, int releaseMaxMs) {
+                             double targetRate, bool releaseOnly, int releaseMaxMs,
+                             bool grandOrgueLoops) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -392,11 +393,12 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // the read to cover the loop we are actually going to use.
   int64_t want = (maxFrames > 0) ? std::min(maxFrames, total) : total;
 
-  const int64_t loopEnd = selectLoopEnd(reader, total, selection);
+  int64_t loopStart = -1, loopEnd = -1;
+  pickLoop(reader, total, selection, loopStart, loopEnd, grandOrgueLoops);
   // Every loop a held voice may move to has to be resident too (#824).
   int64_t lastLoopEnd = loopEnd;
   if (loopEnd > 0)
-    for (const SampleBuffer::LoopSpan& loop : usableLoops(reader))
+    for (const SampleBuffer::LoopSpan& loop : usableLoops(reader, grandOrgueLoops))
       if (loop.end <= total) lastLoopEnd = std::max(lastLoopEnd, loop.end);
   if (loopEnd > 0) {
     // A few frames past the loop end so the crossfade has material to read
@@ -410,7 +412,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // loop would leave nothing there to play. Read from the FILE's length, not
   // from what has been decided to be resident, because that is the number the
   // marker counts in.
-  const int64_t cueInFile = releaseCueInFile(reader, total, loopEnd);
+  const int64_t cueInFile = releaseCueInFile(reader, total, loopEnd, grandOrgueLoops, loopStart);
   if (cueInFile > 0) want = total;
 
   // A shortened release: read to its length after where it starts (the file's
@@ -467,7 +469,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   out.loopStart = -1;
   out.loopEnd = -1;
   out.releaseCue = cueInFile;
-  readLoopPoints(reader, out, selection);
+  readLoopPoints(reader, out, selection, grandOrgueLoops);
   // Read from the same metadata, and deliberately NOT adjusted by the rate
   // conversion below: converting the rate resamples the audio and plays it
   // back at the new rate, so what the recording sounds at does not move.
@@ -623,9 +625,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
 
 int64_t SampleLibrary::selectLoopEnd(const juce::AudioFormatReader& reader,
                                      int64_t totalFrames,
-                                     LoopSelection selection) {
+                                     LoopSelection selection, bool grandOrgueLoops) {
   int64_t start = -1, end = -1;
-  pickLoop(reader, totalFrames, selection, start, end);
+  pickLoop(reader, totalFrames, selection, start, end, grandOrgueLoops);
   return end;
 }
 
@@ -634,9 +636,9 @@ int64_t SampleLibrary::selectLoopEnd(const juce::AudioFormatReader& reader,
 // applying the result).
 void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
                              int64_t limitFrames, LoopSelection selection,
-                             int64_t& outStart, int64_t& outEnd) {
+                             int64_t& outStart, int64_t& outEnd, bool grandOrgueLoops) {
   outStart = outEnd = -1;
-  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader)) {
+  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader, grandOrgueLoops)) {
     const int64_t s = loop.start;
     const int64_t e = loop.end;
     if (e > limitFrames) continue;
@@ -658,7 +660,7 @@ void SampleLibrary::pickLoop(const juce::AudioFormatReader& reader,
 }
 
 std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
-    const juce::AudioFormatReader& reader) {
+    const juce::AudioFormatReader& reader, bool grandOrgueLoops) {
   using Span = SampleBuffer::LoopSpan;
   std::vector<Span> loops;
   const auto& md = reader.metadataValues;
@@ -694,7 +696,10 @@ std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
     if (s < 0 || lastSample <= s) continue;
     if (fileFrames > 0 && lastSample == fileFrames && s < fileFrames - 1) lastSample = fileFrames - 1;
     const int64_t e = lastSample + 1; // dwEnd is inclusive; see below
-    if (lastCue > s && lastSample > lastCue) continue;
+    // GrandOrgue keeps such a loop and plays it until the key is let go,
+    // the cue marking only where the file's own release begins: an organ
+    // defined for it is read that way (#1548, a bell that chimed once).
+    if (!grandOrgueLoops && lastCue > s && lastSample > lastCue) continue;
     loops.push_back({s, e});
   }
   if (loops.size() > 1) {
@@ -724,7 +729,8 @@ int64_t SampleLibrary::lastCueInFile(const juce::AudioFormatReader& reader) {
 }
 
 int64_t SampleLibrary::releaseCueInFile(const juce::AudioFormatReader& reader,
-                                       int64_t totalFrames, int64_t loopEnd) {
+                                       int64_t totalFrames, int64_t loopEnd,
+                                       bool grandOrgueLoops, int64_t loopStart) {
   // A set may ship one recording per pipe -- attack, sustain loop and release
   // together -- and mark where the release begins with a cue point. The organ
   // definition then names that same sample as the pipe's release and says, in
@@ -754,11 +760,23 @@ int64_t SampleLibrary::releaseCueInFile(const juce::AudioFormatReader& reader,
     if (loopEnd > 0 && at < loopEnd) continue;
     if (best < 0 || at > best) best = at;
   }
+  // An organ defined in GrandOrgue's format keeps a loop with a cue inside
+  // it (usableLoops); GrandOrgue starts the file's own release at its last
+  // cue. A cue on the loop's start or its last frame marks the loop (#189,
+  // #1461), not a release.
+  if (best < 0 && grandOrgueLoops && loopEnd > 0)
+    for (int i = 0; i < numCues; ++i) {
+      const juce::String key = "Cue" + juce::String(i) + "Offset";
+      if (!meta.containsKey(key)) continue;
+      const auto at = static_cast<int64_t>(meta.getValue(key, "0").getLargeIntValue());
+      if (at > loopStart && at < loopEnd - 1 && at > best) best = at;
+    }
   return best;
 }
 
 void SampleLibrary::readLoopPoints(const juce::AudioFormatReader& reader,
-                                   SampleBuffer& out, LoopSelection selection) {
+                                   SampleBuffer& out, LoopSelection selection,
+                                   bool grandOrgueLoops) {
   // JUCE exposes the smpl chunk as flat metadata strings: "NumSampleLoops",
   // then "Loop<N>Start" / "Loop<N>End" per loop. (Verified against
   // juce_WavAudioFormat.cpp, SMPLChunk::copyTo — these are plain keys, not
@@ -775,14 +793,14 @@ void SampleLibrary::readLoopPoints(const juce::AudioFormatReader& reader,
   // head still gets a correct (loop-free) buffer rather than a loop pointing
   // into audio that is not there.
   int64_t start = -1, end = -1;
-  pickLoop(reader, out.numFrames, selection, start, end);
+  pickLoop(reader, out.numFrames, selection, start, end, grandOrgueLoops);
   if (start < 0) return;
   out.loopStart = start;
   out.loopEnd = end;
   // Every loop that fits what is resident, for a held voice to pick from at
   // each wrap (#824). One loop needs no list.
   out.allLoops.clear();
-  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader))
+  for (const SampleBuffer::LoopSpan& loop : usableLoops(reader, grandOrgueLoops))
     if (loop.end <= out.numFrames) out.allLoops.push_back(loop);
   if (out.allLoops.size() < 2) out.allLoops.clear();
 }
@@ -1227,6 +1245,9 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     return onlyRanks == nullptr || onlyRanks->count(rankId) != 0;
   };
   SampleLoadReport report;
+  // An organ defined in GrandOrgue's format: the import writes where it
+  // finds each rank, and nothing else does.
+  grandOrgueLoops_ = !model.grandOrgueRanks.empty();
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for
@@ -1521,7 +1542,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const bool ok =
           reader != nullptr &&
           readInto(*reader, *buffer, head, loopSelection, storage_, loadMono_,
-                   loadRate_, releaseOnly, releaseMaxMs_);
+                   loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_);
       if (ok && stream) {
         // Both sides of this comparison have to be in the same units. The
         // file's length is in ITS frames; the resident head may have been
@@ -1710,7 +1731,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           auto buffer = std::make_shared<SampleBuffer>();
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
-                                   loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_);
+                                   loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
+                                   grandOrgueLoops_);
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
@@ -2259,6 +2281,8 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|r" + std::to_string(static_cast<int64_t>(loadRate_));
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
+  // GrandOrgue's loop rules hold other loops (usableLoops).
+  if (grandOrgueLoops_) s += "|g1";
   s += "|s" + std::to_string(streamReleases_ ? 1 : 0);
   s += "|t" + std::to_string(streamHead_);
   s += "|tp" + std::to_string(streamHeadPercent_);
