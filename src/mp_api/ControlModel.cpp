@@ -477,8 +477,10 @@ juce::var ControlModel::object(Type type, int index) {
         o->setProperty("name", own.isEmpty() ? juce::String(index + 1) : juce::String(index + 1) + " " + own);
       }
       o->setProperty("set", proc_.playerCombinations().generalSet(index + 1));
+      // A piston never set holds nothing, though pressed it cancels.
       std::vector<PlayerCombinations::Change> changes;
-      proc_.playerCombinations().recallGeneral(index + 1, changes);
+      if (proc_.playerCombinations().generalSet(index + 1))
+        proc_.playerCombinations().recallGeneral(index + 1, changes);
       o->setProperty("holds", holds(changes));
       break;
     }
@@ -488,7 +490,8 @@ juce::var ControlModel::object(Type type, int index) {
       o->setProperty("division", divisionIndex(d.id));
       o->setProperty("set", proc_.playerCombinations().divisionalSet(static_cast<Id>(d.id), d.division));
       std::vector<PlayerCombinations::Change> changes;
-      proc_.playerCombinations().recallDivisional(static_cast<Id>(d.id), d.division, changes);
+      if (proc_.playerCombinations().divisionalSet(static_cast<Id>(d.id), d.division))
+        proc_.playerCombinations().recallDivisional(static_cast<Id>(d.id), d.division, changes);
       o->setProperty("holds", holds(changes));
       break;
     }

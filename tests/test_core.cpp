@@ -7008,8 +7008,14 @@ public:
     std::vector<PC::Change> out;
 
     pc.recallGeneral(1, out);
-    MP_CHECK(out.empty() && !pc.generalSet(1),
-             "a general nobody has set does nothing, rather than clearing the organ");
+    {
+      std::vector<PC::Change> cancel;
+      pc.generalCancel(cancel);
+      bool allOff = !out.empty() && out.size() == cancel.size();
+      for (const auto& c : out) allOff = allOff && !c.engage;
+      MP_CHECK(allOff && !pc.generalSet(1), "a general nobody has set cancels the organ (#1536)");
+    }
+    out.clear();
 
     draw(K::Stop, 1);
     draw(K::Stop, 3);
