@@ -10912,7 +10912,7 @@ public:
   VoiceSimdPerfTest() : Test("perf.voice.polyphony-simd", Category::Perf) {}
 
   static double realtime(mp::simd::Isa isa, voicetest::Fixture& fx, int voices,
-                         double loopFadeMs = 0.0) {
+                         double loopFadeMs = 0.0, double spread = 0.0005) {
     constexpr double kRate = 48000.0;
     constexpr int kBlock = 256, kBlocks = 400;
     mp::VoiceEngine eng;
@@ -10924,7 +10924,7 @@ public:
       st.pipe = &fx.pipe;
       st.layer = &fx.pipe.layers[0];
       st.velocity = 64 + (i % 60);
-      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.ratio = 1.0 + spread * (i % 97);
       st.gain = 0.02f;
       st.loopCrossfadeMs = loopFadeMs;
       eng.startVoice(st, static_cast<uint64_t>(i + 1));
@@ -10962,6 +10962,13 @@ public:
                     format == 0 ? "mono float  " : "stereo 16-bit", off, mp::simd::isaName(isa), on,
                     on / off);
         MP_CHECK(off > 0.0 && on > 0.0, "both ways rendered");
+        // Every voice at the pitch it was recorded at: no interpolation.
+        const double recorded = realtime(isa, fx, 512, 0.0, 0.0);
+        std::printf("        512 voices, %s at the recorded pitch: %s runs %.1fx realtime (%.2fx of the runs above)
+",
+                    format == 0 ? "mono float  " : "stereo 16-bit", mp::simd::isaName(isa), recorded,
+                    recorded / on);
+        MP_CHECK(recorded > 0.0, "the recorded pitch rendered");
       }
     }
 

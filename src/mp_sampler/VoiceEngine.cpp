@@ -1697,7 +1697,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (std::fabs(v.voicingTarget - v.voicingGain) < 1.0e-4f) v.voicingGain = v.voicingTarget;
   }
   if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
-  const double windRatio = v.ratio * wind.pitchRatio;
+  // On the grid the runs make their positions on at once (SimdRun.h), and
+  // the voice's position with it: a tremulant's steps leave it off.
+  const double windRatio = simd::onGrid(v.ratio * wind.pitchRatio);
+  v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed
   // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
   const TremMod trem = tremModFor(v.tremIndex);
@@ -2244,8 +2247,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
             }
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+            // The pitch at rest and only the level moving, as under the wind:
+            // one step for the run.
+            if (tremRatio == 1.0 && tremRatioStep == 1.0)
+              v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
                                                out, numChannels, i, n, fbase);
+            else
+              v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+                                                 out, numChannels, i, n, fbase);
             tremPhase = phase;
             tremRatio = swing;
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);

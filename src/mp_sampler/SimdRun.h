@@ -89,5 +89,31 @@ double renderRunPerFrame(Isa isa, const Pcm20* data, int bufChannels, double cur
                          const double* ratios, const float* envs, float* const* out,
                          int numChannels, int start, int frames, int64_t base = 0);
 
+// One step for the whole run and a level for every frame: a voice whose level
+// moves across the block -- the wind, a fader, an attack's emphasis -- at a
+// pitch that does not. The positions are cursor + j * ratio summed a frame at
+// a time, as renderRun's.
+double renderRunLevels(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
+                       const float* envs, float* const* out, int numChannels, int start,
+                       int frames, int64_t base = 0);
+double renderRunLevels(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
+                       const float* envs, float* const* out, int numChannels, int start,
+                       int frames, int64_t base = 0);
+double renderRunLevels(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
+                       const float* envs, float* const* out, int numChannels, int start,
+                       int frames, int64_t base = 0);
+double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
+                       const float* envs, float* const* out, int numChannels, int start,
+                       int frames, int64_t base = 0);
+
+// The grid a voice's step and position are kept on, 2^-28 of a frame: sums on
+// it are exact, which is what lets a run make its positions all at once
+// (SimdRun.cpp, exactRun). A step moves by under 4e-9 of itself, a hundred
+// thousandth of a cent.
+inline double onGrid(double x) {
+  constexpr double kGrid = 268435456.0;
+  return x > 0.0 && x < 16777216.0 ? static_cast<double>(static_cast<int64_t>(x * kGrid + 0.5)) / kGrid : x;
+}
+
 }  // namespace simd
 }  // namespace mp
