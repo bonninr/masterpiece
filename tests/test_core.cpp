@@ -7054,10 +7054,11 @@ public:
     MP_CHECK(out.size() == 6, "a general cancel, the whole registration -- never the blower");
 
     // The stepper: frames of its own, every one there from the start
-    // (#1245). An empty frame is stepped to and recalls nothing.
+    // (#1245). An empty frame is stepped to and cancels the organ (#1536).
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.empty(),
-             "an empty sequence steps to frame 1, which changes nothing");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.size() == 6 &&
+                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
+             "an empty sequence steps to frame 1, which cancels the organ");
     MP_CHECK(pc.stepPrev(false, read, out) == false && pc.frame() == 1, "and is held at frame 1");
     drawn.clear();
     draw(K::Stop, 1);
@@ -18202,8 +18203,8 @@ public:
     MP_CHECK(!proc.stepperFirst(), "and stays there");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
-             "ten on from 21 is 31, past the last frame set: empty, the stop stays drawn");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && !proc.stopEngaged(901),
+             "ten on from 21 is 31, past the last frame set: empty, it cancels the stop");
     proc.stepperGoto(25);
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 15, "ten back from 25 is 15");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 5, "and 5");
