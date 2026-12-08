@@ -1,4 +1,5 @@
 #include "OpenWindow.h"
+#include "CalloutGrip.h"
 
 #include "InstallWindow.h"
 #include "Mobile.h"
@@ -159,7 +160,7 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
   addAndMakeVisible(viewport_);
   viewport_.setViewedComponent(&rows_, false);
   viewport_.setScrollBarsShown(true, false);
-  viewport_.setScrollBarThickness(10);
+  viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
 
   addChildComponent(empty_);
   empty_.setJustificationType(juce::Justification::centred);

@@ -20,6 +20,7 @@
 #include "../../src/mp_audio/MidiPorts.h"
 #include "../../src/mp_audio/SystemMemory.h"
 #include "../../src/mp_ui/Ui.h"
+#include "../../src/mp_ui/PerformanceCheckWindow.h"
 #include "../../src/mp_ui/OrganSettings.h"
 #include "../../src/mp_ui/Settings.h"
 #include "../../src/mp_ui/UpdateCheck.h"
@@ -254,6 +255,8 @@ public:
     // the voice pool and DSP are sized once rather than twice.
     player_ = std::make_unique<juce::AudioProcessorPlayer>();
     devices_ = std::make_unique<UsableDeviceManager>();
+    // The automatic setup tries drivers and buffer sizes on these.
+    mp::ui::setAudioDevices(devices_.get());
     // The driver, rate and buffer a player chose are properties of the
     // machine, not of any organ, and re-choosing them every launch is the
     // kind of thing that makes a program feel unfinished. JUCE serialises
@@ -1070,6 +1073,7 @@ public:
       if (auto* dialog = dynamic_cast<juce::DialogWindow*>(desktop.getComponent(i))) delete dialog;
     win_.reset();
     player_.reset();
+    mp::ui::setAudioDevices(nullptr);
     devices_.reset();
     if (proc_) proc_->setReleaseLogging(false);
     if (loadStillRunning_)

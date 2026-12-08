@@ -1,4 +1,5 @@
 #include "CombinationsWindow.h"
+#include "CalloutGrip.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 
@@ -1127,7 +1128,7 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
   viewport_.setViewedComponent(panel_.get(), false);
   // Sideways too, on a screen narrower than a long row of divisionals.
   viewport_.setScrollBarsShown(true, true);
-  viewport_.setScrollBarThickness(10);
+  viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
   // The same slim, dark bar as the stop list: JUCE's default blue thumb reads
   // as a control beside an organ console.
   auto& bar = viewport_.getVerticalScrollBar();

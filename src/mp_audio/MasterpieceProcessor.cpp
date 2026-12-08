@@ -3136,7 +3136,14 @@ void MasterpieceProcessor::takeKeyboardKey(int deviceId, int channel, int note) 
 void MasterpieceProcessor::applyTakenCapture() {
   if (!takePending_.load(std::memory_order_acquire)) return;
   if (takenFor_ == MidiCapture::MapLearn) {
-    midiMap_.learnFrom(takenSource_);
+    MidiBinding learned;
+    learned.targetKind = midiMap_.learningKind();
+    learned.targetId = midiMap_.learningTarget();
+    learned.source = takenSource_;
+    if (midiMap_.learnFrom(takenSource_)) {
+      lastLearned_ = learned;
+      ++learnedCount_;
+    }
   } else if (const Id keyboard = keyboardLearn_.load(std::memory_order_acquire);
              takenFor_ == MidiCapture::KeyboardLearn && keyboard != 0) {
     const int low = keyboardLearnLow_.load(std::memory_order_acquire);
@@ -4563,7 +4570,11 @@ bool MasterpieceProcessor::refreshFavourites() const {
 bool MasterpieceProcessor::saveGlobalDefaults() {
   // The one place the live state becomes everyone's starting point, and it
   // happens only because a player asked for it.
-  globalBody_ = settingsBody();
+  // Every setting but the master volume, which stays the organ's (#1526).
+  juce::String body;
+  for (const auto& line : juce::StringArray::fromLines(settingsBody()))
+    if (line.isNotEmpty() && line.upToFirstOccurrenceOf(" ", false, false).trim() != "gain") body << line << "\n";
+  globalBody_ = body;
   return writeGlobalFile();
 }
 
@@ -4927,6 +4938,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (isMixerKey(key)) {
       applySettingsLine(key, val, sw);
       mixerInGlobal_ = true;
+    } else if (key == "gain") {
+      // The master volume is no default (#1526): a new organ starts at the
+      // volume in force, never above 0 dB, and a line left by an older
+      // version is dropped from the file.
     } else {
       applySettingsLine(key, val, sw);
       body << line << "\n";
@@ -7039,8 +7054,13 @@ void MasterpieceProcessor::setKeyDown(Id keyboard, int note, bool down) {
   if (note < 0 || note > 127) return;
   auto& word = keysDown_[(static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6)];
   const uint64_t bit = uint64_t{1} << (note & 63);
-  if (down) word.fetch_or(bit, std::memory_order_relaxed);
-  else word.fetch_and(~bit, std::memory_order_relaxed);
+  if (down) {
+    word.fetch_or(bit, std::memory_order_relaxed);
+    keysStruck_[(static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6)].fetch_or(
+        bit, std::memory_order_relaxed);
+  } else {
+    word.fetch_and(~bit, std::memory_order_relaxed);
+  }
 }
 
 void MasterpieceProcessor::updateCoupledKeys() {
@@ -8048,8 +8068,12 @@ void MasterpieceProcessor::pressGeneral(int n) {
     afterPistonStore();
     return;
   }
-  // Never captured: nothing to recall, but it is chosen, for Set to fill.
-  if (!player_.generalSet(n)) return;
+  // Never captured: nothing to recall, but it is chosen, for Set to fill,
+  // and lit, so the press shows (#1532).
+  if (!player_.generalSet(n)) {
+    player_.lightGeneral(n);
+    return;
+  }
   playerScratch_.clear();
   player_.recallGeneral(n, playerScratch_);
   applyPlayerChanges();
@@ -8166,7 +8190,12 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
   }
   const bool own = player_.divisionalSet(divisionId, n);
   const bool coupled = pedal != 0 && player_.divisionalSet(pedal, n);
-  if (!own && !coupled) return;
+  if (!own && !coupled) {
+    // Nothing to recall: lit, so the press shows (#1532).
+    player_.lightDivisional(divisionId, n);
+    if (pedal != 0) player_.lightDivisional(pedal, n);
+    return;
+  }
   playerScratch_.clear();
   if (own) player_.recallDivisional(divisionId, n, playerScratch_);
   if (coupled) player_.recallDivisional(pedal, n, playerScratch_);

@@ -102,6 +102,35 @@ bool isEncrypted(const std::string& file) {
   return hasSuffixInsensitive(file, ".hbw") || hasSuffixInsensitive(file, ".hbx");
 }
 
+}  // namespace
+
+bool isOtherCompressedWav(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  unsigned char head[12];
+  if (!in.read(reinterpret_cast<char*>(head), 12)) return false;
+  if (std::memcmp(head, "RIFF", 4) != 0 || std::memcmp(head + 8, "WAVE", 4) != 0) return false;
+  bool tagged = false, chunk = false;
+  // The chunks before the data: a few, each small.
+  for (int i = 0; i < 16; ++i) {
+    unsigned char c[8];
+    if (!in.read(reinterpret_cast<char*>(c), 8)) break;
+    const uint32_t size = c[4] | (c[5] << 8) | (c[6] << 16) | (static_cast<uint32_t>(c[7]) << 24);
+    if (std::memcmp(c, "data", 4) == 0) break;
+    if (std::memcmp(c, "fmt ", 4) == 0 && size >= 2) {
+      unsigned char t[2];
+      if (!in.read(reinterpret_cast<char*>(t), 2)) break;
+      tagged = t[0] == 0xFF && t[1] == 0xFF;
+      in.seekg(static_cast<std::streamoff>(size - 2 + (size & 1)), std::ios::cur);
+      continue;
+    }
+    if (std::memcmp(c, "HWc", 3) == 0) chunk = true;
+    in.seekg(static_cast<std::streamoff>(size + (size & 1)), std::ios::cur);
+  }
+  return tagged && chunk;
+}
+
+namespace {
+
 // Resolve a sample's path under the organ root.
 //
 // Two things have to be right or nothing loads. Hauptwerk stores content in
@@ -1527,6 +1556,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
 
       std::lock_guard<std::mutex> lock(resultMutex);
       if (!ok) {
+        if (isOtherCompressedWav(path)) {
+          report.otherCompressed += readsFor(refIt->first);
+          continue;
+        }
         report.failed += readsFor(refIt->first);
         if (report.failedFiles.size() < 50)
           report.failedFiles.push_back(ref.fileName);
@@ -2552,12 +2585,25 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // This cache is this load's, and it is the organ's resident audio written
   // out, so its size is what reading it back would cost. Past the memory
   // ceiling, stop before reading any of it.
+  //
+  // What the system has free is asked sample by sample as the cache comes
+  // in, as for samples read from their files. Asked for the whole cache at
+  // once, it stopped a 24 GB Mac with 10 GB free before the first sample
+  // (#1529): macOS counts the memory it can compress or page out as used.
+  // A cache larger than the memory free now is passed over, and the samples
+  // are read from their files, so the load keeps what fits.
   std::error_code sizeError;
   const auto cacheBytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
-  if (!sizeError && progress != nullptr &&
-      !progress->charge(static_cast<int64_t>(cacheBytes)))
-    return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
-                      " MB, more than the memory ceiling allows");
+  if (!sizeError && progress != nullptr) {
+    if (!progress->chargeCeiling(static_cast<int64_t>(cacheBytes)))
+      return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
+                        " MB, more than the memory ceiling allows");
+    if (!progress->fitsFree(static_cast<int64_t>(cacheBytes))) {
+      progress->refund(static_cast<int64_t>(cacheBytes));
+      return passedOver(path + " holds " + std::to_string(cacheBytes / 1048576) +
+                        " MB, more than the memory free now: the samples are read from their files");
+    }
+  }
 
   uint64_t count = 0;
   if (!getPod(is, count) || count > 4000000ull) return false;
@@ -2642,6 +2688,9 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     // Nor can one sample hold more than the whole file: a damaged length is
     // refused before it is allocated.
     if (!sizeError && bytes > static_cast<uint64_t>(cacheBytes)) return false;
+    // The system's figure, asked as the cache comes in: the rest of the
+    // computer may take memory meanwhile.
+    if (progress != nullptr && !progress->watch(static_cast<int64_t>(bytes))) return false;
 
     if (coded != nullptr) {
       coded->data.resize(static_cast<size_t>(bytes));

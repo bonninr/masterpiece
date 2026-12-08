@@ -136,7 +136,9 @@ public:
 
   // The share of voices a setup must add over the player's own to count as
   // better: below it is the noise of one run against another.
-  static constexpr int kGainPercent = 3;
+  // 5%: a setup that gains less keeps the player's, which holds up better
+  // under the load of real playing than a marginal winner.
+  static constexpr int kGainPercent = 5;
   // The next chord size after `keys`.
   static int nextChord(int keys, int top);
 

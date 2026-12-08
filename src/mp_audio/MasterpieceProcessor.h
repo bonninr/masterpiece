@@ -463,6 +463,15 @@ public:
     const auto slot = (static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6);
     return (keysDown_[slot].load(std::memory_order_relaxed) >> (note & 63)) & 1u;
   }
+  // Whether the key went down since the last call, even if it is up again: a
+  // note shorter than the console's look still lights its key. Clears the mark.
+  bool keyStruckOnKeyboard(Id keyboard, int note) {
+    if (note < 0 || note > 127) return false;
+    const auto slot = (static_cast<size_t>(keyboard) & 63u) * 2u + static_cast<size_t>(note >> 6);
+    const uint64_t bit = uint64_t{1} << (note & 63);
+    if ((keysStruck_[slot].load(std::memory_order_relaxed) & bit) == 0) return false;
+    return (keysStruck_[slot].fetch_and(~bit, std::memory_order_relaxed) & bit) != 0;
+  }
   // Whether a key held elsewhere reaches this key through a coupler. Worked out
   // while the keys are shown, so it follows a coupler drawn under held keys, a
   // little behind them. Any thread.
@@ -761,6 +770,8 @@ public:
   // working beside them. Both answer the same setter: hold it, press a piston,
   // and the piston stores what is drawn.
   const PlayerCombinations& playerCombinations() const { return player_; }
+  // The ready-made registrations, PP to Tutti, from the stop names.
+  std::vector<PlayerCombinations::Suggestion> readyMadeSuggestions() const;
   // The piston or sequencer step the player chose last, whatever has been
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
@@ -906,6 +917,10 @@ public:
   void beginLearn(MidiTargetKind kind, Id targetId, bool latching = true);
   void beginLearnAs(MidiTargetKind kind, Id targetId, MidiTrigger trigger);
   void cancelLearn();
+  // Map learns that took a message (#1508), counted on the message thread,
+  // and the last one's binding: the editor shows each as it lands.
+  uint32_t learnedCount() const { return learnedCount_; }
+  const MidiBinding& lastLearned() const { return lastLearned_; }
 
   // Which of the player's keyboards is meant, found by playing it: the next
   // key pressed on a console (not on screen) is taken, not played, and its
@@ -3142,7 +3157,6 @@ private:
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
-  std::vector<PlayerCombinations::Suggestion> readyMadeSuggestions() const;
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.
   std::vector<PlayerCombinations::Change> playerScratch_;
@@ -4045,6 +4059,8 @@ private:
   std::atomic<bool> takePending_{false};
   MidiCapture takenFor_ = MidiCapture::None;
   MidiSource takenSource_;
+  uint32_t learnedCount_ = 0;
+  MidiBinding lastLearned_;
   // The capture the MIDI handling acts on: none while a taken learn waits to
   // be written. One atomic load while nothing waits.
   MidiCapture liveCapture() const {
@@ -4318,6 +4334,7 @@ private:
   // read by the drawn manuals, so a key lights on the manual it reached
   // whatever device or channel brought it (#240).
   std::array<std::atomic<uint64_t>, 64 * 2> keysDown_{};
+  std::array<std::atomic<uint64_t>, 64 * 2> keysStruck_{};  // down since the console looked
   std::array<std::atomic<uint64_t>, 64 * 2> keysCoupled_{};
   // The keyboard played for each division, for showing what a coupler reaches.
   std::vector<std::pair<int, Id>> keyboardOfDivision_;

@@ -24215,6 +24215,18 @@ public:
       set(quiet);
       MP_CHECK(proc.loadOrgan(c, 0, true).ok, "the third organ again");
       MP_CHECK(std::abs(gain() - 0.5f) < 1e-3f, "at its own volume");
+      // Settings saved for every organ carry no volume (#1526), and a gain
+      // line an older version left in that file is not applied.
+      set(1.0f);
+      MP_CHECK(proc.saveGlobalDefaults(), "the settings saved as everyone's default");
+      const auto global = data.getChildFile("settings.mpglobal");
+      MP_CHECK(global.existsAsFile() && !global.loadFileAsString().contains("\ngain "),
+               "the default settings hold no master volume");
+      global.replaceWithText(global.loadFileAsString() + "gain 1.0000\n");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/recorder-keyboards.Organ_Hauptwerk_xml"), 0, true).ok,
+               "a fourth new organ, after the defaults were saved");
+      MP_CHECK(std::abs(gain() - quiet) < 1e-4f, "still at -40 dB, the volume in force");
     }
     mp::setDataFolder(before);
     data.deleteRecursively();

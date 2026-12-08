@@ -1,10 +1,12 @@
 #include "Ui.h"
+#include "CalloutGrip.h"
 
 #include <algorithm>
 #include <map>
 #include <utility>
 #include "Settings.h"
 #include "OrganSettings.h"
+#include "MidiEventDialog.h"
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_audio/SystemMemory.h"
 
@@ -12,6 +14,8 @@
 #include "OpenWindow.h"
 #include "InstallWindow.h"
 #include "Mobile.h"
+#include "PerformanceCheckWindow.h"
+#include "Announce.h"
 
 #include <future>
 
@@ -308,10 +312,8 @@ void StopJamb::refresh() {
     e.button->setToggleState(on, juce::dontSendNotification);
     // A stop changed by a piston, a combination or MIDI: the screen reader
     // is told, so a player who cannot see the console knows what moved.
-    // The announcement is a no-op while no screen reader is listening.
-    juce::AccessibilityHandler::postAnnouncement(
-        (on ? TRANS("%1 drawn") : TRANS("%1 not drawn")).replace("%1", e.button->accessibleName()),
-        juce::AccessibilityHandler::AnnouncementPriority::medium);
+    // Nothing is said while no screen reader runs (Announce.h).
+    announce((on ? TRANS("%1 drawn") : TRANS("%1 not drawn")).replace("%1", e.button->accessibleName()));
   }
 }
 
@@ -748,6 +750,18 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
     : proc_(p), devices_(devices), selector_(devices, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, false, false, true, false) {
   addAndMakeVisible(selector_);
   addAndMakeVisible(latency_);
+  // One button for the whole setup: engine settings, driver and buffer.
+  autoSetup_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
+                              "audio driver and the smallest buffer that plays with no stutter. Close web "
+                              "browsers and other heavy programs first."));
+  autoSetup_.onClick = [this] {
+    if (autoWindow_ == nullptr) autoWindow_ = std::make_unique<BenchCheckWindow>(proc_);
+    auto* w = static_cast<BenchCheckWindow*>(autoWindow_.get());
+    showFloating(*w, true, juce::Process::isForegroundProcess());
+    if (!w->running()) w->start();
+  };
+  addChildComponent(autoSetup_);
+  autoSetup_.setVisible(automaticSetupOffered());
   latency_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   latency_.setTooltip(TRANS("The buffer size sets the delay between a key and its sound. How many "
                             "pipes can sound is the polyphony, in Organ settings, Loading."));
@@ -1027,7 +1041,7 @@ void AudioSettingsPanel::apply() {
 }
 
 int AudioSettingsPanel::contentHeight() const {
-  return selector_.getHeight() + 28 + 40 + 34 + kCompressorHeight + 10 + 96 + 12;
+  return selector_.getHeight() + 32 + 40 + 34 + kCompressorHeight + 10 + 96 + 12;
 }
 
 void AudioSettingsPanel::updateLimiterControls() {
@@ -1045,7 +1059,11 @@ void AudioSettingsPanel::resized() {
   // type; the rest of the tab follows straight under it.
   selector_.setBounds(r);
   r.removeFromTop(selector_.getHeight());
-  latency_.setBounds(r.removeFromTop(28).reduced(12, 2));
+  {
+    auto row = r.removeFromTop(32).reduced(12, 2);
+    autoSetup_.setBounds(row.removeFromRight(160));
+    latency_.setBounds(row);
+  }
   auto keep = r.removeFromTop(40).reduced(12, 6);
   keepAwake_.setBounds(keep.removeFromLeft(240));
   level_.setBounds(keep);
@@ -1420,6 +1438,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     }
   };
   addAndMakeVisible(top_);
+  addChildComponent(learnToast_);
+  shownLearned_ = proc_.learnedCount();
   // A thin line along the bottom, the whole width of the window, instead of
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
@@ -1592,7 +1612,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // horizontal bar only ever appeared as a stub.
   consoleView_.setScrollBarsShown(false, false);
   jambView_.setScrollBarsShown(true, false);
-  jambView_.setScrollBarThickness(10);
+  jambView_.setScrollBarThickness(CalloutGrip::kScrollBar);
   for (auto* bar : {&jambView_.getVerticalScrollBar(),
                     &jambView_.getHorizontalScrollBar()}) {
     bar->setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff4c5464));
@@ -2369,7 +2389,7 @@ void MasterpieceEditor::runFirstPerfCheck() {
   // organ, measured on an engine of its own while this organ waits.
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   juce::Timer::callAfterDelay(2000, [self] {
-    if (self == nullptr || self->loading_ || kMobile) return;
+    if (self == nullptr || self->loading_ || !automaticSetupOffered()) return;
     if (self->benchWindow_ == nullptr) {
       self->benchWindow_ = std::make_unique<BenchCheckWindow>(self->proc_);
       const auto b = self->getScreenBounds();
@@ -2720,6 +2740,13 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
               "for, and Masterpiece cannot play them. The console loads, but the organ "
               "makes no sound.")
             .replace("%1", juce::String(result.samples.encrypted)));
+  } else if (!graphicsOnly && result.samples.otherCompressed > 0) {
+    juce::AlertWindow::showMessageBoxAsync(
+        juce::MessageBoxIconType::WarningIcon, TRANS("This organ's samples are in another program's format"),
+        TRANS("%1 of its samples are stored in the compressed format of the program the set was made for, "
+              "which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as "
+              "uncompressed WAV files play in Masterpiece.")
+            .replace("%1", juce::String(result.samples.otherCompressed)));
   } else if (!graphicsOnly && result.samples.failed > 0) {
     // The organ plays, with holes in it. Without this the only sign was a
     // line in the log and pipes that stay silent for no visible reason.
@@ -3856,6 +3883,17 @@ void MasterpieceEditor::timerCallback() {
   if (manual_.getSelectedId() > 0) {
     const int channel = proc_.channelForKeyboard(static_cast<Id>(manual_.getSelectedId()));
     if (channel != keyboard_.getMidiChannel()) keyboard_.setMidiChannel(channel);
+  }
+
+  // A MIDI learn that took (#1508): what was learned and the message that
+  // came, brief, over the console and on the status line.
+  if (proc_.learnedCount() != shownLearned_) {
+    shownLearned_ = proc_.learnedCount();
+    const auto& b = proc_.lastLearned();
+    const juce::String text = MidiEventDialog::targetName(proc_, b.targetKind, b.targetId) +
+                              juce::String::fromUTF8(" \xe2\x86\x90 ") + MidiEventDialog::describeIncoming(b);
+    learnToast_.show(text, getLocalBounds());
+    top_.setStatus(TRANS("Learned: %1").replace("%1", text));
   }
 
   // A voicing step pressed on the console, for the rank chosen on the

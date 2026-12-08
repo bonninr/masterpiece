@@ -1574,6 +1574,14 @@ juce::String MidiEventDialog::describeBinding(const MidiBinding& b) {
   return what;
 }
 
+juce::String MidiEventDialog::describeIncoming(const MidiBinding& b) {
+  if (b.source.kind != MidiSourceKind::Note || b.source.number < 0 || b.source.number > 127)
+    return describeBinding(b);
+  juce::String what = TRANS("Note %1").replace("%1", noteName(b.source.number));
+  if (b.source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b.source.channel));
+  return what;
+}
+
 juce::StringArray MidiEventDialog::sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id) {
   juce::StringArray out;
   for (const MidiSend& s : map.sendsFor(kind, id)) {
