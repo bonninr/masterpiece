@@ -9,6 +9,7 @@
 
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/PerformanceCheckWindow.h"
 
 #include <cmath>
 
@@ -167,6 +168,41 @@ public:
   }
 };
 static SetBehindUnisonOffTest g_setBehindUnisonOff;
+
+// The performance check draws the calls a Tutti draws (#1533): with both
+// calls in, every stop it draws is silent and the check measures nothing.
+class PerfCheckCallsTest final : public mp::test::Test {
+public:
+  PerfCheckCallsTest() : Test("functional.diagnostics.performance-check-calls", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-perf-check-calls");
+    const juce::File odf = writeCaen(root);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      proc.setSwitchEngaged(1379, false);
+      proc.setSwitchEngaged(1368, false);
+      mp::ui::ProcessorPerfRig rig(proc);
+      mp::PerformanceCheck::Timing t;
+      t.settleMs = 50;
+      t.strikeMs = 30;
+      t.levelMs = 100;
+      mp::PerformanceCheck check(rig, t);
+      check.start(0, {mp::PerformanceCheck::Option::Faster});
+      MP_CHECK(proc.switchEngaged(1379), "Cp: G.O. drawn for the check, as the Tutti draws it");
+      MP_CHECK(proc.stopEngaged(2) && proc.stopEngaged(14), "the Montre and the Trompette speak");
+      check.cancel();
+      MP_CHECK(!proc.switchEngaged(1379) && !proc.switchEngaged(1368), "both calls in again after the check");
+      proc.settingsFileFor(odf).deleteFile();
+      proc.combinationFileFor(odf).deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static PerfCheckCallsTest g_perfCheckCalls;
 
 }  // namespace
 

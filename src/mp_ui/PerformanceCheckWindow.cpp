@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <set>
 #include <thread>
 
 #include "../mp_core/TestSound.h"
@@ -77,6 +78,27 @@ PerfSetup ProcessorPerfRig::save() {
       for (const auto& el : section.elements)
         if (el.coupler && el.kind == PanelElement::Kind::Switch)
           switches_.emplace_back(el.id, proc_.switchEngaged(el.id));
+  }
+  // Every switch the organ's Tutti draws as well (#1533): an intermanual
+  // coupler can be the pedal's only way to a division, and a ventil the wind
+  // of a division's reeds. Unison offs, bass and melody couplers and
+  // tremulants stay as the player left them.
+  {
+    const auto& elements = proc_.playerCombinations().elements();
+    std::set<Id> leave, seen;
+    for (const auto& e : elements)
+      if (e.kind == PlayerCombinations::ElementKind::Switch && (e.unisonOff || e.bassOrMelody)) leave.insert(e.id);
+    switches_.erase(std::remove_if(switches_.begin(), switches_.end(),
+                                   [&](const auto& s) { return leave.count(s.first) != 0; }),
+                    switches_.end());
+    for (const auto& s : switches_) seen.insert(s.first);
+    const auto suggestions = proc_.readyMadeSuggestions();
+    if (!suggestions.empty() && suggestions.back().name == "Tutti") {
+      const auto& drawn = suggestions.back().drawn;
+      for (size_t i = 0; i < elements.size() && i < drawn.size(); ++i)
+        if (elements[i].kind == PlayerCombinations::ElementKind::Switch && drawn[i] && seen.insert(elements[i].id).second)
+          switches_.emplace_back(elements[i].id, proc_.switchEngaged(elements[i].id));
+    }
   }
   // The chord's keys: every manual a player reaches, from the middle out,
   // taken a key of each manual in turn.

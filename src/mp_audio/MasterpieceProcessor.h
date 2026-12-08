@@ -761,6 +761,8 @@ public:
   // working beside them. Both answer the same setter: hold it, press a piston,
   // and the piston stores what is drawn.
   const PlayerCombinations& playerCombinations() const { return player_; }
+  // The ready-made registrations, PP to Tutti, from the stop names.
+  std::vector<PlayerCombinations::Suggestion> readyMadeSuggestions() const;
   // The piston or sequencer step the player chose last, whatever has been
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
@@ -3142,7 +3144,6 @@ private:
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
-  std::vector<PlayerCombinations::Suggestion> readyMadeSuggestions() const;
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.
   std::vector<PlayerCombinations::Change> playerScratch_;
