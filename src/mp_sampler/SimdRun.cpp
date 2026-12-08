@@ -558,14 +558,41 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
   float* const o1 = out[1] + start;
   double p = cursor;
   int j = 0;
+  // One step for the run on the exact grid (SimdRun.h): frame l of a group
+  // is at p + l * ratio, the number the chain of additions reaches.
+  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  // At the recorded pitch from a whole frame the fraction is zero and the
+  // interpolation of four taps is the second of them: four frames read and
+  // added at their level, the same values to the bit.
+  if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
+    const int64_t k = static_cast<int64_t>(cursor) - base;
+    for (; j + 4 <= frames; j += 4) {
+      __m128 row[2];
+      tapsSse(data, Channels, k + j + 1, row);  // frames k+j .. k+j+3
+      const __m128 level = pf.envs != nullptr ? _mm_loadu_ps(pf.envs + j) : envv;
+      _mm_storeu_ps(o0 + j, _mm_add_ps(_mm_loadu_ps(o0 + j), _mm_mul_ps(row[0], level)));
+      _mm_storeu_ps(o1 + j, _mm_add_ps(_mm_loadu_ps(o1 + j), _mm_mul_ps(row[Channels - 1], level)));
+    }
+    p = cursor + static_cast<double>(j);
+    return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, base);
+  }
   for (; j + 4 <= frames; j += 4) {
     __m128 rows[4][2];
     alignas(16) float frac[4];
     int64_t ks[4];
-    for (int l = 0; l < 4; ++l) {
-      ks[l] = static_cast<int64_t>(p);
-      frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
-      p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    if (exact) {
+      for (int l = 0; l < 4; ++l) {
+        const double q = p + static_cast<double>(l) * ratio;
+        ks[l] = static_cast<int64_t>(q);
+        frac[l] = static_cast<float>(q - static_cast<double>(ks[l]));
+      }
+      p += 4.0 * ratio;
+    } else {
+      for (int l = 0; l < 4; ++l) {
+        ks[l] = static_cast<int64_t>(p);
+        frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
+        p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      }
     }
     const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
     if (slide) {
@@ -737,15 +764,56 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
   const float32x4_t envv = vdupq_n_f32(env);
   double p = cursor;
   int j = 0;
+  // One step for the run on the exact grid (SimdRun.h): frame l of a group
+  // is at p + l * ratio, the number the chain of additions reaches.
+  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  // At the recorded pitch from a whole frame the fraction is zero and the
+  // interpolation of four taps is the second of them: four frames read and
+  // added at their level, the same values to the bit.
+  if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
+    const int64_t k = static_cast<int64_t>(cursor) - base;
+    const int sources = channels == 1 ? 1 : numChannels;
+    for (; j + 4 <= frames; j += 4) {
+      float32x4_t row[2];
+      taps(data, channels, k + j + 1, row);  // frames k+j .. k+j+3
+      const float32x4_t level = pf.envs != nullptr ? vld1q_f32(pf.envs + j) : envv;
+      for (int s = 0; s < sources; ++s) {
+        const int c = s < channels ? s : channels - 1;
+        const float32x4_t y = vmulq_f32(row[c], level);
+        const int from = channels == 1 ? 0 : s;
+        const int to = channels == 1 ? numChannels : s + 1;
+        for (int ch = from; ch < to; ++ch) {
+          float* o = out[ch] + start + j;
+          vst1q_f32(o, vaddq_f32(vld1q_f32(o), y));
+        }
+      }
+    }
+    p = cursor + static_cast<double>(j);
+    return runScalar(data, channels, p, ratio, env, out, numChannels, start + j, frames - j, pf,
+                     j, base);
+  }
   for (; j + 4 <= frames; j += 4) {
     float32x4_t rows[4][2];
     float frac[4];
-    for (int l = 0; l < 4; ++l) {
-      const auto k = static_cast<int64_t>(p);
-      frac[l] = static_cast<float>(p - static_cast<double>(k));
-      taps(data, channels, k - base, rows[l]);
-      p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    int64_t ks[4];
+    if (exact) {
+      for (int l = 0; l < 4; ++l) {
+        const double q = p + static_cast<double>(l) * ratio;
+        ks[l] = static_cast<int64_t>(q);
+        frac[l] = static_cast<float>(q - static_cast<double>(ks[l]));
+      }
+      p += 4.0 * ratio;
+    } else {
+      for (int l = 0; l < 4; ++l) {
+        ks[l] = static_cast<int64_t>(p);
+        frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
+        p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      }
     }
+    for (int l = 0; l < 4; ++l) taps(data, channels, ks[l] - base, rows[l]);
+    // Four consecutive frames: the taps read for each are already the four
+    // rows the interpolation takes, with nothing to turn round.
+    const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
     const float32x4_t t = vld1q_f32(frac);
     const float32x4_t level = pf.envs != nullptr ? vld1q_f32(pf.envs + j) : envv;
     const int sources = channels == 1 ? 1 : numChannels;
@@ -754,10 +822,10 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
       // Frames across, taps down.
       const float32x4x2_t t01 = vtrnq_f32(rows[0][c], rows[1][c]);
       const float32x4x2_t t23 = vtrnq_f32(rows[2][c], rows[3][c]);
-      const float32x4_t xm1 = vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
-      const float32x4_t x0 = vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
-      const float32x4_t x1 = vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
-      const float32x4_t x2 = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
+      const float32x4_t xm1 = slide ? rows[0][c] : vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
+      const float32x4_t x0 = slide ? rows[1][c] : vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
+      const float32x4_t x1 = slide ? rows[2][c] : vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
+      const float32x4_t x2 = slide ? rows[3][c] : vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
       const float32x4_t y = vmulq_f32(hermite4(xm1, x0, x1, x2, t), level);
       const int from = channels == 1 ? 0 : s;
       const int to = channels == 1 ? numChannels : s + 1;
