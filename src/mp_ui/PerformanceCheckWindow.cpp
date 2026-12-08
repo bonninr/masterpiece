@@ -142,6 +142,8 @@ PerfSetup ProcessorPerfRig::save() {
 
 void ProcessorPerfRig::fullOrgan() {
   if (autoVoices_) proc_.setAutoVoiceLimit(false);
+  // The computer's limit is what is measured, not the player's.
+  proc_.liftPolyphonyForCheck(true);
   for (const auto& [id, on] : stops_)
     if (!on) proc_.setStopEngaged(id, true);
   for (const auto& [id, on] : switches_)
@@ -175,6 +177,7 @@ void ProcessorPerfRig::restore() {
   hold(0);
   if (!saved_) return;
   apply(setup_);
+  proc_.liftPolyphonyForCheck(false);
   proc_.setEngineSwitch(engine_);
   if (proc_.autoVoiceLimit() != autoVoices_) proc_.setAutoVoiceLimit(autoVoices_);
   const juce::ScopedLock lock(proc_.getCallbackLock());
@@ -220,6 +223,15 @@ void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s) {
     // The bypass is the organ's setting, kept with it.
     p.saveSettings();
   }
+}
+
+int applyPerfVoices(MasterpieceProcessor& p, const PerformanceCheck::Run& best) {
+  if (best.voices <= 0) return 0;
+  const int now = p.voicePool();
+  const int voices = best.late ? best.voices : std::max(now, best.voices);
+  if (voices == now) return 0;
+  p.setPolyphonyLimit(voices);
+  return voices;
 }
 
 namespace {
@@ -328,8 +340,11 @@ PerformanceCheckPanel::PerformanceCheckPanel(MasterpieceProcessor& p) : proc_(p)
     if (check_ == nullptr || check_->running()) return;
     if (const auto* best = check_->best()) {
       applyPerfSetup(proc_, best->setup);
-      status_.setText(TRANS("Applied: %1").replace("%1", juce::String(describeSetup(best->setup))),
-                      juce::dontSendNotification);
+      juce::String applied = juce::String(describeSetup(best->setup));
+      if (const int voices = applyPerfVoices(proc_, *best); voices > 0)
+        applied << ", " << TRANS("polyphony %1").replace("%1", juce::String(voices));
+      status_.setText(TRANS("Applied: %1").replace("%1", applied), juce::dontSendNotification);
+      apply_.setEnabled(false);
     }
   };
   addAndMakeVisible(apply_);
@@ -405,7 +420,10 @@ void PerformanceCheckPanel::showResult() {
   if (check_ == nullptr) return;
   table_.setText(perfCheckReport(proc_, *check_), false);
   const auto* best = check_->best();
-  const bool other = best != nullptr && best->setup != check_->playerSetup();
+  // Other settings, or another polyphony limit, to apply.
+  const bool other = best != nullptr && (best->setup != check_->playerSetup() ||
+                                         (best->late ? best->voices : std::max(proc_.voicePool(), best->voices)) !=
+                                             proc_.voicePool());
   apply_.setEnabled(other && !check_->cancelled());
   copy_.setEnabled(!check_->runs().empty());
   if (best != nullptr && !check_->cancelled())
@@ -894,6 +912,7 @@ void BenchCheck::start() {
   previous_ = {player_.fasterEngine(), player_.realtimeThreads(), player_.everyProcessor(),
                player_.engineSwitch().simpleWavOnly, player_.quickSleep(), player_.renderSharing(),
                player_.prefetchVoices()};
+  previousPolyphony_ = player_.polyphonyLimit();
   if (g_devices != nullptr) {
     previousType_ = g_devices->getCurrentAudioDeviceType();
     previousAudio_ = g_devices->getAudioDeviceSetup();
@@ -1055,6 +1074,7 @@ void BenchCheck::startAudio() {
 void BenchCheck::restorePrevious() {
   if (running() || !changed_) return;
   applyPerfSetup(player_, previous_);
+  player_.setPolyphonyLimit(previousPolyphony_);
   if (g_devices != nullptr && previousType_.isNotEmpty()) {
     if (g_devices->getCurrentAudioDeviceType() != previousType_)
       g_devices->setCurrentAudioDeviceType(previousType_, true);
@@ -1084,10 +1104,13 @@ void BenchCheck::finish() {
   juce::String status = TRANS("Performance check stopped.");
   if (check_ != nullptr) {
     const auto* best = check_->best();
-    if (best != nullptr && best->setup != check_->playerSetup()) {
+    const int voices = best != nullptr ? applyPerfVoices(player_, *best) : 0;
+    if (best != nullptr && (best->setup != check_->playerSetup() || voices > 0)) {
       applyPerfSetup(player_, best->setup);
       changed_ = true;
-      status = TRANS("Applied: %1").replace("%1", juce::String(describeSetup(best->setup)));
+      juce::String applied = juce::String(describeSetup(best->setup));
+      if (voices > 0) applied << ", " << TRANS("polyphony %1").replace("%1", juce::String(voices));
+      status = TRANS("Applied: %1").replace("%1", applied);
     } else if (best != nullptr) {
       status = TRANS("Done. Your settings are the best measured.");
     }
