@@ -4393,6 +4393,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
+  if (tuneAtLoad_.load()) text << "tuneatload 1\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
   if (leaveBassAndMelody_) text << "pistonsleavebass 1\n";
@@ -4725,6 +4726,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       archiveDays_ = juce::jmax(1, val.getIntValue());
     } else if (key == "cachewhileplaying") {
       cacheWhilePlaying_.store(val.getIntValue() != 0);
+    } else if (key == "tuneatload") {
+      tuneAtLoad_.store(val.getIntValue() != 0);
     } else if (key == "samplecache" || key == "cache") {
       // "cache" is the line "Save as global defaults" wrote before the
       // choice was the program's; "samplecache" is written after the
@@ -6258,6 +6261,77 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
                                detuneCentre(layer),
                                layer.pitchSensitivityHzPerUnit);
   return targetHz;
+}
+
+void MasterpieceProcessor::armBake() {
+  bakeOwners_.clear();
+  if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly) {
+    samples_.setBake(0.0, {}, {});
+    return;
+  }
+  // Ranks and pipes in the order of their ids, so the same organ gives the
+  // same owners and the same stamp on every load.
+  std::vector<Id> rankIds;
+  for (const auto& [id, rank] : model_.ranks)
+    if (!rank.isNoise) rankIds.push_back(id);
+  std::sort(rankIds.begin(), rankIds.end());
+  const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
+  uint64_t hash = 1469598103934665603ull;
+  const auto mix = [&hash](double v) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    hash = (hash ^ bits) * 1099511628211ull;
+  };
+  for (Id rankId : rankIds)
+    for (const auto& pipe : model_.ranks.at(rankId).pipes) {
+      // A pipe that plays a neighbour's samples leaves them to the neighbour.
+      if (pipe.borrowedFromPipeId != 0 || pipe.midiNote < 0) continue;
+      const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
+      const double pipeHz = base * std::pow(2.0, (pipe.midiNote - 69) / 12.0) * harm / 8.0;
+      for (const auto& layer : pipe.layers) {
+        const bool original =
+            graph_.engineSwitch.playAtOriginalOrganPitch && pipe.originalOrganPitchHz > 0.0;
+        const double target = pipeTargetHzFor(pipe, layer, original);
+        const auto own = [&](const SampleRef& ref) {
+          if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
+            mix(static_cast<double>(ref.sampleId));
+            mix(target);
+          }
+        };
+        for (const auto& a : layer.attacks) own(a.sample);
+        for (const auto& rel : layer.releases) own(rel.sample);
+      }
+    }
+  samples_.setBake(sampleRate_ > 0.0 ? sampleRate_ : 0.0,
+                   [this](Id id, double note) { return bakeRatioFor(id, note); },
+                   juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
+}
+
+double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) const {
+  const auto it = bakeOwners_.find(sampleId);
+  if (it == bakeOwners_.end()) return 1.0;
+  const BakeOwner& o = it->second;
+  // The pitch the file holds, as resolveSamplePitches will decide it once
+  // the samples are in: the shared answer first, and the pipe's own look
+  // where that one took the declaration for a placeholder.
+  SamplePitchInputs in;
+  in.methodCode = o.ref->pitchMethodCode;
+  in.exactHz = o.ref->pitchHz;
+  in.normalMidiNote = o.ref->midiNote;
+  in.rankBasePitch64ftHarmonicNum = o.ref->rankBasePitch64ftHarmonicNum;
+  in.fileName = o.ref->fileName;
+  in.fileMidiNote = fileMidiNote;
+  SamplePitchResult r = resolveSamplePitch(in, 440.0, model_.basePitchHz);
+  if (r.route == PitchRoute::NoisePlaceholder) {
+    in.pipeNominalHz = o.pipeHz;
+    r = resolveSamplePitch(in, 440.0, model_.basePitchHz);
+    if (r.route == PitchRoute::NoisePlaceholder) return 1.0;
+  }
+  if (!(r.hz > 0.0)) return 1.0;
+  const bool original =
+      graph_.engineSwitch.playAtOriginalOrganPitch && o.pipe->originalOrganPitchHz > 0.0;
+  const double target = pipeTargetHzFor(*o.pipe, *o.layer, original);
+  return target > 0.0 ? playbackRatio(target, r.hz) : 1.0;
 }
 
 const Pipe* MasterpieceProcessor::borrowedNeighbour(const Pipe& pipe) const {
@@ -12440,6 +12514,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // Again, now that this organ's own loading choices are in force: whether
     // it streams and holds samples compressed decides what its pool takes.
     armLoadBudget(graphicsOnly);
+    armBake();
     result.samples = samples_.loadAll(model_, opts.organRootDir, head,
                                       LoopSelection::Longest, &loadProgress_,
                                       onlyRanks.empty() && !readsNothing ? nullptr : &onlyRanks);
@@ -12448,6 +12523,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // asked what pitch it holds. This has to happen after loading because one
     // of the routes the format offers is "it is in the file".
     resolveSamplePitches();
+    if (samples_.bakes())
+      juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(samples_.bakedCount())) +
+                               " samples retuned at load, played with no interpolation at their pitch");
     loadTremulantShapes(opts.organRootDir);
   }
 

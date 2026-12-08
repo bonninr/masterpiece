@@ -822,7 +822,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.cursor = 0.0;
   // The file may have been recorded at a different rate than we are running at;
   // fold that into the same cursor step as the temperament ratio.
-  v.ratio = start.ratio * (buf->sampleRate / sampleRate_);
+  v.ratio = start.ratio / buf->bakedRatio * (buf->sampleRate / sampleRate_);
   if (!(v.ratio > 0.0)) v.ratio = 1.0;
   v.gain = start.gain;
   v.releaseGain = 1.0f;
@@ -1269,6 +1269,9 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
       if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
       if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
         scale *= relBuf->sampleRate / oldBuf->sampleRate;
+      // And by what each was retuned by at load: the attack's ratio has its
+      // own divided out, the release's takes its place.
+      if (oldBuf != nullptr) scale *= oldBuf->bakedRatio / relBuf->bakedRatio;
       if (scale > 0.0 && std::isfinite(scale)) {
         v.ratio *= scale;
         v.xfadeRatioScale = 1.0 / scale;
@@ -1305,7 +1308,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
           // A coded sample is decoded on the thread that renders the voice:
           // the start is found there, before its first frame.
           v.alignPending = true;
-          v.alignPeriod = relBuf->sampleRate / hz;
+          v.alignPeriod = relBuf->sampleRate / (hz * relBuf->bakedRatio);
         } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
           const ReleaseAlignment al =
               alignTable_.load(std::memory_order_relaxed)
@@ -1314,7 +1317,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
                         oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
                         [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
                   : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
-                                 *relBuf, v.cursor, relBuf->sampleRate / hz);
+                                 *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
           if (al.aligned) v.cursor += al.offset;
           if (logging) {
             ev.aligned = al.aligned;
@@ -1699,7 +1702,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
   // On the grid the runs make their positions on at once (SimdRun.h), and
   // the voice's position with it: a tremulant's steps leave it off.
-  const double windRatio = simd::onGrid(v.ratio * wind.pitchRatio);
+  // A step within a twentieth of a cent of the recorded pitch is the
+  // recorded pitch: the voice plays its frames as they are stored.
+  double wanted = v.ratio * wind.pitchRatio;
+  if (std::fabs(wanted - 1.0) < kUnitySnap) wanted = 1.0;
+  const double windRatio = simd::onGrid(wanted);
   v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed
   // swing in -1..1; this pipe's depths turn that into a gain and a pitch.

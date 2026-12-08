@@ -205,6 +205,26 @@ public:
   // it once. It is a real conversion, so it is also a real decision: nothing
   // above the target's Nyquist survives it.
   void setLoadSampleRate(double hz) { loadRate_ = hz > 0.0 ? hz : 0.0; }
+  // Samples retuned at load (BakeResampler.h): each sample held whole is
+  // resampled to the pitch it will play at and to the device's rate, and a
+  // voice then plays its frames with no interpolation. `ratio` gives the
+  // pitch ratio for a sample, from its id and the note its file declares
+  // (negative for none), and 1 for a sample to leave as recorded; it is
+  // called on the loading threads. `stamp` names everything the ratios
+  // depend on, for the sample cache. An empty `ratio` turns it off.
+  void setBake(double deviceRate, std::function<double(Id, double)> ratio, std::string stamp) {
+    bakeRate_ = ratio ? deviceRate : 0.0;
+    bakeRatio_ = std::move(ratio);
+    bakeStamp_ = bakeRatio_ ? std::move(stamp) : std::string();
+  }
+  bool bakes() const { return static_cast<bool>(bakeRatio_); }
+  // How many samples the last load retuned.
+  size_t bakedCount() const;
+  // What readInto takes for one sample.
+  struct Bake {
+    double rate = 0.0;                     // the device's, 0 to keep the file's
+    std::function<double(double)> ratio;   // from the file's note
+  };
   double loadSampleRate() const { return loadRate_; }
 
   void setStorage(SampleStorage s) { storage_ = s; }
@@ -535,7 +555,7 @@ private:
                        int64_t maxFrames, LoopSelection selection,
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
-                       int releaseMaxMs = 0);
+                       int releaseMaxMs = 0, const Bake* bake = nullptr);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -588,6 +608,16 @@ private:
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
+  double bakeRate_ = 0.0;
+  std::function<double(Id, double)> bakeRatio_;
+  // One sample's request, in `one`; null while nothing is retuned.
+  const Bake* bakeFor(Id id, Bake& one) const {
+    if (!bakeRatio_) return nullptr;
+    one.rate = bakeRate_;
+    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    return &one;
+  }
+  std::string bakeStamp_;
   bool streamReleases_ = false;
   bool licenceConfirmed_ = false;
   bool standIns_ = false;
