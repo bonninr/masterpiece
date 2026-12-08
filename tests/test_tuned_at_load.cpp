@@ -173,9 +173,9 @@ struct TunedOrgan {
       juce::StringPairArray meta;
       meta.set("NumSampleLoops", "1");
       meta.set("Loop0Start", "4000");
-      // A whole number of periods, so the loop is seamless in the file.
+      // A hundred periods, a whole number of frames: the loop is seamless in the file.
       const int period = static_cast<int>(std::lround(kRate / hz * 100.0));
-      meta.set("Loop0End", juce::String(4000 + period * 3));
+      meta.set("Loop0End", juce::String(4000 + period));
       std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), kRate, 1, 24, meta, 0));
       juce::AudioBuffer<float> tone(1, 48000);
       const double exact = kRate / (period / 100.0);
