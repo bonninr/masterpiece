@@ -170,12 +170,7 @@ MP_AVX2 inline __m256 gather8(const Pcm20* data, __m256i e) {
 // time, as the per-frame reader sums them, are the same numbers as
 // cursor + l * step: the eight of a group are then made at once, with no
 // chain of additions from one frame to the next.
-inline bool exactRun(double cursor, double ratio, int frames) {
-  constexpr double kGrid = 268435456.0;  // 2^28
-  const double c = cursor * kGrid, r = ratio * kGrid;
-  return ratio > 0.0 && cursor >= 0.0 && c == std::nearbyint(c) && r == std::nearbyint(r) &&
-         cursor + static_cast<double>(frames + 8) * ratio < 16777216.0;
-}
+inline bool exactRun(double cursor, double ratio, int frames) { return gridExact(cursor, ratio, frames); }
 
 // Eight consecutive frames from `p`, the left and the right as floats (a mono
 // sample gives the same in both). False for a format with no such load.

@@ -2314,11 +2314,24 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         float phase = tremPhase;
         double swing = tremRatio;
         int n = 0;
+        // No tremulant moving and the positions exact (SimdRun.h): frame m
+        // is at cursor + m * step, so the run's length is counted and the
+        // fade's ramp made with no chain from one frame to the next, and both
+        // runs take one step for the run. The same numbers as the loop below.
+        const bool steady = !tremMoving && simd::gridExact(v.cursor, windRatio, want);
+        if (steady) {
+          n = std::min(want, static_cast<int>((limit - v.cursor) / windRatio) + 1);
+          while (n > 0 && v.cursor + static_cast<double>(n - 1) * windRatio >= limit) --n;
+          while (n < want && v.cursor + static_cast<double>(n) * windRatio < limit) ++n;
+          for (int m = 0; m < n; ++m) left[m] = end - (v.cursor + static_cast<double>(m) * windRatio);
+          for (int m = 0; m < n; ++m) levels[m] = base;
+          p = v.cursor + static_cast<double>(n) * windRatio;
+        }
         // Every frame of the run reads short of the limit. The positions and
         // the tremulant's levels go a frame after another; the fade's ramp,
         // a division a frame, is worked out after them in a loop of its own,
         // which the compiler puts in vector registers.
-        for (; n < want && p < limit; ++n) {
+        for (; !steady && n < want && p < limit; ++n) {
           float e = base;
           if (tremMoving) {
             e *= 1.0f + ampDepth * phase;
@@ -2338,10 +2351,17 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
         if (n >= kMinSimdRun) {
           const double before = v.cursor - static_cast<double>(loopLen);
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+          if (steady) {
+            v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
                                              out, numChannels, i, n, fbase);
-          simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+            simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
                                   numChannels, i, n, earlierBase);
+          } else {
+            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+                                               out, numChannels, i, n, fbase);
+            simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+                                    numChannels, i, n, earlierBase);
+          }
           tremPhase = phase;
           tremRatio = swing;
           simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
