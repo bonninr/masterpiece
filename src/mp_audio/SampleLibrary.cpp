@@ -486,8 +486,12 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // streamed tail is read from the file as it plays, at the file's pitch.
   double bakePitch = 1.0;
   double bakeTo = targetRate;
-  if (bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)) {
-    bakePitch = bake->ratio(out.fileMidiNote);
+  // A ratio of zero or less keeps the sample exactly as recorded.
+  const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
+                           ? bake->ratio(out.fileMidiNote)
+                           : -1.0;
+  if (asked > 0.0) {
+    bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
     if (bakeTo <= 0.0 && bake->rate > 0.0) bakeTo = bake->rate;
     const bool rateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;

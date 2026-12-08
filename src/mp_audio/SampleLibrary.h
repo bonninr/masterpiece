@@ -209,7 +209,8 @@ public:
   // resampled to the pitch it will play at and to the device's rate, and a
   // voice then plays its frames with no interpolation. `ratio` gives the
   // pitch ratio for a sample, from its id and the note its file declares
-  // (negative for none), and 1 for a sample to leave as recorded; it is
+  // (negative for none), 1 for a sample that only takes the device's rate
+  // and zero or less for one to keep exactly as recorded; it is
   // called on the loading threads. `stamp` names everything the ratios
   // depend on, for the sample cache. An empty `ratio` turns it off.
   void setBake(double deviceRate, std::function<double(Id, double)> ratio, std::string stamp) {

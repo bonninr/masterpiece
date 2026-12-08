@@ -6319,8 +6319,10 @@ void MasterpieceProcessor::armBake() {
 }
 
 double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) const {
+  // No pipe to retune it for -- a noise, a sample whose layer counts the
+  // file's frames: kept exactly as recorded, its rate too.
   const auto it = bakeOwners_.find(sampleId);
-  if (it == bakeOwners_.end()) return 1.0;
+  if (it == bakeOwners_.end()) return -1.0;
   const BakeOwner& o = it->second;
   // The pitch the file holds, as resolveSamplePitches will decide it once
   // the samples are in: the shared answer first, and the pipe's own look
