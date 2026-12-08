@@ -8733,6 +8733,7 @@ LcdState MasterpieceProcessor::lcdState() const {
     s.crescendoStep = static_cast<int>(stages_.currentStep(cres));
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
+  s.combination = combinationText();
   return s;
 }
 
@@ -8750,8 +8751,8 @@ void MasterpieceProcessor::applyLcdSetup() {
   p.lineWidth = lcdSetup_.width;
   const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
                              LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
-                             LcdField::CrescendoStep, LcdField::CombinationSet};
-  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 8, item) - 1], ""});
+                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination};
+  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 9, item) - 1], ""});
   lcd_.addPanel(std::move(p));
 }
 
@@ -13960,6 +13961,19 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
   return juce::jlimit(0, 127, juce::roundToInt(127.0f * (1.0f + db / 40.0f)));
 }
 
+std::string MasterpieceProcessor::combinationText() const {
+  const int frame = player_.frame();
+  if (frame < 1) return "-";
+  if (simpleMode() || stepperLevels()) {
+    const int perLevel = std::max(1, levelStep());
+    return "Level " + std::to_string((frame - 1) / perLevel + 1) + ", gen. " +
+           std::to_string((frame - 1) % perLevel + 1);
+  }
+  char b[16];
+  std::snprintf(b, sizeof b, "Frame %03d", PlayerCombinations::shownNumber(frame));
+  return b;
+}
+
 std::string MasterpieceProcessor::consoleText(int which) const {
   switch (which) {
     case kTextOrganName: return model_.organName;
@@ -13973,6 +13987,9 @@ std::string MasterpieceProcessor::consoleText(int which) const {
       return t > 0 ? "+" + std::to_string(t) : std::to_string(t);
     }
     case kTextFrame: {
+      // Levels of generals show the level and the general (#1246), as the
+      // main window does; the sequencer its frame.
+      if ((simpleMode() || stepperLevels()) && player_.frame() >= 1) return combinationText();
       char b[8];
       std::snprintf(b, sizeof b, "%03d", player_.frame());
       return b;
