@@ -190,7 +190,7 @@ constexpr ProgramPropInfo kProgram[] = {
   {ProgramProp::PedalCombinationsCoupled, "pedalCombinationsCoupled", 0, 1, true, "The first manual's divisionals also recall the Pedal's of the same number"},
   {ProgramProp::AttackDb, "attackDb", -120, 120, true, "The attack's emphasis in tenths of a dB: each pipe begins this much louder, or softer, and comes to its own level over attackMs. 0 is off"},
   {ProgramProp::AttackMs, "attackMs", 5, 300, true, "How long the attack's emphasis lasts"},
-  {ProgramProp::PipeDrift, "pipeDrift", 0, 100, true, "Each pipe's slow pitch wander while it sounds in tenths of a cent - 0 off"},
+  {ProgramProp::PipeDrift, "pipeDrift", 0, 100, true, "Each pipe's slow pitch wander while it sounds, in tenths of a cent. 0 is off"},
 };
 constexpr int kProgramCount = 27;
 
