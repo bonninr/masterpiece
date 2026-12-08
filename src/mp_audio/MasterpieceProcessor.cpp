@@ -1556,8 +1556,12 @@ void MasterpieceProcessor::setBusReverbMix(int busId, float mix) {
 
 int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
   // One bus is the overwhelmingly common case and the default: skip the
-  // routing lookup entirely rather than pay for it on every voice start.
-  if (mixBusOrder_.size() <= 1) return 0;
+  // routing lookup entirely rather than pay for it on every voice start,
+  // unless a speaker group has no outputs and so silences its ranks.
+  if (mixBusOrder_.size() <= 1 &&
+      std::none_of(mixer_.groups.begin(), mixer_.groups.end(),
+                   [](const BusGroup& g) { return g.members.empty(); }))
+    return 0;
 
   const auto routed = mixer_.rankRoutings.find(rankId);
   const PerspectiveRoute primary =
@@ -1573,6 +1577,9 @@ int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
   if (std::holds_alternative<BusId>(primary.dest)) {
     dest = std::get<BusId>(primary.dest);
   } else if (const BusGroup* g = mixer_.group(std::get<int>(primary.dest))) {
+    // A group with no outputs ticked is the player's way to silence ranks
+    // without loading again (#1550).
+    if (g->members.empty()) return -1;
     if (g->algorithm == AllocationAlgorithm::StaticByRank) {
       const auto place = rankPlaceInGroup_.find(rankId);
       dest = allocateBus(*g, midiNote, place == rankPlaceInGroup_.end() ? 0 : place->second, g->algorithm,
@@ -6874,6 +6881,9 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
                                            int midiNote, int velocity,
                                            uint64_t noteId, bool once) {
   bool anyStarted = false;
+  // A rank sent to a speaker group with no outputs stays silent.
+  const int mixBus = mixBusForPipe(rankId, midiNote);
+  if (mixBus < 0) return false;
   for (const auto& layer : pipe.layers) {
     NoteStrike strike;
     strike.velocity = velocity;
@@ -6970,7 +6980,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       const auto eq = rankEqIndex_.find(rankId);
       vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
     }
-    vs.mixBus = mixBusForPipe(rankId, midiNote);
+    vs.mixBus = mixBus;
     vs.rankIndex = liveRankIndexOf(rankId);
     // The attack's emphasis, for a pipe's own speech only: a noise and a
     // release start as they were recorded.
