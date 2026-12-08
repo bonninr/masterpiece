@@ -184,7 +184,7 @@ struct TunedOrgan {
       w->writeFromAudioSampleBuffer(tone, 0, 48000);
       const juce::String id(101 + k), pipe(3000 + k), layer(4000 + k), attack(5000 + k);
       samples << "<Sample><SampleID>" << id << "</SampleID><InstallationPackageID>1</InstallationPackageID>"
-              << "<SampleFilename>" << file << "</SampleFilename><Pitch_SpecificationMethodCode>1</Pitch_SpecificationMethodCode>"
+              << "<SampleFilename>" << file << "</SampleFilename><Pitch_SpecificationMethodCode>4</Pitch_SpecificationMethodCode>"
               << "<Pitch_ExactSamplePitch>" << juce::String(exact, 6) << "</Pitch_ExactSamplePitch></Sample>";
       pipes << "<Pipe_SoundEngine01><PipeID>" << pipe << "</PipeID><RankID>201</RankID><NormalMIDINoteNumber>"
             << juce::String(60 + k) << "</NormalMIDINoteNumber></Pipe_SoundEngine01>";
