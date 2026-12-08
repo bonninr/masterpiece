@@ -5761,6 +5761,11 @@ bool MasterpieceProcessor::saveMidiMap() const {
       if (m == 0) continue;
       MidiBinding c = b;
       c.targetId = m;
+      // Its device by name: the console map numbers its devices in its own
+      // order (#1554).
+      if (c.source.deviceId != MidiDeviceMap::kAnyDevice)
+        c.source.deviceId = console.devices().idFor(midiMap_.devices().nameFor(b.source.deviceId),
+                                                    midiMap_.devices().identifierFor(b.source.deviceId));
       byManual[{b.targetKind, m}].push_back(c);
     }
     // What the console file held by manual for pistons this organ has none
