@@ -192,7 +192,7 @@ public:
       t.levelMs = 100;
       mp::PerformanceCheck check(rig, t);
       check.start(0, {mp::PerformanceCheck::Option::Faster});
-      MP_CHECK(proc.switchEngaged(1379) && proc.switchEngaged(1368), "both calls drawn for the check");
+      MP_CHECK(proc.switchEngaged(1379), "Cp: G.O. drawn for the check, as the Tutti draws it");
       MP_CHECK(proc.stopEngaged(2) && proc.stopEngaged(14), "the Montre and the Trompette speak");
       check.cancel();
       MP_CHECK(!proc.switchEngaged(1379) && !proc.switchEngaged(1368), "both calls in again after the check");
