@@ -6277,6 +6277,7 @@ void MasterpieceProcessor::armBake() {
   std::sort(rankIds.begin(), rankIds.end());
   const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
   uint64_t hash = 1469598103934665603ull;
+  std::unordered_set<Id> asRecorded;
   const auto mix = [&hash](double v) {
     uint64_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -6292,7 +6293,14 @@ void MasterpieceProcessor::armBake() {
         const bool original =
             graph_.engineSwitch.playAtOriginalOrganPitch && pipe.originalOrganPitchHz > 0.0;
         const double target = pipeTargetHzFor(pipe, layer, original);
+        // A layer that states its loop in frames of the file counts them in
+        // the file as recorded: its samples stay as they are.
+        const bool framesStated = layer.loopStartFrames >= 0 && layer.loopEndFrames > layer.loopStartFrames;
         const auto own = [&](const SampleRef& ref) {
+          if (framesStated) {
+            asRecorded.insert(ref.sampleId);
+            return;
+          }
           if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
             mix(static_cast<double>(ref.sampleId));
             mix(target);
@@ -6302,6 +6310,9 @@ void MasterpieceProcessor::armBake() {
         for (const auto& rel : layer.releases) own(rel.sample);
       }
     }
+  // Whichever pipe came first: one layer counting the file's frames keeps
+  // the sample as recorded for all.
+  for (Id id : asRecorded) bakeOwners_.erase(id);
   samples_.setBake(sampleRate_ > 0.0 ? sampleRate_ : 0.0,
                    [this](Id id, double note) { return bakeRatioFor(id, note); },
                    juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
