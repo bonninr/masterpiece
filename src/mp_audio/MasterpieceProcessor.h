@@ -737,12 +737,17 @@ public:
   // every note: heard from the next note, nothing done while it is 0. Wind
   // sway moves the pitch of each division slowly by up to this many cents,
   // as an organ's wind does: heard on the pipes started while it is on,
-  // nothing done while it is 0. 0 to 10 cents each.
+  // nothing done while it is 0. Pipe drift moves each pipe's own pitch
+  // slowly while it sounds, up to this many cents either way, every pipe on
+  // its own: heard on the notes started while it is on, nothing done while
+  // it is 0. 0 to 10 cents each.
   static constexpr float kMaxUnevennessCents = 10.0f;
   void setPipeDetuneCents(float cents);
   float pipeDetuneCents() const { return pipeDetuneCents_.load(std::memory_order_relaxed); }
   void setWindSwayCents(float cents);
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
+  void setPipeDriftCents(float cents);
+  float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
   // How far, -1 to 1, a pipe stands off true under pipe detune.
   static double pipeDetuneOffset(Id pipeId);
   bool captureMode() const { return combinations_.captureMode(); }
@@ -3364,6 +3369,8 @@ private:
   std::atomic<int> transpose_{0};
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
+  std::atomic<float> pipeDriftCents_{0.0f};
+  uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
     const Temperament* t = playerTuning_.load(std::memory_order_acquire);
     return t != nullptr ? *t : organTuning_;

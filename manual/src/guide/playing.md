@@ -508,16 +508,17 @@ when the organ is next opened.
 
 ### Unevenness
 
-Two sliders under **Unevenness** make an organ sound less exact, as pipes and
-wind do. Both are off by default, saved per organ, and cost nothing while off.
+Three sliders under **Unevenness** make an organ sound less exact, as pipes and
+wind do. All three are off by default, saved per organ, and cost nothing while off.
 
 | Control | What it does | Range |
 |---|---|---|
 | **Pipe detune** | Puts each pipe up to this many cents off true. A pipe keeps its own amount, sharp or flat, at every note and on every computer, so a chord beats the same way each time it is played. Heard from the next note. | Off to 10 cents |
 | **Wind sway** | Moves the pitch of each division slowly, by up to this many cents, as an organ's wind does: two slow waves per division, between about one in ten seconds and one in three, so the divisions drift apart. Heard on the notes started while it is on. | Off to 10 cents |
+| **Pipe drift** | Lets each pipe's pitch wander slowly while it sounds, by up to this many cents either way, every pipe on its own: a held note moves, and a pipe struck twice starts from a different place. It crosses its range in a few seconds. Heard on the notes started while it is on. | Off to 10 cents |
 
-The control API sets them as the program properties `pipeDetune` and
-`windSway`, in tenths of a cent.
+The control API sets them as the program properties `pipeDetune`,
+`windSway` and `pipeDrift`, in tenths of a cent.
 
 ## Metronome
 
