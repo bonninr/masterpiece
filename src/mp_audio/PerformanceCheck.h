@@ -85,8 +85,11 @@ public:
   // the first run: a gap between the two is the computer slowing down.
   // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
   // turns prefetch on (kPrefetchVoices ahead) or off.
+  // Held: the player's settings with the chord held and never struck again
+  // (#1590), last. On a dense organ the struck chord goes late on the strike
+  // itself; the held one tells what the render alone carries.
   enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
-                      Prefetch, Fastest, Best, Again };
+                      Prefetch, Fastest, Best, Again, Held };
   static constexpr int kPrefetchVoices = 4;
   static const char* optionName(Option o);
 
@@ -119,7 +122,8 @@ public:
   // are not on Android, the faster engine needs AVX2 or NEON).
   // `realism` 1 to 4 plays the whole check at that sound realism, and
   // the best setup keeps it; 0 plays at the player's own.
-  void start(int64_t nowMs, const std::vector<Option>& available, int realism = 0);
+  // `held` adds the held-chord run at the end.
+  void start(int64_t nowMs, const std::vector<Option>& available, int realism = 0, bool held = false);
   // Moves the check on. Returns true while it runs.
   bool tick(int64_t nowMs);
   // Stops at once: every key up, the player's settings back.
@@ -141,7 +145,15 @@ public:
   // longest; the later ones start at half its chord. `finishedMs`: how long
   // each finished run took, in order.
   static int64_t estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter);
-  int runCount() const { return static_cast<int>(runs_.size() + plan_.size()) + (phase_ == Phase::Settle || phase_ == Phase::Level ? 1 : 0); }
+  int runCount() const {
+    return static_cast<int>(runs_.size() + plan_.size()) + (phase_ == Phase::Settle || phase_ == Phase::Level ? 1 : 0) +
+           (heldPlanned_ ? 0 : 1);
+  }
+  // The held-chord run, when the check made one.
+  const Run* heldRun() const;
+  // Whether key strikes limit the organ: the held chord sounded at least a
+  // fifth more voices than the struck one on the same settings.
+  bool strikesLimit() const;
   int chordNow() const { return keys_; }
 
   // The share of voices a setup must add over the player's own to count as
@@ -165,6 +177,7 @@ private:
   std::vector<Option> plan_;  // the options still to measure
   bool bestPlanned_ = false;
   bool againPlanned_ = false;
+  bool heldPlanned_ = true;  // nothing to plan unless start() asks for it
   PerfSetup combined_;        // the options that helped, together
   std::vector<Run> runs_;
   Run run_;

@@ -32,6 +32,10 @@ struct ModelRig final : PerformanceCheck::Rig {
   // voice per stop drawn.
   int stops = 0, drawn = 0;
   int64_t late = 0;
+  // What a strike costs, in voices: charged to the block after every key
+  // was up and a chord goes down.
+  int strikeCost = 0;
+  bool struckNow = false;
   // A late block this tick, and the ticks after one that still held keys.
   bool lateNow = false;
   int heldAfterLate = 0;
@@ -58,6 +62,7 @@ struct ModelRig final : PerformanceCheck::Rig {
   int stopCount() const override { return stops; }
   void drawStops(int n) override { drawn = n; }
   void hold(int k) override {
+    if (k > 0 && held == 0) struckNow = true;
     held = k;
     if (k > maxHeld) maxHeld = k;
   }
@@ -74,7 +79,8 @@ struct ModelRig final : PerformanceCheck::Rig {
   }
   // One block: late past the capacity.
   void block() {
-    lateNow = voices() > capacity();
+    lateNow = voices() + (struckNow ? strikeCost : 0) > capacity();
+    struckNow = false;
     if (lateNow) ++late;
   }
 };
@@ -118,6 +124,35 @@ public:
       MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
+    }
+    {
+      // The held chord (#1590), last: no strike after the first, so a
+      // computer that pays 100 voices for a strike holds more of them, and
+      // the check names the strikes as the limit. Never the best setup.
+      ModelRig rig;
+      rig.strikeCost = 100;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime}, 0, true);
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 4 && runs.back().option == O::Held && runs.back().setup == rig.player,
+               "your settings, real-time, again, then the held chord: " + std::to_string(runs.size()));
+      MP_CHECK(c.heldRun() == &runs.back() && runs.back().voices >= 150 && runs.back().voices <= 200,
+               "the held chord reaches the render's capacity: " + std::to_string(runs.back().voices));
+      MP_CHECK(runs[0].voices <= 100, "struck again, the strike takes half of it: " + std::to_string(runs[0].voices));
+      MP_CHECK(c.strikesLimit(), "the strikes are named as the limit");
+      MP_CHECK(c.best() != &runs.back(), "the held chord is never the best setup");
+      MP_CHECK(rig.restored && rig.held == 0, "every key up at the end");
+    }
+    {
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime}, 0, true);
+      runToEnd(c, rig, t);
+      MP_CHECK(c.heldRun() != nullptr && !c.strikesLimit(),
+               "a computer with free strikes: the voices are the limit");
     }
     {
       // Sound realism Fastest: measured against the player's step,

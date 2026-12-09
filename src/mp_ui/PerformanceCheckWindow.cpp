@@ -326,6 +326,7 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::Fastest: return juce::String(player.realism == 1 ? "Sound realism Fast" : "Sound realism Fastest");
     case O::Best: return juce::String("Best combination");
     case O::Again: return juce::String("Your settings again");
+    case O::Held: return juce::String("Held chord");
   }
   return {};
 }
@@ -421,6 +422,10 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
         << juce::String("voices") << "\n";
     out << juce::String(describeSetup(best->setup)) << "\n";
   }
+  if (const auto* held = c.heldRun()) {
+    out << juce::String("Held chord") << ": " << held->voices << " " << juce::String("voices") << ". "
+        << juce::String(c.strikesLimit() ? "Key strikes limit this organ." : "The voices limit this organ.") << "\n";
+  }
   if (c.cancelled()) out << juce::String("Stopped before the end.") << "\n";
   return out;
 }
@@ -500,7 +505,7 @@ void PerformanceCheckPanel::startCheck() {
   }
   check_ = std::make_unique<PerformanceCheck>(rig_);
   loadsAtStart_ = proc_.organLoads();
-  check_->start(nowMs(), ProcessorPerfRig::available(), realism_.getSelectedId() - 1);
+  check_->start(nowMs(), ProcessorPerfRig::available(), realism_.getSelectedId() - 1, true);
   if (rig_.keyCount() == 0) {
     check_->cancel();
     status_.setText(TRANS("This organ has no keys to play."), juce::dontSendNotification);
