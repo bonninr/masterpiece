@@ -135,4 +135,48 @@ public:
 };
 static WizardChannelsTest g_wizardChannels;
 
+// Pictures of the sound realism pages for the release post, written to
+// MP_SHOTS (a folder) when it is set; a data folder of its own.
+#include "../src/mp_ui/TuningPanel.h"
+#include "../src/mp_audio/DataFolder.h"
+struct RealismShotsProbe final : mp::test::Test {
+  RealismShotsProbe() : Test("probe.shots.realism", Category::Functional) {}
+  void run() override {
+    const char* dir = std::getenv("MP_SHOTS");
+    if (dir == nullptr) return;
+    const juce::File out(juce::String::fromUTF8(dir));
+    out.createDirectory();
+    mp::setDataFolder(out.getChildFile("data"));
+    juce::MessageManager::getInstance();
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    const auto save = [&](juce::Component& c, const juce::String& name) {
+      const juce::Image img = c.createComponentSnapshot(c.getLocalBounds(), true, 2.0f);
+      juce::FileOutputStream s(out.getChildFile(name));
+      s.setPosition(0);
+      s.truncate();
+      juce::PNGImageFormat().writeImageToStream(img, s);
+    };
+    {
+      juce::AudioDeviceManager devices;
+      mp::ui::WizardPanel panel(proc, devices);
+      panel.setSize(560, 520);
+      HidingDialog window;
+      window.setContentNonOwned(&panel, true);
+      window.setVisible(true);
+      if (auto* next = findButton(panel, TRANS("Next")))
+        for (int i = 0; i < 3; ++i) next->onClick();
+      save(panel, "wizard-sound-realism.png");
+      window.clearContentComponent();
+    }
+    {
+      mp::ui::TuningPanel tuning(proc);
+      tuning.setSize(720, 560);
+      save(tuning, "tuning-sound-realism.png");
+    }
+    mp::setDataFolder({});
+  }
+};
+static RealismShotsProbe g_realismShots;
+
 #endif  // MP_TEST_HAS_AUDIO

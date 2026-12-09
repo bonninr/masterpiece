@@ -26,6 +26,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -318,16 +319,6 @@ struct Voice {
   Id pipeId = 0;
   Id sampleId = 0;
   uint64_t noteId = 0;   // groups the voices started by one key press
-  // The other key presses holding this pipe open. A pipe that two keys reach
-  // at once sounds once, as on an organ: the second key joins the voice the
-  // first one started, and the pipe closes when the last of them lets go.
-  // When noteId's key lets go first, the voice passes to one of these.
-  static constexpr int kMaxHolders = 7;
-  uint64_t holders[kMaxHolders] = {};
-  int holderCount = 0;
-  int attackId = 0;      // which attack played, for release pairing
-  int attackIndex = 0;
-  int attackVelocity = 64;
 
   double cursor = 0.0;   // fractional read position, frames
   double ratio = 1.0;    // playback speed: temperament * sample-rate conversion
@@ -352,27 +343,8 @@ struct Voice {
   // which the preload head always covers — these reads never touch the
   // streaming ring, so one voice and one ring are enough.
   const SampleBuffer* xfadeBuf = nullptr;
-  double xfadeOldCursor = 0.0;
-  // The attack's speed relative to the release's, while it fades out under
-  // it: the release plays at its own recorded pitch, the attack at its own.
-  double xfadeRatioScale = 1.0;
-  int64_t xfadeOldLoopStart = -1, xfadeOldLoopEnd = -1;
-  int64_t xfadeOldLoopFade = 0;
   int relXfadeLeft = 0;
-  int relXfadeLength = 0;
-  uint8_t relXfadeCurve = 0;  // ReleaseCurve, chosen at the note-off
 
-  uint64_t startedAtBlock = 0; // for stealing (oldest first)
-  // The block its note-off came in. Releasing voices are stolen by this, the
-  // longest decayed first: by startedAtBlock, a pedal note held through a
-  // whole passage became the first one taken the moment it was let go, and
-  // its release was cut on every note-off while the pool was full (#320).
-  uint64_t releasedAtBlock = 0;
-  // The frame the key went down, for how long it was held at the release:
-  // the release a set recorded after a short note is not the one it recorded
-  // after a held one.
-  int64_t startedAtFrame = 0;
-  const PipeLayer* layer = nullptr;
   // Which ENCLOSURE this voice sits behind. One bus per enclosure plus one for
   // unenclosed pipework, so the shades act only on what they actually cover.
   int busIndex = 0;
@@ -388,10 +360,6 @@ struct Voice {
   // VoiceStart::startOffset.
   int delayFrames = 0;
   int windIndex = -1;
-  // What this pipe draws from its chest while it is speaking, in kilograms per
-  // second. Carried on the voice because the engine is what knows which pipes
-  // are actually sounding, and the wind model is what knows what that costs.
-  float windFlow = 0.0f;
   // The wind this pipe last spoke with. Once its valve closes the chest no
   // longer reaches it -- what sounds is the release and the room -- so a
   // releasing voice keeps this instead of following the pressure as it
@@ -414,21 +382,9 @@ struct Voice {
   // tremulant belongs to a chest, and the stops on it wobble by different
   // amounts.
   int tremIndex = -1;
-  float tremAmpDepth = 0.0f;   // linear gain swing, already out of decibels
-  double tremPitchDepth = 0.0; // semitones
-  // The slow drift of this pipe's share of the tremulant (#806), stepped
-  // once a block; off for every pipe whose set states none.
-  RandomWalkState tremWalk;
-  // The drift of the air it draws (#807), stepped once a block when the
-  // demand is gathered; off for every pipe whose set states none.
-  RandomWalkState flowWalk;
   // Which wind sway moves this pipe's pitch, as an index into the table
   // setSwayRatios() hands over; -1 for none.
   int swayIndex = -1;
-  // Pipe drift: this pipe's own slow wander in pitch while it sounds, up to
-  // driftCents either way, stepped once a block; off unless asked for.
-  RandomWalkState driftWalk;
-  double driftCents = 0.0;
   // Which rank's live level reaches this pipe, as an index into the table
   // setLiveGains() hands over; -1 for none (a noise). See LiveLevels.
   int rankIndex = -1;
@@ -442,9 +398,6 @@ struct Voice {
   // pitch by pitchPerUnit of the pitch it started at, never below pitchFloor:
   // the same arithmetic as detunedTargetHz(), carried on from the start.
   int pitchIndex = -1;
-  int pitchFrom = 0;
-  double pitchPerUnit = 0.0;
-  double pitchFloor = 0.0;
   // The voicing's level for this pipe, and the level it is moving to after
   // a change to the voicing (retargetVoicing).
   float voicingGain = 1.0f;
@@ -456,8 +409,6 @@ struct Voice {
   // The attack's emphasis: a level that starts at 1 + attackBoost and falls
   // in a straight line to 1 over attackTotal frames, attackLeft of them to
   // go. 0 left is no emphasis, and then nothing is done for it.
-  float attackBoost = 0.0f;
-  int attackTotal = 0;
   int attackLeft = 0;
 
   // Loop crossfade. The loop's last `loopFade` frames fade into the frames one
@@ -468,14 +419,6 @@ struct Voice {
   // as the voice plays, because the length comes from the ODF layer and one
   // sample file may be shared by layers that specify different lengths.
   int64_t loopFade = 0;  // in the file's frames; 0 wraps hard
-  // The fade the layer asks for, before a loop shortens it: a voice that
-  // moves to another loop works its fade out again from this.
-  int64_t loopFadeWanted = 0;
-  // The file's loops a held voice picks from at each wrap (#824), and the
-  // state of its own random sequence. Null when the voice keeps one loop.
-  const SampleBuffer::LoopSpan* loopSet = nullptr;
-  uint32_t loopSetSize = 0;
-  uint32_t loopRandom = 0;
 
   // Loop actually in force for this voice. Normally copied from the backing
   // store (the file's smpl chunk), but a PipeLayer may override it: the same
@@ -490,6 +433,10 @@ struct Voice {
   bool percussive = false;
   // Frames in a row this release has been heard below the engine's cutoff.
   int quietFrames = 0;
+  // Frames the release cutoff leaves this tail unread: one heard far above
+  // the cutoff cannot fall under it within a few blocks, and the read of its
+  // level costs a cache miss a point.
+  int loudFrames = 0;
   // A coded sample's windows: which of the voice's two reads `buffer`. The
   // other holds the attack a release fades from, or the frames past a loop's
   // end that its crossfade reads.
@@ -498,10 +445,78 @@ struct Voice {
   // rendered, where its blocks are decoded: the pipe's period, in release
   // frames, is kept until then.
   bool alignPending = false;
-  double alignPeriod = 0.0;
   // The layer's voicing shelf is on this voice (#815); its figures and state
   // are kept beside the voices, read only while this is set.
   bool shelf = false;
+  // The wind's tilt on this pipe's upper harmonics last block, and its
+  // low-pass state per channel (#1322).
+  float windTiltWas = 0.0f;
+
+  // Above: what every voice reads every block, packed into its first cache
+  // lines, which renderList fetches ahead. Pipe drift's switch comes right
+  // after them. Below: what only a note-off, a steal, a tremulant, a pitch
+  // control, a loop's wrap or the meters read. A field moved down here costs
+  // nothing; one read every block that lives down here costs a cache miss a
+  // voice a block.
+  // Pipe drift: this pipe's own slow wander in pitch while it sounds, up to
+  // driftCents either way, stepped once a block; off unless asked for.
+  RandomWalkState driftWalk;
+  double driftCents = 0.0;
+  // The other key presses holding this pipe open. A pipe that two keys reach
+  // at once sounds once, as on an organ: the second key joins the voice the
+  // first one started, and the pipe closes when the last of them lets go.
+  // When noteId's key lets go first, the voice passes to one of these.
+  static constexpr int kMaxHolders = 7;
+  uint64_t holders[kMaxHolders] = {};
+  int holderCount = 0;
+  int attackId = 0;      // which attack played, for release pairing
+  int attackIndex = 0;
+  int attackVelocity = 64;
+  double xfadeOldCursor = 0.0;
+  // The attack's speed relative to the release's, while it fades out under
+  // it: the release plays at its own recorded pitch, the attack at its own.
+  double xfadeRatioScale = 1.0;
+  int64_t xfadeOldLoopStart = -1, xfadeOldLoopEnd = -1;
+  int64_t xfadeOldLoopFade = 0;
+  int relXfadeLength = 0;
+  uint8_t relXfadeCurve = 0;  // ReleaseCurve, chosen at the note-off
+  uint64_t startedAtBlock = 0; // for stealing (oldest first)
+  // The block its note-off came in. Releasing voices are stolen by this, the
+  // longest decayed first: by startedAtBlock, a pedal note held through a
+  // whole passage became the first one taken the moment it was let go, and
+  // its release was cut on every note-off while the pool was full (#320).
+  uint64_t releasedAtBlock = 0;
+  // The frame the key went down, for how long it was held at the release:
+  // the release a set recorded after a short note is not the one it recorded
+  // after a held one.
+  int64_t startedAtFrame = 0;
+  const PipeLayer* layer = nullptr;
+  // What this pipe draws from its chest while it is speaking, in kilograms per
+  // second. Carried on the voice because the engine is what knows which pipes
+  // are actually sounding, and the wind model is what knows what that costs.
+  float windFlow = 0.0f;
+  float tremAmpDepth = 0.0f;   // linear gain swing, already out of decibels
+  double tremPitchDepth = 0.0; // semitones
+  // The slow drift of this pipe's share of the tremulant (#806), stepped
+  // once a block; off for every pipe whose set states none.
+  RandomWalkState tremWalk;
+  // The drift of the air it draws (#807), stepped once a block when the
+  // demand is gathered; off for every pipe whose set states none.
+  RandomWalkState flowWalk;
+  int pitchFrom = 0;
+  double pitchPerUnit = 0.0;
+  double pitchFloor = 0.0;
+  float attackBoost = 0.0f;
+  int attackTotal = 0;
+  // The fade the layer asks for, before a loop shortens it: a voice that
+  // moves to another loop works its fade out again from this.
+  int64_t loopFadeWanted = 0;
+  // The file's loops a held voice picks from at each wrap (#824), and the
+  // state of its own random sequence. Null when the voice keeps one loop.
+  const SampleBuffer::LoopSpan* loopSet = nullptr;
+  uint32_t loopSetSize = 0;
+  uint32_t loopRandom = 0;
+  double alignPeriod = 0.0;
   // The pitch the pipe sounds, for its harmonic level (#809); 0 when its
   // layer adjusts none.
   double harmonicHz = 0.0;
@@ -513,9 +528,6 @@ struct Voice {
   // last took it, every gain applied. Measured only while the mixer's meters
   // are on (setMetering).
   float meterPeak = 0.0f;
-  // The wind's tilt on this pipe's upper harmonics last block, and its
-  // low-pass state per channel (#1322).
-  float windTiltWas = 0.0f;
   float windTiltLp[2] = {0.0f, 0.0f};
 
   bool active() const { return phase != VoicePhase::Idle; }
@@ -526,6 +538,8 @@ struct Voice {
   // Where a straight run stops: short of the loop's seam and of its fade.
   int64_t loopRunEnd() const { return loopEnd - std::max<int64_t>(3, loopFade); }
 };
+// The fields every block reads stay in the four lines renderList fetches.
+static_assert(offsetof(Voice, driftWalk) < 256, "the hot fields of Voice fit four cache lines");
 
 // One key press asking for one pipe to speak.
 struct VoiceStart {
@@ -790,6 +804,64 @@ private:
     const PipeLayer* layer = nullptr;
   };
   std::vector<SpeakingPipe> speaking_;
+  // The slots speaking each pipe, so a key finds its pipe without reading
+  // every slot: a chain per bucket of pipe ids, linked through the slots.
+  std::vector<int32_t> speakingHead_, speakingNext_, speakingPrev_;
+  size_t speakingBucket(Id pipeId) const {
+    return static_cast<size_t>((static_cast<uint64_t>(pipeId) * 0x9E3779B97F4A7C15ull) >> 40) &
+           (speakingHead_.size() - 1);
+  }
+  void setSpeaking(size_t slot, SpeakingPipe s);
+  // The slots a key may still hold, so a key-up and the wind demand read a
+  // few hundred voices, not every release tail. A slot joins when its voice
+  // starts and leaves when a reader finds it released or quiet.
+  std::vector<int32_t> heldSlots_, heldAt_;
+  // The same slots chained by pipe, in the speaking index's buckets: a key-up
+  // for one pipe reads that pipe's held voices, not every held voice (a
+  // chord of 3,000 voices let go pipe by pipe read 3,000 voices 16 times a
+  // key).
+  std::vector<int32_t> heldPipeHead_, heldPipeNext_, heldPipePrev_;
+  std::vector<Id> heldPipe_;
+  void linkHeldPipe(size_t slot, Id pipeId) {
+    heldPipe_[slot] = pipeId;
+    const size_t b = speakingBucket(pipeId);
+    const int32_t head = heldPipeHead_[b];
+    heldPipeNext_[slot] = head;
+    heldPipePrev_[slot] = -1;
+    if (head >= 0) heldPipePrev_[static_cast<size_t>(head)] = static_cast<int32_t>(slot);
+    heldPipeHead_[b] = static_cast<int32_t>(slot);
+  }
+  void unlinkHeldPipe(size_t slot) {
+    const int32_t prev = heldPipePrev_[slot], next = heldPipeNext_[slot];
+    if (prev >= 0) heldPipeNext_[static_cast<size_t>(prev)] = next;
+    else heldPipeHead_[speakingBucket(heldPipe_[slot])] = next;
+    if (next >= 0) heldPipePrev_[static_cast<size_t>(next)] = prev;
+    heldPipeNext_[slot] = heldPipePrev_[slot] = -1;
+  }
+  void addHeld(size_t slot) {
+    const Id pipeId = voices_[slot].pipeId;
+    if (heldAt_[slot] >= 0) {
+      if (heldPipe_[slot] != pipeId) {
+        unlinkHeldPipe(slot);
+        linkHeldPipe(slot, pipeId);
+      }
+      return;
+    }
+    heldAt_[slot] = static_cast<int32_t>(heldSlots_.size());
+    heldSlots_.push_back(static_cast<int32_t>(slot));
+    linkHeldPipe(slot, pipeId);
+  }
+  void dropHeldAt(size_t i) {
+    const int32_t slot = heldSlots_[i], last = heldSlots_.back();
+    unlinkHeldPipe(static_cast<size_t>(slot));
+    heldSlots_[i] = last;
+    heldAt_[static_cast<size_t>(last)] = static_cast<int32_t>(i);
+    heldSlots_.pop_back();
+    heldAt_[static_cast<size_t>(slot)] = -1;
+  }
+  std::vector<int32_t> heldPipeScratch_;
+  void releaseHeldSlot(size_t slot, uint64_t noteId, const NoteRelease& release);
+  void clearSpeakingIndex();
 public:
 
   // Mix active voices into `out` (numChannels planar buffers, additive).
@@ -1181,7 +1253,7 @@ public:
     // further down the list has its state and the first cache lines at its
     // read position fetched. 0: off.
     int prefetch = 0;
-    int prefetchLines = 2;  // cache lines of sample data fetched a voice
+    int prefetchLines = 4;  // cache lines of sample data fetched a voice
   };
   void setParallelTuning(const ParallelTuning& tuning);
   const ParallelTuning& parallelTuning() const { return tuning_; }
@@ -1202,6 +1274,21 @@ public:
   // every worker; empty does nothing. The engine knows nothing of what it
   // does. One atomic load per share while nothing changes.
   void setWorkerHook(std::function<void()> hook);
+  // Late-block tracing: per block, how long the audio thread waited for the
+  // render threads, how late the latest one started after its hand-out, and
+  // the render threads' processor time against their clock time (a gap is
+  // time the system took the thread away). Off: one flag test per job.
+  struct BlockTrace {
+    int64_t waitNs = 0;        // audio thread waiting for workers
+    int64_t startLagNs = 0;    // latest worker start after hand-out
+    int64_t workerWallNs = 0;  // longest worker job, clock time
+    int64_t workerCpuNs = 0;   // that job's processor time
+    int64_t stolenNs = 0;      // sum over jobs of clock minus processor time
+    int jobs = 0;
+  };
+  void setTracing(bool on) { tracing_.store(on, std::memory_order_relaxed); }
+  BlockTrace takeBlockTrace();
+  static int64_t threadCpuNs();
   // Which render thread the caller is: 1 and up on a worker, 0 anywhere
   // else, the audio thread among them. For a hook that gives each worker a
   // processor of its own (#1483).
@@ -1287,8 +1374,19 @@ private:
   float releaseXfadeMinMs_ = 0.0f;
   ReleaseCurve releaseCurve_ = ReleaseCurve::Linear;
   int polyphony_ = 0;
-  // The voices to take when there is no free slot, in the order to take
-  // them, made once a block: stage 1 is the voices dying away, 2 the rest.
+  // The voices to take when there is no free slot. Those dying away wait in
+  // the order they were released, oldest first: a slot with the tag it was
+  // queued with is still that release. The rest are sorted once a block,
+  // only when nothing is dying away.
+  struct ReleasedSlot {
+    uint32_t slot = 0;
+    uint32_t tag = 0;
+  };
+  std::vector<ReleasedSlot> releasedQueue_;
+  size_t releasedHead_ = 0;
+  std::vector<uint32_t> releasedTag_;
+  uint32_t releasedSerial_ = 0;
+  void queueReleased(size_t slot);
   std::vector<uint32_t> stealList_;
   size_t stealNext_ = 0;
   int stealStage_ = 0;
@@ -1518,6 +1616,11 @@ private:
     std::atomic<int64_t> busyNs{0};
   };
   std::atomic<bool> timing_{false};
+  std::atomic<bool> tracing_{false};
+  std::atomic<int64_t> traceHandoutNs_{0}, traceWaitNs_{0}, traceStartLagNs_{0}, traceWallNs_{0},
+      traceCpuNs_{0}, traceStolenNs_{0};
+  std::atomic<int> traceJobs_{0};
+  static thread_local int64_t tlTraceT0, tlTraceC0;
   std::vector<std::unique_ptr<Worker>> workers_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
   // the lock only when the count moved.

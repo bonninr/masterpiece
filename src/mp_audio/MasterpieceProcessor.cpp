@@ -118,6 +118,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   if (const char* path = std::getenv("MASTERPIECE_BLOCKLOG"); path != nullptr && *path != 0) {
     blockLogPath_ = path;
     blockLog_.resize(400000);
+    voices_.setTracing(true);
   }
   // A plugin's further pairs, one stereo bus each, off by default (#1464).
   pluginBusChannel_.fill(-1);
@@ -159,12 +160,14 @@ void MasterpieceProcessor::writeBlockLog() {
   std::FILE* f = std::fopen(blockLogPath_.c_str(), "w");
   if (f == nullptr) return;
   std::fprintf(f, "block total_us budget_us pre_us midi_us controls_us wind_us render_us dsp_us "
-                  "note_ons note_offs active_before active_after stolen\n");
+                  "note_ons note_offs active_before active_after stolen wait_us lag_us worker_wall_us "
+                  "worker_cpu_us worker_stolen_us audio_cpu_us jobs faults\n");
   for (size_t i = 0; i < blockLogCount_; ++i) {
     const auto& r = blockLog_[i];
-    std::fprintf(f, "%zu %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %d %d %d %d %d\n", i, r.totalUs,
-                 r.budgetUs, r.preUs, r.midiUs, r.controlsUs, r.windUs, r.renderUs, r.dspUs,
-                 r.noteOns, r.noteOffs, r.activeBefore, r.activeAfter, r.stolen);
+    std::fprintf(f, "%zu %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %d %d %d %d %d %.0f %.0f %.0f %.0f %.0f %.0f %d %d\n",
+                 i, r.totalUs, r.budgetUs, r.preUs, r.midiUs, r.controlsUs, r.windUs, r.renderUs, r.dspUs,
+                 r.noteOns, r.noteOffs, r.activeBefore, r.activeAfter, r.stolen, r.waitUs, r.lagUs,
+                 r.workerWallUs, r.workerCpuUs, r.stolenUs, r.audioCpuUs, r.jobs, r.faults);
   }
   std::fclose(f);
 }
@@ -345,7 +348,6 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
     tuning.dynamic = sharing != 1;
     tuning.chunk = sharing == 2 ? 32 : 16;
     tuning.prefetch = prefetchVoices_.load();
-    tuning.prefetchLines = 4;
   }
   voices_.setParallelTuning(tuning);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
@@ -493,7 +495,7 @@ void MasterpieceProcessor::setQuickSleep(bool on) {
   quickSleep_.store(on);
   {
     const AudioLock lock(*this);
-    startRenderThreads(getBlockSize());
+    startRenderThreads(maxBlock_);
   }
   writeGlobalFile();
 }
@@ -503,7 +505,7 @@ void MasterpieceProcessor::setRenderSharing(int sharing) {
   if (renderSharing_.exchange(sharing) == sharing) return;
   {
     const AudioLock lock(*this);
-    startRenderThreads(getBlockSize());
+    startRenderThreads(maxBlock_);
   }
   writeGlobalFile();
 }
@@ -513,7 +515,7 @@ void MasterpieceProcessor::setPrefetchVoices(int ahead) {
   if (prefetchVoices_.exchange(ahead) == ahead) return;
   {
     const AudioLock lock(*this);
-    startRenderThreads(getBlockSize());
+    startRenderThreads(maxBlock_);
   }
   writeGlobalFile();
 }
@@ -530,7 +532,7 @@ void MasterpieceProcessor::setRenderThreadsChosen(int threads) {
   if (renderThreadsChosen_.exchange(threads) == threads) return;
   {
     const AudioLock lock(*this);
-    startRenderThreads(getBlockSize());
+    startRenderThreads(maxBlock_);
   }
   writeGlobalFile();
 }
@@ -542,7 +544,7 @@ void MasterpieceProcessor::setEveryProcessor(bool on) {
   // voice pool and what sounds stay as they are.
   {
     const AudioLock lock(*this);
-    startRenderThreads(getBlockSize());
+    startRenderThreads(maxBlock_);
   }
   writeGlobalFile();
 }
@@ -4827,20 +4829,20 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const bool every = val.getIntValue() != 0;
       if (everyProcessor_.exchange(every) != every) {
         const AudioLock lock(*this);
-        startRenderThreads(getBlockSize());
+        startRenderThreads(maxBlock_);
       }
     } else if (key == "quicksleep") {
       const bool quick = val.getIntValue() != 0;
       if (quickSleep_.exchange(quick) != quick) {
         const AudioLock lock(*this);
-        startRenderThreads(getBlockSize());
+        startRenderThreads(maxBlock_);
       }
     } else if (key == "rendersharing" || key == "prefetchvoices") {
       const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
       auto& to = key == "rendersharing" ? renderSharing_ : prefetchVoices_;
       if (to.exchange(v) != v) {
         const AudioLock lock(*this);
-        startRenderThreads(getBlockSize());
+        startRenderThreads(maxBlock_);
       }
     } else if (key == "bindthreads") {
       bindThreads_.store(val.getIntValue() != 0 && bindThreadsSupported());
@@ -4849,7 +4851,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const int threads = std::clamp(val.getIntValue(), 0, kMaxRenderThreads);
       if (renderThreadsChosen_.exchange(threads) != threads) {
         const AudioLock lock(*this);
-        startRenderThreads(getBlockSize());
+        startRenderThreads(maxBlock_);
       }
     } else if (key == "midiinputoff") {
       if (val.isNotEmpty()) inputsOff_.addIfNotAlreadyThere(val);
@@ -5412,7 +5414,7 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
   {
     const AudioLock lock(*this);
     if (voicePool() > voices_.poolSize() && sampleRate_ > 0.0) {
-      buildVoicePool(getBlockSize());
+      buildVoicePool(maxBlock_);
     }
     voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
     playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
@@ -5433,7 +5435,7 @@ void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
   // Smaller: built again, so the memory the check took is given back.
   const AudioLock lock(*this);
   if (sampleRate_ > 0.0 && (lifted ? voicePool() > voices_.poolSize() : voices_.poolSize() > voicePool()))
-    buildVoicePool(getBlockSize());
+    buildVoicePool(maxBlock_);
   voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
   playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
 }
@@ -11075,6 +11077,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   const juce::int64 t0 = logBlocks ? tick() : 0;
   const int activeBefore = logBlocks ? voices_.stats().activeVoices : 0;
   const int stolenBefore = logBlocks ? voices_.stats().stolenVoices : 0;
+  const int64_t cpu0 = logBlocks ? VoiceEngine::threadCpuNs() : 0;
+  const int64_t faults0 = logBlocks ? processPageFaults() : 0;
   int ons = 0, offs = 0;
 
   // Merge the on-screen keyboard into the same buffer a device would fill, so
@@ -11287,6 +11291,15 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     r.activeBefore = activeBefore;
     r.activeAfter = voices_.stats().activeVoices;
     r.stolen = voices_.stats().stolenVoices - stolenBefore;
+    const VoiceEngine::BlockTrace bt = voices_.takeBlockTrace();
+    r.waitUs = bt.waitNs * 1.0e-3f;
+    r.lagUs = bt.startLagNs * 1.0e-3f;
+    r.workerWallUs = bt.workerWallNs * 1.0e-3f;
+    r.workerCpuUs = bt.workerCpuNs * 1.0e-3f;
+    r.stolenUs = bt.stolenNs * 1.0e-3f;
+    r.jobs = bt.jobs;
+    r.audioCpuUs = (VoiceEngine::threadCpuNs() - cpu0) * 1.0e-3f;
+    r.faults = static_cast<int>(processPageFaults() - faults0);
   }
 
   // The organ's own output trim, before the player's fader: it is part of how
@@ -12872,7 +12885,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // while nothing sounds; and one whose rings are the wrong length.
   if (const size_t coded = samples_.codedCount();
       ((coded > 0) != voices_.codedWindows() || ringChanged) && sampleRate_ > 0.0) {
-    buildVoicePool(getBlockSize());
+    buildVoicePool(maxBlock_);
     juce::Logger::writeToLog("load: the voice pool made again " +
                              juce::String(coded > 0 ? "with" : "without") +
                              " windows for compressed samples, rings of " +

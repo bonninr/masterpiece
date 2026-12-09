@@ -62,21 +62,30 @@ class BakeResampler {
   explicit BakeResampler(double step) {
     const double cutoff = step > 1.0 ? 1.0 / step : 1.0;
     table_.resize(static_cast<size_t>(kPhases + 1) * kTaps);
-    constexpr double kBeta = 9.0;
-    const double i0b = bessel(kBeta);
+    // The window is the same for every sample: worked out once for all of
+    // them. Each sample's own part, the sinc at its cutoff, steps along a
+    // phase's taps by a fixed angle, so a rotation gives each sine from the
+    // last: a set of thirty thousand samples no longer pays sixty-five
+    // thousand window sums a sample at load.
+    const std::vector<double>& window = windowTable();
     const int half = kTaps / 2;
+    const double turn = 3.141592653589793 * cutoff;
+    const double cosTurn = std::cos(turn), sinTurn = std::sin(turn);
     for (int ph = 0; ph <= kPhases; ++ph) {
       const double t = static_cast<double>(ph) / kPhases;
       double sum = 0.0;
+      const double a0 = (static_cast<double>(-(half - 1)) - t) * turn;
+      double sa = std::sin(a0), ca = std::cos(a0);
       for (int k = 0; k < kTaps; ++k) {
         const double d = static_cast<double>(k - (half - 1)) - t;
-        const double x = d / half;
-        const double win = std::fabs(x) >= 1.0 ? 0.0 : bessel(kBeta * std::sqrt(1.0 - x * x)) / i0b;
-        const double a = 3.141592653589793 * d * cutoff;
-        const double s = std::fabs(a) < 1.0e-12 ? 1.0 : std::sin(a) / a;
-        const double w = cutoff * s * win;
+        const double a = d * turn;
+        const double s = std::fabs(a) < 1.0e-12 ? 1.0 : sa / a;
+        const double w = cutoff * s * window[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)];
         table_[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)] = static_cast<float>(w);
         sum += w;
+        const double next = sa * cosTurn + ca * sinTurn;
+        ca = ca * cosTurn - sa * sinTurn;
+        sa = next;
       }
       // Unity at zero frequency for every phase: a level that held in the
       // file holds in the output.
@@ -106,8 +115,14 @@ class BakeResampler {
         const int64_t first = base - (half - 1);
         float acc = 0.0f;
         if (first >= 0 && first + kTaps <= frames) {
+          // Eight sums side by side, added at the end: the compiler keeps
+          // them in vector registers, where one running sum is a chain of
+          // sixty-four dependent adds.
           const float* x = in + first;
-          for (int k = 0; k < kTaps; ++k) acc += x[k] * (w0[k] + (w1[k] - w0[k]) * mix);
+          float part[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+          for (int k = 0; k < kTaps; k += 8)
+            for (int l = 0; l < 8; ++l) part[l] += x[k + l] * (w0[k + l] + (w1[k + l] - w0[k + l]) * mix);
+          acc = ((part[0] + part[4]) + (part[1] + part[5])) + ((part[2] + part[6]) + (part[3] + part[7]));
         } else {
           for (int k = 0; k < kTaps; ++k) {
             const int64_t i = first + k;
@@ -120,6 +135,25 @@ class BakeResampler {
   }
 
  private:
+  // The Kaiser window (beta 9) at every phase and tap, computed once.
+  static const std::vector<double>& windowTable() {
+    static const std::vector<double> table = [] {
+      std::vector<double> w(static_cast<size_t>(kPhases + 1) * kTaps);
+      constexpr double kBeta = 9.0;
+      const double i0b = bessel(kBeta);
+      const int half = kTaps / 2;
+      for (int ph = 0; ph <= kPhases; ++ph) {
+        const double t = static_cast<double>(ph) / kPhases;
+        for (int k = 0; k < kTaps; ++k) {
+          const double x = (static_cast<double>(k - (half - 1)) - t) / half;
+          w[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)] =
+              std::fabs(x) >= 1.0 ? 0.0 : bessel(kBeta * std::sqrt(1.0 - x * x)) / i0b;
+        }
+      }
+      return w;
+    }();
+    return table;
+  }
   static double bessel(double x) {
     double sum = 1.0, term = 1.0;
     for (int k = 1; k < 40; ++k) {

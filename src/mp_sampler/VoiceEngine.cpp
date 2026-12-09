@@ -23,6 +23,7 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#include <time.h>
 #endif
 
 namespace mp {
@@ -213,6 +214,26 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   maxFrames_ = maxBlockFrames > 0 ? maxBlockFrames : 2048;
   voices_.assign(static_cast<size_t>(std::max(1, maxVoices)), Voice{});
   speaking_.assign(voices_.size(), SpeakingPipe{});
+  {
+    size_t buckets = 64;
+    while (buckets < voices_.size() * 2) buckets *= 2;
+    speakingHead_.assign(buckets, -1);
+    speakingNext_.assign(voices_.size(), -1);
+    speakingPrev_.assign(voices_.size(), -1);
+  }
+  heldSlots_.clear();
+  heldSlots_.reserve(voices_.size());
+  heldAt_.assign(voices_.size(), -1);
+  heldPipeHead_.assign(speakingHead_.size(), -1);
+  heldPipeNext_.assign(voices_.size(), -1);
+  heldPipePrev_.assign(voices_.size(), -1);
+  heldPipe_.assign(voices_.size(), 0);
+  heldPipeScratch_.clear();
+  heldPipeScratch_.reserve(voices_.size());
+  releasedQueue_.clear();
+  releasedQueue_.reserve(voices_.size() * 2);
+  releasedHead_ = 0;
+  releasedTag_.assign(voices_.size(), 0);
   // Pipes held at once with an independent release: a key noise per key and
   // a few stop actions. Past this, a release is not sounded.
   heldReleases_.assign(std::min<size_t>(voices_.size(), 512), HeldRelease{});
@@ -728,6 +749,15 @@ void VoiceEngine::reset() {
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
   for (auto& s : speaking_) s = SpeakingPipe{};
+  clearSpeakingIndex();
+  heldSlots_.clear();
+  std::fill(heldAt_.begin(), heldAt_.end(), -1);
+  std::fill(heldPipeHead_.begin(), heldPipeHead_.end(), -1);
+  std::fill(heldPipeNext_.begin(), heldPipeNext_.end(), -1);
+  std::fill(heldPipePrev_.begin(), heldPipePrev_.end(), -1);
+  releasedQueue_.clear();
+  releasedHead_ = 0;
+  std::fill(releasedTag_.begin(), releasedTag_.end(), 0u);
   heldReleaseCount_ = 0;
   stats_ = EngineStats{};
   freeHint_ = 0;
@@ -774,33 +804,29 @@ int VoiceEngine::allocateVoice() {
   // arrives with the pool full steals hundreds of voices in one block, and
   // looking over the whole pool twice for each was the dearest moment the
   // engine had, at the moment it had least to spare.
+  // The voices dying away come off the front of the queue they joined at
+  // release, so a full pool costs a step a stolen voice, however many tails
+  // ring. A slot that went quiet or was taken since carries another tag.
+  while (releasedHead_ < releasedQueue_.size()) {
+    const ReleasedSlot e = releasedQueue_[releasedHead_++];
+    if (voices_[e.slot].phase != VoicePhase::Release || releasedTag_[e.slot] != e.tag) continue;
+    releasedTag_[e.slot] = 0;
+    ++stats_.stolenVoices;
+    return static_cast<int>(e.slot);
+  }
   for (;;) {
-    if (stealStage_ == 0 || stealBlock_ != blockCounter_) {
-      stealList_.clear();
-      for (size_t i = 0; i < voices_.size(); ++i)
-        if (voices_[i].phase == VoicePhase::Release) stealList_.push_back(static_cast<uint32_t>(i));
-      std::sort(stealList_.begin(), stealList_.end(), [this](uint32_t a, uint32_t b) {
-        const Voice& x = voices_[a];
-        const Voice& y = voices_[b];
-        if (x.releasedAtBlock != y.releasedAtBlock) return x.releasedAtBlock < y.releasedAtBlock;
-        return a < b;
-      });
-      stealStage_ = 1;
-      stealNext_ = 0;
-      stealBlock_ = blockCounter_;
+    if (stealStage_ == 2 && stealBlock_ == blockCounter_) {
+      while (stealNext_ < stealList_.size()) {
+        const uint32_t i = stealList_[stealNext_++];
+        const Voice& v = voices_[i];
+        // Still what it was when the order was made: a slot already taken
+        // from the list is a new voice now.
+        if (!v.active() || v.startedAtBlock == blockCounter_) continue;
+        ++stats_.stolenVoices;
+        return static_cast<int>(i);
+      }
+      return -1;
     }
-    while (stealNext_ < stealList_.size()) {
-      const uint32_t i = stealList_[stealNext_++];
-      const Voice& v = voices_[i];
-      // Still what it was when the order was made: a slot already taken from
-      // the list is a new voice now.
-      const bool takeable = stealStage_ == 1 ? v.phase == VoicePhase::Release
-                                             : v.active() && v.startedAtBlock != blockCounter_;
-      if (!takeable) continue;
-      ++stats_.stolenVoices;
-      return static_cast<int>(i);
-    }
-    if (stealStage_ != 1) return -1;
     stealList_.clear();
     for (size_t i = 0; i < voices_.size(); ++i) {
       const Voice& v = voices_[i];
@@ -816,7 +842,27 @@ int VoiceEngine::allocateVoice() {
     });
     stealStage_ = 2;
     stealNext_ = 0;
+    stealBlock_ = blockCounter_;
   }
+}
+
+void VoiceEngine::queueReleased(size_t slot) {
+  if (releasedTag_.empty()) return;
+  // Full: the entries already taken or gone stale leave, in order. At most
+  // one entry a slot is live, so half the room is always free after.
+  if (releasedQueue_.size() == releasedQueue_.capacity()) {
+    size_t keep = 0;
+    for (size_t i = releasedHead_; i < releasedQueue_.size(); ++i) {
+      const ReleasedSlot e = releasedQueue_[i];
+      if (voices_[e.slot].phase == VoicePhase::Release && releasedTag_[e.slot] == e.tag)
+        releasedQueue_[keep++] = e;
+    }
+    releasedQueue_.resize(keep);
+    releasedHead_ = 0;
+  }
+  if (++releasedSerial_ == 0) ++releasedSerial_;
+  releasedTag_[slot] = releasedSerial_;
+  releasedQueue_.push_back(ReleasedSlot{static_cast<uint32_t>(slot), releasedSerial_});
 }
 
 int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
@@ -866,6 +912,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.phase = VoicePhase::Attack;
   v.buffer = buf;
   v.pipeId = start.pipe->pipeId;
+  addHeld(static_cast<size_t>(slot));  // after pipeId: the held chain files it by pipe
   v.sampleId = attack.sample.sampleId;
   v.noteId = noteId;
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
@@ -996,8 +1043,8 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.percussive = start.layer->percussive ||
                  (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
                   !start.layer->releasesLeftOut);
-  speaking_[static_cast<size_t>(slot)] =
-      start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{};
+  setSpeaking(static_cast<size_t>(slot),
+              start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
   if (start.layer->independentRelease) holdRelease(v, noteId);
   return slot;
 }
@@ -1064,7 +1111,7 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   r.percussive = false;
   r.quietFrames = 0;
   armShelf(r, s);
-  speaking_[s] = SpeakingPipe{};
+  setSpeaking(s, SpeakingPipe{});
   releaseVoice(r, release, true);
   // No release to sound, or not resident: nothing plays.
   if (!r.releaseIsSample) {
@@ -1073,10 +1120,40 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   }
 }
 
+void VoiceEngine::setSpeaking(size_t slot, SpeakingPipe s) {
+  SpeakingPipe& old = speaking_[slot];
+  if (!speakingHead_.empty()) {
+    if (old.pipeId != 0) {  // out of its chain
+      const int32_t prev = speakingPrev_[slot], next = speakingNext_[slot];
+      if (prev >= 0) speakingNext_[static_cast<size_t>(prev)] = next;
+      else speakingHead_[speakingBucket(old.pipeId)] = next;
+      if (next >= 0) speakingPrev_[static_cast<size_t>(next)] = prev;
+      speakingPrev_[slot] = speakingNext_[slot] = -1;
+    }
+    if (s.pipeId != 0) {  // at the head of its own
+      int32_t& head = speakingHead_[speakingBucket(s.pipeId)];
+      speakingNext_[slot] = head;
+      speakingPrev_[slot] = -1;
+      if (head >= 0) speakingPrev_[static_cast<size_t>(head)] = static_cast<int32_t>(slot);
+      head = static_cast<int32_t>(slot);
+    }
+  }
+  old = s;
+}
+
+void VoiceEngine::clearSpeakingIndex() {
+  std::fill(speakingHead_.begin(), speakingHead_.end(), -1);
+  std::fill(speakingNext_.begin(), speakingNext_.end(), -1);
+  std::fill(speakingPrev_.begin(), speakingPrev_.end(), -1);
+}
+
 int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
   const Id pipeId = start.pipe->pipeId;
   if (pipeId == 0) return -1;
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  if (speakingHead_.empty()) return -1;
+  for (int32_t at = speakingHead_[speakingBucket(pipeId)]; at >= 0;
+       at = speakingNext_[static_cast<size_t>(at)]) {
+    const size_t slot = static_cast<size_t>(at);
     const SpeakingPipe& s = speaking_[slot];
     if (s.pipeId != pipeId || s.layer != start.layer) continue;
     Voice& v = voices_[slot];
@@ -1184,10 +1261,39 @@ void VoiceEngine::noteOff(uint64_t noteId, const NoteRelease& release) {
 void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
                                 const NoteRelease& release) {
   if (heldReleaseCount_ > 0) letGoReleases(noteId, pipeId, release);
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  if (pipeId != 0 && !heldPipeHead_.empty()) {
+    // One pipe: its chain. Gathered first, since releasing drops slots from it.
+    heldPipeScratch_.clear();
+    for (int32_t at = heldPipeHead_[speakingBucket(pipeId)]; at >= 0; at = heldPipeNext_[static_cast<size_t>(at)])
+      if (heldPipe_[static_cast<size_t>(at)] == pipeId) heldPipeScratch_.push_back(at);
+    for (const int32_t at : heldPipeScratch_) {
+      const size_t slot = static_cast<size_t>(at);
+      const Voice& v = voices_[slot];
+      if (!v.active() || v.phase == VoicePhase::Release) {
+        if (heldAt_[slot] >= 0) dropHeldAt(static_cast<size_t>(heldAt_[slot]));
+        continue;
+      }
+      if (v.pipeId != pipeId) continue;
+      releaseHeldSlot(slot, noteId, release);
+    }
+    return;
+  }
+  for (size_t i = 0; i < heldSlots_.size();) {
+    const size_t slot = static_cast<size_t>(heldSlots_[i]);
     Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) continue;
+    if (!v.active() || v.phase == VoicePhase::Release) {
+      dropHeldAt(i);
+      continue;
+    }
+    ++i;
     if (pipeId != 0 && v.pipeId != pipeId) continue;
+    releaseHeldSlot(slot, noteId, release);
+  }
+}
+
+void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteRelease& release) {
+  Voice& v = voices_[slot];
+  {
     if (v.noteId != noteId) {
       // Held by this key alongside another: it lets go, the pipe speaks on.
       for (int h = 0; h < v.holderCount; ++h)
@@ -1195,19 +1301,19 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
           v.holders[h] = v.holders[--v.holderCount];
           break;
         }
-      continue;
+      return;
     }
     // Another key still holds it: the pipe passes to that key.
     if (v.holderCount > 0) {
       v.noteId = v.holders[--v.holderCount];
-      continue;
+      return;
     }
     // A struck pipe let go by its last key rings on to the end of its
     // recording. It is no longer the pipe a key holds open, so the next key
     // to reach it strikes it again.
     if (v.percussive) {
-      speaking_[slot] = SpeakingPipe{};
-      continue;
+      setSpeaking(slot, SpeakingPipe{});
+      return;
     }
     releaseVoice(v, release);
   }
@@ -1215,7 +1321,7 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
 
 void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool independent) {
   {
-    speaking_[static_cast<size_t>(&v - voices_.data())] = SpeakingPipe{};
+    setSpeaking(static_cast<size_t>(&v - voices_.data()), SpeakingPipe{});
     stealStage_ = 0;  // the voices to take first have changed
     if (v.pipeId != 0) pipeClosedAt_[v.pipeId] = framesRendered_;
 
@@ -1280,6 +1386,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
 
     v.phase = VoicePhase::Release;
     v.releasedAtBlock = blockCounter_;
+    queueReleased(static_cast<size_t>(&v - voices_.data()));
     v.releaseIsSample = (relBuf != nullptr && relBuf->numFrames > 0);
     if (v.releaseIsSample && independent) {
       // A sound of its own, at full level from its first frame.
@@ -1674,7 +1781,7 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
       renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
     else
       renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
-    publishReadPosition(index, v);
+    if (v.buffer->streams()) publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;
   }
@@ -1688,7 +1795,8 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
     renderVoiceFrom<int16_t, false>(v, index, out, numChannels, numFrames, scratch);
   else
     renderVoiceFrom<float, false>(v, index, out, numChannels, numFrames, scratch);
-  publishReadPosition(index, v);
+  // Only a streaming sample has a ring to tell where it reads.
+  if (v.buffer != nullptr && v.buffer->streams()) publishReadPosition(index, v);
   fallReleaseLevel(v, index, numFrames);
 }
 
@@ -1905,8 +2013,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // A release tail heard below the cutoff for a twentieth of a second ends.
   // Its level is read from sixteen frames across what this block will play,
   // at the level they will be played at.
+  // A tail heard at least four times the cutoff is read again 20 ms later,
+  // sixteen times the cutoff 40 ms later: a fall that steep takes longer.
+  if (v.loudFrames > 0) v.loudFrames -= numFrames;
   if (releaseCutoff_ > 0.0f && v.phase == VoicePhase::Release && v.releaseIsSample &&
-      v.xfadeBuf == nullptr && v.relXfadeLeft <= 0 && v.delayFrames <= 0) {
+      v.xfadeBuf == nullptr && v.relXfadeLeft <= 0 && v.delayFrames <= 0 && v.loudFrames <= 0) {
     const double span = windRatio * static_cast<double>(numFrames);
     const VoiceStream* st =
         streaming && voiceIndex < streams_.size() ? streams_[voiceIndex].get() : nullptr;
@@ -1947,6 +2058,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
       } else {
         v.quietFrames = 0;
+        const double rest = level >= 16.0f * releaseCutoff_ ? 0.04 : level >= 4.0f * releaseCutoff_ ? 0.02 : 0.0;
+        v.loudFrames = static_cast<int>(rest * sampleRate_);
       }
     }
   }
@@ -2899,9 +3012,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
 void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  for (size_t i = 0; i < heldSlots_.size();) {
+    const size_t slot = static_cast<size_t>(heldSlots_[i]);
     Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) continue;
+    if (!v.active() || v.phase == VoicePhase::Release) {
+      dropHeldAt(i);
+      continue;
+    }
+    ++i;
     if (v.windIndex < 0 || v.windIndex >= count) continue;
     if (v.flowWalk.on())
       out[v.windIndex] += v.windFlow * static_cast<float>(v.flowWalk.step(dtSeconds));
@@ -2961,6 +3079,7 @@ inline void prefetchLine(const void* p) {
 
 // The voice's state and the sample bytes at its read position, ahead of its
 // turn: with thousands of voices each one's first lines miss every cache.
+
 void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
   prefetchLine(&v);
   prefetchLine(reinterpret_cast<const char*>(&v) + 64);
@@ -3163,6 +3282,16 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           }
         } busyTime{wk, timing_.load(std::memory_order_relaxed), {}};
         if (busyTime.on) busyTime.t0 = std::chrono::steady_clock::now();
+        // Late-block tracing: the job's start, closed in finishJob() so the
+        // audio thread sees it in the same block.
+        if (tracing_.load(std::memory_order_relaxed)) {
+          tlTraceT0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+          tlTraceC0 = threadCpuNs();
+          const int64_t lag = tlTraceT0 - traceHandoutNs_.load(std::memory_order_relaxed);
+          int64_t was = traceStartLagNs_.load(std::memory_order_relaxed);
+          while (lag > was && !traceStartLagNs_.compare_exchange_weak(was, lag, std::memory_order_relaxed)) {}
+        }
         // setWorkerHook() was called since this worker last looked: run the
         // hook here, on this thread.
         const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
@@ -3290,10 +3419,10 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // stereo sample a voice, the release of a note-off as one more while it
   // crossfades from the attack.
   stats_.activeVoices = active + crossfading;
-  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   scanEnd_ = lastActive;
   // Where the next voice looks for a slot, and how many are in use: voices
   // end inside the render below, and are counted out at the next one.
+  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 
@@ -3372,6 +3501,17 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
 }
 
 void VoiceEngine::finishJob() {
+  if (tlTraceT0 >= 0) {
+    const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch()).count() - tlTraceT0;
+    const int64_t cpu = threadCpuNs() - tlTraceC0;
+    tlTraceT0 = -1;
+    int64_t was = traceWallNs_.load(std::memory_order_relaxed);
+    while (wall > was && !traceWallNs_.compare_exchange_weak(was, wall, std::memory_order_relaxed)) {}
+    if (wall >= was) traceCpuNs_.store(cpu, std::memory_order_relaxed);
+    traceStolenNs_.fetch_add(std::max<int64_t>(0, wall - cpu), std::memory_order_relaxed);
+    traceJobs_.fetch_add(1, std::memory_order_relaxed);
+  }
   if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
   if (tuning_.atomicWait) {
     atomicNotifyOne(jobsOutstanding_);
@@ -3384,6 +3524,10 @@ void VoiceEngine::finishJob() {
 }
 
 void VoiceEngine::wakeWorkers(size_t helpers) {
+  if (tracing_.load(std::memory_order_relaxed))
+    traceHandoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
   for (size_t w = 0; w < helpers; ++w) {
     if (tuning_.atomicWait) {
       workers_[w]->bell.fetch_add(1, std::memory_order_release);
@@ -3446,7 +3590,59 @@ void VoiceEngine::alertWorkers() {
   for (auto& w : workers_) w->wake.notify_one();
 }
 
+thread_local int64_t VoiceEngine::tlTraceT0 = -1;
+thread_local int64_t VoiceEngine::tlTraceC0 = 0;
+
+int64_t VoiceEngine::threadCpuNs() {
+#if defined(_WIN32)
+  // Cycles of this thread, at the processor's nominal rate: precise to the
+  // cycle, where the thread times tick at the scheduler's quantum.
+  static const double nsPerCycle = [] {
+    ULONG64 c0 = 0, c1 = 0;
+    LARGE_INTEGER f, q0, q1;
+    QueryPerformanceFrequency(&f);
+    QueryThreadCycleTime(GetCurrentThread(), &c0);
+    QueryPerformanceCounter(&q0);
+    do QueryPerformanceCounter(&q1); while ((q1.QuadPart - q0.QuadPart) * 1000 < f.QuadPart * 20);
+    QueryThreadCycleTime(GetCurrentThread(), &c1);
+    const double ns = 1.0e9 * static_cast<double>(q1.QuadPart - q0.QuadPart) / static_cast<double>(f.QuadPart);
+    return c1 > c0 ? ns / static_cast<double>(c1 - c0) : 0.0;
+  }();
+  ULONG64 c = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &c);
+  return static_cast<int64_t>(static_cast<double>(c) * nsPerCycle);
+#else
+  timespec ts{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+VoiceEngine::BlockTrace VoiceEngine::takeBlockTrace() {
+  BlockTrace t;
+  t.waitNs = traceWaitNs_.exchange(0, std::memory_order_relaxed);
+  t.startLagNs = traceStartLagNs_.exchange(0, std::memory_order_relaxed);
+  t.workerWallNs = traceWallNs_.exchange(0, std::memory_order_relaxed);
+  t.workerCpuNs = traceCpuNs_.exchange(0, std::memory_order_relaxed);
+  t.stolenNs = traceStolenNs_.exchange(0, std::memory_order_relaxed);
+  t.jobs = traceJobs_.exchange(0, std::memory_order_relaxed);
+  return t;
+}
+
 void VoiceEngine::waitForWorkers() {
+  const bool tracing = tracing_.load(std::memory_order_relaxed);
+  const auto w0 = tracing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  struct WaitTrace {
+    VoiceEngine* e;
+    bool on;
+    std::chrono::steady_clock::time_point w0;
+    ~WaitTrace() {
+      if (on)
+        e->traceWaitNs_.fetch_add(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count(),
+            std::memory_order_relaxed);
+    }
+  } waitTrace{this, tracing, w0};
   const auto finished = [&] { return jobsOutstanding_.load(std::memory_order_acquire) == 0; };
   const auto sleep = [&] {
     if (tuning_.atomicWait) {
@@ -3523,8 +3719,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   // stereo sample a voice, the release of a note-off as one more while it
   // crossfades from the attack.
   stats_.activeVoices = active + crossfading;
-  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   scanEnd_ = lastActive;
+  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 

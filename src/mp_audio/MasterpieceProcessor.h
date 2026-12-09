@@ -4193,6 +4193,10 @@ private:
   struct BlockRecord {
     float totalUs, preUs, midiUs, controlsUs, windUs, renderUs, dspUs, budgetUs;
     int noteOns, noteOffs, activeBefore, activeAfter, stolen;
+    // The render threads (VoiceEngine::BlockTrace), the audio thread's own
+    // processor time, and page faults in the block.
+    float waitUs, lagUs, workerWallUs, workerCpuUs, stolenUs, audioCpuUs;
+    int jobs, faults;
   };
   std::vector<BlockRecord> blockLog_;
   size_t blockLogCount_ = 0;
