@@ -3,12 +3,14 @@
 // half and its neighbours, and a load of a 24-bit file reports its speed.
 #include "MpTest.h"
 
+#include "../src/mp_audio/BakeResampler.h"
 #include "../src/mp_audio/SampleRound.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <vector>
@@ -77,6 +79,35 @@ public:
   }
 };
 static RoundIdentityTest g_roundIdentity;
+
+// The retune filter: the vector sums of a machine that has them return the
+// bits of the plain loop, at the ratios a set takes (a rate change, a few
+// cents, a half tone), over a signal that fills the range.
+class ResampleIdentityTest final : public mp::test::Test {
+public:
+  ResampleIdentityTest() : Test("functional.samples.resample-identity", Category::Functional) {}
+
+  void run() override {
+    constexpr int kFrames = 20000;
+    std::vector<float> in(kFrames);
+    uint32_t s = 12345;
+    for (int i = 0; i < kFrames; ++i) {
+      s = s * 1664525u + 1013904223u;
+      in[static_cast<size_t>(i)] = static_cast<float>(static_cast<int32_t>(s)) / 2147483648.0f;
+    }
+    for (const double step : {1.0, 0.9189, 1.0293, 1.4983, 0.6674, 1.0907}) {
+      const mp::BakeResampler resampler(step);
+      int64_t outFrames = 0;
+      const auto knots = mp::BakeResampler::knots(kFrames, step, {1000, 15000}, outFrames);
+      std::vector<float> fast(static_cast<size_t>(outFrames)), plain(static_cast<size_t>(outFrames));
+      resampler.process(in.data(), kFrames, knots, fast.data());
+      resampler.process(in.data(), kFrames, knots, plain.data(), false);
+      MP_CHECK(std::memcmp(fast.data(), plain.data(), fast.size() * sizeof(float)) == 0,
+               "step " + std::to_string(step) + ": the vector sums return the bits of the plain loop");
+    }
+  }
+};
+static ResampleIdentityTest g_resampleIdentity;
 
 #ifdef MP_TEST_HAS_AUDIO
 
