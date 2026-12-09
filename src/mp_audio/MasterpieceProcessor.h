@@ -4247,8 +4247,12 @@ private:
   // silence, even in dB over the lower 40 (#1012).
   void setMasterVolumeFromMidi(int value);
   int masterVolumeForMidi() const;
+  // The stepper's place for a display: "Level 3, gen. 2" in levels of
+  // generals, "Frame 012" in the sequencer, "-" before any.
+  std::string combinationText() const;
   // A console display's text (#1012): the organ, the temperament, the
-  // pitch, the transposer, the sequencer's frame, the metronome.
+  // pitch, the transposer, the sequencer's frame (in levels, the level and
+  // the general), the metronome.
   std::string consoleText(int which) const;
   // With stop changes sent on the output, the lamps of the combination
   // buttons learned on a note or a controller, as the stops' are: sent when

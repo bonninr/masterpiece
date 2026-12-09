@@ -41,6 +41,7 @@ enum class LcdField {
   StopsDrawn,    // how many stops are out
   CrescendoStep, // 0 when the shoe is closed
   CombinationSet,
+  Combination,   // the stepper's place: "Level 3, gen. 2" or "Frame 012"
 };
 
 struct LcdLine {
@@ -60,6 +61,7 @@ struct LcdState {
   std::string organName;
   std::string temperament;
   std::string combinationSet;
+  std::string combination;
   double pitchHz = 440.0;
   int transpose = 0;
   int stopsDrawn = 0;
@@ -67,7 +69,7 @@ struct LcdState {
 
   bool operator==(const LcdState& o) const {
     return organName == o.organName && temperament == o.temperament &&
-           combinationSet == o.combinationSet && pitchHz == o.pitchHz &&
+           combinationSet == o.combinationSet && combination == o.combination && pitchHz == o.pitchHz &&
            transpose == o.transpose && stopsDrawn == o.stopsDrawn &&
            crescendoStep == o.crescendoStep;
   }

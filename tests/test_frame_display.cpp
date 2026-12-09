@@ -62,7 +62,8 @@ public:
     texts.clear();
     proc.stepperGoto(12);
     for (int i = 0; i < 4; ++i) block();
-    MP_CHECK(shows("012"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
+    // In levels of generals the display shows the level and the general.
+    MP_CHECK(shows("012") || shows("Level 2, gen. 2"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
     proc.outgoingProbe = nullptr;
     settings.deleteFile();
   }
