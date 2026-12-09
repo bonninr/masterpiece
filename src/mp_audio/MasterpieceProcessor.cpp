@@ -4,6 +4,7 @@
 #include "DataFolder.h"
 #include "MidiPorts.h"
 #include "../mp_sampler/TouchPages.h"
+#include "../mp_core/Features.h"
 #include "SystemMemory.h"
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_archive/OrganInstaller.h"
@@ -50,7 +51,8 @@ constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsg
 // Writes every channel of a buffer once, so the audio thread's first use of it
 // is no page fault: setSize with a clear asks the system for zero pages, which
 // come into memory at the first write.
-void touchBuffer(juce::AudioBuffer<float>& buffer) {
+void touchBuffer(bool on, juce::AudioBuffer<float>& buffer) {
+  if (!on) return;
   for (int c = 0; c < buffer.getNumChannels(); ++c)
     mp::touchPages(buffer.getWritePointer(c), static_cast<size_t>(buffer.getNumSamples()) * sizeof(float));
 }
@@ -359,7 +361,7 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
     const int sharing = renderSharing_.load();
     tuning.dynamic = sharing != 1;
     tuning.chunk = sharing == 2 ? 32 : 16;
-    tuning.prefetch = prefetchVoices_.load();
+    tuning.prefetch = mp::featureOn("prefetch", true) ? prefetchVoices_.load() : 0;
   }
   voices_.setParallelTuning(tuning);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
@@ -577,15 +579,21 @@ void MasterpieceProcessor::audioWorkgroupContextChanged(const juce::AudioWorkgro
 void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
+  touchPagesOn_ = mp::featureOn("touch-pages", touchPagesOn_);
+  const bool busSkips = mp::featureOn("bus-skips", true);
+  RankEq::setSkipsForTest(busSkips);
+  VoicingEq::setSkipsForTest(busSkips);
+  OutputFilters::setSkipsForTest(busSkips);
+  dsp::EnclosureFilter::setSkipsForTest(busSkips);
   pairScratch_.setSize(2, maxBlock_, false, true, false);
-  touchBuffer(pairScratch_);
+  touchBuffer(touchPagesOn_, pairScratch_);
   // The mix buses' scratch at the prepared block size and the widest output,
   // so its first use is no allocation; a larger block still grows it.
   mixScratch_.setSize(juce::jmax(2, getTotalNumOutputChannels()), maxBlock_, false, true, false);
-  touchBuffer(mixScratch_);
+  touchBuffer(touchPagesOn_, mixScratch_);
   sizeSendTaps();
   recordScratch_.setSize(2, maxBlock_, false, true, false);
-  touchBuffer(recordScratch_);
+  touchBuffer(touchPagesOn_, recordScratch_);
 #if MP_ENABLE_DSP
   // One filter per enclosure and one LFO per tremulant, built here so the
   // audio thread never allocates. getTotalNumOutputChannels() is the widest
@@ -652,15 +660,15 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
   busScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()),
                       juce::jmax(1, samplesPerBlock), false, true, false);
-  touchBuffer(busScratch_);
+  touchBuffer(touchPagesOn_, busScratch_);
   busScratchAll_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * (unenclosedBus_ + 1),
                          juce::jmax(1, samplesPerBlock), false, true, false);
-  touchBuffer(busScratchAll_);
+  touchBuffer(touchPagesOn_, busScratchAll_);
   busOuts_.assign(static_cast<size_t>(unenclosedBus_ + 1 + RankEq::kMaxGroups), nullptr);
   voices_.setBusCount(unenclosedBus_ + 1 + RankEq::kMaxGroups);
   eqScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * RankEq::kMaxGroups,
                      juce::jmax(1, samplesPerBlock), false, true, false);
-  touchBuffer(eqScratch_);
+  touchBuffer(touchPagesOn_, eqScratch_);
   configureRankEq();
 
   tremulantLfos_.clear();
@@ -721,12 +729,12 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     {
       voices_.setBusCount(pairs * perPair);
       pairPlanes_.setSize(2 * pairs * perPair, juce::jmax(1, samplesPerBlock), false, true, false);
-      touchBuffer(pairPlanes_);
+      touchBuffer(touchPagesOn_, pairPlanes_);
       pairBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
       pairOut_.resize(static_cast<size_t>(pairs));
       for (auto& b : pairOut_) {
         b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
-        touchBuffer(b);
+        touchBuffer(touchPagesOn_, b);
       }
     }
   }
@@ -779,13 +787,15 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   outgoing_.ensureSize(1024);
   lampOut_.ensureSize(512);
   sustainedKeys_.reserve(256);
-  mp::touchReserved(resolveScratch_);
-  mp::touchReserved(midiScratch_);
-  mp::touchReserved(midiOffsets_);
-  mp::touchReserved(expandScratch_);
-  mp::touchReserved(recordedPlayback_);
-  mp::touchReserved(panicNotes_);
-  mp::touchReserved(sustainedKeys_);
+  if (touchPagesOn_) {
+    mp::touchReserved(resolveScratch_);
+    mp::touchReserved(midiScratch_);
+    mp::touchReserved(midiOffsets_);
+    mp::touchReserved(expandScratch_);
+    mp::touchReserved(recordedPlayback_);
+    mp::touchReserved(panicNotes_);
+    mp::touchReserved(sustainedKeys_);
+  }
 }
 
 void MasterpieceProcessor::releaseResources() {
@@ -968,7 +978,7 @@ void MasterpieceProcessor::sizeSendTaps() {
     if (busSends_[i] != 0)
     {
       sendTap_[i].setSize(2, maxBlock_, false, true, false);
-      touchBuffer(sendTap_[i]);
+      touchBuffer(touchPagesOn_, sendTap_[i]);
     } else
       sendTap_[i].setSize(0, 0);
 }

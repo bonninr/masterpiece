@@ -7,6 +7,7 @@
 
 #include "../src/mp_core/CodmCompiler.h"
 #include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_core/Features.h"
 #include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
@@ -11596,6 +11597,151 @@ public:
   }
 };
 static TremulantStairsTest g_tremulantStairs;
+
+// The runtime switches of the performance options (Features.h): the name
+// parsing of featureOn, and each option's engine setter turned off against on.
+class FeatureSwitchesTest final : public mp::test::Test {
+public:
+  FeatureSwitchesTest() : Test("functional.engine.feature-switches", Category::Functional) {}
+
+  static void putEnv(const char* key, const char* value) {
+#ifdef _WIN32
+    _putenv_s(key, value);
+#else
+    setenv(key, value, 1);
+#endif
+  }
+  static void dropEnv(const char* key) {
+#ifdef _WIN32
+    _putenv_s(key, "");
+#else
+    unsetenv(key);
+#endif
+  }
+
+  struct Options {
+    bool chest = true;
+    bool keyIndex = true;
+    bool cap = true;
+    bool series = true;
+  };
+
+  // Twenty-four voices on two buses under a tremulant, four render threads in
+  // chunks; some keys let go part way through.
+  static std::vector<float> render(const Options& o) {
+    constexpr int kBlocks = 60, kFrames = 256, kVoices = 24;
+    voicetest::Fixture fx;
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 64, 2, kFrames);
+    eng.setBusCount(2);
+    eng.setSampleProvider(fx.provider());
+    eng.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+    eng.setChestTilt(o.chest);
+    eng.setKeyReleaseIndex(o.keyIndex);
+    eng.setHelperCap(o.cap);
+    eng.setSemitoneSeries(o.series);
+    mp::VoiceEngine::ParallelTuning tuning;
+    tuning.dynamic = true;
+    tuning.chunk = 4;
+    eng.setParallelTuning(tuning);
+    eng.setRenderThreads(4, 1);
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 100;
+      st.ratio = 1.0 + 0.004 * i;
+      st.gain = 0.05f;
+      st.windIndex = i % 2;
+      st.busIndex = (i / 2) % 2;
+      st.windAmpDepth = 0.5f;
+      st.tremIndex = 0;
+      st.tremAmpDepth = 0.2f;
+      st.tremPitchDepth = 0.15;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    mp::VoiceEngine::WindMod wind[2];
+    mp::VoiceEngine::TremMod trem;
+    std::vector<float> out;
+    std::vector<float> plane[2][2];
+    for (auto& bus : plane)
+      for (auto& ch : bus) ch.assign(kFrames, 0.0f);
+    float* b0[2] = {plane[0][0].data(), plane[0][1].data()};
+    float* b1[2] = {plane[1][0].data(), plane[1][1].data()};
+    float* const* buses[2] = {b0, b1};
+    for (int b = 0; b < kBlocks; ++b) {
+      if (b == 20 || b == 30)
+        for (int i = 0; i < 4; ++i) eng.noteOff(static_cast<uint64_t>(b == 20 ? 1 + 3 * i : 2 + 3 * i), mp::NoteRelease{});
+      for (int k = 0; k < 2; ++k) {
+        wind[k].ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b + 1.7 * k));
+        wind[k].pitchRatio = 1.0;
+      }
+      eng.setWindMods(wind, 2);
+      const double w = 2.0 * 3.141592653589793 * 6.0 / 48000.0;
+      const double a = std::sin(w * kFrames * b), a1 = std::sin(w * kFrames * (b + 1));
+      trem.ampStart = static_cast<float>(a);
+      trem.ampStep = static_cast<float>((a1 - a) / kFrames);
+      trem.pitchStart = a;
+      trem.pitchStep = (a1 - a) / kFrames;
+      eng.setTremMods(&trem, 1);
+      for (auto& bus : plane)
+        for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+      eng.beginBlock(kFrames);
+      eng.renderBuses(buses, 2, 2, kFrames);
+      for (auto& bus : plane)
+        for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+    }
+    return out;
+  }
+
+  static bool finiteAndSounding(const std::vector<float>& v) {
+    double sig = 0.0;
+    for (const float x : v) {
+      if (!std::isfinite(x)) return false;
+      sig += static_cast<double>(x) * x;
+    }
+    return sig > 0.0;
+  }
+
+  void run() override {
+    const char* key = "MP_FEAT_FEATURE_SWITCHES_PROBE";
+    const char* old = std::getenv(key);
+    const std::string saved = old != nullptr ? old : "";
+    dropEnv(key);
+    MP_CHECK(mp::featureOn("feature-switches-probe", true), "absent: the default on");
+    MP_CHECK(!mp::featureOn("feature-switches-probe", false), "absent: the default off");
+    putEnv(key, "0");
+    MP_CHECK(!mp::featureOn("feature-switches-probe", true), "0 turns it off");
+    putEnv(key, "1");
+    MP_CHECK(mp::featureOn("feature-switches-probe", false), "1 turns it on");
+    putEnv(key, "");
+    MP_CHECK(mp::featureOn("feature-switches-probe", true), "empty: the default on");
+    MP_CHECK(!mp::featureOn("feature-switches-probe", false), "empty: the default off");
+    if (old != nullptr) putEnv(key, saved.c_str());
+    else dropEnv(key);
+
+    const std::vector<float> base = render(Options{});
+    MP_CHECK(finiteAndSounding(base), "the render with every option on is finite and sounds");
+    Options o;
+    o.chest = false;
+    MP_CHECK(finiteAndSounding(render(o)), "chest tilt off: finite output");
+    o = Options{};
+    o.series = false;
+    const std::vector<float> pow = render(o);
+    MP_CHECK(finiteAndSounding(pow), "semitone series off: finite output");
+    o = Options{};
+    o.keyIndex = false;
+    MP_CHECK(render(o) == base, "key release index off: the same output bit for bit");
+    o = Options{};
+    o.cap = false;
+    MP_CHECK(render(o) == base, "helper cap off: the same output bit for bit");
+  }
+};
+static FeatureSwitchesTest g_featureSwitches;
 
 class SemitoneRatioTest final : public mp::test::Test {
 public:

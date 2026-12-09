@@ -4312,6 +4312,7 @@ private:
   std::atomic<bool> quickSleep_{false};
   std::atomic<int> renderSharing_{0};
   std::atomic<int> prefetchVoices_{4};
+  bool touchPagesOn_ = true;  // prepareToPlay: first touch of the playing buffers
   juce::String lastPerformanceCheck_;  // message thread
   // setBindThreads(), setRenderThreadsChosen().
   std::atomic<bool> bindThreads_{false};

@@ -13,6 +13,7 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/DataFolder.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -165,6 +166,18 @@ public:
   void run() override {
     const char* path = probeDefinition();
     if (path == nullptr) return;
+    // The performance switches set in the environment, for the record of a run.
+    {
+      std::string set;
+      for (const char* name : {"chest-tilt", "trem-stairs", "linear-interpolation", "key-release-index", "helper-cap",
+                               "touch-pages", "semitone-series", "bus-skips", "prefetch", "load-fast-store", "lazy-start",
+                               "rank-tables", "chest-resample", "baked-eq", "native-rate", "decode-ahead", "half-rate-stat"}) {
+        std::string key = "MP_FEAT_";
+        for (const char* c = name; *c != '\0'; ++c) key += *c == '-' ? '_' : static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+        if (const char* v = std::getenv(key.c_str())) set += " " + key + "=" + v;
+      }
+      std::printf("    poly: features%s\n", set.empty() ? " (none set)" : set.c_str());
+    }
     juce::MessageManager::getInstance();
     // Settings in a folder of the probe's own: the player's are never touched.
     const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-poly-data");

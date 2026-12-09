@@ -1,6 +1,7 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "../mp_core/Features.h"
 #include "TouchPages.h"
 
 #include <algorithm>
@@ -256,6 +257,13 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldPipePrev_.assign(voices_.size(), -1);
   heldPipe_.assign(voices_.size(), 0);
   heldKey_.assign(voices_.size(), kHeldByAny);
+  setChestTilt(featureOn("chest-tilt", chestTilt_));
+  setTremStairsAllowed(featureOn("trem-stairs", tremStairsAllowed_));
+  setLinearInterpolation(featureOn("linear-interpolation", linearInterp_));
+  setKeyReleaseIndex(featureOn("key-release-index", keyReleaseIndex_));
+  setHelperCap(featureOn("helper-cap", helperCap_));
+  setTouchPages(featureOn("touch-pages", touchPagesOn_));
+  setSemitoneSeries(featureOn("semitone-series", semitoneSeries_));
   heldPipeScratch_.clear();
   heldPipeScratch_.reserve(voices_.size());
   releasedQueue_.clear();
@@ -343,15 +351,17 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // Every buffer above that only reserved memory or took zero pages from the
   // system is written once here, so the audio thread's first use of it is no
   // page fault.
-  touchReserved(heldSlots_);
-  touchReserved(heldPipeScratch_);
-  touchReserved(releasedQueue_);
-  touchReserved(jobList_);
-  for (auto& list : busLists_) touchReserved(list);
-  touchReserved(stealList_);
-  // The windows of the first slots only: the pool fills from slot 0 up, and
-  // the rest stay lazy pages that cost nothing until a voice uses them.
-  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+  if (touchPagesOn_) {
+    touchReserved(heldSlots_);
+    touchReserved(heldPipeScratch_);
+    touchReserved(releasedQueue_);
+    touchReserved(jobList_);
+    for (auto& list : busLists_) touchReserved(list);
+    touchReserved(stealList_);
+    // The windows of the first slots only: the pool fills from slot 0 up, and
+    // the rest stay lazy pages that cost nothing until a voice uses them.
+    touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+  }
 
   tiltScratch_.clear();
   tiltScratch_.resize(kMaxDecodeThreads);
@@ -1464,7 +1474,7 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
     // Another key's voice: left unread. One gone quiet stays listed until
     // the wind's reader or its own key finds it.
-    if (const uint64_t key = heldKey_[slot]; key != noteId && key != kHeldByAny) {
+    if (const uint64_t key = heldKey_[slot]; keyReleaseIndex_ && key != noteId && key != kHeldByAny) {
       ++i;
       continue;
     }
@@ -2124,8 +2134,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   double tremRatio = 1.0;
   double tremRatioStep = 1.0;
   if (tremMoving) {
-    tremRatio = ratioOfSemitones(v.tremPitchDepth * trem.pitchStart);
-    tremRatioStep = ratioOfSemitones(v.tremPitchDepth * trem.pitchStep);
+    tremRatio = semitoneRatio(v.tremPitchDepth * trem.pitchStart);
+    tremRatioStep = semitoneRatio(v.tremPitchDepth * trem.pitchStep);
   }
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
@@ -2146,8 +2156,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
     const double p1 = v.tremPitchDepth * m1 *
                       (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = ratioOfSemitones(p0);
-    tremRatioStep = ratioOfSemitones((p1 - p0) / static_cast<double>(numFrames));
+    tremRatio = semitoneRatio(p0);
+    tremRatioStep = semitoneRatio((p1 - p0) / static_cast<double>(numFrames));
   }
   // The attack's emphasis, while it lasts: folded into that same ramp, so
   // every path that follows a tremulant's level follows it too. Over the
@@ -3369,7 +3379,7 @@ void VoiceEngine::setBusCount(int buses) {
   busLists_.assign(static_cast<size_t>(buses), {});
   for (auto& list : busLists_) {
     list.reserve(voices_.size());
-    touchReserved(list);
+    if (touchPagesOn_) touchReserved(list);
   }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
@@ -3419,7 +3429,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   workers_.reserve(static_cast<size_t>(extra));
   // Every chunk a job can have, so the audio thread never allocates.
   chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
-  touchReserved(chunks_);
+  if (touchPagesOn_) touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);
@@ -3685,7 +3695,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
   size_t helpers = shares - 1;
   // A helper is woken only when there is a chunk or a share for it.
-  if (dynamic) {
+  if (dynamic && helperCap_) {
     const size_t chunk = static_cast<size_t>(tuning_.chunk);
     helpers = std::min(helpers, (count + chunk - 1) / chunk - 1);
   }
@@ -4004,7 +4014,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     helpers = helpers > 1 ? helpers - 1 : 0;
     const bool viaSlots = helpers > 0;
     // A helper is woken only when there is a chunk for it.
-    if (!chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
+    if (helperCap_ && !chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
     if (viaSlots) {
       {
         std::lock_guard<std::mutex> lock(jobMutex_);

@@ -4,6 +4,7 @@
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
 #include "SampleRound.h"
+#include "../mp_core/Features.h"
 #include "WavPackFormat.h"
 
 #include <algorithm>
@@ -424,6 +425,12 @@ void SampleLibrary::retireOldGenerations() {
 #endif
 }
 
+namespace {
+std::atomic<bool> gFastStore{true};
+}  // namespace
+
+void SampleLibrary::setFastStore(bool on) { gFastStore.store(on, std::memory_order_relaxed); }
+
 bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
@@ -514,8 +521,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // 16 bits a 16-bit file is held at in 20-bit storage), the counts are
   // stored as they are read.
   const bool rateMoves = targetRate > 0.0 && std::abs(targetRate - fileRate) > 1.0;
+  const bool fastStore = gFastStore.load(std::memory_order_relaxed);
   const bool wholeCounts =
-      (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
+      fastStore && (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
       (reader.bitsPerSample == 24 || reader.bitsPerSample == 16) && fileChannels <= 2 &&
       fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
       (storage == SampleStorage::Int24 ||
@@ -598,7 +606,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         const std::shared_ptr<const BakeResampler> resampler = bakeResamplerFor(step);
         juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
         for (int c = 0; c < channels; ++c)
-          resampler->process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
+          resampler->process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c), fastStore);
         scratch = std::move(converted);
         // A marker at the file's end or its start stays there.
         const auto at = [&](int64_t pos) {
@@ -1456,6 +1464,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // An organ defined in GrandOrgue's format: the import writes where it
   // finds each rank, and nothing else does.
   grandOrgueLoops_ = !model.grandOrgueRanks.empty();
+  setFastStore(featureOn("load-fast-store", true));
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for

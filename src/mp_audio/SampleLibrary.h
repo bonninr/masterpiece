@@ -561,6 +561,9 @@ private:
 
   // Static, so everything it depends on arrives as an argument: `loadMono`
   // is the member of the same name, passed rather than read.
+  // The load's whole-count store and vector resampler (a switch for
+  // measuring; on by default).
+  static void setFastStore(bool on);
   static bool readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                        int64_t maxFrames, LoopSelection selection,
                        SampleStorage storage, bool loadMono,

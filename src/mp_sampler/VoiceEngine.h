@@ -968,8 +968,32 @@ public:
   }
   // At realism Fast the pitch swing holds its step across runs of 32 frames
   // and takes the vector code's one-step path (#1586).
-  void setTremPitchStairs(bool on) { tremPitchStairs_ = on; }
+  void setTremPitchStairs(bool on) {
+    tremStairsWanted_ = on;
+    tremPitchStairs_ = on && tremStairsAllowed_;
+  }
+  // The switch that can hold the steady runs off at any realism.
+  void setTremStairsAllowed(bool on) {
+    tremStairsAllowed_ = on;
+    tremPitchStairs_ = tremStairsWanted_ && on;
+  }
   bool tremPitchStairs_ = false;
+  bool tremStairsWanted_ = false;
+  bool tremStairsAllowed_ = true;
+  // Options with their earlier behaviour kept behind a switch (Features.h).
+  // A key's release reads only the held slots that key or several keys hold.
+  void setKeyReleaseIndex(bool on) { keyReleaseIndex_ = on; }
+  bool keyReleaseIndex_ = true;
+  // A dynamic job list wakes no more helpers than it has chunks for.
+  void setHelperCap(bool on) { helperCap_ = on; }
+  bool helperCap_ = true;
+  // The buffers a prepare writes once are touched so no page faults later.
+  void setTouchPages(bool on) { touchPagesOn_ = on; }
+  bool touchPagesOn_ = true;
+  // A tremulant's pitch ratio by the short series.
+  void setSemitoneSeries(bool on) { semitoneSeries_ = on; }
+  bool semitoneSeries_ = true;
+  double semitoneRatio(double s) const { return semitoneSeries_ ? ratioOfSemitones(s) : std::pow(2.0, s / 12.0); }
   void setTremMods(const TremMod* mods, int count) {
     tremMods_ = mods;
     tremCount_ = count;
