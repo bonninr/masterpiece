@@ -1,6 +1,7 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "TouchPages.h"
 
 #include <algorithm>
 #include <chrono>
@@ -272,7 +273,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   blockCounter_ = 0;
   // Room for every pipe a pool can sound, so a release on the audio thread
   // never makes the table grow.
-  pipeClosedAt_.reserve(voices_.size() * 4);
+  pipeClosedAt_.assign(kClosedPlaces, PipeClosed{});
   stats_ = EngineStats{};
 
   // One ring per voice, allocated here and never again: the audio thread must
@@ -331,6 +332,18 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.clear();
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
+  // Every buffer above that only reserved memory or took zero pages from the
+  // system is written once here, so the audio thread's first use of it is no
+  // page fault.
+  touchReserved(heldSlots_);
+  touchReserved(heldPipeScratch_);
+  touchReserved(releasedQueue_);
+  touchReserved(jobList_);
+  for (auto& list : busLists_) touchReserved(list);
+  touchReserved(stealList_);
+  // The windows of the first slots only: the pool fills from slot 0 up, and
+  // the rest stay lazy pages that cost nothing until a voice uses them.
+  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
   startStreamer();
 }
 
@@ -1195,10 +1208,42 @@ int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
   return -1;
 }
 
+void VoiceEngine::recordPipeClosed(Id pipeId, int64_t at) {
+  if (pipeClosedAt_.size() != kClosedPlaces) return;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  size_t oldest = first;
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const size_t i = (first + p) & (kClosedPlaces - 1);
+    PipeClosed& e = pipeClosedAt_[i];
+    if (e.key == key || e.key == 0) {
+      e.key = key;
+      e.at = at;
+      return;
+    }
+    if (e.at < pipeClosedAt_[oldest].at || p == 0) oldest = i;
+  }
+  pipeClosedAt_[oldest] = PipeClosed{key, at};
+}
+
+bool VoiceEngine::findPipeClosed(Id pipeId, int64_t& at) const {
+  if (pipeClosedAt_.size() != kClosedPlaces) return false;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const PipeClosed& e = pipeClosedAt_[(first + p) & (kClosedPlaces - 1)];
+    if (e.key == key) {
+      at = e.at;
+      return true;
+    }
+  }
+  return false;
+}
+
 int64_t VoiceEngine::msSincePipeClosed(Id pipeId) const {
-  const auto it = pipeClosedAt_.find(pipeId);
-  if (it == pipeClosedAt_.end() || sampleRate_ <= 0.0) return INT64_MAX;
-  return static_cast<int64_t>(static_cast<double>(framesRendered_ - it->second) * 1000.0 /
+  int64_t at = 0;
+  if (!findPipeClosed(pipeId, at) || sampleRate_ <= 0.0) return INT64_MAX;
+  return static_cast<int64_t>(static_cast<double>(framesRendered_ - at) * 1000.0 /
                               sampleRate_);
 }
 
@@ -1355,7 +1400,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   {
     setSpeaking(static_cast<size_t>(&v - voices_.data()), SpeakingPipe{});
     stealStage_ = 0;  // the voices to take first have changed
-    if (v.pipeId != 0) pipeClosedAt_[v.pipeId] = framesRendered_;
+    if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
     // Pick the release sample that matches the attack this voice actually
     // played — that pairing is what makes a release sound like the same pipe.
@@ -3189,7 +3234,10 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
-  for (auto& list : busLists_) list.reserve(voices_.size());
+  for (auto& list : busLists_) {
+    list.reserve(voices_.size());
+    touchReserved(list);
+  }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
@@ -3238,6 +3286,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   workers_.reserve(static_cast<size_t>(extra));
   // Every chunk a job can have, so the audio thread never allocates.
   chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
+  touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);

@@ -3,6 +3,7 @@
 #include "../mp_control/ConsoleProfile.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
+#include "../mp_sampler/TouchPages.h"
 #include "SystemMemory.h"
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_archive/OrganInstaller.h"
@@ -45,6 +46,14 @@ namespace {
 // A switch's DefaultInputOutputSwitchAsgnCode for a function of the player's
 // own, for a console button with no combination behind it.
 constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsgnGeneralCancel = 900581;
+
+// Writes every channel of a buffer once, so the audio thread's first use of it
+// is no page fault: setSize with a clear asks the system for zero pages, which
+// come into memory at the first write.
+void touchBuffer(juce::AudioBuffer<float>& buffer) {
+  for (int c = 0; c < buffer.getNumChannels(); ++c)
+    mp::touchPages(buffer.getWritePointer(c), static_cast<size_t>(buffer.getNumSamples()) * sizeof(float));
+}
 }  // namespace
 
 // The cores this program may run on. The machine's count is the usual
@@ -101,6 +110,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   : juce::AudioProcessor(juce::AudioProcessor::BusesProperties()
       .withOutput("Out", juce::AudioChannelSet::stereo(), true)),
     apvts_(*this, nullptr, "MP", makeLayout()) {
+  soundingNotes_.reset(kSoundingNotes);  // once: held notes stay across a prepareToPlay
   extremesDue_.reserve(16);  // a manual each, at most
   // The split keyboard's input, before any saved mapping names it (#358).
   split_.attach(registerMidiDevice(SplitKeyboardHost::kInputName),
@@ -566,8 +576,14 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   pairScratch_.setSize(2, maxBlock_, false, true, false);
+  touchBuffer(pairScratch_);
+  // The mix buses' scratch at the prepared block size and the widest output,
+  // so its first use is no allocation; a larger block still grows it.
+  mixScratch_.setSize(juce::jmax(2, getTotalNumOutputChannels()), maxBlock_, false, true, false);
+  touchBuffer(mixScratch_);
   sizeSendTaps();
   recordScratch_.setSize(2, maxBlock_, false, true, false);
+  touchBuffer(recordScratch_);
 #if MP_ENABLE_DSP
   // One filter per enclosure and one LFO per tremulant, built here so the
   // audio thread never allocates. getTotalNumOutputChannels() is the widest
@@ -634,12 +650,15 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
   busScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()),
                       juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(busScratch_);
   busScratchAll_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * (unenclosedBus_ + 1),
                          juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(busScratchAll_);
   busOuts_.assign(static_cast<size_t>(unenclosedBus_ + 1 + RankEq::kMaxGroups), nullptr);
   voices_.setBusCount(unenclosedBus_ + 1 + RankEq::kMaxGroups);
   eqScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * RankEq::kMaxGroups,
                      juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(eqScratch_);
   configureRankEq();
 
   tremulantLfos_.clear();
@@ -700,9 +719,13 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     {
       voices_.setBusCount(pairs * perPair);
       pairPlanes_.setSize(2 * pairs * perPair, juce::jmax(1, samplesPerBlock), false, true, false);
+      touchBuffer(pairPlanes_);
       pairBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
       pairOut_.resize(static_cast<size_t>(pairs));
-      for (auto& b : pairOut_) b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
+      for (auto& b : pairOut_) {
+        b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
+        touchBuffer(b);
+      }
     }
   }
 
@@ -724,7 +747,6 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   buildVoicePool(samplesPerBlock);
   // Worst case one pipe per rank sounding on a single key.
   resolveScratch_.reserve(model_.ranks.empty() ? 64 : model_.ranks.size());
-  soundingNotes_.reserve(128);
   // A block's MIDI, and the place of each message in it.
   midiScratch_.reserve(1024);
   midiOffsets_.reserve(1024);
@@ -755,6 +777,13 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   outgoing_.ensureSize(1024);
   lampOut_.ensureSize(512);
   sustainedKeys_.reserve(256);
+  mp::touchReserved(resolveScratch_);
+  mp::touchReserved(midiScratch_);
+  mp::touchReserved(midiOffsets_);
+  mp::touchReserved(expandScratch_);
+  mp::touchReserved(recordedPlayback_);
+  mp::touchReserved(panicNotes_);
+  mp::touchReserved(sustainedKeys_);
 }
 
 void MasterpieceProcessor::releaseResources() {
@@ -935,8 +964,10 @@ void MasterpieceProcessor::sizeSendTaps() {
   sendTap_.resize(busSends_.size());
   for (size_t i = 0; i < busSends_.size(); ++i)
     if (busSends_[i] != 0)
+    {
       sendTap_[i].setSize(2, maxBlock_, false, true, false);
-    else
+      touchBuffer(sendTap_[i]);
+    } else
       sendTap_[i].setSize(0, 0);
 }
 
@@ -7532,8 +7563,15 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   // only when a pipe had started, such a key was unknown to the code that
   // follows stops for held notes, so drawing the stop did nothing (#120: "it
   // isn't always possible to change stops while holding a note").
-  soundingNotes_[noteKeyId] =
-      HeldNote{noteId, keyboard, midiNote, velocity, noteChannel_, noteDeviceId_, playedNote, extreme};
+  if (!soundingNotes_.set(noteKeyId, HeldNote{noteId, keyboard, midiNote, velocity, noteChannel_,
+                                              noteDeviceId_, playedNote, extreme})) {
+    // The table is full: the press cannot be filed for its release, so it
+    // lets go at once.
+    releaseCoupledInputs(noteId);
+    releaseDirectInputs(noteId);
+    voices_.noteOff(noteId, NoteRelease{});
+    return;
+  }
   setKeyDown(keyboard, playedNote, true);
   // The keys already held on this manual: one of them was the top or the
   // bottom of the chord until now.

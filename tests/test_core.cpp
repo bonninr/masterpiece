@@ -6,6 +6,8 @@
 #include "MpTest.h"
 
 #include "../src/mp_core/CodmCompiler.h"
+#include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
@@ -112,6 +114,43 @@ public:
              "garbage should be Unknown");
   }
 };
+
+// touchPages keeps the content of the memory it touches.
+class TouchPagesTest final : public mp::test::Test {
+public:
+  TouchPagesTest() : Test("functional.memory.touch-pages", Category::Functional) {}
+  void run() override {
+    constexpr size_t kPage = 4096;
+    std::vector<unsigned char> raw(5 * kPage);
+    // A start that is not on a page boundary, and three pages of pattern.
+    unsigned char* p = raw.data();
+    while (reinterpret_cast<uintptr_t>(p) % kPage != 0) ++p;
+    p += 100;
+    const size_t n = 3 * kPage;
+    for (size_t i = 0; i < n; ++i) p[i] = static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    mp::touchPages(p, n);
+    bool same = true;
+    for (size_t i = 0; i < n; ++i) same = same && p[i] == static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    MP_CHECK(same, "three pages keep their pattern");
+
+    std::vector<unsigned char> small(10, 0xAB);
+    mp::touchPages(small.data() + 3, 5);
+    bool kept = true;
+    for (unsigned char c : small) kept = kept && c == 0xAB;
+    MP_CHECK(kept, "a few bytes inside a page keep their value");
+
+    mp::touchPages(small.data(), 0);
+    mp::touchPages(nullptr, 100);
+    MP_CHECK(small[0] == 0xAB, "zero bytes and a null start touch nothing");
+
+    std::vector<int> reserved;
+    reserved.reserve(5000);
+    reserved.push_back(42);
+    mp::touchReserved(reserved);
+    MP_CHECK(reserved.size() == 1 && reserved[0] == 42, "a reserved vector keeps its elements");
+  }
+};
+static TouchPagesTest g_touchPages;
 
 class LoaderRejectsUnknownTest final : public mp::test::Test {
 public:
@@ -2366,6 +2405,76 @@ public:
 };
 static ReleaseAllTest g_releaseAll;
 static LoopSeamAndClockTest g_loopSeamAndClock;
+
+// The table of pipe closing times is fixed: the last 30000 of 100000 distinct
+// pipes stay found with their own time, and an unknown pipe reads as never
+// closed.
+class PipeClosedTableTest final : public mp::test::Test {
+public:
+  PipeClosedTableTest() : Test("functional.voice.pipe-closed-table", Category::Functional) {}
+  void run() override {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 256, 1);
+    constexpr int kPipes = 100000;
+    for (int id = 1; id <= kPipes; ++id) eng.recordPipeClosed(id, id);
+    int found = 0, wrong = 0;
+    for (int id = kPipes - 29999; id <= kPipes; ++id) {
+      int64_t at = -1;
+      if (eng.findPipeClosed(id, at)) {
+        ++found;
+        if (at != id) ++wrong;
+      }
+    }
+    MP_CHECK(found == 30000, "the last 30000 pipes are found");
+    MP_CHECK(wrong == 0, "each keeps its own closing time");
+    int64_t at = 0;
+    MP_CHECK(!eng.findPipeClosed(kPipes + 5, at), "a pipe never released is not found");
+    MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
+    eng.recordPipeClosed(kPipes, 7 + kPipes);
+    MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+  }
+};
+static PipeClosedTableTest g_pipeClosedTable;
+
+// FixedKeyMap: entries come and go in any order, and the lookups stay right.
+class FixedKeyMapTest final : public mp::test::Test {
+public:
+  FixedKeyMapTest() : Test("functional.memory.fixed-key-map", Category::Functional) {}
+  void run() override {
+    mp::FixedKeyMap<int> m;
+    m.reset(4096);
+    MP_CHECK(m.empty() && m.find(5) == m.end(), "a new map is empty");
+    // Keys that crowd the same places: multiples of a large power of two.
+    for (int i = 0; i < 3000; ++i) MP_CHECK(m.set(i * 65536 + (i & 255), i), "a key is added");
+    MP_CHECK(m.size() == 3000, "3000 keys held");
+    for (int i = 0; i < 3000; i += 2) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      MP_CHECK(it != m.end() && it->second == i, "the key is found");
+      m.erase(it);
+    }
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      const bool there = it != m.end();
+      if (there != (i % 2 == 1) || (there && it->second != i)) ++wrong;
+    }
+    MP_CHECK(wrong == 0 && m.size() == 1500, "after taking out every other key the rest are found, the others gone");
+    size_t walked = 0;
+    for (const auto& [key, value] : m) {
+      (void)key;
+      walked += value % 2 == 1 ? 1 : 0;
+    }
+    MP_CHECK(walked == 1500, "a walk reaches every entry once");
+    MP_CHECK(m.set(7, 70) && m.set(7, 71) && m.find(7)->second == 71 && m.size() == 1501,
+             "a key set twice holds one entry");
+    m.clear();
+    MP_CHECK(m.empty() && m.find(7) == m.end(), "clear empties it");
+    mp::FixedKeyMap<int> tiny;
+    tiny.reset(2);
+    MP_CHECK(tiny.set(1, 1) && tiny.set(2, 2) && !tiny.set(3, 3), "a full map refuses a new key");
+  }
+};
+static FixedKeyMapTest g_fixedKeyMap;
 
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
