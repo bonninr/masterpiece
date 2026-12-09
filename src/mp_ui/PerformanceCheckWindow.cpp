@@ -593,326 +593,6 @@ void removeStaleBenchFolders() {
 void setAudioDevices(juce::AudioDeviceManager* devices) { g_devices = devices; }
 juce::AudioDeviceManager* audioDevices() { return g_devices; }
 
-// The driver and buffer search. Each candidate, a driver at a buffer size,
-// plays the bench organ through the real device for a few seconds with the
-// output kept silent; a block that renders past its time, a callback that
-// comes late, or an underrun the driver counts makes it fail. Per driver the
-// buffer grows from the smallest until one passes; the passing candidate with
-// the least latency wins, and with none the device returns as it was.
-class BenchAudioSearch final : public juce::AudioIODeviceCallback {
-public:
-  BenchAudioSearch(juce::AudioDeviceManager& devices, MasterpieceProcessor& bench, std::function<void()> rehold)
-      : devices_(devices), bench_(bench), rehold_(std::move(rehold)) {
-    originalType_ = devices_.getCurrentAudioDeviceType();
-    original_ = devices_.getAudioDeviceSetup();
-    rate_ = bench_.getSampleRate();
-    for (const auto& name : preferredTypes())
-      for (auto* t : devices_.getAvailableDeviceTypes())
-        if (t->getTypeName() == name) {
-          t->scanForDevices();
-          const auto outs = t->getDeviceNames(false);
-          if (outs.isEmpty()) continue;
-          const auto device = deviceFor(name, outs, t->getDefaultDeviceIndex(false));
-          if (device.isNotEmpty()) types_.push_back({name, device});
-        }
-    // None of those here: the driver in use, at its device.
-    if (types_.empty() && originalType_.isNotEmpty() && original_.outputDeviceName.isNotEmpty())
-      types_.push_back({originalType_, original_.outputDeviceName});
-    devices_.addAudioCallback(this);
-  }
-  ~BenchAudioSearch() override { devices_.removeAudioCallback(this); }
-
-  // Drivers in the order to try, best first, of those this system has.
-  // Exclusive mode stays out: it silences every other program.
-  static juce::StringArray preferredTypes() {
-#if JUCE_WINDOWS
-    return {"ASIO", "Windows Audio (Low Latency Mode)", "Windows Audio"};
-#elif JUCE_LINUX || JUCE_BSD
-    return {"JACK", "ALSA"};
-#else
-    juce::StringArray a;
-    if (g_devices != nullptr) a.add(g_devices->getCurrentAudioDeviceType());
-    return a;
-#endif
-  }
-  // A driver of the same output only: the player's speakers or interface,
-  // never another device, a generic ASIO wrapper, a virtual mixer or a
-  // Bluetooth output. Empty when this driver type has none.
-  juce::String deviceFor(const juce::String& type, const juce::StringArray& outs, int defaultIndex) const {
-    const auto& was = original_.outputDeviceName;
-    if (type == originalType_ && was.isNotEmpty()) return outs.contains(was) ? was : juce::String();
-    if (was.isEmpty()) {
-      const auto d = outs[juce::jlimit(0, outs.size() - 1, defaultIndex)];
-      return skipped(d) ? juce::String() : d;
-    }
-    for (const auto& o : outs)
-      if (!skipped(o) && sameHardware(o, was)) return o;
-    return {};
-  }
-  static bool skipped(const juce::String& name) {
-    const auto n = name.toLowerCase();
-    for (const char* w : {"asio4all", "flexasio", "asio2wasapi", "generic low latency", "voicemeeter", "vb-audio",
-                          "virtual", "bluetooth", "hands-free", "handsfree", "airpods"})
-      if (n.contains(w)) return true;
-    return false;
-  }
-  // Two names of one device: "Speakers (Studio 2c)" and "Studio 2c ASIO"
-  // share a word of four letters or more that is not a generic one.
-  static bool sameHardware(const juce::String& a, const juce::String& b) {
-    if (a == b) return true;
-    auto words = [](const juce::String& s) {
-      juce::StringArray w;
-      w.addTokens(s.toLowerCase().replaceCharacters("()[]-_,.", "        "), " ", "");
-      w.removeEmptyStrings();
-      juce::StringArray kept;
-      for (const auto& x : w)
-        if (x.length() >= 4 && !juce::StringArray{"audio", "speakers", "speaker", "output", "outputs", "device",
-                                                  "driver", "asio", "headphones", "digital", "analog", "stereo",
-                                                  "line", "realtek", "high", "definition"}
-                                    .contains(x))
-          kept.add(x);
-      return kept;
-    };
-    const auto wa = words(a), wb = words(b);
-    for (const auto& x : wa)
-      if (wb.contains(x)) return true;
-    return false;
-  }
-  static std::vector<int> bufferSteps() { return {64, 96, 128, 192, 256, 384, 512, 1024}; }
-  int candidatesPlanned() const { return static_cast<int>(types_.size()) * 3; }
-
-  // One step on the message thread; false once it is done.
-  bool step(int64_t now) {
-    if (done_) return false;
-    if (state_ == State::Next) {
-      if (!(confirming_ ? confirmNext() : applyNext())) {
-        if (!confirming_ && best_.buffer != 0) {
-          // The scan is over: one size above the smallest clean one, for the
-          // load of real playing, confirmed for a longer stretch.
-          confirming_ = true;
-          lowest_ = best_;
-          const auto steps = bufferSteps();
-          const int at = static_cast<int>(std::find(steps.begin(), steps.end(), best_.buffer) - steps.begin());
-          // Every larger size, smallest first: one that stutters under the
-          // longer run hands over to the next one up.
-          for (int i = at + 1; i < static_cast<int>(steps.size()); ++i)
-            confirmList_.push_back(steps[static_cast<size_t>(i)]);
-          confirmOpened_ = false;
-          if (confirmNext()) {
-            state_ = State::Settle;
-            stateMs_ = now;
-            return true;
-          }
-        }
-        if (confirming_) best_ = confirmed_;
-        finish();
-        return false;
-      }
-      state_ = State::Settle;
-      stateMs_ = now;
-      return true;
-    }
-    if (state_ == State::Settle && now - stateMs_ >= kSettleMs) {
-      rehold_();
-      measuring_ = false;
-      late_ = 0;
-      lastTick_ = 0;
-      xruns0_ = xruns();
-      measuring_ = true;
-      state_ = State::Measure;
-      stateMs_ = now;
-      return true;
-    }
-    if (state_ == State::Measure && now - stateMs_ >= (confirming_ ? kConfirmMs : kMeasureMs)) {
-      measuring_ = false;
-      const int x = xruns() >= 0 && xruns0_ >= 0 ? xruns() - xruns0_ : 0;
-      const bool clean = late_.load() == 0 && x == 0 && blocks_.load() > 0;
-      ++tried_;
-      juce::Logger::writeToLog("automatic setup: " + current_.type + ", " + juce::String(current_.buffer) +
-                               " samples: " + (clean ? "clean" : juce::String(late_.load()) + " late, " +
-                                                                      juce::String(x) + " underruns"));
-      if (confirming_) {
-        if (clean) {
-          confirmed_ = current_;
-          confirmList_.clear();
-        }
-      } else if (clean) {
-        if (best_.buffer == 0 || latency(current_) < latency(best_)) best_ = current_;
-        ++typeIndex_;
-        stepIndex_ = 0;
-      } else {
-        ++stepIndex_;
-      }
-      state_ = State::Next;
-    }
-    return true;
-  }
-  // Stopped early: the best so far kept.
-  void stop() {
-    if (!done_) finish();
-  }
-  int tried() const { return tried_; }
-  bool confirming() const { return confirming_; }
-  int confirmSeconds() const { return static_cast<int>(kConfirmMs / 1000); }
-  juce::String current() const { return current_.type + ", " + juce::String(current_.buffer); }
-  // "ASIO, 128 samples (2.7 ms)", empty when nothing passed.
-  juce::String result() const {
-    if (best_.buffer == 0) return {};
-    auto s = best_.type + ", " + juce::String(best_.buffer) + " samples (" +
-             juce::String(1000.0 * best_.buffer / rate_, 1) + " ms)";
-    if (lowest_.buffer != 0 && lowest_.buffer < best_.buffer)
-      s << "; " << juce::String(lowest_.buffer) << " samples play clean in a short test";
-    return s;
-  }
-
-  void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs, int numOutputs,
-                                        int numSamples, const juce::AudioIODeviceCallbackContext&) override {
-    const auto start = juce::Time::getHighResolutionTicks();
-    const double period = numSamples / rate_;
-    if (measuring_.load() && lastTick_ != 0) {
-      const double gap = juce::Time::highResolutionTicksToSeconds(start - lastTick_);
-      if (gap > 1.6 * period) late_.fetch_add(1);
-    }
-    lastTick_ = start;
-    if (numSamples <= buffer_.getNumSamples()) {
-      juce::AudioBuffer<float> view(buffer_.getArrayOfWritePointers(), 2, numSamples);
-      view.clear();
-      juce::MidiBuffer none;
-      const juce::ScopedLock lock(bench_.getCallbackLock());
-      bench_.processBlock(view, none);
-    }
-    // Silent: the organ is measured, never heard.
-    for (int c = 0; c < numOutputs; ++c)
-      if (outputs[c] != nullptr) juce::FloatVectorOperations::clear(outputs[c], numSamples);
-    if (measuring_.load()) {
-      blocks_.fetch_add(1);
-      if (juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - start) > period)
-        late_.fetch_add(1);
-    }
-  }
-  void audioDeviceAboutToStart(juce::AudioIODevice* device) override {
-    const int block = device->getCurrentBufferSizeSamples();
-    buffer_.setSize(2, std::max(block, 4096));
-    bench_.setRateAndBufferSizeDetails(device->getCurrentSampleRate(), block);
-    bench_.prepareToPlay(device->getCurrentSampleRate(), block);
-    lastTick_ = 0;
-  }
-  void audioDeviceStopped() override {}
-
-private:
-  struct Type {
-    juce::String type, device;
-  };
-  struct Candidate {
-    juce::String type;
-    int buffer = 0;
-  };
-  enum class State { Next, Settle, Measure };
-  // Stutters come every few seconds on some systems: the chosen size plays
-  // kConfirmMs before it is kept.
-  static constexpr int64_t kSettleMs = 800, kMeasureMs = 2500, kConfirmMs = 20000;
-  double latency(const Candidate& c) const { return c.buffer / rate_; }
-  int xruns() const {
-    auto* d = devices_.getCurrentAudioDevice();
-    return d != nullptr ? d->getXRunCount() : -1;
-  }
-  // The next candidate opened; false when none is left.
-  bool applyNext() {
-    const auto steps = bufferSteps();
-    while (typeIndex_ < static_cast<int>(types_.size())) {
-      const auto& t = types_[static_cast<size_t>(typeIndex_)];
-      // A larger buffer than the best found elsewhere cannot win.
-      while (stepIndex_ < static_cast<int>(steps.size()) &&
-             (best_.buffer != 0 && steps[static_cast<size_t>(stepIndex_)] >= best_.buffer))
-        stepIndex_ = static_cast<int>(steps.size());
-      if (stepIndex_ >= static_cast<int>(steps.size())) {
-        ++typeIndex_;
-        stepIndex_ = 0;
-        continue;
-      }
-      const int wanted = steps[static_cast<size_t>(stepIndex_)];
-      if (open(t, wanted)) {
-        current_ = {t.type, wanted};
-        return true;
-      }
-      ++stepIndex_;
-    }
-    return false;
-  }
-  bool open(const Type& t, int buffer) {
-    if (devices_.getCurrentAudioDeviceType() != t.type) devices_.setCurrentAudioDeviceType(t.type, true);
-    auto setup = devices_.getAudioDeviceSetup();
-    setup.outputDeviceName = t.device;
-    setup.inputDeviceName = {};
-    setup.sampleRate = rate_;
-    setup.bufferSize = buffer;
-    const auto error = devices_.setAudioDeviceSetup(setup, true);
-    auto* d = devices_.getCurrentAudioDevice();
-    return error.isEmpty() && d != nullptr && d->getCurrentBufferSizeSamples() == buffer &&
-           std::abs(d->getCurrentSampleRate() - rate_) < 1.0;
-  }
-  // The next size to confirm, opened; false when none is left.
-  bool confirmNext() {
-    while (!confirmList_.empty()) {
-      const int b = confirmList_.front();
-      confirmList_.erase(confirmList_.begin());
-      for (const auto& t : types_)
-        if (t.type == lowest_.type && open(t, b)) {
-          current_ = {t.type, b};
-          confirmOpened_ = true;
-          return true;
-        }
-    }
-    // No larger size opens on this driver: the smallest clean one, confirmed.
-    if (!confirmOpened_ && !confirmedLowest_) {
-      confirmedLowest_ = true;
-      for (const auto& t : types_)
-        if (t.type == lowest_.type && open(t, lowest_.buffer)) {
-          current_ = lowest_;
-          return true;
-        }
-    }
-    return false;
-  }
-  void finish() {
-    done_ = true;
-    measuring_ = false;
-    devices_.removeAudioCallback(this);
-    bool kept = false;
-    if (best_.buffer != 0)
-      for (const auto& t : types_)
-        if (t.type == best_.type) kept = open(t, best_.buffer);
-    if (!kept) {
-      // Nothing passed, or the winner no longer opens: the device as it was.
-      if (devices_.getCurrentAudioDeviceType() != originalType_)
-        devices_.setCurrentAudioDeviceType(originalType_, true);
-      devices_.setAudioDeviceSetup(original_, true);
-      best_ = {};
-    }
-  }
-
-  juce::AudioDeviceManager& devices_;
-  MasterpieceProcessor& bench_;
-  std::function<void()> rehold_;
-  juce::String originalType_;
-  juce::AudioDeviceManager::AudioDeviceSetup original_;
-  double rate_ = 48000.0;
-  std::vector<Type> types_;
-  int typeIndex_ = 0, stepIndex_ = 0, tried_ = 0;
-  Candidate current_, best_, lowest_, confirmed_;
-  bool confirming_ = false;
-  std::vector<int> confirmList_;
-  bool confirmOpened_ = false, confirmedLowest_ = false;
-  State state_ = State::Next;
-  int64_t stateMs_ = 0;
-  bool done_ = false;
-  juce::AudioBuffer<float> buffer_{2, 4096};
-  std::atomic<bool> measuring_{false};
-  std::atomic<int> late_{0}, blocks_{0};
-  juce::int64 lastTick_ = 0;
-  int xruns0_ = -1;
-};
-
 BenchCheck::BenchCheck(MasterpieceProcessor& player) : player_(player) {}
 
 BenchCheck::~BenchCheck() {
@@ -922,8 +602,6 @@ BenchCheck::~BenchCheck() {
   if (preparer_ != nullptr) preparer_->stopThread(-1);
   if (check_ != nullptr && check_->running()) check_->cancel();
   if (pacer_ != nullptr) pacer_->stopThread(2000);
-  if (search_ != nullptr) search_->stop();
-  search_.reset();
   if (bench_ != nullptr) bench_->releaseResources();
 }
 
@@ -937,10 +615,6 @@ void BenchCheck::start() {
                player_.engineSwitch().simpleWavOnly, player_.quickSleep(), player_.renderSharing(),
                player_.prefetchVoices()};
   previousPolyphony_ = player_.polyphonyLimit();
-  if (g_devices != nullptr) {
-    previousType_ = g_devices->getCurrentAudioDeviceType();
-    previousAudio_ = g_devices->getAudioDeviceSetup();
-  }
   changed_ = false;
   bench_ = std::make_unique<MasterpieceProcessor>();
   // The rate and block the pacer renders at: a device sets them on the
@@ -1046,23 +720,6 @@ void BenchCheck::timerCallback() {
     lastHeatMs_ = nowMs();
     sampleConditions();
   }
-  if (phase_ == Phase::Audio) {
-    if (search_ != nullptr && search_->step(nowMs())) {
-      const int planned = std::max(1, search_->candidatesPlanned());
-      progress_ = juce::jlimit(0.0, 0.99, 0.8 + 0.2 * search_->tried() / planned);
-      secondsLeft_ = search_->confirming() ? search_->confirmSeconds()
-                                           : std::max(1, (planned - search_->tried()) * 3300 / 1000 + 21);
-      if (search_->confirming())
-        say(TRANS("Confirming the audio driver for %1 seconds: %2 samples")
-                .replace("%1", juce::String(search_->confirmSeconds()))
-                .replace("%2", search_->current()));
-      else
-        say(TRANS("Testing the audio driver: %1 samples").replace("%1", search_->current()));
-      return;
-    }
-    finish();
-    return;
-  }
   if (check_->tick(nowMs())) {
     estimate(nowMs());
     say(TRANS("Measuring %1 of %2: %3 voices")
@@ -1071,39 +728,13 @@ void BenchCheck::timerCallback() {
             .replace("%3", juce::String(bench_->soundingVoices())));
     return;
   }
-  if (!cancelled_.load() && g_devices != nullptr && g_devices->getCurrentAudioDevice() != nullptr) startAudio();
-  else finish();
-}
-
-void BenchCheck::startAudio() {
-  // The best engine settings on the bench, and half the voices they gave:
-  // the load the device must carry with no late block.
-  const auto* best = check_->best();
-  if (best == nullptr || best->voices <= 0 || best->keys <= 0) {
-    finish();
-    return;
-  }
-  if (pacer_ != nullptr) pacer_->stopThread(2000);
-  pacer_.reset();
-  rig_->apply(best->setup);
-  const int keys = std::max(1, best->keys / 2);
-  auto* rig = rig_.get();
-  search_ = std::make_unique<BenchAudioSearch>(*g_devices, *bench_, [rig, keys] {
-    rig->hold(0);
-    rig->hold(keys);
-  });
-  phase_ = Phase::Audio;
+  finish();
 }
 
 void BenchCheck::restorePrevious() {
   if (running() || !changed_) return;
   applyPerfSetup(player_, previous_);
   player_.setPolyphonyLimit(previousPolyphony_);
-  if (g_devices != nullptr && previousType_.isNotEmpty()) {
-    if (g_devices->getCurrentAudioDeviceType() != previousType_)
-      g_devices->setCurrentAudioDeviceType(previousType_, true);
-    g_devices->setAudioDeviceSetup(previousAudio_, true);
-  }
   changed_ = false;
   say(TRANS("Your previous settings are back."));
 }
@@ -1112,19 +743,13 @@ void BenchCheck::stop() {
   if (!running()) return;
   cancelled_ = true;
   if (check_ != nullptr && check_->running()) check_->cancel();
-  if (phase_ == Phase::Measuring || phase_ == Phase::Audio) finish();
+  if (phase_ == Phase::Measuring) finish();
   // Preparing: prepared() finishes once the work stops.
 }
 
 void BenchCheck::finish() {
   stopTimer();
   if (pacer_ != nullptr) pacer_->stopThread(2000);
-  juce::String audio;
-  if (search_ != nullptr) {
-    search_->stop();
-    audio = search_->result();
-    search_.reset();
-  }
   juce::String status = TRANS("Performance check stopped.");
   if (check_ != nullptr) {
     const auto* best = check_->best();
@@ -1141,12 +766,7 @@ void BenchCheck::finish() {
     if (best != nullptr)
       player_.setLastPerformanceCheck("bench, " + juce::String(best->voices) + " voices (" +
                                       juce::String(describeSetup(best->setup)) + "), " +
-                                      juce::String(describeConditions(busyPercent_, hottest_)) +
-                                      (audio.isNotEmpty() ? ", audio " + audio : juce::String()));
-  }
-  if (audio.isNotEmpty()) {
-    status << "\n" << TRANS("Audio: %1").replace("%1", audio);
-    changed_ = true;
+                                      juce::String(describeConditions(busyPercent_, hottest_)));
   }
   check_.reset();
   rig_.reset();
@@ -1170,8 +790,8 @@ class BenchCheckPanel final : public juce::Component {
 public:
   explicit BenchCheckPanel(MasterpieceProcessor& p) : check(p) {
     intro.setText(TRANS("Masterpiece measures this computer on a generated organ, silently, for one or two "
-                        "minutes: the engine settings that give the most voices, then the audio driver and "
-                        "the smallest buffer that play with no stutter. Your organ stays as it is."),
+                        "minutes, and sets the engine settings that give the most voices. Your organ and your "
+                        "audio settings stay as they are."),
                   juce::dontSendNotification);
     intro.setColour(juce::Label::textColourId, kText);
     intro.setJustificationType(juce::Justification::topLeft);

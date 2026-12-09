@@ -109,18 +109,16 @@ public:
 // player's engine, at the end or when stopped, the best so far. The player's
 // organ, registration and keys stay as they are, and any organ can be
 // loaded, whatever its definition says of its keys.
-// The program's audio devices, for the automatic setup's driver and buffer
-// search: set by the standalone program, none in a plugin, where the host
-// owns the device.
+// The program's audio devices: set by the standalone program, none in a
+// plugin, where the host owns the device. The automatic setup never changes
+// them.
 void setAudioDevices(juce::AudioDeviceManager* devices);
 juce::AudioDeviceManager* audioDevices();
 
-class BenchAudioSearch;
-
 // Automatic setup: the engine settings that give the most voices, measured
-// on a generated organ at the pace of the device; then, with the program's
-// audio devices, the driver and the smallest buffer that play that organ at
-// half its measured voices with no late block. Silent throughout.
+// on a generated organ at the pace of the device. Silent throughout. The
+// driver, the device and the buffer stay as the player set them: trying
+// them changed sound drivers under the player and caused problems.
 class BenchCheck : private juce::Timer {
 public:
   explicit BenchCheck(MasterpieceProcessor& player);
@@ -128,7 +126,7 @@ public:
   void start();
   // Stopped: the best measured so far applied.
   void stop();
-  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring || phase_ == Phase::Audio; }
+  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring; }
   // Each change of what it does, in words, on the message thread.
   std::function<void(const juce::String&)> onStatus;
   std::function<void()> onDone;
@@ -141,16 +139,15 @@ public:
   // once it is done.
   double progress() const { return progress_; }
   int secondsLeft() const { return secondsLeft_; }
-  // Whether the check changed the engine settings or the audio device, and
+  // Whether the check changed the engine settings, and
   // putting back what was there before it started.
   bool changed() const { return changed_; }
   void restorePrevious();
 
 private:
-  enum class Phase { Idle, Preparing, Measuring, Audio, Done };
+  enum class Phase { Idle, Preparing, Measuring, Done };
   void estimate(int64_t nowMs);
   void launch();
-  void startAudio();
   void sampleConditions();
   void timerCallback() override;
   void prepared(const juce::File& organ, const juce::String& error);
@@ -169,7 +166,6 @@ private:
   int64_t measureStartMs_ = 0, runStartMs_ = 0;
   double progress_ = 0.0;
   int secondsLeft_ = -1;
-  std::unique_ptr<BenchAudioSearch> search_;
   ProcessorBusy busy_;
   int busyPercent_ = -1;
   double hottest_ = -1.0;
@@ -177,8 +173,6 @@ private:
   int64_t lastHeatMs_ = 0;
   PerfSetup previous_;
   int previousPolyphony_ = 0;
-  juce::String previousType_;
-  juce::AudioDeviceManager::AudioDeviceSetup previousAudio_;
   bool changed_ = false;
 };
 
