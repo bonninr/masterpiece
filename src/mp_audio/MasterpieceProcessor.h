@@ -2890,6 +2890,13 @@ public:
   }
   // How many samples the organ loaded holds retuned.
   size_t retunedSamples() const { return samples_.bakedCount(); }
+  // The definition's voicing shelves filtered into the samples at load
+  // (#1585), so playing voices run no filter for them. MP_FEAT_BAKED_EQ
+  // overrides it. Takes effect at the next load.
+  void setBakedEq(bool on) { bakedEq_ = on; }
+  bool bakedEq() const { return bakedEq_; }
+  // How many samples the organ loaded holds a shelf in their frames.
+  size_t bakedEqSamples() const { return samples_.eqBakedCount(); }
   // The player chose, in the load window, to open the organ without waiting
   // for its cache: the write is stopped and the next load reads the samples.
   void skipCacheSave() { skipCacheSave_.store(true); }
@@ -4220,6 +4227,14 @@ private:
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
   void armBake();
+  // The same for the voicing shelves (#1585): which layers' shelves go into
+  // their samples, decided before the load from who plays each file, and the
+  // layers marked once the samples are in.
+  void armBakedEq();
+  void markBakedEq();
+  bool bakedEq_ = true;
+  std::vector<PipeLayer*> bakedEqLayers_;
+  size_t bakedEqAsked_ = 0, bakedEqLeft_ = 0, bakedEqShared_ = 0;
   // The organ's own A where the definition states none, read from its A
   // pipes: `hzOf` gives what a sample holds, its pipe's nominal pitch in
   // hand. True when it moved the base pitch.

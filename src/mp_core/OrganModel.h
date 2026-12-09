@@ -188,6 +188,9 @@ struct PipeLayer {
   // 1.25 dB. Heard as a high shelf between the second and third harmonic of
   // the pipe's own pitch. 0 dB is no shelf at all.
   double harmonicLevelDb = 0.0;  // HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels
+  // Set at load (#1585): the voicing shelf above is already in the frames of
+  // every sample of this layer, so a voice runs no filter for it.
+  bool voicingShelfBaked = false;
   // GrandOrgue's Percussive: the pipe is struck, and its attack plays its
   // recording to the end, any loop in the file unused. Let go, it rings on.
   bool percussive = false;

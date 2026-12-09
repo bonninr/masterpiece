@@ -7,6 +7,7 @@
 #include "PathCase.h"
 #include "SampleRound.h"
 #include "../mp_core/Features.h"
+#include "../mp_core/VoicingShelf.h"
 #include "WavPackFormat.h"
 
 #include <algorithm>
@@ -296,6 +297,57 @@ bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t f
   return true;
 }
 
+// The layer's voicing shelf (#1585) filtered into a sample's frames, with the
+// biquad a voice runs (voicingShelfFigures), designed at the sample's own rate:
+// the corner stays where the voice puts it in hertz for a sample played at its
+// own speed. A looped sample is filtered from its start through the loop, then
+// the loop again with the state carried round, and that second pass is what is
+// kept inside the loop, so the filter's state at the loop's end is the state at
+// its start; what follows the loop continues from there. A sample with no loop
+// goes straight through, as does one with several loops a voice moves between.
+// `peak` returns the filtered peak, which a positive shelf can take past full
+// scale: the storage then holds the frames against their own peak.
+void bakeVoicingShelf(juce::AudioBuffer<float>& frames, int channels, int64_t count, double rate,
+                      int64_t loopStart, int64_t loopEnd, bool moreLoops, double db, double kHz,
+                      double widthPct, float& peak) {
+  peak = 0.0f;
+  if (count <= 0 || !(rate > 0.0)) return;
+  float q[5];
+  voicingShelfFigures(rate, kHz, widthPct, db, q);
+  const bool looped = !moreLoops && loopStart >= 0 && loopEnd > loopStart && loopEnd <= count;
+  std::vector<std::vector<float>> done(static_cast<size_t>(channels));
+  for (int c = 0; c < channels; ++c) {
+    const float* src = frames.getReadPointer(c);
+    // A frame that is not a number is silence, as the integer storage makes it.
+    std::vector<float> input(src, src + count);
+    for (float& v : input)
+      if (!std::isfinite(v)) v = 0.0f;
+    const float* x = input.data();
+    std::vector<float>& y = done[static_cast<size_t>(c)];
+    y = input;
+    double z1 = 0.0, z2 = 0.0;
+    const auto run = [&](int64_t from, int64_t to) {
+      for (int64_t i = from; i < to; ++i) {
+        const double in = x[i];
+        const double o = q[0] * in + z1;
+        z1 = q[1] * in - q[3] * o + z2;
+        z2 = q[2] * in - q[4] * o;
+        y[static_cast<size_t>(i)] = static_cast<float>(o);
+      }
+    };
+    if (looped) {
+      run(0, loopEnd);
+      run(loopStart, loopEnd);
+      run(loopEnd, count);
+    } else {
+      run(0, count);
+    }
+    for (const float v : y) peak = std::max(peak, std::fabs(v));
+  }
+  for (int c = 0; c < channels; ++c)
+    std::copy(done[static_cast<size_t>(c)].begin(), done[static_cast<size_t>(c)].end(), frames.getWritePointer(c));
+}
+
 // The tables of the last few ratios this thread resampled by. A set that only
 // takes the device's rate has one ratio for every sample, and the table is
 // 65,000 weights of sines: worked out once a thread, not once a sample.
@@ -573,10 +625,12 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // stored as they are read.
   const bool rateMoves = targetRate > 0.0 && std::abs(targetRate - fileRate) > 1.0;
   const bool fastStore = gFastStore.load(std::memory_order_relaxed);
+  // The voicing shelf is filtered into a sample held whole (#1585).
+  const bool shelfAsked = bake != nullptr && bake->shelf && !(maxFrames > 0 && want < total);
   const bool wholeCounts =
       fastStore && (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
       (reader.bitsPerSample == 24 || reader.bitsPerSample == 16) && fileChannels <= 2 &&
-      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
+      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves && !shelfAsked &&
       (storage == SampleStorage::Int24 ||
        (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
 
@@ -756,6 +810,30 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     out.sampleRate = targetRate;
   }
 
+  float shelfPeak = 0.0f;
+  if (shelfAsked) {
+    const bool sixteen = reader.bitsPerSample > 0 && reader.bitsPerSample <= 16;
+    float peak = 0.0f;
+    bakeVoicingShelf(scratch, channels, want, out.sampleRate, out.loopStart, out.loopEnd,
+                     !out.allLoops.empty(), bake->ask.db, bake->ask.kHz, bake->ask.widthPct, peak);
+    {
+      shelfPeak = peak;
+      // A 16-bit file goes back to whole 16-bit counts, as after a retune,
+      // when the shelf left it room.
+      if (sixteen && channels == static_cast<int>(reader.numChannels) && peak <= 32767.0f / 32768.0f)
+        for (int c = 0; c < channels; ++c) {
+          float* d = scratch.getWritePointer(c);
+          for (int64_t i = 0; i < want; ++i) {
+            const float r = std::round(d[i] * 32768.0f);
+            d[i] = (std::isfinite(r) ? std::clamp(r, -32768.0f, 32767.0f) : 0.0f) / 32768.0f;
+          }
+        }
+      out.shelvesBaked = true;
+      out.bakedShelfDb = bake->ask.db;
+      out.bakedShelfKHz = bake->ask.kHz;
+      out.bakedShelfWidthPct = bake->ask.widthPct;
+    }
+  }
   // The half-rate measurement: the share of the energy above 0.225 of the
   // rate, over the first two seconds and, when it lies further on, the first
   // two seconds of the loop; the larger of the two decides.
@@ -792,13 +870,21 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     // exactly; scaling by the file's peak first would round it to something
     // else for no gain. What is stored is what the file holds.
     constexpr float kFull = 8388608.0f;
+    // A baked shelf that took the frames past full scale is held against
+    // their own peak, as 16-bit storage holds any sample (#1585).
+    float toCounts = kFull;
     out.pcmScale = 1.0f / kFull;
+    if (shelfPeak > 8388607.0f / kFull) {
+      toCounts = 8388607.0f / shelfPeak;
+      out.pcmScale = shelfPeak / 8388607.0f;
+      if (bake->clipped != nullptr) bake->clipped->fetch_add(1, std::memory_order_relaxed);
+    }
     out.pcm24.resize(count);
     for (int c = 0; c < channels; ++c) {
       const float* s = scratch.getReadPointer(c);
       Pcm24* d = out.pcm24.data() + c;
       for (int64_t f = 0; f < want; ++f, d += channels) {
-        const int v = roundToCounts(s[f] * kFull, -8388608, 8388607);
+        const int v = roundToCounts(s[f] * toCounts, -8388608, 8388607);
         d->b[0] = static_cast<unsigned char>(v & 0xFF);
         d->b[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
         d->b[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
@@ -1558,6 +1644,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   if (!licenceConfirmed_)
     for (const auto& [id, ref] : model.samples)
       if (ref.licenceRequired) ++licensedLeftOut;
+  eqClipped_.store(0, std::memory_order_relaxed);
   const std::string fingerprint =
       cacheFingerprint(onlyRanks, maxFramesPerSample, loopSelection, licensedLeftOut);
   if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
@@ -2512,6 +2599,9 @@ constexpr char kCacheMagic[4] = {'M', 'P', 'S', 'C'};
 constexpr uint32_t kCacheVersion = 8; // 8 keeps every loop of a sample (#824); 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
 // 9 is 8 with the ratio each sample was retuned by at load (BakeResampler.h).
 constexpr uint32_t kCacheVersionBaked = 10;
+// 11 is 10 with the voicing shelf filtered into each sample (#1585): the
+// sample's flag and the shelf's figures follow its retune fields.
+constexpr uint32_t kCacheVersionShelved = 11;
 
 // A checksum of one sample's audio in the cache, so audio damaged on the
 // disk is found as it is read back: a flipped bit there plays as a click or
@@ -2580,6 +2670,10 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // tuning, the pitch and the device's rate, as the stamp names them. A
   // library that retunes nothing keeps the fingerprint it had.
   if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + ":" + bakeStamp_;
+  // Samples with the voicing shelf in their frames are what the shelves asked
+  // were, and nothing else: a cache written with another set of shelves, or
+  // with none, is never read back for this one.
+  if (eqBakes()) s += "|e" + eqStamp_;
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
@@ -2780,7 +2874,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     os.write(kCacheMagic, 4);
     // A library that retunes nothing writes the layout it always wrote, so
     // the caches there are stay good; one that does adds each sample's ratio.
-    putPod(os, bakes() ? kCacheVersionBaked : kCacheVersion);
+    putPod(os, eqBakes() ? kCacheVersionShelved : bakes() ? kCacheVersionBaked : kCacheVersion);
     putStr(os, fingerprint);
     putPod<uint64_t>(os, static_cast<uint64_t>(store.size()));
 
@@ -2814,9 +2908,15 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       }
       putPod<int64_t>(os, buf->releaseCue);
       putPod<double>(os, buf->fileMidiNote);
-      if (bakes()) {
+      if (bakes() || eqBakes()) {
         putPod<double>(os, buf->bakedRatio);
         putPod<int64_t>(os, buf->loopFadeBaked);
+      }
+      if (eqBakes()) {
+        putPod<uint8_t>(os, buf->shelvesBaked ? 1 : 0);
+        putPod<double>(os, buf->bakedShelfDb);
+        putPod<double>(os, buf->bakedShelfKHz);
+        putPod<double>(os, buf->bakedShelfWidthPct);
       }
       putPod<float>(os, buf->pcmScale);
       putPod<uint8_t>(os, widthCode(*buf));
@@ -2907,7 +3007,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   if (!is || std::memcmp(magic, kCacheMagic, 4) != 0)
     return passedOver(path + " is not a sample cache");
   uint32_t version = 0;
-  if (!getPod(is, version) || (version != kCacheVersion && version != kCacheVersionBaked))
+  if (!getPod(is, version) || (version != kCacheVersion && version != kCacheVersionBaked && version != kCacheVersionShelved))
     return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
   if (!getStr(is, got)) return passedOver(path + " is damaged");
@@ -2980,10 +3080,17 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       buf->allLoops.push_back(loop);
     }
     if (!getPod(is, buf->releaseCue) || !getPod(is, buf->fileMidiNote)) return false;
-    if (version == kCacheVersionBaked &&
+    if ((version == kCacheVersionBaked || version == kCacheVersionShelved) &&
         (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0) ||
          !getPod(is, buf->loopFadeBaked) || buf->loopFadeBaked < 0 || buf->loopFadeBaked > buf->numFrames))
       return false;
+    if (version == kCacheVersionShelved) {
+      uint8_t shelved = 0;
+      if (!getPod(is, shelved) || !getPod(is, buf->bakedShelfDb) || !getPod(is, buf->bakedShelfKHz) ||
+          !getPod(is, buf->bakedShelfWidthPct))
+        return false;
+      buf->shelvesBaked = shelved != 0;
+    }
     if (!getPod(is, buf->pcmScale) || !getPod(is, width)) return false;
     buf->numChannels = channels;
     // A coded sample: its width and its block offsets come before its data.
@@ -3116,6 +3223,17 @@ size_t SampleLibrary::bakedCount() const {
   for (const auto& [id, buf] : *store) {
     (void)id;
     if (buf->bakedRatio != 1.0) ++n;
+  }
+  return n;
+}
+
+size_t SampleLibrary::eqBakedCount() const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr) return 0;
+  size_t n = 0;
+  for (const auto& [id, buf] : *store) {
+    (void)id;
+    if (buf->shelvesBaked) ++n;
   }
   return n;
 }
