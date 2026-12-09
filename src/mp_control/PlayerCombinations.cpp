@@ -27,6 +27,8 @@ Id divisionOfKeyboard(const OrganModel& model, int keyboardId) {
   return 0;
 }
 
+}  // namespace
+
 // The division a player plays a division from. A set may split one manual's
 // pipework over several divisions to wire its ventils: Caen's Grand Orgue is
 // "GrandOrgue" and "GrandOrgueAnches", both on the first manual, which names
@@ -44,6 +46,8 @@ Id playedDivision(const OrganModel& model, Id div) {
   if (kb == model.keyboards.end() || kb->second.primaryDivisionHint == 0) return div;
   return kb->second.primaryDivisionHint;
 }
+
+namespace {
 
 // One division when every vote agrees, 0 when they disagree or there are none.
 struct Vote {
@@ -352,6 +356,35 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
                              [&](const Element& e) { return !onConsole(e); }),
               out.end());
   return out;
+}
+
+namespace {
+
+// The rows of one manual, lowest division number first.
+std::vector<Id> rowsOfManual(const OrganModel& model, const std::vector<PlayerCombinations::Division>& rows,
+                             int manual) {
+  std::vector<Id> ids;
+  for (const auto& r : rows)
+    if (divisionKeyboard(model, r.divisionId) == manual) ids.push_back(r.divisionId);
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
+}  // namespace
+
+int PlayerCombinations::manualSlot(const OrganModel& model, const std::vector<Division>& rows, Id division) {
+  const int manual = divisionKeyboard(model, division);
+  if (manual < 0) return -1;
+  const auto ids = rowsOfManual(model, rows, manual);
+  const auto it = std::find(ids.begin(), ids.end(), division);
+  return it == ids.end() ? -1 : manual + 1000 * static_cast<int>(it - ids.begin());
+}
+
+Id PlayerCombinations::divisionAtSlot(const OrganModel& model, const std::vector<Division>& rows, int slot) {
+  if (slot < 0) return 0;
+  const auto ids = rowsOfManual(model, rows, slot % 1000);
+  const size_t ordinal = static_cast<size_t>(slot / 1000);
+  return ordinal < ids.size() ? ids[ordinal] : 0;
 }
 
 std::vector<PlayerCombinations::Division> PlayerCombinations::divisionsOf(

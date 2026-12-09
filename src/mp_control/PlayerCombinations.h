@@ -28,6 +28,11 @@
 
 namespace mp {
 
+// The division a player plays a division from: the one the Combinations
+// window shows a row for. A set may split one manual's pipework over several
+// divisions, and its divisionals belong to the first of them (#1523).
+Id playedDivision(const OrganModel& model, Id div);
+
 class PlayerCombinations {
 public:
   // One thing a registration can hold. A stop is recalled as a stop, so it
@@ -96,6 +101,13 @@ public:
   // in the organ's order (pedal first, then by manual number).
   static std::vector<Division> divisionsOf(const OrganModel& model,
                                            const std::vector<Element>& elements);
+  // A row's place on a console, by manual and not by division number (#1558):
+  // the manual, plus 1000 for each row of the same manual before it, lowest
+  // division number first. The first row of a manual keeps the manual's own
+  // number. -1 for a division with no manual or no row.
+  static int manualSlot(const OrganModel& model, const std::vector<Division>& rows, Id division);
+  // The row at a slot, 0 when the organ has none there.
+  static Id divisionAtSlot(const OrganModel& model, const std::vector<Division>& rows, int slot);
 
   // Sized from the start, so the window can ask about pistons before any
   // organ has loaded.
