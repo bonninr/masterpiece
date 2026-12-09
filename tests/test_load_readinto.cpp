@@ -55,7 +55,7 @@ public:
       int32_t lo, hi;
     };
     for (const Range r : {Range{-8388608, 8388607}, Range{-524288, 524287}, Range{-32767, 32767}}) {
-      for (int64_t k = r.lo; k <= r.hi; k += 4099) {
+      for (int64_t k = r.lo; k <= r.hi; k += 1031) {
         const float c = static_cast<float>(k);
         for (const float x : {c, c - 0.5f, c + 0.5f})
           for (const float y : {x, std::nextafter(x, -inf), std::nextafter(x, inf)}) expectSame(y, r.lo, r.hi, checked);
