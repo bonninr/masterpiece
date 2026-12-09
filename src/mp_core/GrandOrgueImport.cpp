@@ -19,6 +19,10 @@
 #include <sstream>
 #include <unordered_map>
 
+#if MP_CORE_GZIP
+#include <juce_core/juce_core.h>
+#endif
+
 namespace mp {
 namespace {
 
@@ -294,6 +298,22 @@ struct PipeRef {
 
 }  // namespace
 
+// The text of a definition saved gzip-compressed; any other as it is.
+static std::string gunzipped(const std::string& bytes) {
+  if (bytes.size() < 2 || static_cast<unsigned char>(bytes[0]) != 0x1f ||
+      static_cast<unsigned char>(bytes[1]) != 0x8b)
+    return bytes;
+#if MP_CORE_GZIP
+  // GrandOrgue reads and writes its definitions gzip-compressed as well.
+  juce::MemoryInputStream packed(bytes.data(), bytes.size(), false);
+  juce::GZIPDecompressorInputStream unpacked(&packed, false, juce::GZIPDecompressorInputStream::gzipFormat);
+  juce::MemoryBlock plain;
+  unpacked.readIntoMemoryBlock(plain);
+  if (plain.getSize() > 0) return std::string(static_cast<const char*>(plain.getData()), plain.getSize());
+#endif
+  return bytes;
+}
+
 bool isGrandOrgueDefinition(const std::string& path) {
   const auto dot = path.find_last_of('.');
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
@@ -302,7 +322,7 @@ bool isGrandOrgueDefinition(const std::string& path) {
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
-  std::string text = rawText;
+  std::string text = gunzipped(rawText);
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
       static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
     text.erase(0, 3);
