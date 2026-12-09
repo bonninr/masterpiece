@@ -277,6 +277,43 @@ public:
 };
 static SameSpeakerTest g_sameSpeaker;
 
+// A speaker group with no outputs ticked silences the ranks sent to it, with
+// one pair or several (#1550); an output ticked in it brings them back.
+class SilentGroupTest final : public mp::test::Test {
+public:
+  SilentGroupTest() : Test("functional.output.speaker-groups.silent-group", Category::Functional) {}
+  void run() override {
+    const Organ organ("mp-speaker-groups-silent");
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    mp::BusGroup silent;
+    silent.groupId = 9;
+    silent.name = "SILENT";
+    for (int pairs : {1, 2}) {
+      const auto out = render(organ.odf, 2 * pairs, {36}, [&](mp::MasterpieceProcessor& p) {
+        p.setPairCount(pairs);
+        p.setSpeakerGroups({silent});
+        p.setRankRoutes({{kRank, 9}});
+      });
+      MP_CHECK(soundingPairs(out).empty(),
+               "a rank sent to a group with no outputs is silent, " + std::to_string(pairs) + " pair(s): " +
+                   list(soundingPairs(out)));
+    }
+    mp::BusGroup heard = silent;
+    heard.members = {mp::BusId{2}};
+    const auto out = render(organ.odf, 4, {36}, [&](mp::MasterpieceProcessor& p) {
+      p.setPairCount(2);
+      p.setSpeakerGroups({heard});
+      p.setRankRoutes({{kRank, 9}});
+    });
+    MP_CHECK(soundingPairs(out) == std::vector<int>{2}, "with output 2 ticked it sounds there: " + list(soundingPairs(out)));
+    organ.root.deleteRecursively();
+  }
+};
+static SilentGroupTest g_silentGroup;
+
 // A mono pair: left and right at half level each on its one channel. A
 // pair's copies carry exactly what its own channels carry.
 class MonoAndCopiesTest final : public mp::test::Test {

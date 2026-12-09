@@ -3013,7 +3013,8 @@ private:
   // Which MIXER bus a pipe of this rank speaks through, as a dense index into
   // the per-bus buffers rather than a BusId (ids run to 1024; the buffers are
   // only as many as the player actually configured). Resolved at note-on
-  // because a group allocation depends on the key.
+  // because a group allocation depends on the key. -1: a speaker group with
+  // no outputs, whose ranks stay silent.
   int mixBusForPipe(Id rankId, int midiNote);
   // By rank: each rank's place among the ranks sent to its speaker group, in
   // id order, so the group's pairs take its ranks in turn. Worked out under
