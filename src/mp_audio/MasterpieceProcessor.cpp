@@ -2382,9 +2382,13 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   }
   split_.retagReplay(midiScratch_);
 
+  keyBatch_ = true;
+  net().holdKeySettle(true);
   for (size_t m = 0; m < midiScratch_.size(); ++m) {
     const int deviceId = midiScratch_[m].first;
     const juce::MidiMessage& msg = midiScratch_[m].second;
+    // Keys waiting to settle sound at their own place, before anything else.
+    if (keysPending_ && (!msg.isNoteOnOrOff() || midiOffsets_[m] != pendingOffset_)) flushKeys();
     // The voices this message starts begin at its place in the block. A
     // MIDI file played back, or a host's sequence, keeps its timing to the
     // sample this way; at the block's start, every note in a block of 2048
@@ -2923,9 +2927,26 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
              (msg.getControllerNumber() == 120 || msg.getControllerNumber() >= 123))
       releaseChannel(msg.getChannel(), deviceId);
   }
+  flushKeys();
+  keyBatch_ = false;
+  net().holdKeySettle(false);
   // Voices started from anywhere else -- a stop drawn, a pallet -- begin at
   // the block's start.
   eventOffset_ = 0;
+}
+
+void MasterpieceProcessor::flushKeys() {
+  if (!keysPending_) return;
+  const int offset = eventOffset_, velocity = palletVelocity_;
+  eventOffset_ = pendingOffset_;
+  palletVelocity_ = pendingVelocity_;
+  keyMoves_ = true;
+  net().settleKeys();
+  keyMoves_ = false;
+  keysPending_ = false;
+  eventOffset_ = offset;
+  palletVelocity_ = velocity;
+  drainNetworkMoves();
 }
 
 namespace {
@@ -9385,7 +9406,7 @@ void MasterpieceProcessor::NetworkSink::pipeMoved(Id rankId, Id pipeId, bool on,
   // A keyed pipe a stop change moves while keys are down: left as it is when
   // stop changes leave the held notes alone. A pipe on a pallet -- a noise a
   // switch sounds -- follows its switch as ever.
-  if (!owner->keyMoves_ && pipe->palletSwitchId == 0 && owner->stopsLeaveHeldNotes() &&
+  if (!owner->keyMoves_ && !owner->keysPending_ && pipe->palletSwitchId == 0 && owner->stopsLeaveHeldNotes() &&
       !owner->eventKeys_.empty()) {
     if (!on && owner->eventSounding_.count(noteId) != 0 && owner->heldOrphans_.count(noteId) == 0) {
       std::vector<std::pair<Id, int>> held;
@@ -9410,6 +9431,12 @@ void MasterpieceProcessor::NetworkSink::pipeMoved(Id rankId, Id pipeId, bool on,
 }
 
 void MasterpieceProcessor::keyMoved(Id keyboard, int note, bool down) {
+  if (keysPending_ && (eventOffset_ != pendingOffset_ || palletVelocity_ != pendingVelocity_)) flushKeys();
+  if (keyBatch_) {
+    keysPending_ = true;
+    pendingOffset_ = eventOffset_;
+    pendingVelocity_ = palletVelocity_;
+  }
   keyMoves_ = true;
   if (down)
     net().keyDown(keyboard, note, palletVelocity_);
