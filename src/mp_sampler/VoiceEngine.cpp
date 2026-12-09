@@ -876,6 +876,9 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   // fold that into the same cursor step as the temperament ratio.
   v.ratio = start.ratio / buf->bakedRatio * (buf->sampleRate / sampleRate_);
   if (!(v.ratio > 0.0)) v.ratio = 1.0;
+  // A sample retuned at load to this very pitch reads its frames as they
+  // are: the two ratios come by separate sums and may part in the last bits.
+  if (std::abs(v.ratio - 1.0) < 1e-9) v.ratio = 1.0;
   v.gain = start.gain;
   v.releaseGain = 1.0f;
   v.layer = start.layer;

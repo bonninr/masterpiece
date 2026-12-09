@@ -94,6 +94,8 @@ private:
   int loadsAtStart_ = 0;
   juce::Label intro_, status_;
   juce::TextButton start_, apply_, copy_;
+  juce::Label realismLabel_;
+  juce::ComboBox realism_;
   juce::TextEditor table_;
 };
 

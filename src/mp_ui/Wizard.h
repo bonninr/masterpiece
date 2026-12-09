@@ -97,7 +97,7 @@ private:
   std::array<juce::ComboBox, kRoles> roleDevices_;
   void showRoleDevices();
   // Step 3: sound realism, the wind's three steps with what each costs.
-  static constexpr int kSounds = 3;
+  static constexpr int kSounds = 4;
   std::array<juce::ToggleButton, kSounds> sounds_;
   std::array<juce::Label, kSounds> soundNotes_;
   juce::TextButton openOrgan_{TRANS("Choose an organ...")};

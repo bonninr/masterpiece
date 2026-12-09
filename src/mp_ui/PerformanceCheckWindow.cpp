@@ -33,15 +33,15 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStar
   // more voices on some machines, and last elsewhere, where it mostly loses.
  #if JUCE_MAC || JUCE_IOS
   const O order[] = {O::Realtime, O::QuickSleep, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::Fastest, O::BypassEffects};
  #elif JUCE_WINDOWS
   // Fixed shares won 11 of the 20 Windows and Linux cells, most of them on
   // Windows; prefetch 4/4 gave Windows up to 7%.
   const O order[] = {O::Realtime, O::FixedShares, O::Prefetch, O::Chunks32,
-                     O::Faster, O::EveryProcessor, O::QuickSleep, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::QuickSleep, O::Fastest, O::BypassEffects};
  #else
   const O order[] = {O::Realtime, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::QuickSleep, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::QuickSleep, O::Fastest, O::BypassEffects};
  #endif
   const bool many = MasterpieceProcessor::usableProcessors() > 1;
   std::vector<O> out;
@@ -51,7 +51,7 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStar
     if ((o == O::EveryProcessor || o == O::QuickSleep || o == O::FixedShares || o == O::Chunks32) && !many)
       continue;
     // Bypassing the effects changes the sound: the player's choice alone.
-    if (o == O::BypassEffects && firstStart) continue;
+    if ((o == O::BypassEffects || o == O::Fastest) && firstStart) continue;
     out.push_back(o);
   }
   return out;
@@ -64,6 +64,7 @@ PerfSetup ProcessorPerfRig::save() {
   setup_.quickSleep = proc_.quickSleep();
   setup_.sharing = proc_.renderSharing();
   setup_.prefetch = proc_.prefetchVoices();
+  setup_.realism = proc_.windRealism();
   engine_ = proc_.engineSwitch();
   setup_.bypassEffects = engine_.simpleWavOnly;
   autoVoices_ = proc_.autoVoiceLimit();
@@ -180,6 +181,8 @@ void ProcessorPerfRig::apply(const PerfSetup& s) {
   if (proc_.quickSleep() != s.quickSleep) proc_.setQuickSleep(s.quickSleep);
   if (proc_.renderSharing() != s.sharing) proc_.setRenderSharing(s.sharing);
   if (proc_.prefetchVoices() != s.prefetch) proc_.setPrefetchVoices(s.prefetch);
+  // Without touching the organ's settings file: the player's step comes back.
+  if (proc_.windRealism() != s.realism) proc_.applyWindRealismForCheck(s.realism);
   auto sw = proc_.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -238,6 +241,8 @@ void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s) {
   if (p.quickSleep() != s.quickSleep) p.setQuickSleep(s.quickSleep);
   if (p.renderSharing() != s.sharing) p.setRenderSharing(s.sharing);
   if (p.prefetchVoices() != s.prefetch) p.setPrefetchVoices(s.prefetch);
+  // The step the check played at, so the voices found match the sound.
+  if (p.windRealism() != s.realism) p.setWindRealism(s.realism);
   auto sw = p.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -271,6 +276,7 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::FixedShares: return juce::String(player.sharing == 1 ? "Chunks of 16" : "Fixed shares");
     case O::Chunks32: return juce::String(player.sharing == 2 ? "Chunks of 16" : "Chunks of 32");
     case O::Prefetch: return juce::String("Prefetch") + " " + onOff(player.prefetch == 0);
+    case O::Fastest: return juce::String(player.realism == 1 ? "Sound realism Fast" : "Sound realism Fastest");
     case O::Best: return juce::String("Best combination");
     case O::Again: return juce::String("Your settings again");
   }
@@ -358,6 +364,20 @@ PerformanceCheckPanel::PerformanceCheckPanel(MasterpieceProcessor& p) : proc_(p)
     else startCheck();
   };
   addAndMakeVisible(start_);
+  // The sound realism the check plays at: the player's own, or one
+  // step for the whole check; Apply keeps that step.
+  realismLabel_.setText(TRANS("Sound realism"), juce::dontSendNotification);
+  realismLabel_.setColour(juce::Label::textColourId, kDim);
+  addAndMakeVisible(realismLabel_);
+  realism_.addItem(TRANS("Your setting"), 1);
+  realism_.addItem(TRANS("Fastest"), 2);
+  realism_.addItem(TRANS("Fast"), 3);
+  realism_.addItem(TRANS("Balanced"), 4);
+  realism_.addItem(TRANS("Most realistic"), 5);
+  realism_.setSelectedId(1, juce::dontSendNotification);
+  realism_.setTooltip(TRANS("The sound realism the check plays at. Apply the best settings keeps it, so the "
+                            "voices found match the sound."));
+  addAndMakeVisible(realism_);
   apply_.setButtonText(TRANS("Apply the best settings"));
   apply_.setEnabled(false);
   apply_.onClick = [this] {
@@ -401,13 +421,14 @@ void PerformanceCheckPanel::startCheck() {
   }
   check_ = std::make_unique<PerformanceCheck>(rig_);
   loadsAtStart_ = proc_.organLoads();
-  check_->start(nowMs(), ProcessorPerfRig::available());
+  check_->start(nowMs(), ProcessorPerfRig::available(), realism_.getSelectedId() - 1);
   if (rig_.keyCount() == 0) {
     check_->cancel();
     status_.setText(TRANS("This organ has no keys to play."), juce::dontSendNotification);
     return;
   }
   start_.setButtonText(TRANS("Stop"));
+  realism_.setEnabled(false);
   apply_.setEnabled(false);
   copy_.setEnabled(false);
   table_.clear();
@@ -439,6 +460,7 @@ void PerformanceCheckPanel::timerCallback() {
 }
 
 void PerformanceCheckPanel::showResult() {
+  realism_.setEnabled(true);
   stopTimer();
   start_.setButtonText(TRANS("Start"));
   if (check_ == nullptr) return;
@@ -471,6 +493,9 @@ void PerformanceCheckPanel::resized() {
   apply_.setBounds(row.removeFromLeft(190));
   row.removeFromLeft(8);
   copy_.setBounds(row.removeFromLeft(120));
+  row.removeFromLeft(16);
+  realismLabel_.setBounds(row.removeFromLeft(110));
+  realism_.setBounds(row.removeFromLeft(160).reduced(0, 2));
   r.removeFromTop(6);
   status_.setBounds(r.removeFromTop(24));
   r.removeFromTop(6);
