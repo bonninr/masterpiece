@@ -535,7 +535,7 @@ private:
                        int64_t maxFrames, LoopSelection selection,
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
-                       int releaseMaxMs = 0);
+                       int releaseMaxMs = 0, bool grandOrgueLoops = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -549,26 +549,33 @@ private:
   // FILE frames, or -1 when the file marks no such point.
   // The last cue point in the file, where a release begins; -1 for none.
   static int64_t lastCueInFile(const juce::AudioFormatReader& reader);
+  // `grandOrgueLoops`: the rules of an organ defined in GrandOrgue's format
+  // (usableLoops); `loopStart` is the chosen loop's, for those rules.
   static int64_t releaseCueInFile(const juce::AudioFormatReader& reader,
-                                  int64_t totalFrames, int64_t loopEnd);
+                                  int64_t totalFrames, int64_t loopEnd,
+                                  bool grandOrgueLoops = false, int64_t loopStart = -1);
   // What the file's own smpl chunk says it sounds at, as a fractional
   // concert-pitch MIDI note. Left negative when the file declares none.
   static void readFileMidiNote(const juce::AudioFormatReader& reader,
                                SampleBuffer& out);
   static void readLoopPoints(const juce::AudioFormatReader& reader,
-                             SampleBuffer& out, LoopSelection selection);
+                             SampleBuffer& out, LoopSelection selection,
+                             bool grandOrgueLoops = false);
   // Choose one loop from the metadata, judged against `limitFrames`.
   static void pickLoop(const juce::AudioFormatReader& reader,
                        int64_t limitFrames, LoopSelection selection,
-                       int64_t& outStart, int64_t& outEnd);
+                       int64_t& outStart, int64_t& outEnd, bool grandOrgueLoops = false);
   // Every loop of the file a voice may play: the smpl chunk's loops less those
-  // reaching past the release cue and those that overlap no other.
+  // reaching past the release cue and those that overlap no other. An organ
+  // defined in GrandOrgue's format keeps a loop with a cue inside it, as
+  // GrandOrgue does (#1548).
   static std::vector<SampleBuffer::LoopSpan> usableLoops(
-      const juce::AudioFormatReader& reader);
+      const juce::AudioFormatReader& reader, bool grandOrgueLoops = false);
   // Where the chosen loop ends in the FULL file — this is what decides how
   // much has to be preloaded for a note to sustain.
   static int64_t selectLoopEnd(const juce::AudioFormatReader& reader,
-                               int64_t totalFrames, LoopSelection selection);
+                               int64_t totalFrames, LoopSelection selection,
+                               bool grandOrgueLoops = false);
 
   juce::AudioFormatManager formats_;
   int loadThreads_ = 0;
@@ -588,6 +595,9 @@ private:
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
+  // The organ loading is defined in GrandOrgue's format: its files' loops
+  // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
+  bool grandOrgueLoops_ = false;
   bool streamReleases_ = false;
   bool licenceConfirmed_ = false;
   bool standIns_ = false;

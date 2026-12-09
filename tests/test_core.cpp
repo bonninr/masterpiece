@@ -9840,6 +9840,48 @@ public:
                  "and the loop ends where the file says");
       }
 
+      // A bell that chimed once (#1548): one loop over the whole file and a
+      // cue inside it. An organ defined in GrandOrgue's format keeps the loop,
+      // as GrandOrgue does, and the cue marks the file's own release; any
+      // other keeps the rule of #53 and drops the loop.
+      {
+        const auto f = root.getChildFile("bell.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        juce::StringPairArray m;
+        m.set("NumSampleLoops", "1");
+        m.set("Loop0Start", "1"); m.set("Loop0End", "1999");
+        m.set("NumCuePoints", "1");
+        m.set("Cue0Identifier", "1"); m.set("Cue0Offset", "500");
+        std::unique_ptr<juce::AudioFormatWriter> w(
+            fmt.createWriterFor(os.release(), 48000.0, 1, 16, m, 0));
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i)
+          tone.setSample(0, i, static_cast<float>(0.5 * std::sin(0.05 * i)));
+        w->writeFromAudioSampleBuffer(tone, 0, 2000);
+        w.reset();
+        for (const bool go : {false, true}) {
+          mp::SampleRef r;
+          r.sampleId = 11;
+          r.fileName = "bell.wav";
+          mp::OrganModel om;
+          om.samples[11] = r;
+          if (go) om.grandOrgueRanks["Stop009"] = {};
+          mp::SampleLibrary lib;
+          lib.loadAll(om, rootPath, 0, mp::LoopSelection::Longest);
+          const mp::SampleBuffer* b = lib.provider()(11);
+          MP_CHECK(b != nullptr, "the bell loads");
+          if (b == nullptr) continue;
+          if (go) {
+            MP_CHECK(b->loops() && b->loopStart == 1 && b->loopEnd == 2000,
+                     "a GrandOrgue organ keeps the loop with a cue inside it");
+            MP_CHECK(b->releaseCue == 500, "and its release starts at the cue");
+          } else {
+            MP_CHECK(!b->loops(), "any other organ drops the loop that runs past the cue");
+          }
+        }
+      }
+
       // The preload head is a MINIMUM, not a cap. A head of 500 frames would
       // cut off every loop in this file, and a sample whose loop is missing
       // does not sustain — the note simply dies. So the read is extended to
