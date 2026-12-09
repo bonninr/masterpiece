@@ -813,7 +813,12 @@ void CombinationsPanel::refreshState() {
     paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
                 pc.frame() == f);
   }
-  level_.setText(pc.frame() >= 1 ? TRANS("Level %1, general %2")
+  const bool divisionalLast = pc.lastDivisional() > 0 &&
+                              (proc_.simpleMode() || proc_.stepperLevels());
+  level_.setText(divisionalLast ? TRANS("Level %1, divisional %2")
+                                      .replace("%1", juce::String(pc.memoryLevel()))
+                                      .replace("%2", juce::String(pc.lastDivisional()))
+                 : pc.frame() >= 1 ? TRANS("Level %1, general %2")
                                        .replace("%1", juce::String(base / perLevel + 1))
                                        .replace("%2", juce::String(pc.frame() - base -
                                                                     (proc_.levelsFromZero() ? 1 : 0)))

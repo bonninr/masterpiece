@@ -717,6 +717,11 @@ public:
     isa_ = isa;
   }
   simd::Isa simd() const { return isa_; }
+  // Two-point linear interpolation for every read that is off the recorded
+  // pitch, in place of four-point Hermite: less arithmetic, and duller top
+  // partials. A voice at exactly the recorded pitch reads the same either way.
+  void setLinearInterpolation(bool on) { linearInterp_ = on; }
+  bool linearInterpolation() const { return linearInterp_; }
   // Whether the per-frame path reads a streamed voice's ring a run of frames
   // at a time (the default) or one sample at a time, for the equivalence test.
   void setRingRunReads(bool on) { ringRunReads_ = on; }
@@ -765,6 +770,7 @@ public:
 private:
   simd::Isa isa_ = simd::Isa::None;
   bool simdWanted_ = false;
+  bool linearInterp_ = false;
   std::atomic<uint64_t> simdFrames_{0};
   // The body of both: one pipe of a note, or all of them. A voice another
   // key still holds stays open.
@@ -913,6 +919,10 @@ public:
   // or INT64_MAX if it has not sounded. An attack can be chosen by it: a
   // quick repetition of a note speaks differently from one after a rest.
   int64_t msSincePipeClosed(Id pipeId) const;
+  // The table behind it: notes that `pipeId` closed at frame `at`, and finds
+  // when it did; false when the table holds nothing of it.
+  void recordPipeClosed(Id pipeId, int64_t at);
+  bool findPipeClosed(Id pipeId, int64_t& at) const;
 
   // What the wind is doing to each windchest this block. Indices match
   // Voice::windIndex; anything a voice points past is treated as steady, so a
@@ -949,6 +959,17 @@ public:
     double pitchStart = 0.0;
     double pitchStep = 0.0;
   };
+  // The ratio of a pitch s semitones up: 2^(s/12), by a short series for the
+  // small swings a tremulant makes and by exp2 beyond them.
+  static double ratioOfSemitones(double s) {
+    if (s > 0.5 || s < -0.5) return std::exp2(s / 12.0);
+    const double x = s * 0.057762265046662105;  // ln 2 / 12
+    return 1.0 + x * (1.0 + x * (1.0 / 2.0 + x * (1.0 / 6.0 + x * (1.0 / 24.0 + x * (1.0 / 120.0)))));
+  }
+  // At realism Fast the pitch swing holds its step across runs of 32 frames
+  // and takes the vector code's one-step path (#1586).
+  void setTremPitchStairs(bool on) { tremPitchStairs_ = on; }
+  bool tremPitchStairs_ = false;
   void setTremMods(const TremMod* mods, int count) {
     tremMods_ = mods;
     tremCount_ = count;
@@ -1187,6 +1208,16 @@ public:
   static constexpr float kWindBrightnessOn = 3.0f;
   void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
   float windBrightness_ = 0.0f;
+  // One tilt filter for every pipe sounding into a bus (#1569), in place of one
+  // for each pipe. The tilt is a fixed one-pole low-pass and a gain
+  // t(n) = a + b * n that each pipe ramps across the block, so the pipes'
+  // sounds are summed with their a (stream A) and their b (stream B) and each
+  // stream is filtered once: the tilt is HP(A)(n) + n * HP(B)(n), exact inside
+  // the block. Off, or for a voice with a shelf or a meter, every pipe filters
+  // for itself.
+  void setChestTilt(bool on) { chestTilt_ = on; }
+  bool chestTilt() const { return chestTilt_; }
+  bool chestTilt_ = true;
   float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
@@ -1330,7 +1361,10 @@ private:
   int allocateVoice();
   // `thread` is the render thread: 0 the audio thread, k + 1 worker k. It
   // picks the scratch a coded sample is decoded with.
-  void renderVoice(Voice& v, float* const* out, int numChannels, int numFrames, int thread);
+  // `frameOffset` is where `out` starts inside the block when a late note-on
+  // shifted it.
+  void renderVoice(Voice& v, float* const* out, int numChannels, int numFrames, int thread,
+                   int frameOffset = 0);
   // Instantiated for each resident storage type, so the inner loop never
   // tests which one it is reading, and for a sample held coded or not, so a
   // plain sample's loop is the one it always was. Defined in the .cpp; every
@@ -1341,7 +1375,8 @@ private:
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      int thread, DecodeScratch* scratch, bool meter, float tilt);
+                      int thread, DecodeScratch* scratch, bool meter, float tilt, int tiltGroup,
+                      int frameOffset);
   // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
@@ -1406,7 +1441,17 @@ private:
   // pipe last let go, in those frames.
   int64_t framesRendered_ = 0;
   bool callerCountsBlocks_ = false;  // set by beginBlock(); see there
-  std::unordered_map<Id, int64_t> pipeClosedAt_;
+  // When each pipe last let go: a fixed open-addressing table made at
+  // prepare(), so a release on the audio thread never allocates. A pipe takes
+  // the first of kClosedProbes places from its hash that is its own or empty;
+  // with none, the oldest of them gives way.
+  struct PipeClosed {
+    uint64_t key = 0;  // pipeId + 1; 0 for an empty place
+    int64_t at = 0;    // framesRendered_ when it closed
+  };
+  static constexpr size_t kClosedPlaces = 65536;
+  static constexpr size_t kClosedProbes = 32;
+  std::vector<PipeClosed> pipeClosedAt_;
   // Borrowed, not owned: the caller keeps the table alive across the block.
   const WindMod* windMods_ = nullptr;
   int windCount_ = 0;
@@ -1547,6 +1592,36 @@ private:
   std::vector<float> shelfState_;  // voices x numChannels_ x kShelfStates
   std::vector<std::unique_ptr<std::vector<float>>> shelfScratch_;
   void makeShelfScratch(size_t threads);
+  // The shared tilt filters (setChestTilt). Each render thread sums its
+  // voices into planes of its own, per group and channel: stream 0 the sound
+  // times the pipe's ramp start, stream 1 the sound times the ramp's slope. After
+  // the threads are done the audio thread adds the threads' planes in order,
+  // filters each group once with state the engine keeps, and adds the result
+  // to the bus. A group is a destination bus; there is room for kTiltGroups.
+  static constexpr int kTiltGroups = 32;
+  enum class TiltMode { Off, Single, Flat, Paired };
+  struct TiltScratch {
+    std::vector<float> planes;  // kTiltGroups x 2 streams x 2 channels x maxFrames_
+    std::array<uint8_t, kTiltGroups> touched{};
+  };
+  std::vector<std::unique_ptr<TiltScratch>> tiltScratch_;
+  std::array<float, kTiltGroups * 4> tiltState_{};   // low-pass state: group, stream, channel
+  std::array<uint64_t, kTiltGroups> tiltSeen_{};     // the block each group last sounded in
+  TiltMode tiltMode_ = TiltMode::Off;
+  int tiltStride_ = 0;
+  int tiltFrames_ = 0;
+  void makeTiltScratch(size_t threads);
+  // Armed by render() and renderBuses() before any voice renders.
+  void beginTilt(TiltMode mode, int stride, int numFrames);
+  // The group a voice's tilt sums into, or -1 when it filters for itself.
+  int tiltGroupFor(const Voice& v, int thread, int framesNeeded);
+  float* tiltPlane(int thread, int group, int stream, int channel) {
+    return tiltScratch_[static_cast<size_t>(thread)]->planes.data() +
+           static_cast<size_t>(((group * 2 + stream) * 2 + channel)) * static_cast<size_t>(maxFrames_);
+  }
+  // Filters every group the threads summed into and adds it to its bus: `out`
+  // for render(), busOut[group] or busOut[group % stride] for renderBuses().
+  void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
   void armShelf(Voice& v, size_t index);
   // Counted from the read path, which is const because reading a sample does
@@ -1611,10 +1686,9 @@ private:
     // this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
-    // Dynamic chunks: whether it rendered any voice this job, and into which
-    // buses, so the audio thread sums only those planes.
+    // Whether it rendered a share into its planes this job; the audio thread
+    // sums only those. Dynamic chunks sum from their slots instead.
     bool rendered = false;
-    std::vector<uint8_t> touched;
     // Rung for a job, an alert or the end: what a worker sleeps on with
     // atomicWait.
     std::atomic<uint32_t> bell{0};

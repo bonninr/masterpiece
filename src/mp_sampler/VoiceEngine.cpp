@@ -1,6 +1,7 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "TouchPages.h"
 
 #include <algorithm>
 #include <chrono>
@@ -70,6 +71,14 @@ inline float hermite(float xm1, float x0, float x1, float x2, float t) {
   const float a = w + v + (x2 - x0) * 0.5f;
   const float b = w + a;
   return ((((a * t) - b) * t + c) * t + x0);
+}
+
+// Two-point linear interpolation, the cheaper read a voice can take instead
+// of Hermite (setLinearInterpolation). SimdRun.cpp holds the same operations.
+inline float linearInterpolation(float x0, float x1, float t) { return x0 + t * (x1 - x0); }
+
+inline float interpolate(bool linear, float xm1, float x0, float x1, float x2, float t) {
+  return linear ? linearInterpolation(x0, x1, t) : hermite(xm1, x0, x1, x2, t);
 }
 
 // Reading is parameterised on the storage type rather than branching per
@@ -145,12 +154,12 @@ inline float rawSample<Pcm20>(const SampleBuffer& buf, int64_t frame, int channe
 }
 
 template <typename T>
-inline float readInterpolated(const SampleBuffer& buf, double pos, int channel) {
+inline float readInterpolated(const SampleBuffer& buf, double pos, int channel, bool linear) {
   const auto i = static_cast<int64_t>(pos);
   const auto t = static_cast<float>(pos - static_cast<double>(i));
-  return hermite(rawSample<T>(buf, i - 1, channel), rawSample<T>(buf, i, channel),
-                 rawSample<T>(buf, i + 1, channel),
-                 rawSample<T>(buf, i + 2, channel), t);
+  return interpolate(linear, rawSample<T>(buf, i - 1, channel), rawSample<T>(buf, i, channel),
+                     rawSample<T>(buf, i + 1, channel),
+                     rawSample<T>(buf, i + 2, channel), t);
 }
 
 // How long a rank with no release sample takes to fade, in frames. Short
@@ -178,6 +187,24 @@ constexpr int kXfadeChunk = 256;
 constexpr int kXfadeChannels = 2;
 // A run under a moving tremulant is worked out this many frames at a time.
 constexpr int kTremChunk = 256;
+// With the pitch swing as a staircase (#1586), its step holds for this many
+// frames.
+constexpr int kTremStairFrames = 32;
+
+// A run whose step holds across each kTremStairFrames frames: ratios[j] is the
+// step of frame j, equal within a segment, and every segment goes to the
+// vector code as one step with a level for each frame.
+template <class T>
+double renderStairs(simd::Isa isa, const T* data, int bufChannels, double cursor,
+                    const double* ratios, const float* envs, float* const* out, int numChannels,
+                    int start, int frames, int64_t base = 0, bool linear = false) {
+  for (int s = 0; s < frames; s += kTremStairFrames) {
+    const int len = std::min(kTremStairFrames, frames - s);
+    cursor = simd::renderRunLevels(isa, data, bufChannels, cursor, ratios[s], envs + s, out,
+                                   numChannels, start + s, len, base, linear);
+  }
+  return cursor;
+}
 
 // A coded sample's window is made to hold the frame behind the cursor and
 // this many after it: room for a straight run to start, and when that runs
@@ -254,7 +281,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   blockCounter_ = 0;
   // Room for every pipe a pool can sound, so a release on the audio thread
   // never makes the table grow.
-  pipeClosedAt_.reserve(voices_.size() * 4);
+  pipeClosedAt_.assign(kClosedPlaces, PipeClosed{});
   stats_ = EngineStats{};
 
   // One ring per voice, allocated here and never again: the audio thread must
@@ -313,6 +340,25 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.clear();
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
+  // Every buffer above that only reserved memory or took zero pages from the
+  // system is written once here, so the audio thread's first use of it is no
+  // page fault.
+  touchReserved(heldSlots_);
+  touchReserved(heldPipeScratch_);
+  touchReserved(releasedQueue_);
+  touchReserved(jobList_);
+  for (auto& list : busLists_) touchReserved(list);
+  touchReserved(stealList_);
+  // The windows of the first slots only: the pool fills from slot 0 up, and
+  // the rest stay lazy pages that cost nothing until a voice uses them.
+  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+
+  tiltScratch_.clear();
+  tiltScratch_.resize(kMaxDecodeThreads);
+  makeTiltScratch(1);
+  tiltState_.fill(0.0f);
+  tiltSeen_.fill(0);
+  tiltMode_ = TiltMode::Off;
   startStreamer();
 }
 
@@ -337,6 +383,104 @@ void VoiceEngine::makeShelfScratch(size_t threads) {
   const size_t floats = static_cast<size_t>(numChannels_) * kShelfChunk;
   for (size_t t = 0; t < threads; ++t)
     if (shelfScratch_[t] == nullptr) shelfScratch_[t] = std::make_unique<std::vector<float>>(floats, 0.0f);
+}
+
+void VoiceEngine::makeTiltScratch(size_t threads) {
+  threads = std::min(threads, tiltScratch_.size());
+  const size_t floats = static_cast<size_t>(kTiltGroups) * 4 * static_cast<size_t>(maxFrames_);
+  for (size_t t = 0; t < threads; ++t)
+    if (tiltScratch_[t] == nullptr) {
+      tiltScratch_[t] = std::make_unique<TiltScratch>();
+      tiltScratch_[t]->planes.assign(floats, 0.0f);
+    }
+}
+
+void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames) {
+  const bool on = chestTilt_ && windBrightness_ > 0.0f && windMods_ != nullptr && stride > 0 &&
+                  numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
+  tiltMode_ = on ? mode : TiltMode::Off;
+  tiltStride_ = stride;
+  tiltFrames_ = numFrames;
+}
+
+int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
+  if (tiltMode_ == TiltMode::Off || thread < 0 || static_cast<size_t>(thread) >= tiltScratch_.size() ||
+      tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_ || v.busIndex < 0 ||
+      v.busIndex >= tiltStride_)
+    return -1;
+  int g = v.busIndex;
+  if (tiltMode_ != TiltMode::Flat) {
+    if (v.mixBus < 0) return -1;
+    g += v.mixBus * tiltStride_;
+  }
+  if (g >= kTiltGroups) return -1;
+  TiltScratch& ts = *tiltScratch_[static_cast<size_t>(thread)];
+  if (ts.touched[static_cast<size_t>(g)] == 0) {
+    ts.touched[static_cast<size_t>(g)] = 1;
+    for (int s = 0; s < 2; ++s)
+      for (int c = 0; c < 2; ++c) {
+        float* p = tiltPlane(thread, g, s, c);
+        std::fill(p, p + tiltFrames_, 0.0f);
+      }
+  }
+  return g;
+}
+
+void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels,
+                            int numFrames) {
+  if (tiltMode_ == TiltMode::Off) return;
+  const int channels = std::min(numChannels, 2);
+  const float a = windTiltCoef_;
+  for (int g = 0; g < kTiltGroups; ++g) {
+    // The threads' planes added in thread order into the first that holds
+    // any, so the sum is the same whichever thread rendered which voice.
+    int first = -1;
+    for (size_t t = 0; t < tiltScratch_.size(); ++t) {
+      if (tiltScratch_[t] == nullptr || tiltScratch_[t]->touched[static_cast<size_t>(g)] == 0) continue;
+      tiltScratch_[t]->touched[static_cast<size_t>(g)] = 0;
+      if (first < 0) {
+        first = static_cast<int>(t);
+        continue;
+      }
+      for (int s = 0; s < 2; ++s)
+        for (int c = 0; c < channels; ++c) {
+          float* dst = tiltPlane(first, g, s, c);
+          const float* src = tiltPlane(static_cast<int>(t), g, s, c);
+          for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
+        }
+    }
+    if (first < 0) continue;
+    float* const* dest = out;
+    if (tiltMode_ != TiltMode::Single) {
+      if (busOut == nullptr || g >= numBuses) continue;
+      dest = busOut[g];
+    }
+    if (dest == nullptr) continue;
+    // A group silent for a block starts again from a silent filter: its
+    // pipes are gone, and what the old state held decays within a few
+    // samples anyway.
+    if (blockCounter_ > tiltSeen_[static_cast<size_t>(g)] + 1)
+      for (int k = 0; k < 4; ++k) tiltState_[static_cast<size_t>(g * 4 + k)] = 0.0f;
+    tiltSeen_[static_cast<size_t>(g)] = blockCounter_;
+    for (int c = 0; c < channels; ++c) {
+      const float* cs = tiltPlane(first, g, 0, c);
+      const float* ds = tiltPlane(first, g, 1, c);
+      float* y = dest[c];
+      float lpC = tiltState_[static_cast<size_t>(g * 4 + c)];
+      // The slope stream starts each block from silence, as the slopes are new.
+      float lpD = 0.0f;
+      for (int i = 0; i < numFrames; ++i) {
+        lpC += a * (cs[i] - lpC);
+        lpD += a * (ds[i] - lpD);
+        y[i] += (cs[i] - lpC) + static_cast<float>(i + 1) * (ds[i] - lpD);
+      }
+      // The next block's ramps start where these ended: what the start stream
+      // holds moves on by the block's length of slope.
+      lpC += static_cast<float>(numFrames) * lpD;
+      tiltState_[static_cast<size_t>(g * 4 + c)] = std::fabs(lpC) < 1.0e-20f ? 0.0f : lpC;
+    }
+  }
+  tiltMode_ = TiltMode::Off;
 }
 
 namespace {
@@ -1177,10 +1321,42 @@ int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
   return -1;
 }
 
+void VoiceEngine::recordPipeClosed(Id pipeId, int64_t at) {
+  if (pipeClosedAt_.size() != kClosedPlaces) return;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  size_t oldest = first;
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const size_t i = (first + p) & (kClosedPlaces - 1);
+    PipeClosed& e = pipeClosedAt_[i];
+    if (e.key == key || e.key == 0) {
+      e.key = key;
+      e.at = at;
+      return;
+    }
+    if (e.at < pipeClosedAt_[oldest].at || p == 0) oldest = i;
+  }
+  pipeClosedAt_[oldest] = PipeClosed{key, at};
+}
+
+bool VoiceEngine::findPipeClosed(Id pipeId, int64_t& at) const {
+  if (pipeClosedAt_.size() != kClosedPlaces) return false;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const PipeClosed& e = pipeClosedAt_[(first + p) & (kClosedPlaces - 1)];
+    if (e.key == key) {
+      at = e.at;
+      return true;
+    }
+  }
+  return false;
+}
+
 int64_t VoiceEngine::msSincePipeClosed(Id pipeId) const {
-  const auto it = pipeClosedAt_.find(pipeId);
-  if (it == pipeClosedAt_.end() || sampleRate_ <= 0.0) return INT64_MAX;
-  return static_cast<int64_t>(static_cast<double>(framesRendered_ - it->second) * 1000.0 /
+  int64_t at = 0;
+  if (!findPipeClosed(pipeId, at) || sampleRate_ <= 0.0) return INT64_MAX;
+  return static_cast<int64_t>(static_cast<double>(framesRendered_ - at) * 1000.0 /
                               sampleRate_);
 }
 
@@ -1337,7 +1513,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   {
     setSpeaking(static_cast<size_t>(&v - voices_.data()), SpeakingPipe{});
     stealStage_ = 0;  // the voices to take first have changed
-    if (v.pipeId != 0) pipeClosedAt_[v.pipeId] = framesRendered_;
+    if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
     // Pick the release sample that matches the attack this voice actually
     // played — that pairing is what makes a release sound like the same pipe.
@@ -1595,23 +1771,23 @@ int64_t VoiceEngine::takeReleaseEvents(std::vector<ReleaseEvent>& out) {
 namespace {
 template <typename T>
 inline float readInterior(const T* frames, int channels, int channel, int64_t i,
-                          float t) {
+                          float t, bool linear) {
   const T* p = frames + (i - 1) * channels + channel;
-  return hermite(static_cast<float>(p[0]), static_cast<float>(p[channels]),
-                 static_cast<float>(p[2 * channels]),
-                 static_cast<float>(p[3 * channels]), t);
+  return interpolate(linear, static_cast<float>(p[0]), static_cast<float>(p[channels]),
+                     static_cast<float>(p[2 * channels]),
+                     static_cast<float>(p[3 * channels]), t);
 }
 // Packed twenty-bit samples: the four taps are four decoded values, not four
 // neighbours in an array.
 template <>
 inline float readInterior<Pcm20>(const Pcm20* frames, int channels, int channel,
-                                 int64_t i, float t) {
+                                 int64_t i, float t, bool linear) {
   const size_t base = static_cast<size_t>((i - 1) * channels + channel);
   const size_t step = static_cast<size_t>(channels);
-  return hermite(static_cast<float>(pcm20At(frames, base)),
-                 static_cast<float>(pcm20At(frames, base + step)),
-                 static_cast<float>(pcm20At(frames, base + 2 * step)),
-                 static_cast<float>(pcm20At(frames, base + 3 * step)), t);
+  return interpolate(linear, static_cast<float>(pcm20At(frames, base)),
+                     static_cast<float>(pcm20At(frames, base + step)),
+                     static_cast<float>(pcm20At(frames, base + 2 * step)),
+                     static_cast<float>(pcm20At(frames, base + 3 * step)), t);
 }
 } // namespace
 
@@ -1645,7 +1821,7 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
 }
 
 void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
-                              int numFrames, int thread) {
+                              int numFrames, int thread, int frameOffset) {
   const size_t index = static_cast<size_t>(&v - voices_.data());
   DecodeScratch* const scratch =
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
@@ -1665,7 +1841,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     float* shifted[kMaxChannels];
     const int channels = std::min(numChannels, kMaxChannels);
     for (int c = 0; c < channels; ++c) shifted[c] = out[c] + skip;
-    renderVoice(v, shifted, channels, numFrames - skip, thread);
+    renderVoice(v, shifted, channels, numFrames - skip, thread, frameOffset + skip);
     return;
   }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
@@ -1674,7 +1850,10 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
     return;
   }
-  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt);
+  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !meter
+                        ? tiltGroupFor(v, thread, frameOffset + numFrames)
+                        : -1;
+  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
 }
 
 float VoiceEngine::windTiltFor(const Voice& v) const {
@@ -1691,7 +1870,8 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
 // channel by channel and added to the output. A metered voice keeps its peak.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
-                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt) {
+                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
+                                 int tiltGroup, int frameOffset) {
   std::vector<float>* buf =
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
@@ -1714,7 +1894,23 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     renderVoiceRaw(v, index, planes, channels, n, scratch);
     // The wind's tilt (#1322): the part above the low-pass, more or less of
     // it, ramped across the block from where it stood.
-    if (tilt != 0.0f || v.windTiltWas != 0.0f)
+    // In a shared group (setChestTilt) the pipe adds its sound times the ramp's
+    // start and times its slope to the group's planes, and the group is
+    // filtered once after the render. A pipe that started late in the block
+    // ramps from there: its start is moved back by the frames before it.
+    if (tiltGroup >= 0) {
+      const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+      const float start = v.windTiltWas - step * static_cast<float>(frameOffset);
+      for (int c = 0; c < std::min(channels, 2); ++c) {
+        const float* x = planes[c];
+        float* cs = tiltPlane(thread, tiltGroup, 0, c) + frameOffset + done;
+        float* ds = tiltPlane(thread, tiltGroup, 1, c) + frameOffset + done;
+        for (int i = 0; i < n; ++i) {
+          cs[i] += start * x[i];
+          ds[i] += step * x[i];
+        }
+      }
+    } else if (tilt != 0.0f || v.windTiltWas != 0.0f)
       for (int c = 0; c < std::min(channels, 2); ++c) {
         float* x = planes[c];
         float lp = v.windTiltLp[c];
@@ -1928,8 +2124,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   double tremRatio = 1.0;
   double tremRatioStep = 1.0;
   if (tremMoving) {
-    tremRatio = std::pow(2.0, v.tremPitchDepth * trem.pitchStart / 12.0);
-    tremRatioStep = std::pow(2.0, v.tremPitchDepth * trem.pitchStep / 12.0);
+    tremRatio = ratioOfSemitones(v.tremPitchDepth * trem.pitchStart);
+    tremRatioStep = ratioOfSemitones(v.tremPitchDepth * trem.pitchStep);
   }
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
@@ -1950,8 +2146,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
     const double p1 = v.tremPitchDepth * m1 *
                       (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = std::pow(2.0, p0 / 12.0);
-    tremRatioStep = std::pow(2.0, (p1 - p0) / static_cast<double>(numFrames) / 12.0);
+    tremRatio = ratioOfSemitones(p0);
+    tremRatioStep = ratioOfSemitones((p1 - p0) / static_cast<double>(numFrames));
   }
   // The attack's emphasis, while it lasts: folded into that same ramp, so
   // every path that follows a tremulant's level follows it too. Over the
@@ -2018,9 +2214,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if constexpr (Coded) {
       const auto k = static_cast<int64_t>(p);
       const auto t = static_cast<float>(p - static_cast<double>(k));
-      return hermite(raw(k - 1, ch), raw(k, ch), raw(k + 1, ch), raw(k + 2, ch), t);
+      return interpolate(linearInterp_, raw(k - 1, ch), raw(k, ch), raw(k + 1, ch), raw(k + 2, ch), t);
     } else {
-      return readInterpolated<T>(buf, p, ch);
+      return readInterpolated<T>(buf, p, ch, linearInterp_);
     }
   };
 
@@ -2290,10 +2486,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackSteps[k] = oldRatio;
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, tailSteps,
-                                             tailLevels, out, numChannels, i, n, fbase);
+                                             tailLevels, out, numChannels, i, n, fbase, linearInterp_);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase);
+                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase, linearInterp_);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2366,10 +2562,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
-                                             tailLevels, out, numChannels, i, n, fbase);
+                                             tailLevels, out, numChannels, i, n, fbase, linearInterp_);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase);
+                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase, linearInterp_);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2413,7 +2609,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (release) envReal *= v.releaseGain;
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
-                                       numChannels, i, n, fbase);
+                                       numChannels, i, n, fbase, linearInterp_);
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
             i += n - 1;
             continue;
@@ -2440,6 +2636,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           double p = v.cursor;
           float phase = tremPhase;
           double swing = tremRatio;
+          double held = windRatio;
           int n = 0;
           // Every frame of the run reads short of the limit.
           for (; n < want && p < limit; ++n) {
@@ -2447,7 +2644,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             e *= 1.0f + ampDepth * phase;
             if (e < 0.0f) e = 0.0f;
             envs[n] = e * storeScale;
-            ratios[n] = windRatio * swing;
+            if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+            ratios[n] = held;
             p += ratios[n];
             phase += ampStep;
             swing *= tremRatioStep;
@@ -2461,10 +2659,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             // one step for the run.
             if (tremRatio == 1.0 && tremRatioStep == 1.0)
               v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
+            else if (tremPitchStairs_)
+              v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, ratios, envs, out,
+                                      numChannels, i, n, fbase, linearInterp_);
             else
               v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                                 out, numChannels, i, n, fbase);
+                                                 out, numChannels, i, n, fbase, linearInterp_);
             tremPhase = phase;
             tremRatio = swing;
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2516,6 +2717,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         double p = v.cursor;
         float phase = tremPhase;
         double swing = tremRatio;
+        double held = windRatio;
         int n = 0;
         // No tremulant moving and the positions exact (SimdRun.h): frame m
         // is at cursor + m * step, so the run's length is counted and the
@@ -2543,7 +2745,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           }
           levels[n] = e;
           left[n] = end - p;
-          steps[n] = tremMoving ? windRatio * swing : windRatio;
+          if (!tremMoving) held = windRatio;
+          else if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+          steps[n] = held;
           p += steps[n];
           if (tremMoving) swing *= tremRatioStep;
         }
@@ -2556,14 +2760,19 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const double before = v.cursor - static_cast<double>(loopLen);
           if (steady) {
             v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
-                                             out, numChannels, i, n, fbase);
+                                             out, numChannels, i, n, fbase, linearInterp_);
             simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
-                                  numChannels, i, n, earlierBase);
+                                  numChannels, i, n, earlierBase, linearInterp_);
+          } else if (tremPitchStairs_) {
+            v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, steps, ownEnvs, out,
+                                    numChannels, i, n, fbase, linearInterp_);
+            renderStairs(isa_, earlier, bufChannels, before, steps, earlierEnvs, out, numChannels,
+                         i, n, earlierBase, linearInterp_);
           } else {
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
             simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
-                                    numChannels, i, n, earlierBase);
+                                    numChannels, i, n, earlierBase, linearInterp_);
           }
           tremPhase = phase;
           tremRatio = swing;
@@ -2615,7 +2824,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               // no storage scale, as the per-frame path does for it.
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
-                                                windRatio, env, out, numChannels, i, n);
+                                                windRatio, env, out, numChannels, i, n, 0, linearInterp_);
               simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
               i += n - 1;
               continue;
@@ -2643,7 +2852,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
               v.cursor = base + simd::renderRunPerFrame(isa_, ring, st.channels, v.cursor - base,
-                                                        ratios, envs, out, numChannels, i, n);
+                                                        ratios, envs, out, numChannels, i, n, 0, linearInterp_);
               tremPhase = phase;
               tremRatio = swing;
               simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2699,6 +2908,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         double p = v.cursor;
         float phase = tremPhase;
         double swing = tremRatio;
+        double held = windRatio;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
         int n = 0;
@@ -2724,19 +2934,27 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
           }
           envs[n] = e * scale;
-          ratios[n] = tremMoving ? windRatio * swing : windRatio;
+          if (!tremMoving) held = windRatio;
+          else if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+          ratios[n] = held;
           p += ratios[n];
           phase += ampStep;
           swing *= tremRatioStep;
         }
         if (n >= kMinSimdRun || (ends && n > 0)) {
-          if (st != nullptr)
+          if (st != nullptr && tremMoving && tremPitchStairs_)
+            v.cursor = base + renderStairs(isa_, st->ring.data(), st->channels, v.cursor - base,
+                                           ratios, envs, out, numChannels, i, n, 0, linearInterp_);
+          else if (st != nullptr)
             v.cursor = base + simd::renderRunPerFrame(isa_, st->ring.data(), st->channels,
                                                       v.cursor - base, ratios, envs, out,
-                                                      numChannels, i, n);
+                                                      numChannels, i, n, 0, linearInterp_);
+          else if (tremMoving && tremPitchStairs_)
+            v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, ratios, envs, out,
+                                    numChannels, i, n, fbase, linearInterp_);
           else
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
           if (fading) v.releaseGain = gain;
           else v.releaseGain = 1.0f;
           v.relXfadeLeft = 0;
@@ -2884,10 +3102,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
                               tap(pos + 2, srcCh), frac) *
                       ownEnv;
-        out[ch][i] += hermite(tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
                               tap(x + 2, srcCh), frac) *
                       earlierEnv;
       }
@@ -2898,7 +3116,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
                               tap(pos + 2, srcCh), frac) *
                       envReal;
       }
@@ -2906,7 +3124,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac) * env;
+          out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac, linearInterp_) * env;
         }
       } else if (streaming && pos + 2 >= resident) {
         // At and past the end of the resident head. Each of the four taps
@@ -2931,7 +3149,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh),
+          out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh),
                                 tap(pos + 1, srcCh), tap(pos + 2, srcCh),
                                 frac) *
                         envReal;
@@ -3003,11 +3221,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                     : 1.0f;
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < ob.numChannels ? ch : ob.numChannels - 1;
-        float value = hermite(otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
+        float value = interpolate(linearInterp_, otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
                               otap(opos + 2, srcCh), ofrac);
         if (oldFading) {
           const int64_t x = opos - oldLoopLen;
-          value = value * oldOwn + hermite(otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
+          value = value * oldOwn + interpolate(linearInterp_, otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
                                            otap(x + 2, srcCh), ofrac) *
                                        (1.0f - oldOwn);
         }
@@ -3149,7 +3367,10 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
-  for (auto& list : busLists_) list.reserve(voices_.size());
+  for (auto& list : busLists_) {
+    list.reserve(voices_.size());
+    touchReserved(list);
+  }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
@@ -3198,6 +3419,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   workers_.reserve(static_cast<size_t>(extra));
   // Every chunk a job can have, so the audio thread never allocates.
   chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
+  touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);
@@ -3213,6 +3435,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   makeShelfScratch(static_cast<size_t>(extra) + 1);
+  makeTiltScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
     auto worker = std::make_unique<Worker>();
     worker->scratch.assign(planesPerWorker * static_cast<size_t>(maxFrames_), 0.0f);
@@ -3221,7 +3444,6 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
-    worker->touched.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     workers_.push_back(std::move(worker));
   }
 
@@ -3336,8 +3558,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         }
 
         if (jobBuses_ > 0 && jobDynamic_) {
-          const int buses = std::min(jobBuses_, static_cast<int>(wk->touched.size()));
-          std::fill(wk->touched.begin(), wk->touched.begin() + buses, uint8_t{0});
+          const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
           for (;;) {
             const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
             if (k >= jobCount_) break;
@@ -3403,6 +3624,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
+  beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* out;
+    int channels, frames;
+    ~TiltFlush() { e->flushTilt(out, nullptr, 0, channels, frames); }
+  } tiltFlush{this, out, numChannels, numFrames};
 
   // The voices this call renders, found in one pass over the pool. The split
   // below is of these: sharing out the pool by slot gave the first threads
@@ -3454,8 +3682,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
 
   // Equal shares of the list, in order: the same voices and the same thread
   // count give the same shares on every run. Or chunks, each into its slot.
-  const size_t helpers = shares - 1;
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
+  size_t helpers = shares - 1;
+  // A helper is woken only when there is a chunk or a share for it.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    helpers = std::min(helpers, (count + chunk - 1) / chunk - 1);
+  }
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
@@ -3472,8 +3705,10 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     for (size_t w = 0; w < helpers; ++w)
       workers_[w]->ticket.fetch_add(1, std::memory_order_release);
   }
-  noteHandout(numFrames);
-  wakeWorkers(helpers);
+  if (helpers > 0) {
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
+  }
 
   // The audio thread takes the first share rather than blocking idle; with
   // dynamic chunks, chunks as the workers do.
@@ -3488,7 +3723,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   } else {
     renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
   }
-  waitForWorkers();
+  if (helpers > 0) waitForWorkers();
   // Every chunk in order, whichever thread rendered it.
   if (dynamic) {
     const size_t chunk = static_cast<size_t>(tuning_.chunk);
@@ -3701,6 +3936,15 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     return;
   }
 
+  beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
+            numFrames);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* const* busOut;
+    int buses, channels, frames;
+    ~TiltFlush() { e->flushTilt(nullptr, busOut, buses, channels, frames); }
+  } tiltFlush{this, busOut, numBuses, numChannels, numFrames};
+
   // One pass over the pool for every bus: the same voices, in the same
   // order, as render() finds for each bus.
   int active = 0;
@@ -3758,7 +4002,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     if (threaded)
       helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
     helpers = helpers > 1 ? helpers - 1 : 0;
-    if (helpers > 0) {
+    const bool viaSlots = helpers > 0;
+    // A helper is woken only when there is a chunk for it.
+    if (!chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
+    if (viaSlots) {
       {
         std::lock_guard<std::mutex> lock(jobMutex_);
         jobChannels_ = numChannels;
@@ -3770,8 +4017,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
         for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
       }
-      noteHandout(numFrames);
-      wakeWorkers(helpers);
+      if (helpers > 0) {
+        noteHandout(numFrames);
+        wakeWorkers(helpers);
+      }
       for (;;) {
         const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
         if (k >= chunks_.size()) break;
@@ -3779,7 +4028,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
                    numChannels, numFrames, 0);
       }
-      waitForWorkers();
+      if (helpers > 0) waitForWorkers();
       // Every chunk in order, whichever thread rendered it.
       for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
     } else {

@@ -54,6 +54,7 @@
 #include "../mp_core/OdfLoader.h"
 #include "../mp_sampler/StreamingEngine.h" // ParallelConfig
 #include "../mp_sampler/VoiceEngine.h"
+#include "FixedKeyMap.h"
 
 #include <array>
 #include <atomic>
@@ -1124,6 +1125,9 @@ public:
   // that manual plays there. 0 when the division's manual is not known.
   Id divisionalByManual(MidiTargetKind kind, Id targetId) const;
   Id divisionalFromManual(MidiTargetKind kind, Id byManual) const;
+  // The divisions the Combinations window has a row for, read from the model
+  // once per organ.
+  const std::vector<PlayerCombinations::Division>& playedRows() const;
 
   void setKeyboardForChannel(int channel, Id keyboardId, int deviceId = 0,
                              bool exclusive = true) {
@@ -2803,6 +2807,8 @@ public:
   // as they play. Applies to the next load.
   void setCodeSamples(bool on) { samples_.setCodeSamples(on); }
   bool codeSamples() const { return samples_.codeSamples(); }
+  // Linear interpolation for the voices off the recorded pitch: less CPU, a duller top.
+  void setLinearInterpolation(bool on) { voices_.setLinearInterpolation(on); }
   // How hard: Light is the least work at decode, Max the least memory.
   void setCodeLevel(SplitRiceLevel level) { samples_.setCodeLevel(level); }
   SplitRiceLevel codeLevel() const { return samples_.codeLevel(); }
@@ -3232,6 +3238,8 @@ private:
   // Shoe positions that move switches: the crescendo, the blower, enclosure
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
+  mutable std::vector<PlayerCombinations::Division> playedRows_;
+  mutable bool playedRowsValid_ = false;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.
@@ -4459,7 +4467,11 @@ private:
   void scheduleExtremes(Id keyboard);
   void settleExtremes();
   std::vector<std::pair<Id, double>> extremesDue_;  // keyboard, when
-  std::unordered_map<int, HeldNote> soundingNotes_;
+  // Fixed room made at prepareToPlay, so a press and a release on the audio
+  // thread never allocate; kSoundingNotes keys held at once is far more than
+  // hands, feet and a sustain pedal hold. The walks over it read no order.
+  static constexpr size_t kSoundingNotes = 4096;
+  FixedKeyMap<HeldNote> soundingNotes_;
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.

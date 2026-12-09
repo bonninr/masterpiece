@@ -6,6 +6,8 @@
 #include "MpTest.h"
 
 #include "../src/mp_core/CodmCompiler.h"
+#include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
@@ -112,6 +114,43 @@ public:
              "garbage should be Unknown");
   }
 };
+
+// touchPages keeps the content of the memory it touches.
+class TouchPagesTest final : public mp::test::Test {
+public:
+  TouchPagesTest() : Test("functional.memory.touch-pages", Category::Functional) {}
+  void run() override {
+    constexpr size_t kPage = 4096;
+    std::vector<unsigned char> raw(5 * kPage);
+    // A start that is not on a page boundary, and three pages of pattern.
+    unsigned char* p = raw.data();
+    while (reinterpret_cast<uintptr_t>(p) % kPage != 0) ++p;
+    p += 100;
+    const size_t n = 3 * kPage;
+    for (size_t i = 0; i < n; ++i) p[i] = static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    mp::touchPages(p, n);
+    bool same = true;
+    for (size_t i = 0; i < n; ++i) same = same && p[i] == static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    MP_CHECK(same, "three pages keep their pattern");
+
+    std::vector<unsigned char> small(10, 0xAB);
+    mp::touchPages(small.data() + 3, 5);
+    bool kept = true;
+    for (unsigned char c : small) kept = kept && c == 0xAB;
+    MP_CHECK(kept, "a few bytes inside a page keep their value");
+
+    mp::touchPages(small.data(), 0);
+    mp::touchPages(nullptr, 100);
+    MP_CHECK(small[0] == 0xAB, "zero bytes and a null start touch nothing");
+
+    std::vector<int> reserved;
+    reserved.reserve(5000);
+    reserved.push_back(42);
+    mp::touchReserved(reserved);
+    MP_CHECK(reserved.size() == 1 && reserved[0] == 42, "a reserved vector keeps its elements");
+  }
+};
+static TouchPagesTest g_touchPages;
 
 class LoaderRejectsUnknownTest final : public mp::test::Test {
 public:
@@ -2367,6 +2406,76 @@ public:
 static ReleaseAllTest g_releaseAll;
 static LoopSeamAndClockTest g_loopSeamAndClock;
 
+// The table of pipe closing times is fixed: the last 30000 of 100000 distinct
+// pipes stay found with their own time, and an unknown pipe reads as never
+// closed.
+class PipeClosedTableTest final : public mp::test::Test {
+public:
+  PipeClosedTableTest() : Test("functional.voice.pipe-closed-table", Category::Functional) {}
+  void run() override {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 256, 1);
+    constexpr int kPipes = 100000;
+    for (int id = 1; id <= kPipes; ++id) eng.recordPipeClosed(id, id);
+    int found = 0, wrong = 0;
+    for (int id = kPipes - 29999; id <= kPipes; ++id) {
+      int64_t at = -1;
+      if (eng.findPipeClosed(id, at)) {
+        ++found;
+        if (at != id) ++wrong;
+      }
+    }
+    MP_CHECK(found == 30000, "the last 30000 pipes are found");
+    MP_CHECK(wrong == 0, "each keeps its own closing time");
+    int64_t at = 0;
+    MP_CHECK(!eng.findPipeClosed(kPipes + 5, at), "a pipe never released is not found");
+    MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
+    eng.recordPipeClosed(kPipes, 7 + kPipes);
+    MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+  }
+};
+static PipeClosedTableTest g_pipeClosedTable;
+
+// FixedKeyMap: entries come and go in any order, and the lookups stay right.
+class FixedKeyMapTest final : public mp::test::Test {
+public:
+  FixedKeyMapTest() : Test("functional.memory.fixed-key-map", Category::Functional) {}
+  void run() override {
+    mp::FixedKeyMap<int> m;
+    m.reset(4096);
+    MP_CHECK(m.empty() && m.find(5) == m.end(), "a new map is empty");
+    // Keys that crowd the same places: multiples of a large power of two.
+    for (int i = 0; i < 3000; ++i) MP_CHECK(m.set(i * 65536 + (i & 255), i), "a key is added");
+    MP_CHECK(m.size() == 3000, "3000 keys held");
+    for (int i = 0; i < 3000; i += 2) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      MP_CHECK(it != m.end() && it->second == i, "the key is found");
+      m.erase(it);
+    }
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      const bool there = it != m.end();
+      if (there != (i % 2 == 1) || (there && it->second != i)) ++wrong;
+    }
+    MP_CHECK(wrong == 0 && m.size() == 1500, "after taking out every other key the rest are found, the others gone");
+    size_t walked = 0;
+    for (const auto& [key, value] : m) {
+      (void)key;
+      walked += value % 2 == 1 ? 1 : 0;
+    }
+    MP_CHECK(walked == 1500, "a walk reaches every entry once");
+    MP_CHECK(m.set(7, 70) && m.set(7, 71) && m.find(7)->second == 71 && m.size() == 1501,
+             "a key set twice holds one entry");
+    m.clear();
+    MP_CHECK(m.empty() && m.find(7) == m.end(), "clear empties it");
+    mp::FixedKeyMap<int> tiny;
+    tiny.reset(2);
+    MP_CHECK(tiny.set(1, 1) && tiny.set(2, 2) && !tiny.set(3, 3), "a full map refuses a new key");
+  }
+};
+static FixedKeyMapTest g_fixedKeyMap;
+
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
 // The answer is the same to the last bit: the engine's files are built
@@ -2620,6 +2729,87 @@ public:
   }
 };
 static VoiceSimdRunTest g_voiceSimdRuns;
+
+// Linear interpolation (setLinearInterpolation): the vector runs against the
+// per-frame path with it on, the size of what it changes against Hermite for
+// a 440 Hz tone, and the copy at the recorded pitch left alone (#1594).
+class VoiceLinearInterpolationTest final : public mp::test::Test {
+public:
+  VoiceLinearInterpolationTest() : Test("functional.voice.linear-interpolation", Category::Functional) {}
+
+  static std::vector<float> render(voicetest::Fixture& fx, mp::simd::Isa isa, double ratio, bool linear) {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 32, 2);
+    eng.setSimdIsa(isa);
+    eng.setLinearInterpolation(linear);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 80;
+    st.ratio = ratio;
+    st.gain = 0.1f;
+    eng.startVoice(st, 1);
+    std::vector<float> all, l(256), r(256);
+    float* out[2] = {l.data(), r.data()};
+    for (int b = 0; b < 60; ++b) {
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(out, 2, 256);
+      all.insert(all.end(), l.begin(), l.end());
+      all.insert(all.end(), r.begin(), r.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    std::vector<mp::simd::Isa> units = mp::simd::available();
+    for (const char* format : {"float", "16-bit"})
+      for (int channels = 1; channels <= 2; ++channels) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 12000, channels);
+        if (format[0] == '1') VoiceSimdRunTest::toInt16(fx.attack);
+        const std::string what = std::string(format) + " " + std::to_string(channels) + "ch";
+
+        const std::vector<float> hermite = render(fx, mp::simd::Isa::None, 1.0123, false);
+        const std::vector<float> lin = render(fx, mp::simd::Isa::None, 1.0123, true);
+        double signal = 0.0, change = 0.0;
+        for (size_t i = 0; i < lin.size(); ++i) {
+          signal += static_cast<double>(hermite[i]) * hermite[i];
+          const double d = static_cast<double>(lin[i]) - hermite[i];
+          change += d * d;
+        }
+        const double db = 10.0 * std::log10(std::max(change, 1e-30) / std::max(signal, 1e-30));
+        std::printf("        %s: linear differs from Hermite by %.1f dB below the signal\n", what.c_str(), -db);
+        MP_CHECK(signal > 0.0 && db < -40.0 && db > -90.0,
+                 what + ": linear differs from Hermite by 40 to 90 dB below the signal (" +
+                     std::to_string(-db) + " dB)");
+
+        const std::vector<float> unityOn = render(fx, mp::simd::Isa::None, 1.0, true);
+        const std::vector<float> unityOff = render(fx, mp::simd::Isa::None, 1.0, false);
+        MP_CHECK(unityOn == unityOff, what + ": at exactly the recorded pitch linear changes nothing");
+
+        for (const auto isa : units) {
+          const std::string unit = std::string(mp::simd::isaName(isa)) + " " + what;
+          const std::vector<float> fast = render(fx, isa, 1.0123, true);
+          const std::vector<float> fastUnity = render(fx, isa, 1.0, true);
+          double worst = 0.0, worstUnity = 0.0;
+          for (size_t i = 0; i < lin.size() && i < fast.size(); ++i)
+            worst = std::max(worst, static_cast<double>(std::abs(lin[i] - fast[i])));
+          for (size_t i = 0; i < unityOff.size() && i < fastUnity.size(); ++i)
+            worstUnity = std::max(worstUnity, static_cast<double>(std::abs(unityOff[i] - fastUnity[i])));
+#if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64)
+          MP_CHECK(worst < 1e-6, unit + ": the same linear output within rounding (worst " + std::to_string(worst) + ")");
+          MP_CHECK(worstUnity < 1e-6, unit + ": the same copy within rounding (worst " + std::to_string(worstUnity) + ")");
+#else
+          MP_CHECK(worst == 0.0, unit + ": the same linear output either way (worst difference " + std::to_string(worst) + ")");
+          MP_CHECK(worstUnity == 0.0, unit + ": the same copy either way (worst difference " + std::to_string(worstUnity) + ")");
+#endif
+        }
+      }
+  }
+};
+static VoiceLinearInterpolationTest g_voiceLinearInterpolation;
 
 // A release tail ends once it has stayed below the cutoff for a twentieth of
 // a second: in a passage on every stop, hundreds of them sound far below
@@ -3010,6 +3200,102 @@ public:
   }
 };
 static WindBrightnessTest g_windBrightness;
+
+// One tilt filter for every pipe sounding into a bus (#1569) gives the sound
+// the filter on each pipe gives, with one thread or several.
+class ChestTiltTest final : public mp::test::Test {
+public:
+  ChestTiltTest() : Test("functional.voice.chest-tilt", Category::Functional) {}
+
+  static std::vector<float> play(bool chest, int threads, float brightness, float depth = 0.04f, float rate = 0.05f) {
+    constexpr int kBlocks = 200, kFrames = 256, kVoices = 24;
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so the tilt has something to move.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 64, 2, kFrames);
+    eng.setBusCount(2);
+    eng.setSampleProvider(fx.provider());
+    eng.setWindBrightness(brightness);
+    eng.setChestTilt(chest);
+    if (threads > 1) eng.setRenderThreads(threads, 1);
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 100;
+      st.ratio = 1.0 + 0.004 * i;
+      st.gain = 0.05f;
+      st.windIndex = i % 2;
+      st.busIndex = (i / 2) % 2;
+      st.windAmpDepth = 0.5f + 0.25f * static_cast<float>(i % 5);
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    mp::VoiceEngine::WindMod wind[2];
+    std::vector<float> out;
+    std::vector<float> plane[2][2];
+    for (auto& bus : plane)
+      for (auto& ch : bus) ch.assign(kFrames, 0.0f);
+    float* b0[2] = {plane[0][0].data(), plane[0][1].data()};
+    float* b1[2] = {plane[1][0].data(), plane[1][1].data()};
+    float* const* buses[2] = {b0, b1};
+    for (int b = 0; b < kBlocks; ++b) {
+      for (int k = 0; k < 2; ++k) {
+        wind[k].ampMul = 0.95f + depth * static_cast<float>(std::sin(static_cast<double>(rate) * b + 1.7 * k));
+        wind[k].pitchRatio = 1.0;
+      }
+      eng.setWindMods(wind, 2);
+      for (auto& bus : plane)
+        for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+      eng.beginBlock(kFrames);
+      eng.renderBuses(buses, 2, 2, kFrames);
+      for (auto& bus : plane)
+        for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+    }
+    return out;
+  }
+
+  static double db(const std::vector<float>& a, const std::vector<float>& ref) {
+    double diff = 0.0, sig = 0.0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+      const double d = static_cast<double>(a[i]) - ref[i];
+      diff += d * d;
+      sig += static_cast<double>(ref[i]) * ref[i];
+    }
+    return 10.0 * std::log10(std::max(diff, 1.0e-30) / std::max(sig, 1.0e-30));
+  }
+
+  void run() override {
+    constexpr float on = mp::VoiceEngine::kWindBrightnessOn;
+    for (const int threads : {1, 4}) {
+      const auto perVoice = play(false, threads, on);
+      const auto perChest = play(true, threads, on);
+      const auto flat = play(true, threads, 0.0f);
+      MP_CHECK(perVoice.size() == perChest.size() && !perVoice.empty(), "both renders have output");
+      const double moved = db(perVoice, flat);
+      const double gap = db(perChest, perVoice);
+      std::printf("        %d thread(s): tilt moves the sound %.1f dB below it; one filter per chest and bus differs %.1f dB below it\n",
+                  threads, moved, gap);
+      MP_CHECK(moved > -40.0, "the tilt is audible in this setup");
+      MP_CHECK(gap < -70.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+    }
+    const auto strongChest = play(true, 1, on, 0.2f, 0.25f);
+    const auto strongVoice = play(false, 1, on, 0.2f, 0.25f);
+    std::printf("        strong wind (0.2, 0.25 rad a block): one filter per chest and bus differs %.1f dB below the sound\n",
+                db(strongChest, strongVoice));
+    const auto one = play(true, 1, on);
+    const auto four = play(true, 4, on);
+    double worst = 0.0;
+    for (size_t i = 0; i < one.size() && i < four.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(one[i] - four[i])));
+    std::printf("        1 thread against 4 helpers: largest difference %.2e\n", worst);
+    MP_CHECK(one.size() == four.size() && worst < 1.0e-5, "four helpers match one thread: " + std::to_string(worst));
+  }
+};
+static ChestTiltTest g_chestTilt;
 
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
@@ -11158,6 +11444,176 @@ public:
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
 
+// Buses nobody sounds on cost nothing and stay silent: renderBuses with helper
+// threads, voices on two of sixteen buses, matches the same voices rendered by
+// the audio thread alone, with equal shares and with dynamic chunks (#1588).
+class VoiceSparseBusSumTest final : public mp::test::Test {
+public:
+  VoiceSparseBusSumTest() : Test("functional.voice.sparse-bus-sum", Category::Functional) {}
+
+  static constexpr int kBuses = 16;
+  static constexpr int kFrames = 64;
+  static constexpr int kBlocks = 50;
+
+  static std::vector<std::vector<float>> renderAll(bool dynamic, int threads) {
+    voicetest::Fixture fx;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 128, 2, kFrames);
+    eng.setSampleProvider(fx.provider());
+    eng.setBusCount(kBuses);
+    mp::VoiceEngine::ParallelTuning tuning;
+    tuning.dynamic = dynamic;
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < 80; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.gain = 0.01f;
+      st.busIndex = i % 2 == 0 ? 3 : 11;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    // Planes: bus, channel, then the frames of every block in turn.
+    std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                           std::vector<float>(static_cast<size_t>(kBlocks) * kFrames, 0.0f));
+    std::vector<std::vector<float>> block(static_cast<size_t>(kBuses) * 2,
+                                          std::vector<float>(static_cast<size_t>(kFrames), 0.0f));
+    std::vector<float*> chans(static_cast<size_t>(kBuses) * 2);
+    std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+    for (int b = 0; b < kBuses; ++b) {
+      chans[static_cast<size_t>(b) * 2] = block[static_cast<size_t>(b) * 2].data();
+      chans[static_cast<size_t>(b) * 2 + 1] = block[static_cast<size_t>(b) * 2 + 1].data();
+      busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+    }
+    for (int n = 0; n < kBlocks; ++n) {
+      for (auto& p : block) std::fill(p.begin(), p.end(), 0.0f);
+      eng.renderBuses(busOut.data(), kBuses, 2, kFrames);
+      for (size_t p = 0; p < block.size(); ++p)
+        std::copy(block[p].begin(), block[p].end(), planes[p].begin() + static_cast<size_t>(n) * kFrames);
+    }
+    return planes;
+  }
+
+  void run() override {
+    for (const bool dynamic : {false, true}) {
+      const char* mode = dynamic ? "dynamic chunks" : "equal shares";
+      const auto alone = renderAll(dynamic, 1);
+      const auto helped = renderAll(dynamic, 5);
+      float loud = 0.0f;
+      for (int b = 0; b < kBuses; ++b)
+        for (int c = 0; c < 2; ++c) {
+          const auto& a = alone[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          const auto& h = helped[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          float worst = 0.0f;
+          bool silent = true;
+          for (size_t i = 0; i < a.size(); ++i) {
+            worst = std::max(worst, std::fabs(a[i] - h[i]));
+            if (h[i] != 0.0f) silent = false;
+            loud = std::max(loud, std::fabs(h[i]));
+          }
+          const std::string where = std::string(mode) + ", bus " + std::to_string(b) + " channel " + std::to_string(c);
+          MP_CHECK(worst <= 1e-6f, where + ": helpers match the audio thread alone (worst " + std::to_string(worst) + ")");
+          if (b != 3 && b != 11) MP_CHECK(silent, where + ": a bus without voices is exactly 0.0");
+        }
+      MP_CHECK(loud > 0.0f, std::string(mode) + ": the voiced buses sound");
+    }
+  }
+};
+static VoiceSparseBusSumTest g_voiceSparseBusSum;
+
+// The pitch swing of a tremulant as a staircase of 32-frame steps (#1586)
+// against the swing frame by frame: the two renders agree well below the
+// signal, and the frame-by-frame one repeats itself.
+class TremulantStairsTest final : public mp::test::Test {
+public:
+  TremulantStairsTest() : Test("functional.voice.tremulant-stairs", Category::Functional) {}
+
+  static std::vector<float> render(bool stairs) {
+    constexpr double kRate = 48000.0;
+    constexpr int kBlock = 256;
+    voicetest::Fixture fx;
+    fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+    fx.attack.pcm16.resize(fx.attack.frames.size());
+    for (size_t i = 0; i < fx.attack.frames.size(); ++i)
+      fx.attack.pcm16[i] = static_cast<int16_t>(std::lround(fx.attack.frames[i] * 32767.0f));
+    fx.attack.pcmScale = 1.0f / 32767.0f;
+    fx.attack.frames.clear();
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, 1, 2);
+    eng.setSampleProvider(fx.provider());
+    eng.setTremPitchStairs(stairs);
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 0.5f;
+    st.tremIndex = 0;
+    st.tremAmpDepth = 0.2f;
+    st.tremPitchDepth = 0.15;
+    eng.startVoice(st, 1);
+    mp::VoiceEngine::TremMod trem;
+    std::vector<float> out;
+    std::vector<float> l(kBlock), r(kBlock);
+    float* bufs[2] = {l.data(), r.data()};
+    for (int b = 0; b < 100; ++b) {
+      const double w = 2.0 * 3.141592653589793 * 6.0 / kRate;
+      const double a = std::sin(w * kBlock * b), a1 = std::sin(w * kBlock * (b + 1));
+      trem.ampStart = static_cast<float>(a);
+      trem.ampStep = static_cast<float>((a1 - a) / kBlock);
+      trem.pitchStart = a;
+      trem.pitchStep = (a1 - a) / kBlock;
+      eng.setTremMods(&trem, 1);
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(bufs, 2, kBlock);
+      out.insert(out.end(), l.begin(), l.end());
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  }
+
+  void run() override {
+    const std::vector<float> off = render(false);
+    const std::vector<float> off2 = render(false);
+    const std::vector<float> on = render(true);
+    MP_CHECK(off.size() == on.size() && !off.empty(), "both renders have the same length");
+    double sig = 0.0, diff = 0.0;
+    bool finite = true;
+    for (size_t i = 0; i < off.size() && i < on.size(); ++i) {
+      finite = finite && std::isfinite(off[i]) && std::isfinite(on[i]);
+      sig += static_cast<double>(off[i]) * off[i];
+      const double d = static_cast<double>(on[i]) - off[i];
+      diff += d * d;
+    }
+    MP_CHECK(finite, "both renders are finite");
+    MP_CHECK(sig > 0.0, "the render is not silent");
+    const double db = 10.0 * std::log10(std::max(diff, 1e-30) / std::max(sig, 1e-30));
+    std::printf("        stairs against per frame: difference %.1f dB below the signal\n", -db);
+    MP_CHECK(-db >= 60.0, "the staircase stays 60 dB below the signal");
+    MP_CHECK(off == off2, "the frame-by-frame render repeats itself exactly");
+  }
+};
+static TremulantStairsTest g_tremulantStairs;
+
+class SemitoneRatioTest final : public mp::test::Test {
+public:
+  SemitoneRatioTest() : Test("functional.voice.semitone-ratio", Category::Functional) {}
+  void run() override {
+    double worst = 0.0;
+    const auto check = [&](double s) {
+      const double want = std::pow(2.0, s / 12.0);
+      worst = std::max(worst, std::fabs(mp::VoiceEngine::ratioOfSemitones(s) - want) / want);
+    };
+    for (int k = -500; k <= 500; ++k) check(k * 0.001);
+    for (const double s : {-12.0, -1.0, 1.0, 12.0}) check(s);
+    std::printf("        worst relative error %.3g\n", worst);
+    MP_CHECK(worst < 1e-12, "the semitone ratio matches pow to 1e-12");
+  }
+};
+static SemitoneRatioTest g_semitoneRatio;
+
 // What each thing that moves a voice costs: 512 stereo 16-bit voices at the
 // recorded pitch, one feature at a time, against the plain copy. The figures
 // that say where the next voices are (#1596).
@@ -11234,6 +11690,8 @@ public:
         {"plain copy", nullptr, nullptr, nullptr},
         {"interpolated (0.05% to 5% off pitch)", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
          nullptr, nullptr},
+        {"interpolated, linear", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
+         [](mp::VoiceEngine& e, int) { e.setLinearInterpolation(true); }, nullptr},
         {"tremulant at rest", tremStart,
          [](mp::VoiceEngine& e, int) {
            trem = {};
@@ -11242,6 +11700,12 @@ public:
          nullptr},
         {"tremulant, level only", tremStart, tremBlock(false), nullptr},
         {"tremulant, level and pitch", tremStart, tremBlock(true), nullptr},
+        {"tremulant, level and pitch, stairs", tremStart,
+         [tb = tremBlock(true)](mp::VoiceEngine& e, int b) {
+           e.setTremPitchStairs(true);
+           tb(e, b);
+         },
+         nullptr},
         {"wind level moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
          [](mp::VoiceEngine& e, int b) {
            wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
@@ -11254,6 +11718,24 @@ public:
            wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
            wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
            e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"wind tilt, per voice", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(false);
+         },
+         nullptr},
+        {"wind tilt, per chest", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(true);
          },
          nullptr},
         {"pipe drift", [](mp::VoiceStart& st, int i) {
@@ -11285,6 +11767,48 @@ public:
         const double x = &c == &cases.front() ? plain : realtime(c, frames);
         std::printf("          %-40s %6.1fx realtime  %5.2fx of the copy\n", c.name, x, x / plain);
         MP_CHECK(x > 0.0, std::string(c.name) + " rendered");
+      }
+    }
+
+    // Few voices on a few of many buses, many helpers: what the idle buses and
+    // idle helpers cost on top of the voices (#1588).
+    {
+      constexpr double kRate = 48000.0;
+      constexpr int kBuses = 32;
+      for (const int frames : {64, 256}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(kRate, 128, 2, frames);
+        eng.setSampleProvider(fx.provider());
+        eng.setBusCount(kBuses);
+        eng.setRenderThreads(9, 8);
+        for (int i = 0; i < 64; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          st.busIndex = i % 2 == 0 ? 5 : 20;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                               std::vector<float>(static_cast<size_t>(frames), 0.0f));
+        std::vector<float*> chans(planes.size());
+        std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+        for (size_t p = 0; p < planes.size(); ++p) chans[p] = planes[p].data();
+        for (int b = 0; b < kBuses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+        const int blocks = 400 * 256 / frames;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int n = 0; n < blocks; ++n) {
+          for (auto& p : planes) std::fill(p.begin(), p.end(), 0.0f);
+          eng.renderBuses(busOut.data(), kBuses, 2, frames);
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double x = (blocks * frames / kRate) / s;
+        std::printf("        64 voices on 2 of %d buses, 8 helper threads, %d frames a block: %.1fx realtime\n",
+                    kBuses, frames, x);
+        MP_CHECK(x > 0.0, "sparse buses rendered");
       }
     }
   }
@@ -18595,7 +19119,15 @@ public:
     MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
              "an LCD line shows the level and the general: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
-    MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
+    // A divisional shows as a general does (#1553).
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
+    proc.pressDivisional(pc.divisions()[0].divisionId, 4);
+    MP_CHECK(proc.lcdState().combination == "Level 3, div. 4",
+             "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "Level 3, gen. 2",
+             "a general brings the general's text back: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
+    MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 
@@ -19014,6 +19546,19 @@ public:
       mp::MasterpieceProcessor proc;
       MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads again");
       MP_CHECK(proc.stopEngaged(901), "the saved stop is on again after a new session");
+      MP_CHECK(proc.switchEngaged(1101), "with its knob in");
+      // A saved state from an organ whose stops are drawn by switches
+      // (#1491): the stop line alone must not sound the stop with its knob
+      // out, where no cancel can take it off.
+      proc.setStopEngaged(901, false);
+      MP_CHECK(proc.saveCurrentState(), "the state saves with nothing drawn");
+    }
+    keepSettings.file.appendText("stopon 901\n");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads a third time");
+      MP_CHECK(!proc.switchEngaged(1101), "the knob is out");
+      MP_CHECK(!proc.stopEngaged(901), "and its stop is silent, whatever the stop line says");
     }
   }
 };
