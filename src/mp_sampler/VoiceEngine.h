@@ -469,6 +469,15 @@ struct Voice {
   // The wind's tilt on this pipe's upper harmonics last block, and its
   // low-pass state per channel (#1322).
   float windTiltWas = 0.0f;
+  // The chest group this voice renders into this block (VoiceEngine::
+  // chestSlotFor), -1 when it renders on its own; set by the scan, read and
+  // cleared by renderVoice. chestRender is set while the voice renders for
+  // its group: it reads its sample at its base ratio and leaves the wind's
+  // pitch to the group's resampler.
+  int16_t chestSlot = -1;
+  bool chestRender = false;
+  // The group the voice rendered into in the block before, -1 for none.
+  int16_t chestWas = -1;
 
   // Above: what every voice reads every block, packed into its first cache
   // lines, which renderList fetches ahead. Pipe drift's switch comes right
@@ -1760,6 +1769,74 @@ private:
   // Filters every group the threads summed into and adds it to its bus: `out`
   // for render(), busOut[group] or busOut[group % stride] for renderBuses().
   void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
+  // One pitch resampler for every pipe of a chest sounding into a bus (#1568),
+  // in place of one in each pipe. The wind moves every pipe of a chest by the
+  // same ratio r for a block, and resampling is linear, so the pipes that
+  // would read their sample at a ratio of 1 and r render at their own base
+  // ratio (a plain copy) into a plane of their group, and the group is
+  // resampled by r once. A group is a chest and a destination bus. Each
+  // render thread sums its pipes into planes of its own; after the threads
+  // are done the audio thread adds the planes in thread order, resamples
+  // each group with state the engine keeps, and adds the result to the bus.
+  // A group reads S source frames for the block's N output frames, S = what
+  // the resampler's position and the four taps of the last output need; the
+  // pipes of the group render that many frames. Only a pipe that sounds
+  // from a steady chest joins: one with its own pitch moving (tremulant,
+  // drift, sway, pitch control, a depth other than 1), a release, a note that
+  // starts inside the block, a shelf, a meter or a tilt renders on its own.
+ public:
+  void setChestResample(bool on) { chestResample_ = on; }
+  bool chestResample() const { return chestResample_; }
+  // Pipe-blocks that rendered into a chest group since prepare().
+  int64_t chestVoices() const { return chestVoices_; }
+
+ private:
+  bool chestResample_ = true;
+  int64_t chestVoices_ = 0;
+  static constexpr int kChestWinds = 32;
+  static constexpr int kChestDests = 32;
+  static constexpr int kChestSlots = 48;
+  // The source frames a group's plane keeps from the block before.
+  static constexpr int kChestHist = 4;
+  struct ChestState {
+    double pos = 0.0;  // the next output's place, in frames from the first new source frame
+    float hist[2][kChestHist] = {};
+    uint64_t seen = 0;  // the block the group last sounded in
+  };
+  struct ChestSlot {
+    int key = 0;
+    int frames = 0;  // source frames the group's pipes render
+    double ratio = 1.0;
+    bool copy = false;  // ratio 1 from a whole-frame position: the plane is added as it is
+  };
+  struct ChestScratch {
+    std::vector<float> planes;  // kChestSlots x 2 channels x chestPlane_
+    std::array<uint8_t, kChestSlots> touched{};
+  };
+  std::vector<std::unique_ptr<ChestScratch>> chestScratch_;
+  std::vector<ChestState> chestState_;   // kChestWinds x kChestDests
+  std::vector<int16_t> chestSlotOf_;     // the group's slot this block, or -1
+  std::array<ChestSlot, kChestSlots> chestSlots_{};
+  int chestSlotCount_ = 0;
+  int chestPlane_ = 0;
+  TiltMode chestMode_ = TiltMode::Off;
+  int chestStride_ = 0;
+  int chestFrames_ = 0;
+  void makeChestScratch(size_t threads);
+  // Armed by render() and renderBuses() before the scan of the voices.
+  void beginChest(TiltMode mode, int stride, int numChannels, int numFrames);
+  // The group a voice renders into, or -1 when it renders on its own. Called
+  // once per voice in the scan, which is single threaded.
+  int chestSlotFor(Voice& v, size_t index);
+  int chestSlotPick(Voice& v, size_t index, int was);
+  // Fixes how many source frames each group's pipes render this block.
+  void chestPlan(int numFrames);
+  float* chestPlane(int thread, int slot, int channel) {
+    return chestScratch_[static_cast<size_t>(thread)]->planes.data() +
+           static_cast<size_t>(slot * 2 + channel) * static_cast<size_t>(chestPlane_);
+  }
+  // Resamples every group the threads summed into and adds it to its bus.
+  void flushChest(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
   void armShelf(Voice& v, size_t index);
   // Counted from the read path, which is const because reading a sample does

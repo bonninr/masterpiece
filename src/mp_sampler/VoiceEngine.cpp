@@ -379,6 +379,16 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   tiltState_.fill(0.0f);
   tiltSeen_.fill(0);
   tiltMode_ = TiltMode::Off;
+  setChestResample(featureOn("chest-resample", chestResample_));
+  chestPlane_ = kChestHist + static_cast<int>(static_cast<double>(maxFrames_) * 1.07) + 8;
+  chestScratch_.clear();
+  chestScratch_.resize(kMaxDecodeThreads);
+  makeChestScratch(1);
+  chestState_.assign(static_cast<size_t>(kChestWinds) * kChestDests, ChestState{});
+  chestSlotOf_.assign(static_cast<size_t>(kChestWinds) * kChestDests, int16_t{-1});
+  chestSlotCount_ = 0;
+  chestVoices_ = 0;
+  chestMode_ = TiltMode::Off;
   startStreamer();
 }
 
@@ -413,6 +423,164 @@ void VoiceEngine::makeTiltScratch(size_t threads) {
       tiltScratch_[t] = std::make_unique<TiltScratch>();
       tiltScratch_[t]->planes.assign(floats, 0.0f);
     }
+}
+
+void VoiceEngine::makeChestScratch(size_t threads) {
+  threads = std::min(threads, chestScratch_.size());
+  const size_t floats = static_cast<size_t>(kChestSlots) * 2 * static_cast<size_t>(chestPlane_);
+  for (size_t t = 0; t < threads; ++t)
+    if (chestScratch_[t] == nullptr) {
+      chestScratch_[t] = std::make_unique<ChestScratch>();
+      chestScratch_[t]->planes.assign(floats, 0.0f);
+    }
+}
+
+void VoiceEngine::beginChest(TiltMode mode, int stride, int numChannels, int numFrames) {
+  const bool on = chestResample_ && windMods_ != nullptr && stride > 0 && numChannels <= 2 &&
+                  numFrames <= maxFrames_ && !chestScratch_.empty() && chestScratch_[0] != nullptr &&
+                  chestSlotOf_.size() == static_cast<size_t>(kChestWinds) * kChestDests;
+  chestMode_ = on ? mode : TiltMode::Off;
+  chestStride_ = stride;
+  chestFrames_ = numFrames;
+  chestSlotCount_ = 0;
+}
+
+int VoiceEngine::chestSlotFor(Voice& v, size_t index) {
+  const int was = v.chestWas;
+  v.chestWas = -1;
+  const int slot = chestSlotPick(v, index, was);
+  // A pipe that leaves its group has rendered the frames the group's
+  // resampler had still to reach: it goes back to where the sound is.
+  if (was >= 0 && (slot < 0 || chestSlots_[static_cast<size_t>(slot)].key != was)) {
+    const ChestState& st = chestState_[static_cast<size_t>(was)];
+    if (st.seen + 1 == blockCounter_ && st.pos < 0.0) v.cursor = std::max(0.0, v.cursor + st.pos);
+  }
+  return slot;
+}
+
+int VoiceEngine::chestSlotPick(Voice& v, size_t index, int was) {
+  v.chestSlot = -1;
+  // A voice whose start or release waits for its first render joins no group.
+  if (v.pending != 0) return -1;
+  // A sample read through decoded windows or a stream keeps its own reader:
+  // a group's pipe may step back a few frames when it leaves.
+  if (v.buffer == nullptr || v.buffer->coded != nullptr || v.buffer->streams()) return -1;
+  if (chestMode_ == TiltMode::Off || v.windIndex < 0 || v.windIndex >= kChestWinds || v.windIndex >= windCount_ ||
+      v.phase == VoicePhase::Release || v.delayFrames > 0 || v.shelf || v.windPitchDepth != 1.0 ||
+      v.driftWalk.on() || v.xfadeBuf != nullptr || v.windTiltWas != 0.0f || v.busIndex < 0 ||
+      v.busIndex >= chestStride_ || std::fabs(v.ratio - 1.0) >= kUnitySnap)
+    return -1;
+  if (swayRatios_ != nullptr && v.swayIndex >= 0 && v.swayIndex < swayCount_) return -1;
+  if (pitchValues_ != nullptr && v.pitchIndex >= 0 && v.pitchIndex < pitchCount_ &&
+      pitchValues_[v.pitchIndex] != v.pitchFrom)
+    return -1;
+  if (v.tremIndex >= 0) {
+    const TremMod trem = tremModFor(v.tremIndex);
+    if (trem.pitchStart != 0.0 || trem.pitchStep != 0.0) return -1;
+  }
+  if (meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_) return -1;
+  if (windTiltFor(v) != 0.0f) return -1;
+  int dest = 0;
+  if (chestMode_ == TiltMode::Flat) {
+    dest = v.busIndex;
+  } else if (chestMode_ == TiltMode::Paired) {
+    if (v.mixBus < 0) return -1;
+    dest = v.busIndex + v.mixBus * chestStride_;
+  }
+  if (dest >= kChestDests) return -1;
+  const int key = v.windIndex * kChestDests + dest;
+  int slot = chestSlotOf_[static_cast<size_t>(key)];
+  ChestState& st = chestState_[static_cast<size_t>(key)];
+  if (slot < 0 && blockCounter_ > st.seen + 1) st = ChestState{};
+  // A group part-way between frames takes a pipe at its start only: one that
+  // is sounding would wait the frames the group holds ahead, a gap.
+  if (was != key && st.pos != 0.0 && v.cursor != 0.0) return -1;
+  if (slot < 0) {
+    // The wind's ratio for the block, on the grid the voices keep their own on.
+    double r = simd::onGrid(windMods_[v.windIndex].pitchRatio);
+    if (std::fabs(r - 1.0) < kUnitySnap) r = 1.0;
+    if (!(r >= 0.9 && r <= 1.06) || chestSlotCount_ >= kChestSlots) return -1;
+    // A steady chest at a whole-frame position has nothing to resample: its
+    // pipes keep rendering for the bus themselves.
+    if (r == 1.0 && st.pos == 0.0) return -1;
+    slot = chestSlotCount_++;
+    chestSlots_[static_cast<size_t>(slot)].key = key;
+    chestSlots_[static_cast<size_t>(slot)].ratio = r;
+    chestSlotOf_[static_cast<size_t>(key)] = static_cast<int16_t>(slot);
+  }
+  v.chestSlot = static_cast<int16_t>(slot);
+  ++chestVoices_;
+  return slot;
+}
+
+void VoiceEngine::chestPlan(int numFrames) {
+  for (int s = 0; s < chestSlotCount_; ++s) {
+    ChestSlot& cs = chestSlots_[static_cast<size_t>(s)];
+    const double pos = chestState_[static_cast<size_t>(cs.key)].pos;
+    cs.copy = cs.ratio == 1.0 && pos == std::floor(pos);
+    if (cs.copy) {
+      cs.frames = std::max(0, numFrames + static_cast<int>(pos));
+    } else {
+      const double last = pos + static_cast<double>(numFrames - 1) * cs.ratio;
+      cs.frames = std::max(0, static_cast<int>(std::floor(last)) + 3);
+    }
+    cs.frames = std::min(cs.frames, chestPlane_ - kChestHist);
+  }
+}
+
+void VoiceEngine::flushChest(float* const* out, float* const* const* busOut, int numBuses, int numChannels,
+                             int numFrames) {
+  if (chestMode_ == TiltMode::Off) return;
+  const int channels = std::min(numChannels, 2);
+  for (int s = 0; s < chestSlotCount_; ++s) {
+    ChestSlot& cs = chestSlots_[static_cast<size_t>(s)];
+    chestSlotOf_[static_cast<size_t>(cs.key)] = -1;
+    // The threads' planes added in thread order into the first that holds any.
+    int first = -1;
+    for (size_t t = 0; t < chestScratch_.size(); ++t) {
+      if (chestScratch_[t] == nullptr || chestScratch_[t]->touched[static_cast<size_t>(s)] == 0) continue;
+      chestScratch_[t]->touched[static_cast<size_t>(s)] = 0;
+      if (first < 0) {
+        first = static_cast<int>(t);
+        continue;
+      }
+      for (int c = 0; c < channels; ++c) {
+        float* dst = chestPlane(first, s, c) + kChestHist;
+        const float* src = chestPlane(static_cast<int>(t), s, c) + kChestHist;
+        for (int i = 0; i < cs.frames; ++i) dst[i] += src[i];
+      }
+    }
+    if (first < 0) continue;
+    const int dest = cs.key % kChestDests;
+    float* const* bus = out;
+    if (chestMode_ != TiltMode::Single) {
+      if (busOut == nullptr || dest >= numBuses) continue;
+      bus = busOut[dest];
+    }
+    if (bus == nullptr) continue;
+    ChestState& st = chestState_[static_cast<size_t>(cs.key)];
+    for (int c = 0; c < channels; ++c) {
+      float* pl = chestPlane(first, s, c);
+      for (int k = 0; k < kChestHist; ++k) pl[k] = st.hist[c][k];
+      float* y = bus[c];
+      if (cs.copy) {
+        const float* x = pl + kChestHist + static_cast<int>(st.pos);
+        for (int i = 0; i < numFrames; ++i) y[i] += x[i];
+      } else {
+        for (int i = 0; i < numFrames; ++i) {
+          const double p = st.pos + static_cast<double>(i) * cs.ratio;
+          const auto k = static_cast<int>(std::floor(p));
+          const float* q = pl + kChestHist + k;
+          y[i] += interpolate(linearInterp_, q[-1], q[0], q[1], q[2], static_cast<float>(p - k));
+        }
+      }
+      for (int k = 0; k < kChestHist; ++k) st.hist[c][k] = pl[cs.frames + k];
+    }
+    st.pos = cs.copy ? 0.0 : st.pos + static_cast<double>(numFrames) * cs.ratio - static_cast<double>(cs.frames);
+    st.seen = blockCounter_;
+  }
+  chestSlotCount_ = 0;
+  chestMode_ = TiltMode::Off;
 }
 
 void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames) {
@@ -1925,6 +2093,28 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
   }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
   const float tilt = windTiltFor(v);
+  // A pipe of a chest group renders the frames the group reads, at its own
+  // ratio, into the group's plane for this thread (chestSlotFor).
+  const int chest = v.chestSlot;
+  v.chestSlot = -1;
+  if (chest >= 0 && !v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f && frameOffset == 0 &&
+      v.phase != VoicePhase::Release && thread >= 0 && static_cast<size_t>(thread) < chestScratch_.size() &&
+      chestScratch_[static_cast<size_t>(thread)] != nullptr && numChannels <= 2) {
+    ChestScratch& sc = *chestScratch_[static_cast<size_t>(thread)];
+    if (sc.touched[static_cast<size_t>(chest)] == 0) {
+      sc.touched[static_cast<size_t>(chest)] = 1;
+      for (int c = 0; c < numChannels; ++c) {
+        float* p = chestPlane(thread, chest, c);
+        std::fill(p, p + chestPlane_, 0.0f);
+      }
+    }
+    float* planes[2] = {chestPlane(thread, chest, 0) + kChestHist, chestPlane(thread, chest, 1) + kChestHist};
+    v.chestRender = true;
+    v.chestWas = static_cast<int16_t>(chestSlots_[static_cast<size_t>(chest)].key);
+    renderVoiceRaw(v, index, planes, numChannels, chestSlots_[static_cast<size_t>(chest)].frames, scratch);
+    v.chestRender = false;
+    return;
+  }
   if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
     return;
@@ -2282,6 +2472,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
     }
   }
+  // A pipe in a chest group reads at its own ratio: the group's resampler
+  // applies the chest's pitch. A tail has recorded the chest's pitch above.
+  if (v.chestRender) wind.pitchRatio = 1.0;
   // On the grid the runs make their positions on at once (SimdRun.h), and
   // the voice's position with it: a tremulant's steps leave it off.
   // A step within a twentieth of a cent of the recorded pitch is the
@@ -3532,6 +3725,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   makeShelfScratch(static_cast<size_t>(extra) + 1);
   makeTiltScratch(static_cast<size_t>(extra) + 1);
+  makeChestScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
     auto worker = std::make_unique<Worker>();
     worker->scratch.assign(planesPerWorker * static_cast<size_t>(maxFrames_), 0.0f);
@@ -3725,11 +3919,16 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
   CountLateCrossfades lateCount{this};
   beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames);
+  beginChest(busIndex < 0 && mixBus < 0 ? TiltMode::Single : TiltMode::Off, std::max(1, busCount_), numChannels,
+             numFrames);
   struct TiltFlush {
     VoiceEngine* e;
     float* const* out;
     int channels, frames;
-    ~TiltFlush() { e->flushTilt(out, nullptr, 0, channels, frames); }
+    ~TiltFlush() {
+      e->flushChest(out, nullptr, 0, channels, frames);
+      e->flushTilt(out, nullptr, 0, channels, frames);
+    }
   } tiltFlush{this, out, numChannels, numFrames};
 
   // The voices this call renders, found in one pass over the pool. The split
@@ -3743,7 +3942,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   int crossfading = 0;
   jobList_.clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
+    Voice& v = voices_[i];
     if (!v.active()) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
@@ -3755,8 +3954,10 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     if (v.buffer == nullptr) continue;
     if (busIndex >= 0 && v.busIndex != busIndex) continue;
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
+    if (chestMode_ != TiltMode::Off) chestSlotFor(v, i);
     jobList_.push_back(static_cast<uint32_t>(i));
   }
+  if (chestSlotCount_ > 0) chestPlan(numFrames);
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
   // stereo sample a voice, the release of a note-off as one more while it
   // crossfades from the attack.
@@ -4039,11 +4240,16 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   CountLateCrossfades lateCount{this};
   beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
             numFrames);
+  beginChest(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
+             numChannels, numFrames);
   struct TiltFlush {
     VoiceEngine* e;
     float* const* const* busOut;
     int buses, channels, frames;
-    ~TiltFlush() { e->flushTilt(nullptr, busOut, buses, channels, frames); }
+    ~TiltFlush() {
+      e->flushChest(nullptr, busOut, buses, channels, frames);
+      e->flushTilt(nullptr, busOut, buses, channels, frames);
+    }
   } tiltFlush{this, busOut, numBuses, numChannels, numFrames};
 
   // One pass over the pool for every bus: the same voices, in the same
@@ -4054,7 +4260,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   int crossfading = 0;
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
+    Voice& v = voices_[i];
     if (!v.active()) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
@@ -4067,13 +4273,16 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     if (mixBuses > 0) {
       const int perPair = numBuses / mixBuses;
       if (v.mixBus < 0 || v.mixBus >= mixBuses || v.busIndex < 0 || v.busIndex >= perPair) continue;
+      if (chestMode_ != TiltMode::Off) chestSlotFor(v, i);
       busLists_[static_cast<size_t>(v.mixBus * perPair + v.busIndex)].push_back(static_cast<uint32_t>(i));
       continue;
     }
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
+    if (chestMode_ != TiltMode::Off) chestSlotFor(v, i);
     busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
   }
+  if (chestSlotCount_ > 0) chestPlan(numFrames);
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
   // stereo sample a voice, the release of a note-off as one more while it
   // crossfades from the attack.
