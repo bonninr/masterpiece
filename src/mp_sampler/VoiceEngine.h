@@ -1219,6 +1219,31 @@ public:
   bool chestTilt() const { return chestTilt_; }
   bool chestTilt_ = true;
   float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
+  // The block setup of a pipe that nothing moves (#1587): no wind, sway,
+  // drift, pitch control, tremulant, emphasis or enclosure, every level at
+  // one and the level ramp finished. renderVoiceFrom then takes it straight
+  // to the kernel with the values the long setup would give it.
+  bool plainSetup(const Voice& v) const {
+    if (v.tremIndex >= 0 || v.attackLeft > 0 || v.driftWalk.on()) return false;
+    if (v.windIndex >= 0 && windMods_ != nullptr) return false;
+    if (v.swayIndex >= 0 && swayRatios_ != nullptr) return false;
+    if (v.pitchIndex >= 0 && pitchValues_ != nullptr) return false;
+    if (v.busIndex >= 0 && enclosureLevels_ != nullptr) return false;
+    if (v.voicingGain != 1.0f || v.voicingTarget != 1.0f) return false;
+    if (v.blockLevel >= 0.0f && v.blockLevel != 1.0f) return false;
+    if (v.phase == VoicePhase::Release && (v.heldWindAmp != 1.0f || v.heldWindPitch != 1.0)) return false;
+    if (liveRankGains_ != nullptr && liveGainFor(v) != 1.0f) return false;
+    if (layerLevels_ != nullptr && v.levelIndex >= 0 && v.levelIndex < layerLevelCount_ &&
+        layerLevels_[v.levelIndex] != 1.0f)
+      return false;
+    return true;
+  }
+  // Switch rank-tables (MP_FEAT_RANK_TABLES): the early branch above and the
+  // series for the drift's pitch. Off, every pipe takes the long setup and
+  // the drift an exp2.
+  void setRankTables(bool on) { rankTables_ = on; }
+  bool rankTables() const { return rankTables_; }
+  bool rankTables_ = true;
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
     return windMods_[index];
