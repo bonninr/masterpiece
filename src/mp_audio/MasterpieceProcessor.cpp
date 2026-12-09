@@ -4000,6 +4000,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
+    if (windHarmonics()) text << "windharmonics 1\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4056,6 +4057,8 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
+  windHarmonics_.store(false, std::memory_order_relaxed);
+  voices_.setWindBrightness(0.0f);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4203,6 +4206,12 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedetune") {
       pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "windharmonics") {
+      const bool on = val.getIntValue() != 0;
+      windHarmonics_.store(on, std::memory_order_relaxed);
+      voices_.setWindBrightness(on ? VoiceEngine::kWindBrightnessOn : 0.0f);
       continue;
     }
     if (key == "pipedrift") {
@@ -8088,6 +8097,12 @@ void MasterpieceProcessor::setTranspose(int semitones) {
 
 void MasterpieceProcessor::setPipeDetuneCents(float cents) {
   pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setWindHarmonics(bool on) {
+  windHarmonics_.store(on, std::memory_order_relaxed);
+  voices_.setWindBrightness(on ? VoiceEngine::kWindBrightnessOn : 0.0f);
   markSettingsDirty();
 }
 

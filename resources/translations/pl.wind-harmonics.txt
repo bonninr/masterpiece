@@ -1,0 +1,2 @@
+"Wind on pipe harmonics" = "Wiatr w harmonicznych piszczałek"
+"A pipe speaks darker while the wind of its chest sags and brighter while it rises. On, a full organ takes about twice the processor." = "Piszczałka brzmi ciemniej, gdy wiatr w jej wiatrownicy opada, i jaśniej, gdy rośnie. Włączone: pełne organy zajmują około dwa razy więcej procesora."

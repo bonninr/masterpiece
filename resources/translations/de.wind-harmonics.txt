@@ -1,0 +1,2 @@
+"Wind on pipe harmonics" = "Wind auf den Obertönen der Pfeifen"
+"A pipe speaks darker while the wind of its chest sags and brighter while it rises. On, a full organ takes about twice the processor." = "Eine Pfeife klingt dunkler, solange der Wind ihrer Lade nachlässt, und heller, solange er steigt. Eingeschaltet braucht ein volles Werk etwa den doppelten Prozessor."

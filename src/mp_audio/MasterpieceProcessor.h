@@ -748,6 +748,11 @@ public:
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
   void setPipeDriftCents(float cents);
   float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
+  // The wind's effect on pipe harmonics (#1322): a pipe darker while its
+  // chest sags and brighter while it rises. Off unless the player turns it
+  // on: under a full organ it takes about half of the voices a computer plays.
+  void setWindHarmonics(bool on);
+  bool windHarmonics() const { return windHarmonics_.load(std::memory_order_relaxed); }
   // How far, -1 to 1, a pipe stands off true under pipe detune.
   static double pipeDetuneOffset(Id pipeId);
   bool captureMode() const { return combinations_.captureMode(); }
@@ -3386,6 +3391,7 @@ private:
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
+  std::atomic<bool> windHarmonics_{false};
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
     const Temperament* t = playerTuning_.load(std::memory_order_acquire);

@@ -1,0 +1,2 @@
+"Wind on pipe harmonics" = "Vítr na harmonických píšťal"
+"A pipe speaks darker while the wind of its chest sags and brighter while it rises. On, a full organ takes about twice the processor." = "Píšťala zní temněji, když vítr ve vzdušnici klesá, a jasněji, když stoupá. Zapnuto: plné varhany zaberou asi dvojnásobek procesoru."
