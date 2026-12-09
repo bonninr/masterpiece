@@ -115,7 +115,10 @@ public:
     MP_CHECK(proc.soundingVoices() == 0, "every key up: silence after the releases");
     const auto report = mp::ui::perfCheckReport(proc, check);
     MP_CHECK(report.contains("Your settings") && report.contains("Bypass all effects on") &&
-                 report.contains("Voice limit"),
+                 report.contains("Voice limit") && report.contains("Build: ") &&
+                 report.contains("Operating system: ") && report.contains("CPU: ") &&
+                 report.contains("logical processors") && report.contains("Loading: ") && report.contains("-bit") &&
+                 (report.contains("stereo") || report.contains("mono")) && report.contains("compression") && report.contains("releases "),
              "a report to copy:\n" + report.toStdString());
 
     proc.setAutoVoiceLimit(autoWas);

@@ -11,6 +11,7 @@
 
 #include "Mobile.h"
 #include "Panels.h"
+#include "UpdateCheck.h"
 
 namespace mp::ui {
 
@@ -295,21 +296,54 @@ juce::String padLeft(juce::String s, int width) {
 
 }  // namespace
 
+// How the ranks were loaded, in English: sample size, mono or stereo,
+// compression, streaming (#1579).
+static juce::String loadingSummary(const MasterpieceProcessor& p) {
+  juce::StringArray parts;
+  parts.add(p.loadMono() ? "mono" : "stereo");
+  switch (p.sampleStorage()) {
+    case SampleStorage::Float32: parts.add("32-bit float samples"); break;
+    case SampleStorage::Int24: parts.add("24-bit samples"); break;
+    case SampleStorage::Int20: parts.add("20-bit samples"); break;
+    case SampleStorage::Int16: parts.add("16-bit samples"); break;
+  }
+  if (p.codeSamples()) {
+    juce::String c = juce::String("compression ") + splitRiceLevelName(p.codeLevel());
+    if (p.codeLossy() == LossyLevel::Light) c << ", lossy light";
+    if (p.codeLossy() == LossyLevel::Max) c << ", lossy max";
+    parts.add(c);
+  } else {
+    parts.add("no compression");
+  }
+  if (p.streamReleases())
+    parts.add(p.streamHeadPercent() > 0
+                  ? "releases streamed after the first " + juce::String(p.streamHeadPercent()) + "%"
+                  : juce::String("releases streamed"));
+  else
+    parts.add("releases in memory");
+  if (p.sparseEvery() > 1) parts.add("sparse 1 in " + juce::String(p.sparseEvery()));
+  return parts.joinIntoString(", ");
+}
+
 // In English, for an issue.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c) {
   juce::String out;
   out << juce::String("Performance check") << "\n";
   out << juce::String("Organ") << ": " << juce::String::fromUTF8(p.organModel().organName.c_str()) << "\n";
+  out << juce::String("Build") << ": " << buildLabel() << "\n";
   const auto isa = simd::detect();
-  out << juce::String("Computer") << ": " << juce::SystemStats::getOperatingSystemName() << ", "
-      << MasterpieceProcessor::usableProcessors() << " " << juce::String("logical processors")
+  const juce::String cpu = juce::SystemStats::getCpuModel().trim();
+  out << juce::String("Operating system") << ": " << juce::SystemStats::getOperatingSystemName() << "\n";
+  out << juce::String("CPU") << ": " << (cpu.isNotEmpty() ? cpu + ", " : juce::String()) << MasterpieceProcessor::usableProcessors()
+      << " " << juce::String("logical processors")
       << (isa != simd::Isa::None ? juce::String(", ") + simd::isaName(isa) : juce::String()) << "\n";
   const double rate = p.getSampleRate();
   const int block = p.getBlockSize();
   if (rate > 0.0 && block > 0)
     out << juce::String("Audio") << ": " << juce::String(rate, 0) << " Hz, " << block << " " << juce::String("frames a block") << " ("
         << juce::String(1000.0 * block / rate, 1) << " ms)\n";
-  out << juce::String("Voice limit") << ": " << p.voicePool() << "\n\n";
+  out << juce::String("Voice limit") << ": " << p.voicePool() << "\n";
+  out << juce::String("Loading") << ": " << loadingSummary(p) << "\n\n";
   const auto& player = c.playerSetup();
   int width = 10;
   for (const auto& r : c.runs()) width = std::max(width, optionLabel(r, player).length() + 2);
