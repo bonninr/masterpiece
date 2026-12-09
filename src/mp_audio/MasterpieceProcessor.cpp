@@ -3924,7 +3924,10 @@ bool MasterpieceProcessor::saveCurrentState() {
     if (s.latching && !s.computed && net().engaged(id) != s.defaultEngaged)
       snapshotStates_.emplace_back(id, net().engaged(id));
   std::sort(snapshotStates_.begin(), snapshotStates_.end());
-  snapshotStops_.assign(engagedStops_.begin(), engagedStops_.end());
+  // Only the stops no switch draws: the rest come back with their switches.
+  for (Id id : engagedStops_)
+    if (const auto st = model_.stops.find(id); st != model_.stops.end() && st->second.controllingSwitchId == 0)
+      snapshotStops_.push_back(id);
   std::sort(snapshotStops_.begin(), snapshotStops_.end());
   return saveSettings();
 }
@@ -12026,7 +12029,13 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     const auto it = model_.switches.find(id);
     if (it != model_.switches.end() && it->second.latching && !it->second.computed) net().set(id, on);
   }
-  for (Id id : snapshotStops_) engagedStops_.insert(id);
+  // A saved stop that a switch draws follows its switch, restored above: on
+  // its own it would sound with its knob in, and no cancel could take it off
+  // (#1491, Alessandria's GrandOrgue stops, each drawn by a knob and the
+  // blower). Only a stop no switch draws is set here.
+  for (Id id : snapshotStops_)
+    if (const auto st = model_.stops.find(id); st != model_.stops.end() && st->second.controllingSwitchId == 0)
+      engagedStops_.insert(id);
   engagedSwitches_ = net().engagedSwitches();
   networkMoves_.clear();
   shownStale_ = true;
