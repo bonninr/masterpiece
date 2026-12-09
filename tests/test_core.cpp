@@ -6,6 +6,7 @@
 #include "MpTest.h"
 
 #include "../src/mp_core/CodmCompiler.h"
+#include "../src/mp_sampler/TouchPages.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
@@ -112,6 +113,43 @@ public:
              "garbage should be Unknown");
   }
 };
+
+// touchPages keeps the content of the memory it touches.
+class TouchPagesTest final : public mp::test::Test {
+public:
+  TouchPagesTest() : Test("functional.memory.touch-pages", Category::Functional) {}
+  void run() override {
+    constexpr size_t kPage = 4096;
+    std::vector<unsigned char> raw(5 * kPage);
+    // A start that is not on a page boundary, and three pages of pattern.
+    unsigned char* p = raw.data();
+    while (reinterpret_cast<uintptr_t>(p) % kPage != 0) ++p;
+    p += 100;
+    const size_t n = 3 * kPage;
+    for (size_t i = 0; i < n; ++i) p[i] = static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    mp::touchPages(p, n);
+    bool same = true;
+    for (size_t i = 0; i < n; ++i) same = same && p[i] == static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    MP_CHECK(same, "three pages keep their pattern");
+
+    std::vector<unsigned char> small(10, 0xAB);
+    mp::touchPages(small.data() + 3, 5);
+    bool kept = true;
+    for (unsigned char c : small) kept = kept && c == 0xAB;
+    MP_CHECK(kept, "a few bytes inside a page keep their value");
+
+    mp::touchPages(small.data(), 0);
+    mp::touchPages(nullptr, 100);
+    MP_CHECK(small[0] == 0xAB, "zero bytes and a null start touch nothing");
+
+    std::vector<int> reserved;
+    reserved.reserve(5000);
+    reserved.push_back(42);
+    mp::touchReserved(reserved);
+    MP_CHECK(reserved.size() == 1 && reserved[0] == 42, "a reserved vector keeps its elements");
+  }
+};
+static TouchPagesTest g_touchPages;
 
 class LoaderRejectsUnknownTest final : public mp::test::Test {
 public:
