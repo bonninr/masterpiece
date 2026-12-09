@@ -527,6 +527,10 @@ private:
       (void)cc;
       ctIds_.push_back(id);
     }
+    for (const auto& [comp, ctl] : proc.wind().extensionOutputs()) {
+      (void)comp;
+      windDriven_.insert(ctl);
+    }
     std::sort(swIds_.begin(), swIds_.end());
     std::sort(stIds_.begin(), stIds_.end());
     std::sort(ctIds_.begin(), ctIds_.end());
@@ -576,6 +580,7 @@ private:
   bool audio_ = false;
   std::string organ_;
   int maxLines_ = 100, settleMax_ = 50, keyStep_ = 3;
+  std::set<Id> windDriven_;
   std::vector<Id> swIds_, stIds_, ctIds_, lockedStops_, protectedSw_, blowers_, kbs_;
   std::set<Id> keyPalletSw_, couplerSwitches_, lockedReported_, reportedProtected_;
   std::map<Id, Id> divisionOfRank_, stopOfSwitch_;
@@ -1234,6 +1239,10 @@ void Walk::partD() {
       note("control-driven", "control " + ctName(cid) + " follows another: swept through its shoe");
       continue;
     }
+    if (windDriven_.count(cid) != 0) {
+      note("control-wind", "control " + ctName(cid) + " is written by the wind model: not swept");
+      continue;
+    }
     const bool staged = proc.stageSwitches().drives(cid);
     std::vector<Id> handStops;
     if (staged) {
@@ -1834,6 +1843,9 @@ Walk::Outcome Walk::run(uint64_t seed, const std::vector<Ev>& evs) {
   int pos = 0;
   std::set<size_t> touched;
   bool handAfterGeneral = false;
+  // Console changes and key releases in the group: the ranks asked then follow
+  // the state before the change, so the leak check waits for a quiet group.
+  bool consoleMoved = false;
   uint64_t applied = 0;
   takeAsked();
   const auto changeCheck = [&](bool isElement, bool before, bool after) {
@@ -1842,6 +1854,7 @@ Walk::Outcome Walk::run(uint64_t seed, const std::vector<Ev>& evs) {
   for (size_t i = 0; i < evs.size(); ++i) {
     const Ev& e = evs[i];
     curEvent_ = static_cast<int>(i);
+    if (e.t != 'K' && e.t != 'B') consoleMoved = true;
     switch (e.t) {
       case 'K':
         if (e.a >= 0 && static_cast<size_t>(e.a) < kbs_.size() && e.b >= 0 && e.b < 128 && heldKeys.insert({e.a, e.b}).second) {
@@ -1911,7 +1924,9 @@ Walk::Outcome Walk::run(uint64_t seed, const std::vector<Ev>& evs) {
         block(midi);
         midi.clear();
         pos = 0;
-        checkLeak(kbsHeld);
+        if (consoleMoved) takeAsked();
+        else checkLeak(kbsHeld);
+        consoleMoved = false;
         touched.clear();
         settle("stress group " + std::to_string(i));
         checkGroups("stress group");
