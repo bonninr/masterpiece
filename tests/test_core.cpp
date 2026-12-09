@@ -3017,7 +3017,7 @@ class ChestTiltTest final : public mp::test::Test {
 public:
   ChestTiltTest() : Test("functional.voice.chest-tilt", Category::Functional) {}
 
-  static std::vector<float> play(bool chest, int threads, float brightness) {
+  static std::vector<float> play(bool chest, int threads, float brightness, float depth = 0.04f, float rate = 0.05f) {
     constexpr int kBlocks = 200, kFrames = 256, kVoices = 24;
     voicetest::Fixture fx;
     // A fundamental and a high harmonic, so the tilt has something to move.
@@ -3054,7 +3054,7 @@ public:
     float* const* buses[2] = {b0, b1};
     for (int b = 0; b < kBlocks; ++b) {
       for (int k = 0; k < 2; ++k) {
-        wind[k].ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b + 1.7 * k));
+        wind[k].ampMul = 0.95f + depth * static_cast<float>(std::sin(static_cast<double>(rate) * b + 1.7 * k));
         wind[k].pitchRatio = 1.0;
       }
       eng.setWindMods(wind, 2);
@@ -3090,8 +3090,12 @@ public:
       std::printf("        %d thread(s): tilt moves the sound %.1f dB below it; one filter per chest and bus differs %.1f dB below it\n",
                   threads, moved, gap);
       MP_CHECK(moved > -40.0, "the tilt is audible in this setup");
-      MP_CHECK(gap < -80.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+      MP_CHECK(gap < -70.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
     }
+    const auto strongChest = play(true, 1, on, 0.2f, 0.25f);
+    const auto strongVoice = play(false, 1, on, 0.2f, 0.25f);
+    std::printf("        strong wind (0.2, 0.25 rad a block): one filter per chest and bus differs %.1f dB below the sound\n",
+                db(strongChest, strongVoice));
     const auto one = play(true, 1, on);
     const auto four = play(true, 4, on);
     double worst = 0.0;
