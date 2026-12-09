@@ -7,6 +7,7 @@
 
 #include "../src/mp_core/CodmCompiler.h"
 #include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
@@ -2434,6 +2435,46 @@ public:
   }
 };
 static PipeClosedTableTest g_pipeClosedTable;
+
+// FixedKeyMap: entries come and go in any order, and the lookups stay right.
+class FixedKeyMapTest final : public mp::test::Test {
+public:
+  FixedKeyMapTest() : Test("functional.memory.fixed-key-map", Category::Functional) {}
+  void run() override {
+    mp::FixedKeyMap<int> m;
+    m.reset(4096);
+    MP_CHECK(m.empty() && m.find(5) == m.end(), "a new map is empty");
+    // Keys that crowd the same places: multiples of a large power of two.
+    for (int i = 0; i < 3000; ++i) MP_CHECK(m.set(i * 65536 + (i & 255), i), "a key is added");
+    MP_CHECK(m.size() == 3000, "3000 keys held");
+    for (int i = 0; i < 3000; i += 2) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      MP_CHECK(it != m.end() && it->second == i, "the key is found");
+      m.erase(it);
+    }
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      const bool there = it != m.end();
+      if (there != (i % 2 == 1) || (there && it->second != i)) ++wrong;
+    }
+    MP_CHECK(wrong == 0 && m.size() == 1500, "after taking out every other key the rest are found, the others gone");
+    size_t walked = 0;
+    for (const auto& [key, value] : m) {
+      (void)key;
+      walked += value % 2 == 1 ? 1 : 0;
+    }
+    MP_CHECK(walked == 1500, "a walk reaches every entry once");
+    MP_CHECK(m.set(7, 70) && m.set(7, 71) && m.find(7)->second == 71 && m.size() == 1501,
+             "a key set twice holds one entry");
+    m.clear();
+    MP_CHECK(m.empty() && m.find(7) == m.end(), "clear empties it");
+    mp::FixedKeyMap<int> tiny;
+    tiny.reset(2);
+    MP_CHECK(tiny.set(1, 1) && tiny.set(2, 2) && !tiny.set(3, 3), "a full map refuses a new key");
+  }
+};
+static FixedKeyMapTest g_fixedKeyMap;
 
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
