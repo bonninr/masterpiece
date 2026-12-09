@@ -3863,8 +3863,9 @@ bool MasterpieceProcessor::saveCurrentState() {
   // at its default is left out: it starts there anyway.
   snapshotStates_.clear();
   snapshotStops_.clear();
+  // A switch the organ computes follows the ones saved (#1573).
   for (const auto& [id, s] : model_.switches)
-    if (s.latching && net().engaged(id) != s.defaultEngaged)
+    if (s.latching && !s.computed && net().engaged(id) != s.defaultEngaged)
       snapshotStates_.emplace_back(id, net().engaged(id));
   std::sort(snapshotStates_.begin(), snapshotStates_.end());
   snapshotStops_.assign(engagedStops_.begin(), engagedStops_.end());
@@ -11900,9 +11901,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   }
   // The state the player saved with saveCurrentState(): applied whatever the
   // organ marks as remembered, since the player asked for exactly this.
+  // A computed switch is left to its inputs: a Function gate set on by an
+  // earlier save held its stop drawn with every input off (#1573).
   for (const auto& [id, on] : snapshotStates_) {
     const auto it = model_.switches.find(id);
-    if (it != model_.switches.end() && it->second.latching) net().set(id, on);
+    if (it != model_.switches.end() && it->second.latching && !it->second.computed) net().set(id, on);
   }
   for (Id id : snapshotStops_) engagedStops_.insert(id);
   engagedSwitches_ = net().engagedSwitches();

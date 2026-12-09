@@ -10,6 +10,7 @@
 #include "MpTest.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_audio/DataFolder.h"
 
 #include <chrono>
 #include <cmath>
@@ -184,10 +185,25 @@ public:
     const char* path = probeDefinition();
     const char* ids = std::getenv("MP_PROBE_SWITCHES");
     if (path == nullptr || ids == nullptr) return;
+    // A player's settings folder (MP_PROBE_DATA): the organ loads with what
+    // they saved, as their program starts it.
+    const juce::File before = mp::dataFolder();
+    if (const char* d = std::getenv("MP_PROBE_DATA")) mp::setDataFolder(juce::File(juce::String::fromUTF8(d)));
     Rig r;
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
     const auto& m = r.proc.organModel();
+    // "on": every switch engaged, by name.
+    const bool allOn = std::strcmp(ids, "on") == 0;
     const auto show = [&](const char* when) {
+      if (allOn) {
+        for (const auto& [id, sw] : m.switches)
+          if (r.proc.switchEngaged(id))
+            std::printf("  %s: ON %lld %s\n", when, static_cast<long long>(id), sw.name.c_str());
+        for (const auto& [id, st] : m.stops)
+          if (r.proc.stopEngaged(id))
+            std::printf("  %s: STOP %lld %s\n", when, static_cast<long long>(id), st.name.c_str());
+        return;
+      }
       for (const auto& part : juce::StringArray::fromTokens(ids, ",", "")) {
         const mp::Id id = part.trim().getLargeIntValue();
         const auto sw = m.switches.find(id);
@@ -201,6 +217,7 @@ public:
     show("loaded");
     r.blocks(200);
     show("settled");
+    mp::setDataFolder(before);
   }
 };
 static RealSetSwitchesProbe g_realSetSwitches;
