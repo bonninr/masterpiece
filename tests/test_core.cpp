@@ -18401,7 +18401,15 @@ public:
     MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
              "an LCD line shows the level and the general: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
-    MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
+    // A divisional shows as a general does (#1553).
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
+    proc.pressDivisional(pc.divisions()[0].divisionId, 4);
+    MP_CHECK(proc.lcdState().combination == "Level 3, div. 4",
+             "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "Level 3, gen. 2",
+             "a general brings the general's text back: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
+    MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 

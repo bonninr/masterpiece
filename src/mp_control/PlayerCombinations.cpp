@@ -425,7 +425,9 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   reversibles_.assign(kMaxReversibles + 1, blank);
   reversibleDrew_.assign(kMaxReversibles + 1, std::vector<char>(elements_.size(), 0));
   divisionals_.assign(divisions_.size() * (kMaxDivisionals + 1), blank);
+  levelDivisionals_.assign(divisions_.size() * (kMaxLevels - 1) * (kMaxDivisionals + 1), blank);
   litDivisional_.assign(divisions_.size(), 0);
+  litLevel_.assign(divisions_.size(), 1);
   clearAll();
 }
 
@@ -434,7 +436,8 @@ void PlayerCombinations::clearAll() {
   divisionalCount_ = kDefaultDivisionals;
   std::fill(crescendoDrew_.begin(), crescendoDrew_.end(), 0);
   crescendoStep_ = 0;
-  for (auto* bank : {&generals_, &frames_, &divisionals_, &crescendo_, &reversibles_})
+  for (auto* bank : {&generals_, &frames_, &divisionals_, &levelDivisionals_, &crescendo_,
+                     &reversibles_})
     for (auto& r : *bank) {
       r.set = false;
       std::fill(r.drawn.begin(), r.drawn.end(), 0);
@@ -444,7 +447,14 @@ void PlayerCombinations::clearAll() {
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
+  lastDivisional_ = 0;
   unlight();
+}
+
+int PlayerCombinations::memoryLevel() const {
+  const int size = levelSource_ ? levelSource_() : 0;
+  if (size < 1 || frame_ < 1) return 1;
+  return std::min((frame_ - 1) / size + 1, kMaxLevels + 1);
 }
 
 const std::string& PlayerCombinations::generalName(int n) const {
@@ -466,18 +476,35 @@ void PlayerCombinations::setGeneralName(int n, std::string name) {
 
 const std::string& PlayerCombinations::divisionalName(Id divisionId, int n) const {
   static const std::string none;
-  const auto it = divisionalNames_.find({divisionId, n});
+  const auto it = divisionalNames_.find({divisionId, nameKey(memoryLevel(), n)});
   return it != divisionalNames_.end() ? it->second : none;
 }
 
 void PlayerCombinations::setDivisionalName(Id divisionId, int n, std::string name) {
-  if (n < 1 || n > kMaxDivisionals || divisionIndex(divisionId) < 0) return;
+  setDivisionalNameAt(divisionId, memoryLevel(), n, std::move(name));
+}
+
+bool PlayerCombinations::anyDivisionalNamed() const {
+  const int level = memoryLevel();
+  for (const auto& named : divisionalNames_) {
+    const int key = named.first.second - 1;
+    if (key / (kMaxDivisionals + 1) + 1 == level && key % (kMaxDivisionals + 1) + 1 <= divisionalCount_)
+      return true;
+  }
+  return false;
+}
+
+void PlayerCombinations::setDivisionalNameAt(Id divisionId, int level, int n, std::string name) {
+  if (n < 1 || n > kMaxDivisionals || level < 1 || level > kMaxLevels ||
+      divisionIndex(divisionId) < 0)
+    return;
   for (auto& c : name)
     if (c == '\n' || c == '\r' || c == '\t') c = ' ';
   const auto first = name.find_first_not_of(' ');
   const auto last = name.find_last_not_of(' ');
-  if (first == std::string::npos) divisionalNames_.erase({divisionId, n});
-  else divisionalNames_[{divisionId, n}] = name.substr(first, last - first + 1);
+  const std::pair<Id, int> key{divisionId, nameKey(level, n)};
+  if (first == std::string::npos) divisionalNames_.erase(key);
+  else divisionalNames_[key] = name.substr(first, last - first + 1);
 }
 
 void PlayerCombinations::setGeneralCount(int n) {
@@ -503,11 +530,22 @@ int PlayerCombinations::divisionIndex(Id divisionId) const {
   return -1;
 }
 
+PlayerCombinations::Registration* PlayerCombinations::slotOf(int d, int level, int n) {
+  if (d < 0 || n < 1 || n > kMaxDivisionals || level < 1 || level > kMaxLevels) return nullptr;
+  if (level == 1)
+    return &divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) + static_cast<size_t>(n)];
+  return &levelDivisionals_[(static_cast<size_t>(d) * (kMaxLevels - 1) + static_cast<size_t>(level - 2)) *
+                                (kMaxDivisionals + 1) +
+                            static_cast<size_t>(n)];
+}
+
+PlayerCombinations::Registration* PlayerCombinations::divisionalAt(Id divisionId, int level, int n) {
+  if (n > divisionalCount_) return nullptr;
+  return slotOf(divisionIndex(divisionId), level, n);
+}
+
 PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisionId, int n) {
-  const int d = divisionIndex(divisionId);
-  if (d < 0 || n < 1 || n > divisionalCount_) return nullptr;
-  return &divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) +
-                       static_cast<size_t>(n)];
+  return divisionalAt(divisionId, memoryLevel(), n);
 }
 
 const PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisionId,
@@ -553,7 +591,7 @@ bool PlayerCombinations::storeGeneral(int n, const Reader& isEngaged) {
 bool PlayerCombinations::storeDivisional(Id divisionId, int n, const Reader& isEngaged) {
   if (n < 1 || n > kMaxDivisionals) return false;
   if (n > divisionalCount_) setDivisionalCount(n);
-  Registration* r = divisional(divisionId, n);
+  Registration* r = divisionalAt(divisionId, 1, n);
   if (r == nullptr) return false;
   captureInto(*r, divisionId, false, isEngaged);
   return true;
@@ -683,7 +721,15 @@ bool PlayerCombinations::divisionalSet(Id divisionId, int n) const {
 
 int PlayerCombinations::litDivisional(Id divisionId) const {
   const int d = divisionIndex(divisionId);
-  return d < 0 ? 0 : litDivisional_[static_cast<size_t>(d)];
+  if (d < 0 || litLevel_[static_cast<size_t>(d)] != memoryLevel()) return 0;
+  return litDivisional_[static_cast<size_t>(d)];
+}
+
+int PlayerCombinations::lastDivisional() const {
+  if (lastDivisional_ < 1) return 0;
+  for (const auto& division : divisions_)
+    if (litDivisional(division.divisionId) == lastDivisional_) return lastDivisional_;
+  return 0;
 }
 
 void PlayerCombinations::registrationMoved(Id divisionId) {
@@ -713,12 +759,14 @@ void PlayerCombinations::clearGeneral(int n) {
 
 void PlayerCombinations::clearDivisional(Id divisionId, int n) {
   const int d = divisionIndex(divisionId);
-  if (d < 0 || n < 1 || n > kMaxDivisionals) return;
-  Registration& r = divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) + static_cast<size_t>(n)];
-  r.set = false;
-  std::fill(r.drawn.begin(), r.drawn.end(), 0);
-  divisionalNames_.erase({divisionId, n});
-  if (static_cast<size_t>(d) < litDivisional_.size() && litDivisional_[static_cast<size_t>(d)] == n)
+  const int level = memoryLevel();
+  Registration* slot = slotOf(d, level, n);
+  if (slot == nullptr) return;
+  slot->set = false;
+  std::fill(slot->drawn.begin(), slot->drawn.end(), 0);
+  divisionalNames_.erase({divisionId, nameKey(level, n)});
+  if (static_cast<size_t>(d) < litDivisional_.size() && litDivisional_[static_cast<size_t>(d)] == n &&
+      litLevel_[static_cast<size_t>(d)] == level)
     litDivisional_[static_cast<size_t>(d)] = 0;
 }
 
@@ -729,8 +777,11 @@ void PlayerCombinations::lightGeneral(int n) {
 
 void PlayerCombinations::lightDivisional(Id divisionId, int n) {
   litGeneral_ = 0;
+  lastDivisional_ = n;
   const int d = divisionIndex(divisionId);
-  if (d >= 0) litDivisional_[static_cast<size_t>(d)] = n;
+  if (d < 0) return;
+  litDivisional_[static_cast<size_t>(d)] = n;
+  litLevel_[static_cast<size_t>(d)] = memoryLevel();
 }
 
 // ------------------------------------------------------------- crescendo
@@ -898,6 +949,11 @@ bool PlayerCombinations::deleteFrame() {
 //   frame <n> [key...]
 //   generalname <n> <name to the end of the line>
 //   divisionalname <division> <n> <name to the end of the line>
+//   divisionallevel <division> <level> <n> [key...]            (levels 2 and up)
+//   divisionallevelname <division> <level> <n> <name ...>      (levels 2 and up)
+//
+// The divisional lines are level 1's, so a file with one level is written as
+// it always was.
 //
 // Keys are s<stop> and w<switch>, so a file survives an organ update that
 // adds or reorders stops. A piston captured empty is written with no keys,
@@ -923,6 +979,16 @@ std::string PlayerCombinations::toText() const {
       out << "divisional " << divisions_[d].divisionId << ' ' << n;
       keys(r);
     }
+  for (size_t d = 0; d < divisions_.size(); ++d)
+    for (int level = 2; level <= kMaxLevels; ++level)
+      for (int n = 1; n <= kMaxDivisionals; ++n) {
+        const auto& r = levelDivisionals_[(d * (kMaxLevels - 1) + static_cast<size_t>(level - 2)) *
+                                              (kMaxDivisionals + 1) +
+                                          static_cast<size_t>(n)];
+        if (!r.set) continue;
+        out << "divisionallevel " << divisions_[d].divisionId << ' ' << level << ' ' << n;
+        keys(r);
+      }
   for (int n = 1; n <= kMaxFrames; ++n)
     if (frames_[static_cast<size_t>(n)].set) {
       out << "frame " << n;
@@ -942,8 +1008,13 @@ std::string PlayerCombinations::toText() const {
     }
   for (int n = 1; n <= kMaxGenerals; ++n)
     if (!generalName(n).empty()) out << "generalname " << n << ' ' << generalName(n) << '\n';
-  for (const auto& [key, name] : divisionalNames_)
-    out << "divisionalname " << key.first << ' ' << key.second << ' ' << name << '\n';
+  for (const auto& [key, name] : divisionalNames_) {
+    const int at = key.second - 1;
+    const int level = at / (kMaxDivisionals + 1) + 1;
+    const int n = at % (kMaxDivisionals + 1) + 1;
+    if (level == 1) out << "divisionalname " << key.first << ' ' << n << ' ' << name << '\n';
+    else out << "divisionallevelname " << key.first << ' ' << level << ' ' << n << ' ' << name << '\n';
+  }
   return out.str();
 }
 
@@ -990,6 +1061,20 @@ bool PlayerCombinations::fromText(const std::string& text) {
       if (d < 0) { ok = false; continue; }  // a division this organ lacks
       readKeys(ls, divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) +
                                 static_cast<size_t>(n)]);
+    } else if (what == "divisionallevel") {
+      long long div = 0;
+      int level = 0, n = 0;
+      if (!(ls >> div >> level >> n) || level < 2 || level > kMaxLevels) { ok = false; continue; }
+      Registration* r = slotOf(divisionIndex(static_cast<Id>(div)), level, n);
+      if (r == nullptr) { ok = false; continue; }
+      readKeys(ls, *r);
+    } else if (what == "divisionallevelname") {
+      long long div = 0;
+      int level = 0, n = 0;
+      if (!(ls >> div >> level >> n)) { ok = false; continue; }
+      std::string name;
+      std::getline(ls, name);
+      setDivisionalNameAt(static_cast<Id>(div), level, n, name);
     } else if (what == "frame") {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxFrames) { ok = false; continue; }
