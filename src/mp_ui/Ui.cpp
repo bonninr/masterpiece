@@ -3969,7 +3969,12 @@ void MasterpieceEditor::timerCallback() {
   // As levels of generals (#1246): the level and the general of it.
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
   const int perLevel = proc_.levelStep();
-  if (levels && seq.frame() >= 1)
+  if (levels && seq.lastDivisional() > 0)
+    stepFrame_.setText(TRANS("Level %1, divisional %2")
+                           .replace("%1", juce::String(seq.memoryLevel()))
+                           .replace("%2", juce::String(seq.lastDivisional())),
+                       juce::dontSendNotification);
+  else if (levels && seq.frame() >= 1)
     stepFrame_.setText(TRANS("Level %1, general %2")
                            .replace("%1", juce::String((seq.frame() - 1) / perLevel + 1))
                            .replace("%2", juce::String((seq.frame() - 1) % perLevel + 1)),

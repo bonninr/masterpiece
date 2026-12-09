@@ -112,6 +112,8 @@ MasterpieceProcessor::MasterpieceProcessor()
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
+  // The divisionals share the generals' levels: one level for the console.
+  player_.setLevelSource([this] { return stepperLevels_ || simpleMode() ? levelSize_ : 0; });
   setReleaseCutoffDb(releaseCutoffDb_);
   // After masterGain and simpleWavOnly, which keep their places.
   hostParams_ = std::make_unique<HostParameters>(*this);
@@ -14276,6 +14278,10 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
 
 std::string MasterpieceProcessor::combinationText() const {
   const int frame = player_.frame();
+  // A divisional pressed last shows as a general does: its level and number.
+  if ((simpleMode() || stepperLevels()) && player_.lastDivisional() > 0)
+    return "Level " + std::to_string(player_.memoryLevel()) + ", div. " +
+           std::to_string(player_.lastDivisional());
   if (frame < 1) return "-";
   if (simpleMode() || stepperLevels()) {
     const int perLevel = std::max(1, levelStep());
