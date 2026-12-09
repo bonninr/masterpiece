@@ -11158,6 +11158,84 @@ public:
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
 
+// Buses nobody sounds on cost nothing and stay silent: renderBuses with helper
+// threads, voices on two of sixteen buses, matches the same voices rendered by
+// the audio thread alone, with equal shares and with dynamic chunks (#1588).
+class VoiceSparseBusSumTest final : public mp::test::Test {
+public:
+  VoiceSparseBusSumTest() : Test("functional.voice.sparse-bus-sum", Category::Functional) {}
+
+  static constexpr int kBuses = 16;
+  static constexpr int kFrames = 64;
+  static constexpr int kBlocks = 50;
+
+  static std::vector<std::vector<float>> renderAll(bool dynamic, int threads) {
+    voicetest::Fixture fx;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 128, 2, kFrames);
+    eng.setSampleProvider(fx.provider());
+    eng.setBusCount(kBuses);
+    mp::VoiceEngine::ParallelTuning tuning;
+    tuning.dynamic = dynamic;
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < 80; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.gain = 0.01f;
+      st.busIndex = i % 2 == 0 ? 3 : 11;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    // Planes: bus, channel, then the frames of every block in turn.
+    std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                           std::vector<float>(static_cast<size_t>(kBlocks) * kFrames, 0.0f));
+    std::vector<std::vector<float>> block(static_cast<size_t>(kBuses) * 2,
+                                          std::vector<float>(static_cast<size_t>(kFrames), 0.0f));
+    std::vector<float*> chans(static_cast<size_t>(kBuses) * 2);
+    std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+    for (int b = 0; b < kBuses; ++b) {
+      chans[static_cast<size_t>(b) * 2] = block[static_cast<size_t>(b) * 2].data();
+      chans[static_cast<size_t>(b) * 2 + 1] = block[static_cast<size_t>(b) * 2 + 1].data();
+      busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+    }
+    for (int n = 0; n < kBlocks; ++n) {
+      for (auto& p : block) std::fill(p.begin(), p.end(), 0.0f);
+      eng.renderBuses(busOut.data(), kBuses, 2, kFrames);
+      for (size_t p = 0; p < block.size(); ++p)
+        std::copy(block[p].begin(), block[p].end(), planes[p].begin() + static_cast<size_t>(n) * kFrames);
+    }
+    return planes;
+  }
+
+  void run() override {
+    for (const bool dynamic : {false, true}) {
+      const char* mode = dynamic ? "dynamic chunks" : "equal shares";
+      const auto alone = renderAll(dynamic, 1);
+      const auto helped = renderAll(dynamic, 5);
+      float loud = 0.0f;
+      for (int b = 0; b < kBuses; ++b)
+        for (int c = 0; c < 2; ++c) {
+          const auto& a = alone[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          const auto& h = helped[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          float worst = 0.0f;
+          bool silent = true;
+          for (size_t i = 0; i < a.size(); ++i) {
+            worst = std::max(worst, std::fabs(a[i] - h[i]));
+            if (h[i] != 0.0f) silent = false;
+            loud = std::max(loud, std::fabs(h[i]));
+          }
+          const std::string where = std::string(mode) + ", bus " + std::to_string(b) + " channel " + std::to_string(c);
+          MP_CHECK(worst <= 1e-6f, where + ": helpers match the audio thread alone (worst " + std::to_string(worst) + ")");
+          if (b != 3 && b != 11) MP_CHECK(silent, where + ": a bus without voices is exactly 0.0");
+        }
+      MP_CHECK(loud > 0.0f, std::string(mode) + ": the voiced buses sound");
+    }
+  }
+};
+static VoiceSparseBusSumTest g_voiceSparseBusSum;
+
 // What each thing that moves a voice costs: 512 stereo 16-bit voices at the
 // recorded pitch, one feature at a time, against the plain copy. The figures
 // that say where the next voices are (#1596).
@@ -11285,6 +11363,48 @@ public:
         const double x = &c == &cases.front() ? plain : realtime(c, frames);
         std::printf("          %-40s %6.1fx realtime  %5.2fx of the copy\n", c.name, x, x / plain);
         MP_CHECK(x > 0.0, std::string(c.name) + " rendered");
+      }
+    }
+
+    // Few voices on a few of many buses, many helpers: what the idle buses and
+    // idle helpers cost on top of the voices (#1588).
+    {
+      constexpr double kRate = 48000.0;
+      constexpr int kBuses = 32;
+      for (const int frames : {64, 256}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(kRate, 128, 2, frames);
+        eng.setSampleProvider(fx.provider());
+        eng.setBusCount(kBuses);
+        eng.setRenderThreads(9, 8);
+        for (int i = 0; i < 64; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          st.busIndex = i % 2 == 0 ? 5 : 20;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                               std::vector<float>(static_cast<size_t>(frames), 0.0f));
+        std::vector<float*> chans(planes.size());
+        std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+        for (size_t p = 0; p < planes.size(); ++p) chans[p] = planes[p].data();
+        for (int b = 0; b < kBuses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+        const int blocks = 400 * 256 / frames;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int n = 0; n < blocks; ++n) {
+          for (auto& p : planes) std::fill(p.begin(), p.end(), 0.0f);
+          eng.renderBuses(busOut.data(), kBuses, 2, frames);
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double x = (blocks * frames / kRate) / s;
+        std::printf("        64 voices on 2 of %d buses, 8 helper threads, %d frames a block: %.1fx realtime\n",
+                    kBuses, frames, x);
+        MP_CHECK(x > 0.0, "sparse buses rendered");
       }
     }
   }
