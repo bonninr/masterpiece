@@ -326,6 +326,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   windowBytes_.clear();
   decodeScratch_.clear();
   blockCache_.reset(0, 0);
+  setDecodeAhead(featureOn("decode-ahead", decodeAhead()));
   blockCache_.onWantArg = this;
   blockCache_.onWant = [](void* self) {
     auto* e = static_cast<VoiceEngine*>(self);
@@ -594,6 +595,27 @@ uint64_t VoiceEngine::blocksDecoded() const {
     if (s != nullptr) n += s->decodes.load(std::memory_order_relaxed);
   // And what the streamer thread decoded ahead of the voices.
   return n + aheadScratch_.decodes.load(std::memory_order_relaxed);
+}
+
+uint64_t VoiceEngine::decodeAheadHits() const {
+  uint64_t n = 0;
+  for (const auto& s : decodeScratch_)
+    if (s != nullptr) n += s->aheadHits.load(std::memory_order_relaxed);
+  return n;
+}
+
+uint64_t VoiceEngine::decodeAheadMisses() const {
+  uint64_t n = 0;
+  for (const auto& s : decodeScratch_)
+    if (s != nullptr) n += s->aheadMisses.load(std::memory_order_relaxed);
+  return n;
+}
+
+void VoiceEngine::decodeAheadHere(int thread) {
+  if (!decodeAhead_.load(std::memory_order_relaxed) || !blockCache_.wanted()) return;
+  if (thread < 0 || static_cast<size_t>(thread) >= decodeScratch_.size()) return;
+  DecodeScratch* const sc = decodeScratch_[static_cast<size_t>(thread)].get();
+  if (sc != nullptr) blockCache_.decodeSome(*sc, kHelperDecodes);
 }
 
 void VoiceEngine::setStreamSeconds(double seconds) {
@@ -3510,6 +3532,9 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           wk->wake.wait(lock, calledOrAlerted);
       };
       for (;;) {
+        // The job before this was signalled done already: what the voices
+        // asked to have decoded ahead is taken before the wait.
+        decodeAheadHere(thread);
         bool ready = spinning_.load(std::memory_order_relaxed) && spinFor(tuning_.workerSpinUs, called);
         while (!ready) {
           // Up on its own shortly before the next block is due.

@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <thread>
@@ -123,6 +124,8 @@ struct Playing {
   int totalBlocks = 160;
   int threads = 0;
   int settleMs = 0;  // before the first block, for a stream to run ahead
+  int decodeAhead = -1;  // -1: the engine's own; 0 or 1 sets the switch
+  int paceUs = 0;        // a wait after each block, as the device's clock gives
 };
 
 struct Played {
@@ -130,6 +133,8 @@ struct Played {
   uint64_t decoded = 0;
   int started = 0;
   double seconds = 0.0;  // the rendering, wall time
+  double worstBlockUs = 0.0;  // the longest single render call
+  uint64_t aheadHits = 0, aheadMisses = 0;
 };
 
 constexpr int kBlock = 256;
@@ -171,6 +176,7 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   engine.setSimdIsa(isa);
   engine.setReleasePhaseAlign(p.phaseAlign);
   engine.setSampleProvider(provider);
+  if (p.decodeAhead >= 0) engine.setDecodeAhead(p.decodeAhead != 0);
   if (p.threads > 0) engine.setRenderThreads(p.threads, 1);
 
   Played result;
@@ -197,12 +203,18 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
       for (int i = 0; i < voices; ++i) engine.noteOff(static_cast<uint64_t>(i + 1), mp::NoteRelease{});
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
+    const auto b0 = std::chrono::steady_clock::now();
     engine.render(planes, 2, kBlock);
+    result.worstBlockUs = std::max(
+        result.worstBlockUs, std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - b0).count());
+    if (p.paceUs > 0) std::this_thread::sleep_for(std::chrono::microseconds(p.paceUs));
     result.out.insert(result.out.end(), left.begin(), left.end());
     result.out.insert(result.out.end(), right.begin(), right.end());
   }
   result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   result.decoded = engine.blocksDecoded();
+  result.aheadHits = engine.decodeAheadHits();
+  result.aheadMisses = engine.decodeAheadMisses();
   return result;
 }
 
@@ -589,6 +601,58 @@ public:
 };
 static CodedThreadsTest g_codedThreads;
 
+// Blocks decoded ahead of the voices (#1593): 64 voices struck together on a
+// long coded sample play the same with the switch on and off, to the bit, and
+// with four helper threads most block crossings find the next block decoded.
+class DecodeAheadTest final : public mp::test::Test {
+public:
+  DecodeAheadTest() : Test("functional.voice.decode-ahead", Category::Functional) {}
+
+  void run() override {
+    auto plain = plainBuffer(Width::Int16, 120000, 2, 220.0, 51);
+    plain.loopStart = 20000;
+    plain.loopEnd = 118000;
+    const auto coded = codedCopy(plain);
+    Playing p;
+    p.attack = &coded;
+    p.ratios.clear();
+    for (int i = 0; i < 64; ++i) p.ratios.push_back(0.9 + 0.2 * i / 63.0);
+    p.holdBlocks = 1000;
+    p.totalBlocks = 400;
+    const auto isa = units().back();
+    for (const int threads : {1, 5}) {
+      Playing off = p, on = p;
+      off.threads = on.threads = threads;
+      off.decodeAhead = 0;
+      on.decodeAhead = 1;
+      // Paced as a device paces it, so the decoding threads have the time
+      // the voices' lead gives them.
+      off.paceUs = on.paceUs = 600;
+      const Played a = play(off, true, isa);
+      const Played b = play(on, true, isa);
+      const std::string label = std::to_string(threads == 1 ? 1 : threads - 1) + " helpers";
+      std::printf("    %s: switch off %llu found decoded, %llu decoded by the voice; on %llu found decoded, "
+                  "%llu decoded by the voice\n",
+                  label.c_str(), static_cast<unsigned long long>(a.aheadHits),
+                  static_cast<unsigned long long>(a.aheadMisses), static_cast<unsigned long long>(b.aheadHits),
+                  static_cast<unsigned long long>(b.aheadMisses));
+      MP_CHECK(b.started == 64, label + ": every voice starts");
+      MP_CHECK(rms(b.out) > 0.01, label + ": the voices sound");
+      MP_CHECK(a.out.size() == b.out.size() &&
+                   std::memcmp(a.out.data(), b.out.data(), a.out.size() * sizeof(float)) == 0,
+               label + ": the switch on plays what the switch off plays, to the bit");
+      if (threads > 1) {
+        const uint64_t crossings = b.aheadHits + b.aheadMisses;
+        MP_CHECK(b.aheadHits > 0, label + ": block crossings find the next block decoded");
+        MP_CHECK(crossings > 0 && b.aheadMisses * 5 < crossings,
+                 label + ": under a fifth of the crossings decode in the render (" +
+                     std::to_string(b.aheadMisses) + " of " + std::to_string(crossings) + ")");
+      }
+    }
+  }
+};
+static DecodeAheadTest g_decodeAhead;
+
 // What playing from coded samples costs against playing from plain ones: 256
 // voices on one thread, each held two seconds on a long loop and let go into
 // a release, at each storage width. Prints the render time of each and the
@@ -643,6 +707,22 @@ public:
                   attackCoded.residentBytes(), attackPlain.residentBytes());
       std::printf("    %s, ultra light: %.0f ms (%.2fx), %zu bytes\n", widthName(width), ultra.seconds * 1e3,
                   ultra.seconds / plain.seconds, attackUltra.residentBytes());
+      if (width == Width::Int16) {
+        // The longest single block with the voices struck together, 512 of
+        // them, four helpers, the decoding ahead off and on.
+        Playing w = b;
+        w.ratios.assign(512, 1.0);
+        w.threads = 5;
+        w.holdBlocks = 300;
+        w.totalBlocks = 300;
+        w.decodeAhead = 0;
+        const Played off = play(w, true, isa);
+        w.decodeAhead = 1;
+        const Played on = play(w, true, isa);
+        std::printf("    512 coded voices struck together, 4 helpers: worst block %.0f us with decode ahead off, "
+                    "%.0f us on\n",
+                    off.worstBlockUs, on.worstBlockUs);
+      }
       MP_CHECK(same(worstDifference(plain.out, ultra.out)), std::string(widthName(width)) + ": ultra light plays what plain plays");
       MP_CHECK(coded.started == 256, std::string(widthName(width)) + ": every coded voice starts");
       MP_CHECK(same(worstDifference(plain.out, light.out)),

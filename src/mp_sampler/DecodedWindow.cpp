@@ -54,12 +54,18 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
     const int64_t blocks[2] = {last / kBlock, first / kBlock};
     for (int i = 0; i < (blocks[0] == blocks[1] ? 1 : 2); ++i) {
       if (blocks[i] * kBlock - kWindowMargin > first) continue;
+      const uint64_t decodedBefore = sc.decodes.load(std::memory_order_relaxed);
       CachedBlock* c = sc.cache->acquire(s, blocks[i], sc);
       if (c == nullptr) break;
       if (first >= c->start && last < c->start + c->count) {
         // The next one decoded ahead, off this thread, when the window first
         // moves into this block.
-        if (w.pinned != c) sc.cache->want(s, c->block + 1);
+        if (w.pinned != c) {
+          sc.cache->want(s, c->block + 1);
+          if (w.serial == s.serial && w.block >= 0 && c->block == w.block + 1)
+            (sc.decodes.load(std::memory_order_relaxed) != decodedBefore ? sc.aheadMisses : sc.aheadHits)
+                .fetch_add(1, std::memory_order_relaxed);
+        }
         DecodedBlockCache::release(w.pinned);
         w.pinned = c;
         w.data = c->data;
@@ -85,6 +91,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   const bool onward = w.serial == s.serial && w.block >= 0 && last / kBlock == w.block + 1 &&
                       w.start + w.count == (w.block + 1) * kBlock &&
                       first >= w.start + w.count - kWindowMargin;
+  if (onward) sc.aheadMisses.fetch_add(1, std::memory_order_relaxed);
   if (!onward) {
     // Anywhere else: the block the first frame is in.
     w.stream = &s;

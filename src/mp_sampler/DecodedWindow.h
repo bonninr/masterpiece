@@ -111,6 +111,10 @@ struct DecodeScratch {
   Pin pins[4];
   int nextPin = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
+  // The crossings of a voice's window into the next block of its sample: found
+  // decoded already, or decoded by the voice in its render.
+  std::atomic<uint64_t> aheadHits{0};
+  std::atomic<uint64_t> aheadMisses{0};
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;
 };
