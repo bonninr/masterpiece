@@ -244,6 +244,13 @@ public:
   // clipped (counted while reading files; a cache read back counts none).
   size_t eqBakedCount() const;
   size_t eqClippedCount() const { return eqClipped_.load(std::memory_order_relaxed); }
+  // A file recorded at half the device's rate keeps that rate when it is
+  // retuned at load, so the voices can render at the samples' rate and the
+  // processor raise each bus once (#1591). The pitch is baked as before.
+  void setBakeKeepsHalfRate(bool on) { bakeHalfRate_ = on; }
+  // The one rate every sample held has, false for none loaded or for a mix:
+  // the rate the voices can render at.
+  bool uniformRate(double& hz) const;
   // How many samples the last load retuned.
   size_t bakedCount() const;
   // What readInto takes for one sample.
@@ -254,6 +261,7 @@ public:
     bool shelf = false;                    // filter `ask` into the frames
     ShelfAsk ask;
     std::atomic<size_t>* clipped = nullptr;  // counts a sample left to the voices for clipping
+    bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
   };
   double loadSampleRate() const { return loadRate_; }
 
@@ -658,6 +666,7 @@ private:
   int releaseMaxMs_ = 0;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
+  bool bakeHalfRate_ = false;
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
   // One sample's request, in `one`; null while nothing is retuned.
@@ -665,6 +674,7 @@ private:
     if (!bakeRatio_ && !eqAsks_) return nullptr;
     if (bakeRatio_) {
       one.rate = bakeRate_;
+      one.keepHalfRate = bakeHalfRate_;
       one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
       one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
     }

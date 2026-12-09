@@ -18,6 +18,7 @@
 #include "../mp_core/SparseLoading.h"
 #include "../mp_core/Temperament.h"
 #include "RealtimeThread.h"
+#include "../mp_core/Features.h"
 #include "Translations.h"
 #include <algorithm>
 #include <map>
@@ -282,9 +283,11 @@ void MasterpieceProcessor::buildVoicePool(int blockFrames) {
   // As many voices as the system can give: a pool past what is free would
   // have the system end the program as it is made.
   graph_.maxVoices = voicesThatFit(voicePool(), rings, coded);
-  voices_.prepare(sampleRate_, graph_.maxVoices,
+  // At the samples' rate while the path is on: half the frames of a block,
+  // and one more for the frame an odd block carries over.
+  voices_.prepare(engineRate_ > 0.0 ? engineRate_ : sampleRate_, graph_.maxVoices,
                   juce::jmax(1, getTotalNumOutputChannels()),
-                  juce::jmax(1, blockFrames));
+                  nativeActive_ ? (juce::jmax(1, blockFrames) + 1) / 2 + 1 : juce::jmax(1, blockFrames));
   juce::Logger::writeToLog("voices: " + juce::String(graph_.maxVoices) + ", " +
                            juce::String(voicePoolBytes(graph_.maxVoices, voices_.streamSeconds()) / (1024 * 1024)) +
                            " MB" + (samples_.streamReleases() ? " with release streaming" : ""));
@@ -586,6 +589,8 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   VoicingEq::setSkipsForTest(busSkips);
   OutputFilters::setSkipsForTest(busSkips);
   dsp::EnclosureFilter::setSkipsForTest(busSkips);
+  nativeRate_ = featureOn("native-rate", nativeRate_);
+  decideNativeRate();
   pairScratch_.setSize(2, maxBlock_, false, true, false);
   touchBuffer(touchPagesOn_, pairScratch_);
   // The mix buses' scratch at the prepared block size and the widest output,
@@ -732,6 +737,22 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
       pairPlanes_.setSize(2 * pairs * perPair, juce::jmax(1, samplesPerBlock), false, true, false);
       touchBuffer(touchPagesOn_, pairPlanes_);
       pairBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
+      // The voices' planes at the samples' rate, a slot each, and the memory
+      // of the raise to the device's rate for every pair's slots.
+      voiceSlotsPerPair_ = perPair + 1;
+      halfChannels_ = juce::jmax(2, getTotalNumOutputChannels());
+      if (nativeActive_) {
+        const int engineBlock = (maxBlock_ + 1) / 2 + 1;
+        halfPlanes_.setSize(juce::jmax(2 * pairs * perPair, perPair * halfChannels_), engineBlock, false, true, false);
+        touchBuffer(halfPlanes_);
+        halfBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
+        halfBand_.prepare(pairs * voiceSlotsPerPair_ * halfChannels_, engineBlock);
+      } else {
+        halfPlanes_.setSize(1, 1);
+        halfBusOuts_.clear();
+        halfBand_.prepare(0, 1);
+      }
+      nativePending_ = 0;
       pairOut_.resize(static_cast<size_t>(pairs));
       for (auto& b : pairOut_) {
         b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
@@ -1143,7 +1164,7 @@ void MasterpieceProcessor::refreshRoomCorrections() {
   busCorrectionFiles_ = std::move(files);
   if (latest != correctionLatency_) {
     correctionLatency_ = latest;
-    setLatencySamples(latest);
+    reportLatency();
   }
 }
 
@@ -1731,8 +1752,9 @@ void MasterpieceProcessor::advanceTremulants(int numFrames) {
     ends.depthEnd = lfo.currentDepth();
     if (i < tremEnds_.size()) tremEnds_[i] = ends;
 
-    const float step = numFrames > 1
-                           ? (end - start) / static_cast<float>(numFrames - 1)
+    // The voices step per frame of their own block.
+    const float step = voiceFrames_ > 1
+                           ? (end - start) / static_cast<float>(voiceFrames_ - 1)
                            : 0.0f;
     tremMods_[i].ampStart = start;
     tremMods_[i].ampStep = step;
@@ -1756,7 +1778,7 @@ void MasterpieceProcessor::advanceTremulants(int numFrames) {
     const float a1 = e.depthEnd * shape.ampAt(e.phaseEnd);
     const float p0 = e.depthStart * shape.pitchAt(e.phaseStart);
     const float p1 = e.depthEnd * shape.pitchAt(e.phaseEnd);
-    const float frames = numFrames > 1 ? static_cast<float>(numFrames - 1) : 0.0f;
+    const float frames = voiceFrames_ > 1 ? static_cast<float>(voiceFrames_ - 1) : 0.0f;
     m.ampStart = a0;
     m.ampStep = frames > 0.0f ? (a1 - a0) / frames : 0.0f;
     m.pitchStart = p0;
@@ -1928,6 +1950,79 @@ void MasterpieceProcessor::pushVoicingEq() {
 //
 // `mixBusFilter` < 0 means every voice, which is the single-bus default and
 // costs nothing — the filter is not even consulted.
+// Whether the voices render at the samples' rate: the switch is on, every
+// sample held has the same rate, and the device runs at twice that rate. The
+// rate of the samples is read here, after the load: a device whose rate
+// changes later to one the samples no longer halve gets the voices at its own
+// rate, and the samples are interpolated to it as before, until the next load.
+void MasterpieceProcessor::decideNativeRate() {
+  double hz = 0.0;
+  nativeActive_ = nativeRate_ && sampleRate_ > 0.0 && samples_.uniformRate(hz) && hz >= 8000.0 &&
+                  std::abs(sampleRate_ - 2.0 * hz) <= 2.0;
+  engineRate_ = nativeActive_ ? hz : sampleRate_;
+  nativeLatency_ = nativeActive_ ? HalfBandUpsampler::kDelay : 0;
+  voiceFrames_ = 0;
+  reportLatency();
+}
+
+void MasterpieceProcessor::reportLatency() {
+  const int total = correctionLatency_ + nativeLatency_;
+  if (total != getLatencySamples()) setLatencySamples(total);
+}
+
+// The voices of one block, rendered into planes at their own rate and raised
+// to the device's before the buses' effects take them. With the path off
+// this is the engine's call on the planes themselves.
+void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots, int numCh, int numFrames,
+                                            int mixBusFilter, int pairs, int stride, int basePair, int perPair) {
+  if (!nativeActive_) {
+    if (pairs > 0)
+      voices_.renderBuses(outs, slots, numCh, numFrames, -1, pairs);
+    else
+      voices_.renderBuses(outs, slots, numCh, numFrames, mixBusFilter);
+    return;
+  }
+  const int frames = voiceFrames_;
+  if (frames > halfPlanes_.getNumSamples() || slots * stride > halfPlanes_.getNumChannels() ||
+      slots > static_cast<int>(halfBusOuts_.size()))
+    return;
+  float* const* half = halfPlanes_.getArrayOfWritePointers();
+  for (int s = 0; s < slots; ++s) {
+    halfBusOuts_[static_cast<size_t>(s)] = half + s * stride;
+    for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[s * stride + c], frames);
+  }
+  if (frames > 0) {
+    if (pairs > 0)
+      voices_.renderBuses(halfBusOuts_.data(), slots, numCh, frames, -1, pairs);
+    else
+      voices_.renderBuses(halfBusOuts_.data(), slots, numCh, frames, mixBusFilter);
+  }
+  for (int s = 0; s < slots; ++s) {
+    const int pair = basePair + s / perPair, slot = s % perPair;
+    for (int c = 0; c < numCh; ++c)
+      halfBand_.addInto((pair * voiceSlotsPerPair_ + slot) * halfChannels_ + c, half[s * stride + c], frames,
+                        outs[s][c], numFrames, nativePending_);
+  }
+}
+
+// One set of voices added into `dest`, through its own stream of the raise.
+void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int numFrames, int bus,
+                                            int mixBusFilter, int slot) {
+  if (!nativeActive_) {
+    voices_.render(dest, numCh, numFrames, bus, mixBusFilter);
+    return;
+  }
+  const int frames = voiceFrames_;
+  if (frames > halfPlanes_.getNumSamples() || numCh > halfPlanes_.getNumChannels()) return;
+  float* const* half = halfPlanes_.getArrayOfWritePointers();
+  for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[c], frames);
+  if (frames > 0) voices_.render(half, numCh, frames, bus, mixBusFilter);
+  const int pair = mixBusFilter < 0 ? 0 : mixBusFilter;
+  for (int c = 0; c < numCh; ++c)
+    halfBand_.addInto((pair * voiceSlotsPerPair_ + slot) * halfChannels_ + c, half[c], frames, dest[c], numFrames,
+                      nativePending_);
+}
+
 bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   prePairs_ = 0;
   const int perPair = unenclosedBus_ + 1 + rankEq_.groupBuses();
@@ -1940,7 +2035,7 @@ bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
     juce::FloatVectorOperations::clear(planes[2 * s], numFrames);
     juce::FloatVectorOperations::clear(planes[2 * s + 1], numFrames);
   }
-  voices_.renderBuses(pairBusOuts_.data(), pairs * perPair, 2, numFrames, -1, pairs);
+  renderVoiceBuses(pairBusOuts_.data(), pairs * perPair, 2, numFrames, -1, pairs, 2, 0, perPair);
   prePairs_ = pairs;
   prePerPair_ = perPair;
   return true;
@@ -2034,8 +2129,7 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
   const int groups = rankEq_.groupBuses();
   if (groups == 0 && (!enclosuresActive || busEnclosures_.empty() ||
                       numFrames > busScratch_.getNumSamples() || numCh > busScratch_.getNumChannels())) {
-    voices_.render(dest.getArrayOfWritePointers(), numCh, numFrames, -1,
-                   mixBusFilter);
+    renderVoicesInto(dest.getArrayOfWritePointers(), numCh, numFrames, -1, mixBusFilter, voiceSlotsPerPair_ - 1);
     return;
   }
 
@@ -2055,7 +2149,8 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
       busOuts_[static_cast<size_t>(numBuses + g)] = eq + g * eqPer;
       for (int ch = 0; ch < numCh; ++ch) juce::FloatVectorOperations::clear(eq[g * eqPer + ch], numFrames);
     }
-    voices_.renderBuses(busOuts_.data(), numBuses + groups, numCh, numFrames, mixBusFilter);
+    renderVoiceBuses(busOuts_.data(), numBuses + groups, numCh, numFrames, mixBusFilter, 0, halfChannels_,
+                     mixBusFilter < 0 ? 0 : mixBusFilter, numBuses + groups);
     // Each EQ group filtered, with this pair's filter memory, and added into
     // its enclosure bus before the shades act on it.
     for (int g = 0; g < groups; ++g) {
@@ -2079,13 +2174,12 @@ void MasterpieceProcessor::renderOneMixBus(juce::AudioBuffer<float>& dest,
   // A block bigger than the buses were made for: every voice at once, and the
   // EQ left out of this one block, as the shades are.
   if (groups > 0) {
-    voices_.render(dest.getArrayOfWritePointers(), numCh, numFrames, -1, mixBusFilter);
+    renderVoicesInto(dest.getArrayOfWritePointers(), numCh, numFrames, -1, mixBusFilter, voiceSlotsPerPair_ - 1);
     return;
   }
   for (int bus = 0; bus < numBuses; ++bus) {
     busScratch_.clear(0, numFrames);
-    voices_.render(busScratch_.getArrayOfWritePointers(), numCh, numFrames, bus,
-                   mixBusFilter);
+    renderVoicesInto(busScratch_.getArrayOfWritePointers(), numCh, numFrames, bus, mixBusFilter, bus);
 
 #if MP_ENABLE_DSP
     if (bus < static_cast<int>(busEnclosures_.size())) {
@@ -2126,8 +2220,19 @@ void MasterpieceProcessor::renderBuses(juce::AudioBuffer<float>& output) {
 
 void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int outCh, int numFrames) {
 
+  // The voices' frames for this block: the device's, or those that raised to
+  // twice the rate give this block's frames with what the last left over.
+  // The leftover for the next block is settled at every way out.
+  voiceFrames_ = nativeActive_ ? (numFrames - nativePending_ + 1) / 2 : numFrames;
+  struct NativeBlock {
+    MasterpieceProcessor& p;
+    int frames;
+    ~NativeBlock() {
+      if (p.nativeActive_) p.nativePending_ = 2 * p.voiceFrames_ - (frames - p.nativePending_);
+    }
+  } nativeBlock{*this, numFrames};
   // One block for the whole callback, whatever the bus count.
-  voices_.beginBlock(numFrames);
+  voices_.beginBlock(voiceFrames_);
   // EQ groups whose EQ was taken away go once their last pipe has stopped.
   if (rankEq_.groupBuses() > 0) rankEq_.beginBlock([this](int bus) { return voices_.voicesOnBus(bus); });
   const juce::int64 w0 = blockLog_.empty() ? 0 : juce::Time::getHighResolutionTicks();
@@ -6510,6 +6615,9 @@ void MasterpieceProcessor::armBake() {
     samples_.setBake(0.0, {}, {});
     return;
   }
+  // A file at half the device's rate keeps its rate, for the voices to
+  // render at it (#1591).
+  samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
   // Ranks and pipes in the order of their ids, so the same organ gives the
   // same owners and the same stamp on every load.
   std::vector<Id> rankIds;
@@ -7531,7 +7639,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     // release start as they were recorded.
     if (const float db = attackDb(); db != 0.0f && !once) {
       vs.attackBoost = juce::Decibels::decibelsToGain(db) - 1.0f;
-      vs.attackFrames = static_cast<int>(attackMs() * 0.001 * sampleRate_);
+      vs.attackFrames = static_cast<int>(attackMs() * 0.001 * voiceRate());
     }
     {
       const auto wIt = pipeWindIndex_.find(pipe.pipeId);
@@ -7597,7 +7705,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     // LoopCrossfadeLengthInSrcSampleMs is stated against the SOURCE
     // sample rate: the engine converts it with the file's rate.
     vs.loopCrossfadeMs = layer.loopCrossfadeMs;
-    vs.startOffset = eventOffset_;
+    vs.startOffset = voiceOffset(eventOffset_);
     // Two keys reaching this pipe, through a coupler and directly, sound it
     // once (#521). An action noise sounds for every key that moves.
     vs.joinSpeaking = !once;
@@ -11226,7 +11334,7 @@ void MasterpieceProcessor::triggerNoiseFor(Id switchId, bool engaged) {
       // A noise belongs to the console, not to a division, so it has no rank
       // routing of its own and stays on the first bus.
       vs.mixBus = 0;
-      vs.startOffset = eventOffset_;
+      vs.startOffset = voiceOffset(eventOffset_);
       voices_.startVoice(vs, noteId);
     }
   }
