@@ -1,6 +1,7 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "TouchPages.h"
 
 #include <algorithm>
 #include <chrono>
@@ -313,6 +314,16 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.clear();
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
+  // Every buffer above that only reserved memory or took zero pages from the
+  // system is written once here, so the audio thread's first use of it is no
+  // page fault.
+  touchReserved(heldSlots_);
+  touchReserved(heldPipeScratch_);
+  touchReserved(releasedQueue_);
+  touchReserved(jobList_);
+  for (auto& list : busLists_) touchReserved(list);
+  touchReserved(stealList_);
+  touchPages(windowBytes_.data(), windowBytes_.size());
   startStreamer();
 }
 
@@ -3149,7 +3160,10 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
-  for (auto& list : busLists_) list.reserve(voices_.size());
+  for (auto& list : busLists_) {
+    list.reserve(voices_.size());
+    touchReserved(list);
+  }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
@@ -3198,6 +3212,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   workers_.reserve(static_cast<size_t>(extra));
   // Every chunk a job can have, so the audio thread never allocates.
   chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
+  touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);

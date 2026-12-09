@@ -3,6 +3,7 @@
 #include "../mp_control/ConsoleProfile.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
+#include "../mp_sampler/TouchPages.h"
 #include "SystemMemory.h"
 #include "../mp_archive/OrganArchive.h"
 #include "../mp_archive/OrganInstaller.h"
@@ -45,6 +46,14 @@ namespace {
 // A switch's DefaultInputOutputSwitchAsgnCode for a function of the player's
 // own, for a console button with no combination behind it.
 constexpr int kAsgnSequencerNext = 900366, kAsgnSequencerPrevious = 900369, kAsgnGeneralCancel = 900581;
+
+// Writes every channel of a buffer once, so the audio thread's first use of it
+// is no page fault: setSize with a clear asks the system for zero pages, which
+// come into memory at the first write.
+void touchBuffer(juce::AudioBuffer<float>& buffer) {
+  for (int c = 0; c < buffer.getNumChannels(); ++c)
+    mp::touchPages(buffer.getWritePointer(c), static_cast<size_t>(buffer.getNumSamples()) * sizeof(float));
+}
 }  // namespace
 
 // The cores this program may run on. The machine's count is the usual
@@ -566,8 +575,10 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   pairScratch_.setSize(2, maxBlock_, false, true, false);
+  touchBuffer(pairScratch_);
   sizeSendTaps();
   recordScratch_.setSize(2, maxBlock_, false, true, false);
+  touchBuffer(recordScratch_);
 #if MP_ENABLE_DSP
   // One filter per enclosure and one LFO per tremulant, built here so the
   // audio thread never allocates. getTotalNumOutputChannels() is the widest
@@ -634,12 +645,15 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
   busScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()),
                       juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(busScratch_);
   busScratchAll_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * (unenclosedBus_ + 1),
                          juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(busScratchAll_);
   busOuts_.assign(static_cast<size_t>(unenclosedBus_ + 1 + RankEq::kMaxGroups), nullptr);
   voices_.setBusCount(unenclosedBus_ + 1 + RankEq::kMaxGroups);
   eqScratch_.setSize(juce::jmax(1, getTotalNumOutputChannels()) * RankEq::kMaxGroups,
                      juce::jmax(1, samplesPerBlock), false, true, false);
+  touchBuffer(eqScratch_);
   configureRankEq();
 
   tremulantLfos_.clear();
@@ -700,9 +714,13 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     {
       voices_.setBusCount(pairs * perPair);
       pairPlanes_.setSize(2 * pairs * perPair, juce::jmax(1, samplesPerBlock), false, true, false);
+      touchBuffer(pairPlanes_);
       pairBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
       pairOut_.resize(static_cast<size_t>(pairs));
-      for (auto& b : pairOut_) b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
+      for (auto& b : pairOut_) {
+        b.setSize(2, juce::jmax(1, samplesPerBlock), false, true, false);
+        touchBuffer(b);
+      }
     }
   }
 
@@ -755,6 +773,13 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   outgoing_.ensureSize(1024);
   lampOut_.ensureSize(512);
   sustainedKeys_.reserve(256);
+  mp::touchReserved(resolveScratch_);
+  mp::touchReserved(midiScratch_);
+  mp::touchReserved(midiOffsets_);
+  mp::touchReserved(expandScratch_);
+  mp::touchReserved(recordedPlayback_);
+  mp::touchReserved(panicNotes_);
+  mp::touchReserved(sustainedKeys_);
 }
 
 void MasterpieceProcessor::releaseResources() {
@@ -935,8 +960,10 @@ void MasterpieceProcessor::sizeSendTaps() {
   sendTap_.resize(busSends_.size());
   for (size_t i = 0; i < busSends_.size(); ++i)
     if (busSends_[i] != 0)
+    {
       sendTap_[i].setSize(2, maxBlock_, false, true, false);
-    else
+      touchBuffer(sendTap_[i]);
+    } else
       sendTap_[i].setSize(0, 0);
 }
 
