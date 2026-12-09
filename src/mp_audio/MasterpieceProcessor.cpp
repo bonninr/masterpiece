@@ -4460,7 +4460,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
   text << "rendersharing " << renderSharing_.load() << "\n";
-  text << "prefetchvoices " << prefetchVoices_.load() << "\n";
+  // "prefetchahead" since prefetch became the default: the older key wrote
+  // its 0 for every player, and reads only when a check turned it on.
+  text << "prefetchahead " << prefetchVoices_.load() << "\n";
   // #1483. A file from before has neither: unbound, the automatic count.
   text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
   text << "renderthreads " << renderThreadsChosen_.load() << "\n";
@@ -4835,7 +4837,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         const AudioLock lock(*this);
         startRenderThreads(getBlockSize());
       }
-    } else if (key == "rendersharing" || key == "prefetchvoices") {
+    } else if (key == "rendersharing" || key == "prefetchahead" ||
+               (key == "prefetchvoices" && val.getIntValue() > 0)) {
       const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
       auto& to = key == "rendersharing" ? renderSharing_ : prefetchVoices_;
       if (to.exchange(v) != v) {

@@ -1495,6 +1495,8 @@ public:
   void setRenderSharing(int sharing);
   // Software prefetch of the next voices' state and samples: 0 off, or how
   // many voices ahead, four cache lines of each. Saved; takes effect at once.
+  // Four ahead by default: 8-10% less mean render time on the test PC and the
+  // Linux box (2026-12-08).
   int prefetchVoices() const { return prefetchVoices_.load(); }
   void setPrefetchVoices(int ahead);
   // The last performance check's best setup and voices, for the
@@ -4261,7 +4263,7 @@ private:
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
   std::atomic<int> renderSharing_{0};
-  std::atomic<int> prefetchVoices_{0};
+  std::atomic<int> prefetchVoices_{4};
   juce::String lastPerformanceCheck_;  // message thread
   // setBindThreads(), setRenderThreadsChosen().
   std::atomic<bool> bindThreads_{false};
