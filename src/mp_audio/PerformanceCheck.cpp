@@ -59,6 +59,7 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::Fastest: return "Sound realism Fastest";
     case Option::Best: return "Best combination";
     case Option::Again: return "Your settings again";
+    case Option::Held: return "Held chord";
   }
   return "";
 }
@@ -105,18 +106,20 @@ int64_t PerformanceCheck::estimateLeftMs(const std::vector<int64_t>& finishedMs,
   return thisRun + std::max(0, runsAfter) * later;
 }
 
-void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available, int realism) {
+void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available, int realism, bool held) {
   if (running()) return;
   runs_.clear();
   cancelled_ = false;
   bestPlanned_ = false;
   againPlanned_ = false;
+  heldPlanned_ = !held;
   startKeys_ = 1;
   plan_.clear();
   plan_.push_back(Option::None);
   // A step chosen for the whole check: Fastest against it says nothing more.
   for (const Option o : available)
-    if (o != Option::None && o != Option::Best && !(o == Option::Fastest && realism > 0)) plan_.push_back(o);
+    if (o != Option::None && o != Option::Best && o != Option::Held && !(o == Option::Fastest && realism > 0))
+      plan_.push_back(o);
   player_ = rig_.save();
   if (realism > 0) player_.realism = std::clamp(realism, 1, 4);
   combined_ = player_;
@@ -130,7 +133,7 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   plan_.erase(plan_.begin());
   run_ = Run{};
   run_.option = o;
-  run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
+  run_.setup = o == Option::Best ? combined_ : o == Option::Again || o == Option::Held ? player_ : flipped(player_, o);
   keys_ = 0;
   fromOne_ = false;
   byStops_ = false;
@@ -200,7 +203,9 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     return running();
   }
   levelVoices_ = std::max(levelVoices_, rig_.voices());
-  if (struck_ && nowMs - strikeMs_ >= t_.strikeMs) {
+  if (run_.option == Option::Held) {
+    // Held: the chord stays down from one size to the next.
+  } else if (struck_ && nowMs - strikeMs_ >= t_.strikeMs) {
     rig_.hold(0);
     struck_ = false;
   } else if (!struck_) {
@@ -276,6 +281,10 @@ void PerformanceCheck::endRun(int64_t nowMs) {
     againPlanned_ = true;
     plan_.push_back(Option::Again);
   }
+  if (plan_.empty() && !heldPlanned_) {
+    heldPlanned_ = true;
+    plan_.push_back(Option::Held);
+  }
   if (plan_.empty()) {
     finish();
     return;
@@ -300,11 +309,22 @@ const PerformanceCheck::Run* PerformanceCheck::best() const {
   const Run* top = &runs_.front();
   for (const auto& r : runs_)
     if (r.option != Option::Again && r.option != Option::BypassEffects && r.option != Option::Fastest &&
-        r.voices > top->voices)
+        r.option != Option::Held && r.voices > top->voices)
       top = &r;
   // The player's own unless another did clearly better.
   if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
   return top;
+}
+
+const PerformanceCheck::Run* PerformanceCheck::heldRun() const {
+  for (const auto& r : runs_)
+    if (r.option == Option::Held) return &r;
+  return nullptr;
+}
+
+bool PerformanceCheck::strikesLimit() const {
+  const Run* held = heldRun();
+  return held != nullptr && !runs_.empty() && runs_.front().late && held->voices * 5 >= runs_.front().voices * 6;
 }
 
 }  // namespace mp
