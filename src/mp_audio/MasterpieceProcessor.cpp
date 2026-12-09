@@ -5961,14 +5961,22 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& [kind, id] : keyed) midiMap_.setShortcutsFor(kind, id, console.shortcutsFor(kind, id));
 }
 
+const std::vector<PlayerCombinations::Division>& MasterpieceProcessor::playedRows() const {
+  if (!playedRowsValid_) {
+    playedRows_ = PlayerCombinations::divisionsOf(model_, PlayerCombinations::collect(model_, nullptr));
+    playedRowsValid_ = true;
+  }
+  return playedRows_;
+}
+
 Id MasterpieceProcessor::divisionalByManual(MidiTargetKind kind, Id targetId) const {
   if (targetId <= 0) return 0;
   const bool piston = kind == MidiTargetKind::PlayerDivisional;
   if (!piston && kind != MidiTargetKind::PlayerDivisionalCancel) return 0;
   const Id division = piston ? playerDivisionalDivision(targetId) : targetId;
-  const int manual = divisionKeyboard(model_, division);
-  if (manual < 0) return 0;
-  return piston ? -(1 + manual * 100 + playerDivisionalPiston(targetId)) : -(1 + manual);
+  const int slot = PlayerCombinations::manualSlot(model_, playedRows(), division);
+  if (slot < 0) return 0;
+  return piston ? -(1 + slot * 100 + playerDivisionalPiston(targetId)) : -(1 + slot);
 }
 
 Id MasterpieceProcessor::divisionalFromManual(MidiTargetKind kind, Id byManual) const {
@@ -5976,12 +5984,10 @@ Id MasterpieceProcessor::divisionalFromManual(MidiTargetKind kind, Id byManual) 
   const bool piston = kind == MidiTargetKind::PlayerDivisional;
   if (!piston && kind != MidiTargetKind::PlayerDivisionalCancel) return 0;
   const Id code = -byManual - 1;
-  const int manual = piston ? static_cast<int>(code / 100) : static_cast<int>(code);
-  // The lowest-numbered division that manual plays, so the choice is the
-  // same at every load.
-  Id best = 0;
-  for (const auto& [id, d] : model_.divisions)
-    if (divisionKeyboard(model_, id) == manual && (best == 0 || id < best)) best = id;
+  const int slot = piston ? static_cast<int>(code / 100) : static_cast<int>(code);
+  // The division the Combinations window shows a row for on that manual, so
+  // the piston reaches the combinations that row stores (#1558).
+  const Id best = PlayerCombinations::divisionAtSlot(model_, playedRows(), slot);
   if (best == 0) return 0;
   return piston ? playerDivisionalTarget(best, static_cast<int>(code % 100)) : best;
 }
@@ -6091,6 +6097,7 @@ void MasterpieceProcessor::clearDefaultConsole() {
 
 bool MasterpieceProcessor::loadMidiMap() {
   midiMapRepaired_ = 0;
+  playedRowsValid_ = false;
   switchMidiOwner_ = switchMidiOwners(model_);
   // The last organ's stops and shoes go: their switch and control numbers
   // mean other things here. They lingered when this organ had no file.
