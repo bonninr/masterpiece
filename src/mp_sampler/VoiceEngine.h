@@ -415,6 +415,10 @@ struct Voice {
   // Which wind sway moves this pipe's pitch, as an index into the table
   // setSwayRatios() hands over; -1 for none.
   int swayIndex = -1;
+  // Pipe drift: this pipe's own slow wander in pitch while it sounds, up to
+  // driftCents either way, stepped once a block; off unless asked for.
+  RandomWalkState driftWalk;
+  double driftCents = 0.0;
   // Which rank's live level reaches this pipe, as an index into the table
   // setLiveGains() hands over; -1 for none (a noise). See LiveLevels.
   int rankIndex = -1;
@@ -563,6 +567,10 @@ struct VoiceStart {
   int busIndex = 0;  // enclosure
   int mixBus = 0;    // mixer output
   int swayIndex = -1;  // wind sway; see Voice::swayIndex
+  // Pipe drift's depth in cents (0: none) and the seed its wander starts
+  // from; see Voice::driftWalk.
+  double driftCents = 0.0;
+  uint64_t driftSeed = 0;
   int rankIndex = -1;  // live level; see Voice::rankIndex
   int levelIndex = -1;  // the layer's level; see Voice::levelIndex
   // The layer's pitch control; see Voice::pitchIndex.

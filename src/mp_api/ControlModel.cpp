@@ -426,6 +426,7 @@ int ControlModel::programValue(ProgramProp prop) {
     case ProgramProp::RoomWet: return juce::roundToInt(proc_.convolver().mix() * 100.0f);
     case ProgramProp::PipeDetune: return juce::roundToInt(proc_.pipeDetuneCents() * 10.0f);
     case ProgramProp::WindSway: return juce::roundToInt(proc_.windSwayCents() * 10.0f);
+    case ProgramProp::PipeDrift: return juce::roundToInt(proc_.pipeDriftCents() * 10.0f);
     case ProgramProp::SparseLoading: return proc_.sparseEvery();
     case ProgramProp::PedalCombinationsCoupled: return proc_.pedalCombinationsCoupled() ? 1 : 0;
     case ProgramProp::AttackDb: return juce::roundToInt(proc_.attackDb() * 10.0f);
@@ -937,6 +938,7 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
     case ProgramProp::RoomWet: proc_.convolver().setMix(static_cast<float>(value) / 100.0f); break;
     case ProgramProp::PipeDetune: proc_.setPipeDetuneCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::WindSway: proc_.setWindSwayCents(static_cast<float>(value) / 10.0f); break;
+    case ProgramProp::PipeDrift: proc_.setPipeDriftCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::SparseLoading: proc_.setSparseEvery(value); break;
     case ProgramProp::PedalCombinationsCoupled: proc_.setPedalCombinationsCoupled(value == 1); break;
     case ProgramProp::AttackDb: proc_.setAttack(static_cast<float>(value) / 10.0f, proc_.attackMs()); break;
