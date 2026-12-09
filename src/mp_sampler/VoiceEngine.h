@@ -14,6 +14,7 @@
 //   - Stealing is musical, never random: sounding releases go first, then the
 //     oldest quietest attack, and a note that just started is never stolen.
 #pragma once
+#include "../mp_core/Features.h"
 #include "../mp_core/OrganModel.h"
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
@@ -1086,6 +1087,18 @@ public:
   // How near the recorded pitch a voice's step is taken for it: 0.05 cent.
   static constexpr double kUnitySnap = 2.9e-5;
   bool codedWindows() const { return codedWindows_; }
+  // Whether a render thread that has finished its share of a block goes on
+  // to decode a few of the blocks the voices asked for ahead (#1593), so the
+  // voice finds its next block decoded. The audio thread never waits for it:
+  // a helper signals its job done first. Off: only the streamer thread
+  // decodes ahead. Switch "decode-ahead", read by prepare().
+  void setDecodeAhead(bool on) { decodeAhead_.store(on, std::memory_order_relaxed); }
+  bool decodeAhead() const { return decodeAhead_.load(std::memory_order_relaxed); }
+  // Crossings of a voice's window into the next block of its sample since
+  // prepare(): found decoded already (hits), and decoded by the voice in its
+  // own render (misses).
+  uint64_t decodeAheadHits() const;
+  uint64_t decodeAheadMisses() const;
   // Blocks of coded samples decoded since prepare(), on every render thread
   // and ahead of them on the streamer thread.
   uint64_t blocksDecoded() const;
@@ -1546,6 +1559,11 @@ private:
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
+  std::atomic<bool> decodeAhead_{true};
+  // A helper's decoding of the requests waiting, after it has signalled its
+  // job done. At most kHelperDecodes blocks, so it is back for the next job.
+  void decodeAheadHere(int thread);
+  static constexpr size_t kHelperDecodes = 2;
   // Zero pages: a window takes memory once a voice decodes into it, and
   // free slots are taken from the lowest, so the windows held are about the
   // most voices that sounded at once.

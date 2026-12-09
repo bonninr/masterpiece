@@ -713,6 +713,10 @@ public:
                       pass + 1, seconds, cache.bytes() >> 20, static_cast<unsigned long long>(cache.hits()),
                       static_cast<unsigned long long>(cache.fills()), static_cast<unsigned long long>(cache.refaults()),
                       static_cast<unsigned long long>(r.proc.voiceEngine().blocksDecoded()));
+        if (coded)
+          std::printf("    decode ahead: %llu block crossings found decoded, %llu decoded by the voice\n",
+                      static_cast<unsigned long long>(r.proc.voiceEngine().decodeAheadHits()),
+                      static_cast<unsigned long long>(r.proc.voiceEngine().decodeAheadMisses()));
       }
       std::printf("    cpu: %.3f s in the fastest pass, every thread; %lld stream underruns\n", res.cpuSeconds,
                   static_cast<long long>(r.proc.streamUnderruns()));

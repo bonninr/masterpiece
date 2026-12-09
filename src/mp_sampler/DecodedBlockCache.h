@@ -81,9 +81,14 @@ public:
   // thread decodes it before the voice gets there, so the audio thread finds
   // it ready. Asked under the short lock; a full queue drops the request.
   void want(const SplitRiceStream& s, int64_t block);
-  bool wanted() const { return wantHead_.load(std::memory_order_acquire) != wantTail_; }
+  bool wanted() const {
+    return wantHead_.load(std::memory_order_acquire) != wantTail_.load(std::memory_order_acquire);
+  }
   // Off the audio thread: decodes what was asked; how many.
   size_t decodeAhead(DecodeScratch& sc);
+  // The same for at most `most` requests, for a render thread that has
+  // finished its share of the block: any thread may take requests.
+  size_t decodeSome(DecodeScratch& sc, size_t most);
   // Called when a request lands in an empty queue: wakes the decoding thread.
   void (*onWant)(void*) = nullptr;
   void* onWantArg = nullptr;
@@ -130,8 +135,10 @@ private:
   // A full organ's chord asks for every release of every pipe it strikes.
   static constexpr size_t kWants = 4096;
   Want wants_[kWants];
+  // Takes the oldest request, under the lock; false when there is none.
+  bool take(Want& out);
   std::atomic<size_t> wantHead_{0};  // written under the lock
-  size_t wantTail_ = 0;              // the decoding thread's
+  std::atomic<size_t> wantTail_{0};  // moved under the lock, by whichever thread decodes
   uint64_t lastFills_ = 0, lastRefaults_ = 0;
 };
 

@@ -17,7 +17,7 @@ constexpr size_t kGhosts = 1u << 15;
 void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   count_.store(0, std::memory_order_release);
   generation_.fetch_add(1, std::memory_order_acq_rel);
-  wantTail_ = wantHead_.load(std::memory_order_acquire);
+  wantTail_.store(wantHead_.load(std::memory_order_acquire), std::memory_order_release);
   chunks_.reset();
   chunks_made_ = 0;
   table_.clear();
@@ -117,29 +117,39 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
     const Lock lock(lock_);
     if (table_[find(s.serial, block)] >= 0) return;  // here, or being decoded
     const size_t head = wantHead_.load(std::memory_order_relaxed);
-    // The decoding thread reads the tail without the lock: a stale tail
-    // only makes the queue look fuller.
-    if (head - wantTail_ >= kWants) return;
+    const size_t tail = wantTail_.load(std::memory_order_relaxed);
+    if (head - tail >= kWants) return;
     const Want& last = wants_[(head - 1) & (kWants - 1)];
-    if (head != wantTail_ && last.serial == s.serial && last.block == block) return;
+    if (head != tail && last.serial == s.serial && last.block == block) return;
     wants_[head & (kWants - 1)] = {&s, s.serial, block};
-    wake = head == wantTail_;
+    wake = head == tail;
     wantHead_.store(head + 1, std::memory_order_release);
   }
   if (wake && onWant != nullptr) onWant(onWantArg);
 }
 
-size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
+bool DecodedBlockCache::take(Want& out) {
+  const Lock lock(lock_);
+  const size_t tail = wantTail_.load(std::memory_order_relaxed);
+  if (tail == wantHead_.load(std::memory_order_relaxed)) return false;
+  out = wants_[tail & (kWants - 1)];
+  wantTail_.store(tail + 1, std::memory_order_release);
+  return true;
+}
+
+size_t DecodedBlockCache::decodeSome(DecodeScratch& sc, size_t most) {
   size_t done = 0;
-  const size_t head = wantHead_.load(std::memory_order_acquire);
-  while (wantTail_ != head) {
-    const Want w = wants_[wantTail_ & (kWants - 1)];
-    ++wantTail_;
+  Want w;
+  while (done < most && take(w)) {
     if (w.stream == nullptr || w.stream->serial != w.serial) continue;
     release(acquire(*w.stream, w.block, sc));
     ++done;
   }
   return done;
+}
+
+size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
+  return decodeSome(sc, kWants);
 }
 
 CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {
