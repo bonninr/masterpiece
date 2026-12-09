@@ -145,14 +145,14 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   sway_.onValueChange = [this] { proc_.setWindSwayCents(static_cast<float>(sway_.getValue())); };
   drift_.onValueChange = [this] { proc_.setPipeDriftCents(static_cast<float>(drift_.getValue())); };
   addAndMakeVisible(windLabel_);
-  windLabel_.setText(TRANS("Wind"), juce::dontSendNotification);
+  windLabel_.setText(TRANS("Sound realism"), juce::dontSendNotification);
   addAndMakeVisible(wind_);
-  wind_.addItem(TRANS("Level"), 1);
-  wind_.addItem(TRANS("Level and pitch"), 2);
-  wind_.addItem(TRANS("Level, pitch and harmonics"), 3);
-  wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises: their level; "
-                         "also their pitch, a little flat; also their harmonics, darker and brighter. Each "
-                         "step takes more processor under a full organ."));
+  wind_.addItem(TRANS("Fastest"), 1);
+  wind_.addItem(TRANS("Balanced"), 2);
+  wind_.addItem(TRANS("Most realistic"), 3);
+  wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises. Fastest: their "
+                         "level. Balanced: also their pitch, a little flat. Most realistic: also their "
+                         "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
   wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
 
   addAndMakeVisible(note_);
