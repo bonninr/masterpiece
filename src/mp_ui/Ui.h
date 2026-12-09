@@ -662,6 +662,10 @@ private:
   std::vector<std::unique_ptr<PanelView>> panels_;
   std::vector<std::unique_ptr<PanelWindow>> panelWindows_;
   std::vector<int> panelTabs_;
+  // The organ's pages that have a tab, in tab order: the player can take a
+  // page off the strip (#1293).
+  std::vector<int> pageTabPages_;
+  void hidePageTab(int page);
 #if MP_HAS_SCORE
   // The score panel: made when it is first opened from the View menu, then
   // kept for the session, a tab after the panels' or a window of its own.

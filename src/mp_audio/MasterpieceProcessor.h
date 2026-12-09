@@ -2405,6 +2405,18 @@ public:
     kept = name.toStdString();
     writeGlobalFile();
   }
+  // The organ's pages the player took off the tab strip, by name (#1293):
+  // the View menu still lists them, and choosing one puts its tab back.
+  bool tabHidden(const juce::String& name) const {
+    const auto it = hiddenTabs_.find(loadedOdf_.getFullPathName().toStdString());
+    return it != hiddenTabs_.end() && it->second.count(name.toStdString()) != 0;
+  }
+  void setTabHidden(const juce::String& name, bool hidden) {
+    if (loadedOdf_.getFullPathName().isEmpty()) return;
+    auto& set = hiddenTabs_[loadedOdf_.getFullPathName().toStdString()];
+    const bool changed = hidden ? set.insert(name.toStdString()).second : set.erase(name.toStdString()) != 0;
+    if (changed) writeGlobalFile();
+  }
 
   // The organ's voicing EQ (Organ settings, Voicing EQ): off unless the
   // player turns it on for this organ. Applied at once; saved with the organ.
@@ -3948,6 +3960,7 @@ private:
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
   mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)
+  std::map<std::string, std::set<std::string>> hiddenTabs_;  // organ path -> hidden pages (#1293)
   juce::File cacheDir_; // empty: the default place
   juce::File organsDir_; // empty: the default place
   bool organsFolderConfirmed_ = false;
