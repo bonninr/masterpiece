@@ -4393,7 +4393,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
   for (const auto& line : eqPresets_.toLines()) text << juce::String::fromUTF8(line.c_str()) << "\n";
-  if (polyphony_ > 0) text << "polyphony " << polyphony_ << "\n";
+  if (polyphonyLimit() > 0) text << "polyphony " << polyphonyLimit() << "\n";
   if (autoVoicesOn_.load()) text << "autovoicelimit 1\n";
   if (runningOrgan_.getFullPathName().isNotEmpty())
     text << "running " << runningOrgan_.getFullPathName() << "\n";
@@ -5386,6 +5386,12 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
   // Not below what one key of a large organ sounds.
   voices = voices <= 0 ? 0 : std::clamp(voices, 64, maxPolyphonySetting());
   if (voices == defaultPolyphony()) voices = 0;
+  // Chosen while the check runs: the pool comes back to it when it ends.
+  if (polyphonyLifted_) {
+    liftedFrom_ = voices;
+    writeGlobalFile();
+    return;
+  }
   if (polyphony_ == voices) return;
   polyphony_ = voices;
   // A smaller pool applies at once, as a limit on the one there is. A larger
@@ -5401,6 +5407,24 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
     playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
   }
   writeGlobalFile();
+}
+
+void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
+  if (lifted == polyphonyLifted_) return;
+  polyphonyLifted_ = lifted;
+  if (lifted) {
+    liftedFrom_ = polyphony_;
+    polyphony_ = maxPolyphonySetting();
+  } else {
+    polyphony_ = liftedFrom_;
+  }
+  // Larger: built now, as far as the memory free allows (voicesThatFit).
+  // Smaller: built again, so the memory the check took is given back.
+  const AudioLock lock(*this);
+  if (sampleRate_ > 0.0 && (lifted ? voicePool() > voices_.poolSize() : voices_.poolSize() > voicePool()))
+    buildVoicePool(getBlockSize());
+  voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
+  playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
 }
 
 int64_t MasterpieceProcessor::voicePoolBytes(int voices, double ringSeconds) const {

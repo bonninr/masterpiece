@@ -28,7 +28,9 @@ public:
   void drawStops(int n) override;
   int64_t lateBlocks() const override { return proc_.lateBlocksTotal(); }
   int voices() const override { return proc_.soundingVoices(); }
-  int voiceLimit() const override { return proc_.voicePool(); }
+  // The pool the check runs with: lifted past the player's limit
+  // (fullOrgan), as far as the memory free allows.
+  int voiceLimit() const override { return std::min(proc_.voicePool(), proc_.voiceEngine().poolSize()); }
   void restore() override;
   double speed() override { return processorSpeed(); }
   std::string heat() override;
@@ -66,6 +68,11 @@ private:
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
 // Sets the best setup as the player's settings, saved.
 void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s);
+// The voices the best run sounded, as the player's polyphony limit, saved:
+// the limit the computer reached when a late block ended it, and never
+// lower than the limit already set when the chord ran out of keys first.
+// The limit set, or 0 when it stays as it was.
+int applyPerfVoices(MasterpieceProcessor& p, const PerformanceCheck::Run& best);
 
 class PerformanceCheckPanel : public juce::Component, private juce::Timer {
 public:
@@ -169,6 +176,7 @@ private:
   bool macHot_ = false;
   int64_t lastHeatMs_ = 0;
   PerfSetup previous_;
+  int previousPolyphony_ = 0;
   juce::String previousType_;
   juce::AudioDeviceManager::AudioDeviceSetup previousAudio_;
   bool changed_ = false;
