@@ -199,6 +199,9 @@ public:
         for (const auto& [id, sw] : m.switches)
           if (r.proc.switchEngaged(id))
             std::printf("  %s: ON %lld %s\n", when, static_cast<long long>(id), sw.name.c_str());
+        for (const auto& [id, st] : m.stops)
+          if (r.proc.stopEngaged(id))
+            std::printf("  %s: STOP %lld %s\n", when, static_cast<long long>(id), st.name.c_str());
         return;
       }
       for (const auto& part : juce::StringArray::fromTokens(ids, ",", "")) {

@@ -731,6 +731,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto fresh = [&] {
       const int id = kGateBase + ++gates;
       emitSwitch(id, "logic " + key, false);
+      Emitter::yn(switchRows[id], "MasterpieceComputed", true);
       return id;
     };
     // Built from wires the event network plays exactly: a wire fires while
@@ -1463,6 +1464,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         const bool on = src != switchRows.end() &&
                         std::string(src->second.child("DefaultToEngaged").text().get()) == "Y";
         emitSwitch(id, "__mirror of " + std::to_string(switchId), on);
+        Emitter::yn(switchRows[id], "MasterpieceComputed", true);
         // A piston's second drawing springs back as the piston does: latched,
         // Begard's "Appel d'anches" on a jamb stayed in after one press and
         // held the console's piston in with it, so it recalled no more.

@@ -1273,6 +1273,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     sw.defaultEngaged = fieldBool(row, "DefaultToEngaged", "e", false);
     sw.asgnCode = fieldInt(row, "DefaultInputOutputSwitchAsgnCode", "c", 0);
     sw.rememberState = fieldBool(row, "RememberStateFromLastLoad", "f", false);
+    sw.computed = fieldBool(row, "MasterpieceComputed", nullptr, false);
     sw.clickable = fieldBool(row, "Clickable", "i", !isCompact(row));
     sw.accessibleForInput = fieldBool(row, "AccessibleForInput", "g", true);
     // [verified against the Nancy ODF] the console binding.
