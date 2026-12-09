@@ -118,6 +118,7 @@ public:
         // The keyboard step: the channel box sets the default as it changes.
         proc.setDefaultConsoleChannel(role, 3);
         next->onClick();
+        next->onClick();  // sound realism
         next->onClick();  // Finish
       }
       window.clearContentComponent();
