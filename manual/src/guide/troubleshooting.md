@@ -187,7 +187,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 
 ## Memory is full
 
-Masterpiece stops a load at the memory limit (default: 80% of the computer's memory, at least 512 MB; the voice pool counts against it), and before the system runs short of free memory, keeping the larger of 256 MB and a twentieth of the memory free. Two dialogs follow.
+Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 200 MB free. Two dialogs follow.
 
 - **Not enough memory for this organ**: nothing loaded. The console shows silent so that Organ settings can be opened from the **Organ** menu.
 - **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit**; for low memory it starts with closing other programs.

@@ -279,7 +279,7 @@ public:
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     MP_CHECK(free > 0, "the system says how much memory is free (" + std::to_string(free) + ")");
 #endif
-    MP_CHECK(mp::memoryReserveBytes() >= int64_t{256} * 1024 * 1024, "at least 256 MB is kept free");
+    MP_CHECK(mp::memoryReserveBytes() >= mp::kSystemReserveBytes, "at least 200 MB is kept free");
   }
 };
 

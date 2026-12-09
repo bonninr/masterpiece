@@ -448,7 +448,7 @@ countries: pl
 "The most pipes that sound at once, applied as soon as it is chosen. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory the voices take, more with release streaming on; a lower number keeps a small computer from falling behind on full organ." = "Największa liczba piszczałek brzmiących jednocześnie, stosowana od razu po wyborze. Po jej przekroczeniu nowa piszczałka zajmuje miejsce wybrzmiewającej, a gdy takiej nie ma, najcichszej. Każdy wybór pokazuje pamięć zajmowaną przez głosy, więcej przy włączonym strumieniowaniu wybrzmień; niższa liczba sprawia, że słabszy komputer nadąża przy pełnych organach."
 "Voice pool: %1 voices, %2 MB" = "Pula głosów: %1 głosów, %2 MB"
 "These settings take effect when the organ is loaded; this loads it again now" = "Te ustawienia działają po wczytaniu organów; ten przycisk wczytuje je teraz ponownie"
-"Default: 80% (%1)" = "Domyślnie: 80% (%1)"
+"Default: 95% (%1)" = "Domyślnie: 95% (%1)"
 "%1% of memory (%2)" = "%1% pamięci (%2)"
 "Faster audio engine" = "Szybszy silnik audio"
 "Faster audio engine: using %1" = "Szybszy silnik audio: używa %1"

@@ -66,7 +66,7 @@ A host project reopens the organ that its instance played; see [What the plugin 
 
 The plugin reads the settings that the standalone program saved: the global defaults in `settings.mpglobal` and each organ's file in `organs/`. See [Files and folders](files.md). Open each organ once in the standalone program, choose its memory settings in **Organ settings > Loading** (see [Memory, loading and streaming](memory.md)), save them with **Save for this organ**, and the plugin loads the organ with them.
 
-The plugin has no first-load settings step. The standalone program opens **Organ settings** before the first load of an organ; the plugin starts the load at once with the global defaults. An organ that has no settings file loads with 24-bit samples held resident, the format that needs the most memory, under a memory limit of 80% of the computer's memory.
+The plugin has no first-load settings step. The standalone program opens **Organ settings** before the first load of an organ; the plugin starts the load at once with the global defaults. An organ that has no settings file loads with 24-bit samples held resident, the format that needs the most memory, under a memory limit of 95% of the computer's memory.
 
 ## What the plugin saves in the host's project
 

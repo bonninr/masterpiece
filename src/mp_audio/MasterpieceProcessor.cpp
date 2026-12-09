@@ -5358,7 +5358,10 @@ void MasterpieceProcessor::clearRunningOrgan() {
 }
 
 int MasterpieceProcessor::defaultMemoryLimitMB() {
-  int64_t mb = std::max(512, juce::SystemStats::getMemorySizeInMegabytes() * 8 / 10);
+  // 95% of the memory fitted: what else runs is in the free figure the load
+  // watches as it goes, and that watch, with 200 MB kept free, is what
+  // stops a load short of the system's need. 80% kept 3.2 GB of 16 GB idle.
+  int64_t mb = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 95 / 100;
   // Where the system ends a program at a ceiling of its own (iOS), the limit
   // stays under it, with the reserve kept free.
   if (const int64_t ceiling = processMemoryCeilingBytes(); ceiling > 0)
@@ -5399,9 +5402,8 @@ int64_t MasterpieceProcessor::voicePoolBytes(int voices, double ringSeconds) con
   const double ring = ringSeconds > 0.0 ? ringSeconds
                       : releaseBufferSeconds_ > 0.0 ? releaseBufferSeconds_
                                                     : voices_.streamSeconds();
-  return static_cast<int64_t>(std::max(0, voices)) *
-         VoiceEngine::bytesPerVoice(sampleRate_ > 0.0 ? sampleRate_ : 48000.0, ring, loadCanStream(),
-                                    samples_.codeSamples() || samples_.codedCount() > 0);
+  return VoiceEngine::poolBytes(voices, sampleRate_ > 0.0 ? sampleRate_ : 48000.0, ring, loadCanStream(),
+                                samples_.codeSamples() || samples_.codedCount() > 0);
 }
 
 bool MasterpieceProcessor::loadCanStream() const {
@@ -5420,9 +5422,20 @@ int MasterpieceProcessor::voicesThatFit(int voices, bool rings, bool codedWindow
   // The pool is made under the memory limit too, beside the samples: the
   // load stopped at that limit with the pool counted in.
   room = std::min(room, memoryLimitBytes() - samples_.residentBytes());
-  const int64_t perVoice = VoiceEngine::bytesPerVoice(sampleRate_ > 0.0 ? sampleRate_ : 48000.0,
-                                                      voices_.streamSeconds(), rings, codedWindows);
-  const int64_t fit = perVoice > 0 && room > 0 ? room / perVoice : 0;
+  const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+  // The pool as it is held: the windows of the voices that sound at once.
+  if (VoiceEngine::poolBytes(voices, rate, voices_.streamSeconds(), rings, codedWindows) <= room)
+    return voices;
+  int64_t fit = 0;
+  for (int lo = 0, hi = voices; lo <= hi;) {
+    const int mid = lo + (hi - lo) / 2;
+    if (VoiceEngine::poolBytes(mid, rate, voices_.streamSeconds(), rings, codedWindows) <= room) {
+      fit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
   if (fit >= voices) return voices;
   // Never below what one key of a large organ sounds: a pool that small is a
   // few megabytes.

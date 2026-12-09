@@ -1702,7 +1702,7 @@ public:
   }
 
   // The most memory an organ's samples may take, in megabytes. 0 means the
-  // default, 80% of this machine's memory. A load that would pass it stops
+  // default, 95% of this machine's memory. A load that would pass it stops
   // cleanly and says so, rather than running the machine out of memory.
   int memoryLimitSettingMB() const { return memoryLimitMB_; }
   void setMemoryLimitMB(int mb);

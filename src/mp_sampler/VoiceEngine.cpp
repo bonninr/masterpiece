@@ -10,7 +10,50 @@
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
+
 #endif
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#endif
+
+namespace mp {
+
+bool ZeroPages::assign(size_t bytes) {
+  clear();
+  if (bytes == 0) return true;
+#if defined(_WIN32)
+  void* p = VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (p == nullptr) return false;
+#else
+  void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) return false;
+#endif
+  data_ = static_cast<unsigned char*>(p);
+  size_ = bytes;
+  return true;
+}
+
+void ZeroPages::clear() {
+  if (data_ == nullptr) return;
+#if defined(_WIN32)
+  VirtualFree(data_, 0, MEM_RELEASE);
+#else
+  munmap(data_, size_);
+#endif
+  data_ = nullptr;
+  size_ = 0;
+}
+
+}  // namespace mp
 
 namespace mp {
 namespace {
@@ -231,8 +274,8 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
     e->streamCv_.notify_one();
   };
   if (codedWindows_) {
-    windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
-    windows_.assign(voices_.size() * 2, DecodedWindow{});
+    windowBytes_.assign(voices_.size() * 2 * kWindowBytes);
+    windows_.assign(windowBytes_.data() != nullptr ? voices_.size() * 2 : 0, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
       windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
     const size_t fixed = fixedBlockCacheBytes();
@@ -421,6 +464,15 @@ int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool
   return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t)) +
          (rings ? ringFrames * 2 * static_cast<int64_t>(sizeof(float)) : 0) +
          (codedWindows ? static_cast<int64_t>(2 * (kWindowBytes + sizeof(DecodedWindow))) : 0);
+}
+
+int64_t VoiceEngine::poolBytes(int voices, double sampleRate, double streamSeconds, bool rings,
+                              bool codedWindows) {
+  const int64_t n = std::max(0, voices);
+  const int64_t windowed = codedWindows ? std::min<int64_t>(n, kWindowedVoicesCounted) : 0;
+  return n * bytesPerVoice(sampleRate, streamSeconds, rings, false) +
+         windowed * (bytesPerVoice(sampleRate, streamSeconds, false, true) -
+                     bytesPerVoice(sampleRate, streamSeconds, false, false));
 }
 
 void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,

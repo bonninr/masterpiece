@@ -67,7 +67,7 @@ Notes:
 - The Windows program links the Visual C++ runtime statically. No redistributable package needs installing.
 - The `.deb` packages were tested in CI by installing them in Debian 12 and Ubuntu 24.04 containers, for all three architectures.
 - Android builds exist for 64-bit processors only. The build file gives the reason: a 32-bit device cannot hold a sample set worth playing.
-- Memory is set by the sample sets. The default limit for the samples of one organ is 80% of the computer's memory, with a floor of 512 MB; it is set on **Settings > Performance...**. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md).
+- Memory is set by the sample sets. The default limit for the samples of one organ is 95% of the computer's memory; it is set on **Settings > Performance...**. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md).
 
 ### Processor features and the vector engine
 
