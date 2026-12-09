@@ -8184,12 +8184,8 @@ void MasterpieceProcessor::pressGeneral(int n) {
     afterPistonStore();
     return;
   }
-  // Never captured: nothing to recall, but it is chosen, for Set to fill,
-  // and lit, so the press shows (#1532).
-  if (!player_.generalSet(n)) {
-    player_.lightGeneral(n);
-    return;
-  }
+  // Never captured, it cancels the organ, is chosen for Set to fill and lit,
+  // so the press shows (#1532, #1536).
   playerScratch_.clear();
   player_.recallGeneral(n, playerScratch_);
   applyPlayerChanges();
@@ -8336,20 +8332,14 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
     afterPistonStore();
     return;
   }
-  const bool own = player_.divisionalSet(divisionId, n);
-  const bool coupled = pedal != 0 && player_.divisionalSet(pedal, n);
-  if (!own && !coupled) {
-    // Nothing to recall: lit, so the press shows (#1532).
-    player_.lightDivisional(divisionId, n);
-    if (pedal != 0) player_.lightDivisional(pedal, n);
-    return;
-  }
+  // One never captured cancels its division, and lights, so the press shows
+  // (#1532, #1536).
   playerScratch_.clear();
-  if (own) player_.recallDivisional(divisionId, n, playerScratch_);
-  if (coupled) player_.recallDivisional(pedal, n, playerScratch_);
+  player_.recallDivisional(divisionId, n, playerScratch_);
+  if (pedal != 0) player_.recallDivisional(pedal, n, playerScratch_);
   applyPlayerChanges();
-  if (own) player_.lightDivisional(divisionId, n);
-  if (coupled) player_.lightDivisional(pedal, n);
+  player_.lightDivisional(divisionId, n);
+  if (pedal != 0) player_.lightDivisional(pedal, n);
 }
 
 void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
