@@ -390,7 +390,6 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
   if (tiltMode_ == TiltMode::Off) return;
   const int channels = std::min(numChannels, 2);
   const float a = windTiltCoef_;
-  const float ia = 1.0f / a;
   for (int g = 0; g < kTiltGroups; ++g) {
     // The threads' planes added in thread order into the first that holds
     // any, so the sum is the same whichever thread rendered which voice.
@@ -427,14 +426,17 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
       const float* ds = tiltPlane(first, g, 1, c);
       float* y = dest[c];
       float lpC = tiltState_[static_cast<size_t>(g * 4 + c)];
-      float lpD = tiltState_[static_cast<size_t>(g * 4 + 2 + c)];
+      // The slope stream starts each block from silence, as the slopes are new.
+      float lpD = 0.0f;
       for (int i = 0; i < numFrames; ++i) {
         lpC += a * (cs[i] - lpC);
         lpD += a * (ds[i] - lpD);
-        y[i] += cs[i] - lpC - lpD * ia;
+        y[i] += (cs[i] - lpC) + static_cast<float>(i + 1) * (ds[i] - lpD);
       }
+      // The next block's ramps start where these ended: what the start stream
+      // holds moves on by the block's length of slope.
+      lpC += static_cast<float>(numFrames) * lpD;
       tiltState_[static_cast<size_t>(g * 4 + c)] = std::fabs(lpC) < 1.0e-20f ? 0.0f : lpC;
-      tiltState_[static_cast<size_t>(g * 4 + 2 + c)] = std::fabs(lpD) < 1.0e-20f ? 0.0f : lpD;
     }
   }
   tiltMode_ = TiltMode::Off;
@@ -1806,18 +1808,19 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     renderVoiceRaw(v, index, planes, channels, n, scratch);
     // The wind's tilt (#1322): the part above the low-pass, more or less of
     // it, ramped across the block from where it stood.
-    // In a shared group (setChestTilt) the pipe adds its sound times its ramp
-    // to the group's planes, and the group is filtered once after the render.
+    // In a shared group (setChestTilt) the pipe adds its sound times the ramp's
+    // start and times its slope to the group's planes, and the group is
+    // filtered once after the render. A pipe that started late in the block
+    // ramps from there: its start is moved back by the frames before it.
     if (tiltGroup >= 0) {
       const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+      const float start = v.windTiltWas - step * static_cast<float>(frameOffset);
       for (int c = 0; c < std::min(channels, 2); ++c) {
         const float* x = planes[c];
         float* cs = tiltPlane(thread, tiltGroup, 0, c) + frameOffset + done;
         float* ds = tiltPlane(thread, tiltGroup, 1, c) + frameOffset + done;
-        float t = v.windTiltWas + step * static_cast<float>(done);
         for (int i = 0; i < n; ++i) {
-          t += step;
-          cs[i] += t * x[i];
+          cs[i] += start * x[i];
           ds[i] += step * x[i];
         }
       }

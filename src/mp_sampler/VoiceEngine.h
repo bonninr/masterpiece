@@ -1182,11 +1182,12 @@ public:
   void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
   float windBrightness_ = 0.0f;
   // One tilt filter for every pipe sounding into a bus (#1569), in place of one
-  // for each pipe. The tilt is a fixed one-pole low-pass and a gain each pipe
-  // ramps across the block, so the pipes' sounds, each scaled by its own ramp,
-  // are summed first and filtered once. A second stream, each pipe's ramp
-  // slope times its sound, corrects the filter's lag behind the ramp. Off, or
-  // for a voice with a shelf or a meter, every pipe filters for itself.
+  // for each pipe. The tilt is a fixed one-pole low-pass and a gain
+  // t(n) = a + b * n that each pipe ramps across the block, so the pipes'
+  // sounds are summed with their a (stream A) and their b (stream B) and each
+  // stream is filtered once: the tilt is HP(A)(n) + n * HP(B)(n), exact inside
+  // the block. Off, or for a voice with a shelf or a meter, every pipe filters
+  // for itself.
   void setChestTilt(bool on) { chestTilt_ = on; }
   bool chestTilt() const { return chestTilt_; }
   bool chestTilt_ = true;
@@ -1556,7 +1557,7 @@ private:
   void makeShelfScratch(size_t threads);
   // The shared tilt filters (setChestTilt). Each render thread sums its
   // voices into planes of its own, per group and channel: stream 0 the sound
-  // times the pipe's ramp, stream 1 the sound times the ramp's slope. After
+  // times the pipe's ramp start, stream 1 the sound times the ramp's slope. After
   // the threads are done the audio thread adds the threads' planes in order,
   // filters each group once with state the engine keeps, and adds the result
   // to the bus. A group is a destination bus; there is room for kTiltGroups.
