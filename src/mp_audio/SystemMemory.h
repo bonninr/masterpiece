@@ -29,4 +29,9 @@ int64_t memoryReserveBytes();
 // one that runs short (#1277).
 std::string memoryFigures();
 
+// Page faults this process has taken so far, soft and hard, for timing
+// blocks: a late block with faults in it waited on memory. -1 when the system
+// gives no count.
+int64_t processPageFaults();
+
 }  // namespace mp

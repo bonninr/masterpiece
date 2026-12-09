@@ -201,10 +201,33 @@ MP_AVX2 inline bool frames8(const float* p, int channels, __m256& l, __m256& r) 
       _mm256_castps_pd(_mm256_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1))), 0xD8));
   return true;
 }
-MP_AVX2 inline bool frames8(const Pcm24*, int, __m256&, __m256&) { return false; }
+// Eight 24-bit counts from twenty-four bytes, sign-extended: two 16-byte
+// loads twelve bytes apart, each count's three bytes moved to the top of its
+// lane and shifted down with the sign. The second load reads four bytes past
+// the twenty-four; kRunMargin leaves at least two frames there.
+MP_AVX2 inline __m256 widen24x8(const Pcm24* p) {
+  const __m256i v = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + 4)),
+                                     _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+  const __m256i pick = _mm256_setr_epi8(-1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11,
+                                        -1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11);
+  return _mm256_cvtepi32_ps(_mm256_srai_epi32(_mm256_shuffle_epi8(v, pick), 8));
+}
+MP_AVX2 inline bool frames8(const Pcm24* p, int channels, __m256& l, __m256& r) {
+  if (channels == 1) {
+    l = r = widen24x8(p);
+    return true;
+  }
+  const __m256 a = widen24x8(p), b = widen24x8(p + 8);
+  l = _mm256_castpd_ps(_mm256_permute4x64_pd(
+      _mm256_castps_pd(_mm256_shuffle_ps(a, b, _MM_SHUFFLE(2, 0, 2, 0))), 0xD8));
+  r = _mm256_castpd_ps(_mm256_permute4x64_pd(
+      _mm256_castps_pd(_mm256_shuffle_ps(a, b, _MM_SHUFFLE(3, 1, 3, 1))), 0xD8));
+  return true;
+}
 MP_AVX2 inline bool frames8(const Pcm20*, int, __m256&, __m256&) { return false; }
 template <typename T>
-constexpr bool kHasFrames8 = std::is_same_v<T, int16_t> || std::is_same_v<T, float>;
+constexpr bool kHasFrames8 =
+    std::is_same_v<T, int16_t> || std::is_same_v<T, float> || std::is_same_v<T, Pcm24>;
 
 // A run at exactly the recorded pitch from a whole frame: every fraction is
 // zero and the interpolation of four taps at zero is the second of them, so

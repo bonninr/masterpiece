@@ -7,6 +7,7 @@
 // Each prints what it found, so a run on a set is a record of it.
 #ifdef MP_TEST_HAS_AUDIO
 
+#include "mp_ui/PerformanceCheckWindow.h"
 #include "MpTest.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
@@ -23,6 +24,13 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+
+#include "../src/mp_audio/DataFolder.h"
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <map>
+#include <set>
 
 namespace {
 
@@ -43,9 +51,13 @@ std::unordered_set<mp::Id> registrationStops(const mp::MasterpieceProcessor& pro
   return out;
 }
 
+int mpEnvInt(const char* n, int d) { const char* v = std::getenv(n); return v != nullptr && *v != 0 ? std::atoi(v) : d; }
+int mpBlock() { return mpEnvInt("MP_POLY_BLOCK", 256); }
+double mpRate() { return mpEnvInt("MP_POLY_RATE", 48000); }
+
 struct Rig {
   mp::MasterpieceProcessor proc;
-  juce::AudioBuffer<float> buf{2, 256};
+  juce::AudioBuffer<float> buf{2, mpBlock()};
   mp::MasterpieceProcessor::LoadResult last;
   void block(const juce::MidiBuffer& m = {}) {
     buf.clear();
@@ -56,7 +68,7 @@ struct Rig {
     for (int i = 0; i < n; ++i) block();
   }
   bool load(const char* path) {
-    proc.prepareToPlay(48000.0, 256);
+    proc.prepareToPlay(mpRate(), mpBlock());
     juce::File odf(juce::String::fromUTF8(path));
     // A package as it ships: opened, and its first definition played from
     // the archive.
@@ -74,8 +86,23 @@ struct Rig {
     proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
     // MP_PROBE_MAX_FRAMES: each sample cut to that length, so a set larger
     // than this machine's memory loads whole.
+    if (std::getenv("MP_POLY_NOWINDMODEL") != nullptr) {
+      auto sw = proc.engineSwitch();
+      sw.enableWindModel = false;
+      proc.setEngineSwitch(sw);
+    }
     const char* cap = std::getenv("MP_PROBE_MAX_FRAMES");
+    // How long the load takes, and on Linux how many cores it kept busy:
+    // clock() counts the process's processor time there, wall time on Windows.
+    const auto loadStart = std::chrono::steady_clock::now();
+    const std::clock_t loadCpu = std::clock();
     last = proc.loadOrgan(odf, cap != nullptr ? std::atoll(cap) : 0, false);
+    {
+      const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
+      const double cpu = static_cast<double>(std::clock() - loadCpu) / CLOCKS_PER_SEC;
+      std::printf("    load: %.1f s, %d samples, %.0f samples/s, processor %.1f s (%.1f cores)\n", wall,
+                  last.samples.loaded, wall > 0 ? last.samples.loaded / wall : 0.0, cpu, wall > 0 ? cpu / wall : 0.0);
+    }
     if (!last.ok) return false;
     std::printf("    samples %d of %d, missing %d, licence-held %d, failed %d\n", last.samples.loaded, last.samples.wanted,
                 last.samples.missing, last.samples.licensed, last.samples.failed);
@@ -103,6 +130,278 @@ struct Rig {
     return h;
   }
 };
+
+
+template <class P> auto polyAutoOff(P& p, int) -> decltype(p.setAutoVoiceLimit(false), void()) { p.setAutoVoiceLimit(false); }
+template <class P> void polyAutoOff(P&, long) {}
+template <class P> auto polyLift(P& p, int) -> decltype(p.liftPolyphonyForCheck(true), void()) { p.liftPolyphonyForCheck(true); }
+template <class P> void polyLift(P&, long) {}
+
+// Polyphony on a real set, the same on every version: every speaking stop
+// drawn, a chord over every manual from the middle out, played over MIDI.
+class RealSetPolyphonyProbe final : public mp::test::Test {
+public:
+  RealSetPolyphonyProbe() : Test("probe.real-set.polyphony", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    juce::MessageManager::getInstance();
+    // Settings in a folder of the probe's own: the player's are never touched.
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-poly-data");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    Rig r;
+    // A few stops of each division (MP_POLY_STOPS, 4 by default), and only
+    // their ranks loaded, so a large set fits in memory.
+    const char* per = std::getenv("MP_POLY_STOPS");
+    const int perDivision = per != nullptr ? std::atoi(per) : 4;
+    // The choice on a processor of its own: a graphics-only load leaves the
+    // one that plays without its wiring.
+    auto pre = std::make_unique<mp::MasterpieceProcessor>();
+    pre->prepareToPlay(mpRate(), mpBlock());
+    MP_CHECK(pre->loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true).ok, "the definition reads");
+    std::set<mp::Id> chosen, keep;
+    std::set<std::string> chosenNames;
+    std::map<mp::Id, int> taken;
+    for (const auto& s : pre->stopList()) {
+      if (!s.playable || s.control || taken[s.divisionId] >= perDivision) continue;
+      const auto it = pre->organModel().stops.find(s.stopId);
+      if (it == pre->organModel().stops.end()) continue;
+      std::set<mp::Id> ranks;
+      for (const auto& e : it->second.ranks) { ranks.insert(e.rankId); if (e.alternateRankId) ranks.insert(e.alternateRankId); }
+      if (it->second.hintPrimaryRankId) ranks.insert(it->second.hintPrimaryRankId);
+      bool tonal = false;
+      for (mp::Id id : ranks) {
+        const auto rk = pre->organModel().ranks.find(id);
+        if (rk != pre->organModel().ranks.end() && !rk->second.isNoise && !rk->second.noiseEffect) tonal = true;
+      }
+      if (!tonal) continue;
+      ++taken[s.divisionId];
+      chosen.insert(s.stopId);
+      chosenNames.insert(s.name);
+      keep.insert(ranks.begin(), ranks.end());
+      std::printf("    poly: stop %s (division %d)\n", s.name.c_str(), (int)s.divisionId);
+    }
+    std::set<mp::Id> excluded;
+    for (const auto& [id, rank] : pre->organModel().ranks)
+      if (keep.count(id) == 0) excluded.insert(id);
+    std::printf("    poly: %d stops, %d ranks loaded, %d left out\n", (int)chosen.size(), (int)keep.size(), (int)excluded.size());
+    pre.reset();
+    r.proc.setExcludedRanks(excluded);
+    if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    r.proc.setPolyphonyLimit(16384);
+    if (std::getenv("MP_POLY_NOWIND") != nullptr) r.proc.setWindDepth(0.0);
+    if (const char* pf = std::getenv("MP_POLY_PREFETCH")) r.proc.setPrefetchVoices(std::atoi(pf));
+    if (std::getenv("MP_POLY_EVERY")) r.proc.setEveryProcessor(mpEnvInt("MP_POLY_EVERY", 1) != 0);
+    if (std::getenv("MP_POLY_RT")) r.proc.setRealtimeThreads(mpEnvInt("MP_POLY_RT", 0) != 0);
+    if (std::getenv("MP_POLY_QUICK")) r.proc.setQuickSleep(mpEnvInt("MP_POLY_QUICK", 0) != 0);
+    if (std::getenv("MP_POLY_SHARING")) r.proc.setRenderSharing(mpEnvInt("MP_POLY_SHARING", 0));
+    if (std::getenv("MP_POLY_BIND")) r.proc.setBindThreads(mpEnvInt("MP_POLY_BIND", 0) != 0);
+    if (std::getenv("MP_POLY_THREADS")) r.proc.setRenderThreadsChosen(mpEnvInt("MP_POLY_THREADS", 0));
+    std::printf("    poly: config block %d rate %.0f threads %d (chosen %d) rt %d quick %d sharing %d bind %d prefetch %d\n", mpBlock(), mpRate(),
+                r.proc.renderThreadCount(), r.proc.renderThreadsChosen(), (int)r.proc.realtimeThreads(), (int)r.proc.quickSleep(),
+                r.proc.renderSharing(), (int)r.proc.bindThreads(), r.proc.prefetchVoices());
+    polyAutoOff(r.proc, 0);
+    polyLift(r.proc, 0);
+    // Ids of the full load: the first, graphics-only load numbered them its own way.
+    chosen.clear();
+    for (const auto& s : r.proc.stopList())
+      if (chosenNames.count(s.name) != 0) chosen.insert(s.stopId);
+    // The organ's machinery first, as a player switches it on: on Sherborne
+    // the stop action works only once the Blower runs. Tremulants and
+    // couplers stay off.
+    {
+      const auto& m0 = r.proc.organModel();
+      int machinery = 0;
+      for (const auto& e : r.proc.stopList()) {
+        if (!e.playable || e.control || chosen.count(e.stopId) != 0) continue;
+        const auto st = m0.stops.find(e.stopId);
+        if (st == m0.stops.end()) continue;
+        bool tonal = false;
+        for (const auto& rr : st->second.ranks) {
+          const auto rk = m0.ranks.find(rr.rankId);
+          if (rk != m0.ranks.end() && !rk->second.isNoise && !rk->second.noiseEffect) tonal = true;
+        }
+        if (tonal) continue;
+        const auto sw = m0.switches.find(st->second.controllingSwitchId);
+        if (sw != m0.switches.end() && (sw->second.isTremulant || sw->second.isCoupler)) continue;
+        r.proc.setStopEngaged(e.stopId, true);
+        ++machinery;
+      }
+      r.blocks(200);
+      // Sherborne's knobs reach their stops through delay relays: time, then
+      // a second pull for any the first did not reach.
+      for (mp::Id id : chosen) r.proc.setStopEngaged(id, true);
+      r.blocks(400);
+      for (mp::Id id : chosen)
+        if (!r.proc.stopEngaged(id)) r.proc.setStopEngaged(id, true);
+      r.blocks(400);
+      int on = 0;
+      for (mp::Id id : chosen) on += r.proc.stopEngaged(id) ? 1 : 0;
+      std::printf("    poly: %d machinery stops, %d of %d chosen stops drawn\n", machinery, on, (int)chosen.size());
+    }
+    r.blocks(40);
+    const auto& model = r.proc.organModel();
+    std::vector<std::pair<int, int>> keys;  // channel, note
+    std::map<int, std::vector<int>> byCh;
+    int ch = 0;
+    r.proc.clearChannelAssignments();
+    for (const auto& [id, kb] : model.keyboards) {
+      if (!kb.accessibleForInput || ch >= 16) continue;
+      ++ch;
+      r.proc.setKeyboardForChannel(ch, id);
+      const int n = kb.numKeys > 0 ? kb.numKeys : 54, mid = n / 2;
+      const int firstNote = kb.numKeys > 0 ? kb.firstMidiNote : 36;
+      for (int step = 0; step < n; ++step) {
+        const int i = (step % 2 == 0) ? mid + step / 2 : mid - (step + 1) / 2;
+        if (i >= 0 && i < n) byCh[ch].push_back(firstNote + i);
+      }
+    }
+    for (size_t i = 0;; ++i) {
+      bool any = false;
+      for (const auto& [c, notes] : byCh)
+        if (i < notes.size()) { keys.push_back({c, notes[i]}); any = true; }
+      if (!any) break;
+    }
+    const double blockMs = mpBlock() * 1000.0 / mpRate();
+    std::printf("    poly: retuned samples %d\n", (int)r.proc.retunedSamples());
+    std::printf("    poly: manuals %d keys %d block %.3f ms\n", ch, (int)keys.size(), blockMs);
+    int down = 0;
+    for (int k = 2; k <= (int)keys.size(); k = k < 16 ? k + 2 : k + std::max(4, k / 6)) {
+      juce::MidiBuffer m;
+      for (; down < k; ++down) m.addEvent(juce::MidiMessage::noteOn(keys[down].first, keys[down].second, (juce::uint8)100), 0);
+      r.block(m);
+      r.blocks(150);
+      int most = 0;
+      double total = 0.0, worst = 0.0;
+      const int n = 400;
+      for (int i = 0; i < n; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        r.block();
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        total += ms;
+        worst = std::max(worst, ms);
+        most = std::max(most, r.proc.soundingVoices());
+      }
+      const double mean = total / n;
+      std::printf("    poly: %3d keys %6d voices load %5.1f%% worst %5.1f%%\n", k, most, 100.0 * mean / blockMs,
+                  100.0 * worst / blockMs);
+      std::fflush(stdout);
+      if (mean > blockMs) break;
+    }
+    // Past every key: the keys struck again and again, faster each round,
+    // so release tails pile up on top of the held chord.
+    if (std::getenv("MP_POLY_RESTRIKE") != nullptr) {
+      // A few keys at a time, round the keyboard: release tails pile up
+      // slowly, and each window of 64 blocks reports its voices and load.
+      int next = 0, most = 0, n = 0;
+      double total = 0.0, worst = 0.0;
+      // Late blocks: alone (one block of output buffering), the longest run
+      // in a row, and with two and three blocks queued, where a slow block
+      // borrows time from the fast ones after it (the time owed runs on).
+      int late = 0, run = 0, longest = 0, late2 = 0, late3 = 0;
+      double owed2 = 0.0, owed3 = 0.0;
+      for (int b = 0; b < 64 * 200; ++b) {
+        juce::MidiBuffer m;
+        // MP_POLY_KEYS: keys struck again every fourth block (4 by default).
+        static const int restrikeKeys = std::getenv("MP_POLY_KEYS") != nullptr ? std::atoi(std::getenv("MP_POLY_KEYS")) : 4;
+        if (b % 4 == 0)
+          for (int j = 0; j < restrikeKeys; ++j, next = (next + 1) % down) {
+            m.addEvent(juce::MidiMessage::noteOff(keys[next].first, keys[next].second), 0);
+            m.addEvent(juce::MidiMessage::noteOn(keys[next].first, keys[next].second, (juce::uint8)100), 1);
+          }
+        const auto t0 = std::chrono::steady_clock::now();
+        r.block(m);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        total += ms;
+        worst = std::max(worst, ms);
+        if (ms > blockMs) { ++late; longest = std::max(longest, ++run); } else run = 0;
+        owed2 = std::max(0.0, owed2 + ms - blockMs);
+        if (owed2 > blockMs) { ++late2; owed2 = blockMs; }
+        owed3 = std::max(0.0, owed3 + ms - blockMs);
+        if (owed3 > 2.0 * blockMs) { ++late3; owed3 = 2.0 * blockMs; }
+        ++n;
+        most = std::max(most, r.proc.soundingVoices());
+        if (n == 64) {
+          const double mean = total / n;
+          std::printf("    poly: restrike %6d voices load %5.1f%% worst %5.1f%% late %d/64 run %d late2 %d late3 %d\n", most,
+                      100.0 * mean / blockMs, 100.0 * worst / blockMs, late, longest, late2, late3);
+          late = longest = late2 = late3 = 0;
+          std::fflush(stdout);
+          if (mean > blockMs && std::getenv("MP_POLY_NOBREAK") == nullptr) break;
+          most = n = 0;
+          total = worst = 0.0;
+        }
+      }
+    }
+    juce::MidiBuffer off;
+    for (int i = 0; i < down; ++i) off.addEvent(juce::MidiMessage::noteOff(keys[i].first, keys[i].second), 0);
+    r.block(off);
+  }
+};
+static RealSetPolyphonyProbe g_realSetPolyphony;
+
+class RealSetDrawProbe final : public mp::test::Test {
+public:
+  RealSetDrawProbe() : Test("probe.real-set.draw", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), "loads");
+    int n = 0, on = 0;
+    for (const auto& s : r.proc.stopList()) {
+      if (!s.playable || s.control) continue;
+      r.proc.setStopEngaged(s.stopId, true);
+      ++n; on += r.proc.stopEngaged(s.stopId) ? 1 : 0;
+    }
+    r.blocks(200);
+    for (const auto& s : r.proc.stopList()) if (s.playable && !s.control) r.proc.setStopEngaged(s.stopId, true);
+    r.blocks(20);
+    int later = 0;
+    for (const auto& s : r.proc.stopList()) later += r.proc.stopEngaged(s.stopId) ? 1 : 0;
+    for (const auto& s : r.proc.stopList()) if (r.proc.stopEngaged(s.stopId)) std::printf("    draw: on %s\n", s.name.c_str());
+    {
+      int nb = 0;
+      for (const auto& [id, sw] : r.proc.organModel().switches) {
+        const std::string& n = sw.name;
+        const bool named = n.find("lower") != std::string::npos || n.find("otore") != std::string::npos;
+        if (!named || n.rfind("__", 0) == 0 || n.find("load") != std::string::npos) continue;
+        if (sw.clickable || sw.accessibleForInput || sw.dispInstanceId != 0) {
+          std::printf("    draw: blower %lld %s engaged %d\n", (long long)id, n.c_str(), r.proc.switchEngaged(id) ? 1 : 0);
+          r.proc.setSwitchEngaged(id, true);
+          ++nb;
+        }
+      }
+      r.blocks(1200);
+      for (const auto& e : r.proc.stopList()) if (!r.proc.stopEngaged(e.stopId)) r.proc.setStopEngaged(e.stopId, true);
+      r.blocks(400);
+      int on = 0;
+      for (const auto& e : r.proc.stopList()) on += r.proc.stopEngaged(e.stopId) ? 1 : 0;
+      std::printf("    draw: %d blowers, %d stops on\n", nb, on);
+    }
+    for (const auto& [kid, kb] : r.proc.organModel().keyboards) {
+      r.proc.clearChannelAssignments();
+      r.proc.setKeyboardForChannel(1, kid);
+      r.blocks(5);
+      juce::MidiBuffer m;
+      const int note = kb.firstMidiNote + kb.numKeys / 2;
+      m.addEvent(juce::MidiMessage::noteOn(1, note, (juce::uint8)100), 0);
+      r.block(m);
+      r.blocks(40);
+      const auto h = r.tonePipes();
+      std::printf("    draw: kb %d %s input %d keys %d first %d note %d -> voices %d pallets %d sounding %d\n", (int)kid, kb.name.c_str(), kb.accessibleForInput ? 1 : 0, kb.numKeys, kb.firstMidiNote, note, h.voices, h.pallets, r.proc.soundingVoices());
+      juce::MidiBuffer off;
+      off.addEvent(juce::MidiMessage::noteOff(1, note), 0);
+      r.block(off);
+      r.blocks(100);
+    }
+    std::printf("    draw: %d stops set, %d engaged at once, %d after 20 blocks\n", n, on, later);
+  }
+};
+static RealSetDrawProbe g_realSetDraw;
 
 // Every coupler the organ defines from a keyboard to a division sounds that
 // division's pipes (#1272: Friesach's sounded only their key noises).
@@ -1093,3 +1392,52 @@ static ArchiveUnpackProbe g_archiveUnpack;
 }  // namespace
 
 #endif
+
+
+// The app's performance check on a real set, as the menu runs it, with the
+// processor fed block after block in place of the sound card. MP_PROBE_ODF
+// the organ; MP_POLY_DATA the data folder the check may write to.
+#include "../src/mp_ui/PerformanceCheckWindow.h"
+#include "../src/mp_audio/DataFolder.h"
+namespace {
+const bool g_perfData = [] {
+  if (const char* d = std::getenv("MP_POLY_DATA")) mp::setDataFolder(juce::File(juce::String::fromUTF8(d)));
+  return true;
+}();
+class RealSetPerfCheckProbe final : public mp::test::Test {
+public:
+  RealSetPerfCheckProbe() : Test("probe.real-set.performance-check", Category::Functional) {}
+  void run() override {
+    const char* path = std::getenv("MP_PROBE_ODF");
+    if (path == nullptr || std::getenv("MP_POLY_DATA") == nullptr) return;
+    juce::MessageManager::getInstance();
+    mp::MasterpieceProcessor proc;
+    proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
+    proc.prepareToPlay(48000.0, 256);
+    const auto res = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+    MP_CHECK(res.ok, "the set loads");
+    if (res.incomplete)
+      std::printf("    load stopped early: samples %lld MB, free %lld MB, reserve %lld MB\n",
+                  static_cast<long long>(res.samplesBytes >> 20), static_cast<long long>(res.freeBytes >> 20),
+                  static_cast<long long>(res.reserveBytes >> 20));
+    if (const char* w = std::getenv("MP_POLY_REALISM")) proc.setWindRealism(std::atoi(w));
+    std::printf("    %d render threads\n", proc.renderThreadCount());
+    juce::AudioBuffer<float> buf(2, 256);
+    mp::ui::ProcessorPerfRig rig(proc);
+    mp::PerformanceCheck check(rig);
+    double now = 0.0;
+    check.start(0, mp::ui::ProcessorPerfRig::available(true));
+    const double blockMs = 256.0 * 1000.0 / 48000.0;
+    while (check.running()) {
+      buf.clear();
+      juce::MidiBuffer none;
+      proc.processBlock(buf, none);
+      now += blockMs;
+      check.tick(static_cast<int64_t>(now));
+    }
+    std::printf("%s\n", mp::ui::perfCheckReport(proc, check).toRawUTF8());
+    proc.releaseResources();
+  }
+};
+static RealSetPerfCheckProbe g_realSetPerfCheck;
+}  // namespace

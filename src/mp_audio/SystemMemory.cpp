@@ -1,8 +1,12 @@
+#include <cstdlib>
 #include "SystemMemory.h"
 
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#if !defined(_WIN32)
+ #include <sys/resource.h>
+#endif
 
 #if defined(_WIN32)
  #ifndef NOMINMAX
@@ -135,6 +139,20 @@ int64_t memoryReserveBytes() {
   // program at a ceiling of its own, a twentieth of the ceiling.
   if (ceiling > 0) return std::max<int64_t>(int64_t{256} * 1024 * 1024, total / 20);
   return total / kSystemReserveShare;
+}
+
+int64_t processPageFaults() {
+#if defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc{};
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return static_cast<int64_t>(pmc.PageFaultCount);
+  return -1;
+#elif defined(__linux__) || defined(__APPLE__)
+  rusage u{};
+  if (getrusage(RUSAGE_SELF, &u) == 0) return static_cast<int64_t>(u.ru_minflt) + static_cast<int64_t>(u.ru_majflt);
+  return -1;
+#else
+  return -1;
+#endif
 }
 
 }  // namespace mp
