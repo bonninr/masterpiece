@@ -3508,6 +3508,14 @@ private:
   // were. A pipe the network shut that way still sounds, and lets go once
   // every key held at the time has let go (heldOrphans_).
   bool keyMoves_ = false;
+  // The keys of one MIDI block that move at one place in it, at one
+  // velocity, settle once (EventNetwork::holdKeySettle): a 64-note chord
+  // walked the whole organ 64 times.
+  bool keyBatch_ = false;
+  bool keysPending_ = false;
+  int pendingOffset_ = 0;
+  int pendingVelocity_ = 0;
+  void flushKeys();
   std::unordered_set<uint64_t> eventSounding_;
   std::unordered_map<uint64_t, std::pair<Id, std::vector<std::pair<Id, int>>>> heldOrphans_;
   void keyMoved(Id keyboard, int note, bool down);

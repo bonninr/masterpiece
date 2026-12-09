@@ -235,6 +235,8 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     keySwitch_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(k.midiNote)] = s;
   }
   keyHeld_.assign(kbs.size() * kNotes, 0);
+  keyTouched_.assign(kbs.size() * kNotes, 0);
+  touchedKeys_.clear();
   keyExtreme_.assign(kbs.size() * kNotes, 0);
   extremeGen_.assign(kbs.size(), 0);
   hasExtremes_ = false;
@@ -931,10 +933,12 @@ void EventNetwork::keyDown(Id keyboardId, int midiNote, int /*velocity*/) {
   if (kb == keyboardSlot_.end() || midiNote < 0 || midiNote >= kNotes) return;
   uint8_t& held = keyHeld_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote)];
   if (held != 0) return;
-  held = 1;
+  const size_t key = static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote);
+  keyMoved(key);
+  keyHeld_[key] = 1;
   keyChanged(kb->second, midiNote);
   soundDirty_ = true;
-  run(now_);
+  if (!holdKeys_) run(now_);
 }
 
 void EventNetwork::keyUp(Id keyboardId, int midiNote) {
@@ -942,9 +946,30 @@ void EventNetwork::keyUp(Id keyboardId, int midiNote) {
   if (kb == keyboardSlot_.end() || midiNote < 0 || midiNote >= kNotes) return;
   uint8_t& held = keyHeld_[static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote)];
   if (held == 0) return;
-  held = 0;
+  const size_t key = static_cast<size_t>(kb->second) * kNotes + static_cast<size_t>(midiNote);
+  keyMoved(key);
+  keyHeld_[key] = 0;
   keyChanged(kb->second, midiNote);
   soundDirty_ = true;
+  if (!holdKeys_) run(now_);
+}
+
+// A key moving a second time while held: what came before sounds first.
+void EventNetwork::keyMoved(size_t key) {
+  if (!holdKeys_) return;
+  if (keyTouched_[key] != 0) settleKeys();
+  keyTouched_[key] = 1;
+  touchedKeys_.push_back(static_cast<int32_t>(key));
+}
+
+void EventNetwork::holdKeySettle(bool hold) {
+  if (!hold) settleKeys();
+  holdKeys_ = hold;
+}
+
+void EventNetwork::settleKeys() {
+  for (int32_t k : touchedKeys_) keyTouched_[static_cast<size_t>(k)] = 0;
+  touchedKeys_.clear();
   run(now_);
 }
 
