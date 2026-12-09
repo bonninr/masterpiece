@@ -110,6 +110,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   : juce::AudioProcessor(juce::AudioProcessor::BusesProperties()
       .withOutput("Out", juce::AudioChannelSet::stereo(), true)),
     apvts_(*this, nullptr, "MP", makeLayout()) {
+  soundingNotes_.reset(kSoundingNotes);  // once: held notes stay across a prepareToPlay
   extremesDue_.reserve(16);  // a manual each, at most
   // The split keyboard's input, before any saved mapping names it (#358).
   split_.attach(registerMidiDevice(SplitKeyboardHost::kInputName),
@@ -742,7 +743,6 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   buildVoicePool(samplesPerBlock);
   // Worst case one pipe per rank sounding on a single key.
   resolveScratch_.reserve(model_.ranks.empty() ? 64 : model_.ranks.size());
-  soundingNotes_.reserve(128);
   // A block's MIDI, and the place of each message in it.
   midiScratch_.reserve(1024);
   midiOffsets_.reserve(1024);
@@ -7537,8 +7537,15 @@ void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
   // only when a pipe had started, such a key was unknown to the code that
   // follows stops for held notes, so drawing the stop did nothing (#120: "it
   // isn't always possible to change stops while holding a note").
-  soundingNotes_[noteKeyId] =
-      HeldNote{noteId, keyboard, midiNote, velocity, noteChannel_, noteDeviceId_, playedNote, extreme};
+  if (!soundingNotes_.set(noteKeyId, HeldNote{noteId, keyboard, midiNote, velocity, noteChannel_,
+                                              noteDeviceId_, playedNote, extreme})) {
+    // The table is full: the press cannot be filed for its release, so it
+    // lets go at once.
+    releaseCoupledInputs(noteId);
+    releaseDirectInputs(noteId);
+    voices_.noteOff(noteId, NoteRelease{});
+    return;
+  }
   setKeyDown(keyboard, playedNote, true);
   // The keys already held on this manual: one of them was the top or the
   // bottom of the chord until now.

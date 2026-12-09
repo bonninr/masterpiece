@@ -54,6 +54,7 @@
 #include "../mp_core/OdfLoader.h"
 #include "../mp_sampler/StreamingEngine.h" // ParallelConfig
 #include "../mp_sampler/VoiceEngine.h"
+#include "FixedKeyMap.h"
 
 #include <array>
 #include <atomic>
@@ -4442,7 +4443,11 @@ private:
   void scheduleExtremes(Id keyboard);
   void settleExtremes();
   std::vector<std::pair<Id, double>> extremesDue_;  // keyboard, when
-  std::unordered_map<int, HeldNote> soundingNotes_;
+  // Fixed room made at prepareToPlay, so a press and a release on the audio
+  // thread never allocate; kSoundingNotes keys held at once is far more than
+  // hands, feet and a sustain pedal hold. The walks over it read no order.
+  static constexpr size_t kSoundingNotes = 4096;
+  FixedKeyMap<HeldNote> soundingNotes_;
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.
