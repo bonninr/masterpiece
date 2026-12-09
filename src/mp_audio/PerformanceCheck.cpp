@@ -20,6 +20,8 @@ std::string describeSetup(const PerfSetup& s) {
   add("quick sleep", s.quickSleep);
   out += s.sharing == 1 ? ", fixed shares" : s.sharing == 2 ? ", chunks of 32" : ", chunks of 16";
   add("prefetch", s.prefetch > 0);
+  out += s.realism == 1 ? ", sound realism Fastest" : s.realism == 2 ? ", sound realism Fast"
+         : s.realism == 3 ? ", sound realism Balanced" : ", sound realism Most realistic";
   return out;
 }
 
@@ -54,6 +56,7 @@ const char* PerformanceCheck::optionName(Option o) {
     case Option::FixedShares: return "Fixed shares";
     case Option::Chunks32: return "Chunks of 32";
     case Option::Prefetch: return "Prefetch";
+    case Option::Fastest: return "Sound realism Fastest";
     case Option::Best: return "Best combination";
     case Option::Again: return "Your settings again";
   }
@@ -72,6 +75,8 @@ PerfSetup flipped(PerfSetup s, PerformanceCheck::Option o) {
   if (o == O::FixedShares) s.sharing = s.sharing == 1 ? 0 : 1;
   if (o == O::Chunks32) s.sharing = s.sharing == 2 ? 0 : 2;
   if (o == O::Prefetch) s.prefetch = s.prefetch > 0 ? 0 : PerformanceCheck::kPrefetchVoices;
+  // Fastest against the player's step; from Fastest, against Fast.
+  if (o == O::Fastest) s.realism = s.realism == 1 ? 2 : 1;
   return s;
 }
 
@@ -100,7 +105,7 @@ int64_t PerformanceCheck::estimateLeftMs(const std::vector<int64_t>& finishedMs,
   return thisRun + std::max(0, runsAfter) * later;
 }
 
-void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available) {
+void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available, int realism) {
   if (running()) return;
   runs_.clear();
   cancelled_ = false;
@@ -109,9 +114,11 @@ void PerformanceCheck::start(int64_t nowMs, const std::vector<Option>& available
   startKeys_ = 1;
   plan_.clear();
   plan_.push_back(Option::None);
+  // A step chosen for the whole check: Fastest against it says nothing more.
   for (const Option o : available)
-    if (o != Option::None && o != Option::Best) plan_.push_back(o);
+    if (o != Option::None && o != Option::Best && !(o == Option::Fastest && realism > 0)) plan_.push_back(o);
   player_ = rig_.save();
+  if (realism > 0) player_.realism = std::clamp(realism, 1, 4);
   combined_ = player_;
   rig_.fullOrgan();
   startedMs_ = nowMs;
@@ -253,8 +260,11 @@ void PerformanceCheck::endRun(int64_t nowMs) {
           (sharing == nullptr || r.voices > sharing->voices))
         sharing = &r;
     for (const auto& r : runs_) {
-      // Bypassing the effects changes the sound: measured and reported, never applied.
-      if (r.option == Option::None || r.option == Option::BypassEffects || !better(r.voices, base)) continue;
+      // Bypassing the effects and the sound realism change the sound:
+      // measured and reported, never applied.
+      if (r.option == Option::None || r.option == Option::BypassEffects || r.option == Option::Fastest ||
+          !better(r.voices, base))
+        continue;
       if ((r.option == Option::FixedShares || r.option == Option::Chunks32) && &r != sharing) continue;
       s = flipped(s, r.option);
       ++helped;
@@ -289,7 +299,9 @@ const PerformanceCheck::Run* PerformanceCheck::best() const {
   if (runs_.empty()) return nullptr;
   const Run* top = &runs_.front();
   for (const auto& r : runs_)
-    if (r.option != Option::Again && r.option != Option::BypassEffects && r.voices > top->voices) top = &r;
+    if (r.option != Option::Again && r.option != Option::BypassEffects && r.option != Option::Fastest &&
+        r.voices > top->voices)
+      top = &r;
   // The player's own unless another did clearly better.
   if (top != &runs_.front() && !better(top->voices, runs_.front().voices)) return &runs_.front();
   return top;

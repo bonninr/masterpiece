@@ -28,10 +28,11 @@ struct PerfSetup {
   bool quickSleep = false;     // render threads sleep at once on an atomic wait
   int sharing = 0;             // 0 chunks of 16, 1 fixed shares, 2 chunks of 32
   int prefetch = 0;            // software prefetch, voices ahead; 0 off
+  int realism = 2;             // the sound realism, 1 Fastest to 4 Most realistic
   bool operator==(const PerfSetup& o) const {
     return faster == o.faster && realtime == o.realtime && everyProcessor == o.everyProcessor &&
            bypassEffects == o.bypassEffects && quickSleep == o.quickSleep && sharing == o.sharing &&
-           prefetch == o.prefetch;
+           prefetch == o.prefetch && realism == o.realism;
   }
   bool operator!=(const PerfSetup& o) const { return !(*this == o); }
 };
@@ -85,7 +86,7 @@ public:
   // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
   // turns prefetch on (kPrefetchVoices ahead) or off.
   enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
-                      Prefetch, Best, Again };
+                      Prefetch, Fastest, Best, Again };
   static constexpr int kPrefetchVoices = 4;
   static const char* optionName(Option o);
 
@@ -116,7 +117,9 @@ public:
 
   // `available` lists the options this computer offers (real-time threads
   // are not on Android, the faster engine needs AVX2 or NEON).
-  void start(int64_t nowMs, const std::vector<Option>& available);
+  // `realism` 1 to 4 plays the whole check at that sound realism, and
+  // the best setup keeps it; 0 plays at the player's own.
+  void start(int64_t nowMs, const std::vector<Option>& available, int realism = 0);
   // Moves the check on. Returns true while it runs.
   bool tick(int64_t nowMs);
   // Stops at once: every key up, the player's settings back.

@@ -178,9 +178,11 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   }
 
   {
-    const juce::String names[kSounds] = {TRANS("Fastest"), TRANS("Balanced"), TRANS("Most realistic")};
+    const juce::String names[kSounds] = {TRANS("Fastest"), TRANS("Fast"), TRANS("Balanced"),
+                                         TRANS("Most realistic")};
     const juce::String notes[kSounds] = {
-        TRANS("The wind moves each pipe's level. The most voices: every pipe plays its samples as recorded."),
+        TRANS("Every pipe holds its pitch: its samples, retuned at load, play as they are. The most voices."),
+        TRANS("Light pitch effects: the tremulants' pitch swing, the wind sway and the pipe drift."),
         TRANS("The wind also moves each pipe's pitch, a little flat while its chest sags. Under a full "
               "organ, about half the voices of Fastest."),
         TRANS("The wind also moves each pipe's harmonics, darker while its chest sags and brighter while "

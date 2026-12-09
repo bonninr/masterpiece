@@ -45,6 +45,7 @@ struct ModelRig final : PerformanceCheck::Rig {
     if (now.sharing == 1) c += 30;   // helps
     if (now.sharing == 2) c += 100;  // helps more
     if (now.prefetch > 0) c -= prefetchCost;  // hurts
+    if (now.realism == 1) c += 120;  // helps most, and changes the sound
     return c;
   }
   PerfSetup save() override {
@@ -117,6 +118,39 @@ public:
       MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
+    }
+    {
+      // Sound realism Fastest: measured against the player's step,
+      // reported, and never picked, since it changes the sound.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime, O::Fastest});
+      runToEnd(c, rig, t);
+      const auto& runs = c.runs();
+      MP_CHECK(runs.size() == 4, "your settings, two options, your settings again: " + std::to_string(runs.size()));
+      if (runs.size() == 4) {
+        MP_CHECK(runs[2].option == O::Fastest && runs[2].setup.realism == 1 && runs[2].voices > runs[1].voices,
+                 "Fastest measured, and it holds the most: " + std::to_string(runs[2].voices));
+        MP_CHECK(c.best() == &runs[1] && c.best()->setup.realism == rig.player.realism,
+                 "the best keeps the player's sound realism");
+      }
+      MP_CHECK(rig.now == rig.player, "the player's step back at the end");
+    }
+    {
+      // The whole check at one chosen step: every run plays at it, the best
+      // keeps it, Fastest is not measured again, and the player's own step
+      // comes back at the end.
+      ModelRig rig;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {O::Realtime, O::Fastest}, 1);
+      runToEnd(c, rig, t);
+      bool allFastest = !c.runs().empty();
+      for (const auto& r : c.runs()) allFastest = allFastest && r.setup.realism == 1 && r.option != O::Fastest;
+      MP_CHECK(allFastest, "every run at Fastest, and no Fastest run of its own");
+      MP_CHECK(c.best() != nullptr && c.best()->setup.realism == 1, "the best keeps the chosen step");
+      MP_CHECK(rig.now == rig.player && rig.player.realism == 2, "the player's own step back at the end");
     }
     {
       // Ten stops, drawn one at a time once a chord comes late (#1534): 17

@@ -318,6 +318,48 @@ public:
 };
 static TunedAtLoadTest g_tunedAtLoad;
 
+// Fastest retunes nothing while the organ plays: the pipe detune goes
+// into the samples retuned at load, and the note sounds at the pitch Fast
+// gives it by retuning at the strike.
+class FastestBakesDetuneTest final : public mp::test::Test {
+public:
+  FastestBakesDetuneTest() : Test("functional.samples.tuned-at-load.fastest", Category::Functional) {}
+  void run() override {
+    const TunedOrgan organ("mp-tuned-fastest");
+    mp::MasterpieceProcessor probe;
+    KeepFile global(probe.globalSettingsFile());
+    KeepFile organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    // The organ's settings, as the player leaves them: a strong detune, at
+    // each realism in turn.
+    const auto settle = [&](int realism) {
+      mp::MasterpieceProcessor p;
+      p.licenceAsker = [](const std::string&, const std::string&) { return true; };
+      p.prepareToPlay(kRate, kBlock);
+      p.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      MP_CHECK(p.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      p.setPipeDetuneCents(20.0f);
+      p.setWindRealism(realism);
+      MP_CHECK(p.saveSettings(), "its settings are kept");
+      p.releaseResources();
+    };
+    size_t count = 0;
+    settle(mp::MasterpieceProcessor::kFastRealism);
+    const auto fast = play(organ.odf, true, count);
+    settle(mp::MasterpieceProcessor::kFastestRealism);
+    const auto fastest = play(organ.odf, true, count);
+    MP_CHECK(count == 3, "every sample is retuned at Fastest (" + std::to_string(count) + ")");
+    const size_t from = 24000, to = fast.size() - 1000;
+    const double hzFast = pitchOf(fast, from, to), hzFastest = pitchOf(fastest, from, to);
+    const double want = 440.0 * std::pow(2.0, (61 - 69) / 12.0);
+    std::printf("        key 61 detuned: %.4f Hz at Fast, %.4f Hz at Fastest, %.4f Hz in tune\n", hzFast, hzFastest,
+                want);
+    MP_CHECK(std::fabs(hzFast - hzFastest) < 0.02, "Fastest keeps the pipe's detune, baked at load");
+    MP_CHECK(std::fabs(hzFast - want) > 0.02, "the detune moves the note");
+  }
+};
+static FastestBakesDetuneTest g_fastestBakesDetune;
+
 // A 16-bit organ retuned at load takes the memory it takes as recorded: two
 // bytes a sample.
 class TunedAtLoadMemoryTest final : public mp::test::Test {

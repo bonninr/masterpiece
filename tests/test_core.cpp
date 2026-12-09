@@ -2994,12 +2994,15 @@ public:
     MP_CHECK(std::abs(off - steady) < steady * 0.001, "off unless turned on: " + std::to_string(off) + " against " +
                                                           std::to_string(steady));
     mp::MasterpieceProcessor proc;
-    MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
-             "the program starts with the wind on the level alone, the fastest");
-    proc.setWindRealism(2);
-    MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
+    MP_CHECK(proc.windRealism() == 2 && proc.liveRetuning() && !proc.windPitch() && !proc.windHarmonics(),
+             "the program starts at Fast: light pitch effects, the wind on the level alone");
+    proc.setWindRealism(1);
+    MP_CHECK(!proc.liveRetuning() && !proc.windPitch() && !proc.windHarmonics(),
+             "Fastest: no pitch moves while a pipe sounds");
     proc.setWindRealism(3);
-    MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the third the harmonics");
+    MP_CHECK(proc.liveRetuning() && proc.windPitch() && !proc.windHarmonics(), "the third step adds the wind's pitch");
+    proc.setWindRealism(4);
+    MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the fourth the harmonics");
     MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
                                          std::to_string(steady));
     MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +

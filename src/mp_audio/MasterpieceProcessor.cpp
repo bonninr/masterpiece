@@ -4026,7 +4026,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
-    if (windRealism() != 1) text << "windrealism " << windRealism() << "\n";
+    if (windRealism() != kFastRealism) text << "soundrealism " << windRealism() << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4083,7 +4083,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
-  applyWindRealism(1);
+  applyWindRealism(kFastRealism);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4233,8 +4233,13 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
-    if (key == "windrealism") {
+    if (key == "soundrealism") {
       applyWindRealism(val.getIntValue());
+      continue;
+    }
+    // The three steps before Fast came in: each one step up now.
+    if (key == "windrealism") {
+      applyWindRealism(val.getIntValue() + 1);
       continue;
     }
     if (key == "pipedrift") {
@@ -4484,7 +4489,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
   text << "rendersharing " << renderSharing_.load() << "\n";
-  text << "prefetchvoices " << prefetchVoices_.load() << "\n";
+  // "prefetchahead" since prefetch became the default: the older key wrote
+  // its 0 for every player, and reads only when a check turned it on.
+  text << "prefetchahead " << prefetchVoices_.load() << "\n";
   // #1483. A file from before has neither: unbound, the automatic count.
   text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
   text << "renderthreads " << renderThreadsChosen_.load() << "\n";
@@ -4864,7 +4871,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         const AudioLock lock(*this);
         startRenderThreads(maxBlock_);
       }
-    } else if (key == "rendersharing" || key == "prefetchvoices") {
+    } else if (key == "rendersharing" || key == "prefetchahead" ||
+               (key == "prefetchvoices" && val.getIntValue() > 0)) {
       const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
       auto& to = key == "rendersharing" ? renderSharing_ : prefetchVoices_;
       if (to.exchange(v) != v) {
@@ -6480,9 +6488,11 @@ void MasterpieceProcessor::armBake() {
             asRecorded.insert(ref.sampleId);
             return;
           }
-          if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
+          const double cents = liveRetuning() ? 0.0 : bakedCentsFor(rankId, pipe);
+          if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz, cents}).second) {
             mix(static_cast<double>(ref.sampleId));
             mix(target);
+            mix(cents);
             mix(layer.percussive ? 0.0 : layer.loopCrossfadeMs);
           }
         };
@@ -6530,7 +6540,16 @@ double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) cons
   const bool original =
       graph_.engineSwitch.playAtOriginalOrganPitch && o.pipe->originalOrganPitchHz > 0.0;
   const double target = pipeTargetHzFor(*o.pipe, *o.layer, original);
-  return target > 0.0 ? playbackRatio(target, r.hz) : 1.0;
+  return target > 0.0 ? playbackRatio(target, r.hz) * (o.cents != 0.0 ? centsRatio(o.cents) : 1.0) : 1.0;
+}
+
+double MasterpieceProcessor::bakedCentsFor(Id rankId, const Pipe& pipe) const {
+  double cents = 0.0;
+  if (const float d = pipeDetuneCents_.load(std::memory_order_relaxed); d > 0.0f)
+    cents += d * pipeDetuneOffset(pipe.pipeId);
+  if (graph_.engineSwitch.enableVoicing && !voicing_.live().empty())
+    cents += voicing_.live().effective(rankId, pipe.pipeId).tuningCents;
+  return cents;
 }
 
 const Pipe* MasterpieceProcessor::borrowedNeighbour(const Pipe& pipe) const {
@@ -7262,11 +7281,12 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     // Neither is looked at while it is off.
     if (const float d = pipeDetuneCents_.load(std::memory_order_relaxed); d > 0.0f)
       vs.ratio *= centsRatio(d * pipeDetuneOffset(pipe.pipeId));
-    if (windSwayCents_.load(std::memory_order_relaxed) > 0.0f && swayChannels_ > 0) {
+    const bool live = liveRetuning();
+    if (live && windSwayCents_.load(std::memory_order_relaxed) > 0.0f && swayChannels_ > 0) {
       const auto s = rankSwayIndex_.find(rankId);
       vs.swayIndex = s != rankSwayIndex_.end() ? s->second : swayChannels_ - 1;
     }
-    if (const float d = pipeDriftCents_.load(std::memory_order_relaxed); d > 0.0f) {
+    if (const float d = pipeDriftCents_.load(std::memory_order_relaxed); live && d > 0.0f) {
       vs.driftCents = d;
       vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++driftSeedCount_;
     }
@@ -7338,9 +7358,11 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
           vs.tremAmpDepth = static_cast<float>(
               tremulantAmpSwing(tm->second.ampDepthDb + layer.tremAmpDepthAdjustDb) *
               juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
+          // Fastest leaves the pitch still and swings the level alone.
           vs.tremPitchDepth =
-              tremulantPitchSwingSemitones(tm->second.pitchDepthPct) *
-              juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
+              liveRetuning() ? tremulantPitchSwingSemitones(tm->second.pitchDepthPct) *
+                                  juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0)
+                            : 0.0;
           // The drift of the pipe's share (#806), seeded per voice so two
           // notes of one pipe drift apart, and the same way on every run.
           if (pipe.tremDepthRandom.active()) {
@@ -8270,9 +8292,9 @@ void MasterpieceProcessor::setPipeDetuneCents(float cents) {
 }
 
 void MasterpieceProcessor::applyWindRealism(int tier) {
-  tier = std::clamp(tier, 1, 3);
+  tier = std::clamp(tier, kFastestRealism, kMostRealism);
   windRealism_.store(tier, std::memory_order_relaxed);
-  voices_.setWindBrightness(tier >= 3 ? VoiceEngine::kWindBrightnessOn : 0.0f);
+  voices_.setWindBrightness(tier >= kMostRealism ? VoiceEngine::kWindBrightnessOn : 0.0f);
 }
 
 void MasterpieceProcessor::setWindRealism(int tier) {
@@ -8304,7 +8326,7 @@ double MasterpieceProcessor::pipeDetuneOffset(Id pipeId) {
 
 void MasterpieceProcessor::advanceSway(int numFrames) {
   const float cents = windSwayCents_.load(std::memory_order_relaxed);
-  if (cents <= 0.0f || swayChannels_ <= 0 || sampleRate_ <= 0.0) {
+  if (cents <= 0.0f || !liveRetuning() || swayChannels_ <= 0 || sampleRate_ <= 0.0) {
     voices_.setSwayRatios(nullptr, 0);
     return;
   }
@@ -14131,7 +14153,7 @@ void MasterpieceProcessor::advancePitchControls() {
 
 void MasterpieceProcessor::followPitchControl(const Pipe& pipe, const PipeLayer& layer,
                                               VoiceStart& vs) const {
-  if (layer.pitchControlId == 0 || graph_.engineSwitch.simpleWavOnly) return;
+  if (layer.pitchControlId == 0 || graph_.engineSwitch.simpleWavOnly || !liveRetuning()) return;
   const auto it = pitchControlIndex_.find(layer.pitchControlId);
   if (it == pitchControlIndex_.end()) return;
   // The pitch the pipe starts at, its control included, and the pitch it

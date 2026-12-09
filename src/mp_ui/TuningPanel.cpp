@@ -148,11 +148,14 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   windLabel_.setText(TRANS("Sound realism"), juce::dontSendNotification);
   addAndMakeVisible(wind_);
   wind_.addItem(TRANS("Fastest"), 1);
-  wind_.addItem(TRANS("Balanced"), 2);
-  wind_.addItem(TRANS("Most realistic"), 3);
-  wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises. Fastest: their "
-                         "level. Balanced: also their pitch, a little flat. Most realistic: also their "
-                         "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
+  wind_.addItem(TRANS("Fast"), 2);
+  wind_.addItem(TRANS("Balanced"), 3);
+  wind_.addItem(TRANS("Most realistic"), 4);
+  wind_.setTooltip(TRANS("What moves in the pipes while they sound. Fastest: their level alone; every pipe "
+                         "holds its pitch. Fast: light pitch effects, the tremulants' pitch swing, the wind "
+                         "sway and the pipe drift. Balanced: also the wind's pitch, a little flat. Most "
+                         "realistic: also the harmonics, darker and brighter. Each step plays fewer voices "
+                         "under a full organ."));
   wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
 
   addAndMakeVisible(note_);

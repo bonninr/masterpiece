@@ -748,16 +748,30 @@ public:
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
   void setPipeDriftCents(float cents);
   float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
-  // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
-  // level and pitch, 3 also its harmonics, darker while the chest sags and
-  // brighter while it rises. 1 unless the player chooses: the wizard offers
-  // the three as the sound realism. A moving pitch reads every sample through
-  // the resampler, and the harmonics take about twice the processor again
-  // under a full organ.
+  // The sound realism, four steps (#1322). 1 Fastest: no pitch moves
+  // while a pipe sounds, and the wind moves its level alone. 2 Fast: the
+  // light pitch effects, the tremulants' pitch swing, the wind sway and the
+  // pipe drift. 3 Balanced: also the wind's pitch, a little flat while a
+  // chest sags. 4 Most realistic: also the harmonics, darker while it sags
+  // and brighter while it rises. 2 unless the player chooses. A moving pitch
+  // reads every sample through the resampler, and the harmonics take about
+  // twice the processor again under a full organ.
+  static constexpr int kFastestRealism = 1, kFastRealism = 2, kBalancedRealism = 3, kMostRealism = 4;
   void setWindRealism(int tier);
+  // The same, left out of the organ's settings: the performance check's.
+  void applyWindRealismForCheck(int tier) { applyWindRealism(tier); }
   int windRealism() const { return windRealism_.load(std::memory_order_relaxed); }
-  bool windPitch() const { return windRealism() >= 2; }
-  bool windHarmonics() const { return windRealism() >= 3; }
+  bool windPitch() const { return windRealism() >= kBalancedRealism; }
+  // Retuning while the organ plays: the wind's pitch, the tremulants' pitch
+  // swing, the wind sway, the pipe drift, a pitch control followed while a
+  // pipe sounds, and the pipe detune and voicing tuning applied at each
+  // strike. Fastest has none: the detune and the voicing tuning go into the
+  // samples retuned at load, and every voice plays its frames as they are.
+  bool liveRetuning() const { return windRealism() >= kFastRealism; }
+  // The cents a pipe's samples are retuned by at load beside its pitch, at
+  // Fastest: its detune and its voicing tuning.
+  double bakedCentsFor(Id rankId, const Pipe& pipe) const;
+  bool windHarmonics() const { return windRealism() >= kMostRealism; }
   // How far, -1 to 1, a pipe stands off true under pipe detune.
   static double pipeDetuneOffset(Id pipeId);
   bool captureMode() const { return combinations_.captureMode(); }
@@ -1495,6 +1509,8 @@ public:
   void setRenderSharing(int sharing);
   // Software prefetch of the next voices' state and samples: 0 off, or how
   // many voices ahead, four cache lines of each. Saved; takes effect at once.
+  // Four ahead by default: 8-10% less mean render time on the test PC and the
+  // Linux box (2026-12-08).
   int prefetchVoices() const { return prefetchVoices_.load(); }
   void setPrefetchVoices(int ahead);
   // The last performance check's best setup and voices, for the
@@ -3423,7 +3439,7 @@ private:
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
-  std::atomic<int> windRealism_{1};
+  std::atomic<int> windRealism_{kFastRealism};
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
@@ -4183,6 +4199,7 @@ private:
     const PipeLayer* layer = nullptr;
     const SampleRef* ref = nullptr;
     double pipeHz = 0.0;
+    double cents = 0.0;  // bakedCentsFor, at Fastest
   };
   std::unordered_map<Id, BakeOwner> bakeOwners_;
   // Before the samples load: who each sample is retuned for, and the loader
@@ -4286,7 +4303,7 @@ private:
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
   std::atomic<int> renderSharing_{0};
-  std::atomic<int> prefetchVoices_{0};
+  std::atomic<int> prefetchVoices_{4};
   juce::String lastPerformanceCheck_;  // message thread
   // setBindThreads(), setRenderThreadsChosen().
   std::atomic<bool> bindThreads_{false};

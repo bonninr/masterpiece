@@ -10,6 +10,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace mp::ui {
@@ -65,6 +66,11 @@ private:
 };
 
 // The report to copy: the computer, the organ, the table, the best setup.
+// The switches a stop waits on besides its own knob, among `candidates`:
+// ventils, Anches, a blower (#1581). Each gates two stops or more through the
+// organ's wiring; tremulants stay out.
+std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& candidates);
+
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
 // Sets the best setup as the player's settings, saved.
 void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s);
@@ -94,6 +100,8 @@ private:
   int loadsAtStart_ = 0;
   juce::Label intro_, status_;
   juce::TextButton start_, apply_, copy_;
+  juce::Label realismLabel_;
+  juce::ComboBox realism_;
   juce::TextEditor table_;
 };
 

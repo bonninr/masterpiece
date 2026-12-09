@@ -1,0 +1,6 @@
+"Fast" = "Rychlý"
+"Your setting" = "Vaše nastavení"
+"What moves in the pipes while they sound. Fastest: their level alone; every pipe holds its pitch. Fast: light pitch effects, the tremulants' pitch swing, the wind sway and the pipe drift. Balanced: also the wind's pitch, a little flat. Most realistic: also the harmonics, darker and brighter. Each step plays fewer voices under a full organ." = "Co se v píšťalách hýbe, zatímco znějí. Nejrychlejší: jen jejich hlasitost; každá píšťala drží svou výšku. Rychlý: lehké efekty výšky, kolísání tremolov, houpání větru a posun píšťal. Vyvážený: také výška větru, trochu níž. Nejrealističtější: také alikvóty, tmavší a jasnější. Každý stupeň hraje při plném stroji méně hlasů."
+"Every pipe holds its pitch: its samples, retuned at load, play as they are. The most voices." = "Každá píšťala drží svou výšku: její samply, přeladěné při načtení, hrají tak, jak jsou. Nejvíce hlasů."
+"Light pitch effects: the tremulants' pitch swing, the wind sway and the pipe drift." = "Lehké efekty výšky: kolísání tremolov, houpání větru a posun píšťal."
+"The sound realism the check plays at. Apply the best settings keeps it, so the voices found match the sound." = "Realismus zvuku, se kterým kontrola hraje. „Použít nejlepší nastavení“ ho zachová, takže nalezené hlasy odpovídají zvuku."

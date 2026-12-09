@@ -115,7 +115,8 @@ public:
     MP_CHECK(proc.soundingVoices() == 0, "every key up: silence after the releases");
     const auto report = mp::ui::perfCheckReport(proc, check);
     MP_CHECK(report.contains("Your settings") && report.contains("Bypass all effects on") &&
-                 report.contains("Voice limit"),
+                 report.contains("Voice limit") && report.contains("Build: ") &&
+                 report.contains("Loading: ") && report.contains("-bit") && report.contains("releases "),
              "a report to copy:\n" + report.toStdString());
 
     proc.setAutoVoiceLimit(autoWas);
@@ -272,3 +273,44 @@ static BenchOrganTest g_benchOrgan;
 }  // namespace
 
 #endif  // MP_TEST_HAS_AUDIO
+
+// The switches a stop waits on (#1581), as Nancy wires its Anches: the
+// player's switch into an inner one, that one the condition of each reed's
+// wire. A knob gates its own stop alone; a tremulant stays out.
+class StopGateSwitchesTest final : public mp::test::Test {
+public:
+  StopGateSwitchesTest() : Test("functional.diagnostics.check-stop-gates", Category::Functional) {}
+  void run() override {
+    mp::OrganModel m;
+    const auto stop = [&m](mp::Id id, mp::Id node) {
+      mp::Stop s;
+      s.stopId = id;
+      s.controllingSwitchId = node;
+      m.stops[id] = s;
+    };
+    const auto wire = [&m](mp::Id from, mp::Id to, mp::Id condition = 0) {
+      mp::SwitchLinkage l;
+      l.sourceSwitchId = from;
+      l.destSwitchId = to;
+      l.conditionSwitchId = condition;
+      m.switchLinkages.push_back(l);
+    };
+    stop(100, 10);
+    stop(101, 11);
+    stop(102, 12);
+    wire(1, 10, 6);  // Trompette: its knob, on the Anches
+    wire(2, 11, 6);  // Clairon: its knob, on the Anches
+    wire(3, 12, 7);  // Voix humaine: its knob, on the tremulant
+    wire(4, 11, 7);
+    wire(5, 6);      // Anches: the player's switch into the inner one
+    mp::Switch trem;
+    trem.switchId = 7;
+    trem.isTremulant = true;
+    m.switches[7] = trem;
+    const auto gates = mp::ui::stopGateSwitches(m, {1, 2, 3, 4, 5, 7});
+    MP_CHECK(gates.size() == 1 && gates.front() == 5,
+             "the Anches alone: " + std::to_string(gates.size()) + " switches");
+    MP_CHECK(mp::ui::stopGateSwitches(m, {1, 2, 3}).empty(), "a switch the player cannot draw stays out");
+  }
+};
+static StopGateSwitchesTest g_stopGateSwitches;
