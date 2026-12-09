@@ -229,6 +229,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldPipeNext_.assign(voices_.size(), -1);
   heldPipePrev_.assign(voices_.size(), -1);
   heldPipe_.assign(voices_.size(), 0);
+  heldKey_.assign(voices_.size(), kHeldByAny);
   heldPipeScratch_.clear();
   heldPipeScratch_.reserve(voices_.size());
   releasedQueue_.clear();
@@ -928,6 +929,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   addHeld(static_cast<size_t>(slot));  // after pipeId: the held chain files it by pipe
   v.sampleId = attack.sample.sampleId;
   v.noteId = noteId;
+  heldKey_[static_cast<size_t>(slot)] = noteId;
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
   v.attackIndex = start.attackIndex;
   v.attackVelocity = start.velocity;
@@ -1179,6 +1181,7 @@ int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
       if (v.holders[h] == noteId) return static_cast<int>(slot);
     if (v.holderCount >= Voice::kMaxHolders) return -1;
     v.holders[v.holderCount++] = noteId;
+    heldKey_[slot] = kHeldByAny;
     return static_cast<int>(slot);
   }
   return -1;
@@ -1325,6 +1328,12 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
   }
   for (size_t i = 0; i < heldSlots_.size();) {
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
+    // Another key's voice: left unread. One gone quiet stays listed until
+    // the wind's reader or its own key finds it.
+    if (const uint64_t key = heldKey_[slot]; key != noteId && key != kHeldByAny) {
+      ++i;
+      continue;
+    }
     Voice& v = voices_[slot];
     if (!v.active() || v.phase == VoicePhase::Release) {
       dropHeldAt(i);
@@ -1346,11 +1355,13 @@ void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteReleas
           v.holders[h] = v.holders[--v.holderCount];
           break;
         }
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
       return;
     }
     // Another key still holds it: the pipe passes to that key.
     if (v.holderCount > 0) {
       v.noteId = v.holders[--v.holderCount];
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
       return;
     }
     // A struck pipe let go by its last key rings on to the end of its
