@@ -1463,10 +1463,11 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   consoleView_.setViewedComponent(&consoleHolder_, false);
   addAndMakeVisible(pageTabs_);
   pageTabs_.addChangeListener(this);
-  pageTabs_.onPopup = [this](int page) {
-    if (page >= console_.pageCount()) {
+  pageTabs_.onPopup = [this](int tab) {
+    const int pageTabs = static_cast<int>(pageTabPages_.size());
+    if (tab >= pageTabs) {
       // A panel's tab: its name.
-      const int at = page - console_.pageCount();
+      const int at = tab - pageTabs;
       if (at < 0 || at >= static_cast<int>(panelTabs_.size())) return;
       const int panel = panelTabs_[static_cast<size_t>(at)];
       juce::PopupMenu menu;
@@ -1479,21 +1480,29 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       });
       return;
     }
-    if (!pagesCanFloat()) return;
+    if (tab < 0) return;
+    const int page = pageTabPages_[static_cast<size_t>(tab)];
     juce::PopupMenu menu;
-    const bool open = pageWindowFor(page) != nullptr;
-    // Detach, as the panel's own button says for the same thing.
-    menu.addItem(1, open ? TRANS("Bring window to the front") : TRANS("Detach"));
-    // A set can draw its pages again for another screen shape -- Buckeburg's
-    // jambs in portrait -- and a window of its own can show that one while
-    // the main window keeps its layout.
-    if (!open && console_.layoutCount() > 1)
-      for (int l = 0; l < console_.layoutCount(); ++l)
-        menu.addItem(10 + l, TRANS("Detach, %1").replace("%1", layoutName(l)));
-    if (open) menu.addItem(2, TRANS("Close window"));
+    if (pagesCanFloat()) {
+      const bool open = pageWindowFor(page) != nullptr;
+      // Detach, as the panel's own button says for the same thing.
+      menu.addItem(1, open ? TRANS("Bring window to the front") : TRANS("Detach"));
+      // A set can draw its pages again for another screen shape -- Buckeburg's
+      // jambs in portrait -- and a window of its own can show that one while
+      // the main window keeps its layout.
+      if (!open && console_.layoutCount() > 1)
+        for (int l = 0; l < console_.layoutCount(); ++l)
+          menu.addItem(10 + l, TRANS("Detach, %1").replace("%1", layoutName(l)));
+      if (open) menu.addItem(2, TRANS("Close window"));
+    }
+    // A page the player never uses off the strip; the View menu brings it
+    // back (#1293). The last page keeps its tab.
+    if (pageTabs > 1) menu.addItem(3, TRANS("Hide this tab"));
+    if (menu.getNumItems() == 0) return;
     showMenu(menu, juce::PopupMenu::Options(), [this, page](int choice) {
       if (choice == 1) openPageWindow(page);
       if (choice == 2) closePageWindow(pageWindowFor(page));
+      if (choice == 3) hidePageTab(page);
       if (choice >= 10) openPageWindow(page, {}, choice - 10);
     });
   };
@@ -2111,11 +2120,11 @@ private:
 
 void MasterpieceEditor::addPopOutIcons() {
   if (!pagesCanFloat()) return;
-  for (int i = 0; i < console_.pageCount() && i < pageTabs_.getNumTabs(); ++i) {
+  for (int i = 0; i < static_cast<int>(pageTabPages_.size()) && i < pageTabs_.getNumTabs(); ++i) {
     auto* icon = new PopOutIcon();
-    icon->onClick = [this, i] {
-      if (auto* w = pageWindowFor(i)) closePageWindow(w);
-      else openPageWindow(i);
+    icon->onClick = [this, page = pageTabPages_[static_cast<size_t>(i)]] {
+      if (auto* w = pageWindowFor(page)) closePageWindow(w);
+      else openPageWindow(page);
     };
     // Owned by the tab from here.
     pageTabs_.getTabButton(i)->setExtraComponent(icon, juce::TabBarButton::afterText);
@@ -2124,10 +2133,10 @@ void MasterpieceEditor::addPopOutIcons() {
 }
 
 void MasterpieceEditor::refreshPopOutIcons() {
-  for (int i = 0; i < pageTabs_.getNumTabs(); ++i)
+  for (int i = 0; i < static_cast<int>(pageTabPages_.size()) && i < pageTabs_.getNumTabs(); ++i)
     if (auto* button = pageTabs_.getTabButton(i))
       if (auto* icon = dynamic_cast<PopOutIcon*>(button->getExtraComponent()))
-        icon->setOut(pageWindowFor(i) != nullptr);
+        icon->setOut(pageWindowFor(pageTabPages_[static_cast<size_t>(i)]) != nullptr);
 }
 
 PageWindow* MasterpieceEditor::pageWindowFor(int page) const {
@@ -3032,8 +3041,14 @@ void MasterpieceEditor::rebuildPageTabs() {
   // panel put back from its window, or a tab renamed, leaves it where it was.
   // A panel or the score gone into a window of its own leaves the base view.
   pageTabs_.clearTabs();
+  pageTabPages_.clear();
   for (int i = 0; i < console_.pageCount(); ++i)
-    pageTabs_.addTab(console_.pageName(i), juce::Colour(0xff2a2f3a), i);
+    if (!proc_.tabHidden(console_.pageName(i))) pageTabPages_.push_back(i);
+  // Every page hidden: all come back, so the strip always has the console.
+  if (pageTabPages_.empty())
+    for (int i = 0; i < console_.pageCount(); ++i) pageTabPages_.push_back(i);
+  for (int page : pageTabPages_)
+    pageTabs_.addTab(console_.pageName(page), juce::Colour(0xff2a2f3a), pageTabs_.getNumTabs());
   panelTabs_.clear();
   for (size_t i = 0; i < panels_.size(); ++i)
     if (panelWindows_[i] == nullptr) {
@@ -3053,6 +3068,19 @@ void MasterpieceEditor::rebuildPageTabs() {
   // The tabs were made again: their pop-out icons with them.
   addPopOutIcons();
   resized();
+}
+
+void MasterpieceEditor::hidePageTab(int page) {
+  if (page < 0 || page >= console_.pageCount() || pageTabPages_.size() < 2) return;
+  proc_.setTabHidden(console_.pageName(page), true);
+  // Off the page hidden, to the first page still on the strip.
+  if (view_.kind == MainView::Kind::Console && console_.currentPage() == page)
+    for (int p : pageTabPages_)
+      if (p != page) {
+        console_.setPage(p);
+        break;
+      }
+  rebuildPageTabs();
 }
 
 void MasterpieceEditor::savePanels() {
@@ -3283,7 +3311,7 @@ MasterpieceEditor::MainView MasterpieceEditor::showable(MainView view) const {
 }
 
 MasterpieceEditor::MainView MasterpieceEditor::viewForTab(int tab) const {
-  const int pages = console_.pageCount();
+  const int pages = static_cast<int>(pageTabPages_.size());
   if (tab >= 0 && tab < pages) return {MainView::Kind::Console, -1};
   if (tab >= pages && tab - pages < static_cast<int>(panelTabs_.size()))
     return {MainView::Kind::Panel, panelTabs_[static_cast<size_t>(tab - pages)]};
@@ -3294,10 +3322,13 @@ MasterpieceEditor::MainView MasterpieceEditor::viewForTab(int tab) const {
 }
 
 int MasterpieceEditor::tabForView(const MainView& view) const {
-  const int pages = console_.pageCount();
+  const int pages = static_cast<int>(pageTabPages_.size());
   switch (view.kind) {
-    case MainView::Kind::Console:
-      return pages > 0 ? juce::jlimit(0, pages - 1, console_.currentPage()) : -1;
+    case MainView::Kind::Console: {
+      // A hidden page has no tab: none is current.
+      const auto at = std::find(pageTabPages_.begin(), pageTabPages_.end(), console_.currentPage());
+      return at == pageTabPages_.end() ? -1 : static_cast<int>(at - pageTabPages_.begin());
+    }
     case MainView::Kind::Panel:
       for (size_t i = 0; i < panelTabs_.size(); ++i)
         if (panelTabs_[i] == view.panel) return pages + static_cast<int>(i);
@@ -3334,7 +3365,7 @@ void MasterpieceEditor::showPage(int page) {
   const MainView console{MainView::Kind::Console, -1};
   if (stopListOver()) {
     underList_ = console;
-    pageTabs_.setCurrentTabIndex(page, false);
+    pageTabs_.setCurrentTabIndex(tabForView(console), false);
     resized();
     return;
   }
@@ -3399,7 +3430,15 @@ void MasterpieceEditor::panelItemChosen(int r) {
   } else if (r >= 1400) {
     // One of the organ's pages: back to the console, on that page, from the
     // stop list too.
-    if (r - 1400 < console_.pageCount()) console_.setPage(r - 1400);
+    if (r - 1400 < console_.pageCount()) {
+      // A hidden page chosen here gets its tab back (#1293).
+      if (proc_.tabHidden(console_.pageName(r - 1400))) {
+        proc_.setTabHidden(console_.pageName(r - 1400), false);
+        console_.setPage(r - 1400);
+        rebuildPageTabs();
+      }
+      console_.setPage(r - 1400);
+    }
     setView({MainView::Kind::Console, -1});
   } else if (r >= 1300) showPanel(r - 1300);
   else if (r >= 1200) panels_[static_cast<size_t>(r - 1200)]->askForTitle();
@@ -3844,7 +3883,7 @@ void MasterpieceEditor::changeListenerCallback(juce::ChangeBroadcaster* src) {
     proc_.setLastTab(pageTabs_.getCurrentTabName());
     const MainView chosen = viewForTab(tab);
     if (chosen.kind == MainView::Kind::Console) {
-      showPage(tab);
+      showPage(pageTabPages_[static_cast<size_t>(tab)]);
       return;
     }
     if (stopListOver()) {
