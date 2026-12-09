@@ -279,7 +279,9 @@ public:
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     MP_CHECK(free > 0, "the system says how much memory is free (" + std::to_string(free) + ")");
 #endif
-    MP_CHECK(mp::memoryReserveBytes() >= mp::kSystemReserveBytes, "at least 200 MB is kept free");
+    const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+    MP_CHECK(mp::processMemoryCeilingBytes() > 0 || mp::memoryReserveBytes() == total / mp::kSystemReserveShare,
+             "a tenth of the memory is kept free");
   }
 };
 

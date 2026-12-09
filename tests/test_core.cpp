@@ -5515,10 +5515,12 @@ public:
         for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
         MP_CHECK(zero, "and they read zero");
       }
-      // The system keeps 200 MB free on a desktop, whatever its memory, and
-      // the default limit is 95% of it.
+      // A desktop keeps a tenth of its memory free, and the default limit is
+      // 95% of it.
       if (mp::processMemoryCeilingBytes() <= 0) {
-        MP_CHECK(mp::memoryReserveBytes() == mp::kSystemReserveBytes, "a fixed 200 MB reserve");
+        const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+        MP_CHECK(mp::memoryReserveBytes() == total / mp::kSystemReserveShare,
+                 "a reserve of a tenth of the memory");
         MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
                      juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
                  "the default limit is 95% of the memory");
