@@ -3299,6 +3299,10 @@ private:
   void toggleStripFromMidi(MidiTargetKind kind, Id targetId);
   int stripIndexForTarget(int strip, Id levelId) const;
   void advanceTremulants(int numFrames);
+  // The level each enclosure bus's shades let through, for the tails, which
+  // keep the level they were released at.
+  void advanceEnclosureLevels();
+  std::vector<float> enclosureLevels_;
   // The wind sway: one slow wave per division and one for ranks in none,
   // with each rank's place resolved at load; advanced once a block.
   void advanceSway(int numFrames);

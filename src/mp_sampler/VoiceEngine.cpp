@@ -1683,6 +1683,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     v.heldWindAmp = wind.ampMul;
     v.heldWindPitch = wind.pitchRatio;
   }
+  // A tail keeps the shades' level of its last speaking block: the bus
+  // filter applies the level now, so the tail is scaled by then over now.
+  if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) {
+    const float now = enclosureLevels_[v.busIndex];
+    if (v.phase != VoicePhase::Release) v.heldEnclosureLevel = now;
+    else if (v.heldEnclosureLevel > 0.0f && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
+  }
   // The player's live levels, once per voice per block like the wind; held
   // tails follow them too. Nothing at all while every fader is at full.
   if (liveRankGains_ != nullptr) wind.ampMul *= liveGainFor(v);

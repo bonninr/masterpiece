@@ -613,6 +613,7 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     if (const auto it = stacks.find(set); it != stacks.end()) pipeStackBus_[pipeId] = it->second;
   }
   enclosureFilters_.resize(busEnclosures_.size());
+  enclosureLevels_.assign(busEnclosures_.size(), 1.0f);
   for (size_t bus = 0; bus < busEnclosures_.size(); ++bus) {
     auto& perBox = enclosureFilters_[bus];
     perBox.resize(busEnclosures_[bus].size());
@@ -1610,6 +1611,30 @@ int MasterpieceProcessor::busForPipe(Id pipeId) const {
   return busIt == enclosureBusIndex_.end() ? unenclosedBus_ : busIt->second;
 }
 
+void MasterpieceProcessor::advanceEnclosureLevels() {
+#if MP_ENABLE_DSP
+  // Off with the enclosures, and on an organ with none: tails as they were.
+  if (graph_.engineSwitch.simpleWavOnly || enclosureFilters_.empty() || model_.enclosures.empty()) {
+    voices_.setEnclosureLevels(nullptr, 0);
+    return;
+  }
+  // Allocates only when the bus count grew, which happens off the audio
+  // thread at a load; here it is the same size every block.
+  if (enclosureLevels_.size() < enclosureFilters_.size()) enclosureLevels_.resize(enclosureFilters_.size());
+  for (size_t bus = 0; bus < enclosureFilters_.size(); ++bus) {
+    float level = 1.0f;
+    // A pipe behind two boxes hears both; the first output pair's filters
+    // stand for the rest, as the shades are the same for every pair.
+    for (const auto& perBox : enclosureFilters_[bus])
+      if (!perBox.empty()) level *= perBox[0].level();
+    enclosureLevels_[bus] = level;
+  }
+  voices_.setEnclosureLevels(enclosureLevels_.data(), static_cast<int>(enclosureFilters_.size()));
+#else
+  voices_.setEnclosureLevels(nullptr, 0);
+#endif
+}
+
 void MasterpieceProcessor::advanceTremulants(int numFrames) {
 #if MP_ENABLE_DSP
   // Bypassed wholesale rather than per sample. The LFO already answers zero
@@ -2053,6 +2078,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   const juce::int64 w0 = blockLog_.empty() ? 0 : juce::Time::getHighResolutionTicks();
   advanceWind(numFrames);
   advanceTremulants(numFrames);
+  advanceEnclosureLevels();
   advanceSway(numFrames);
   // The live levels: handed to the voices only while a fader is down.
   if (liveLevels_.advance(numFrames, sampleRate_))
