@@ -2994,10 +2994,8 @@ public:
     MP_CHECK(std::abs(off - steady) < steady * 0.001, "off unless turned on: " + std::to_string(off) + " against " +
                                                           std::to_string(steady));
     mp::MasterpieceProcessor proc;
-    MP_CHECK(proc.windRealism() == 2 && proc.windPitch() && !proc.windHarmonics(),
-             "the program starts with the wind on the level and the pitch");
-    proc.setWindRealism(1);
-    MP_CHECK(!proc.windPitch() && !proc.windHarmonics(), "the first step, the level alone");
+    MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
+             "the program starts with the wind on the level alone, the fastest");
     proc.setWindRealism(2);
     MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
     proc.setWindRealism(3);

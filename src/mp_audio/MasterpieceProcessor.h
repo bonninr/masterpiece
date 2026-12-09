@@ -750,7 +750,7 @@ public:
   float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
-  // brighter while it rises. 2 unless the player chooses: the wizard offers
+  // brighter while it rises. 1 unless the player chooses: the wizard offers
   // the three as the sound realism. A moving pitch reads every sample through
   // the resampler, and the harmonics take about twice the processor again
   // under a full organ.
@@ -3396,7 +3396,7 @@ private:
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
-  std::atomic<int> windRealism_{2};
+  std::atomic<int> windRealism_{1};
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
