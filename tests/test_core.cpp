@@ -11016,6 +11016,64 @@ public:
 };
 static VoiceChordStartPerfTest g_voiceChordStartPerf;
 
+// A key let go opens its own voices and no other key's (#1582): 3,000 held
+// voices over 50 keys, a pipe two keys hold, and the time 16 keys take.
+class KeyReleaseIndexTest final : public mp::test::Test {
+public:
+  KeyReleaseIndexTest() : Test("functional.voice.key-release-index", Category::Functional) {}
+  void run() override {
+    constexpr int kPipes = 3000;
+    voicetest::Fixture fx;
+    std::vector<mp::Pipe> pipes(kPipes, fx.pipe);
+    for (int i = 0; i < kPipes; ++i) pipes[static_cast<size_t>(i)].pipeId = 1000 + i;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4096, 2);
+    eng.setSampleProvider(fx.provider());
+    std::vector<int> slots(kPipes, -1);
+    const auto key = [](int i) { return static_cast<uint64_t>(i / 60 + 1); };
+    for (int i = 0; i < kPipes; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &pipes[static_cast<size_t>(i)];
+      st.layer = &pipes[static_cast<size_t>(i)].layers[0];
+      st.joinSpeaking = true;
+      slots[static_cast<size_t>(i)] = eng.startVoice(st, key(i));
+    }
+    // Key 99 holds key 1's first pipe too.
+    {
+      mp::VoiceStart st;
+      st.pipe = &pipes[0];
+      st.layer = &pipes[0].layers[0];
+      st.joinSpeaking = true;
+      MP_CHECK(eng.startVoice(st, 99) == slots[0], "a second key joins the speaking pipe");
+    }
+    const auto released = [&](int i) {
+      return eng.voice(slots[static_cast<size_t>(i)]).phase == mp::VoicePhase::Release;
+    };
+    const auto count = [&](uint64_t k) {
+      int n = 0;
+      for (int i = 0; i < kPipes; ++i) n += key(i) == k && released(i) ? 1 : 0;
+      return n;
+    };
+    eng.noteOff(7, mp::NoteRelease{});
+    int others = 0;
+    for (int i = 0; i < kPipes; ++i) others += key(i) != 7 && released(i) ? 1 : 0;
+    MP_CHECK(count(7) == 60 && others == 0,
+             "key 7 lets its 60 pipes go and no other: " + std::to_string(count(7)) + ", " + std::to_string(others));
+    eng.noteOff(1, mp::NoteRelease{});
+    MP_CHECK(count(1) == 59 && !released(0), "key 1 lets 59 go; the pipe key 99 holds speaks on");
+    eng.noteOff(99, mp::NoteRelease{});
+    MP_CHECK(released(0), "and goes with key 99");
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint64_t k = 10; k < 26; ++k) eng.noteOff(k, mp::NoteRelease{});
+    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+    int gone = 0;
+    for (uint64_t k = 10; k < 26; ++k) gone += count(k);
+    MP_CHECK(gone == 16 * 60, "16 keys let 960 pipes go: " + std::to_string(gone));
+    std::printf("        16 keys let go over %d held voices: %.0f us\n", kPipes, us);
+  }
+};
+static KeyReleaseIndexTest g_keyReleaseIndex;
+
 // The whole engine with and without the vector runs: 512 looping voices, as
 // perf.voice.polyphony, in two storage formats. The ratio is what an
 // optimised build buys in polyphony on this machine.

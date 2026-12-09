@@ -860,6 +860,12 @@ private:
     heldAt_[static_cast<size_t>(slot)] = -1;
   }
   std::vector<int32_t> heldPipeScratch_;
+  // The key each held slot answers to, beside the slots: a key-up for a whole
+  // note reads eight bytes a held voice and opens only its own (#1582). It
+  // read every held voice, 2,800 of them for each of 16 keys let go at once.
+  // kHeldByAny for a voice several keys hold: the voice itself says which.
+  static constexpr uint64_t kHeldByAny = ~0ull;
+  std::vector<uint64_t> heldKey_;
   void releaseHeldSlot(size_t slot, uint64_t noteId, const NoteRelease& release);
   void clearSpeakingIndex();
 public:
