@@ -26,25 +26,22 @@ public:
     const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-gzip");
     root.deleteRecursively();
     root.createDirectory();
-    // One name in two folders: the converted organ carries its file name.
-    const juce::File plain = root.getChildFile("plain/Organ.organ");
-    plain.getParentDirectory().createDirectory();
-    plain.replaceWithText(text);
-    const juce::File packed = root.getChildFile("packed/Organ.organ");
-    packed.getParentDirectory().createDirectory();
+    // One file, plain and then packed: the converted organ carries its path.
+    const juce::File organ = root.getChildFile("Organ.organ");
+    organ.replaceWithText(text);
+    const auto a = mp::convertGrandOrgue(organ.getFullPathName().toStdString());
+    organ.deleteFile();
     {
-      juce::FileOutputStream out(packed);
+      juce::FileOutputStream out(organ);
       juce::GZIPCompressorOutputStream gz(out, 9, juce::GZIPCompressorOutputStream::windowBitsGZIP);
       const auto utf8 = text.toStdString();
       gz.write(utf8.data(), utf8.size());
     }
     juce::MemoryBlock head;
-    packed.loadFileAsData(head);
+    organ.loadFileAsData(head);
     MP_CHECK(head.getSize() > 2 && static_cast<uint8_t>(head[0]) == 0x1f && static_cast<uint8_t>(head[1]) == 0x8b,
              "the packed file starts with the gzip mark");
-
-    const auto a = mp::convertGrandOrgue(plain.getFullPathName().toStdString());
-    const auto b = mp::convertGrandOrgue(packed.getFullPathName().toStdString());
+    const auto b = mp::convertGrandOrgue(organ.getFullPathName().toStdString());
     MP_CHECK(a.ok, "the plain definition opens: " + a.error);
     MP_CHECK(b.ok, "the packed definition opens: " + b.error);
     MP_CHECK(b.xml.find("Principal 8") != std::string::npos, "the packed definition's stop is read");
