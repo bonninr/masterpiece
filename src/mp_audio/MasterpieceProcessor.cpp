@@ -4534,6 +4534,11 @@ bool MasterpieceProcessor::writeGlobalFile() const {
     if (!tab.empty())
       text << "lasttab " << juce::String::fromUTF8(tab.c_str()).replaceCharacter('|', '/') << " | "
            << juce::String::fromUTF8(path.c_str()) << "\n";
+  // "hiddentab <page> | <organ path>", one line a page.
+  for (const auto& [path, pages] : hiddenTabs_)
+    for (const auto& page : pages)
+      text << "hiddentab " << juce::String::fromUTF8(page.c_str()).replaceCharacter('|', '/') << " | "
+           << juce::String::fromUTF8(path.c_str()) << "\n";
   const bool written = mp::writeTextFile(f, text);
   if (written) {
     globalSeen_ = f.loadFileAsString();
@@ -4990,6 +4995,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       const auto tab = val.upToFirstOccurrenceOf(" | ", false, false).trim();
       const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
       if (tab.isNotEmpty() && path.isNotEmpty()) lastTabs_[path.toStdString()] = tab.toStdString();
+    } else if (key == "hiddentab") {
+      const auto page = val.upToFirstOccurrenceOf(" | ", false, false).trim();
+      const auto path = val.fromFirstOccurrenceOf(" | ", false, false).trim();
+      if (page.isNotEmpty() && path.isNotEmpty()) hiddenTabs_[path.toStdString()].insert(page.toStdString());
     } else if (key == "favouritesort") {
       favouriteSort_ = static_cast<FavouriteSort>(juce::jlimit(0, 2, val.getIntValue()));
     } else if (isMixerKey(key)) {
