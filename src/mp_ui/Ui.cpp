@@ -750,9 +750,9 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
     : proc_(p), devices_(devices), selector_(devices, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, false, false, true, false) {
   addAndMakeVisible(selector_);
   addAndMakeVisible(latency_);
-  // One button for the whole setup: engine settings, driver and buffer.
-  autoSetup_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
-                              "audio driver and the smallest buffer that plays with no stutter. Close web "
+  // One button for the engine settings; the driver and buffer stay the player's.
+  autoSetup_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine settings "
+                              "that give the most voices. Your audio settings stay as they are. Close web "
                               "browsers and other heavy programs first."));
   autoSetup_.onClick = [this] {
     if (autoWindow_ == nullptr) autoWindow_ = std::make_unique<BenchCheckWindow>(proc_);

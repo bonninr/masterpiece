@@ -1,5 +1,6 @@
 // A piston pressed with nothing stored lights up (#1532): the player sees the
 // press reach it, on the screen or from the console, before anything is set.
+// And it cancels what it could set, as a new organ's blank pistons do (#1536).
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -45,12 +46,16 @@ public:
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
       const auto& pc = proc.playerCombinations();
       MP_CHECK(!pc.generalSet(3), "General 3 holds nothing");
+      proc.setStopEngaged(901, true);
       proc.pressGeneral(3);
       MP_CHECK(pc.litGeneral() == 3, "General 3 lit after its press: " + std::to_string(pc.litGeneral()));
       MP_CHECK(!pc.generalSet(3), "and still holds nothing");
+      MP_CHECK(!proc.stopEngaged(901), "General 3, never set, cancels the drawn stop");
+      proc.setStopEngaged(901, true);
       proc.pressDivisional(801, 2);
       MP_CHECK(pc.litDivisional(801) == 2, "Divisional 2 lit after its press: " + std::to_string(pc.litDivisional(801)));
       MP_CHECK(pc.litGeneral() == 0, "General 3 dark again");
+      MP_CHECK(!proc.stopEngaged(901), "Divisional 2, never set, cancels its division's stop");
       proc.settingsFileFor(odf).deleteFile();
       proc.combinationFileFor(odf).deleteFile();
     }

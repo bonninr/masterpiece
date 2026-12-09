@@ -426,6 +426,7 @@ int ControlModel::programValue(ProgramProp prop) {
     case ProgramProp::RoomWet: return juce::roundToInt(proc_.convolver().mix() * 100.0f);
     case ProgramProp::PipeDetune: return juce::roundToInt(proc_.pipeDetuneCents() * 10.0f);
     case ProgramProp::WindSway: return juce::roundToInt(proc_.windSwayCents() * 10.0f);
+    case ProgramProp::PipeDrift: return juce::roundToInt(proc_.pipeDriftCents() * 10.0f);
     case ProgramProp::SparseLoading: return proc_.sparseEvery();
     case ProgramProp::PedalCombinationsCoupled: return proc_.pedalCombinationsCoupled() ? 1 : 0;
     case ProgramProp::AttackDb: return juce::roundToInt(proc_.attackDb() * 10.0f);
@@ -477,8 +478,10 @@ juce::var ControlModel::object(Type type, int index) {
         o->setProperty("name", own.isEmpty() ? juce::String(index + 1) : juce::String(index + 1) + " " + own);
       }
       o->setProperty("set", proc_.playerCombinations().generalSet(index + 1));
+      // A piston never set holds nothing, though pressed it cancels.
       std::vector<PlayerCombinations::Change> changes;
-      proc_.playerCombinations().recallGeneral(index + 1, changes);
+      if (proc_.playerCombinations().generalSet(index + 1))
+        proc_.playerCombinations().recallGeneral(index + 1, changes);
       o->setProperty("holds", holds(changes));
       break;
     }
@@ -488,7 +491,8 @@ juce::var ControlModel::object(Type type, int index) {
       o->setProperty("division", divisionIndex(d.id));
       o->setProperty("set", proc_.playerCombinations().divisionalSet(static_cast<Id>(d.id), d.division));
       std::vector<PlayerCombinations::Change> changes;
-      proc_.playerCombinations().recallDivisional(static_cast<Id>(d.id), d.division, changes);
+      if (proc_.playerCombinations().divisionalSet(static_cast<Id>(d.id), d.division))
+        proc_.playerCombinations().recallDivisional(static_cast<Id>(d.id), d.division, changes);
       o->setProperty("holds", holds(changes));
       break;
     }
@@ -937,6 +941,7 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
     case ProgramProp::RoomWet: proc_.convolver().setMix(static_cast<float>(value) / 100.0f); break;
     case ProgramProp::PipeDetune: proc_.setPipeDetuneCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::WindSway: proc_.setWindSwayCents(static_cast<float>(value) / 10.0f); break;
+    case ProgramProp::PipeDrift: proc_.setPipeDriftCents(static_cast<float>(value) / 10.0f); break;
     case ProgramProp::SparseLoading: proc_.setSparseEvery(value); break;
     case ProgramProp::PedalCombinationsCoupled: proc_.setPedalCombinationsCoupled(value == 1); break;
     case ProgramProp::AttackDb: proc_.setAttack(static_cast<float>(value) / 10.0f, proc_.attackMs()); break;

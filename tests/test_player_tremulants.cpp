@@ -101,7 +101,7 @@ public:
     MP_CHECK(pc.litGeneral() != 3, "and is not lit");
     std::vector<mp::PlayerCombinations::Change> out;
     pc.recallGeneral(3, out);
-    MP_CHECK(out.empty(), "pressed, it recalls nothing");
+    MP_CHECK(out.size() == 1 && out[0].id == 100 && !out[0].engage, "pressed, it cancels the stop (#1536)");
   }
 };
 static PlayerClearGeneralTest g_playerClearGeneral;

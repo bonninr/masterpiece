@@ -15,7 +15,7 @@ using mp::test::Category;
 
 // One manual (keyboard 2, the first manual by Hauptwerk's assignment code)
 // playing division `division`.
-juce::File writeOrgan(const juce::File& root, int division, int organId) {
+juce::File writeOrgan(const juce::File& root, int division, int organId, int code = 2) {
   root.deleteRecursively();
   const auto defs = root.getChildFile("OrganDefinitions");
   const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
@@ -50,7 +50,7 @@ juce::File writeOrgan(const juce::File& root, int division, int organId) {
       "<ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\"><Pipe_SoundEngine01_AttackSample><UniqueID>501</UniqueID>"
       "<LayerID>401</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample></ObjectList>"
       "<ObjectList ObjectType=\"Keyboard\"><Keyboard><KeyboardID>2</KeyboardID><Name>Manual I</Name>"
-      "<DefaultInputOutputKeyboardAsgnCode>2</DefaultInputOutputKeyboardAsgnCode>"
+      "<DefaultInputOutputKeyboardAsgnCode>" + std::to_string(code) + "</DefaultInputOutputKeyboardAsgnCode>"
       "<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys><KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey>"
       "<Hint_PrimaryAssociatedDivisionID>" + d + "</Hint_PrimaryAssociatedDivisionID></Keyboard></ObjectList>"
       "<ObjectList ObjectType=\"Division\"><Division><DivisionID>" + d + "</DivisionID><Name>Great</Name></Division></ObjectList>"
@@ -113,6 +113,68 @@ public:
   }
 };
 static DivisionalsByManualTest g_divisionalsByManual;
+
+// A piston kept for a manual the organ saving has none of keeps its device
+// (#1554): organ A maps the second manual's divisional from a second device,
+// organ B (one manual, its own devices) saves the console again, and organ C
+// gets the piston from A's device, not from whichever device B numbered the
+// same.
+class DivisionalsKeptDeviceTest final : public mp::test::Test {
+public:
+  DivisionalsKeptDeviceTest() : Test("functional.midi.divisionals-by-manual-device", Category::Functional) {}
+  void run() override {
+    const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const juce::File odfA = writeOrgan(tmp.getChildFile("mp-divisionals-dev-a"), 3, 12593, 3);
+    const juce::File odfB = writeOrgan(tmp.getChildFile("mp-divisionals-dev-b"), 5, 12594, 2);
+    const juce::File odfC = writeOrgan(tmp.getChildFile("mp-divisionals-dev-c"), 9, 12595, 3);
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+
+    mp::MidiBinding piston;
+    piston.source.kind = mp::MidiSourceKind::Note;
+    piston.source.channel = 3;
+    piston.source.number = 20;
+    piston.targetKind = mp::MidiTargetKind::PlayerDivisional;
+    piston.trigger = mp::MidiTrigger::Momentary;
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads");
+      proc.midiMap().devices().idFor("Keys");
+      piston.source.deviceId = proc.midiMap().devices().idFor("Pistons");
+      piston.targetId = mp::playerDivisionalTarget(3, 2);
+      proc.midiMap().setBindingsFor(mp::MidiTargetKind::PlayerDivisional, piston.targetId, {piston});
+      MP_CHECK(proc.saveMidiMap(), "organ A's maps are saved");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfB, 0, false).ok, "organ B loads");
+      mp::MidiBinding own = piston;
+      own.source.channel = 2;
+      own.source.deviceId = proc.midiMap().devices().idFor("Other");
+      proc.midiMap().devices().idFor("Another");
+      own.targetId = mp::playerDivisionalTarget(5, 1);
+      proc.midiMap().setBindingsFor(mp::MidiTargetKind::PlayerDivisional, own.targetId, {own});
+      MP_CHECK(proc.saveMidiMap(), "organ B's maps are saved");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfC, 0, false).ok, "organ C loads");
+      const auto found = proc.midiMap().bindingsFor(mp::MidiTargetKind::PlayerDivisional,
+                                                    mp::playerDivisionalTarget(9, 2));
+      MP_CHECK(found.size() == 1, "the second manual's divisional 2 is mapped on organ C");
+      if (found.size() == 1)
+        MP_CHECK(proc.midiMap().devices().nameFor(found[0]->source.deviceId) == "Pistons",
+                 "from the device it was learned from, not " +
+                     proc.midiMap().devices().nameFor(found[0]->source.deviceId));
+    }
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+    for (const auto& odf : {odfA, odfB, odfC}) {
+      mp::MasterpieceProcessor p;
+      p.settingsFileFor(odf).deleteFile();
+      odf.getParentDirectory().getParentDirectory().deleteRecursively();
+    }
+  }
+};
+static DivisionalsKeptDeviceTest g_divisionalsKeptDevice;
 
 }  // namespace
 

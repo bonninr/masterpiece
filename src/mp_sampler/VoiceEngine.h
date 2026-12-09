@@ -18,6 +18,7 @@
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
 #include "DecodedWindow.h"
+#include "ZeroPages.h"
 #include "NoiseFloor.h"
 #include "Spread.h"
 
@@ -397,6 +398,12 @@ struct Voice {
   // recovers, which slid every tail in pitch the moment a chord let go.
   float heldWindAmp = 1.0f;
   double heldWindPitch = 1.0;
+  // The level its enclosure's shades let through when it last spoke. A tail
+  // is the room's: the shades opening after the key is up do not make it
+  // louder, so a releasing voice is scaled back to this level (a report on
+  // the 0.10.0 release: a closed swell opened over a released chord swelled
+  // the tail). 0 while the engine has no levels.
+  float heldEnclosureLevel = 0.0f;
   // How much of the chest's movement reaches this pipe (#821): a factor on
   // the level's deviation from unity and on the pitch's in cents. 1 is all of
   // it, and then nothing is computed at all.
@@ -418,6 +425,10 @@ struct Voice {
   // Which wind sway moves this pipe's pitch, as an index into the table
   // setSwayRatios() hands over; -1 for none.
   int swayIndex = -1;
+  // Pipe drift: this pipe's own slow wander in pitch while it sounds, up to
+  // driftCents either way, stepped once a block; off unless asked for.
+  RandomWalkState driftWalk;
+  double driftCents = 0.0;
   // Which rank's live level reaches this pipe, as an index into the table
   // setLiveGains() hands over; -1 for none (a noise). See LiveLevels.
   int rankIndex = -1;
@@ -566,6 +577,10 @@ struct VoiceStart {
   int busIndex = 0;  // enclosure
   int mixBus = 0;    // mixer output
   int swayIndex = -1;  // wind sway; see Voice::swayIndex
+  // Pipe drift's depth in cents (0: none) and the seed its wander starts
+  // from; see Voice::driftWalk.
+  double driftCents = 0.0;
+  uint64_t driftSeed = 0;
   int rankIndex = -1;  // live level; see Voice::rankIndex
   int levelIndex = -1;  // the layer's level; see Voice::levelIndex
   // The layer's pitch control; see Voice::pitchIndex.
@@ -864,6 +879,12 @@ public:
     if (tremMods_ == nullptr || index < 0 || index >= tremCount_) return {};
     return tremMods_[index];
   }
+  // The level each enclosure bus lets through this block, by busIndex, as
+  // its shades set it. Null: no enclosures, and tails are left alone.
+  void setEnclosureLevels(const float* levels, int count) {
+    enclosureLevels_ = levels;
+    enclosureCount_ = count;
+  }
   void setWindMods(const WindMod* mods, int count) {
     windMods_ = mods;
     windCount_ = count;
@@ -973,12 +994,19 @@ public:
   // its windows.
   static int64_t bytesPerVoice(double sampleRate, double streamSeconds, bool rings,
                                bool codedWindows = false);
+  // A pool of `voices`, counted as it is held: the windows of the most
+  // voices a large organ sounds at once, as only a voice that sounds writes
+  // to its windows (ZeroPages.h).
+  static constexpr int kWindowedVoicesCounted = 2048;
+  static int64_t poolBytes(int voices, double sampleRate, double streamSeconds, bool rings,
+                           bool codedWindows);
   double streamSeconds() const { return streamSeconds_; }
   // What the pool built now holds in rings and decode windows: freed when
   // the next is built, so a new pool may count it as room. Read while the
   // engine is suspended.
   int64_t poolBytes() const {
-    int64_t bytes = static_cast<int64_t>(windows_.capacity() * sizeof(DecodedWindow));
+    int64_t bytes = static_cast<int64_t>(windows_.capacity() * sizeof(DecodedWindow) +
+                                         windowBytes_.size());
     for (const auto& st : streams_)
       if (st != nullptr) bytes += static_cast<int64_t>(st->ring.capacity() * sizeof(float));
     return bytes;
@@ -1277,6 +1305,8 @@ private:
   const WindMod* windMods_ = nullptr;
   int windCount_ = 0;
   const TremMod* tremMods_ = nullptr;
+  const float* enclosureLevels_ = nullptr;
+  int enclosureCount_ = 0;
   int tremCount_ = 0;
   const double* swayRatios_ = nullptr;
   int swayCount_ = 0;
@@ -1365,7 +1395,10 @@ private:
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
   bool codedWindows_ = false;
-  std::vector<unsigned char> windowBytes_;
+  // Zero pages: a window takes memory once a voice decodes into it, and
+  // free slots are taken from the lowest, so the windows held are about the
+  // most voices that sounded at once.
+  ZeroPages windowBytes_;
   std::vector<DecodedWindow> windows_;
   // Decoded blocks every voice reads, so a held note's loop is decoded once
   // (#1343). Made with the windows.

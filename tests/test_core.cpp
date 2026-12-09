@@ -15,6 +15,8 @@
 #include "../src/mp_core/OdfLoader.h"
 #include "../src/mp_core/Temperament.h"
 #include "../src/mp_audio/AudioGraph.h"
+#include "../src/mp_core/LoadProgress.h"
+#include "../src/mp_audio/SystemMemory.h"
 #include "../src/mp_audio/MixerConfig.h"
 #include "../src/mp_audio/VoicingSet.h"
 #include "../src/mp_audio/VoicingSelection.h"
@@ -5496,6 +5498,47 @@ public:
                    std::to_string(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false)) + " bytes)");
       MP_CHECK(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, true) > 700000,
                "and a ring is the bulk of a streaming one");
+      // Decode windows are held by the voices that sound: 5,800 voices count
+      // the windows of 2,048, and the pool is the size it is held at.
+      {
+        const int64_t base = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, false);
+        const int64_t win = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, true) - base;
+        MP_CHECK(win > 40000, "two windows a voice, about 50 KB");
+        MP_CHECK(mp::VoiceEngine::poolBytes(5800, 48000.0, 2.0, false, true) ==
+                     5800 * base + mp::VoiceEngine::kWindowedVoicesCounted * win,
+                 "a large pool counts the windows of the voices that sound");
+        MP_CHECK(mp::VoiceEngine::poolBytes(1000, 48000.0, 2.0, false, true) == 1000 * (base + win),
+                 "a small one counts them all");
+        mp::ZeroPages pages;
+        MP_CHECK(pages.assign(size_t{64} << 20), "64 MB of zero pages");
+        bool zero = true;
+        for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
+        MP_CHECK(zero, "and they read zero");
+      }
+      // The system keeps 200 MB free on a desktop, whatever its memory, and
+      // the default limit is 95% of it.
+      if (mp::processMemoryCeilingBytes() <= 0) {
+        MP_CHECK(mp::memoryReserveBytes() == mp::kSystemReserveBytes, "a fixed 200 MB reserve");
+        MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
+                     juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
+                 "the default limit is 95% of the memory");
+      }
+      // The load's estimate: the mean sample without its outliers, times the
+      // samples left, beside what is in.
+      {
+        mp::LoadProgress lp;
+        lp.resetBudget(0);
+        lp.total.store(1000);
+        for (int i = 0; i < 100; ++i) {
+          const int64_t bytes = i % 50 == 49 ? 50'000'000 : 1'000'000;  // a long release now and then
+          lp.charge(bytes);
+          lp.done.store(i + 1);
+        }
+        const int64_t projected = lp.projectedBytes();
+        const int64_t expect = lp.usedBytes.load() + int64_t{1'000'000} * 900;
+        MP_CHECK(projected > expect - 2'000'000 && projected < expect + 2'000'000,
+                 "projected " + std::to_string(projected) + ", expected about " + std::to_string(expect));
+      }
       voicetest::Fixture fx;
       fx.attack = streamed;
       mp::VoiceEngine eng;
@@ -7008,8 +7051,14 @@ public:
     std::vector<PC::Change> out;
 
     pc.recallGeneral(1, out);
-    MP_CHECK(out.empty() && !pc.generalSet(1),
-             "a general nobody has set does nothing, rather than clearing the organ");
+    {
+      std::vector<PC::Change> cancel;
+      pc.generalCancel(cancel);
+      bool allOff = !out.empty() && out.size() == cancel.size();
+      for (const auto& c : out) allOff = allOff && !c.engage;
+      MP_CHECK(allOff && !pc.generalSet(1), "a general nobody has set cancels the organ (#1536)");
+    }
+    out.clear();
 
     draw(K::Stop, 1);
     draw(K::Stop, 3);
@@ -7048,10 +7097,11 @@ public:
     MP_CHECK(out.size() == 6, "a general cancel, the whole registration -- never the blower");
 
     // The stepper: frames of its own, every one there from the start
-    // (#1245). An empty frame is stepped to and recalls nothing.
+    // (#1245). An empty frame is stepped to and cancels the organ (#1536).
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.empty(),
-             "an empty sequence steps to frame 1, which changes nothing");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.size() == 6 &&
+                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
+             "an empty sequence steps to frame 1, which cancels the organ");
     MP_CHECK(pc.stepPrev(false, read, out) == false && pc.frame() == 1, "and is held at frame 1");
     drawn.clear();
     draw(K::Stop, 1);
@@ -7064,8 +7114,9 @@ public:
     MP_CHECK(pc.stepNext(false, read, out) && has(out, K::Stop, 3, true),
              "stepping forward recalls the next frame");
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.empty(),
-             "past the last frame set, an empty frame: its place is there, and the stops stay");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.size() == 6 &&
+                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
+             "past the last frame set, an empty frame: its place is there, and it cancels the organ");
     MP_CHECK(pc.gotoFrame(1, false, read, out) && pc.frame() == 1, "back to frame 1");
     MP_CHECK(pc.insertFrame() && pc.frame() == 1 && pc.frameSet(2) && pc.lastUsedFrame() == 3,
              "inserting copies the current frame into a new one after it, as GrandOrgue does");
@@ -9838,6 +9889,48 @@ public:
                               : "a loop end one past the last frame keeps the loop");
         MP_CHECK(b && b->loopEnd == (variant == 0 ? 1500 : 2000),
                  "and the loop ends where the file says");
+      }
+
+      // A bell that chimed once (#1548): one loop over the whole file and a
+      // cue inside it. An organ defined in GrandOrgue's format keeps the loop,
+      // as GrandOrgue does, and the cue marks the file's own release; any
+      // other keeps the rule of #53 and drops the loop.
+      {
+        const auto f = root.getChildFile("bell.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        juce::StringPairArray m;
+        m.set("NumSampleLoops", "1");
+        m.set("Loop0Start", "1"); m.set("Loop0End", "1999");
+        m.set("NumCuePoints", "1");
+        m.set("Cue0Identifier", "1"); m.set("Cue0Offset", "500");
+        std::unique_ptr<juce::AudioFormatWriter> w(
+            fmt.createWriterFor(os.release(), 48000.0, 1, 16, m, 0));
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i)
+          tone.setSample(0, i, static_cast<float>(0.5 * std::sin(0.05 * i)));
+        w->writeFromAudioSampleBuffer(tone, 0, 2000);
+        w.reset();
+        for (const bool go : {false, true}) {
+          mp::SampleRef r;
+          r.sampleId = 11;
+          r.fileName = "bell.wav";
+          mp::OrganModel om;
+          om.samples[11] = r;
+          if (go) om.grandOrgueRanks["Stop009"] = {};
+          mp::SampleLibrary lib;
+          lib.loadAll(om, rootPath, 0, mp::LoopSelection::Longest);
+          const mp::SampleBuffer* b = lib.provider()(11);
+          MP_CHECK(b != nullptr, "the bell loads");
+          if (b == nullptr) continue;
+          if (go) {
+            MP_CHECK(b->loops() && b->loopStart == 1 && b->loopEnd == 2000,
+                     "a GrandOrgue organ keeps the loop with a cue inside it");
+            MP_CHECK(b->releaseCue == 500, "and its release starts at the cue");
+          } else {
+            MP_CHECK(!b->loops(), "any other organ drops the loop that runs past the cue");
+          }
+        }
       }
 
       // The preload head is a MINIMUM, not a cap. A head of 500 frames would
@@ -18204,8 +18297,8 @@ public:
     MP_CHECK(!proc.stepperFirst(), "and stays there");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
-             "ten on from 21 is 31, past the last frame set: empty, the stop stays drawn");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && !proc.stopEngaged(901),
+             "ten on from 21 is 31, past the last frame set: empty, it cancels the stop");
     proc.stepperGoto(25);
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 15, "ten back from 25 is 15");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 5, "and 5");
@@ -18290,6 +18383,9 @@ public:
     MP_CHECK(proc.stepperDigit(7) && pc.frame() == 8, "the eighth general of level 1 is frame 8");
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
+    // The console's displays show the place as the main window does (#1246).
+    MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
+             "an LCD line shows the level and the general: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
     proc.setLevelSize(40);
@@ -24241,6 +24337,41 @@ public:
   }
 };
 static NewOrganVolumeTest g_newOrganVolume;
+// The diagnostic report names each keyboard's stops and what plays it, and
+// marks a played keyboard with no stops of its own (#1535: a demo set's
+// Positif, played from a console's manual, left that manual silent).
+class KeyboardRoutingTest final : public mp::test::Test {
+public:
+  KeyboardRoutingTest() : Test("report.keyboard-routing", Category::Functional) {}
+  void run() override {
+    const juce::String dir(MP_TEST_FIXTURES_DIR);
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/minimal.Organ_Hauptwerk_xml"), 0, true).ok, "the minimal organ loads");
+      const auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 1, "one keyboard");
+      MP_CHECK(!lines.empty() && lines[0].find("Keyboard 701 \"Manual I\": 1 stop; played by ") == 0,
+               "its stop counted: " + (lines.empty() ? std::string() : lines[0]));
+      MP_CHECK(!lines.empty() && lines[0].find("couplers") == std::string::npos, "and not marked");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/recorder-keyboards.Organ_Hauptwerk_xml"), 0, true).ok,
+               "the two-keyboard organ loads");
+      auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2, "two keyboards");
+      MP_CHECK(lines.size() == 2 &&
+                   lines[0] == "Keyboard 701 \"Manual I\": no stops of its own; played by channel 2 with no device; "
+                               "it sounds only through couplers",
+               "a keyboard with no stops, on its own channel, is marked: " + (lines.empty() ? std::string() : lines[0]));
+      proc.setKeyboardForChannel(5, 702);
+      lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2 && lines[1].find("played by channel 5 of any device") != std::string::npos,
+               "a channel set by the player is the one named: " + (lines.size() < 2 ? std::string() : lines[1]));
+    }
+  }
+};
+static KeyboardRoutingTest g_keyboardRouting;
 // TEMPORARY PROBE (#137): move each Hill swell shoe and read the shutters.
 class HillShoeProbe final : public mp::test::Test {
 public:

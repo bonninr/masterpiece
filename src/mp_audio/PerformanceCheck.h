@@ -60,6 +60,12 @@ public:
     virtual int keyCount() const = 0;
     // The first `keys` keys of the chord down, the rest up.
     virtual void hold(int keys) = 0;
+    // The stops the check draws one at a time (#1534), 0 when it draws them
+    // all at once: on a large organ one key more is too large a step, and a
+    // run late at two keys says little. `drawStops(n)` leaves the first n of
+    // them drawn and the rest in; fullOrgan() draws them all.
+    virtual int stopCount() const { return 0; }
+    virtual void drawStops(int) {}
     virtual int64_t lateBlocks() const = 0;
     virtual int voices() const = 0;
     // The player's limit: past it the engine sounds no more voices.
@@ -89,6 +95,7 @@ public:
     PerfSetup setup;
     int voices = 0;       // the most voices sounding with every block in time
     int keys = 0;         // the largest chord held with every block in time
+    int stops = 0;        // the stops drawn at the most voices, 0 every stop
     bool late = false;    // stopped by a late block
     bool reachedTop = false;  // every key, or the voice limit, with no late block
     bool atLimit = false;     // stopped by the player's voice limit
@@ -100,7 +107,7 @@ public:
     int settleMs = 800;   // after a change of setup, before the first chord
     int strikeMs = 300;   // the chord held, then struck again
     int levelMs = 1200;   // one chord size
-    int maxMs = 300000;   // the whole check, at most
+    int maxMs = 600000;   // the whole check, at most
   };
 
   PerformanceCheck(Rig& rig, Timing t) : rig_(rig), t_(t) {}
@@ -170,6 +177,11 @@ private:
   bool fromOne_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
+  // Stop by stop (#1534): once a chord comes late, the check holds that
+  // chord again with fewer stops and draws them one at a time, from about
+  // the voices the chord before sounded, until a block comes late again.
+  bool byStops_ = false;
+  int stops_ = 0;
 };
 
 }  // namespace mp

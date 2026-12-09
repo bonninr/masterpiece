@@ -146,7 +146,7 @@ Phones and tablets have no memory setting of their own. The same limit and the s
 
 ### The limit
 
-**Memory limit** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 80% of memory**, computed from the device's total memory with a floor of 512 MB. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
+**Memory limit** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 95% of memory**, computed from the device's total memory, and kept under the ceiling the system sets for one program. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
 
 A load that would pass the limit stops with an alert titled **Not enough memory for this organ** and shows the console without sound, so that **Organ settings** can be opened. A load that reaches the limit part-way plays with some stops or notes silent and says so in an alert titled **Only part of this organ fits**, which names the choices that make the organ fit. **Stops, ranks and perspectives** in **Organ settings** shows **About &lt;size&gt; for this choice (the limit is &lt;size&gt;)** for the stops kept, in red when the choice passes the limit.
 

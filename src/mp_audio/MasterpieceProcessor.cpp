@@ -613,6 +613,7 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     if (const auto it = stacks.find(set); it != stacks.end()) pipeStackBus_[pipeId] = it->second;
   }
   enclosureFilters_.resize(busEnclosures_.size());
+  enclosureLevels_.assign(busEnclosures_.size(), 1.0f);
   for (size_t bus = 0; bus < busEnclosures_.size(); ++bus) {
     auto& perBox = enclosureFilters_[bus];
     perBox.resize(busEnclosures_[bus].size());
@@ -1556,8 +1557,12 @@ void MasterpieceProcessor::setBusReverbMix(int busId, float mix) {
 
 int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
   // One bus is the overwhelmingly common case and the default: skip the
-  // routing lookup entirely rather than pay for it on every voice start.
-  if (mixBusOrder_.size() <= 1) return 0;
+  // routing lookup entirely rather than pay for it on every voice start,
+  // unless a speaker group has no outputs and so silences its ranks.
+  if (mixBusOrder_.size() <= 1 &&
+      std::none_of(mixer_.groups.begin(), mixer_.groups.end(),
+                   [](const BusGroup& g) { return g.members.empty(); }))
+    return 0;
 
   const auto routed = mixer_.rankRoutings.find(rankId);
   const PerspectiveRoute primary =
@@ -1573,6 +1578,9 @@ int MasterpieceProcessor::mixBusForPipe(Id rankId, int midiNote) {
   if (std::holds_alternative<BusId>(primary.dest)) {
     dest = std::get<BusId>(primary.dest);
   } else if (const BusGroup* g = mixer_.group(std::get<int>(primary.dest))) {
+    // A group with no outputs ticked is the player's way to silence ranks
+    // without loading again (#1550).
+    if (g->members.empty()) return -1;
     if (g->algorithm == AllocationAlgorithm::StaticByRank) {
       const auto place = rankPlaceInGroup_.find(rankId);
       dest = allocateBus(*g, midiNote, place == rankPlaceInGroup_.end() ? 0 : place->second, g->algorithm,
@@ -1608,6 +1616,30 @@ int MasterpieceProcessor::busForPipe(Id pipeId) const {
   if (encIt == model_.pipeEnclosure.end()) return unenclosedBus_;
   const auto busIt = enclosureBusIndex_.find(encIt->second);
   return busIt == enclosureBusIndex_.end() ? unenclosedBus_ : busIt->second;
+}
+
+void MasterpieceProcessor::advanceEnclosureLevels() {
+#if MP_ENABLE_DSP
+  // Off with the enclosures, and on an organ with none: tails as they were.
+  if (graph_.engineSwitch.simpleWavOnly || enclosureFilters_.empty() || model_.enclosures.empty()) {
+    voices_.setEnclosureLevels(nullptr, 0);
+    return;
+  }
+  // Allocates only when the bus count grew, which happens off the audio
+  // thread at a load; here it is the same size every block.
+  if (enclosureLevels_.size() < enclosureFilters_.size()) enclosureLevels_.resize(enclosureFilters_.size());
+  for (size_t bus = 0; bus < enclosureFilters_.size(); ++bus) {
+    float level = 1.0f;
+    // A pipe behind two boxes hears both; the first output pair's filters
+    // stand for the rest, as the shades are the same for every pair.
+    for (const auto& perBox : enclosureFilters_[bus])
+      if (!perBox.empty()) level *= perBox[0].level();
+    enclosureLevels_[bus] = level;
+  }
+  voices_.setEnclosureLevels(enclosureLevels_.data(), static_cast<int>(enclosureFilters_.size()));
+#else
+  voices_.setEnclosureLevels(nullptr, 0);
+#endif
 }
 
 void MasterpieceProcessor::advanceTremulants(int numFrames) {
@@ -2053,6 +2085,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   const juce::int64 w0 = blockLog_.empty() ? 0 : juce::Time::getHighResolutionTicks();
   advanceWind(numFrames);
   advanceTremulants(numFrames);
+  advanceEnclosureLevels();
   advanceSway(numFrames);
   // The live levels: handed to the voices only while a fader is down.
   if (liveLevels_.advance(numFrames, sampleRate_))
@@ -3966,6 +3999,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (transpose() != 0) text << "transpose " << transpose() << "\n";
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
+    if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4021,6 +4055,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   transpose_.store(0, std::memory_order_relaxed);
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
+  pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4168,6 +4203,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedetune") {
       pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "pipedrift") {
+      pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
     if (key == "windsway") {
@@ -4328,6 +4367,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
+  if (sharedPistonCounts())
+    text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << "\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
   if (remote_.enabled) text << "api 1\n";
@@ -4352,7 +4393,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
   for (const auto& line : eqPresets_.toLines()) text << juce::String::fromUTF8(line.c_str()) << "\n";
-  if (polyphony_ > 0) text << "polyphony " << polyphony_ << "\n";
+  if (polyphonyLimit() > 0) text << "polyphony " << polyphonyLimit() << "\n";
   if (autoVoicesOn_.load()) text << "autovoicelimit 1\n";
   if (runningOrgan_.getFullPathName().isNotEmpty())
     text << "running " << runningOrgan_.getFullPathName() << "\n";
@@ -4604,6 +4645,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   auto sw = graph_.engineSwitch;
   // Settings written before the display mode existed: every one stays shown.
   simpleMode_.store(false);
+  // Off unless the file keeps them (#1509).
+  sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
   cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
@@ -4626,6 +4669,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       reopenLastOrgan_ = val.getIntValue() != 0;
     } else if (key == "newkeyboardsignorevelocity") {
       mp::setNewKeyboardsIgnoreVelocity(val.getIntValue() != 0);
+    } else if (key == "sharedpistoncounts") {
+      const auto parts = juce::StringArray::fromTokens(val, " ", "");
+      for (int i = 0; i < 3; ++i) sharedCounts_[i] = i < parts.size() ? std::max(0, parts[i].getIntValue()) : 0;
     } else if (key == "updatecheck") {
       updateCheck_ = val.getIntValue() != 0;
     } else if (key == "api") {
@@ -5321,7 +5367,10 @@ void MasterpieceProcessor::clearRunningOrgan() {
 }
 
 int MasterpieceProcessor::defaultMemoryLimitMB() {
-  int64_t mb = std::max(512, juce::SystemStats::getMemorySizeInMegabytes() * 8 / 10);
+  // 95% of the memory fitted: what else runs is in the free figure the load
+  // watches as it goes, and that watch, with 200 MB kept free, is what
+  // stops a load short of the system's need. 80% kept 3.2 GB of 16 GB idle.
+  int64_t mb = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 95 / 100;
   // Where the system ends a program at a ceiling of its own (iOS), the limit
   // stays under it, with the reserve kept free.
   if (const int64_t ceiling = processMemoryCeilingBytes(); ceiling > 0)
@@ -5340,6 +5389,12 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
   // Not below what one key of a large organ sounds.
   voices = voices <= 0 ? 0 : std::clamp(voices, 64, maxPolyphonySetting());
   if (voices == defaultPolyphony()) voices = 0;
+  // Chosen while the check runs: the pool comes back to it when it ends.
+  if (polyphonyLifted_) {
+    liftedFrom_ = voices;
+    writeGlobalFile();
+    return;
+  }
   if (polyphony_ == voices) return;
   polyphony_ = voices;
   // A smaller pool applies at once, as a limit on the one there is. A larger
@@ -5357,14 +5412,31 @@ void MasterpieceProcessor::setPolyphonyLimit(int voices) {
   writeGlobalFile();
 }
 
+void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
+  if (lifted == polyphonyLifted_) return;
+  polyphonyLifted_ = lifted;
+  if (lifted) {
+    liftedFrom_ = polyphony_;
+    polyphony_ = maxPolyphonySetting();
+  } else {
+    polyphony_ = liftedFrom_;
+  }
+  // Larger: built now, as far as the memory free allows (voicesThatFit).
+  // Smaller: built again, so the memory the check took is given back.
+  const AudioLock lock(*this);
+  if (sampleRate_ > 0.0 && (lifted ? voicePool() > voices_.poolSize() : voices_.poolSize() > voicePool()))
+    buildVoicePool(getBlockSize());
+  voices_.setPolyphony(voicePool() < voices_.poolSize() ? voicePool() : 0);
+  playerVoiceLimit_.store(voices_.polyphony(), std::memory_order_relaxed);
+}
+
 int64_t MasterpieceProcessor::voicePoolBytes(int voices, double ringSeconds) const {
   // A release buffer the player chose is the length the next load builds.
   const double ring = ringSeconds > 0.0 ? ringSeconds
                       : releaseBufferSeconds_ > 0.0 ? releaseBufferSeconds_
                                                     : voices_.streamSeconds();
-  return static_cast<int64_t>(std::max(0, voices)) *
-         VoiceEngine::bytesPerVoice(sampleRate_ > 0.0 ? sampleRate_ : 48000.0, ring, loadCanStream(),
-                                    samples_.codeSamples() || samples_.codedCount() > 0);
+  return VoiceEngine::poolBytes(voices, sampleRate_ > 0.0 ? sampleRate_ : 48000.0, ring, loadCanStream(),
+                                samples_.codeSamples() || samples_.codedCount() > 0);
 }
 
 bool MasterpieceProcessor::loadCanStream() const {
@@ -5383,9 +5455,20 @@ int MasterpieceProcessor::voicesThatFit(int voices, bool rings, bool codedWindow
   // The pool is made under the memory limit too, beside the samples: the
   // load stopped at that limit with the pool counted in.
   room = std::min(room, memoryLimitBytes() - samples_.residentBytes());
-  const int64_t perVoice = VoiceEngine::bytesPerVoice(sampleRate_ > 0.0 ? sampleRate_ : 48000.0,
-                                                      voices_.streamSeconds(), rings, codedWindows);
-  const int64_t fit = perVoice > 0 && room > 0 ? room / perVoice : 0;
+  const double rate = sampleRate_ > 0.0 ? sampleRate_ : 48000.0;
+  // The pool as it is held: the windows of the voices that sound at once.
+  if (VoiceEngine::poolBytes(voices, rate, voices_.streamSeconds(), rings, codedWindows) <= room)
+    return voices;
+  int64_t fit = 0;
+  for (int lo = 0, hi = voices; lo <= hi;) {
+    const int mid = lo + (hi - lo) / 2;
+    if (VoiceEngine::poolBytes(mid, rate, voices_.streamSeconds(), rings, codedWindows) <= room) {
+      fit = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
   if (fit >= voices) return voices;
   // Never below what one key of a large organ sounds: a pool that small is a
   // few megabytes.
@@ -5764,6 +5847,11 @@ bool MasterpieceProcessor::saveMidiMap() const {
       if (m == 0) continue;
       MidiBinding c = b;
       c.targetId = m;
+      // Its device by name: the console map numbers its devices in its own
+      // order (#1554).
+      if (c.source.deviceId != MidiDeviceMap::kAnyDevice)
+        c.source.deviceId = console.devices().idFor(midiMap_.devices().nameFor(b.source.deviceId),
+                                                    midiMap_.devices().identifierFor(b.source.deviceId));
       byManual[{b.targetKind, m}].push_back(c);
     }
     // What the console file held by manual for pistons this organ has none
@@ -5774,8 +5862,15 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (const auto& b : previous.bindings())
         if ((b.targetKind == MidiTargetKind::PlayerDivisional ||
              b.targetKind == MidiTargetKind::PlayerDivisionalCancel) &&
-            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0)
-          kept[{b.targetKind, b.targetId}].push_back(b);
+            b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0) {
+          // Its device by name: the old file numbers its devices in its own
+          // order, and the number alone names another device here (#1554).
+          MidiBinding c = b;
+          if (c.source.deviceId != MidiDeviceMap::kAnyDevice)
+            c.source.deviceId = console.devices().idFor(previous.devices().nameFor(b.source.deviceId),
+                                                        previous.devices().identifierFor(b.source.deviceId));
+          kept[{b.targetKind, b.targetId}].push_back(c);
+        }
       for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
     }
     for (const auto& [key, list] : byManual) console.setBindingsFor(key.first, key.second, list);
@@ -6467,6 +6562,39 @@ void MasterpieceProcessor::setKeyboardDevice(Id keyboardId, int deviceId) {
   setKeyboardForChannel(channel, keyboardId, deviceId, false);
 }
 
+std::vector<std::string> MasterpieceProcessor::keyboardRouting() const {
+  std::vector<std::string> lines;
+  std::vector<Id> ids;
+  for (const auto& [id, kb] : model_.keyboards)
+    if (kb.accessibleForInput) ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  for (Id id : ids) {
+    const Keyboard& kb = model_.keyboards.at(id);
+    int stops = 0;
+    for (const auto& [sid, stop] : model_.stops)
+      if (kb.primaryDivisionHint != 0 && stop.divisionId == kb.primaryDivisionHint) ++stops;
+    std::vector<std::string> by;
+    for (const auto& b : midiMap_.keyboardBindings()) {
+      if (b.keyboardId != id) continue;
+      const std::string channel = b.channel == 0 ? "every channel" : "channel " + std::to_string(b.channel);
+      const std::string device = b.deviceId == MidiDeviceMap::kAnyDevice
+                                     ? std::string("any device")
+                                     : midiMap_.devices().displayName(b.deviceId);
+      by.push_back(channel + " of " + device);
+    }
+    if (by.empty() && kb.assignmentCode > 0)
+      by.push_back("channel " + std::to_string(kb.assignmentCode) + " with no device");
+    std::string line = "Keyboard " + std::to_string(id) + " \"" + kb.name + "\": ";
+    line += stops == 0 ? std::string("no stops of its own") : std::to_string(stops) + (stops == 1 ? " stop" : " stops");
+    line += "; played by ";
+    for (size_t i = 0; i < by.size(); ++i) line += (i == 0 ? "" : ", ") + by[i];
+    if (by.empty()) line += "nothing";
+    if (stops == 0 && !by.empty()) line += "; it sounds only through couplers";
+    lines.push_back(line);
+  }
+  return lines;
+}
+
 Id MasterpieceProcessor::keyboardForChannel(int channel, int deviceId) const {
   // A binding that names this console beats one that does not, so a rig can be
   // set up loosely and one keyboard pinned exactly.
@@ -7011,6 +7139,9 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
                                            int midiNote, int velocity,
                                            uint64_t noteId, bool once) {
   bool anyStarted = false;
+  // A rank sent to a speaker group with no outputs stays silent.
+  const int mixBus = mixBusForPipe(rankId, midiNote);
+  if (mixBus < 0) return false;
   for (const auto& layer : pipe.layers) {
     NoteStrike strike;
     strike.velocity = velocity;
@@ -7094,6 +7225,10 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       const auto s = rankSwayIndex_.find(rankId);
       vs.swayIndex = s != rankSwayIndex_.end() ? s->second : swayChannels_ - 1;
     }
+    if (const float d = pipeDriftCents_.load(std::memory_order_relaxed); d > 0.0f) {
+      vs.driftCents = d;
+      vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++driftSeedCount_;
+    }
     vs.busIndex = busForPipe(pipe.pipeId);
     // A rank with an EQ plays into its group's bus, which adds into this one.
     // A pipe with an EQ of its own plays into its own group (#1453): one
@@ -7107,7 +7242,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       const auto eq = rankEqIndex_.find(rankId);
       vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
     }
-    vs.mixBus = mixBusForPipe(rankId, midiNote);
+    vs.mixBus = mixBus;
     vs.rankIndex = liveRankIndexOf(rankId);
     // The attack's emphasis, for a pipe's own speech only: a noise and a
     // release start as they were recorded.
@@ -8093,6 +8228,11 @@ void MasterpieceProcessor::setPipeDetuneCents(float cents) {
   markSettingsDirty();
 }
 
+void MasterpieceProcessor::setPipeDriftCents(float cents) {
+  pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
 void MasterpieceProcessor::setWindSwayCents(float cents) {
   windSwayCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
   markSettingsDirty();
@@ -8205,12 +8345,8 @@ void MasterpieceProcessor::pressGeneral(int n) {
     afterPistonStore();
     return;
   }
-  // Never captured: nothing to recall, but it is chosen, for Set to fill,
-  // and lit, so the press shows (#1532).
-  if (!player_.generalSet(n)) {
-    player_.lightGeneral(n);
-    return;
-  }
+  // Never captured, it cancels the organ, is chosen for Set to fill and lit,
+  // so the press shows (#1532, #1536).
   playerScratch_.clear();
   player_.recallGeneral(n, playerScratch_);
   applyPlayerChanges();
@@ -8240,6 +8376,38 @@ bool MasterpieceProcessor::reversibleLit(int n) const {
 
 void MasterpieceProcessor::setReversibleCount(int n) {
   player_.setReversibleCount(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+  keepSharedPistonCounts();
+}
+
+void MasterpieceProcessor::setSharedPistonCounts(bool on) {
+  if (on == sharedPistonCounts()) return;
+  if (on) {
+    sharedCounts_[0] = std::max(1, player_.generalCount());
+    sharedCounts_[1] = player_.divisionalCount();
+    sharedCounts_[2] = player_.reversibleCount();
+  } else {
+    sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
+  }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::keepSharedPistonCounts() {
+  if (!sharedPistonCounts()) return;
+  const int now[3] = {std::max(1, player_.generalCount()), player_.divisionalCount(), player_.reversibleCount()};
+  if (std::equal(std::begin(now), std::end(now), std::begin(sharedCounts_))) return;
+  std::copy(std::begin(now), std::end(now), std::begin(sharedCounts_));
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::applySharedPistonCounts() {
+  if (!sharedPistonCounts()) return;
+  if (player_.generalCount() == sharedCounts_[0] && player_.divisionalCount() == sharedCounts_[1] &&
+      player_.reversibleCount() == sharedCounts_[2])
+    return;
+  player_.setGeneralCount(sharedCounts_[0]);
+  player_.setDivisionalCount(sharedCounts_[1]);
+  player_.setReversibleCount(sharedCounts_[2]);
   combinationsDirty_.store(true, std::memory_order_release);
 }
 
@@ -8325,20 +8493,14 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
     afterPistonStore();
     return;
   }
-  const bool own = player_.divisionalSet(divisionId, n);
-  const bool coupled = pedal != 0 && player_.divisionalSet(pedal, n);
-  if (!own && !coupled) {
-    // Nothing to recall: lit, so the press shows (#1532).
-    player_.lightDivisional(divisionId, n);
-    if (pedal != 0) player_.lightDivisional(pedal, n);
-    return;
-  }
+  // One never captured cancels its division, and lights, so the press shows
+  // (#1532, #1536).
   playerScratch_.clear();
-  if (own) player_.recallDivisional(divisionId, n, playerScratch_);
-  if (coupled) player_.recallDivisional(pedal, n, playerScratch_);
+  player_.recallDivisional(divisionId, n, playerScratch_);
+  if (pedal != 0) player_.recallDivisional(pedal, n, playerScratch_);
   applyPlayerChanges();
-  if (own) player_.lightDivisional(divisionId, n);
-  if (coupled) player_.lightDivisional(pedal, n);
+  player_.lightDivisional(divisionId, n);
+  if (pedal != 0) player_.lightDivisional(pedal, n);
 }
 
 void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
@@ -8482,6 +8644,7 @@ void MasterpieceProcessor::setPlayerPistonCounts(int generals, int divisionals) 
   player_.setGeneralCount(generals);
   player_.setDivisionalCount(divisionals);
   combinationsDirty_.store(true, std::memory_order_release);
+  keepSharedPistonCounts();
 }
 
 bool MasterpieceProcessor::stepperNext() {
@@ -8857,6 +9020,7 @@ LcdState MasterpieceProcessor::lcdState() const {
     s.crescendoStep = static_cast<int>(stages_.currentStep(cres));
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
+  s.combination = combinationText();
   return s;
 }
 
@@ -8874,8 +9038,8 @@ void MasterpieceProcessor::applyLcdSetup() {
   p.lineWidth = lcdSetup_.width;
   const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
                              LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
-                             LcdField::CrescendoStep, LcdField::CombinationSet};
-  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 8, item) - 1], ""});
+                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination};
+  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 9, item) - 1], ""});
   lcd_.addPanel(std::move(p));
 }
 
@@ -9407,6 +9571,8 @@ void MasterpieceProcessor::showCombinationMemory() {
 
 bool MasterpieceProcessor::loadCombinations() {
   const bool ok = readCombinations();
+  // Counts kept for every organ win over the organ's own (#1509).
+  applySharedPistonCounts();
   showCombinationMemory();
   return ok;
 }
@@ -14089,6 +14255,19 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
   return juce::jlimit(0, 127, juce::roundToInt(127.0f * (1.0f + db / 40.0f)));
 }
 
+std::string MasterpieceProcessor::combinationText() const {
+  const int frame = player_.frame();
+  if (frame < 1) return "-";
+  if (simpleMode() || stepperLevels()) {
+    const int perLevel = std::max(1, levelStep());
+    return "Level " + std::to_string((frame - 1) / perLevel + 1) + ", gen. " +
+           std::to_string((frame - 1) % perLevel + 1);
+  }
+  char b[16];
+  std::snprintf(b, sizeof b, "Frame %03d", PlayerCombinations::shownNumber(frame));
+  return b;
+}
+
 std::string MasterpieceProcessor::consoleText(int which) const {
   switch (which) {
     case kTextOrganName: return model_.organName;
@@ -14102,6 +14281,9 @@ std::string MasterpieceProcessor::consoleText(int which) const {
       return t > 0 ? "+" + std::to_string(t) : std::to_string(t);
     }
     case kTextFrame: {
+      // Levels of generals show the level and the general (#1246), as the
+      // main window does; the sequencer its frame.
+      if ((simpleMode() || stepperLevels()) && player_.frame() >= 1) return combinationText();
       char b[8];
       std::snprintf(b, sizeof b, "%03d", player_.frame());
       return b;

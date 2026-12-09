@@ -437,15 +437,15 @@ The box **Memory limit**, on the **Performance** tab of the settings window (Adv
 
 | Option | Limit |
 |---|---|
-| **Default: 80% (%1)** | 80% of the computer's RAM, and at least 512 MB. |
+| **Default: 95% (%1)** | 95% of the computer's RAM. |
 | **50% of memory**, **60%**, **70%**, **90%** | That share of the RAM, with the figure in GB beside each. |
 | A size from the file | A `memlimit` value in megabytes in `settings.mpglobal` that matches none of the above is shown as itself. |
 
-**Default:** 80% of RAM, at least 512 MB. On iPhone and iPad, where the system ends a program at a ceiling of its own, the default stays under that ceiling with the reserve below kept free. **Takes effect:** at the next load; the choice is written at once to `settings.mpglobal` as `memlimit`.
+**Default:** 95% of RAM. On iPhone and iPad, where the system ends a program at a ceiling of its own, the default stays under that ceiling with the reserve below kept free. **Takes effect:** at the next load; the choice is written at once to `settings.mpglobal` as `memlimit`.
 
 The budget of a load is the limit minus the memory of the voice pool, because both come from the same memory; the pool is counted with the shortest ring, or the release buffer chosen. The loader charges every sample against the budget as it lands. A cached load charges the size of the cache file before it reads it.
 
-A load also watches the memory the system has free, on every platform, and stops before it runs short. It keeps a reserve free for the program and the system: the larger of 256 MB and a twentieth of the computer's memory. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
+A load also watches the memory the system has free, on every platform, and stops before it runs short. It keeps 200 MB free for the system on a computer; on iPhone and iPad, the larger of 256 MB and a twentieth of the ceiling the system sets for one program. While the samples load, the loading window adds up what the whole organ will take, from the samples read so far with the long ones left out of the mean, and shows it beside the memory available, "projected memory 21.4 GB, available 13.0 GB". The line turns amber while the organ will not fit: cancel there and choose 16-bit samples, streamed releases or compression. On Windows the memory free is the smaller of the physical memory free and the commit still open, so memory paged out counts too.
 
 When the budget is exceeded, or the free memory runs low, the load stops at the sample that crosses it.
 
@@ -569,7 +569,7 @@ Streaming leaves unread the part of each release that stays on disk, which is mo
 - **Release length and the cutoff.** A shortened release and a release cutoff end a tail before the recording does, and can be heard as a decay that stops short.
 - **Cache disk space.** The cache has the size of the resident memory. A cache per organ for several large organs fills a disk; keep the cache folder on a drive with the room.
 - **Plugins.** Each plugin instance holds its own copy of the organ's samples. In the plugin editor, the **Organ** menu opens Organ settings without its **MIDI** tab, so the Loading tab is there. A plugin loads an organ with the settings files in the same folder as the standalone application, so choose the loading settings in either and save them for the organ.
-- **Phones and tablets.** The memory limit follows the device's RAM, 80% by default, and the **Memory limit** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
+- **Phones and tablets.** The memory limit follows the device's RAM, 95% by default, and the **Memory limit** box offers 50%, 60%, 70% and 90% as well. The sample files are read where they are, from the Files app on iPhone and iPad. [Phones and tablets](mobile.md) covers the platform details.
 - **Process memory.** The memory figures are those of the sample library. The process takes more: the voice pool and its rings, the console artwork and the program itself. On whole Friesach with compression on, the pool of 5,800 voices takes 277 MB; with **Stream releases from disk** on, each voice carries a ring as well, and the pool takes 1,198 MB for 1,536 voices.
 - **Streaming and compression.** A compressed sample is decoded into two small windows per voice as it plays, which costs processor time on every voice.
 

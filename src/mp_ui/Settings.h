@@ -487,6 +487,7 @@ private:
   juce::Label defaultChannelsLabel_;
   // Whether a manual mapped from now on ignores velocity (#1426).
   juce::ToggleButton newIgnoreVelocity_{TRANS("Ignore velocity on newly mapped manuals")};
+  juce::ToggleButton sharedPistonCounts_{TRANS("Same combination buttons on every organ")};
   std::array<juce::Label, kDefaultRoles> defaultRoleLabels_;
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleChannels_;
   // The device each one comes from, or any device (#942).

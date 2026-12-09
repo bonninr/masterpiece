@@ -1,6 +1,7 @@
 // The performance check (#1422) against a model computer: the chord grows
 // until a block comes late, then everything is let go at once; each option
 // is measured turned the other way, the options that helped together, and
+// a chord that comes late held again with its stops drawn one at a time; and
 // the player's settings and registration come back at the end, cancelled or
 // not.
 #include "MpTest.h"
@@ -27,6 +28,9 @@ struct ModelRig final : PerformanceCheck::Rig {
   PerfSetup now = player;
   bool saved = false, full = false, restored = false;
   int held = 0, maxHeld = 0, keys = 60, limit = 0;
+  // Stops drawn one at a time (#1534): with `stops` set, each key sounds a
+  // voice per stop drawn.
+  int stops = 0, drawn = 0;
   int64_t late = 0;
   // A late block this tick, and the ticks after one that still held keys.
   bool lateNow = false;
@@ -50,12 +54,17 @@ struct ModelRig final : PerformanceCheck::Rig {
   void fullOrgan() override { full = true; }
   void apply(const PerfSetup& s) override { now = s; }
   int keyCount() const override { return keys; }
+  int stopCount() const override { return stops; }
+  void drawStops(int n) override { drawn = n; }
   void hold(int k) override {
     held = k;
     if (k > maxHeld) maxHeld = k;
   }
   int64_t lateBlocks() const override { return late; }
-  int voices() const override { return limit > 0 ? std::min(limit, held * 10) : held * 10; }
+  int voices() const override {
+    const int v = held * (stops > 0 ? drawn : 10);
+    return limit > 0 ? std::min(limit, v) : v;
+  }
   int voiceLimit() const override { return limit; }
   void restore() override {
     restored = true;
@@ -108,6 +117,27 @@ public:
       MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
+    }
+    {
+      // Ten stops, drawn one at a time once a chord comes late (#1534): 17
+      // keys hold 170 voices, 22 keys come late, and 22 keys with 9 stops
+      // hold 198 of the 200 the computer keeps up with.
+      ModelRig rig;
+      rig.stops = 10;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.done() && c.runs().size() == 1, "one run");
+      if (c.runs().size() == 1) {
+        const auto& r = c.runs()[0];
+        MP_CHECK(r.voices == 198, "the voices found stop by stop: " + std::to_string(r.voices));
+        MP_CHECK(r.stops == 9 && r.keys == 17 && r.late,
+                 "9 stops of 10, the largest chord with every stop 17 keys, ended by a late block: " +
+                     std::to_string(r.stops) + " stops, " + std::to_string(r.keys) + " keys");
+      }
+      MP_CHECK(rig.drawn == 10, "every stop drawn again after the run");
+      MP_CHECK(rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
     }
     {
       // Nothing helps: the player's settings are the best.

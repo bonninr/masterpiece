@@ -737,12 +737,17 @@ public:
   // every note: heard from the next note, nothing done while it is 0. Wind
   // sway moves the pitch of each division slowly by up to this many cents,
   // as an organ's wind does: heard on the pipes started while it is on,
-  // nothing done while it is 0. 0 to 10 cents each.
+  // nothing done while it is 0. Pipe drift moves each pipe's own pitch
+  // slowly while it sounds, up to this many cents either way, every pipe on
+  // its own: heard on the notes started while it is on, nothing done while
+  // it is 0. 0 to 10 cents each.
   static constexpr float kMaxUnevennessCents = 10.0f;
   void setPipeDetuneCents(float cents);
   float pipeDetuneCents() const { return pipeDetuneCents_.load(std::memory_order_relaxed); }
   void setWindSwayCents(float cents);
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
+  void setPipeDriftCents(float cents);
+  float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
   // How far, -1 to 1, a pipe stands off true under pipe detune.
   static double pipeDetuneOffset(Id pipeId);
   bool captureMode() const { return combinations_.captureMode(); }
@@ -802,6 +807,11 @@ public:
   void pressReversible(int n);
   bool reversibleLit(int n) const;
   void setReversibleCount(int n);
+  // The combination screen's button counts kept for every organ (#1509), so
+  // a console's pistons are set up once: on, the counts in force now are
+  // every organ's, and a change on one organ is every organ's.
+  bool sharedPistonCounts() const { return sharedCounts_[0] > 0; }
+  void setSharedPistonCounts(bool on);
   void clearReversible(int n);
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
@@ -1004,6 +1014,12 @@ public:
   }
 
   Id keyboardForChannel(int channel, int deviceId = 0) const;
+  // For the diagnostic report: each keyboard a player can reach, the stops of
+  // its own division and what plays it, a learned device channel or, with no
+  // device, the organ's own channel. A keyboard that is played and has no
+  // stops of its own is marked: a manual sent there sounds only through
+  // couplers (#1535, the Positif of a demo set that ships without it).
+  std::vector<std::string> keyboardRouting() const;
   // Whether the player has given this keyboard a channel, for this console.
   bool placedByPlayer(Id keyboardId, int deviceId) const;
   // A keyboard on its default channel that another keyboard has been put on:
@@ -1691,7 +1707,7 @@ public:
   }
 
   // The most memory an organ's samples may take, in megabytes. 0 means the
-  // default, 80% of this machine's memory. A load that would pass it stops
+  // default, 95% of this machine's memory. A load that would pass it stops
   // cleanly and says so, rather than running the machine out of memory.
   int memoryLimitSettingMB() const { return memoryLimitMB_; }
   void setMemoryLimitMB(int mb);
@@ -1701,7 +1717,7 @@ public:
   // is a thinner tutti on a full organ, more than the machine can render is
   // a glitch. A larger pool is built at once, the organ staying loaded; a smaller
   // number applies at once.
-  int polyphonyLimit() const { return polyphony_; }
+  int polyphonyLimit() const { return polyphonyLifted_ ? liftedFrom_ : polyphony_; }
   // The voices built now, which a larger choice rebuilds at once.
   int voicePoolSize() const { return voices_.poolSize(); }
   // Where a release tail ends: decibels below full scale, 0 for never. Saved
@@ -1724,6 +1740,12 @@ public:
     voices_.setReleaseCutoff(releaseCutoffDb_ < 0 ? std::pow(10.0f, releaseCutoffDb_ / 20.0f) : 0.0f);
   }
   void setPolyphonyLimit(int voices);
+  // The performance check measures the computer, not the player's limit:
+  // while it runs the pool is as large as the memory free allows (up to
+  // maxPolyphonySetting), with nothing written to the settings; lifted
+  // false puts the player's pool back and gives the memory back.
+  void liftPolyphonyForCheck(bool lifted);
+  bool polyphonyLifted() const { return polyphonyLifted_; }
   // What this computer is given when the player has chosen nothing: 725
   // voices a processor thread, at least 1,536; 1,536 when releases stream.
   int defaultPolyphony() const;
@@ -3017,7 +3039,8 @@ private:
   // Which MIXER bus a pipe of this rank speaks through, as a dense index into
   // the per-bus buffers rather than a BusId (ids run to 1024; the buffers are
   // only as many as the player actually configured). Resolved at note-on
-  // because a group allocation depends on the key.
+  // because a group allocation depends on the key. -1: a speaker group with
+  // no outputs, whose ranks stay silent.
   int mixBusForPipe(Id rankId, int midiNote);
   // By rank: each rank's place among the ranks sent to its speaker group, in
   // id order, so the group's pairs take its ranks in turn. Worked out under
@@ -3303,6 +3326,10 @@ private:
   void toggleStripFromMidi(MidiTargetKind kind, Id targetId);
   int stripIndexForTarget(int strip, Id levelId) const;
   void advanceTremulants(int numFrames);
+  // The level each enclosure bus's shades let through, for the tails, which
+  // keep the level they were released at.
+  void advanceEnclosureLevels();
+  std::vector<float> enclosureLevels_;
   // The wind sway: one slow wave per division and one for ranks in none,
   // with each rank's place resolved at load; advanced once a block.
   void advanceSway(int numFrames);
@@ -3373,6 +3400,8 @@ private:
   std::atomic<int> transpose_{0};
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
+  std::atomic<float> pipeDriftCents_{0.0f};
+  uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
     const Temperament* t = playerTuning_.load(std::memory_order_acquire);
     return t != nullptr ? *t : organTuning_;
@@ -3888,6 +3917,9 @@ private:
   bool globalsReadOnce_ = false;
   int memoryLimitMB_ = 0;
   int polyphony_ = 0;
+  // liftPolyphonyForCheck: the player's polyphony_ while the check runs.
+  bool polyphonyLifted_ = false;
+  int liftedFrom_ = 0;
   int memoryLimitOverrideMB_ = 0;  // this session only; never written
   std::atomic<bool> loadTicks_{false};
   juce::String language_;  // empty: the system's
@@ -4076,6 +4108,11 @@ private:
   MidiSource takenSource_;
   uint32_t learnedCount_ = 0;
   MidiBinding lastLearned_;
+  // Generals, divisionals and reversibles for every organ; 0 generals: each
+  // organ keeps its own (#1509).
+  int sharedCounts_[3] = {0, 0, 0};
+  void applySharedPistonCounts();
+  void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to
   // be written. One atomic load while nothing waits.
   MidiCapture liveCapture() const {
@@ -4266,8 +4303,12 @@ private:
   // silence, even in dB over the lower 40 (#1012).
   void setMasterVolumeFromMidi(int value);
   int masterVolumeForMidi() const;
+  // The stepper's place for a display: "Level 3, gen. 2" in levels of
+  // generals, "Frame 012" in the sequencer, "-" before any.
+  std::string combinationText() const;
   // A console display's text (#1012): the organ, the temperament, the
-  // pitch, the transposer, the sequencer's frame, the metronome.
+  // pitch, the transposer, the sequencer's frame (in levels, the level and
+  // the general), the metronome.
   std::string consoleText(int which) const;
   // With stop changes sent on the output, the lamps of the combination
   // buttons learned on a note or a controller, as the stops' are: sent when

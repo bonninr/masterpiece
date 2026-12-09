@@ -18,6 +18,7 @@
 #include "../../src/mp_audio/MasterpieceProcessor.h"
 #include "../../src/mp_audio/DataFolder.h"
 #include "../../src/mp_audio/MidiPorts.h"
+#include "../../src/mp_audio/StartBuffer.h"
 #include "../../src/mp_audio/SystemMemory.h"
 #include "../../src/mp_ui/Ui.h"
 #include "../../src/mp_ui/PerformanceCheckWindow.h"
@@ -289,10 +290,11 @@ public:
     // sound and every top octave comes out wrong (#90). Nobody chooses that
     // for an organ, so a rate below 44.1 kHz moves to 48 kHz, or 44.1 kHz,
     // whatever was saved. And a setup Masterpiece picked itself -- a first
-    // start, or the defaults after a saved one failed -- gets a buffer of
-    // 128 frames, or the size nearest it: about 3 ms at 48 kHz, and in the
-    // benchmarks of 2026-12-06 as many voices on Linux as 256 and 14% fewer
-    // on Windows. The performance check then sets the rest.
+    // start, or the defaults after a saved one failed -- gets about 20 ms of
+    // buffer: the smallest size the device offers at 20 ms or more, 1024
+    // frames at 48 kHz. Not every player has a professional interface, and a
+    // first start that stutters is worse than one a little late; the player
+    // lowers it in the audio settings.
     if (auto* dev = devices_->getCurrentAudioDevice()) {
       auto setup = devices_->getAudioDeviceSetup();
       bool change = false;
@@ -307,10 +309,8 @@ public:
         }
       }
       if (pickedHere) {
-        const int wanted = 128;
-        int best = 0;
-        for (int size : dev->getAvailableBufferSizes())
-          if (best == 0 || std::abs(size - wanted) < std::abs(best - wanted)) best = size;
+        const double rate = setup.sampleRate > 0.0 ? setup.sampleRate : dev->getCurrentSampleRate();
+        const int best = mp::safeStartBuffer(dev->getAvailableBufferSizes(), rate);
         if (best > 0 && best != dev->getCurrentBufferSizeSamples()) {
           setup.bufferSize = best;
           change = true;

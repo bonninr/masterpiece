@@ -889,7 +889,7 @@ void EnginePanel::fillMemLimit() {
   memLimit_.clear(juce::dontSendNotification);
   const int ram = juce::SystemStats::getMemorySizeInMegabytes();
   auto gb = [](int mb) { return juce::String(mb / 1024.0, 1) + " GB"; };
-  memLimit_.addItem(TRANS("Default: 80% (%1)")
+  memLimit_.addItem(TRANS("Default: 95% (%1)")
                         .replace("%1", gb(MasterpieceProcessor::defaultMemoryLimitMB())), 1);
   const int current = proc_.memoryLimitSettingMB();
   bool listed = current == 0;
@@ -2305,6 +2305,12 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   addAndMakeVisible(defaultNote_);
   defaultNote_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   showDefaultConsole();
+  addAndMakeVisible(sharedPistonCounts_);
+  sharedPistonCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
+  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals and reversibles in "
+                                       "Combinations stay as they are now, so a console's pistons are set up once. "
+                                       "A change on one organ is every organ's."));
+  sharedPistonCounts_.onClick = [this] { proc_.setSharedPistonCounts(sharedPistonCounts_.getToggleState()); };
   addAndMakeVisible(newIgnoreVelocity_);
   newIgnoreVelocity_.setToggleState(proc_.newKeyboardsIgnoreVelocity(), juce::dontSendNotification);
   newIgnoreVelocity_.setTooltip(TRANS("For every organ: a manual mapped from now on plays every key at the same "
@@ -2662,6 +2668,7 @@ void MidiPanel::applyPart() {
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
   console.push_back(&newIgnoreVelocity_);
+  console.push_back(&sharedPistonCounts_);
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
@@ -3271,6 +3278,7 @@ void MidiPanel::resized() {
     r.removeFromTop(4);
     defaultChannelsLabel_.setBounds(r.removeFromTop(kRow));
     newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
+    sharedPistonCounts_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
     const int deviceWidth = juce::jlimit(120, 260, lineWidth / perRow - 90 - 6 - 70 - 6 - 24);
@@ -7191,6 +7199,7 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     row(0, juce::String(static_cast<int>(model.ranks.size())) + " ranks, " +
                juce::String(static_cast<int>(model.stops.size())) + " stops, " +
                juce::String(static_cast<int>(model.displayPages.size())) + " console pages");
+    for (const auto& line : p.keyboardRouting()) row(0, juce::String::fromUTF8(line.c_str()));
   }
   const auto storage = p.sampleStorage();
   row(0, juce::String("Samples kept as ") +
@@ -7279,8 +7288,8 @@ LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) :
     if (previous.existsAsFile()) files.add(juce::URL(previous));
     sending_ = juce::ContentSharer::shareFilesScoped(files, [](bool, const juce::String&) {}, this);
   };
-  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
-                                "audio driver and the smallest buffer that plays with no stutter. Close web "
+  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine settings "
+                                "that give the most voices. Your audio settings stay as they are. Close web "
                                 "browsers and other heavy programs first."));
   silentCheck_.onClick = [this] {
     if (benchWindow_ == nullptr) benchWindow_ = std::make_unique<BenchCheckWindow>(proc_);
@@ -7586,7 +7595,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   // player reads this at a glance between pieces, not as a report.
   const juce::String fields[] = {TRANS("(blank)"),   TRANS("Organ"),     TRANS("Temperament"),
                                  TRANS("Pitch"),     TRANS("Transpose"), TRANS("Stops drawn"),
-                                 TRANS("Crescendo"), TRANS("Combination set")};
+                                 TRANS("Crescendo"), TRANS("Combination set"), TRANS("Combination")};
   for (size_t i = 0; i < lines_.size(); ++i) {
     lines_[i] = std::make_unique<juce::ComboBox>();
     addAndMakeVisible(*lines_[i]);
@@ -7634,7 +7643,7 @@ void DisplayPanel::rebuild() {
   const int widths[] = {16, 20, 32, 40};
   s.width = widths[juce::jlimit(0, 3, width_.getSelectedId() - 1)];
   s.prefix = header_.getText().trim();
-  for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 8, lines_[i]->getSelectedId());
+  for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 9, lines_[i]->getSelectedId());
   proc_.setLcdSetup(s);
 }
 

@@ -447,7 +447,7 @@ countries: nl be sr
 "The most pipes that sound at once, applied as soon as it is chosen. Past it, a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory the voices take, more with release streaming on; a lower number keeps a small computer from falling behind on full organ." = "Het grootste aantal pijpen dat tegelijk klinkt, direct toegepast na de keuze. Daarboven neemt een nieuwe pijp de plaats in van een pijp die uitklinkt, of anders van de zachtste. Elke keuze toont het geheugen dat de stemmen innemen, meer met release-streaming aan; een lager aantal voorkomt dat een kleine computer bij vol orgel achterop raakt."
 "Voice pool: %1 voices, %2 MB" = "Stemmenvoorraad: %1 stemmen, %2 MB"
 "These settings take effect when the organ is loaded; this loads it again now" = "Deze instellingen werken zodra het orgel wordt geladen; hiermee wordt het nu opnieuw geladen"
-"Default: 80% (%1)" = "Standaard: 80% (%1)"
+"Default: 95% (%1)" = "Standaard: 95% (%1)"
 "%1% of memory (%2)" = "%1% van het geheugen (%2)"
 "Faster audio engine" = "Snellere audio-engine"
 "Faster audio engine: using %1" = "Snellere audio-engine: gebruikt %1"

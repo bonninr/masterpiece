@@ -24,9 +24,13 @@ public:
   void apply(const PerfSetup& s) override;
   int keyCount() const override { return static_cast<int>(keys_.size()); }
   void hold(int keys) override;
+  int stopCount() const override { return static_cast<int>(order_.size()); }
+  void drawStops(int n) override;
   int64_t lateBlocks() const override { return proc_.lateBlocksTotal(); }
   int voices() const override { return proc_.soundingVoices(); }
-  int voiceLimit() const override { return proc_.voicePool(); }
+  // The pool the check runs with: lifted past the player's limit
+  // (fullOrgan), as far as the memory free allows.
+  int voiceLimit() const override { return std::min(proc_.voicePool(), proc_.voiceEngine().poolSize()); }
   void restore() override;
   double speed() override { return processorSpeed(); }
   std::string heat() override;
@@ -55,12 +59,20 @@ private:
   EngineSwitch engine_;
   bool autoVoices_ = false;
   std::vector<std::pair<Id, bool>> stops_, switches_;
+  // The stops drawStops() draws, a division's at a time in turn: the first
+  // few stops sound on every manual, as the chord does.
+  std::vector<Id> order_;
 };
 
 // The report to copy: the computer, the organ, the table, the best setup.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
 // Sets the best setup as the player's settings, saved.
 void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s);
+// The voices the best run sounded, as the player's polyphony limit, saved:
+// the limit the computer reached when a late block ended it, and never
+// lower than the limit already set when the chord ran out of keys first.
+// The limit set, or 0 when it stays as it was.
+int applyPerfVoices(MasterpieceProcessor& p, const PerformanceCheck::Run& best);
 
 class PerformanceCheckPanel : public juce::Component, private juce::Timer {
 public:
@@ -97,18 +109,16 @@ public:
 // player's engine, at the end or when stopped, the best so far. The player's
 // organ, registration and keys stay as they are, and any organ can be
 // loaded, whatever its definition says of its keys.
-// The program's audio devices, for the automatic setup's driver and buffer
-// search: set by the standalone program, none in a plugin, where the host
-// owns the device.
+// The program's audio devices: set by the standalone program, none in a
+// plugin, where the host owns the device. The automatic setup never changes
+// them.
 void setAudioDevices(juce::AudioDeviceManager* devices);
 juce::AudioDeviceManager* audioDevices();
 
-class BenchAudioSearch;
-
 // Automatic setup: the engine settings that give the most voices, measured
-// on a generated organ at the pace of the device; then, with the program's
-// audio devices, the driver and the smallest buffer that play that organ at
-// half its measured voices with no late block. Silent throughout.
+// on a generated organ at the pace of the device. Silent throughout. The
+// driver, the device and the buffer stay as the player set them: trying
+// them changed sound drivers under the player and caused problems.
 class BenchCheck : private juce::Timer {
 public:
   explicit BenchCheck(MasterpieceProcessor& player);
@@ -116,7 +126,7 @@ public:
   void start();
   // Stopped: the best measured so far applied.
   void stop();
-  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring || phase_ == Phase::Audio; }
+  bool running() const { return phase_ == Phase::Preparing || phase_ == Phase::Measuring; }
   // Each change of what it does, in words, on the message thread.
   std::function<void(const juce::String&)> onStatus;
   std::function<void()> onDone;
@@ -129,16 +139,15 @@ public:
   // once it is done.
   double progress() const { return progress_; }
   int secondsLeft() const { return secondsLeft_; }
-  // Whether the check changed the engine settings or the audio device, and
+  // Whether the check changed the engine settings, and
   // putting back what was there before it started.
   bool changed() const { return changed_; }
   void restorePrevious();
 
 private:
-  enum class Phase { Idle, Preparing, Measuring, Audio, Done };
+  enum class Phase { Idle, Preparing, Measuring, Done };
   void estimate(int64_t nowMs);
   void launch();
-  void startAudio();
   void sampleConditions();
   void timerCallback() override;
   void prepared(const juce::File& organ, const juce::String& error);
@@ -157,15 +166,13 @@ private:
   int64_t measureStartMs_ = 0, runStartMs_ = 0;
   double progress_ = 0.0;
   int secondsLeft_ = -1;
-  std::unique_ptr<BenchAudioSearch> search_;
   ProcessorBusy busy_;
   int busyPercent_ = -1;
   double hottest_ = -1.0;
   bool macHot_ = false;
   int64_t lastHeatMs_ = 0;
   PerfSetup previous_;
-  juce::String previousType_;
-  juce::AudioDeviceManager::AudioDeviceSetup previousAudio_;
+  int previousPolyphony_ = 0;
   bool changed_ = false;
 };
 
