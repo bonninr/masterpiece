@@ -2405,6 +2405,36 @@ public:
 static ReleaseAllTest g_releaseAll;
 static LoopSeamAndClockTest g_loopSeamAndClock;
 
+// The table of pipe closing times is fixed: the last 30000 of 100000 distinct
+// pipes stay found with their own time, and an unknown pipe reads as never
+// closed.
+class PipeClosedTableTest final : public mp::test::Test {
+public:
+  PipeClosedTableTest() : Test("functional.voice.pipe-closed-table", Category::Functional) {}
+  void run() override {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 256, 1);
+    constexpr int kPipes = 100000;
+    for (int id = 1; id <= kPipes; ++id) eng.recordPipeClosed(id, id);
+    int found = 0, wrong = 0;
+    for (int id = kPipes - 29999; id <= kPipes; ++id) {
+      int64_t at = -1;
+      if (eng.findPipeClosed(id, at)) {
+        ++found;
+        if (at != id) ++wrong;
+      }
+    }
+    MP_CHECK(found == 30000, "the last 30000 pipes are found");
+    MP_CHECK(wrong == 0, "each keeps its own closing time");
+    int64_t at = 0;
+    MP_CHECK(!eng.findPipeClosed(kPipes + 5, at), "a pipe never released is not found");
+    MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
+    eng.recordPipeClosed(kPipes, 7 + kPipes);
+    MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+  }
+};
+static PipeClosedTableTest g_pipeClosedTable;
+
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
 // The answer is the same to the last bit: the engine's files are built
