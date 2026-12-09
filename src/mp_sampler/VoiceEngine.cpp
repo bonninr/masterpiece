@@ -1,5 +1,6 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
+#include "../mp_core/Features.h"
 #include "ReleaseAlign.h"
 #include "TouchPages.h"
 
@@ -266,6 +267,11 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // a few stop actions. Past this, a release is not sounded.
   heldReleases_.assign(std::min<size_t>(voices_.size(), 512), HeldRelease{});
   heldReleaseCount_ = 0;
+  // The setup a voice's first render finishes: a slot's start and release.
+  pendingStart_.assign(voices_.size(), PendingStart{});
+  pendingRelease_.assign(voices_.size(), NoteRelease{});
+  lateCrossfades_.store(0, std::memory_order_relaxed);
+  setLazyStarts(featureOn("lazy-start", lazyStarts_));
   jobList_.clear();
   jobList_.reserve(voices_.size());
   for (auto& list : busLists_) {
@@ -627,7 +633,8 @@ int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool
   // The voice, its stream record, and its places in the render and steal
   // lists; the ring, stereo, when there is one; its two windows, when samples
   // are held coded.
-  return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t)) +
+  return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t) +
+                              sizeof(PendingStart) + sizeof(NoteRelease)) +
          (rings ? ringFrames * 2 * static_cast<int64_t>(sizeof(float)) : 0) +
          (codedWindows ? static_cast<int64_t>(2 * (kWindowBytes + sizeof(DecodedWindow))) : 0);
 }
@@ -1021,7 +1028,12 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   if (start.joinSpeaking && !start.oneShot) {
     const int joined = joinSpeakingPipe(start, noteId);
     if (joined >= 0) {
-      if (start.layer->independentRelease) holdRelease(voices_[static_cast<size_t>(joined)], noteId);
+      if (start.layer->independentRelease) {
+        // The held release copies the voice as it started.
+        Voice& j = voices_[static_cast<size_t>(joined)];
+        if (j.pending != 0) settleVoice(j, false);
+        holdRelease(j, noteId);
+      }
       return joined;
     }
   }
@@ -1048,12 +1060,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     return -1;
   }
 
+  // What the audio thread's other work reads before this voice's first
+  // render: its place in the indexes, its phase, routing, wind draw, steal
+  // order and whether it is struck. The rest is finishStart's.
   Voice& v = voices_[static_cast<size_t>(slot)];
   v = Voice{};
-  if (!windows_.empty()) {
-    windows_[static_cast<size_t>(slot) * 2].clear();
-    windows_[static_cast<size_t>(slot) * 2 + 1].clear();
-  }
   v.phase = VoicePhase::Attack;
   v.buffer = buf;
   v.pipeId = start.pipe->pipeId;
@@ -1064,6 +1075,81 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
   v.attackIndex = start.attackIndex;
   v.attackVelocity = start.velocity;
+  v.gain = start.gain;
+  v.layer = start.layer;
+  v.busIndex = start.busIndex;
+  v.mixBus = start.mixBus;
+  v.windIndex = start.windIndex;
+  v.windFlow = start.windFlowKgPerSec;
+  v.windAmpDepth = start.windAmpDepth;
+  v.windPitchDepth = start.windPitchDepth;
+  {
+    // A release started as a voice of its own begins from the chest as it
+    // is now, and keeps that; a sustaining one follows it from here on.
+    const WindMod w = windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth);
+    v.heldWindAmp = w.ampMul;
+    v.heldWindPitch = w.pitchRatio;
+  }
+  // The air draw's drift is stepped when the wind's demand is gathered, which
+  // comes before the voice's first render.
+  if (start.windIndex >= 0 && start.windFlowRandom.active())
+    v.flowWalk.start(start.windFlowRandom, start.windRandomSeed);
+  else
+    v.flowWalk.stop();
+  v.voicingGain = v.voicingTarget = start.voicingGain;
+  v.startedAtBlock = blockCounter_;
+  v.startedAtFrame = framesRendered_;
+
+  // The ODF wins over the file when it declares a loop, because the sample set
+  // author edited the ODF to fix a bad or missing chunk. A declared loop that
+  // does not fit the resident audio is ignored rather than clamped — a clamped
+  // loop invents a pitch, which is worse than a note that stops.
+  // A percussive pipe is struck: its file's loop is not used, as GrandOrgue
+  // leaves it unread.
+  const bool once = start.oneShot || start.layer->percussive;
+  v.loopStart = once ? -1 : buf->loopStart;
+  v.loopEnd = once ? -1 : buf->loopEnd;
+  if (!once && start.loopStartOverride >= 0 &&
+      start.loopEndOverride > start.loopStartOverride &&
+      start.loopEndOverride <= buf->numFrames) {
+    v.loopStart = start.loopStartOverride;
+    v.loopEnd = start.loopEndOverride;
+  }
+  // With no loop in force and no release to go to, there is nothing for a
+  // held key to sustain or to let go into: the pipe is struck, as a bell is,
+  // and its recording plays to its end, as GrandOrgue plays it. A pipe with a
+  // release sample keeps its release at key-up, and a forced one-shot (a
+  // noise) already says it for itself.
+  // A pipe the definition calls percussive rings on whatever releases it
+  // has: an independent one sounds beside it (holdRelease). A pipe whose
+  // releases the player left out (Releases: None) still stops at key-up:
+  // its file has a release, and only its loop is missing (#1126).
+  v.percussive = start.layer->percussive ||
+                 (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
+                  !start.layer->releasesLeftOut);
+  setSpeaking(static_cast<size_t>(slot),
+              start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
+  // A held release copies the voice as it started, so its setup is not left
+  // for later.
+  if (!lazyStarts_ || start.layer->independentRelease || pendingStart_.size() != voices_.size()) {
+    finishStart(v, static_cast<size_t>(slot), start, noteId);
+  } else {
+    PendingStart& p = pendingStart_[static_cast<size_t>(slot)];
+    p.start = start;
+    p.noteId = noteId;
+    v.pending = Voice::kPendingStart;
+  }
+  if (start.layer->independentRelease) holdRelease(v, noteId);
+  return slot;
+}
+
+void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId) {
+  v.pending &= static_cast<uint8_t>(~Voice::kPendingStart);
+  const SampleBuffer* const buf = v.buffer;
+  if (!windows_.empty()) {
+    windows_[slot * 2].clear();
+    windows_[slot * 2 + 1].clear();
+  }
   v.cursor = 0.0;
   // The file may have been recorded at a different rate than we are running at;
   // fold that into the same cursor step as the temperament ratio.
@@ -1072,9 +1158,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   // A sample retuned at load to this very pitch reads its frames as they
   // are: the two ratios come by separate sums and may part in the last bits.
   if (std::abs(v.ratio - 1.0) < 1e-9) v.ratio = 1.0;
-  v.gain = start.gain;
   v.releaseGain = 1.0f;
-  v.layer = start.layer;
   // The releases the note may end on, decoded ahead (#1343): a release
   // starts at its first block, tens of milliseconds after the strike at the
   // soonest, and the streamer thread has them ready by then.
@@ -1095,23 +1179,10 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
       v.harmonicHz = 440.0 * std::pow(2.0, (start.pipe->midiNote - 69) / 12.0) *
                      (start.pipe->basePitch64ftHarmonicNum > 0 ? start.pipe->basePitch64ftHarmonicNum : 8) / 8.0;
   }
-  armShelf(v, static_cast<size_t>(slot));
-  v.busIndex = start.busIndex;
-  v.mixBus = start.mixBus;
-  v.windIndex = start.windIndex;
+  armShelf(v, slot);
   v.delayFrames = start.startOffset > 0 ? start.startOffset : 0;
-  v.windFlow = start.windFlowKgPerSec;
-  v.windAmpDepth = start.windAmpDepth;
-  v.windPitchDepth = start.windPitchDepth;
   v.windTiltWas = 0.0f;
   v.windTiltLp[0] = v.windTiltLp[1] = 0.0f;
-  {
-    // A release started as a voice of its own begins from the chest as it
-    // is now, and keeps that; a sustaining one follows it from here on.
-    const WindMod w = windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth);
-    v.heldWindAmp = w.ampMul;
-    v.heldWindPitch = w.pitchRatio;
-  }
   v.tremIndex = start.tremIndex;
   v.tremAmpDepth = start.tremAmpDepth;
   v.tremPitchDepth = start.tremPitchDepth;
@@ -1119,10 +1190,6 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.tremWalk.start(start.tremDepthRandom, start.tremRandomSeed);
   else
     v.tremWalk.stop();
-  if (start.windIndex >= 0 && start.windFlowRandom.active())
-    v.flowWalk.start(start.windFlowRandom, start.windRandomSeed);
-  else
-    v.flowWalk.stop();
   v.swayIndex = start.swayIndex;
   v.driftCents = start.driftCents;
   if (start.driftCents > 0.0)
@@ -1135,32 +1202,14 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.pitchFrom = start.pitchFrom;
   v.pitchPerUnit = start.pitchPerUnit;
   v.pitchFloor = start.pitchFloor;
-  v.voicingGain = v.voicingTarget = start.voicingGain;
   v.attackBoost = start.attackBoost;
   v.attackTotal = v.attackLeft = start.attackBoost != 0.0f && start.attackFrames > 0 ? start.attackFrames : 0;
-  v.startedAtBlock = blockCounter_;
-  v.startedAtFrame = framesRendered_;
   // If only this sample's head is resident, tell the streamer to start
   // fetching the rest. It has from now until the voice reaches the end of the
   // head — seconds — which is why a two second ring is ample.
-  if (buf->streams()) armStream(static_cast<size_t>(slot), *buf, buf->numFrames);
-  else disarmStream(static_cast<size_t>(slot));
+  if (buf->streams()) armStream(slot, *buf, buf->numFrames);
+  else disarmStream(slot);
 
-  // The ODF wins over the file when it declares a loop, because the sample set
-  // author edited the ODF to fix a bad or missing chunk. A declared loop that
-  // does not fit the resident audio is ignored rather than clamped — a clamped
-  // loop invents a pitch, which is worse than a note that stops.
-  // A percussive pipe is struck: its file's loop is not used, as GrandOrgue
-  // leaves it unread.
-  const bool once = start.oneShot || start.layer->percussive;
-  v.loopStart = once ? -1 : buf->loopStart;
-  v.loopEnd = once ? -1 : buf->loopEnd;
-  if (!once && start.loopStartOverride >= 0 &&
-      start.loopEndOverride > start.loopStartOverride &&
-      start.loopEndOverride <= buf->numFrames) {
-    v.loopStart = start.loopStartOverride;
-    v.loopEnd = start.loopEndOverride;
-  }
   // A fade stated longer than the loop, or than the frames before it, runs as
   // far as they go.
   if (v.loops()) {
@@ -1180,22 +1229,21 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
                      static_cast<uint32_t>(v.pipeId * 40503u) ^ static_cast<uint32_t>(slot);
     }
   }
-  // With no loop in force and no release to go to, there is nothing for a
-  // held key to sustain or to let go into: the pipe is struck, as a bell is,
-  // and its recording plays to its end, as GrandOrgue plays it. A pipe with a
-  // release sample keeps its release at key-up, and a forced one-shot (a
-  // noise) already says it for itself.
-  // A pipe the definition calls percussive rings on whatever releases it
-  // has: an independent one sounds beside it (holdRelease). A pipe whose
-  // releases the player left out (Releases: None) still stops at key-up:
-  // its file has a release, and only its loop is missing (#1126).
-  v.percussive = start.layer->percussive ||
-                 (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
-                  !start.layer->releasesLeftOut);
-  setSpeaking(static_cast<size_t>(slot),
-              start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
-  if (start.layer->independentRelease) holdRelease(v, noteId);
-  return slot;
+}
+
+void VoiceEngine::settleVoice(Voice& v, bool count) {
+  const size_t slot = static_cast<size_t>(&v - voices_.data());
+  if ((v.pending & Voice::kPendingStart) != 0) {
+    const PendingStart& p = pendingStart_[slot];
+    finishStart(v, slot, p.start, p.noteId);
+  }
+  if ((v.pending & Voice::kPendingRelease) != 0) {
+    v.pending &= static_cast<uint8_t>(~Voice::kPendingRelease);
+    finishRelease(v, pendingRelease_[slot], false, false);
+    // The block's count was taken before this crossfade began.
+    if (count && v.xfadeBuf != nullptr && v.relXfadeLeft > 0)
+      lateCrossfades_.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 void VoiceEngine::holdRelease(const Voice& started, uint64_t noteId) {
@@ -1510,246 +1558,264 @@ void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteReleas
 }
 
 void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool independent) {
-  {
-    setSpeaking(static_cast<size_t>(&v - voices_.data()), SpeakingPipe{});
-    stealStage_ = 0;  // the voices to take first have changed
-    if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
+  const size_t slot = static_cast<size_t>(&v - voices_.data());
+  // A release that is a voice of its own, or is logged, is chosen here: the
+  // caller reads its outcome, and the log's ring has one writer.
+  const bool now = !lazyStarts_ || independent || logReleases_.load(std::memory_order_acquire) ||
+                   pendingRelease_.size() != voices_.size();
+  if (now && v.pending != 0) settleVoice(v, false);
+  setSpeaking(slot, SpeakingPipe{});
+  stealStage_ = 0;  // the voices to take first have changed
+  if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
-    // Pick the release sample that matches the attack this voice actually
-    // played — that pairing is what makes a release sound like the same pipe.
-    // How long the key was held, from when this voice started. Nothing
-    // measured it before, so every release was chosen as if the key had been
-    // held for no time at all: Nancy's held notes took the release written
-    // for short ones, whose tail is shorter (#120). A caller that knows the
-    // hold time better passes it.
-    int64_t heldMs = release.holdTimeMs;
-    if (heldMs <= 0 && sampleRate_ > 0.0)
-      heldMs = static_cast<int64_t>(
-          static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
-    int chosen = -1;
-    // A struck pipe's release sounds only as a voice of its own: cut short
-    // by Panic, its attack fades.
-    if (v.layer != nullptr && (independent || !v.layer->percussive)) {
-      NoteRelease rel = release;
-      rel.holdTimeMs = heldMs;
-      rel.attackIndex = v.attackIndex;
-      rel.attackId = v.attackId;
-      rel.attackVelocity = v.attackVelocity;
-      if (v.layer->releaseSelectControlId != 0 && controlReader_)
-        rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
-      chosen = selectRelease(*v.layer, rel);
-    }
+  // How long the key was held, from when this voice started. Nothing
+  // measured it before, so every release was chosen as if the key had been
+  // held for no time at all: Nancy's held notes took the release written
+  // for short ones, whose tail is shorter (#120). A caller that knows the
+  // hold time better passes it.
+  NoteRelease rel = release;
+  int64_t heldMs = release.holdTimeMs;
+  if (heldMs <= 0 && sampleRate_ > 0.0)
+    heldMs = static_cast<int64_t>(
+        static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
+  rel.holdTimeMs = heldMs;
+  // A control moves between the note-off and the render: read it now.
+  if (v.layer != nullptr && (independent || !v.layer->percussive) &&
+      v.layer->releaseSelectControlId != 0 && controlReader_)
+    rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
 
-    const SampleBuffer* relBuf = nullptr;
-    Id relSampleId = 0;
-    double xfadeMs = 0.0;
-    if (chosen >= 0 && v.layer != nullptr) {
-      const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
-      relSampleId = r.sample.sampleId;
-      // At least the player's minimum (#1411).
-      xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
-      if (provider_) relBuf = provider_(relSampleId);
-      // Held coded, with no windows to read it through: as if not resident.
-      if (relBuf != nullptr && relBuf->coded != nullptr && windows_.empty()) relBuf = nullptr;
-    }
+  v.phase = VoicePhase::Release;
+  v.releasedAtBlock = blockCounter_;
+  queueReleased(slot);
+  if (now) {
+    finishRelease(v, rel, independent, true);
+  } else {
+    pendingRelease_[slot] = rel;
+    v.pending |= Voice::kPendingRelease;
+  }
+}
 
-    // The attack being left: it keeps sounding through the crossfade, so its
-    // buffer, cursor and loop have to survive the swap below.
-    const bool logging = logReleases_.load(std::memory_order_acquire);
-    ReleaseEvent ev;
-    if (logging) {
-      ev.pipeId = v.pipeId;
-      ev.attackSampleId = v.sampleId;
-      ev.heldMs = heldMs;
-      ev.velocity = release.velocity;
-      ev.releaseCount = v.layer != nullptr ? static_cast<int>(v.layer->releases.size()) : 0;
-      ev.chosen = chosen;
-      ev.attackFrame = static_cast<int64_t>(v.cursor);
-      ev.attackRate = v.buffer != nullptr ? v.buffer->sampleRate : 0.0;
-      ev.attackLooping = v.loops();
-      ev.crossfadeMs = xfadeMs;
-    }
-    const SampleBuffer* oldBuf = v.buffer;
-    const double oldCursor = v.cursor;
-    const int64_t oldLoopStart = v.loopStart;
-    const int64_t oldLoopEnd = v.loopEnd;
+void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog) {
+  // Pick the release sample that matches the attack this voice actually
+  // played — that pairing is what makes a release sound like the same pipe.
+  const int64_t heldMs = release.holdTimeMs;
+  int chosen = -1;
+  // A struck pipe's release sounds only as a voice of its own: cut short
+  // by Panic, its attack fades.
+  if (v.layer != nullptr && (independent || !v.layer->percussive)) {
+    NoteRelease rel = release;
+    rel.attackIndex = v.attackIndex;
+    rel.attackId = v.attackId;
+    rel.attackVelocity = v.attackVelocity;
+    chosen = selectRelease(*v.layer, rel);
+  }
 
-    v.phase = VoicePhase::Release;
-    v.releasedAtBlock = blockCounter_;
-    queueReleased(static_cast<size_t>(&v - voices_.data()));
-    v.releaseIsSample = (relBuf != nullptr && relBuf->numFrames > 0);
-    if (v.releaseIsSample && independent) {
-      // A sound of its own, at full level from its first frame.
-      v.releaseGain = 1.0f;
-      v.xfadeBuf = nullptr;
-      v.relXfadeLength = 0;
-      v.relXfadeLeft = 0;
-    } else if (v.releaseIsSample) {
-      v.xfadeBuf = oldBuf;
-      v.xfadeOldCursor = oldCursor;
-      v.xfadeOldLoopStart = oldLoopStart;
-      v.xfadeOldLoopEnd = oldLoopEnd;
-      v.xfadeOldLoopFade = v.loopFade;
-      v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
-      v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_);
-      v.relXfadeLeft = v.relXfadeLength;
-      // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
-      // crossfade swaps instantly, as authored.
-      v.releaseGain = v.relXfadeLength > 0 ? 0.0f : 1.0f;
-      // A coded attack goes on being read through the window it was read
-      // through, which becomes the voice's other one; the release takes the
-      // first.
-      if (oldBuf != nullptr && oldBuf->coded != nullptr) v.window ^= 1u;
-    } else {
-      v.releaseGain = 1.0f;
-      v.xfadeBuf = nullptr;
-      v.relXfadeLength = 0;
-      v.relXfadeLeft = 0;
+  const SampleBuffer* relBuf = nullptr;
+  Id relSampleId = 0;
+  double xfadeMs = 0.0;
+  if (chosen >= 0 && v.layer != nullptr) {
+    const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
+    relSampleId = r.sample.sampleId;
+    // At least the player's minimum (#1411).
+    xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
+    if (provider_) relBuf = provider_(relSampleId);
+    // Held coded, with no windows to read it through: as if not resident.
+    if (relBuf != nullptr && relBuf->coded != nullptr && windows_.empty()) relBuf = nullptr;
+  }
+
+  // The attack being left: it keeps sounding through the crossfade, so its
+  // buffer, cursor and loop have to survive the swap below.
+  const bool logging = mayLog && logReleases_.load(std::memory_order_acquire);
+  ReleaseEvent ev;
+  if (logging) {
+    ev.pipeId = v.pipeId;
+    ev.attackSampleId = v.sampleId;
+    ev.heldMs = heldMs;
+    ev.velocity = release.velocity;
+    ev.releaseCount = v.layer != nullptr ? static_cast<int>(v.layer->releases.size()) : 0;
+    ev.chosen = chosen;
+    ev.attackFrame = static_cast<int64_t>(v.cursor);
+    ev.attackRate = v.buffer != nullptr ? v.buffer->sampleRate : 0.0;
+    ev.attackLooping = v.loops();
+    ev.crossfadeMs = xfadeMs;
+  }
+  const SampleBuffer* oldBuf = v.buffer;
+  const double oldCursor = v.cursor;
+  const int64_t oldLoopStart = v.loopStart;
+  const int64_t oldLoopEnd = v.loopEnd;
+
+  v.releaseIsSample = (relBuf != nullptr && relBuf->numFrames > 0);
+  if (v.releaseIsSample && independent) {
+    // A sound of its own, at full level from its first frame.
+    v.releaseGain = 1.0f;
+    v.xfadeBuf = nullptr;
+    v.relXfadeLength = 0;
+    v.relXfadeLeft = 0;
+  } else if (v.releaseIsSample) {
+    v.xfadeBuf = oldBuf;
+    v.xfadeOldCursor = oldCursor;
+    v.xfadeOldLoopStart = oldLoopStart;
+    v.xfadeOldLoopEnd = oldLoopEnd;
+    v.xfadeOldLoopFade = v.loopFade;
+    v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
+    v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_);
+    v.relXfadeLeft = v.relXfadeLength;
+    // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
+    // crossfade swaps instantly, as authored.
+    v.releaseGain = v.relXfadeLength > 0 ? 0.0f : 1.0f;
+    // A coded attack goes on being read through the window it was read
+    // through, which becomes the voice's other one; the release takes the
+    // first.
+    if (oldBuf != nullptr && oldBuf->coded != nullptr) v.window ^= 1u;
+  } else {
+    v.releaseGain = 1.0f;
+    v.xfadeBuf = nullptr;
+    v.relXfadeLength = 0;
+    v.relXfadeLeft = 0;
+  }
+  if (relBuf != nullptr && relBuf->numFrames > 0) {
+    // A real release sample: swap the backing store and play from its head.
+    // The playback ratio carries over unchanged — the release is the same
+    // pipe at the same pitch, so it must be resampled identically.
+    // At its own pitch. The ratio so far tunes the ATTACK's recording to the
+    // pipe; a release is its own file, recorded -- or measured -- at a pitch
+    // and a rate of its own, and played at the attack's speed it sounded
+    // off by the difference (#90: the release "at a different pitch" on a
+    // Tromba and a Trumpet). Rescaled by the two recorded pitches and rates;
+    // the attack, fading out under it, keeps its speed.
+    double scale = 1.0;
+    const auto& att = v.layer->attacks;
+    const double attackHz =
+        v.attackIndex >= 0 && static_cast<size_t>(v.attackIndex) < att.size()
+            ? att[static_cast<size_t>(v.attackIndex)].sample.resolvedPitchHz
+            : 0.0;
+    const double releaseHz = v.layer->releases[static_cast<size_t>(chosen)].sample.resolvedPitchHz;
+    if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
+    if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
+      scale *= relBuf->sampleRate / oldBuf->sampleRate;
+    // And by what each was retuned by at load: the attack's ratio has its
+    // own divided out, the release's takes its place.
+    if (oldBuf != nullptr) scale *= oldBuf->bakedRatio / relBuf->bakedRatio;
+    if (scale > 0.0 && std::isfinite(scale)) {
+      v.ratio *= scale;
+      v.xfadeRatioScale = 1.0 / scale;
     }
-    if (relBuf != nullptr && relBuf->numFrames > 0) {
-      // A real release sample: swap the backing store and play from its head.
-      // The playback ratio carries over unchanged — the release is the same
-      // pipe at the same pitch, so it must be resampled identically.
-      // At its own pitch. The ratio so far tunes the ATTACK's recording to the
-      // pipe; a release is its own file, recorded -- or measured -- at a pitch
-      // and a rate of its own, and played at the attack's speed it sounded
-      // off by the difference (#90: the release "at a different pitch" on a
-      // Tromba and a Trumpet). Rescaled by the two recorded pitches and rates;
-      // the attack, fading out under it, keeps its speed.
-      double scale = 1.0;
-      const auto& att = v.layer->attacks;
-      const double attackHz =
-          v.attackIndex >= 0 && static_cast<size_t>(v.attackIndex) < att.size()
-              ? att[static_cast<size_t>(v.attackIndex)].sample.resolvedPitchHz
-              : 0.0;
-      const double releaseHz = v.layer->releases[static_cast<size_t>(chosen)].sample.resolvedPitchHz;
-      if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
-      if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
-        scale *= relBuf->sampleRate / oldBuf->sampleRate;
-      // And by what each was retuned by at load: the attack's ratio has its
-      // own divided out, the release's takes its place.
-      if (oldBuf != nullptr) scale *= oldBuf->bakedRatio / relBuf->bakedRatio;
-      if (scale > 0.0 && std::isfinite(scale)) {
-        v.ratio *= scale;
-        v.xfadeRatioScale = 1.0 / scale;
+    v.buffer = relBuf;
+    v.sampleId = relSampleId;
+    // ...unless the set ships attack, loop and release as ONE recording and
+    // points the release at a marker inside it. Starting at the head then
+    // replays the attack and the whole sustain: the note goes on sounding
+    // for as long as the original took to reach its release, and a piece
+    // piles up note on note. The organ says so in the release's load range;
+    // the file says where, with a cue point.
+    const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
+    const bool fromMarker = row.loadStartValue > 0 || row.loadStartType > 0;
+    // With no marker, the release is what follows the loop, as GrandOrgue
+    // reads a pipe's own file; a file with nothing there was left out of
+    // the choice at load (ReleaseSample::empty).
+    v.cursor = !fromMarker ? 0.0
+               : relBuf->releaseCue > 0 ? static_cast<double>(relBuf->releaseCue)
+               : relBuf->loopEnd > 0 && relBuf->loopEnd < relBuf->totalFrames()
+                   ? static_cast<double>(relBuf->loopEnd)
+                   : 0.0;
+    // In phase with the attack it follows: otherwise the two meet wherever
+    // the key let go, and the crossfade cancels or adds by the timing of
+    // the key (#525). Every release, as GrandOrgue aligns every release:
+    // a definition that leaves PhaseAlignAutomatically off dipped or
+    // swelled at the note-off by the moment the key let go (#565). The
+    // attack keeps its own speed under the release; one release frame is
+    // xfadeRatioScale of its frames.
+    if (!independent && oldBuf != nullptr && phaseAlign_.load(std::memory_order_relaxed)) {
+      const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
+      if (hz > 0.0 && relBuf->sampleRate > 0.0 &&
+          (oldBuf->coded != nullptr || relBuf->coded != nullptr)) {
+        // A coded sample is decoded on the thread that renders the voice:
+        // the start is found there, before its first frame.
+        v.alignPending = true;
+        v.alignPeriod = relBuf->sampleRate / (hz * relBuf->bakedRatio);
+      } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
+        const ReleaseAlignment al =
+            alignTable_.load(std::memory_order_relaxed)
+                ? alignReleaseTableWith(
+                      *oldBuf, [&](int64_t i, int ch) { return oldBuf->sample(i, ch); }, oldCursor,
+                      oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
+                      [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
+                : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
+                               *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
+        // A whole frame: a tail between frames reads every frame through the
+        // interpolator for its whole life, even at its recorded pitch, and
+        // tails are most of what a fast passage sounds. Half a frame is
+        // 10 us at 48 kHz, inside the crossfade.
+        if (al.aligned) v.cursor += std::round(al.offset);
+        if (logging) {
+          ev.aligned = al.aligned;
+          ev.alignFrames = static_cast<float>(al.offset);
+        }
       }
-      v.buffer = relBuf;
-      v.sampleId = relSampleId;
-      // ...unless the set ships attack, loop and release as ONE recording and
-      // points the release at a marker inside it. Starting at the head then
-      // replays the attack and the whole sustain: the note goes on sounding
-      // for as long as the original took to reach its release, and a piece
-      // piles up note on note. The organ says so in the release's load range;
-      // the file says where, with a cue point.
-      const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
-      const bool fromMarker = row.loadStartValue > 0 || row.loadStartType > 0;
-      // With no marker, the release is what follows the loop, as GrandOrgue
-      // reads a pipe's own file; a file with nothing there was left out of
-      // the choice at load (ReleaseSample::empty).
-      v.cursor = !fromMarker ? 0.0
-                 : relBuf->releaseCue > 0 ? static_cast<double>(relBuf->releaseCue)
-                 : relBuf->loopEnd > 0 && relBuf->loopEnd < relBuf->totalFrames()
-                     ? static_cast<double>(relBuf->loopEnd)
-                     : 0.0;
-      // In phase with the attack it follows: otherwise the two meet wherever
-      // the key let go, and the crossfade cancels or adds by the timing of
-      // the key (#525). Every release, as GrandOrgue aligns every release:
-      // a definition that leaves PhaseAlignAutomatically off dipped or
-      // swelled at the note-off by the moment the key let go (#565). The
-      // attack keeps its own speed under the release; one release frame is
-      // xfadeRatioScale of its frames.
-      if (!independent && oldBuf != nullptr && phaseAlign_.load(std::memory_order_relaxed)) {
+    }
+    // GrandOrgue's scaled releases (CreateReleaseSampler). A key let go
+    // during the attack: the release was recorded after a full-grown note,
+    // so it is scaled down, from 0.2 at once to 1 at the attack's end, the
+    // attack taken as 500 ms in the bass to 50 ms from MIDI 96.
+    // An independent release is a noise of its own, played as recorded.
+    if (!independent) {
+      const bool shortGain = shortNoteGain_.load(std::memory_order_relaxed);
+      const bool staccato = staccatoFade_.load(std::memory_order_relaxed);
+      if (shortGain || staccato) {
         const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
-        if (hz > 0.0 && relBuf->sampleRate > 0.0 &&
-            (oldBuf->coded != nullptr || relBuf->coded != nullptr)) {
-          // A coded sample is decoded on the thread that renders the voice:
-          // the start is found there, before its first frame.
-          v.alignPending = true;
-          v.alignPeriod = relBuf->sampleRate / (hz * relBuf->bakedRatio);
-        } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
-          const ReleaseAlignment al =
-              alignTable_.load(std::memory_order_relaxed)
-                  ? alignReleaseTableWith(
-                        *oldBuf, [&](int64_t i, int ch) { return oldBuf->sample(i, ch); }, oldCursor,
-                        oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
-                        [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
-                  : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
-                                 *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
-          // A whole frame: a tail between frames reads every frame through the
-          // interpolator for its whole life, even at its recorded pitch, and
-          // tails are most of what a fast passage sounds. Half a frame is
-          // 10 us at 48 kHz, inside the crossfade.
-          if (al.aligned) v.cursor += std::round(al.offset);
-          if (logging) {
-            ev.aligned = al.aligned;
-            ev.alignFrames = static_cast<float>(al.offset);
+        int note = hz > 0.0 ? static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / 440.0))) : 60;
+        if (note > 133 || note <= 0) note = 60;
+        const double held = static_cast<double>(heldMs);
+        if (shortGain) {
+          const double attackMs = note >= 96 ? 50.0 : note < 24 ? 500.0 : 500.0 + (24.0 - note) * 6.25;
+          if (held < attackMs) {
+            const double a = held / attackMs;
+            v.releaseLevel = static_cast<float>(0.2 + 0.8 * (2.0 * a - a * a));
+          }
+        }
+        // A staccato note: the room had no time to fill, so the release
+        // fades to silence, over longer the longer the note was held.
+        if (staccato && relBuf->sampleRate > 0.0) {
+          const double releaseSeconds =
+              std::max(0.0, static_cast<double>(relBuf->totalFrames()) - v.cursor) / relBuf->sampleRate;
+          const double fullRoomMs = std::clamp(60.0 * releaseSeconds + 40.0, 100.0, 350.0);
+          if (held < fullRoomMs) {
+            const double fadeMs = fullRoomMs + 6000.0 * held / fullRoomMs;
+            v.releaseLevelStep = static_cast<float>(v.releaseLevel / (fadeMs * sampleRate_ / 1000.0));
           }
         }
       }
-      // GrandOrgue's scaled releases (CreateReleaseSampler). A key let go
-      // during the attack: the release was recorded after a full-grown note,
-      // so it is scaled down, from 0.2 at once to 1 at the attack's end, the
-      // attack taken as 500 ms in the bass to 50 ms from MIDI 96.
-      // An independent release is a noise of its own, played as recorded.
-      if (!independent) {
-        const bool shortGain = shortNoteGain_.load(std::memory_order_relaxed);
-        const bool staccato = staccatoFade_.load(std::memory_order_relaxed);
-        if (shortGain || staccato) {
-          const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
-          int note = hz > 0.0 ? static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / 440.0))) : 60;
-          if (note > 133 || note <= 0) note = 60;
-          const double held = static_cast<double>(heldMs);
-          if (shortGain) {
-            const double attackMs = note >= 96 ? 50.0 : note < 24 ? 500.0 : 500.0 + (24.0 - note) * 6.25;
-            if (held < attackMs) {
-              const double a = held / attackMs;
-              v.releaseLevel = static_cast<float>(0.2 + 0.8 * (2.0 * a - a * a));
-            }
-          }
-          // A staccato note: the room had no time to fill, so the release
-          // fades to silence, over longer the longer the note was held.
-          if (staccato && relBuf->sampleRate > 0.0) {
-            const double releaseSeconds =
-                std::max(0.0, static_cast<double>(relBuf->totalFrames()) - v.cursor) / relBuf->sampleRate;
-            const double fullRoomMs = std::clamp(60.0 * releaseSeconds + 40.0, 100.0, 350.0);
-            if (held < fullRoomMs) {
-              const double fadeMs = fullRoomMs + 6000.0 * held / fullRoomMs;
-              v.releaseLevelStep = static_cast<float>(v.releaseLevel / (fadeMs * sampleRate_ / 1000.0));
-            }
-          }
-        }
-      }
-      // A release is a one-shot: it must not inherit the attack's loop.
-      v.loopStart = -1;
-      v.loopEnd = -1;
-      // The voice has swapped to a different sample, so its ring has to follow.
-      // Releases are the samples worth streaming: several seconds each, played
-      // once, straight through, and never looped.
-      const size_t slot = static_cast<size_t>(&v - voices_.data());
-      if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
-      else disarmStream(slot);
     }
-    // No matching release sample: the voice fades from wherever it is, which
-    // is what a rank without releases should do rather than cutting abruptly.
-    if (logging) {
-      if (v.releaseIsSample) {
-        const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
-        ev.releaseSampleId = relSampleId;
-        ev.releaseFrames = relBuf->totalFrames();
-        ev.releaseRate = relBuf->sampleRate;
-        ev.startFrame = static_cast<int64_t>(v.cursor);
-        ev.cueWanted = row.loadStartValue > 0 || row.loadStartType > 0;
-        ev.cueFound = relBuf->releaseCue > 0;
-        ev.streamed = relBuf->streams();
-        ev.residentFrames = relBuf->numFrames;
-      }
-      const size_t head = releaseHead_.load(std::memory_order_relaxed);
-      if (head - releaseTail_.load(std::memory_order_acquire) >= kReleaseRing) {
-        releaseDropped_.fetch_add(1, std::memory_order_relaxed);
-      } else {
-        releaseRing_[head % kReleaseRing] = ev;
-        releaseHead_.store(head + 1, std::memory_order_release);
-      }
+    // A release is a one-shot: it must not inherit the attack's loop.
+    v.loopStart = -1;
+    v.loopEnd = -1;
+    // The voice has swapped to a different sample, so its ring has to follow.
+    // Releases are the samples worth streaming: several seconds each, played
+    // once, straight through, and never looped.
+    const size_t slot = static_cast<size_t>(&v - voices_.data());
+    if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
+    else disarmStream(slot);
+  }
+  // No matching release sample: the voice fades from wherever it is, which
+  // is what a rank without releases should do rather than cutting abruptly.
+  if (logging) {
+    if (v.releaseIsSample) {
+      const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
+      ev.releaseSampleId = relSampleId;
+      ev.releaseFrames = relBuf->totalFrames();
+      ev.releaseRate = relBuf->sampleRate;
+      ev.startFrame = static_cast<int64_t>(v.cursor);
+      ev.cueWanted = row.loadStartValue > 0 || row.loadStartType > 0;
+      ev.cueFound = relBuf->releaseCue > 0;
+      ev.streamed = relBuf->streams();
+      ev.residentFrames = relBuf->numFrames;
+    }
+    const size_t head = releaseHead_.load(std::memory_order_relaxed);
+    if (head - releaseTail_.load(std::memory_order_acquire) >= kReleaseRing) {
+      releaseDropped_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      releaseRing_[head % kReleaseRing] = ev;
+      releaseHead_.store(head + 1, std::memory_order_release);
     }
   }
 }
@@ -1827,6 +1893,8 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
           ? decodeScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
+  // The setup the audio thread left for this voice's first render.
+  if (v.pending != 0) settleVoice(v, true);
   if (v.alignPending) {
     if (scratch != nullptr) alignPendingRelease(v, *scratch);
     else v.alignPending = false;
@@ -3624,6 +3692,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
+  CountLateCrossfades lateCount{this};
   beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames);
   struct TiltFlush {
     VoiceEngine* e;
@@ -3936,6 +4005,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     return;
   }
 
+  CountLateCrossfades lateCount{this};
   beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
             numFrames);
   struct TiltFlush {

@@ -11811,9 +11811,194 @@ public:
         MP_CHECK(x > 0.0, "sparse buses rendered");
       }
     }
+
+    // What the calling thread spends on 2000 starts and on their releases with
+    // the setup run in the call and left for the render (#1583).
+    {
+      constexpr int kStarts = 2000;
+      for (const bool lazy : {false, true}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(48000.0, 2048, 2, 256);
+        eng.setSampleProvider(fx.provider());
+        eng.setLazyStarts(lazy);
+        const auto since = [](std::chrono::steady_clock::time_point t) {
+          return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count();
+        };
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kStarts; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        const double startUs = since(t0);
+        std::vector<float> l(256, 0.0f), r(256, 0.0f);
+        float* out[2] = {l.data(), r.data()};
+        t0 = std::chrono::steady_clock::now();
+        eng.render(out, 2, 256);
+        const double firstUs = since(t0);
+        t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kStarts; ++i) eng.noteOff(static_cast<uint64_t>(i + 1), mp::NoteRelease{});
+        const double releaseUs = since(t0);
+        t0 = std::chrono::steady_clock::now();
+        eng.render(out, 2, 256);
+        const double lastUs = since(t0);
+        std::printf("        %d voices, setup %-13s start %8.0f us, first render %8.0f us, release %8.0f us, next render %8.0f us\n",
+                    kStarts, lazy ? "at the render" : "in the call", startUs, firstUs, releaseUs, lastUs);
+        MP_CHECK(eng.activeVoiceCount() > 0, "the voices sound");
+      }
+    }
   }
 };
 static VoiceCostPerfTest g_voiceCostPerf;
+
+// A voice's setup and release choice run at its first render on whichever
+// thread renders it (VoiceEngine::setLazyStarts): a scripted passage of
+// chords, keys let go in the block they went down, restrikes, joined pipes, a
+// steal and one-shot, looped, shelved and release-less pipes sounds the same
+// to the bit with the setup left for the render as with it run in the call.
+class LazyStartIdentityTest final : public mp::test::Test {
+public:
+  LazyStartIdentityTest() : Test("functional.voice.lazy-start-identity", Category::Functional) {}
+
+  struct Rig {
+    mp::SampleBuffer looped = voicetest::makeTone(440.0, 48000.0, 4800, 2);
+    mp::SampleBuffer tail = voicetest::makeTone(220.0, 48000.0, 2400, 2, false);
+    mp::SampleBuffer strike = voicetest::makeTone(330.0, 48000.0, 3000, 2, false);
+    std::vector<mp::Pipe> pipes;
+
+    Rig() {
+      for (int k = 0; k < 24; ++k) {
+        mp::PipeLayer layer;
+        layer.layerId = 1;
+        mp::AttackSample a;
+        a.id = 11;
+        a.sample.sampleId = k % 4 == 2 ? 3 : 1;
+        layer.attacks.push_back(a);
+        if (k % 4 != 2) {
+          mp::ReleaseSample r;
+          r.id = 21;
+          r.sample.sampleId = 2;
+          r.releaseCrossfadeMs = k % 4 == 1 ? 0.0 : 20.0;
+          layer.releases.push_back(r);
+        }
+        if (k % 4 == 3) layer.voicingShelfDb = 3.0;
+        mp::Pipe pipe;
+        pipe.pipeId = 100 + k;
+        pipe.midiNote = 48 + k;
+        pipe.layers.push_back(std::move(layer));
+        pipes.push_back(std::move(pipe));
+      }
+    }
+    mp::SampleProvider provider() {
+      return [this](mp::Id id) -> const mp::SampleBuffer* {
+        if (id == 1) return &looped;
+        if (id == 2) return &tail;
+        if (id == 3) return &strike;
+        return nullptr;
+      };
+    }
+  };
+
+  // 300 blocks of 128 frames, both channels, in one vector.
+  static std::vector<float> play(bool lazy, int threads) {
+    constexpr int kBlocks = 300, kFrames = 128;
+    Rig rig;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 96, 2, kFrames);
+    eng.setSampleProvider(rig.provider());
+    eng.setLazyStarts(lazy);
+    if (threads > 1) eng.setRenderThreads(threads, 4);
+    uint32_t seed = 12345u;
+    const auto next = [&seed](uint32_t n) {
+      seed = seed * 1664525u + 1013904223u;
+      return (seed >> 8) % n;
+    };
+    std::vector<float> all;
+    all.reserve(static_cast<size_t>(kBlocks) * kFrames * 2);
+    std::vector<float> l(kFrames), r(kFrames);
+    float* out[2] = {l.data(), r.data()};
+    std::vector<uint64_t> sounding;
+    uint64_t noteId = 1;
+    for (int b = 0; b < kBlocks; ++b) {
+      std::vector<uint64_t> thisBlock;
+      // Every other block a chord; the tenth ones a burst that exceeds the pool.
+      const int chord = b % 50 == 49 ? 100 : (b % 2 == 0 ? 3 + static_cast<int>(next(10)) : 0);
+      for (int i = 0; i < chord; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &rig.pipes[next(24)];
+        st.layer = &st.pipe->layers[0];
+        st.velocity = 40 + static_cast<int>(next(80));
+        st.ratio = 0.9 + 0.002 * static_cast<double>(next(100));
+        st.gain = 0.01f + 0.0005f * static_cast<float>(next(20));
+        st.busIndex = 0;
+        st.oneShot = next(7) == 0;
+        st.joinSpeaking = next(3) == 0;
+        st.loopCrossfadeMs = next(2) == 0 ? 0.0 : 4.0;
+        st.startOffset = next(5) == 0 ? static_cast<int>(next(100)) : 0;
+        if (next(4) == 0) {
+          st.driftCents = 3.0;
+          st.driftSeed = next(1000) + 1;
+        }
+        const uint64_t id = noteId++;
+        if (eng.startVoice(st, id) >= 0) thisBlock.push_back(id);
+        // A restrike: the same pipe again at once, as its own voice.
+        if (next(9) == 0) {
+          st.joinSpeaking = false;
+          eng.startVoice(st, noteId++);
+        }
+      }
+      // Some of this block's keys let go in the block they went down.
+      for (const uint64_t id : thisBlock) {
+        if (next(5) != 0) {
+          sounding.push_back(id);
+          continue;
+        }
+        mp::NoteRelease rel;
+        rel.velocity = 40 + static_cast<int>(next(80));
+        eng.noteOff(id, rel);
+      }
+      // And some earlier ones, a few blocks on.
+      for (size_t i = 0; i < sounding.size();) {
+        if (next(12) != 0) {
+          ++i;
+          continue;
+        }
+        mp::NoteRelease rel;
+        rel.velocity = 40 + static_cast<int>(next(80));
+        eng.noteOff(sounding[i], rel);
+        sounding[i] = sounding.back();
+        sounding.pop_back();
+      }
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(out, 2, kFrames);
+      all.insert(all.end(), l.begin(), l.end());
+      all.insert(all.end(), r.begin(), r.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    for (const int threads : {1, 4}) {
+      const std::vector<float> eager = play(false, threads);
+      const std::vector<float> lazy = play(true, threads);
+      const std::string name = std::to_string(threads) + (threads == 1 ? " thread: " : " threads: ");
+      MP_CHECK(eager.size() == lazy.size() && !eager.empty(), name + "the passage rendered both ways");
+      double peak = 0.0;
+      for (const float x : eager) peak = std::max(peak, static_cast<double>(std::fabs(x)));
+      MP_CHECK(peak > 0.01, name + "the passage sounds");
+      MP_CHECK(eager.size() == lazy.size() &&
+                   std::memcmp(eager.data(), lazy.data(), eager.size() * sizeof(float)) == 0,
+               name + "setup left for the render matches setup in the call, bit for bit");
+    }
+  }
+};
+static LazyStartIdentityTest g_lazyStartIdentity;
 
 class TemperamentThroughputTest final : public mp::test::Test {
 public:
