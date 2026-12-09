@@ -11158,6 +11158,139 @@ public:
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
 
+// What each thing that moves a voice costs: 512 stereo 16-bit voices at the
+// recorded pitch, one feature at a time, against the plain copy. The figures
+// that say where the next voices are (#1596).
+class VoiceCostPerfTest final : public mp::test::Test {
+public:
+  VoiceCostPerfTest() : Test("perf.voice.costs", Category::Perf) {}
+
+  struct Case {
+    const char* name;
+    std::function<void(mp::VoiceStart&, int)> start;        // each voice's start
+    std::function<void(mp::VoiceEngine&, int)> block;       // before each block
+    std::function<void(voicetest::Fixture&)> fixture;       // the pipe's layer
+  };
+
+  static double realtime(const Case& c, int blockFrames) {
+    constexpr double kRate = 48000.0;
+    constexpr int kVoices = 512;
+    const int blocks = 400 * 256 / blockFrames;
+    voicetest::Fixture fx;
+    fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+    fx.attack.pcm16.resize(fx.attack.frames.size());
+    for (size_t i = 0; i < fx.attack.frames.size(); ++i)
+      fx.attack.pcm16[i] = static_cast<int16_t>(std::lround(fx.attack.frames[i] * 32767.0f));
+    fx.attack.pcmScale = 1.0f / 32767.0f;
+    fx.attack.frames.clear();
+    if (c.fixture) c.fixture(fx);
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, kVoices, 2);
+    eng.setSampleProvider(fx.provider());
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 64 + (i % 60);
+      st.ratio = 1.0;
+      st.gain = 0.02f;
+      if (c.start) c.start(st, i);
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> l(static_cast<size_t>(blockFrames)), r(static_cast<size_t>(blockFrames));
+    float* out[2] = {l.data(), r.data()};
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int b = 0; b < blocks; ++b) {
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      if (c.block) c.block(eng, b);
+      eng.render(out, 2, blockFrames);
+    }
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return (blocks * blockFrames / kRate) / s;
+  }
+
+  void run() override {
+    static mp::VoiceEngine::TremMod trem;
+    static mp::VoiceEngine::WindMod wind;
+    const auto tremBlock = [](bool pitch) {
+      return [pitch](mp::VoiceEngine& e, int b) {
+        // A 6 Hz swing, as a straight line across each block.
+        const double w = 2.0 * 3.141592653589793 * 6.0 / 48000.0;
+        const double a = std::sin(w * 256.0 * b), a1 = std::sin(w * 256.0 * (b + 1));
+        trem.ampStart = static_cast<float>(a);
+        trem.ampStep = static_cast<float>((a1 - a) / 256.0);
+        trem.pitchStart = pitch ? a : 0.0;
+        trem.pitchStep = pitch ? (a1 - a) / 256.0 : 0.0;
+        e.setTremMods(&trem, 1);
+      };
+    };
+    const auto tremStart = [](mp::VoiceStart& st, int) {
+      st.tremIndex = 0;
+      st.tremAmpDepth = 0.2f;
+      st.tremPitchDepth = 0.15;
+    };
+    const std::vector<Case> cases{
+        {"plain copy", nullptr, nullptr, nullptr},
+        {"interpolated (0.05% to 5% off pitch)", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
+         nullptr, nullptr},
+        {"tremulant at rest", tremStart,
+         [](mp::VoiceEngine& e, int) {
+           trem = {};
+           e.setTremMods(&trem, 1);
+         },
+         nullptr},
+        {"tremulant, level only", tremStart, tremBlock(false), nullptr},
+        {"tremulant, level and pitch", tremStart, tremBlock(true), nullptr},
+        {"wind level moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"wind level and pitch moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
+           e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"pipe drift", [](mp::VoiceStart& st, int i) {
+           st.driftCents = 3.0;
+           st.driftSeed = static_cast<uint64_t>(i) * 7919u + 1;
+         },
+         nullptr, nullptr},
+        {"one shelf (voicing)", nullptr, nullptr,
+         [](voicetest::Fixture& fx) { fx.pipe.layers[0].voicingShelfDb = 3.0; }},
+        {"two shelves (voicing, harmonics)", nullptr, nullptr,
+         [](voicetest::Fixture& fx) {
+           fx.pipe.layers[0].voicingShelfDb = 3.0;
+           fx.pipe.layers[0].harmonicLevelDb = -2.0;
+         }},
+        {"four shelves (and pipe bass, bright)", [](mp::VoiceStart& st, int) {
+           st.pipeBassDb = 2.0f;
+           st.pipeBrightDb = -2.0f;
+         },
+         nullptr,
+         [](voicetest::Fixture& fx) {
+           fx.pipe.layers[0].voicingShelfDb = 3.0;
+           fx.pipe.layers[0].harmonicLevelDb = -2.0;
+         }},
+    };
+    for (const int frames : {256, 64, 1024}) {
+      const double plain = realtime(cases.front(), frames);
+      std::printf("        512 voices, stereo 16-bit, %d frames a block\n", frames);
+      for (const auto& c : cases) {
+        const double x = &c == &cases.front() ? plain : realtime(c, frames);
+        std::printf("          %-40s %6.1fx realtime  %5.2fx of the copy\n", c.name, x, x / plain);
+        MP_CHECK(x > 0.0, std::string(c.name) + " rendered");
+      }
+    }
+  }
+};
+static VoiceCostPerfTest g_voiceCostPerf;
+
 class TemperamentThroughputTest final : public mp::test::Test {
 public:
   TemperamentThroughputTest()
