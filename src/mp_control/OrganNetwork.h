@@ -166,6 +166,11 @@ public:
   virtual void keyUp(Id keyboardId, int midiNote) = 0;
   // Every key up at once (a panic).
   virtual void releaseAllKeys() = 0;
+  // Keys that move in one instant, settled once: while held, keyDown and
+  // keyUp only record the key, and settleKeys() sounds them all. A key that
+  // moves twice settles what came before, so a restrike still restrikes.
+  virtual void holdKeySettle(bool hold) { (void)hold; }
+  virtual void settleKeys() {}
   // The program's own couplers (ProgramCouplerSpec), after resetSwitches().
   // The legacy network's are the processor's CouplerMatrix's.
   virtual void setProgramCouplers(const std::vector<ProgramCouplerSpec>& couplers) { (void)couplers; }

@@ -112,6 +112,8 @@ public:
   void keyDown(Id keyboardId, int midiNote, int velocity) override;
   void keyUp(Id keyboardId, int midiNote) override;
   void releaseAllKeys() override;
+  void holdKeySettle(bool hold) override;
+  void settleKeys() override;
   void setProgramCouplers(const std::vector<ProgramCouplerSpec>& couplers) override;
   void replaySounding() override;
 
@@ -240,6 +242,11 @@ private:
   bool recording_ = false;  // a set() or holdOff() is filling changes_
   bool soundDirty_ = false;
   int movingCount_ = 0;
+  // holdKeySettle(): the keys moved since the last settle.
+  bool holdKeys_ = false;
+  std::vector<uint8_t> keyTouched_;
+  std::vector<int32_t> touchedKeys_;
+  void keyMoved(size_t key);
 
   // Switches.
   std::unordered_map<Id, int32_t> switchSlot_;

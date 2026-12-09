@@ -6,6 +6,7 @@
 // The A/B tests do not fail on a difference: the event network is not at
 // parity yet, and the differences are the report. Set MP_AB_REPORT to a file
 // to get them written out as well as printed.
+#include <algorithm>
 #include "MpTest.h"
 #include "../src/mp_control/EventNetwork.h"
 #include "../src/mp_control/LegacyNetwork.h"
@@ -330,6 +331,42 @@ public:
   }
 };
 EventKeysToPipesTest g_eventKeysToPipes;
+
+// Keys moved at one instant, settled once (holdKeySettle): the pipes that
+// sound are the ones the keys one by one sound, and a key that goes up and
+// down again in the instant still restrikes.
+class EventHeldKeySettleTest final : public mp::test::Test {
+public:
+  EventHeldKeySettleTest() : Test("functional.network.event-held-key-settle", Category::Functional) {}
+  void run() override {
+    const auto m = load(keysOrgan());
+    mp::EventNetwork n;
+    Pipes p;
+    n.setListener(&p);
+    loadNetwork(n, m);
+    n.set(31, true);
+    n.set(32, true);
+    n.set(30, true);
+    n.holdKeySettle(true);
+    n.keyDown(1, 60, 100);
+    MP_CHECK(n.soundingPipes() == 0, "a held key waits for the settle");
+    n.settleKeys();
+    MP_CHECK(n.soundingPipes() == 3 && n.engaged(40), "the settle sounds Diapason, coupled Gamba and pallet: " +
+                                                          std::to_string(n.soundingPipes()));
+    p.moved.clear();
+    n.keyUp(1, 60);
+    n.keyDown(1, 60, 100);
+    n.settleKeys();
+    MP_CHECK(std::count(p.moved.begin(), p.moved.end(), "1:101 off") == 1 &&
+                 std::count(p.moved.begin(), p.moved.end(), "1:101 on") == 1,
+             "up and down in one instant restrikes the pipe");
+    MP_CHECK(n.soundingPipes() == 3, "and the chord sounds as before");
+    n.keyUp(1, 60);
+    n.holdKeySettle(false);
+    MP_CHECK(n.soundingPipes() == 0 && !n.engaged(40), "letting the hold go settles the last key");
+  }
+};
+EventHeldKeySettleTest g_eventHeldKeySettle;
 
 // The program's own couplers: a key action the organ never declared, from the
 // keyboard played, behind a switch of the program's; a bass coupler carries
