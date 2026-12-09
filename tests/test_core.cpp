@@ -11158,6 +11158,98 @@ public:
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
 
+// The pitch swing of a tremulant as a staircase of 32-frame steps (#1586)
+// against the swing frame by frame: the two renders agree well below the
+// signal, and the frame-by-frame one repeats itself.
+class TremulantStairsTest final : public mp::test::Test {
+public:
+  TremulantStairsTest() : Test("functional.voice.tremulant-stairs", Category::Functional) {}
+
+  static std::vector<float> render(bool stairs) {
+    constexpr double kRate = 48000.0;
+    constexpr int kBlock = 256;
+    voicetest::Fixture fx;
+    fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+    fx.attack.pcm16.resize(fx.attack.frames.size());
+    for (size_t i = 0; i < fx.attack.frames.size(); ++i)
+      fx.attack.pcm16[i] = static_cast<int16_t>(std::lround(fx.attack.frames[i] * 32767.0f));
+    fx.attack.pcmScale = 1.0f / 32767.0f;
+    fx.attack.frames.clear();
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, 1, 2);
+    eng.setSampleProvider(fx.provider());
+    eng.setTremPitchStairs(stairs);
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 0.5f;
+    st.tremIndex = 0;
+    st.tremAmpDepth = 0.2f;
+    st.tremPitchDepth = 0.15;
+    eng.startVoice(st, 1);
+    mp::VoiceEngine::TremMod trem;
+    std::vector<float> out;
+    std::vector<float> l(kBlock), r(kBlock);
+    float* bufs[2] = {l.data(), r.data()};
+    for (int b = 0; b < 100; ++b) {
+      const double w = 2.0 * 3.141592653589793 * 6.0 / kRate;
+      const double a = std::sin(w * kBlock * b), a1 = std::sin(w * kBlock * (b + 1));
+      trem.ampStart = static_cast<float>(a);
+      trem.ampStep = static_cast<float>((a1 - a) / kBlock);
+      trem.pitchStart = a;
+      trem.pitchStep = (a1 - a) / kBlock;
+      eng.setTremMods(&trem, 1);
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(bufs, 2, kBlock);
+      out.insert(out.end(), l.begin(), l.end());
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  }
+
+  void run() override {
+    const std::vector<float> off = render(false);
+    const std::vector<float> off2 = render(false);
+    const std::vector<float> on = render(true);
+    MP_CHECK(off.size() == on.size() && !off.empty(), "both renders have the same length");
+    double sig = 0.0, diff = 0.0;
+    bool finite = true;
+    for (size_t i = 0; i < off.size() && i < on.size(); ++i) {
+      finite = finite && std::isfinite(off[i]) && std::isfinite(on[i]);
+      sig += static_cast<double>(off[i]) * off[i];
+      const double d = static_cast<double>(on[i]) - off[i];
+      diff += d * d;
+    }
+    MP_CHECK(finite, "both renders are finite");
+    MP_CHECK(sig > 0.0, "the render is not silent");
+    const double db = 10.0 * std::log10(std::max(diff, 1e-30) / std::max(sig, 1e-30));
+    std::printf("        stairs against per frame: difference %.1f dB below the signal\n", -db);
+    MP_CHECK(-db >= 60.0, "the staircase stays 60 dB below the signal");
+    MP_CHECK(off == off2, "the frame-by-frame render repeats itself exactly");
+  }
+};
+static TremulantStairsTest g_tremulantStairs;
+
+class SemitoneRatioTest final : public mp::test::Test {
+public:
+  SemitoneRatioTest() : Test("functional.voice.semitone-ratio", Category::Functional) {}
+  void run() override {
+    double worst = 0.0;
+    const auto check = [&](double s) {
+      const double want = std::pow(2.0, s / 12.0);
+      worst = std::max(worst, std::fabs(mp::VoiceEngine::ratioOfSemitones(s) - want) / want);
+    };
+    for (int k = -500; k <= 500; ++k) check(k * 0.001);
+    for (const double s : {-12.0, -1.0, 1.0, 12.0}) check(s);
+    std::printf("        worst relative error %.3g\n", worst);
+    MP_CHECK(worst < 1e-12, "the semitone ratio matches pow to 1e-12");
+  }
+};
+static SemitoneRatioTest g_semitoneRatio;
+
 // What each thing that moves a voice costs: 512 stereo 16-bit voices at the
 // recorded pitch, one feature at a time, against the plain copy. The figures
 // that say where the next voices are (#1596).
@@ -11242,6 +11334,12 @@ public:
          nullptr},
         {"tremulant, level only", tremStart, tremBlock(false), nullptr},
         {"tremulant, level and pitch", tremStart, tremBlock(true), nullptr},
+        {"tremulant, level and pitch, stairs", tremStart,
+         [tb = tremBlock(true)](mp::VoiceEngine& e, int b) {
+           e.setTremPitchStairs(true);
+           tb(e, b);
+         },
+         nullptr},
         {"wind level moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
          [](mp::VoiceEngine& e, int b) {
            wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));

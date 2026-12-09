@@ -949,6 +949,17 @@ public:
     double pitchStart = 0.0;
     double pitchStep = 0.0;
   };
+  // The ratio of a pitch s semitones up: 2^(s/12), by a short series for the
+  // small swings a tremulant makes and by exp2 beyond them.
+  static double ratioOfSemitones(double s) {
+    if (s > 0.5 || s < -0.5) return std::exp2(s / 12.0);
+    const double x = s * 0.057762265046662105;  // ln 2 / 12
+    return 1.0 + x * (1.0 + x * (1.0 / 2.0 + x * (1.0 / 6.0 + x * (1.0 / 24.0 + x * (1.0 / 120.0)))));
+  }
+  // At realism Fast the pitch swing holds its step across runs of 32 frames
+  // and takes the vector code's one-step path (#1586).
+  void setTremPitchStairs(bool on) { tremPitchStairs_ = on; }
+  bool tremPitchStairs_ = false;
   void setTremMods(const TremMod* mods, int count) {
     tremMods_ = mods;
     tremCount_ = count;
