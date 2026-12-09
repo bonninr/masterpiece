@@ -27,6 +27,24 @@ Id divisionOfKeyboard(const OrganModel& model, int keyboardId) {
   return 0;
 }
 
+// The division a player plays a division from. A set may split one manual's
+// pipework over several divisions to wire its ventils: Caen's Grand Orgue is
+// "GrandOrgue" and "GrandOrgueAnches", both on the first manual, which names
+// the first as its division and the second as its second one. The reeds are
+// still the Grand Orgue's, and its divisionals must reach them (#1523). A
+// division no keyboard names first, named by exactly one keyboard, is that
+// keyboard's own division; any other stays itself.
+Id playedDivision(const OrganModel& model, Id div) {
+  if (div == 0) return 0;
+  for (const auto& [kid, kb] : model.keyboards)
+    if (kb.primaryDivisionHint == div) return div;
+  const auto it = model.divisions.find(div);
+  if (it == model.divisions.end() || it->second.keyboardIds.size() != 1) return div;
+  const auto kb = model.keyboards.find(it->second.keyboardIds.front());
+  if (kb == model.keyboards.end() || kb->second.primaryDivisionHint == 0) return div;
+  return kb->second.primaryDivisionHint;
+}
+
 // One division when every vote agrees, 0 when they disagree or there are none.
 struct Vote {
   Id division = 0;
@@ -145,7 +163,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   std::vector<std::pair<Id, Id>> stops;  // (division, stop)
   for (const auto& [id, stop] : model.stops)
     if (!isEffect(model, stop) && !onBlower(stop) && (stop.controllingSwitchId == 0 || moved(stop)))
-      stops.emplace_back(stop.divisionId, id);
+      stops.emplace_back(playedDivision(model, stop.divisionId), id);
   std::sort(stops.begin(), stops.end());
   auto cancelStateOf = [&](Id sw) {
     const auto it = model.switches.find(sw);
@@ -216,13 +234,13 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
     if (const auto d = delayedBy.find(condition); d != delayedBy.end()) condition = d->second;
     const Id sw = player(condition);
     if (notRegistration.count(sw) != 0 || notRegistration.count(conditionSwitchId) != 0) return;
-    couplers[sw].add(div);
+    couplers[sw].add(playedDivision(model, div));
     if (extreme) bassOrMelody.insert(sw);
     if (off) unisonOffs.insert(sw);
     if (const auto k = knobsInto.find(condition); k != knobsInto.end())
       for (Id knob : k->second)
         if (knob != sw && notRegistration.count(knob) == 0) {
-          couplers[knob].add(div);
+          couplers[knob].add(playedDivision(model, div));
           if (extreme) bassOrMelody.insert(knob);
           if (off) unisonOffs.insert(knob);
         }
@@ -277,7 +295,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
           if (rit == model.ranks.end()) continue;
           for (const Pipe& p : rit->second.pipes) {
             const auto tp = model.tremulantPipes.find(p.pipeId);
-            if (tp != model.tremulantPipes.end()) byTrem[tp->second.tremulantId].add(stop.divisionId);
+            if (tp != model.tremulantPipes.end()) byTrem[tp->second.tremulantId].add(playedDivision(model, stop.divisionId));
           }
         }
     for (const auto& [id, t] : model.tremulants) {
@@ -306,7 +324,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       const int manual = (sw.asgnCode - 1700) / 10;
       for (const auto& [did, d] : model.divisions)
         if (manual > 0 && d.manualNumber == manual) div = did;
-      tremulants[knob].add(div);
+      tremulants[knob].add(playedDivision(model, div));
     }
   }
 
