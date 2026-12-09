@@ -22,3 +22,4 @@
 "Bass up to" = "Bas tot"
 "Whole keyboard" = "Heel het klavier"
 "The bass coupler takes the lowest key held only up to this key: a melody played above it has no pedal." = "De baskoppel neemt de laagste ingedrukte toets alleen tot deze toets: een melodie daarboven blijft zonder pedaal."
+"Level %1, divisional %2" = "Niveau %1, werkcombinatie %2"

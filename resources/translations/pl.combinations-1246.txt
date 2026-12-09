@@ -22,3 +22,4 @@
 "Bass up to" = "Bas do"
 "Whole keyboard" = "Cała klawiatura"
 "The bass coupler takes the lowest key held only up to this key: a melody played above it has no pedal." = "Połączenie basowe bierze najniższy trzymany klawisz tylko do tego klawisza: melodia grana powyżej nie ma pedału."
+"Level %1, divisional %2" = "Poziom %1, manuałowa %2"
