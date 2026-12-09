@@ -1378,7 +1378,11 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
                         [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
                   : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
                                  *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
-          if (al.aligned) v.cursor += al.offset;
+          // A whole frame: a tail between frames reads every frame through the
+          // interpolator for its whole life, even at its recorded pitch, and
+          // tails are most of what a fast passage sounds. Half a frame is
+          // 10 us at 48 kHz, inside the crossfade.
+          if (al.aligned) v.cursor += std::round(al.offset);
           if (logging) {
             ev.aligned = al.aligned;
             ev.alignFrames = static_cast<float>(al.offset);
@@ -1516,7 +1520,7 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
           : alignReleaseWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                              v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor,
                              v.alignPeriod);
-  if (al.aligned) v.cursor += al.offset;
+  if (al.aligned) v.cursor += std::round(al.offset);  // a whole frame, as above
 }
 
 void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
