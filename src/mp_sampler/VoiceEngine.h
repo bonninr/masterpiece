@@ -913,6 +913,10 @@ public:
   // or INT64_MAX if it has not sounded. An attack can be chosen by it: a
   // quick repetition of a note speaks differently from one after a rest.
   int64_t msSincePipeClosed(Id pipeId) const;
+  // The table behind it: notes that `pipeId` closed at frame `at`, and finds
+  // when it did; false when the table holds nothing of it.
+  void recordPipeClosed(Id pipeId, int64_t at);
+  bool findPipeClosed(Id pipeId, int64_t& at) const;
 
   // What the wind is doing to each windchest this block. Indices match
   // Voice::windIndex; anything a voice points past is treated as steady, so a
@@ -1406,7 +1410,17 @@ private:
   // pipe last let go, in those frames.
   int64_t framesRendered_ = 0;
   bool callerCountsBlocks_ = false;  // set by beginBlock(); see there
-  std::unordered_map<Id, int64_t> pipeClosedAt_;
+  // When each pipe last let go: a fixed open-addressing table made at
+  // prepare(), so a release on the audio thread never allocates. A pipe takes
+  // the first of kClosedProbes places from its hash that is its own or empty;
+  // with none, the oldest of them gives way.
+  struct PipeClosed {
+    uint64_t key = 0;  // pipeId + 1; 0 for an empty place
+    int64_t at = 0;    // framesRendered_ when it closed
+  };
+  static constexpr size_t kClosedPlaces = 65536;
+  static constexpr size_t kClosedProbes = 32;
+  std::vector<PipeClosed> pipeClosedAt_;
   // Borrowed, not owned: the caller keeps the table alive across the block.
   const WindMod* windMods_ = nullptr;
   int windCount_ = 0;
