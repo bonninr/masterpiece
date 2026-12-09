@@ -73,7 +73,21 @@ PerfSetup ProcessorPerfRig::save() {
     // Read between two blocks: the audio thread rewrites these sets when a
     // stop arrives over MIDI.
     const juce::ScopedLock lock(proc_.getCallbackLock());
-    for (const auto& e : proc_.stopList()) stops_.emplace_back(e.stopId, proc_.stopEngaged(e.stopId));
+    std::map<Id, std::vector<Id>> byDivision;
+    for (const auto& e : proc_.stopList()) {
+      stops_.emplace_back(e.stopId, proc_.stopEngaged(e.stopId));
+      if (e.playable && !e.control) byDivision[e.divisionId].push_back(e.stopId);
+    }
+    order_.clear();
+    for (size_t i = 0;; ++i) {
+      bool any = false;
+      for (const auto& [div, ids] : byDivision)
+        if (i < ids.size()) {
+          order_.push_back(ids[i]);
+          any = true;
+        }
+      if (!any) break;
+    }
     for (const auto& section : panelSections(proc_))
       for (const auto& el : section.elements)
         if (el.coupler && el.kind == PanelElement::Kind::Switch)
@@ -146,6 +160,14 @@ void ProcessorPerfRig::fullOrgan() {
     if (!on) proc_.setStopEngaged(id, true);
   for (const auto& [id, on] : switches_)
     if (!on) proc_.setSwitchEngaged(id, true);
+}
+
+void ProcessorPerfRig::drawStops(int n) {
+  n = std::clamp(n, 0, stopCount());
+  for (int i = 0; i < stopCount(); ++i) {
+    const Id id = order_[static_cast<size_t>(i)];
+    if (proc_.stopEngaged(id) != (i < n)) proc_.setStopEngaged(id, i < n);
+  }
 }
 
 void ProcessorPerfRig::apply(const PerfSetup& s) {
@@ -284,6 +306,7 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   bool heat = false;
   for (const auto& r : c.runs()) heat = heat || !r.heat.empty();
   out << padRight(juce::String("Setup"), width) << padLeft(juce::String("Voices"), 8) << padLeft(juce::String("Keys"), 6)
+      << padLeft(juce::String("Stops"), 7)
       << padLeft(juce::String("Speed"), 7) << (heat ? padLeft(juce::String("Heat"), 10) : juce::String()) << "  "
       << juce::String("Ended by") << "\n";
   for (const auto& r : c.runs()) {
@@ -291,7 +314,8 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
                                    ? juce::String(juce::roundToInt(100.0 * r.speed / first)) + "%"
                                    : juce::String("-");
     out << padRight(optionLabel(r, player), width) << padLeft(juce::String(r.voices), 8)
-        << padLeft(juce::String(r.keys), 6) << padLeft(speed, 7)
+        << padLeft(juce::String(r.keys), 6)
+        << padLeft(r.stops > 0 ? juce::String(r.stops) : juce::String("all"), 7) << padLeft(speed, 7)
         << (heat ? padLeft(juce::String::fromUTF8(r.heat.c_str()), 10) : juce::String()) << "  " << endedBy(r)
         << "\n";
   }
