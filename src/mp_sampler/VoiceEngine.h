@@ -815,7 +815,7 @@ private:
   // Runs what a voice's first render waits for, a start then a release;
   // `count` adds the crossfade it makes to this block's count.
   void settleVoice(Voice& v, bool count);
-  bool lazyStarts_ = true;
+  bool lazyStarts_ = false;
   struct PendingStart {
     VoiceStart start;
     uint64_t noteId = 0;
