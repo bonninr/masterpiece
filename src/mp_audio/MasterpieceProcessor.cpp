@@ -733,7 +733,7 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
       if (nativeActive_) {
         const int engineBlock = (maxBlock_ + 1) / 2 + 1;
         halfPlanes_.setSize(juce::jmax(2 * pairs * perPair, perPair * halfChannels_), engineBlock, false, true, false);
-        touchBuffer(halfPlanes_);
+        touchBuffer(touchPagesOn_, halfPlanes_);
         halfBusOuts_.assign(static_cast<size_t>(pairs * perPair), nullptr);
         halfBand_.prepare(pairs * voiceSlotsPerPair_ * halfChannels_, engineBlock);
       } else {
