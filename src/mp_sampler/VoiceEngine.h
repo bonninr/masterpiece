@@ -448,6 +448,12 @@ struct Voice {
   // The layer's voicing shelf is on this voice (#815); its figures and state
   // are kept beside the voices, read only while this is set.
   bool shelf = false;
+  // What the voice's first render still has to do (kPendingStart,
+  // kPendingRelease): the setup of its start and of its release, run on the
+  // thread that renders it (VoiceEngine::setLazyStarts).
+  static constexpr uint8_t kPendingStart = 1;
+  static constexpr uint8_t kPendingRelease = 2;
+  uint8_t pending = 0;
   // The wind's tilt on this pipe's upper harmonics last block, and its
   // low-pass state per channel (#1322).
   float windTiltWas = 0.0f;
@@ -773,6 +779,31 @@ private:
   // voice of its own (PipeLayer::independentRelease): from its head, at full
   // level, with no attack to fade from or to align with.
   void releaseVoice(Voice& v, const NoteRelease& release, bool independent = false);
+  // The rest of a start: the voice's own setup, from its start and the note.
+  void finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId);
+  // The rest of a release: the release sample, its alignment and crossfade.
+  // `release` carries the hold time and control value read at the note-off.
+  // `mayLog` is false on a render thread: the release log has one writer.
+  void finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog);
+  // Runs what a voice's first render waits for, a start then a release;
+  // `count` adds the crossfade it makes to this block's count.
+  void settleVoice(Voice& v, bool count);
+  bool lazyStarts_ = true;
+  struct PendingStart {
+    VoiceStart start;
+    uint64_t noteId = 0;
+  };
+  // Per slot, sized at prepare(): the start and the release a voice's first
+  // render finishes.
+  std::vector<PendingStart> pendingStart_;
+  std::vector<NoteRelease> pendingRelease_;
+  // Crossfades begun by settleVoice since the block's count was taken.
+  std::atomic<int> lateCrossfades_{0};
+  // At the end of a render: the crossfades settleVoice began join the count.
+  struct CountLateCrossfades {
+    VoiceEngine* e;
+    ~CountLateCrossfades() { e->stats_.activeVoices += e->lateCrossfades_.exchange(0, std::memory_order_relaxed); }
+  };
 
   // A pipe struck with an independent release, held by its keys. Its release
   // sounds when the last of them lets go, whether the attack still plays or
@@ -1319,7 +1350,23 @@ public:
     return n;
   }
   int activeVoiceCount() const;
-  const Voice& voice(int index) const { return voices_[static_cast<size_t>(index)]; }
+  // A voice as its start and release leave it: setup waiting for the voice's
+  // first render is done first, so the figures are the ones an eager start
+  // gives. Between blocks only.
+  const Voice& voice(int index) const {
+    Voice& v = const_cast<Voice&>(voices_[static_cast<size_t>(index)]);
+    if (v.pending != 0) const_cast<VoiceEngine*>(this)->settleVoice(v, false);
+    return v;
+  }
+  // Voice starts and releases leave the audio thread's serial key block: it
+  // keeps the bookkeeping on shared structures (slots, held and speaking
+  // indexes, phase, routing, wind and steal order), and each voice's private
+  // setup (cursor and ratio, loop fade, shelf, stream, random walks, release
+  // choice, alignment and crossfade) runs at its first render, on the thread
+  // that renders it. The output is the same to the bit; off runs the setup
+  // inside startVoice and releaseVoice, as before.
+  void setLazyStarts(bool on) { lazyStarts_ = on; }
+  bool lazyStarts() const { return lazyStarts_; }
   int poolSize() const { return static_cast<int>(voices_.size()); }
 
   // The most voices that sound at once, at or below the pool's size; 0 means
