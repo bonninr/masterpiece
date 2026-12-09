@@ -11846,10 +11846,25 @@ public:
     MP_CHECK(finiteAndSounding(pow), "semitone series off: finite output");
     o = Options{};
     o.keyIndex = false;
-    MP_CHECK(render(o) == base, "key release index off: the same output bit for bit");
+    {
+      // The other way round lets go of the same voices in another order, so
+      // the buses add them in another order: the same within a rounding.
+      const std::vector<float> lin = render(o);
+      float worst = lin.size() == base.size() ? 0.0f : 1.0f;
+      for (size_t i = 0; i < lin.size() && i < base.size(); ++i) worst = std::max(worst, std::abs(lin[i] - base[i]));
+      MP_CHECK(worst < 1.0e-6f, "key release index off: the same output within a rounding, worst " + std::to_string(worst));
+    }
     o = Options{};
     o.cap = false;
-    MP_CHECK(render(o) == base, "helper cap off: the same output bit for bit");
+    {
+      // More helpers split the voices otherwise, so the buses add them in
+      // another order: the same within a rounding.
+      const std::vector<float> uncapped = render(o);
+      float worst = uncapped.size() == base.size() ? 0.0f : 1.0f;
+      for (size_t i = 0; i < uncapped.size() && i < base.size(); ++i)
+        worst = std::max(worst, std::abs(uncapped[i] - base[i]));
+      MP_CHECK(worst < 1.0e-6f, "helper cap off: the same output within a rounding, worst " + std::to_string(worst));
+    }
   }
 };
 static FeatureSwitchesTest g_featureSwitches;
