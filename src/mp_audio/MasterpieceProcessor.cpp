@@ -4393,7 +4393,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
-  if (tuneAtLoad_.load()) text << "tuneatload 1\n";
+  if (!tuneAtLoad_.load()) text << "tuneatload 0\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
   if (leaveBassAndMelody_) text << "pistonsleavebass 1\n";
@@ -6124,37 +6124,80 @@ void MasterpieceProcessor::resolveSamplePitches() {
   // Taken as 440, "the organ's own" was called 440 while it sounded at 448,
   // and choosing 440 changed nothing. Read from the A pipes of octave ranks
   // alone, so neither an unequal temperament nor a mutation leans it.
-  if (!model_.basePitchDeclared) {
-    std::vector<double> cents;
-    for (const auto& [rankId, rank] : model_.ranks) {
-      (void)rankId;
-      if (rank.isNoise || rank.noiseEffect) continue;
-      for (const auto& pipe : rank.pipes) {
-        if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
-        const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
-        if ((harm & (harm - 1)) != 0) continue;  // 16', 8', 4', 2'..., not a quint or a tierce
-        const double nominal = 440.0 * std::pow(2.0, (pipe.midiNote - 69) / 12.0) * harm / 8.0;
-        for (const auto& layer : pipe.layers)
-          for (const auto& a : layer.attacks) {
-            const double hz = a.sample.resolvedPitchHz;
-            if (!(hz > 0.0)) continue;
-            const double c = 1200.0 * std::log2(hz / nominal);
-            if (std::abs(c) < 150.0) cents.push_back(c);
-          }
-      }
-    }
-    if (cents.size() >= 3) {
-      const auto mid = cents.begin() + static_cast<std::ptrdiff_t>(cents.size() / 2);
-      std::nth_element(cents.begin(), mid, cents.end());
-      const double median = *mid;
-      if (std::abs(median) >= 1.5) {
-        model_.basePitchHz = std::round(4400.0 * std::pow(2.0, median / 1200.0)) / 10.0;
-        juce::Logger::writeToLog("pitch: no base pitch stated; the organ's own A from " +
-                                 juce::String(static_cast<int>(cents.size())) + " A pipes: " +
-                                 juce::String(model_.basePitchHz, 1) + " Hz");
-      }
+  // Found before the load from the files' notes, it stands: the samples were
+  // retuned for it.
+  if (!model_.basePitchDeclared && !ownPitchFromFiles_)
+    findOwnPitch([](const SampleRef& ref, double) { return ref.resolvedPitchHz; });
+}
+
+bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleRef&, double)>& hzOf) {
+  std::vector<double> cents;
+  for (const auto& [rankId, rank] : model_.ranks) {
+    (void)rankId;
+    if (rank.isNoise || rank.noiseEffect) continue;
+    for (const auto& pipe : rank.pipes) {
+      if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
+      const int harm = pipe.basePitch64ftHarmonicNum > 0 ? pipe.basePitch64ftHarmonicNum : 8;
+      if ((harm & (harm - 1)) != 0) continue;  // 16', 8', 4', 2'..., not a quint or a tierce
+      const double nominal = 440.0 * std::pow(2.0, (pipe.midiNote - 69) / 12.0) * harm / 8.0;
+      for (const auto& layer : pipe.layers)
+        for (const auto& a : layer.attacks) {
+          const double hz = hzOf(a.sample, nominal);
+          if (!(hz > 0.0)) continue;
+          const double c = 1200.0 * std::log2(hz / nominal);
+          if (std::abs(c) < 150.0) cents.push_back(c);
+        }
     }
   }
+  if (cents.size() < 3) return false;
+  const auto mid = cents.begin() + static_cast<std::ptrdiff_t>(cents.size() / 2);
+  std::nth_element(cents.begin(), mid, cents.end());
+  const double median = *mid;
+  if (std::abs(median) < 1.5) return false;
+  model_.basePitchHz = std::round(4400.0 * std::pow(2.0, median / 1200.0)) / 10.0;
+  juce::Logger::writeToLog("pitch: no base pitch stated; the organ's own A from " +
+                           juce::String(static_cast<int>(cents.size())) + " A pipes: " +
+                           juce::String(model_.basePitchHz, 1) + " Hz");
+  return true;
+}
+
+void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDir) {
+  ownPitchFromFiles_ = false;
+  if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly || model_.basePitchDeclared) return;
+  // The attack samples of the A pipes findOwnPitch reads, each file once.
+  std::vector<Id> ids;
+  std::unordered_set<Id> seen;
+  for (const auto& [rankId, rank] : model_.ranks) {
+    (void)rankId;
+    if (rank.isNoise || rank.noiseEffect) continue;
+    for (const auto& pipe : rank.pipes) {
+      if (pipe.midiNote < 0 || pipe.midiNote % 12 != 9 || pipe.borrowedFromPipeId != 0) continue;
+      for (const auto& layer : pipe.layers)
+        for (const auto& a : layer.attacks)
+          if (seen.insert(a.sample.sampleId).second) ids.push_back(a.sample.sampleId);
+    }
+  }
+  const auto notes = samples_.readFileMidiNotes(ids, model_, organRootDir);
+  if (notes.empty()) return;
+  const double stated = model_.basePitchHz;
+  ownPitchFromFiles_ = findOwnPitch([&](const SampleRef& ref, double nominal) {
+    const auto it = notes.find(ref.sampleId);
+    if (it == notes.end()) return 0.0;
+    SamplePitchInputs in;
+    in.methodCode = ref.pitchMethodCode;
+    in.exactHz = ref.pitchHz;
+    in.normalMidiNote = ref.midiNote;
+    in.rankBasePitch64ftHarmonicNum = ref.rankBasePitch64ftHarmonicNum;
+    in.fileName = ref.fileName;
+    in.fileMidiNote = it->second;
+    SamplePitchResult r = resolveSamplePitch(in, 440.0, stated);
+    if (r.route == PitchRoute::NoisePlaceholder) {
+      in.pipeNominalHz = nominal;
+      r = resolveSamplePitch(in, 440.0, stated);
+      if (r.route == PitchRoute::NoisePlaceholder) return 0.0;
+    }
+    return r.hz;
+  });
 }
 
 void MasterpieceProcessor::loadTremulantShapes(const std::string& organRootDir) {
@@ -12534,6 +12577,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // Again, now that this organ's own loading choices are in force: whether
     // it streams and holds samples compressed decides what its pool takes.
     armLoadBudget(graphicsOnly);
+    findOwnPitchBeforeLoad(opts.organRootDir);
     armBake();
     result.samples = samples_.loadAll(model_, opts.organRootDir, head,
                                       LoopSelection::Longest, &loadProgress_,

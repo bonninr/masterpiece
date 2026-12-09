@@ -474,6 +474,10 @@ public:
   // out. `stopped`, when given, ends an archive's pass at the next file it
   // passes: in a solid set the waveform can lie at the far end, a walk of a
   // minute or more, and a cancelled load does not wait for it (#1139).
+  // The note each of these samples' files states (readFileMidiNote), read
+  // from the header alone. Files on disk; a sample with no note is left out.
+  std::unordered_map<Id, double> readFileMidiNotes(const std::vector<Id>& sampleIds, const OrganModel& model,
+                                                   const std::string& organRootDir) const;
   std::unordered_map<Id, WaveformFile> readWaveformFiles(const std::vector<Id>& sampleIds,
                                                          const OrganModel& model,
                                                          const std::string& organRootDir,

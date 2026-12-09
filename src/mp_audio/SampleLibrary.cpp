@@ -1214,6 +1214,31 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
   return false;
 }
 
+std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vector<Id>& sampleIds,
+                                                               const OrganModel& model,
+                                                               const std::string& organRootDir) const {
+  std::unordered_map<Id, double> out;
+  juce::AudioFormatManager formats;
+  registerSampleFormats(formats);
+  for (const Id id : sampleIds) {
+    const auto it = model.samples.find(id);
+    if (it == model.samples.end()) continue;
+    const SampleRef& ref = it->second;
+    if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) continue;
+    const auto path = resolveIgnoringCase(
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) continue;
+    std::unique_ptr<juce::AudioFormatReader> reader(
+        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+    if (reader == nullptr) continue;
+    SampleBuffer note;
+    readFileMidiNote(*reader, note);
+    if (note.fileMidiNote >= 0.0) out.emplace(id, note.fileMidiNote);
+  }
+  return out;
+}
+
 std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformFiles(
     const std::vector<Id>& sampleIds, const OrganModel& model, const std::string& organRootDir,
     const OrganArchive::Stopped& stopped) const {

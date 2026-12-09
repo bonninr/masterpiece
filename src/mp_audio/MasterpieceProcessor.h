@@ -2809,7 +2809,7 @@ public:
   // interpolation while it plays, and a third of its cost. A pitch that moves
   // while the pipe sounds is still interpolated, and so is every pipe after a
   // change of temperament or pitch until the organ is loaded again. Takes
-  // effect at the next load. Off by default while it is measured.
+  // effect at the next load. On unless the settings file turns it off.
   bool tuneAtLoad() const { return tuneAtLoad_.load(); }
   void setTuneAtLoad(bool on) {
     tuneAtLoad_.store(on);
@@ -4106,7 +4106,7 @@ private:
   int combinationsView_ = 0;
   int combinationsFolded_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
-  std::atomic<bool> tuneAtLoad_{false};
+  std::atomic<bool> tuneAtLoad_{true};
   // The pipe each sample is retuned for: the first that plays it as its own.
   struct BakeOwner {
     const Pipe* pipe = nullptr;
@@ -4118,6 +4118,15 @@ private:
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
   void armBake();
+  // The organ's own A where the definition states none, read from its A
+  // pipes: `hzOf` gives what a sample holds, its pipe's nominal pitch in
+  // hand. True when it moved the base pitch.
+  bool findOwnPitch(const std::function<double(const SampleRef&, double)>& hzOf);
+  // The same before the samples load, from the notes their files state: the
+  // retuning at load then aims at the pitch the organ plays at. Without it
+  // the samples were retuned for 440 Hz and every voice interpolated again.
+  void findOwnPitchBeforeLoad(const std::string& organRootDir);
+  bool ownPitchFromFiles_ = false;
   // The ratio a sample is retuned by, its file's note in hand: what its
   // pipe's note-on asks of it. 1 for a sample to leave as recorded. Read-only,
   // called on the loading threads while nothing else touches the model.
