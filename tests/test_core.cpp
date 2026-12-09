@@ -11760,6 +11760,113 @@ public:
 };
 static SemitoneRatioTest g_semitoneRatio;
 
+// The block setup of each voice (#1587): the early branch of a pipe that
+// nothing moves and the series for the drift, switched on against off. A busy
+// scene (four chests, two tremulants, drift, sway, enclosures) agrees to well
+// below the signal; plain pipes agree to the bit.
+class RankTablesTest final : public mp::test::Test {
+public:
+  RankTablesTest() : Test("functional.voice.rank-tables", Category::Functional) {}
+
+  static std::vector<float> render(bool tables, bool busy, int block) {
+    constexpr double kRate = 48000.0;
+    constexpr int kVoices = 64;
+    constexpr int kFrames = 200 * 256;
+    voicetest::Fixture fx;
+    fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, kVoices, 2, 256);
+    eng.setRankTables(tables);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceEngine::WindMod wind[4];
+    mp::VoiceEngine::TremMod trem[2];
+    double sway[1] = {1.0};
+    float enclosure[3] = {1.0f, 1.0f, 1.0f};
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 64 + (i % 60);
+      st.ratio = 1.0 + 0.0005 * (i % 7);
+      st.gain = 0.02f;
+      if (busy) {
+        st.windIndex = i % 4;
+        st.windPitchDepth = i % 8 < 4 ? 1.0 : 0.5;
+        st.tremIndex = i % 2;
+        st.tremAmpDepth = 0.2f;
+        st.tremPitchDepth = 0.15;
+        if (i % 2 == 1) {
+          st.driftCents = 3.0;
+          st.driftSeed = static_cast<uint64_t>(i) * 7919u + 1;
+        }
+        if (i % 4 == 0) st.swayIndex = 0;
+        st.busIndex = i % 3;
+      }
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> out;
+    std::vector<float> l(static_cast<size_t>(block)), r(static_cast<size_t>(block));
+    float* bufs[2] = {l.data(), r.data()};
+    const int blocks = kFrames / block;
+    for (int b = 0; b < blocks; ++b) {
+      if (busy) {
+        const double t = 0.05 * b;
+        for (int k = 0; k < 4; ++k) {
+          wind[k].ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(t + k));
+          wind[k].pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(t + k));
+        }
+        const double w = 2.0 * 3.141592653589793 * 6.0 / kRate;
+        const double a = std::sin(w * block * b), a1 = std::sin(w * block * (b + 1));
+        trem[0].ampStart = static_cast<float>(a);
+        trem[0].ampStep = static_cast<float>((a1 - a) / block);
+        trem[0].pitchStart = a;
+        trem[0].pitchStep = (a1 - a) / block;
+        sway[0] = 1.0 + 0.001 * std::sin(t);
+        for (int k = 0; k < 3; ++k) enclosure[k] = 0.6f + 0.3f * static_cast<float>(std::sin(0.5 * t + k));
+        eng.setWindMods(wind, 4);
+        eng.setTremMods(trem, 2);
+        eng.setSwayRatios(sway, 1);
+        eng.setEnclosureLevels(enclosure, 3);
+      }
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(bufs, 2, block);
+      out.insert(out.end(), l.begin(), l.end());
+      out.insert(out.end(), r.begin(), r.end());
+    }
+    return out;
+  }
+
+  void run() override {
+    for (const int block : {256, 64}) {
+      const std::vector<float> off = render(false, true, block);
+      const std::vector<float> on = render(true, true, block);
+      MP_CHECK(off.size() == on.size() && !off.empty(), "both busy renders have the same length");
+      double sig = 0.0, diff = 0.0;
+      bool finite = true;
+      for (size_t i = 0; i < off.size() && i < on.size(); ++i) {
+        finite = finite && std::isfinite(off[i]) && std::isfinite(on[i]);
+        sig += static_cast<double>(off[i]) * off[i];
+        const double d = static_cast<double>(on[i]) - off[i];
+        diff += d * d;
+      }
+      MP_CHECK(finite, "both busy renders are finite");
+      MP_CHECK(sig > 0.0, "the busy render is not silent");
+      const double db = 10.0 * std::log10(std::max(diff, 1e-30) / std::max(sig, 1e-30));
+      std::printf("        %d frames a block, busy scene: difference %.1f dB below the signal\n", block, -db);
+      MP_CHECK(-db >= 100.0, "the busy scene stays 100 dB below the signal");
+
+      const std::vector<float> plainOff = render(false, false, block);
+      const std::vector<float> plainOn = render(true, false, block);
+      MP_CHECK(plainOff.size() == plainOn.size() && !plainOff.empty(), "both plain renders have the same length");
+      MP_CHECK(plainOff.size() == plainOn.size() &&
+                   std::memcmp(plainOff.data(), plainOn.data(), plainOff.size() * sizeof(float)) == 0,
+               "plain voices render to the bit the same, switch on and off");
+    }
+  }
+};
+static RankTablesTest g_rankTables;
+
 // What each thing that moves a voice costs: 512 stereo 16-bit voices at the
 // recorded pitch, one feature at a time, against the plain copy. The figures
 // that say where the next voices are (#1596).
@@ -11832,6 +11939,10 @@ public:
       st.tremAmpDepth = 0.2f;
       st.tremPitchDepth = 0.15;
     };
+    const auto driftStart = [](mp::VoiceStart& st, int i) {
+      st.driftCents = 3.0;
+      st.driftSeed = static_cast<uint64_t>(i) * 7919u + 1;
+    };
     const std::vector<Case> cases{
         {"plain copy", nullptr, nullptr, nullptr},
         {"interpolated (0.05% to 5% off pitch)", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
@@ -11884,11 +11995,7 @@ public:
            e.setChestTilt(true);
          },
          nullptr},
-        {"pipe drift", [](mp::VoiceStart& st, int i) {
-           st.driftCents = 3.0;
-           st.driftSeed = static_cast<uint64_t>(i) * 7919u + 1;
-         },
-         nullptr, nullptr},
+        {"pipe drift", driftStart, nullptr, nullptr},
         {"one shelf (voicing)", nullptr, nullptr,
          [](voicetest::Fixture& fx) { fx.pipe.layers[0].voicingShelfDb = 3.0; }},
         {"two shelves (voicing, harmonics)", nullptr, nullptr,
@@ -11905,6 +12012,12 @@ public:
            fx.pipe.layers[0].voicingShelfDb = 3.0;
            fx.pipe.layers[0].harmonicLevelDb = -2.0;
          }},
+        {"plain copy, rank tables off", nullptr, [](mp::VoiceEngine& e, int) { e.setRankTables(false); }, nullptr},
+        {"plain copy, rank tables on", nullptr, [](mp::VoiceEngine& e, int) { e.setRankTables(true); }, nullptr},
+        {"pipe drift, rank tables off", driftStart, [](mp::VoiceEngine& e, int) { e.setRankTables(false); },
+         nullptr},
+        {"pipe drift, rank tables on", driftStart, [](mp::VoiceEngine& e, int) { e.setRankTables(true); },
+         nullptr},
     };
     for (const int frames : {256, 64, 1024}) {
       const double plain = realtime(cases.front(), frames);

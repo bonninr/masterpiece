@@ -3,6 +3,7 @@
 #include "ReleaseAlign.h"
 #include "../mp_core/Features.h"
 #include "TouchPages.h"
+#include "../mp_core/Features.h"
 
 #include <algorithm>
 #include <chrono>
@@ -234,6 +235,7 @@ inline float rawAny(const SampleBuffer& buf, int64_t frame, int channel) {
 void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
                           int maxBlockFrames) {
   stopWorkers(); // pool sizes depend on everything below
+  setRankTables(featureOn("rank-tables", rankTables_));
   isa_ = simdWanted_ ? simd::detect() : simd::Isa::None;
   simdFrames_.store(0, std::memory_order_relaxed);
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
@@ -2056,54 +2058,163 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // The wind, read once per voice per block rather than per sample: the
   // pressure moves on the order of tenths of a second and the inner loop runs
   // twenty-five million times a second.
-  WindMod wind = windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth);
-  if (v.phase == VoicePhase::Release) {
-    wind.ampMul = v.heldWindAmp;
-    wind.pitchRatio = v.heldWindPitch;
+  // A pipe with no wind, sway, drift, pitch control, tremulant, emphasis or
+  // level to speak of takes its block as it stands: the wind steady, the
+  // levels at one, the ramp finished. The values are those the long setup
+  // below gives it, to the bit.
+  const bool plain = rankTables_ && numFrames > 0 && plainSetup(v);
+  WindMod wind;
+  float tremPhase = 0.0f;
+  bool tremMoving = false;
+  double tremRatio = 1.0;
+  double tremRatioStep = 1.0;
+  float ampDepth = v.tremAmpDepth;
+  float ampStep = 0.0f;
+  if (plain) {
+    v.heldWindAmp = 1.0f;
+    v.heldWindPitch = 1.0;
+    v.blockLevel = 1.0f;
   } else {
-    // The wind sway rides on the wind's own pitch, and a tail keeps where it
-    // was as it does that. Constant across the block, so the voice keeps its
-    // straight runs.
-    if (swayRatios_ != nullptr && v.swayIndex >= 0 && v.swayIndex < swayCount_)
-      wind.pitchRatio *= swayRatios_[v.swayIndex];
-    // Pipe drift, the same way: the pipe's own wander, a step a block.
-    if (v.driftWalk.on() && numFrames > 0) {
-      v.driftWalk.step(static_cast<double>(numFrames) / sampleRate_);
-      wind.pitchRatio *= std::exp2(v.driftCents * v.driftWalk.percent() / 120000.0);
+    wind = windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth);
+    if (v.phase == VoicePhase::Release) {
+      wind.ampMul = v.heldWindAmp;
+      wind.pitchRatio = v.heldWindPitch;
+    } else {
+      // The wind sway rides on the wind's own pitch, and a tail keeps where it
+      // was as it does that. Constant across the block, so the voice keeps its
+      // straight runs.
+      if (swayRatios_ != nullptr && v.swayIndex >= 0 && v.swayIndex < swayCount_)
+        wind.pitchRatio *= swayRatios_[v.swayIndex];
+      // Pipe drift, the same way: the pipe's own wander, a step a block.
+      if (v.driftWalk.on() && numFrames > 0) {
+        v.driftWalk.step(static_cast<double>(numFrames) / sampleRate_);
+        wind.pitchRatio *= rankTables_ ? ratioOfSemitones(v.driftCents * v.driftWalk.percent() / 10000.0)
+                                       : std::exp2(v.driftCents * v.driftWalk.percent() / 120000.0);
+      }
+      // The organ's pitch control, from where it stood when the pipe started:
+      // a detune slider, or a key's pitch settling once it is down (#828).
+      // Nothing at all while the control has not moved, so the pipe renders
+      // exactly as it started.
+      if (pitchValues_ != nullptr && v.pitchIndex >= 0 && v.pitchIndex < pitchCount_) {
+        const int now = pitchValues_[v.pitchIndex];
+        if (now != v.pitchFrom)
+          wind.pitchRatio *= std::max(v.pitchFloor, 1.0 + (now - v.pitchFrom) * v.pitchPerUnit);
+      }
+      v.heldWindAmp = wind.ampMul;
+      v.heldWindPitch = wind.pitchRatio;
     }
-    // The organ's pitch control, from where it stood when the pipe started:
-    // a detune slider, or a key's pitch settling once it is down (#828).
-    // Nothing at all while the control has not moved, so the pipe renders
-    // exactly as it started.
-    if (pitchValues_ != nullptr && v.pitchIndex >= 0 && v.pitchIndex < pitchCount_) {
-      const int now = pitchValues_[v.pitchIndex];
-      if (now != v.pitchFrom)
-        wind.pitchRatio *= std::max(v.pitchFloor, 1.0 + (now - v.pitchFrom) * v.pitchPerUnit);
+    // A tail keeps the shades' level of its last speaking block: the bus
+    // filter applies the level now, so the tail is scaled by then over now.
+    if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) {
+      const float now = enclosureLevels_[v.busIndex];
+      if (v.phase != VoicePhase::Release) v.heldEnclosureLevel = now;
+      else if (v.heldEnclosureLevel > 0.0f && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
     }
-    v.heldWindAmp = wind.ampMul;
-    v.heldWindPitch = wind.pitchRatio;
+    // The player's live levels, once per voice per block like the wind; held
+    // tails follow them too. Nothing at all while every fader is at full.
+    if (liveRankGains_ != nullptr) wind.ampMul *= liveGainFor(v);
+    // The organ's layer level, the same way: a mixer slider, a blower level, a
+    // tremulant's crossfade between its two recordings (#765).
+    if (layerLevels_ != nullptr && v.levelIndex >= 0 && v.levelIndex < layerLevelCount_)
+      wind.ampMul *= layerLevels_[v.levelIndex];
+    // The voicing's level, which moves toward a new one a block at a time
+    // after a change (retargetVoicing). Nothing for a pipe nobody has voiced.
+    if (v.voicingGain != v.voicingTarget) {
+      v.voicingGain += (v.voicingTarget - v.voicingGain) * voicingStep_;
+      if (std::fabs(v.voicingTarget - v.voicingGain) < 1.0e-4f) v.voicingGain = v.voicingTarget;
+    }
+    if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
+    // The tremulant, as a ramp across the block. Its own value is a signed
+    // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
+    const TremMod trem = tremModFor(v.tremIndex);
+    tremPhase = trem.ampStart;
+    // Whether the tremulant moves anything in this block. A pipe that stands
+    // under a tremulant is under it whether it is drawn or not, and most pipes
+    // of most organs do: with the tremulant at rest its swing is zero from one
+    // end of the block to the other, and the voice sounds exactly as one with
+    // no tremulant. Treating it as one keeps it on the straight runs and spares
+    // a pow() per frame. Before this, every such voice took the per-frame path
+    // for as long as it sounded.
+    tremMoving = v.tremIndex >= 0 &&
+                            (trem.ampStart != 0.0f || trem.ampStep != 0.0f ||
+                             trem.pitchStart != 0.0 || trem.pitchStep != 0.0);
+    // The pitch the tremulant gives this pipe, as a ratio that is multiplied on
+    // from one frame to the next. Its swing is a straight line across the block
+    // in semitones, which is a geometric one in ratio: two pow() for the block
+    // give every frame's ratio exactly, where one pow() per frame gave it at an
+    // eighth of the engine's time with a tremulant running.
+    if (tremMoving) {
+      tremRatio = semitoneRatio(v.tremPitchDepth * trem.pitchStart);
+      tremRatioStep = semitoneRatio(v.tremPitchDepth * trem.pitchStep);
+    }
+    // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
+    // phase, the phase moving by a step a frame.
+    ampDepth = v.tremAmpDepth;
+    ampStep = trem.ampStep;
+    // The drift of this pipe's share of the tremulant (#806). The depth moves
+    // from one block to the next and is ramped across the block with the
+    // swing, so the level and the pitch follow it without a step.
+    if (tremMoving && v.tremWalk.on() && numFrames > 0) {
+      const double m0 = v.tremWalk.multiplier();
+      const double m1 = v.tremWalk.step(static_cast<double>(numFrames) / sampleRate_);
+      const float n = static_cast<float>(numFrames);
+      const float d0 = v.tremAmpDepth * static_cast<float>(m0) * tremPhase;
+      const float d1 = v.tremAmpDepth * static_cast<float>(m1) * (tremPhase + trem.ampStep * n);
+      ampDepth = 1.0f;
+      tremPhase = d0;
+      ampStep = (d1 - d0) / n;
+      const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
+      const double p1 = v.tremPitchDepth * m1 *
+                        (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
+      tremRatio = semitoneRatio(p0);
+      tremRatioStep = semitoneRatio((p1 - p0) / static_cast<double>(numFrames));
+    }
+    // The attack's emphasis, while it lasts: folded into that same ramp, so
+    // every path that follows a tremulant's level follows it too. Over the
+    // block the level goes in a straight line from what the tremulant and the
+    // emphasis make together at its start to what they make at its end. A
+    // pipe with none takes none of this, and sounds as before to the bit.
+    if (v.attackLeft > 0 && numFrames > 0) {
+      const float total = static_cast<float>(v.attackTotal);
+      const int after = std::max(0, v.attackLeft - numFrames);
+      const float e0 = 1.0f + v.attackBoost * static_cast<float>(v.attackLeft) / total;
+      const float e1 = 1.0f + v.attackBoost * static_cast<float>(after) / total;
+      const float t0 = 1.0f + ampDepth * tremPhase;
+      const float t1 = 1.0f + ampDepth * (tremPhase + ampStep * static_cast<float>(numFrames));
+      const float f0 = t0 * e0;
+      const float f1 = t1 * e1;
+      ampDepth = 1.0f;
+      tremPhase = f0 - 1.0f;
+      ampStep = (f1 - f0) / static_cast<float>(numFrames);
+      tremMoving = true;
+      v.attackLeft = after;
+    }
+    // The block's level -- the wind, the live faders, the layer level, the
+    // voicing -- as a ramp from where the last block ended (#1121). Held for
+    // the block, a level that moves from one block to the next steps at every
+    // block boundary: a tremulant an organ makes with its wind, or a level
+    // control following a pressure, crackled at the block rate. Folded into
+    // the same ramp as the tremulant and the emphasis. A voice whose level has
+    // not moved takes none of this, and sounds as before to the bit.
+    if (numFrames > 0) {
+      const float now = wind.ampMul;
+      const float last = v.blockLevel;
+      v.blockLevel = now;
+      const float top = std::max(last, now);
+      if (last >= 0.0f && top > 0.0f && std::fabs(now - last) > kLevelRampThreshold * top) {
+        const float n = static_cast<float>(numFrames);
+        const float t0 = 1.0f + ampDepth * tremPhase;
+        const float t1 = 1.0f + ampDepth * (tremPhase + ampStep * n);
+        const float f0 = t0 * last / top;
+        const float f1 = t1 * now / top;
+        wind.ampMul = top;
+        ampDepth = 1.0f;
+        tremPhase = f0 - 1.0f;
+        ampStep = (f1 - f0) / n;
+        tremMoving = true;
+      }
+    }
   }
-  // A tail keeps the shades' level of its last speaking block: the bus
-  // filter applies the level now, so the tail is scaled by then over now.
-  if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) {
-    const float now = enclosureLevels_[v.busIndex];
-    if (v.phase != VoicePhase::Release) v.heldEnclosureLevel = now;
-    else if (v.heldEnclosureLevel > 0.0f && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
-  }
-  // The player's live levels, once per voice per block like the wind; held
-  // tails follow them too. Nothing at all while every fader is at full.
-  if (liveRankGains_ != nullptr) wind.ampMul *= liveGainFor(v);
-  // The organ's layer level, the same way: a mixer slider, a blower level, a
-  // tremulant's crossfade between its two recordings (#765).
-  if (layerLevels_ != nullptr && v.levelIndex >= 0 && v.levelIndex < layerLevelCount_)
-    wind.ampMul *= layerLevels_[v.levelIndex];
-  // The voicing's level, which moves toward a new one a block at a time
-  // after a change (retargetVoicing). Nothing for a pipe nobody has voiced.
-  if (v.voicingGain != v.voicingTarget) {
-    v.voicingGain += (v.voicingTarget - v.voicingGain) * voicingStep_;
-    if (std::fabs(v.voicingTarget - v.voicingGain) < 1.0e-4f) v.voicingGain = v.voicingTarget;
-  }
-  if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
   // On the grid the runs make their positions on at once (SimdRun.h), and
   // the voice's position with it: a tremulant's steps leave it off.
   // A step within a twentieth of a cent of the recorded pitch is the
@@ -2112,98 +2223,6 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   if (std::fabs(wanted - 1.0) < kUnitySnap) wanted = 1.0;
   const double windRatio = simd::onGrid(wanted);
   v.cursor = simd::onGrid(v.cursor);
-  // The tremulant, as a ramp across the block. Its own value is a signed
-  // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
-  const TremMod trem = tremModFor(v.tremIndex);
-  float tremPhase = trem.ampStart;
-  // Whether the tremulant moves anything in this block. A pipe that stands
-  // under a tremulant is under it whether it is drawn or not, and most pipes
-  // of most organs do: with the tremulant at rest its swing is zero from one
-  // end of the block to the other, and the voice sounds exactly as one with
-  // no tremulant. Treating it as one keeps it on the straight runs and spares
-  // a pow() per frame. Before this, every such voice took the per-frame path
-  // for as long as it sounded.
-  bool tremMoving = v.tremIndex >= 0 &&
-                          (trem.ampStart != 0.0f || trem.ampStep != 0.0f ||
-                           trem.pitchStart != 0.0 || trem.pitchStep != 0.0);
-  // The pitch the tremulant gives this pipe, as a ratio that is multiplied on
-  // from one frame to the next. Its swing is a straight line across the block
-  // in semitones, which is a geometric one in ratio: two pow() for the block
-  // give every frame's ratio exactly, where one pow() per frame gave it at an
-  // eighth of the engine's time with a tremulant running.
-  double tremRatio = 1.0;
-  double tremRatioStep = 1.0;
-  if (tremMoving) {
-    tremRatio = semitoneRatio(v.tremPitchDepth * trem.pitchStart);
-    tremRatioStep = semitoneRatio(v.tremPitchDepth * trem.pitchStep);
-  }
-  // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
-  // phase, the phase moving by a step a frame.
-  float ampDepth = v.tremAmpDepth;
-  float ampStep = trem.ampStep;
-  // The drift of this pipe's share of the tremulant (#806). The depth moves
-  // from one block to the next and is ramped across the block with the
-  // swing, so the level and the pitch follow it without a step.
-  if (tremMoving && v.tremWalk.on() && numFrames > 0) {
-    const double m0 = v.tremWalk.multiplier();
-    const double m1 = v.tremWalk.step(static_cast<double>(numFrames) / sampleRate_);
-    const float n = static_cast<float>(numFrames);
-    const float d0 = v.tremAmpDepth * static_cast<float>(m0) * tremPhase;
-    const float d1 = v.tremAmpDepth * static_cast<float>(m1) * (tremPhase + trem.ampStep * n);
-    ampDepth = 1.0f;
-    tremPhase = d0;
-    ampStep = (d1 - d0) / n;
-    const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
-    const double p1 = v.tremPitchDepth * m1 *
-                      (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = semitoneRatio(p0);
-    tremRatioStep = semitoneRatio((p1 - p0) / static_cast<double>(numFrames));
-  }
-  // The attack's emphasis, while it lasts: folded into that same ramp, so
-  // every path that follows a tremulant's level follows it too. Over the
-  // block the level goes in a straight line from what the tremulant and the
-  // emphasis make together at its start to what they make at its end. A
-  // pipe with none takes none of this, and sounds as before to the bit.
-  if (v.attackLeft > 0 && numFrames > 0) {
-    const float total = static_cast<float>(v.attackTotal);
-    const int after = std::max(0, v.attackLeft - numFrames);
-    const float e0 = 1.0f + v.attackBoost * static_cast<float>(v.attackLeft) / total;
-    const float e1 = 1.0f + v.attackBoost * static_cast<float>(after) / total;
-    const float t0 = 1.0f + ampDepth * tremPhase;
-    const float t1 = 1.0f + ampDepth * (tremPhase + ampStep * static_cast<float>(numFrames));
-    const float f0 = t0 * e0;
-    const float f1 = t1 * e1;
-    ampDepth = 1.0f;
-    tremPhase = f0 - 1.0f;
-    ampStep = (f1 - f0) / static_cast<float>(numFrames);
-    tremMoving = true;
-    v.attackLeft = after;
-  }
-  // The block's level -- the wind, the live faders, the layer level, the
-  // voicing -- as a ramp from where the last block ended (#1121). Held for
-  // the block, a level that moves from one block to the next steps at every
-  // block boundary: a tremulant an organ makes with its wind, or a level
-  // control following a pressure, crackled at the block rate. Folded into
-  // the same ramp as the tremulant and the emphasis. A voice whose level has
-  // not moved takes none of this, and sounds as before to the bit.
-  if (numFrames > 0) {
-    const float now = wind.ampMul;
-    const float last = v.blockLevel;
-    v.blockLevel = now;
-    const float top = std::max(last, now);
-    if (last >= 0.0f && top > 0.0f && std::fabs(now - last) > kLevelRampThreshold * top) {
-      const float n = static_cast<float>(numFrames);
-      const float t0 = 1.0f + ampDepth * tremPhase;
-      const float t1 = 1.0f + ampDepth * (tremPhase + ampStep * n);
-      const float f0 = t0 * last / top;
-      const float f1 = t1 * now / top;
-      wind.ampMul = top;
-      ampDepth = 1.0f;
-      tremPhase = f0 - 1.0f;
-      ampStep = (f1 - f0) / n;
-      tremMoving = true;
-    }
-  }
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
