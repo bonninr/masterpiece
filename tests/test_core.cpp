@@ -3008,6 +3008,98 @@ public:
 };
 static WindBrightnessTest g_windBrightness;
 
+// One tilt filter for every pipe sounding into a bus (#1569) gives the sound
+// the filter on each pipe gives, with one thread or several.
+class ChestTiltTest final : public mp::test::Test {
+public:
+  ChestTiltTest() : Test("functional.voice.chest-tilt", Category::Functional) {}
+
+  static std::vector<float> play(bool chest, int threads, float brightness) {
+    constexpr int kBlocks = 200, kFrames = 256, kVoices = 24;
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so the tilt has something to move.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 64, 2, kFrames);
+    eng.setBusCount(2);
+    eng.setSampleProvider(fx.provider());
+    eng.setWindBrightness(brightness);
+    eng.setChestTilt(chest);
+    if (threads > 1) eng.setRenderThreads(threads, 1);
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 100;
+      st.ratio = 1.0 + 0.004 * i;
+      st.gain = 0.05f;
+      st.windIndex = i % 2;
+      st.busIndex = (i / 2) % 2;
+      st.windAmpDepth = 0.5f + 0.25f * static_cast<float>(i % 5);
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    mp::VoiceEngine::WindMod wind[2];
+    std::vector<float> out;
+    std::vector<float> plane[2][2];
+    for (auto& bus : plane)
+      for (auto& ch : bus) ch.assign(kFrames, 0.0f);
+    float* b0[2] = {plane[0][0].data(), plane[0][1].data()};
+    float* b1[2] = {plane[1][0].data(), plane[1][1].data()};
+    float* const* buses[2] = {b0, b1};
+    for (int b = 0; b < kBlocks; ++b) {
+      for (int k = 0; k < 2; ++k) {
+        wind[k].ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b + 1.7 * k));
+        wind[k].pitchRatio = 1.0;
+      }
+      eng.setWindMods(wind, 2);
+      for (auto& bus : plane)
+        for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+      eng.beginBlock(kFrames);
+      eng.renderBuses(buses, 2, 2, kFrames);
+      for (auto& bus : plane)
+        for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+    }
+    return out;
+  }
+
+  static double db(const std::vector<float>& a, const std::vector<float>& ref) {
+    double diff = 0.0, sig = 0.0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+      const double d = static_cast<double>(a[i]) - ref[i];
+      diff += d * d;
+      sig += static_cast<double>(ref[i]) * ref[i];
+    }
+    return 10.0 * std::log10(std::max(diff, 1.0e-30) / std::max(sig, 1.0e-30));
+  }
+
+  void run() override {
+    constexpr float on = mp::VoiceEngine::kWindBrightnessOn;
+    for (const int threads : {1, 4}) {
+      const auto perVoice = play(false, threads, on);
+      const auto perChest = play(true, threads, on);
+      const auto flat = play(true, threads, 0.0f);
+      MP_CHECK(perVoice.size() == perChest.size() && !perVoice.empty(), "both renders have output");
+      const double moved = db(perVoice, flat);
+      const double gap = db(perChest, perVoice);
+      std::printf("        %d thread(s): tilt moves the sound %.1f dB below it; one filter per chest and bus differs %.1f dB below it\n",
+                  threads, moved, gap);
+      MP_CHECK(moved > -40.0, "the tilt is audible in this setup");
+      MP_CHECK(gap < -80.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+    }
+    const auto one = play(true, 1, on);
+    const auto four = play(true, 4, on);
+    double worst = 0.0;
+    for (size_t i = 0; i < one.size() && i < four.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(one[i] - four[i])));
+    std::printf("        1 thread against 4 helpers: largest difference %.2e\n", worst);
+    MP_CHECK(one.size() == four.size() && worst < 1.0e-5, "four helpers match one thread: " + std::to_string(worst));
+  }
+};
+static ChestTiltTest g_chestTilt;
+
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
 // spoke with. Following the chest instead slid every tail in pitch and level
@@ -11193,6 +11285,24 @@ public:
            wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
            wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
            e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"wind tilt, per voice", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(false);
+         },
+         nullptr},
+        {"wind tilt, per chest", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(true);
          },
          nullptr},
         {"pipe drift", [](mp::VoiceStart& st, int i) {
