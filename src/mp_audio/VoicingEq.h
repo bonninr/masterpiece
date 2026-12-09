@@ -18,6 +18,7 @@
 #pragma once
 
 #include "OutputLimits.h"
+#include "../mp_dsp/SilentBlock.h"
 
 #include <algorithm>
 #include <array>
@@ -351,8 +352,11 @@ public:
     }
     if (!live_.on) return;
     const int chans = std::min(numChannels, static_cast<int>(state_.size()));
+    const bool skipping = skipSwitch().load(std::memory_order_relaxed);
     for (int ch = 0; ch < chans; ++ch) {
       float* x = channels[ch];
+      // A channel of silence through bands at rest stays silence.
+      if (skipping && dsp::blockIsPlusZero(x, numFrames) && atRest(ch)) continue;
       for (int b = 0; b < live_.count; ++b) {
         if (!live_.active[static_cast<size_t>(b)]) continue;
         const auto& q = live_.bands[static_cast<size_t>(b)];
@@ -375,7 +379,29 @@ public:
       for (auto& z : bands) z = {0.0, 0.0};
   }
 
+  // Tests only: the skip of silent channels off, to compare the output with
+  // and without it.
+  static void setSkipsForTest(bool on) { skipSwitch().store(on, std::memory_order_relaxed); }
+
 private:
+  static std::atomic<bool>& skipSwitch() {
+    static std::atomic<bool> on{true};
+    return on;
+  }
+  // Whether every band heard holds nothing on this channel: its memory is
+  // zero and its b0 is not negative, so +0.0f in makes +0.0f out through the
+  // bands and through the gain (a gain of zero or more), and the memory
+  // stays zero. Bands passed over keep their memory and do not count.
+  bool atRest(int ch) const {
+    if (live_.gain < 0.0f) return false;
+    const auto& bands = state_[static_cast<size_t>(ch)];
+    for (int b = 0; b < live_.count; ++b) {
+      if (!live_.active[static_cast<size_t>(b)]) continue;
+      const auto& z = bands[static_cast<size_t>(b)];
+      if (!(live_.bands[static_cast<size_t>(b)].b0 >= 0.0) || z[0] != 0.0 || z[1] != 0.0) return false;
+    }
+    return true;
+  }
   std::mutex mutex_;
   std::atomic<bool> dirty_{false};
   Coefficients pending_, live_;
