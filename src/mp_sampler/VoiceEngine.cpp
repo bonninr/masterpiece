@@ -323,7 +323,9 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   touchReserved(jobList_);
   for (auto& list : busLists_) touchReserved(list);
   touchReserved(stealList_);
-  touchPages(windowBytes_.data(), windowBytes_.size());
+  // The windows of the first slots only: the pool fills from slot 0 up, and
+  // the rest stay lazy pages that cost nothing until a voice uses them.
+  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
   startStreamer();
 }
 
