@@ -527,9 +527,10 @@ private:
       (void)cc;
       ctIds_.push_back(id);
     }
-    for (const auto& [comp, ctl] : proc.wind().extensionOutputs()) {
-      (void)comp;
-      windDriven_.insert(ctl);
+    for (const auto& [wid, wc] : m().wind) {
+      (void)wid;
+      if (wc.pressureOutputControlId != 0) windDriven_.insert(wc.pressureOutputControlId);
+      if (wc.bellowsExtensionOutputControlId != 0) windDriven_.insert(wc.bellowsExtensionOutputControlId);
     }
     std::sort(swIds_.begin(), swIds_.end());
     std::sort(stIds_.begin(), stIds_.end());
@@ -1239,7 +1240,7 @@ void Walk::partD() {
       note("control-driven", "control " + ctName(cid) + " follows another: swept through its shoe");
       continue;
     }
-    if (windDriven_.count(cid) != 0) {
+    if (windDriven_.count(cid) != 0 || proc.wind().relayOwnsControl(cid)) {
       note("control-wind", "control " + ctName(cid) + " is written by the wind model: not swept");
       continue;
     }
