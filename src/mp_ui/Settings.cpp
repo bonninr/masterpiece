@@ -2305,6 +2305,12 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   addAndMakeVisible(defaultNote_);
   defaultNote_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
   showDefaultConsole();
+  addAndMakeVisible(sharedPistonCounts_);
+  sharedPistonCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
+  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals and reversibles in "
+                                       "Combinations stay as they are now, so a console's pistons are set up once. "
+                                       "A change on one organ is every organ's."));
+  sharedPistonCounts_.onClick = [this] { proc_.setSharedPistonCounts(sharedPistonCounts_.getToggleState()); };
   addAndMakeVisible(newIgnoreVelocity_);
   newIgnoreVelocity_.setToggleState(proc_.newKeyboardsIgnoreVelocity(), juce::dontSendNotification);
   newIgnoreVelocity_.setTooltip(TRANS("For every organ: a manual mapped from now on plays every key at the same "
@@ -2662,6 +2668,7 @@ void MidiPanel::applyPart() {
   else noOutputs_.setVisible(false);
   console.push_back(&defaultChannelsLabel_);
   console.push_back(&newIgnoreVelocity_);
+  console.push_back(&sharedPistonCounts_);
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
@@ -3271,6 +3278,7 @@ void MidiPanel::resized() {
     r.removeFromTop(4);
     defaultChannelsLabel_.setBounds(r.removeFromTop(kRow));
     newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
+    sharedPistonCounts_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
     const int deviceWidth = juce::jlimit(120, 260, lineWidth / perRow - 90 - 6 - 70 - 6 - 24);
