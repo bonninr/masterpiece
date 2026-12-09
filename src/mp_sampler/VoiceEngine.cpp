@@ -344,6 +344,13 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // The windows of the first slots only: the pool fills from slot 0 up, and
   // the rest stay lazy pages that cost nothing until a voice uses them.
   touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+
+  tiltScratch_.clear();
+  tiltScratch_.resize(kMaxDecodeThreads);
+  makeTiltScratch(1);
+  tiltState_.fill(0.0f);
+  tiltSeen_.fill(0);
+  tiltMode_ = TiltMode::Off;
   startStreamer();
 }
 
@@ -368,6 +375,104 @@ void VoiceEngine::makeShelfScratch(size_t threads) {
   const size_t floats = static_cast<size_t>(numChannels_) * kShelfChunk;
   for (size_t t = 0; t < threads; ++t)
     if (shelfScratch_[t] == nullptr) shelfScratch_[t] = std::make_unique<std::vector<float>>(floats, 0.0f);
+}
+
+void VoiceEngine::makeTiltScratch(size_t threads) {
+  threads = std::min(threads, tiltScratch_.size());
+  const size_t floats = static_cast<size_t>(kTiltGroups) * 4 * static_cast<size_t>(maxFrames_);
+  for (size_t t = 0; t < threads; ++t)
+    if (tiltScratch_[t] == nullptr) {
+      tiltScratch_[t] = std::make_unique<TiltScratch>();
+      tiltScratch_[t]->planes.assign(floats, 0.0f);
+    }
+}
+
+void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames) {
+  const bool on = chestTilt_ && windBrightness_ > 0.0f && windMods_ != nullptr && stride > 0 &&
+                  numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
+  tiltMode_ = on ? mode : TiltMode::Off;
+  tiltStride_ = stride;
+  tiltFrames_ = numFrames;
+}
+
+int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
+  if (tiltMode_ == TiltMode::Off || thread < 0 || static_cast<size_t>(thread) >= tiltScratch_.size() ||
+      tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_ || v.busIndex < 0 ||
+      v.busIndex >= tiltStride_)
+    return -1;
+  int g = v.busIndex;
+  if (tiltMode_ != TiltMode::Flat) {
+    if (v.mixBus < 0) return -1;
+    g += v.mixBus * tiltStride_;
+  }
+  if (g >= kTiltGroups) return -1;
+  TiltScratch& ts = *tiltScratch_[static_cast<size_t>(thread)];
+  if (ts.touched[static_cast<size_t>(g)] == 0) {
+    ts.touched[static_cast<size_t>(g)] = 1;
+    for (int s = 0; s < 2; ++s)
+      for (int c = 0; c < 2; ++c) {
+        float* p = tiltPlane(thread, g, s, c);
+        std::fill(p, p + tiltFrames_, 0.0f);
+      }
+  }
+  return g;
+}
+
+void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels,
+                            int numFrames) {
+  if (tiltMode_ == TiltMode::Off) return;
+  const int channels = std::min(numChannels, 2);
+  const float a = windTiltCoef_;
+  for (int g = 0; g < kTiltGroups; ++g) {
+    // The threads' planes added in thread order into the first that holds
+    // any, so the sum is the same whichever thread rendered which voice.
+    int first = -1;
+    for (size_t t = 0; t < tiltScratch_.size(); ++t) {
+      if (tiltScratch_[t] == nullptr || tiltScratch_[t]->touched[static_cast<size_t>(g)] == 0) continue;
+      tiltScratch_[t]->touched[static_cast<size_t>(g)] = 0;
+      if (first < 0) {
+        first = static_cast<int>(t);
+        continue;
+      }
+      for (int s = 0; s < 2; ++s)
+        for (int c = 0; c < channels; ++c) {
+          float* dst = tiltPlane(first, g, s, c);
+          const float* src = tiltPlane(static_cast<int>(t), g, s, c);
+          for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
+        }
+    }
+    if (first < 0) continue;
+    float* const* dest = out;
+    if (tiltMode_ != TiltMode::Single) {
+      if (busOut == nullptr || g >= numBuses) continue;
+      dest = busOut[g];
+    }
+    if (dest == nullptr) continue;
+    // A group silent for a block starts again from a silent filter: its
+    // pipes are gone, and what the old state held decays within a few
+    // samples anyway.
+    if (blockCounter_ > tiltSeen_[static_cast<size_t>(g)] + 1)
+      for (int k = 0; k < 4; ++k) tiltState_[static_cast<size_t>(g * 4 + k)] = 0.0f;
+    tiltSeen_[static_cast<size_t>(g)] = blockCounter_;
+    for (int c = 0; c < channels; ++c) {
+      const float* cs = tiltPlane(first, g, 0, c);
+      const float* ds = tiltPlane(first, g, 1, c);
+      float* y = dest[c];
+      float lpC = tiltState_[static_cast<size_t>(g * 4 + c)];
+      // The slope stream starts each block from silence, as the slopes are new.
+      float lpD = 0.0f;
+      for (int i = 0; i < numFrames; ++i) {
+        lpC += a * (cs[i] - lpC);
+        lpD += a * (ds[i] - lpD);
+        y[i] += (cs[i] - lpC) + static_cast<float>(i + 1) * (ds[i] - lpD);
+      }
+      // The next block's ramps start where these ended: what the start stream
+      // holds moves on by the block's length of slope.
+      lpC += static_cast<float>(numFrames) * lpD;
+      tiltState_[static_cast<size_t>(g * 4 + c)] = std::fabs(lpC) < 1.0e-20f ? 0.0f : lpC;
+    }
+  }
+  tiltMode_ = TiltMode::Off;
 }
 
 namespace {
@@ -1708,7 +1813,7 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
 }
 
 void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
-                              int numFrames, int thread) {
+                              int numFrames, int thread, int frameOffset) {
   const size_t index = static_cast<size_t>(&v - voices_.data());
   DecodeScratch* const scratch =
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
@@ -1728,7 +1833,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     float* shifted[kMaxChannels];
     const int channels = std::min(numChannels, kMaxChannels);
     for (int c = 0; c < channels; ++c) shifted[c] = out[c] + skip;
-    renderVoice(v, shifted, channels, numFrames - skip, thread);
+    renderVoice(v, shifted, channels, numFrames - skip, thread, frameOffset + skip);
     return;
   }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
@@ -1737,7 +1842,10 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
     return;
   }
-  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt);
+  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !meter
+                        ? tiltGroupFor(v, thread, frameOffset + numFrames)
+                        : -1;
+  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
 }
 
 float VoiceEngine::windTiltFor(const Voice& v) const {
@@ -1754,7 +1862,8 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
 // channel by channel and added to the output. A metered voice keeps its peak.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
-                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt) {
+                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
+                                 int tiltGroup, int frameOffset) {
   std::vector<float>* buf =
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
@@ -1777,7 +1886,23 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     renderVoiceRaw(v, index, planes, channels, n, scratch);
     // The wind's tilt (#1322): the part above the low-pass, more or less of
     // it, ramped across the block from where it stood.
-    if (tilt != 0.0f || v.windTiltWas != 0.0f)
+    // In a shared group (setChestTilt) the pipe adds its sound times the ramp's
+    // start and times its slope to the group's planes, and the group is
+    // filtered once after the render. A pipe that started late in the block
+    // ramps from there: its start is moved back by the frames before it.
+    if (tiltGroup >= 0) {
+      const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+      const float start = v.windTiltWas - step * static_cast<float>(frameOffset);
+      for (int c = 0; c < std::min(channels, 2); ++c) {
+        const float* x = planes[c];
+        float* cs = tiltPlane(thread, tiltGroup, 0, c) + frameOffset + done;
+        float* ds = tiltPlane(thread, tiltGroup, 1, c) + frameOffset + done;
+        for (int i = 0; i < n; ++i) {
+          cs[i] += start * x[i];
+          ds[i] += step * x[i];
+        }
+      }
+    } else if (tilt != 0.0f || v.windTiltWas != 0.0f)
       for (int c = 0; c < std::min(channels, 2); ++c) {
         float* x = planes[c];
         float lp = v.windTiltLp[c];
@@ -3302,6 +3427,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   makeShelfScratch(static_cast<size_t>(extra) + 1);
+  makeTiltScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
     auto worker = std::make_unique<Worker>();
     worker->scratch.assign(planesPerWorker * static_cast<size_t>(maxFrames_), 0.0f);
@@ -3490,6 +3616,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
+  beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* out;
+    int channels, frames;
+    ~TiltFlush() { e->flushTilt(out, nullptr, 0, channels, frames); }
+  } tiltFlush{this, out, numChannels, numFrames};
 
   // The voices this call renders, found in one pass over the pool. The split
   // below is of these: sharing out the pool by slot gave the first threads
@@ -3794,6 +3927,15 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     }
     return;
   }
+
+  beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
+            numFrames);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* const* busOut;
+    int buses, channels, frames;
+    ~TiltFlush() { e->flushTilt(nullptr, busOut, buses, channels, frames); }
+  } tiltFlush{this, busOut, numBuses, numChannels, numFrames};
 
   // One pass over the pool for every bus: the same voices, in the same
   // order, as render() finds for each bus.
