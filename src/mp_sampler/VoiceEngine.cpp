@@ -2,6 +2,7 @@
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
 #include "TouchPages.h"
+#include "../mp_core/VoicingShelf.h"
 
 #include <algorithm>
 #include <chrono>
@@ -484,31 +485,6 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
 }
 
 namespace {
-// A high shelf (#815), as the audio EQ cookbook gives it: the boost above the
-// transition frequency, half of it at that frequency. The definition states the
-// transition's width as a percentage of the frequency; 100 % and wider take
-// the cookbook's slope in proportion, 1 at 100 %, the steepest without a bump.
-void shelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]) {
-  constexpr double kPi = 3.141592653589793;
-  const double f0 = std::clamp(kHz * 1000.0, 20.0, 0.45 * sampleRate);
-  const double slope = std::clamp(widthPct > 0.0 ? 100.0 / widthPct : 1.0, 0.05, 1.0);
-  const double a = std::pow(10.0, db / 40.0);
-  const double w0 = 2.0 * kPi * f0 / sampleRate;
-  const double cw = std::cos(w0);
-  const double alpha = std::sin(w0) / 2.0 * std::sqrt((a + 1.0 / a) * (1.0 / slope - 1.0) + 2.0);
-  const double ra = 2.0 * std::sqrt(a) * alpha;
-  const double b0 = a * ((a + 1.0) + (a - 1.0) * cw + ra);
-  const double b1 = -2.0 * a * ((a - 1.0) + (a + 1.0) * cw);
-  const double b2 = a * ((a + 1.0) + (a - 1.0) * cw - ra);
-  const double a0 = (a + 1.0) - (a - 1.0) * cw + ra;
-  const double a1 = 2.0 * ((a - 1.0) - (a + 1.0) * cw);
-  const double a2 = (a + 1.0) - (a - 1.0) * cw - ra;
-  out[0] = static_cast<float>(b0 / a0);
-  out[1] = static_cast<float>(b1 / a0);
-  out[2] = static_cast<float>(b2 / a0);
-  out[3] = static_cast<float>(a1 / a0);
-  out[4] = static_cast<float>(a2 / a0);
-}
 // The player's shelves for a pipe (#1188), the same as a rank's (RankEq.h):
 // the cookbook's shelf with a slope of 1, a low one or a high one.
 void playerShelfFigures(double sampleRate, bool high, double hz, double db, float out[5]) {
@@ -546,8 +522,9 @@ void VoiceEngine::armShelf(Voice& v, size_t index) {
   if (v.layer == nullptr || index >= shelfFigures_.size()) return;
   ShelfFigures fig;
   float f[5];
-  if (v.layer->voicingShelfDb != 0.0) {
-    shelfFigures(sampleRate_, v.layer->voicingShelfKHz, v.layer->voicingShelfWidthPct,
+  // A layer whose shelf is in its samples' frames (#1585) runs none here.
+  if (v.layer->voicingShelfDb != 0.0 && !v.layer->voicingShelfBaked) {
+    voicingShelfFigures(sampleRate_, v.layer->voicingShelfKHz, v.layer->voicingShelfWidthPct,
                  v.layer->voicingShelfDb, f);
     fig.section[fig.count++] = ShelfSection{f[0], f[1], f[2], f[3], f[4]};
   }
@@ -557,7 +534,7 @@ void VoiceEngine::armShelf(Voice& v, size_t index) {
   // above the audible band has nothing to adjust.
   const double pitch = v.harmonicHz;
   if (v.layer->harmonicLevelDb != 0.0 && pitch > 0.0 && 3.0 * pitch < 0.45 * sampleRate_) {
-    shelfFigures(sampleRate_, pitch * std::sqrt(6.0) / 1000.0, 100.0, v.layer->harmonicLevelDb, f);
+    voicingShelfFigures(sampleRate_, pitch * std::sqrt(6.0) / 1000.0, 100.0, v.layer->harmonicLevelDb, f);
     fig.section[fig.count++] = ShelfSection{f[0], f[1], f[2], f[3], f[4]};
   }
   // The player's own for this pipe, at a rank's frequencies.

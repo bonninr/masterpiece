@@ -172,6 +172,11 @@ struct SampleBuffer {
   // voice divides the ratio it wants by it, and one that wants exactly this
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
+  // The layer's voicing shelf filtered into the frames at load (#1585): its
+  // figures, so a voice knows which shelf it need not run. Off for a sample
+  // held as recorded.
+  bool shelvesBaked = false;
+  double bakedShelfDb = 0.0, bakedShelfKHz = 0.0, bakedShelfWidthPct = 0.0;
   // The loop's fade written into the frames at load, this many frames before
   // the loop's end: each is the blend of itself and the frame a loop earlier
   // that a voice makes while it plays. A voice on the buffer's own loop then

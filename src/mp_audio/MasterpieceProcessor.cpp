@@ -13,6 +13,7 @@
 #include "../mp_core/LoadPlan.h"
 #include "../mp_core/PathCase.h"
 #include "../mp_core/Utf8Path.h"
+#include "../mp_core/Features.h"
 #include "../mp_core/SparseLoading.h"
 #include "../mp_core/Temperament.h"
 #include "RealtimeThread.h"
@@ -6557,6 +6558,174 @@ void MasterpieceProcessor::armBake() {
                    juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
 }
 
+void MasterpieceProcessor::armBakedEq() {
+  for (auto& [rankId, rank] : model_.ranks)
+    for (auto& pipe : rank.pipes)
+      for (auto& layer : pipe.layers) layer.voicingShelfBaked = false;
+  bakedEqLayers_.clear();
+  bakedEqAsked_ = bakedEqLeft_ = bakedEqShared_ = 0;
+  samples_.setEqBake({}, {});
+  // A sample held in part, its rest read from the file as it plays, would be
+  // filtered in its head and not in its tail.
+  if (!featureOn("baked-eq", bakedEq_) || samples_.streamReleases() || preloadHead_ > 0) return;
+
+  struct Layer {
+    PipeLayer* layer = nullptr;
+    Id pipeId = 0;
+    bool candidate = false;
+    std::vector<size_t> groups;
+  };
+  struct Group {
+    std::vector<size_t> users;
+    std::vector<Id> ids;
+    bool shelfUser = false;
+  };
+  std::vector<Layer> layers;
+  std::vector<Group> groups;
+  std::unordered_map<std::string, size_t> groupOf;
+  std::unordered_set<Id> wanted;
+  const auto keyOf = [](const SampleRef& ref) {
+    std::string name = ref.fileName;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return std::tolower(c); });
+    return std::to_string(ref.installationPackageId) + "|" + name;
+  };
+  std::vector<Id> rankIds;
+  for (const auto& [id, rank] : model_.ranks) rankIds.push_back(id);
+  std::sort(rankIds.begin(), rankIds.end());
+  for (Id rankId : rankIds)
+    for (auto& pipe : model_.ranks.at(rankId).pipes)
+      for (auto& layer : pipe.layers) {
+        Layer l;
+        l.layer = &layer;
+        l.pipeId = pipe.pipeId;
+        // The shelf of the layer's own and nothing else the voice runs per
+        // pipe: the third and upper harmonics follow the pitch each note
+        // sounds, which a file does not know.
+        l.candidate = layer.voicingShelfDb != 0.0 && layer.harmonicLevelDb == 0.0 &&
+                      pipe.borrowedFromPipeId == 0;
+        std::vector<Id> ids;
+        for (const auto& a : layer.attacks) ids.push_back(a.sample.sampleId);
+        for (const auto& r : layer.releases) ids.push_back(r.sample.sampleId);
+        for (Id id : ids) {
+          const auto it = model_.samples.find(id);
+          if (it == model_.samples.end() || it->second.fileName.empty()) continue;
+          const auto [g, isNew] = groupOf.emplace(keyOf(it->second), groups.size());
+          if (isNew) groups.emplace_back();
+          Group& group = groups[g->second];
+          if (std::find(group.users.begin(), group.users.end(), layers.size()) == group.users.end())
+            group.users.push_back(layers.size());
+          if (std::find(group.ids.begin(), group.ids.end(), id) == group.ids.end()) group.ids.push_back(id);
+          if (std::find(l.groups.begin(), l.groups.end(), g->second) == l.groups.end())
+            l.groups.push_back(g->second);
+          if (l.candidate) {
+            wanted.insert(id);
+            group.shelfUser = true;
+          }
+        }
+        if (l.groups.empty()) l.candidate = false;
+        layers.push_back(std::move(l));
+      }
+  const auto same = [&](const Layer& a, const Layer& b) {
+    return a.layer->voicingShelfDb == b.layer->voicingShelfDb &&
+           a.layer->voicingShelfKHz == b.layer->voicingShelfKHz &&
+           a.layer->voicingShelfWidthPct == b.layer->voicingShelfWidthPct;
+  };
+  // A file's frames are filtered once, for every layer that plays them: they
+  // all ask the same shelf, and they are one pipe's, whose pitch the frames
+  // are tuned to. One layer that cannot take it takes its neighbours' samples
+  // back to the voices, and the loop runs until nothing moves.
+  std::vector<char> ok(groups.size(), 0);
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (size_t g = 0; g < groups.size(); ++g) {
+      bool all = !groups[g].users.empty();
+      const Layer* first = nullptr;
+      for (size_t u : groups[g].users) {
+        const Layer& l = layers[u];
+        if (!l.candidate) all = false;
+        else if (first == nullptr) first = &l;
+        else if (l.pipeId != first->pipeId || !same(l, *first)) all = false;
+        if (!all) break;
+      }
+      ok[g] = all ? 1 : 0;
+      if (!all)
+        for (size_t u : groups[g].users)
+          if (layers[u].candidate) {
+            layers[u].candidate = false;
+            changed = true;
+          }
+    }
+  }
+  auto asks = std::make_shared<std::unordered_map<Id, SampleLibrary::ShelfAsk>>();
+  uint64_t hash = 1469598103934665603ull;
+  const auto mix = [&hash](double v) {
+    uint64_t bits = 0;
+    std::memcpy(&bits, &v, sizeof(bits));
+    hash = (hash ^ bits) * 1099511628211ull;
+  };
+  std::map<Id, SampleLibrary::ShelfAsk> ordered;
+  for (size_t g = 0; g < groups.size(); ++g) {
+    if (!ok[g]) {
+      if (groups[g].shelfUser) ++bakedEqShared_;
+      continue;
+    }
+    const PipeLayer& l = *layers[groups[g].users.front()].layer;
+    for (Id id : groups[g].ids) ordered[id] = {l.voicingShelfDb, l.voicingShelfKHz, l.voicingShelfWidthPct};
+  }
+  for (const auto& [id, ask] : ordered) {
+    (*asks)[id] = ask;
+    mix(static_cast<double>(id));
+    mix(ask.db);
+    mix(ask.kHz);
+    mix(ask.widthPct);
+  }
+  for (Layer& l : layers)
+    if (l.candidate) bakedEqLayers_.push_back(l.layer);
+  bakedEqAsked_ = asks->size();
+  bakedEqLeft_ = wanted.size() > asks->size() ? wanted.size() - asks->size() : 0;
+  if (asks->empty()) return;
+  samples_.setEqBake(
+      [asks](Id id, SampleLibrary::ShelfAsk& out) {
+        const auto it = asks->find(id);
+        if (it == asks->end()) return false;
+        out = it->second;
+        return true;
+      },
+      juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
+}
+
+void MasterpieceProcessor::markBakedEq() {
+  // A layer's shelf runs in no voice only when every sample the layer plays
+  // holds it: attack and release both, or the voice keeps its filter for both.
+  size_t inconsistent = 0;
+  const auto provider = samples_.provider();
+  for (PipeLayer* layer : bakedEqLayers_) {
+    bool all = true, any = false;
+    const auto holds = [&](Id id) {
+      const SampleBuffer* buf = provider(id);
+      if (buf == nullptr) return;
+      any = true;
+      if (!buf->shelvesBaked || buf->bakedShelfDb != layer->voicingShelfDb ||
+          buf->bakedShelfKHz != layer->voicingShelfKHz || buf->bakedShelfWidthPct != layer->voicingShelfWidthPct)
+        all = false;
+    };
+    for (const auto& a : layer->attacks) holds(a.sample.sampleId);
+    for (const auto& r : layer->releases) holds(r.sample.sampleId);
+    if (any && all) layer->voicingShelfBaked = true;
+    else if (any) ++inconsistent;
+  }
+  if (samples_.eqBakes()) {
+    const size_t baked = samples_.eqBakedCount();
+    juce::Logger::writeToLog("load: baked EQ: " + juce::String(static_cast<int>(baked)) + " samples, " +
+                             juce::String(static_cast<int>(bakedEqLeft_ + (bakedEqAsked_ > baked ? bakedEqAsked_ - baked : 0))) +
+                             " left per voice (shared " + juce::String(static_cast<int>(bakedEqShared_)) + ", clip " +
+                             juce::String(static_cast<int>(samples_.eqClippedCount())) + ")" +
+                             (inconsistent > 0 ? juce::String(", ") + juce::String(static_cast<int>(inconsistent)) +
+                                                     " layers keep their filter"
+                                               : juce::String()));
+  }
+}
+
 double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) const {
   // No pipe to retune it for -- a noise, a sample whose layer counts the
   // file's frames: kept exactly as recorded, its rate too.
@@ -12895,6 +13064,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     armLoadBudget(graphicsOnly);
     findOwnPitchBeforeLoad(opts.organRootDir);
     armBake();
+    armBakedEq();
     result.samples = samples_.loadAll(model_, opts.organRootDir, head,
                                       LoopSelection::Longest, &loadProgress_,
                                       onlyRanks.empty() && !readsNothing ? nullptr : &onlyRanks);
@@ -12903,6 +13073,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     // asked what pitch it holds. This has to happen after loading because one
     // of the routes the format offers is "it is in the file".
     resolveSamplePitches();
+    markBakedEq();
     if (samples_.bakes())
       juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(samples_.bakedCount())) +
                                " samples retuned at load, played with no interpolation at their pitch");

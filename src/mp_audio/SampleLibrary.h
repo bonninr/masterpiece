@@ -223,6 +223,24 @@ public:
   // voice has none to render. 0 keeps the loop as recorded.
   void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
+  // The definition's voicing shelf filtered into the samples (#1585): `asks`
+  // gives, for a sample id, the shelf every layer that plays it asks, and
+  // false for a sample to leave to the voices (no shelf, or layers that ask
+  // different ones). `stamp` names every shelf asked, for the sample cache.
+  // An empty `asks` turns it off.
+  struct ShelfAsk {
+    double db = 0.0, kHz = 2.0, widthPct = 100.0;
+  };
+  void setEqBake(std::function<bool(Id, ShelfAsk&)> asks, std::string stamp) {
+    eqAsks_ = std::move(asks);
+    eqStamp_ = eqAsks_ ? std::move(stamp) : std::string();
+  }
+  bool eqBakes() const { return static_cast<bool>(eqAsks_); }
+  // What the last load did with the asks: the samples that hold the shelf in
+  // their frames, and the ones left to the voices because it would have
+  // clipped (counted while reading files; a cache read back counts none).
+  size_t eqBakedCount() const;
+  size_t eqClippedCount() const { return eqClipped_.load(std::memory_order_relaxed); }
   // How many samples the last load retuned.
   size_t bakedCount() const;
   // What readInto takes for one sample.
@@ -230,6 +248,9 @@ public:
     double rate = 0.0;                     // the device's, 0 to keep the file's
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
+    bool shelf = false;                    // filter `ask` into the frames
+    ShelfAsk ask;
+    std::atomic<size_t>* clipped = nullptr;  // counts a sample left to the voices for clipping
   };
   double loadSampleRate() const { return loadRate_; }
 
@@ -631,13 +652,22 @@ private:
   std::function<double(Id)> bakeFadeMs_;
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
-    if (!bakeRatio_) return nullptr;
-    one.rate = bakeRate_;
-    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
-    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    if (!bakeRatio_ && !eqAsks_) return nullptr;
+    if (bakeRatio_) {
+      one.rate = bakeRate_;
+      one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+      one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    }
+    if (eqAsks_) {
+      one.shelf = eqAsks_(id, one.ask);
+      one.clipped = &eqClipped_;
+    }
     return &one;
   }
   std::string bakeStamp_;
+  std::function<bool(Id, ShelfAsk&)> eqAsks_;
+  std::string eqStamp_;
+  mutable std::atomic<size_t> eqClipped_{0};
   // The organ loading is defined in GrandOrgue's format: its files' loops
   // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
   bool grandOrgueLoops_ = false;
