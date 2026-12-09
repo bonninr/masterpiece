@@ -144,12 +144,22 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
                           "pipe on its own. Heard on the notes started while it is on; off, it costs nothing."));
   sway_.onValueChange = [this] { proc_.setWindSwayCents(static_cast<float>(sway_.getValue())); };
   drift_.onValueChange = [this] { proc_.setPipeDriftCents(static_cast<float>(drift_.getValue())); };
+  addAndMakeVisible(windLabel_);
+  windLabel_.setText(TRANS("Sound realism"), juce::dontSendNotification);
+  addAndMakeVisible(wind_);
+  wind_.addItem(TRANS("Fastest"), 1);
+  wind_.addItem(TRANS("Balanced"), 2);
+  wind_.addItem(TRANS("Most realistic"), 3);
+  wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises. Fastest: their "
+                         "level. Balanced: also their pitch, a little flat. Most realistic: also their "
+                         "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
+  wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 368);
+  setSize(520, 396);
   refresh();
   startTimerHz(4);
 }
@@ -193,6 +203,7 @@ void TuningPanel::refresh() {
     sway_.setValue(proc_.windSwayCents(), juce::dontSendNotification);
   if (!drift_.isMouseButtonDown())
     drift_.setValue(proc_.pipeDriftCents(), juce::dontSendNotification);
+  wind_.setSelectedId(proc_.windRealism(), juce::dontSendNotification);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -299,6 +310,9 @@ void TuningPanel::resized() {
     label->setBounds(row.removeFromLeft(kLabel));
     slider->setBounds(row.reduced(0, 2));
   }
+  row = r.removeFromTop(kRow);
+  windLabel_.setBounds(row.removeFromLeft(kLabel));
+  wind_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   note_.setBounds(r);

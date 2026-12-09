@@ -10,7 +10,9 @@
 //   1. the audio device        nothing is audible without one
 //   2. the MIDI input          and which channel plays which manual, which no
 //                              organ file can guess
-//   3. an organ                the sample set lives wherever the player put it,
+//   3. sound realism       how much the wind moves each pipe, and what
+//                              that costs in voices; also in the tuning panel
+//   4. an organ                the sample set lives wherever the player put it,
 //                              or the Test Sound organ, generated here (#882)
 //
 // Shown once, when there is no global settings file yet, and reachable again
@@ -94,6 +96,10 @@ private:
   // And the device each one comes from, or any device (#942).
   std::array<juce::ComboBox, kRoles> roleDevices_;
   void showRoleDevices();
+  // Step 3: sound realism, the wind's three steps with what each costs.
+  static constexpr int kSounds = 3;
+  std::array<juce::ToggleButton, kSounds> sounds_;
+  std::array<juce::Label, kSounds> soundNotes_;
   juce::TextButton openOrgan_{TRANS("Choose an organ...")};
   juce::Label organStatus_;
   // Ticked from the start on a phone or tablet, where a sample set takes

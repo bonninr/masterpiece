@@ -53,7 +53,8 @@ public:
     auto* next = findButton(panel, TRANS("Next"));
     MP_CHECK(next != nullptr, "the wizard has a Next button");
     if (next == nullptr) return;
-    // Simple or Advanced, sound, keyboards, then the organ.
+    // Simple or Advanced, sound, keyboards, speed or realism, then the organ.
+    next->onClick();
     next->onClick();
     next->onClick();
     next->onClick();
@@ -117,6 +118,7 @@ public:
         // The keyboard step: the channel box sets the default as it changes.
         proc.setDefaultConsoleChannel(role, 3);
         next->onClick();
+        next->onClick();  // sound realism
         next->onClick();  // Finish
       }
       window.clearContentComponent();

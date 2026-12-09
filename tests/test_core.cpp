@@ -2971,11 +2971,12 @@ public:
       }
       return all > 0.0 ? std::sqrt(hi / all) : 0.0;
     };
-    const auto play = [&](float amp) {
+    const auto play = [&](float amp, bool on = true) {
       mp::VoiceEngine::WindMod w;
       w.ampMul = amp;
       mp::VoiceEngine eng;
       eng.prepare(48000.0, 256, 1);
+      if (on) eng.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
       eng.setSampleProvider(fx.provider());
       eng.setWindMods(&w, 1);
       eng.startVoice(st, 1);
@@ -2988,6 +2989,17 @@ public:
       return brightness(out);
     };
     const double steady = play(1.0f), sagged = play(0.9f), risen = play(1.1f);
+    // Off as the engine starts: the tone holds whatever the wind does.
+    const double off = play(0.9f, false);
+    MP_CHECK(std::abs(off - steady) < steady * 0.001, "off unless turned on: " + std::to_string(off) + " against " +
+                                                          std::to_string(steady));
+    mp::MasterpieceProcessor proc;
+    MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
+             "the program starts with the wind on the level alone, the fastest");
+    proc.setWindRealism(2);
+    MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
+    proc.setWindRealism(3);
+    MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the third the harmonics");
     MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
                                          std::to_string(steady));
     MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +

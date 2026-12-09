@@ -48,6 +48,8 @@ private:
   juce::Slider sway_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider drift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 
+  juce::Label windLabel_;
+  juce::ComboBox wind_;
   juce::Label note_;
 };
 

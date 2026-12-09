@@ -1104,9 +1104,11 @@ public:
   void gatherWindDemand(float* out, int count, double dtSeconds);
 
   // The tilt for a chest's level deviation: 3 makes a 10 % sag take 30 % off
-  // the harmonics above about 1.5 kHz. 0 turns it off.
+  // the harmonics above about 1.5 kHz. 0 turns it off, and off it costs
+  // nothing: on, every pipe on a moving chest renders through its own filter.
+  static constexpr float kWindBrightnessOn = 3.0f;
   void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
-  float windBrightness_ = 3.0f;
+  float windBrightness_ = 0.0f;
   float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
