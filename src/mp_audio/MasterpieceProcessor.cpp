@@ -1778,7 +1778,9 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
     // a real chest sags a few percent and a few percent is hard to hear.
     const double d = windDepth_;
     windMods_[i].ampMul = static_cast<float>(1.0 + (mod.ampMul - 1.0) * d);
-    windMods_[i].pitchRatio = 1.0 + (mod.pitchRatio - 1.0) * d;
+    // The pitch follows the wind only when the player turns it on: off, a
+    // pipe keeps its pitch and plays its samples direct.
+    windMods_[i].pitchRatio = windPitch() ? 1.0 + (mod.pitchRatio - 1.0) * d : 1.0;
     windMods_[i].supply = static_cast<float>(mod.supply);
   }
   voices_.setWindMods(windMods_.data(), static_cast<int>(windMods_.size()));
@@ -4001,6 +4003,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
     if (windHarmonics()) text << "windharmonics 1\n";
+    if (windPitch()) text << "windpitch 1\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4059,6 +4062,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   windHarmonics_.store(false, std::memory_order_relaxed);
   voices_.setWindBrightness(0.0f);
+  windPitch_.store(false, std::memory_order_relaxed);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4206,6 +4210,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedetune") {
       pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "windpitch") {
+      windPitch_.store(val.getIntValue() != 0, std::memory_order_relaxed);
       continue;
     }
     if (key == "windharmonics") {
@@ -8097,6 +8105,11 @@ void MasterpieceProcessor::setTranspose(int semitones) {
 
 void MasterpieceProcessor::setPipeDetuneCents(float cents) {
   pipeDetuneCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setWindPitch(bool on) {
+  windPitch_.store(on, std::memory_order_relaxed);
   markSettingsDirty();
 }
 

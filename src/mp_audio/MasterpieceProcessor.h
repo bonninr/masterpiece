@@ -752,6 +752,11 @@ public:
   // chest sags and brighter while it rises. Off unless the player turns it
   // on: under a full organ it takes about half of the voices a computer plays.
   void setWindHarmonics(bool on);
+  // The wind's effect on pipe pitch: a pipe flat while its chest sags. Off
+  // unless the player turns it on: a moving pitch reads every sample through
+  // the resampler, and under a full organ most voices move.
+  void setWindPitch(bool on);
+  bool windPitch() const { return windPitch_.load(std::memory_order_relaxed); }
   bool windHarmonics() const { return windHarmonics_.load(std::memory_order_relaxed); }
   // How far, -1 to 1, a pipe stands off true under pipe detune.
   static double pipeDetuneOffset(Id pipeId);
@@ -3392,6 +3397,7 @@ private:
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
   std::atomic<bool> windHarmonics_{false};
+  std::atomic<bool> windPitch_{false};
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
     const Temperament* t = playerTuning_.load(std::memory_order_acquire);

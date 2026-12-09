@@ -49,6 +49,7 @@ private:
   juce::Slider drift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 
   juce::ToggleButton windHarmonics_;
+  juce::ToggleButton windPitch_;
   juce::Label note_;
 };
 

@@ -2997,6 +2997,9 @@ public:
     MP_CHECK(!proc.windHarmonics(), "the program starts with it off");
     proc.setWindHarmonics(true);
     MP_CHECK(proc.windHarmonics(), "and the player turns it on");
+    MP_CHECK(!proc.windPitch(), "the wind's pitch starts off too");
+    proc.setWindPitch(true);
+    MP_CHECK(proc.windPitch(), "and turns on the same way");
     MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
                                          std::to_string(steady));
     MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +

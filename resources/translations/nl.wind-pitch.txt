@@ -1,0 +1,2 @@
+"Wind on pipe pitch" = "Wind op de toonhoogte van de pijpen"
+"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Een pijp zakt iets in toonhoogte zolang de wind van zijn windlade inzakt. Aan vraagt een vol orgel meer processor."

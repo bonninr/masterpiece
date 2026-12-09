@@ -149,12 +149,17 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   windHarmonics_.setTooltip(TRANS("A pipe speaks darker while the wind of its chest sags and brighter while it "
                                   "rises. On, a full organ takes about twice the processor."));
   windHarmonics_.onClick = [this] { proc_.setWindHarmonics(windHarmonics_.getToggleState()); };
+  addAndMakeVisible(windPitch_);
+  windPitch_.setButtonText(TRANS("Wind on pipe pitch"));
+  windPitch_.setTooltip(TRANS("A pipe goes slightly flat while the wind of its chest sags. On, a full organ "
+                              "takes more processor."));
+  windPitch_.onClick = [this] { proc_.setWindPitch(windPitch_.getToggleState()); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 396);
+  setSize(520, 424);
   refresh();
   startTimerHz(4);
 }
@@ -199,6 +204,7 @@ void TuningPanel::refresh() {
   if (!drift_.isMouseButtonDown())
     drift_.setValue(proc_.pipeDriftCents(), juce::dontSendNotification);
   windHarmonics_.setToggleState(proc_.windHarmonics(), juce::dontSendNotification);
+  windPitch_.setToggleState(proc_.windPitch(), juce::dontSendNotification);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -306,6 +312,7 @@ void TuningPanel::resized() {
     slider->setBounds(row.reduced(0, 2));
   }
   windHarmonics_.setBounds(r.removeFromTop(kRow));
+  windPitch_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
 
   note_.setBounds(r);
