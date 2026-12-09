@@ -152,6 +152,7 @@ void EnclosureFilter::prepare(const juce::dsp::ProcessSpec& spec) {
   gain_.setCurrentAndTargetValue(1.0f);
   cutoffHz_ = 0.0;
   shelfDb_ = -1.0;   // forces the first updateFor to place the filter
+  lastKeyValid_ = false;
   shelfLowPass_ = false;
 }
 
@@ -177,6 +178,23 @@ EnclosureFilter::Shelf EnclosureFilter::keyOf(double maxHz, double minHz) {
 
 void EnclosureFilter::updateFor(const Enclosure& e) {
   const double s = clamp01(smoothShutter_.getCurrentValue());
+
+  // The same figures as the last block: the corner, the gain target and the
+  // shelf's test would all come out as they did, so none is worked out again.
+  const bool caching = skipSwitch().load(std::memory_order_relaxed);
+  const Key key{s,
+                sampleRate_,
+                e.closedMaxHz,
+                e.closedMinHz,
+                e.closedShelfDb,
+                e.openMaxHz,
+                e.openMinHz,
+                e.closedAttnDb,
+                e.openAttnDb,
+                e.linearAmplitude};
+  if (caching && lastKeyValid_ && key == lastKey_) return;
+  lastKey_ = key;
+  lastKeyValid_ = true;
 
   // The shelf's corner moves geometrically between the closed and open
   // figures: shades are heard in octaves, not hertz, so a linear sweep would

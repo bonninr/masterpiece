@@ -32,9 +32,11 @@
 
 #include "OutputLimits.h"
 #include "VoicingEq.h"
+#include "../mp_dsp/SilentBlock.h"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -195,8 +197,16 @@ public:
     pair = std::clamp(pair, 0, pairs_ - 1);
     const int channels = std::min(numChannels, kMaxChannels);
     if (g.state.size() < stateSize()) return;
+    // A channel of silence through filters at rest stays silence: its
+    // filters are left out (see atRest()).
+    const bool skipping = skipsOn();
+    bool quiet[kMaxChannels] = {};
     for (int c = 0; c < channels; ++c) {
       float* x = planes[c];
+      if (skipping && dsp::blockIsPlusZero(x, numFrames) && atRest(g, pair, c)) {
+        quiet[c] = true;
+        continue;
+      }
       for (int s = 0; s < g.filters; ++s) {
         const Biquad& f = g.filter[static_cast<size_t>(s)];
         if (f.unity) continue;
@@ -217,6 +227,8 @@ public:
     // two channels. At a width of 100% and the pan in the middle nothing is
     // done, so the samples are the shelves' own.
     if (channels < 2 || (g.width == 1.0f && g.pan == 0.0f)) return;
+    // The width and the pan of two silent channels leave +0.0f in both.
+    if (quiet[0] && quiet[1]) return;
     float* left = planes[0];
     float* right = planes[1];
     if (g.width != 1.0f) {
@@ -235,13 +247,22 @@ public:
       }
   }
 
+  // Tests only: the skips of silent channels off, to compare the output
+  // with and without them.
+  static void setSkipsForTest(bool on) { skipSwitch().store(on, std::memory_order_relaxed); }
+
 private:
   struct Biquad {
     float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
     bool unity = true;
   };
-  // A group's filters: the two shelves, then a pipe's bands.
-  static constexpr size_t kFilters = 2 + VoicingEqSettings::kMaxBands;
+  static std::atomic<bool>& skipSwitch() {
+    static std::atomic<bool> on{true};
+    return on;
+  }
+  static bool skipsOn() { return skipSwitch().load(std::memory_order_relaxed); }
+  // A group's filters: the two shelves, then a pipe's bands and its gain.
+  static constexpr size_t kFilters = 3 + VoicingEqSettings::kMaxBands;
   struct Group {
     bool used = false;
     int owner = -1;   // a rank's index, or rankCount() + a division's; -1 for a pipe's
@@ -257,6 +278,20 @@ private:
     // floats, for the pairs in use (setPairs).
     std::vector<std::array<float, 2>> state;
   };
+
+  // Whether this channel's filters in use hold nothing: every memory is zero
+  // and every b0 is not negative, so +0.0f in makes +0.0f out (b0 * +0 + +-0
+  // is +0 for a b0 of zero or more) and leaves the memory zero again.
+  bool atRest(const Group& g, int pair, int c) const {
+    const size_t base = (static_cast<size_t>(pair) * kMaxChannels + static_cast<size_t>(c)) * kFilters;
+    for (int s = 0; s < g.filters; ++s) {
+      const Biquad& f = g.filter[static_cast<size_t>(s)];
+      if (f.unity) continue;
+      const auto& z = g.state[base + static_cast<size_t>(s)];
+      if (!(f.b0 >= 0.0f) || z[0] != 0.0f || z[1] != 0.0f) return false;
+    }
+    return true;
+  }
 
   static ShelfEq clamp(ShelfEq e) {
     e.bassDb = std::clamp(e.bassDb, -kMaxDb, kMaxDb);
