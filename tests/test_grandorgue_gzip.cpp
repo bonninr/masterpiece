@@ -8,7 +8,15 @@
 
 #include <juce_core/juce_core.h>
 
+#include <string>
+
 using mp::test::Category;
+
+static std::string oneLine(std::string s) {
+  for (char& c : s)
+    if (c == '\n' || c == '\r') c = ' ';
+  return s;
+}
 
 class GrandOrgueGzipTest final : public mp::test::Test {
 public:
@@ -28,13 +36,13 @@ public:
     root.createDirectory();
     // One file, plain and then packed: the converted organ carries its path.
     const juce::File organ = root.getChildFile("Organ.organ");
-    organ.replaceWithText(text);
+    const auto utf8 = text.toStdString();
+    organ.replaceWithData(utf8.data(), utf8.size());
     const auto a = mp::convertGrandOrgue(organ.getFullPathName().toStdString());
     organ.deleteFile();
     {
       juce::FileOutputStream out(organ);
       juce::GZIPCompressorOutputStream gz(out, 9, juce::GZIPCompressorOutputStream::windowBitsGZIP);
-      const auto utf8 = text.toStdString();
       gz.write(utf8.data(), utf8.size());
     }
     juce::MemoryBlock head;
@@ -45,7 +53,11 @@ public:
     MP_CHECK(a.ok, "the plain definition opens: " + a.error);
     MP_CHECK(b.ok, "the packed definition opens: " + b.error);
     MP_CHECK(b.xml.find("Principal 8") != std::string::npos, "the packed definition's stop is read");
-    MP_CHECK(a.xml == b.xml, "both give the same organ");
+    size_t at = 0;
+    while (at < a.xml.size() && at < b.xml.size() && a.xml[at] == b.xml[at]) ++at;
+    MP_CHECK(a.xml == b.xml, "both give the same organ; they part at " + std::to_string(at) + ": " +
+                                 oneLine(a.xml.substr(at > 60 ? at - 60 : 0, 160)) + " | " +
+                                 oneLine(b.xml.substr(at > 60 ? at - 60 : 0, 160)));
     root.deleteRecursively();
   }
 };
