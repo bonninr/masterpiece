@@ -26,9 +26,12 @@ public:
     const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-gzip");
     root.deleteRecursively();
     root.createDirectory();
-    const juce::File plain = root.getChildFile("Plain.organ");
+    // One name in two folders: the converted organ carries its file name.
+    const juce::File plain = root.getChildFile("plain/Organ.organ");
+    plain.getParentDirectory().createDirectory();
     plain.replaceWithText(text);
-    const juce::File packed = root.getChildFile("Packed.organ");
+    const juce::File packed = root.getChildFile("packed/Organ.organ");
+    packed.getParentDirectory().createDirectory();
     {
       juce::FileOutputStream out(packed);
       juce::GZIPCompressorOutputStream gz(out, 9, juce::GZIPCompressorOutputStream::windowBitsGZIP);
