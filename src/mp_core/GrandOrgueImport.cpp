@@ -322,7 +322,10 @@ bool isGrandOrgueDefinition(const std::string& path) {
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
-  std::string text = gunzipped(rawText);
+  // The file's bytes, unpacked when gzip-compressed: the organ's id comes
+  // from them, so one organ keeps one id, packed or plain.
+  const std::string fileBytes = gunzipped(rawText);
+  std::string text = fileBytes;
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
       static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
     text.erase(0, 3);
@@ -344,7 +347,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   {
     auto g = out.row("_General");
     Emitter::set(g, "Identification_Name", church);
-    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(rawText));
+    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(fileBytes));
     Emitter::set(g, "OrganInfo_Location", ini.str("Organ", "ChurchAddress"));
     Emitter::set(g, "OrganInfo_Builder", ini.str("Organ", "OrganBuilder"));
     Emitter::set(g, "OrganInfo_BuildDate", ini.str("Organ", "OrganBuildDate"));
