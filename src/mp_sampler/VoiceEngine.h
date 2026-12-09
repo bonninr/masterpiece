@@ -717,6 +717,11 @@ public:
     isa_ = isa;
   }
   simd::Isa simd() const { return isa_; }
+  // Two-point linear interpolation for every read that is off the recorded
+  // pitch, in place of four-point Hermite: less arithmetic, and duller top
+  // partials. A voice at exactly the recorded pitch reads the same either way.
+  void setLinearInterpolation(bool on) { linearInterp_ = on; }
+  bool linearInterpolation() const { return linearInterp_; }
   // Whether the per-frame path reads a streamed voice's ring a run of frames
   // at a time (the default) or one sample at a time, for the equivalence test.
   void setRingRunReads(bool on) { ringRunReads_ = on; }
@@ -765,6 +770,7 @@ public:
 private:
   simd::Isa isa_ = simd::Isa::None;
   bool simdWanted_ = false;
+  bool linearInterp_ = false;
   std::atomic<uint64_t> simdFrames_{0};
   // The body of both: one pipe of a note, or all of them. A voice another
   // key still holds stays open.

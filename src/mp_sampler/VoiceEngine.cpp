@@ -72,6 +72,14 @@ inline float hermite(float xm1, float x0, float x1, float x2, float t) {
   return ((((a * t) - b) * t + c) * t + x0);
 }
 
+// Two-point linear interpolation, the cheaper read a voice can take instead
+// of Hermite (setLinearInterpolation). SimdRun.cpp holds the same operations.
+inline float linearInterpolation(float x0, float x1, float t) { return x0 + t * (x1 - x0); }
+
+inline float interpolate(bool linear, float xm1, float x0, float x1, float x2, float t) {
+  return linear ? linearInterpolation(x0, x1, t) : hermite(xm1, x0, x1, x2, t);
+}
+
 // Reading is parameterised on the storage type rather than branching per
 // sample: the inner loop runs ~25 million times a second, and a resident
 // format test inside it would cost more than the format saves.
@@ -145,12 +153,12 @@ inline float rawSample<Pcm20>(const SampleBuffer& buf, int64_t frame, int channe
 }
 
 template <typename T>
-inline float readInterpolated(const SampleBuffer& buf, double pos, int channel) {
+inline float readInterpolated(const SampleBuffer& buf, double pos, int channel, bool linear) {
   const auto i = static_cast<int64_t>(pos);
   const auto t = static_cast<float>(pos - static_cast<double>(i));
-  return hermite(rawSample<T>(buf, i - 1, channel), rawSample<T>(buf, i, channel),
-                 rawSample<T>(buf, i + 1, channel),
-                 rawSample<T>(buf, i + 2, channel), t);
+  return interpolate(linear, rawSample<T>(buf, i - 1, channel), rawSample<T>(buf, i, channel),
+                     rawSample<T>(buf, i + 1, channel),
+                     rawSample<T>(buf, i + 2, channel), t);
 }
 
 // How long a rank with no release sample takes to fade, in frames. Short
@@ -1595,23 +1603,23 @@ int64_t VoiceEngine::takeReleaseEvents(std::vector<ReleaseEvent>& out) {
 namespace {
 template <typename T>
 inline float readInterior(const T* frames, int channels, int channel, int64_t i,
-                          float t) {
+                          float t, bool linear) {
   const T* p = frames + (i - 1) * channels + channel;
-  return hermite(static_cast<float>(p[0]), static_cast<float>(p[channels]),
-                 static_cast<float>(p[2 * channels]),
-                 static_cast<float>(p[3 * channels]), t);
+  return interpolate(linear, static_cast<float>(p[0]), static_cast<float>(p[channels]),
+                     static_cast<float>(p[2 * channels]),
+                     static_cast<float>(p[3 * channels]), t);
 }
 // Packed twenty-bit samples: the four taps are four decoded values, not four
 // neighbours in an array.
 template <>
 inline float readInterior<Pcm20>(const Pcm20* frames, int channels, int channel,
-                                 int64_t i, float t) {
+                                 int64_t i, float t, bool linear) {
   const size_t base = static_cast<size_t>((i - 1) * channels + channel);
   const size_t step = static_cast<size_t>(channels);
-  return hermite(static_cast<float>(pcm20At(frames, base)),
-                 static_cast<float>(pcm20At(frames, base + step)),
-                 static_cast<float>(pcm20At(frames, base + 2 * step)),
-                 static_cast<float>(pcm20At(frames, base + 3 * step)), t);
+  return interpolate(linear, static_cast<float>(pcm20At(frames, base)),
+                     static_cast<float>(pcm20At(frames, base + step)),
+                     static_cast<float>(pcm20At(frames, base + 2 * step)),
+                     static_cast<float>(pcm20At(frames, base + 3 * step)), t);
 }
 } // namespace
 
@@ -2018,9 +2026,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if constexpr (Coded) {
       const auto k = static_cast<int64_t>(p);
       const auto t = static_cast<float>(p - static_cast<double>(k));
-      return hermite(raw(k - 1, ch), raw(k, ch), raw(k + 1, ch), raw(k + 2, ch), t);
+      return interpolate(linearInterp_, raw(k - 1, ch), raw(k, ch), raw(k + 1, ch), raw(k + 2, ch), t);
     } else {
-      return readInterpolated<T>(buf, p, ch);
+      return readInterpolated<T>(buf, p, ch, linearInterp_);
     }
   };
 
@@ -2290,10 +2298,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackSteps[k] = oldRatio;
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, tailSteps,
-                                             tailLevels, out, numChannels, i, n, fbase);
+                                             tailLevels, out, numChannels, i, n, fbase, linearInterp_);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase);
+                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase, linearInterp_);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2366,10 +2374,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
-                                             tailLevels, out, numChannels, i, n, fbase);
+                                             tailLevels, out, numChannels, i, n, fbase, linearInterp_);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase);
+                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase, linearInterp_);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2413,7 +2421,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (release) envReal *= v.releaseGain;
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
-                                       numChannels, i, n, fbase);
+                                       numChannels, i, n, fbase, linearInterp_);
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
             i += n - 1;
             continue;
@@ -2461,10 +2469,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             // one step for the run.
             if (tremRatio == 1.0 && tremRatioStep == 1.0)
               v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
             else
               v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                                 out, numChannels, i, n, fbase);
+                                                 out, numChannels, i, n, fbase, linearInterp_);
             tremPhase = phase;
             tremRatio = swing;
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2556,14 +2564,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const double before = v.cursor - static_cast<double>(loopLen);
           if (steady) {
             v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
-                                             out, numChannels, i, n, fbase);
+                                             out, numChannels, i, n, fbase, linearInterp_);
             simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
-                                  numChannels, i, n, earlierBase);
+                                  numChannels, i, n, earlierBase, linearInterp_);
           } else {
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
             simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
-                                    numChannels, i, n, earlierBase);
+                                    numChannels, i, n, earlierBase, linearInterp_);
           }
           tremPhase = phase;
           tremRatio = swing;
@@ -2615,7 +2623,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               // no storage scale, as the per-frame path does for it.
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
-                                                windRatio, env, out, numChannels, i, n);
+                                                windRatio, env, out, numChannels, i, n, 0, linearInterp_);
               simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
               i += n - 1;
               continue;
@@ -2643,7 +2651,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
               v.cursor = base + simd::renderRunPerFrame(isa_, ring, st.channels, v.cursor - base,
-                                                        ratios, envs, out, numChannels, i, n);
+                                                        ratios, envs, out, numChannels, i, n, 0, linearInterp_);
               tremPhase = phase;
               tremRatio = swing;
               simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2733,10 +2741,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           if (st != nullptr)
             v.cursor = base + simd::renderRunPerFrame(isa_, st->ring.data(), st->channels,
                                                       v.cursor - base, ratios, envs, out,
-                                                      numChannels, i, n);
+                                                      numChannels, i, n, 0, linearInterp_);
           else
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                               out, numChannels, i, n, fbase);
+                                               out, numChannels, i, n, fbase, linearInterp_);
           if (fading) v.releaseGain = gain;
           else v.releaseGain = 1.0f;
           v.relXfadeLeft = 0;
@@ -2884,10 +2892,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
                               tap(pos + 2, srcCh), frac) *
                       ownEnv;
-        out[ch][i] += hermite(tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(x - 1, srcCh), tap(x, srcCh), tap(x + 1, srcCh),
                               tap(x + 2, srcCh), frac) *
                       earlierEnv;
       }
@@ -2898,7 +2906,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       };
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-        out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
+        out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh), tap(pos + 1, srcCh),
                               tap(pos + 2, srcCh), frac) *
                       envReal;
       }
@@ -2906,7 +2914,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (pos >= 1 && pos + 2 < resident && pos - 1 >= fbase && pos + 2 < winEnd) {
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac) * env;
+          out[ch][i] += readInterior<T>(frames, bufChannels, srcCh, pos - fbase, frac, linearInterp_) * env;
         }
       } else if (streaming && pos + 2 >= resident) {
         // At and past the end of the resident head. Each of the four taps
@@ -2931,7 +2939,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
-          out[ch][i] += hermite(tap(pos - 1, srcCh), tap(pos, srcCh),
+          out[ch][i] += interpolate(linearInterp_, tap(pos - 1, srcCh), tap(pos, srcCh),
                                 tap(pos + 1, srcCh), tap(pos + 2, srcCh),
                                 frac) *
                         envReal;
@@ -3003,11 +3011,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                     : 1.0f;
       for (int ch = 0; ch < numChannels; ++ch) {
         const int srcCh = ch < ob.numChannels ? ch : ob.numChannels - 1;
-        float value = hermite(otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
+        float value = interpolate(linearInterp_, otap(opos - 1, srcCh), otap(opos, srcCh), otap(opos + 1, srcCh),
                               otap(opos + 2, srcCh), ofrac);
         if (oldFading) {
           const int64_t x = opos - oldLoopLen;
-          value = value * oldOwn + hermite(otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
+          value = value * oldOwn + interpolate(linearInterp_, otap(x - 1, srcCh), otap(x, srcCh), otap(x + 1, srcCh),
                                            otap(x + 2, srcCh), ofrac) *
                                        (1.0f - oldOwn);
         }

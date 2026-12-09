@@ -2621,6 +2621,87 @@ public:
 };
 static VoiceSimdRunTest g_voiceSimdRuns;
 
+// Linear interpolation (setLinearInterpolation): the vector runs against the
+// per-frame path with it on, the size of what it changes against Hermite for
+// a 440 Hz tone, and the copy at the recorded pitch left alone (#1594).
+class VoiceLinearInterpolationTest final : public mp::test::Test {
+public:
+  VoiceLinearInterpolationTest() : Test("functional.voice.linear-interpolation", Category::Functional) {}
+
+  static std::vector<float> render(voicetest::Fixture& fx, mp::simd::Isa isa, double ratio, bool linear) {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 32, 2);
+    eng.setSimdIsa(isa);
+    eng.setLinearInterpolation(linear);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 80;
+    st.ratio = ratio;
+    st.gain = 0.1f;
+    eng.startVoice(st, 1);
+    std::vector<float> all, l(256), r(256);
+    float* out[2] = {l.data(), r.data()};
+    for (int b = 0; b < 60; ++b) {
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(out, 2, 256);
+      all.insert(all.end(), l.begin(), l.end());
+      all.insert(all.end(), r.begin(), r.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    std::vector<mp::simd::Isa> units = mp::simd::available();
+    for (const char* format : {"float", "16-bit"})
+      for (int channels = 1; channels <= 2; ++channels) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 12000, channels);
+        if (format[0] == '1') VoiceSimdRunTest::toInt16(fx.attack);
+        const std::string what = std::string(format) + " " + std::to_string(channels) + "ch";
+
+        const std::vector<float> hermite = render(fx, mp::simd::Isa::None, 1.0123, false);
+        const std::vector<float> lin = render(fx, mp::simd::Isa::None, 1.0123, true);
+        double signal = 0.0, change = 0.0;
+        for (size_t i = 0; i < lin.size(); ++i) {
+          signal += static_cast<double>(hermite[i]) * hermite[i];
+          const double d = static_cast<double>(lin[i]) - hermite[i];
+          change += d * d;
+        }
+        const double db = 10.0 * std::log10(std::max(change, 1e-30) / std::max(signal, 1e-30));
+        std::printf("        %s: linear differs from Hermite by %.1f dB below the signal\n", what.c_str(), -db);
+        MP_CHECK(signal > 0.0 && db < -40.0 && db > -90.0,
+                 what + ": linear differs from Hermite by 40 to 90 dB below the signal (" +
+                     std::to_string(-db) + " dB)");
+
+        const std::vector<float> unityOn = render(fx, mp::simd::Isa::None, 1.0, true);
+        const std::vector<float> unityOff = render(fx, mp::simd::Isa::None, 1.0, false);
+        MP_CHECK(unityOn == unityOff, what + ": at exactly the recorded pitch linear changes nothing");
+
+        for (const auto isa : units) {
+          const std::string unit = std::string(mp::simd::isaName(isa)) + " " + what;
+          const std::vector<float> fast = render(fx, isa, 1.0123, true);
+          const std::vector<float> fastUnity = render(fx, isa, 1.0, true);
+          double worst = 0.0, worstUnity = 0.0;
+          for (size_t i = 0; i < lin.size() && i < fast.size(); ++i)
+            worst = std::max(worst, static_cast<double>(std::abs(lin[i] - fast[i])));
+          for (size_t i = 0; i < unityOff.size() && i < fastUnity.size(); ++i)
+            worstUnity = std::max(worstUnity, static_cast<double>(std::abs(unityOff[i] - fastUnity[i])));
+#if defined(__aarch64__) || defined(__arm__) || defined(_M_ARM64)
+          MP_CHECK(worst < 1e-6, unit + ": the same linear output within rounding (worst " + std::to_string(worst) + ")");
+          MP_CHECK(worstUnity < 1e-6, unit + ": the same copy within rounding (worst " + std::to_string(worstUnity) + ")");
+#else
+          MP_CHECK(worst == 0.0, unit + ": the same linear output either way (worst difference " + std::to_string(worst) + ")");
+          MP_CHECK(worstUnity == 0.0, unit + ": the same copy either way (worst difference " + std::to_string(worstUnity) + ")");
+#endif
+        }
+      }
+  }
+};
+static VoiceLinearInterpolationTest g_voiceLinearInterpolation;
+
 // A release tail ends once it has stayed below the cutoff for a twentieth of
 // a second: in a passage on every stop, hundreds of them sound far below
 // hearing, each costing what a note costs. With no cutoff it plays out.
@@ -11234,6 +11315,8 @@ public:
         {"plain copy", nullptr, nullptr, nullptr},
         {"interpolated (0.05% to 5% off pitch)", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
          nullptr, nullptr},
+        {"interpolated, linear", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
+         [](mp::VoiceEngine& e, int) { e.setLinearInterpolation(true); }, nullptr},
         {"tremulant at rest", tremStart,
          [](mp::VoiceEngine& e, int) {
            trem = {};

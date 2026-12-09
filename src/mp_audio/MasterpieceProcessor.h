@@ -2803,6 +2803,8 @@ public:
   // as they play. Applies to the next load.
   void setCodeSamples(bool on) { samples_.setCodeSamples(on); }
   bool codeSamples() const { return samples_.codeSamples(); }
+  // Linear interpolation for the voices off the recorded pitch: less CPU, a duller top.
+  void setLinearInterpolation(bool on) { voices_.setLinearInterpolation(on); }
   // How hard: Light is the least work at decode, Max the least memory.
   void setCodeLevel(SplitRiceLevel level) { samples_.setCodeLevel(level); }
   SplitRiceLevel codeLevel() const { return samples_.codeLevel(); }
