@@ -874,7 +874,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.cursor = 0.0;
   // The file may have been recorded at a different rate than we are running at;
   // fold that into the same cursor step as the temperament ratio.
-  v.ratio = start.ratio * (buf->sampleRate / sampleRate_);
+  v.ratio = start.ratio / buf->bakedRatio * (buf->sampleRate / sampleRate_);
   if (!(v.ratio > 0.0)) v.ratio = 1.0;
   v.gain = start.gain;
   v.releaseGain = 1.0f;
@@ -971,6 +971,9 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.loopFadeWanted = static_cast<int64_t>(start.loopCrossfadeMs * 0.001 * buf->sampleRate);
     v.loopFade = std::max<int64_t>(
         0, std::min({v.loopFadeWanted, v.loopStart - 1, v.loopEnd - v.loopStart - 1}));
+    // The fade is in the frames already (SampleBuffer::loopFadeBaked).
+    if (buf->loopFadeBaked > 0 && v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd)
+      v.loopFade = 0;
     // The file's loops, when it holds several and the layer names none of its
     // own (#824). The first pass plays the buffer's loop; each wrap picks.
     if (v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd &&
@@ -1326,6 +1329,9 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
       if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
       if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
         scale *= relBuf->sampleRate / oldBuf->sampleRate;
+      // And by what each was retuned by at load: the attack's ratio has its
+      // own divided out, the release's takes its place.
+      if (oldBuf != nullptr) scale *= oldBuf->bakedRatio / relBuf->bakedRatio;
       if (scale > 0.0 && std::isfinite(scale)) {
         v.ratio *= scale;
         v.xfadeRatioScale = 1.0 / scale;
@@ -1362,7 +1368,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
           // A coded sample is decoded on the thread that renders the voice:
           // the start is found there, before its first frame.
           v.alignPending = true;
-          v.alignPeriod = relBuf->sampleRate / hz;
+          v.alignPeriod = relBuf->sampleRate / (hz * relBuf->bakedRatio);
         } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
           const ReleaseAlignment al =
               alignTable_.load(std::memory_order_relaxed)
@@ -1371,8 +1377,12 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
                         oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
                         [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
                   : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
-                                 *relBuf, v.cursor, relBuf->sampleRate / hz);
-          if (al.aligned) v.cursor += al.offset;
+                                 *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
+          // A whole frame: a tail between frames reads every frame through the
+          // interpolator for its whole life, even at its recorded pitch, and
+          // tails are most of what a fast passage sounds. Half a frame is
+          // 10 us at 48 kHz, inside the crossfade.
+          if (al.aligned) v.cursor += std::round(al.offset);
           if (logging) {
             ev.aligned = al.aligned;
             ev.alignFrames = static_cast<float>(al.offset);
@@ -1510,7 +1520,7 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
           : alignReleaseWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                              v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor,
                              v.alignPeriod);
-  if (al.aligned) v.cursor += al.offset;
+  if (al.aligned) v.cursor += std::round(al.offset);  // a whole frame, as above
 }
 
 void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
@@ -1766,7 +1776,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (std::fabs(v.voicingTarget - v.voicingGain) < 1.0e-4f) v.voicingGain = v.voicingTarget;
   }
   if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
-  const double windRatio = v.ratio * wind.pitchRatio;
+  // On the grid the runs make their positions on at once (SimdRun.h), and
+  // the voice's position with it: a tremulant's steps leave it off.
+  // A step within a twentieth of a cent of the recorded pitch is the
+  // recorded pitch: the voice plays its frames as they are stored.
+  double wanted = v.ratio * wind.pitchRatio;
+  if (std::fabs(wanted - 1.0) < kUnitySnap) wanted = 1.0;
+  const double windRatio = simd::onGrid(wanted);
+  v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed
   // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
   const TremMod trem = tremModFor(v.tremIndex);
@@ -2313,8 +2330,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
             }
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+            // The pitch at rest and only the level moving, as under the wind:
+            // one step for the run.
+            if (tremRatio == 1.0 && tremRatioStep == 1.0)
+              v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
                                                out, numChannels, i, n, fbase);
+            else
+              v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+                                                 out, numChannels, i, n, fbase);
             tremPhase = phase;
             tremRatio = swing;
             simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
@@ -2367,11 +2390,24 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         float phase = tremPhase;
         double swing = tremRatio;
         int n = 0;
+        // No tremulant moving and the positions exact (SimdRun.h): frame m
+        // is at cursor + m * step, so the run's length is counted and the
+        // fade's ramp made with no chain from one frame to the next, and both
+        // runs take one step for the run. The same numbers as the loop below.
+        const bool steady = !tremMoving && simd::gridExact(v.cursor, windRatio, want);
+        if (steady) {
+          n = std::min(want, static_cast<int>((limit - v.cursor) / windRatio) + 1);
+          while (n > 0 && v.cursor + static_cast<double>(n - 1) * windRatio >= limit) --n;
+          while (n < want && v.cursor + static_cast<double>(n) * windRatio < limit) ++n;
+          for (int m = 0; m < n; ++m) left[m] = end - (v.cursor + static_cast<double>(m) * windRatio);
+          for (int m = 0; m < n; ++m) levels[m] = base;
+          p = v.cursor + static_cast<double>(n) * windRatio;
+        }
         // Every frame of the run reads short of the limit. The positions and
         // the tremulant's levels go a frame after another; the fade's ramp,
         // a division a frame, is worked out after them in a loop of its own,
         // which the compiler puts in vector registers.
-        for (; n < want && p < limit; ++n) {
+        for (; !steady && n < want && p < limit; ++n) {
           float e = base;
           if (tremMoving) {
             e *= 1.0f + ampDepth * phase;
@@ -2391,10 +2427,17 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
         if (n >= kMinSimdRun) {
           const double before = v.cursor - static_cast<double>(loopLen);
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+          if (steady) {
+            v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
                                              out, numChannels, i, n, fbase);
-          simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+            simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
                                   numChannels, i, n, earlierBase);
+          } else {
+            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+                                               out, numChannels, i, n, fbase);
+            simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+                                    numChannels, i, n, earlierBase);
+          }
           tremPhase = phase;
           tremRatio = swing;
           simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);

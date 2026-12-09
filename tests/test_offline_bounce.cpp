@@ -46,6 +46,8 @@ Take play(const juce::File& odf, const juce::File& room, bool offline, int64_t h
   // Each take reads the files: a cache from the take before would hold the
   // releases whole.
   proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+  // The samples as recorded: the takes compare the disk path with the memory one.
+  proc.setTuneAtLoad(false);
   proc.setStreamReleases(head > 0);
   if (head > 0) proc.setStreamHeadFrames(head);
   proc.prepareToPlay(kRate, kBlock);

@@ -128,13 +128,13 @@ int64_t memoryReserveBytes() {
   const int64_t total =
       ceiling > 0 ? ceiling
                   : static_cast<int64_t>(juce::SystemStats::getMemorySizeInMegabytes()) * 1024 * 1024;
-  // A desktop keeps 200 MB free for the system to run in: the figure asked
-  // for is what the system has free past every other program, so a share of
-  // the memory fitted in kept 812 MB idle on 16 GB and stopped a load that
-  // fitted. Where the system ends a program at a ceiling of its own, a
-  // twentieth of the ceiling.
+  // A desktop keeps a tenth of its memory free: Windows pages
+  // the samples out well before its free figure reaches zero, and with 200 MB
+  // kept a full Friesach on 16 GB played at 650% of the block from the page
+  // file. The load leaves a few stops out instead. Where the system ends a
+  // program at a ceiling of its own, a twentieth of the ceiling.
   if (ceiling > 0) return std::max<int64_t>(int64_t{256} * 1024 * 1024, total / 20);
-  return kSystemReserveBytes;
+  return total / kSystemReserveShare;
 }
 
 }  // namespace mp

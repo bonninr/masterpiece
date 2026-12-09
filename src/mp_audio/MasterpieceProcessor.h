@@ -2824,6 +2824,21 @@ public:
     cacheWhilePlaying_.store(on);
     writeGlobalFile();
   }
+  // Samples retuned at load (BakeResampler.h): each sample is resampled once,
+  // with a long filter, to the pitch its pipe plays at -- the temperament,
+  // the organ's pitch, the pipe's own tuning -- and to the device's rate, and
+  // a voice then plays its frames with no interpolation: cleaner than any
+  // interpolation while it plays, and a third of its cost. A pitch that moves
+  // while the pipe sounds is still interpolated, and so is every pipe after a
+  // change of temperament or pitch until the organ is loaded again. Takes
+  // effect at the next load. On unless the settings file turns it off.
+  bool tuneAtLoad() const { return tuneAtLoad_.load(); }
+  void setTuneAtLoad(bool on) {
+    tuneAtLoad_.store(on);
+    writeGlobalFile();
+  }
+  // How many samples the organ loaded holds retuned.
+  size_t retunedSamples() const { return samples_.bakedCount(); }
   // The player chose, in the load window, to open the organ without waiting
   // for its cache: the write is stopped and the next load reads the samples.
   void skipCacheSave() { skipCacheSave_.store(true); }
@@ -4128,6 +4143,31 @@ private:
   int combinationsView_ = 0;
   int combinationsFolded_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
+  std::atomic<bool> tuneAtLoad_{true};
+  // The pipe each sample is retuned for: the first that plays it as its own.
+  struct BakeOwner {
+    const Pipe* pipe = nullptr;
+    const PipeLayer* layer = nullptr;
+    const SampleRef* ref = nullptr;
+    double pipeHz = 0.0;
+  };
+  std::unordered_map<Id, BakeOwner> bakeOwners_;
+  // Before the samples load: who each sample is retuned for, and the loader
+  // told to ask bakeRatioFor. Nothing when the setting is off.
+  void armBake();
+  // The organ's own A where the definition states none, read from its A
+  // pipes: `hzOf` gives what a sample holds, its pipe's nominal pitch in
+  // hand. True when it moved the base pitch.
+  bool findOwnPitch(const std::function<double(const SampleRef&, double)>& hzOf);
+  // The same before the samples load, from the notes their files state: the
+  // retuning at load then aims at the pitch the organ plays at. Without it
+  // the samples were retuned for 440 Hz and every voice interpolated again.
+  void findOwnPitchBeforeLoad(const std::string& organRootDir);
+  bool ownPitchFromFiles_ = false;
+  // The ratio a sample is retuned by, its file's note in hand: what its
+  // pipe's note-on asks of it. 1 for a sample to leave as recorded. Read-only,
+  // called on the loading threads while nothing else touches the model.
+  double bakeRatioFor(Id sampleId, double fileMidiNote) const;
   SampleLibrary::CacheMode cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   std::optional<SampleLibrary::CacheMode> cacheOverride_;
   int releaseCutoffDb_ = -90;

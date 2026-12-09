@@ -205,6 +205,32 @@ public:
   // it once. It is a real conversion, so it is also a real decision: nothing
   // above the target's Nyquist survives it.
   void setLoadSampleRate(double hz) { loadRate_ = hz > 0.0 ? hz : 0.0; }
+  // Samples retuned at load (BakeResampler.h): each sample held whole is
+  // resampled to the pitch it will play at and to the device's rate, and a
+  // voice then plays its frames with no interpolation. `ratio` gives the
+  // pitch ratio for a sample, from its id and the note its file declares
+  // (negative for none), 1 for a sample that only takes the device's rate
+  // and zero or less for one to keep exactly as recorded; it is
+  // called on the loading threads. `stamp` names everything the ratios
+  // depend on, for the sample cache. An empty `ratio` turns it off.
+  void setBake(double deviceRate, std::function<double(Id, double)> ratio, std::string stamp) {
+    bakeRate_ = ratio ? deviceRate : 0.0;
+    bakeRatio_ = std::move(ratio);
+    bakeStamp_ = bakeRatio_ ? std::move(stamp) : std::string();
+  }
+  // The fade each retuned sample's loop is given in its frames, in
+  // milliseconds, from its id: what its pipe's layer asks of a voice, so the
+  // voice has none to render. 0 keeps the loop as recorded.
+  void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  bool bakes() const { return static_cast<bool>(bakeRatio_); }
+  // How many samples the last load retuned.
+  size_t bakedCount() const;
+  // What readInto takes for one sample.
+  struct Bake {
+    double rate = 0.0;                     // the device's, 0 to keep the file's
+    std::function<double(double)> ratio;   // from the file's note
+    double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
+  };
   double loadSampleRate() const { return loadRate_; }
 
   void setStorage(SampleStorage s) { storage_ = s; }
@@ -448,6 +474,10 @@ public:
   // out. `stopped`, when given, ends an archive's pass at the next file it
   // passes: in a solid set the waveform can lie at the far end, a walk of a
   // minute or more, and a cancelled load does not wait for it (#1139).
+  // The note each of these samples' files states (readFileMidiNote), read
+  // from the header alone. Files on disk; a sample with no note is left out.
+  std::unordered_map<Id, double> readFileMidiNotes(const std::vector<Id>& sampleIds, const OrganModel& model,
+                                                   const std::string& organRootDir) const;
   std::unordered_map<Id, WaveformFile> readWaveformFiles(const std::vector<Id>& sampleIds,
                                                          const OrganModel& model,
                                                          const std::string& organRootDir,
@@ -535,7 +565,8 @@ private:
                        int64_t maxFrames, LoopSelection selection,
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
-                       int releaseMaxMs = 0, bool grandOrgueLoops = false);
+                       int releaseMaxMs = 0, bool grandOrgueLoops = false,
+                       const Bake* bake = nullptr);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -595,6 +626,18 @@ private:
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
+  double bakeRate_ = 0.0;
+  std::function<double(Id, double)> bakeRatio_;
+  std::function<double(Id)> bakeFadeMs_;
+  // One sample's request, in `one`; null while nothing is retuned.
+  const Bake* bakeFor(Id id, Bake& one) const {
+    if (!bakeRatio_) return nullptr;
+    one.rate = bakeRate_;
+    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    return &one;
+  }
+  std::string bakeStamp_;
   // The organ loading is defined in GrandOrgue's format: its files' loops
   // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
   bool grandOrgueLoops_ = false;

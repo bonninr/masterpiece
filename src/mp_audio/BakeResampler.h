@@ -1,0 +1,134 @@
+#pragma once
+// Resampling done once, at load, where nobody is listening: a 64-tap windowed
+// sinc, against the four taps a voice can afford while it plays. A sample
+// stored at the pitch and the rate it will sound at is then played with no
+// interpolation at all.
+//
+// The positions follow a time map: a knot for every position that has to stay
+// a whole frame -- a loop's start and end, the release marker -- each put on a
+// whole output frame, the frames between spread evenly. A loop keeps its seam:
+// the frame at its start and the frame at its end are the frames the file had
+// there. Between two knots the step differs from the one asked for by under
+// one frame in the stretch.
+//
+// JUCE-free.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace mp {
+
+class BakeResampler {
+ public:
+  static constexpr int kTaps = 64;
+  static constexpr int kPhases = 1024;
+
+  struct Knot {
+    double in = 0.0;   // a position in the source
+    int64_t out = 0;   // the output frame it lands on
+  };
+
+  // The knots for `frames` source frames at `step` source frames an output
+  // frame, the positions in `keep` each on a whole output frame. Sorted, the
+  // first at 0 and the last at the end; `outFrames` is the output's length.
+  static std::vector<Knot> knots(int64_t frames, double step, std::vector<int64_t> keep,
+                                 int64_t& outFrames) {
+    std::sort(keep.begin(), keep.end());
+    keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
+    std::vector<Knot> k;
+    k.push_back({0.0, 0});
+    for (int64_t pos : keep) {
+      if (pos <= 0 || pos >= frames) continue;
+      const int64_t out = std::max<int64_t>(k.back().out + 1, std::llround(static_cast<double>(pos) / step));
+      k.push_back({static_cast<double>(pos), out});
+    }
+    outFrames = std::max<int64_t>(k.back().out + 1,
+                                  static_cast<int64_t>(std::floor(static_cast<double>(frames) / step)));
+    k.push_back({static_cast<double>(frames), outFrames});
+    return k;
+  }
+
+  // Where a source position landed: for a marker that is a knot, its frame.
+  static int64_t moved(const std::vector<Knot>& knots, int64_t pos) {
+    for (const Knot& k : knots)
+      if (k.in == static_cast<double>(pos)) return k.out;
+    return -1;
+  }
+
+  // `step` sets the filter: above 1 the output holds less bandwidth than the
+  // source and the filter stops at the output's.
+  explicit BakeResampler(double step) {
+    const double cutoff = step > 1.0 ? 1.0 / step : 1.0;
+    table_.resize(static_cast<size_t>(kPhases + 1) * kTaps);
+    constexpr double kBeta = 9.0;
+    const double i0b = bessel(kBeta);
+    const int half = kTaps / 2;
+    for (int ph = 0; ph <= kPhases; ++ph) {
+      const double t = static_cast<double>(ph) / kPhases;
+      double sum = 0.0;
+      for (int k = 0; k < kTaps; ++k) {
+        const double d = static_cast<double>(k - (half - 1)) - t;
+        const double x = d / half;
+        const double win = std::fabs(x) >= 1.0 ? 0.0 : bessel(kBeta * std::sqrt(1.0 - x * x)) / i0b;
+        const double a = 3.141592653589793 * d * cutoff;
+        const double s = std::fabs(a) < 1.0e-12 ? 1.0 : std::sin(a) / a;
+        const double w = cutoff * s * win;
+        table_[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)] = static_cast<float>(w);
+        sum += w;
+      }
+      // Unity at zero frequency for every phase: a level that held in the
+      // file holds in the output.
+      for (int k = 0; k < kTaps; ++k)
+        table_[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)] /= static_cast<float>(sum);
+    }
+  }
+
+  // One channel: `in` holds `frames` source frames, `out` takes the output
+  // frames of the knots' span. Past either end the source reads as silence.
+  void process(const float* in, int64_t frames, const std::vector<Knot>& knots, float* out) const {
+    const int half = kTaps / 2;
+    for (size_t s = 0; s + 1 < knots.size(); ++s) {
+      const Knot& a = knots[s];
+      const Knot& b = knots[s + 1];
+      const int64_t n = b.out - a.out;
+      if (n <= 0) continue;
+      const double step = (b.in - a.in) / static_cast<double>(n);
+      for (int64_t j = 0; j < n; ++j) {
+        const double pos = a.in + static_cast<double>(j) * step;
+        const auto base = static_cast<int64_t>(std::floor(pos));
+        const double frac = (pos - static_cast<double>(base)) * kPhases;
+        const int ph = static_cast<int>(frac);
+        const float mix = static_cast<float>(frac - ph);
+        const float* w0 = &table_[static_cast<size_t>(ph) * kTaps];
+        const float* w1 = w0 + kTaps;
+        const int64_t first = base - (half - 1);
+        float acc = 0.0f;
+        if (first >= 0 && first + kTaps <= frames) {
+          const float* x = in + first;
+          for (int k = 0; k < kTaps; ++k) acc += x[k] * (w0[k] + (w1[k] - w0[k]) * mix);
+        } else {
+          for (int k = 0; k < kTaps; ++k) {
+            const int64_t i = first + k;
+            if (i >= 0 && i < frames) acc += in[i] * (w0[k] + (w1[k] - w0[k]) * mix);
+          }
+        }
+        out[a.out + j] = acc;
+      }
+    }
+  }
+
+ private:
+  static double bessel(double x) {
+    double sum = 1.0, term = 1.0;
+    for (int k = 1; k < 40; ++k) {
+      term *= (x / (2.0 * k)) * (x / (2.0 * k));
+      sum += term;
+    }
+    return sum;
+  }
+  std::vector<float> table_;
+};
+
+}  // namespace mp

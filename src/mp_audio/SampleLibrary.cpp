@@ -1,4 +1,5 @@
 #include "SampleLibrary.h"
+#include "BakeResampler.h"
 #include "DataFolder.h"
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
@@ -365,7 +366,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
                              double targetRate, bool releaseOnly, int releaseMaxMs,
-                             bool grandOrgueLoops) {
+                             bool grandOrgueLoops, const Bake* bake) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -479,6 +480,101 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // Lagrange rather than linear: this runs once per sample at load time, so
   // the cost is paid where nobody is listening, and a cheap interpolator here
   // would put its error into every note for the life of the organ.
+  //
+  // A sample retuned at load takes its pitch in the same pass, and the
+  // device's rate when no other was asked for: one resampling, with the long
+  // filter, to exactly what a voice will play. Only a sample held whole: a
+  // streamed tail is read from the file as it plays, at the file's pitch.
+  double bakePitch = 1.0;
+  double bakeTo = targetRate;
+  // A ratio of zero or less keeps the sample exactly as recorded.
+  const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
+                           ? bake->ratio(out.fileMidiNote)
+                           : -1.0;
+  if (asked > 0.0) {
+    bakePitch = asked;
+    if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
+    if (bakeTo <= 0.0 && bake->rate > 0.0) bakeTo = bake->rate;
+    const bool rateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
+    if (bakePitch != 1.0 || rateMoves) {
+      const double step = bakePitch * (rateMoves ? out.sampleRate / bakeTo : 1.0);
+      std::vector<int64_t> keep;
+      if (out.loopStart >= 0 && out.loopEnd > out.loopStart) {
+        keep.push_back(out.loopStart);
+        keep.push_back(out.loopEnd);
+      }
+      for (const SampleBuffer::LoopSpan& loop : out.allLoops) {
+        keep.push_back(loop.start);
+        keep.push_back(loop.end);
+      }
+      if (out.releaseCue > 0) keep.push_back(out.releaseCue);
+      int64_t newFrames = 0;
+      const auto knots = BakeResampler::knots(want, step, keep, newFrames);
+      if (newFrames > 0 && newFrames < std::numeric_limits<int>::max()) {
+        const BakeResampler resampler(step);
+        juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
+        for (int c = 0; c < channels; ++c)
+          resampler.process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
+        scratch = std::move(converted);
+        // A marker at the file's end or its start stays there.
+        const auto at = [&](int64_t pos) {
+          if (pos <= 0) return pos;
+          if (pos >= want) return newFrames;
+          return BakeResampler::moved(knots, pos);
+        };
+        if (out.loopStart >= 0 && out.loopEnd > out.loopStart) {
+          out.loopStart = at(out.loopStart);
+          out.loopEnd = at(out.loopEnd);
+        }
+        for (SampleBuffer::LoopSpan& loop : out.allLoops) loop = {at(loop.start), at(loop.end)};
+        if (out.releaseCue > 0) {
+          out.releaseCue = at(out.releaseCue);
+          if (out.releaseCue >= newFrames) out.releaseCue = -1;
+        }
+        want = newFrames;
+        out.numFrames = newFrames;
+        out.bakedRatio = bakePitch;
+        if (rateMoves) out.sampleRate = bakeTo;
+      }
+    }
+    // The loop's fade, in the frames: each of the last frames before the
+    // loop's end becomes the blend a voice makes there of itself and the
+    // frame a loop earlier, on the same curve (VoiceEngine's loopFadeOwn),
+    // and the voice wraps with nothing to fade. A file with one loop only:
+    // where a voice moves between several, the end of one lies inside
+    // another.
+    if (bake->loopFadeMs > 0.0 && out.allLoops.empty() && out.loopStart > 0 &&
+        out.loopEnd > out.loopStart && out.loopEnd <= want) {
+      const int64_t len = out.loopEnd - out.loopStart;
+      const int64_t fade = std::max<int64_t>(
+          0, std::min({static_cast<int64_t>(bake->loopFadeMs * 0.001 * out.sampleRate), out.loopStart - 1,
+                       len - 1}));
+      for (int c = 0; c < channels && fade > 0; ++c) {
+        float* d = scratch.getWritePointer(c);
+        for (int64_t i = 0; i < fade; ++i) {
+          const int64_t p = out.loopEnd - fade + i;
+          const float left = static_cast<float>(static_cast<double>(fade - i) / static_cast<double>(fade));
+          const float own = left * left * (3.0f - 2.0f * left);
+          d[p] = d[p] * own + d[p - len] * (1.0f - own);
+        }
+      }
+      out.loopFadeBaked = fade;
+    }
+    // A 16-bit file retuned or faded here goes back to whole 16-bit counts,
+    // so it is held in two bytes a sample as the file is (holdsSixteenBits);
+    // between counts it took three. The rounding sits at the file's own
+    // 16-bit floor.
+    if ((out.bakedRatio != 1.0 || out.loopFadeBaked > 0) && reader.bitsPerSample > 0 &&
+        reader.bitsPerSample <= 16 && channels == static_cast<int>(reader.numChannels)) {
+      for (int c = 0; c < channels; ++c) {
+        float* d = scratch.getWritePointer(c);
+        for (int64_t i = 0; i < want; ++i) {
+          const float r = std::round(d[i] * 32768.0f);
+          d[i] = (std::isfinite(r) ? std::clamp(r, -32768.0f, 32767.0f) : 0.0f) / 32768.0f;
+        }
+      }
+    }
+  }
   if (targetRate > 0.0 && std::abs(targetRate - out.sampleRate) > 1.0) {
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
     const auto newFrames =
@@ -1149,6 +1245,31 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
   return false;
 }
 
+std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vector<Id>& sampleIds,
+                                                               const OrganModel& model,
+                                                               const std::string& organRootDir) const {
+  std::unordered_map<Id, double> out;
+  juce::AudioFormatManager formats;
+  registerSampleFormats(formats);
+  for (const Id id : sampleIds) {
+    const auto it = model.samples.find(id);
+    if (it == model.samples.end()) continue;
+    const SampleRef& ref = it->second;
+    if (ref.fileName.empty() || ref.encrypted || isEncrypted(ref.fileName)) continue;
+    const auto path = resolveIgnoringCase(
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) continue;
+    std::unique_ptr<juce::AudioFormatReader> reader(
+        formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
+    if (reader == nullptr) continue;
+    SampleBuffer note;
+    readFileMidiNote(*reader, note);
+    if (note.fileMidiNote >= 0.0) out.emplace(id, note.fileMidiNote);
+  }
+  return out;
+}
+
 std::unordered_map<Id, SampleLibrary::WaveformFile> SampleLibrary::readWaveformFiles(
     const std::vector<Id>& sampleIds, const OrganModel& model, const std::string& organRootDir,
     const OrganArchive::Stopped& stopped) const {
@@ -1539,10 +1660,12 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       const bool releaseOnly = releaseIds.count(refIt->first) != 0;
       const bool stream = streamReleases_ && releaseOnly && releaseMaxMs_ == 0;
       const int64_t head = stream ? streamHeadFor(reader != nullptr ? static_cast<int64_t>(reader->lengthInSamples) : 0) : releaseOnly ? 0 : maxFramesPerSample;
+      Bake bakeOne;
       const bool ok =
           reader != nullptr &&
           readInto(*reader, *buffer, head, loopSelection, storage_, loadMono_,
-                   loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_);
+                   loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_,
+                   bakeFor(refIt->first, bakeOne));
       if (ok && stream) {
         // Both sides of this comparison have to be in the same units. The
         // file's length is in ITS frames; the resident head may have been
@@ -1729,10 +1852,11 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(
               std::make_unique<juce::MemoryInputStream>(*item.bytes, false)));
           auto buffer = std::make_shared<SampleBuffer>();
+          Bake bakeOne;
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
-                                   grandOrgueLoops_);
+                                   grandOrgueLoops_, bakeFor(id, bakeOne));
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
@@ -2215,6 +2339,8 @@ constexpr char kCacheMagic[4] = {'M', 'P', 'S', 'C'};
 // 6: a cache written while WavPack samples were cut to their file's byte count
 //    holds them short; it is rebuilt from the files.
 constexpr uint32_t kCacheVersion = 8; // 8 keeps every loop of a sample (#824); 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
+// 9 is 8 with the ratio each sample was retuned by at load (BakeResampler.h).
+constexpr uint32_t kCacheVersionBaked = 10;
 
 // A checksum of one sample's audio in the cache, so audio damaged on the
 // disk is found as it is read back: a flipped bit there plays as a click or
@@ -2279,6 +2405,10 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|w" + std::to_string(static_cast<int>(storage_));
   s += "|m" + std::to_string(loadMono_ ? 1 : 0);
   s += "|r" + std::to_string(static_cast<int64_t>(loadRate_));
+  // Retuned samples are what they were retuned for, and nothing else: the
+  // tuning, the pitch and the device's rate, as the stamp names them. A
+  // library that retunes nothing keeps the fingerprint it had.
+  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + ":" + bakeStamp_;
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
@@ -2477,7 +2607,9 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     std::ofstream os(mp::pathOf(tmp), std::ios::binary | std::ios::trunc);
     if (!os) return failed({});
     os.write(kCacheMagic, 4);
-    putPod(os, kCacheVersion);
+    // A library that retunes nothing writes the layout it always wrote, so
+    // the caches there are stay good; one that does adds each sample's ratio.
+    putPod(os, bakes() ? kCacheVersionBaked : kCacheVersion);
     putStr(os, fingerprint);
     putPod<uint64_t>(os, static_cast<uint64_t>(store.size()));
 
@@ -2511,6 +2643,10 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       }
       putPod<int64_t>(os, buf->releaseCue);
       putPod<double>(os, buf->fileMidiNote);
+      if (bakes()) {
+        putPod<double>(os, buf->bakedRatio);
+        putPod<int64_t>(os, buf->loopFadeBaked);
+      }
       putPod<float>(os, buf->pcmScale);
       putPod<uint8_t>(os, widthCode(*buf));
 
@@ -2600,7 +2736,7 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   if (!is || std::memcmp(magic, kCacheMagic, 4) != 0)
     return passedOver(path + " is not a sample cache");
   uint32_t version = 0;
-  if (!getPod(is, version) || version != kCacheVersion)
+  if (!getPod(is, version) || (version != kCacheVersion && version != kCacheVersionBaked))
     return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
   if (!getStr(is, got)) return passedOver(path + " is damaged");
@@ -2672,10 +2808,12 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       if (loop.start < 0 || loop.end <= loop.start || loop.end > buf->numFrames) return false;
       buf->allLoops.push_back(loop);
     }
-    if (!getPod(is, buf->releaseCue) ||
-        !getPod(is, buf->fileMidiNote) || !getPod(is, buf->pcmScale) ||
-        !getPod(is, width))
+    if (!getPod(is, buf->releaseCue) || !getPod(is, buf->fileMidiNote)) return false;
+    if (version == kCacheVersionBaked &&
+        (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0) ||
+         !getPod(is, buf->loopFadeBaked) || buf->loopFadeBaked < 0 || buf->loopFadeBaked > buf->numFrames))
       return false;
+    if (!getPod(is, buf->pcmScale) || !getPod(is, width)) return false;
     buf->numChannels = channels;
     // A coded sample: its width and its block offsets come before its data.
     std::shared_ptr<SplitRiceStream> coded;
@@ -2796,6 +2934,17 @@ size_t SampleLibrary::codedCount() const {
   for (const auto& [id, buf] : *store) {
     (void)id;
     if (buf->coded != nullptr) ++n;
+  }
+  return n;
+}
+
+size_t SampleLibrary::bakedCount() const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr) return 0;
+  size_t n = 0;
+  for (const auto& [id, buf] : *store) {
+    (void)id;
+    if (buf->bakedRatio != 1.0) ++n;
   }
   return n;
 }

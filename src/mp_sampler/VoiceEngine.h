@@ -166,6 +166,16 @@ struct SampleBuffer {
   float pcmScale = 1.0f;
   int numChannels = 1;
   double sampleRate = 48000.0;
+  // The tuning resampled into the frames at load (BakeResampler.h): they
+  // sound this many times higher than the file did, a frame for a frame. A
+  // voice divides the ratio it wants by it, and one that wants exactly this
+  // plays its frames with no interpolation. 1 for a sample held as recorded.
+  double bakedRatio = 1.0;
+  // The loop's fade written into the frames at load, this many frames before
+  // the loop's end: each is the blend of itself and the frame a loop earlier
+  // that a voice makes while it plays. A voice on the buffer's own loop then
+  // wraps with no fade to render. 0 for a loop left as recorded.
+  int64_t loopFadeBaked = 0;
   int64_t numFrames = 0;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the
@@ -974,6 +984,8 @@ public:
   void setWaitForStreams(bool on) { waitForStreams_.store(on, std::memory_order_relaxed); }
   bool waitsForStreams() const { return waitForStreams_.load(std::memory_order_relaxed); }
   static constexpr int kStreamWaitMs = 5000;
+  // How near the recorded pitch a voice's step is taken for it: 0.05 cent.
+  static constexpr double kUnitySnap = 2.9e-5;
   bool codedWindows() const { return codedWindows_; }
   // Blocks of coded samples decoded since prepare(), on every render thread
   // and ahead of them on the streamer thread.
