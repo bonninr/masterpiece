@@ -69,8 +69,16 @@ struct Rig {
       odf = definitions[0];
       std::printf("    package definition: %s\n", odf.getFileName().toRawUTF8());
     }
-    last = proc.loadOrgan(odf, 0, false);
+    // The sets probed here are licensed on this machine.
+    proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
+    // MP_PROBE_MAX_FRAMES: each sample cut to that length, so a set larger
+    // than this machine's memory loads whole.
+    const char* cap = std::getenv("MP_PROBE_MAX_FRAMES");
+    last = proc.loadOrgan(odf, cap != nullptr ? std::atoll(cap) : 0, false);
     if (!last.ok) return false;
+    std::printf("    samples %d of %d, missing %d, licence-held %d, failed %d\n", last.samples.loaded, last.samples.wanted,
+                last.samples.missing, last.samples.licensed, last.samples.failed);
+    if (last.incomplete) std::printf("    load stopped early: limit %lld MB, samples %lld MB, free %lld MB, reserve %lld MB\n", static_cast<long long>(last.limitBytes >> 20), static_cast<long long>(last.samplesBytes >> 20), static_cast<long long>(last.freeBytes >> 20), static_cast<long long>(last.reserveBytes >> 20));
     blocks(1200);  // the blower and the start-up chains, 6 s
     return true;
   }
@@ -933,6 +941,114 @@ public:
   }
 };
 static RealSetTubaProbe g_realSetTuba;
+
+// Every stop drawn alone, played from every keyboard: the voices and pallets
+// it sounds, and the wind its first open pipe gets. A division silent while
+// the others sound shows as a row of zeros (#1535).
+class RealSetEveryStopProbe final : public mp::test::Test {
+public:
+  RealSetEveryStopProbe() : Test("probe.real-set.every-stop", Category::Functional) {}
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    Rig r;
+    MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    const auto& m = r.proc.organModel();
+    for (const auto& [id, sw] : m.switches)
+      if ((sw.name.find("lower") != std::string::npos || sw.name.find("otore") != std::string::npos) &&
+          sw.name.find("load") == std::string::npos && (sw.clickable || sw.accessibleForInput))
+        r.proc.setSwitchEngaged(id, true);
+    r.blocks(600);
+    const auto stops = r.proc.stopList();
+    const auto registered = registrationStops(r.proc);
+    std::string silent;
+    // MP_PROBE_SWITCHES="a,b,c": their states, then each engaged in turn and
+    // the states again.
+    if (const char* ids = std::getenv("MP_PROBE_SWITCHES")) {
+      std::vector<mp::Id> list;
+      for (const auto& t : juce::StringArray::fromTokens(ids, ",", "")) list.push_back(t.getLargeIntValue());
+      const auto show = [&](const char* when) {
+        std::printf("    %s:", when);
+        for (mp::Id id : list) std::printf(" %lld=%d", static_cast<long long>(id), r.proc.switchEngaged(id) ? 1 : 0);
+        std::printf("\n");
+      };
+      show("after load");
+      for (mp::Id id : list) {
+        r.proc.setSwitchEngaged(id, !r.proc.switchEngaged(id));
+        r.blocks(40);
+        char what[64];
+        std::snprintf(what, sizeof what, "after flipping %lld", static_cast<long long>(id));
+        show(what);
+      }
+      return;
+    }
+    for (const auto& s : stops) {
+      if (!s.playable || registered.count(s.stopId) == 0) continue;
+      for (const auto& o : stops)
+        if (registered.count(o.stopId) != 0) r.proc.setStopEngaged(o.stopId, false);
+      r.proc.setStopEngaged(s.stopId, true);
+      r.blocks(40);
+      int bestVoices = 0, bestPallets = 0;
+      std::string where;
+      for (const auto& [kid, kb] : m.keyboards) {
+        r.proc.clearChannelAssignments();
+        r.proc.setKeyboardForChannel(1, kid);
+        r.blocks(10);
+        juce::MidiBuffer down;
+        down.addEvent(juce::MidiMessage::noteOn(1, 60, 0.8f), 0);
+        r.block(down);
+        r.blocks(40);
+        const Rig::Heard h = r.tonePipes();
+        if (std::getenv("MP_PROBE_VERBOSE") != nullptr) {
+          int inputs = 0;
+          for (const auto& in : m.divisionInputs)
+            if (r.proc.switchEngaged(in.switchId)) ++inputs;
+          int keysOn = 0;
+          for (const auto& [ksw, key] : m.keyboardKeys)
+            if (static_cast<mp::Id>(key.keyboardId) == kid && r.proc.switchEngaged(ksw)) ++keysOn;
+          const auto stIt = m.stops.find(s.stopId);
+          if (const auto rk = m.ranks.find(stIt == m.stops.end() ? 0 : stIt->second.hintPrimaryRankId); rk != m.ranks.end() && !rk->second.pipes.empty()) {
+            const auto& pipe = rk->second.pipes[rk->second.pipes.size() / 2];
+            const mp::Id c = r.proc.wind().compartmentForPipe(pipe);
+            std::printf("    rank %s: wind %lld at %.3f of %.3f, source %lld\n", rk->second.name.c_str(),
+                        static_cast<long long>(c), r.proc.wind().pressureFor(c), r.proc.wind().nominalFor(c),
+                        static_cast<long long>(pipe.windSourceCompartmentId));
+          }
+          std::printf("    keys on %d of keyboard %lld\n", keysOn, static_cast<long long>(kid));
+          const auto st = m.stops.find(s.stopId);
+          const mp::Id ctl = st == m.stops.end() ? 0 : st->second.controllingSwitchId;
+          std::printf("    keyboard %lld: inputs on %d, stop switch %lld %s, voices %d\n", static_cast<long long>(kid),
+                      inputs, static_cast<long long>(ctl), ctl != 0 && r.proc.switchEngaged(ctl) ? "on" : "off", h.voices);
+        }
+        if (h.pallets > 0 && where.empty())
+          for (const auto& [rankId, rank] : m.ranks) {
+            if (rank.isNoise || rank.noiseEffect) continue;
+            for (const auto& pipe : rank.pipes)
+              if (pipe.palletSwitchId != 0 && r.proc.switchEngaged(pipe.palletSwitchId)) {
+                const mp::Id c = r.proc.wind().compartmentForPipe(pipe);
+                char buf[200];
+                std::snprintf(buf, sizeof buf, " from keyboard %lld, %s, wind %lld at %.2f of %.2f",
+                              static_cast<long long>(kid), rank.name.c_str(), static_cast<long long>(c),
+                              r.proc.wind().pressureFor(c), r.proc.wind().nominalFor(c));
+                where = buf;
+                break;
+              }
+            if (!where.empty()) break;
+          }
+        juce::MidiBuffer up;
+        up.addEvent(juce::MidiMessage::noteOff(1, 60), 0);
+        r.block(up);
+        r.blocks(100);
+        bestVoices = std::max(bestVoices, h.voices);
+        bestPallets = std::max(bestPallets, h.pallets);
+      }
+      std::printf("  %-32s voices %3d pallets %3d%s\n", s.name.c_str(), bestVoices, bestPallets, where.c_str());
+      if (bestVoices == 0) silent += (silent.empty() ? "" : ", ") + s.name;
+    }
+    MP_CHECK(silent.empty(), "every stop sounds from some keyboard; silent: " + silent);
+  }
+};
+static RealSetEveryStopProbe g_realSetEveryStop;
 
 // Unpacks a set's definitions and artwork with Masterpiece's own archive
 // reader, solid RAR included, where no other tool on the machine reads them:

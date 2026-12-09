@@ -6337,6 +6337,39 @@ void MasterpieceProcessor::setKeyboardDevice(Id keyboardId, int deviceId) {
   setKeyboardForChannel(channel, keyboardId, deviceId, false);
 }
 
+std::vector<std::string> MasterpieceProcessor::keyboardRouting() const {
+  std::vector<std::string> lines;
+  std::vector<Id> ids;
+  for (const auto& [id, kb] : model_.keyboards)
+    if (kb.accessibleForInput) ids.push_back(id);
+  std::sort(ids.begin(), ids.end());
+  for (Id id : ids) {
+    const Keyboard& kb = model_.keyboards.at(id);
+    int stops = 0;
+    for (const auto& [sid, stop] : model_.stops)
+      if (kb.primaryDivisionHint != 0 && stop.divisionId == kb.primaryDivisionHint) ++stops;
+    std::vector<std::string> by;
+    for (const auto& b : midiMap_.keyboardBindings()) {
+      if (b.keyboardId != id) continue;
+      const std::string channel = b.channel == 0 ? "every channel" : "channel " + std::to_string(b.channel);
+      const std::string device = b.deviceId == MidiDeviceMap::kAnyDevice
+                                     ? std::string("any device")
+                                     : midiMap_.devices().displayName(b.deviceId);
+      by.push_back(channel + " of " + device);
+    }
+    if (by.empty() && kb.assignmentCode > 0)
+      by.push_back("channel " + std::to_string(kb.assignmentCode) + " with no device");
+    std::string line = "Keyboard " + std::to_string(id) + " \"" + kb.name + "\": ";
+    line += stops == 0 ? std::string("no stops of its own") : std::to_string(stops) + (stops == 1 ? " stop" : " stops");
+    line += "; played by ";
+    for (size_t i = 0; i < by.size(); ++i) line += (i == 0 ? "" : ", ") + by[i];
+    if (by.empty()) line += "nothing";
+    if (stops == 0 && !by.empty()) line += "; it sounds only through couplers";
+    lines.push_back(line);
+  }
+  return lines;
+}
+
 Id MasterpieceProcessor::keyboardForChannel(int channel, int deviceId) const {
   // A binding that names this console beats one that does not, so a rig can be
   // set up loosely and one keyboard pinned exactly.
