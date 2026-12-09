@@ -1,0 +1,4 @@
+"Wind" = "Vítr"
+"Level and pitch" = "Hlasitost a ladění"
+"Level, pitch and harmonics" = "Hlasitost, ladění a alikvoty"
+"What the wind of a chest moves in its pipes while it sags and rises: their level; also their pitch, a little flat; also their harmonics, darker and brighter. Each step takes more processor under a full organ." = "Co vítr vzdušnice mění na jejích píšťalách, když klesá a stoupá: jejich hlasitost; také ladění, mírně níž; také alikvoty, tmavší a jasnější. Každý stupeň potřebuje u plného stroje více procesoru."

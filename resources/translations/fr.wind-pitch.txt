@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Vent sur la hauteur des tuyaux"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Un tuyau baisse légèrement tant que le vent de son sommier faiblit. Activé, le grand plein demande plus de processeur."

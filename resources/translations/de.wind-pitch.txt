@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Wind auf der Tonhöhe der Pfeifen"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Eine Pfeife wird etwas tiefer, solange der Wind ihrer Lade nachlässt. Eingeschaltet braucht ein volles Werk mehr Prozessor."

@@ -2994,12 +2994,12 @@ public:
     MP_CHECK(std::abs(off - steady) < steady * 0.001, "off unless turned on: " + std::to_string(off) + " against " +
                                                           std::to_string(steady));
     mp::MasterpieceProcessor proc;
-    MP_CHECK(!proc.windHarmonics(), "the program starts with it off");
-    proc.setWindHarmonics(true);
-    MP_CHECK(proc.windHarmonics(), "and the player turns it on");
-    MP_CHECK(!proc.windPitch(), "the wind's pitch starts off too");
-    proc.setWindPitch(true);
-    MP_CHECK(proc.windPitch(), "and turns on the same way");
+    MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
+             "the program starts with the wind on the level alone");
+    proc.setWindRealism(2);
+    MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
+    proc.setWindRealism(3);
+    MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the third the harmonics");
     MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
                                          std::to_string(steady));
     MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +

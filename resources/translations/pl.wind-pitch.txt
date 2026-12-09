@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Wiatr na stroju piszczałek"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Piszczałka lekko obniża strój, gdy wiatr jej wiatrownicy słabnie. Włączone, pełne organy wymagają więcej procesora."

@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Vento sull'intonazione delle canne"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Una canna cala leggermente mentre il vento del suo somiere cede. Attivo, il ripieno richiede più processore."

@@ -1,0 +1,4 @@
+"Wind" = "Wind"
+"Level and pitch" = "Volume en toonhoogte"
+"Level, pitch and harmonics" = "Volume, toonhoogte en boventonen"
+"What the wind of a chest moves in its pipes while it sags and rises: their level; also their pitch, a little flat; also their harmonics, darker and brighter. Each step takes more processor under a full organ." = "Wat de wind van een windlade in zijn pijpen beweegt terwijl hij inzakt en stijgt: hun volume; ook hun toonhoogte, iets lager; ook hun boventonen, donkerder en helderder. Elke stap vraagt bij vol orgel meer processor."

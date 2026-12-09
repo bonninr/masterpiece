@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Vítr na ladění píšťal"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Píšťala mírně klesne v ladění, když vítr její vzdušnice poklesne. Zapnuto potřebuje plný stroj více procesoru."

@@ -1,0 +1,4 @@
+"Wind" = "Wiatr"
+"Level and pitch" = "Głośność i strój"
+"Level, pitch and harmonics" = "Głośność, strój i alikwoty"
+"What the wind of a chest moves in its pipes while it sags and rises: their level; also their pitch, a little flat; also their harmonics, darker and brighter. Each step takes more processor under a full organ." = "Co wiatr wiatrownicy zmienia w jej piszczałkach, gdy słabnie i rośnie: ich głośność; także strój, nieco niżej; także alikwoty, ciemniejsze i jaśniejsze. Każdy stopień wymaga przy pełnych organach więcej procesora."

@@ -1,0 +1,4 @@
+"Wind" = "Vento"
+"Level and pitch" = "Volume e intonazione"
+"Level, pitch and harmonics" = "Volume, intonazione e armonici"
+"What the wind of a chest moves in its pipes while it sags and rises: their level; also their pitch, a little flat; also their harmonics, darker and brighter. Each step takes more processor under a full organ." = "Ciò che il vento di un somiere muove nelle sue canne mentre cala e risale: il volume; anche l'intonazione, un po' calante; anche gli armonici, più scuri e più chiari. Ogni livello richiede più processore con il ripieno."

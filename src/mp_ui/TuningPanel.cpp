@@ -144,22 +144,22 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
                           "pipe on its own. Heard on the notes started while it is on; off, it costs nothing."));
   sway_.onValueChange = [this] { proc_.setWindSwayCents(static_cast<float>(sway_.getValue())); };
   drift_.onValueChange = [this] { proc_.setPipeDriftCents(static_cast<float>(drift_.getValue())); };
-  addAndMakeVisible(windHarmonics_);
-  windHarmonics_.setButtonText(TRANS("Wind on pipe harmonics"));
-  windHarmonics_.setTooltip(TRANS("A pipe speaks darker while the wind of its chest sags and brighter while it "
-                                  "rises. On, a full organ takes about twice the processor."));
-  windHarmonics_.onClick = [this] { proc_.setWindHarmonics(windHarmonics_.getToggleState()); };
-  addAndMakeVisible(windPitch_);
-  windPitch_.setButtonText(TRANS("Wind on pipe pitch"));
-  windPitch_.setTooltip(TRANS("A pipe goes slightly flat while the wind of its chest sags. On, a full organ "
-                              "takes more processor."));
-  windPitch_.onClick = [this] { proc_.setWindPitch(windPitch_.getToggleState()); };
+  addAndMakeVisible(windLabel_);
+  windLabel_.setText(TRANS("Wind"), juce::dontSendNotification);
+  addAndMakeVisible(wind_);
+  wind_.addItem(TRANS("Level"), 1);
+  wind_.addItem(TRANS("Level and pitch"), 2);
+  wind_.addItem(TRANS("Level, pitch and harmonics"), 3);
+  wind_.setTooltip(TRANS("What the wind of a chest moves in its pipes while it sags and rises: their level; "
+                         "also their pitch, a little flat; also their harmonics, darker and brighter. Each "
+                         "step takes more processor under a full organ."));
+  wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 424);
+  setSize(520, 396);
   refresh();
   startTimerHz(4);
 }
@@ -203,8 +203,7 @@ void TuningPanel::refresh() {
     sway_.setValue(proc_.windSwayCents(), juce::dontSendNotification);
   if (!drift_.isMouseButtonDown())
     drift_.setValue(proc_.pipeDriftCents(), juce::dontSendNotification);
-  windHarmonics_.setToggleState(proc_.windHarmonics(), juce::dontSendNotification);
-  windPitch_.setToggleState(proc_.windPitch(), juce::dontSendNotification);
+  wind_.setSelectedId(proc_.windRealism(), juce::dontSendNotification);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -311,8 +310,9 @@ void TuningPanel::resized() {
     label->setBounds(row.removeFromLeft(kLabel));
     slider->setBounds(row.reduced(0, 2));
   }
-  windHarmonics_.setBounds(r.removeFromTop(kRow));
-  windPitch_.setBounds(r.removeFromTop(kRow));
+  row = r.removeFromTop(kRow);
+  windLabel_.setBounds(row.removeFromLeft(kLabel));
+  wind_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   note_.setBounds(r);

@@ -1,2 +1,0 @@
-"Wind on pipe pitch" = "Viento en la afinación de los tubos"
-"A pipe goes slightly flat while the wind of its chest sags. On, a full organ takes more processor." = "Un tubo baja levemente de afinación mientras cede el viento de su secreto. Activado, el órgano pleno usa más procesador."
