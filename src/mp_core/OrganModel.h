@@ -566,6 +566,10 @@ struct Switch {
   // rather than naming a switch on the combination.
   int asgnCode = 0;
   bool rememberState = false;
+  // A switch the organ sets from others: a GrandOrgue Function gate or the
+  // second drawing of a stop. Its state follows theirs, so a saved state
+  // leaves it out (#1573).
+  bool computed = false;
   bool clickable = true;
   // Whether the console's MIDI may drive it. A copy of a stop drawn on a
   // second page is marked N: the organ's MIDI belongs to the stop it mirrors.
