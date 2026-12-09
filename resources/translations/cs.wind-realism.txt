@@ -2,8 +2,6 @@
 "Fastest" = "Nejrychlejší"
 "Balanced" = "Vyvážený"
 "Most realistic" = "Nejrealističtější"
-"The wind moves each pipe's level. The most voices: every pipe plays its samples as recorded." = "Vítr mění hlasitost každé píšťaly. Nejvíce hlasů: každá píšťala hraje své vzorky tak, jak byly nahrány."
 "The wind also moves each pipe's pitch, a little flat while its chest sags. Under a full organ, about half the voices of Fastest." = "Vítr mění také ladění každé píšťaly, mírně níž, když její vzdušnice klesá. U plného stroje asi polovina hlasů režimu Nejrychlejší."
 "The wind also moves each pipe's harmonics, darker while its chest sags and brighter while it rises. Under a full organ, about two thirds of the voices of Balanced." = "Vítr mění také alikvoty každé píšťaly, tmavší, když její vzdušnice klesá, a jasnější, když stoupá. U plného stroje asi dvě třetiny hlasů režimu Vyvážený."
 "How much the wind of a chest moves its pipes while it sags and rises. Each step sounds closer to a real organ and plays fewer voices at once.\n\nAlso in the tuning panel on the top bar." = "Jak moc vítr vzdušnice mění její píšťaly, když klesá a stoupá. Každý stupeň zní blíže skutečným varhanám a hraje méně hlasů najednou.\n\nTaké v panelu ladění na horní liště."
-"What the wind of a chest moves in its pipes while it sags and rises. Fastest: their level. Balanced: also their pitch, a little flat. Most realistic: also their harmonics, darker and brighter. Each step plays fewer voices under a full organ." = "Co vítr vzdušnice mění na jejích píšťalách, když klesá a stoupá. Nejrychlejší: jejich hlasitost. Vyvážený: také ladění, mírně níž. Nejrealističtější: také alikvoty, tmavší a jasnější. Každý stupeň hraje u plného stroje méně hlasů."
