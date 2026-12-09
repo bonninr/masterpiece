@@ -8295,6 +8295,7 @@ void MasterpieceProcessor::applyWindRealism(int tier) {
   tier = std::clamp(tier, kFastestRealism, kMostRealism);
   windRealism_.store(tier, std::memory_order_relaxed);
   voices_.setWindBrightness(tier >= kMostRealism ? VoiceEngine::kWindBrightnessOn : 0.0f);
+  voices_.setTremPitchStairs(tier == kFastRealism);
 }
 
 void MasterpieceProcessor::setWindRealism(int tier) {

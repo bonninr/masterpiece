@@ -178,6 +178,24 @@ constexpr int kXfadeChunk = 256;
 constexpr int kXfadeChannels = 2;
 // A run under a moving tremulant is worked out this many frames at a time.
 constexpr int kTremChunk = 256;
+// With the pitch swing as a staircase (#1586), its step holds for this many
+// frames.
+constexpr int kTremStairFrames = 32;
+
+// A run whose step holds across each kTremStairFrames frames: ratios[j] is the
+// step of frame j, equal within a segment, and every segment goes to the
+// vector code as one step with a level for each frame.
+template <class T>
+double renderStairs(simd::Isa isa, const T* data, int bufChannels, double cursor,
+                    const double* ratios, const float* envs, float* const* out, int numChannels,
+                    int start, int frames, int64_t base = 0) {
+  for (int s = 0; s < frames; s += kTremStairFrames) {
+    const int len = std::min(kTremStairFrames, frames - s);
+    cursor = simd::renderRunLevels(isa, data, bufChannels, cursor, ratios[s], envs + s, out,
+                                   numChannels, start + s, len, base);
+  }
+  return cursor;
+}
 
 // A coded sample's window is made to hold the frame behind the cursor and
 // this many after it: room for a straight run to start, and when that runs
@@ -1928,8 +1946,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   double tremRatio = 1.0;
   double tremRatioStep = 1.0;
   if (tremMoving) {
-    tremRatio = std::pow(2.0, v.tremPitchDepth * trem.pitchStart / 12.0);
-    tremRatioStep = std::pow(2.0, v.tremPitchDepth * trem.pitchStep / 12.0);
+    tremRatio = ratioOfSemitones(v.tremPitchDepth * trem.pitchStart);
+    tremRatioStep = ratioOfSemitones(v.tremPitchDepth * trem.pitchStep);
   }
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
@@ -1950,8 +1968,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
     const double p1 = v.tremPitchDepth * m1 *
                       (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = std::pow(2.0, p0 / 12.0);
-    tremRatioStep = std::pow(2.0, (p1 - p0) / static_cast<double>(numFrames) / 12.0);
+    tremRatio = ratioOfSemitones(p0);
+    tremRatioStep = ratioOfSemitones((p1 - p0) / static_cast<double>(numFrames));
   }
   // The attack's emphasis, while it lasts: folded into that same ramp, so
   // every path that follows a tremulant's level follows it too. Over the
@@ -2440,6 +2458,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           double p = v.cursor;
           float phase = tremPhase;
           double swing = tremRatio;
+          double held = windRatio;
           int n = 0;
           // Every frame of the run reads short of the limit.
           for (; n < want && p < limit; ++n) {
@@ -2447,7 +2466,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             e *= 1.0f + ampDepth * phase;
             if (e < 0.0f) e = 0.0f;
             envs[n] = e * storeScale;
-            ratios[n] = windRatio * swing;
+            if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+            ratios[n] = held;
             p += ratios[n];
             phase += ampStep;
             swing *= tremRatioStep;
@@ -2462,6 +2482,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             if (tremRatio == 1.0 && tremRatioStep == 1.0)
               v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
                                                out, numChannels, i, n, fbase);
+            else if (tremPitchStairs_)
+              v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, ratios, envs, out,
+                                      numChannels, i, n, fbase);
             else
               v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
                                                  out, numChannels, i, n, fbase);
@@ -2516,6 +2539,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         double p = v.cursor;
         float phase = tremPhase;
         double swing = tremRatio;
+        double held = windRatio;
         int n = 0;
         // No tremulant moving and the positions exact (SimdRun.h): frame m
         // is at cursor + m * step, so the run's length is counted and the
@@ -2543,7 +2567,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           }
           levels[n] = e;
           left[n] = end - p;
-          steps[n] = tremMoving ? windRatio * swing : windRatio;
+          if (!tremMoving) held = windRatio;
+          else if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+          steps[n] = held;
           p += steps[n];
           if (tremMoving) swing *= tremRatioStep;
         }
@@ -2559,6 +2585,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                              out, numChannels, i, n, fbase);
             simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
                                   numChannels, i, n, earlierBase);
+          } else if (tremPitchStairs_) {
+            v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, steps, ownEnvs, out,
+                                    numChannels, i, n, fbase);
+            renderStairs(isa_, earlier, bufChannels, before, steps, earlierEnvs, out, numChannels,
+                         i, n, earlierBase);
           } else {
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
                                                out, numChannels, i, n, fbase);
@@ -2699,6 +2730,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         double p = v.cursor;
         float phase = tremPhase;
         double swing = tremRatio;
+        double held = windRatio;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
         int n = 0;
@@ -2724,16 +2756,24 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
           }
           envs[n] = e * scale;
-          ratios[n] = tremMoving ? windRatio * swing : windRatio;
+          if (!tremMoving) held = windRatio;
+          else if (!tremPitchStairs_ || n % kTremStairFrames == 0) held = windRatio * swing;
+          ratios[n] = held;
           p += ratios[n];
           phase += ampStep;
           swing *= tremRatioStep;
         }
         if (n >= kMinSimdRun || (ends && n > 0)) {
-          if (st != nullptr)
+          if (st != nullptr && tremMoving && tremPitchStairs_)
+            v.cursor = base + renderStairs(isa_, st->ring.data(), st->channels, v.cursor - base,
+                                           ratios, envs, out, numChannels, i, n);
+          else if (st != nullptr)
             v.cursor = base + simd::renderRunPerFrame(isa_, st->ring.data(), st->channels,
                                                       v.cursor - base, ratios, envs, out,
                                                       numChannels, i, n);
+          else if (tremMoving && tremPitchStairs_)
+            v.cursor = renderStairs(isa_, frames, bufChannels, v.cursor, ratios, envs, out,
+                                    numChannels, i, n, fbase);
           else
             v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
                                                out, numChannels, i, n, fbase);
