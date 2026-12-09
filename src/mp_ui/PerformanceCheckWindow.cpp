@@ -296,10 +296,11 @@ juce::String padLeft(juce::String s, int width) {
 
 }  // namespace
 
-// How the ranks were loaded, in English: sample size, compression,
-// streaming, mono (#1579).
+// How the ranks were loaded, in English: sample size, mono or stereo,
+// compression, streaming (#1579).
 static juce::String loadingSummary(const MasterpieceProcessor& p) {
   juce::StringArray parts;
+  parts.add(p.loadMono() ? "mono" : "stereo");
   switch (p.sampleStorage()) {
     case SampleStorage::Float32: parts.add("32-bit float samples"); break;
     case SampleStorage::Int24: parts.add("24-bit samples"); break;
@@ -321,7 +322,6 @@ static juce::String loadingSummary(const MasterpieceProcessor& p) {
   else
     parts.add("releases in memory");
   if (p.sparseEvery() > 1) parts.add("sparse 1 in " + juce::String(p.sparseEvery()));
-  if (p.loadMono()) parts.add("mono");
   return parts.joinIntoString(", ");
 }
 
@@ -333,8 +333,9 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   out << juce::String("Build") << ": " << buildLabel() << "\n";
   const auto isa = simd::detect();
   const juce::String cpu = juce::SystemStats::getCpuModel().trim();
-  out << juce::String("Computer") << ": " << juce::SystemStats::getOperatingSystemName() << ", "
-      << (cpu.isNotEmpty() ? cpu + ", " : juce::String()) << MasterpieceProcessor::usableProcessors() << " " << juce::String("logical processors")
+  out << juce::String("Operating system") << ": " << juce::SystemStats::getOperatingSystemName() << "\n";
+  out << juce::String("CPU") << ": " << (cpu.isNotEmpty() ? cpu + ", " : juce::String()) << MasterpieceProcessor::usableProcessors()
+      << " " << juce::String("logical processors")
       << (isa != simd::Isa::None ? juce::String(", ") + simd::isaName(isa) : juce::String()) << "\n";
   const double rate = p.getSampleRate();
   const int block = p.getBlockSize();
