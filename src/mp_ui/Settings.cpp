@@ -1526,19 +1526,23 @@ void EnginePanel::resized() {
   pair(preloadLabel_, preload_, 260, kIndent);
   pair(storageLabel_, storage_, 260, kIndent);
   pair(releasesLabel_, releases_, 300, kIndent);
-  if (stream_.isVisible()) {
-    auto streamRow = r.removeFromTop(kRow).withTrimmedLeft(kIndent);
-    streamHead_.setBounds(streamRow.removeFromRight(230).reduced(0, 2));
-    stream_.setBounds(streamRow);
+  // A box and its choices side by side, the choices just past the box's
+  // text: at the far right of a wide window they sat out of sight (#1580).
+  const auto boxWithChoices = [&r](juce::ToggleButton& box, juce::ComboBox& choices) {
+    if (!box.isVisible()) return;
+    auto row = r.removeFromTop(kRow).withTrimmedLeft(kIndent);
+    // The tick and the text as the look and feel draws them.
+    const float fontSize = juce::jmin(15.0f, static_cast<float>(kRow) * 0.75f);
+    const int text = juce::roundToInt(fontSize * 1.1f) + 10 + 2 +
+                     juce::GlyphArrangement::getStringWidthInt(juce::Font(juce::FontOptions(fontSize)),
+                                                               box.getButtonText());
+    box.setBounds(row.removeFromLeft(juce::jmin(text + 8, juce::jmax(0, row.getWidth() - 230))));
+    choices.setBounds(row.removeFromLeft(230).reduced(0, 2));
     r.removeFromTop(2);
-  }
+  };
+  boxWithChoices(stream_, streamHead_);
+  boxWithChoices(compress_, compressLevel_);
   line(mono_, kIndent);
-  if (compress_.isVisible()) {
-    auto compressRow = r.removeFromTop(kRow).withTrimmedLeft(kIndent);
-    compressLevel_.setBounds(compressRow.removeFromRight(230).reduced(0, 2));
-    compress_.setBounds(compressRow);
-    r.removeFromTop(2);
-  }
   if (profile_.isVisible()) r.removeFromTop(kGap);
   pair(rateLabel_, rate_, 260);
   pair(sparseLabel_, sparse_, 300);

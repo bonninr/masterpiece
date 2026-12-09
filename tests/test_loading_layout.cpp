@@ -107,6 +107,35 @@ public:
                                        b.toString().toStdString());
       }
 
+    // A wide window: the choices of streaming and of compression sit just
+    // past their box's text, in sight, and Load in mono under both (#1580).
+    panel.setSize(1600, 1350);
+    {
+      int monoY = -1, lastChoicesY = -1;
+      for (auto* child : panel.getChildren()) {
+        auto* box = dynamic_cast<juce::ToggleButton*>(child);
+        if (box == nullptr || !box->isVisible()) continue;
+        const std::string text = box->getButtonText().toStdString();
+        if (text.rfind("Load in mono", 0) == 0) monoY = box->getY();
+        if (text != "Stream releases from disk" && text != "Compression in memory") continue;
+        juce::Component* choices = nullptr;
+        for (auto* other : panel.getChildren())
+          if (dynamic_cast<juce::ComboBox*>(other) != nullptr && other->isVisible() &&
+              std::abs(other->getBounds().getCentreY() - box->getBounds().getCentreY()) < 4)
+            choices = other;
+        MP_CHECK(choices != nullptr, "\"" + text + "\" has its choices on its row");
+        if (choices == nullptr) continue;
+        lastChoicesY = std::max(lastChoicesY, choices->getY());
+        MP_CHECK(choices->getX() >= box->getRight() && choices->getX() - box->getRight() <= 8,
+                 "\"" + text + "\": its choices start at x " + std::to_string(choices->getX()) +
+                     ", just past the box ending at " + std::to_string(box->getRight()));
+        MP_CHECK(choices->getRight() < 700, "\"" + text + "\": its choices sit in the window's left half, at " +
+                                                std::to_string(choices->getRight()));
+      }
+      MP_CHECK(monoY > lastChoicesY, "Load in mono sits under the streaming and compression rows");
+    }
+    panel.setSize(770, 1350);
+
     // Shorter than its rows, as on a small screen: every row keeps its
     // height, and the panel asks for the room they need, so the tab scrolls
     // to all of them (the Loading tab on a Mac, D565).
