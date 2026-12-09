@@ -7528,6 +7528,7 @@ bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
 bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
                                            int midiNote, int velocity,
                                            uint64_t noteId, bool once) {
+  if (pipeAsked) pipeAsked(rankId, pipe, midiNote);
   bool anyStarted = false;
   // A rank sent to a speaker group with no outputs stays silent.
   const int mixBus = mixBusForPipe(rankId, midiNote);
