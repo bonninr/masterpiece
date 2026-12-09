@@ -1,6 +1,8 @@
 #include "SampleLibrary.h"
 #include "BakeResampler.h"
 #include "DataFolder.h"
+#include "HighBandShare.h"
+#include "../mp_core/Features.h"
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
 #include "SampleRound.h"
@@ -378,6 +380,55 @@ void SampleLibrary::finishCacheWrite(bool abandon) {
   cacheStop_.store(false);
 }
 
+void SampleLibrary::logHalfRate(const OrganModel& model, const Store& store,
+                                const std::function<bool(Id)>& rankWanted) {
+  struct Share {
+    std::string name;
+    int64_t bytes = 0;
+  };
+  std::vector<Share> ranks;
+  std::unordered_set<Id> seen;
+  int64_t samples = 0, fitting = 0, bytes = 0, fittingBytes = 0;
+  double rate = 0.0;
+  for (const auto& [rankId, rank] : model.ranks) {
+    if (!rankWanted(rankId)) continue;
+    Share share{rank.name, 0};
+    const auto take = [&](Id id) {
+      if (id == 0 || !seen.insert(id).second) return;
+      const auto it = store.find(id);
+      if (it == store.end() || it->second == nullptr || !it->second->halfRateMeasured) return;
+      const SampleBuffer& b = *it->second;
+      rate = b.sampleRate;
+      ++samples;
+      bytes += b.residentBytes();
+      if (!b.halfRateOk) return;
+      ++fitting;
+      fittingBytes += b.residentBytes();
+      share.bytes += b.residentBytes();
+    };
+    for (const auto& pipe : rank.pipes)
+      for (const auto& layer : pipe.layers) {
+        for (const auto& a : layer.attacks) take(a.sample.sampleId);
+        for (const auto& r : layer.releases) take(r.sample.sampleId);
+      }
+    if (share.bytes > 0) ranks.push_back(std::move(share));
+  }
+  if (samples == 0) return;
+  constexpr double kMB = 1024.0 * 1024.0;
+  const auto pct = [](double a, double b) { return b > 0.0 ? 100.0 * a / b : 0.0; };
+  juce::Logger::writeToLog(
+      "half-rate: " + juce::String(static_cast<int>(fitting)) + " of " + juce::String(static_cast<int>(samples)) +
+      " samples (" + juce::String(pct(static_cast<double>(fitting), static_cast<double>(samples)), 1) + "%), " +
+      juce::String(static_cast<double>(fittingBytes) / kMB, 1) + " of " +
+      juce::String(static_cast<double>(bytes) / kMB, 1) + " MB (" +
+      juce::String(pct(static_cast<double>(fittingBytes), static_cast<double>(bytes)), 1) +
+      "%) hold nothing above " + juce::String(0.225 * rate / 1000.0, 1) + " kHz");
+  std::sort(ranks.begin(), ranks.end(), [](const Share& a, const Share& b) { return a.bytes > b.bytes; });
+  for (size_t i = 0; i < ranks.size() && i < 10; ++i)
+    juce::Logger::writeToLog("half-rate: rank " + juce::String(ranks[i].name) + " " +
+                             juce::String(static_cast<double>(ranks[i].bytes) / kMB, 1) + " MB");
+}
+
 void SampleLibrary::publish(std::shared_ptr<const Store> next) {
   const Store* raw = next.get();
   {
@@ -435,7 +486,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
                              double targetRate, bool releaseOnly, int releaseMaxMs,
-                             bool grandOrgueLoops, const Bake* bake) {
+                             bool grandOrgueLoops, const Bake* bake, bool measureHalfRate) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -703,6 +754,28 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     want = newFrames;
     out.numFrames = newFrames;
     out.sampleRate = targetRate;
+  }
+
+  // The half-rate measurement: the share of the energy above 0.225 of the
+  // rate, over the first two seconds and, when it lies further on, the first
+  // two seconds of the loop; the larger of the two decides.
+  if (measureHalfRate && want > 0) {
+    const int64_t span = std::max<int64_t>(1, static_cast<int64_t>(2.0 * out.sampleRate));
+    const auto shareOf = [&](int64_t from, int64_t len) {
+      len = std::min(len, want - from);
+      if (from < 0 || len <= 0) return -200.0;
+      std::vector<float> part(static_cast<size_t>(len) * static_cast<size_t>(channels));
+      for (int c = 0; c < channels; ++c) {
+        const float* s = scratch.getReadPointer(c) + from;
+        for (int64_t f = 0; f < len; ++f) part[static_cast<size_t>(f * channels + c)] = s[f];
+      }
+      return mp::highBandShare(part.data(), channels, len, out.sampleRate, 0.225 * out.sampleRate);
+    };
+    double db = shareOf(0, span);
+    if (out.loopStart >= span && out.loopEnd > out.loopStart)
+      db = std::max(db, shareOf(out.loopStart, std::min(out.loopEnd - out.loopStart, span)));
+    out.halfRateMeasured = true;
+    out.halfRateOk = db < -72.0;
   }
 
   const auto count = static_cast<size_t>(want) * static_cast<size_t>(channels);
@@ -1461,6 +1534,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     return onlyRanks == nullptr || onlyRanks->count(rankId) != 0;
   };
   SampleLoadReport report;
+  const bool measureHalf = mp::featureOn("half-rate-stat", halfRateStat_);
   // An organ defined in GrandOrgue's format: the import writes where it
   // finds each rank, and nothing else does.
   grandOrgueLoops_ = !model.grandOrgueRanks.empty();
@@ -1761,7 +1835,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           reader != nullptr &&
           readInto(*reader, *buffer, head, loopSelection, storage_, loadMono_,
                    loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_,
-                   bakeFor(refIt->first, bakeOne));
+                   bakeFor(refIt->first, bakeOne), measureHalf);
       if (ok && stream) {
         // Both sides of this comparison have to be in the same units. The
         // file's length is in ITS frames; the resident head may have been
@@ -1952,7 +2026,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    loadMono_, loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
-                                   grandOrgueLoops_, bakeFor(id, bakeOne));
+                                   grandOrgueLoops_, bakeFor(id, bakeOne), measureHalf);
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
@@ -2015,6 +2089,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     juce::Logger::writeToLog(stoppedShort ? juce::String("cache: not written: the load stopped short")
                                           : "cache: not written: " + juce::String(report.failed) +
                                                 " sample(s) could not be read, and a cache holds the whole organ");
+  if (measureHalf) logHalfRate(model, *next, rankWanted);
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
   if (keep) {

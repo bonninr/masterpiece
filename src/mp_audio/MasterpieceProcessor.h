@@ -385,6 +385,13 @@ public:
   // as takeAudioLoad() does.
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
+  // Of the voices sounding now, those whose sample was measured for the
+  // half-rate switch, and of them those that fit half the rate (#1592). Read
+  // between blocks, by a test.
+  void halfRateVoices(int& fitting, int& measured) const {
+    voices_.countVoicesBy([](const SampleBuffer& b) { return b.halfRateOk; }, fitting, measured);
+  }
+  void setHalfRateStat(bool on) { samples_.setHalfRateStat(on); }
   // The most voices sounding at once since the organ was loaded or the
   // counters were reset (#1370).
   int highestVoices() const { return highestVoices_.load(std::memory_order_relaxed); }
