@@ -156,7 +156,7 @@ constexpr int kBlock = 256;
 // its note, as a set tuned to another temperament is.
 struct TunedOrgan {
   juce::File odf, root;
-  explicit TunedOrgan(const juce::String& name) {
+  explicit TunedOrgan(const juce::String& name, int bits = 24) {
     root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(name);
     root.deleteRecursively();
     const auto defs = root.getChildFile("OrganDefinitions");
@@ -176,7 +176,7 @@ struct TunedOrgan {
       // A hundred periods, a whole number of frames: the loop is seamless in the file.
       const int period = static_cast<int>(std::lround(kRate / hz * 100.0));
       meta.set("Loop0End", juce::String(4000 + period));
-      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), kRate, 1, 24, meta, 0));
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), kRate, 1, bits, meta, 0));
       juce::AudioBuffer<float> tone(1, 48000);
       const double exact = kRate / (period / 100.0);
       for (int i = 0; i < 48000; ++i)
@@ -236,9 +236,9 @@ struct KeepFile {
   }
 };
 
-// Key 61 held for three seconds, the left channel; and how many samples the
-// load retuned.
-std::vector<float> play(const juce::File& odf, bool tuned, size_t& retuned) {
+// Key 61 held for three seconds, the left channel; how many samples the load
+// retuned, and the bytes they take.
+std::vector<float> play(const juce::File& odf, bool tuned, size_t& retuned, int64_t* bytes = nullptr) {
   mp::MasterpieceProcessor proc;
   proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
   proc.prepareToPlay(kRate, kBlock);
@@ -246,6 +246,7 @@ std::vector<float> play(const juce::File& odf, bool tuned, size_t& retuned) {
   proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
   MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
   retuned = proc.retunedSamples();
+  if (bytes != nullptr) *bytes = proc.sampleLibrary().residentBytes();
   proc.setStopEngaged(901, true);
   juce::AudioBuffer<float> buffer(2, kBlock);
   juce::MidiBuffer on, none;
@@ -316,6 +317,31 @@ public:
   }
 };
 static TunedAtLoadTest g_tunedAtLoad;
+
+// A 16-bit organ retuned at load takes the memory it takes as recorded: two
+// bytes a sample.
+class TunedAtLoadMemoryTest final : public mp::test::Test {
+public:
+  TunedAtLoadMemoryTest() : Test("functional.samples.tuned-at-load.memory", Category::Functional) {}
+  void run() override {
+    const TunedOrgan organ("mp-tuned-at-load-16", 16);
+    mp::MasterpieceProcessor probe;
+    KeepFile global(probe.globalSettingsFile());
+    KeepFile organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    size_t plainCount = 0, tunedCount = 0;
+    int64_t plainBytes = 0, tunedBytes = 0;
+    play(organ.odf, false, plainCount, &plainBytes);
+    play(organ.odf, true, tunedCount, &tunedBytes);
+    std::printf("        16-bit: %lld bytes as recorded, %lld retuned\n", static_cast<long long>(plainBytes),
+                static_cast<long long>(tunedBytes));
+    MP_CHECK(tunedCount == 3, "every sample is retuned");
+    MP_CHECK(plainBytes > 0 && tunedBytes < plainBytes * 11 / 10,
+             "the retuned samples take two bytes a sample, as recorded");
+    organ.root.deleteRecursively();
+  }
+};
+static TunedAtLoadMemoryTest g_tunedAtLoadMemory;
 
 }  // namespace
 

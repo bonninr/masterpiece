@@ -560,6 +560,20 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       }
       out.loopFadeBaked = fade;
     }
+    // A 16-bit file retuned or faded here goes back to whole 16-bit counts,
+    // so it is held in two bytes a sample as the file is (holdsSixteenBits);
+    // between counts it took three. The rounding sits at the file's own
+    // 16-bit floor.
+    if ((out.bakedRatio != 1.0 || out.loopFadeBaked > 0) && reader.bitsPerSample > 0 &&
+        reader.bitsPerSample <= 16 && channels == static_cast<int>(reader.numChannels)) {
+      for (int c = 0; c < channels; ++c) {
+        float* d = scratch.getWritePointer(c);
+        for (int64_t i = 0; i < want; ++i) {
+          const float r = std::round(d[i] * 32768.0f);
+          d[i] = (std::isfinite(r) ? std::clamp(r, -32768.0f, 32767.0f) : 0.0f) / 32768.0f;
+        }
+      }
+    }
   }
   if (targetRate > 0.0 && std::abs(targetRate - out.sampleRate) > 1.0) {
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
@@ -2326,7 +2340,7 @@ constexpr char kCacheMagic[4] = {'M', 'P', 'S', 'C'};
 //    holds them short; it is rebuilt from the files.
 constexpr uint32_t kCacheVersion = 8; // 8 keeps every loop of a sample (#824); 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
 // 9 is 8 with the ratio each sample was retuned by at load (BakeResampler.h).
-constexpr uint32_t kCacheVersionBaked = 9;
+constexpr uint32_t kCacheVersionBaked = 10;
 
 // A checksum of one sample's audio in the cache, so audio damaged on the
 // disk is found as it is read back: a flipped bit there plays as a click or
