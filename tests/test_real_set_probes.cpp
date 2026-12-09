@@ -210,6 +210,12 @@ public:
     pre.reset();
     r.proc.setExcludedRanks(excluded);
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    // MP_POLY_COMPRESS: samples compressed in memory, at the settings file's
+    // number for the level (5 light, 2 medium, 1 maximum).
+    if (const int level = mpEnvInt("MP_POLY_COMPRESS", 0); level > 0) {
+      r.proc.setCodeSamples(true);
+      r.proc.setCodeLevel(mp::levelFromCompressSetting(level));
+    }
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
