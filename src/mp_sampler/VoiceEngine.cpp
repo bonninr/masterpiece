@@ -3207,7 +3207,6 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
-    worker->touched.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     workers_.push_back(std::move(worker));
   }
 
@@ -3322,8 +3321,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         }
 
         if (jobBuses_ > 0 && jobDynamic_) {
-          const int buses = std::min(jobBuses_, static_cast<int>(wk->touched.size()));
-          std::fill(wk->touched.begin(), wk->touched.begin() + buses, uint8_t{0});
+          const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
           for (;;) {
             const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
             if (k >= jobCount_) break;
@@ -3440,8 +3438,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
 
   // Equal shares of the list, in order: the same voices and the same thread
   // count give the same shares on every run. Or chunks, each into its slot.
-  const size_t helpers = shares - 1;
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
+  size_t helpers = shares - 1;
+  // A helper is woken only when there is a chunk or a share for it.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    helpers = std::min(helpers, (count + chunk - 1) / chunk - 1);
+  }
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
@@ -3458,8 +3461,10 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     for (size_t w = 0; w < helpers; ++w)
       workers_[w]->ticket.fetch_add(1, std::memory_order_release);
   }
-  noteHandout(numFrames);
-  wakeWorkers(helpers);
+  if (helpers > 0) {
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
+  }
 
   // The audio thread takes the first share rather than blocking idle; with
   // dynamic chunks, chunks as the workers do.
@@ -3474,7 +3479,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   } else {
     renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
   }
-  waitForWorkers();
+  if (helpers > 0) waitForWorkers();
   // Every chunk in order, whichever thread rendered it.
   if (dynamic) {
     const size_t chunk = static_cast<size_t>(tuning_.chunk);
@@ -3744,7 +3749,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     if (threaded)
       helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
     helpers = helpers > 1 ? helpers - 1 : 0;
-    if (helpers > 0) {
+    const bool viaSlots = helpers > 0;
+    // A helper is woken only when there is a chunk for it.
+    if (!chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
+    if (viaSlots) {
       {
         std::lock_guard<std::mutex> lock(jobMutex_);
         jobChannels_ = numChannels;
@@ -3756,8 +3764,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
         for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
       }
-      noteHandout(numFrames);
-      wakeWorkers(helpers);
+      if (helpers > 0) {
+        noteHandout(numFrames);
+        wakeWorkers(helpers);
+      }
       for (;;) {
         const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
         if (k >= chunks_.size()) break;
@@ -3765,7 +3775,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
                    numChannels, numFrames, 0);
       }
-      waitForWorkers();
+      if (helpers > 0) waitForWorkers();
       // Every chunk in order, whichever thread rendered it.
       for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
     } else {

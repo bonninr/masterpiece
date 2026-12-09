@@ -1605,10 +1605,9 @@ private:
     // this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
-    // Dynamic chunks: whether it rendered any voice this job, and into which
-    // buses, so the audio thread sums only those planes.
+    // Whether it rendered a share into its planes this job; the audio thread
+    // sums only those. Dynamic chunks sum from their slots instead.
     bool rendered = false;
-    std::vector<uint8_t> touched;
     // Rung for a job, an alert or the end: what a worker sleeps on with
     // atomicWait.
     std::atomic<uint32_t> bell{0};
