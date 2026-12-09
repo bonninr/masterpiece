@@ -178,12 +178,21 @@ bool loadOrgan(juce::AudioPluginInstance& p, const juce::File& organ) {
 juce::AudioProcessor::BusesLayout stereoBuses(const juce::AudioProcessor& p, int buses) {
   juce::AudioProcessor::BusesLayout l;
   for (int i = 0; i < p.getBusCount(true); ++i) l.inputBuses.add(juce::AudioChannelSet::disabled());
-  // AU has no bus that is off: its host takes the bus away instead, where
-  // the plugin lets the bus count change.
-  const int count = p.canRemoveBus(false) ? buses : std::max(buses, p.getBusCount(false));
+  // Buses past the asked ones are off. AU has no bus that is off:
+  // setStereoBuses takes those away first where the plugin lets it.
+  const int count = std::max(buses, p.getBusCount(false));
   for (int i = 0; i < count; ++i)
     l.outputBuses.add(i < buses ? juce::AudioChannelSet::stereo() : juce::AudioChannelSet::disabled());
   return l;
+}
+
+// A layout names as many buses as the plugin has, so a plugin that lets its
+// bus count change gets the count first, as a DAW sets it: an AU plugin
+// refused one main stereo bus asked for while it still had sixteen.
+bool setStereoBuses(juce::AudioProcessor& p, int buses) {
+  while (p.getBusCount(false) > buses && p.canRemoveBus(false) && p.removeBus(false)) {}
+  while (p.getBusCount(false) < buses && p.canAddBus(false) && p.addBus(false)) {}
+  return p.setBusesLayout(stereoBuses(p, buses));
 }
 
 void describe(juce::AudioPluginInstance& p) {
@@ -362,7 +371,7 @@ void checkParameters(juce::AudioPluginInstance& p, const juce::File& organ,
 
   auto q = create("parameters, fresh instance");
   if (q == nullptr) return;
-  q->setBusesLayout(stereoBuses(*q, 1));
+  setStereoBuses(*q, 1);
   q->setStateInformation(saved.getData(), (int)saved.getSize());
   check(waitForOrgan(*q, organ), "parameters, project reopened", "the organ is back");
   prepare(*q, organ, false);
@@ -464,13 +473,13 @@ int main(int argc, char** argv) {
   describe(*p);
 
   // 3. Layouts.
-  check(p->setBusesLayout(stereoBuses(*p, 1)), "layout: main stereo only");
+  check(setStereoBuses(*p, 1), "layout: main stereo only");
   if (buses > 1) {
     const bool fits = p->getBusCount(false) >= buses || p->canAddBus(false);
     info("layout: " + juce::String(buses) + " stereo buses",
          !fits ? "not accepted: the plugin has " + juce::String(p->getBusCount(false)) + " output bus(es)"
-               : (p->setBusesLayout(stereoBuses(*p, buses)) ? "accepted" : "not accepted"));
-    p->setBusesLayout(stereoBuses(*p, 1));
+               : (setStereoBuses(*p, buses) ? "accepted" : "not accepted"));
+    setStereoBuses(*p, 1);
   }
 
   // 4. Playing, with the organ when there is one.
@@ -506,7 +515,7 @@ int main(int argc, char** argv) {
   check(saved.getSize() > 0, "state saved", juce::String(saved.getSize()) + " bytes");
   p.reset();
   if (auto q = create("fresh instance")) {
-    q->setBusesLayout(stereoBuses(*q, 1));
+    setStereoBuses(*q, 1);
     q->setStateInformation(saved.getData(), (int)saved.getSize());
     if (hasOrgan) {
       const bool back = waitForOrgan(*q, organ);
@@ -522,7 +531,7 @@ int main(int argc, char** argv) {
   // 6. The parameters a DAW automates, with an organ that sounds.
   if (testSound)
     if (auto pp = create("parameters")) {
-      pp->setBusesLayout(stereoBuses(*pp, 1));
+      setStereoBuses(*pp, 1);
       check(loadOrgan(*pp, organ), "parameters, organ");
       checkParameters(*pp, organ, create);
     }
@@ -532,7 +541,7 @@ int main(int argc, char** argv) {
     const auto step = "reload " + juce::String(round);
     auto r = create(step);
     if (r == nullptr) continue;
-    r->setBusesLayout(stereoBuses(*r, 1));
+    setStereoBuses(*r, 1);
     if (hasOrgan) check(loadOrgan(*r, organ), step + ", organ");
     if (!prepare(*r, organ, testSound)) check(false, step + ", prepared", "the organ is not back after prepareToPlay");
     const auto played = play(*r, 0.5);
