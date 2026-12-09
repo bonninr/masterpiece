@@ -172,6 +172,12 @@ struct SampleBuffer {
   // voice divides the ratio it wants by it, and one that wants exactly this
   // plays its frames with no interpolation. 1 for a sample held as recorded.
   double bakedRatio = 1.0;
+  // The load's measurement of how much the sample holds above 0.225 of its
+  // rate (HighBandShare.h): halfRateOk is set when that share is under -72 dB,
+  // so the sample would sound the same stored and rendered at half the rate.
+  // Both stay false unless the half-rate-stat switch was on at the load.
+  bool halfRateMeasured = false;
+  bool halfRateOk = false;
   // The loop's fade written into the frames at load, this many frames before
   // the loop's end: each is the blend of itself and the frame a loop earlier
   // that a voice makes while it plays. A voice on the buffer's own loop then
@@ -1346,6 +1352,19 @@ public:
     return n;
   }
   int activeVoiceCount() const;
+  // How many sounding voices play a sample for which `pick` is true, and how
+  // many of them the choice was measured for (the buffer's halfRateMeasured).
+  template <class Pick>
+  void countVoicesBy(Pick pick, int& picked, int& measured) const {
+    picked = 0;
+    measured = 0;
+    for (size_t i = 0; i < scanEnd_ && i < voices_.size(); ++i) {
+      const SampleBuffer* b = voices_[i].buffer;
+      if (!voices_[i].active() || b == nullptr || !b->halfRateMeasured) continue;
+      ++measured;
+      if (pick(*b)) ++picked;
+    }
+  }
   const Voice& voice(int index) const { return voices_[static_cast<size_t>(index)]; }
   int poolSize() const { return static_cast<int>(voices_.size()); }
 

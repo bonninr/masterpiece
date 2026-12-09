@@ -180,6 +180,9 @@ public:
   // the same way, or the splice from head to tail would step from a downmix
   // to a bare left channel.
   void setLoadMono(bool on) { loadMono_ = on; }
+  // Measure, at load, which samples hold nothing above 0.225 of their rate
+  // and log their share (#1592). The switch half-rate-stat turns it on too.
+  void setHalfRateStat(bool on) { halfRateStat_ = on; }
   bool loadMono() const { return loadMono_; }
 
   // Which of each pipe's releases are loaded. Many sets record a short and a
@@ -510,6 +513,9 @@ private:
   using Store = std::unordered_map<Id, std::shared_ptr<SampleBuffer>>;
 
   void publish(std::shared_ptr<const Store> next);
+  // The half-rate-stat line and the ten ranks holding the most bytes that fit.
+  static void logHalfRate(const OrganModel& model, const Store& store,
+                          const std::function<bool(Id)>& rankWanted);
 
   // Everything that changes the resident bytes, in one string. If it differs,
   // the cache is not ours.
@@ -566,7 +572,7 @@ private:
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
-                       const Bake* bake = nullptr);
+                       const Bake* bake = nullptr, bool measureHalfRate = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -620,6 +626,7 @@ private:
     return codeLossy_ != mp::LossyLevel::None ? mp::kLossyCodecLevel : codeLevel_;
   }
   bool loadMono_ = false;
+  bool halfRateStat_ = false;
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.
   int sparseEvery_ = 1;

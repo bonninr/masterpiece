@@ -299,6 +299,7 @@ public:
     std::printf("    poly: retuned samples %d\n", (int)r.proc.retunedSamples());
     std::printf("    poly: manuals %d keys %d block %.3f ms\n", ch, (int)keys.size(), blockMs);
     int down = 0;
+    int halfFit = 0, halfMeasured = 0;
     for (int k = 2; k <= (int)keys.size(); k = k < 16 ? k + 2 : k + std::max(4, k / 6)) {
       juce::MidiBuffer m;
       for (; down < k; ++down) m.addEvent(juce::MidiMessage::noteOn(keys[down].first, keys[down].second, (juce::uint8)100), 0);
@@ -314,6 +315,11 @@ public:
         total += ms;
         worst = std::max(worst, ms);
         most = std::max(most, r.proc.soundingVoices());
+      }
+      {
+        int fit = 0, seen = 0;
+        r.proc.halfRateVoices(fit, seen);
+        if (seen >= halfMeasured) { halfMeasured = seen; halfFit = fit; }
       }
       const double mean = total / n;
       std::printf("    poly: %3d keys %6d voices load %5.1f%% worst %5.1f%%\n", k, most, 100.0 * mean / blockMs,
@@ -368,6 +374,8 @@ public:
         }
       }
     }
+    if (halfMeasured > 0)
+      std::printf("    poly: half-rate voices %d of %d (%.1f%%)\n", halfFit, halfMeasured, 100.0 * halfFit / halfMeasured);
     juce::MidiBuffer off;
     for (int i = 0; i < down; ++i) off.addEvent(juce::MidiMessage::noteOff(keys[i].first, keys[i].second), 0);
     r.block(off);
