@@ -577,6 +577,10 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   pairScratch_.setSize(2, maxBlock_, false, true, false);
   touchBuffer(pairScratch_);
+  // The mix buses' scratch at the prepared block size and the widest output,
+  // so its first use is no allocation; a larger block still grows it.
+  mixScratch_.setSize(juce::jmax(2, getTotalNumOutputChannels()), maxBlock_, false, true, false);
+  touchBuffer(mixScratch_);
   sizeSendTaps();
   recordScratch_.setSize(2, maxBlock_, false, true, false);
   touchBuffer(recordScratch_);
