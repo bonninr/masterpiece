@@ -182,9 +182,9 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     const juce::String notes[kSounds] = {
         TRANS("The wind moves each pipe's level. The most voices: every pipe plays its samples as recorded."),
         TRANS("The wind also moves each pipe's pitch, a little flat while its chest sags. Under a full "
-              "organ, about a third of the voices of Fastest."),
+              "organ, about half the voices of Fastest."),
         TRANS("The wind also moves each pipe's harmonics, darker while its chest sags and brighter while "
-              "it rises. Under a full organ, about half the voices of Balanced.")};
+              "it rises. Under a full organ, about two thirds of the voices of Balanced.")};
     for (int i = 0; i < kSounds; ++i) {
       auto& b = sounds_[static_cast<size_t>(i)];
       b.setButtonText(names[i]);
