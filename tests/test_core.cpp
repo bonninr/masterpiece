@@ -3297,6 +3297,117 @@ public:
 };
 static ChestTiltTest g_chestTilt;
 
+// One pitch resampler for every pipe of a chest sounding into a bus (#1568)
+// gives the sound the resampler in each pipe gives, with one thread or several.
+class ChestResampleTest final : public mp::test::Test {
+public:
+  ChestResampleTest() : Test("functional.voice.chest-resample", Category::Functional) {}
+
+  struct Played {
+    std::vector<float> out;
+    int64_t grouped = 0;
+  };
+
+  static Played play(bool chest, int threads, double sag, bool late = false) {
+    constexpr int kBlocks = 300, kFrames = 256, kVoices = 24;
+    voicetest::Fixture fx;
+    // Several partials, so the pipes differ by where they start in the sample.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.4 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.2 * std::sin(2.0 * 3.141592653589793 * 1320.0 * i / 48000.0) +
+          0.1 * std::sin(2.0 * 3.141592653589793 * 5280.0 * i / 48000.0));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 64, 2, kFrames);
+    eng.setBusCount(2);
+    eng.setSampleProvider(fx.provider());
+    eng.setChestResample(chest);
+    if (threads > 1) eng.setRenderThreads(threads, 1);
+    mp::VoiceEngine::WindMod wind[2];
+    Played played;
+    std::vector<float> plane[2][2];
+    for (auto& bus : plane)
+      for (auto& ch : bus) ch.assign(kFrames, 0.0f);
+    float* b0[2] = {plane[0][0].data(), plane[0][1].data()};
+    float* b1[2] = {plane[1][0].data(), plane[1][1].data()};
+    float* const* buses[2] = {b0, b1};
+    for (int b = 0; b < kBlocks; ++b) {
+      // Together, the pipes sit where one resampler each would have them;
+      // `late` starts them over the first blocks, into groups already moving.
+      for (int i = 0; i < kVoices; ++i) {
+        if ((late ? i % 12 : 0) != b) continue;
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.velocity = 60 + 3 * i;
+        st.ratio = 1.0;
+        st.gain = 0.03f + 0.002f * static_cast<float>(i);
+        st.windIndex = i % 2;
+        st.busIndex = (i / 2) % 2;
+        eng.startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+      for (int k = 0; k < 2; ++k) {
+        wind[k].ampMul = 1.0f;
+        wind[k].pitchRatio = 1.0 - sag * 0.5 * (1.0 + std::sin(0.03 * b + 1.3 * k));
+      }
+      eng.setWindMods(wind, 2);
+      for (auto& bus : plane)
+        for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+      eng.beginBlock(kFrames);
+      eng.renderBuses(buses, 2, 2, kFrames);
+      for (auto& bus : plane)
+        for (auto& ch : bus) played.out.insert(played.out.end(), ch.begin(), ch.end());
+    }
+    played.grouped = eng.chestVoices();
+    return played;
+  }
+
+  static double db(const std::vector<float>& a, const std::vector<float>& ref) {
+    double diff = 0.0, sig = 0.0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+      const double d = static_cast<double>(a[i]) - ref[i];
+      diff += d * d;
+      sig += static_cast<double>(ref[i]) * ref[i];
+    }
+    return 10.0 * std::log10(std::max(diff, 1.0e-30) / std::max(sig, 1.0e-30));
+  }
+
+  void run() override {
+    for (const int threads : {1, 4}) {
+      const Played perVoice = play(false, threads, 0.015);
+      const Played perChest = play(true, threads, 0.015);
+      MP_CHECK(perVoice.out.size() == perChest.out.size() && !perVoice.out.empty(), "both renders have output");
+      MP_CHECK(perVoice.grouped == 0 && perChest.grouped > 1000, "the pipes render into chest groups");
+      const double gap = db(perChest.out, perVoice.out);
+      std::printf("        %d thread(s): one resampler per chest and bus differs %.1f dB below the sound (%lld pipe-blocks grouped)\n",
+                  threads, gap, static_cast<long long>(perChest.grouped));
+      MP_CHECK(gap < -60.0, "one resampler per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+    }
+    const Played one = play(true, 1, 0.015);
+    const Played four = play(true, 4, 0.015);
+    double worst = 0.0;
+    for (size_t i = 0; i < one.out.size() && i < four.out.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(one.out[i] - four.out[i])));
+    std::printf("        1 thread against 4 helpers: largest difference %.2e\n", worst);
+    MP_CHECK(one.out.size() == four.out.size() && worst < 1.0e-5, "four helpers match one thread: " + std::to_string(worst));
+    // A chest at its pressure has nothing to resample: the same bits.
+    const Played flatOn = play(true, 1, 0.0);
+    const Played flatOff = play(false, 1, 0.0);
+    MP_CHECK(flatOn.grouped == 0, "no pipe joins a group while the pitch holds");
+    MP_CHECK(flatOn.out == flatOff.out, "a steady chest renders the same bits with the resampler on");
+    // A pipe that starts into a moving group sounds a few frames later, at its level.
+    const Played lateOff = play(false, 1, 0.015, true);
+    const Played lateOn = play(true, 1, 0.015, true);
+    double on = 0.0, off = 0.0;
+    for (const float x : lateOn.out) on += static_cast<double>(x) * x;
+    for (const float x : lateOff.out) off += static_cast<double>(x) * x;
+    const double level = 10.0 * std::log10(std::max(on, 1.0e-30) / std::max(off, 1.0e-30));
+    std::printf("        pipes started into moving groups: level %+.2f dB against one resampler each\n", level);
+    MP_CHECK(lateOn.grouped > 1000 && std::fabs(level) < 0.5, "late pipes keep their level: " + std::to_string(level) + " dB");
+  }
+};
+static ChestResampleTest g_chestResample;
+
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
 // spoke with. Following the chest instead slid every tail in pitch and level
@@ -11718,6 +11829,15 @@ public:
            wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
            wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
            e.setWindMods(&wind, 1);
+           e.setChestResample(false);
+         },
+         nullptr},
+        {"wind level and pitch moving, chest resampler", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
+           e.setWindMods(&wind, 1);
+           e.setChestResample(true);
          },
          nullptr},
         {"wind tilt, per voice", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
