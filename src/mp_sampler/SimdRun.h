@@ -53,6 +53,10 @@ constexpr int64_t kRunMargin = 4;
 // counts above two fall back to the per-frame path on NEON; the caller asks
 // runSupports() first.
 //
+// `linear` reads every interpolated frame with two taps, x0 + t * (x1 - x0),
+// in place of four-point Hermite; a run at exactly the recorded pitch is a
+// plain copy either way.
+//
 // `base` is the frame `data` starts at. It is zero for a sample held whole;
 // a coded sample is read from the blocks a voice has decoded, and those
 // start further in. The cursor stays the position in the whole sample, so a
@@ -60,16 +64,16 @@ constexpr int64_t kRunMargin = 4;
 bool runSupports(Isa isa, int bufChannels);
 double renderRun(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base = 0);
+                 int64_t base = 0, bool linear = false);
 double renderRun(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base = 0);
+                 int64_t base = 0, bool linear = false);
 double renderRun(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base = 0);
+                 int64_t base = 0, bool linear = false);
 double renderRun(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base = 0);
+                 int64_t base = 0, bool linear = false);
 
 // The same run with the step and the level given for every frame, for a voice
 // a tremulant is moving: ratios[j] is how far the cursor moves after frame j,
@@ -78,16 +82,16 @@ double renderRun(Isa isa, const Pcm20* data, int bufChannels, double cursor, dou
 // same steps and know where every frame reads.
 double renderRunPerFrame(Isa isa, const float* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base = 0);
+                         int numChannels, int start, int frames, int64_t base = 0, bool linear = false);
 double renderRunPerFrame(Isa isa, const int16_t* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base = 0);
+                         int numChannels, int start, int frames, int64_t base = 0, bool linear = false);
 double renderRunPerFrame(Isa isa, const Pcm24* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base = 0);
+                         int numChannels, int start, int frames, int64_t base = 0, bool linear = false);
 double renderRunPerFrame(Isa isa, const Pcm20* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base = 0);
+                         int numChannels, int start, int frames, int64_t base = 0, bool linear = false);
 
 // One step for the whole run and a level for every frame: a voice whose level
 // moves across the block -- the wind, a fader, an attack's emphasis -- at a
@@ -95,16 +99,16 @@ double renderRunPerFrame(Isa isa, const Pcm20* data, int bufChannels, double cur
 // a time, as renderRun's.
 double renderRunLevels(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base = 0);
+                       int frames, int64_t base = 0, bool linear = false);
 double renderRunLevels(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base = 0);
+                       int frames, int64_t base = 0, bool linear = false);
 double renderRunLevels(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base = 0);
+                       int frames, int64_t base = 0, bool linear = false);
 double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base = 0);
+                       int frames, int64_t base = 0, bool linear = false);
 
 // The grid a voice's step and position are kept on, 2^-28 of a frame: sums on
 // it are exact, which is what lets a run make its positions all at once

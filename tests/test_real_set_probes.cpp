@@ -218,6 +218,8 @@ public:
     }
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
+    // MP_POLY_LINEAR: two-point linear interpolation off the recorded pitch.
+    if (mpEnvInt("MP_POLY_LINEAR", 0) != 0) r.proc.setLinearInterpolation(true);
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
     r.proc.setPolyphonyLimit(16384);
     if (std::getenv("MP_POLY_NOWIND") != nullptr) r.proc.setWindDepth(0.0);

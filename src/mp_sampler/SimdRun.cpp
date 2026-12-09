@@ -38,17 +38,22 @@ inline float hermite(float xm1, float x0, float x1, float x2, float t) {
   return ((((a * t) - b) * t + c) * t + x0);
 }
 
+// The two-point read: the engine's linear interpolation, operation for
+// operation (VoiceEngine.cpp).
+inline float lerp(float x0, float x1, float t) { return x0 + t * (x1 - x0); }
+
 // One frame the way the per-frame reader does it, for the few frames at the
 // end of a run that do not fill a vector.
 template <typename T>
 inline void scalarFrame(const T* data, int channels, int64_t k, float t, float env,
-                        float* const* out, int numChannels, int i) {
+                        float* const* out, int numChannels, int i, bool linear) {
   for (int ch = 0; ch < numChannels; ++ch) {
     const int srcCh = ch < channels ? ch : channels - 1;
     const T* p = data + (k - 1) * channels + srcCh;
-    out[ch][i] += hermite(static_cast<float>(p[0]), static_cast<float>(p[channels]),
-                          static_cast<float>(p[2 * channels]),
-                          static_cast<float>(p[3 * channels]), t) *
+    const float x0 = static_cast<float>(p[channels]), x1 = static_cast<float>(p[2 * channels]);
+    out[ch][i] += (linear ? lerp(x0, x1, t)
+                          : hermite(static_cast<float>(p[0]), x0, x1,
+                                    static_cast<float>(p[3 * channels]), t)) *
                   env;
   }
 }
@@ -56,15 +61,16 @@ inline void scalarFrame(const T* data, int channels, int64_t k, float t, float e
 // Twenty-bit samples are packed, so a frame's four taps are four decoded
 // values rather than four neighbours in an array.
 inline void scalarFrame(const Pcm20* data, int channels, int64_t k, float t, float env,
-                        float* const* out, int numChannels, int i) {
+                        float* const* out, int numChannels, int i, bool linear) {
   for (int ch = 0; ch < numChannels; ++ch) {
     const int srcCh = ch < channels ? ch : channels - 1;
     const size_t base = static_cast<size_t>((k - 1) * channels + srcCh);
     const size_t step = static_cast<size_t>(channels);
-    out[ch][i] += hermite(static_cast<float>(pcm20At(data, base)),
-                          static_cast<float>(pcm20At(data, base + step)),
-                          static_cast<float>(pcm20At(data, base + 2 * step)),
-                          static_cast<float>(pcm20At(data, base + 3 * step)), t) *
+    const float x0 = static_cast<float>(pcm20At(data, base + step));
+    const float x1 = static_cast<float>(pcm20At(data, base + 2 * step));
+    out[ch][i] += (linear ? lerp(x0, x1, t)
+                          : hermite(static_cast<float>(pcm20At(data, base)), x0, x1,
+                                    static_cast<float>(pcm20At(data, base + 3 * step)), t)) *
                   env;
   }
 }
@@ -72,9 +78,12 @@ inline void scalarFrame(const Pcm20* data, int channels, int64_t k, float t, flo
 // A run whose pitch and level move from frame to frame -- a tremulant -- is
 // given as two arrays, one step and one level per frame; without them every
 // frame takes `ratio` and `env`.
+//
+// `linear` picks the two-point read for the whole run.
 struct PerFrame {
   const double* ratios = nullptr;
   const float* envs = nullptr;
+  bool linear = false;
 };
 
 // Every run takes `base`, the frame `data` starts at (SimdRun.h). The frame a
@@ -88,7 +97,7 @@ double runScalar(const T* data, int channels, double cursor, double ratio, float
   for (int j = 0; j < frames; ++j) {
     const auto k = static_cast<int64_t>(p);
     scalarFrame(data, channels, k - base, static_cast<float>(p - static_cast<double>(k)),
-                pf.envs != nullptr ? pf.envs[first + j] : env, out, numChannels, start + j);
+                pf.envs != nullptr ? pf.envs[first + j] : env, out, numChannels, start + j, pf.linear);
     p += pf.ratios != nullptr ? pf.ratios[first + j] : ratio;
   }
   return p;
@@ -129,6 +138,13 @@ MP_AVX2 inline __m256 hermite8(__m256 xm1, __m256 x0, __m256 x1, __m256 x2, __m2
   __m256 r = _mm256_sub_ps(_mm256_mul_ps(a, t), b);
   r = _mm256_add_ps(_mm256_mul_ps(r, t), c);
   return _mm256_add_ps(_mm256_mul_ps(r, t), x0);
+}
+
+MP_AVX2 inline __m256 lerp8(__m256 x0, __m256 x1, __m256 t) {
+  return _mm256_add_ps(x0, _mm256_mul_ps(t, _mm256_sub_ps(x1, x0)));
+}
+MP_AVX2 inline __m256 interp8(bool linear, __m256 xm1, __m256 x0, __m256 x1, __m256 x2, __m256 t) {
+  return linear ? lerp8(x0, x1, t) : hermite8(xm1, x0, x1, x2, t);
 }
 
 // Eight taps, one per frame, at element indices `e` (frame * channels +
@@ -256,7 +272,7 @@ MP_AVX2 bool runAvx2Unity(const T* data, int64_t k, float env, const float* envs
 template <typename T, int Channels>
 MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float env,
                             const float* envs, float* const* out, int start, int frames,
-                            int64_t origin, int& done) {
+                            int64_t origin, bool linear, int& done) {
   const __m256 envv = _mm256_set1_ps(env);
   const __m256i step = _mm256_set1_epi32(Channels);
   float* const o0 = out[0] + start;
@@ -284,8 +300,8 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
       frames8(d, Channels, l0, r0);
       frames8(d + Channels, Channels, l1, r1);
       frames8(d + 2 * Channels, Channels, l2, r2);
-      y[0] = _mm256_mul_ps(hermite8(lm, l0, l1, l2, t), level);
-      if (Channels == 2) y[1] = _mm256_mul_ps(hermite8(rm, r0, r1, r2, t), level);
+      y[0] = _mm256_mul_ps(interp8(linear, lm, l0, l1, l2, t), level);
+      if (Channels == 2) y[1] = _mm256_mul_ps(interp8(linear, rm, r0, r1, r2, t), level);
     } else if (slide) {
       __m128 a0[2], a3[2], b0[2], b3[2];
       tapsSse(data, Channels, k0 - origin, a0);
@@ -296,7 +312,7 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
         __m128 lm1, l0, l1, l2, hm1, h0, h1, h2;
         slideTaps(a0[c], a3[c], lm1, l0, l1, l2);
         slideTaps(b0[c], b3[c], hm1, h0, h1, h2);
-        y[c] = _mm256_mul_ps(hermite8(_mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
+        y[c] = _mm256_mul_ps(interp8(linear, _mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
                                       _mm256_set_m128(h1, l1), _mm256_set_m128(h2, l2), t),
                              level);
       }
@@ -310,7 +326,7 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
         const __m256i e2 = _mm256_add_epi32(e1, step);
         const __m256i e3 = _mm256_add_epi32(e2, step);
         y[c] = _mm256_mul_ps(
-            hermite8(gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
+            interp8(linear, gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
             level);
       }
     }
@@ -331,6 +347,7 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
                           float* const* out, int start, int frames, PerFrame pf, int64_t origin) {
   alignas(32) int32_t base[8];
   alignas(32) float frac[8];
+  const bool linear = pf.linear;
   const __m256 envv = _mm256_set1_ps(env);
   const __m256i step = _mm256_set1_epi32(Channels);
   float* const o0 = out[0] + start;
@@ -345,7 +362,8 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
         runAvx2Unity<T, Channels>(data, k - origin, env, pf.envs, o0, o1, frames, j)) {
       p = cursor + static_cast<double>(j);
     } else {
-      p = runAvx2Exact<T, Channels>(data, cursor, ratio, env, pf.envs, out, start, frames, origin, j);
+      p = runAvx2Exact<T, Channels>(data, cursor, ratio, env, pf.envs, out, start, frames, origin,
+                             pf.linear, j);
     }
     return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, origin);
   }
@@ -373,7 +391,7 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
         __m128 lm1, l0, l1, l2, hm1, h0, h1, h2;
         slideTaps(a0[c], a3[c], lm1, l0, l1, l2);
         slideTaps(b0[c], b3[c], hm1, h0, h1, h2);
-        y[c] = _mm256_mul_ps(hermite8(_mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
+        y[c] = _mm256_mul_ps(interp8(linear, _mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
                                       _mm256_set_m128(h1, l1), _mm256_set_m128(h2, l2), t),
                              level);
       }
@@ -385,7 +403,7 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
         const __m256i e2 = _mm256_add_epi32(e1, step);
         const __m256i e3 = _mm256_add_epi32(e2, step);
         y[c] = _mm256_mul_ps(
-            hermite8(gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
+            interp8(linear, gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
             level);
       }
     }
@@ -407,6 +425,7 @@ MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio,
   // `origin` is the run's base frame; `base` the element each lane reads from.
   alignas(32) int32_t base[8];
   alignas(32) float frac[8];
+  const bool linear = pf.linear;
   const __m256 envv = _mm256_set1_ps(env);
   const __m256i step = _mm256_set1_epi32(channels);
   double p = cursor;
@@ -440,7 +459,7 @@ MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio,
         __m128 lm1, l0, l1, l2, hm1, h0, h1, h2;
         slideTaps(a0[c], a3[c], lm1, l0, l1, l2);
         slideTaps(b0[c], b3[c], hm1, h0, h1, h2);
-        const __m256 y = _mm256_mul_ps(hermite8(_mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
+        const __m256 y = _mm256_mul_ps(interp8(linear, _mm256_set_m128(hm1, lm1), _mm256_set_m128(h0, l0),
                                                 _mm256_set_m128(h1, l1), _mm256_set_m128(h2, l2), t),
                                        level);
         const int from = channels == 1 ? 0 : s;
@@ -460,7 +479,7 @@ MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio,
       const __m256i e2 = _mm256_add_epi32(e1, step);
       const __m256i e3 = _mm256_add_epi32(e2, step);
       const __m256 y = _mm256_mul_ps(
-          hermite8(gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
+          interp8(linear, gather8(data, e0), gather8(data, e1), gather8(data, e2), gather8(data, e3), t),
           level);
       // A mono sample sounds the same in every output channel.
       const int from = channels == 1 ? 0 : s;
@@ -493,6 +512,13 @@ inline __m128 hermite4(__m128 xm1, __m128 x0, __m128 x1, __m128 x2, __m128 t) {
   __m128 r = _mm_sub_ps(_mm_mul_ps(a, t), b);
   r = _mm_add_ps(_mm_mul_ps(r, t), c);
   return _mm_add_ps(_mm_mul_ps(r, t), x0);
+}
+
+inline __m128 lerp4(__m128 x0, __m128 x1, __m128 t) {
+  return _mm_add_ps(x0, _mm_mul_ps(t, _mm_sub_ps(x1, x0)));
+}
+inline __m128 interp4(bool linear, __m128 xm1, __m128 x0, __m128 x1, __m128 x2, __m128 t) {
+  return linear ? lerp4(x0, x1, t) : hermite4(xm1, x0, x1, x2, t);
 }
 
 // One frame's four taps for up to two channels.
@@ -576,6 +602,7 @@ inline void tapsSse(const Pcm20* data, int channels, int64_t k, __m128* ch) {
 template <typename T, int Channels>
 double runSse2Two(const T* data, double cursor, double ratio, float env, float* const* out,
                   int start, int frames, PerFrame pf, int64_t base) {
+  const bool linear = pf.linear;
   const __m128 envv = _mm_set1_ps(env);
   float* const o0 = out[0] + start;
   float* const o1 = out[1] + start;
@@ -638,7 +665,7 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
         x2 = rows[3][c];
         _MM_TRANSPOSE4_PS(xm1, x0, x1, x2);
       }
-      y[c] = _mm_mul_ps(hermite4(xm1, x0, x1, x2, t), level);
+      y[c] = _mm_mul_ps(interp4(linear, xm1, x0, x1, x2, t), level);
     }
     // A mono sample sounds the same in both outputs.
     _mm_storeu_ps(o0 + j, _mm_add_ps(_mm_loadu_ps(o0 + j), y[0]));
@@ -655,6 +682,7 @@ double runSse2(const T* data, int channels, double cursor, double ratio, float e
     return runSse2Two<T, 1>(data, cursor, ratio, env, out, start, frames, pf, base);
   if (numChannels == 2 && channels == 2)
     return runSse2Two<T, 2>(data, cursor, ratio, env, out, start, frames, pf, base);
+  const bool linear = pf.linear;
   const __m128 envv = _mm_set1_ps(env);
   double p = cursor;
   int j = 0;
@@ -692,7 +720,7 @@ double runSse2(const T* data, int channels, double cursor, double ratio, float e
         x2 = rows[3][c];
         _MM_TRANSPOSE4_PS(xm1, x0, x1, x2);
       }
-      const __m128 y = _mm_mul_ps(hermite4(xm1, x0, x1, x2, t), level);
+      const __m128 y = _mm_mul_ps(interp4(linear, xm1, x0, x1, x2, t), level);
       const int from = channels == 1 ? 0 : s;
       const int to = channels == 1 ? numChannels : s + 1;
       for (int ch = from; ch < to; ++ch) {
@@ -740,6 +768,11 @@ inline float32x4_t hermite4(float32x4_t xm1, float32x4_t x0, float32x4_t x1, flo
   return vaddq_f32(vmulq_f32(r, t), x0);
 }
 
+inline float32x4_t interp4(bool linear, float32x4_t xm1, float32x4_t x0, float32x4_t x1,
+                           float32x4_t x2, float32x4_t t) {
+  return linear ? vaddq_f32(x0, vmulq_f32(t, vsubq_f32(x1, x0))) : hermite4(xm1, x0, x1, x2, t);
+}
+
 // One frame's four taps for up to two channels. NEON has no gather, but a
 // frame's taps are contiguous (or interleaved with the other channel), so
 // each is a single load.
@@ -784,6 +817,7 @@ template <typename T>
 double runNeon(const T* data, int channels, double cursor, double ratio, float env,
                float* const* out, int numChannels, int start, int frames, PerFrame pf,
                int64_t base) {
+  const bool linear = pf.linear;
   const float32x4_t envv = vdupq_n_f32(env);
   double p = cursor;
   int j = 0;
@@ -849,7 +883,7 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
       const float32x4_t x0 = slide ? rows[1][c] : vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
       const float32x4_t x1 = slide ? rows[2][c] : vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
       const float32x4_t x2 = slide ? rows[3][c] : vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
-      const float32x4_t y = vmulq_f32(hermite4(xm1, x0, x1, x2, t), level);
+      const float32x4_t y = vmulq_f32(interp4(linear, xm1, x0, x1, x2, t), level);
       const int from = channels == 1 ? 0 : s;
       const int to = channels == 1 ? numChannels : s + 1;
       for (int ch = from; ch < to; ++ch) {
@@ -965,77 +999,74 @@ bool runSupports(Isa isa, int bufChannels) {
 
 double renderRun(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, bool linear) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, PerFrame{nullptr, nullptr, linear}, base);
 }
 double renderRun(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, bool linear) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, PerFrame{nullptr, nullptr, linear}, base);
 }
 double renderRun(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
-  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, {},
-             base);
+                 int64_t base, bool linear) {
+  return run(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames, PerFrame{nullptr, nullptr, linear}, base);
 }
 double renderRun(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                  float env, float* const* out, int numChannels, int start, int frames,
-                 int64_t base) {
+                 int64_t base, bool linear) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, env, out, numChannels, start, frames,
-                  {}, base);
+                  PerFrame{nullptr, nullptr, linear}, base);
 }
 
 double renderRunLevels(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, linear}, base);
 }
 double renderRunLevels(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, linear}, base);
 }
 double renderRunLevels(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-             PerFrame{nullptr, envs}, base);
+             PerFrame{nullptr, envs, linear}, base);
 }
 double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
                        const float* envs, float* const* out, int numChannels, int start,
-                       int frames, int64_t base) {
+                       int frames, int64_t base, bool linear) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
-                  PerFrame{nullptr, envs}, base);
+                  PerFrame{nullptr, envs, linear}, base);
 }
 
 double renderRunPerFrame(Isa isa, const float* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, linear}, base);
 }
 double renderRunPerFrame(Isa isa, const int16_t* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, linear}, base);
 }
 double renderRunPerFrame(Isa isa, const Pcm24* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, bool linear) {
   return run(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-             PerFrame{ratios, envs}, base);
+             PerFrame{ratios, envs, linear}, base);
 }
 double renderRunPerFrame(Isa isa, const Pcm20* data, int bufChannels, double cursor,
                          const double* ratios, const float* envs, float* const* out,
-                         int numChannels, int start, int frames, int64_t base) {
+                         int numChannels, int start, int frames, int64_t base, bool linear) {
   return runPcm20(isa, data, bufChannels, cursor, 0.0, 0.0f, out, numChannels, start, frames,
-                  PerFrame{ratios, envs}, base);
+                  PerFrame{ratios, envs, linear}, base);
 }
 
 }  // namespace mp::simd
