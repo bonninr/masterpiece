@@ -7279,8 +7279,8 @@ LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) :
     if (previous.existsAsFile()) files.add(juce::URL(previous));
     sending_ = juce::ContentSharer::shareFilesScoped(files, [](bool, const juce::String&) {}, this);
   };
-  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine, the "
-                                "audio driver and the smallest buffer that plays with no stutter. Close web "
+  silentCheck_.setTooltip(TRANS("Measures this computer on a generated organ, silently, and sets the engine settings "
+                                "that give the most voices. Your audio settings stay as they are. Close web "
                                 "browsers and other heavy programs first."));
   silentCheck_.onClick = [this] {
     if (benchWindow_ == nullptr) benchWindow_ = std::make_unique<BenchCheckWindow>(proc_);

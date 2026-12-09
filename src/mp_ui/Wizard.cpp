@@ -197,8 +197,8 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   addChildComponent(checkPerfNote_);
   style(checkPerfNote_, 13.0f, juce::Colours::grey);
   checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
-                               "organ, silently, for one or two minutes, and sets the engine, the audio driver and the "
-                               "smallest buffer that plays with no stutter. Also in Settings > Audio."),
+                               "organ, silently, for one or two minutes, and sets the engine settings that give the "
+                               "most voices. Your audio settings stay as they are. Also in Settings > Audio."),
                          juce::dontSendNotification);
 
   addAndMakeVisible(back_);
