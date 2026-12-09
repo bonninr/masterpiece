@@ -42,6 +42,7 @@
 #include "ScorePlayer.h"
 #include "SplitKeyboardHost.h"
 #include "SampleLibrary.h"
+#include "HalfBandUpsampler.h"
 #include "MixerConfig.h"
 #include "VoicingSet.h"
 #include "VoicingSelection.h"
@@ -2877,6 +2878,21 @@ public:
   void setLoadSampleRate(double hz) { samples_.setLoadSampleRate(hz); }
   double loadSampleRate() const { return samples_.loadSampleRate(); }
 
+  // Voices rendered at the samples' rate when the device runs at twice that
+  // rate, each bus raised once to the device's rate before its effects
+  // (#1591). On by default; off keeps the voices at the device's rate. Takes
+  // effect at the next prepareToPlay, and at the next load for samples
+  // retuned at load. Active only while every sample held has half the
+  // device's rate: a device whose rate changes after the load, to one the
+  // samples no longer halve, plays the voices at the device's rate until the
+  // next load.
+  void setNativeRate(bool on) { nativeRate_ = on; }
+  bool nativeRate() const { return nativeRate_; }
+  bool nativeRateActive() const { return nativeActive_; }
+  // The rate the voices render at, and the output frames the path adds.
+  double voiceRate() const { return engineRate_ > 0.0 ? engineRate_ : sampleRate_; }
+  int nativeRateLatency() const { return nativeLatency_; }
+
   // Stream release tails from disk instead of holding them. Releases are
   // several seconds each, played once, straight through — the only samples in
   // an organ that stream well. Applies to the next load. See SampleLibrary.
@@ -4800,6 +4816,36 @@ private:
   // Remembered so a mixer change can re-plan a bus convolver without waiting
   // for the next prepareToPlay.
   int maxBlock_ = 512;
+
+  // Voices at the samples' rate (setNativeRate). engineRate_ is the rate the
+  // voice engine runs at: the device's, or half of it while nativeActive_.
+  // Every use of sampleRate_ for the voices (frames of a voice, an attack's
+  // length, a per-frame step) means engineRate_; every other use is the
+  // device's. voiceFrames_ is this block's frames for the voices: the
+  // device's, or those that raised to twice give the block's frames with the
+  // one output frame a stream may carry over (nativePending_).
+  bool nativeRate_ = true;
+  bool nativeActive_ = false;
+  double engineRate_ = 0.0;
+  int nativeLatency_ = 0;
+  int nativePending_ = 0;
+  int voiceFrames_ = 0;
+  int voiceSlotsPerPair_ = 0;  // slots a pair's streams are given, one more than its buses and groups
+  int halfChannels_ = 2;
+  HalfBandUpsampler halfBand_;
+  juce::AudioBuffer<float> halfPlanes_;
+  std::vector<float* const*> halfBusOuts_;
+  void decideNativeRate();
+  void reportLatency();
+  int voiceOffset(int deviceOffset) const {
+    return nativeActive_ ? std::max(0, (deviceOffset - nativePending_) / 2) : deviceOffset;
+  }
+  // The voices' output for this block added into device-rate planes: at
+  // once for `slots` buses (`pairs` > 0: every pair's), or for one set of
+  // voices into `dest` (renderVoicesInto).
+  void renderVoiceBuses(float* const* const* outs, int slots, int numCh, int numFrames, int mixBusFilter,
+                        int pairs, int stride, int basePair, int perPair);
+  void renderVoicesInto(float* const* dest, int numCh, int numFrames, int bus, int mixBusFilter, int slot);
 
   // The events of the take being played back, for this block: each with the
   // console it came from. The recorder fills it, the MIDI handling routes it.
