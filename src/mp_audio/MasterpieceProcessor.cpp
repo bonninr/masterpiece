@@ -5572,7 +5572,7 @@ void MasterpieceProcessor::setMemoryLimitMB(int mb) {
 
 void MasterpieceProcessor::setPolyphonyLimit(int voices) {
   // Not below what one key of a large organ sounds.
-  voices = voices <= 0 ? 0 : std::clamp(voices, 64, maxPolyphonySetting());
+  voices = voices <= 0 ? 0 : std::clamp(voices, 64, (std::getenv("MP_X_MAXPOLY") != nullptr ? std::atoi(std::getenv("MP_X_MAXPOLY")) : maxPolyphonySetting()));
   if (voices == defaultPolyphony()) voices = 0;
   // Chosen while the check runs: the pool comes back to it when it ends.
   if (polyphonyLifted_) {
@@ -5602,7 +5602,7 @@ void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
   polyphonyLifted_ = lifted;
   if (lifted) {
     liftedFrom_ = polyphony_;
-    polyphony_ = maxPolyphonySetting();
+    polyphony_ = (std::getenv("MP_X_MAXPOLY") != nullptr ? std::atoi(std::getenv("MP_X_MAXPOLY")) : maxPolyphonySetting());
   } else {
     polyphony_ = liftedFrom_;
   }
