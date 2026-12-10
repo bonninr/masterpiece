@@ -1795,6 +1795,10 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
   windDemand_.assign(windOrder_.size(), 0.0f);
   voices_.gatherWindDemand(windDemand_.data(), static_cast<int>(windDemand_.size()),
                            static_cast<double>(numFrames) / sampleRate_);
+  // The player's pipe flow: every pipe draws its share of the definition's
+  // air, the pipes' ratios to each other unchanged (D#1616).
+  if (const float flow = pipeFlow_.load(std::memory_order_relaxed); flow != 1.0f)
+    for (float& d : windDemand_) d *= flow;
 
   wind_.clearDemand();
   wind_.addDemandDirect(windOrder_, windDemand_);
@@ -4170,6 +4174,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
+    if (pipeFlow() != 1.0f) text << "pipeflow " << juce::String(pipeFlow(), 2) << "\n";
     if (windRealism() != 1) text << "windrealism " << windRealism() << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
@@ -4227,6 +4232,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
+  pipeFlow_.store(1.0f, std::memory_order_relaxed);
   applyWindRealism(1);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
@@ -4383,6 +4389,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedrift") {
       pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "pipeflow") {
+      pipeFlow_.store(juce::jlimit(0.0f, kMaxPipeFlow, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
     if (key == "windsway") {
@@ -8446,6 +8456,11 @@ void MasterpieceProcessor::setWindRealism(int tier) {
 
 void MasterpieceProcessor::setPipeDriftCents(float cents) {
   pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setPipeFlow(float share) {
+  pipeFlow_.store(juce::jlimit(0.0f, kMaxPipeFlow, share), std::memory_order_relaxed);
   markSettingsDirty();
 }
 

@@ -754,6 +754,13 @@ public:
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
   void setPipeDriftCents(float cents);
   float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
+  // The air every pipe draws, as a share of what the organ's definition
+  // gives: 1 is the definition, 0 to 5. A set loaded with fewer perspectives
+  // than it was recorded with draws less air; its producer's figure here
+  // brings the wind's movement back (D#1616).
+  static constexpr float kMaxPipeFlow = 5.0f;
+  void setPipeFlow(float share);
+  float pipeFlow() const { return pipeFlow_.load(std::memory_order_relaxed); }
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
@@ -3454,6 +3461,7 @@ private:
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
+  std::atomic<float> pipeFlow_{1.0f};
   std::atomic<int> windRealism_{1};
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
