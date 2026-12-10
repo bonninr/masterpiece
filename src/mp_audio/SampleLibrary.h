@@ -553,6 +553,10 @@ private:
   std::string standardNoiseDir_;
   std::string cacheOrganId_;
   std::string cacheOdfStamp_;
+  // The sample files as the load found them (sampleFilesStamp), part of the
+  // cache's fingerprint; empty when no cache is read or written.
+  std::string samplesStamp_;
+  std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const;
   CacheMode cacheMode_ = CacheMode::Single;
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};
