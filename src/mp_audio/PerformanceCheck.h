@@ -106,7 +106,11 @@ public:
   struct Timing {
     int settleMs = 800;   // after a change of setup, before the first chord
     int strikeMs = 300;   // the chord held, then struck again
-    int levelMs = 1200;   // one chord size
+    int levelMs = 1200;   // one chord size, measured after the grace
+    // The start of a chord, not measured: cores waking after the pause
+    // before it and every voice starting at once came late on their own,
+    // and ended runs at 0 voices on a 24-thread computer (#1505).
+    int graceMs = 500;
     int maxMs = 600000;   // the whole check, at most
   };
 
@@ -175,12 +179,6 @@ private:
   // computer holds. A run late on its first chord starts over from one key.
   int startKeys_ = 1;
   bool fromOne_ = false;
-  // One late block can be the system's and not the chord's: a moment of
-  // another program, a timer (#1505 lost whole runs to it, 0 voices on a
-  // 24-thread computer). The chord that came late is held again once after
-  // its tails die away, and only a second late block at it counts.
-  bool retried_ = false;
-  bool retrying_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
   // Stop by stop (#1534): once a chord comes late, the check holds that

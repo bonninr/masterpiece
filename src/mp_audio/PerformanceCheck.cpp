@@ -126,8 +126,6 @@ void PerformanceCheck::beginRun(int64_t nowMs) {
   run_.setup = o == Option::Best ? combined_ : o == Option::Again ? player_ : flipped(player_, o);
   keys_ = 0;
   fromOne_ = false;
-  retried_ = false;
-  retrying_ = false;
   byStops_ = false;
   stops_ = rig_.stopCount();
   rig_.hold(0);
@@ -156,8 +154,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     phase_ = Phase::Level;
     phaseMs_ = nowMs;
     lateAt_ = rig_.lateBlocks();
-    if (!byStops_ && !retrying_) keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
-    retrying_ = false;
+    if (!byStops_) keys_ = std::min(fromOne_ ? 1 : startKeys_, rig_.keyCount());
     levelVoices_ = 0;
     if (keys_ == 0) {
       endRun(nowMs);
@@ -168,19 +165,12 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     strikeMs_ = nowMs;
     return true;
   }
-  // A level: the chord held, let go, struck again.
+  // A level: the chord held, let go, struck again. Its first moments are
+  // not measured (Timing::graceMs).
+  if (nowMs - phaseMs_ < t_.graceMs) lateAt_ = rig_.lateBlocks();
   if (rig_.lateBlocks() > lateAt_) {
     // Late: everything up at once, before the next block is late too.
     rig_.hold(0);
-    if (!retried_) {
-      // The same chord once more before the late block counts.
-      retried_ = true;
-      retrying_ = true;
-      phase_ = Phase::Settle;
-      phaseMs_ = nowMs;
-      return true;
-    }
-    retried_ = false;
     if (run_.keys == 0 && keys_ > 1 && !fromOne_) {
       // Late on the first chord, a large one: the run again from one key.
       fromOne_ = true;
@@ -213,9 +203,8 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     struck_ = true;
     strikeMs_ = nowMs;
   }
-  if (nowMs - phaseMs_ >= t_.levelMs) {
+  if (nowMs - phaseMs_ >= t_.graceMs + t_.levelMs) {
     // The whole level in time.
-    retried_ = false;
     if (levelVoices_ >= run_.voices) {
       run_.voices = levelVoices_;
       run_.stops = byStops_ && stops_ < rig_.stopCount() ? stops_ : 0;
