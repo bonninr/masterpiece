@@ -55,6 +55,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <limits>
 #include <clocale>
 #include <ctime>
 #include <thread>
@@ -613,6 +614,57 @@ public:
              "a file not named by rate is used as it is");
   }
 };
+
+// A room file with NaN or infinity among its samples, or one over a minute
+// long, is refused: the first would silence the organ, the second took over
+// a gigabyte. A good room after them still loads.
+class RoomRefusedTest final : public mp::test::Test {
+public:
+  RoomRefusedTest() : Test("functional.dsp.room-refused", Category::Functional) {}
+  void run() override {
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-room-refused");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    struct Cleanup { juce::File d; ~Cleanup() { d.deleteRecursively(); } } cleanup{dir};
+    const auto write = [](const juce::File& f, const juce::AudioBuffer<float>& b, double rate) {
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(
+          f.createOutputStream().release(), rate, static_cast<unsigned>(b.getNumChannels()), 32, {}, 0));
+      w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+    };
+    juce::AudioBuffer<float> ir(2, 4800);
+    ir.clear();
+    ir.setSample(0, 0, 1.0f);
+    ir.setSample(1, 0, 1.0f);
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+      auto b = ir;
+      b.setSample(1, 100, bad);
+      const auto f = dir.getChildFile(std::isnan(bad) ? "nan.wav" : "inf.wav");
+      write(f, b, 48000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), (f.getFileName() + " is refused").toStdString());
+    }
+    // 61 s at 96 kHz is refused.
+    {
+      juce::AudioBuffer<float> longer(1, 61 * 96000 + 1);
+      longer.clear();
+      longer.setSample(0, 0, 1.0f);
+      const auto f = dir.getChildFile("long.wav");
+      write(f, longer, 96000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), "a room over a minute long is refused");
+    }
+    const auto good = dir.getChildFile("good.wav");
+    write(good, ir, 48000.0);
+    mp::Convolver room;
+    room.prepare({48000.0, 512u, 2});
+    MP_CHECK(room.loadImpulseResponse(good), "a good room loads");
+  }
+};
+static RoomRefusedTest g_roomRefused;
 
 // A room loaded as an impulse response is heard (#494). Its level comes from
 // its power octave by octave, whatever the file's own scale or how dark the
