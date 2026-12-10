@@ -110,7 +110,7 @@ public:
     // The start of a chord, not measured: cores waking after the pause
     // before it and every voice starting at once came late on their own,
     // and ended runs at 0 voices on a 24-thread computer (#1505).
-    int graceMs = 500;
+    int graceMs = 200;
     int maxMs = 600000;   // the whole check, at most
   };
 

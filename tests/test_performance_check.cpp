@@ -36,7 +36,7 @@ struct ModelRig final : PerformanceCheck::Rig {
   bool lateNow = false;
   int heldAfterLate = 0;
   // The most ticks in a row that held keys through late blocks: the start
-  // of a chord is not measured (Timing::graceMs), 25 ticks of 20 ms.
+  // of a chord is not measured (Timing::graceMs), 10 ticks of 20 ms.
   int lateRun = 0, longestLateHeld = 0;
 
   int capacity() const {
@@ -126,10 +126,10 @@ public:
                "the best: real-time threads; bypassing the effects changes the sound and is never picked");
       MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
-      MP_CHECK(rig.late > 0 && rig.longestLateHeld <= 25, "a late block lets every key go by the end of the chord's first 0.5 s");
+      MP_CHECK(rig.late > 0 && rig.longestLateHeld <= 10, "a late block lets every key go by the end of the chord's first 0.2 s");
     }
     {
-      // A late block of the system's own in the first 0.5 s of the first,
+      // A late block of the system's own in the first 0.2 s of the first,
       // one-key chord (#1505): not measured, and the run goes on to the
       // computer's capacity instead of ending at 0 voices.
       ModelRig rig;
@@ -143,10 +143,10 @@ public:
         MP_CHECK(c.runs()[0].voices >= 150 && c.runs()[0].late,
                  "the late block at the chord's start passed over, the run ends at the capacity: " +
                      std::to_string(c.runs()[0].voices) + " voices");
-      MP_CHECK(rig.longestLateHeld <= 25, "every key let go by the end of the chord's first 0.5 s");
+      MP_CHECK(rig.longestLateHeld <= 10, "every key let go by the end of the chord's first 0.2 s");
     }
     {
-      // A late block past the first 0.5 s counts, even one alone.
+      // A late block past the first 0.2 s counts, even one alone.
       ModelRig rig;
       rig.spurious = 75;
       PerformanceCheck c(rig);
@@ -175,7 +175,7 @@ public:
                      std::to_string(r.stops) + " stops, " + std::to_string(r.keys) + " keys");
       }
       MP_CHECK(rig.drawn == 10, "every stop drawn again after the run");
-      MP_CHECK(rig.longestLateHeld <= 25, "a late block lets every key go by the end of the chord's first 0.5 s");
+      MP_CHECK(rig.longestLateHeld <= 10, "a late block lets every key go by the end of the chord's first 0.2 s");
     }
     {
       // Nothing helps: the player's settings are the best.
