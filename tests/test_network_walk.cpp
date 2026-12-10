@@ -1128,6 +1128,10 @@ void Walk::partC() {
   {
     retireAll();
     drawTutti();
+    // The blower's ramp and the stop actions' delays come to rest first:
+    // Pinerolo's chord was struck with its blower still starting, sounded
+    // nothing, and lost switches as the relays settled.
+    settle("held chord setup");
     const auto [first, count] = keyRange(kbs_[0]);
     juce::MidiBuffer on, off;
     const int notes[5] = {first + count / 2, first + count / 2 + 4, first + count / 2 + 7, first + count / 2 + 12,
@@ -1269,6 +1273,13 @@ void Walk::partD() {
     }
     if (windDriven_.count(cid) != 0 || proc.wind().relayOwnsControl(cid)) {
       note("control-wind", "control " + ctName(cid) + " is written by the wind model: not swept");
+      continue;
+    }
+    // A stop action's delay or a blower's ramp: the organ moves it, a player
+    // never does. Swept by hand, Friesach's '__DelayStop I/P' took its
+    // DelayedStop switch with it and read as a crescendo dropping a coupler.
+    if (std::find(timedCt_.begin(), timedCt_.end(), cid) != timedCt_.end()) {
+      note("control-timed", "control " + ctName(cid) + " is moved by a timed linkage: not swept");
       continue;
     }
     const bool staged = proc.stageSwitches().drives(cid);
