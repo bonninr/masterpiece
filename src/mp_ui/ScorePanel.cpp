@@ -897,7 +897,9 @@ void ScorePanel::resized() {
   zoomIn_.setBounds(bar.removeFromLeft(28));
   bar.removeFromLeft(8);
   play_.setBounds(bar.removeFromLeft(64));
-  tempo_.setBounds(bar.removeFromLeft(108));
+  // The number's box and its two buttons, each as wide as the zoom buttons:
+  // at 108 the buttons kept 1 px of text room, and "+" was drawn as "...".
+  tempo_.setBounds(bar.removeFromLeft(70 + 2 * 28));
   bar.removeFromLeft(4);
   manuals_.setBounds(bar.removeFromLeft(90));
   bar.removeFromLeft(8);
