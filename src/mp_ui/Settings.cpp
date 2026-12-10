@@ -789,29 +789,18 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   };
 
   addAndMakeVisible(memReserveLabel_);
-  styleLabel(memReserveLabel_, TRANS("Memory kept free"));
+  styleLabel(memReserveLabel_, TRANS("Memory kept free (MB)"));
   addAndMakeVisible(memReserve_);
   memReserve_.setTooltip(
-      TRANS("A load stops when the memory free on this computer falls to this, so the system and "
-            "other programs keep room to run. Less loads more of a large organ; too little lets "
-            "the system move samples to disk, and the sound breaks up. Type a number of megabytes, or "
-            "choose one. Takes effect at the next load."));
-  memReserve_.setEditableText(true);
+      TRANS("A load stops when the memory free on this computer falls to this many megabytes, so the "
+            "system and other programs keep room to run. Less loads more of a large organ; too little "
+            "lets the system move samples to disk, and the sound breaks up. Empty is the default. "
+            "Takes effect at the next load."));
+  memReserve_.setInputRestrictions(7, "0123456789");
+  memReserve_.setJustification(juce::Justification::centredLeft);
   fillMemReserve();
-  memReserve_.onChange = [this] {
-    const int id = memReserve_.getSelectedId();
-    // Ids above 1000 are a size in megabytes plus 1000; 1 is the default.
-    // A number typed in is megabytes ("1.5 GB" reads as 1.5 GB).
-    if (id == 0) {
-      const auto text = memReserve_.getText().trim();
-      const double n = text.retainCharacters("0123456789.").getDoubleValue();
-      const int mb = text.containsIgnoreCase("g") ? static_cast<int>(n * 1024.0) : static_cast<int>(n);
-      proc_.setMemoryReserveMB(juce::jlimit(0, 1 << 20, mb));
-      fillMemReserve();
-      return;
-    }
-    proc_.setMemoryReserveMB(id == 1 ? 0 : id - 1000);
-  };
+  memReserve_.onReturnKey = [this] { commitMemReserve(); };
+  memReserve_.onFocusLost = [this] { commitMemReserve(); };
 
   addAndMakeVisible(autoVoices_);
   autoVoices_.setToggleState(proc_.autoVoiceLimit(), juce::dontSendNotification);
@@ -912,20 +901,20 @@ EnginePanel::~EnginePanel() {
 }
 
 void EnginePanel::fillMemReserve() {
-  memReserve_.clear(juce::dontSendNotification);
-  auto size = [](int64_t mb) {
-    return mb >= 1024 ? juce::String(mb / 1024.0, 1) + " GB" : juce::String(mb) + " MB";
-  };
   const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
-  memReserve_.addItem(TRANS("Default (%1)").replace("%1", size(mp::desktopReserveBytes(total) / (1024 * 1024))), 1);
+  memReserve_.setTextToShowWhenEmpty(
+      TRANS("Default: %1").replace("%1", juce::String(mp::desktopReserveBytes(total) / (1024 * 1024))),
+      juce::Colours::grey);
   const int current = proc_.memoryReserveSettingMB();
-  bool listed = current == 0;
-  for (int mb : {100, 200, 500, 1024, 2048}) {
-    memReserve_.addItem(size(mb), 1000 + mb);
-    if (mb == current) listed = true;
-  }
-  if (!listed) memReserve_.addItem(size(current), 1000 + current);
-  memReserve_.setSelectedId(current == 0 ? 1 : 1000 + current, juce::dontSendNotification);
+  memReserve_.setText(current > 0 ? juce::String(current) : juce::String(), juce::dontSendNotification);
+}
+
+void EnginePanel::commitMemReserve() {
+  const auto text = memReserve_.getText().trim();
+  const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+  // Empty is the default; a number is kept within what a load can use.
+  proc_.setMemoryReserveMB(text.isEmpty() ? 0 : mp::clampReserveMB(text.getIntValue(), total));
+  fillMemReserve();
 }
 
 void EnginePanel::fillMemLimit() {

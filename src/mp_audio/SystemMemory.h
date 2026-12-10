@@ -31,6 +31,13 @@ int64_t memoryReserveBytes();
 // default above. Applies where the system sets no ceiling of its own.
 void setMemoryReserveMB(int mb);
 int memoryReserveMB();
+// A number the player types, kept within 50 MB and half the memory (`total`
+// bytes): less lets the system page the samples out, more leaves little to load.
+inline constexpr int kMinReserveMB = 50;
+inline int clampReserveMB(int mb, int64_t total) {
+  const int most = static_cast<int>(total / 2 / (1024 * 1024));
+  return mb < kMinReserveMB ? kMinReserveMB : mb > most && most >= kMinReserveMB ? most : mb;
+}
 
 // The system's own figures behind availableMemoryBytes(), for the log: on
 // Windows the physical memory and the commit apart, since either can be the

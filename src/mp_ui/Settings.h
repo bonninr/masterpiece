@@ -297,7 +297,8 @@ private:
   juce::Label memLimitLabel_;
   juce::ComboBox memLimit_;
   juce::Label memReserveLabel_;
-  juce::ComboBox memReserve_;
+  juce::TextEditor memReserve_;
+  void commitMemReserve();
   void fillMemReserve();
   // Fill the memory-limit choices around the current setting.
   void fillMemLimit();

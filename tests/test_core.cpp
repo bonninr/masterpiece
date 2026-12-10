@@ -5782,6 +5782,10 @@ public:
         MP_CHECK(mp::memoryReserveBytes() == int64_t{500} * 1024 * 1024, "the player's choice of 500 MB kept");
         mp::setMemoryReserveMB(0);
         MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "and the default again");
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::clampReserveMB(300, 16 * gb) == 300, "300 MB typed is kept");
+        MP_CHECK(mp::clampReserveMB(0, 16 * gb) == 50 && mp::clampReserveMB(10, 16 * gb) == 50, "50 MB at least");
+        MP_CHECK(mp::clampReserveMB(9999999, 16 * gb) == 8192, "half of 16 GB at most");
         MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
                      juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
                  "the default limit is 95% of the memory");
