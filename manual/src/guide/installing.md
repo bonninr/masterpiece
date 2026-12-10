@@ -279,7 +279,7 @@ Masterpiece keeps its settings, logs and caches in a folder named `Masterpiece` 
 
 ### Audio device defaults
 
-Before the window opens, the program starts the system's default audio device with two output channels and no input. A device that opens at a rate below 44.1 kHz is moved to 48 kHz, or to 44.1 kHz when 48 kHz is unavailable. On a first start, or when a saved setup could not be used, the buffer size is the available size nearest to about 10 ms. A saved setup that names missing hardware, or that opens with no live output, is replaced by the defaults.
+Before the window opens, the program starts the system's default audio device with two output channels and no input. A device that opens at a rate below 44.1 kHz is moved to 48 kHz, or to 44.1 kHz when 48 kHz is unavailable. On a first start, or when a saved setup could not be used, the buffer size is the smallest available size of at least 20 ms (1,024 samples at 48 kHz), or the largest when none is that long. A saved setup that names missing hardware, or that opens with no live output, is replaced by the defaults.
 
 ### MIDI inputs
 
@@ -287,22 +287,25 @@ At the start every MIDI input is opened, except those switched off earlier. A co
 
 ### The first-run wizard
 
-On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 560 x 520 pixels. It has four steps, shown as **Step 1 of 4** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
+On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 560 x 520 pixels. It has five steps, shown as **Step 1 of 5** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
 
 ![The wizard, step 1: Display mode](../images/wizard-display-mode.png)
 
 | Step | Title | What it asks | Takes effect |
 |---|---|---|---|
 | 1 | **Display mode** | **Simple**, the main settings with presets, or **Advanced**, every setting. **Simple** is chosen at first. The same choice is on **Settings > General...**. | At once |
-| 2 | **Audio device** | The output device and the buffer size, in the system's device selector (device type, output device, active output channels, sample rate, audio buffer size). The text suggests 256 or 512 samples for most computers. The same choices are on **Settings > Audio...**. | At once; stored in `audio.xml` when the program quits |
+| 2 | **Audio device** | The output device and the buffer size, in the system's device selector (device type, output device, active output channels, sample rate, audio buffer size). The text reads **128 samples suit most computers; 256 if the sound crackles.** The same choices are on **Settings > Audio...**. | At once; stored in `audio.xml` when the program quits |
 | 3 | **MIDI configuration** | **Default channels**: a box for the **Pedal** and for **Manual 1** to **Manual 5**, each **-** or a channel from 1 to 16, all **-** at first. They give the channel of each keyboard for every organ with no channels of its own. Below them, **MIDI inputs**: a tick box per input, ticked as the input is now. An input unticked here stays closed at later starts. When the system reports no input, the step reads **No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later.** The same choices are on **Settings > MIDI...**. | At once |
-| 4 | **Organ** | The text reads **Definition file or package. The first load of a large set takes longer.** The button **Choose an organ...** closes the wizard and opens the file dialog, with the console in view while the organ loads. The line under it reads **No organ loaded yet** or **Loaded: &lt;name&gt;**. The box **Create the Test Sound organ** makes a small generated organ on **Finish**, so the program sounds before a sample set is installed; see [The Test Sound organ](opening.md#the-test-sound-organ). | The organ loads when chosen |
+| 4 | **Sound realism** | How much the wind of a chest moves its pipes while it sags and rises; each step sounds closer to a real organ and plays fewer voices at once. **Fastest** (chosen at first): the wind moves each pipe's level. **Balanced**: also each pipe's pitch, a little flat while its chest sags; under a full organ about half the voices of **Fastest**. **Most realistic**: also each pipe's harmonics, darker while its chest sags and brighter while it rises; about two thirds of the voices of **Balanced**. The same choice is in the tuning panel on the top bar. | At once |
+| 5 | **Organ** | The text reads **Definition file or package. The first load of a large set takes longer.** The button **Choose an organ...** closes the wizard and opens the file dialog, with the console in view while the organ loads. The line under it reads **No organ loaded yet** or **Loaded: &lt;name&gt;**. The box **Create the Test Sound organ** makes a small generated organ on **Finish**, so the program sounds before a sample set is installed; see [The Test Sound organ](opening.md#the-test-sound-organ). Where [Automatic setup](general-settings.md#automatic-setup) is offered, a note says that once the first organ loads Masterpiece measures the computer on a generated organ, silently, for one or two minutes, and sets the engine settings that give the most voices; the audio settings stay as they are. | The organ loads when chosen |
 
 ![The wizard, step 2: Audio device](../images/wizard-audio.png)
 
 ![The wizard, step 3: MIDI configuration](../images/wizard-midi.png)
 
-![The wizard, step 4: Organ](../images/wizard-organ.png)
+![The wizard, step 4: Sound realism](../images/wizard-sound.png)
+
+![The wizard, step 5: Organ](../images/wizard-organ.png)
 
 The wizard is a dialog of the standalone program. The plugins and the `--gui-only` mode skip it. It appears while `settings.mpglobal` is missing, and any write of that file ends the first-run state. **Finish** and **Skip setup** write it.
 

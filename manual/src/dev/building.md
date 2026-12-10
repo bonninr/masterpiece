@@ -15,13 +15,13 @@ CMake fetches these libraries; nothing else needs installing for them:
 
 | Library | Version | Used by | Option |
 |---|---|---|---|
-| JUCE | tag `9.0.1` | audio, GUI, plugin wrappers | `MP_FETCH_JUCE`, `MP_JUCE_TAG` |
+| JUCE | tag `9.0.7` | audio, GUI, plugin wrappers | `MP_FETCH_JUCE`, `MP_JUCE_TAG` |
 | pugixml | tag `v1.16` | the definition loader (`mp_core`) and Verovio | `MP_FETCH_PUGIXML`, `MP_PUGIXML_TAG` |
-| cpp-httplib | tag `v0.18.1` | the control API's HTTP server (`mp_api`); the header only | `MP_ENABLE_API`, `MP_HTTPLIB_TAG` |
+| cpp-httplib | tag `v0.70.0` | the control API's HTTP server (`mp_api`); the header only | `MP_ENABLE_API`, `MP_HTTPLIB_TAG` |
 | libarchive | tag `v3.8.10` | RAR 5, non-solid RAR 4 and `.orgue` packages (`mp_archive`) | `MP_FETCH_LIBARCHIVE`, `MP_LIBARCHIVE_TAG` |
 | unarr | commit `9c8e898b...` | solid RAR 4 packages (`mp_archive`); only its RAR 4 reader is compiled | `MP_FETCH_UNARR`, `MP_UNARR_COMMIT` |
 | WavPack | tag `5.8.1` | WavPack-compressed samples | `MP_FETCH_WAVPACK`, `MP_WAVPACK_TAG` |
-| Verovio | tag `version-6.3.0` | the score panel's MusicXML engraving (`mp_score`) | `MP_ENABLE_SCORE`, `MP_VEROVIO_TAG` |
+| Verovio | tag `version-6.4.1` | the score panel's MusicXML engraving (`mp_score`) | `MP_ENABLE_SCORE`, `MP_VEROVIO_TAG` |
 
 libarchive is configured with every optional codec, crypto backend and command-line tool switched off; its own RAR decoders are the only ones used. WavPack is built as the decoder library only, with support for WavPack 1 to 3 files enabled. cpp-httplib is used as its single header, with no TLS and no compression. `cmake/MpVerovio.cmake` compiles Verovio's sources into the static library `mp_verovio`: the MusicXML reader alone, the editor code left out, compiled for size (`-Os`, `/O1`) and without link-time optimisation, and linked against the project's own pugixml, which is why the pugixml tag is `v1.16`.
 
@@ -65,7 +65,7 @@ sudo apt-get install -y build-essential git cmake ninja-build pkg-config \
 
 ## Presets
 
-`CMakePresets.json` (version 6) holds the configure, build and test presets. All of them derive from the hidden preset `base`, which selects the Ninja generator, the build directory `build/<preset>`, the install directory `install/<preset>`, `MP_FETCH_JUCE=ON` and `MP_JUCE_TAG=9.0.1`.
+`CMakePresets.json` (version 6) holds the configure, build and test presets. All of them derive from the hidden preset `base`, which selects the Ninja generator, the build directory `build/<preset>`, the install directory `install/<preset>`, `MP_FETCH_JUCE=ON` and `MP_JUCE_TAG=9.0.6`.
 
 | Preset | Configuration | What it builds | Used for |
 |---|---|---|---|
@@ -105,12 +105,13 @@ A file named `CMakeUserPresets.json` is ignored by Git and holds personal preset
 | `MP_ENABLE_LTO` | `ON` | Turns on interprocedural optimisation in Release builds when the compiler supports it. |
 | `MP_NATIVE_ARCH` | `OFF` | Compiles for the build machine's CPU: `-march=native`, or `/arch:AVX2` on MSVC. Leave it off for builds that run on other machines. |
 | `MP_FETCH_JUCE` | `ON` | Fetches JUCE with `FetchContent`. With `OFF`, CMake calls `find_package(JUCE CONFIG REQUIRED)`. |
-| `MP_JUCE_TAG` | `9.0.1` | The JUCE tag to fetch. |
+| `MP_JUCE_TAG` | `9.0.7` | The JUCE tag to fetch. |
 | `MP_JUCE_REPO_URL` | the JUCE GitHub repository | Where to fetch JUCE from. |
 | `MP_JUCE_SOURCE_DIR` | empty | A local JUCE checkout to use in place of a fetch. Read when `MP_FETCH_JUCE` is `ON`. |
 | `MP_FETCH_PUGIXML`, `MP_FETCH_LIBARCHIVE`, `MP_FETCH_UNARR`, `MP_FETCH_WAVPACK` | `ON` | Fetch the library. With `OFF`, CMake looks for an installed copy with `find_package`. |
 | `MP_ENABLE_API` | `ON`; `OFF` on Android and iOS | Compiles `src/mp_api`: the control API, the web console, MIDI SysEx and OSC. Fetches cpp-httplib. |
 | `MP_ENABLE_SCORE` | `ON` | Compiles the score panel (`src/mp_score`) with Verovio, when the JUCE GUI modules are present. |
+| `MP_BUILD_PLUGHOST` | `OFF` | With `MP_BUILD_PLUGIN`, builds `mp_plughost`, the headless host that checks the plugin; see [Testing](testing.md#the-plugin-host-check). |
 | `MP_VEROVIO_CCACHE_DIR` | the environment variable of the same name | A compiler cache for the Verovio sources alone; CI keeps it apart from the main cache. |
 
 On Android and iOS, CMake sets `MP_MOBILE` and forces `MP_BUILD_PLUGIN` and `MP_BUILD_TESTS` to `OFF`. Phones and tablets build the app alone.
@@ -309,6 +310,6 @@ The script does not touch the `<releases>` list in `packaging/flatpak/io.github.
 3. `.github/workflows/release.yml` starts on a tag matching `v*`, or by hand with the input `tag` for an existing tag. It calls `build.yml`, so a release is built by the steps that verify every pull request, then downloads the artifacts.
 4. The `Package` step zips or tars the loose-file artifacts, copies the finished packages (Windows setup, `.deb`, Flatpak, macOS zips, Android APK, iOS `.ipa`), and gives every file the version in its name: `masterpiece-<version>-<name>`. It stops if any file lacks the version. The Google Play bundle (`play-bundle`) is never published.
 5. `gh release create` publishes the files as `Masterpiece <tag>` with `--generate-notes`; if the release exists, `gh release upload --clobber` replaces the files.
-6. The last step starts `pages.yml`, which republishes the project site so its download links point at the new files.
+6. The last step starts `pages.yml`, which republishes the project site so its download links point at the new files, and prints this manual as one PDF, `masterpiece-manual.pdf`, from mdBook's print page (A4) with `.github/manual-pdf.js`.
 
 The Android build fails on a tag unless the signing secrets are present. The iOS simulator job is skipped on tags; the `.ipa` job runs on them.

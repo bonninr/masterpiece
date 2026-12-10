@@ -12,7 +12,7 @@ Settings that decide how much memory an organ takes, and whether release tails s
 | Hauptwerk-format organ, compact | `.CustomOrgan_Hauptwerk_xml` | Read directly. Compact files write whole numbers in scientific notation (`1.27e+2`); Masterpiece reads them as the whole numbers they stand for. |
 | Hauptwerk-format organ, older spelling | `.Organ.Hauptwerk.xml`, `.CustomOrgan.Hauptwerk.xml` | Same contents as the files above, named with dots. |
 | Composite organ | A Hauptwerk-format definition whose samples come from several sample sets | See [Composite organs](#composite-organs). |
-| GrandOrgue organ definition | `.organ` | Converted in memory as it loads, console included. The converted definition is never written to disk. |
+| GrandOrgue organ definition | `.organ` | Converted in memory as it loads, console included; a gzip-compressed `.organ` file is unpacked first. The converted definition is never written to disk. |
 | GrandOrgue package | `.orgue` | Read in place. Packages that depend on other packages need those beside them. |
 | jOrgan disposition | `.disposition` | Converted in memory as it loads, as GrandOrgue organs are; its SoundFont samples written as WAV files. See [jOrgan organs](#jorgan-organs). |
 | Hauptwerk-format package | `.rar`, for example `Name.CompPkg.Hauptwerk.rar`, or a name ending in `_Hauptwerk_rar`, for example `Name.CompPkg_Hauptwerk_rar` | Read in place. See [Playing from packages](#playing-from-packages). |
@@ -26,6 +26,7 @@ GrandOrgue files may be encoded in UTF-8 or in the Western code page of their au
 | WAV | Read with the file's own loop and release markers. |
 | WavPack | Recognised by the content of the file, whatever its extension. GrandOrgue sets often name WavPack files `.wav`. Loaded at full length; the loop, cue and pitch chunks inside are read as they are in a WAV file. |
 | `.hbw`, `.hbx` | Encrypted. Never decoded. See [Encrypted samples](#encrypted-samples). |
+| `.wav` in another program's compressed format | Counted, never decoded; their pipes are silent, and a dialog titled **This organ's samples are in another program's format** says how many. Samples installed as uncompressed WAV files play. |
 
 Samples may have any sample rate. They are held at the rate they were recorded in unless the **Sample rate** option on the **Loading** tab of Organ settings is set to **48 kHz** or **44.1 kHz**; a file whose rate differs from the chosen one is then converted at load time with Lagrange interpolation, and its loop points and release marker move with the audio. The option takes effect at the next load. A file that several pipes name, as in a GrandOrgue rank whose keys all sound one file, is read once and held once. See [Memory, loading and streaming](memory.md).
 
@@ -157,7 +158,7 @@ Copies saved by a browser or a download manager, such as `Name (1).rar` or `Name
 | Password-protected archive | Refused. Extract it with the password and open the definition file inside. |
 | A volume of a set with the others missing | Refused with a message that names what is missing. |
 
-Masterpiece reads RAR archives and `.orgue` packages. It does not read other archive formats as packages.
+Masterpiece reads RAR archives and `.orgue` packages. It does not read other archive formats as packages: a 7-Zip or ZIP file chosen in the open dialog is refused with a message that names its format and asks for the organ definition inside it once extracted.
 
 A file that fails to read inside an archive (a CRC error, a download cut short) is listed, and the rest is unpacked. The organ opens when its definition came out. A dialog titled **`<file>` is damaged** lists up to three files, advises testing the archive and downloading it again, and offers **Show the log**. The marker file is not written for a damaged set, so the next open unpacks again.
 
@@ -338,7 +339,7 @@ Quitting with an organ that is not among the favourites asks once, for that orga
 
 A favourite whose file is gone shows **not found: `<path>`** on its row. Clicking it shows **Not found: `<path>`** in the status line, and the favourite is kept, so a set on a drive that is not plugged in is still listed. When the organ has a kept copy (**Keep a portable copy of this organ** on the **Loading** tab of Organ settings), a click opens the copy.
 
-The list is stored in `settings.mpglobal` as `favourite organ <slot> <name> | <file>` lines and is written at once. The same file holds favourites of temperaments and combination sets. An organ is listed once: the list is matched by file path.
+The list is stored in `settings.mpglobal` as `favourite organ <slot> <name> | <file>` lines and is written at once. One list serves the program and every plugin instance on the computer; an instance reads it again when another has written it. The same file holds favourites of temperaments and combination sets. An organ is listed once: the list is matched by file path.
 
 ## Other versions of an organ
 
@@ -366,7 +367,7 @@ start: the last session did not end cleanly while <file> was loaded
 with `; reopened` appended when that organ was opened again by **Reopen the last organ when Masterpiece starts**. The crash writes this log line and changes nothing else: no dialog is shown, and the setting reopens the last organ as after a clean exit.
 ## First load of an organ
 
-The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose the resident format, streaming, mono and which stops to load before any memory is spent. Closing Organ settings, with **Keep changes** or otherwise, loads the audio. Later loads of the same organ use the stored choices. See [Organ settings](organ-settings.md).
+The first time an organ loads (it has no settings file yet), Masterpiece reads the definition and draws the console without audio. Organ settings then opens on the organ, so you can choose **Bits per sample**, streaming, mono and which stops to load before any memory is spent. Closing Organ settings, with **Keep changes** or otherwise, loads the audio. Later loads of the same organ use the stored choices. See [Organ settings](organ-settings.md).
 
 Organ settings and the other settings files are stored by the organ's identity (its name and unique id; for a definition with no id, its name and a hash of its path), so renaming or moving the set keeps its settings.
 
@@ -388,7 +389,7 @@ While a load runs, the **Loading** dialog stays in front. It shows the file name
 | **Wiring the console** | Empty. |
 | **Finding the samples** | Empty. |
 | **Loading samples from the cache** | `N of M samples`, read from the organ's sample cache. |
-| **Loading samples** | `N of M samples`, followed after three seconds and 2% by the estimate `-   about N minutes left`, `about a minute left` or `less than a minute left`. The estimate is smoothed and is timed from the start of the phase. |
+| **Loading samples** | `N of M samples`, followed after three seconds and 2% by the estimate `-   about N minutes left`, `about a minute left` or `less than a minute left`, and once enough samples are read `projected memory N GB, available N GB` for the whole organ. The estimate is smoothed and is timed from the start of the phase. |
 | **Creating the sample cache** | `N of M MB written   -   N MB/s   -   about N minutes left`. |
 | **Preparing to play** | The step under way: **Letting the previous organ go**, **Setting up N voices**, **Checking the releases**, **Checking which stops have samples** or **Restoring the combinations**. |
 | **Building the console** | Empty. |
@@ -422,7 +423,7 @@ A load cancelled before any sample is read leaves no organ. The status line read
 | Samples missing | The organ plays. The status line shows **N missing (named in the log)**. A dialog titled **Some samples are missing** gives the count and the first three files, and says the organ was installed in part or a package it needs is missing; installing it again, with every package, usually puts it right. A stop with none of its samples does not respond. |
 | Samples unreadable | The organ plays. The status line shows **N unreadable (named in the log)**. A dialog titled **Some samples could not be read** shows the first three, and says whether the archive they come from is damaged. |
 | The memory limit is reached | The dialog **Only part of this organ fits** appears, the status line shows **INCOMPLETE (memory limit)**, and the organ plays with the samples that fit. The limit is on **Settings > Performance...**. |
-| The computer's free memory runs low | Loading stops with memory kept free for the program and the system. The dialog **Only part of this organ fits** gives the count loaded, the status line shows **INCOMPLETE (memory low)**, and the organ plays with the samples that fit. |
+| The computer's free memory runs low | A sample cache larger than the memory free is passed over, and the samples are read from their files. Loading stops with memory kept free for the program and the system. The dialog **Only part of this organ fits** gives the count loaded, the status line shows **INCOMPLETE (memory low)**, and the organ plays with the samples that fit. |
 | An exception in the load | Logged as `load: stopped: <message>` and treated as a failed load. |
 
 The status line after a successful load reads `N stops, N ranks, N samples (N MB)`, followed by the counts above when they apply.

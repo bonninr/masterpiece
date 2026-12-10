@@ -36,7 +36,7 @@ Rules for all options:
 
 ### `<organ file>`
 
-An organ to open at startup. The file is a definition (`.Organ_Hauptwerk_xml`, `.CustomOrgan_Hauptwerk_xml`, or the version 3 spellings `.Organ.Hauptwerk.xml` and `.CustomOrgan.Hauptwerk.xml`), a GrandOrgue `.organ` file, or a package (`.rar`, `.orgue`). The program takes the first word that is not an option, names an existing file and has one of these endings. Other words are ignored. This is the argument that **Open with Masterpiece** passes from a file manager.
+An organ to open at startup. The file is a definition (`.Organ_Hauptwerk_xml`, `.CustomOrgan_Hauptwerk_xml`, or the version 3 spellings `.Organ.Hauptwerk.xml` and `.CustomOrgan.Hauptwerk.xml`), a GrandOrgue `.organ` file (gzip-compressed or plain), or a package (`.rar`, `.orgue`). The program takes the first word that is not an option, names an existing file and has one of these endings. Other words are ignored. This is the argument that **Open with Masterpiece** passes from a file manager.
 
 When another instance is already running and the system hands it a file (on macOS, Finder's **Open With**), the running window opens that organ.
 
@@ -182,7 +182,7 @@ These options set how the next organ is loaded. They are the settings of **Organ
 |---|---|---|---|
 | `--storage` | `int16`, `int20`, `int24`, `float32` | `int24` | How each sample is held in memory: `int16` in 2 bytes, `int20` in 2.5 bytes, packed, `int24` in 3 bytes, `float32` in 4 bytes, as decoded. With `int24`, a 16-bit recording is held at 16 bits, as recorded, and plays bit for bit the same. `int16` is enough for most sets. Another value is logged and ignored. |
 | `--load-mono` | `on`, `off` | `off` | Folds stereo samples to one channel as they load. Halves the memory and removes the stereo image. `on`, `1`, `true` and `yes` switch it on; any other value switches it off. |
-| `--compress-samples` | `on`, `off`, `light`, `medium`, `max` | `off` | Holds the samples in memory with lossless compression and decodes them as they play. `light`: about two thirds of the memory of the same format uncompressed at 24 bits and three quarters at 16 bits, at almost no processor cost; `medium`: about half; `max` (and `on`): about a third. **Compression in memory** on the **Loading** tab. Applies to `int16` and `int24`. Accepts the same words as `--load-mono`. |
+| `--compress-samples` | `on`, `off`, `light`, `medium`, `max` (or `maximum`) | `off` | Holds the samples in memory with lossless compression and decodes them as they play. `light`: about two thirds of the memory of the same format uncompressed at 24 bits and three quarters at 16 bits, at almost no processor cost; `medium`: about half; `max` (and `on`): about a third. **Compression in memory** on the **Loading** tab. Applies to `int16` and `int24`. Accepts the same words as `--load-mono`. |
 | `--load-rate` | a rate in Hz, such as `48000`; `0` | `0` (as recorded) | Converts the samples to this rate as they load. Converting a 96 kHz set to 48 kHz halves its memory. |
 | `--stream-releases` | `on`, `off` | `off` | Keeps only the start of each release tail in memory and reads the rest from disk while it plays. Saves a large share of the memory on sets with long releases and needs a fast disk. Accepts the same words as `--load-mono`. |
 | `--preload-head` | a number of frames | `0` (whole files) | The minimum number of frames held in memory at the start of every sample. |

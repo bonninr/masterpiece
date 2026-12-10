@@ -62,7 +62,7 @@ Shown in **Advanced**.
 
 **Quality** moves the settings indented under it together: **Bits per sample**, **Load in mono**, **Stream releases from disk**, **Compression in memory** and **Releases**. Each preset also sets **Preload** to whole samples. The box shows **Custom** whenever the settings match no preset. Shown in both modes; in **Simple**, **Custom** is greyed. It takes effect at the next organ load.
 
-| Preset | Resident format | Mono | Streaming | Compression | Releases |
+| Preset | Bits per sample | Mono | Streaming | Compression | Releases |
 |---|---|---|---|---|---|
 | **Best** (default) | As recorded | Off | Off | Off | Organ default |
 | **High** | As recorded | Off | On | On | Organ default |
@@ -100,6 +100,8 @@ Shown in **Advanced**.
 | **Release length** | Each release is kept up to this length and fades out over its whole length. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
 | **Tail cutoff** | A release tail stops once it has stayed below this level for a twentieth of a second. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much as a note. Each tail is judged alone, so with many stops drawn -80 dB can end the last decay of a full chord audibly early. | **-90 dB** | **Never**, **-80 dB**, **-90 dB**, **-100 dB** | At once; saved with the organ |
 | **Short note release** | A note let go during its attack has not reached the level its release was recorded from. **Scaled** starts the release lower, up to the recorded level at the end of the attack. | **Recorded** | **Recorded**, **Scaled** | At once; organ file `releaseshortgain 1` while scaled |
+| **Release crossfade** | How long the held sound and its release overlap when a key is let go. A definition that gives no overlap, or a very short one, can click or cut the sound off abruptly; a longer crossfade smooths it. **Organ default** keeps the definition's own. | **Organ default** | **Organ default**, **10 ms**, **25 ms**, **50 ms**, **100 ms**, **200 ms** | At once; organ file `releasexfademin <ms>` |
+| **Crossfade curve** | How the two levels move through the overlap. **Straight**: each side's level moves evenly. **Equal power**: the loudness stays even through the overlap. **Exponential**: the held sound dies away as a pipe does, and the release takes over. | **Straight** | **Straight**, **Equal power**, **Exponential** | At once; organ file `releasecurve <0-2>` |
 | **Release buffer** | How much of each streamed release a voice reads ahead of where it plays. **Automatic** times reads of the organ's own files at each load: a quarter of a second on an SSD, up to 2 s on a hard disk; with an organ loaded it reads **Automatic (N s)**. A longer buffer gives a busy disk more time and uses more memory per voice. Greyed while streaming is off. | **Automatic** | **Automatic**, **0.25 s**, **0.5 s**, **1 s**, **2 s** | Next load |
 
 Each release starts where it joins the sustain, aligned by phase, and crosses over from the sustain at a length set by the pipe's pitch. This needs no setting.
@@ -171,20 +173,20 @@ All stops are ticked by default. The keys work as follows: Space ticks or untick
 
 ![The Outputs tab](../images/organ-outputs.png)
 
-The outputs of the machine, where the ranks of this organ play, and a mixer with a strip for each output and each division, perspective or mix. No sample set declares an audio routing, so the routing is the player's. Up to 64 outputs can be set up, each stereo or mono, each on device channels of its own; an output can also play into other outputs through sends. The outputs belong to the machine and are the same for every organ; where the ranks play belongs to the organ. [Audio, room and mixer](audio.md#output-routing-and-the-mixer) explains how the parts fit together.
+The outputs of the machine, where the ranks of this organ play, and a mixer with a strip for each output and each division, perspective or mix. No sample set declares an audio routing, so the routing is the player's. Up to 1,024 outputs can be set up, each stereo or mono, each on device channels of its own; an output can also play into other outputs through sends. The outputs belong to the machine and are the same for every organ; where the ranks play belongs to the organ. [Audio, room and mixer](audio.md#output-routing-and-the-mixer) explains how the parts fit together.
 
 ### The top of the tab
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Outputs** | The number of outputs. Lowering the count sends the ranks that played on a removed output to the default destination. | **1 output** | **1 output** to **64 outputs** | At once |
+| **Outputs** | The number of outputs. Lowering the count sends the ranks that played on a removed output to the default destination. | **1 output** | **1 output** to **1024 outputs** | At once |
 | **Ranks play through** | The default destination: where every rank with no route of its own plays, on every organ. | Output 1 | Each output, each speaker group | At once |
 | **Outputs...** | Each output's name, stereo or mono, its device channels and the outputs it also plays into. See [Outputs...](#outputs-1). | | | At once |
 | **Rank routing...** | The ranks in a list, each to an output or a speaker group, and the mixes. See [Rank routing...](#rank-routing). | | | At once |
-| **Output EQ...** | Each output's own ten-band EQ, for the speaker on it. | Off | | At once |
+| **Output EQ...** | Each output's own EQ, for the speaker on it, with its room correction and EQ profiles. | Off | | At once |
 | **Crossover...** | Each output's high-pass, low-pass, delay and polarity. | Off | | At once |
 | **Division EQ...** | Each division's treble, bass, pan and width, which every rank of it hears. | 0 dB, centre, 100% | | At once |
-| **Speaker groups...** | Outputs that share the pipes sent to them, note by note. | None | | At once |
+| **Speaker groups...** | Outputs that share the pipes sent to them, note by note, each group with a name. | None | | At once |
 | **All to the default** | Every rank loses its own route and plays through the default destination. | | | At once |
 | **Narrow strips** | More strips in view: the scales keep their ticks, without numbers. | Off | On, off | At once; global file `narrowstrips 1` |
 | **Save for this organ** | Writes the organ's settings file, the routes and mixes included. | | | At once |
@@ -199,13 +201,17 @@ One row per output: a button **Output N** that picks it, a name (placeholder **N
 
 ### Rank routing...
 
-A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). **Tick the ranks on show** and **Untick all** set the boxes. **Send the ticked ranks to...** sends them to an output, a speaker group or the default. **Put the ticked ranks in a mix...** puts them in a mix: **New mix**, an existing mix, or **No mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
+A list of the ranks, each with a tick box and where it plays. A box at the top narrows the list to a division (**Every division** by default), or to one perspective of every division or of one, and a filter box narrows it by name (**Filter, for example: Rear, tremmed**). A grid of divisions by perspectives (microphone positions) shows each cell's rank count; ticking a cell selects every rank of that division and position. **Select shown ranks** and **Deselect all** set the boxes; a right-click on a rank offers **Select whole stop** and **Deselect whole stop**. **Send selected ranks to...** sends them to an output, a speaker group or the default. **Add selected ranks to mix...** puts them in a mix: **New mix**, an existing mix, or **No mix**. A mix is a set of ranks with a fader of its own on the mixer; a rank is in one mix at most. The line under the heading reads **A rank with no route of its own plays through the default destination.**
 
 A rank is routed when a note starts, so notes already sounding keep the output they began on. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it.
 
 ### Output EQ...
 
-One output's EQ at a time, chosen in the box at the top: the ten bands of the [Organ EQ](#equalizer), each with its frequency and width, and a gain. It is a correction for the speaker on that output. It acts after what the output sends to the other outputs, which have their own, and before its meter. The curve shows the output's crossover filters too. A fader moved turns the EQ on; **Flat** puts every band back to 0 dB at the frequency and width it came with. Off or flat, the output is not filtered.
+One output's EQ at a time, chosen in the box at the top: ten bands to start with, up to 32, each a **Peak**, **Low shelf**, **High shelf**, **Low pass**, **High pass** or **Notch** with its frequency, width and gain; **Add** adds a peak at 1 kHz and **Remove band** takes one away. It is a correction for the speaker on that output. It acts after what the output sends to the other outputs, which have their own, and before its meter. The curve shows the output's crossover filters too. A fader moved turns the EQ on; **Flat** puts every band back to 0 dB at the frequency and width it came with. Off or flat, the output is not filtered.
+
+- **Room correction**: a correction filter from a room measurement, per output pair. **Load...** reads the file, **On** switches it, **Clear** takes it away, and a level slider (-24 to +12 dB, 0 dB by default) sets its level on top of the file's own. It acts after the output's EQ and before the crossover filters. See [Room correction](room-correction.md).
+- **Profile**: **No profile** or a named EQ. **Save as profile...** keeps the output's EQ under a name, such as the speaker's; **Delete profile** removes it. A profile is the same on every organ, and a change to it reaches every output that follows it.
+- **Import...** and **Export...** read and write the EQ as Equalizer APO text. Lines the program cannot use are listed after an import.
 
 ### Crossover...
 
@@ -217,7 +223,7 @@ One row per division with pipes: **Brightness** (a shelf above 3 kHz), **Bass** 
 
 ### Speaker groups...
 
-A rank sent to a speaker group sounds on the group's outputs, note by note. **Add a speaker group** adds one; each group has a box per output to tick, a way to spread the notes, and **Remove**. A group with no output ticked plays on output 1.
+A rank sent to a speaker group sounds on the group's outputs, note by note. **Add a speaker group** adds one; each group has a name (placeholder **Name, for example: Swell box**; it replaces the group's number in every list of where ranks play), a box per output to tick, a way to spread the notes, and **Remove**. A group without a name is **Speaker group N**. A rank sent to a group with no output ticked is silent.
 
 | Spread | What it does |
 |---|---|
@@ -236,7 +242,7 @@ Under the buttons, the strips, side by side by kind, each kind under its title: 
 | Fader | A live level, heard at once: 0 dB is the level as voiced. A drag moves the knob as far as the pointer moves along the fader. A division's fader acts on every rank in it. A double-click on the readout types a level in dB. | 0 dB | **Off**, -40 dB to +24 dB | At once |
 | Meter | The strip's level. On the Master strip, the loudest output after the master volume; red near full scale. | | | Live |
 | **Mute** | Silences the strip; the fader stays where it is. | Off | On, off | At once |
-| **Solo** | On an output strip, only the soloed outputs sound; on another strip, only the ranks under a soloed strip sound. | Off | On, off | At once |
+| **Solo** | On an output strip, only the soloed outputs sound, and an output that sends into a soloed output keeps playing its sends; on another strip, only the ranks under a soloed strip sound. | Off | On, off | At once |
 | **MIDI** | Learns a knob or a pedal for the level (**Learn: move the knob or pedal**), and buttons for mute and solo (**Learn: press the button**). **Clear mapping** removes it. | | | At once |
 
 A double-click on a mix's name renames it; a right-click on its strip offers **Rename** and **Remove mix**. The box on a strip sends every rank under it to one output or speaker group.
@@ -260,7 +266,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **MIDI** | Buttons on the console for level and tuning, acting on the rank or pipe chosen here: **Voicing: level -**, **Voicing: level +**, **Voicing: tuning -**, **Voicing: tuning +**, each with **Learn**, **MIDI window...** and **Clear mapping**. The mapping is the console's, the same on every organ. | | | At once |
 | **Applies to** | Whether the sliders adjust the whole rank, one pipe of it, or the pipes on one side of the chest. | **Whole rank** | **Whole rank**, **One pipe**, **C side**, **C# side** | At once |
 | **MIDI note** | The pipe, chosen by its note, shown with its name. Active when **One pipe** is selected. A rank without a pipe at that note reports **This rank has no pipe at that note**. | 60 | 0 to 127 | At once |
-| **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [Every pipe of the rank](#all-pipes) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
+| **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [All pipes](#all-pipes) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
 | **Tuning** | The pitch change. | 0 cents | -50 to +50 cents in steps of 0.1 | On the next note |
 | **Brightness** | The treble shelf, above 3 kHz, of the rank or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
@@ -270,6 +276,8 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Copy to other** | Copies the live slot to the other, so that B starts as a variation of A. | | | At once |
 | **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents. | | | On the next note |
 | **Reset everything** | Clears every adjustment in the live slot. | | | On the next note |
+| **Copy to ranks...** | Gives the rank shown, with each of its pipes, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
+| **Pipe EQ...** | A parametric EQ of the chosen pipe's own, on its attack, sustain and release: **On**, the bands, and **Flat** (two bands at 0 dB, as the pipe's EQ comes). Heard at once on the pipe sounding. On a rank it opens for the pipe at the note in **MIDI note**. | Off | | At once |
 | **Save for this organ** | Writes the organ's settings file. | | | At once |
 | Status line | **Slot A  -  N rank(s), N pipe(s) adjusted  -  takes effect on the next note**, after **Changes N ranks** or **Changes N pipes** when a change reaches more than one, and **Plays FILE** for one pipe: the file it plays, which names the sound of a noise rank's pipe. | | | |
 
@@ -280,7 +288,7 @@ Under the sliders, a desk of upright faders: the rank's own value at the left (*
 
 A shelf for the treble and one for the bass, for each rank, each division and each pipe. The treble acts above 3 kHz, the bass below 200 Hz, each from -12 to +12 dB on the sliders and from -24 to +24 dB on the pipe faders. A rank's shelves are added to those of its division, and a pipe's own to its rank's, so a division can shape every rank in it, a rank can be shaped on its own, and a pipe that stands out from its neighbours can be brought back in line. While no shelf is set anywhere, the organ sounds as recorded and the filters cost nothing; a pipe without shelves of its own is never filtered on its own. The same holds for pan and width: in the middle and at 100% nothing is processed. These need the effects: **Bypass all effects** switches them off. A division's shelves, pan and width are set in **Division EQ...** on the [Outputs](#division-eq) tab.
 
-**Stored.** In the organ file, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions and `voicingslot b` when slot B is live. The voicing is saved with the organ a moment after each change, and by **Save for this organ**. A rank number has no meaning in another instrument, so adjustments never carry across organs, except between versions of the same organ through **Organ > Copy settings from another organ...**.
+**Stored.** In the organ file, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions, `voicingpipeeq` lines for the pipes' own EQ and `voicingslot b` when slot B is live. The voicing is saved with the organ a moment after each change, and by **Save for this organ**. A rank number has no meaning in another instrument, so adjustments never carry across organs, except between versions of the same organ through **Organ > Copy settings from another organ...**.
 
 ## Equalizer
 
@@ -294,7 +302,9 @@ A correction for the room and the speakers, applied to the whole organ. The orga
 |---|---|---|---|---|
 | **On** | Switches the equaliser on. A band moved turns it on too. | Off | On, off | At once |
 | **Preset** | Sets the EQ to a preset at once and turns it on: the program's ten under **Presets**, then the player's own under **Your presets**. Reads **Edited** when the sliders no longer match any preset, and **Off** while the equaliser is off. | | The ten below and the player's own | At once |
+| Headphone search | **Search headphones**: type part of a name, in any order (`600 senn`), and the preset list holds the headphones and speakers found under **Headphone corrections**, each with the correction that makes it sound neutral. Return opens the list. Choosing one sets the bands and the gain and turns the EQ on. At most 200 are listed; case, accents, spaces and hyphens do not matter. | | | At once |
 | **Save as preset...** | Keeps the EQ as it is now as a preset of the player's own, under a name, for every organ. | | | At once |
+| **Duplicate** | A copy of the preset last chosen, as one of the player's own. | | | At once |
 | **Update** | Stores the EQ as it is now in the player's preset last chosen. The program's ten cannot be changed. | | | At once |
 | **Rename...**, **Delete** | Rename or delete the player's preset last chosen. A deleted preset's MIDI mapping goes with it. | | | At once |
 | **MIDI...** | Maps a MIDI button to the preset chosen, or to **Voicing EQ: next preset** and **Voicing EQ: previous preset**, which go round the whole list. **Learn**, **MIDI window...** and **Clear mapping**, as on a piston. The mapping is the console's, the same on every organ. | | | At once |
@@ -386,10 +396,11 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `basscouplers`, `bassrange`, `pedalmanual` | The bass and melody couplers, the top key of the bass, the manual the pedal divisional follows | **Window > Couplers**, the Combinations window |
 | `gain` | The master gain (linear) | The volume slider in the top bar |
 | `routing`, `route <rank> bus <n>`, `route <rank> group <n>` | Where a rank plays | **Rank routing...** on the **Outputs** tab |
-| `mix` | A mix: its number, its ranks and its name | **Put the ticked ranks in a mix...** |
+| `mix` | A mix: its number, its ranks and its name | **Add selected ranks to mix...** |
 | `livelevel` | A fader not at 0 dB: `rank`, `division`, `group` or `mix`, its number and its value | The mixer's strips |
 | `voicingadj`, `voicingdiv`, `voicingslot` | The voicing sets A and B, the divisions and the live slot | The **Voicing** tab, **Division EQ...** |
-| `pipedetune`, `windsway` | The unevenness of the pipes' tuning and of the wind, in cents with one decimal; written only when above zero | **Unevenness** in the tuning panel |
+| `pipedetune`, `windsway`, `pipedrift` | The unevenness of the pipes' tuning and of the wind, in cents with one decimal; written only when above zero | **Unevenness** in the tuning panel |
+| `windrealism` | `2` or `3`; written only when not **Fastest** | **Sound realism** in the tuning panel |
 | `attack` | The attack's emphasis in dB and its length in ms, as `attack 4.0 60`; absent while it is off | The **Organ EQ** tab |
 | `eq` | The organ's own equaliser, written whatever it is, off and flat included; absent while the organ plays the default EQ (`defaulteq` in the [global file](general-settings.md#the-global-file)) | **Save for this organ** on the **Organ EQ** tab |
 | `skipstop`, `skipperspective`, `skiprank` | One item left out | The **Stops, ranks and perspectives** tab |
