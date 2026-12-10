@@ -470,7 +470,8 @@ void PlayerCombinations::clearAll() {
 int PlayerCombinations::memoryLevel() const {
   const int size = levelSource_ ? levelSource_() : 0;
   if (size < 1 || frame_ < 1) return 1;
-  return std::min((frame_ - 1) / size + 1, kMaxLevels + 1);
+  // Frames past the last level share its bank, so their divisionals still work.
+  return std::min((frame_ - 1) / size + 1, kMaxLevels);
 }
 
 const std::string& PlayerCombinations::generalName(int n) const {

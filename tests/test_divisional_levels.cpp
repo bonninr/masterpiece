@@ -127,6 +127,19 @@ public:
     MP_CHECK(old.divisionalSet(3, 2) && old.divisionalName(3, 2) == "Cornet", "it is level 1");
     goTo(old, 9);
     MP_CHECK(!old.divisionalSet(3, 2) && old.divisionalName(3, 2).empty(), "and level 2 is empty");
+
+    // Frames past the last level share its bank: levels of one frame reach
+    // frame 41 and beyond, and their divisionals still store and recall.
+    levelSize = 1;
+    PC deep;
+    make(deep);
+    MP_CHECK(goTo(deep, PC::kMaxLevels + 5) && deep.memoryLevel() == PC::kMaxLevels,
+             "a frame past the last level works at the last level");
+    drawn = {103};
+    MP_CHECK(deep.captureDivisional(3, 2, read), "a divisional captures there");
+    out.clear();
+    deep.recallDivisional(3, 2, out);
+    MP_CHECK(engaged(103), "and recalls");
   }
 };
 static DivisionalLevelsTest g_divisionalLevels;
