@@ -1692,6 +1692,123 @@ MP_SR_AVX2 CodecError decodeLanesAvx2(const LanesBlock& b, int n, int bitDepth, 
     return CodecError::CodecFailed;
   return CodecError::None;
 }
+
+// The same on SSE4.1, for the processors with no AVX2: the eight lanes as two
+// halves of four. A lane's shift right by 0 to 7 bits, which AVX2 does lane by
+// lane, is a multiply by 2^(7 - shift) and a shift by 7 here: the product
+// drops the lane's top 7 - shift bits, above every value of up to 25 bits.
+// The same values, sums and stores as the plain loop, to the bit.
+MP_SSE41 CodecError decodeLanesSse41(const LanesBlock& b, int n, int bitDepth, int32_t* out,
+                                     unsigned char* narrow) {
+  const Tables& T = tables();
+  const __m128i zero = _mm_setzero_si128();
+  const __m128i one = _mm_set1_epi32(1);
+  __m128i lmin = zero, hmax = zero;
+  const uint8_t* low = b.values;
+  const bool floats = narrow != nullptr;
+  for (int g = 0; g < b.groups; ++g) {
+    __m128i va = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b.starts + 32 * g));
+    __m128i vb = _mm_loadu_si128(reinterpret_cast<const __m128i*>(b.starts + 32 * g + 16));
+    const bool whole = (g + 1) * kGroup <= n;
+    for (int r = 0; r < kLaneRunsPerGroup; ++r) {
+      const unsigned w = b.w[g * kLaneRunsPerGroup + r];
+      const bool table = w != 0 && w <= static_cast<unsigned>(kVectorK);
+      __m128i shufA = zero, shufB = zero, mulA = zero, mulB = zero, mask = zero;
+      size_t high = 0;
+      if (table) {
+        shufA = _mm_load_si128(reinterpret_cast<const __m128i*>(T.packedShuffle[w]));
+        shufB = _mm_load_si128(reinterpret_cast<const __m128i*>(T.packedShuffle[w] + 16));
+        const __m128i seven = _mm_set1_epi32(7);
+        const __m128i sA = _mm_load_si128(reinterpret_cast<const __m128i*>(T.packedShift[w]));
+        const __m128i sB = _mm_load_si128(reinterpret_cast<const __m128i*>(T.packedShift[w] + 4));
+        // 2^(7 - shift) a lane: 1 shifted left through a float's exponent.
+        mulA = _mm_cvttps_epi32(_mm_castsi128_ps(_mm_slli_epi32(_mm_add_epi32(_mm_sub_epi32(seven, sA), _mm_set1_epi32(127)), 23)));
+        mulB = _mm_cvttps_epi32(_mm_castsi128_ps(_mm_slli_epi32(_mm_add_epi32(_mm_sub_epi32(seven, sB), _mm_set1_epi32(127)), 23)));
+        mask = _mm_set1_epi32(static_cast<int>((1u << w) - 1));
+        high = T.packedHigh[w];
+      }
+      for (int s = 0; s < 8; ++s) {
+        __m128i da = zero, db = zero;
+        if (table) {
+          const uint8_t* q = low + static_cast<size_t>(s) * w;
+          da = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q)), shufA);
+          db = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q + high)), shufB);
+          da = _mm_and_si128(_mm_srli_epi32(_mm_mullo_epi32(da, mulA), 7), mask);
+          db = _mm_and_si128(_mm_srli_epi32(_mm_mullo_epi32(db, mulB), 7), mask);
+        } else if (w != 0) {
+          da = _mm_loadu_si128(reinterpret_cast<const __m128i*>(low + 32 * s));
+          db = _mm_loadu_si128(reinterpret_cast<const __m128i*>(low + 32 * s + 16));
+        }
+        da = _mm_xor_si128(_mm_srli_epi32(da, 1), _mm_sub_epi32(zero, _mm_and_si128(da, one)));
+        db = _mm_xor_si128(_mm_srli_epi32(db, 1), _mm_sub_epi32(zero, _mm_and_si128(db, one)));
+        va = _mm_add_epi32(va, da);
+        vb = _mm_add_epi32(vb, db);
+        // The pair's two signals, lanes 0 to 3 and 4 to 7, as joinPair makes them.
+        __m128i xl = va, xr = vb;
+        if (b.mode == 1) {
+          xr = _mm_sub_epi32(va, vb);
+        } else if (b.mode == 2) {
+          xl = _mm_add_epi32(va, vb);
+        } else if (b.mode == 3) {
+          const __m128i sum = _mm_or_si128(_mm_slli_epi32(va, 1), _mm_and_si128(vb, one));
+          xl = _mm_srai_epi32(_mm_add_epi32(sum, vb), 1);
+          xr = _mm_srai_epi32(_mm_sub_epi32(sum, vb), 1);
+        }
+        const int step = r * 8 + s;
+        if (!whole) {
+          // The last group of a short block: only the frames it has.
+          alignas(16) int32_t ls[4], rs[4];
+          _mm_store_si128(reinterpret_cast<__m128i*>(ls), xl);
+          _mm_store_si128(reinterpret_cast<__m128i*>(rs), xr);
+          for (int c = 0; c < 4; ++c) {
+            const int f = g * kGroup + c * kLaneChunk + step;
+            if (f >= n) continue;
+            const int32_t lv = ls[c], rv = rs[c];
+            lmin = _mm_min_epi32(lmin, _mm_set1_epi32(std::min(lv, rv)));
+            hmax = _mm_max_epi32(hmax, _mm_set1_epi32(std::max(lv, rv)));
+            if (floats) {
+              const float pair[2] = {static_cast<float>(lv), static_cast<float>(rv)};
+              std::memcpy(narrow + static_cast<size_t>(f) * 8, pair, 8);
+            } else {
+              out[2 * f] = lv;
+              out[2 * f + 1] = rv;
+            }
+          }
+          continue;
+        }
+        lmin = _mm_min_epi32(lmin, _mm_min_epi32(xl, xr));
+        hmax = _mm_max_epi32(hmax, _mm_max_epi32(xl, xr));
+        // Frames of chunks 0 1 and 2 3: each a left and a right, side by side.
+        const __m128i p01 = _mm_unpacklo_epi32(xl, xr), p23 = _mm_unpackhi_epi32(xl, xr);
+        const size_t f0 = static_cast<size_t>(g) * kGroup + static_cast<size_t>(step);
+        if (floats) {
+          double* d0 = reinterpret_cast<double*>(narrow);
+          const __m128d a = _mm_castps_pd(_mm_cvtepi32_ps(p01)), c2 = _mm_castps_pd(_mm_cvtepi32_ps(p23));
+          _mm_storel_pd(d0 + f0, a);
+          _mm_storeh_pd(d0 + f0 + kLaneChunk, a);
+          _mm_storel_pd(d0 + f0 + 2 * kLaneChunk, c2);
+          _mm_storeh_pd(d0 + f0 + 3 * kLaneChunk, c2);
+        } else {
+          double* d0 = reinterpret_cast<double*>(out);
+          const __m128d a = _mm_castsi128_pd(p01), c2 = _mm_castsi128_pd(p23);
+          _mm_storel_pd(d0 + f0, a);
+          _mm_storeh_pd(d0 + f0 + kLaneChunk, a);
+          _mm_storel_pd(d0 + f0 + 2 * kLaneChunk, c2);
+          _mm_storeh_pd(d0 + f0 + 3 * kLaneChunk, c2);
+        }
+      }
+      low += static_cast<size_t>(w) * (kRun / 8);
+    }
+  }
+  lmin = _mm_min_epi32(lmin, _mm_shuffle_epi32(lmin, 0x4E));
+  lmin = _mm_min_epi32(lmin, _mm_shuffle_epi32(lmin, 0xB1));
+  hmax = _mm_max_epi32(hmax, _mm_shuffle_epi32(hmax, 0x4E));
+  hmax = _mm_max_epi32(hmax, _mm_shuffle_epi32(hmax, 0xB1));
+  if (_mm_cvtsi128_si32(lmin) < static_cast<int32_t>(codecSampleMin(bitDepth)) ||
+      _mm_cvtsi128_si32(hmax) > static_cast<int32_t>(codecSampleMax(bitDepth)))
+    return CodecError::CodecFailed;
+  return CodecError::None;
+}
 #endif
 
 // ----------------------------------------------------------------- decoder
@@ -1736,6 +1853,8 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
 #if defined(MP_SR_X86)
     if constexpr (kFusedPacked<K>)
       lanesWhy = decodeLanesAvx2(lanes, n, bitDepth, counts, floats);
+    else if constexpr (std::is_same_v<K, Vector>)
+      lanesWhy = decodeLanesSse41(lanes, n, bitDepth, counts, floats);
     else
 #endif
       lanesWhy = decodeLanesPlain(lanes, n, bitDepth, counts, floats);
