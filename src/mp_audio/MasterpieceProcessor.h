@@ -1766,10 +1766,10 @@ public:
   // What this computer is given when the player has chosen nothing: 725
   // voices a processor thread, at least 1,536; 1,536 when releases stream.
   int defaultPolyphony() const;
-  // The largest pool: an 8-core desktop processor held 16,384 voices at
-  // three quarters of its block time, so the performance check stopped at
-  // the pool's size and not at the computer's.
-  static int maxPolyphonySetting() { return 32768; }
+  // The largest pool. At 16,384 the performance check stopped at the pool's
+  // size on six- and eight-core processors: an 8-core desktop held that many
+  // voices at three quarters of its block time.
+  static int maxPolyphonySetting() { return 65536; }
   int voicePool() const { return polyphony_ > 0 ? polyphony_ : defaultPolyphony(); }
   // What a pool of this many voices holds in memory with the streaming
   // choice as it stands; part of the memory limit, with the samples. Rings
