@@ -458,6 +458,16 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
                                   OdfDiagnostics& outDiag) {
   outModel = OrganModel{};
 
+  // A definition encrypted for another program starts with its own marker,
+  // not XML. Said plainly: a parse error at offset 53 reads as a broken file.
+  if (xml.rfind("\xff\xff\xff\xffHPWF", 0) == 0 || (isEncryptedFile(fileNameHint) && xml.find('<') != 0 &&
+                                                      xml.rfind("<?xml", 0) != 0 && xml.rfind("\xef\xbb\xbf", 0) != 0)) {
+    outDiag.errors.emplace_back(
+        "This organ definition is encrypted (.hbx). Encrypted definitions can only be opened by the "
+        "program they were encrypted for.");
+    return false;
+  }
+
   pugi::xml_document doc;
   const auto parseResult = doc.load_string(xml.c_str());
   if (!parseResult) {

@@ -1819,6 +1819,17 @@ public:
                "uppercase HBX must be detected");
       MP_CHECK(m.hasEncryptedSamples, "uppercase extension must set flag");
     }
+    // An encrypted definition, as a free evaluation set ships it: refused
+    // with a plain reason, not a parse error.
+    {
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      const std::string blob = std::string("\xff\xff\xff\xffHPWFr,\nG\xcc]", 13) + std::string(64, '\x5f');
+      MP_CHECK(!l.loadFromXmlString(blob, "Haverhill.Organ.Hauptwerk.hbx", o, m, d),
+               "an encrypted definition does not load");
+      MP_CHECK(!d.errors.empty() && d.errors.front().find("encrypted") != std::string::npos,
+               "the reason names the encryption: " + (d.errors.empty() ? std::string("none") : d.errors.front()));
+    }
   }
 };
 
