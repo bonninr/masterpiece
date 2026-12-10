@@ -5566,7 +5566,7 @@ void MasterpieceProcessor::clearRunningOrgan() {
 
 int MasterpieceProcessor::defaultMemoryLimitMB() {
   // 95% of the memory fitted: what else runs is in the free figure the load
-  // watches as it goes, and that watch, with a tenth of the memory kept free, is what
+  // watches as it goes, and that watch, with the reserve kept free, is what
   // stops a load short of the system's need. 80% kept 3.2 GB of 16 GB idle.
   int64_t mb = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 95 / 100;
   // Where the system ends a program at a ceiling of its own (iOS), the limit
