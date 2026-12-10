@@ -43,7 +43,8 @@ juce::String tickText(double v) {
 // The live levels' full and top, as the fader's range takes them.
 constexpr double kFullValue = LiveLevels::kFull, kTopValue = LiveLevels::kTop;
 
-const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5}, kBrightTick{0xffc4c8d0};
+const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5}, kBrightTick{0xffc4c8d0},
+    kFullVolumeTick{0xffffbe78};
 }  // namespace
 
 // ------------------------------------------------------------------ the look
@@ -59,7 +60,8 @@ int FaderLook::capLength(const juce::Slider& s) {
   // A mixer strip's fader has a desk's cap; every other fader a flat bar
   // (#1188).
   if (!s.getProperties().contains("longCap")) return kPlainCapLength;
-  if (s.isHorizontal()) return kCapLengthHorizontal;
+  // The top bar's volume: as wide a cap as a mixer strip's, to grip.
+  if (s.isHorizontal()) return s.getProperties().contains("brightTicks") ? kCapLength : kCapLengthHorizontal;
   return kCapLength;
 }
 
@@ -239,10 +241,11 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         // 0 dB reaches past the cap, so it shows with the cap on it.
         const float len = isUnity ? (bright ? 10.0f : 5.0f) : (bright ? 5.0f : 3.0f);
         const float thick = isUnity ? (bright ? 2.0f : 1.5f) : (bright ? 1.5f : 1.0f);
-        g.setColour((isUnity ? kUnityTick : bright ? kBrightTick : kTick).withMultipliedAlpha(alpha));
+        g.setColour((isUnity ? (bright ? kFullVolumeTick : kUnityTick) : bright ? kBrightTick : kTick)
+                        .withMultipliedAlpha(alpha));
         g.fillRect(px - thick / 2.0f, slot.getY() - len - 1.0f, thick, len);
         g.fillRect(px - thick / 2.0f, slot.getBottom() + 1.0f, thick, len);
-        // 100 %, 0 dB on the top bar's volume: one white line through the slot
+        // 100 %, 0 dB on the top bar's volume: one light orange line through the slot
         // as well, to find by eye at once.
         if (bright && isUnity) g.fillRect(px - thick / 2.0f, slot.getY() - 1.0f, thick, slot.getHeight() + 2.0f);
         if (!numbers) continue;
