@@ -874,6 +874,10 @@ public:
   // (#358). Its notes are the player's keys already routed, on channels of its
   // own, and a mapping made for any input would take them a second time.
   void setExclusiveDevice(int deviceId) { exclusiveDevice_ = deviceId; }
+  // A plugin hears only its host, whose messages name no device: a mapping
+  // learned on a named device in the program answers them too (#1600).
+  void setHostOnly(bool on) { hostOnly_ = on; }
+  bool hostOnly() const { return hostOnly_; }
   int exclusiveDevice() const { return exclusiveDevice_; }
 
   const std::vector<KeyboardBinding>& keyboardBindings() const {
@@ -893,6 +897,12 @@ private:
   MidiDeviceMap devices_;
   std::vector<KeyboardBinding> keyboardBindings_;
   int exclusiveDevice_ = 0;
+  bool hostOnly_ = false;
+  // Whether a binding's device stops a message from this device reaching it.
+  bool deviceMisses(int bindingDevice, int deviceId) const {
+    return bindingDevice != MidiDeviceMap::kAnyDevice && bindingDevice != deviceId &&
+           !(hostOnly_ && deviceId == MidiDeviceMap::kAnyDevice);
+  }
   // Last time each (binding, note) fired, for debouncing. Mutable because
   // matching is const from the caller's point of view — it asks a question —
   // but debouncing is inherently stateful.
@@ -900,6 +910,9 @@ private:
   // The same for a stop's or a piston's binding, by the source it matched.
   mutable std::unordered_map<MidiSource, double, MidiSourceHash> pressLastMs_;
   std::unordered_map<MidiSource, MidiBinding, MidiSourceHash> bySource_;
+  // Each binding that names a device, by its message with no device: what a
+  // host's message finds in a plugin.
+  std::unordered_map<MidiSource, MidiSource, MidiSourceHash> byAnyDevice_;
   // A controller learned for a second continuous control keeps the first: one
   // expression pedal commonly works two swell boxes (#90).
   std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> alsoDrives_;

@@ -9265,6 +9265,41 @@ public:
     MP_CHECK(map.actionFor(cc(11), 0).value == 127,
              "an inverted shoe reads open when the pedal is up");
 
+    // --- a plugin's host, which names no device (#1600) -----------------
+    {
+      mp::MidiMap m;
+      mp::MidiBinding pinned;
+      pinned.source = cc(20, 1);
+      pinned.source.deviceId = m.devices().idFor("Console Stops");
+      pinned.targetKind = mp::MidiTargetKind::ContinuousControl;
+      pinned.targetId = 5;
+      m.bind(pinned);
+      auto kb = mp::MidiMap::KeyboardBinding{};
+      kb.keyboardId = 2;
+      kb.channel = 2;
+      kb.lowKey = 0;
+      kb.highKey = 127;
+      kb.deviceId = pinned.source.deviceId;
+      m.addKeyboardBinding(kb);
+      std::vector<mp::MidiMap::KeyHit> hits;
+      MP_CHECK(!m.actionFor(cc(20, 1), 64).valid() && m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 0,
+               "in the program, a message with no device leaves a console's mappings alone");
+      m.setHostOnly(true);
+      const auto hosted = m.actionFor(cc(20, 1), 64);
+      MP_CHECK(hosted.kind == mp::MidiTargetKind::ContinuousControl && hosted.targetId == 5,
+               "in a plugin, the host's message moves what the console's controller was learned for");
+      hits.clear();
+      MP_CHECK(m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 1,
+               "and the host's notes play the manual the console was assigned");
+      MP_CHECK(!m.actionFor(cc(20, 3), 64).valid(), "another channel still moves nothing");
+      mp::MidiBinding loose;
+      loose.source = cc(20, 1);
+      loose.targetKind = mp::MidiTargetKind::ContinuousControl;
+      loose.targetId = 6;
+      m.bind(loose);
+      MP_CHECK(m.actionFor(cc(20, 1), 64).targetId == 6, "a mapping with no device comes first");
+    }
+
     // --- a latching drawstop -------------------------------------------
     mp::MidiBinding stop;
     stop.source = note(36, 3);

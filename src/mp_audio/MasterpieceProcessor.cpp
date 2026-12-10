@@ -580,6 +580,9 @@ void MasterpieceProcessor::audioWorkgroupContextChanged(const juce::AudioWorkgro
 void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
+  // A plugin hears only its host: the mappings learned on a console in the
+  // program answer the host's messages, which name no device (#1600).
+  midiMap_.setHostOnly(wrapperType != wrapperType_Undefined && wrapperType != wrapperType_Standalone);
   nativeRate_ = featureOn("native-rate", nativeRate_);
   decideNativeRate();
   pairScratch_.setSize(2, maxBlock_, false, true, false);
