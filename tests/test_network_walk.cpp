@@ -100,6 +100,7 @@ public:
   Walk(const std::string& definition, bool audio) : definition_(definition), audio_(audio) {
     maxLines_ = envInt("MP_WALK_MAXLINES", 100);
     settleMax_ = envInt("MP_WALK_SETTLE", 50);
+    timedMax_ = envInt("MP_WALK_TIMED_SETTLE", 2000);
     keyStep_ = std::max(1, envInt("MP_WALK_KEYSTEP", 3));
   }
 
@@ -281,17 +282,29 @@ public:
     return out.empty() ? "no difference" : out;
   }
 
-  // Blocks until the switches and stops stop changing; an oscillation names
-  // the ids still moving.
+  // Blocks until the switches and stops stop changing and every timed control
+  // has come to rest: Sherborne's stops engage once a delay control, ramping
+  // for some hundred blocks, passes its stage. An oscillation names the ids
+  // still moving.
+  std::vector<double> timedValues() const {
+    std::vector<double> v;
+    v.reserve(timedCt_.size());
+    for (Id id : timedCt_) v.push_back(static_cast<double>(proc.continuousControlValue(id)));
+    return v;
+  }
   int settle(const std::string& what) {
     check();
     Snap prev = snapshot(), lastChange = prev, beforeChange = prev;
+    auto prevTimed = timedValues();
     int streak = 0;
-    for (int i = 0; i < settleMax_; ++i) {
+    for (int i = 0; i < settleMax_ + timedMax_; ++i) {
       block();
       Snap cur = snapshot();
+      auto curTimed = timedValues();
+      const bool timedStill = curTimed == prevTimed;
+      prevTimed = std::move(curTimed);
       if (cur.sameLogic(prev)) {
-        if (++streak >= 2) {
+        if (++streak >= 2 && (timedStill || streak >= timedMax_)) {
           checkLocked();
           return i + 1;
         }
@@ -302,9 +315,9 @@ public:
       }
       prev = std::move(cur);
     }
-    anomaly("oscillation", what + ": not settled in " + std::to_string(settleMax_) + " blocks, still changing: " +
+    anomaly("oscillation", what + ": not settled in " + std::to_string(settleMax_ + timedMax_) + " blocks, still changing: " +
                                diff(beforeChange, lastChange));
-    return settleMax_;
+    return settleMax_ + timedMax_;
   }
   // Controls with inertia (a shutter takes about 2 s) drift for longer.
   void settleControls() {
@@ -527,6 +540,9 @@ private:
       (void)cc;
       ctIds_.push_back(id);
     }
+    for (const auto& l : m().controlLinkages)
+      if (l.timed() && std::find(timedCt_.begin(), timedCt_.end(), l.destControlId) == timedCt_.end())
+        timedCt_.push_back(l.destControlId);
     for (const auto& [wid, wc] : m().wind) {
       (void)wid;
       if (wc.pressureOutputControlId != 0) windDriven_.insert(wc.pressureOutputControlId);
@@ -580,7 +596,9 @@ private:
   std::string definition_;
   bool audio_ = false;
   std::string organ_;
-  int maxLines_ = 100, settleMax_ = 50, keyStep_ = 3;
+  int maxLines_ = 100, settleMax_ = 50, timedMax_ = 2000, keyStep_ = 3;
+  // Controls a timed linkage drives: a stop action's delay, a shutter's inertia.
+  std::vector<Id> timedCt_;
   std::set<Id> windDriven_;
   std::vector<Id> swIds_, stIds_, ctIds_, lockedStops_, protectedSw_, blowers_, kbs_;
   std::set<Id> keyPalletSw_, couplerSwitches_, lockedReported_, reportedProtected_;
