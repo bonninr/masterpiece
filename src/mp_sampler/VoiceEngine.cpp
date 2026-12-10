@@ -354,12 +354,13 @@ void VoiceEngine::makeTiltScratch(size_t threads) {
     }
 }
 
-void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames) {
+void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames, int buses) {
   const bool on = chestTilt_ && windBrightness_ > 0.0f && windMods_ != nullptr && stride > 0 &&
                   numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
   tiltMode_ = on ? mode : TiltMode::Off;
   tiltStride_ = stride;
   tiltFrames_ = numFrames;
+  tiltBuses_ = buses;
 }
 
 int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
@@ -367,12 +368,12 @@ int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
       tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_ || v.busIndex < 0 ||
       v.busIndex >= tiltStride_)
     return -1;
-  int g = v.busIndex;
-  if (tiltMode_ != TiltMode::Flat) {
-    if (v.mixBus < 0) return -1;
-    g += v.mixBus * tiltStride_;
-  }
-  if (g >= kTiltGroups) return -1;
+  // Each mix pair's buses are groups of their own in every mode, so a pair's
+  // filter memory is never another pair's, even when render() or a flat
+  // renderBuses() takes the pairs one after the other in the same block.
+  if (v.mixBus < 0) return -1;
+  const int g = v.busIndex + v.mixBus * tiltStride_;
+  if (g >= kTiltGroups || (tiltMode_ == TiltMode::Paired && g >= tiltBuses_)) return -1;
   TiltScratch& ts = *tiltScratch_[static_cast<size_t>(thread)];
   if (ts.touched[static_cast<size_t>(g)] == 0) {
     ts.touched[static_cast<size_t>(g)] = 1;
@@ -411,8 +412,10 @@ void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int 
     if (first < 0) continue;
     float* const* dest = out;
     if (tiltMode_ != TiltMode::Single) {
-      if (busOut == nullptr || g >= numBuses) continue;
-      dest = busOut[g];
+      // Flat: one pair's buses, each pair's group into its bus.
+      const int bus = tiltMode_ == TiltMode::Flat ? g % tiltStride_ : g;
+      if (busOut == nullptr || bus >= numBuses) continue;
+      dest = busOut[bus];
     }
     if (dest == nullptr) continue;
     // A group silent for a block starts again from a silent filter: its
@@ -3514,7 +3517,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
-  beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames);
+  beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames, kTiltGroups);
   struct TiltFlush {
     VoiceEngine* e;
     float* const* out;
@@ -3820,7 +3823,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   }
 
   beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
-            numFrames);
+            numFrames, numBuses);
   struct TiltFlush {
     VoiceEngine* e;
     float* const* const* busOut;

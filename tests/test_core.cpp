@@ -3014,7 +3014,10 @@ class ChestTiltTest final : public mp::test::Test {
 public:
   ChestTiltTest() : Test("functional.voice.chest-tilt", Category::Functional) {}
 
-  static std::vector<float> play(bool chest, int threads, float brightness, float depth = 0.04f, float rate = 0.05f) {
+  // `pairs`: the voices on two mix pairs, each pair's buses rendered on its
+  // own, one pair after the other in every block.
+  static std::vector<float> play(bool chest, int threads, float brightness, float depth = 0.04f, float rate = 0.05f,
+                                 bool pairs = false) {
     constexpr int kBlocks = 200, kFrames = 256, kVoices = 24;
     voicetest::Fixture fx;
     // A fundamental and a high harmonic, so the tilt has something to move.
@@ -3038,6 +3041,7 @@ public:
       st.gain = 0.05f;
       st.windIndex = i % 2;
       st.busIndex = (i / 2) % 2;
+      st.mixBus = pairs ? (i / 4) % 2 : 0;
       st.windAmpDepth = 0.5f + 0.25f * static_cast<float>(i % 5);
       eng.startVoice(st, static_cast<uint64_t>(i + 1));
     }
@@ -3058,9 +3062,17 @@ public:
       for (auto& bus : plane)
         for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
       eng.beginBlock(kFrames);
-      eng.renderBuses(buses, 2, 2, kFrames);
-      for (auto& bus : plane)
-        for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+      for (int p = 0; p < (pairs ? 2 : 1); ++p) {
+        if (pairs)
+          for (auto& bus : plane)
+            for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+        if (pairs)
+          eng.renderBuses(buses, 2, 2, kFrames, p);
+        else
+          eng.renderBuses(buses, 2, 2, kFrames);
+        for (auto& bus : plane)
+          for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+      }
     }
     return out;
   }
@@ -3088,6 +3100,16 @@ public:
                   threads, moved, gap);
       MP_CHECK(moved > -40.0, "the tilt is audible in this setup");
       MP_CHECK(gap < -70.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+    }
+    // Two mix pairs rendered one after the other: each pair keeps its own
+    // filter memory.
+    for (const int threads : {1, 4}) {
+      const auto perVoice = play(false, threads, on, 0.04f, 0.05f, true);
+      const auto perChest = play(true, threads, on, 0.04f, 0.05f, true);
+      const double gap = db(perChest, perVoice);
+      std::printf("        two pairs, %d thread(s): one filter per chest and bus differs %.1f dB below it\n", threads, gap);
+      MP_CHECK(perVoice.size() == perChest.size() && gap < -70.0,
+               "two pairs one after the other match one filter per voice: " + std::to_string(gap) + " dB");
     }
     const auto strongChest = play(true, 1, on, 0.2f, 0.25f);
     const auto strongVoice = play(false, 1, on, 0.2f, 0.25f);

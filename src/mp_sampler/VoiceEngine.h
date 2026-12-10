@@ -1573,9 +1573,11 @@ private:
   TiltMode tiltMode_ = TiltMode::Off;
   int tiltStride_ = 0;
   int tiltFrames_ = 0;
+  int tiltBuses_ = 0;
   void makeTiltScratch(size_t threads);
   // Armed by render() and renderBuses() before any voice renders.
-  void beginTilt(TiltMode mode, int stride, int numFrames);
+  // `buses` is how many destinations renderBuses() has, for Paired.
+  void beginTilt(TiltMode mode, int stride, int numFrames, int buses);
   // The group a voice's tilt sums into, or -1 when it filters for itself.
   int tiltGroupFor(const Voice& v, int thread, int framesNeeded);
   float* tiltPlane(int thread, int group, int stream, int channel) {
@@ -1583,7 +1585,8 @@ private:
            static_cast<size_t>(((group * 2 + stream) * 2 + channel)) * static_cast<size_t>(maxFrames_);
   }
   // Filters every group the threads summed into and adds it to its bus: `out`
-  // for render(), busOut[group] or busOut[group % stride] for renderBuses().
+  // for render(), busOut[group] (Paired) or busOut[group % stride] (Flat) for
+  // renderBuses().
   void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
   void armShelf(Voice& v, size_t index);
