@@ -224,6 +224,11 @@ public:
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
     r.proc.setPolyphonyLimit(mpEnvInt("MP_X_MAXPOLY", 16384));
+    // The load puts the organ's settings back: the realism step again.
+    if (std::getenv("MP_POLY_REALISM") != nullptr) {
+      r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
+      std::printf("    realism step %d, wind depth %.2f\n", r.proc.windRealism(), r.proc.windDepth());
+    }
     if (std::getenv("MP_POLY_NOWIND") != nullptr) r.proc.setWindDepth(0.0);
     if (const char* pf = std::getenv("MP_POLY_PREFETCH")) r.proc.setPrefetchVoices(std::atoi(pf));
     if (std::getenv("MP_POLY_EVERY")) r.proc.setEveryProcessor(mpEnvInt("MP_POLY_EVERY", 1) != 0);
