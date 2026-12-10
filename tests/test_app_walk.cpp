@@ -29,6 +29,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <string>
@@ -182,6 +183,7 @@ public:
       end();
 
       loadOrgan();
+      walkOrgan();
       walkTabs();
       walkMenus();
 
@@ -294,10 +296,11 @@ private:
     end();
   }
 
-  // The phrase: a chord held 1.5 s on the first channel, released, 1.5 s of tail.
-  Sound play() {
+  // The phrase: a chord held `holdS` on the first `channels` MIDI channels
+  // (every keyboard on its default channel), released, `tailS` of tail.
+  Sound play(double holdS = 1.5, double tailS = 1.5, int channels = 1) {
     Sound s;
-    const int hold = static_cast<int>(1.5 * kRate / kBlock), tail = static_cast<int>(1.5 * kRate / kBlock);
+    const int hold = static_cast<int>(holdS * kRate / kBlock), tail = static_cast<int>(tailS * kRate / kBlock);
     s.audio.setSize(2, (hold + tail) * kBlock);
     s.audio.clear();
     juce::AudioBuffer<float> buf(2, kBlock);
@@ -305,10 +308,12 @@ private:
     const double blockSeconds = kBlock / kRate;
     for (int b = 0; b < hold + tail; ++b) {
       juce::MidiBuffer midi;
-      if (b == 0)
-        for (int n : chord) midi.addEvent(juce::MidiMessage::noteOn(1, n, 0.8f), 0);
-      if (b == hold)
-        for (int n : chord) midi.addEvent(juce::MidiMessage::noteOff(1, n), 0);
+      for (int ch = 1; ch <= channels; ++ch) {
+        if (b == 0)
+          for (int n : chord) midi.addEvent(juce::MidiMessage::noteOn(ch, n, 0.8f), 0);
+        if (b == hold)
+          for (int n : chord) midi.addEvent(juce::MidiMessage::noteOff(ch, n), 0);
+      }
       buf.clear();
       const auto t0 = std::chrono::steady_clock::now();
       proc_->processBlock(buf, midi);
@@ -395,6 +400,145 @@ private:
     os.release();
     w->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples());
     step().wavs.add(name);
+  }
+
+
+  // ---- the organ itself -----------------------------------------------------
+  void idle(int blocks) {
+    juce::AudioBuffer<float> buf(2, kBlock);
+    for (int i = 0; i < blocks; ++i) {
+      juce::MidiBuffer none;
+      buf.clear();
+      proc_->processBlock(buf, none);
+    }
+  }
+
+  // How much the held part of a phrase swells and fades: the spread of its
+  // 10 ms levels over their mean, the first and last quarter left out.
+  static double wobble(const Sound& s, double holdS) {
+    const int win = static_cast<int>(0.01 * kRate);
+    const int from = static_cast<int>(holdS * 0.25 * kRate), to = static_cast<int>(holdS * 0.9 * kRate);
+    std::vector<double> levels;
+    for (int i = from; i + win <= to && i + win <= s.audio.getNumSamples(); i += win) {
+      double e = 0.0;
+      for (int c = 0; c < s.audio.getNumChannels(); ++c)
+        for (int k = i; k < i + win; ++k) e += double(s.audio.getSample(c, k)) * s.audio.getSample(c, k);
+      levels.push_back(std::sqrt(e / win));
+    }
+    if (levels.size() < 4) return 0.0;
+    double mean = 0.0, var = 0.0;
+    for (double l : levels) mean += l;
+    mean /= double(levels.size());
+    for (double l : levels) var += (l - mean) * (l - mean);
+    return mean > 0.0 ? std::sqrt(var / double(levels.size())) / mean : 0.0;
+  }
+
+  std::vector<mp::Id> drawnNow() const {
+    std::vector<mp::Id> out;
+    for (const auto& s : proc_->stopList())
+      if (proc_->stopEngaged(s.stopId)) out.push_back(s.stopId);
+    return out;
+  }
+
+  void drawOnly(const std::vector<mp::Id>& ids) {
+    for (const auto& s : proc_->stopList()) {
+      const bool want = std::find(ids.begin(), ids.end(), s.stopId) != ids.end();
+      if (proc_->stopEngaged(s.stopId) != want) proc_->setStopEngaged(s.stopId, want);
+    }
+    idle(20);
+  }
+
+  void walkOrgan() {
+    const auto registration = drawnNow();
+    const auto& model = proc_->organModel();
+    std::vector<mp::Id> sounding;
+    for (const auto& s : proc_->stopList())
+      if (s.playable && !s.control) sounding.push_back(s.stopId);
+
+    // Every stop alone: it sounds, and it stays drawn.
+    const int maxStops = envInt("MP_APPWALK_MAX_STOPS", 200);
+    int n = 0, silent = 0;
+    for (const auto& s : proc_->stopList()) {
+      if (!s.playable || s.control || n++ >= maxStops || !budgetLeft()) continue;
+      begin("Organ > stop alone > " + juce::String(s.name));
+      drawOnly({s.stopId});
+      auto sound = play(0.6, 0.4, 6);
+      checkSound(sound, false);
+      step().sound = sound;
+      step().sounded = true;
+      if (!proc_->stopEngaged(s.stopId)) anomaly("stop-jump-back", juce::String(s.name) + " is off after playing");
+      if (sound.rmsDb < -70.0) {
+        anomaly("stop-silent", juce::String(s.name) + " at " + juce::String(sound.rmsDb, 1) + " dB");
+        writeWav(sound.audio, "silent " + juce::String(s.name));
+        ++silent;
+      }
+      end();
+    }
+
+    // Each tremulant on the full organ: the held chord must swell and fade
+    // more with it than without it.
+    for (const auto& [id, t] : model.tremulants) {
+      if (t.controllingSwitchId == 0 || !budgetLeft()) continue;
+      begin("Organ > tremulant > " + juce::String(t.name));
+      drawOnly(sounding);
+      const mp::Id sw = proc_->playerSwitchFor(t.controllingSwitchId);
+      const bool was = proc_->switchEngaged(sw);
+      proc_->setSwitchEngaged(sw, false);
+      idle(40);
+      const auto off = play(2.0, 0.3, 6);
+      proc_->setSwitchEngaged(sw, true);
+      idle(40);
+      const auto on = play(2.0, 0.3, 6);
+      proc_->setSwitchEngaged(sw, was);
+      idle(20);
+      const double w0 = wobble(off, 2.0), w1 = wobble(on, 2.0);
+      note("level wobble " + juce::String(w0, 3) + " off, " + juce::String(w1, 3) + " on");
+      writeWav(on.audio, "tremulant " + juce::String(t.name));
+      if (on.rmsDb > -70.0 && w1 < w0 * 1.2 + 0.005)
+        anomaly("tremulant-inaudible", juce::String(t.name) + ": wobble " + juce::String(w0, 3) + " -> " + juce::String(w1, 3));
+      step().sound = on;
+      step().sounded = true;
+      end();
+    }
+
+    // Each swell box on the full organ: open louder than closed.
+    for (const auto& [id, e] : model.enclosures) {
+      if (e.continuousControlId == 0 || !budgetLeft()) continue;
+      begin("Organ > swell box > " + juce::String(e.name));
+      drawOnly(sounding);
+      const mp::Id control = proc_->playerControlFor(e.continuousControlId);
+      proc_->setContinuousControl(control, 0);
+      idle(80);
+      const auto closed = play(1.0, 0.3, 6);
+      proc_->setContinuousControl(control, 127);
+      idle(80);
+      const auto open = play(1.0, 0.3, 6);
+      note("closed " + juce::String(closed.rmsDb, 1) + " dB, open " + juce::String(open.rmsDb, 1) + " dB");
+      if (std::abs(open.rmsDb - closed.rmsDb) < 1.0)
+        anomaly("swell-no-effect", juce::String(e.name) + ": " + juce::String(closed.rmsDb, 1) + " dB closed, " +
+                                       juce::String(open.rmsDb, 1) + " dB open");
+      step().sound = open;
+      step().sounded = true;
+      end();
+    }
+
+    // General cancel: nothing of the registration stays drawn.
+    if (budgetLeft()) {
+      begin("Organ > general cancel");
+      drawOnly(sounding);
+      proc_->pressGeneralCancel();
+      idle(200);
+      pump(100);
+      int left = 0;
+      for (mp::Id id : sounding)
+        if (proc_->stopEngaged(id)) ++left;
+      if (left > 0) anomaly("cancel-left", juce::String(left) + " of " + juce::String((int)sounding.size()) + " stops still drawn");
+      picture(*editor_, "after cancel");
+      end();
+    }
+
+    drawOnly(registration);
+    std::printf("  organ: %d silent stops\n", silent);
   }
 
   // ---- pictures and their checks -----------------------------------------
