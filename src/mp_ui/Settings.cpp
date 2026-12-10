@@ -1541,8 +1541,8 @@ void EnginePanel::resized() {
     r.removeFromTop(2);
   };
   boxWithChoices(stream_, streamHead_);
-  boxWithChoices(compress_, compressLevel_);
   line(mono_, kIndent);
+  boxWithChoices(compress_, compressLevel_);
   if (profile_.isVisible()) r.removeFromTop(kGap);
   pair(rateLabel_, rate_, 260);
   pair(sparseLabel_, sparse_, 300);
