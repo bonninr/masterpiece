@@ -287,10 +287,10 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
   // The body, lit from above: a lighter top face falling to a dark lower edge.
   // The top bar's volume: a light grey cap, to stand out on the dark bar.
   const bool light = props.contains("brightTicks");
-  juce::ColourGradient body(juce::Colour(light ? 0xffc4c8cf : 0xff6c6f76), cap.getX(), cap.getY(),
-                            juce::Colour(light ? 0xff5c6067 : 0xff232428), cap.getX(), cap.getBottom(), false);
-  body.addColour(0.12, juce::Colour(light ? 0xffa9adb4 : 0xff4d5056));
-  body.addColour(0.5, juce::Colour(light ? 0xff8b8f96 : 0xff35373c));
+  juce::ColourGradient body(juce::Colour(light ? 0xff94989f : 0xff6c6f76), cap.getX(), cap.getY(),
+                            juce::Colour(light ? 0xff3b3e43 : 0xff232428), cap.getX(), cap.getBottom(), false);
+  body.addColour(0.12, juce::Colour(light ? 0xff7c8087 : 0xff4d5056));
+  body.addColour(0.5, juce::Colour(light ? 0xff63676d : 0xff35373c));
   body.multiplyOpacity(alpha);
   g.setGradientFill(body);
   g.fillRoundedRectangle(cap, 2.0f);
