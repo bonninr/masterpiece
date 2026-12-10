@@ -255,6 +255,25 @@ MP_AVX2 bool runAvx2Unity(const T* data, int64_t k, float env, const float* envs
   return true;
 }
 
+// Experiment (MP_X_CARRY): the taps of a group of consecutive frames from
+// two loads of eight frames, the second kept for the next group, where four
+// loads were. The same values in the same registers: the same sums.
+inline bool xCarry() {
+  static const bool on = [] {
+    const char* e = std::getenv("MP_X_CARRY");
+    return e != nullptr && *e != 0 && *e != '0';
+  }();
+  return on;
+}
+// `a` holds frames n..n+7 and `b` frames n+8..n+15: those from n+1, n+2, n+3.
+MP_AVX2 inline void shift3(__m256 a, __m256 b, __m256& s1, __m256& s2, __m256& s3) {
+  const __m256i x = _mm256_castps_si256(a);
+  const __m256i t = _mm256_permute2x128_si256(x, _mm256_castps_si256(b), 0x21);
+  s1 = _mm256_castsi256_ps(_mm256_alignr_epi8(t, x, 4));
+  s2 = _mm256_castsi256_ps(_mm256_alignr_epi8(t, x, 8));
+  s3 = _mm256_castsi256_ps(_mm256_alignr_epi8(t, x, 12));
+}
+
 // A run whose positions are exact (exactRun): the eight of a group at once.
 // A group of consecutive frames, nearly every group of a voice near its
 // recorded pitch, reads its taps as four runs of eight frames.
@@ -270,6 +289,10 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
   const __m256d lanesLo = _mm256_mul_pd(_mm256_setr_pd(0.0, 1.0, 2.0, 3.0), r4);
   const __m256d lanesHi = _mm256_mul_pd(_mm256_setr_pd(4.0, 5.0, 6.0, 7.0), r4);
   constexpr bool whole = kHasFrames8<T>;
+  constexpr bool carries = std::is_same_v<T, Pcm24> && Channels == 2;
+  const bool carry = carries && xCarry();
+  __m256 cl = _mm256_setzero_ps(), cr = cl;
+  int64_t carried = INT64_MIN;  // the first of the eight frames in cl and cr
   double p = cursor;
   int j = 0;
   for (; j + 8 <= frames; j += 8) {
@@ -282,7 +305,23 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
     const bool slide = _mm_extract_epi32(khi, 3) == static_cast<int>(k0) + 7;
     const __m256 level = envs != nullptr ? _mm256_loadu_ps(envs + j) : envv;
     __m256 y[2];
-    if (slide && whole) {
+    if (slide && whole && carry && j + 16 <= frames) {
+      // Another group follows, so the frames through k0 + 14 are held.
+      const T* d = data + (k0 - origin) * Channels;
+      __m256 lm, rm, l0, r0, l1, r1, l2, r2;
+      if (carried == k0 - 1) {
+        lm = cl;
+        rm = cr;
+      } else {
+        frames8(d - Channels, Channels, lm, rm);
+      }
+      frames8(d + 7 * Channels, Channels, cl, cr);
+      carried = k0 + 7;
+      shift3(lm, cl, l0, l1, l2);
+      shift3(rm, cr, r0, r1, r2);
+      y[0] = _mm256_mul_ps(hermite8(lm, l0, l1, l2, t), level);
+      y[1] = _mm256_mul_ps(hermite8(rm, r0, r1, r2, t), level);
+    } else if (slide && whole) {
       const T* d = data + (k0 - origin) * Channels;
       __m256 lm, rm, l0, r0, l1, r1, l2, r2;
       frames8(d - Channels, Channels, lm, rm);
