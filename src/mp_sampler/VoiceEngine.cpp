@@ -3307,6 +3307,14 @@ void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
   for (size_t i = 0; i < heldSlots_.size();) {
+    // What this pass reads of a voice lies in its first line and in its cold
+    // lines (the air it draws): fetched ahead, voice after voice.
+    if (i + 8 < heldSlots_.size()) {
+      const char* q = reinterpret_cast<const char*>(&voices_[static_cast<size_t>(heldSlots_[i + 8])]);
+      fetchLine(q);
+      fetchLine(q + offsetof(Voice, windFlow));
+      fetchLine(q + offsetof(Voice, flowWalk));
+    }
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
     Voice& v = voices_[slot];
     if (!v.active() || v.phase == VoicePhase::Release) {
@@ -4069,10 +4077,13 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   if (tuning_.dynamic && chunkSlots_ > 0) {
     size_t total = 0;
     chunks_.clear();
-    const auto chunk = static_cast<size_t>(tuning_.chunk);
+    for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+    // About eight chunks a thread: enough for the threads to finish
+    // together, and a tenth of the chunk buffers the audio thread sums
+    // afterwards when thousands of voices sound.
+    const auto chunk = std::max(static_cast<size_t>(tuning_.chunk), total / (8 * (workers_.size() + 1)));
     for (int b = 0; b < numBuses; ++b) {
       const size_t count = busLists_[static_cast<size_t>(b)].size();
-      total += count;
       for (size_t from = 0; from < count; from += chunk)
         chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
                            static_cast<uint32_t>(std::min(count, from + chunk))});
