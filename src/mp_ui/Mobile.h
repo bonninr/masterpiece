@@ -286,6 +286,18 @@ juce::File holdPickedAccess(const juce::URL& picked);
 void restoreHeldAccess();
 // The paths of what is remembered as lent, for the checks in the Log tab.
 juce::StringArray heldDocuments();
+// One line per remembered document for those checks: its path and how its
+// loan went at this start (bookmark resolved, renewed, access started).
+juce::StringArray heldDocumentReport();
+// Where a remembered path is now. The system may give a lent document another
+// path at a later start: the app's own folder after it is installed again, a
+// file the player moved. The path itself when nothing moved.
+juce::File heldLocation(const juce::File& remembered);
 #endif
+
+// `path` after the file or folder it lies in moved: each move is the old path
+// and the new one. The path itself when no move holds it.
+juce::String movedPath(const juce::String& path,
+                       const std::vector<std::pair<juce::String, juce::String>>& moves);
 
 }  // namespace mp::ui

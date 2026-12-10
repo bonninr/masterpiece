@@ -491,6 +491,10 @@ public:
     proc_->forgetCrash();
     if (odf == juce::File() && proc_->reopenLastOrgan()) {
       odf = proc_->lastOrgan();
+     #if JUCE_IOS
+      // A lent package may come back under another path at this start.
+      odf = mp::ui::heldLocation(odf);
+     #endif
       // Reopened after an unclean end too. That is usually a power cut or a
       // killed process, and a console with no screen has nobody to open the
       // organ by hand. The program is started once per login, so an organ
