@@ -7,9 +7,11 @@
 
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/TuningPanel.h"
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -167,6 +169,37 @@ public:
   }
 };
 static PipeFlowTest g_pipeFlow;
+
+// The tuning window with the organ's pipe flow at 300%, as a picture in
+// MP_SHOTS (a folder) when it is set.
+struct PipeFlowShotProbe final : mp::test::Test {
+  PipeFlowShotProbe() : Test("probe.shots.pipe-flow", Category::Functional) {}
+  void run() override {
+    const char* dir = std::getenv("MP_SHOTS");
+    if (dir == nullptr) return;
+    const juce::File out(juce::String::fromUTF8(dir));
+    out.createDirectory();
+    juce::MessageManager::getInstance();
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-pipe-flow-shot");
+    const juce::File odf = writeOrgan(root);
+    {
+      Rig rig(odf);
+      MP_CHECK(rig.loaded, "the organ loads");
+      rig.proc->setPipeFlow(3.0f);
+      mp::ui::TuningPanel tuning(*rig.proc);
+      const juce::Image img = tuning.createComponentSnapshot(tuning.getLocalBounds(), true, 2.0f);
+      juce::FileOutputStream s(out.getChildFile("tuning-pipe-flow.png"));
+      s.setPosition(0);
+      s.truncate();
+      juce::PNGImageFormat().writeImageToStream(img, s);
+      rig.proc->setPipeFlow(1.0f);
+      rig.proc->settingsFileFor(odf).deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static PipeFlowShotProbe g_pipeFlowShot;
 
 }  // namespace
 
