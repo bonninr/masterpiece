@@ -578,7 +578,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   if (asked > 0.0) {
     bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
-    if (bakeTo <= 0.0 && bake->rate > 0.0) bakeTo = bake->rate;
+    if (bakeTo <= 0.0 && bake->rate > 0.0)
+      bakeTo = bake->keepHalfRate && std::abs(bake->rate - 2.0 * out.sampleRate) <= 2.0 ? out.sampleRate
+                                                                                           : bake->rate;
     const bool bakeRateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
     if (bakePitch != 1.0 || bakeRateMoves) {
       const double step = bakePitch * (bakeRateMoves ? out.sampleRate / bakeTo : 1.0);
@@ -2495,7 +2497,7 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // Retuned samples are what they were retuned for, and nothing else: the
   // tuning, the pitch and the device's rate, as the stamp names them. A
   // library that retunes nothing keeps the fingerprint it had.
-  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + ":" + bakeStamp_;
+  if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (bakeHalfRate_ ? "h" : "") + ":" + bakeStamp_;
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
@@ -3093,6 +3095,20 @@ SampleProvider SampleLibrary::provider() const {
 size_t SampleLibrary::residentCount() const {
   const Store* store = live_.load(std::memory_order_acquire);
   return store == nullptr ? 0 : store->size();
+}
+
+bool SampleLibrary::uniformRate(double& hz) const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr || store->empty()) return false;
+  double rate = 0.0;
+  for (const auto& [id, buf] : *store) {
+    (void)id;
+    if (buf == nullptr) continue;
+    if (rate <= 0.0) rate = buf->sampleRate;
+    else if (std::abs(buf->sampleRate - rate) > 0.5) return false;
+  }
+  hz = rate;
+  return rate > 0.0;
 }
 
 int64_t SampleLibrary::residentBytes() const {
