@@ -4007,17 +4007,15 @@ void MasterpieceEditor::timerCallback() {
   const bool capturing = proc_.captureMode();
   // As levels of generals (#1246): the level and the general of it.
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
-  const int perLevel = proc_.levelStep();
-  if (levels && seq.lastDivisional() > 0)
-    stepFrame_.setText(TRANS("Level %1, divisional %2")
-                           .replace("%1", juce::String(seq.memoryLevel()))
-                           .replace("%2", juce::String(seq.lastDivisional())),
-                       juce::dontSendNotification);
-  else if (levels && seq.frame() >= 1)
-    stepFrame_.setText(TRANS("Level %1, general %2")
-                           .replace("%1", juce::String((seq.frame() - 1) / perLevel + 1))
-                           .replace("%2", juce::String((seq.frame() - 1) % perLevel + 1)),
-                       juce::dontSendNotification);
+  // The level and the general short and large, to read from the bench:
+  // "L3 G2", a divisional "L3 D4".
+  const bool place = levels && !proc_.combinationParts().first.empty();
+  if (stepFrame_.large != place) {
+    stepFrame_.large = place;
+    stepFrame_.repaint();
+  }
+  if (place)
+    stepFrame_.setText(juce::String(proc_.combinationText()), juce::dontSendNotification);
   else
     // No frame chosen yet: a dash, never frame 0's shown number (-01).
     stepFrame_.setText(last == 0 && seq.frame() == 0
@@ -4043,9 +4041,7 @@ void MasterpieceEditor::timerCallback() {
     if (big) {
       const juce::String whole = stepFrame_.getText();
       if (stepFrame_.getTooltip() != whole) stepFrame_.setTooltip(whole);
-      stepFrame_.setText(levels && seq.frame() >= 1
-                             ? juce::String((seq.frame() - 1) / perLevel + 1) + "." +
-                                   juce::String((seq.frame() - 1) % perLevel + 1)
+      stepFrame_.setText(place ? juce::String(proc_.combinationText())
                              : seq.frame() == 0
                                    ? juce::String("-")
                                    : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),

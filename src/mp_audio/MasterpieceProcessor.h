@@ -4382,6 +4382,9 @@ private:
   // The stepper's place for a display: "Level 3, gen. 2" in levels of
   // generals, "Frame 012" in the sequencer, "-" before any.
   std::string combinationText() const;
+  // The level and the general ("L3", "G2"; a divisional "D4") while the
+  // stepper works in levels; both empty otherwise.
+  std::pair<std::string, std::string> combinationParts() const;
   // A console display's text (#1012): the organ, the temperament, the
   // pitch, the transposer, the sequencer's frame (in levels, the level and
   // the general), the metronome.

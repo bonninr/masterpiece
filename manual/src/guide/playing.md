@@ -297,7 +297,9 @@ chooses **Levels from 1** or **Levels from 0**; the
 - **<** and **>** step through the generals (**The general before**, **The next
   general**); the level buttons move a level (**The level before**, **The next
   level**); the numbered buttons pick a general of the level.
-- The readouts read **Level 2, general 3**.
+- The readouts read **L2 G3**, large; a divisional pressed last reads **L2 D3**.
+  A two-line console display shows **L2** on its first line and **G3** on its
+  second.
 - Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
   `settings.mpglobal`.
 

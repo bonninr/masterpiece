@@ -1,5 +1,7 @@
 // A display sent from a sequencer button shows the frame number (#1369): the
-// console's display follows the sequencer as it steps.
+// console's display follows the sequencer as it steps. In levels of generals
+// it shows "L2 G4", and a two-line display the level and the general on a
+// line each.
 
 #include "MpTest.h"
 
@@ -63,7 +65,21 @@ public:
     proc.stepperGoto(12);
     for (int i = 0; i < 4; ++i) block();
     // In levels of generals the display shows the level and the general.
-    MP_CHECK(shows("012") || shows("Level 2, gen. 2"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
+    MP_CHECK(shows("012") || shows("L2 G2"), "and follows the sequencer: " + (texts.empty() ? std::string("nothing") : texts.back()));
+    // Levels of generals on a two-line display (32 characters, 16 to a line).
+    const bool wasLevels = proc.stepperLevels();
+    proc.setStepperLevels(true);
+    send.display = mp::MidiDisplay::Lcd;
+    proc.midiMap().setSendsFor(mp::MidiTargetKind::StepperNext, 0, {send});
+    texts.clear();
+    proc.stepperGoto(12);
+    for (int i = 0; i < 4; ++i) block();
+    const int step = proc.levelStep();
+    const std::string level = "L" + std::to_string(11 / step + 1), general = "G" + std::to_string(11 % step + 1);
+    MP_CHECK(shows(level + std::string(16 - level.size(), ' ') + general),
+             "the level on the first line, the general on the second: " +
+                 (texts.empty() ? std::string("nothing") : texts.back()));
+    proc.setStepperLevels(wasLevels);
     proc.outgoingProbe = nullptr;
     settings.deleteFile();
   }

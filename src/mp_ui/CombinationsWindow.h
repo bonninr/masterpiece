@@ -44,7 +44,15 @@ public:
   // The number alone, as large as the readout is high, amber on black, to
   // read from the bench (fabiomancini67, #1271).
   bool big = false;
+  // The level and the general ("L3 G2"): bold, as high as the readout.
+  bool large = false;
   void paint(juce::Graphics& g) override {
+    if (!big && large) {
+      g.setColour(findColour(juce::Label::textColourId));
+      g.setFont(juce::Font(juce::FontOptions(static_cast<float>(getHeight()) * 0.8f, juce::Font::bold)));
+      g.drawFittedText(getText(), getLocalBounds().reduced(3, 0), juce::Justification::centred, 1, 0.6f);
+      return;
+    }
     if (!big) {
       juce::Label::paint(g);
       return;
