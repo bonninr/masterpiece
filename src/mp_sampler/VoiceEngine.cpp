@@ -64,6 +64,11 @@ int xEnv(const char* name, int fallback) {
   const char* e = std::getenv(name);
   return e != nullptr && *e != 0 ? std::atoi(e) : fallback;
 }
+// Frames a release tail takes back to its recorded pitch; 0 keeps its wind.
+int xTailRest() {
+  static const int frames = xEnv("MP_X_TAIL_REST", 0);
+  return frames;
+}
 thread_local uint64_t simdFramesHere = 0;
 inline void scanPrefetch(const char* p) {
 #if defined(_M_X64) || defined(__x86_64__)
@@ -1216,6 +1221,8 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   v.delayFrames = start.startOffset > 0 ? start.startOffset : 0;
   v.windTiltWas = 0.0f;
   v.windTiltLp[0] = v.windTiltLp[1] = 0.0f;
+  v.restLeft = -1;
+  v.restTarget = -1.0;
   v.tremIndex = start.tremIndex;
   v.tremAmpDepth = start.tremAmpDepth;
   v.tremPitchDepth = start.tremPitchDepth;
@@ -1979,7 +1986,10 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
   const float amp = v.phase == VoicePhase::Release
                         ? v.heldWindAmp
                         : windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth).ampMul;
-  const float t = std::clamp((amp - 1.0f) * windBrightness_, -0.6f, 0.6f);
+  float t = std::clamp((amp - 1.0f) * windBrightness_, -0.6f, 0.6f);
+  // Experiment: a tail's tilt goes to none with its pitch.
+  if (xTailRest() > 0 && v.phase == VoicePhase::Release && v.restLeft != -1)
+    t = v.restLeft > 0 ? t * static_cast<float>(v.restLeft) / static_cast<float>(xTailRest()) : 0.0f;
   return std::fabs(t) < 1.0e-3f ? 0.0f : t;
 }
 
@@ -2022,9 +2032,13 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
         const float* x = planes[c];
         float* cs = tiltPlane(thread, tiltGroup, 0, c) + frameOffset + done;
         float* ds = tiltPlane(thread, tiltGroup, 1, c) + frameOffset + done;
-        for (int i = 0; i < n; ++i) {
-          cs[i] += start * x[i];
-          ds[i] += step * x[i];
+        if (step == 0.0f) {
+          for (int i = 0; i < n; ++i) cs[i] += start * x[i];
+        } else {
+          for (int i = 0; i < n; ++i) {
+            cs[i] += start * x[i];
+            ds[i] += step * x[i];
+          }
         }
       }
     } else if (tilt != 0.0f || v.windTiltWas != 0.0f)
@@ -2217,6 +2231,47 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // recorded pitch: the voice plays its frames as they are stored.
   double wanted = v.ratio * wind.pitchRatio;
   if (std::fabs(wanted - 1.0) < kUnitySnap) wanted = 1.0;
+  // Experiment (MP_X_TAIL_REST): a release sample past its crossfade goes
+  // back to its recorded pitch along a straight ramp and lands on a whole
+  // frame, from where it plays its frames as they are stored.
+  if (xTailRest() > 0 && v.phase == VoicePhase::Release && v.releaseIsSample && v.xfadeBuf == nullptr &&
+      numFrames > 0) {
+    const double rest = static_cast<double>(xTailRest());
+    if (v.restLeft == -1) {
+      v.restLeft = xTailRest();
+      const bool whole = v.cursor == std::floor(v.cursor);
+      v.restTarget = std::fabs(v.ratio - 1.0) < kUnitySnap && !(wanted == 1.0 && whole)
+                         ? std::round(v.cursor + rest * (wanted + 1.0) * 0.5)
+                         : -1.0;
+    }
+    if (v.restLeft == -2) {
+      const double at = std::round(v.cursor);
+      if (std::fabs(v.cursor - at) < 1.0e-3) v.cursor = at;
+      v.restLeft = 0;
+    } else if (v.restLeft > 0) {
+      const double left = static_cast<double>(v.restLeft);
+      double step = wanted;
+      if (v.restTarget >= 0.0) {
+        if (v.restLeft <= numFrames) {
+          step = (std::round(v.cursor + static_cast<double>(numFrames)) - v.cursor) / static_cast<double>(numFrames);
+        } else {
+          const double from = 2.0 * (v.restTarget - v.cursor) / left - 1.0;
+          step = from + (1.0 - from) * static_cast<double>(numFrames) / (2.0 * left);
+        }
+        if (std::fabs(step - 1.0) > 0.02) {
+          step = wanted;
+          v.restTarget = -1.0;
+        }
+      }
+      wanted = step;
+      if (v.restLeft <= numFrames) {
+        v.restLeft = v.restTarget >= 0.0 ? -2 : 0;
+        if (v.restTarget >= 0.0) v.heldWindPitch = 1.0 / v.ratio;
+      } else {
+        v.restLeft -= numFrames;
+      }
+    }
+  }
   const double windRatio = simd::onGrid(wanted);
   v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed

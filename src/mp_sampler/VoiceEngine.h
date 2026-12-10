@@ -366,6 +366,11 @@ struct Voice {
   // recovers, which slid every tail in pitch the moment a chord let go.
   float heldWindAmp = 1.0f;
   double heldWindPitch = 1.0;
+  // Experiment (MP_X_TAIL_REST): the frames left of a tail's way back to
+  // its recorded pitch and to no tilt; -1 not begun, 0 there, -2 to settle
+  // on a whole frame. restTarget the frame it lands on, under 0 for none.
+  int32_t restLeft = -1;
+  double restTarget = -1.0;
   // The level its enclosure's shades let through when it last spoke. A tail
   // is the room's: the shades opening after the key is up do not make it
   // louder, so a releasing voice is scaled back to this level (a report on
