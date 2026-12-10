@@ -89,6 +89,7 @@ struct Rig {
     for (int i = 0; i < n; ++i) block();
   }
   bool load(const char* path) {
+    proc.setRateAndBufferSizeDetails(mpRate(), mpBlock());  // as a host does: timed linkages run on it
     proc.prepareToPlay(mpRate(), mpBlock());
     juce::File odf(juce::String::fromUTF8(path));
     // A package as it ships: opened, and its first definition played from
@@ -179,6 +180,7 @@ public:
     // The choice on a processor of its own: a graphics-only load leaves the
     // one that plays without its wiring.
     auto pre = std::make_unique<mp::MasterpieceProcessor>();
+    pre->setRateAndBufferSizeDetails(mpRate(), mpBlock());
     pre->prepareToPlay(mpRate(), mpBlock());
     MP_CHECK(pre->loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true).ok, "the definition reads");
     std::set<mp::Id> chosen, keep;
@@ -1142,11 +1144,16 @@ public:
         ++locked;
         continue;
       }
+      // A set with a stop action delay draws its stops a second or two after
+      // the click (Sherborne's relays ride a ramp): wait for it, up to about
+      // 4 s, MP_PROBE_SETTLE blocks.
+      static const int settle = std::getenv("MP_PROBE_SETTLE") ? std::atoi(std::getenv("MP_PROBE_SETTLE")) : 800;
       ++checked;
       r.proc.setStopEngaged(e.stopId, false);
       r.blocks(8);
       r.proc.setStopEngaged(e.stopId, true);
       r.blocks(8);
+      for (int b = 8; b < settle && !(r.proc.stopEngaged(e.stopId) && r.proc.shownStopEngaged(e.stopId)); ++b) r.block();
       const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
       bool second = false;
       if ((!drawn || !shown) && flashed < 4) {
