@@ -18,16 +18,11 @@ int64_t availableMemoryBytes();
 int64_t processMemoryCeilingBytes();
 
 // What a load leaves free for everything else the program and the system
-// need while it plays: a fixed amount, what the system needs to run whatever
-// memory the computer has (#1628). Windows and macOS 1 GB, Linux and Android
-// 512 MB (their free figure already counts the file cache they can drop); a
-// tenth of the memory where that is less, 100 MB on a 1 GB tablet. Under a
-// ceiling of the system's own, the larger of 256 MB and 1/20 of it.
-#if defined(_WIN32) || defined(__APPLE__)
-inline constexpr int64_t kSystemReserveBytes = int64_t{1024} * 1024 * 1024;
-#else
-inline constexpr int64_t kSystemReserveBytes = int64_t{512} * 1024 * 1024;
-#endif
+// need while it plays: a fixed amount, what a system needs to run whatever
+// memory the computer has (#1628): 300 MB, and a tenth of the memory where
+// that is less, 100 MB on a 1 GB tablet. Under a ceiling of the system's
+// own, the larger of 256 MB and 1/20 of it.
+inline constexpr int64_t kSystemReserveBytes = int64_t{300} * 1024 * 1024;
 inline constexpr int64_t desktopReserveBytes(int64_t total) {
   return total / 10 < kSystemReserveBytes ? total / 10 : kSystemReserveBytes;
 }

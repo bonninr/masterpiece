@@ -5770,7 +5770,7 @@ public:
       // default limit is 95% of the memory.
       {
         constexpr int64_t gb = int64_t{1} << 30;
-        MP_CHECK(mp::kSystemReserveBytes >= gb / 2 && mp::kSystemReserveBytes <= gb, "512 MB to 1 GB kept");
+        MP_CHECK(mp::kSystemReserveBytes == 300 * (int64_t{1} << 20), "300 MB kept");
         MP_CHECK(mp::desktopReserveBytes(16 * gb) == mp::kSystemReserveBytes, "the reserve kept on 16 GB");
         MP_CHECK(mp::desktopReserveBytes(128 * gb) == mp::kSystemReserveBytes, "and the same on 128 GB");
         MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on a 1 GB tablet");
