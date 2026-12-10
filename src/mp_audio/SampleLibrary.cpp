@@ -3,6 +3,7 @@
 #include "DataFolder.h"
 #include "../mp_core/Utf8Path.h"
 #include "PathCase.h"
+#include "SampleRound.h"
 #include "WavPackFormat.h"
 
 #include <algorithm>
@@ -22,6 +23,7 @@
 #include <vector>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 
 #if defined(__linux__)
@@ -283,7 +285,67 @@ bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t f
     const float* d = b.getReadPointer(c);
     for (int64_t i = 0; i < frames; ++i) {
       const float v = d[i] * 32768.0f;
-      if (!(v >= -32768.0f && v <= 32767.0f) || v != std::round(v)) return false;
+      // Inside the range, a value is whole when cutting its fraction leaves it as it was.
+      if (!(v >= -32768.0f && v <= 32767.0f) || v != static_cast<float>(static_cast<int>(v)))
+        return false;
+    }
+  }
+  return true;
+}
+
+// The tables of the last few ratios this thread resampled by. A set that only
+// takes the device's rate has one ratio for every sample, and the table is
+// 65,000 weights of sines: worked out once a thread, not once a sample.
+std::shared_ptr<const BakeResampler> bakeResamplerFor(double step) {
+  struct Entry {
+    double step;
+    std::shared_ptr<const BakeResampler> resampler;
+  };
+  constexpr size_t kKept = 3;
+  thread_local std::vector<Entry> kept;
+  thread_local size_t replace = 0;
+  for (const Entry& e : kept)
+    if (e.step == step) return e.resampler;
+  auto made = std::make_shared<const BakeResampler>(step);
+  if (kept.size() < kKept) {
+    kept.push_back({step, made});
+  } else {
+    kept[replace] = {step, made};
+    replace = (replace + 1) % kKept;
+  }
+  return made;
+}
+
+// Reads a file whose samples are whole counts of 24 or 16 bits straight into
+// the stored counts, a block of frames at a time. The reader hands back each
+// count shifted to the top of a 32-bit integer, so the count is that integer
+// shifted down; no float is made on the way.
+bool readWholeCounts(juce::AudioFormatReader& reader, SampleBuffer& out, int64_t frames,
+                     int channels, bool to24) {
+  constexpr int kBlock = 16384;
+  thread_local std::vector<int> block;
+  block.resize(static_cast<size_t>(channels) * kBlock);
+  const auto count = static_cast<size_t>(frames) * static_cast<size_t>(channels);
+  if (to24) out.pcm24.resize(count); else out.pcm16.resize(count);
+  int* lanes[2] = {block.data(), block.data() + kBlock};
+  for (int64_t at = 0; at < frames; at += kBlock) {
+    const int n = static_cast<int>(std::min<int64_t>(kBlock, frames - at));
+    if (!reader.read(lanes, channels, at, n, true)) return false;
+    for (int c = 0; c < channels; ++c) {
+      const int* s = lanes[c];
+      const size_t first = static_cast<size_t>(at) * static_cast<size_t>(channels) + static_cast<size_t>(c);
+      if (to24) {
+        Pcm24* d = out.pcm24.data() + first;
+        for (int i = 0; i < n; ++i, d += channels) {
+          const int v = s[i] >> 8;
+          d->b[0] = static_cast<unsigned char>(v & 0xFF);
+          d->b[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
+          d->b[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
+        }
+      } else {
+        int16_t* d = out.pcm16.data() + first;
+        for (int i = 0; i < n; ++i, d += channels) *d = static_cast<int16_t>(s[i] >> 16);
+      }
     }
   }
   return true;
@@ -435,10 +497,36 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   }
   const int fileChannels = std::max(1, static_cast<int>(reader.numChannels));
 
-  juce::AudioBuffer<float> scratch(fileChannels, static_cast<int>(want));
-  if (!reader.read(&scratch, 0, static_cast<int>(want), 0, true,
-                   fileChannels > 1))
-    return false;
+  // The retune ratio of a sample held whole, from the note the file declares.
+  // A ratio of zero or less keeps the sample exactly as recorded.
+  SampleBuffer noted;
+  noted.fileMidiNote = out.fileMidiNote;
+  readFileMidiNote(reader, noted);
+  const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
+                           ? bake->ratio(noted.fileMidiNote)
+                           : -1.0;
+
+  // A WAV or AIFF file of 24 or 16 bits holds whole counts, and the float
+  // path would return each one unchanged: the reader's count times 2^-31
+  // (exact), times 8388608 or 32768 (exact), rounded to itself. When nothing
+  // is done to the audio in between (no release fade, no mono fold, no retune
+  // or rate change) and the storage is the count's own width (24 bits, or the
+  // 16 bits a 16-bit file is held at in 20-bit storage), the counts are
+  // stored as they are read.
+  const bool rateMoves = targetRate > 0.0 && std::abs(targetRate - fileRate) > 1.0;
+  const bool wholeCounts =
+      (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
+      (reader.bitsPerSample == 24 || reader.bitsPerSample == 16) && fileChannels <= 2 &&
+      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
+      (storage == SampleStorage::Int24 ||
+       (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
+
+  juce::AudioBuffer<float> scratch;
+  if (!wholeCounts) {
+    scratch.setSize(fileChannels, static_cast<int>(want));
+    if (!reader.read(&scratch, 0, static_cast<int>(want), 0, true, fileChannels > 1))
+      return false;
+  }
   if (fadeFrom >= 0) {
     const int64_t n = want - fadeFrom;
     for (int c = 0; c < fileChannels; ++c) {
@@ -487,19 +575,15 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // streamed tail is read from the file as it plays, at the file's pitch.
   double bakePitch = 1.0;
   double bakeTo = targetRate;
-  // A ratio of zero or less keeps the sample exactly as recorded.
-  const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
-                           ? bake->ratio(out.fileMidiNote)
-                           : -1.0;
   if (asked > 0.0) {
     bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
     if (bakeTo <= 0.0 && bake->rate > 0.0)
       bakeTo = bake->keepHalfRate && std::abs(bake->rate - 2.0 * out.sampleRate) <= 2.0 ? out.sampleRate
                                                                                            : bake->rate;
-    const bool rateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
-    if (bakePitch != 1.0 || rateMoves) {
-      const double step = bakePitch * (rateMoves ? out.sampleRate / bakeTo : 1.0);
+    const bool bakeRateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
+    if (bakePitch != 1.0 || bakeRateMoves) {
+      const double step = bakePitch * (bakeRateMoves ? out.sampleRate / bakeTo : 1.0);
       std::vector<int64_t> keep;
       if (out.loopStart >= 0 && out.loopEnd > out.loopStart) {
         keep.push_back(out.loopStart);
@@ -513,10 +597,10 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       int64_t newFrames = 0;
       const auto knots = BakeResampler::knots(want, step, keep, newFrames);
       if (newFrames > 0 && newFrames < std::numeric_limits<int>::max()) {
-        const BakeResampler resampler(step);
+        const std::shared_ptr<const BakeResampler> resampler = bakeResamplerFor(step);
         juce::AudioBuffer<float> converted(channels, static_cast<int>(newFrames));
         for (int c = 0; c < channels; ++c)
-          resampler.process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
+          resampler->process(scratch.getReadPointer(c), want, knots, converted.getWritePointer(c));
         scratch = std::move(converted);
         // A marker at the file's end or its start stays there.
         const auto at = [&](int64_t pos) {
@@ -536,7 +620,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         want = newFrames;
         out.numFrames = newFrames;
         out.bakedRatio = bakePitch;
-        if (rateMoves) out.sampleRate = bakeTo;
+        if (bakeRateMoves) out.sampleRate = bakeTo;
       }
     }
     // The loop's fade, in the frames: each of the last frames before the
@@ -619,7 +703,11 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
 
   // Interleave: the voice engine reads frame-major, which keeps a stereo
   // voice's two channels on the same cache line.
-  if (storage == SampleStorage::Int24) {
+  if (wholeCounts) {
+    const bool to24 = storage == SampleStorage::Int24;
+    out.pcmScale = to24 ? 1.0f / 8388608.0f : 1.0f / 32768.0f;
+    if (!readWholeCounts(reader, out, want, channels, to24)) return false;
+  } else if (storage == SampleStorage::Int24) {
     // No peak normalisation here, on purpose. JUCE decodes a 24-bit sample by
     // dividing by 8388608, so multiplying back recovers the original integer
     // exactly; scaling by the file's peak first would round it to something
@@ -627,16 +715,16 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     constexpr float kFull = 8388608.0f;
     out.pcmScale = 1.0f / kFull;
     out.pcm24.resize(count);
-    for (int64_t f = 0; f < want; ++f)
-      for (int c = 0; c < channels; ++c) {
-        const float r = std::round(scratch.getSample(c, static_cast<int>(f)) * kFull);
-        const int v = static_cast<int>(
-            std::isfinite(r) ? std::clamp(r, -8388608.0f, 8388607.0f) : 0.0f);
-        auto& d = out.pcm24[static_cast<size_t>(f * channels + c)];
-        d.b[0] = static_cast<unsigned char>(v & 0xFF);
-        d.b[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
-        d.b[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
+    for (int c = 0; c < channels; ++c) {
+      const float* s = scratch.getReadPointer(c);
+      Pcm24* d = out.pcm24.data() + c;
+      for (int64_t f = 0; f < want; ++f, d += channels) {
+        const int v = roundToCounts(s[f] * kFull, -8388608, 8388607);
+        d->b[0] = static_cast<unsigned char>(v & 0xFF);
+        d->b[1] = static_cast<unsigned char>((v >> 8) & 0xFF);
+        d->b[2] = static_cast<unsigned char>((v >> 16) & 0xFF);
       }
+    }
   } else if (storage == SampleStorage::Int20 && holdsSixteenBits(scratch, channels, want)) {
     // A 16-bit file is held at its own sixteen bits, exactly and in two bytes
     // a sample; twenty would take two and a half and add nothing. The same as
@@ -644,10 +732,11 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     constexpr float kFull = 32768.0f;
     out.pcmScale = 1.0f / kFull;
     out.pcm16.resize(count);
-    for (int64_t f = 0; f < want; ++f)
-      for (int c = 0; c < channels; ++c)
-        out.pcm16[static_cast<size_t>(f * channels + c)] = static_cast<int16_t>(
-            scratch.getSample(c, static_cast<int>(f)) * kFull);
+    for (int c = 0; c < channels; ++c) {
+      const float* s = scratch.getReadPointer(c);
+      int16_t* d = out.pcm16.data() + c;
+      for (int64_t f = 0; f < want; ++f, d += channels) *d = static_cast<int16_t>(s[f] * kFull);
+    }
   } else if (storage == SampleStorage::Int20) {
     // Twenty bits a sample, packed two to five bytes. Quantised against this
     // file's own peak, as 16-bit is: a 24-bit source cannot be held exactly
@@ -666,17 +755,16 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     // The buffer carries its own padding, so the four-byte read of the last
     // sample never runs past the end.
     out.pcm20.assign(pcm20Bytes(count), Pcm20{});
-    for (int64_t f = 0; f < want; ++f)
-      for (int c = 0; c < channels; ++c) {
-        const float v = scratch.getSample(c, static_cast<int>(f)) * toCounts;
+    for (int c = 0; c < channels; ++c) {
+      const float* s = scratch.getReadPointer(c);
+      for (int64_t f = 0; f < want; ++f) {
         // Round rather than truncate, and clamp: getMagnitude is the peak, so
         // the product cannot exceed full scale except by rounding, but a
         // sample set with a NaN in it must not wrap to the opposite rail.
-        const float r = std::round(v);
-        const float q = std::isfinite(r) ? std::clamp(r, -524288.0f, full) : 0.0f;
         pcm20Put(out.pcm20.data(), static_cast<size_t>(f * channels + c),
-                 static_cast<int32_t>(q));
+                 roundToCounts(s[f] * toCounts, -524288, 524287));
       }
+    }
   } else if (storage == SampleStorage::Int16) {
     // Scale by this file's own peak before quantising. Organ samples are not
     // normalised — a soft stop's samples can sit 20 dB down, and truncating
@@ -694,24 +782,23 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     out.pcmScale = peak > 0.0f ? peak / full : 1.0f;
     const float toCounts = peak > 0.0f ? full / peak : 0.0f;
     out.pcm16.resize(count);
-    for (int64_t f = 0; f < want; ++f)
-      for (int c = 0; c < channels; ++c) {
-        const float v = scratch.getSample(c, static_cast<int>(f)) * toCounts;
-        // Round rather than truncate, and clamp: getMagnitude is the peak, so
-        // the product cannot exceed full scale except by rounding, but a
-        // sample set with a NaN in it must not wrap to the opposite rail.
-        const float r = std::round(v);
-        const float q = std::isfinite(r) ? std::clamp(r, -full, full) : 0.0f;
-        out.pcm16[static_cast<size_t>(f * channels + c)] =
-            static_cast<int16_t>(q);
-      }
+    for (int c = 0; c < channels; ++c) {
+      const float* s = scratch.getReadPointer(c);
+      int16_t* d = out.pcm16.data() + c;
+      // Round rather than truncate, and clamp: getMagnitude is the peak, so
+      // the product cannot exceed full scale except by rounding, but a
+      // sample set with a NaN in it must not wrap to the opposite rail.
+      for (int64_t f = 0; f < want; ++f, d += channels)
+        *d = static_cast<int16_t>(roundToCounts(s[f] * toCounts, -32767, 32767));
+    }
   } else {
     out.pcmScale = 1.0f;
     out.frames.resize(count);
-    for (int64_t f = 0; f < want; ++f)
-      for (int c = 0; c < channels; ++c)
-        out.frames[static_cast<size_t>(f * channels + c)] =
-            scratch.getSample(c, static_cast<int>(f));
+    for (int c = 0; c < channels; ++c) {
+      const float* s = scratch.getReadPointer(c);
+      float* d = out.frames.data() + c;
+      for (int64_t f = 0; f < want; ++f, d += channels) *d = s[f];
+    }
   }
 
   // The sustain loop was read above, before any rate conversion, and scaled

@@ -28,6 +28,11 @@
 
 namespace mp {
 
+// The division a player plays a division from: the one the Combinations
+// window shows a row for. A set may split one manual's pipework over several
+// divisions, and its divisionals belong to the first of them (#1523).
+Id playedDivision(const OrganModel& model, Id div);
+
 class PlayerCombinations {
 public:
   // One thing a registration can hold. A stop is recalled as a stop, so it
@@ -75,6 +80,9 @@ public:
   static constexpr int kDefaultDivisionals = 5;
   static constexpr int kMaxGenerals = 100;
   static constexpr int kMaxDivisionals = 20;
+  // Memory levels of the divisionals: level 1 is the bank every file holds,
+  // levels 2 to kMaxLevels are banks of their own, all sized at reset.
+  static constexpr int kMaxLevels = 40;
   static constexpr int kMaxFrames = 999;
   // Reversible pistons (#1329): enough for a Launchpad's 80 pads and a
   // console's toe studs.
@@ -96,6 +104,13 @@ public:
   // in the organ's order (pedal first, then by manual number).
   static std::vector<Division> divisionsOf(const OrganModel& model,
                                            const std::vector<Element>& elements);
+  // A row's place on a console, by manual and not by division number (#1558):
+  // the manual, plus 1000 for each row of the same manual before it, lowest
+  // division number first. The first row of a manual keeps the manual's own
+  // number. -1 for a division with no manual or no row.
+  static int manualSlot(const OrganModel& model, const std::vector<Division>& rows, Id division);
+  // The row at a slot, 0 when the organ has none there.
+  static Id divisionAtSlot(const OrganModel& model, const std::vector<Division>& rows, int slot);
 
   // Sized from the start, so the window can ask about pistons before any
   // organ has loaded.
@@ -152,11 +167,18 @@ public:
   // A divisional back to unused, as clearGeneral.
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
-  bool anyDivisionalNamed() const {
-    for (const auto& named : divisionalNames_)
-      if (named.first.second <= divisionalCount_) return true;
-    return false;
-  }
+  bool anyDivisionalNamed() const;
+  // The memory level the divisionals work at, from 1: the level of the frame
+  // the stepper is on, when the console shows levels of generals. Level 1
+  // when it does not, so the divisionals are the one bank there is. Every
+  // divisional call here reads and writes the bank of this level.
+  int memoryLevel() const;
+  // The level size now, in frames, or 0 with levels off. Read at every call,
+  // so the setting is never out of step.
+  void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
+  // The divisional pressed last, while its lamp is lit at this level; 0 when
+  // a general, a cancel or a level change has moved on.
+  int lastDivisional() const;
   // The piston whose registration was recalled or captured last, which is the
   // one a console lights. 0 when the registration has since moved on.
   int litGeneral() const { return litGeneral_; }
@@ -298,6 +320,12 @@ private:
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index
+  std::vector<int> litLevel_;       // by division index: the level it was lit at
+  int lastDivisional_ = 0;
+  // Levels 2 to kMaxLevels: (divisionIndex * (kMaxLevels - 1) + level - 2) *
+  // (kMaxDivisionals + 1) + piston
+  std::vector<Registration> levelDivisionals_;
+  std::function<int()> levelSource_;
   int frame_ = 0;
   int litGeneral_ = 0;
   bool leaveBassAndMelody_ = false;
@@ -308,6 +336,13 @@ private:
   int divisionIndex(Id divisionId) const;
   Registration* divisional(Id divisionId, int n);
   const Registration* divisional(Id divisionId, int n) const;
+  // The slot of a piston at a level, whatever the count shown.
+  Registration* slotOf(int divisionIndex, int level, int n);
+  Registration* divisionalAt(Id divisionId, int level, int n);
+  // A name's key within divisionalNames_: the piston's number at level 1, the
+  // number plus a bank of kMaxDivisionals + 1 for each level above.
+  static int nameKey(int level, int n) { return (level - 1) * (kMaxDivisionals + 1) + n; }
+  void setDivisionalNameAt(Id divisionId, int level, int n, std::string name);
   void captureInto(Registration& r, Id divisionScope, bool all,
                    const Reader& isEngaged) const;
   void recallInto(const Registration& r, Id divisionScope, bool all,
