@@ -653,6 +653,15 @@ void Walk::partA() {
     switchEffect.insert(l.destSwitchId);
     switchEffect.insert(l.conditionSwitchId);
   }
+  // A coupler of an imported set is a stop whose switch gates key actions.
+  for (const auto& ka : md.keyActions)
+    if (ka.conditionSwitchId != 0) switchEffect.insert(ka.conditionSwitchId);
+  for (const auto& [id, d] : md.divisions)
+    for (const auto& ka : d.keyActions)
+      if (ka.conditionSwitchId != 0) switchEffect.insert(ka.conditionSwitchId);
+  // And a tremulant's stop, whose switch runs the tremulant.
+  for (const auto& [id, tr] : md.tremulants)
+    if (tr.controllingSwitchId != 0) switchEffect.insert(tr.controllingSwitchId);
   for (const auto& [id, st] : md.stops) {
     const std::string by = "stop " + stName(id);
     div(st.divisionId, by);
