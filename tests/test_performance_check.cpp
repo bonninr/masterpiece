@@ -71,9 +71,11 @@ struct ModelRig final : PerformanceCheck::Rig {
     now = player;
     held = 0;
   }
-  // One block: late past the capacity.
+  // One block: late past the capacity, or at block `spurious`, a moment of
+  // the system's own whatever the chord.
+  int blocks = 0, spurious = -1;
   void block() {
-    lateNow = voices() > capacity();
+    lateNow = ++blocks == spurious || voices() > capacity();
     if (lateNow) ++late;
   }
 };
@@ -117,6 +119,23 @@ public:
       MP_CHECK(runs[5].option == O::Again && runs[5].setup == rig.player && runs[5].voices == runs[0].voices,
                "your settings measured again at the end, as at the start");
       MP_CHECK(rig.late > 0 && rig.heldAfterLate == 0, "a late block lets every key go at the next tick");
+    }
+    {
+      // One late block of the system's own on the first, one-key chord
+      // (#1505): the chord is held again, and the run goes on to the
+      // computer's capacity instead of ending at 0 voices.
+      ModelRig rig;
+      rig.spurious = 45;
+      PerformanceCheck c(rig);
+      int64_t t = 0;
+      c.start(t, {});
+      runToEnd(c, rig, t);
+      MP_CHECK(c.done() && c.runs().size() == 1, "one run");
+      if (c.runs().size() == 1)
+        MP_CHECK(c.runs()[0].voices >= 150 && c.runs()[0].late,
+                 "a single late block passed over, the run ends at the capacity: " +
+                     std::to_string(c.runs()[0].voices) + " voices");
+      MP_CHECK(rig.heldAfterLate == 0, "every key let go at the late block");
     }
     {
       // Ten stops, drawn one at a time once a chord comes late (#1534): 17

@@ -175,6 +175,12 @@ private:
   // computer holds. A run late on its first chord starts over from one key.
   int startKeys_ = 1;
   bool fromOne_ = false;
+  // One late block can be the system's and not the chord's: a moment of
+  // another program, a timer (#1505 lost whole runs to it, 0 voices on a
+  // 24-thread computer). The chord that came late is held again once after
+  // its tails die away, and only a second late block at it counts.
+  bool retried_ = false;
+  bool retrying_ = false;
   int levelVoices_ = 0;
   bool struck_ = false;
   // Stop by stop (#1534): once a chord comes late, the check holds that
