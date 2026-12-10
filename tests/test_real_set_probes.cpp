@@ -29,6 +29,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#if JUCE_WINDOWS
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <map>
 #include <set>
 
@@ -54,6 +60,21 @@ std::unordered_set<mp::Id> registrationStops(const mp::MasterpieceProcessor& pro
 int mpEnvInt(const char* n, int d) { const char* v = std::getenv(n); return v != nullptr && *v != 0 ? std::atoi(v) : d; }
 int mpBlock() { return mpEnvInt("MP_POLY_BLOCK", 256); }
 double mpRate() { return mpEnvInt("MP_POLY_RATE", 48000); }
+
+// The process's processor time, user and kernel, in seconds. clock() counts
+// wall time on Windows, and the load's "cores" read 1.0 there (#1595).
+double mpProcessSeconds() {
+#if JUCE_WINDOWS
+  FILETIME made, ended, kernel, user;
+  if (GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user) == 0) return 0.0;
+  const auto ticks = [](const FILETIME& t) {
+    return static_cast<double>((static_cast<uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime);
+  };
+  return (ticks(kernel) + ticks(user)) * 1.0e-7;
+#else
+  return static_cast<double>(std::clock()) / CLOCKS_PER_SEC;
+#endif
+}
 
 struct Rig {
   mp::MasterpieceProcessor proc;
@@ -92,14 +113,13 @@ struct Rig {
       proc.setEngineSwitch(sw);
     }
     const char* cap = std::getenv("MP_PROBE_MAX_FRAMES");
-    // How long the load takes, and on Linux how many cores it kept busy:
-    // clock() counts the process's processor time there, wall time on Windows.
+    // How long the load takes, and how many cores it kept busy.
     const auto loadStart = std::chrono::steady_clock::now();
-    const std::clock_t loadCpu = std::clock();
+    const double loadCpu = mpProcessSeconds();
     last = proc.loadOrgan(odf, cap != nullptr ? std::atoll(cap) : 0, false);
     {
       const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
-      const double cpu = static_cast<double>(std::clock() - loadCpu) / CLOCKS_PER_SEC;
+      const double cpu = mpProcessSeconds() - loadCpu;
       std::printf("    load: %.1f s, %d samples, %.0f samples/s, processor %.1f s (%.1f cores)\n", wall,
                   last.samples.loaded, wall > 0 ? last.samples.loaded / wall : 0.0, cpu, wall > 0 ? cpu / wall : 0.0);
     }
@@ -190,6 +210,8 @@ public:
     pre.reset();
     r.proc.setExcludedRanks(excluded);
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    // The sound realism step, before the load: Fastest retunes at load.
+    if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
     r.proc.setPolyphonyLimit(16384);
     if (std::getenv("MP_POLY_NOWIND") != nullptr) r.proc.setWindDepth(0.0);
@@ -293,7 +315,9 @@ public:
     }
     // Past every key: the keys struck again and again, faster each round,
     // so release tails pile up on top of the held chord.
-    if (std::getenv("MP_POLY_RESTRIKE") != nullptr) {
+    // MP_POLY_RESTRIKE=0 holds the chord: the variable's presence alone
+    // struck the keys again (#1595).
+    if (mpEnvInt("MP_POLY_RESTRIKE", 0) != 0) {
       // A few keys at a time, round the keyboard: release tails pile up
       // slowly, and each window of 64 blocks reports its voices and load.
       int next = 0, most = 0, n = 0;

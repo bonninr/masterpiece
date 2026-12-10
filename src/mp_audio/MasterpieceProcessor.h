@@ -1111,6 +1111,9 @@ public:
   // that manual plays there. 0 when the division's manual is not known.
   Id divisionalByManual(MidiTargetKind kind, Id targetId) const;
   Id divisionalFromManual(MidiTargetKind kind, Id byManual) const;
+  // The divisions the Combinations window has a row for, read from the model
+  // once per organ.
+  const std::vector<PlayerCombinations::Division>& playedRows() const;
 
   void setKeyboardForChannel(int channel, Id keyboardId, int deviceId = 0,
                              bool exclusive = true) {
@@ -3219,6 +3222,8 @@ private:
   // Shoe positions that move switches: the crescendo, the blower, enclosure
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
+  mutable std::vector<PlayerCombinations::Division> playedRows_;
+  mutable bool playedRowsValid_ = false;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.

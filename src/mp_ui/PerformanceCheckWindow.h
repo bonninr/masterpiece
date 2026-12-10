@@ -10,6 +10,7 @@
 #include <juce_audio_devices/juce_audio_devices.h>
 
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace mp::ui {
@@ -63,6 +64,11 @@ private:
   // few stops sound on every manual, as the chord does.
   std::vector<Id> order_;
 };
+
+// The switches a stop waits on besides its own knob, among `candidates`:
+// ventils, Anches, a blower (#1581). Each gates two stops or more through the
+// organ's wiring; tremulants stay out.
+std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& candidates);
 
 // The report to copy: the computer, the organ, the table, the best setup.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
