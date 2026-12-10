@@ -53,6 +53,11 @@ struct DecodedWindow {
   unsigned char* data = nullptr;            // what is read: own, or a cached block's
   unsigned char* own = nullptr;             // kWindowBytes, owned by the engine
   CachedBlock* pinned = nullptr;            // the cached block read, when it is one
+  SplitRiceLanesCursor lanes;               // where the voice's group-by-group reads were last
+  // Filled a group at a time (holdFrames, for a stereo sample coded in
+  // lanes): the last group it holds, counted from the stream's start.
+  bool byGroup = false;
+  int64_t group = -1;
 
   bool holds(const SplitRiceStream* s, int64_t first, int64_t last) const {
     return serial != 0 && serial == s->serial && first >= start && last < start + count;
@@ -68,6 +73,8 @@ struct DecodedWindow {
     serial = 0;
     count = 0;
     block = -1;
+    byGroup = false;
+    group = -1;
   }
   // The raw count of a frame the window holds.
   int32_t value(int64_t frame, int channel) const {
@@ -101,6 +108,21 @@ struct DecodeScratch {
   };
   Block blocks[2];
   int next = 0;
+  // Two groups of a sample coded in lanes, decoded where they are mixed
+  // (decodeSplitRiceLanesGroup): the frames a voice plays this block, as
+  // float counts, never written to the voice's window. Taken in turn. Four
+  // frames of zeros lie before and after the values, for the taps an
+  // interpolation at a whole frame reads and multiplies by nothing.
+  struct Group {
+    uint64_t serial = 0;  // the stream's; 0 for none
+    int64_t first = -1;   // the group's first frame in the stream
+    int frames = 0;
+    alignas(32) float store[8 + 2 * kSplitRiceGroupFrames + 24] = {};
+    float* values() { return store + 8; }
+    const float* values() const { return store + 8; }
+  };
+  Group groups[2];
+  int nextGroup = 0;
   // The shared blocks the frame-by-frame reads hold on to (loop seams,
   // crossfades): pinned until replaced, so a seam every held voice reads
   // round after round is decoded once. Kept with the cache's generation.
@@ -111,6 +133,7 @@ struct DecodeScratch {
   Pin pins[4];
   int nextPin = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
+  std::atomic<uint64_t> groupDecodes{0};  // windows moved on a group at a time
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;
 };

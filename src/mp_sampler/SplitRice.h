@@ -201,6 +201,36 @@ void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, u
 // Decodes block `index` straight into a voice's storage, as
 // storeSplitRiceValues would leave it, a group at a time: the block never
 // lies whole as 32 bits.
+// A group: the frames of a block that are coded together. A block coded in
+// lanes (Light compression, stereo) holds each group on its own, so one can be
+// decoded without the rest of its block.
+inline constexpr int kSplitRiceGroupFrames = 256;
+// Where a reader last was in such a block: the next group is then found with
+// no walk of the block's run widths.
+struct SplitRiceLanesCursor {
+  uint64_t serial = 0;
+  int64_t block = -1;
+  int32_t group = 0;
+  // The block's parts as its header gave them, so the next group is decoded
+  // from here with no read of the stream's tables or the block's header: the
+  // lane starts and the run codes of the block, the next group's runs, the
+  // block's end.
+  int32_t groups = 0;
+  int32_t frames = 0;
+  int32_t mode = 0;
+  int32_t bitDepth = 0;
+  const uint8_t* starts = nullptr;
+  const uint8_t* codes = nullptr;
+  const uint8_t* low = nullptr;
+  const uint8_t* end = nullptr;
+};
+// One group of a stereo block coded in lanes, as float counts, interleaved:
+// kSplitRiceGroupFrames frames, fewer at the stream's end (`frames`). False
+// when the block is coded another way, or the stream is mono or lossy: the
+// caller decodes the block whole. `out` takes 2 * kSplitRiceGroupFrames floats.
+// With `counts`, the group as 32-bit counts there and nothing in `out`.
+bool decodeSplitRiceLanesGroup(const SplitRiceStream& stream, size_t block, int group, SplitRiceLanesCursor& cursor,
+                               float* out, int* frames = nullptr, int32_t* counts = nullptr);
 bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
                               SplitRiceScratch& scratch, CodecError* error = nullptr);
 

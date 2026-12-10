@@ -3,6 +3,8 @@
 #include "DecodedWindow.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <iterator>
 
 namespace mp {
@@ -37,6 +39,67 @@ bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t
 
 }  // namespace
 
+// A stereo sample coded in lanes, a group at a time into the window's own
+// storage: the frames from `first` to `last` with the margin before them,
+// each group decoded once, as the voice reaches it. A whole block at once was
+// sixteen audio blocks of frames written ahead and read back later, and
+// every voice of a chord decoded its block in the same audio block.
+// False when a block on the way is coded another way: the caller takes the
+// block whole.
+static bool holdByGroup(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64_t last, DecodeScratch& sc) {
+  constexpr int64_t kGroupFrames = kSplitRiceGroupFrames;
+  constexpr int64_t kGroupsPerBlock = kBlock / kGroupFrames;
+  const ValueForm form = valueFormFor(s.bitDepth);
+  const size_t frameBytes = 2 * valueBytes(form);
+  if (last - first + 2 * kGroupFrames + kWindowMargin > kWindowFrames) return false;
+  if (w.pinned != nullptr) w.clear();
+  w.data = w.own;
+  const bool onward = w.byGroup && w.serial == s.serial && w.count > 0 && first >= w.start &&
+                      first <= w.start + w.count && last >= w.start + w.count;
+  if (onward) {
+    // Groups are added after what the window holds for as long as they fit.
+    // Then what lies before the margin goes and the rest moves to the front:
+    // once in a block's length, where a move at every call wrote the frames
+    // kept again each time.
+    const int64_t more = last - (w.start + w.count) + 1 + kGroupFrames;
+    const int64_t from = w.count + more > kWindowFrames ? std::max(w.start, first - kWindowMargin) : w.start;
+    const int64_t drop = from - w.start;
+    if (drop > 0) {
+      std::memmove(w.data, w.data + static_cast<size_t>(drop) * frameBytes,
+                   static_cast<size_t>(w.count - drop) * frameBytes);
+      w.start = from;
+      w.count -= drop;
+    }
+  } else {
+    w.stream = &s;
+    w.serial = s.serial;
+    w.form = form;
+    w.group = first / kGroupFrames - 1;
+    w.start = (w.group + 1) * kGroupFrames;
+    w.count = 0;
+    w.byGroup = true;
+  }
+  w.block = -1;
+  int32_t counts[2 * kGroupFrames];
+  while (w.start + w.count <= last) {
+    const int64_t g = w.group + 1;
+    int got = 0;
+    if (!decodeSplitRiceLanesGroup(s, static_cast<size_t>(g / kGroupsPerBlock), static_cast<int>(g % kGroupsPerBlock),
+                                   w.lanes, nullptr, &got, counts) ||
+        got <= 0) {
+      w.clear();
+      return false;
+    }
+    storeSplitRiceValues(counts, static_cast<size_t>(got) * 2, form, w.data + static_cast<size_t>(w.count) * frameBytes);
+    w.count += got;
+    w.group = g;
+    if (got < kGroupFrames) break;  // the stream's last group
+  }
+  std::memset(w.data + static_cast<size_t>(w.count) * frameBytes, 0, static_cast<size_t>(kWindowPad) * frameBytes);
+  sc.groupDecodes.fetch_add(1, std::memory_order_relaxed);
+  return w.holds(&s, first, last);
+}
+
 DecodeScratch::DecodeScratch() {
   for (auto& b : blocks) b.values.assign(static_cast<size_t>(kBlock) * kSplitRiceMaxChannels, 0);
 }
@@ -48,6 +111,12 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   first = std::clamp<int64_t>(first, 0, frames - 1);
   last = std::clamp<int64_t>(last, first, frames - 1);
   if (w.holds(&s, first, last)) return true;
+  // A sample coded in lanes: a group at a time, with no shared block.
+  static const bool groupWindows = [] {
+    const char* e = std::getenv("MP_X_GROUP_WINDOWS");
+    return e != nullptr && e[0] == '1';
+  }();
+  if (groupWindows && s.channels == 2 && s.shifts.empty() && holdByGroup(w, s, first, last, sc)) return true;
   // From the blocks every voice shares: the block the last frame is in,
   // whose margin often holds the first too, or the first frame's.
   if (sc.cache != nullptr && sc.cache->active()) {

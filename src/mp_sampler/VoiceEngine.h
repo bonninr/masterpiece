@@ -1590,6 +1590,18 @@ private:
   // most voices that sounded at once.
   ZeroPages windowBytes_;
   std::vector<DecodedWindow> windows_;
+  // What is left of the last group a voice decoded of a sample coded in
+  // lanes: the frames its next block begins with, as float counts, so a
+  // group is decoded once. Four frames of zeros lie before and after them.
+  struct LaneCarry {
+    uint64_t serial = 0;
+    int64_t first = 0;
+    int32_t frames = 0;
+  };
+  static constexpr int kLaneCarryFrames = kSplitRiceGroupFrames + 8;
+  static constexpr size_t kLaneCarryFloats = 2 * (kLaneCarryFrames + 8);
+  std::vector<LaneCarry> laneCarry_;
+  std::vector<float> laneCarryValues_;
   // Decoded blocks every voice reads, so a held note's loop is decoded once
   // (#1343). Made with the windows.
   DecodedBlockCache blockCache_;

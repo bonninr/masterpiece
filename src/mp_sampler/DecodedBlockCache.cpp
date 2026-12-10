@@ -4,6 +4,7 @@
 
 #include "DecodedWindow.h"
 
+#include <cstdlib>
 #include <algorithm>
 #include <cstring>
 
@@ -160,7 +161,15 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
     // The clock: a block nothing pins and nothing has read since it last came by.
     size_t victim = count;
     if (hand_ >= count) hand_ = 0;
-    for (size_t tries = 2 * count; tries > 0; --tries) {
+    // With more voices than blocks every block is pinned, and a search of the
+    // whole cache under the lock, for every window of every voice, found
+    // nothing each time: the search stops after a few steps of the hand, and
+    // the voice decodes into its own window.
+    static const size_t xTries = [] {
+      const char* e = std::getenv("MP_X_CLOCK_TRIES");
+      return e != nullptr && *e != 0 ? static_cast<size_t>(std::strtoull(e, nullptr, 10)) : size_t{48};
+    }();
+    for (size_t tries = xTries == 0 ? 2 * count : std::min(2 * count, xTries); tries > 0; --tries) {
       CachedBlock& c = at(hand_);
       const size_t here = hand_;
       hand_ = hand_ + 1 == count ? 0 : hand_ + 1;

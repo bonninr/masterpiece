@@ -210,6 +210,16 @@ public:
     pre.reset();
     r.proc.setExcludedRanks(excluded);
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    // Experiment switches of perf/memory-wait: mono load, coded samples and their lossy level.
+    if (std::getenv("MP_X_MONO") != nullptr) r.proc.setLoadMono(true);
+    if (const char* lv = std::getenv("MP_X_CODE")) {
+      mp::SplitRiceLevel level = mp::SplitRiceLevel::UltraLight;
+      mp::splitRiceLevelFromName(lv, level);
+      r.proc.setCodeSamples(true);
+      r.proc.setCodeLevel(level);
+      if (const char* ly = std::getenv("MP_X_LOSSY"))
+        r.proc.setCodeLossy(std::string(ly) == "max" ? mp::LossyLevel::Max : mp::LossyLevel::Light);
+    }
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
