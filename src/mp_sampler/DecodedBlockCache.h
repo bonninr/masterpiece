@@ -32,6 +32,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 namespace mp {
@@ -84,6 +85,11 @@ public:
   bool wanted() const { return wantHead_.load(std::memory_order_acquire) != wantTail_; }
   // Off the audio thread: decodes what was asked; how many.
   size_t decodeAhead(DecodeScratch& sc);
+  // Forgets what was asked and waits for a block being decoded ahead to
+  // finish: after it nothing reads a sample asked for before it. Called
+  // before the samples are freed (an organ unloaded, the program ending),
+  // with no voice rendering.
+  void dropWants();
   // Called when a request lands in an empty queue: wakes the decoding thread.
   void (*onWant)(void*) = nullptr;
   void* onWantArg = nullptr;
@@ -122,6 +128,8 @@ private:
   std::vector<uint64_t> ghosts_;
   WaitLock lock_;
   std::atomic<uint64_t> hits_{0}, fills_{0}, refaults_{0};
+  // Held while one asked block is decoded, and by dropWants().
+  std::mutex aheadLock_;
   struct Want {
     const SplitRiceStream* stream = nullptr;
     uint64_t serial = 0;

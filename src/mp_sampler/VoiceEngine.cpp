@@ -874,6 +874,9 @@ void VoiceEngine::quiesce() {
 }
 
 void VoiceEngine::reset() {
+  // Blocks asked ahead belong to the samples about to go: an organ unloaded
+  // while the streamer thread decoded one read freed memory.
+  blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
   for (auto& s : speaking_) s = SpeakingPipe{};
