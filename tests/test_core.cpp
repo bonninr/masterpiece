@@ -7218,6 +7218,40 @@ public:
                "a coupler that sounds its own action noise is still a coupler");
     }
 
+    // Bacsfa: a stop of the Pedal, worked by the Great's tremulant switch,
+    // sounds only the tremulant's engaging and disengaging clicks. It is the
+    // tremulant's noise, and the Pedal's divisionals leave the tremulant alone.
+    {
+      mp::OrganModel c = m;
+      mp::Stop click;
+      click.stopId = 21;
+      click.divisionId = 1;
+      click.name = "TremulantEffect_400";
+      click.controllingSwitchId = 400;
+      for (int effect : {mp::StopRankEntry::kOnEngage, mp::StopRankEntry::kOnDisengage}) {
+        mp::StopRankEntry e;
+        e.rankId = 92;
+        e.actionType = mp::StopRankEntry::kStopSwitch;
+        e.actionEffect = effect;
+        click.ranks.push_back(e);
+      }
+      c.stops[21] = click;
+      mp::Rank r;
+      r.rankId = 92;
+      mp::Pipe pipe;
+      pipe.pipeId = 920;
+      r.pipes.push_back(pipe);
+      c.ranks[92] = r;
+      bool clickStop = false;
+      mp::Id tremDivision = 0;
+      for (const auto& e : PC::collect(c, nullptr)) {
+        clickStop = clickStop || (e.kind == K::Stop && e.id == 21);
+        if (e.kind == K::Switch && e.id == 400) tremDivision = e.divisionId;
+      }
+      MP_CHECK(!clickStop, "a stop that only clicks as its knob moves is no registration");
+      MP_CHECK(tremDivision == 2, "the tremulant stays with the Great it shakes");
+    }
+
     // #591, Ashton: a unison off gates each key's wire into its division's
     // inputs, and waits on no key action.
     {

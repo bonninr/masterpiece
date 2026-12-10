@@ -79,6 +79,17 @@ bool isEffect(const OrganModel& model, const Stop& stop) {
   if (mentions(stop.name, "noise") || mentions(stop.name, "blower")) return true;
   const auto div = model.divisions.find(stop.divisionId);
   if (div != model.divisions.end() && mentions(div->second.name, "noise")) return true;
+  // A stop that sounds only as its knob moves is that knob's click: every rank
+  // row works on the stop's own switch and sounds once as it engages or
+  // disengages. Bacsfa and the other sets of its builder sound each coupler's
+  // and tremulant's movement through a stop of the Pedal worked by the
+  // coupler's or tremulant's own switch, so every Pedal divisional switched
+  // the Swell tremulant.
+  bool clickOnly = !stop.ranks.empty();
+  for (const auto& entry : stop.ranks)
+    clickOnly = clickOnly && entry.actionType == StopRankEntry::kStopSwitch &&
+                entry.actionEffect != StopRankEntry::kWhileEngaged;
+  if (clickOnly) return true;
   bool anyRank = false;
   for (const auto& entry : stop.ranks) {
     const auto rit = model.ranks.find(entry.rankId);
