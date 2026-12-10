@@ -59,6 +59,24 @@ void ZeroPages::clear() {
 
 namespace mp {
 namespace {
+// Frames the vector code played on this thread since its last list of
+// voices: added to the engine's count once a list, where one add a voice
+// from every thread passed the count's cache line from core to core.
+thread_local uint64_t simdFramesHere = 0;
+inline void fetchLine(const char* p) {
+#if defined(_M_X64) || defined(__x86_64__)
+  _mm_prefetch(p, _MM_HINT_T0);
+#elif defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(p, 0, 3);
+#else
+  (void)p;
+#endif
+}
+// Voices fetched ahead of the audio thread's own passes over the pool.
+constexpr size_t kScanAhead = 24;
+}  // namespace
+
+namespace {
 
 // Hermite (Catmull-Rom) interpolation. Organ pipes are held tones with strong
 // partials well above the fundamental, and linear interpolation audibly dulls
@@ -2196,7 +2214,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   }
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
-  float ampDepth = v.tremAmpDepth;
+  // Read only under a tremulant in motion: it lies in the voice's cold lines,
+  // and at rest its product with the swing is zero either way.
+  float ampDepth = tremMoving ? v.tremAmpDepth : 0.0f;
   float ampStep = trem.ampStep;
   // The drift of this pipe's share of the tremulant (#806). The depth moves
   // from one block to the next and is ramped across the block with the
@@ -2561,7 +2581,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -2639,7 +2659,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -2677,7 +2697,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
                                        numChannels, i, n, fbase);
-            simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+            simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
           }
@@ -2730,7 +2750,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                                  out, numChannels, i, n, fbase);
             tremPhase = phase;
             tremRatio = swing;
-            simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+            simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
           }
@@ -2830,7 +2850,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           }
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -2879,7 +2899,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
                                                 windRatio, env, out, numChannels, i, n);
-              simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+              simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
             }
@@ -2909,7 +2929,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                                         ratios, envs, out, numChannels, i, n);
               tremPhase = phase;
               tremRatio = swing;
-              simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+              simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
             }
@@ -3005,7 +3025,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.relXfadeLeft = 0;
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           if (ends) {
             v.releaseGain -= static_cast<float>(fadeStep);
             v.phase = VoicePhase::Idle;
@@ -3290,6 +3310,14 @@ void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
   for (size_t i = 0; i < heldSlots_.size();) {
+    // What this pass reads of a voice lies in its first line and in its cold
+    // lines (the air it draws): fetched ahead, voice after voice.
+    if (i + 8 < heldSlots_.size()) {
+      const char* q = reinterpret_cast<const char*>(&voices_[static_cast<size_t>(heldSlots_[i + 8])]);
+      fetchLine(q);
+      fetchLine(q + offsetof(Voice, windFlow));
+      fetchLine(q + offsetof(Voice, flowWalk));
+    }
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
     Voice& v = voices_[slot];
     if (!v.active() || v.phase == VoicePhase::Release) {
@@ -3376,6 +3404,13 @@ void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
 
 void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
                              int numChannels, int numFrames, int thread) {
+  struct Flush {
+    std::atomic<uint64_t>& total;
+    ~Flush() {
+      if (simdFramesHere != 0) total.fetch_add(simdFramesHere, std::memory_order_relaxed);
+      simdFramesHere = 0;
+    }
+  } flush{simdFrames_};
   const auto ahead = static_cast<size_t>(tuning_.prefetch);
   if (ahead == 0) {
     for (size_t i = 0; i < count; ++i)
@@ -4001,6 +4036,13 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
+    // Each voice's first lines were last written by the thread that rendered
+    // it: the ones ahead are fetched while this one is read.
+    if (i + kScanAhead < scanEnd_) {
+      const char* q = reinterpret_cast<const char*>(&voices_[i + kScanAhead]);
+      fetchLine(q);
+      fetchLine(q + 64);
+    }
     if (!v.active()) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
@@ -4038,10 +4080,13 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   if (tuning_.dynamic && chunkSlots_ > 0) {
     size_t total = 0;
     chunks_.clear();
-    const auto chunk = static_cast<size_t>(tuning_.chunk);
+    for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+    // About eight chunks a thread: enough for the threads to finish
+    // together, and a tenth of the chunk buffers the audio thread sums
+    // afterwards when thousands of voices sound.
+    const auto chunk = std::max(static_cast<size_t>(tuning_.chunk), total / (8 * (workers_.size() + 1)));
     for (int b = 0; b < numBuses; ++b) {
       const size_t count = busLists_[static_cast<size_t>(b)].size();
-      total += count;
       for (size_t from = 0; from < count; from += chunk)
         chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
                            static_cast<uint32_t>(std::min(count, from + chunk))});
@@ -4084,12 +4129,17 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         renderList(list.data(), list.size(), busOut[b], numChannels, numFrames, 0);
       }
     }
-    for (int b = 0; b < numBuses; ++b)
-      for (const uint32_t idx : busLists_[static_cast<size_t>(b)])
+    for (int b = 0; b < numBuses; ++b) {
+      const auto& list = busLists_[static_cast<size_t>(b)];
+      for (size_t i = 0; i < list.size(); ++i) {
+        if (i + kScanAhead < list.size()) fetchLine(reinterpret_cast<const char*>(&voices_[list[i + kScanAhead]]));
+        const uint32_t idx = list[i];
         if (!voices_[idx].active()) {
           if (liveCount_ > 0) --liveCount_;
           if (idx < freeHint_) freeHint_ = idx;
         }
+      }
+    }
     return;
   }
   for (int b = 0; b < numBuses; ++b) {

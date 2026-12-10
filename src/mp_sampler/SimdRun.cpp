@@ -19,6 +19,11 @@
 #else
 #define MP_AVX2 __attribute__((target("avx2")))
 #endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#define MP_SSSE3
+#else
+#define MP_SSSE3 __attribute__((target("ssse3")))
+#endif
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
 #define MP_SIMD_NEON 1
 #include <arm_neon.h>
@@ -573,6 +578,58 @@ inline void tapsSse(const Pcm20* data, int channels, int64_t k, __m128* ch) {
 // registers and both output pointers are set once for the run, where the
 // general loop reloads them for every group. The same arithmetic in the same
 // order: the result is the same to the bit.
+// SSSE3, on every x86-64 processor since 2006 but not part of the baseline:
+// asked for once.
+bool ssse3Present() {
+#if defined(_MSC_VER) && !defined(__clang__)
+  int r[4];
+  __cpuid(r, 1);
+  return (r[2] & (1 << 9)) != 0;
+#else
+  __builtin_cpu_init();
+  return __builtin_cpu_supports("ssse3");
+#endif
+}
+bool ssse3Unity() {
+  static const bool on = ssse3Present();
+  return on;
+}
+// 24-bit frames at the recorded pitch, four at a time: each count's three
+// bytes moved to the top of its lane by one byte shuffle and shifted down with
+// the sign, where SSE2 takes five shifts and unpacks. The same counts, the same
+// floats and the same sums as the SSE2 loop, read from the same bytes.
+// Returns the frames done, a multiple of four.
+MP_SSSE3 int unity24Ssse3(const Pcm24* p, int channels, float env, const float* envs, float* o0,
+                          float* o1, int frames) {
+  const __m128i pick = _mm_setr_epi8(-1, 0, 1, 2, -1, 3, 4, 5, -1, 6, 7, 8, -1, 9, 10, 11);
+  const __m128 envv = _mm_set1_ps(env);
+  int j = 0;
+  if (channels == 2) {
+    for (; j + 4 <= frames; j += 4) {
+      const Pcm24* q = p + j * 2;
+      const __m128 lo = _mm_cvtepi32_ps(_mm_srai_epi32(
+          _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q)), pick), 8));
+      const __m128 hi = _mm_cvtepi32_ps(_mm_srai_epi32(
+          _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(q + 4)), pick), 8));
+      const __m128 l = _mm_shuffle_ps(lo, hi, _MM_SHUFFLE(2, 0, 2, 0));
+      const __m128 r = _mm_shuffle_ps(lo, hi, _MM_SHUFFLE(3, 1, 3, 1));
+      const __m128 level = envs != nullptr ? _mm_loadu_ps(envs + j) : envv;
+      _mm_storeu_ps(o0 + j, _mm_add_ps(_mm_loadu_ps(o0 + j), _mm_mul_ps(l, level)));
+      _mm_storeu_ps(o1 + j, _mm_add_ps(_mm_loadu_ps(o1 + j), _mm_mul_ps(r, level)));
+    }
+  } else {
+    for (; j + 4 <= frames; j += 4) {
+      const __m128 x = _mm_cvtepi32_ps(_mm_srai_epi32(
+          _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p + j)), pick), 8));
+      const __m128 level = envs != nullptr ? _mm_loadu_ps(envs + j) : envv;
+      const __m128 y = _mm_mul_ps(x, level);
+      _mm_storeu_ps(o0 + j, _mm_add_ps(_mm_loadu_ps(o0 + j), y));
+      _mm_storeu_ps(o1 + j, _mm_add_ps(_mm_loadu_ps(o1 + j), y));
+    }
+  }
+  return j;
+}
+
 template <typename T, int Channels>
 double runSse2Two(const T* data, double cursor, double ratio, float env, float* const* out,
                   int start, int frames, PerFrame pf, int64_t base) {
@@ -589,6 +646,9 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
   // added at their level, the same values to the bit.
   if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
     const int64_t k = static_cast<int64_t>(cursor) - base;
+    if constexpr (std::is_same_v<T, Pcm24>) {
+      if (ssse3Unity()) j = unity24Ssse3(data + k * Channels, Channels, env, pf.envs, o0, o1, frames);
+    }
     for (; j + 4 <= frames; j += 4) {
       __m128 row[2];
       tapsSse(data, Channels, k + j + 1, row);  // frames k+j .. k+j+3
