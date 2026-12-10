@@ -5,6 +5,7 @@
 #include <chrono>
 #include <map>
 #include <set>
+#include <unordered_map>
 #include <thread>
 
 #include "../mp_core/TestSound.h"
@@ -26,6 +27,44 @@ int64_t nowMs() { return static_cast<int64_t>(juce::Time::getMillisecondCounterH
 }  // namespace
 
 ProcessorPerfRig::ProcessorPerfRig(MasterpieceProcessor& p) : proc_(p) {}
+
+std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& candidates) {
+  const auto links = readableSwitchLinkages(model.switchLinkages);
+  std::unordered_map<Id, std::vector<const SwitchLinkage*>> into;
+  for (const auto& l : links) into[l.destSwitchId].push_back(&l);
+  const auto tremulant = [&model](Id sw) {
+    const auto it = model.switches.find(sw);
+    if (it != model.switches.end() && it->second.isTremulant) return true;
+    for (const auto& [tid, t] : model.tremulants)
+      if (t.controllingSwitchId == sw) return true;
+    return false;
+  };
+  // Up the wiring from each stop's node: a switch reached through a
+  // condition, or feeding one, gates the stop.
+  std::map<Id, int> gated;
+  for (const auto& [sid, stop] : model.stops) {
+    if (stop.controllingSwitchId == 0) continue;
+    std::set<Id> seen{stop.controllingSwitchId}, gates;
+    std::vector<std::pair<Id, bool>> todo{{stop.controllingSwitchId, false}};
+    for (size_t i = 0; i < todo.size() && i < 4096; ++i) {
+      const auto [sw, viaCondition] = todo[i];
+      if (viaCondition) gates.insert(sw);
+      const auto it = into.find(sw);
+      if (it == into.end()) continue;
+      for (const SwitchLinkage* l : it->second) {
+        if (l->sourceSwitchId != 0 && seen.insert(l->sourceSwitchId).second)
+          todo.emplace_back(l->sourceSwitchId, viaCondition);
+        if (l->conditionSwitchId != 0 && seen.insert(l->conditionSwitchId).second)
+          todo.emplace_back(l->conditionSwitchId, true);
+      }
+    }
+    for (Id g : gates) ++gated[g];
+  }
+  std::vector<Id> out;
+  for (const auto& [sw, stops] : gated)
+    if (stops >= 2 && candidates.count(sw) != 0 && !tremulant(sw)) out.push_back(sw);
+  return out;
+}
 
 std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStart) {
   using O = PerformanceCheck::Option;
@@ -107,6 +146,13 @@ PerfSetup ProcessorPerfRig::save() {
                                    [&](const auto& s) { return leave.count(s.first) != 0; }),
                     switches_.end());
     for (const auto& s : switches_) seen.insert(s.first);
+    // The switches the stops wait on (#1581): Nancy's Anches are neither
+    // couplers nor in its Tutti, and its reeds never spoke.
+    std::set<Id> players;
+    for (const auto& e : elements)
+      if (e.kind == PlayerCombinations::ElementKind::Switch && leave.count(e.id) == 0) players.insert(e.id);
+    for (Id sw : stopGateSwitches(proc_.organModel(), players))
+      if (seen.insert(sw).second) switches_.emplace_back(sw, proc_.switchEngaged(sw));
     const auto suggestions = proc_.readyMadeSuggestions();
     if (!suggestions.empty() && suggestions.back().name == "Tutti") {
       const auto& drawn = suggestions.back().drawn;

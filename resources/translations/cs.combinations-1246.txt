@@ -22,3 +22,4 @@
 "Bass up to" = "Bas do"
 "Whole keyboard" = "Celá klaviatura"
 "The bass coupler takes the lowest key held only up to this key: a melody played above it has no pedal." = "Basová spojka bere nejnižší drženou klávesu jen do této klávesy: melodie hraná nad ní nemá pedál."
+"Level %1, divisional %2" = "Úroveň %1, manuálová %2"

@@ -20,6 +20,7 @@
 #pragma once
 #include "../mp_core/OrganModel.h"
 
+#include <atomic>
 #include <cmath>
 #include <vector>
 
@@ -102,6 +103,10 @@ public:
   // Jump the smoother without a ramp (used when recalling a registration).
   void snapTo(double shutter01);
 
+  // Tests only: the skip of settings that did not change off, to compare the
+  // output with and without it.
+  static void setSkipsForTest(bool on) { skipSwitch().store(on, std::memory_order_relaxed); }
+
   // The shelf's corner, in hertz, at the shutter's current position.
   double cutoffHz() const { return cutoffHz_; }
   // The level the shades let through now, as a gain: where the last block
@@ -122,6 +127,10 @@ private:
   // block.
   void updateFor(const Enclosure& e);
 
+  static std::atomic<bool>& skipSwitch() {
+    static std::atomic<bool> on{true};
+    return on;
+  }
   std::vector<juce::dsp::IIR::Filter<float>> shelf_;
   juce::SmoothedValue<double, juce::ValueSmoothingTypes::Linear> smoothShutter_{1.0};
   juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gain_{1.0f};
@@ -130,6 +139,22 @@ private:
   double shelfHz_ = 0.0;
   double shelfDb_ = -1.0;
   bool shelfLowPass_ = false;
+  // What updateFor() last worked from: with the same figures again it would
+  // set the same corner, the same gain target and no new shelf.
+  struct Key {
+    double s = 0.0, sampleRate = 0.0;
+    double closedMaxHz = 0.0, closedMinHz = 0.0, closedShelfDb = 0.0;
+    double openMaxHz = 0.0, openMinHz = 0.0, closedAttnDb = 0.0, openAttnDb = 0.0;
+    bool linearAmplitude = false;
+    bool operator==(const Key& o) const {
+      return s == o.s && sampleRate == o.sampleRate && closedMaxHz == o.closedMaxHz &&
+             closedMinHz == o.closedMinHz && closedShelfDb == o.closedShelfDb && openMaxHz == o.openMaxHz &&
+             openMinHz == o.openMinHz && closedAttnDb == o.closedAttnDb && openAttnDb == o.openAttnDb &&
+             linearAmplitude == o.linearAmplitude;
+    }
+  };
+  Key lastKey_;
+  bool lastKeyValid_ = false;
 };
 
 } // namespace mp::dsp

@@ -6,6 +6,8 @@
 #include "MpTest.h"
 
 #include "../src/mp_core/CodmCompiler.h"
+#include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
@@ -112,6 +114,43 @@ public:
              "garbage should be Unknown");
   }
 };
+
+// touchPages keeps the content of the memory it touches.
+class TouchPagesTest final : public mp::test::Test {
+public:
+  TouchPagesTest() : Test("functional.memory.touch-pages", Category::Functional) {}
+  void run() override {
+    constexpr size_t kPage = 4096;
+    std::vector<unsigned char> raw(5 * kPage);
+    // A start that is not on a page boundary, and three pages of pattern.
+    unsigned char* p = raw.data();
+    while (reinterpret_cast<uintptr_t>(p) % kPage != 0) ++p;
+    p += 100;
+    const size_t n = 3 * kPage;
+    for (size_t i = 0; i < n; ++i) p[i] = static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    mp::touchPages(p, n);
+    bool same = true;
+    for (size_t i = 0; i < n; ++i) same = same && p[i] == static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    MP_CHECK(same, "three pages keep their pattern");
+
+    std::vector<unsigned char> small(10, 0xAB);
+    mp::touchPages(small.data() + 3, 5);
+    bool kept = true;
+    for (unsigned char c : small) kept = kept && c == 0xAB;
+    MP_CHECK(kept, "a few bytes inside a page keep their value");
+
+    mp::touchPages(small.data(), 0);
+    mp::touchPages(nullptr, 100);
+    MP_CHECK(small[0] == 0xAB, "zero bytes and a null start touch nothing");
+
+    std::vector<int> reserved;
+    reserved.reserve(5000);
+    reserved.push_back(42);
+    mp::touchReserved(reserved);
+    MP_CHECK(reserved.size() == 1 && reserved[0] == 42, "a reserved vector keeps its elements");
+  }
+};
+static TouchPagesTest g_touchPages;
 
 class LoaderRejectsUnknownTest final : public mp::test::Test {
 public:
@@ -2366,6 +2405,76 @@ public:
 };
 static ReleaseAllTest g_releaseAll;
 static LoopSeamAndClockTest g_loopSeamAndClock;
+
+// The table of pipe closing times is fixed: the last 30000 of 100000 distinct
+// pipes stay found with their own time, and an unknown pipe reads as never
+// closed.
+class PipeClosedTableTest final : public mp::test::Test {
+public:
+  PipeClosedTableTest() : Test("functional.voice.pipe-closed-table", Category::Functional) {}
+  void run() override {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 256, 1);
+    constexpr int kPipes = 100000;
+    for (int id = 1; id <= kPipes; ++id) eng.recordPipeClosed(id, id);
+    int found = 0, wrong = 0;
+    for (int id = kPipes - 29999; id <= kPipes; ++id) {
+      int64_t at = -1;
+      if (eng.findPipeClosed(id, at)) {
+        ++found;
+        if (at != id) ++wrong;
+      }
+    }
+    MP_CHECK(found == 30000, "the last 30000 pipes are found");
+    MP_CHECK(wrong == 0, "each keeps its own closing time");
+    int64_t at = 0;
+    MP_CHECK(!eng.findPipeClosed(kPipes + 5, at), "a pipe never released is not found");
+    MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
+    eng.recordPipeClosed(kPipes, 7 + kPipes);
+    MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+  }
+};
+static PipeClosedTableTest g_pipeClosedTable;
+
+// FixedKeyMap: entries come and go in any order, and the lookups stay right.
+class FixedKeyMapTest final : public mp::test::Test {
+public:
+  FixedKeyMapTest() : Test("functional.memory.fixed-key-map", Category::Functional) {}
+  void run() override {
+    mp::FixedKeyMap<int> m;
+    m.reset(4096);
+    MP_CHECK(m.empty() && m.find(5) == m.end(), "a new map is empty");
+    // Keys that crowd the same places: multiples of a large power of two.
+    for (int i = 0; i < 3000; ++i) MP_CHECK(m.set(i * 65536 + (i & 255), i), "a key is added");
+    MP_CHECK(m.size() == 3000, "3000 keys held");
+    for (int i = 0; i < 3000; i += 2) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      MP_CHECK(it != m.end() && it->second == i, "the key is found");
+      m.erase(it);
+    }
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      const bool there = it != m.end();
+      if (there != (i % 2 == 1) || (there && it->second != i)) ++wrong;
+    }
+    MP_CHECK(wrong == 0 && m.size() == 1500, "after taking out every other key the rest are found, the others gone");
+    size_t walked = 0;
+    for (const auto& [key, value] : m) {
+      (void)key;
+      walked += value % 2 == 1 ? 1 : 0;
+    }
+    MP_CHECK(walked == 1500, "a walk reaches every entry once");
+    MP_CHECK(m.set(7, 70) && m.set(7, 71) && m.find(7)->second == 71 && m.size() == 1501,
+             "a key set twice holds one entry");
+    m.clear();
+    MP_CHECK(m.empty() && m.find(7) == m.end(), "clear empties it");
+    mp::FixedKeyMap<int> tiny;
+    tiny.reset(2);
+    MP_CHECK(tiny.set(1, 1) && tiny.set(2, 2) && !tiny.set(3, 3), "a full map refuses a new key");
+  }
+};
+static FixedKeyMapTest g_fixedKeyMap;
 
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
@@ -11131,6 +11240,64 @@ public:
 };
 static VoiceChordStartPerfTest g_voiceChordStartPerf;
 
+// A key let go opens its own voices and no other key's (#1582): 3,000 held
+// voices over 50 keys, a pipe two keys hold, and the time 16 keys take.
+class KeyReleaseIndexTest final : public mp::test::Test {
+public:
+  KeyReleaseIndexTest() : Test("functional.voice.key-release-index", Category::Functional) {}
+  void run() override {
+    constexpr int kPipes = 3000;
+    voicetest::Fixture fx;
+    std::vector<mp::Pipe> pipes(kPipes, fx.pipe);
+    for (int i = 0; i < kPipes; ++i) pipes[static_cast<size_t>(i)].pipeId = 1000 + i;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4096, 2);
+    eng.setSampleProvider(fx.provider());
+    std::vector<int> slots(kPipes, -1);
+    const auto key = [](int i) { return static_cast<uint64_t>(i / 60 + 1); };
+    for (int i = 0; i < kPipes; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &pipes[static_cast<size_t>(i)];
+      st.layer = &pipes[static_cast<size_t>(i)].layers[0];
+      st.joinSpeaking = true;
+      slots[static_cast<size_t>(i)] = eng.startVoice(st, key(i));
+    }
+    // Key 99 holds key 1's first pipe too.
+    {
+      mp::VoiceStart st;
+      st.pipe = &pipes[0];
+      st.layer = &pipes[0].layers[0];
+      st.joinSpeaking = true;
+      MP_CHECK(eng.startVoice(st, 99) == slots[0], "a second key joins the speaking pipe");
+    }
+    const auto released = [&](int i) {
+      return eng.voice(slots[static_cast<size_t>(i)]).phase == mp::VoicePhase::Release;
+    };
+    const auto count = [&](uint64_t k) {
+      int n = 0;
+      for (int i = 0; i < kPipes; ++i) n += key(i) == k && released(i) ? 1 : 0;
+      return n;
+    };
+    eng.noteOff(7, mp::NoteRelease{});
+    int others = 0;
+    for (int i = 0; i < kPipes; ++i) others += key(i) != 7 && released(i) ? 1 : 0;
+    MP_CHECK(count(7) == 60 && others == 0,
+             "key 7 lets its 60 pipes go and no other: " + std::to_string(count(7)) + ", " + std::to_string(others));
+    eng.noteOff(1, mp::NoteRelease{});
+    MP_CHECK(count(1) == 59 && !released(0), "key 1 lets 59 go; the pipe key 99 holds speaks on");
+    eng.noteOff(99, mp::NoteRelease{});
+    MP_CHECK(released(0), "and goes with key 99");
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint64_t k = 10; k < 26; ++k) eng.noteOff(k, mp::NoteRelease{});
+    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+    int gone = 0;
+    for (uint64_t k = 10; k < 26; ++k) gone += count(k);
+    MP_CHECK(gone == 16 * 60, "16 keys let 960 pipes go: " + std::to_string(gone));
+    std::printf("        16 keys let go over %d held voices: %.0f us\n", kPipes, us);
+  }
+};
+static KeyReleaseIndexTest g_keyReleaseIndex;
+
 // The whole engine with and without the vector runs: 512 looping voices, as
 // perf.voice.polyphony, in two storage formats. The ratio is what an
 // optimised build buys in polyphony on this machine.
@@ -11214,6 +11381,84 @@ public:
   }
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
+
+// Buses nobody sounds on cost nothing and stay silent: renderBuses with helper
+// threads, voices on two of sixteen buses, matches the same voices rendered by
+// the audio thread alone, with equal shares and with dynamic chunks (#1588).
+class VoiceSparseBusSumTest final : public mp::test::Test {
+public:
+  VoiceSparseBusSumTest() : Test("functional.voice.sparse-bus-sum", Category::Functional) {}
+
+  static constexpr int kBuses = 16;
+  static constexpr int kFrames = 64;
+  static constexpr int kBlocks = 50;
+
+  static std::vector<std::vector<float>> renderAll(bool dynamic, int threads) {
+    voicetest::Fixture fx;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 128, 2, kFrames);
+    eng.setSampleProvider(fx.provider());
+    eng.setBusCount(kBuses);
+    mp::VoiceEngine::ParallelTuning tuning;
+    tuning.dynamic = dynamic;
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < 80; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.gain = 0.01f;
+      st.busIndex = i % 2 == 0 ? 3 : 11;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    // Planes: bus, channel, then the frames of every block in turn.
+    std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                           std::vector<float>(static_cast<size_t>(kBlocks) * kFrames, 0.0f));
+    std::vector<std::vector<float>> block(static_cast<size_t>(kBuses) * 2,
+                                          std::vector<float>(static_cast<size_t>(kFrames), 0.0f));
+    std::vector<float*> chans(static_cast<size_t>(kBuses) * 2);
+    std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+    for (int b = 0; b < kBuses; ++b) {
+      chans[static_cast<size_t>(b) * 2] = block[static_cast<size_t>(b) * 2].data();
+      chans[static_cast<size_t>(b) * 2 + 1] = block[static_cast<size_t>(b) * 2 + 1].data();
+      busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+    }
+    for (int n = 0; n < kBlocks; ++n) {
+      for (auto& p : block) std::fill(p.begin(), p.end(), 0.0f);
+      eng.renderBuses(busOut.data(), kBuses, 2, kFrames);
+      for (size_t p = 0; p < block.size(); ++p)
+        std::copy(block[p].begin(), block[p].end(), planes[p].begin() + static_cast<size_t>(n) * kFrames);
+    }
+    return planes;
+  }
+
+  void run() override {
+    for (const bool dynamic : {false, true}) {
+      const char* mode = dynamic ? "dynamic chunks" : "equal shares";
+      const auto alone = renderAll(dynamic, 1);
+      const auto helped = renderAll(dynamic, 5);
+      float loud = 0.0f;
+      for (int b = 0; b < kBuses; ++b)
+        for (int c = 0; c < 2; ++c) {
+          const auto& a = alone[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          const auto& h = helped[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          float worst = 0.0f;
+          bool silent = true;
+          for (size_t i = 0; i < a.size(); ++i) {
+            worst = std::max(worst, std::fabs(a[i] - h[i]));
+            if (h[i] != 0.0f) silent = false;
+            loud = std::max(loud, std::fabs(h[i]));
+          }
+          const std::string where = std::string(mode) + ", bus " + std::to_string(b) + " channel " + std::to_string(c);
+          MP_CHECK(worst <= 1e-6f, where + ": helpers match the audio thread alone (worst " + std::to_string(worst) + ")");
+          if (b != 3 && b != 11) MP_CHECK(silent, where + ": a bus without voices is exactly 0.0");
+        }
+      MP_CHECK(loud > 0.0f, std::string(mode) + ": the voiced buses sound");
+    }
+  }
+};
+static VoiceSparseBusSumTest g_voiceSparseBusSum;
 
 // What each thing that moves a voice costs: 512 stereo 16-bit voices at the
 // recorded pitch, one feature at a time, against the plain copy. The figures
@@ -11360,6 +11605,48 @@ public:
         const double x = &c == &cases.front() ? plain : realtime(c, frames);
         std::printf("          %-40s %6.1fx realtime  %5.2fx of the copy\n", c.name, x, x / plain);
         MP_CHECK(x > 0.0, std::string(c.name) + " rendered");
+      }
+    }
+
+    // Few voices on a few of many buses, many helpers: what the idle buses and
+    // idle helpers cost on top of the voices (#1588).
+    {
+      constexpr double kRate = 48000.0;
+      constexpr int kBuses = 32;
+      for (const int frames : {64, 256}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(kRate, 128, 2, frames);
+        eng.setSampleProvider(fx.provider());
+        eng.setBusCount(kBuses);
+        eng.setRenderThreads(9, 8);
+        for (int i = 0; i < 64; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          st.busIndex = i % 2 == 0 ? 5 : 20;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                               std::vector<float>(static_cast<size_t>(frames), 0.0f));
+        std::vector<float*> chans(planes.size());
+        std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+        for (size_t p = 0; p < planes.size(); ++p) chans[p] = planes[p].data();
+        for (int b = 0; b < kBuses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+        const int blocks = 400 * 256 / frames;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int n = 0; n < blocks; ++n) {
+          for (auto& p : planes) std::fill(p.begin(), p.end(), 0.0f);
+          eng.renderBuses(busOut.data(), kBuses, 2, frames);
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double x = (blocks * frames / kRate) / s;
+        std::printf("        64 voices on 2 of %d buses, 8 helper threads, %d frames a block: %.1fx realtime\n",
+                    kBuses, frames, x);
+        MP_CHECK(x > 0.0, "sparse buses rendered");
       }
     }
   }
@@ -18670,7 +18957,15 @@ public:
     MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
              "an LCD line shows the level and the general: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
-    MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
+    // A divisional shows as a general does (#1553).
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
+    proc.pressDivisional(pc.divisions()[0].divisionId, 4);
+    MP_CHECK(proc.lcdState().combination == "Level 3, div. 4",
+             "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "Level 3, gen. 2",
+             "a general brings the general's text back: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
+    MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 
@@ -19089,6 +19384,19 @@ public:
       mp::MasterpieceProcessor proc;
       MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads again");
       MP_CHECK(proc.stopEngaged(901), "the saved stop is on again after a new session");
+      MP_CHECK(proc.switchEngaged(1101), "with its knob in");
+      // A saved state from an organ whose stops are drawn by switches
+      // (#1491): the stop line alone must not sound the stop with its knob
+      // out, where no cancel can take it off.
+      proc.setStopEngaged(901, false);
+      MP_CHECK(proc.saveCurrentState(), "the state saves with nothing drawn");
+    }
+    keepSettings.file.appendText("stopon 901\n");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads a third time");
+      MP_CHECK(!proc.switchEngaged(1101), "the knob is out");
+      MP_CHECK(!proc.stopEngaged(901), "and its stop is silent, whatever the stop line says");
     }
   }
 };
