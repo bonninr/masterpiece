@@ -741,6 +741,7 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Opening %1..." = "Abriendo %1..."
 "Archive opening cancelled" = "Apertura del archivo comprimido cancelada"
 "%1 is damaged" = "%1 está dañado"
+"%1 holds values that are not numbers: it is damaged." = "%1 contiene valores que no son números: está dañado."
 "Failed to open %1" = "No se pudo abrir %1"
 "Could not open %1" = "No se pudo abrir %1"
 "Loading %1..." = "Cargando %1..."

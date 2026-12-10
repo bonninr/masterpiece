@@ -741,6 +741,7 @@ countries: cz
 "Opening %1..." = "Otevírá se %1..."
 "Archive opening cancelled" = "Otevírání archivu zrušeno"
 "%1 is damaged" = "Poškozeno: %1"
+"%1 holds values that are not numbers: it is damaged." = "%1 obsahuje hodnoty, které nejsou čísla: je poškozený."
 "Failed to open %1" = "Nepodařilo se otevřít %1"
 "Could not open %1" = "%1 se nepodařilo otevřít"
 "Loading %1..." = "Načítá se %1..."

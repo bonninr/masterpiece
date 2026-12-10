@@ -741,6 +741,7 @@ countries: pl
 "Opening %1..." = "Otwieranie: %1..."
 "Archive opening cancelled" = "Anulowano otwieranie archiwum"
 "%1 is damaged" = "Uszkodzone: %1"
+"%1 holds values that are not numbers: it is damaged." = "%1 zawiera wartości, które nie są liczbami: plik jest uszkodzony."
 "Failed to open %1" = "Nie udało się otworzyć: %1"
 "Could not open %1" = "Nie można otworzyć: %1"
 "Loading %1..." = "Wczytywanie: %1..."
