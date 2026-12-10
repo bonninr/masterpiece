@@ -224,6 +224,65 @@ public:
 };
 static CaptureHeldKeysTest g_captureHeldKeys;
 
+// The table of held notes has fixed room: every press of 16 channels by 128
+// notes is filed, held at once, and each release finds its press.
+class SoundingNotesTableTest final : public mp::test::Test {
+public:
+  SoundingNotesTableTest() : Test("functional.midi.sounding-notes-table", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-sounding-notes-table");
+    const juce::File odf = writeOrgan(root);
+    mp::MasterpieceProcessor proc;
+    KeepFile keepGlobal(proc.globalSettingsFile());
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+    proc.setStopEngaged(901, true);
+
+    juce::AudioBuffer<float> buf(2, 256);
+    const auto block = [&](juce::MidiBuffer m = {}) {
+      buf.clear();
+      proc.processBlock(buf, m);
+    };
+    const auto run = [&](int n) {
+      for (int i = 0; i < n; ++i) block();
+    };
+
+    juce::MidiBuffer on, off;
+    for (int ch = 1; ch <= 16; ++ch)
+      for (int n = 0; n < 128; ++n) {
+        on.addEvent(juce::MidiMessage::noteOn(ch, n, 0.8f), 0);
+        off.addEvent(juce::MidiMessage::noteOff(ch, n), 0);
+      }
+    // Each pass presses 2048 distinct keys at once and lets all of them go.
+    for (int pass = 0; pass < 3; ++pass) {
+      block(on);
+      run(4);
+      MP_CHECK(proc.voiceStats().activeVoices > 0, "the keys that reach a pipe sound");
+      block(off);
+      run(400);
+      MP_CHECK(proc.voiceStats().activeVoices == 0, "every release finds its press and nothing keeps sounding");
+      MP_CHECK(!proc.keyDownOnKeyboard(701, 36), "and the key is up");
+    }
+
+    // One key pressed twice is one press: the second takes the first's place.
+    juce::MidiBuffer twice;
+    twice.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 0);
+    twice.addEvent(juce::MidiMessage::noteOn(1, 36, 0.8f), 1);
+    block(twice);
+    juce::MidiBuffer one;
+    one.addEvent(juce::MidiMessage::noteOff(1, 36), 0);
+    block(one);
+    run(400);
+    MP_CHECK(proc.voiceStats().activeVoices == 0, "a key pressed twice lets go with one release");
+
+    proc.settingsFileFor(odf).deleteFile();
+    proc.midiMapFileFor(odf).deleteFile();
+    root.deleteRecursively();
+  }
+};
+static SoundingNotesTableTest g_soundingNotesTable;
+
 }  // namespace
 
 #endif

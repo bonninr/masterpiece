@@ -15,6 +15,7 @@
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/VoicingEq.h"
+#include "../src/mp_audio/RankEq.h"
 #if __has_include("../src/mp_audio/OutputFilters.h")
 #include "../src/mp_audio/OutputFilters.h"
 #define MP_OUTPUT_FILTERS 1
@@ -26,7 +27,9 @@
 #include <cstdio>
 #include <ctime>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -854,6 +857,15 @@ public:
     OutputFiltersPerfTest::report("no EQ", plain, plain);
     OutputFiltersPerfTest::report("10 bands", tenOn, plain);
     OutputFiltersPerfTest::report("32 bands", manyOn, plain);
+    // The same 32 bands with 28 of them at 0 dB: those are passed over.
+    mp::VoicingEqSettings mostlyFlat = many;
+    for (size_t b = 0; b < mostlyFlat.bandsDb.size(); ++b)
+      if (b % 8 != 3) mostlyFlat.bandsDb[b] = 0.0;
+    mostlyFlat.type[0] = mp::EqBandType::Peak;
+    mostlyFlat.type[31] = mp::EqBandType::Peak;
+    mostlyFlat.type[15] = mp::EqBandType::Peak;
+    const double flatOn = OutputFiltersPerfTest::best(organ, [&](mp::MasterpieceProcessor& p) { p.setVoicingEq(mostlyFlat); });
+    OutputFiltersPerfTest::report("32 bands, 28 at 0 dB", flatOn, plain);
 #ifdef NDEBUG
     // The noise of a shared machine is about 10 %.
     MP_CHECK(manyOn < tenOn * 1.25, "32 bands render within the time of ten");
@@ -976,6 +988,252 @@ public:
   }
 };
 static PipeEqPerfTest g_pipeEqPerf;
+#endif  // MP_OUTPUT_FILTERS
+
+
+#ifdef MP_OUTPUT_FILTERS
+// Sound and silence in turn, in blocks of 128 frames for two channels:
+// silence, a burst, a long silence for the filters to ring out, a short
+// burst, silence. `loud` marks the blocks that carry sound.
+struct SkipSequence {
+  static constexpr int kFrames = 128;
+  std::vector<std::vector<float>> left, right;
+  std::vector<bool> loud;
+  explicit SkipSequence(bool alwaysLoud = false) {
+    std::mt19937 rng(1209);
+    std::uniform_real_distribution<float> noise(-0.3f, 0.3f);
+    struct Part {
+      int blocks;
+      bool sound;
+    };
+    const std::vector<Part> plan = alwaysLoud ? std::vector<Part>{{700, true}}
+                                              : std::vector<Part>{{6, false}, {12, true}, {1500, false}, {4, true}, {3000, false}};
+    for (const Part& p : plan)
+      for (int b = 0; b < p.blocks; ++b) {
+        std::vector<float> l(kFrames, 0.0f), r(kFrames, 0.0f);
+        if (p.sound)
+          for (int i = 0; i < kFrames; ++i) {
+            l[static_cast<size_t>(i)] = noise(rng);
+            r[static_cast<size_t>(i)] = noise(rng);
+          }
+        left.push_back(std::move(l));
+        right.push_back(std::move(r));
+        loud.push_back(p.sound);
+      }
+  }
+};
+
+using SkipRunner = std::function<void(float* left, float* right, int frames, int block)>;
+
+std::vector<float> runSequence(const SkipSequence& in, const SkipRunner& run) {
+  std::vector<float> out;
+  for (size_t b = 0; b < in.left.size(); ++b) {
+    auto l = in.left[b], r = in.right[b];
+    run(l.data(), r.data(), SkipSequence::kFrames, static_cast<int>(b));
+    out.insert(out.end(), l.begin(), l.end());
+    out.insert(out.end(), r.begin(), r.end());
+  }
+  return out;
+}
+
+bool sameBits(const std::vector<float>& a, const std::vector<float>& b) {
+  return a.size() == b.size() && std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) == 0;
+}
+
+void setAllSkips(bool on) {
+  mp::RankEq::setSkipsForTest(on);
+  mp::VoicingEq::setSkipsForTest(on);
+  mp::OutputFilters::setSkipsForTest(on);
+}
+
+// The same sequence through the same filter with the skips on and with them
+// off: every sample the same to the bit.
+void compareSkips(const char* what, const SkipSequence& in, const std::function<SkipRunner()>& make) {
+  juce::ScopedNoDenormals noDenormals;  // as the audio thread runs: the tails reach zero
+  setAllSkips(true);
+  const auto on = runSequence(in, make());
+  setAllSkips(false);
+  const auto off = runSequence(in, make());
+  setAllSkips(true);
+  MP_CHECK(sameBits(on, off), std::string(what) + ": output the same to the bit with the skips on and off");
+}
+
+mp::VoicingEqSettings fewActiveOf32(bool all32) {
+  mp::VoicingEqSettings s;
+  s.on = true;
+  s.gainDb = -2.0;
+  while (s.addBand()) {
+  }
+  const int active[] = {2, 9, 17, 30};
+  for (int b = 0; b < mp::VoicingEqSettings::kMaxBands; ++b) {
+    const auto i = static_cast<size_t>(b);
+    s.hz[i] = 25.0 * std::pow(700.0, b / 31.0);
+    s.q[i] = 2.0;
+    s.bandsDb[i] = 0.0;
+  }
+  s.type[0] = mp::EqBandType::LowShelf;
+  s.type[31] = mp::EqBandType::HighShelf;
+  s.bandsDb[2] = 5.0;
+  s.bandsDb[9] = -4.0;
+  s.bandsDb[17] = 3.0;
+  s.bandsDb[30] = -6.0;
+  if (all32) return s;
+  mp::VoicingEqSettings four = s;
+  four.count = 4;
+  for (size_t k = 0; k < 4; ++k) {
+    const auto from = static_cast<size_t>(active[k]);
+    four.type[k] = s.type[from];
+    four.hz[k] = s.hz[from];
+    four.q[k] = s.q[from];
+    four.bandsDb[k] = s.bandsDb[from];
+  }
+  return four;
+}
+
+// Bands at 0 dB are passed over (VoicingEq, RankEq): the output is the one of
+// a list that never had them, to the bit, and a band swept to 0 dB and back
+// is heard again.
+class EqSkipIdentityTest final : public mp::test::Test {
+public:
+  EqSkipIdentityTest() : Test("functional.eq.skip-identity", Category::Functional) {}
+  void run() override {
+    const SkipSequence in(true);
+    const auto through = [&](const mp::VoicingEqSettings& s) {
+      auto eq = std::make_shared<mp::VoicingEq>(2);
+      eq->configure(s, kRate);
+      return runSequence(in, [eq](float* l, float* r, int n, int) {
+        float* p[2] = {l, r};
+        eq->process(p, 2, n);
+      });
+    };
+    const auto all = through(fewActiveOf32(true));
+    const auto four = through(fewActiveOf32(false));
+    MP_CHECK(sameBits(all, four), "32 bands with 28 at 0 dB sound as the 4 bands alone, to the bit");
+    // The same 32 bands with the peak at band 9 swept to 0 dB and back: while
+    // it stands at 0 dB the band is passed over, and it is heard before and after.
+    const auto swept = [&](bool sweep) {
+      auto eq = std::make_shared<mp::VoicingEq>(2);
+      auto s = fewActiveOf32(true);
+      eq->configure(s, kRate);
+      return runSequence(in, [eq, s, sweep](float* l, float* r, int n, int block) mutable {
+        if (sweep && (block == 200 || block == 400)) {
+          s.bandsDb[9] = block == 200 ? 0.0 : -4.0;
+          eq->configure(s, kRate);
+        }
+        float* p[2] = {l, r};
+        eq->process(p, 2, n);
+      });
+    };
+    const auto steady = swept(false), moved = swept(true);
+    const size_t at200 = 200u * SkipSequence::kFrames * 2, at400 = 400u * SkipSequence::kFrames * 2;
+    MP_CHECK(std::memcmp(steady.data(), moved.data(), at200 * sizeof(float)) == 0,
+             "before the sweep the output is the steady one");
+    MP_CHECK(std::memcmp(steady.data() + at200, moved.data() + at200, (at400 - at200) * sizeof(float)) != 0,
+             "with the band at 0 dB the output differs: the band is gone");
+    MP_CHECK(moved != steady, "the band is heard again after the sweep");
+    // A 0 dB shelf of a rank leaves the other shelf as it is.
+    const auto rank = [&](float bass) {
+      auto eq = std::make_shared<mp::RankEq>();
+      eq->configure({-1}, 0, 1, kRate);
+      eq->setPairs(1);
+      eq->setParams({mp::ShelfEq{bass, 4.0f, 0.0f, 1.0f}}, {});
+      eq->busFor(0, 0);
+      return runSequence(in, [eq](float* l, float* r, int n, int) {
+        float* p[2] = {l, r};
+        eq->process(0, 0, p, 2, n);
+      });
+    };
+    MP_CHECK(rank(0.0f) != rank(3.0f), "a bass shelf at 0 dB is passed over and one at 3 dB is heard");
+  }
+};
+static EqSkipIdentityTest g_eqSkipIdentity;
+
+// A bus of silence through filters holding nothing is passed over: with the
+// skips on and off, every sample is the same to the bit, in sequences of
+// silence, sound and silence.
+class BusSkipSilentTest final : public mp::test::Test {
+public:
+  BusSkipSilentTest() : Test("functional.bus.skip-silent", Category::Functional) {}
+  void run() override {
+    const SkipSequence in;
+    compareSkips("rank EQ shelves, pan and width", in, [] {
+      auto eq = std::make_shared<mp::RankEq>();
+      eq->configure({-1}, 0, 1, kRate);
+      eq->setPairs(1);
+      eq->setParams({mp::ShelfEq{4.0f, -3.0f, 0.3f, 1.4f}}, {});
+      eq->busFor(0, 0);
+      return SkipRunner([eq](float* l, float* r, int n, int) {
+        float* p[2] = {l, r};
+        eq->process(0, 0, p, 2, n);
+      });
+    });
+    compareSkips("pipe EQ group", in, [] {
+      auto eq = std::make_shared<mp::RankEq>();
+      eq->configure({-1}, 0, 1, kRate);
+      eq->setPairs(1);
+      eq->setParams({}, {});
+      mp::VoicingEqSettings pipe = fewActiveOf32(true);
+      eq->setPipeEqs({pipe});
+      eq->busFor(0, 0, 0);
+      return SkipRunner([eq](float* l, float* r, int n, int) {
+        float* p[2] = {l, r};
+        eq->process(0, 0, p, 2, n);
+      });
+    });
+    compareSkips("organ EQ, 32 bands", in, [] {
+      auto eq = std::make_shared<mp::VoicingEq>(2);
+      eq->configure(fewActiveOf32(true), kRate);
+      return SkipRunner([eq](float* l, float* r, int n, int) {
+        float* p[2] = {l, r};
+        eq->process(p, 2, n);
+      });
+    });
+    for (int variant = 0; variant < 3; ++variant)
+      compareSkips(variant == 0 ? "output band-pass" : variant == 1 ? "output band-pass with delay" : "output high-pass inverted",
+                   in, [variant] {
+                     mp::BusFilters s;
+                     s.highPassHz = variant == 2 ? 30.0f : 80.0f;
+                     if (variant < 2) s.lowPassHz = 3000.0f;
+                     s.lowPassType = mp::BusFilters::Butterworth24;
+                     s.delayMs = variant == 1 ? 2.0f : 0.0f;
+                     s.invert = variant == 2;
+                     auto f = std::make_shared<mp::OutputFilters>();
+                     f->prepare(s, kRate);
+                     return SkipRunner([f](float* l, float* r, int n, int) {
+                       float* p[2] = {l, r};
+                       f->process(p, 2, n);
+                     });
+                   });
+  }
+};
+static BusSkipSilentTest g_busSkipSilent;
+
+// A swell box worked out once for figures that stay: a shoe held still, then
+// moved, then a box of other figures, gives the same output to the bit as the
+// box worked out every block.
+class EqCoefficientCacheTest final : public mp::test::Test {
+public:
+  EqCoefficientCacheTest() : Test("functional.eq.coefficient-cache", Category::Functional) {}
+  void run() override {
+    const SkipSequence in(true);
+    compareSkips("swell box held, moved and changed", in, [] {
+      auto f = std::make_shared<mp::dsp::EnclosureFilter>();
+      f->prepare({kRate, 512u, 2u});
+      mp::Enclosure e;
+      const mp::EngineSwitch sw{};
+      return SkipRunner([f, e, sw](float* l, float* r, int n, int block) mutable {
+        // Held at 0.6 for a long time, a slow move, held at 0.2; the box's
+        // own shelf changes once the shoe has settled.
+        const double shutter = block < 300 ? 0.6 : block < 360 ? 0.6 - 0.4 * (block - 300) / 60.0 : 0.2;
+        if (block == 500) e.closedShelfDb = 12.0;
+        if (block == 600) e.closedMaxHz = 300.0;
+        float* p[2] = {l, r};
+        f->processBlock(juce::dsp::AudioBlock<float>(p, 2, static_cast<size_t>(n)), e, shutter, sw);
+      });
+    });
+  }
+};
+static EqCoefficientCacheTest g_eqCoefficientCache;
 #endif  // MP_OUTPUT_FILTERS
 
 }  // namespace

@@ -54,6 +54,7 @@
 #include "../mp_core/OdfLoader.h"
 #include "../mp_sampler/StreamingEngine.h" // ParallelConfig
 #include "../mp_sampler/VoiceEngine.h"
+#include "FixedKeyMap.h"
 
 #include <array>
 #include <atomic>
@@ -1498,6 +1499,8 @@ public:
   void setRenderSharing(int sharing);
   // Software prefetch of the next voices' state and samples: 0 off, or how
   // many voices ahead, four cache lines of each. Saved; takes effect at once.
+  // Four ahead by default: 8-10% less mean render time on the test PC and the
+  // Linux box (2026-12-08).
   int prefetchVoices() const { return prefetchVoices_.load(); }
   void setPrefetchVoices(int ahead);
   // The last performance check's best setup and voices, for the
@@ -4291,7 +4294,7 @@ private:
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
   std::atomic<int> renderSharing_{0};
-  std::atomic<int> prefetchVoices_{0};
+  std::atomic<int> prefetchVoices_{4};
   juce::String lastPerformanceCheck_;  // message thread
   // setBindThreads(), setRenderThreadsChosen().
   std::atomic<bool> bindThreads_{false};
@@ -4447,7 +4450,11 @@ private:
   void scheduleExtremes(Id keyboard);
   void settleExtremes();
   std::vector<std::pair<Id, double>> extremesDue_;  // keyboard, when
-  std::unordered_map<int, HeldNote> soundingNotes_;
+  // Fixed room made at prepareToPlay, so a press and a release on the audio
+  // thread never allocate; kSoundingNotes keys held at once is far more than
+  // hands, feet and a sustain pedal hold. The walks over it read no order.
+  static constexpr size_t kSoundingNotes = 4096;
+  FixedKeyMap<HeldNote> soundingNotes_;
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.

@@ -1,6 +1,7 @@
 #include "VoiceEngine.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "TouchPages.h"
 
 #include <algorithm>
 #include <chrono>
@@ -228,6 +229,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldPipeNext_.assign(voices_.size(), -1);
   heldPipePrev_.assign(voices_.size(), -1);
   heldPipe_.assign(voices_.size(), 0);
+  heldKey_.assign(voices_.size(), kHeldByAny);
   heldPipeScratch_.clear();
   heldPipeScratch_.reserve(voices_.size());
   releasedQueue_.clear();
@@ -253,7 +255,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   blockCounter_ = 0;
   // Room for every pipe a pool can sound, so a release on the audio thread
   // never makes the table grow.
-  pipeClosedAt_.reserve(voices_.size() * 4);
+  pipeClosedAt_.assign(kClosedPlaces, PipeClosed{});
   stats_ = EngineStats{};
 
   // One ring per voice, allocated here and never again: the audio thread must
@@ -312,6 +314,18 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.clear();
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
+  // Every buffer above that only reserved memory or took zero pages from the
+  // system is written once here, so the audio thread's first use of it is no
+  // page fault.
+  touchReserved(heldSlots_);
+  touchReserved(heldPipeScratch_);
+  touchReserved(releasedQueue_);
+  touchReserved(jobList_);
+  for (auto& list : busLists_) touchReserved(list);
+  touchReserved(stealList_);
+  // The windows of the first slots only: the pool fills from slot 0 up, and
+  // the rest stay lazy pages that cost nothing until a voice uses them.
+  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
   startStreamer();
 }
 
@@ -915,6 +929,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   addHeld(static_cast<size_t>(slot));  // after pipeId: the held chain files it by pipe
   v.sampleId = attack.sample.sampleId;
   v.noteId = noteId;
+  heldKey_[static_cast<size_t>(slot)] = noteId;
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
   v.attackIndex = start.attackIndex;
   v.attackVelocity = start.velocity;
@@ -1166,15 +1181,48 @@ int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
       if (v.holders[h] == noteId) return static_cast<int>(slot);
     if (v.holderCount >= Voice::kMaxHolders) return -1;
     v.holders[v.holderCount++] = noteId;
+    heldKey_[slot] = kHeldByAny;
     return static_cast<int>(slot);
   }
   return -1;
 }
 
+void VoiceEngine::recordPipeClosed(Id pipeId, int64_t at) {
+  if (pipeClosedAt_.size() != kClosedPlaces) return;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  size_t oldest = first;
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const size_t i = (first + p) & (kClosedPlaces - 1);
+    PipeClosed& e = pipeClosedAt_[i];
+    if (e.key == key || e.key == 0) {
+      e.key = key;
+      e.at = at;
+      return;
+    }
+    if (e.at < pipeClosedAt_[oldest].at || p == 0) oldest = i;
+  }
+  pipeClosedAt_[oldest] = PipeClosed{key, at};
+}
+
+bool VoiceEngine::findPipeClosed(Id pipeId, int64_t& at) const {
+  if (pipeClosedAt_.size() != kClosedPlaces) return false;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const PipeClosed& e = pipeClosedAt_[(first + p) & (kClosedPlaces - 1)];
+    if (e.key == key) {
+      at = e.at;
+      return true;
+    }
+  }
+  return false;
+}
+
 int64_t VoiceEngine::msSincePipeClosed(Id pipeId) const {
-  const auto it = pipeClosedAt_.find(pipeId);
-  if (it == pipeClosedAt_.end() || sampleRate_ <= 0.0) return INT64_MAX;
-  return static_cast<int64_t>(static_cast<double>(framesRendered_ - it->second) * 1000.0 /
+  int64_t at = 0;
+  if (!findPipeClosed(pipeId, at) || sampleRate_ <= 0.0) return INT64_MAX;
+  return static_cast<int64_t>(static_cast<double>(framesRendered_ - at) * 1000.0 /
                               sampleRate_);
 }
 
@@ -1280,6 +1328,12 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
   }
   for (size_t i = 0; i < heldSlots_.size();) {
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
+    // Another key's voice: left unread. One gone quiet stays listed until
+    // the wind's reader or its own key finds it.
+    if (const uint64_t key = heldKey_[slot]; key != noteId && key != kHeldByAny) {
+      ++i;
+      continue;
+    }
     Voice& v = voices_[slot];
     if (!v.active() || v.phase == VoicePhase::Release) {
       dropHeldAt(i);
@@ -1301,11 +1355,13 @@ void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteReleas
           v.holders[h] = v.holders[--v.holderCount];
           break;
         }
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
       return;
     }
     // Another key still holds it: the pipe passes to that key.
     if (v.holderCount > 0) {
       v.noteId = v.holders[--v.holderCount];
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
       return;
     }
     // A struck pipe let go by its last key rings on to the end of its
@@ -1323,7 +1379,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   {
     setSpeaking(static_cast<size_t>(&v - voices_.data()), SpeakingPipe{});
     stealStage_ = 0;  // the voices to take first have changed
-    if (v.pipeId != 0) pipeClosedAt_[v.pipeId] = framesRendered_;
+    if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
     // Pick the release sample that matches the attack this voice actually
     // played — that pairing is what makes a release sound like the same pipe.
@@ -3135,7 +3191,10 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
-  for (auto& list : busLists_) list.reserve(voices_.size());
+  for (auto& list : busLists_) {
+    list.reserve(voices_.size());
+    touchReserved(list);
+  }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
 
@@ -3184,6 +3243,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   workers_.reserve(static_cast<size_t>(extra));
   // Every chunk a job can have, so the audio thread never allocates.
   chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
+  touchReserved(chunks_);
   if (tuning_.dynamic) {
     chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
     const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);
@@ -3207,7 +3267,6 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
-    worker->touched.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     workers_.push_back(std::move(worker));
   }
 
@@ -3322,8 +3381,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         }
 
         if (jobBuses_ > 0 && jobDynamic_) {
-          const int buses = std::min(jobBuses_, static_cast<int>(wk->touched.size()));
-          std::fill(wk->touched.begin(), wk->touched.begin() + buses, uint8_t{0});
+          const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
           for (;;) {
             const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
             if (k >= jobCount_) break;
@@ -3440,8 +3498,13 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
 
   // Equal shares of the list, in order: the same voices and the same thread
   // count give the same shares on every run. Or chunks, each into its slot.
-  const size_t helpers = shares - 1;
   const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
+  size_t helpers = shares - 1;
+  // A helper is woken only when there is a chunk or a share for it.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    helpers = std::min(helpers, (count + chunk - 1) / chunk - 1);
+  }
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
@@ -3458,8 +3521,10 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     for (size_t w = 0; w < helpers; ++w)
       workers_[w]->ticket.fetch_add(1, std::memory_order_release);
   }
-  noteHandout(numFrames);
-  wakeWorkers(helpers);
+  if (helpers > 0) {
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
+  }
 
   // The audio thread takes the first share rather than blocking idle; with
   // dynamic chunks, chunks as the workers do.
@@ -3474,7 +3539,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   } else {
     renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
   }
-  waitForWorkers();
+  if (helpers > 0) waitForWorkers();
   // Every chunk in order, whichever thread rendered it.
   if (dynamic) {
     const size_t chunk = static_cast<size_t>(tuning_.chunk);
@@ -3744,7 +3809,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     if (threaded)
       helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
     helpers = helpers > 1 ? helpers - 1 : 0;
-    if (helpers > 0) {
+    const bool viaSlots = helpers > 0;
+    // A helper is woken only when there is a chunk for it.
+    if (!chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
+    if (viaSlots) {
       {
         std::lock_guard<std::mutex> lock(jobMutex_);
         jobChannels_ = numChannels;
@@ -3756,8 +3824,10 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
         for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
       }
-      noteHandout(numFrames);
-      wakeWorkers(helpers);
+      if (helpers > 0) {
+        noteHandout(numFrames);
+        wakeWorkers(helpers);
+      }
       for (;;) {
         const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
         if (k >= chunks_.size()) break;
@@ -3765,7 +3835,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
                    numChannels, numFrames, 0);
       }
-      waitForWorkers();
+      if (helpers > 0) waitForWorkers();
       // Every chunk in order, whichever thread rendered it.
       for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
     } else {
