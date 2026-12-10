@@ -1580,6 +1580,9 @@ void Walk::buildLists() {
   for (Id id : swIds_) {
     const auto& sw = m().switches.at(id);
     if (!sw.clickable && !sw.accessibleForInput) continue;
+    // A key's own switch is played by the key events: toggled as a button,
+    // it stays down, as any key held would (every imported set's keys).
+    if (m().keyboardKeys.count(id) != 0) continue;
     (sw.latching ? toggles_ : pistons_).push_back(id);
   }
   for (const auto& s : proc.stopList()) stops_.push_back(s.stopId);
