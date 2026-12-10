@@ -213,6 +213,22 @@ public:
     MP_CHECK(!eng.load(tall), "a part of 1,000 staves is refused");
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     MP_CHECK(s < 2.0, "the refusal takes " + std::to_string(s) + " s");
+
+    // A part of 5,001 measures: refused before the engraver sees it. 50,000
+    // empty ones took 3 GB.
+    const size_t partEnd = xml.find("</part>");
+    MP_CHECK(partEnd != std::string::npos, "the fixture has a part");
+    if (partEnd == std::string::npos) return;
+    std::string longer = xml;
+    std::string extra;
+    for (int m = 0; m < 5001; ++m) extra += "<measure number=\"" + std::to_string(1000 + m) + "\"></measure>";
+    longer.insert(partEnd, extra);
+    mp::ScoreEngraver eng2(MP_TEST_SCORE_DATA_DIR);
+    eng2.setPage(800, 600, 40);
+    const auto t1 = std::chrono::steady_clock::now();
+    MP_CHECK(!eng2.load(longer), "a part of 5,001 measures is refused");
+    const double s2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    MP_CHECK(s2 < 2.0, "the refusal takes " + std::to_string(s2) + " s");
   }
 };
 static ScoreBadBeatTypeTest g_scoreBadBeatType;

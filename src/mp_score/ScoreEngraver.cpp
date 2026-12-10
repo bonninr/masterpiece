@@ -170,6 +170,32 @@ long mostStaves(const std::string& xml) {
   return most;
 }
 
+// The most measures a part may hold. Long organ works stay within a few
+// thousand; 50,000 took 3 GB to engrave.
+constexpr long kMostMeasures = 5000;
+
+// The most measures of any one part.
+long mostMeasures(const std::string& xml) {
+  long most = 0;
+  for (size_t at = 0; (at = xml.find("<part", at)) != std::string::npos;) {
+    const char after = at + 5 < xml.size() ? xml[at + 5] : '\0';
+    if (after != ' ' && after != '>') {
+      at += 5;
+      continue;
+    }
+    const size_t end = xml.find("</part>", at);
+    long n = 0;
+    for (size_t m = xml.find("<measure", at); m != std::string::npos && m < end; m = xml.find("<measure", m + 8)) {
+      const char c = m + 8 < xml.size() ? xml[m + 8] : '\0';
+      if (c == ' ' || c == '>' || c == '/') ++n;
+    }
+    most = std::max(most, n);
+    if (end == std::string::npos) break;
+    at = end;
+  }
+  return most;
+}
+
 // Measures in the time map too, for stepping a measure back or on.
 constexpr const char* kTimemapOptions = "{\"includeMeasures\":true}";
 
@@ -309,6 +335,10 @@ bool ScoreEngraver::load(const std::string& musicXml, const std::string& playedX
   }
   if (mostStaves(musicXml) > kMostStaves) {
     error_ = "A part of this score has more than " + std::to_string(kMostStaves) + " staves";
+    return false;
+  }
+  if (mostMeasures(musicXml) > kMostMeasures) {
+    error_ = "A part of this score has more than " + std::to_string(kMostMeasures) + " measures";
     return false;
   }
   std::string written = musicXml;
