@@ -14401,6 +14401,10 @@ public:
     proc.processBlock(buf, midi);
     proc.setPolyphonyLimit(512);
     MP_CHECK(proc.voicePoolSize() == 4096, "a smaller choice limits the pool it has");
+    // The largest choice: 32,768 voices, and nothing above it.
+    proc.setPolyphonyLimit(mp::MasterpieceProcessor::maxPolyphonySetting() + 4096);
+    MP_CHECK(proc.polyphonyLimit() == 32768 && proc.voicePoolSize() == 32768,
+             "the largest pool is 32,768 voices, got " + std::to_string(proc.voicePoolSize()));
     proc.setPolyphonyLimit(saved);
   }
 };
