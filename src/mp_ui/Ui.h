@@ -475,6 +475,9 @@ public:
   // current one sends no change, as with the mouse); a View menu item; and
   // what is drawn, read from the components: "console 0", "stop list",
   // "panel 0", "score".
+  // One refresh of the readouts, as the timer does; where the frame readout is.
+  void tickForTest() { timerCallback(); }
+  juce::Rectangle<int> stepFrameBoundsForTest() const { return stepFrame_.getBoundsInParent(); }
   void organLoadedForTest() {
     MasterpieceProcessor::LoadResult loaded;
     loaded.ok = true;
