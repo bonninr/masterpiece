@@ -15,6 +15,9 @@
 // the size of the archive bomb (0 leaves it out).
 #include "MpTest.h"
 
+// JUCE defines the platform macros, so it comes before the guard below.
+#include <juce_core/juce_core.h>
+
 #if defined(MP_TEST_HAS_AUDIO) && (JUCE_WINDOWS || JUCE_LINUX)
 
 #include "../src/mp_audio/Convolver.h"
@@ -528,23 +531,23 @@ Bytes makeBmp(int32_t w, int32_t h, int bpp, uint32_t compression, uint32_t colo
 // A stream of zeros, for an archive entry far larger than its archive.
 class ZeroStream final : public juce::InputStream {
 public:
-  explicit ZeroStream(int64_t size) : size_(size) {}
-  int64_t getTotalLength() override { return size_; }
+  explicit ZeroStream(juce::int64 size) : size_(size) {}
+  juce::int64 getTotalLength() override { return size_; }
   bool isExhausted() override { return pos_ >= size_; }
   int read(void* dest, int bytes) override {
-    const int n = static_cast<int>(std::min<int64_t>(bytes, size_ - pos_));
+    const int n = static_cast<int>(std::min<juce::int64>(bytes, size_ - pos_));
     if (n > 0) std::memset(dest, 0, static_cast<size_t>(n));
     pos_ += std::max(0, n);
     return std::max(0, n);
   }
-  int64_t getPosition() override { return pos_; }
-  bool setPosition(int64_t p) override {
-    pos_ = juce::jlimit<int64_t>(0, size_, p);
+  juce::int64 getPosition() override { return pos_; }
+  bool setPosition(juce::int64 p) override {
+    pos_ = juce::jlimit<juce::int64>(0, size_, p);
     return true;
   }
 
 private:
-  int64_t size_, pos_ = 0;
+  juce::int64 size_, pos_ = 0;
 };
 
 struct ZipEntry {
@@ -556,7 +559,7 @@ struct ZipEntry {
 Bytes makeZip(const std::vector<ZipEntry>& entries, int level = 6) {
   juce::ZipFile::Builder z;
   for (const auto& e : entries) {
-    juce::InputStream* in = e.zeros >= 0 ? static_cast<juce::InputStream*>(new ZeroStream(e.zeros))
+    juce::InputStream* in = e.zeros >= 0 ? static_cast<juce::InputStream*>(new ZeroStream(static_cast<juce::int64>(e.zeros)))
                                          : new juce::MemoryInputStream(e.data.data(), e.data.size(), true);
     z.addEntry(in, level, e.name, juce::Time::getCurrentTime());
   }
@@ -1171,7 +1174,7 @@ private:
     editor_->organLoadedForTest();
     base_ = measure();
     f.replaceWithText("{\"rmsDb\":" + juce::String(base_.rmsDb, 3) + ",\"brightness\":" + juce::String(base_.brightness, 5) +
-                      ",\"peak\":" + juce::String(base_.peak, 5) + "}\n");
+                      ",\"peak\":" + juce::String(base_.peak, 5) + "}\n", false, false, "\n");
     std::printf("  fuzz: Test Sound at %.1f dB, brightness %.4f\n", base_.rmsDb, base_.brightness);
   }
 
@@ -1240,7 +1243,7 @@ private:
   }
 
   void writeLine(const juce::String& line) { dir_.getChildFile("cases.jsonl").appendText(line + "\n", false, false, "\n"); }
-  void writeProgress(const juce::String& line) { dir_.getChildFile("progress.txt").replaceWithText(line + "\n"); }
+  void writeProgress(const juce::String& line) { dir_.getChildFile("progress.txt").replaceWithText(line + "\n", false, false, "\n"); }
 
   struct Result {
     juce::StringArray anomalies, notes, pictures;
@@ -1261,7 +1264,13 @@ private:
     const double before = rssMb();
     watchdog_.arm(c.timeoutS);
     const double t0 = juce::Time::getMillisecondCounterHiRes();
-    c.run();
+    try {
+      c.run();
+    } catch (const std::exception& e) {
+      anomaly("exception", juce::String("the case threw ") + e.what());
+    } catch (...) {
+      anomaly("exception", "the case threw an unknown exception");
+    }
     const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
     if (proc_ == nullptr) makeApp();
     health();
@@ -1455,7 +1464,7 @@ private:
       const juce::File f = input("Fuzz.Organ_Hauptwerk_xml");
       writeBytes(f, toBytes(text));
       openDefinition(f, true);
-      if (text.size() > 8 * 1024 * 1024) f.replaceWithText("(too large to keep)");
+      if (text.size() > 8 * 1024 * 1024) f.replaceWithText("(too large to keep)", false, false, "\n");
     };
     auto base = [minimal] { return toText(readBytes(minimal)); };
     for (const auto& kind : xmlAttackKinds())
@@ -1643,7 +1652,7 @@ private:
       if (mustWork && defs.isEmpty()) anomaly("archive-valid-fails", "a good package does not open: " + error);
       if (!mustWork && defs.isEmpty() && error.isEmpty()) anomaly("error-empty", "the package failed and gave no reason");
       for (int i = 0; i < std::min(2, defs.size()); ++i) openDefinition(defs[i], false);
-      if (zip.size() > 64u * 1024u * 1024u) f.replaceWithText("(too large to keep)");
+      if (zip.size() > 64u * 1024u * 1024u) f.replaceWithText("(too large to keep)", false, false, "\n");
     };
     add(F, "good .orgue", [=] { open(makeZip(organEntries()), "TestSound.orgue", true); });
     add(F, "good .zip", [=] { open(makeZip(organEntries()), "TestSound.zip", true); });
@@ -2124,7 +2133,7 @@ private:
       const double grew = rssMb() - before;
       note(img.isValid() ? "decoded " + juce::String(img.getWidth()) + " x " + juce::String(img.getHeight()) : juce::String("refused"));
       if (grew > 1500.0) anomaly("image-memory", "decoding took " + juce::String(grew, 0) + " MB");
-      const auto img2 = juce::ImageFileFormat::loadFrom(f);
+      const auto img2 = mp::decodeImage(b.data(), b.size());
       (void) img2;
     };
     add(F, "good BMP", [=] { open(makeBmp(64, 64, 24, 0, 0, 64 * 64 * 3), "good.bmp"); });
@@ -2764,7 +2773,7 @@ private:
     std::vector<juce::String> tasks = {"organ load", "real organ load", "audio recording", "MIDI recording", "take playback",
                                        "reverb build", "MIDI storm", "settings save"};
 #ifdef MP_TEST_HAS_API
-    tasks.add("open API connections");
+    tasks.push_back("open API connections");
 #endif
     for (const auto& task : tasks) {
       if (task == "real organ load" && realOdf_ == juce::File()) continue;
@@ -2966,7 +2975,7 @@ private:
       first = false;
     }
     summary += "}}\n";
-    dir_.getChildFile("summary.json").replaceWithText(summary);
+    dir_.getChildFile("summary.json").replaceWithText(summary, false, false, "\n");
     dir_.getChildFile("report.html")
         .replaceWithText("<!doctype html><meta charset=utf-8><title>Fuzz report</title><style>"
                          "body{font:13px sans-serif;margin:16px}table{border-collapse:collapse}td{border:1px solid #ccc;padding:3px 6px;"
@@ -2975,7 +2984,7 @@ private:
                          "<h1>Fuzz report</h1><table>" + head + "</table><p><label><input type=checkbox onclick=\""
                          "document.querySelectorAll('tr.pass').forEach(r=>r.style.display=this.checked?'none':'')\"> hide passes</label>"
                          "<table><tr><th>#</th><th>family</th><th>case</th><th>outcome</th><th>ms</th><th>findings</th><th>evidence</th></tr>\n" +
-                         rows + "</table>\n");
+                         rows + "</table>\n", false, false, "\n");
   }
 
   juce::File out_, dir_, inputs_, pics_, organDir_, pristine_, data_, previousData_, odf_, realOdf_;

@@ -17,6 +17,9 @@
 //     mp_tests --only probe.app.walk
 #include "MpTest.h"
 
+// JUCE defines the platform macros, so it comes before the guard below.
+#include <juce_core/juce_core.h>
+
 #if defined(MP_TEST_HAS_AUDIO) && (JUCE_WINDOWS || JUCE_LINUX)
 
 #include "../src/mp_audio/DataFolder.h"
@@ -857,7 +860,8 @@ private:
         if (!opened) picture(*editor_, item.text);
         // A ticked choice flipped: flipped back.
         bool tickedNow = item.ticked;
-        for (juce::PopupMenu::MenuItemIterator it(bar->getMenuForIndex(m, names[m]), true); it.next();)
+        const auto menuNow = bar->getMenuForIndex(m, names[m]);  // the iterator keeps a reference
+        for (juce::PopupMenu::MenuItemIterator it(menuNow, true); it.next();)
           if (it.getItem().itemID == item.id) tickedNow = it.getItem().isTicked;
         if (tickedNow != item.ticked) {
           const auto again = desktopNow();

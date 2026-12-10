@@ -40,13 +40,13 @@ if [ $fuzz -eq 1 ]; then
   odf=${1:-}
   log="$out/fuzz.log"
   cases="$out/fuzz/cases.jsonl"
-  next=0
+  next=${MP_APPWALK_FUZZ_FROM:-0}
   for round in $(seq 1 500); do
     MP_APPWALK_OUT="$out" MP_PROBE_ODF="$odf" MP_APPWALK_FUZZ_FROM=$next \
       timeout "${MP_APPWALK_TIMEOUT:-14400}" "$bin" --only probe.app.fuzz >>"$log" 2>&1
     rc=$?
     [ $rc -eq 0 ] && break
-    last=$(cat "$out/fuzz/progress.txt" 2>/dev/null)
+    last=$(cat "$out/fuzz/progress.txt" 2>/dev/null | tr -d '\r')
     n=$(echo "$last" | awk '{print $2}')
     case "$n" in '' | *[!0-9]*) n=$next ;; esac
     if [ "${last%% *}" != HANG ]; then
@@ -64,7 +64,7 @@ if [ $fuzz -eq 1 ]; then
     wait_s=$((3 + RANDOM % 40))
     sleep $wait_s
     signal=$([ $((k % 2)) -eq 1 ] && echo TERM || echo KILL)
-    step=$(cat "$out/fuzz/progress.txt" 2>/dev/null)
+    step=$(cat "$out/fuzz/progress.txt" 2>/dev/null | tr -d '\r')
     kill -$signal $pid 2>/dev/null
     wait $pid 2>/dev/null
     MP_APPWALK_OUT="$out" MP_PROBE_ODF="$odf" MP_APPWALK_FUZZ_ONLY=verify \
