@@ -334,6 +334,8 @@ private:
   // and any number typed or stepped. The tempo marks that follow keep their
   // proportion: the whole score plays at the same ratio to what is written.
   juce::Slider tempo_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
+  // The bar on two rows: the panel too narrow for one (resized()).
+  bool twoRows_ = false;
   double scoreBpm_ = 120.0;
   void showTempo();
   juce::TextButton manuals_{TRANS("Manuals...")};

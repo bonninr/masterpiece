@@ -531,6 +531,17 @@ public:
       };
       visit(panel);
       MP_CHECK(buttons == 2, "the tempo has two buttons, found " + std::to_string(buttons));
+      // At 800 px, as "Fit window to page" leaves the window, every button
+      // of the bar keeps its width: the ones on the right go to a second row.
+      for (const int width : {800, 1000, 1440}) {
+        panel.setSize(width, 700);
+        for (auto* c : panel.getChildren())
+          if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->isVisible())
+            MP_CHECK(b->getWidth() >= 20 && b->getRight() <= width,
+                     "at " + std::to_string(width) + " px, \"" + b->getButtonText().toStdString() + "\" is at " +
+                         b->getBounds().toString().toStdString());
+      }
+      panel.setSize(1000, 700);
     }
     MP_CHECK(panel.keyboardForStaff(3) == 701, "the last of three staves plays the pedal");
     // The pedal here is as wide as the manual, so the organ's preferred
