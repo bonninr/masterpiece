@@ -123,6 +123,11 @@ struct DecodeScratch {
   };
   Group groups[2];
   int nextGroup = 0;
+  // Experiment (MP_X_LANE_SPAN): up to three groups in a row, decoded for
+  // one run of one voice and read at once, at any pitch. Four frames of
+  // zeros before, sixteen after.
+  static constexpr int kSpanGroups = 3;
+  alignas(32) float span[8 + 2 * kSplitRiceGroupFrames * kSpanGroups + 32] = {};
   // The shared blocks the frame-by-frame reads hold on to (loop seams,
   // crossfades): pinned until replaced, so a seam every held voice reads
   // round after round is decoded once. Kept with the cache's generation.

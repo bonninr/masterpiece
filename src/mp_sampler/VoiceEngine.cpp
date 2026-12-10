@@ -2604,6 +2604,67 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // A straight run of a sample coded in lanes, a group at a time from this
     // thread's scratch: the same frames at the same level as the run from
     // the window, with no window decoded.
+    // Experiment (MP_X_LANE_SPAN): a straight run at any pitch from the
+    // groups it reads, decoded in a row into this thread's scratch and mixed
+    // at once: nothing of the voice's is written to memory between blocks.
+    if constexpr (Coded) {
+      static const bool xLaneSpan = xEnv("MP_X_LANE_SPAN", 0) != 0;
+      if (xLaneSpan && laneOK && runnable && v.xfadeBuf == nullptr && windRatio > 0.0 && windRatio < 2.0) {
+        const bool release = v.phase == VoicePhase::Release;
+        if (!release || v.releaseIsSample) {
+          constexpr int64_t kGroupFrames = kSplitRiceGroupFrames;
+          constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+          double limit = static_cast<double>(runEnd);
+          if (!release && v.loops()) limit = std::min(limit, static_cast<double>(v.loopRunEnd()));
+          if (release) limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
+          const auto k = static_cast<int64_t>(v.cursor);
+          const int64_t first = (k - 1) - (k - 1) % kGroupFrames;
+          if (k >= 1 && v.cursor < limit) {
+            const double room = (limit - v.cursor) / windRatio;
+            int n = numFrames - i;
+            if (room < static_cast<double>(n) + 1.0) n = static_cast<int>(room) - 1;
+            if (n >= kMinSimdRun) {
+              const auto lastRead =
+                  static_cast<int64_t>(v.cursor + windRatio * static_cast<double>(n)) + simd::kRunMargin + 1;
+              float* const data = scratch->span + 8;
+              int64_t held = 0;
+              for (int gi = 0; gi < DecodeScratch::kSpanGroups && first + held <= lastRead; ++gi) {
+                const int64_t at = first + held;
+                if (at >= resident) break;
+                int got = 0;
+                if (!decodeSplitRiceLanesGroup(*coded, static_cast<size_t>(at / kBlockFrames),
+                                               static_cast<int>((at % kBlockFrames) / kGroupFrames), wins[0].lanes,
+                                               data + 2 * held, &got))
+                  break;
+                held += got;
+                if (got < kGroupFrames) break;
+              }
+              if (held > 0) {
+                std::fill(data + 2 * held, data + 2 * held + 32, 0.0f);
+                // Every position of the run lies short of the frames held.
+                const double spanRoom =
+                    (static_cast<double>(first + held - simd::kRunMargin) - v.cursor) / windRatio;
+                if (spanRoom < static_cast<double>(n) + 1.0) n = static_cast<int>(spanRoom) - 1;
+                if (n >= kMinSimdRun && v.cursor >= static_cast<double>(first) + 1.0) {
+                  if (release) {
+                    v.releaseGain = 1.0f;
+                    v.relXfadeLeft = 0;
+                  }
+                  float envReal = v.gain * wind.ampMul;
+                  if (release) envReal *= v.releaseGain;
+                  const float env = envReal * storeScale;
+                  v.cursor = simd::renderRun(isa_, data, 2, v.cursor, windRatio, env, out, numChannels, i, n, first);
+                  simdFramesHere += static_cast<uint64_t>(n);
+                  i += n - 1;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
     if constexpr (Coded) {
       // With the level moving and the pitch at rest (the wind, a tremulant's
       // level, an attack's emphasis) each frame has its own level, as on the
