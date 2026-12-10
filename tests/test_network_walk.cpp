@@ -101,6 +101,7 @@ public:
     maxLines_ = envInt("MP_WALK_MAXLINES", 100);
     settleMax_ = envInt("MP_WALK_SETTLE", 50);
     timedMax_ = envInt("MP_WALK_TIMED_SETTLE", 2000);
+    timedQuiet_ = envInt("MP_WALK_TIMED_QUIET", 100);
     keyStep_ = std::max(1, envInt("MP_WALK_KEYSTEP", 3));
   }
 
@@ -182,6 +183,18 @@ public:
   std::string swName(Id id) const {
     const auto it = m().switches.find(id);
     return std::to_string(id) + " '" + (it != m().switches.end() ? it->second.name : std::string("?")) + "'";
+  }
+  // Debug (MP_WALK_TIMEDDBG): timed controls away from 0 and relay or node switches on.
+  std::string timedDbg() const {
+    if (std::getenv("MP_WALK_TIMEDDBG") == nullptr) return "";
+    std::string out = " [timed";
+    for (Id id : timedCt_)
+      if (proc.continuousControlValue(id) != 0) out += " " + ctName(id) + "=" + std::to_string(proc.continuousControlValue(id));
+    out += "; on";
+    for (const auto& [id, sw] : m().switches)
+      if ((sw.name.find("Relay") != std::string::npos || sw.name.find("StopNode") != std::string::npos) && proc.switchEngaged(id))
+        out += " " + swName(id);
+    return out + "]";
   }
   std::string stName(Id id) const {
     const auto it = m().stops.find(id);
@@ -296,12 +309,16 @@ public:
     check();
     Snap prev = snapshot(), lastChange = prev, beforeChange = prev;
     auto prevTimed = timedValues();
-    int streak = 0;
+    int streak = 0, timedQuiet = 0;
     for (int i = 0; i < settleMax_ + timedMax_; ++i) {
       block();
       Snap cur = snapshot();
       auto curTimed = timedValues();
-      const bool timedStill = curTimed == prevTimed;
+      // A timed control reads in whole steps: an inertia ramp leaving 127
+      // reads 127 for its first blocks, so it counts as still only after a
+      // quiet stretch (MP_WALK_TIMED_QUIET blocks, 100 by default, about 0.5 s).
+      timedQuiet = curTimed == prevTimed ? timedQuiet + 1 : 0;
+      const bool timedStill = timedCt_.empty() || timedQuiet >= timedQuiet_;
       prevTimed = std::move(curTimed);
       if (cur.sameLogic(prev)) {
         if (++streak >= 2 && (timedStill || streak >= timedMax_)) {
@@ -596,7 +613,7 @@ private:
   std::string definition_;
   bool audio_ = false;
   std::string organ_;
-  int maxLines_ = 100, settleMax_ = 50, timedMax_ = 2000, keyStep_ = 3;
+  int maxLines_ = 100, settleMax_ = 50, timedMax_ = 2000, timedQuiet_ = 100, keyStep_ = 3;
   // Controls a timed linkage drives: a stop action's delay, a shutter's inertia.
   std::vector<Id> timedCt_;
   std::set<Id> windDriven_;
@@ -1426,6 +1443,18 @@ void Walk::partE() {
             e.name.find("Plein") != std::string::npos)
           mixture = true;
       }
+    // What the player still holds on: a Tutti or a crescendo stage keeps its
+    // stops sounding through a cancel.
+    if (!left.empty()) {
+      std::string on;
+      int n = 0;
+      for (Id id : swIds_) {
+        const auto& sw = m().switches.at(id);
+        if (proc.switchEngaged(id) && sw.latching && (sw.clickable || sw.accessibleForInput) && ++n <= 8)
+          on += (on.empty() ? "" : ", ") + swName(id);
+      }
+      left += " [switches on: " + (on.empty() ? std::string("none") : on) + (n > 8 ? ", ..." : "") + "]";
+    }
     return std::make_pair(left, mixture);
   };
   const auto capture = [&](bool general, Id division, int n) {
@@ -1456,7 +1485,7 @@ void Walk::partE() {
     settle(what + " cancel");
     {
       const auto [left, mixture] = leftAfterCancel(true, 0);
-      if (!left.empty()) anomaly("cancel-left", "general cancel leaves: " + left);
+      if (!left.empty()) anomaly("cancel-left", "general cancel leaves: " + left + timedDbg());
       if (mixture) anomaly("mixture-after-cancel", "general cancel leaves a mixture drawn (#832)");
       checkProtected("general cancel");
       if (pc.litGeneral() != 0 && !proc.pistonsStayLit()) anomaly("lamp-stays", "general " + std::to_string(pc.litGeneral()) + " lit after a cancel");
@@ -1554,7 +1583,7 @@ void Walk::partE() {
     settle("divisional cancel of " + divName(d.divisionId));
     const auto [left, mixture] = leftAfterCancel(false, d.divisionId);
     (void)mixture;
-    if (!left.empty()) anomaly("cancel-left", "divisional cancel of " + divName(d.divisionId) + " leaves: " + left);
+    if (!left.empty()) anomaly("cancel-left", "divisional cancel of " + divName(d.divisionId) + " leaves: " + left + timedDbg());
     const auto outsideAfter = read(false, d.divisionId, false);
     if (outsideAfter != outsideBefore)
       anomaly("scope-leak", "divisional cancel of " + divName(d.divisionId) + " changes others: " + readDiff(outsideBefore, outsideAfter, false, d.divisionId, false));
