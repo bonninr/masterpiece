@@ -243,6 +243,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // The setup a voice's first render finishes: a slot's start and release.
   pendingStart_.assign(voices_.size(), PendingStart{});
   pendingRelease_.assign(voices_.size(), NoteRelease{});
+  pendingChosen_.assign(voices_.size(), -1);
   lateCrossfades_.store(0, std::memory_order_relaxed);
   jobList_.clear();
   jobList_.reserve(voices_.size());
@@ -501,7 +502,7 @@ int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool
   // lists; the ring, stereo, when there is one; its two windows, when samples
   // are held coded.
   return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t) +
-                              sizeof(PendingStart) + sizeof(NoteRelease)) +
+                              sizeof(PendingStart) + sizeof(NoteRelease) + sizeof(int32_t)) +
          (rings ? ringFrames * 2 * static_cast<int64_t>(sizeof(float)) : 0) +
          (codedWindows ? static_cast<int64_t>(2 * (kWindowBytes + sizeof(DecodedWindow))) : 0);
 }
@@ -996,6 +997,12 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
                   !start.layer->releasesLeftOut);
   setSpeaking(static_cast<size_t>(slot),
               start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
+  // If only this sample's head is resident, tell the streamer to start
+  // fetching the rest. It has from now until the voice reaches the end of the
+  // head — seconds — which is why a two second ring is ample. Armed here,
+  // with a lazy start too: the streamer's lead starts at the note-on.
+  if (buf->streams()) armStream(static_cast<size_t>(slot), *buf, buf->numFrames);
+  else disarmStream(static_cast<size_t>(slot));
   // A held release copies the voice as it started, so its setup is not left
   // for later.
   if (!lazyStarts_ || start.layer->independentRelease || pendingStart_.size() != voices_.size()) {
@@ -1069,12 +1076,6 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   v.pitchFloor = start.pitchFloor;
   v.attackBoost = start.attackBoost;
   v.attackTotal = v.attackLeft = start.attackBoost != 0.0f && start.attackFrames > 0 ? start.attackFrames : 0;
-  // If only this sample's head is resident, tell the streamer to start
-  // fetching the rest. It has from now until the voice reaches the end of the
-  // head — seconds — which is why a two second ring is ample.
-  if (buf->streams()) armStream(slot, *buf, buf->numFrames);
-  else disarmStream(slot);
-
   // A fade stated longer than the loop, or than the frames before it, runs as
   // far as they go.
   if (v.loops()) {
@@ -1104,7 +1105,7 @@ void VoiceEngine::settleVoice(Voice& v, bool count) {
   }
   if ((v.pending & Voice::kPendingRelease) != 0) {
     v.pending &= static_cast<uint8_t>(~Voice::kPendingRelease);
-    finishRelease(v, pendingRelease_[slot], false, false);
+    finishRelease(v, pendingRelease_[slot], false, false, pendingChosen_[slot]);
     // The block's count was taken before this crossfade began.
     if (count && v.xfadeBuf != nullptr && v.relXfadeLeft > 0)
       lateCrossfades_.fetch_add(1, std::memory_order_relaxed);
@@ -1427,7 +1428,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   // A release that is a voice of its own, or is logged, is chosen here: the
   // caller reads its outcome, and the log's ring has one writer.
   const bool now = !lazyStarts_ || independent || logReleases_.load(std::memory_order_acquire) ||
-                   pendingRelease_.size() != voices_.size();
+                   pendingRelease_.size() != voices_.size() || pendingChosen_.size() != voices_.size();
   if (now && v.pending != 0) settleVoice(v, false);
   setSpeaking(slot, SpeakingPipe{});
   stealStage_ = 0;  // the voices to take first have changed
@@ -1455,27 +1456,50 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   if (now) {
     finishRelease(v, rel, independent, true);
   } else {
+    // The release sample is chosen now and its tail's stream armed, so the
+    // streamer's lead starts at the note-off, as an eager release gives it;
+    // the swap, alignment and crossfade wait for the first render.
+    const int chosen = chooseRelease(v, rel, independent);
+    if (const SampleBuffer* relBuf = releaseBufferFor(v, chosen); relBuf != nullptr && relBuf->numFrames > 0) {
+      if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
+      else disarmStream(slot);
+    }
     pendingRelease_[slot] = rel;
+    pendingChosen_[slot] = chosen;
     v.pending |= Voice::kPendingRelease;
   }
 }
 
-void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog) {
+int VoiceEngine::chooseRelease(const Voice& v, const NoteRelease& release, bool independent) const {
+  // A struck pipe's release sounds only as a voice of its own: cut short
+  // by Panic, its attack fades.
+  if (v.layer == nullptr || (!independent && v.layer->percussive)) return -1;
+  NoteRelease rel = release;
+  rel.attackIndex = v.attackIndex;
+  rel.attackId = v.attackId;
+  rel.attackVelocity = v.attackVelocity;
+  return selectRelease(*v.layer, rel);
+}
+
+const SampleBuffer* VoiceEngine::releaseBufferFor(const Voice& v, int chosen) const {
+  if (chosen < 0 || v.layer == nullptr || !provider_) return nullptr;
+  const SampleBuffer* b = provider_(v.layer->releases[static_cast<size_t>(chosen)].sample.sampleId);
+  // Held coded, with no windows to read it through: as if not resident.
+  if (b != nullptr && b->coded != nullptr && windows_.empty()) return nullptr;
+  return b;
+}
+
+void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog,
+                                int preChosen) {
   // Pick the release sample that matches the attack this voice actually
   // played — that pairing is what makes a release sound like the same pipe.
   const int64_t heldMs = release.holdTimeMs;
-  int chosen = -1;
-  // A struck pipe's release sounds only as a voice of its own: cut short
-  // by Panic, its attack fades.
-  if (v.layer != nullptr && (independent || !v.layer->percussive)) {
-    NoteRelease rel = release;
-    rel.attackIndex = v.attackIndex;
-    rel.attackId = v.attackId;
-    rel.attackVelocity = v.attackVelocity;
-    chosen = selectRelease(*v.layer, rel);
-  }
+  // Chosen at the note-off, with the stream armed there, when the release
+  // waited for its first render.
+  const bool armHere = preChosen == kChooseHere;
+  const int chosen = armHere ? chooseRelease(v, release, independent) : preChosen;
 
-  const SampleBuffer* relBuf = nullptr;
+  const SampleBuffer* relBuf = releaseBufferFor(v, chosen);
   Id relSampleId = 0;
   double xfadeMs = 0.0;
   if (chosen >= 0 && v.layer != nullptr) {
@@ -1483,9 +1507,6 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     relSampleId = r.sample.sampleId;
     // At least the player's minimum (#1411).
     xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
-    if (provider_) relBuf = provider_(relSampleId);
-    // Held coded, with no windows to read it through: as if not resident.
-    if (relBuf != nullptr && relBuf->coded != nullptr && windows_.empty()) relBuf = nullptr;
   }
 
   // The attack being left: it keeps sounding through the crossfade, so its
@@ -1658,8 +1679,10 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     // Releases are the samples worth streaming: several seconds each, played
     // once, straight through, and never looped.
     const size_t slot = static_cast<size_t>(&v - voices_.data());
-    if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
-    else disarmStream(slot);
+    if (armHere) {
+      if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
+      else disarmStream(slot);
+    }
   }
   // No matching release sample: the voice fades from wherever it is, which
   // is what a rank without releases should do rather than cutting abruptly.

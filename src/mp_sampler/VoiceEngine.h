@@ -784,7 +784,15 @@ private:
   // The rest of a release: the release sample, its alignment and crossfade.
   // `release` carries the hold time and control value read at the note-off.
   // `mayLog` is false on a render thread: the release log has one writer.
-  void finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog);
+  // `preChosen` is the release chosen at the note-off, its stream armed
+  // there; kChooseHere chooses it and arms it here.
+  static constexpr int kChooseHere = -2;
+  void finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog,
+                     int preChosen = kChooseHere);
+  // The release a note-off sounds on this voice, -1 for none, and its buffer
+  // (null when none is resident or readable).
+  int chooseRelease(const Voice& v, const NoteRelease& release, bool independent) const;
+  const SampleBuffer* releaseBufferFor(const Voice& v, int chosen) const;
   // Runs what a voice's first render waits for, a start then a release;
   // `count` adds the crossfade it makes to this block's count.
   void settleVoice(Voice& v, bool count);
@@ -797,6 +805,7 @@ private:
   // render finishes.
   std::vector<PendingStart> pendingStart_;
   std::vector<NoteRelease> pendingRelease_;
+  std::vector<int32_t> pendingChosen_;  // the release chosen at the note-off
   // Crossfades begun by settleVoice since the block's count was taken.
   std::atomic<int> lateCrossfades_{0};
   // At the end of a render: the crossfades settleVoice began join the count.
