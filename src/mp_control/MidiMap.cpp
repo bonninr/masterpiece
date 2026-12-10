@@ -308,6 +308,27 @@ void MidiMap::rebuildOrdered() {
     (void)src;
     ordered_.insert(ordered_.end(), more.begin(), more.end());
   }
+  // The divisional pistons that answer one value of one controller together:
+  // the ones after the first, which the dispatch names beside it.
+  valueShares_.clear();
+  for (const auto& [src, primary] : bySource_) {
+    if (!primary.exactValues || !isDivisionalPiston(primary.targetKind)) continue;
+    std::vector<MidiBinding> all{primary};
+    if (const auto more = alsoDrives_.find(src); more != alsoDrives_.end())
+      all.insert(all.end(), more->second.begin(), more->second.end());
+    for (size_t i = 0; i < all.size(); ++i) {
+      if (!all[i].exactValues) continue;
+      auto& rest = valueShares_[src][all[i].highValue];
+      if (!rest.empty() || all[i].targetKind != primary.targetKind) continue;
+      bool first = true;
+      for (size_t j = 0; j < i; ++j)
+        if (all[j].exactValues && all[j].highValue == all[i].highValue && all[j].targetKind == primary.targetKind) first = false;
+      if (!first) continue;
+      for (size_t j = i + 1; j < all.size(); ++j)
+        if (all[j].exactValues && all[j].highValue == all[i].highValue && all[j].targetKind == primary.targetKind)
+          rest.push_back(all[j]);
+    }
+  }
   // Stable presentation: by target, then by what triggers it.
   std::sort(ordered_.begin(), ordered_.end(),
             [](const MidiBinding& a, const MidiBinding& b) {
@@ -365,15 +386,21 @@ void MidiMap::bind(const MidiBinding& binding) {
   const bool byValue = binding.exactValues && isValuePiston(binding.targetKind) && existing != bySource_.end() &&
                        existing->second.exactValues && isValuePiston(existing->second.targetKind);
   if (byValue) {
+    // A divisional piston on a value another division's piston has joins it:
+    // the one message presses both, as a piston on a plain message does
+    // (#637). Any other piston takes the value over.
+    const auto joins = [&](const MidiBinding& b) {
+      return shares && b.targetKind == binding.targetKind && b.targetId != binding.targetId;
+    };
     auto& more = alsoDrives_[binding.source];
     more.erase(std::remove_if(more.begin(), more.end(),
                               [&](const MidiBinding& b) {
                                 return (b.targetKind == binding.targetKind && b.targetId == binding.targetId) ||
-                                       b.highValue == binding.highValue;
+                                       (b.highValue == binding.highValue && !joins(b));
                               }),
                more.end());
     // The value the first binding has is taken over, the first binding with it.
-    if (existing->second.highValue == binding.highValue) {
+    if (existing->second.highValue == binding.highValue && !joins(existing->second)) {
       existing->second = binding;
     } else {
       more.push_back(binding);
@@ -558,6 +585,11 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     MidiAction action;
     action.kind = fired->targetKind;
     action.targetId = fired->targetId;
+    // The divisions that share this value press with it.
+    if (isDivisionalPiston(fired->targetKind))
+      if (const auto shared = valueShares_.find(it->first); shared != valueShares_.end())
+        if (const auto rest = shared->second.find(value); rest != shared->second.end() && !rest->second.empty())
+          action.alsoDrives = &rest->second;
     return action;
   }
 

@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -637,6 +638,9 @@ public:
   // The pistons a controller can work a value each, as a notation program
   // sends one controller with a value per registration: value 1 the first
   // general, value 2 the second. Fired on their own value, and on no other.
+  static bool isDivisionalPiston(MidiTargetKind k) {
+    return k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel;
+  }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
            k == MidiTargetKind::PlayerReversible ||
@@ -899,6 +903,9 @@ private:
   // A controller learned for a second continuous control keeps the first: one
   // expression pedal commonly works two swell boxes (#90).
   std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> alsoDrives_;
+  // Per controller and value, the divisional pistons beyond the first that
+  // answer it: what a value piston's action carries as alsoDrives.
+  std::unordered_map<MidiSource, std::map<int, std::vector<MidiBinding>>, MidiSourceHash> valueShares_;
   std::vector<MidiBinding> ordered_; // stable order for the UI and for saving
   std::vector<UnreadLine> unread_;
   std::vector<MidiSend> sends_;
