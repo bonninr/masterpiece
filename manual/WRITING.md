@@ -103,11 +103,18 @@ with the Nancy demo (a Hauptwerk-format demo set) unless noted:
 | `combinations.png` | Organ > Combinations, with the Crescendo row |
 | `recorder.png` | Window > Recorder |
 | `window-couplers.png`, `window-metronome.png`, `window-tuner.png` | Window > Couplers, Window > Metronome, Window > Tuner |
+| `window-statistics.png`, `window-performance-check.png` | Window > Statistics and Window > Performance check |
+| `wizard-display-mode.png`, `wizard-audio.png`, `wizard-midi.png`, `wizard-sound.png`, `wizard-organ.png` | The five steps of the first-run wizard |
 | `panel.png` | A panel tab (the plain stop view) |
 | `stop-list.png` | The stop list view |
 | `tuning-panel.png` | Organ > Temperament and tuning... |
 | `swell-faders.png` | View > Expression pedals |
 | `keyboard.png` | View > Keyboard, the on-screen keyboard |
+
+`tests/test_manual_shots.cpp` captures the windows, the tabs, the wizard steps,
+the console and the stop list: `MP_SHOTS=<folder> MP_SHOTS_ODF=<definition>
+mp_tests --only probe.shots.manual`. It keeps its settings in `<folder>/data`.
+Menus are captured by hand.
 
 If a page needs a screenshot that is not in the list, use a new descriptive
 name in the same form and list it, with exactly what it must show, in your
