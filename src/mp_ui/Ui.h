@@ -269,6 +269,8 @@ public:
   using Callback = std::function<void()>;
   explicit TopBar(MasterpieceProcessor& p);
   void resized() override;
+  // A small engraved line between the fader and the meter.
+  void paint(juce::Graphics& g) override;
   void setStatus(const juce::String& text);
   // The status line lives along the bottom of the window, where it has the
   // whole width; the editor places it there.

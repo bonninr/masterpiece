@@ -43,7 +43,7 @@ juce::String tickText(double v) {
 // The live levels' full and top, as the fader's range takes them.
 constexpr double kFullValue = LiveLevels::kFull, kTopValue = LiveLevels::kTop;
 
-const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5};
+const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5}, kBrightTick{0xffc4c8d0};
 }  // namespace
 
 // ------------------------------------------------------------------ the look
@@ -184,7 +184,9 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
                : juce::Rectangle<float>(minPos - 3.0f, area.getCentreY() - slotW / 2.0f, maxPos - minPos + 6.0f, slotW);
   g.setColour(juce::Colour(0xff050506).withMultipliedAlpha(alpha));
   g.fillRoundedRectangle(slot, 2.5f);
-  g.setColour(juce::Colour(0xff45474d).withMultipliedAlpha(alpha));
+  // The top bar's volume: a lighter lip, so the slot reads on the dark bar.
+  g.setColour(juce::Colour(s.getProperties().contains("brightTicks") ? 0xff6a6e78 : 0xff45474d)
+                  .withMultipliedAlpha(alpha));
   g.drawRoundedRectangle(slot.translated(0.0f, 0.5f), 2.5f, 1.0f);
   g.setColour(juce::Colour(0xff000000).withMultipliedAlpha(alpha));
   g.drawRoundedRectangle(slot, 2.5f, 1.0f);
@@ -231,10 +233,18 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         const double v = t;
         const float px = static_cast<float>(s.getPositionOfValue(v));
         const bool isUnity = std::abs(v - unity) < 1.0e-6;
-        const float len = isUnity ? 5.0f : 3.0f;
-        g.setColour((isUnity ? kUnityTick : kTick).withMultipliedAlpha(alpha));
-        g.fillRect(px - 0.5f, slot.getY() - len - 1.0f, isUnity ? 1.5f : 1.0f, len);
-        g.fillRect(px - 0.5f, slot.getBottom() + 1.0f, isUnity ? 1.5f : 1.0f, len);
+        // The top bar's volume: longer, wider and lighter marks, to read on
+        // its dark bar at a glance.
+        const bool bright = props.contains("brightTicks");
+        // 0 dB reaches past the cap, so it shows with the cap on it.
+        const float len = isUnity ? (bright ? 10.0f : 5.0f) : (bright ? 5.0f : 3.0f);
+        const float thick = isUnity ? (bright ? 2.0f : 1.5f) : (bright ? 1.5f : 1.0f);
+        g.setColour((isUnity ? kUnityTick : bright ? kBrightTick : kTick).withMultipliedAlpha(alpha));
+        g.fillRect(px - thick / 2.0f, slot.getY() - len - 1.0f, thick, len);
+        g.fillRect(px - thick / 2.0f, slot.getBottom() + 1.0f, thick, len);
+        // 100 %, 0 dB on the top bar's volume: one white line through the slot
+        // as well, to find by eye at once.
+        if (bright && isUnity) g.fillRect(px - thick / 2.0f, slot.getY() - 1.0f, thick, slot.getHeight() + 2.0f);
         if (!numbers) continue;
         const juce::String text = tickText(v);
         const float tw = static_cast<float>(text.length()) * 5.5f + 4.0f;

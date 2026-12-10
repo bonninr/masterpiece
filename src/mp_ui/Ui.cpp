@@ -598,9 +598,13 @@ TopBar::TopBar(MasterpieceProcessor& p)
   volume_.setRange(-40.0, 24.0, 0.1);
   volume_.setTextValueSuffix(" dB");
   volume_.setSkewFactor(1.0);
-  // The desk's fader, red as a master is, marked every 10 dB and at 0 dB;
-  // a double-click puts it back at 0 dB.
-  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, fader::kMaster);
+  // The desk's fader, a slim grey cap with a light line, marked every 10 dB
+  // and at 0 dB. A double-click puts it back at 0 dB.
+  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, fader::kChannel);
+  // A small cap with a bevel, as the mixer's faders have, and marks that
+  // stand out on the dark bar.
+  volume_.getProperties().set("longCap", true);
+  volume_.getProperties().set("brightTicks", true);
   volume_.setDoubleClickReturnValue(true, 0.0);
   if (auto* gain = proc_.apvts().getRawParameterValue("masterGain"))
     volume_.setValue(juce::Decibels::gainToDecibels(gain->load(), -40.0f),
@@ -1127,6 +1131,16 @@ void TopBar::setStatus(const juce::String& text) {
   status_.setText(text, juce::dontSendNotification);
   // Cut short on a narrow window; whole on hover (#90).
   status_.setTooltip(text);
+}
+
+void TopBar::paint(juce::Graphics& g) {
+  if (!meter_.isVisible()) return;
+  const float x = static_cast<float>(volume_.getRight() + meter_.getX()) / 2.0f;
+  const auto h = static_cast<float>(getHeight());
+  g.setColour(juce::Colour(0xff0a0b0d));
+  g.fillRect(x - 1.0f, h * 0.25f, 1.0f, h * 0.5f);
+  g.setColour(juce::Colour(0xff4a4e56));
+  g.fillRect(x, h * 0.25f, 1.0f, h * 0.5f);
 }
 
 void TopBar::resized() {
