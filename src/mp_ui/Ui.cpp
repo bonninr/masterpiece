@@ -580,7 +580,7 @@ void LevelMeter::paint(juce::Graphics& g) {
                                             : juce::Colour(0xff5fd07a);
       // Unlit lamps stay visible but dark, so the meter reads as a scale
       // rather than appearing and disappearing.
-      g.setColour(on ? col : col.withAlpha(0.16f));
+      g.setColour(on ? col : col.withAlpha(0.28f));
       g.fillRect(juce::Rectangle<float>(r.getX() + s * segW, float(y) + 1.0f,
                                         segW - 1.5f, float(rowH) - 2.0f));
     }

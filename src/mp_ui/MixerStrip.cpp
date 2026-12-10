@@ -285,10 +285,12 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
   g.fillRoundedRectangle(cap.translated(0.0f, 2.0f).expanded(0.5f), 2.5f);
 
   // The body, lit from above: a lighter top face falling to a dark lower edge.
-  juce::ColourGradient body(juce::Colour(0xff6c6f76), cap.getX(), cap.getY(), juce::Colour(0xff232428), cap.getX(),
-                            cap.getBottom(), false);
-  body.addColour(0.12, juce::Colour(0xff4d5056));
-  body.addColour(0.5, juce::Colour(0xff35373c));
+  // The top bar's volume: a light grey cap, to stand out on the dark bar.
+  const bool light = props.contains("brightTicks");
+  juce::ColourGradient body(juce::Colour(light ? 0xffc4c8cf : 0xff6c6f76), cap.getX(), cap.getY(),
+                            juce::Colour(light ? 0xff5c6067 : 0xff232428), cap.getX(), cap.getBottom(), false);
+  body.addColour(0.12, juce::Colour(light ? 0xffa9adb4 : 0xff4d5056));
+  body.addColour(0.5, juce::Colour(light ? 0xff8b8f96 : 0xff35373c));
   body.multiplyOpacity(alpha);
   g.setGradientFill(body);
   g.fillRoundedRectangle(cap, 2.0f);
@@ -302,9 +304,9 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         g.setColour(juce::Colour(0xff6a6d73).withMultipliedAlpha(alpha));
         g.fillRect(cap.getX() + 2.0f, p + 1.0f, cap.getWidth() - 4.0f, 1.0f);
       } else {
-        g.setColour(juce::Colour(0xff17181a).withMultipliedAlpha(alpha));
+        g.setColour(juce::Colour(light ? 0xff4a4d53 : 0xff17181a).withMultipliedAlpha(alpha));
         g.fillRect(p, cap.getY() + 3.0f, 1.0f, cap.getHeight() - 6.0f);
-        g.setColour(juce::Colour(0xff6a6d73).withMultipliedAlpha(alpha));
+        g.setColour(juce::Colour(light ? 0xffd6d9de : 0xff6a6d73).withMultipliedAlpha(alpha));
         g.fillRect(p + 1.0f, cap.getY() + 3.0f, 1.0f, cap.getHeight() - 6.0f);
       }
     }
