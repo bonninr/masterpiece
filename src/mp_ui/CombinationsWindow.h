@@ -44,13 +44,26 @@ public:
   // The number alone, as large as the readout is high, amber on black, to
   // read from the bench (fabiomancini67, #1271).
   bool big = false;
-  // The level and the general ("L3 G2"): bold, as high as the readout.
+  // The level and the general as two numbers in their own colours: the
+  // level green, the general orange, a divisional light blue (#1553).
   bool large = false;
+  juce::String levelNumber, placeNumber;
+  bool divisional = false;
   void paint(juce::Graphics& g) override {
-    if (!big && large) {
-      g.setColour(findColour(juce::Label::textColourId));
-      g.setFont(juce::Font(juce::FontOptions(static_cast<float>(getHeight()) * 0.8f, juce::Font::bold)));
-      g.drawFittedText(getText(), getLocalBounds().reduced(3, 0), juce::Justification::centred, 1, 0.6f);
+    if (large) {
+      const auto area = getLocalBounds().toFloat();
+      if (big) {
+        g.setColour(juce::Colour(0xff0b0c0e));
+        g.fillRoundedRectangle(area, 4.0f);
+      }
+      const juce::Font font(
+          juce::FontOptions(static_cast<float>(getHeight()) * (big ? 0.69f : 0.64f), juce::Font::bold));
+      juce::AttributedString text;
+      text.append(levelNumber, font, juce::Colour(0xff5fd068));
+      text.append("  ", font, juce::Colours::transparentBlack);
+      text.append(placeNumber, font, divisional ? juce::Colour(0xff6cc6f0) : juce::Colour(0xffffa040));
+      text.setJustification(juce::Justification::centred);
+      text.draw(g, area.reduced(3.0f, 0.0f));
       return;
     }
     if (!big) {

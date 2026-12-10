@@ -4007,15 +4007,26 @@ void MasterpieceEditor::timerCallback() {
   const bool capturing = proc_.captureMode();
   // As levels of generals (#1246): the level and the general of it.
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
-  // The level and the general short and large, to read from the bench:
-  // "L3 G2", a divisional "L3 D4".
-  const bool place = levels && !proc_.combinationParts().first.empty();
-  if (stepFrame_.large != place) {
+  // The level and the general as two large numbers in their own colours,
+  // to read from the bench; the label's text says it in words.
+  const auto [levelPart, placePart] = proc_.combinationParts();
+  const bool place = levels && !levelPart.empty();
+  const bool divisional = place && placePart.front() == 'D';
+  const juce::String levelNumber = place ? juce::String(levelPart.substr(1)) : juce::String();
+  const juce::String placeNumber = place ? juce::String(placePart.substr(1)) : juce::String();
+  if (stepFrame_.large != place || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber ||
+      stepFrame_.divisional != divisional) {
     stepFrame_.large = place;
+    stepFrame_.levelNumber = levelNumber;
+    stepFrame_.placeNumber = placeNumber;
+    stepFrame_.divisional = divisional;
     stepFrame_.repaint();
   }
   if (place)
-    stepFrame_.setText(juce::String(proc_.combinationText()), juce::dontSendNotification);
+    stepFrame_.setText((divisional ? TRANS("Level %1, divisional %2") : TRANS("Level %1, general %2"))
+                           .replace("%1", levelNumber)
+                           .replace("%2", placeNumber),
+                       juce::dontSendNotification);
   else
     // No frame chosen yet: a dash, never frame 0's shown number (-01).
     stepFrame_.setText(last == 0 && seq.frame() == 0
@@ -4041,8 +4052,8 @@ void MasterpieceEditor::timerCallback() {
     if (big) {
       const juce::String whole = stepFrame_.getText();
       if (stepFrame_.getTooltip() != whole) stepFrame_.setTooltip(whole);
-      stepFrame_.setText(place ? juce::String(proc_.combinationText())
-                             : seq.frame() == 0
+      if (!place)
+        stepFrame_.setText(seq.frame() == 0
                                    ? juce::String("-")
                                    : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),
                          juce::dontSendNotification);
