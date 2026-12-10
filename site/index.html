@@ -285,12 +285,12 @@
       <p class="lead">Every voice runs through AVX2, SSE2 or NEON kernels, spread over every logical processor at real-time priority where the system grants it. At the first start, the performance check finds the engine settings that give this computer the most voices.</p>
       <div class="figures">
         <div class="figure"><div class="value">3.7&times;<sup>1</sup></div><p>The voices of 0.10.0, 2012 dual-core processor</p></div>
-        <div class="figure"><div class="value">16,384<sup>2</sup></div><p>Voices in time on an eight-core desktop processor</p></div>
+        <div class="figure"><div class="value">16,985<sup>2</sup></div><p>Voices in time on an eight-core desktop processor</p></div>
         <div class="figure"><div class="value">3&ndash;5&times;<sup>3</sup></div><p>AVX2 rendering speed</p></div>
       </div>
       <ol class="notes">
         <li>Friesach, keys struck again and again, every audio block in time: 8,644 voices against 2,362 for 0.10.0. Release tails read straight from memory, retuning at load, voice setup on the render threads and one chest tilt filter per bus.</li>
-        <li>The same test: 16,985 voices in time with the limit lifted for the measurement. 16,384 is the highest Polyphony setting.</li>
+        <li>The same test on an eight-core desktop processor, every block in time. The Polyphony setting reaches 65,536 voices.</li>
         <li>512 voices on an Intel i7, against the same engine without vector code; 1.7&ndash;3.3&times; with SSE2, about 3&times; with NEON on a Raspberry Pi 4.</li>
         <li>Release tail cutoff: tails end once they fall below &minus;90 dB, inaudible in every test, which frees their voices for the notes being played. At &minus;80 dB, the virtuoso test on a two-core i3 runs with 95% fewer late blocks, and a few release recordings with a late sound in them can end a little early.</li>
       </ol>
@@ -303,7 +303,7 @@
       <tr><td>Tremulants</td><td>Amplitude and pitch modulation per chest and per pipe</td></tr>
       <tr><td>Interpolation</td><td>Hermite (Catmull-Rom)</td></tr>
       <tr><td>Sound realism</td><td>Fastest, Balanced, Most realistic: the wind moves each pipe's level, then its pitch, then its harmonics</td></tr>
-      <tr><td>Polyphony</td><td>725 voices a processor thread by default, at least 1,536, up to 16,384, or the voices the performance check reached; the longest-fading releases give way first</td></tr>
+      <tr><td>Polyphony</td><td>725 voices a processor thread by default, at least 1,536, up to 65,536, or the voices the performance check reached; the longest-fading releases give way first</td></tr>
       <tr><td>Release tails</td><td>Ended below hearing, &minus;90 dB by default<sup>4</sup></td></tr>
     </table>
   </div>
