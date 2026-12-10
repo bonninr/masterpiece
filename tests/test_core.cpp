@@ -5765,14 +5765,15 @@ public:
         for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
         MP_CHECK(zero, "and they read zero");
       }
-      // A desktop keeps a tenth of its memory free up to 8 GB, then 1 GB and
-      // a 64th of it (#1628), and the default limit is 95% of it.
+      // A desktop keeps what its system needs free, the same on 16 GB as on
+      // 128 GB, a tenth of a small device's memory at most (#1628); the
+      // default limit is 95% of the memory.
       {
         constexpr int64_t gb = int64_t{1} << 30;
-        MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on 1 GB");
-        MP_CHECK(mp::desktopReserveBytes(8 * gb) == 8 * gb / 10, "a tenth kept on 8 GB");
-        MP_CHECK(mp::desktopReserveBytes(16 * gb) == gb + gb / 4, "1.25 GB kept on 16 GB");
-        MP_CHECK(mp::desktopReserveBytes(128 * gb) == 3 * gb, "3 GB kept on 128 GB");
+        MP_CHECK(mp::kSystemReserveBytes >= gb / 2 && mp::kSystemReserveBytes <= gb, "512 MB to 1 GB kept");
+        MP_CHECK(mp::desktopReserveBytes(16 * gb) == mp::kSystemReserveBytes, "the reserve kept on 16 GB");
+        MP_CHECK(mp::desktopReserveBytes(128 * gb) == mp::kSystemReserveBytes, "and the same on 128 GB");
+        MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on a 1 GB tablet");
       }
       if (mp::processMemoryCeilingBytes() <= 0) {
         const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;

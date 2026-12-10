@@ -135,7 +135,7 @@ int64_t memoryReserveBytes() {
   // A desktop keeps memory free: Windows pages the samples out well before
   // its free figure reaches zero, and with 200 MB kept a full Friesach on
   // 16 GB played at 650% of the block from the page file. The load leaves a
-  // few stops out instead. What the system needs grows more slowly than its
+  // few stops out instead. What the system needs does not grow with its
   // memory: a tenth kept 12.8 GB idle on 128 GB, and stopped a load at
   // 102 GB of a 115 GB limit (#1628). Where the system ends a program at a
   // ceiling of its own, a twentieth of the ceiling.

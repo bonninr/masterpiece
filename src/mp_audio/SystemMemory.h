@@ -18,15 +18,18 @@ int64_t availableMemoryBytes();
 int64_t processMemoryCeilingBytes();
 
 // What a load leaves free for everything else the program and the system
-// need while it plays: on a desktop a tenth of its memory up to 8 GB, then
-// 1 GB and a 64th of it, the smaller: 100 MB on 1 GB, 1.25 GB on 16 GB,
-// 3 GB on 128 GB (#1628); under a ceiling of the system's own, the larger of
-// 256 MB and 1/20 of it.
-inline constexpr int64_t kSystemReserveShare = 10;
+// need while it plays: a fixed amount, what the system needs to run whatever
+// memory the computer has (#1628). Windows and macOS 1 GB, Linux and Android
+// 512 MB (their free figure already counts the file cache they can drop); a
+// tenth of the memory where that is less, 100 MB on a 1 GB tablet. Under a
+// ceiling of the system's own, the larger of 256 MB and 1/20 of it.
+#if defined(_WIN32) || defined(__APPLE__)
+inline constexpr int64_t kSystemReserveBytes = int64_t{1024} * 1024 * 1024;
+#else
+inline constexpr int64_t kSystemReserveBytes = int64_t{512} * 1024 * 1024;
+#endif
 inline constexpr int64_t desktopReserveBytes(int64_t total) {
-  const int64_t tenth = total / kSystemReserveShare;
-  const int64_t gentle = (int64_t{1} << 30) + total / 64;
-  return tenth < gentle ? tenth : gentle;
+  return total / 10 < kSystemReserveBytes ? total / 10 : kSystemReserveBytes;
 }
 int64_t memoryReserveBytes();
 
