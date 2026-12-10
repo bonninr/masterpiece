@@ -1191,6 +1191,16 @@ public:
   static constexpr float kWindBrightnessOn = 3.0f;
   void setWindBrightness(float perDeviation) { windBrightness_ = std::max(0.0f, perDeviation); }
   float windBrightness_ = 0.0f;
+  // One tilt filter for every pipe sounding into a bus (#1569), in place of one
+  // for each pipe. The tilt is a fixed one-pole low-pass and a gain
+  // t(n) = a + b * n that each pipe ramps across the block, so the pipes'
+  // sounds are summed with their a (stream A) and their b (stream B) and each
+  // stream is filtered once: the tilt is HP(A)(n) + n * HP(B)(n), exact inside
+  // the block. Off, or for a voice with a shelf or a meter, every pipe filters
+  // for itself.
+  void setChestTilt(bool on) { chestTilt_ = on; }
+  bool chestTilt() const { return chestTilt_; }
+  bool chestTilt_ = true;
   float windTiltCoef_ = 0.18f;  // one-pole low-pass at 1.5 kHz, set in prepare
   WindMod windModFor(int index) const {
     if (windMods_ == nullptr || index < 0 || index >= windCount_) return {};
@@ -1334,7 +1344,10 @@ private:
   int allocateVoice();
   // `thread` is the render thread: 0 the audio thread, k + 1 worker k. It
   // picks the scratch a coded sample is decoded with.
-  void renderVoice(Voice& v, float* const* out, int numChannels, int numFrames, int thread);
+  // `frameOffset` is where `out` starts inside the block when a late note-on
+  // shifted it.
+  void renderVoice(Voice& v, float* const* out, int numChannels, int numFrames, int thread,
+                   int frameOffset = 0);
   // Instantiated for each resident storage type, so the inner loop never
   // tests which one it is reading, and for a sample held coded or not, so a
   // plain sample's loop is the one it always was. Defined in the .cpp; every
@@ -1345,7 +1358,8 @@ private:
   // The voice as it reaches the output, once its start in the block is
   // placed: through its layer's shelf when it has one.
   void renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels, int numFrames,
-                      int thread, DecodeScratch* scratch, bool meter, float tilt);
+                      int thread, DecodeScratch* scratch, bool meter, float tilt, int tiltGroup,
+                      int frameOffset);
   // How far the wind tilts this pipe's upper harmonics (#1322): below 0 a
   // sagging chest darkens them, above 0 a rising one brightens them. 0 off
   // the wind model and while the chest holds its pressure.
@@ -1561,6 +1575,39 @@ private:
   std::vector<float> shelfState_;  // voices x numChannels_ x kShelfStates
   std::vector<std::unique_ptr<std::vector<float>>> shelfScratch_;
   void makeShelfScratch(size_t threads);
+  // The shared tilt filters (setChestTilt). Each render thread sums its
+  // voices into planes of its own, per group and channel: stream 0 the sound
+  // times the pipe's ramp start, stream 1 the sound times the ramp's slope. After
+  // the threads are done the audio thread adds the threads' planes in order,
+  // filters each group once with state the engine keeps, and adds the result
+  // to the bus. A group is a destination bus; there is room for kTiltGroups.
+  static constexpr int kTiltGroups = 32;
+  enum class TiltMode { Off, Single, Flat, Paired };
+  struct TiltScratch {
+    std::vector<float> planes;  // kTiltGroups x 2 streams x 2 channels x maxFrames_
+    std::array<uint8_t, kTiltGroups> touched{};
+  };
+  std::vector<std::unique_ptr<TiltScratch>> tiltScratch_;
+  std::array<float, kTiltGroups * 4> tiltState_{};   // low-pass state: group, stream, channel
+  std::array<uint64_t, kTiltGroups> tiltSeen_{};     // the block each group last sounded in
+  TiltMode tiltMode_ = TiltMode::Off;
+  int tiltStride_ = 0;
+  int tiltFrames_ = 0;
+  int tiltBuses_ = 0;
+  void makeTiltScratch(size_t threads);
+  // Armed by render() and renderBuses() before any voice renders.
+  // `buses` is how many destinations renderBuses() has, for Paired.
+  void beginTilt(TiltMode mode, int stride, int numFrames, int buses);
+  // The group a voice's tilt sums into, or -1 when it filters for itself.
+  int tiltGroupFor(const Voice& v, int thread, int framesNeeded);
+  float* tiltPlane(int thread, int group, int stream, int channel) {
+    return tiltScratch_[static_cast<size_t>(thread)]->planes.data() +
+           static_cast<size_t>(((group * 2 + stream) * 2 + channel)) * static_cast<size_t>(maxFrames_);
+  }
+  // Filters every group the threads summed into and adds it to its bus: `out`
+  // for render(), busOut[group] (Paired) or busOut[group % stride] (Flat) for
+  // renderBuses().
+  void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
   void armShelf(Voice& v, size_t index);
   // Counted from the read path, which is const because reading a sample does
