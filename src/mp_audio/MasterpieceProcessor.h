@@ -120,6 +120,10 @@ public:
     // A load on another thread reads and writes this object to the end: it
     // stops before anything here goes.
     stopLoad(15000);
+    // The engine's threads stop before the samples go: the samples are
+    // destroyed first, and the streamer thread decoded coded blocks ahead
+    // from them to the end.
+    voices_.quiesce();
     serviceArchive(true);  // quitting saves the archive's take in progress
     alive_->store(false);
     writeBlockLog();
