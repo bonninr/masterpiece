@@ -27,6 +27,10 @@ inline constexpr int64_t desktopReserveBytes(int64_t total) {
   return total / 10 < kSystemReserveBytes ? total / 10 : kSystemReserveBytes;
 }
 int64_t memoryReserveBytes();
+// The player's choice of the memory kept free, in megabytes; 0 is the
+// default above. Applies where the system sets no ceiling of its own.
+void setMemoryReserveMB(int mb);
+int memoryReserveMB();
 
 // The system's own figures behind availableMemoryBytes(), for the log: on
 // Windows the physical memory and the commit apart, since either can be the

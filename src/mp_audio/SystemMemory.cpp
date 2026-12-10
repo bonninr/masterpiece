@@ -4,6 +4,7 @@
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <atomic>
 #if !defined(_WIN32)
  #include <sys/resource.h>
 #endif
@@ -127,8 +128,15 @@ std::string memoryFigures() {
 #endif
 }
 
+static std::atomic<int> chosenReserveMB{0};
+
+void setMemoryReserveMB(int mb) { chosenReserveMB.store(std::max(0, mb), std::memory_order_relaxed); }
+
+int memoryReserveMB() { return chosenReserveMB.load(std::memory_order_relaxed); }
+
 int64_t memoryReserveBytes() {
   const int64_t ceiling = processMemoryCeilingBytes();
+  if (const int mb = memoryReserveMB(); mb > 0 && ceiling <= 0) return int64_t{mb} * 1024 * 1024;
   const int64_t total =
       ceiling > 0 ? ceiling
                   : static_cast<int64_t>(juce::SystemStats::getMemorySizeInMegabytes()) * 1024 * 1024;

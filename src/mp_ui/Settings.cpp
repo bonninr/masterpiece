@@ -188,6 +188,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openQuickSleep_ = proc_.quickSleep();
   openRenderThreads_ = proc_.renderThreadsChosen();
   openMemLimit_ = proc_.memoryLimitSettingMB();
+  openMemReserve_ = proc_.memoryReserveSettingMB();
   openPolyphony_ = proc_.polyphonyLimit();
 
   for (auto* b : {&simpleWav_, &wind_, &bellows_, &tremulant_, &enclosure_, &voicing_,
@@ -787,6 +788,31 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     proc_.setMemoryLimitMB(id == 1 ? 0 : id - 1000);
   };
 
+  addAndMakeVisible(memReserveLabel_);
+  styleLabel(memReserveLabel_, TRANS("Memory kept free"));
+  addAndMakeVisible(memReserve_);
+  memReserve_.setTooltip(
+      TRANS("A load stops when the memory free on this computer falls to this, so the system and "
+            "other programs keep room to run. Less loads more of a large organ; too little lets "
+            "the system move samples to disk, and the sound breaks up. Type a number of megabytes, or "
+            "choose one. Takes effect at the next load."));
+  memReserve_.setEditableText(true);
+  fillMemReserve();
+  memReserve_.onChange = [this] {
+    const int id = memReserve_.getSelectedId();
+    // Ids above 1000 are a size in megabytes plus 1000; 1 is the default.
+    // A number typed in is megabytes ("1.5 GB" reads as 1.5 GB).
+    if (id == 0) {
+      const auto text = memReserve_.getText().trim();
+      const double n = text.retainCharacters("0123456789.").getDoubleValue();
+      const int mb = text.containsIgnoreCase("g") ? static_cast<int>(n * 1024.0) : static_cast<int>(n);
+      proc_.setMemoryReserveMB(juce::jlimit(0, 1 << 20, mb));
+      fillMemReserve();
+      return;
+    }
+    proc_.setMemoryReserveMB(id == 1 ? 0 : id - 1000);
+  };
+
   addAndMakeVisible(autoVoices_);
   autoVoices_.setToggleState(proc_.autoVoiceLimit(), juce::dontSendNotification);
   autoVoices_.setTooltip(TRANS("When playing takes nearly all the time an audio block lasts, fewer pipes sound at "
@@ -883,6 +909,23 @@ EnginePanel::~EnginePanel() {
   // Whatever the window leaves -- saved, kept, reverted or just closed -- is
   // what the next load of this organ uses (#90).
   proc_.keepLoadingChoiceForSession();
+}
+
+void EnginePanel::fillMemReserve() {
+  memReserve_.clear(juce::dontSendNotification);
+  auto size = [](int64_t mb) {
+    return mb >= 1024 ? juce::String(mb / 1024.0, 1) + " GB" : juce::String(mb) + " MB";
+  };
+  const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+  memReserve_.addItem(TRANS("Default (%1)").replace("%1", size(mp::desktopReserveBytes(total) / (1024 * 1024))), 1);
+  const int current = proc_.memoryReserveSettingMB();
+  bool listed = current == 0;
+  for (int mb : {100, 200, 500, 1024, 2048}) {
+    memReserve_.addItem(size(mb), 1000 + mb);
+    if (mb == current) listed = true;
+  }
+  if (!listed) memReserve_.addItem(size(current), 1000 + current);
+  memReserve_.setSelectedId(current == 0 ? 1 : 1000 + current, juce::dontSendNotification);
 }
 
 void EnginePanel::fillMemLimit() {
@@ -985,6 +1028,8 @@ void EnginePanel::revert() {
   fillRenderThreads();
   proc_.setMemoryLimitMB(openMemLimit_);
   fillMemLimit();
+  proc_.setMemoryReserveMB(openMemReserve_);
+  fillMemReserve();
   proc_.setPolyphonyLimit(openPolyphony_);
   fillPolyphony();
   proc_.setLoadSampleRate(openRate_);
@@ -1428,7 +1473,8 @@ void EnginePanel::applyPart() {
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
                          &bindThreads_, &quickSleep_, &renderThreadsLabel_, &renderThreads_,
-                         &memLimitLabel_, &memLimit_, &polyphonyLabel_, &polyphony_, &autoVoices_};
+                         &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
+                         &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
@@ -1586,6 +1632,7 @@ void EnginePanel::resized() {
   line(autoVoices_, kIndent);
   if (performance_.isVisible()) r.removeFromTop(kGap);
   pair(memLimitLabel_, memLimit_, 300);
+  pair(memReserveLabel_, memReserve_, 300);
   if (memLimit_.isVisible()) r.removeFromTop(4);
 
   // General: the display mode, start, folders and the cache, for every organ.

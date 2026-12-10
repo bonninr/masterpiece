@@ -5778,6 +5778,10 @@ public:
       if (mp::processMemoryCeilingBytes() <= 0) {
         const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
         MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "the reserve of this computer");
+        mp::setMemoryReserveMB(500);
+        MP_CHECK(mp::memoryReserveBytes() == int64_t{500} * 1024 * 1024, "the player's choice of 500 MB kept");
+        mp::setMemoryReserveMB(0);
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "and the default again");
         MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
                      juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
                  "the default limit is 95% of the memory");
