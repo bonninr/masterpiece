@@ -50,6 +50,11 @@ private:
 
   juce::Label windLabel_;
   juce::ComboBox wind_;
+
+  // Pipe wind flow: the air every pipe draws, 0 to 500% (D#1616).
+  juce::Label flowLabel_;
+  juce::Slider flow_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::TextButton flowReset_;
   juce::Label note_;
 };
 

@@ -154,12 +154,29 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
                          "level. Balanced: also their pitch, a little flat. Most realistic: also their "
                          "harmonics, darker and brighter. Each step plays fewer voices under a full organ."));
   wind_.onChange = [this] { proc_.setWindRealism(wind_.getSelectedId()); };
+  addAndMakeVisible(flowLabel_);
+  flowLabel_.setColour(juce::Label::textColourId, kText);
+  flowLabel_.setText(TRANS("Pipe wind flow"), juce::dontSendNotification);
+  addAndMakeVisible(flow_);
+  flow_.setRange(0.0, 100.0 * MasterpieceProcessor::kMaxPipeFlow, 5.0);
+  flow_.setDoubleClickReturnValue(true, 100.0);
+  styleFader(flow_, fader::evenTicks(0.0, 100.0 * MasterpieceProcessor::kMaxPipeFlow), 100.0);
+  flow_.textFromValueFunction = [](double v) { return juce::String(juce::roundToInt(v)) + "%"; };
+  flow_.valueFromTextFunction = [](const juce::String& t) { return t.retainCharacters("0123456789.").getDoubleValue(); };
+  flow_.setTooltip(TRANS("The air every pipe draws from the wind, as a share of the organ's own figures. A set "
+                         "loaded with fewer perspectives than it was recorded with draws less air: its "
+                         "producer's figure here brings the wind's movement back. Saved for this organ."));
+  flow_.onValueChange = [this] { proc_.setPipeFlow(static_cast<float>(flow_.getValue() / 100.0)); };
+  addAndMakeVisible(flowReset_);
+  flowReset_.setButtonText(TRANS("Reset"));
+  flowReset_.setTooltip(TRANS("Back to 100%, the organ's own figures."));
+  flowReset_.onClick = [this] { proc_.setPipeFlow(1.0f); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 396);
+  setSize(520, 424);
   refresh();
   startTimerHz(4);
 }
@@ -204,6 +221,9 @@ void TuningPanel::refresh() {
   if (!drift_.isMouseButtonDown())
     drift_.setValue(proc_.pipeDriftCents(), juce::dontSendNotification);
   wind_.setSelectedId(proc_.windRealism(), juce::dontSendNotification);
+  if (!flow_.isMouseButtonDown())
+    flow_.setValue(100.0 * proc_.pipeFlow(), juce::dontSendNotification);
+  flowReset_.setEnabled(proc_.pipeFlow() != 1.0f);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -313,6 +333,11 @@ void TuningPanel::resized() {
   row = r.removeFromTop(kRow);
   windLabel_.setBounds(row.removeFromLeft(kLabel));
   wind_.setBounds(row.reduced(0, 2));
+  row = r.removeFromTop(kRow);
+  flowLabel_.setBounds(row.removeFromLeft(kLabel));
+  flowReset_.setBounds(row.removeFromRight(64).reduced(0, 2));
+  row.removeFromRight(8);
+  flow_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   note_.setBounds(r);

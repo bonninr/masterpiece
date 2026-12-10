@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Débit d'air des tuyaux"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "L'air que chaque tuyau prend au vent, en part des valeurs propres de l'orgue. Un ensemble chargé avec moins de perspectives qu'à l'enregistrement consomme moins d'air : la valeur de son producteur ici rend au vent son mouvement. Enregistré pour cet orgue."
+"Back to 100%, the organ's own figures." = "Retour à 100 %, les valeurs propres de l'orgue."
