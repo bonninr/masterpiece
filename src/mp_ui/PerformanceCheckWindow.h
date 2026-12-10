@@ -65,12 +65,12 @@ private:
   std::vector<Id> order_;
 };
 
-// The report to copy: the computer, the organ, the table, the best setup.
 // The switches a stop waits on besides its own knob, among `candidates`:
 // ventils, Anches, a blower (#1581). Each gates two stops or more through the
 // organ's wiring; tremulants stay out.
 std::vector<Id> stopGateSwitches(const OrganModel& model, const std::set<Id>& candidates);
 
+// The report to copy: the computer, the organ, the table, the best setup.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c);
 // Sets the best setup as the player's settings, saved.
 void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s);
