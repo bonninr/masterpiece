@@ -18,6 +18,18 @@
 #include <cstdint>
 #include <vector>
 
+#include "../mp_sampler/SimdRun.h"
+
+#if defined(_M_X64) || defined(__x86_64__)
+#define MP_BAKE_AVX2_PATH 1
+#include <immintrin.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#define MP_BAKE_AVX2
+#else
+#define MP_BAKE_AVX2 __attribute__((target("avx2")))
+#endif
+#endif
+
 namespace mp {
 
 class BakeResampler {
@@ -92,12 +104,25 @@ class BakeResampler {
       for (int k = 0; k < kTaps; ++k)
         table_[static_cast<size_t>(ph) * kTaps + static_cast<size_t>(k)] /= static_cast<float>(sum);
     }
+    // The step from each phase's weights to the next phase's, for the
+    // interpolation between the two: the difference a tap takes is worked out
+    // once, here, with the same subtraction.
+    delta_.resize(static_cast<size_t>(kPhases) * kTaps);
+    for (size_t i = 0; i < delta_.size(); ++i) delta_[i] = table_[i + kTaps] - table_[i];
   }
 
   // One channel: `in` holds `frames` source frames, `out` takes the output
   // frames of the knots' span. Past either end the source reads as silence.
-  void process(const float* in, int64_t frames, const std::vector<Knot>& knots, float* out) const {
+  void process(const float* in, int64_t frames, const std::vector<Knot>& knots, float* out,
+               bool allowVector = true) const {
     const int half = kTaps / 2;
+#if defined(MP_BAKE_AVX2_PATH)
+    // The vector sums are the same operations on the same eight lanes, no
+    // fused multiply-add, so they return the sums of the loop below.
+    static const bool avx2 = simd::detect() == simd::Isa::Avx2;
+#else
+    (void)allowVector;
+#endif
     for (size_t s = 0; s + 1 < knots.size(); ++s) {
       const Knot& a = knots[s];
       const Knot& b = knots[s + 1];
@@ -111,7 +136,7 @@ class BakeResampler {
         const int ph = static_cast<int>(frac);
         const float mix = static_cast<float>(frac - ph);
         const float* w0 = &table_[static_cast<size_t>(ph) * kTaps];
-        const float* w1 = w0 + kTaps;
+        const float* d = &delta_[static_cast<size_t>(ph) * kTaps];
         const int64_t first = base - (half - 1);
         float acc = 0.0f;
         if (first >= 0 && first + kTaps <= frames) {
@@ -120,13 +145,20 @@ class BakeResampler {
           // sixty-four dependent adds.
           const float* x = in + first;
           float part[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-          for (int k = 0; k < kTaps; k += 8)
-            for (int l = 0; l < 8; ++l) part[l] += x[k + l] * (w0[k + l] + (w1[k + l] - w0[k + l]) * mix);
+#if defined(MP_BAKE_AVX2_PATH)
+          if (avx2 && allowVector) {
+            eightSums(x, w0, d, mix, part);
+          } else
+#endif
+          {
+            for (int k = 0; k < kTaps; k += 8)
+              for (int l = 0; l < 8; ++l) part[l] += x[k + l] * (w0[k + l] + d[k + l] * mix);
+          }
           acc = ((part[0] + part[4]) + (part[1] + part[5])) + ((part[2] + part[6]) + (part[3] + part[7]));
         } else {
           for (int k = 0; k < kTaps; ++k) {
             const int64_t i = first + k;
-            if (i >= 0 && i < frames) acc += in[i] * (w0[k] + (w1[k] - w0[k]) * mix);
+            if (i >= 0 && i < frames) acc += in[i] * (w0[k] + d[k] * mix);
           }
         }
         out[a.out + j] = acc;
@@ -135,6 +167,19 @@ class BakeResampler {
   }
 
  private:
+#if defined(MP_BAKE_AVX2_PATH)
+  // The eight running sums over the taps, in one register.
+  MP_BAKE_AVX2 static void eightSums(const float* x, const float* w0, const float* d, float mix,
+                                     float* part) {
+    const __m256 m = _mm256_set1_ps(mix);
+    __m256 acc = _mm256_setzero_ps();
+    for (int k = 0; k < kTaps; k += 8) {
+      const __m256 w = _mm256_add_ps(_mm256_loadu_ps(w0 + k), _mm256_mul_ps(_mm256_loadu_ps(d + k), m));
+      acc = _mm256_add_ps(acc, _mm256_mul_ps(_mm256_loadu_ps(x + k), w));
+    }
+    _mm256_storeu_ps(part, acc);
+  }
+#endif
   // The Kaiser window (beta 9) at every phase and tap, computed once.
   static const std::vector<double>& windowTable() {
     static const std::vector<double> table = [] {
@@ -163,6 +208,7 @@ class BakeResampler {
     return sum;
   }
   std::vector<float> table_;
+  std::vector<float> delta_;
 };
 
 }  // namespace mp
