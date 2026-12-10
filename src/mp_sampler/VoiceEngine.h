@@ -1575,6 +1575,12 @@ private:
   };
   std::vector<std::unique_ptr<VoiceStream>> streams_;
   std::thread streamer_;
+  // Experiment (MP_X_AHEAD_THREADS): more threads that decode ahead.
+  std::vector<std::thread> aheadThreads_;
+  std::vector<std::unique_ptr<DecodeScratch>> aheadScratches_;
+  std::mutex aheadMutex_;
+  std::condition_variable aheadCv_;
+  bool aheadQuit_ = false;
   std::mutex streamMutex_;
   mutable std::condition_variable streamCv_;
   bool streamQuit_ = false;

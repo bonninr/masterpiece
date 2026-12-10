@@ -339,6 +339,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
     auto* e = static_cast<VoiceEngine*>(self);
     e->streamKick_.store(true, std::memory_order_release);
     e->streamCv_.notify_one();
+    if (!e->aheadThreads_.empty()) e->aheadCv_.notify_all();
   };
   if (codedWindows_) {
     windowBytes_.assign(voices_.size() * 2 * kWindowBytes);
@@ -632,6 +633,33 @@ void VoiceEngine::startStreamer() {
       }
     }
   });
+  // Experiment: the threads that decode ahead beside the streamer. Each asks
+  // the queue again a millisecond after it found it empty.
+  const int more = std::clamp(xEnv("MP_X_AHEAD_THREADS", 0), 0, 16);
+  {
+    std::lock_guard<std::mutex> lock(aheadMutex_);
+    aheadQuit_ = false;
+  }
+  aheadScratches_.resize(static_cast<size_t>(more));
+  for (int t = 0; t < more; ++t) {
+    if (aheadScratches_[static_cast<size_t>(t)] == nullptr)
+      aheadScratches_[static_cast<size_t>(t)] = std::make_unique<DecodeScratch>();
+    aheadThreads_.emplace_back([this, t] {
+      DecodeScratch& sc = *aheadScratches_[static_cast<size_t>(t)];
+      for (;;) {
+        size_t done = 0;
+        try {
+          done = blockCache_.decodeAhead(sc);
+        } catch (...) {
+        }
+        std::unique_lock<std::mutex> lock(aheadMutex_);
+        if (aheadQuit_) return;
+        if (done == 0)
+          aheadCv_.wait_for(lock, std::chrono::milliseconds(1), [this] { return aheadQuit_ || blockCache_.wanted(); });
+        if (aheadQuit_) return;
+      }
+    });
+  }
 }
 
 void VoiceEngine::stopStreamer() {
@@ -658,6 +686,14 @@ void VoiceEngine::stopStreamer() {
   }
   streamCv_.notify_all();
   if (streamer_.joinable()) streamer_.join();
+  {
+    std::lock_guard<std::mutex> lock(aheadMutex_);
+    aheadQuit_ = true;
+  }
+  aheadCv_.notify_all();
+  for (std::thread& t : aheadThreads_)
+    if (t.joinable()) t.join();
+  aheadThreads_.clear();
 }
 
 int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool rings,

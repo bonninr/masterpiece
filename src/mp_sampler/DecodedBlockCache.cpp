@@ -120,11 +120,12 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
     const size_t head = wantHead_.load(std::memory_order_relaxed);
     // The decoding thread reads the tail without the lock: a stale tail
     // only makes the queue look fuller.
-    if (head - wantTail_ >= kWants) return;
+    const size_t tail = wantTail_.load(std::memory_order_acquire);
+    if (head - tail >= kWants) return;
     const Want& last = wants_[(head - 1) & (kWants - 1)];
-    if (head != wantTail_ && last.serial == s.serial && last.block == block) return;
+    if (head != tail && last.serial == s.serial && last.block == block) return;
     wants_[head & (kWants - 1)] = {&s, s.serial, block};
-    wake = head == wantTail_;
+    wake = head == tail;
     wantHead_.store(head + 1, std::memory_order_release);
   }
   if (wake && onWant != nullptr) onWant(onWantArg);
@@ -132,10 +133,14 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
 
 size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
   size_t done = 0;
-  const size_t head = wantHead_.load(std::memory_order_acquire);
-  while (wantTail_ != head) {
-    const Want w = wants_[wantTail_ & (kWants - 1)];
-    ++wantTail_;
+  // Several threads take requests: each takes the one at the tail. The slot
+  // there is written again only once the tail has passed it, so a request
+  // read before the tail moved under this thread is a whole one.
+  for (;;) {
+    size_t tail = wantTail_.load(std::memory_order_acquire);
+    if (tail == wantHead_.load(std::memory_order_acquire)) break;
+    const Want w = wants_[tail & (kWants - 1)];
+    if (!wantTail_.compare_exchange_weak(tail, tail + 1, std::memory_order_acq_rel)) continue;
     if (w.stream == nullptr || w.stream->serial != w.serial) continue;
     release(acquire(*w.stream, w.block, sc));
     ++done;
