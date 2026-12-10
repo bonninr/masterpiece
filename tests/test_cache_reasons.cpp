@@ -186,6 +186,11 @@ public:
     // later: the copy's definition carries another date.
     const auto first = writeInstalledOrgan(dir.getChildFile("E"));
     MP_CHECK(dir.getChildFile("E").copyDirectoryTo(dir.getChildFile("G")), "the set is copied");
+    // With the samples' times kept, as a copy in the file manager, cp -a or
+    // rsync -a keeps them: a sample file with another time is a changed one.
+    for (const auto& f : dir.getChildFile("E").findChildFiles(juce::File::findFiles, true, "*.wav"))
+      dir.getChildFile("G").getChildFile(f.getRelativePathFrom(dir.getChildFile("E")))
+          .setLastModificationTime(f.getLastModificationTime());
     const auto second = dir.getChildFile("G").getChildFile("OrganDefinitions").getChildFile("moved.Organ_Hauptwerk_xml");
     second.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::hours(2));
     // The suite's own cache folder; a cache left by an earlier run goes first.

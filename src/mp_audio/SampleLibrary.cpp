@@ -2502,8 +2502,9 @@ uint8_t widthCode(const mp::SampleBuffer& b) {
 
 } // namespace
 
-// Every folder the organ reads samples from, and every file in it by name,
-// size and time of change: "<files>-<hash>". A file replaced, cut short,
+// Every folder the organ reads samples from, named from the organ's own
+// folder so a set moved to another drive keeps its cache, and every file in
+// it by name, size and time of change: "<files>-<hash>". A file replaced, cut short,
 // swapped or touched changes it. One listing per folder; Windows lists sizes
 // and times with the names, elsewhere each file is one stat.
 std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const {
@@ -2561,7 +2562,8 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
       sum += e;
       ++files;
     }
-    const std::string f = mp::utf8Of(wanted);
+    const auto relative = wanted.lexically_relative(mp::pathOf(organRootDir));
+    const std::string f = mp::utf8Of(relative.empty() ? wanted.filename() : relative);
     h = fnv(h, f.data(), f.size());
     h = fnv(h, &sum, sizeof sum);
   }
