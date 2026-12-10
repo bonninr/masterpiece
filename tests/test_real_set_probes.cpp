@@ -224,6 +224,7 @@ public:
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
     r.proc.setPolyphonyLimit(mpEnvInt("MP_X_MAXPOLY", 16384));
+    std::printf("    voice state %d bytes a voice\n", static_cast<int>(sizeof(mp::Voice)));
     // The load puts the organ's settings back: the realism step again.
     if (std::getenv("MP_POLY_REALISM") != nullptr) {
       r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));

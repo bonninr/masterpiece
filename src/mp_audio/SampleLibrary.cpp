@@ -513,6 +513,15 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // or rate change) and the storage is the count's own width (24 bits, or the
   // 16 bits a 16-bit file is held at in 20-bit storage), the counts are
   // stored as they are read.
+  // Experiment (MP_X_HALF_RELEASE): a release sample at half its rate, half
+  // the bytes a voice of it reads.
+  if (releaseOnly && targetRate <= 0.0) {
+    static const bool half = [] {
+      const char* e = std::getenv("MP_X_HALF_RELEASE");
+      return e != nullptr && *e != 0 && *e != '0';
+    }();
+    if (half) targetRate = fileRate * 0.5;
+  }
   const bool rateMoves = targetRate > 0.0 && std::abs(targetRate - fileRate) > 1.0;
   const bool wholeCounts =
       (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
