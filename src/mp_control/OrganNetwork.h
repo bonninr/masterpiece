@@ -93,6 +93,15 @@ struct NetworkRules {
   // off follows before the next one lands: the legacy engine sorts its staged
   // controls by ramp time for the same end (#1183).
   bool rampOrder = true;
+  // SharedHold: a momentary switch that several plain wires (engage 1,
+  // disengage 2) feed stays in while any of them fires: a wire letting go
+  // leaves it to the others. Sets on one publisher's template feed each
+  // ventil's slider from its pedal, which starts engaged, and from an
+  // "( init. )" switch the start-up bellows control engages and releases on
+  // its way up. Read wire by wire, the release took the slider out with its
+  // pedal still down: Beziers and Chalons came up with the Grand Orgue
+  // silent, Stralsund with every Ventil shut (#1535).
+  bool sharedHold = true;
 
   // The defaults, less those MP_NETWORK_RULES turns off ("-name") and plus
   // those it turns on ("+name").

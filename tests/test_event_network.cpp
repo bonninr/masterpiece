@@ -230,6 +230,53 @@ public:
 };
 EventSwitchActionsTest g_eventSwitchActions;
 
+// A ventil's slider fed by its pedal, engaged from the start, and by the
+// pulse the start-up control gives it: the pulse ending leaves the slider in
+// (#1535).
+class EventSharedHoldTest final : public mp::test::Test {
+public:
+  EventSharedHoldTest() : Test("functional.network.event-shared-hold", Category::Functional) {}
+  void run() override {
+    const auto m = load(organXml(
+        "shared hold",
+        list("Switch", sw(1, "pedal", true, true) + sw(2, "init pulse") + sw(3, "slider", false) +
+                           sw(4, "second pedal") + sw(5, "latching setting") + sw(6, "inverting src") +
+                           sw(7, "inverted slider", false)) +
+            list("SwitchLinkage", link(1, 3) + link(2, 3) + link(1, 5) + link(4, 5) + link(1, 7) + link(6, 7, 7, 4))));
+    mp::EventNetwork n;
+    loadNetwork(n, m);
+    MP_CHECK(n.engaged(3), "the pedal's default holds the slider in at load");
+    n.set(2, true);
+    n.set(2, false);
+    MP_CHECK(n.engaged(3), "the start pulse ending leaves the slider to its pedal");
+    n.set(1, false);
+    MP_CHECK(!n.engaged(3), "the pedal out takes the slider out");
+    n.set(2, true);
+    n.set(1, true);
+    n.set(1, false);
+    MP_CHECK(n.engaged(3), "the pulse holds the slider while the pedal moves");
+    n.set(2, false);
+    MP_CHECK(!n.engaged(3), "and the last wire letting go takes it out");
+
+    // A latching destination keeps the wire-by-wire reading.
+    n.set(1, true);
+    n.set(4, true);
+    MP_CHECK(n.engaged(5), "a latching setting follows its wires in");
+    n.set(4, false);
+    MP_CHECK(!n.engaged(5), "and a wire letting go takes it out, the other still firing");
+
+    // An inverting wire is no plain hold: the plain one letting go disengages.
+    n.set(1, false);
+    n.set(6, true);
+    n.set(6, false);
+    n.set(1, true);
+    MP_CHECK(n.engaged(7), "the plain wire engages the inverted slider");
+    n.set(1, false);
+    MP_CHECK(!n.engaged(7), "and takes it out on letting go");
+  }
+};
+EventSharedHoldTest g_eventSharedHold;
+
 class EventTimedLinkagesTest final : public mp::test::Test {
 public:
   EventTimedLinkagesTest() : Test("functional.network.event-timed-linkages", Category::Functional) {}
