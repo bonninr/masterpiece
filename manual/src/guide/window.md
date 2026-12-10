@@ -121,6 +121,8 @@ What the main window shows.
 | **Full screen** | Fills the screen with the window (F11). Esc or F11 leaves it. On macOS it enters the system's full-screen space, as the window's green button and Ctrl-Cmd-F do. Present where the system allows it. |
 | **Console layout** | A submenu with the console's layouts, the one in use ticked. Present when the console is shown and the organ offers more than one layout. See [Layouts](#layouts). |
 
+![The stop list of the Nancy demo, four stops drawn](../images/stop-list.png)
+
 The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
 [Highlight played keys](#highlight-played-keys). The sizes are kept in
