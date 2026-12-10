@@ -365,6 +365,17 @@ static juce::File openInPlaceAndRemember(const juce::URL& document) {
 }
 #endif
 
+juce::String movedPath(const juce::String& path,
+                       const std::vector<std::pair<juce::String, juce::String>>& moves) {
+  for (const auto& [from, to] : moves) {
+    if (from.isEmpty()) continue;
+    if (path == from) return to;
+    const juce::String folder = from.endsWithChar('/') ? from : from + "/";
+    if (path.startsWith(folder)) return (to.endsWithChar('/') ? to : to + "/") + path.substring(folder.length());
+  }
+  return path;
+}
+
 juce::File pickedFile(const juce::FileChooser& chooser) {
  #if JUCE_IOS
   const auto picked = chooser.getURLResult();

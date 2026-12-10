@@ -7229,6 +7229,9 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const bool there = f.exists() && readable(f);
     row(there ? 1 : -1, "  " + path + (there ? "" : " (cannot be read now)"));
   }
+  // How each loan went at this start: which step a document that cannot be
+  // read stopped at.
+  for (const auto& line : heldDocumentReport()) row(0, "  at start: " + line);
  #endif
   // The organ's wind system and tremulants as the program read them: what a
   // report of a set that sounds wrong with the wind model on needs, by id and
