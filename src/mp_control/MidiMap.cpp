@@ -289,6 +289,7 @@ MidiTargetKind targetKindFrom(const std::string& s) {
 
 void MidiMap::clear() {
   bySource_.clear();
+  byAnyDevice_.clear();
   alsoDrives_.clear();
   ordered_.clear();
   latchState_.clear();
@@ -298,6 +299,14 @@ void MidiMap::clear() {
 }
 
 void MidiMap::rebuildOrdered() {
+  byAnyDevice_.clear();
+  for (const auto& [src, b] : bySource_) {
+    (void)b;
+    if (src.deviceId == MidiDeviceMap::kAnyDevice) continue;
+    MidiSource loose = src;
+    loose.deviceId = MidiDeviceMap::kAnyDevice;
+    byAnyDevice_.emplace(loose, src);
+  }
   ordered_.clear();
   ordered_.reserve(bySource_.size());
   for (const auto& [src, b] : bySource_) {
@@ -530,13 +539,23 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
   // can map their whole rig loosely and then pin one keyboard exactly, without
   // the loose mapping swallowing it.
   auto it = bySource_.end();
+  // A plugin's host names no device: a mapping that names one answers it
+  // too.
+  const bool loose = hostOnly_ && source.deviceId == MidiDeviceMap::kAnyDevice;
+  const auto find = [&](const MidiSource& probe) {
+    auto found = bySource_.find(probe);
+    if (found == bySource_.end() && loose)
+      if (const auto named = byAnyDevice_.find(probe); named != byAnyDevice_.end())
+        found = bySource_.find(named->second);
+    return found;
+  };
   // The exclusive input is matched only by mappings that name it.
   const int steps = exclusiveDevice_ != 0 && source.deviceId == exclusiveDevice_ ? 2 : 4;
   for (int step = 0; step < steps && it == bySource_.end(); ++step) {
     MidiSource probe = source;
     if (step & 1) probe.channel = 0;
     if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
-    it = bySource_.find(probe);
+    it = find(probe);
   }
   // Then any note, last: a mapping for one note beats one for every note.
   if (it == bySource_.end() && source.kind == MidiSourceKind::Note)
@@ -545,7 +564,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       probe.number = kAnyNote;
       if (step & 1) probe.channel = 0;
       if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
-      it = bySource_.find(probe);
+      it = find(probe);
     }
   // A program in a bank, by its number alone, when nothing names its bank: a
   // piston learned on a program before banks were read still answers it.
@@ -555,7 +574,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       probe.number = programPart(source.number);
       if (step & 1) probe.channel = 0;
       if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
-      it = bySource_.find(probe);
+      it = find(probe);
     }
   // And a program range, last: a piston on one program beats a shoe moved by
   // all of them (#925).
@@ -565,7 +584,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       probe.number = kProgramRange;
       if (step & 1) probe.channel = 0;
       if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
-      it = bySource_.find(probe);
+      it = find(probe);
     }
   if (it == bySource_.end()) return {};
   const MidiBinding& b = it->second;
@@ -1378,7 +1397,7 @@ bool MidiMap::replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBindi
 bool MidiMap::hasChannelBinding(int deviceId, int channel) const {
   const bool exclusive = exclusiveDevice_ != 0 && deviceId == exclusiveDevice_;
   for (const auto& b : keyboardBindings_) {
-    if (b.deviceId != MidiDeviceMap::kAnyDevice && b.deviceId != deviceId)
+    if (deviceMisses(b.deviceId, deviceId))
       continue;
     if (exclusive && b.deviceId != deviceId) continue;
     // Channel 0 means any channel, which is what a fresh binding claims.
@@ -1447,7 +1466,7 @@ int MidiMap::matchKeyboards(int deviceId, int channel, int note, int velocity,
   const bool exclusive = exclusiveDevice_ != 0 && deviceId == exclusiveDevice_;
   for (size_t i = 0; i < keyboardBindings_.size(); ++i) {
     const KeyboardBinding& b = keyboardBindings_[i];
-    if (b.deviceId != MidiDeviceMap::kAnyDevice && b.deviceId != deviceId)
+    if (deviceMisses(b.deviceId, deviceId))
       continue;
     if (exclusive && b.deviceId != deviceId) continue;
     if (b.channel != 0 && b.channel != channel) continue;
