@@ -598,9 +598,9 @@ TopBar::TopBar(MasterpieceProcessor& p)
   volume_.setRange(-40.0, 24.0, 0.1);
   volume_.setTextValueSuffix(" dB");
   volume_.setSkewFactor(1.0);
-  // The desk's fader, a slim grey cap with a light line, marked every 10 dB
+  // The desk's fader, a slim grey cap with a light green line, marked every 10 dB
   // and at 0 dB. A double-click puts it back at 0 dB.
-  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, fader::kChannel);
+  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, juce::Colour(0xff9be89b));
   // A small cap with a bevel, as the mixer's faders have, and marks that
   // stand out on the dark bar.
   volume_.getProperties().set("longCap", true);
