@@ -1430,12 +1430,14 @@ void MidiMap::releaseChannel(int channel, int deviceId, Id keepKeyboardId) {
       keyboardBindings_.end());
 }
 
-int MidiMap::repairKeyboardBindings(const std::vector<Id>& playableKeyboards) {
+int MidiMap::unknownKeyboardBindings(const std::vector<Id>& organKeyboards) const {
+  return static_cast<int>(std::count_if(keyboardBindings_.begin(), keyboardBindings_.end(), [&](const KeyboardBinding& b) {
+    return std::find(organKeyboards.begin(), organKeyboards.end(), b.keyboardId) == organKeyboards.end();
+  }));
+}
+
+int MidiMap::dropRepeatedKeyboardBindings() {
   const size_t before = keyboardBindings_.size();
-  auto playable = [&playableKeyboards](Id kb) {
-    return std::find(playableKeyboards.begin(), playableKeyboards.end(), kb) !=
-           playableKeyboards.end();
-  };
 
   // The same binding twice over. Two manuals on one channel is a choice a
   // player can make -- one keyboard playing two divisions is a coupler of
@@ -1448,7 +1450,6 @@ int MidiMap::repairKeyboardBindings(const std::vector<Id>& playableKeyboards) {
   };
   std::vector<bool> drop(keyboardBindings_.size(), false);
   for (size_t i = 0; i < keyboardBindings_.size(); ++i) {
-    if (!playable(keyboardBindings_[i].keyboardId)) drop[i] = true;
     for (size_t j = i + 1; j < keyboardBindings_.size(); ++j)
       if (identical(keyboardBindings_[i], keyboardBindings_[j])) drop[j] = true;
   }

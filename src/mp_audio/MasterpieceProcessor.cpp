@@ -6286,7 +6286,7 @@ void MasterpieceProcessor::clearDefaultConsole() {
 }
 
 bool MasterpieceProcessor::loadMidiMap() {
-  midiMapRepaired_ = 0;
+  midiMapUnknownManuals_ = 0;
   playedRowsValid_ = false;
   switchMidiOwner_ = switchMidiOwners(model_);
   // The last organ's stops and shoes go: their switch and control numbers
@@ -6319,21 +6319,20 @@ bool MasterpieceProcessor::loadMidiMap() {
   // A mapping saved for other things -- pistons, stops -- but no manuals.
   if (midiMap_.keyboardBindings().empty()) applyDefaultConsole();
 
-  // A mapping that sends two manuals to one channel, or names a manual this
-  // organ does not have, is repaired here rather than obeyed. Up to 0.3.7 the
-  // settings page could write such a file, and obeying it silently left
-  // manuals unplayable. The original is kept beside the repaired one, so a
-  // player who wants to see what was there can.
-  midiMapRepaired_ = midiMap_.repairKeyboardBindings(couplers_.inputKeyboards());
-  if (midiMapRepaired_ > 0) {
-    const auto backup = f.getSiblingFile(f.getFileName() + ".before-repair");
-    if (!backup.existsAsFile()) mp::writeTextFile(backup, text);
-    saveMidiMap();
-    juce::Logger::writeToLog(
-        "midi: repaired the saved mapping: " + juce::String(midiMapRepaired_) +
-        " conflicting or stale manual assignment(s) removed; the organ's own "
-        "channels apply. The original is kept as " + backup.getFileName());
-  }
+  // The player's file is left as it is (#1640). A line repeated word for word
+  // would play each note twice, so the copy is skipped in memory; a manual
+  // this organ does not have is kept and counted, and the window says so.
+  if (const int repeated = midiMap_.dropRepeatedKeyboardBindings(); repeated > 0)
+    juce::Logger::writeToLog("midi: " + juce::String(repeated) +
+                             " repeated manual assignment(s) in the saved mapping played once");
+  std::vector<Id> organKeyboards;
+  organKeyboards.reserve(model_.keyboards.size());
+  for (const auto& [id, kb] : model_.keyboards) organKeyboards.push_back(id);
+  midiMapUnknownManuals_ = midiMap_.unknownKeyboardBindings(organKeyboards);
+  if (midiMapUnknownManuals_ > 0)
+    juce::Logger::writeToLog("midi: " + juce::String(midiMapUnknownManuals_) +
+                             " manual assignment(s) in the saved mapping name a manual this organ does "
+                             "not have; kept as they are");
   return ok;
 }
 
