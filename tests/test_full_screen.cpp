@@ -63,4 +63,45 @@ public:
 };
 static FullScreenTest g_fullScreen;
 
+// Pictures of the top bar with the level and the general (#1553), written to
+// MP_SHOTS (a folder) when it is set; a data folder of its own.
+#include "../src/mp_audio/DataFolder.h"
+struct LevelGeneralShotsProbe final : mp::test::Test {
+  LevelGeneralShotsProbe() : Test("probe.shots.level-general", Category::Functional) {}
+  void run() override {
+    const char* dir = std::getenv("MP_SHOTS");
+    if (dir == nullptr) return;
+    const juce::File out(juce::String::fromUTF8(dir));
+    out.createDirectory();
+    mp::setDataFolder(out.getChildFile("data"));
+    {
+      const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+      mp::ui::MasterpieceEditor editor(proc);
+      editor.setSize(1400, 760);
+      editor.organLoadedForTest();
+      proc.setStepperLevels(true);
+      proc.setLevelSize(8);
+      const auto save = [&](const juce::String& name) {
+        editor.tickForTest();
+        const auto r = editor.stepFrameBoundsForTest();
+        const juce::Rectangle<int> band(0, 0, editor.getWidth(), r.getBottom() + 8);
+        const juce::Image img = editor.createComponentSnapshot(band, true, 2.0f);
+        juce::FileOutputStream s(out.getChildFile(name));
+        s.setPosition(0);
+        s.truncate();
+        juce::PNGImageFormat().writeImageToStream(img, s);
+      };
+      proc.stepperGoto(12);
+      save("level-general.png");
+      proc.pressDivisional(proc.playerCombinations().divisions()[0].divisionId, 4);
+      save("level-divisional.png");
+    }
+    mp::setDataFolder({});
+  }
+};
+static LevelGeneralShotsProbe g_levelGeneralShots;
+
 #endif  // MP_TEST_HAS_AUDIO

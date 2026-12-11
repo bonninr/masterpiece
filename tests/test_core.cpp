@@ -1819,6 +1819,17 @@ public:
                "uppercase HBX must be detected");
       MP_CHECK(m.hasEncryptedSamples, "uppercase extension must set flag");
     }
+    // An encrypted definition, as a free evaluation set ships it: refused
+    // with a plain reason, not a parse error.
+    {
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      const std::string blob = std::string("\xff\xff\xff\xffHPWFr,\nG\xcc]", 13) + std::string(64, '\x5f');
+      MP_CHECK(!l.loadFromXmlString(blob, "Haverhill.Organ.Hauptwerk.hbx", o, m, d),
+               "an encrypted definition does not load");
+      MP_CHECK(!d.errors.empty() && d.errors.front().find("encrypted") != std::string::npos,
+               "the reason names the encryption: " + (d.errors.empty() ? std::string("none") : d.errors.front()));
+    }
   }
 };
 
@@ -7218,6 +7229,40 @@ public:
                "a coupler that sounds its own action noise is still a coupler");
     }
 
+    // Bacsfa: a stop of the Pedal, worked by the Great's tremulant switch,
+    // sounds only the tremulant's engaging and disengaging clicks. It is the
+    // tremulant's noise, and the Pedal's divisionals leave the tremulant alone.
+    {
+      mp::OrganModel c = m;
+      mp::Stop click;
+      click.stopId = 21;
+      click.divisionId = 1;
+      click.name = "TremulantEffect_400";
+      click.controllingSwitchId = 400;
+      for (int effect : {mp::StopRankEntry::kOnEngage, mp::StopRankEntry::kOnDisengage}) {
+        mp::StopRankEntry e;
+        e.rankId = 92;
+        e.actionType = mp::StopRankEntry::kStopSwitch;
+        e.actionEffect = effect;
+        click.ranks.push_back(e);
+      }
+      c.stops[21] = click;
+      mp::Rank r;
+      r.rankId = 92;
+      mp::Pipe pipe;
+      pipe.pipeId = 920;
+      r.pipes.push_back(pipe);
+      c.ranks[92] = r;
+      bool clickStop = false;
+      mp::Id tremDivision = 0;
+      for (const auto& e : PC::collect(c, nullptr)) {
+        clickStop = clickStop || (e.kind == K::Stop && e.id == 21);
+        if (e.kind == K::Switch && e.id == 400) tremDivision = e.divisionId;
+      }
+      MP_CHECK(!clickStop, "a stop that only clicks as its knob moves is no registration");
+      MP_CHECK(tremDivision == 2, "the tremulant stays with the Great it shakes");
+    }
+
     // #591, Ashton: a unison off gates each key's wire into its division's
     // inputs, and waits on no key action.
     {
@@ -9264,6 +9309,41 @@ public:
     map.bind(shoe);
     MP_CHECK(map.actionFor(cc(11), 0).value == 127,
              "an inverted shoe reads open when the pedal is up");
+
+    // --- a plugin's host, which names no device (#1600) -----------------
+    {
+      mp::MidiMap m;
+      mp::MidiBinding pinned;
+      pinned.source = cc(20, 1);
+      pinned.source.deviceId = m.devices().idFor("Console Stops");
+      pinned.targetKind = mp::MidiTargetKind::ContinuousControl;
+      pinned.targetId = 5;
+      m.bind(pinned);
+      auto kb = mp::MidiMap::KeyboardBinding{};
+      kb.keyboardId = 2;
+      kb.channel = 2;
+      kb.lowKey = 0;
+      kb.highKey = 127;
+      kb.deviceId = pinned.source.deviceId;
+      m.addKeyboardBinding(kb);
+      std::vector<mp::MidiMap::KeyHit> hits;
+      MP_CHECK(!m.actionFor(cc(20, 1), 64).valid() && m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 0,
+               "in the program, a message with no device leaves a console's mappings alone");
+      m.setHostOnly(true);
+      const auto hosted = m.actionFor(cc(20, 1), 64);
+      MP_CHECK(hosted.kind == mp::MidiTargetKind::ContinuousControl && hosted.targetId == 5,
+               "in a plugin, the host's message moves what the console's controller was learned for");
+      hits.clear();
+      MP_CHECK(m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 1,
+               "and the host's notes play the manual the console was assigned");
+      MP_CHECK(!m.actionFor(cc(20, 3), 64).valid(), "another channel still moves nothing");
+      mp::MidiBinding loose;
+      loose.source = cc(20, 1);
+      loose.targetKind = mp::MidiTargetKind::ContinuousControl;
+      loose.targetId = 6;
+      m.bind(loose);
+      MP_CHECK(m.actionFor(cc(20, 1), 64).targetId == 6, "a mapping with no device comes first");
+    }
 
     // --- a latching drawstop -------------------------------------------
     mp::MidiBinding stop;
@@ -14401,6 +14481,10 @@ public:
     proc.processBlock(buf, midi);
     proc.setPolyphonyLimit(512);
     MP_CHECK(proc.voicePoolSize() == 4096, "a smaller choice limits the pool it has");
+    // The largest choice: 65,536 voices, and nothing above it.
+    proc.setPolyphonyLimit(mp::MasterpieceProcessor::maxPolyphonySetting() + 4096);
+    MP_CHECK(proc.polyphonyLimit() == 65536 && proc.voicePoolSize() == 65536,
+             "the largest pool is 65,536 voices, got " + std::to_string(proc.voicePoolSize()));
     proc.setPolyphonyLimit(saved);
   }
 };
@@ -19139,15 +19223,21 @@ public:
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
     // The console's displays show the place as the main window does (#1246).
-    MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
-             "an LCD line shows the level and the general: " + proc.lcdState().combination);
+    MP_CHECK(proc.lcdState().combination == "L2 G8",
+             "an LCD line shows the level and the general, short: " + proc.lcdState().combination);
+    // One line each: the level on one, the general on the other.
+    MP_CHECK(proc.lcdState().combinationLevel == "L2" && proc.lcdState().combinationGeneral == "G8",
+             "the level and the general apart, for a line each");
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "L2              " &&
+                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
+             "an LCD panel line for the level and one for the general");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     // A divisional shows as a general does (#1553).
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
     proc.pressDivisional(pc.divisions()[0].divisionId, 4);
-    MP_CHECK(proc.lcdState().combination == "Level 3, div. 4",
+    MP_CHECK(proc.lcdState().combination == "L3 D4" && proc.lcdState().combinationGeneral == "D4",
              "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
-    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "Level 3, gen. 2",
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "L3 G2",
              "a general brings the general's text back: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
     MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");

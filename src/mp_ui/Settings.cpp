@@ -7229,6 +7229,9 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const bool there = f.exists() && readable(f);
     row(there ? 1 : -1, "  " + path + (there ? "" : " (cannot be read now)"));
   }
+  // How each loan went at this start: which step a document that cannot be
+  // read stopped at.
+  for (const auto& line : heldDocumentReport()) row(0, "  at start: " + line);
  #endif
   // The organ's wind system and tremulants as the program read them: what a
   // report of a set that sounds wrong with the wind model on needs, by id and
@@ -7599,7 +7602,8 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   // player reads this at a glance between pieces, not as a report.
   const juce::String fields[] = {TRANS("(blank)"),   TRANS("Organ"),     TRANS("Temperament"),
                                  TRANS("Pitch"),     TRANS("Transpose"), TRANS("Stops drawn"),
-                                 TRANS("Crescendo"), TRANS("Combination set"), TRANS("Combination")};
+                                 TRANS("Crescendo"), TRANS("Combination set"), TRANS("Combination"),
+                                 TRANS("Level"),     TRANS("General")};
   for (size_t i = 0; i < lines_.size(); ++i) {
     lines_[i] = std::make_unique<juce::ComboBox>();
     addAndMakeVisible(*lines_[i]);
@@ -7647,7 +7651,7 @@ void DisplayPanel::rebuild() {
   const int widths[] = {16, 20, 32, 40};
   s.width = widths[juce::jlimit(0, 3, width_.getSelectedId() - 1)];
   s.prefix = header_.getText().trim();
-  for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 9, lines_[i]->getSelectedId());
+  for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 11, lines_[i]->getSelectedId());
   proc_.setLcdSetup(s);
 }
 

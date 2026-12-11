@@ -256,7 +256,9 @@ private:
   std::vector<std::vector<int32_t>> groups_;
   std::vector<Wire> wires_;
   std::vector<uint8_t> fired_;
-  Csr wiresBySource_, wiresByCondition_;
+  Csr wiresBySource_, wiresByCondition_, wiresByDest_;
+  // Whether another plain wire into this one's destination fires.
+  bool heldByAnother(int32_t w) const;
   // What else a switch moves: control linkages it gates, division inputs it
   // plays, whether a stop, pallet or key action reads it.
   Csr linksByCondition_, inputsBySwitch_;

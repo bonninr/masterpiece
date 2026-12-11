@@ -580,6 +580,9 @@ void MasterpieceProcessor::audioWorkgroupContextChanged(const juce::AudioWorkgro
 void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
+  // A plugin hears only its host: the mappings learned on a console in the
+  // program answer the host's messages, which name no device (#1600).
+  midiMap_.setHostOnly(wrapperType != wrapperType_Undefined && wrapperType != wrapperType_Standalone);
   nativeRate_ = featureOn("native-rate", nativeRate_);
   decideNativeRate();
   pairScratch_.setSize(2, maxBlock_, false, true, false);
@@ -1792,6 +1795,10 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
   windDemand_.assign(windOrder_.size(), 0.0f);
   voices_.gatherWindDemand(windDemand_.data(), static_cast<int>(windDemand_.size()),
                            static_cast<double>(numFrames) / sampleRate_);
+  // The player's pipe flow: every pipe draws its share of the definition's
+  // air, the pipes' ratios to each other unchanged (D#1616).
+  if (const float flow = pipeFlow_.load(std::memory_order_relaxed); flow != 1.0f)
+    for (float& d : windDemand_) d *= flow;
 
   wind_.clearDemand();
   wind_.addDemandDirect(windOrder_, windDemand_);
@@ -4167,6 +4174,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
+    if (pipeFlow() != 1.0f) text << "pipeflow " << juce::String(pipeFlow(), 2) << "\n";
     if (windRealism() != 1) text << "windrealism " << windRealism() << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
@@ -4224,6 +4232,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
+  pipeFlow_.store(1.0f, std::memory_order_relaxed);
   applyWindRealism(1);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
@@ -4380,6 +4389,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedrift") {
       pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "pipeflow") {
+      pipeFlow_.store(juce::jlimit(0.0f, kMaxPipeFlow, val.getFloatValue()), std::memory_order_relaxed);
       continue;
     }
     if (key == "windsway") {
@@ -8446,6 +8459,11 @@ void MasterpieceProcessor::setPipeDriftCents(float cents) {
   markSettingsDirty();
 }
 
+void MasterpieceProcessor::setPipeFlow(float share) {
+  pipeFlow_.store(juce::jlimit(0.0f, kMaxPipeFlow, share), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
 void MasterpieceProcessor::setWindSwayCents(float cents) {
   windSwayCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, cents), std::memory_order_relaxed);
   markSettingsDirty();
@@ -9234,6 +9252,9 @@ LcdState MasterpieceProcessor::lcdState() const {
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
   s.combination = combinationText();
+  const auto [level, general] = combinationParts();
+  s.combinationLevel = level;
+  s.combinationGeneral = general;
   return s;
 }
 
@@ -9251,8 +9272,10 @@ void MasterpieceProcessor::applyLcdSetup() {
   p.lineWidth = lcdSetup_.width;
   const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
                              LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
-                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination};
-  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 9, item) - 1], ""});
+                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination,
+                             LcdField::Level,       LcdField::General};
+  for (int item : lcdSetup_.lines)
+    p.lines.push_back({byItem[juce::jlimit(1, static_cast<int>(std::size(byItem)), item) - 1], ""});
   lcd_.addPanel(std::move(p));
 }
 
@@ -14419,6 +14442,12 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
     std::string text;
     if (s.targetKind == MidiTargetKind::ConsoleDisplay || frameDisplay) {
       text = consoleText(frameDisplay ? kTextFrame : static_cast<int>(s.targetId));
+      // A two-line display (32 characters, 16 to a line) shows the level on
+      // one line and the general on the other.
+      const bool showsPlace = frameDisplay || static_cast<int>(s.targetId) == kTextFrame;
+      if (showsPlace && s.display == MidiDisplay::Lcd && !s.placed())
+        if (const auto [level, general] = combinationParts(); !level.empty())
+          text = (level + std::string(16, ' ')).substr(0, 16) + general;
       now = static_cast<int>(std::hash<std::string>{}(text) & 0x3fffffffu);
     } else if (s.display != MidiDisplay::None && !s.showsValue()) {
       now = 0;
@@ -14493,18 +14522,22 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
   return juce::jlimit(0, 127, juce::roundToInt(127.0f * (1.0f + db / 40.0f)));
 }
 
+std::pair<std::string, std::string> MasterpieceProcessor::combinationParts() const {
+  if (!simpleMode() && !stepperLevels()) return {};
+  // A divisional pressed last shows as a general does: its level and number.
+  if (player_.lastDivisional() > 0)
+    return {"L" + std::to_string(player_.memoryLevel()), "D" + std::to_string(player_.lastDivisional())};
+  const int frame = player_.frame();
+  if (frame < 1) return {};
+  const int perLevel = std::max(1, levelStep());
+  return {"L" + std::to_string((frame - 1) / perLevel + 1), "G" + std::to_string((frame - 1) % perLevel + 1)};
+}
+
 std::string MasterpieceProcessor::combinationText() const {
   const int frame = player_.frame();
-  // A divisional pressed last shows as a general does: its level and number.
-  if ((simpleMode() || stepperLevels()) && player_.lastDivisional() > 0)
-    return "Level " + std::to_string(player_.memoryLevel()) + ", div. " +
-           std::to_string(player_.lastDivisional());
+  // Short, to read from the bench: "L3 G2", "L3 D4".
+  if (const auto [level, general] = combinationParts(); !level.empty()) return level + " " + general;
   if (frame < 1) return "-";
-  if (simpleMode() || stepperLevels()) {
-    const int perLevel = std::max(1, levelStep());
-    return "Level " + std::to_string((frame - 1) / perLevel + 1) + ", gen. " +
-           std::to_string((frame - 1) % perLevel + 1);
-  }
   char b[16];
   std::snprintf(b, sizeof b, "Frame %03d", PlayerCombinations::shownNumber(frame));
   return b;

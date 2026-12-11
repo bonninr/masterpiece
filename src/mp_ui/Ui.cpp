@@ -580,7 +580,7 @@ void LevelMeter::paint(juce::Graphics& g) {
                                             : juce::Colour(0xff5fd07a);
       // Unlit lamps stay visible but dark, so the meter reads as a scale
       // rather than appearing and disappearing.
-      g.setColour(on ? col : col.withAlpha(0.16f));
+      g.setColour(on ? col : col.withAlpha(0.33f));
       g.fillRect(juce::Rectangle<float>(r.getX() + s * segW, float(y) + 1.0f,
                                         segW - 1.5f, float(rowH) - 2.0f));
     }
@@ -598,9 +598,13 @@ TopBar::TopBar(MasterpieceProcessor& p)
   volume_.setRange(-40.0, 24.0, 0.1);
   volume_.setTextValueSuffix(" dB");
   volume_.setSkewFactor(1.0);
-  // The desk's fader, red as a master is, marked every 10 dB and at 0 dB;
-  // a double-click puts it back at 0 dB.
-  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, fader::kMaster);
+  // The desk's fader, a slim grey cap with a light green line, marked every 10 dB
+  // and at 0 dB. A double-click puts it back at 0 dB.
+  styleFader(volume_, {-30.0, -20.0, -10.0, 0.0, 10.0, 20.0}, 0.0, juce::Colour(0xff9be89b));
+  // A small cap with a bevel, as the mixer's faders have, and marks that
+  // stand out on the dark bar.
+  volume_.getProperties().set("longCap", true);
+  volume_.getProperties().set("brightTicks", true);
   volume_.setDoubleClickReturnValue(true, 0.0);
   if (auto* gain = proc_.apvts().getRawParameterValue("masterGain"))
     volume_.setValue(juce::Decibels::gainToDecibels(gain->load(), -40.0f),
@@ -1127,6 +1131,16 @@ void TopBar::setStatus(const juce::String& text) {
   status_.setText(text, juce::dontSendNotification);
   // Cut short on a narrow window; whole on hover (#90).
   status_.setTooltip(text);
+}
+
+void TopBar::paint(juce::Graphics& g) {
+  if (!meter_.isVisible()) return;
+  const float x = static_cast<float>(volume_.getRight() + meter_.getX()) / 2.0f;
+  const auto h = static_cast<float>(getHeight());
+  g.setColour(juce::Colour(0xff0a0b0d));
+  g.fillRect(x - 1.0f, h * 0.25f, 1.0f, h * 0.5f);
+  g.setColour(juce::Colour(0xff4a4e56));
+  g.fillRect(x, h * 0.25f, 1.0f, h * 0.5f);
 }
 
 void TopBar::resized() {
@@ -4007,16 +4021,25 @@ void MasterpieceEditor::timerCallback() {
   const bool capturing = proc_.captureMode();
   // As levels of generals (#1246): the level and the general of it.
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
-  const int perLevel = proc_.levelStep();
-  if (levels && seq.lastDivisional() > 0)
-    stepFrame_.setText(TRANS("Level %1, divisional %2")
-                           .replace("%1", juce::String(seq.memoryLevel()))
-                           .replace("%2", juce::String(seq.lastDivisional())),
-                       juce::dontSendNotification);
-  else if (levels && seq.frame() >= 1)
-    stepFrame_.setText(TRANS("Level %1, general %2")
-                           .replace("%1", juce::String((seq.frame() - 1) / perLevel + 1))
-                           .replace("%2", juce::String((seq.frame() - 1) % perLevel + 1)),
+  // The level and the general as two large numbers in their own colours,
+  // to read from the bench; the label's text says it in words.
+  const auto [levelPart, placePart] = proc_.combinationParts();
+  const bool place = levels && !levelPart.empty();
+  const bool divisional = place && placePart.front() == 'D';
+  const juce::String levelNumber = place ? juce::String(levelPart.substr(1)) : juce::String();
+  const juce::String placeNumber = place ? juce::String(placePart.substr(1)) : juce::String();
+  if (stepFrame_.large != place || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber ||
+      stepFrame_.divisional != divisional) {
+    stepFrame_.large = place;
+    stepFrame_.levelNumber = levelNumber;
+    stepFrame_.placeNumber = placeNumber;
+    stepFrame_.divisional = divisional;
+    stepFrame_.repaint();
+  }
+  if (place)
+    stepFrame_.setText((divisional ? TRANS("Level %1, divisional %2") : TRANS("Level %1, general %2"))
+                           .replace("%1", levelNumber)
+                           .replace("%2", placeNumber),
                        juce::dontSendNotification);
   else
     // No frame chosen yet: a dash, never frame 0's shown number (-01).
@@ -4043,10 +4066,8 @@ void MasterpieceEditor::timerCallback() {
     if (big) {
       const juce::String whole = stepFrame_.getText();
       if (stepFrame_.getTooltip() != whole) stepFrame_.setTooltip(whole);
-      stepFrame_.setText(levels && seq.frame() >= 1
-                             ? juce::String((seq.frame() - 1) / perLevel + 1) + "." +
-                                   juce::String((seq.frame() - 1) % perLevel + 1)
-                             : seq.frame() == 0
+      if (!place)
+        stepFrame_.setText(seq.frame() == 0
                                    ? juce::String("-")
                                    : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame())),
                          juce::dontSendNotification);

@@ -51,6 +51,7 @@ EventNetwork::EventNetwork() {
   inputsBySwitch_.build(0, {});
   inputSwitchesByNote_.build(0, {});
   wiresBySource_.build(0, {});
+  wiresByDest_.build(0, {});
   wiresByCondition_.build(0, {});
   linksBySource_.build(0, {});
   doublesByControl_.build(0, {});
@@ -198,7 +199,7 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
 
   // Wires.
   wires_.clear();
-  std::vector<std::pair<int32_t, int32_t>> bySrc, byCond;
+  std::vector<std::pair<int32_t, int32_t>> bySrc, byCond, byDst;
   for (const SwitchLinkage& l : model.switchLinkages) {
     Wire w;
     w.src = switchSlot(l.sourceSwitchId);
@@ -212,12 +213,14 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
     if (const auto d = model.switches.find(l.destSwitchId); d != model.switches.end()) w.dstLatching = d->second.latching;
     const auto wi = static_cast<int32_t>(wires_.size());
     bySrc.emplace_back(w.src, wi);
+    byDst.emplace_back(w.dst, wi);
     // ReevaluateIfCondSwitchChangesState: with N the condition is read only
     // when the source moves, so the condition switch does not re-judge it.
     if (w.cond >= 0 && l.reevaluateOnCondition) byCond.emplace_back(w.cond, wi);
     wires_.push_back(w);
   }
   wiresBySource_.build(n, bySrc);
+  wiresByDest_.build(n, byDst);
   wiresByCondition_.build(n, byCond);
   fired_.assign(wires_.size(), 0);
   linksByCondition_.build(n, {});
@@ -449,6 +452,15 @@ bool EventNetwork::fires(int32_t w) const {
   return c == x.condWhen;
 }
 
+bool EventNetwork::heldByAnother(int32_t w) const {
+  const int32_t dst = wires_[static_cast<size_t>(w)].dst;
+  for (const int32_t* o = wiresByDest_.begin(dst); o != wiresByDest_.end(dst); ++o) {
+    const Wire& y = wires_[static_cast<size_t>(*o)];
+    if (*o != w && y.engage == 1 && y.disengage == 2 && fired_[static_cast<size_t>(*o)] != 0) return true;
+  }
+  return false;
+}
+
 void EventNetwork::judgeWire(int32_t w) {
   const bool now = fires(w);
   if (now == (fired_[static_cast<size_t>(w)] != 0)) return;
@@ -462,6 +474,9 @@ void EventNetwork::judgeWire(int32_t w) {
   // NetworkRules::code7Momentary: a wire stopping with a 7 releases a
   // momentary destination and leaves a latching one where it is.
   if (!now && code == 7 && rules_.code7Momentary && x.dstLatching) return;
+  // NetworkRules::sharedHold: a plain wire letting go leaves a momentary
+  // destination that another plain wire still holds in.
+  if (!now && x.engage == 1 && code == 2 && rules_.sharedHold && !x.dstLatching && heldByAnother(w)) return;
   if (engages(code)) push(now_, Ev::SetSwitch, x.dst, 1);
   else if (disengages(code)) push(now_, Ev::SetSwitch, x.dst, 0);
 }

@@ -132,7 +132,11 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
 size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
   size_t done = 0;
   const size_t head = wantHead_.load(std::memory_order_acquire);
-  while (wantTail_ != head) {
+  for (;;) {
+    // One block at a time under the lock: dropWants() gets in between two,
+    // and a sample freed after it is read by nothing here.
+    const std::lock_guard<std::mutex> hold(aheadLock_);
+    if (wantTail_ == head) break;
     const Want w = wants_[wantTail_ & (kWants - 1)];
     ++wantTail_;
     if (w.stream == nullptr || w.stream->serial != w.serial) continue;
@@ -140,6 +144,11 @@ size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
     ++done;
   }
   return done;
+}
+
+void DecodedBlockCache::dropWants() {
+  const std::lock_guard<std::mutex> hold(aheadLock_);
+  wantTail_ = wantHead_.load(std::memory_order_acquire);
 }
 
 CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {

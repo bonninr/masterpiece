@@ -31,6 +31,7 @@ NetworkRules NetworkRules::fromEnvironment() {
   r.namedStartPair = s.find("+namedStartPair") != std::string::npos;
   r.rampOrder = !off("rampOrder");
   r.timedStart = !off("timedStart");
+  r.sharedHold = !off("sharedHold");
   return r;
 }
 

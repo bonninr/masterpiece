@@ -120,6 +120,10 @@ public:
     // A load on another thread reads and writes this object to the end: it
     // stops before anything here goes.
     stopLoad(15000);
+    // The engine's threads stop before the samples go: the samples are
+    // destroyed first, and the streamer thread decoded coded blocks ahead
+    // from them to the end.
+    voices_.quiesce();
     serviceArchive(true);  // quitting saves the archive's take in progress
     alive_->store(false);
     writeBlockLog();
@@ -750,6 +754,13 @@ public:
   float windSwayCents() const { return windSwayCents_.load(std::memory_order_relaxed); }
   void setPipeDriftCents(float cents);
   float pipeDriftCents() const { return pipeDriftCents_.load(std::memory_order_relaxed); }
+  // The air every pipe draws, as a share of what the organ's definition
+  // gives: 1 is the definition, 0 to 5. A set loaded with fewer perspectives
+  // than it was recorded with draws less air; its producer's figure here
+  // brings the wind's movement back (D#1616).
+  static constexpr float kMaxPipeFlow = 5.0f;
+  void setPipeFlow(float share);
+  float pipeFlow() const { return pipeFlow_.load(std::memory_order_relaxed); }
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
@@ -1766,7 +1777,10 @@ public:
   // What this computer is given when the player has chosen nothing: 725
   // voices a processor thread, at least 1,536; 1,536 when releases stream.
   int defaultPolyphony() const;
-  static int maxPolyphonySetting() { return 16384; }
+  // The largest pool. At 16,384 the performance check stopped at the pool's
+  // size on six- and eight-core processors: an 8-core desktop held that many
+  // voices at three quarters of its block time.
+  static int maxPolyphonySetting() { return 65536; }
   int voicePool() const { return polyphony_ > 0 ? polyphony_ : defaultPolyphony(); }
   // What a pool of this many voices holds in memory with the streaming
   // choice as it stands; part of the memory limit, with the samples. Rings
@@ -2361,6 +2375,11 @@ public:
   // What the panels are showing. Shared with the settings preview rather than
   // reassembled there: a preview that computes its own idea of the state will
   // eventually disagree with the hardware, and then it is worse than none.
+  // The stepper's place, short: "L3 G2", "L3 D4", "Frame 012".
+  std::string combinationText() const;
+  // The level and the general ("L3", "G2"; a divisional "D4") while the
+  // stepper works in levels; both empty otherwise.
+  std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
 
   // --- the mixer -------------------------------------------------------
@@ -3447,6 +3466,7 @@ private:
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
+  std::atomic<float> pipeFlow_{1.0f};
   std::atomic<int> windRealism_{1};
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
@@ -4366,7 +4386,6 @@ private:
   int masterVolumeForMidi() const;
   // The stepper's place for a display: "Level 3, gen. 2" in levels of
   // generals, "Frame 012" in the sequencer, "-" before any.
-  std::string combinationText() const;
   // A console display's text (#1012): the organ, the temperament, the
   // pitch, the transposer, the sequencer's frame (in levels, the level and
   // the general), the metronome.

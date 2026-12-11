@@ -269,6 +269,8 @@ public:
   using Callback = std::function<void()>;
   explicit TopBar(MasterpieceProcessor& p);
   void resized() override;
+  // A small engraved line between the fader and the meter.
+  void paint(juce::Graphics& g) override;
   void setStatus(const juce::String& text);
   // The status line lives along the bottom of the window, where it has the
   // whole width; the editor places it there.
@@ -475,6 +477,9 @@ public:
   // current one sends no change, as with the mouse); a View menu item; and
   // what is drawn, read from the components: "console 0", "stop list",
   // "panel 0", "score".
+  // One refresh of the readouts, as the timer does; where the frame readout is.
+  void tickForTest() { timerCallback(); }
+  juce::Rectangle<int> stepFrameBoundsForTest() const { return stepFrame_.getBoundsInParent(); }
   void organLoadedForTest() {
     MasterpieceProcessor::LoadResult loaded;
     loaded.ok = true;
@@ -748,11 +753,11 @@ private:
   // changed mid-chord, a MIDI note-off lost on the cable) leave the player
   // with no key to lift.
   IconButton panicButton_{Icon::Panic, TRANS("Panic"), TRANS("Panic: silence every note still sounding"),
-                          juce::Colour(0xffe8a09a)};
+                          juce::Colour(0xfff2c94c)};
   // Records the stops as they are now as the organ's starting state.
   IconButton saveStateButton_{Icon::Save, TRANS("Save state"),
                               TRANS("Save the stops as they are now: the organ starts with them"),
-                              juce::Colour(0xffa8d8a0)};
+                              juce::Colour(0xffb8bcc4)};
   // The registration sequencer. Two thumb pistons and a frame number, which is
   // all an organist wants from it: the point of a sequencer is that you press
   // one button without looking. Also mappable to a real console's pistons —
