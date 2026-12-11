@@ -200,6 +200,7 @@ bool ApiServer::apply(const ServerSettings& s, juce::String& error) {
   // Each open event stream holds a thread of the pool; the pool is sized so
   // that even kMaxEventStreams of them leave threads free for other requests.
   server_->new_task_queue = [] { return new httplib::ThreadPool(kThreadPoolSize); };
+  server_->set_keep_alive_timeout(kIdleSeconds);
   routes();
   const char* host = s.loopbackOnly ? "127.0.0.1" : "0.0.0.0";
   if (s.port == 0) {

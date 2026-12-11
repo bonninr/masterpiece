@@ -1254,6 +1254,19 @@ void CombinationsWindow::moved() {
 
 void CombinationsWindow::closeButtonPressed() { showOrHide(false); }
 
+#if JUCE_LINUX
+// A minimised window kept taking the touches on the screen area it had left,
+// on a Raspberry Pi touchscreen (#1639). Off the desktop it takes none, so a
+// minimise puts it away as the close button does; Organ > Combinations
+// brings it back. After the peer's own callback, which this would delete.
+void CombinationsWindow::minimisationStateChanged(bool isNowMinimised) {
+  if (!isNowMinimised) return;
+  juce::MessageManager::callAsync([safe = juce::Component::SafePointer<CombinationsWindow>(this)] {
+    if (safe != nullptr) safe->showOrHide(false);
+  });
+}
+#endif
+
 void CombinationsWindow::showOrHide(bool show) {
   open_ = show;
   if (show) refreshToggles();

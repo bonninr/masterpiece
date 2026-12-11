@@ -1,5 +1,6 @@
 #include "JOrganSkin.h"
 
+#include "mp_core/JpegCheck.h"
 #include "mp_core/Utf8Path.h"
 
 #include <algorithm>
@@ -222,7 +223,12 @@ struct Skin {
     if (base == images.end()) {
       juce::Image img;
       juce::MemoryBlock data;
-      if (files.read(file, data)) img = juce::ImageFileFormat::loadFrom(data.getData(), data.getSize());
+      if (files.read(file, data)) {
+        const auto* p = static_cast<const uint8_t*>(data.getData());
+        const bool jpeg = data.getSize() >= 2 && p[0] == 0xff && p[1] == 0xd8;
+        if (!jpeg || mp::jpegLooksSafe(p, data.getSize()))
+          img = juce::ImageFileFormat::loadFrom(data.getData(), data.getSize());
+      }
       if (img.isValid()) img = juce::SoftwareImageType().convert(img).convertedToFormat(juce::Image::ARGB);
       else missing.push_back(file);
       base = images.emplace(file, img).first;

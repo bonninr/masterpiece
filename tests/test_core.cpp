@@ -11,6 +11,7 @@
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
+#include "../src/mp_core/ContainerPath.h"
 #include "../src/mp_core/PathCase.h"
 #include "../src/mp_core/Utf8Path.h"
 #include "../src/mp_core/KeyboardLayout.h"
@@ -55,6 +56,7 @@
 #include <algorithm>
 #include <cmath>
 #include <chrono>
+#include <limits>
 #include <clocale>
 #include <ctime>
 #include <thread>
@@ -573,6 +575,7 @@ public:
 };
 
 #ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_core/JpegCheck.h"
 #include "../src/mp_ui/BmpImage.h"
 #include "../src/mp_ui/UpdateCheck.h"
 #include "../src/mp_ui/Console.h"
@@ -612,6 +615,57 @@ public:
              "a file not named by rate is used as it is");
   }
 };
+
+// A room file with NaN or infinity among its samples, or one over a minute
+// long, is refused: the first would silence the organ, the second took over
+// a gigabyte. A good room after them still loads.
+class RoomRefusedTest final : public mp::test::Test {
+public:
+  RoomRefusedTest() : Test("functional.dsp.room-refused", Category::Functional) {}
+  void run() override {
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-room-refused");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    struct Cleanup { juce::File d; ~Cleanup() { d.deleteRecursively(); } } cleanup{dir};
+    const auto write = [](const juce::File& f, const juce::AudioBuffer<float>& b, double rate) {
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(
+          f.createOutputStream().release(), rate, static_cast<unsigned>(b.getNumChannels()), 32, {}, 0));
+      w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+    };
+    juce::AudioBuffer<float> ir(2, 4800);
+    ir.clear();
+    ir.setSample(0, 0, 1.0f);
+    ir.setSample(1, 0, 1.0f);
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+      auto b = ir;
+      b.setSample(1, 100, bad);
+      const auto f = dir.getChildFile(std::isnan(bad) ? "nan.wav" : "inf.wav");
+      write(f, b, 48000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), (f.getFileName() + " is refused").toStdString());
+    }
+    // 61 s at 96 kHz is refused.
+    {
+      juce::AudioBuffer<float> longer(1, 61 * 96000 + 1);
+      longer.clear();
+      longer.setSample(0, 0, 1.0f);
+      const auto f = dir.getChildFile("long.wav");
+      write(f, longer, 96000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), "a room over a minute long is refused");
+    }
+    const auto good = dir.getChildFile("good.wav");
+    write(good, ir, 48000.0);
+    mp::Convolver room;
+    room.prepare({48000.0, 512u, 2});
+    MP_CHECK(room.loadImpulseResponse(good), "a good room loads");
+  }
+};
+static RoomRefusedTest g_roomRefused;
 
 // A room loaded as an impulse response is heard (#494). Its level comes from
 // its power octave by octave, whatever the file's own scale or how dark the
@@ -748,6 +802,43 @@ private:
 // Console artwork in BMP. JUCE reads PNG, JPEG and GIF; the older Hauptwerk
 // sets paint their consoles in BMP, and those came out black (issue #24).
 // The depths and layouts checked here are the ones such a set uses.
+// Organ artwork in JPEG passes a header check before the JPEG decoder sees
+// it: the decoder carries on after a fatal error, and a garbled header
+// divided by zero and ended the program. A good JPEG still decodes.
+class JpegCheckTest final : public mp::test::Test {
+public:
+  JpegCheckTest() : Test("functional.ui.jpeg-check", Category::Functional) {}
+  void run() override {
+    juce::Image img(juce::Image::RGB, 48, 32, true);
+    img.clear(img.getBounds(), juce::Colours::orange);
+    juce::MemoryOutputStream out;
+    MP_CHECK(juce::JPEGImageFormat().writeImageToStream(img, out), "JUCE writes a JPEG");
+    const auto* good = static_cast<const uint8_t*>(out.getData());
+    const size_t size = out.getDataSize();
+    MP_CHECK(mp::jpegLooksSafe(good, size), "a JPEG JUCE wrote passes the check");
+    const juce::Image back = mp::decodeImage(good, size);
+    MP_CHECK(back.isValid() && back.getWidth() == 48 && back.getHeight() == 32, "a good JPEG decodes at 48 x 32");
+
+    std::vector<uint8_t> bytes(good, good + size);
+    // The frame header's first component: sampling factors of zero.
+    for (size_t i = 2; i + 12 < bytes.size(); ++i)
+      if (bytes[i] == 0xff && bytes[i + 1] == 0xc0) { bytes[i + 11] = 0x00; break; }
+    MP_CHECK(!mp::jpegLooksSafe(bytes.data(), bytes.size()), "sampling factors of zero fail the check");
+    MP_CHECK(!mp::decodeImage(bytes.data(), bytes.size()).isValid(), "a JPEG that fails the check gives an invalid image");
+
+    // Random bytes behind a JPEG start, as a damaged download leaves them.
+    std::vector<uint8_t> junk = {0xff, 0xd8, 0xff, 0xe0};
+    uint32_t x = 12345;
+    for (int i = 0; i < 20000; ++i) {
+      x = x * 1664525u + 1013904223u;
+      junk.push_back(static_cast<uint8_t>(x >> 24));
+    }
+    MP_CHECK(!mp::decodeImage(junk.data(), junk.size()).isValid(), "random bytes after a JPEG start give an invalid image");
+    MP_CHECK(!mp::jpegLooksSafe(good, 3), "a JPEG cut after three bytes fails the check");
+  }
+};
+static JpegCheckTest g_jpegCheck;
+
 class BmpImageTest final : public mp::test::Test {
 public:
   BmpImageTest() : Test("functional.ui.bmp-artwork", Category::Functional) {}
@@ -780,6 +871,21 @@ public:
     { std::ofstream f(junk, std::ios::binary); f << "not a bitmap at all"; }
     MP_CHECK(!mp::loadBmpImage(juce::File(junk.string())).isValid(),
              "a file that is not a BMP gives an invalid image");
+
+    // A top-down BMP whose height is -2^31: refused, with no exception.
+    {
+      std::ifstream in(dir / "btd.bmp", std::ios::binary);
+      std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      MP_CHECK(bytes.size() > 26, "the top-down BMP exists");
+      if (bytes.size() > 26) {
+        bytes[22] = 0; bytes[23] = 0; bytes[24] = 0; bytes[25] = (char)0x80;
+        const auto tall = dir / "tall.bmp";
+        { std::ofstream f(tall, std::ios::binary); f.write(bytes.data(), (std::streamsize)bytes.size()); }
+        bool threw = false, valid = false;
+        try { valid = mp::loadBmpImage(juce::File(tall.string())).isValid(); } catch (...) { threw = true; }
+        MP_CHECK(!threw && !valid, "a BMP of height -2^31 gives an invalid image");
+      }
+    }
   }
 
 private:
@@ -5765,12 +5871,27 @@ public:
         for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
         MP_CHECK(zero, "and they read zero");
       }
-      // A desktop keeps a tenth of its memory free, and the default limit is
-      // 95% of it.
+      // A desktop keeps what its system needs free, the same on 16 GB as on
+      // 128 GB, a tenth of a small device's memory at most (#1628); the
+      // default limit is 95% of the memory.
+      {
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::kSystemReserveBytes == 300 * (int64_t{1} << 20), "300 MB kept");
+        MP_CHECK(mp::desktopReserveBytes(16 * gb) == mp::kSystemReserveBytes, "the reserve kept on 16 GB");
+        MP_CHECK(mp::desktopReserveBytes(128 * gb) == mp::kSystemReserveBytes, "and the same on 128 GB");
+        MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on a 1 GB tablet");
+      }
       if (mp::processMemoryCeilingBytes() <= 0) {
         const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
-        MP_CHECK(mp::memoryReserveBytes() == total / mp::kSystemReserveShare,
-                 "a reserve of a tenth of the memory");
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "the reserve of this computer");
+        mp::setMemoryReserveMB(500);
+        MP_CHECK(mp::memoryReserveBytes() == int64_t{500} * 1024 * 1024, "the player's choice of 500 MB kept");
+        mp::setMemoryReserveMB(0);
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "and the default again");
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::clampReserveMB(300, 16 * gb) == 300, "300 MB typed is kept");
+        MP_CHECK(mp::clampReserveMB(0, 16 * gb) == 50 && mp::clampReserveMB(10, 16 * gb) == 50, "50 MB at least");
+        MP_CHECK(mp::clampReserveMB(9999999, 16 * gb) == 8192, "half of 16 GB at most");
         MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
                      juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
                  "the default limit is 95% of the memory");
@@ -16087,6 +16208,32 @@ public:
   }
 };
 static DrawnKeyboardInputTest g_drawnKeyboardInput;
+// A damaged definition with counts of two billion: the conversion ends at
+// once and reads at most 999 of each item, the most GrandOrgue numbers.
+class GrandOrgueHostileCountsTest final : public mp::test::Test {
+public:
+  GrandOrgueHostileCountsTest() : Test("functional.grandorgue.hostile-counts", Category::Functional) {}
+  void run() override {
+    const std::string big = "2147483647";
+    const std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\n"
+        "NumberOfWindchestGroups=1\nNumberOfRanks=1\nNumberOfGenerals=" + big + "\nNumberOfSwitches=" + big + "\n"
+        "[WindchestGroup001]\nName=Main\nNumberOfEnclosures=" + big + "\nNumberOfTremulants=" + big + "\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=" + big + "\n"
+        "WindchestGroup=1\nPipe001=P8.wav\nPipe001AttackCount=" + big + "\nPipe001ReleaseCount=" + big + "\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=" + big + "\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=" + big + "\nNumberOfStops=1\nStop001=1\nNumberOfCouplers=" + big + "\n"
+        "DisplayKeys=" + big + "\nDisplayKey001Note=-7\n"
+        "[Stop001]\nName=Principal 8\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=" + big + "\n";
+    const auto start = std::chrono::steady_clock::now();
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    MP_CHECK(s < 30.0, "the conversion took " + std::to_string(s) + " s");
+    (void) rep;
+  }
+};
+static GrandOrgueHostileCountsTest g_grandOrgueHostileCounts;
 // #314: the GrandOrgue demo names all six of its generals "1", and the
 // panels listed six pistons called 1. A name shared by several generals is
 // replaced by the general's number; a name of its own is kept.
@@ -17203,6 +17350,33 @@ public:
   }
 };
 static PathCaseTest g_pathCase;
+
+// A reinstall on an iPhone or iPad gives the app a new folder; organs saved
+// in the old one are found in the new one (#1638).
+class AppFolderMoveTest final : public mp::test::Test {
+public:
+  AppFolderMoveTest() : Test("functional.files.app-folder-move", Category::Functional) {}
+  void run() override {
+    const std::string sim = "/Users/a/Library/Developer/CoreSimulator/Devices/D1/data";
+    const std::string oldHome = sim + "/Containers/Data/Application/930FB6F6-OLD";
+    const std::string home = sim + "/Containers/Data/Application/12AB34CD-NEW";
+    const std::string organ = "/Library/Masterpiece/Packaged/Burea/Burea.organ";
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(home + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("/private/var/mobile/Containers/Data/Application/A1/x.organ",
+                                       "/private/var/mobile/Containers/Data/Application/B2") ==
+              std::string("/private/var/mobile/Containers/Data/Application/B2/x.organ")),
+             "the path on a device in the current app folder");
+    // A document the Files app lends sits in a shared folder: kept.
+    const std::string lent = sim + "/Containers/Shared/AppGroup/B28E/File Provider Storage/x.rar";
+    MP_CHECK((mp::inCurrentAppFolder(lent, home) == lent), "a lent document stays where it is");
+    // A computer's paths and names stay as they are.
+    MP_CHECK((mp::inCurrentAppFolder("C:/Organs/x.organ", "C:/Users/a") == std::string("C:/Organs/x.organ")), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, "/home/a") == oldHome + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("Werckmeister III", home) == std::string("Werckmeister III")), "the path in the current app folder");
+  }
+};
+static AppFolderMoveTest g_appFolderMove;
 
 // An archive that cannot be read says why, before any of it is decompressed
 // (#53, and a multi-volume set reported as "does not open"): a password, a

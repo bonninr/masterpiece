@@ -13,7 +13,7 @@ Each audio block passes through these stages, in this order.
 | Voices | Every sounding pipe is rendered on the output its rank is routed to (see [Output routing](#output-routing-and-the-mixer)) and, where its rank is enclosed, filtered by its swell shades | Shades and tremulants are bypassed; the voices play |
 | Sends into the output | What other outputs play into this one, through its fader | No |
 | Output room | The room of an output past the first, on the **Reverb** tab under **Other output pairs** | Yes |
-| Output EQ and crossover | The output's own EQ, then its high-pass, low-pass, delay and polarity; then its meter | No |
+| Output EQ, room correction and crossover | The output's own EQ, then the room correction of its pair, then its high-pass, low-pass, delay and polarity; then its meter | No |
 | Organ EQ | The ten-band equaliser of **Organ settings > Organ EQ** | Yes |
 | Reverb | The organ's impulse-response room, on the first output | Yes |
 | Organ trim and master level | The organ's own output trim and the master fader, applied as one multiplication | No |
@@ -57,11 +57,11 @@ The **Audio device type** box lists the driver types the system offers. It appea
 | **Test** | Plays a test tone on the output | At once |
 | **Control Panel**, **Reset Device** | Shown for drivers that have their own control panel (ASIO) | |
 
-The selector offers one to 64 output channels and no input channels. On Linux the **Output** list shows only the ALSA devices that open: each is tried once, the device in use and the `default` and `pulse` entries always stay, and the full list returns when every test fails. A device plugged in or out refreshes the list. The advanced options are visible. The MIDI inputs and the MIDI outputs are on the **MIDI** tab; see [MIDI and consoles](midi.md). A change to device, rate or buffer size stops the device and starts it again; sounding notes stop while the engine rebuilds its voice pool.
+The selector offers one to 1,024 output channels and no input channels. On Linux the **Output** list shows only the ALSA devices that open: each is tried once, the device in use and the `default` and `pulse` entries always stay, and the full list returns when every test fails. A device plugged in or out refreshes the list. The advanced options are visible. The MIDI inputs and the MIDI outputs are on the **MIDI** tab; see [MIDI and consoles](midi.md). A change to device, rate or buffer size stops the device and starts it again; sounding notes stop while the engine rebuilds its voice pool.
 
 ### Latency
 
-The line under the selector reads: **Note delay: X ms (buffer Y ms, output Z ms)**. X is the sum of the buffer length and the output latency the driver reports. The line updates whenever the device changes. The convolution of the room is partitioned with a head at the audio block size, so it adds no latency of its own.
+The line under the selector reads: **Note delay: X ms (buffer Y ms, output Z ms)**, with **room correction W ms** added while a correction filter plays. X is the sum of the buffer length, the output latency the driver reports and the delay of the room correction. **Automatic setup**, at the right end of the line, measures the computer on a generated organ and sets the engine settings that give the most voices; driver, rate and buffer stay as they are. See [Automatic setup](general-settings.md#automatic-setup). The line updates whenever the device changes. The convolution of the room is partitioned with a head at the audio block size, so it adds no latency of its own.
 
 The keyboard-to-sound time also contains the delay of the MIDI interface and of the console, which the line does not include.
 
@@ -71,7 +71,7 @@ The keyboard-to-sound time also contains the delay of the MIDI interface and of 
 | Safety | A buffer of 256 to 512 samples. The first-run wizard recommends this range for most machines. |
 | Large organs, many stops, convolution | The larger buffer. A buffer that is too small makes late blocks (see [Audio dropouts](#audio-dropouts)). |
 
-A first start, and any start where the saved setup failed, sets the buffer to the available size nearest 10 ms (480 samples at 48 kHz). A setup that the player saved is left as it is.
+A first start, and any start where the saved setup failed, sets the buffer to the smallest available size of at least 20 ms (1,024 samples at 48 kHz), or the largest when none is that long. A setup that the player saved is left as it is.
 
 ### What happens at start and when the device changes
 
@@ -81,7 +81,7 @@ A first start, and any start where the saved setup failed, sets the buffer to th
 - A MIDI input that another program holds is retried every three seconds.
 - The latency line follows every change the device manager reports and is empty while no device is open.
 
-The program renders at the device's sample rate. A sample set recorded at another rate is converted as it loads when **Sample rate** in **Organ settings > Loading** is set to 48 kHz or 44.1 kHz; with **As recorded** each voice is resampled during play.
+The program renders at the device's sample rate. A sample set recorded at another rate is converted as it loads when **Sample rate** in **Organ settings > Loading** is set to 48 kHz or 44.1 kHz; with **As recorded** each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays without interpolation while its pitch holds still; a pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is resampled during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once, which adds a few frames of latency.
 
 ### Keep portable speakers awake
 
@@ -174,16 +174,16 @@ The outputs are where the organ leaves the program. **Organ settings > Outputs**
 
 | Part | What it is | Kept |
 |---|---|---|
-| Output | One of up to 64, stereo or mono, on device channels of its own, with a name | For every organ, in `settings.mpglobal` |
+| Output | One of up to 1,024, stereo or mono, on device channels of its own, with a name | For every organ, in `settings.mpglobal` |
 | Send | An output also playing into another output, at a level of its own | With the outputs |
 | Room | An impulse response for an output past the first (see [The room](#the-room)) | With the outputs |
-| Output EQ | Ten bands for the speaker on one output | With the outputs |
+| Output EQ | Ten bands to start with, up to 32, for the speaker on one output, with the room correction of its pair; a named EQ profile is shared by every output that follows it | With the outputs |
 | Crossover | High-pass, low-pass, delay and polarity of one output | With the outputs |
-| Speaker group | Outputs that share the pipes sent to them, note by note | With the outputs |
+| Speaker group | Outputs that share the pipes sent to them, note by note, under a name of its own; a group with no output ticked is silent | With the outputs |
 | Route | Where a rank plays: an output, a speaker group, or the default destination (**Ranks play through**) | Per organ, in its `.mporgan` file |
 | Mix | A set of ranks with a fader of its own | Per organ |
 
-Each output is rendered on its own, with the enclosure processing of its ranks, then in this order: what the other outputs send into it, its room, the copy it sends on to other outputs, its EQ, its crossover, its meter. On a device with the channels an output names, the output plays on them; on a device with fewer channels, and in the plugins, the outputs past them are mixed into the first two channels. An output with no channels of its own that plays into others is heard through them only.
+Each output is rendered on its own, with the enclosure processing of its ranks, then in this order: what the other outputs send into it, its room, the copy it sends on to other outputs, its EQ, its room correction, its crossover, its meter. On a device with the channels an output names, the output plays on them; on a device with fewer channels the outputs past them are mixed into the first two channels. A plugin has a stereo bus for each output pair, up to 16: **Out** for the first pair and **Pair 2** to **Pair 16** for the rest, off until the host turns them on; a pair whose bus is off plays on **Out**. While an output is soloed, an output that sends into it keeps playing its sends. An output with no channels of its own that plays into others is heard through them only.
 
 A rank is routed when a note starts, so notes already sounding keep the output they began on. A rank with no route of its own plays through the default destination, so an organ is audible before the Outputs tab is opened. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it. The sum of the outputs is the whole organ, so splitting the ranks over more outputs leaves the total unchanged.
 
@@ -249,7 +249,7 @@ The **Voicing** box among the switches of **Organ settings > Loading** is saved 
 
 | Control | Where | Range | Default | Stored |
 |---|---|---|---|---|
-| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | 0 dB | Per organ, as `gain`; written on its own, apart from the other settings |
+| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | 0 dB; an organ opened for the first time starts at the volume in force, at most 0 dB | Per organ, as `gain`; written on its own, apart from the other settings |
 | Organ trim | Not adjustable | The organ definition's own output trim, limited to -24 dB to +24 dB | The definition's value | Not stored |
 | Level meter | Top bar | 14 lamps per channel, from -48 dB; lamps 10 to 12 amber, 13 and 14 red | | |
 
@@ -297,7 +297,7 @@ With the compressor and the limiter off the output is bit for bit what the engin
 
 ![The Metronome window](../images/window-metronome.png)
 
-The click is added after the master fader, so the master level does not change it, and after the audio recorder, so recordings do not contain it. It plays on the first output, on both channels. The click starts silent at each start.
+The click is added after the master fader, so the master level does not change it, and after the audio recorder, so recordings do not contain it. It plays on the pair chosen in the window's **Output** box: **Main** (the first output) by default; a pair the device lacks plays on the main pair. The click starts silent at each start.
 
 ## Audio dropouts
 
@@ -307,14 +307,16 @@ A late block is an audio block that took longer to compute than the audio in it 
 
 | Figure | Where | Meaning |
 |---|---|---|
-| `voices N` | Status line of the main window | Voices sounding now |
+| `voices N, highest N` | Status line of the main window | Voices sounding now, and the most at once since the organ loaded or since **Reset** |
 | `dropped N` | Status line | Note starts that found no free voice at all |
 | `no audio N` | Status line | Note starts whose samples were not resident |
-| `late blocks N` | Status line | Blocks that took longer than their audio since the program started |
+| `late blocks N` | Status line | Blocks that took longer than their audio since the program started, the organ loaded, or **Reset** |
+| `limit N, N held in time` | Status line | **Automatic limit** has lowered the polyphony limit to N |
 | `streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings` | Status line | The disk did not deliver a streamed release in time; the release went quiet partway |
 | `Resident samples: ...` | **Organ settings > Loading**, under the controls | Memory held, with `N streamed, M MB left on disk` and `DISK TOO SLOW: N underrun(s)` when the disk fell behind |
 | `Voice pool: N voices, M MB` | Same readout | The size of the voice pool and its memory |
-| `audio: N late block(s) of M; the slowest took P% of its time` | The log, at most once every five seconds | A figure of 100% or more is a late block |
+| `audio: N late block(s) of M; the slowest took P% of its time` | The log, at most once every five seconds; once a second with **Log audio blocks: late ones and the slowest, once a second** on the **Diagnostics** tab | A figure of 100% or more is a late block |
+| **Statistics** window | **Window > Statistics** | Processor load per core, the time of each audio block (median, slowest 1 in 100, late ones), each render thread's share, voices by phase, and memory; see [Statistics](window.md#statistics) |
 
 The log is `masterpiece.log` in the `Masterpiece` folder of the application data (the previous session is `masterpiece.previous.log`). The **Open the log folder** button on the **Diagnostics** tab of Settings opens that folder.
 
@@ -325,7 +327,7 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 | Cause | Sign | What to change |
 |---|---|---|
 | Buffer too small | Late blocks with few voices | Raise the buffer size on the **Audio** tab, one step at a time |
-| Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, or **Polyphony limit** there. The default is 725 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 16,384; the box offers 256 to 10,240 voices, and a number from 64 to 16,384 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
+| Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, **Polyphony limit** there, or **Automatic limit**, which lowers the limit while blocks run late and raises it again as they recover. The default is 725 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 16,384; the box offers 256 to 10,240 voices, and a number from 64 to 16,384 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
 | Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Tail cutoff** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
 | Convolution | Dropouts after the room is switched on | A shorter IR, or **Clear**; the room is the costliest stage |
 | Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
@@ -333,7 +335,7 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 | Other work on the computer | Late blocks while other programs run | The **Steady** preset in **Settings > Performance**, which leaves one processor free |
 | Other programs | Irregular late blocks | A native low-latency driver, and the larger buffer |
 
-The voice-rendering threads follow **Render threads**; at **Automatic**, **Render on every logical processor**: on, every logical processor; off, every processor but one, at most eight.
+The voice-rendering threads follow **Render threads**: a number from 1 to the logical processor count, or **Automatic**, which follows **Render on every logical processor**: on, every logical processor; off, every processor but one, at most eight. **Bind render threads to processors** (Windows and Linux) keeps each render thread on a processor of its own, one per core first and the fastest cores first.
 
 The sample cache writing "during silences" waits for silence and takes no voices from the organ; **Cache saving** on the **General** tab of Settings chooses between this and writing before the organ plays.
 

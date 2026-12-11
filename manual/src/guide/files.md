@@ -15,7 +15,7 @@ Masterpiece keeps its own files in one settings folder in the user's profile and
 
 The folder is hidden on Windows (`AppData`) and on macOS (`Library`). **Open the log folder**, on the **Diagnostics** tab (**Help > Diagnostics...**), opens it on a desktop system.
 
-The standalone program and the plugins share this folder, so both see the same settings, combinations and MIDI mappings. On a phone or tablet, uninstalling the app removes it.
+The standalone program and the plugins share this folder, so both see the same settings, combinations, MIDI mappings and favourites. On a phone or tablet, uninstalling the app removes it.
 
 The Flatpak sandbox gives the program access to the home folder, `/media`, `/run/media` and `/mnt`, so organs on those paths open without further steps. Other paths are outside the sandbox.
 
@@ -58,9 +58,9 @@ Per-organ files are named by the organ's identity, so renaming or moving the sam
 
 ### `settings.mpglobal`
 
-A text file, one `key value` per line, lines starting with `#` ignored. It holds the settings that apply to every organ, the outputs, the favourites, and the defaults an organ without settings of its own starts with. The first start of the standalone program shows the first-run wizard while this file does not exist; a plugin load creates it. [Where settings are kept](general-settings.md#where-settings-are-kept) lists every key, its value and the control that writes it.
+A text file, one `key value` per line, lines starting with `#` ignored. It holds the settings that apply to every organ, the outputs with their EQ profiles, the favourites, and the defaults an organ without settings of its own starts with. The first start of the standalone program shows the first-run wizard while this file does not exist; a plugin load creates it. [Where settings are kept](general-settings.md#where-settings-are-kept) lists every key, its value and the control that writes it.
 
-The standalone program rewrites the file at once when most of these change. The plugins read it at each organ load.
+The standalone program rewrites the file at once when most of these change. The plugins read it at each organ load, and read the favourites again when another instance has written them.
 
 Deleting `settings.mpglobal` resets every program-wide setting and the outputs, empties the favourites and the library list, turns the first-run wizard on again, and removes the crash mark. Organs keep their own files.
 
@@ -89,8 +89,8 @@ All files below are in the settings folder, named `<organ>` as described above.
 | `organs/<organ>.mporgan` | The organ's settings: loading choices, engine switches, master gain, reverb impulse response, voicing and the organ's own voicing EQ (the `eq` line, present once **Save for this organ** has been pressed on the **Organ EQ** tab), mixer routes, stops, ranks and perspectives left out, the notes loaded, tuning, window places, the registration saved with **Save state**, and the controls and switches the organ marks to be remembered. | **Save for this organ**, **Save state**, the volume slider, and when controls move |
 | `organs/<organ>.mppanels` | The organ's panels (**View** menu panels). | When a panel changes |
 | `midi/<organ>.mpmidi` | The organ's MIDI mapping: manuals, stops, shoes, divisionals. | When the mapping changes |
-| `midi/console.mpmidi` | The player's console on every organ: stepper, generals, setter. | With the organ's MIDI mapping |
-| `combinations/<organ>.mpcomb` | The default combination set: the organ's pistons as the player set them, and the player's generals, divisionals and stepper frames (lines prefixed `player`). | When a piston is stored |
+| `midi/console.mpmidi` | The player's console on every organ: stepper, generals, setter, **Again**, the crescendo's **<** and **>**, the reversibles and the expression pedals. | With the organ's MIDI mapping |
+| `combinations/<organ>.mpcomb` | The default combination set: the organ's pistons as the player set them, and the player's generals, divisionals, divisional levels, reversibles and stepper frames (lines prefixed `player`). The organ's own switches are not stored in them. | When a piston is stored |
 | `combinations/<organ>.<set>.mpcomb` | A named combination set. | **Save as new set...** |
 | `split/<organ>.mpsplit` | The organ's split keyboard layout. | When the layout changes |
 
@@ -152,7 +152,7 @@ On iPhone and iPad, packages come through the Files app and are read where they 
 
 | File | Holds |
 |---|---|
-| `masterpiece.log` | The current session: version, audio device, each load stage with its time, MIDI events when logging is on, warnings and failures. |
+| `masterpiece.log` | The current session: version, audio device, each load stage with its time, MIDI events when logging is on, the once-a-second figures of the **Log ...** switches on the **Diagnostics** tab (`log: <type>: <figures>`), warnings and failures. |
 | `masterpiece.previous.log` | The session before. |
 
 The standalone program moves `masterpiece.log` to `masterpiece.previous.log` at each start and replaces the older previous log, so two starts in a row leave only the later two sessions. `--log <file>` writes the log to the named file and bypasses both. The plugins write no log. Deleting the logs is safe. See [Troubleshooting and caveats](troubleshooting.md).
@@ -190,7 +190,7 @@ Two outputs go to a fixed folder, `Documents/Masterpiece/Recordings` in the user
 
 The audio device setup stays out, because it belongs to the computer. An import first saves the files it replaces to `backups/` in the settings folder; the message at the end names the file. **Organ > Copy settings from another organ...** saves the organ's files there in the same way. The file dialogs reopen in the folder last used for each kind.
 
-Masterpiece reads the organs the player opens, the MIDI files the player loads, and the impulse responses and Scala `.scl` files the player picks. The paths of an impulse response and a Scala file are stored in the organ's `.mporgan` file.
+Masterpiece reads the organs the player opens, the MIDI files the player loads, and the impulse responses, room correction filters, Equalizer APO texts and Scala `.scl` files the player picks. The paths of an impulse response and a Scala file are stored in the organ's `.mporgan` file.
 
 ## Privacy
 
