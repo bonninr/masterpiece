@@ -551,7 +551,7 @@ countries: cz
 "For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed." = "Pro klávesy nebo pedály, které nedělají nic nebo dělají něco špatně. Do zavření Masterpiece."
 "For a click, a noise or a note that goes on sounding when keys are let go. Until Masterpiece is closed." = "Pro lupnutí, zvuk nebo notu, která zní dál po uvolnění kláves. Do zavření Masterpiece."
 "Console display" = "Displej hracího stolu"
-"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. The display's own documentation gives its number, its line length and the prefix it expects." = "Pro textový displej na hracím stole: zobrazuje níže zvolené řádky, odesílané jako systémové exkluzivní zprávy na výstup MIDI. Jeho číslo, délku řádku a očekávaný prefix uvádí dokumentace displeje."
+"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. Prefix 7D sends the Hauptwerk LCD message: lines 1 and 2 on the display number, lines 3 and 4 on the next one. Another prefix sends one message per line for other hardware." = "Pro textový displej na hracím stole: zobrazuje níže zvolené řádky, odesílané jako systémové exkluzivní zprávy na výstup MIDI. Předpona 7D posílá LCD zprávu Hauptwerku: řádky 1 a 2 na číslo displeje, řádky 3 a 4 na další. Jiná předpona posílá jednu zprávu na řádek pro jiný hardware."
 "Display number" = "Číslo displeje"
 "Characters per line" = "Znaků na řádek"
 "Sys-ex prefix (hex)" = "Prefix sys-ex (hex)"

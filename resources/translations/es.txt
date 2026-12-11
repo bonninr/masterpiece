@@ -551,7 +551,7 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed." = "Para teclas o pedales que no hacen nada, o hacen otra cosa. Hasta que se cierre Masterpiece."
 "For a click, a noise or a note that goes on sounding when keys are let go. Until Masterpiece is closed." = "Para un clic, un ruido o una nota que sigue sonando al soltar las teclas. Hasta que se cierre Masterpiece."
 "Console display" = "Pantalla de la consola"
-"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. The display's own documentation gives its number, its line length and the prefix it expects." = "Para una pantalla de texto instalada en la consola: muestra las líneas elegidas abajo, enviadas como mensajes de sistema exclusivo a la salida MIDI. La documentación de la pantalla indica su número, su longitud de línea y el prefijo que espera."
+"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. Prefix 7D sends the Hauptwerk LCD message: lines 1 and 2 on the display number, lines 3 and 4 on the next one. Another prefix sends one message per line for other hardware." = "Para una pantalla de texto instalada en la consola: muestra las líneas elegidas abajo, enviadas como mensajes de sistema exclusivo a la salida MIDI. El prefijo 7D envía el mensaje LCD de Hauptwerk: las líneas 1 y 2 al número de pantalla, las líneas 3 y 4 a la siguiente. Otro prefijo envía un mensaje por línea para otro hardware."
 "Display number" = "Número de pantalla"
 "Characters per line" = "Caracteres por línea"
 "Sys-ex prefix (hex)" = "Prefijo sys-ex (hex)"
