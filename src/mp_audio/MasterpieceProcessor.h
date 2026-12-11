@@ -1739,6 +1739,10 @@ public:
   // cleanly and says so, rather than running the machine out of memory.
   int memoryLimitSettingMB() const { return memoryLimitMB_; }
   void setMemoryLimitMB(int mb);
+  // The memory a load keeps free for the system, in megabytes; 0 means the
+  // default (memoryReserveBytes, #1628).
+  int memoryReserveSettingMB() const;
+  void setMemoryReserveMB(int mb);
   // The most voices that sound at once: the size of the voice pool, chosen
   // by the player; 0 means the default (defaultPolyphony()). Past it a new
   // pipe takes the place of one dying away, or of the quietest. Fewer voices

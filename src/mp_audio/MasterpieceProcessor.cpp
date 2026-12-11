@@ -4577,6 +4577,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (const float db = keepAliveDb_.load(std::memory_order_relaxed); db < 0.0f)
     text << "speakerkeepalive " << juce::String(db, 1) << "\n";
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
+  if (mp::memoryReserveMB() > 0) text << "memreserve " << mp::memoryReserveMB() << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
   for (const auto& line : eqPresets_.toLines()) text << juce::String::fromUTF8(line.c_str()) << "\n";
   if (polyphonyLimit() > 0) text << "polyphony " << polyphonyLimit() << "\n";
@@ -4915,6 +4916,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
                          std::memory_order_relaxed);
     } else if (key == "memlimit") {
       memoryLimitMB_ = std::max(0, val.getIntValue());
+    } else if (key == "memreserve") {
+      mp::setMemoryReserveMB(val.getIntValue());
     } else if (key == "polyphony") {
       polyphony_ = std::max(0, val.getIntValue());
     } else if (key == "autovoicelimit") {
@@ -5566,7 +5569,7 @@ void MasterpieceProcessor::clearRunningOrgan() {
 
 int MasterpieceProcessor::defaultMemoryLimitMB() {
   // 95% of the memory fitted: what else runs is in the free figure the load
-  // watches as it goes, and that watch, with a tenth of the memory kept free, is what
+  // watches as it goes, and that watch, with the reserve kept free, is what
   // stops a load short of the system's need. 80% kept 3.2 GB of 16 GB idle.
   int64_t mb = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 95 / 100;
   // Where the system ends a program at a ceiling of its own (iOS), the limit
@@ -5574,6 +5577,15 @@ int MasterpieceProcessor::defaultMemoryLimitMB() {
   if (const int64_t ceiling = processMemoryCeilingBytes(); ceiling > 0)
     mb = std::min<int64_t>(mb, std::max<int64_t>(256, (ceiling - memoryReserveBytes()) / (1024 * 1024)));
   return static_cast<int>(mb);
+}
+
+int MasterpieceProcessor::memoryReserveSettingMB() const { return mp::memoryReserveMB(); }
+
+void MasterpieceProcessor::setMemoryReserveMB(int mb) {
+  mb = std::max(0, mb);
+  if (mp::memoryReserveMB() == mb) return;
+  mp::setMemoryReserveMB(mb);
+  writeGlobalFile();
 }
 
 void MasterpieceProcessor::setMemoryLimitMB(int mb) {

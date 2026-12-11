@@ -5870,12 +5870,27 @@ public:
         for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
         MP_CHECK(zero, "and they read zero");
       }
-      // A desktop keeps a tenth of its memory free, and the default limit is
-      // 95% of it.
+      // A desktop keeps what its system needs free, the same on 16 GB as on
+      // 128 GB, a tenth of a small device's memory at most (#1628); the
+      // default limit is 95% of the memory.
+      {
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::kSystemReserveBytes == 300 * (int64_t{1} << 20), "300 MB kept");
+        MP_CHECK(mp::desktopReserveBytes(16 * gb) == mp::kSystemReserveBytes, "the reserve kept on 16 GB");
+        MP_CHECK(mp::desktopReserveBytes(128 * gb) == mp::kSystemReserveBytes, "and the same on 128 GB");
+        MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on a 1 GB tablet");
+      }
       if (mp::processMemoryCeilingBytes() <= 0) {
         const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
-        MP_CHECK(mp::memoryReserveBytes() == total / mp::kSystemReserveShare,
-                 "a reserve of a tenth of the memory");
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "the reserve of this computer");
+        mp::setMemoryReserveMB(500);
+        MP_CHECK(mp::memoryReserveBytes() == int64_t{500} * 1024 * 1024, "the player's choice of 500 MB kept");
+        mp::setMemoryReserveMB(0);
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "and the default again");
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::clampReserveMB(300, 16 * gb) == 300, "300 MB typed is kept");
+        MP_CHECK(mp::clampReserveMB(0, 16 * gb) == 50 && mp::clampReserveMB(10, 16 * gb) == 50, "50 MB at least");
+        MP_CHECK(mp::clampReserveMB(9999999, 16 * gb) == 8192, "half of 16 GB at most");
         MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
                      juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
                  "the default limit is 95% of the memory");

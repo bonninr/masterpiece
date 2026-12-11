@@ -174,6 +174,7 @@ private:
   bool openQuickSleep_ = false;
   int openRenderThreads_ = 0;
   int openMemLimit_ = 0;
+  int openMemReserve_ = 0;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
   // onChange handlers do not bounce the profile straight back to Custom.
@@ -295,6 +296,10 @@ private:
   void showOrganCache();
   juce::Label memLimitLabel_;
   juce::ComboBox memLimit_;
+  juce::Label memReserveLabel_;
+  juce::TextEditor memReserve_;
+  void commitMemReserve();
+  void fillMemReserve();
   // Fill the memory-limit choices around the current setting.
   void fillMemLimit();
   juce::Label polyphonyLabel_;
