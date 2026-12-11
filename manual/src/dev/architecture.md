@@ -84,7 +84,7 @@ A single keyboard playing a whole organ. The split sits between the MIDI inputs 
 
 `MasterpieceProcessor` is a `juce::AudioProcessor` and owns everything: the model, the switch network, the control bank, the combinations, the wind solver, the voice engine, the sample library, the MIDI map, the mixer and the files. `SampleLibrary` turns the model's sample rows into resident buffers and optional streaming tails. `WavPackFormat` is a JUCE audio format registered ahead of the WAV reader; it recognises WavPack streams by content, because GrandOrgue sets name them `.wav`, and exposes the `smpl` and `cue` chunks under the names JUCE's WAV reader uses. `Convolver` is the room (impulse-response) reverb, `Metronome` and the two recorders run inside the audio callback or hand blocks to a background writer, and `Translations` embeds the language files.
 
-Each output of the mixer is rendered on its own: what other outputs send into it, its room (a `Convolver` of its own), its EQ (`VoicingEq`) and its crossover (`OutputFilters`: high-pass, low-pass, delay and polarity), then its meter, before it is written to its device channels. After the master fader come the compressor and then the peak limiter, each with the channels of a pair linked. The EQ, the crossover, the compressor and the limiter are off by default and are not called while off. The plugin leaves the compressor and the limiter to the host.
+Each output of the mixer is rendered on its own: what other outputs send into it, its room (a `Convolver` of its own), its EQ (`VoicingEq`), the room correction of its pair (a convolution that adds no latency; its delay is matched across pairs and reported to a plugin host) and its crossover (`OutputFilters`: high-pass, low-pass, delay and polarity), then its meter, before it is written to its device channels. After the master fader come the compressor and then the peak limiter, each with the channels of a pair linked. The EQ, the crossover, the compressor and the limiter are off by default and are not called while off. The plugin leaves the compressor and the limiter to the host.
 
 ### Applications
 
@@ -97,7 +97,7 @@ Each output of the mixer is rendered on its own: what other outputs send into it
 | Phase (`LoadProgress::Phase`) | What happens |
 |---|---|
 | `OpeningArchive`, `ReadingArchive`, `ExtractingArchive` | `openPackagedOrgan`: for a `.rar` or `.orgue`, find and index the archives and unpack the small files |
-| `ReadingDefinition` | Remember the previous organ's state, load the organ's saved settings, then parse the definition (`OdfLoader::load`; a `.organ` file is converted first) |
+| `ReadingDefinition` | Remember the previous organ's state, load the organ's saved settings, then parse the definition (`OdfLoader::load`; a `.organ` file, gzip-compressed or plain, is converted first) |
 | `BuildingWind` | Reset the combination system and the wind solver, assign chest indices |
 | `WiringConsole` | Reset the stage table, run the start-up controls, settle the wind, index the linkages and the stops |
 | `FindingSamples` | Free the previous organ's audio, list the samples the pipework references, look for them on disk and in the cache |
@@ -113,7 +113,7 @@ The details that matter when changing the path:
 - `EngineSuspension` sets `engineSuspended_` and waits for a running block to leave. From then until `loadOrgan` returns, `processBlock` outputs silence and drops incoming MIDI. The audio thread therefore touches none of the structures the load rebuilds.
 - Only the samples the pipework references are read, which can be far fewer than the rows of the Sample table: a demo set lists the whole instrument and ships part of it.
 - A load can run with `graphicsOnly`, which builds the model and console and reads no audio (`--gui-only`).
-- The memory budget is the memory limit less the voice pool; a load that reaches it stops and reports `outOfMemory`.
+- The memory budget is the memory limit (95% of the computer's memory by default) less the voice pool; a load that reaches it stops and reports `outOfMemory`. A load also keeps 200 MB of the system's free memory on a computer, and a sample cache larger than the memory free is passed over in favour of the sample files.
 - `SampleLibrary::loadAll` decodes on a pool of threads (by default twice the core count, clamped to 4 to 32) because decoding is bound by input and output. Samples held in archives are read by one producer thread per archive, front to back, into a bounded queue (512 MB) that the decoder threads drain.
 - The result is published as a new immutable generation behind one atomic pointer. Old generations are freed by `retireOldGenerations()` on the message thread with audio stopped.
 - The sample cache is written on a thread of its own after publishing, unless the player chose to save before the organ plays. A load that was cancelled, stopped at the memory limit or had failed files is never cached.
@@ -146,6 +146,10 @@ On a console the switch a player clicks is rarely the one anything reads. A coup
 
 The processor keeps the player-facing switch for each stop by walking the reversed linkages to find the drawn one upstream. A switch wired straight into the nodes of several stops is a registration aid (a tutti, a general) and counts as the knob of none of them.
 
+The processor reaches the switches through `OrganNetwork` (`src/mp_control/OrganNetwork.h`). Organs play through `EventNetwork`, which takes the definition's object model literally and runs it on a clock of its own. `LegacyNetwork`, the `SwitchNetwork` described above with its special cases, runs only with the environment variable `MP_EVENT_NETWORK=0`.
+
+A stop on a switch that is on at load, driven by nothing and reachable by no player control is the organ's own setting: it is left out of the stop list and of registrations, and generals do not push it in. The general cancel also releases switches the organ's own cancels hold.
+
 ## Threads
 
 | Thread | Work |
@@ -167,7 +171,7 @@ Real-time render threads are on by default wherever the system offers a way (`Re
 
 ### The voice pool
 
-The pool is allocated once in `prepare()`. The default size is 725 voices per usable core, at least 1,536 and at most 16,384 (`maxPolyphonySetting`); with release streaming on, 1,536. A polyphony limit the player sets is held to 64 to 16,384. A voice started when the pool is full takes the place of one dying away, then the quietest, and a note that just started is never stolen. Releasing voices are stolen longest-decayed first. A release tail ends once it has stayed below the cutoff level for a twentieth of a second.
+The pool is allocated once in `prepare()`. The default size is 725 voices per usable core, at least 1,536 and at most 16,384 (`maxPolyphonySetting`); with release streaming on, 1,536. A polyphony limit the player sets is held to 64 to 16,384. With **Automatic limit** on, `AutoVoiceLimit` (`src/mp_audio/AutoVoiceLimit.h`) lowers the limit while blocks run late and raises it again as they recover; see [Memory, loading and streaming](../guide/memory.md#automatic-limit). A voice started when the pool is full takes the place of one dying away, then the quietest, and a note that just started is never stolen. Releasing voices are stolen longest-decayed first. A release tail ends once it has stayed below the cutoff level for a twentieth of a second.
 
 ### Release streaming
 
@@ -214,7 +218,7 @@ A voice reads a coded sample through a `DecodedWindow`: one decoded block and th
 | Front end | Notes |
 |---|---|
 | Standalone app | Owns the audio device (WASAPI and ASIO on Windows, ALSA and JACK on Linux, CoreAudio on macOS) and the MIDI inputs |
-| Plugins | VST3, AU and LV2; the processor's `getStateInformation` stores the path of the loaded organ definition and `setStateInformation` loads it again, so the rest of the state lives in Masterpiece's own per-organ files |
+| Plugins | VST3, AU and LV2; the processor's `getStateInformation` stores the path of the loaded organ definition and `setStateInformation` loads it again, so the rest of the state lives in Masterpiece's own per-organ files. The plugin has a stereo bus per output pair, up to 16, and a pool of host parameters (`HostParameters`) that is the same on every organ, each slot renamed after what it reaches |
 | Phones and tablets | The app only. `mp_ui/Mobile.*` provides full-screen windows for touch; on iOS, `IosAccess.mm` reads picked documents in place |
 
 The plugin and the app create the same editor through `MasterpieceProcessor::createEditor()`, and that editor (`mp_ui/Ui.cpp`) calls `openPackagedOrgan` to open RAR and `.orgue` packages.

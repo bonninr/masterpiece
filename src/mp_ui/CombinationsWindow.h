@@ -44,7 +44,30 @@ public:
   // The number alone, as large as the readout is high, amber on black, to
   // read from the bench (fabiomancini67, #1271).
   bool big = false;
+  // The level and the general as two numbers in their own colours: the
+  // level pale green, the general pale orange, a divisional pale blue (#1553).
+  bool large = false;
+  juce::String levelNumber, placeNumber;
+  bool divisional = false;
   void paint(juce::Graphics& g) override {
+    if (large) {
+      const auto area = getLocalBounds().toFloat();
+      if (big) {
+        g.setColour(juce::Colour(0xff0b0c0e));
+        g.fillRoundedRectangle(area, 4.0f);
+      }
+      const juce::Font font(
+          juce::FontOptions(static_cast<float>(getHeight()) * (big ? 0.69f : 0.64f), juce::Font::bold));
+      juce::AttributedString text;
+      // Pale tints, so the numbers stay calm on the dark bar, and the width
+      // of four spaces between them, so each reads as its own number.
+      text.append(levelNumber, font, juce::Colour(0xffd8f4da));
+      text.append("    ", font, juce::Colours::transparentBlack);
+      text.append(placeNumber, font, divisional ? juce::Colour(0xffd6eefa) : juce::Colour(0xffffe8cf));
+      text.setJustification(juce::Justification::centred);
+      text.draw(g, area.reduced(3.0f, 0.0f));
+      return;
+    }
     if (!big) {
       juce::Label::paint(g);
       return;
@@ -221,6 +244,9 @@ class CombinationsWindow : public juce::DocumentWindow {
 public:
   explicit CombinationsWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+ #if JUCE_LINUX
+  void minimisationStateChanged(bool isNowMinimised) override;
+ #endif
   void moved() override;
   void resized() override;
 

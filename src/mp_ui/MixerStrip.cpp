@@ -43,7 +43,8 @@ juce::String tickText(double v) {
 // The live levels' full and top, as the fader's range takes them.
 constexpr double kFullValue = LiveLevels::kFull, kTopValue = LiveLevels::kTop;
 
-const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5};
+const juce::Colour kTick{0xff7d8088}, kUnityTick{0xffeeeeee}, kTickText{0xff9a9da5}, kBrightTick{0xffc4c8d0},
+    kFullVolumeTick{0xffffbe78};
 }  // namespace
 
 // ------------------------------------------------------------------ the look
@@ -59,7 +60,8 @@ int FaderLook::capLength(const juce::Slider& s) {
   // A mixer strip's fader has a desk's cap; every other fader a flat bar
   // (#1188).
   if (!s.getProperties().contains("longCap")) return kPlainCapLength;
-  if (s.isHorizontal()) return kCapLengthHorizontal;
+  // The top bar's volume: as wide a cap as a mixer strip's, to grip.
+  if (s.isHorizontal()) return s.getProperties().contains("brightTicks") ? kCapLength : kCapLengthHorizontal;
   return kCapLength;
 }
 
@@ -184,7 +186,9 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
                : juce::Rectangle<float>(minPos - 3.0f, area.getCentreY() - slotW / 2.0f, maxPos - minPos + 6.0f, slotW);
   g.setColour(juce::Colour(0xff050506).withMultipliedAlpha(alpha));
   g.fillRoundedRectangle(slot, 2.5f);
-  g.setColour(juce::Colour(0xff45474d).withMultipliedAlpha(alpha));
+  // The top bar's volume: a lighter lip, so the slot reads on the dark bar.
+  g.setColour(juce::Colour(s.getProperties().contains("brightTicks") ? 0xff6a6e78 : 0xff45474d)
+                  .withMultipliedAlpha(alpha));
   g.drawRoundedRectangle(slot.translated(0.0f, 0.5f), 2.5f, 1.0f);
   g.setColour(juce::Colour(0xff000000).withMultipliedAlpha(alpha));
   g.drawRoundedRectangle(slot, 2.5f, 1.0f);
@@ -231,10 +235,19 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         const double v = t;
         const float px = static_cast<float>(s.getPositionOfValue(v));
         const bool isUnity = std::abs(v - unity) < 1.0e-6;
-        const float len = isUnity ? 5.0f : 3.0f;
-        g.setColour((isUnity ? kUnityTick : kTick).withMultipliedAlpha(alpha));
-        g.fillRect(px - 0.5f, slot.getY() - len - 1.0f, isUnity ? 1.5f : 1.0f, len);
-        g.fillRect(px - 0.5f, slot.getBottom() + 1.0f, isUnity ? 1.5f : 1.0f, len);
+        // The top bar's volume: longer, wider and lighter marks, to read on
+        // its dark bar at a glance.
+        const bool bright = props.contains("brightTicks");
+        // 0 dB reaches past the cap, so it shows with the cap on it.
+        const float len = isUnity ? (bright ? 10.0f : 5.0f) : (bright ? 5.0f : 3.0f);
+        const float thick = isUnity ? (bright ? 2.0f : 1.5f) : (bright ? 1.5f : 1.0f);
+        g.setColour((isUnity ? (bright ? kFullVolumeTick : kUnityTick) : bright ? kBrightTick : kTick)
+                        .withMultipliedAlpha(alpha));
+        g.fillRect(px - thick / 2.0f, slot.getY() - len - 1.0f, thick, len);
+        g.fillRect(px - thick / 2.0f, slot.getBottom() + 1.0f, thick, len);
+        // 100 %, 0 dB on the top bar's volume: one light orange line through the slot
+        // as well, to find by eye at once.
+        if (bright && isUnity) g.fillRect(px - thick / 2.0f, slot.getY() - 1.0f, thick, slot.getHeight() + 2.0f);
         if (!numbers) continue;
         const juce::String text = tickText(v);
         const float tw = static_cast<float>(text.length()) * 5.5f + 4.0f;
@@ -272,10 +285,12 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
   g.fillRoundedRectangle(cap.translated(0.0f, 2.0f).expanded(0.5f), 2.5f);
 
   // The body, lit from above: a lighter top face falling to a dark lower edge.
-  juce::ColourGradient body(juce::Colour(0xff6c6f76), cap.getX(), cap.getY(), juce::Colour(0xff232428), cap.getX(),
-                            cap.getBottom(), false);
-  body.addColour(0.12, juce::Colour(0xff4d5056));
-  body.addColour(0.5, juce::Colour(0xff35373c));
+  // The top bar's volume: a light grey cap, to stand out on the dark bar.
+  const bool light = props.contains("brightTicks");
+  juce::ColourGradient body(juce::Colour(light ? 0xff94989f : 0xff6c6f76), cap.getX(), cap.getY(),
+                            juce::Colour(light ? 0xff3b3e43 : 0xff232428), cap.getX(), cap.getBottom(), false);
+  body.addColour(0.12, juce::Colour(light ? 0xff7c8087 : 0xff4d5056));
+  body.addColour(0.5, juce::Colour(light ? 0xff63676d : 0xff35373c));
   body.multiplyOpacity(alpha);
   g.setGradientFill(body);
   g.fillRoundedRectangle(cap, 2.0f);
@@ -289,9 +304,9 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         g.setColour(juce::Colour(0xff6a6d73).withMultipliedAlpha(alpha));
         g.fillRect(cap.getX() + 2.0f, p + 1.0f, cap.getWidth() - 4.0f, 1.0f);
       } else {
-        g.setColour(juce::Colour(0xff17181a).withMultipliedAlpha(alpha));
+        g.setColour(juce::Colour(light ? 0xff4a4d53 : 0xff17181a).withMultipliedAlpha(alpha));
         g.fillRect(p, cap.getY() + 3.0f, 1.0f, cap.getHeight() - 6.0f);
-        g.setColour(juce::Colour(0xff6a6d73).withMultipliedAlpha(alpha));
+        g.setColour(juce::Colour(light ? 0xffd6d9de : 0xff6a6d73).withMultipliedAlpha(alpha));
         g.fillRect(p + 1.0f, cap.getY() + 3.0f, 1.0f, cap.getHeight() - 6.0f);
       }
     }

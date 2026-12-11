@@ -67,6 +67,20 @@ The suite keeps its settings and its sample cache apart from the player's. At st
 
 The preset `ci-functional` builds Debug with AddressSanitizer, UndefinedBehaviorSanitizer and gcov coverage; `ci-perf` builds Release for `MpPerf`. See [Building from source](building.md#presets).
 
+## The plugin host check
+
+`tools/plughost` builds `mp_plughost` (CMake `-DMP_BUILD_PLUGHOST=ON` with `-DMP_BUILD_PLUGIN=ON`): a headless host that loads the plugin as a DAW does, checks its buses and layouts, plays chords, saves and restores its state, and unloads and reloads it twice. Each step prints `PASS`, `FAIL` or `INFO`; any `FAIL` gives exit code 1.
+
+| Option | What it does |
+|---|---|
+| `<plugin>` | The VST3, LV2 or AU plugin to load. |
+| `--test-sound` | Loads the Test Sound organ; a silent main bus fails. |
+| `--organ <file>` | Loads this organ; its sound is reported, not required. |
+| `--buses N` | Tries N stereo buses, reported as `INFO`. |
+| `--seconds S` | Playing time of each run, 2 by default. |
+
+On macOS the Audio Unit is also validated with `auval -v aumu Msp1 Mspc` once installed in `~/Library/Audio/Plug-Ins/Components`.
+
 ## Fixtures
 
 All fixtures in `tests/fixtures/` are written for this project: synthetic organ definitions and short MusicXML scores.
@@ -138,7 +152,7 @@ Separate jobs in the same workflow:
 | `ios-device` | `macos-15` | Builds the unsigned device `.ipa` |
 | `android` | `ubuntu-22.04` | Builds the APK and the Play bundle with Gradle and checks that the APK holds `libjuce_jni.so` for `arm64-v8a` and `x86_64` |
 
-`pages.yml` builds the project site and this manual; it runs no tests. `main-latest.yml` publishes each green build of `main` as the prerelease `main-latest`. No workflow builds the `ci-functional` or `ci-perf` presets.
+`pages.yml` builds the project site and this manual, the PDF `masterpiece-manual.pdf` included; it runs no tests. `main-latest.yml` publishes each green build of `main` as the prerelease `main-latest`. No workflow builds the `ci-functional` or `ci-perf` presets.
 
 ## Adding a test
 

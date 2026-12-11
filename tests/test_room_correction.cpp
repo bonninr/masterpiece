@@ -14,6 +14,8 @@
 
 #include "MpTest.h"
 
+#include <limits>
+
 #include "../src/mp_audio/EqText.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/RoomCorrection.h"
@@ -186,6 +188,16 @@ public:
     silent.clear();
     writeWav(file, silent, kRate);
     MP_CHECK(!mp::RoomCorrection::read(file, kRate, f, &why) && why.isNotEmpty(), "a silent file is refused");
+    // A float file with NaN or infinity among its taps would turn every
+    // block after it into NaN: refused.
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+      auto taps = impulse(1, 256, {{0, 1.0f}});
+      taps.setSample(0, 100, bad);
+      writeWav(file, taps, kRate);
+      why.clear();
+      MP_CHECK(!mp::RoomCorrection::read(file, kRate, f, &why) && why.isNotEmpty(),
+               "a filter with NaN or infinity is refused");
+    }
     MP_CHECK(!mp::RoomCorrection::read(dir.getChildFile("none.wav"), kRate, f, &why), "a missing file is refused");
     dir.deleteRecursively();
   }
@@ -564,6 +576,15 @@ public:
     named.clear();
     const auto e3 = mp::EqText::parse(many).toEq(named);
     MP_CHECK(e3.count == 32 && e3.hz[31] == 3200.0 && named.size() == 8, "32 bands taken, eight named");
+
+    // A text of 200,000 filters and lines it cannot read keeps 1,024
+    // filters and 256 lines named; one over 8 MB holds no filter.
+    std::string endless;
+    for (int i = 0; i < 100000; ++i) endless += "Filter: ON PK Fc 100 Hz Gain 1 dB Q 1\nnoise\n";
+    const auto big = mp::EqText::parse(endless);
+    MP_CHECK(big.filters.size() == 1024 && big.skipped.size() <= 256,
+             "an endless text is read in part: " + std::to_string(big.filters.size()) + " filters");
+    MP_CHECK(mp::EqText::parse(std::string(9u << 20, '#')).filters.empty(), "a 9 MB text holds no filter");
   }
 };
 static ApoImportTest g_apoImport;

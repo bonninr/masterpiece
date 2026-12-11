@@ -280,8 +280,8 @@ public:
     MP_CHECK(free > 0, "the system says how much memory is free (" + std::to_string(free) + ")");
 #endif
     const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
-    MP_CHECK(mp::processMemoryCeilingBytes() > 0 || mp::memoryReserveBytes() == total / mp::kSystemReserveShare,
-             "a tenth of the memory is kept free");
+    MP_CHECK(mp::processMemoryCeilingBytes() > 0 || mp::memoryReserveBytes() == mp::desktopReserveBytes(total),
+             "the desktop reserve is kept free");
   }
 };
 

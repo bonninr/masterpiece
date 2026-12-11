@@ -297,6 +297,44 @@ public:
 };
 static ApiHttpTest g_apiHttp;
 
+// Connections that open and send nothing, as a crowd of phones or a hostile
+// client leaves them: the server still answers a request at once.
+class ApiIdleConnectionsTest final : public mp::test::Test {
+public:
+  ApiIdleConnectionsTest() : Test("functional.api.idle-connections", Category::Functional) {}
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(fixture(), 0, true).ok, "the organ loads");
+    ApiServer server(proc);
+    server.setExecutor([](std::function<void()> fn) { fn(); });
+    ServerSettings s;
+    s.enabled = true;
+    s.port = 0;
+    s.loopbackOnly = true;
+    juce::String error;
+    MP_CHECK(server.apply(s, error) && server.running(), "the server starts");
+
+    std::vector<std::unique_ptr<juce::StreamingSocket>> idle;
+    for (int i = 0; i < 100; ++i) {
+      auto socket = std::make_unique<juce::StreamingSocket>();
+      if (socket->connect("127.0.0.1", server.port(), 1000)) idle.push_back(std::move(socket));
+    }
+    MP_CHECK(idle.size() == 100, "100 connections open and send nothing");
+
+    httplib::Client cli("127.0.0.1", server.port());
+    cli.set_read_timeout(30, 0);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = cli.Get("/api/v1");
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    MP_CHECK(r && r->status == 200, "a request beside them is answered");
+    MP_CHECK(ms < 4000, "within 4 s; it took " + std::to_string(ms) + " ms");
+    idle.clear();
+    server.stop();
+  }
+};
+static ApiIdleConnectionsTest g_apiIdleConnections;
+
 // The favourite organs, listed and loaded from a client (#1097): there with no
 // organ loaded, names only over the network, a press asks the program to open it.
 class ApiOrgansTest final : public mp::test::Test {

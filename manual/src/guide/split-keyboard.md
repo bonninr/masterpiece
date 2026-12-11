@@ -77,6 +77,7 @@ An organ with no saved layout starts from preset 2.
 |---|---|
 | Buttons **1** to **9** | Recall the preset: its layout is copied into the organ's layout. A button is dimmed when its slot is empty, and highlighted when the layout is the preset last recalled and unchanged. The tooltip shows the preset's name. |
 | **Save as...** | Opens a dialog titled **Save as a preset**: **Name** (default `My layout`) and **Slot** (4 to 9, with the name of any preset already there). The first free slot is offered, otherwise the preset recalled, otherwise slot 4. **Save** replaces the preset in the slot with the organ's current layout and marks it as the preset in use. **Cancel** leaves everything as it was. |
+| **Duplicate** | Copies the preset chosen into the first free slot of the player's own. |
 | **Delete** | Empties the slot of the preset in use. Enabled only when that preset is in slot 4 to 9. |
 
 A preset holds the layout: split points, zones, **Transpose all**, the follow option, the bass and the melody settings. It leaves out the on/off state, the keyboard, the manual assignments and the MIDI controls. Recalling a preset copies it, so a later edit of the organ's layout leaves the preset as saved, and the preset highlight goes out. The presets are saved in `split-keyboard.txt`.

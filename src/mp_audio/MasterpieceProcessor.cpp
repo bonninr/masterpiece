@@ -11,6 +11,7 @@
 #include "../mp_core/GrandOrgueImport.h"
 #include "../mp_jorgan/JOrganImport.h"
 #include "../mp_core/LoadPlan.h"
+#include "../mp_core/ContainerPath.h"
 #include "../mp_core/PathCase.h"
 #include "../mp_core/Utf8Path.h"
 #include "../mp_core/SparseLoading.h"
@@ -578,6 +579,42 @@ void MasterpieceProcessor::audioWorkgroupContextChanged(const juce::AudioWorkgro
 }
 
 void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+  const std::lock_guard<std::mutex> lock(prepareMutex_);
+  if (loadHoldsEngine_ > 0) {
+    pendingRate_ = sampleRate;
+    pendingBlock_ = samplesPerBlock;
+    preparePending_ = true;
+    return;
+  }
+  prepareEngine(sampleRate, samplesPerBlock);
+}
+
+void MasterpieceProcessor::takePendingPrepare() {
+  if (!preparePending_) return;
+  preparePending_ = false;
+  sampleRate_ = pendingRate_ > 0.0 ? pendingRate_ : 48000.0;
+  maxBlock_ = juce::jmax(1, pendingBlock_);
+}
+
+MasterpieceProcessor::LoadHoldsEngine::LoadHoldsEngine(MasterpieceProcessor& p) : proc(p) {
+  const std::lock_guard<std::mutex> lock(proc.prepareMutex_);
+  ++proc.loadHoldsEngine_;
+}
+
+MasterpieceProcessor::LoadHoldsEngine::~LoadHoldsEngine() {
+  const std::lock_guard<std::mutex> lock(proc.prepareMutex_);
+  // A device change after the load's own prepare: the engine still
+  // suspended, it is rebuilt for the new device here.
+  if (--proc.loadHoldsEngine_ > 0 || !proc.preparePending_) return;
+  proc.takePendingPrepare();
+  try {
+    proc.prepareEngine(proc.sampleRate_, proc.maxBlock_);
+  } catch (...) {
+    juce::Logger::writeToLog("audio: the engine could not be prepared for the new device");
+  }
+}
+
+void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   // A plugin hears only its host: the mappings learned on a console in the
@@ -813,6 +850,9 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 }
 
 void MasterpieceProcessor::releaseResources() {
+  // A load rebuilds the engine and lets every key go itself.
+  const std::lock_guard<std::mutex> lock(prepareMutex_);
+  if (loadHoldsEngine_ > 0) return;
   const AudioLock audio(*this);
   voices_.quiesce();
   soundingNotes_.clear();
@@ -4577,6 +4617,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (const float db = keepAliveDb_.load(std::memory_order_relaxed); db < 0.0f)
     text << "speakerkeepalive " << juce::String(db, 1) << "\n";
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
+  if (mp::memoryReserveMB() > 0) text << "memreserve " << mp::memoryReserveMB() << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
   for (const auto& line : eqPresets_.toLines()) text << juce::String::fromUTF8(line.c_str()) << "\n";
   if (polyphonyLimit() > 0) text << "polyphony " << polyphonyLimit() << "\n";
@@ -4727,6 +4768,16 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   return written;
 }
 
+namespace {
+// A saved path in an earlier iPhone or iPad app folder, as the same place in
+// the current one (#1638); any other path as it is.
+juce::String inThisAppFolder(const juce::String& path) {
+  const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
+  return juce::String::fromUTF8(
+      mp::inCurrentAppFolder(path.toStdString(), home.toStdString()).c_str());
+}
+}  // namespace
+
 bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
                                              std::set<std::string>& offered) {
   if (key == "favourite") {
@@ -4740,7 +4791,7 @@ bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce
     rest = rest.fromFirstOccurrenceOf(" ", false, false);
     Favourite fav;
     fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
-    fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
+    fav.target = inThisAppFolder(rest.fromFirstOccurrenceOf("|", false, false).trim()).toStdString();
     if (slot > 0 && !fav.target.empty())
       favs.bank(Favourites::kindFromKey(kindKey.toStdString())).set(slot, std::move(fav));
     return true;
@@ -4915,6 +4966,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
                          std::memory_order_relaxed);
     } else if (key == "memlimit") {
       memoryLimitMB_ = std::max(0, val.getIntValue());
+    } else if (key == "memreserve") {
+      mp::setMemoryReserveMB(val.getIntValue());
     } else if (key == "polyphony") {
       polyphony_ = std::max(0, val.getIntValue());
     } else if (key == "autovoicelimit") {
@@ -5076,7 +5129,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         midiFeedbackOff_.store(juce::jlimit(-1, 127, f[1].getIntValue()));
       }
     } else if (key == "library") {
-      const juce::File dir(val);
+      const juce::File dir(inThisAppFolder(val));
       if (val.isNotEmpty() &&
           std::find(libraries_.begin(), libraries_.end(), dir) == libraries_.end())
         libraries_.push_back(dir);
@@ -5099,7 +5152,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // A path, taken whole: the sample cache can be gigabytes, and a player
       // with a small fast disk and a large slow one wants to choose which of
       // them holds it.
-      cacheDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      cacheDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "organsfolder") {
       // A whole path only. Since JUCE 9.0.5, "/foo" counts as absolute on
       // Windows too, on the current drive: a folder from a Linux or Mac
@@ -5108,7 +5161,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
  #if JUCE_WINDOWS
       whole = whole && !val.startsWithChar('/');
  #endif
-      organsDir_ = val.isEmpty() || !whole ? juce::File() : juce::File(val);
+      organsDir_ = val.isEmpty() || !whole ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "organsfolderconfirmed") {
       organsFolderConfirmed_ = val.getIntValue() != 0;
     } else if (key == "defaulteq") {
@@ -5121,11 +5174,11 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (key == "eqpresetnext") {
       eqPresets_.readNext(val.getIntValue());
     } else if (key == "packagedir") {
-      packageDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      packageDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "backupdir") {
-      backupDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      backupDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "lastorgan") {
-      lastOrgan_ = juce::File(val);
+      lastOrgan_ = juce::File(inThisAppFolder(val));
     } else if (key == "metronome") {
       const auto parts = juce::StringArray::fromTokens(val, " ", "");
       if (parts.size() >= 3) {
@@ -5566,7 +5619,7 @@ void MasterpieceProcessor::clearRunningOrgan() {
 
 int MasterpieceProcessor::defaultMemoryLimitMB() {
   // 95% of the memory fitted: what else runs is in the free figure the load
-  // watches as it goes, and that watch, with a tenth of the memory kept free, is what
+  // watches as it goes, and that watch, with the reserve kept free, is what
   // stops a load short of the system's need. 80% kept 3.2 GB of 16 GB idle.
   int64_t mb = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 95 / 100;
   // Where the system ends a program at a ceiling of its own (iOS), the limit
@@ -5574,6 +5627,15 @@ int MasterpieceProcessor::defaultMemoryLimitMB() {
   if (const int64_t ceiling = processMemoryCeilingBytes(); ceiling > 0)
     mb = std::min<int64_t>(mb, std::max<int64_t>(256, (ceiling - memoryReserveBytes()) / (1024 * 1024)));
   return static_cast<int>(mb);
+}
+
+int MasterpieceProcessor::memoryReserveSettingMB() const { return mp::memoryReserveMB(); }
+
+void MasterpieceProcessor::setMemoryReserveMB(int mb) {
+  mb = std::max(0, mb);
+  if (mp::memoryReserveMB() == mb) return;
+  mp::setMemoryReserveMB(mb);
+  writeGlobalFile();
 }
 
 void MasterpieceProcessor::setMemoryLimitMB(int mb) {
@@ -9252,6 +9314,9 @@ LcdState MasterpieceProcessor::lcdState() const {
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
   s.combination = combinationText();
+  const auto [level, general] = combinationParts();
+  s.combinationLevel = level;
+  s.combinationGeneral = general;
   return s;
 }
 
@@ -9269,8 +9334,10 @@ void MasterpieceProcessor::applyLcdSetup() {
   p.lineWidth = lcdSetup_.width;
   const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
                              LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
-                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination};
-  for (int item : lcdSetup_.lines) p.lines.push_back({byItem[juce::jlimit(1, 9, item) - 1], ""});
+                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination,
+                             LcdField::Level,       LcdField::General};
+  for (int item : lcdSetup_.lines)
+    p.lines.push_back({byItem[juce::jlimit(1, static_cast<int>(std::size(byItem)), item) - 1], ""});
   lcd_.addPanel(std::move(p));
 }
 
@@ -11865,6 +11932,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // routing first, then the model and everything built from it -- so the
   // audio thread stands aside until this returns, however it returns.
   const EngineSuspension suspended(*this);
+  // A device change from here on waits for this load (see prepareToPlay).
+  const LoadHoldsEngine holds(*this);
   // No key of the old organ is held for a capture any more, and no capture
   // waits: a learn begun for the old organ's stops and manuals must not be
   // written into this one's, nor one it has taken.
@@ -13178,8 +13247,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // a test -- it is 0, which sized the scratch buffers to one frame for the
   // next 256-frame block to write past.
   loadProgress_.beginStep(LoadProgress::Step::Audio, voicePool());
-  if (sampleRate_ > 0.0)
-    prepareToPlay(sampleRate_, juce::jmax(1, maxBlock_));
+  {
+    const std::lock_guard<std::mutex> lock(prepareMutex_);
+    takePendingPrepare();
+    if (sampleRate_ > 0.0) prepareEngine(sampleRate_, juce::jmax(1, maxBlock_));
+  }
   phases.mark("audio");
   // The highest voice count and the late blocks are this organ's own.
   resetCounters();
@@ -14437,6 +14509,12 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
     std::string text;
     if (s.targetKind == MidiTargetKind::ConsoleDisplay || frameDisplay) {
       text = consoleText(frameDisplay ? kTextFrame : static_cast<int>(s.targetId));
+      // A two-line display (32 characters, 16 to a line) shows the level on
+      // one line and the general on the other.
+      const bool showsPlace = frameDisplay || static_cast<int>(s.targetId) == kTextFrame;
+      if (showsPlace && s.display == MidiDisplay::Lcd && !s.placed())
+        if (const auto [level, general] = combinationParts(); !level.empty())
+          text = (level + std::string(16, ' ')).substr(0, 16) + general;
       now = static_cast<int>(std::hash<std::string>{}(text) & 0x3fffffffu);
     } else if (s.display != MidiDisplay::None && !s.showsValue()) {
       now = 0;
@@ -14511,18 +14589,22 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
   return juce::jlimit(0, 127, juce::roundToInt(127.0f * (1.0f + db / 40.0f)));
 }
 
+std::pair<std::string, std::string> MasterpieceProcessor::combinationParts() const {
+  if (!simpleMode() && !stepperLevels()) return {};
+  // A divisional pressed last shows as a general does: its level and number.
+  if (player_.lastDivisional() > 0)
+    return {"L" + std::to_string(player_.memoryLevel()), "D" + std::to_string(player_.lastDivisional())};
+  const int frame = player_.frame();
+  if (frame < 1) return {};
+  const int perLevel = std::max(1, levelStep());
+  return {"L" + std::to_string((frame - 1) / perLevel + 1), "G" + std::to_string((frame - 1) % perLevel + 1)};
+}
+
 std::string MasterpieceProcessor::combinationText() const {
   const int frame = player_.frame();
-  // A divisional pressed last shows as a general does: its level and number.
-  if ((simpleMode() || stepperLevels()) && player_.lastDivisional() > 0)
-    return "Level " + std::to_string(player_.memoryLevel()) + ", div. " +
-           std::to_string(player_.lastDivisional());
+  // Short, to read from the bench: "L3 G2", "L3 D4".
+  if (const auto [level, general] = combinationParts(); !level.empty()) return level + " " + general;
   if (frame < 1) return "-";
-  if (simpleMode() || stepperLevels()) {
-    const int perLevel = std::max(1, levelStep());
-    return "Level " + std::to_string((frame - 1) / perLevel + 1) + ", gen. " +
-           std::to_string((frame - 1) % perLevel + 1);
-  }
   char b[16];
   std::snprintf(b, sizeof b, "Frame %03d", PlayerCombinations::shownNumber(frame));
   return b;

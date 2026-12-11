@@ -16,6 +16,7 @@ window can be resized freely. From top to bottom it holds:
 
 | Part | Height | Shown |
 |---|---|---|
+| Menu bar | One line of the menu font | On Windows, Linux and in the plugins; on macOS the menus are in the system's menu bar |
 | Top bar | 36 px (a second row of 36 px in a window narrower than 1024 px) | Always |
 | Page tabs | 28 px | When the console has more than one page, or a panel or the score is shown as a tab |
 | Console, panel, score or stop list | The rest | Always |
@@ -31,11 +32,16 @@ Masterpiece**, the diagnostics report and the log name the build the same way.
 
 ## The top bar
 
-From left to right the bar holds the **File**, **Organ**, **View**, **Settings**,
-**Window** and **Help** menus; the volume slider with its dB readout; the level
+On a computer the six menus, **File**, **Organ**, **View**, **Settings**,
+**Window** and **Help**, form a menu bar: along the top of the window on Windows,
+Linux and in the plugins, and in the system's menu bar on macOS. Moving the
+pointer along the bar opens the next menu. On phones and tablets the menus are
+buttons at the left of the top bar.
+
+From left to right the top bar holds the volume slider with its dB readout; the level
 meter; **Set**; the stepper (**<**, the frame readout and **>**); the tuning
 button, which shows the temperament and the pitch of A; the save button; and the
-Panic button, drawn as an octagon with a cross. The bar holds what a player
+Panic button, drawn as a yellow warning triangle. The bar holds what a player
 looks at or presses while playing; choices made once are in the menus.
 
 ![The File menu](../images/menu-file.png)
@@ -110,10 +116,12 @@ What the main window shows.
 | **Piston size** | A submenu: **Normal**, **Large**, **Larger**. The size of the pistons in the Combinations window. |
 | **Large frame number** | Shows the sequencer's number alone, in large figures, in the bar; the whole readout is in its tooltip. |
 | **Scale small pages to fit** | Magnifies a page much smaller than the organ's first page until it fills the window. Off by default. See [Scaling](#scaling). |
-| **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. Disabled in full screen. |
+| **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. With a detached page in front, sizes that page's window. Disabled in full screen. |
 | **Remember window positions** | Opens each window where it was last closed. Ticked by default. |
-| **Full screen** | Fills the screen with the window (F11). Esc or F11 leaves it. Present where the system allows it. |
+| **Full screen** | Fills the screen with the window (F11). Esc or F11 leaves it. On macOS it enters the system's full-screen space, as the window's green button and Ctrl-Cmd-F do. Present where the system allows it. |
 | **Console layout** | A submenu with the console's layouts, the one in use ticked. Present when the console is shown and the organ offers more than one layout. See [Layouts](#layouts). |
+
+![The stop list of the Nancy demo, four stops drawn](../images/stop-list.png)
 
 The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
@@ -163,6 +171,50 @@ ticked item closes the window.
 | **Metronome** | The Metronome window. See [Metronome](playing.md#metronome). |
 | **Tuner** | The Tuner window. See [Tuner](playing.md#tuner). |
 | **Split keyboard** | The Split keyboard window. See [Split keyboard](split-keyboard.md). |
+| **Statistics** | The Statistics window. See [Statistics](#statistics). |
+| **Performance check** | The Performance check window. See [Performance check](#performance-check). |
+
+### Statistics
+
+![The Statistics window](../images/window-statistics.png)
+
+**Window > Statistics** shows live figures of the computer and the engine,
+four times a second. The engine counts only while the window shows.
+
+| Section | What it shows |
+|---|---|
+| **Processor** | The load of all cores together and of each core (**Core 1**, **Core 2** and so on). |
+| **Audio blocks** | How long the audio blocks take, as a share of the time a block lasts: the **Median**, the **Slowest 1 in 100** and the blocks **Late since opened**, with a histogram in steps of 5 %; the last bar counts the late blocks. |
+| **Render threads** | The share each render thread takes (**Thread 1** is the audio thread), or **The audio thread renders alone**. |
+| **Voices** | The voices **Sounding** now, **By phase** (attack, loop and release) and the **Highest** since the load or the last **Reset**. |
+| **Memory** | The memory of the **Samples**, of the **Program** and of the **Computer**, with what is free. |
+
+### Performance check
+
+![The Performance check window](../images/window-performance-check.png)
+
+**Window > Performance check** measures how many voices the loaded organ plays
+on this computer. It draws every stop and coupler, with the couplers, ventils
+and stop gates the organ's Tutti draws, and strikes a chord again and again,
+one key larger each time, until an audio block comes late. It measures the
+player's settings first, then each engine option turned the other way, then
+the best combination. A run that comes late with a small chord draws the stops
+one at a time. The whole check takes at most ten minutes. Turn the volume down
+first: the check plays the organ aloud.
+
+| Control | What it does |
+|---|---|
+| **Start**, **Stop** | Starts the check; stops it, every key up and the player's settings and registration back. |
+| **Apply the best settings** | Sets the options of the best run, when it plays at least 5 % more voices than the player's own settings. It also sets the polyphony limit to the measured voices. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
+| **Copy report** | Copies the report: the build, the operating system, the processor, the voice limit, how the organ is loaded, and one line per run with its voices, chord and stops. |
+
+The window reads **Load an organ first.** with no organ loaded. At the end it
+reads **Done. Your settings are back; the best can be applied.** or **Done.
+Your settings are the best measured.** The options tried are the faster audio
+engine, real-time render threads, rendering on every logical processor, quick
+sleep, the sharing of the render threads, prefetch, and all effects bypassed;
+an option the computer lacks is left out. For a silent measurement on a
+generated organ, see [Automatic setup](general-settings.md#automatic-setup).
 
 ### Help
 
@@ -205,10 +257,10 @@ start with the environment variable `MASTERPIECE_UPDATE_CHECK=0`.
 | Volume slider | The master volume, with a readout in dB to its right. It widens with the window, from 160 px to 320 px. The bottom of the slider, -40 dB, is silence. Each organ keeps its own volume. | 0 dB; -40 to +24 dB in steps of 0.1 dB |
 | Level meter | Two rows of 14 lamps, left and right, showing the output level after the master fader. The scale starts at -48 dB; lamps 10 to 12 are amber and lamps 13 and 14 are red. The meter is hidden when less than 40 px remain for it. | |
 | **Set** | Stores what is drawn into the piston or step chosen last. See [Capture](playing.md#capture). | |
-| **<**, frame readout, **>** | The sequencer. The readout reads **Frame 003 / 012** (the current frame and the last one holding anything), **Frame - / 012** with no frame chosen, or **No frames**. With the sequencer set to levels of generals, and always in the **Simple** display mode, it reads **Level 2, general 3**. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
+| **<**, frame readout, **>** | The sequencer. The readout reads **Frame 003 / 012** (the current frame and the last one holding anything), **Frame - / 012** with no frame chosen, or **No frames**. With the sequencer set to levels of generals, and always in the **Simple** display mode, it shows two large numbers, the level in pale green and the general in pale orange. A click on the readout asks for a frame number. See [The sequencer](playing.md#the-sequencer-and-its-frames). | Frames 000 to 998 |
 | Tuning button | Shows the temperament, the pitch of A and the transposition, for example `Equal  A 439.8`, or `Equal  A 440.0  +2` with a transposition. A click opens the tuning panel. See [Transposer, temperament and pitch](playing.md#transposer-temperament-and-pitch). | |
 | Save button (a disk icon; its name is **Save state**) | Records the stops as they are now as the organ's starting state. See [Remembered between sessions](playing.md#remembered-between-sessions). | |
-| **Panic** (an octagon with a cross, last in the bar) | Releases every key on every channel, silences every note still sounding, and opens the MIDI inputs again. | |
+| **Panic** (a yellow warning triangle, last in the bar) | Releases every key on every channel, silences every note still sounding, and opens the MIDI inputs again. | |
 
 The bar is one row from a window 1024 px wide, in every language. It shortens
 in a fixed order when the window narrows: the volume fader narrows to 160 px,
@@ -236,7 +288,8 @@ The strip along the bottom edge shows, from left to right and separated by
    A load that stopped partway adds `INCOMPLETE (memory limit)`,
    `INCOMPLETE (memory low)` or `INCOMPLETE (load cancelled)`. A load with no
    audio reads `graphics only - no audio loaded`.
-2. `voices N`: the number of voices sounding now.
+2. `voices N`: the number of voices sounding now, then `highest N`: the most
+   voices that sounded at once since the load or the last **Reset**.
 3. While the sample cache is being written in silence, `creating the sample
    cache`, with a percentage and, after a few seconds, the time left. A cache
    that could not be written reads `sample cache not saved` or `sample cache
@@ -246,6 +299,18 @@ The strip along the bottom edge shows, from left to right and separated by
    `late blocks N` (audio blocks that took longer than the audio they produced)
    and, with streamed release tails, `streamed releases fell behind Nx: turn
    off "Stream releases from disk" in Organ settings`.
+
+**Reset**, at the left end of the line, clears the highest voice count, the late
+blocks, the dropped notes and the automatic voice limit, so the effect of a
+change of settings can be read from there. A load clears them too.
+
+The line also shows short notices for a few seconds: the MIDI message just
+learned (**Learned: \<message\>**), and why a quit or power-off button did
+nothing: **Quit and power-off buttons work once Masterpiece has run two
+minutes: N s left**, **Hold the quit or power-off button three seconds**, or
+**Shutting the computer down is not allowed: turn it on in Settings, Remote
+control**. A learned MIDI message also shows for a moment over the console,
+with the name of what it now plays.
 
 After a load with no audio, the line reads `65 stops, 312 ranks, graphics only
 - no audio loaded | voices 0, no audio 24`. The line is cut short in a narrow
@@ -273,10 +338,11 @@ A right-click on a console page tab opens a menu:
 
 | Item | Shown when |
 |---|---|
-| **Open in its own window** | The page has no window. |
-| **Open in its own window, main layout**, **Open in its own window, alternate layout 1 (portrait)** and so on | The page has no window and the organ offers more than one layout. Opens the window in that layout. |
-| **Bring its window to the front** | The page has a window. |
-| **Close its window** | The page has a window. |
+| **Detach** | The page has no window. |
+| **Detach, main layout**, **Detach, alternate layout 1 (portrait)** and so on | The page has no window and the organ offers more than one layout. Opens the window in that layout. |
+| **Bring window to the front** | The page has a window. |
+| **Close window** | The page has a window. |
+| **Hide this tab** | The console has more than one page tab. The page stays in the **View** menu, and choosing it there brings the tab back. Hidden tabs are kept per organ (`hiddentab` lines in `settings.mpglobal`). |
 
 A right-click on a panel's tab offers **Rename \<name\>...**. In the plugins the
 pages stay tabs and the icon and menu are absent.
@@ -335,7 +401,7 @@ drawn in the main layout, whole.
 |---|---|
 | Drawstop, rocker, coupler, tremulant | A click toggles the switch. A drag that starts on one and crosses others sets each one it enters to the state the first took, so one stroke along a row draws or retires the whole row. |
 | Piston, setter, or any button the organ marks as momentary | The button is pressed while the mouse button is down and released with it. A piston fires on the press. |
-| Drawn key of a drawn manual | A click plays the key, on the channel of the keyboard that the manual belongs to, through the same path as a MIDI key. The key sounds while the button is held. Sliding along the manual plays the keys under the pointer in turn; sliding from one manual onto another moves the note to the other manual. With the pointer at rest on a manual, a tooltip names the keyboard, the MIDI device that plays it and its channel: `Great: Fatar, channel 2`; the device is the one bound to the keyboard, or the one that last played that channel, and is left out until one has. |
+| Drawn key of a drawn manual | A click plays the key, on the channel of the keyboard that the manual belongs to, through the same path as a MIDI key. The key sounds while the button is held. Sliding along the manual plays the keys under the pointer in turn; sliding from one manual onto another moves the note to the other manual. With the pointer at rest on a manual, a tooltip names the keyboard, the MIDI device that plays it and its channel: `Great: Fatar, channel 2`; the device is the one bound to the keyboard, or the one that last played that channel, and is left out until one has. A manual that no MIDI channel reaches plays directly when its keys are clicked, and its tooltip reads `Great: no channel set, set it in Settings > MIDI` once channels have been set for other keyboards. |
 | Swell shoe, crescendo pedal, dial or slider | A press takes hold of the control and moves nothing. A drag then moves the value from where it was. |
 | Stop with no pipes in the set | A click on it is refused while it is pushed in. See [Stops that make no sound](#stops-that-make-no-sound). |
 
@@ -387,7 +453,7 @@ themselves are described on [MIDI and consoles](midi.md).
 
 | Object | Menu |
 |---|---|
-| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **Learn on and off (two messages)...**; a submenu **Learn one message as** with **Toggle**, **While held**, **Draw only** and **Cancel only**; **MIDI window...**; and **Clear mapping**. |
+| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **Learn on and off (two messages)...**; a submenu **Learn one message as** with **Toggle**, **While held**, **Draw only** and **Cancel only**; **MIDI window...**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. |
 | Swell shoe, crescendo, dial, slider; expression pedal fader | The control's name, its mappings (`CC 7 ch 1  (closed at 0, open at 127)`) or **Not mapped**, **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. |
 | Key of a drawn manual | The MIDI window of that manual: which keyboard plays it and the controls that bring it to a keyboard. |
 | Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. |
@@ -645,7 +711,7 @@ A tooltip appears after the pointer rests on a control for 700 ms.
 | Where | Tooltip |
 |---|---|
 | Console drawstop with no sound | **\<stop\> is not available** or **\<stop\> is not loaded: chosen in Organ settings, Stops** |
-| Drawn manual | The keyboard that plays it, its MIDI device and its channel: **\<keyboard\>: \<device\>, channel \<n\>**, or **\<keyboard\>: channel \<n\>** before a device has played it |
+| Drawn manual | The keyboard that plays it, its MIDI device and its channel: **\<keyboard\>: \<device\>, channel \<n\>**, or **\<keyboard\>: channel \<n\>** before a device has played it, or **\<keyboard\>: no channel set, set it in Settings > MIDI** |
 | Plain stop list tile | **This stop's ranks ship no pipes in this sample set** or **Not loaded: chosen in Organ settings, Stops** |
 | Tab icon | **Open this page in its own window, to move to another screen** or **Close this page's window and bring it back here** |
 | **Set** | Names the target: **Set: store what is drawn into \<name\>**, or **Set: choose a piston or a step, draw the stops, then press Set to store them there**. While Set is held from the console or the Combinations window: **Set is on from the console or the combinations window: pistons store. Press to let it go.** |
@@ -656,6 +722,7 @@ A tooltip appears after the pointer rests on a control for 700 ms.
 | Expression pedal fader | The organ's full name for the shoe |
 | Panel bar | **Make the stops smaller**, **Make the stops bigger**, **Fit the stops to the window**, **Give this panel a name of its own**, **Tick the elements this panel shows; touch a name to change it**, **Keep the sections, hidden elements, window and colours**, **Show this panel in a window of its own, or back among the tabs** |
 | Status line | The whole text of the line |
+| **Reset** on the status line | **Clear the highest voice count and the late blocks** |
 
 A dialog shows its tooltips inside itself, so a tip comes up in front of the
 dialog it belongs to.
