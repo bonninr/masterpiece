@@ -165,7 +165,9 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     strikeMs_ = nowMs;
     return true;
   }
-  // A level: the chord held, let go, struck again.
+  // A level: the chord held, let go, struck again. Its first moments are
+  // not measured (Timing::graceMs).
+  if (nowMs - phaseMs_ < t_.graceMs) lateAt_ = rig_.lateBlocks();
   if (rig_.lateBlocks() > lateAt_) {
     // Late: everything up at once, before the next block is late too.
     rig_.hold(0);
@@ -201,7 +203,7 @@ bool PerformanceCheck::tick(int64_t nowMs) {
     struck_ = true;
     strikeMs_ = nowMs;
   }
-  if (nowMs - phaseMs_ >= t_.levelMs) {
+  if (nowMs - phaseMs_ >= t_.graceMs + t_.levelMs) {
     // The whole level in time.
     if (levelVoices_ >= run_.voices) {
       run_.voices = levelVoices_;
