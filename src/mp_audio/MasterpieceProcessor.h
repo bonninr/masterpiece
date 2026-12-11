@@ -1188,6 +1188,7 @@ public:
   // One line to the log for each type on; how many. Message thread.
   int writeLogTypes();
   bool midiLogging() const { return logMidi_.load(std::memory_order_acquire); }
+  void logSysexOut(const std::vector<uint8_t>& bytes) const;
   int midiMapRepairedOnLoad() const { return midiMapRepaired_; }
   // The switch whose MIDI a drawn switch shows and learns: the stop itself
   // for its copy on another page (#870), else the switch. Message thread.
