@@ -578,6 +578,42 @@ void MasterpieceProcessor::audioWorkgroupContextChanged(const juce::AudioWorkgro
 }
 
 void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock) {
+  const std::lock_guard<std::mutex> lock(prepareMutex_);
+  if (loadHoldsEngine_ > 0) {
+    pendingRate_ = sampleRate;
+    pendingBlock_ = samplesPerBlock;
+    preparePending_ = true;
+    return;
+  }
+  prepareEngine(sampleRate, samplesPerBlock);
+}
+
+void MasterpieceProcessor::takePendingPrepare() {
+  if (!preparePending_) return;
+  preparePending_ = false;
+  sampleRate_ = pendingRate_ > 0.0 ? pendingRate_ : 48000.0;
+  maxBlock_ = juce::jmax(1, pendingBlock_);
+}
+
+MasterpieceProcessor::LoadHoldsEngine::LoadHoldsEngine(MasterpieceProcessor& p) : proc(p) {
+  const std::lock_guard<std::mutex> lock(proc.prepareMutex_);
+  ++proc.loadHoldsEngine_;
+}
+
+MasterpieceProcessor::LoadHoldsEngine::~LoadHoldsEngine() {
+  const std::lock_guard<std::mutex> lock(proc.prepareMutex_);
+  // A device change after the load's own prepare: the engine still
+  // suspended, it is rebuilt for the new device here.
+  if (--proc.loadHoldsEngine_ > 0 || !proc.preparePending_) return;
+  proc.takePendingPrepare();
+  try {
+    proc.prepareEngine(proc.sampleRate_, proc.maxBlock_);
+  } catch (...) {
+    juce::Logger::writeToLog("audio: the engine could not be prepared for the new device");
+  }
+}
+
+void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock) {
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
   maxBlock_ = juce::jmax(1, samplesPerBlock);
   // A plugin hears only its host: the mappings learned on a console in the
@@ -813,6 +849,9 @@ void MasterpieceProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 }
 
 void MasterpieceProcessor::releaseResources() {
+  // A load rebuilds the engine and lets every key go itself.
+  const std::lock_guard<std::mutex> lock(prepareMutex_);
+  if (loadHoldsEngine_ > 0) return;
   const AudioLock audio(*this);
   voices_.quiesce();
   soundingNotes_.clear();
@@ -11882,6 +11921,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // routing first, then the model and everything built from it -- so the
   // audio thread stands aside until this returns, however it returns.
   const EngineSuspension suspended(*this);
+  // A device change from here on waits for this load (see prepareToPlay).
+  const LoadHoldsEngine holds(*this);
   // No key of the old organ is held for a capture any more, and no capture
   // waits: a learn begun for the old organ's stops and manuals must not be
   // written into this one's, nor one it has taken.
@@ -13195,8 +13236,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // a test -- it is 0, which sized the scratch buffers to one frame for the
   // next 256-frame block to write past.
   loadProgress_.beginStep(LoadProgress::Step::Audio, voicePool());
-  if (sampleRate_ > 0.0)
-    prepareToPlay(sampleRate_, juce::jmax(1, maxBlock_));
+  {
+    const std::lock_guard<std::mutex> lock(prepareMutex_);
+    takePendingPrepare();
+    if (sampleRate_ > 0.0) prepareEngine(sampleRate_, juce::jmax(1, maxBlock_));
+  }
   phases.mark("audio");
   // The highest voice count and the late blocks are this organ's own.
   resetCounters();

@@ -129,6 +129,9 @@ public:
     writeBlockLog();
   }
 
+  // A device change while a load rebuilds the engine on another thread waits
+  // for the load: the load then prepares once more, at the new rate and
+  // block. The two rebuilds met in the same buffers and crashed.
   void prepareToPlay(double sampleRate, int samplesPerBlock) override;
   // The device is stopping, most often to change its buffer size: the engine
   // comes to rest before prepareToPlay rebuilds it. Left running, the workers,
@@ -4631,6 +4634,24 @@ private:
     ~EngineSuspension();
     MasterpieceProcessor& proc;
   };
+  // What prepareToPlay rebuilds, run by it and by a load.
+  void prepareEngine(double sampleRate, int samplesPerBlock);
+  // Held by prepareToPlay, releaseResources and a load as each rebuilds the
+  // engine. While a load holds the engine, a device change is kept in
+  // pendingRate_ and pendingBlock_ for the load to take.
+  struct LoadHoldsEngine {
+    explicit LoadHoldsEngine(MasterpieceProcessor& p);
+    ~LoadHoldsEngine();
+    MasterpieceProcessor& proc;
+  };
+  std::mutex prepareMutex_;
+  int loadHoldsEngine_ = 0;  // loads holding it: an archive's load holds it inside its own
+  bool preparePending_ = false;
+  double pendingRate_ = 0.0;
+  int pendingBlock_ = 0;
+  // A device change that came during the load, taken at the load's own
+  // prepare; prepareMutex_ is held.
+  void takePendingPrepare();
   // False until a load has finished; pallets start no voices before then.
   std::atomic<bool> palletsLive_{false};
   // Set with palletsLive_: the first block after a load opens the pallets of
