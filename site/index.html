@@ -211,9 +211,9 @@
     </div>
 
     <div class="steps">
-      <div class="step"><h3>More than 100 organs tested</h3><p>Each set loaded, played on every keyboard, and every console page checked.</p></div>
+      <div class="step"><h3>159 organs walked</h3><p>Every switch, key, coupler, crescendo step and combination of each set checked against its definition.</p></div>
       <div class="step"><h3>A third of the memory</h3><p>Samples held in a lossless code and decoded as each pipe speaks.</p></div>
-      <div class="step"><h3>3&ndash;5&times; rendering speed</h3><p>Custom AVX2, SSE2 and NEON vector code, measured at 512 voices.</p></div>
+      <div class="step"><h3>3.7&times; the voices of 0.10.0</h3><p>8,644 voices on a 2012 dual-core processor, every block in time.</p></div>
       <div class="step"><h3>Six platforms</h3><p>Windows, macOS, Linux, Raspberry Pi, Android and iOS, with VST3, AU and LV2 plugins.</p></div>
     </div>
   </div>
@@ -230,9 +230,9 @@
         <li><div><h3>Hauptwerk-format definitions</h3><p>Full, compact and composite XML, with every console page, jamb and console size the set draws.</p></div></li>
         <li><div><h3>GrandOrgue organs</h3><p><code>.organ</code> definitions converted as they load, console included, and every manual playable.</p></div></li>
         <li><div><h3>jOrgan organs</h3><p><code>.disposition</code> files with their SoundFonts, sfArk ones unpacked once, converted as they load.</p></div></li>
-        <li><div><h3>Archives as shipped</h3><p>RAR 4 and 5, solid, multi-part and multi-volume, and GrandOrgue <code>.orgue</code> packages. An unpacked folder works too. WAV and WavPack samples at any rate.</p></div></li>
-        <li><div><h3>Original switch network</h3><p>Couplers, sub- and super-octaves, unison off, reversibles, crescendo and alternate ranks.</p></div></li>
-        <li><div><h3>Organ installer</h3><p>Packages installed into an organs folder, upgraded component by component, and uninstalled, with the free space checked first.</p></div></li>
+        <li><div><h3>Archives as shipped</h3><p>RAR 4 and 5, solid, multi-part and multi-volume, GrandOrgue <code>.orgue</code> packages and gzip-packed definitions. An unpacked folder works too. WAV and WavPack samples at any rate.</p></div></li>
+        <li><div><h3>Event network</h3><p>One engine core for the organ's action: couplers, sub- and super-octaves, unison off, reversibles, crescendo, alternate ranks and delayed stop action.</p></div></li>
+        <li><div><h3>Organ installer</h3><p>Packages installed into an organs folder, upgraded component by component, and uninstalled, with the free space checked first. Samples stored in lossless WavPack take about 0.4&times; the space of WAV.</p></div></li>
         <li><div><h3>Favourites and the Open window</h3><p>Up to 64 favourite organs, by slot, last used or most used, with a search box, and every organ installed.</p></div></li>
         <li><div><h3>Test Sound organ</h3><p>Generated on the device at the first start, to hear the setup before any sample set is installed.</p></div></li>
       </ul>
@@ -282,16 +282,16 @@
   <div class="wrap split flip">
     <div>
       <h2>More voices on every processor, <span class="tone">custom vector code</span></h2>
-      <p class="lead">Every voice runs through AVX2, SSE2 or NEON kernels, spread over every logical processor at real-time priority where the system grants it.</p>
+      <p class="lead">Every voice runs through AVX2, SSE2 or NEON kernels, spread over every logical processor at real-time priority where the system grants it. At the first start, the performance check finds the engine settings that give this computer the most voices.</p>
       <div class="figures">
-        <div class="figure"><div class="value">3&ndash;5&times;<sup>1</sup></div><p>AVX2 rendering speed</p></div>
-        <div class="figure"><div class="value">&minus;78%<sup>2</sup></div><p>Memory, 24-bit, held compressed with releases streamed</p></div>
-        <div class="figure"><div class="value">18&times;<sup>3</sup></div><p>Faster than real time, virtuoso test</p></div>
+        <div class="figure"><div class="value">3.7&times;<sup>1</sup></div><p>The voices of 0.10.0, 2012 dual-core processor</p></div>
+        <div class="figure"><div class="value">16,985<sup>2</sup></div><p>Voices in time on an eight-core desktop processor</p></div>
+        <div class="figure"><div class="value">3&ndash;5&times;<sup>3</sup></div><p>AVX2 rendering speed</p></div>
       </div>
       <ol class="notes">
+        <li>Friesach, keys struck again and again, every audio block in time: 8,644 voices against 2,362 for 0.10.0. Release tails read straight from memory, retuning at load, voice setup on the render threads and one chest tilt filter per bus.</li>
+        <li>The same test on an eight-core desktop processor, every block in time. The Polyphony setting reaches 65,536 voices.</li>
         <li>512 voices on an Intel i7, against the same engine without vector code; 1.7&ndash;3.3&times; with SSE2, about 3&times; with NEON on a Raspberry Pi 4.</li>
-        <li>Reference sample set, 24-bit samples: 16.2 GB held in memory as recorded, 3.62 GB held compressed with release tails streamed, bit for bit.</li>
-        <li><a href="https://hauptwerk-augustine.info/Lemmer.php">Lemmer</a> on an eight-core i7-9700, streamed releases: each audio block computed in 5.4% of its own length on average, and the slowest 1% still 10&times; faster than real time. The virtuoso test: 1,518 notes in 33 seconds, up to 1,300 notes a second.</li>
         <li>Release tail cutoff: tails end once they fall below &minus;90 dB, inaudible in every test, which frees their voices for the notes being played. At &minus;80 dB, the virtuoso test on a two-core i3 runs with 95% fewer late blocks, and a few release recordings with a late sound in them can end a little early.</li>
       </ol>
     </div>
@@ -302,9 +302,29 @@
       <tr><td>Enclosures</td><td>Level and treble shelf to the set's stated depth</td></tr>
       <tr><td>Tremulants</td><td>Amplitude and pitch modulation per chest and per pipe</td></tr>
       <tr><td>Interpolation</td><td>Hermite (Catmull-Rom)</td></tr>
-      <tr><td>Polyphony</td><td>725 voices a processor thread by default, up to 16,384; the longest-fading releases give way first</td></tr>
+      <tr><td>Sound realism</td><td>Fastest, Balanced, Most realistic: the wind moves each pipe's level, then its pitch, then its harmonics</td></tr>
+      <tr><td>Polyphony</td><td>725 voices a processor thread by default, at least 1,536, up to 65,536, or the voices the performance check reached; the longest-fading releases give way first</td></tr>
       <tr><td>Release tails</td><td>Ended below hearing, &minus;90 dB by default<sup>4</sup></td></tr>
     </table>
+  </div>
+</section>
+
+<section class="alt" id="setup">
+  <div class="wrap split">
+    <div>
+      <h2>Set up in two minutes, <span class="tone">measured on your computer</span></h2>
+      <p class="lead">The first-start wizard measures the processor, finds the audio driver and buffer size for the output device, and offers three steps of sound realism with their cost in voices.</p>
+      <ul class="points">
+        <li><div><h3>Performance check</h3><p>A generated organ played silently, 77 s on the test PC. The engine settings that give the most voices are applied. Settings &gt; Diagnostics runs it again at any time, and Apply saves the voices reached as the Polyphony limit.</p></div></li>
+        <li><div><h3>Automatic audio setup</h3><p>Driver and buffer size from 64 to 1024 samples, one size above the smallest that played clean, confirmed by 20 s of play. Restore previous settings puts the old ones back.</p></div></li>
+        <li><div><h3>Sound realism</h3><p>Fastest, Balanced and Most realistic, in the wizard and the tuning panel.</p></div></li>
+        <li><div><h3>Projected load memory</h3><p>The load window shows the memory the organ will need. A load keeps a tenth of the memory free and can be cancelled early for lighter settings.</p></div></li>
+        <li><div><h3>Statistics window</h3><p>Load per core, audio block times, render threads, voices by attack, loop and release, and memory, live.</p></div></li>
+      </ul>
+    </div>
+    <figure class="frame" style="margin:0 auto;max-width:571px">
+      <img src="screenshots/shot-sound-realism.png" alt="The setup wizard's Sound realism step: Fastest, Balanced and Most realistic">
+    </figure>
   </div>
 </section>
 
@@ -464,11 +484,11 @@
       <h2>Complete combination action <span class="tone">on every organ</span></h2>
       <p class="lead">Generals, divisionals and a sequencer beside the organ's own pistons, on sets with few pistons or none.</p>
       <ul class="points">
-        <li><div><h3>Generals and divisionals</h3><p>Up to 100 generals, general cancel and named sets, saved per organ.</p></div></li>
+        <li><div><h3>Generals and divisionals</h3><p>Up to 100 generals, general cancel and named sets, saved per organ. Each divisional keeps one combination per memory level and covers every division its manual plays.</p></div></li>
         <li><div><h3>999-frame sequencer</h3><p>Next and previous on any MIDI button, digits and Insert as on a setter board.</p></div></li>
         <li><div><h3>Combination couplers</h3><p>Pedal with Great, bass and melody couplers left in place, program couplers at 16&prime;, 8&prime; and 4&prime;.</p></div></li>
         <li><div><h3>Note hold</h3><p>Held notes through stop changes, and a sustain pedal.</p></div></li>
-        <li><div><h3>Crescendo of your own</h3><p>32 steps on organs that have none, GrandOrgue sets among them, with ready-made registrations from PP to Tutti.</p></div></li>
+        <li><div><h3>Crescendo of your own</h3><p>32 steps on organs that have none, GrandOrgue sets among them, with ready-made registrations from PP to Tutti, and each step learnable from MIDI.</p></div></li>
       </ul>
     </div>
     <div class="stack">
@@ -491,9 +511,12 @@
         <li><div><h3>EQ per rank and division</h3><p>Ten presets and your own, each on a MIDI button.</p></div></li>
         <li><div><h3>Pan and stereo width</h3><p>Per rank and per division.</p></div></li>
         <li><div><h3>Attack emphasis</h3><p>Each pipe begins louder or softer and settles to its own level.</p></div></li>
-        <li><div><h3>Pipe detune and wind sway</h3><p>Per organ, off by default.</p></div></li>
+        <li><div><h3>EQ per pipe</h3><p>A parametric EQ for a single pipe, with bands of any number and type.</p></div></li>
+        <li><div><h3>Pipe detune, drift and wind sway</h3><p>Per organ, off by default. Drift lets each pipe wander slowly in pitch while it sounds.</p></div></li>
         <li><div><h3>Mixer</h3><p>Faders, mute and solo for outputs, divisions, perspectives and mixes of ranks, from MIDI knobs, the Outputs tab or the control API.</p></div></li>
         <li><div><h3>Output stage</h3><p>Up to 64 outputs on device channels of their own, with sends, a room, an EQ and a crossover each, for a subwoofer or a speaker of several ways; speaker groups; compressor, peak limiter and output presets.</p></div></li>
+        <li><div><h3>Room and headphone correction</h3><p>A correction from a room measurement per output pair, named EQ profiles for each speaker, and headphone corrections with a search.</p></div></li>
+        <li><div><h3>Plugin buses and parameters</h3><p>One stereo bus per output pair in the VST3, AU and LV2 plugins; registration, swells, pistons, rank levels and outputs as host parameters; an offline bounce that sounds as the live take.</p></div></li>
       </ul>
     </div>
     <div class="stack">
@@ -577,12 +600,13 @@
 <section class="alt" id="consoles">
   <div class="wrap">
     <div class="section-head">
-      <h2>More than 100 organs tested, <span class="tone">and counting</span></h2>
+      <h2>159 organs walked, <span class="tone">and counting</span></h2>
       <div class="heads">
         <a class="more" href="https://hauptwerk-augustine.info/Completely_free_samples.php">Augustine’s free sample sets</a>
         <a class="more" href="attribution.html">Sample set credits</a>
       </div>
     </div>
+    <p class="lead" style="margin-top:-24px">Each set goes through the walk a technician makes at a general checkup: every switch, key, coupler, crescendo step and combination checked against its definition, then 20,000 random events replayed from a seed. 154 million checks over 136 Hauptwerk-format, 7 GrandOrgue and 16 jOrgan organs. <a href="https://github.com/bonninr/masterpiece/discussions/1624">The walk and its findings</a></p>
     <div class="gallery">
       <figure><img loading="lazy" src="screenshots/Lipiny.jpg" alt="Lipiny console"><figcaption>Lipiny<span>A. Volkmann, 1898 · <a href="https://piotrgrabowski.pl/lipiny/">Piotr Grabowski</a></span></figcaption></figure>
       <figure><img loading="lazy" src="screenshots/CracowStJohnCantius.jpg" alt="Kraków console"><figcaption>Kraków, St. John Cantius<span>40 stops · <a href="https://piotrgrabowski.pl/cracow-st-john-cantius/">Piotr Grabowski</a></span></figcaption></figure>
