@@ -507,7 +507,7 @@ Every change in a MIDI dialog is saved at once, and a learn is saved within a mo
 
 When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file starts from the default console and the organ's own channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name, a divisional's binding included.
 
-When an organ loads, Masterpiece repairs a file that names a manual the organ lacks, or lists an identical manual entry twice. It logs `midi: repaired the saved mapping` and keeps the original beside the new file as `<organ>.mpmidi.before-repair`.
+When an organ loads, Masterpiece leaves the mapping file as it is. An assignment to a manual the organ does not have does nothing; a window says how many there are, once per organ while the program runs. A manual entry listed twice word for word plays once.
 
 The files are plain text, one record per line, with `#` for comments. A binding line has these fields:
 

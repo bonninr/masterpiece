@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <utility>
 #include "Settings.h"
 #include "OrganSettings.h"
@@ -2800,26 +2801,21 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                     TRANS("The organ was installed in part, or a package it needs is missing. "
                           "Installing the organ again, with every package it needs, usually puts it right."));
   }
-  // Say it out loud, once. The status line has no room beside the console's
-  // buttons, and a mapping that changes without a word costs more trust than
-  // the fault it fixes. Only shown when a repair actually happened, which is
-  // the first load of a mapping saved by 0.3.7 or earlier.
-  if (const int fixed = proc_.midiMapRepairedOnLoad(); fixed > 0) {
-    status_ += "  -  " + TRANS("MIDI mapping repaired");
-    juce::AlertWindow::showMessageBoxAsync(
-        juce::MessageBoxIconType::InfoIcon, TRANS("MIDI mapping repaired"),
-        TRANS("The saved MIDI mapping for this organ assigned more than one manual "
-              "to the same channel, which left some manuals silent.") +
-            " " +
-            (fixed == 1 ? TRANS("1 conflicting assignment was removed, and each manual now "
-                                "uses the organ's own channel.")
-                        : TRANS("%1 conflicting assignments were removed, and each manual now "
-                                "uses the organ's own channel.")
-                              .replace("%1", juce::String(fixed))) +
-            "\n\n" +
-            TRANS("Your previous mapping was saved next to the new one with the "
-                  "ending \".before-repair\". You can reassign manuals in "
-                  "Settings > MIDI."));
+  // Said once per organ while the program runs: the file is the player's and
+  // stays as it is, so the player is the one to decide (#1640).
+  if (const int unknown = proc_.midiMapUnknownManuals(); unknown > 0) {
+    static std::set<juce::String> told;
+    if (told.insert(odf.getFullPathName()).second)
+      juce::AlertWindow::showMessageBoxAsync(
+          juce::MessageBoxIconType::InfoIcon, TRANS("Check the MIDI mapping"),
+          (unknown == 1 ? TRANS("The saved MIDI mapping for this organ has 1 assignment to a manual this "
+                                "organ does not have.")
+                        : TRANS("The saved MIDI mapping for this organ has %1 assignments to manuals this "
+                                "organ does not have.")
+                              .replace("%1", juce::String(unknown))) +
+              "\n\n" +
+              TRANS("These assignments do nothing, and the file is left as it is. You can change the "
+                    "assignments in Settings > MIDI."));
   }
   top_.setStatus(status_);
 

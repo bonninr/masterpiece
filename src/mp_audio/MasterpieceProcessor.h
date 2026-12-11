@@ -1189,7 +1189,8 @@ public:
   int writeLogTypes();
   bool midiLogging() const { return logMidi_.load(std::memory_order_acquire); }
   void logSysexOut(const std::vector<uint8_t>& bytes) const;
-  int midiMapRepairedOnLoad() const { return midiMapRepaired_; }
+  // Assignments in the loaded mapping to manuals this organ does not have.
+  int midiMapUnknownManuals() const { return midiMapUnknownManuals_; }
   // The switch whose MIDI a drawn switch shows and learns: the stop itself
   // for its copy on another page (#870), else the switch. Message thread.
   Id midiSwitchFor(Id switchId) const {
@@ -3530,7 +3531,7 @@ private:
   // How many manual assignments the last load had to discard from a saved
   // mapping. Shown to the player, because a mapping that changes under them
   // without a word would cost more trust than the fault it fixes.
-  int midiMapRepaired_ = 0;
+  int midiMapUnknownManuals_ = 0;
   // Each copy of a stop drawn on another page, to the stop (#870). Built with
   // the MIDI map at load.
   std::unordered_map<Id, Id> switchMidiOwner_;

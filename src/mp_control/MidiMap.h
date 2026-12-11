@@ -857,19 +857,20 @@ public:
   // nothing on screen says which, so an assignment takes the channel rather
   // than sharing it. `deviceId` 0 (any console) collides with everything.
   void releaseChannel(int channel, int deviceId, Id keepKeyboardId);
-  // Repair a mapping that cannot be what anyone meant, and say how many
-  // bindings went. Two things are dropped:
-  //   - a binding for a keyboard this organ does not have (a stale file, or
-  //     one written for a different set), and
-  //   - a binding listed twice over, identical in every field, which only
-  //     doubles the work of each note.
+  // The player's file is theirs: nothing here rewrites it (#1640).
+  //   - A binding listed twice over, identical in every field, would play
+  //     every note twice: the copies are dropped from memory only.
+  //   - A binding for a keyboard this organ does not have (a file written for
+  //     another set) does nothing. It is kept and counted, so the player can
+  //     be told.
   //
   // Manuals sharing a channel are NOT a fault. One keyboard playing two
   // divisions is a coupler a player can build for themselves, and a rig with
   // more manuals than keyboards has no other way to reach them. Up to 0.5.3
   // every binding in such a collision was dropped, which made the mapping
   // impossible to keep.
-  int repairKeyboardBindings(const std::vector<Id>& playableKeyboards);
+  int dropRepeatedKeyboardBindings();
+  int unknownKeyboardBindings(const std::vector<Id>& organKeyboards) const;
   // An input only the mappings that name it may take: the split keyboard's
   // (#358). Its notes are the player's keys already routed, on channels of its
   // own, and a mapping made for any input would take them a second time.

@@ -12880,7 +12880,7 @@ public:
     mp::MidiMap map;
     MP_CHECK(map.fromText(shared), "the file parses");
     MP_CHECK(map.keyboardBindings().size() == 3, "all three claims were read");
-    MP_CHECK(map.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(map.dropRepeatedKeyboardBindings() == 0 && map.unknownKeyboardBindings(playable) == 0,
              "three manuals on one channel is a choice, not a fault");
     MP_CHECK(map.keyboardBindings().size() == 3, "all three survive the load");
 
@@ -12893,37 +12893,41 @@ public:
     mp::MidiMap good;
     good.fromText("manual 2 1 0 127 0 1 127 0 0 0 any\n"
                   "manual 3 2 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(good.repairKeyboardBindings(playable) == 0, "a good mapping is kept");
+    MP_CHECK(good.dropRepeatedKeyboardBindings() == 0 && good.unknownKeyboardBindings(playable) == 0,
+             "a good mapping is kept");
     MP_CHECK(good.keyboardBindings().size() == 2, "both assignments survive");
 
     // A split keyboard -- one manual bound twice over two halves.
     mp::MidiMap split;
     split.fromText("manual 2 1 36 60 0 1 127 0 0 0 any\n"
                    "manual 2 1 61 96 0 1 127 0 0 0 any\n");
-    MP_CHECK(split.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(split.dropRepeatedKeyboardBindings() == 0,
              "one manual bound over two halves is kept");
 
     // The same binding listed twice only doubles the work of every note.
     mp::MidiMap twice;
     twice.fromText("manual 2 1 0 127 0 1 127 0 0 0 any\n"
                    "manual 2 1 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(twice.repairKeyboardBindings(playable) == 1,
-             "an identical duplicate goes");
+    MP_CHECK(twice.dropRepeatedKeyboardBindings() == 1,
+             "an identical duplicate is played once");
     MP_CHECK(twice.keyboardBindings().size() == 1, "one copy stays");
 
-    // A manual this organ does not have is stale, whatever else is right.
+    // A manual this organ does not have is counted for the player and kept:
+    // the file is the player's (#1640).
     mp::MidiMap stale;
     stale.fromText("manual 9 5 0 127 0 1 127 0 0 0 any\n"
                    "manual 2 2 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(stale.repairKeyboardBindings(playable) == 1, "the stale manual goes");
-    MP_CHECK(stale.keyboardBindings().size() == 1 &&
-                 stale.keyboardBindings().front().keyboardId == 2,
-             "the valid one stays");
+    MP_CHECK(stale.dropRepeatedKeyboardBindings() == 0 && stale.unknownKeyboardBindings(playable) == 1,
+             "the unknown manual is counted");
+    MP_CHECK(stale.keyboardBindings().size() == 2, "and both assignments stay");
+    std::vector<mp::MidiMap::KeyHit> one;
+    stale.matchKeyboards(0, 2, 60, 100, 0.0, one);
+    MP_CHECK(one.size() == 1 && one[0].keyboardId == 2, "the known manual still plays");
 
     // Round trip: what was loaded is what is written back.
     mp::MidiMap again;
     again.fromText(map.toText());
-    MP_CHECK(again.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(again.dropRepeatedKeyboardBindings() == 0,
              "a shared mapping survives being saved and read again");
     MP_CHECK(again.keyboardBindings().size() == 3, "all three come back");
   }
