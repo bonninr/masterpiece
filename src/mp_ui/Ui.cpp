@@ -4022,11 +4022,23 @@ void MasterpieceEditor::timerCallback() {
   const auto [levelPart, placePart] = proc_.combinationParts();
   const bool place = levels && !levelPart.empty();
   const bool divisional = place && placePart.front() == 'D';
-  const juce::String levelNumber = place ? juce::String(levelPart.substr(1)) : juce::String();
-  const juce::String placeNumber = place ? juce::String(placePart.substr(1)) : juce::String();
-  if (stepFrame_.large != place || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber ||
+  juce::String levelNumber, placeNumber;
+  if (place) {
+    levelNumber = juce::String(levelPart.substr(1));
+    placeNumber = juce::String(placePart.substr(1));
+  } else if (levels) {
+    // Before the first general: the level and a dash (#1640).
+    levelNumber = juce::String(juce::jmax(1, seq.memoryLevel()));
+    placeNumber = "-";
+  } else {
+    // The sequencer: the frame alone, dashes before the first (#1640).
+    placeNumber = seq.frame() == 0
+                      ? juce::String("---")
+                      : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame()));
+  }
+  if (!stepFrame_.large || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber ||
       stepFrame_.divisional != divisional) {
-    stepFrame_.large = place;
+    stepFrame_.large = true;
     stepFrame_.levelNumber = levelNumber;
     stepFrame_.placeNumber = placeNumber;
     stepFrame_.divisional = divisional;

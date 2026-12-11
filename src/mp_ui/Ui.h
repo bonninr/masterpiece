@@ -480,6 +480,8 @@ public:
   // One refresh of the readouts, as the timer does; where the frame readout is.
   void tickForTest() { timerCallback(); }
   juce::Rectangle<int> stepFrameBoundsForTest() const { return stepFrame_.getBoundsInParent(); }
+  // The readout's two numbers as drawn, "level|place".
+  juce::String stepFrameNumbersForTest() const { return stepFrame_.levelNumber + "|" + stepFrame_.placeNumber; }
   void organLoadedForTest() {
     MasterpieceProcessor::LoadResult loaded;
     loaded.ok = true;
