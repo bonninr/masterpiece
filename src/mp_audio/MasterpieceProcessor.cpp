@@ -9267,15 +9267,31 @@ void MasterpieceProcessor::applyLcdSetup() {
   for (const auto& tok : juce::StringArray::fromTokens(lcdSetup_.prefix, " ", ""))
     if (tok.isNotEmpty()) header.push_back(static_cast<uint8_t>(tok.getHexValue32() & 0xFF));
   if (!lcd_.setHeader(header)) lcd_.setHeader({0x7D});
+  const auto lineFor = [](int item) {
+    const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
+                               LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
+                               LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination,
+                               LcdField::Level,       LcdField::General};
+    return LcdLine{byItem[juce::jlimit(1, static_cast<int>(std::size(byItem)), item) - 1], ""};
+  };
+  if (lcd_.hauptwerkFrame()) {
+    // A Hauptwerk panel holds two lines of 16. Lines 1 and 2 go to the display
+    // number, lines 3 and 4 to the next display, unless both are blank.
+    for (int d = 0; d < 2; ++d) {
+      const int a = lcdSetup_.lines[static_cast<size_t>(2 * d)], b = lcdSetup_.lines[static_cast<size_t>(2 * d + 1)];
+      if (d == 1 && a <= 1 && b <= 1) break;
+      LcdPanel p;
+      p.hardwareId = juce::jlimit(0, 16383, lcdSetup_.displayNumber + d);
+      p.lineWidth = 16;
+      p.lines = {lineFor(a), lineFor(b)};
+      lcd_.addPanel(std::move(p));
+    }
+    return;
+  }
   LcdPanel p;
-  p.hardwareId = juce::jlimit(0, 15, lcdSetup_.displayNumber);
+  p.hardwareId = juce::jlimit(0, 127, lcdSetup_.displayNumber);
   p.lineWidth = lcdSetup_.width;
-  const LcdField byItem[] = {LcdField::Literal,     LcdField::OrganName,  LcdField::Temperament,
-                             LcdField::PitchHz,     LcdField::Transpose,  LcdField::StopsDrawn,
-                             LcdField::CrescendoStep, LcdField::CombinationSet, LcdField::Combination,
-                             LcdField::Level,       LcdField::General};
-  for (int item : lcdSetup_.lines)
-    p.lines.push_back({byItem[juce::jlimit(1, static_cast<int>(std::size(byItem)), item) - 1], ""});
+  for (int item : lcdSetup_.lines) p.lines.push_back(lineFor(item));
   lcd_.addPanel(std::move(p));
 }
 
@@ -9291,6 +9307,7 @@ int MasterpieceProcessor::pumpLcdPanels() {
   if (lcd_.empty() || midiOut_ == nullptr) return 0;
   auto msgs = lcd_.update(lcdState());
   if (msgs.empty()) return 0;
+  for (const auto& m : msgs) logSysexOut(m);
   {
     std::lock_guard<std::mutex> lk(lcdQueueLock_);
     for (auto& m : msgs) lcdQueue_.push_back(std::move(m));
@@ -9298,8 +9315,17 @@ int MasterpieceProcessor::pumpLcdPanels() {
   return static_cast<int>(msgs.size());
 }
 
+// Each display message, in hex, while MIDI logging is on. Message thread.
+void MasterpieceProcessor::logSysexOut(const std::vector<uint8_t>& bytes) const {
+  if (!logMidi_.load(std::memory_order_acquire)) return;
+  juce::String hex;
+  for (uint8_t b : bytes) hex << juce::String::toHexString(b).paddedLeft('0', 2).toUpperCase() << " ";
+  juce::Logger::writeToLog("midi: out sysex " + juce::String(static_cast<int>(bytes.size())) + " bytes: " + hex.trimEnd());
+}
+
 void MasterpieceProcessor::sendSysexOut(std::vector<uint8_t> bytes) {
   if (midiOut_ == nullptr) return;
+  logSysexOut(bytes);
   std::lock_guard<std::mutex> lk(lcdQueueLock_);
   lcdQueue_.push_back(std::move(bytes));
 }
@@ -14468,7 +14494,9 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
         auto& line = displayLines_[{static_cast<int>(s.display), s.number, s.device}];
         text = MidiMap::placeOnLine(s, text, line);
       }
-      addMessages(*into, MidiMap::displayBytes(s, text));
+      const auto bytes = MidiMap::displayBytes(s, text);
+      logSysexOut(bytes);
+      addMessages(*into, bytes);
     } else
       addMessages(*into, MidiMap::sendBytes(s, now));
   }

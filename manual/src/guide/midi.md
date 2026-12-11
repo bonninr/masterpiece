@@ -410,19 +410,19 @@ Many consoles have text displays on the jamb that a system exclusive message dri
 
 ![The Console display tab](../images/general-display.png)
 
-Each message is `F0 <prefix> <display number> <line number> <text> F7`: the prefix bytes, one byte for the display, one byte for the line (counting from 0), and the line's text as ASCII padded with spaces to the line width. The prefix, display number and line width belong to the console hardware, so the tab asks for them.
+With the default prefix `7D` each message is the Hauptwerk LCD message, `F0 7D 01 <id low> <id high> <colour> <32 characters> F7`: the display number in two 7-bit bytes, low byte first, the colour `01` (white), and two lines of 16 characters. Lines 1 and 2 go to the display number, lines 3 and 4 to the next display. With another prefix each message is `F0 <prefix> <display number> <line number> <text> F7`, one per line, padded with spaces to the line width.
 
 | Name | What it does | Default | Range or options |
 |---|---|---|---|
 | **Drive a console display** | Switches the display on. | Off | On, off |
-| **Display number** | The display's number on the console, sent as one byte. | 0 | 0 to 15 |
-| **Characters per line** | The line width. Longer text is cut, and shorter text is padded so it overwrites the previous tail. | 32 | 16, 20, 32, 40 |
+| **Display number** | The display's number on the console. | 0 | 0 to 16383 with prefix `7D`; 0 to 127 otherwise |
+| **Characters per line** | The line width for a prefix other than `7D`. Longer text is cut, and shorter text is padded so it overwrites the previous tail. | 32 | 16, 20, 32, 40 |
 | **Sys-ex prefix (hex)** | The bytes after `F0`, in hexadecimal, separated by spaces. | `7D` | 1 to 8 bytes, each 00 to 7F. An invalid entry falls back to `7D`. |
 | **Lines** | Four boxes, one per line, choosing what the line shows. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch** (`A=440.0 Hz`), **Transpose** (`+2`, `0`, `-3`), **Stops drawn** (a count), **Crescendo** (the step; 0 when the shoe is closed), **Combination set** |
 | **Send to display** | Sends all four lines again, changed or not. Use it after connecting a console during a session. | | |
 | **Display text** | A preview of the four lines, with bars at the line width so a cut is visible. | | |
 
-`7D` is the manufacturer id that the MIDI specification reserves for non-commercial use; it is the default because a console's own prefix is not known. Only lines whose text changed are sent, checked four times a second. Letters with accents are written with the accent removed (`ä` as `ae`, `ß` as `ss`, `Kraków` as `Krakow`), because system exclusive carries seven bits per byte and a byte above 7F would end the message. Characters with no Latin equivalent become `?`.
+Only lines whose text changed are sent, checked four times a second. Letters with accents are written with the accent removed (`ä` as `ae`, `ß` as `ss`, `Kraków` as `Krakow`), because system exclusive carries seven bits per byte and a byte above 7F would end the message. Characters with no Latin equivalent become `?`.
 
 Changes in this tab take effect at once. The setup is kept in `settings.mpglobal` as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>` and is read again at the next start. The main window sends the display four times a second whether or not the tab is open, so the display follows the organ with any window open or none; a port must be ticked under **MIDI outputs**. The **Transpose** line shows the transposition as `+2`, `0` or `-3`, and the **Combination set** line shows the name of the combination set in use (`(default)` for the default set).
 

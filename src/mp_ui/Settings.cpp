@@ -7566,8 +7566,9 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   styleLabel(heading_, TRANS("Console display"));
   addAndMakeVisible(note_);
   styleNote(note_, TRANS("For a text display fitted to the console: it shows the lines chosen below, sent as "
-                         "system exclusive messages to the MIDI output. The display's own documentation gives "
-                         "its number, its line length and the prefix it expects."));
+                         "system exclusive messages to the MIDI output. Prefix 7D sends the Hauptwerk LCD "
+                         "message: lines 1 and 2 on the display number, lines 3 and 4 on the next one. "
+                         "Another prefix sends one message per line for other hardware."));
   // Wrapped at full size: a Label squeezes a long line before it wraps.
   note_.setMinimumHorizontalScale(1.0f);
   addAndMakeVisible(enable_);
@@ -7576,7 +7577,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(idLabel_);
   styleLabel(idLabel_, TRANS("Display number"));
   addAndMakeVisible(id_);
-  id_.setRange(0, 15, 1);
+  id_.setRange(0, 16383, 1);
   id_.setValue(0, juce::dontSendNotification);
   id_.onValueChange = [this] { rebuild(); };
 
@@ -7620,6 +7621,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
     if (const int widths[] = {16, 20, 32, 40}; widths[w] == setup.width)
       width_.setSelectedId(item, juce::dontSendNotification);
   header_.setText(setup.prefix, juce::dontSendNotification);
+  showWidth();
   for (size_t i = 0; i < lines_.size(); ++i)
     lines_[i]->setSelectedId(setup.lines[i], juce::dontSendNotification);
 
@@ -7642,6 +7644,12 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
 
 DisplayPanel::~DisplayPanel() { stopTimer(); }
 
+// The Hauptwerk message, prefix 7D, has its own width: two lines of 16.
+void DisplayPanel::showWidth() {
+  const auto prefix = header_.getText().trim();
+  width_.setEnabled(prefix.isNotEmpty() && !prefix.equalsIgnoreCase("7D"));
+}
+
 // The setup belongs to the processor, which owns the state a line shows and
 // keeps the setup; this only reads it off the boxes.
 void DisplayPanel::rebuild() {
@@ -7653,6 +7661,7 @@ void DisplayPanel::rebuild() {
   s.prefix = header_.getText().trim();
   for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 11, lines_[i]->getSelectedId());
   proc_.setLcdSetup(s);
+  showWidth();
 }
 
 void DisplayPanel::timerCallback() {

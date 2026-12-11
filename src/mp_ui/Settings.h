@@ -919,6 +919,7 @@ public:
 private:
   void timerCallback() override;
   void rebuild();
+  void showWidth();
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;

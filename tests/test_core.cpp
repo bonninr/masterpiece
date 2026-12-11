@@ -8835,8 +8835,10 @@ class LcdPanelTest final : public mp::test::Test {
 public:
   LcdPanelTest() : Test("functional.midi.lcd-panels", Category::Functional) {}
 
+  // A prefix of other hardware: one message per line.
   static mp::LcdPanels twoLine() {
     mp::LcdPanels p;
+    p.setHeader({0x41});
     mp::LcdPanel panel;
     panel.hardwareId = 3;
     panel.lineWidth = 16;
@@ -8911,11 +8913,43 @@ public:
       MP_CHECK(m.front() == 0xF0 && m.back() == 0xF7, "framed F0..F7");
       MP_CHECK(m.size() == 1 + 1 + 1 + 1 + 16 + 1,
                "header, hardware id, line index, 16 chars");
-      MP_CHECK(m[1] == 0x7D, "default manufacturer id is the reserved one");
+      MP_CHECK(m[1] == 0x41, "the configured prefix follows F0");
       MP_CHECK(m[2] == 3, "hardware id addresses the panel");
       MP_CHECK(m[3] == 0 && msgs[1][3] == 1, "lines are numbered in order");
       for (size_t i = 1; i + 1 < m.size(); ++i)
         MP_CHECK(m[i] < 0x80, "every payload byte is seven-bit");
+    }
+
+    // --- the Hauptwerk LCD message -----------------------------------------
+    // The default prefix. Byte for byte what Hauptwerk sent to display 0 with
+    // St Anne's, Moseley loaded (captured 2026-12-11): F0 7D 01, the id low
+    // byte first, colour 1 white, two lines of 16, F7.
+    {
+      mp::LcdPanels p;
+      MP_CHECK(p.hauptwerkFrame(), "the default prefix is the Hauptwerk message");
+      mp::LcdPanel panel;
+      panel.hardwareId = 0;
+      panel.lineWidth = 16;
+      panel.lines.push_back({mp::LcdField::OrganName, ""});
+      panel.lines.push_back({mp::LcdField::Literal, "Step 000 Cue 000"});
+      p.addPanel(panel);
+      mp::LcdState s;
+      s.organName = "StAnnesMoseley";
+      const auto msgs = p.update(s);
+      const std::vector<uint8_t> captured{
+          0xF0, 0x7D, 0x01, 0x00, 0x00, 0x01, 0x53, 0x74, 0x41, 0x6E, 0x6E, 0x65, 0x73,
+          0x4D, 0x6F, 0x73, 0x65, 0x6C, 0x65, 0x79, 0x20, 0x20, 0x53, 0x74, 0x65, 0x70,
+          0x20, 0x30, 0x30, 0x30, 0x20, 0x43, 0x75, 0x65, 0x20, 0x30, 0x30, 0x30, 0xF7};
+      MP_CHECK(msgs.size() == 1 && msgs[0] == captured, "one message per panel, the same bytes as Hauptwerk");
+      MP_CHECK(p.update(s).empty(), "an unchanged panel sends nothing");
+
+      mp::LcdPanels q;
+      panel.hardwareId = 130;
+      panel.colour = 3;
+      q.addPanel(panel);
+      const auto m = q.update(s);
+      MP_CHECK(m.size() == 1 && m[0][3] == 2 && m[0][4] == 1 && m[0][5] == 3,
+               "display 130 goes out as 02 01, low byte first, then the colour");
     }
 
     // --- only what changed ------------------------------------------------
@@ -21962,6 +21996,17 @@ public:
       mp::MasterpieceProcessor::LcdSetup lcd;
       lcd.on = true;
       lcd.displayNumber = 3;
+      // Prefix 7D: Hauptwerk panels of two lines of 16, lines 3 and 4 on the next display.
+      lcd.prefix = "7D";
+      lcd.lines = {2, 5, 6, 8};
+      proc.setLcdSetup(lcd);
+      const auto& hw = proc.lcdPanels().panels();
+      MP_CHECK(hw.size() == 2 && hw[0].hardwareId == 3 && hw[1].hardwareId == 4 && hw[0].lineWidth == 16 &&
+                   hw[0].lines.size() == 2 && hw[1].lines.size() == 2,
+               "four lines fill two Hauptwerk displays");
+      lcd.lines = {2, 5, 1, 1};
+      proc.setLcdSetup(lcd);
+      MP_CHECK(proc.lcdPanels().panels().size() == 1, "blank lines 3 and 4 need no second display");
       lcd.width = 20;
       lcd.prefix = "00 21 7F";
       lcd.lines = {2, 5, 6, 8};
@@ -22431,10 +22476,10 @@ public:
     lcd.targetId = 1101;
     lcd.kind = mp::MidiSourceKind::SysEx;
     lcd.display = mp::MidiDisplay::Lcd;
-    lcd.number = 130;  // two bytes: 1, 2
+    lcd.number = 130;  // two bytes, low first: 2, 1
     lcd.low = 3;       // the colour
     const auto bytes = mp::MidiMap::displayBytes(lcd, "Fl\xc3\xbbte 8");
-    const std::vector<uint8_t> head{0xF0, 0x7D, 0x01, 0x01, 0x02, 0x03, 'F', 'l', 'u', 't', 'e', ' ', '8', ' '};
+    const std::vector<uint8_t> head{0xF0, 0x7D, 0x01, 0x02, 0x01, 0x03, 'F', 'l', 'u', 't', 'e', ' ', '8', ' '};
     MP_CHECK(bytes.size() == 39 && std::equal(head.begin(), head.end(), bytes.begin()) && bytes.back() == 0xF7 &&
                  bytes[37] == ' ',
              "a 32-character display: its id in two bytes, the colour, the name without its accent, padded");

@@ -202,19 +202,19 @@ A message field that does not read is outlined in red and keeps its last good va
 
 ![The Console display tab](../images/general-display.png)
 
-This tab drives the text display on a console's jamb, such as a 32-character panel, by system exclusive messages through the MIDI outputs. It drives external hardware only. The framing bytes belong to the display hardware, so they are typed in here. Tick a port under **MIDI outputs** on the **MIDI** tab first: the messages leave through the ports that light the drawstops.
+This tab drives the text displays on a console's jamb by system exclusive messages through the MIDI outputs. It drives external hardware only. The default prefix 7D sends the Hauptwerk LCD message, which console display units read: two lines of 16 characters per display. Lines 1 and 2 go to the display number and lines 3 and 4 to the next display; with lines 3 and 4 blank, one display is enough. Another prefix sends one message per line for other hardware. Tick a port under **MIDI outputs** on the **MIDI** tab first: the messages leave through the ports that light the drawstops.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
 | **Drive a console display** | Switches the display on. | Off | On, off | At once |
-| **Display number** | The number of the display on the console, sent as one byte. | 0 | 0 to 15 | At once |
-| **Characters per line** | The width of the display. | 32 | 16, 20, 32, 40 | At once |
+| **Display number** | The number of the display on the console. | 0 | 0 to 16383 with prefix 7D; 0 to 127 otherwise | At once |
+| **Characters per line** | The width of the display, for a prefix other than 7D. | 32 | 16, 20, 32, 40 | At once |
 | **Sys-ex prefix (hex)** | The bytes that follow the opening system exclusive byte and introduce a message to this console. 7D is the identifier the MIDI specification reserves for non-commercial use. A prefix that cannot be read falls back to 7D. | 7D | One to eight bytes of 00 to 7F, in hexadecimal, separated by spaces; the field takes up to 23 characters | When the field loses focus or Return is pressed |
 | **Send to display** | Sends every line again, for a console connected after the organ loaded. | | | At once |
 | **Lines** (four boxes) | The content of line 1 to line 4. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch**, **Transpose**, **Stops drawn**, **Crescendo**, **Combination set**, **Combination**, **Level**, **General** | At once |
 | **Display text** | A preview of the lines as the hardware shows them, between bars that mark where the panel ends. A value longer than the width is cut and a shorter one is padded with spaces. | | | Twice a second |
 
-The fields show: the organ's name; the temperament's name; the pitch as `A=440.0 Hz`; the transposition as `+2`, `0` or `-3`; the number of stops drawn; the crescendo step (0 with the shoe closed); and the name of the combination set (`(default)` for the default set). A message is `F0`, the prefix, the display number, the line number (0 to 3), the text as 7-bit ASCII, `F7`. Accented Latin letters lose their accents; other characters above 7F become `?`. Only lines whose text changed since the last send go out, checked four times a second.
+The fields show: the organ's name; the temperament's name; the pitch as `A=440.0 Hz`; the transposition as `+2`, `0` or `-3`; the number of stops drawn; the crescendo step (0 with the shoe closed); and the name of the combination set (`(default)` for the default set). With prefix 7D a message is `F0 7D 01`, the display number as two 7-bit bytes (low byte first), the colour `01` (white), the 32 characters of the two lines, `F7`. With another prefix a message is `F0`, the prefix, the display number, the line number (0 to 3), the text as 7-bit ASCII, `F7`. Accented Latin letters lose their accents; other characters above 7F become `?`. Only lines whose text changed since the last send go out, checked four times a second.
 
 **Stored.** In the global file as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`: `<on>` is 1 or 0, `<display>` the display number, `<width>` the characters per line, each `<line>` the number of the choice in its box (1 for **(blank)** to 11 for **General**, in the order of the table above) and `<prefix>` the hexadecimal bytes, which run to the end of the line. The setup is read again at the next start. The main window sends the display four times a second whether or not this tab is open, so the display follows the organ with any window open or none.
 
