@@ -336,8 +336,8 @@ chooses **Levels from 1** or **Levels from 0**; the
   general**); the level buttons move a level (**The level before**, **The next
   level**); the numbered buttons pick a general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
-  in green and the general in orange. A divisional pressed last shows its
-  number in light blue.
+  in pale green and the general in pale orange. A divisional pressed last shows its
+  number in pale blue.
 - Console displays read **L2 G3**, and **L2 D3** for a divisional.
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
