@@ -741,6 +741,7 @@ countries: it ch sm va
 "Opening %1..." = "Apertura di %1..."
 "Archive opening cancelled" = "Apertura dell'archivio annullata"
 "%1 is damaged" = "%1 è danneggiato"
+"%1 holds values that are not numbers: it is damaged." = "%1 contiene valori che non sono numeri: è danneggiato."
 "Failed to open %1" = "Apertura di %1 non riuscita"
 "Could not open %1" = "Impossibile aprire %1"
 "Loading %1..." = "Caricamento di %1..."

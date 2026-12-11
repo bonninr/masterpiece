@@ -87,8 +87,16 @@ struct EqText {
     return end != s.c_str() && std::isfinite(v);
   }
 
+  // Equalizer APO files run to a few hundred lines. A bigger text is no
+  // filter file, and an endless one took gigabytes.
+  static constexpr size_t kMostBytes = 8u << 20, kMostFilters = 1024, kMostSkipped = 256;
+
   static EqText parse(const std::string& text) {
     EqText out;
+    if (text.size() > kMostBytes) return out;
+    const auto skip = [&out](const std::string& line) {
+      if (out.skipped.size() < kMostSkipped) out.skipped.push_back(line);
+    };
     std::istringstream in(text);
     std::string raw;
     while (std::getline(in, raw)) {
@@ -102,11 +110,11 @@ struct EqText {
         std::istringstream b(body);
         std::string t;
         if (b >> t && number(t, v)) out.preampDb += v;
-        else out.skipped.push_back(line);
+        else skip(line);
         continue;
       }
       if (head.rfind("FILTER", 0) != 0) {
-        out.skipped.push_back(line);
+        skip(line);
         continue;
       }
       std::istringstream b(body);
@@ -117,7 +125,7 @@ struct EqText {
       size_t k = 0;
       if (k < tok.size() && (upper(tok[k]) == "ON" || upper(tok[k]) == "OFF")) f.on = upper(tok[k++]) == "ON";
       if (k >= tok.size()) {
-        out.skipped.push_back(line);
+        skip(line);
         continue;
       }
       f.typeName = upper(tok[k++]);
@@ -152,10 +160,11 @@ struct EqText {
         }
       }
       if (!hasHz || f.type == EqTextFilter::Other) {
-        out.skipped.push_back(line);
+        skip(line);
         continue;
       }
       out.filters.push_back(f);
+      if (out.filters.size() >= kMostFilters) break;
     }
     return out;
   }

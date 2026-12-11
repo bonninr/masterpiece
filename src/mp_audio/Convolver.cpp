@@ -80,12 +80,25 @@ bool Convolver::loadImpulseResponse(const juce::File& chosen) {
   juce::AudioFormatManager formats;
   registerSampleFormats(formats);
   std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(irFile));
-  if (reader == nullptr || reader->lengthInSamples <= 0) return false;
+  // A room rings for seconds; a minute at 96 kHz is far beyond any of them.
+  // A ten-minute file took over a gigabyte for nothing.
+  constexpr juce::int64 kMaxLength = 60 * 96000;
+  if (reader == nullptr || reader->lengthInSamples <= 0 || reader->lengthInSamples > kMaxLength ||
+      reader->sampleRate <= 0.0 || reader->numChannels < 1)
+    return false;
 
-  const int channels = static_cast<int>(reader->numChannels);
+  // Four channels at most: true stereo uses no more.
+  const int channels = juce::jmin(4, static_cast<int>(reader->numChannels));
   const int length = static_cast<int>(reader->lengthInSamples);
   juce::AudioBuffer<float> all(channels, length);
-  reader->read(&all, 0, length, 0, true, true);
+  reader->read(&all, 0, length, 0, true, channels > 1);
+  // A float file can hold NaN or infinity, which the room would pass to every
+  // block after it.
+  for (int ch = 0; ch < channels; ++ch) {
+    const float* t = all.getReadPointer(ch);
+    for (int i = 0; i < length; ++i)
+      if (!std::isfinite(t[i])) return false;
+  }
 
   // One gain for every path, so a true-stereo room keeps its own balance
   // between them; normalising each engine separately would not. By power

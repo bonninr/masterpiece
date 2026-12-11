@@ -47,6 +47,14 @@ bool RoomCorrection::read(const juce::File& chosen, double deviceRate, Filter& o
   const int length = static_cast<int>(reader->lengthInSamples);
   out.taps.setSize(channels, length);
   reader->read(&out.taps, 0, length, 0, true, channels > 1);
+  // A float file can hold NaN or infinity, which the filter would pass to
+  // every block after it.
+  for (int ch = 0; ch < channels; ++ch) {
+    const float* t = out.taps.getReadPointer(ch);
+    for (int i = 0; i < length; ++i)
+      if (!std::isfinite(t[i]))
+        return fail(TRANS("%1 holds values that are not numbers: it is damaged.").replace("%1", file.getFileName()));
+  }
   if (out.taps.getMagnitude(0, length) <= 0.0f)
     return fail(TRANS("%1 is silent: it holds no filter.").replace("%1", file.getFileName()));
   out.rate = reader->sampleRate;

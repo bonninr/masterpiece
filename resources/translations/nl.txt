@@ -737,6 +737,7 @@ countries: nl be sr
 "Opening %1..." = "%1 openen..."
 "Archive opening cancelled" = "Openen van het archief geannuleerd"
 "%1 is damaged" = "%1 is beschadigd"
+"%1 holds values that are not numbers: it is damaged." = "%1 bevat waarden die geen getallen zijn: het bestand is beschadigd."
 "Failed to open %1" = "Openen van %1 mislukt"
 "Could not open %1" = "%1 kon niet worden geopend"
 "Loading %1..." = "%1 laden..."

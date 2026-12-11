@@ -180,6 +180,59 @@ juce::File unpackedFonts() {
 // The engraver takes MusicXML and gives back SVG: one page for two bars, with
 // a drawn note for each of the six in the file. Input that is not a score
 // fails with a reason and leaves the engraver usable.
+// Verovio divides by a time signature's beat type: a score with a beat
+// type of 0, an empty one or text in its place stopped the program. The
+// score loads with the beat type read as 4 and keeps its notes.
+class ScoreBadBeatTypeTest final : public mp::test::Test {
+public:
+  ScoreBadBeatTypeTest() : Test("functional.score.bad-beat-type", Category::Functional) {}
+  void run() override {
+    const std::string xml = readScoreFixture("two-bars.musicxml");
+    const size_t at = xml.find("<beat-type>");
+    MP_CHECK(at != std::string::npos, "the fixture has a beat type");
+    if (at == std::string::npos) return;
+    const size_t end = xml.find("</beat-type>", at);
+    for (const std::string bad : {"<beat-type>0</beat-type>", "<beat-type/>", "<beat-type>abc</beat-type>",
+                                  "<beat-type>-4</beat-type>", "<beat-type></beat-type>"}) {
+      std::string broken = xml;
+      broken.replace(at, end + 12 - at, bad);
+      mp::ScoreEngraver eng(MP_TEST_SCORE_DATA_DIR);
+      eng.setPage(800, 600, 40);
+      MP_CHECK(eng.load(broken), bad + ": the score loads: " + eng.error());
+      MP_CHECK(countOf(eng.renderPage(1), "class=\"note\"") == 6, bad + ": six notes are drawn");
+    }
+    // A part of 1,000 staves kept the engraving busy for minutes: refused at once.
+    const size_t attrs = xml.find("<attributes>");
+    MP_CHECK(attrs != std::string::npos, "the fixture has attributes");
+    if (attrs == std::string::npos) return;
+    std::string tall = xml;
+    tall.insert(attrs + 12, "<staves>1000</staves>");
+    mp::ScoreEngraver eng(MP_TEST_SCORE_DATA_DIR);
+    eng.setPage(800, 600, 40);
+    const auto t0 = std::chrono::steady_clock::now();
+    MP_CHECK(!eng.load(tall), "a part of 1,000 staves is refused");
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    MP_CHECK(s < 2.0, "the refusal takes " + std::to_string(s) + " s");
+
+    // A part of 5,001 measures: refused before the engraver sees it. 50,000
+    // empty ones took 3 GB.
+    const size_t partEnd = xml.find("</part>");
+    MP_CHECK(partEnd != std::string::npos, "the fixture has a part");
+    if (partEnd == std::string::npos) return;
+    std::string longer = xml;
+    std::string extra;
+    for (int m = 0; m < 5001; ++m) extra += "<measure number=\"" + std::to_string(1000 + m) + "\"></measure>";
+    longer.insert(partEnd, extra);
+    mp::ScoreEngraver eng2(MP_TEST_SCORE_DATA_DIR);
+    eng2.setPage(800, 600, 40);
+    const auto t1 = std::chrono::steady_clock::now();
+    MP_CHECK(!eng2.load(longer), "a part of 5,001 measures is refused");
+    const double s2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    MP_CHECK(s2 < 2.0, "the refusal takes " + std::to_string(s2) + " s");
+  }
+};
+static ScoreBadBeatTypeTest g_scoreBadBeatType;
+
 class ScoreEngraverTest final : public mp::test::Test {
 public:
   ScoreEngraverTest() : Test("functional.score.engraver", Category::Functional) {}
