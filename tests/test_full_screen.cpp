@@ -82,8 +82,6 @@ struct LevelGeneralShotsProbe final : mp::test::Test {
       mp::ui::MasterpieceEditor editor(proc);
       editor.setSize(1400, 760);
       editor.organLoadedForTest();
-      proc.setStepperLevels(true);
-      proc.setLevelSize(8);
       const auto save = [&](const juce::String& name) {
         editor.tickForTest();
         const auto r = editor.stepFrameBoundsForTest();
@@ -94,10 +92,23 @@ struct LevelGeneralShotsProbe final : mp::test::Test {
         s.truncate();
         juce::PNGImageFormat().writeImageToStream(img, s);
       };
+      // The sequencer: dashes before the first frame, then the frame alone,
+      // and levels of generals: the level and a dash before the first (#1640).
+      save("sequencer-none.png");
+      MP_CHECK(editor.stepFrameNumbersForTest() == "|---", "dashes before the first frame");
+      proc.setStepperLevels(true);
+      proc.setLevelSize(8);
+      save("levels-none.png");
+      MP_CHECK(editor.stepFrameNumbersForTest() == "1|-", "the level and a dash before the first general");
       proc.stepperGoto(12);
       save("level-general.png");
       proc.pressDivisional(proc.playerCombinations().divisions()[0].divisionId, 4);
       save("level-divisional.png");
+      proc.setStepperLevels(false);
+      save("sequencer-frame.png");
+      MP_CHECK(editor.stepFrameNumbersForTest().startsWith("|") &&
+                   editor.stepFrameNumbersForTest().length() == 4,
+               "the frame alone, three digits");
     }
     mp::setDataFolder({});
   }

@@ -46,6 +46,7 @@ public:
   bool big = false;
   // The level and the general as two numbers in their own colours: the
   // level pale green, the general pale orange, a divisional pale blue (#1553).
+  // The sequencer's frame alone in pale orange, dashes before the first (#1640).
   bool large = false;
   juce::String levelNumber, placeNumber;
   bool divisional = false;
@@ -61,8 +62,11 @@ public:
       juce::AttributedString text;
       // Pale tints, so the numbers stay calm on the dark bar, and the width
       // of four spaces between them, so each reads as its own number.
-      text.append(levelNumber, font, juce::Colour(0xffd8f4da));
-      text.append("    ", font, juce::Colours::transparentBlack);
+      // The sequencer has no level: its frame stands alone.
+      if (levelNumber.isNotEmpty()) {
+        text.append(levelNumber, font, juce::Colour(0xffd8f4da));
+        text.append("    ", font, juce::Colours::transparentBlack);
+      }
       text.append(placeNumber, font, divisional ? juce::Colour(0xffd6eefa) : juce::Colour(0xffffe8cf));
       text.setJustification(juce::Justification::centred);
       text.draw(g, area.reduced(3.0f, 0.0f));
