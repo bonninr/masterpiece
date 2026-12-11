@@ -11,6 +11,7 @@
 #include "../mp_core/GrandOrgueImport.h"
 #include "../mp_jorgan/JOrganImport.h"
 #include "../mp_core/LoadPlan.h"
+#include "../mp_core/ContainerPath.h"
 #include "../mp_core/PathCase.h"
 #include "../mp_core/Utf8Path.h"
 #include "../mp_core/SparseLoading.h"
@@ -4767,6 +4768,16 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   return written;
 }
 
+namespace {
+// A saved path in an earlier iPhone or iPad app folder, as the same place in
+// the current one (#1638); any other path as it is.
+juce::String inThisAppFolder(const juce::String& path) {
+  const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory).getFullPathName();
+  return juce::String::fromUTF8(
+      mp::inCurrentAppFolder(path.toStdString(), home.toStdString()).c_str());
+}
+}  // namespace
+
 bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce::String& val, Favourites& favs,
                                              std::set<std::string>& offered) {
   if (key == "favourite") {
@@ -4780,7 +4791,7 @@ bool MasterpieceProcessor::readFavouriteLine(const juce::String& key, const juce
     rest = rest.fromFirstOccurrenceOf(" ", false, false);
     Favourite fav;
     fav.name = rest.upToFirstOccurrenceOf("|", false, false).trim().toStdString();
-    fav.target = rest.fromFirstOccurrenceOf("|", false, false).trim().toStdString();
+    fav.target = inThisAppFolder(rest.fromFirstOccurrenceOf("|", false, false).trim()).toStdString();
     if (slot > 0 && !fav.target.empty())
       favs.bank(Favourites::kindFromKey(kindKey.toStdString())).set(slot, std::move(fav));
     return true;
@@ -5118,7 +5129,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         midiFeedbackOff_.store(juce::jlimit(-1, 127, f[1].getIntValue()));
       }
     } else if (key == "library") {
-      const juce::File dir(val);
+      const juce::File dir(inThisAppFolder(val));
       if (val.isNotEmpty() &&
           std::find(libraries_.begin(), libraries_.end(), dir) == libraries_.end())
         libraries_.push_back(dir);
@@ -5141,7 +5152,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // A path, taken whole: the sample cache can be gigabytes, and a player
       // with a small fast disk and a large slow one wants to choose which of
       // them holds it.
-      cacheDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      cacheDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "organsfolder") {
       // A whole path only. Since JUCE 9.0.5, "/foo" counts as absolute on
       // Windows too, on the current drive: a folder from a Linux or Mac
@@ -5150,7 +5161,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
  #if JUCE_WINDOWS
       whole = whole && !val.startsWithChar('/');
  #endif
-      organsDir_ = val.isEmpty() || !whole ? juce::File() : juce::File(val);
+      organsDir_ = val.isEmpty() || !whole ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "organsfolderconfirmed") {
       organsFolderConfirmed_ = val.getIntValue() != 0;
     } else if (key == "defaulteq") {
@@ -5163,11 +5174,11 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (key == "eqpresetnext") {
       eqPresets_.readNext(val.getIntValue());
     } else if (key == "packagedir") {
-      packageDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      packageDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "backupdir") {
-      backupDir_ = val.isEmpty() ? juce::File() : juce::File(val);
+      backupDir_ = val.isEmpty() ? juce::File() : juce::File(inThisAppFolder(val));
     } else if (key == "lastorgan") {
-      lastOrgan_ = juce::File(val);
+      lastOrgan_ = juce::File(inThisAppFolder(val));
     } else if (key == "metronome") {
       const auto parts = juce::StringArray::fromTokens(val, " ", "");
       if (parts.size() >= 3) {
