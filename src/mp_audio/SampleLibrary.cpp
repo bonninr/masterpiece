@@ -7,6 +7,7 @@
 #include "WavPackFormat.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cmath>
 #include <limits>
@@ -32,6 +33,7 @@
 #endif
 #if !defined(_WIN32)
 #include <sys/resource.h>
+#include <sys/stat.h>
 #if defined(__APPLE__)
 #include <sys/syslimits.h>
 #include <pthread/qos.h>
@@ -1477,6 +1479,17 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   if (!licenceConfirmed_)
     for (const auto& [id, ref] : model.samples)
       if (ref.licenceRequired) ++licensedLeftOut;
+  // The sample files as they stand: a file replaced, cut or touched since a
+  // cache was written makes that cache another load's.
+  samplesStamp_.clear();
+  if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
+    const auto stampStart = std::chrono::steady_clock::now();
+    samplesStamp_ = sampleFilesStamp(model, organRootDir);
+    juce::Logger::writeToLog(
+        "cache: " + juce::String(samplesStamp_.substr(0, samplesStamp_.find('-'))) + " sample files checked in " +
+        juce::String(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stampStart).count(), 1) +
+        " ms");
+  }
   const std::string fingerprint =
       cacheFingerprint(onlyRanks, maxFramesPerSample, loopSelection, licensedLeftOut);
   if (cacheMode_ != CacheMode::Off && !cacheDir_.empty() && !standIns_) {
@@ -2002,12 +2015,18 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   const bool stoppedShort = progress != nullptr && progress->isCancelled();
   // Nor when files failed to read: a cache of a partial organ is trusted on
   // every later load, and kept it partial after the cause was fixed.
-  const bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0 &&
-                    !stoppedShort && report.failed == 0;
+  bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0 &&
+              !stoppedShort && report.failed == 0;
   if (!keep && cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0)
     juce::Logger::writeToLog(stoppedShort ? juce::String("cache: not written: the load stopped short")
                                           : "cache: not written: " + juce::String(report.failed) +
                                                 " sample(s) could not be read, and a cache holds the whole organ");
+  // Nor when the files changed while they were read: the cache would hold
+  // what was read under the stamp of the files as they were before.
+  if (keep && !samplesStamp_.empty() && sampleFilesStamp(model, organRootDir) != samplesStamp_) {
+    keep = false;
+    juce::Logger::writeToLog("cache: not written: the sample files changed during the load");
+  }
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
   if (keep) {
@@ -2483,6 +2502,74 @@ uint8_t widthCode(const mp::SampleBuffer& b) {
 
 } // namespace
 
+// Every folder the organ reads samples from, named from the organ's own
+// folder so a set moved to another drive keeps its cache, and every file in
+// it by name, size and time of change: "<files>-<hash>". A file replaced, cut short,
+// swapped or touched changes it. One listing per folder; Windows lists sizes
+// and times with the names, elsewhere each file is one stat.
+std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const {
+  std::vector<std::filesystem::path> folders;
+  {
+    std::unordered_set<std::string> seen;
+    for (const auto& [id, ref] : model.samples) {
+      (void)id;
+      if (ref.fileName.empty()) continue;
+      auto folder =
+          resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId)
+              .parent_path();
+      if (seen.insert(mp::utf8Of(folder)).second) folders.push_back(std::move(folder));
+    }
+  }
+  std::sort(folders.begin(), folders.end());
+  const auto fnv = [](uint64_t x, const void* p, size_t n) {
+    const auto* b = static_cast<const unsigned char*>(p);
+    for (size_t i = 0; i < n; ++i) {
+      x ^= b[i];
+      x *= 1099511628211ull;
+    }
+    return x;
+  };
+  uint64_t h = 1469598103934665603ull;
+  uint64_t files = 0;
+  for (const auto& wanted : folders) {
+    std::error_code ec;
+    const auto folder = std::filesystem::is_directory(wanted, ec) ? wanted : resolveIgnoringCase(wanted);
+    // The files of a folder in any order: their hashes are summed.
+    uint64_t sum = 0;
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+      std::error_code fe;
+      if (!it->is_regular_file(fe)) continue;
+      uint64_t size = 0;
+      int64_t when = 0;
+#if defined(_WIN32)
+      size = static_cast<uint64_t>(it->file_size(fe));
+      when = static_cast<int64_t>(it->last_write_time(fe).time_since_epoch().count());
+#else
+      struct stat st {};
+      if (::stat(it->path().c_str(), &st) == 0) {
+        size = static_cast<uint64_t>(st.st_size);
+#if defined(__APPLE__)
+        when = static_cast<int64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+#else
+        when = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+#endif
+      }
+#endif
+      const std::string name = mp::utf8Of(it->path().filename());
+      uint64_t e = fnv(1469598103934665603ull, name.data(), name.size());
+      e = fnv(e, &size, sizeof size);
+      e = fnv(e, &when, sizeof when);
+      sum += e;
+      ++files;
+    }
+    const auto relative = wanted.lexically_relative(mp::pathOf(organRootDir));
+    const std::string f = mp::utf8Of(relative.empty() ? wanted.filename() : relative);
+    h = fnv(h, f.data(), f.size());
+    h = fnv(h, &sum, sizeof sum);
+  }
+  return std::to_string(files) + "-" + std::to_string(h);
+}
+
 std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRanks,
                                             int64_t maxFramesPerSample,
                                             LoopSelection loopSelection,
@@ -2520,6 +2607,9 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // Caches written before a read failure stopped being fatal may hold only
   // part of an organ (Buckeburg: 5639 of its samples); this retires them.
   s += "|r2";
+  // The sample files as the load found them: a cache of files since changed
+  // is passed over and written again.
+  if (!samplesStamp_.empty()) s += "|f" + samplesStamp_;
   // The packages a composite found with other organs (#289): a cache written
   // before they were found held only the composite's own samples, and came
   // back after they were (Zamardi-Buda: 263 of 5228). Only when there are
@@ -2579,12 +2669,22 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
       std::vector<std::string>(n.begin() + std::min<size_t>(1, ns), n.begin() + ns))
     out = "was written for another definition, or another version of this one (" + at(w, 1) + "; this load: " +
           at(n, 1) + ")";
-  // The settings each side has that the other lacks.
+  // The settings each side has that the other lacks; the sample files'
+  // stamp ("f<files>-<hash>") is named apart.
+  const auto isFiles = [](const std::string& p) { return p.size() > 1 && p[0] == 'f' && std::isdigit(static_cast<unsigned char>(p[1])); };
   std::string was, now;
+  bool filesDiffer = false;
   for (size_t i = ws; i < w.size(); ++i)
-    if (std::find(n.begin() + ns, n.end(), w[i]) == n.end()) was += (was.empty() ? "" : " ") + w[i];
+    if (std::find(n.begin() + ns, n.end(), w[i]) == n.end()) {
+      if (isFiles(w[i])) filesDiffer = true;
+      else was += (was.empty() ? "" : " ") + w[i];
+    }
   for (size_t i = ns; i < n.size(); ++i)
-    if (std::find(w.begin() + ws, w.end(), n[i]) == w.end()) now += (now.empty() ? "" : " ") + n[i];
+    if (std::find(w.begin() + ws, w.end(), n[i]) == w.end()) {
+      if (isFiles(n[i])) filesDiffer = true;
+      else now += (now.empty() ? "" : " ") + n[i];
+    }
+  if (filesDiffer) out += (out.empty() ? "" : "; ") + std::string("was written for other sample files");
   if (!was.empty() || !now.empty())
     out += (out.empty() ? "was written with other settings: " : "; and with other settings: ") +
            (was.empty() ? std::string("-") : was) + " -> " + (now.empty() ? std::string("-") : now);

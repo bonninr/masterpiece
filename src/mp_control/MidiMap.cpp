@@ -1215,7 +1215,8 @@ std::vector<uint8_t> MidiMap::displayBytes(const MidiSend& s, const std::string&
   std::vector<uint8_t> out{0xF0, 0x7D};
   if (lcd) {
     const int id = std::clamp(s.number, 0, 16383);
-    out.insert(out.end(), {0x01, static_cast<uint8_t>(id >> 7), static_cast<uint8_t>(id & 127), clamp7(s.low)});
+    // The Hauptwerk LCD message: the id's low 7 bits first, then the high ones.
+    out.insert(out.end(), {0x01, static_cast<uint8_t>(id & 127), static_cast<uint8_t>(id >> 7), clamp7(s.low)});
   } else {
     out.insert(out.end(), {0x19, clamp7(s.number)});
   }

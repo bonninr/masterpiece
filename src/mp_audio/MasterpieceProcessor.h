@@ -1188,6 +1188,7 @@ public:
   // One line to the log for each type on; how many. Message thread.
   int writeLogTypes();
   bool midiLogging() const { return logMidi_.load(std::memory_order_acquire); }
+  void logSysexOut(const std::vector<uint8_t>& bytes) const;
   // Assignments in the loaded mapping to manuals this organ does not have.
   int midiMapUnknownManuals() const { return midiMapUnknownManuals_; }
   // The switch whose MIDI a drawn switch shows and learns: the stop itself

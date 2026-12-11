@@ -184,12 +184,36 @@ SysexMessage LcdPanels::encode(int hardwareId, int lineIndex,
   return m;
 }
 
+SysexMessage LcdPanels::encodeHauptwerk(const LcdPanel& panel, const std::string& text) {
+  const int id = panel.hardwareId < 0 ? 0 : (panel.hardwareId > 16383 ? 16383 : panel.hardwareId);
+  SysexMessage m{0xF0, 0x7D, 0x01, static_cast<uint8_t>(id & 0x7F), static_cast<uint8_t>(id >> 7),
+                 static_cast<uint8_t>(panel.colour & 0x7F)};
+  m.reserve(39);
+  for (size_t i = 0; i < 32; ++i) {
+    const unsigned char u = i < text.size() ? static_cast<unsigned char>(text[i]) : ' ';
+    m.push_back(u < 0x80 ? u : static_cast<uint8_t>('?'));
+  }
+  m.push_back(0xF7);
+  return m;
+}
+
 std::vector<SysexMessage> LcdPanels::update(const LcdState& state) {
   std::vector<SysexMessage> out;
   rendered_.resize(panels_.size());
   for (size_t p = 0; p < panels_.size(); ++p) {
     const auto& panel = panels_[p];
     auto& cache = rendered_[p];
+    if (hauptwerkFrame()) {
+      // The whole panel in one message: the lines side by side, 32 characters.
+      std::string text;
+      for (const auto& line : panel.lines) text += renderLine(line, state, panel.lineWidth);
+      text.resize(32, ' ');
+      cache.resize(1);
+      if (cache[0] == text) continue;
+      cache[0] = text;
+      out.push_back(encodeHauptwerk(panel, text));
+      continue;
+    }
     cache.resize(panel.lines.size());
     for (size_t l = 0; l < panel.lines.size(); ++l) {
       const std::string text = renderLine(panel.lines[l], state, panel.lineWidth);

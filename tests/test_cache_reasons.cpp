@@ -9,6 +9,7 @@
 #include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/SampleLibrary.h"
+#include "../src/mp_core/Utf8Path.h"
 
 #include <cmath>
 
@@ -186,6 +187,17 @@ public:
     // later: the copy's definition carries another date.
     const auto first = writeInstalledOrgan(dir.getChildFile("E"));
     MP_CHECK(dir.getChildFile("E").copyDirectoryTo(dir.getChildFile("G")), "the set is copied");
+    // With the samples' times kept to the last tick, as a copy in the file
+    // manager, cp -a or rsync -a keeps them: a sample file with another time
+    // is a changed one. juce::File sets whole milliseconds only.
+    for (const auto& f : dir.getChildFile("E").findChildFiles(juce::File::findFiles, true, "*.wav")) {
+      const auto to = dir.getChildFile("G").getChildFile(f.getRelativePathFrom(dir.getChildFile("E")));
+      std::error_code ec;
+      std::filesystem::last_write_time(mp::pathOf(to.getFullPathName().toStdString()),
+                                       std::filesystem::last_write_time(mp::pathOf(f.getFullPathName().toStdString()), ec),
+                                       ec);
+      MP_CHECK(!ec, "the sample keeps its time: " + ec.message());
+    }
     const auto second = dir.getChildFile("G").getChildFile("OrganDefinitions").getChildFile("moved.Organ_Hauptwerk_xml");
     second.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::hours(2));
     // The suite's own cache folder; a cache left by an earlier run goes first.
