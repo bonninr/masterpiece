@@ -286,12 +286,12 @@ The sequencer holds 999 frames, numbered 000 to 998, each a registration of the
 whole console. It is walked with two pistons, previous and next, and is meant
 for the pistons of a piece: one press, no looking.
 
-- The frame readout in the top bar reads **Frame 003 / 012** and the one in the
-  Combinations window **Frame 003 of 012**. The second number is the last frame
-  that holds anything, or the current frame if that is higher. With no frame
-  stored and none current the readouts read **No frames**; with stored frames
-  and none current the top bar reads **Frame - / 012**, the large frame number
-  a dash, and the window **- of 012**.
+- The frame readout in the top bar shows the current frame alone, **003**,
+  large in pale orange, and **---** before the first frame. The one in the
+  Combinations window reads **Frame 003 of 012**: the second number is the last
+  frame that holds anything, or the current frame if that is higher. With no
+  frame current it reads **No frames** when none is stored, and **- of 012**
+  otherwise.
 - Stepping forward stops at the last frame that holds anything, and stepping
   back stops at frame 000. It never wraps. The first step forward with no frame
   current goes to frame 000.
