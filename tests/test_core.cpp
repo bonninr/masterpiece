@@ -19223,15 +19223,21 @@ public:
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
     // The console's displays show the place as the main window does (#1246).
-    MP_CHECK(proc.lcdState().combination == "Level 2, gen. 8",
-             "an LCD line shows the level and the general: " + proc.lcdState().combination);
+    MP_CHECK(proc.lcdState().combination == "L2 G8",
+             "an LCD line shows the level and the general, short: " + proc.lcdState().combination);
+    // One line each: the level on one, the general on the other.
+    MP_CHECK(proc.lcdState().combinationLevel == "L2" && proc.lcdState().combinationGeneral == "G8",
+             "the level and the general apart, for a line each");
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "L2              " &&
+                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
+             "an LCD panel line for the level and one for the general");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     // A divisional shows as a general does (#1553).
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
     proc.pressDivisional(pc.divisions()[0].divisionId, 4);
-    MP_CHECK(proc.lcdState().combination == "Level 3, div. 4",
+    MP_CHECK(proc.lcdState().combination == "L3 D4" && proc.lcdState().combinationGeneral == "D4",
              "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
-    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "Level 3, gen. 2",
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "L3 G2",
              "a general brings the general's text back: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
     MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
