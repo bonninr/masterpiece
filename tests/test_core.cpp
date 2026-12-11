@@ -17211,18 +17211,19 @@ public:
     const std::string oldHome = sim + "/Containers/Data/Application/930FB6F6-OLD";
     const std::string home = sim + "/Containers/Data/Application/12AB34CD-NEW";
     const std::string organ = "/Library/Masterpiece/Packaged/Burea/Burea.organ";
-    MP_CHECK(mp::inCurrentAppFolder(oldHome + organ, home) == home + organ, "the path in the current app folder");
-    MP_CHECK(mp::inCurrentAppFolder(home + organ, home) == home + organ, "the path in the current app folder");
-    MP_CHECK(mp::inCurrentAppFolder("/private/var/mobile/Containers/Data/Application/A1/x.organ",
-                                       "/private/var/mobile/Containers/Data/Application/B2"),
-                std::string("/private/var/mobile/Containers/Data/Application/B2/x.organ"));
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(home + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("/private/var/mobile/Containers/Data/Application/A1/x.organ",
+                                       "/private/var/mobile/Containers/Data/Application/B2") ==
+              std::string("/private/var/mobile/Containers/Data/Application/B2/x.organ")),
+             "the path on a device in the current app folder");
     // A document the Files app lends sits in a shared folder: kept.
     const std::string lent = sim + "/Containers/Shared/AppGroup/B28E/File Provider Storage/x.rar";
-    MP_CHECK(mp::inCurrentAppFolder(lent, home) == lent, "a lent document stays where it is");
+    MP_CHECK((mp::inCurrentAppFolder(lent, home) == lent), "a lent document stays where it is");
     // A computer's paths and names stay as they are.
-    MP_CHECK(mp::inCurrentAppFolder("C:/Organs/x.organ", "C:/Users/a") == std::string("C:/Organs/x.organ"), "the path in the current app folder");
-    MP_CHECK(mp::inCurrentAppFolder(oldHome + organ, "/home/a") == oldHome + organ, "the path in the current app folder");
-    MP_CHECK(mp::inCurrentAppFolder("Werckmeister III", home) == std::string("Werckmeister III"), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("C:/Organs/x.organ", "C:/Users/a") == std::string("C:/Organs/x.organ")), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, "/home/a") == oldHome + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("Werckmeister III", home) == std::string("Werckmeister III")), "the path in the current app folder");
   }
 };
 static AppFolderMoveTest g_appFolderMove;
