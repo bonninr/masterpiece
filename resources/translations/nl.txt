@@ -550,7 +550,7 @@ countries: nl be sr
 "For keys or pedals that do nothing, or the wrong thing. Until Masterpiece is closed." = "Voor toetsen of pedalen die niets of het verkeerde doen. Tot Masterpiece wordt gesloten."
 "For a click, a noise or a note that goes on sounding when keys are let go. Until Masterpiece is closed." = "Voor een tik, een geluid of een noot die blijft klinken als toetsen worden losgelaten. Tot Masterpiece wordt gesloten."
 "Console display" = "Speeltafeldisplay"
-"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. The display's own documentation gives its number, its line length and the prefix it expects." = "Voor een tekstdisplay op de speeltafel: het toont de hieronder gekozen regels, verzonden als systeemexclusieve berichten naar de MIDI-uitgang. De documentatie van het display geeft het nummer, de regellengte en het verwachte voorvoegsel."
+"For a text display fitted to the console: it shows the lines chosen below, sent as system exclusive messages to the MIDI output. Prefix 7D sends the Hauptwerk LCD message: lines 1 and 2 on the display number, lines 3 and 4 on the next one. Another prefix sends one message per line for other hardware." = "Voor een tekstdisplay op de speeltafel: het toont de hieronder gekozen regels, verzonden als systeemexclusieve berichten naar de MIDI-uitgang. Prefix 7D stuurt het Hauptwerk-LCD-bericht: regels 1 en 2 naar het displaynummer, regels 3 en 4 naar het volgende. Een ander prefix stuurt één bericht per regel voor andere hardware."
 "Display number" = "Displaynummer"
 "Characters per line" = "Tekens per regel"
 "Sys-ex prefix (hex)" = "Sys-ex-prefix (hex)"
