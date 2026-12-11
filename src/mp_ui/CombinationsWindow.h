@@ -242,6 +242,9 @@ class CombinationsWindow : public juce::DocumentWindow {
 public:
   explicit CombinationsWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+ #if JUCE_LINUX
+  void minimisationStateChanged(bool isNowMinimised) override;
+ #endif
   void moved() override;
   void resized() override;
 
