@@ -106,7 +106,11 @@ public:
   struct Timing {
     int settleMs = 800;   // after a change of setup, before the first chord
     int strikeMs = 300;   // the chord held, then struck again
-    int levelMs = 1200;   // one chord size
+    int levelMs = 1200;   // one chord size, measured after the grace
+    // The start of a chord, not measured: cores waking after the pause
+    // before it and every voice starting at once came late on their own,
+    // and ended runs at 0 voices on a 24-thread computer (#1505).
+    int graceMs = 200;
     int maxMs = 600000;   // the whole check, at most
   };
 

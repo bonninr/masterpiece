@@ -12,7 +12,7 @@ Available in the standalone program on Windows, macOS, Linux and the Raspberry P
 |---|---|---|
 | **Serve the web console and the control API on this network** | Starts the server; off stops it. Kept for the next start. | Off |
 | **Allow changes from the network** | Off, the network can only read: the stops drawn, the levels, the organ loaded. | On |
-| **Allow quitting Masterpiece and shutting the computer down** | The `quit` and `powerOff` commands, for a console with no screen. Masterpiece saves and quits; `powerOff` then shuts the computer down a few seconds later. Both are refused in the first two minutes after Masterpiece starts, so a faulty button cannot shut the computer down at every start. | Off |
+| **Allow quitting Masterpiece and shutting the computer down** | The `quit` and `powerOff` commands, for a console with no screen. Masterpiece saves and quits; `powerOff` then shuts the computer down a few seconds later: ten on Windows, five on macOS and Linux. Both are refused in the first two minutes after Masterpiece starts, so a faulty button cannot shut the computer down at every start. | Off |
 | **This computer only** | The page, the API and OSC answer at `127.0.0.1` only: a browser or a program on this computer reaches them, and no other device on the network does. Windows asks for no firewall rule. | Off |
 | **Port** | The TCP port of the page and the API. Another program already using it shows **Not running** with the reason. | 8080 |
 | **Answer the same requests over MIDI (System Exclusive)** | For a console with a MIDI cable and no network: requests are read on the MIDI inputs, and replies and changes go out on the console's MIDI output, chosen on the **MIDI** tab. | Off |
@@ -35,7 +35,7 @@ The page builds itself from the organ loaded. **View**, in the top bar, chooses 
 - **Shoes and controls**: the swell shoes, the crescendo and the organ's other continuous controls as sliders.
 - **Levels**: a live fader for each division and each output, heard at once.
 - **Tremulants, enclosures, wind and room**: the tremulants as buttons, each swell box's opening, the wind pressures in a folded list headed with the number of reservoirs and chests and updated twice a second, and **Room** with its wet share.
-- **Combinations**: the player's generals with **0** (general cancel) and **Set**, the divisionals of each division under its name, and the sequencer's frame, from `000`, with its first, previous, next and last buttons.
+- **Combinations**: the player's generals with **0** (general cancel, which also releases the organ's own switches its cancels hold) and **Set**, the divisionals of each division under its name, and the sequencer's frame, from `000`, with its first, previous, next and last buttons.
 - **Every switch and control**, folded: every switch, control and rank level of the organ, its internal ones too, with a filter by name or number, and the MIDI channel of each keyboard.
 - **The top bar**: **Organ**, **View**, the volume, transpose, the temperament, the **EQ** preset, **Record** and **Panic**. **Organ** lists the favourite organs of the Open window by name, and choosing one loads it; with no organ loaded the page shows a button per favourite instead, or **Favourite organs added in the Open window appear here.** **Record** has **Audio**, the organ's sound to a dated WAV file in the recordings folder, and **MIDI**, the performance; each lights while its recorder runs and turns it on or off. Loading an organ and recording are changes, so they need **Allow changes from the network** and the token, when one is set. Only the organs' names leave the computer, never their files or paths.
 - **The bottom line**: the connection, the voices sounding, the late blocks, and **Access** with the token and the API description.
@@ -59,7 +59,7 @@ The API is HTTP with JSON on the same port. Every object of the organ has a type
 | `GET /api/v1/switches/values` | Every switch's state, in index order |
 | `PUT /api/v1/switches/12/value` with `{"value": 1}` | Draws switch 12; `0` retires it, `"toggle"` toggles it |
 | `PUT /api/v1/controls/0/value` with `{"value": 90}` | Moves a shoe, 0 to 127 |
-| `POST /api/v1/generals/2/press` | Recalls general 3 |
+| `POST /api/v1/generals/2/press` | Recalls general 3; a general never set cancels the whole registration |
 | `GET /api/v1/generals/2` | General 3, with `holds`: the switches it draws |
 | `PUT /api/v1/ranks/4/value` with `{"value": -30}` | Rank 4's voicing level to -3 dB, heard from the next note |
 | `PUT /api/v1/notes/188/value` with `{"value": 1}` | Plays MIDI note 60 on the second keyboard (1 × 128 + 60); `0` releases it |

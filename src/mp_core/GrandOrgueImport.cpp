@@ -112,11 +112,20 @@ public:
   int num(const std::string& section, const std::string& key, int fallback) const {
     const std::string v = str(section, key);
     if (v.empty()) return fallback;
+    int n = 0;
     try {
-      return std::stoi(v);
+      n = std::stoi(v);
     } catch (...) {
       return fallback;
     }
+    // GrandOrgue numbers its items with three digits, so no count goes past
+    // 999. A damaged count of two billion would otherwise loop for hours.
+    return isCount(key) ? std::clamp(n, 0, 999) : n;
+  }
+  static bool isCount(const std::string& key) {
+    static const std::string tail = "Count";
+    return key.rfind("NumberOf", 0) == 0 || key == "DisplayKeys" ||
+           (key.size() >= tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0);
   }
   double real(const std::string& section, const std::string& key, double fallback) const {
     const std::string v = str(section, key);
@@ -2149,7 +2158,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           std::vector<Key> keys;
           int x = 0;
           for (int k = 0; k < count; ++k) {
-            std::string base = names[shown[k] % 12];
+            std::string base = names[((shown[k] % 12) + 12) % 12];
             if (k == 0) base = "First" + base;
             else if (k + 1 == count) base = "Last" + base;
             const bool prevSharp = k > 0 && sharp[k - 1];

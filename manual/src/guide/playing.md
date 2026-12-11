@@ -185,14 +185,16 @@ shown, so they match the settings in force.
 | **Set turns off after storing** | After a piston has stored a combination, **Set** turns off, so the next press recalls it: the pistons of this window, the organ's own pistons on the console and in panels, and pistons pressed over MIDI. A sequencer step that stores a frame lets **Set** go as well. Off by default; kept for every organ. |
 | **Pistons leave the bass coupler** | The generals, divisionals and sequencer steps neither store nor recall the organ's bass and melody couplers, which stay as the player set them, as on consoles where they belong to the hands. The cancels still push them in. Off by default; kept for every organ. |
 | **Set** | A toggle. While on, a piston stores what is drawn and recalls nothing. It is lit red while capture is on. |
-| **GC** | The general cancel: pushes in every stop, coupler and tremulant of the registration. |
+| **GC** | The general cancel: pushes in every stop, coupler and tremulant of the registration, and the switches the organ's own cancels hold that no player control reaches. |
 | **\|<**, **-10**, **<**, readout, **>**, **+10**, **>\|** | The sequencer: first frame, ten frames back, previous, the frame readout, next, ten frames on, last frame that holds anything. |
+| **Again** | Recalls the current frame: its registration comes back after a change by hand. Disabled while no frame is current. A right-click maps it to a console button. |
 | **Insert**, **Delete** | **Insert** copies the current frame into a new one after it, and the frames after it move up one. **Delete** takes the current frame out, and the frames after it move down one. |
 | Digits **0** to **9** | Go to the frame, among the ten the current frame belongs to, whose number ends in that digit: from frame 012, **5** goes to frame 015. |
 | Sequencer box | **Sequencer**: frames 000 to 998. **Levels from 1** or **Levels from 0**: the stepper walks levels of generals. See [Levels of generals](#levels-of-generals). Hidden in the **Simple** display mode, which always shows levels. |
 | **Generals** with **-** and **+** | One button per general, 10 to a row. **-** and **+** show one fewer or one more up to 10 generals, then ten fewer or ten more. Hidden in the **Simple** display mode. |
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
 | **Divisionals** with **-** and **+** | One row per division, with one button per divisional and a **0** at the end of the row that cancels the division. **-** and **+** show one fewer or one more on every division. |
+| **Reversibles** with **-** and **+** | The player's reversible pistons, numbered from 1, ten to a row. **-** and **+** show ten fewer or ten more (**Show ten reversibles fewer**, **Show ten reversibles more**). See [Reversibles](#reversibles). Hidden in the **Simple** display mode. |
 | **Pedal with** *manual* | The Pedal combinations coupler, the French *combinaison* coupler. While it is lit, each divisional of the manual it names also recalls the Pedal divisional of the same number, **Set** stores both, and the manual's **0** cancels the Pedal too. The manual is the division named as the Great (Great, Grand Orgue, Hauptwerk, Hoofdwerk, Huvudverk, Hovedværk, Grand'Organo, Gran Órgano, G.O.), wherever it sits among the manuals, and the first manual on an organ with none of these. Shown when the organ has a Pedal and such a manual with divisionals. Off by default; kept for every organ in the global settings file (`pedalcombinationscoupled 1`). A right-click maps it to a console button, held or toggling, like **Set**; the control API sets it too. |
 | **Crescendo** with **<**, the step, **>**, **Clear step**, **Ready-made...** | The player's crescendo, on an organ with no crescendo of its own. See [The player's crescendo](#the-players-crescendo). |
 | **Set in use**, **Save as...**, **Delete** | The combination sets. See [Combination sets](#combination-sets). |
@@ -201,9 +203,19 @@ shown, so they match the settings in force.
 |---|---|---|
 | Generals | 10 | 1 to 10 in steps of 1, then up to 100 in steps of 10 |
 | Divisionals per division | 5 | 1 to 20 |
+| Reversibles | 0 | 0 to 100 in steps of 10 |
 | Frames of the sequencer | none stored | 000 to 998 |
 
-The counts are saved with the combination set. A piston button is dim when it
+The headings **Generals**, **Divisionals** and **Reversibles** fold their
+section on a click (**Click to fold or open**); an arrow before the heading
+shows whether it is open (▾) or folded (▸). The folding is kept for every organ
+in `settings.mpglobal` (`combinationsfolded`).
+
+The counts are saved with the combination set. **Same combination buttons on
+every organ** (**Settings > MIDI**, off by default) keeps the numbers of
+generals, divisionals and reversibles the same on every organ, so a console's
+pistons are set up once; a change on one organ is every organ's. It is kept in
+`settings.mpglobal` as `sharedpistoncounts`. A piston button is dim when it
 was never set, lighter when it holds a registration, and amber when it is the one
 whose registration is drawn now. Any hand-drawn change unlights every piston,
 unless **Pistons stay lit until another is pressed** is ticked. A named piston
@@ -240,9 +252,33 @@ divisional its own division. Pressing it also chooses it as the target for
 
 ### Generals and cancels
 
-**GC** pushes in every element of the registration. Each division's **0** pushes
-in the elements of that division. A cancel leaves the blower, noises and page
-switches alone.
+**GC** pushes in every element of the registration. It also lets go of the
+switches the organ's own cancels hold when no player control reaches them, such
+as a stop a divisional of the organ draws behind the console. Each division's
+**0** pushes in the elements of that division. A cancel leaves the blower,
+noises and page switches alone.
+
+### Reversibles
+
+A reversible piston of the player's own works one group of stops, couplers and
+tremulants: the first press draws them, the next press pushes them in again.
+The organ has none until the player asks for them with **+** on the
+**Reversibles** row of the Combinations window, ten at a time, up to 100.
+
+- **Storing**: with **Set** on, a press on a reversible stores what is drawn as
+  its group (its scope).
+- **First press**: when part of the group is in, the press draws that part and
+  remembers what it drew.
+- **Next press**: when the whole group is drawn, the press pushes in what the
+  reversible drew itself and leaves the stops the player drew by hand.
+- A group of one element is a plain on and off.
+- Nothing outside the group moves.
+- The piston is lit while the whole group is drawn.
+- The right-click menu has **Empty**, which clears the group, and the MIDI
+  learn items of every piston.
+
+The count and the groups are saved with the combination set
+(`player reversiblecount` and `player reversible` lines).
 
 ### The sequencer and its frames
 
@@ -281,6 +317,8 @@ for the pistons of a piece: one press, no looking.
   stepping on to the copy and setting it with **Set** and its digit.
 - A frame recalled by the sequencer behaves exactly as the same registration
   pressed by hand.
+- **Again** in the Combinations window recalls the current frame, so a
+  registration changed by hand during a piece comes back with one press.
 - The sequencer buttons in the top bar, **<** and **>**, step the same
   sequencer; **<** is disabled at frame 000 and with no frame current, and **>**
   is disabled at the last frame unless **Set** is on.
@@ -298,11 +336,15 @@ chooses **Levels from 1** or **Levels from 0**; the
   general**); the level buttons move a level (**The level before**, **The next
   level**); the numbered buttons pick a general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
-  in green and the general in orange. A divisional pressed last shows its
-  number in light blue.
+  in pale green and the general in pale orange. A divisional pressed last shows its
+  number in pale blue.
 - Console displays read **L2 G3**, and **L2 D3** for a divisional.
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
+- The divisionals follow the level too: each level has its own bank of
+  divisionals, up to 40 levels. Level 1 is the set's own bank. In levels mode
+  (and in the **Simple** display mode) the divisionals recall from the level
+  the stepper is on; with the **Sequencer** they always use level 1.
 - Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
   `settings.mpglobal`.
 
@@ -318,7 +360,8 @@ organ has the default set and any number of named sets.
 | **Delete** | Deletes the set in use and returns to the default set. The default set cannot be deleted. |
 
 A set holds the organ's own pistons that were captured, the player's generals,
-divisionals and frames, and the counts of generals and divisionals. A set that
+divisionals of every level, reversibles and frames, and the counts of generals,
+divisionals and reversibles. A set that
 defines fewer pistons than the last one leaves none of the last one behind.
 
 The sets are files in the data folder, `combinations/<organ>.mpcomb` for the
@@ -336,8 +379,8 @@ program closes. Switching a set writes the set being left.
 
 ### Mapping the pistons to a console
 
-A right-click on **Set**, **GC**, a general, a divisional, a **0**, or any
-sequencer button opens a menu: the current mappings or **Not mapped**,
+A right-click on **Set**, **GC**, a general, a divisional, a reversible, a
+**0**, or any sequencer button opens a menu: the current mappings or **Not mapped**,
 **Learn** (for **Set**, **Learn: while held** and **Learn: toggle**),
 **MIDI window...** and **Clear mapping**. Press the control on the console after
 **Learn**; a second right-click cancels. The mappings of the sequencer,
@@ -423,6 +466,8 @@ pedal like a shoe, with 32 steps.
   **Set**. The row reads **Closed, N set** with the pedal closed, and the step
   otherwise, with **, empty** for a step not set. **Clear step** empties the
   step the pedal is on.
+- **From the console:** a right-click on **<** or **>** maps it to a console
+  button, which steps the crescendo a stage back or on.
 - **Ready-made...** on that row fills all 32 steps from the organ's stop names,
   from PP to Tutti, a few stops a step, when no step is set yet.
 - **Kept** with the combination set in use. A GrandOrgue settings file brings
@@ -527,6 +572,21 @@ wind do. All three are off by default, saved per organ, and cost nothing while o
 The control API sets them as the program properties `pipeDetune`,
 `windSway` and `pipeDrift`, in tenths of a cent.
 
+### Sound realism
+
+**Sound realism** in the tuning panel sets what the wind of a chest moves in its
+pipes while it sags and rises under a full chord.
+
+| Option | What the wind moves |
+|---|---|
+| **Fastest** | The pipes' level. The default. |
+| **Balanced** | Their level and pitch: a pipe goes a little flat while its wind sags. |
+| **Most realistic** | Their level, pitch and harmonics: a pipe sounds darker while its wind sags and brighter while it rises. |
+
+Each step plays fewer voices under a full organ. The setting applies at once
+and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
+with no saved setting loads at **Fastest**.
+
 ## Metronome
 
 ![The Metronome window](../images/window-metronome.png)
@@ -536,18 +596,20 @@ with what is heard. **Window > Metronome** opens it in a window of its own.
 
 | Control | What it does | Default | Range or options |
 |---|---|---|---|
-| **Metronome** | Switches the click on. | Off | On, off |
-| **Tempo** | Beats per minute. | 90 bpm | 20 to 300 |
+| **Start** / **Stop** | Starts and stops the click; green while it runs. | Stopped | |
+| **Tempo** | Beats per minute. The four buttons beside it set the tempo 5 or 1 beats a minute slower or faster. | 90 bpm | 20 to 300 |
 | **Beats per bar** | The first beat of each bar is accented. 0 gives no accent. | 4 | 0 to 12 |
 | **Level** | Loudness of the click. | 0.5 | 0 to 1 |
 | **Sound** | The click. | **Electronic beep** | **Electronic beep**, **Wood block**, **Pendulum** |
+| **Output** | The output pair the click plays on. Headphones on another pair let the player hear it while the organ plays on the speakers. A pair the device lacks plays on the main pair. | **Main** | **Main**, **Outputs 3-4** and every further pair of the device |
 
 The window shows the beat as **Beat 2**. The click comes after the master
 fader, so the fader leaves it at its level, and it is absent from an audio
 recording. The settings apply at once. The tempo, the beats per bar, the level
 and the sound are written to the global settings file as
-`metronome <bpm> <beats> <level> <sound>`, and return at the next start. The
-click itself starts silent at each start.
+`metronome <bpm> <beats> <level> <sound>`, the output pair as
+`metronomeoutput`, and the window's place as `metronomewindow`; they return at
+the next start. The click itself starts silent at each start.
 
 ## Tuner
 
@@ -677,6 +739,7 @@ left out.
 |---|---|
 | **Record audio** | Asks for a `.wav` file (**Record the organ to**) and starts recording to it, replacing a file of that name. |
 | **Stop** | Ends the recording and completes the file. |
+| **Show recordings** | Opens the recordings folder with the last take selected. Disabled while recording. Missing on phones and tablets. |
 
 The recording is a 24-bit WAV at the audio device's sample rate with one or two
 channels, as many as the output has. It is taken after the master fader and
@@ -718,7 +781,8 @@ opens a score straight away.
 - A box at the top left of the page reads **Bar 12**: the bar the playing is
   in, or the start while stopped, numbered as the score numbers it.
 - Each staff plays on the channel a click on its manual's drawn keys uses, so
-  couplers and the drawn keys follow the playing.
+  couplers and the drawn keys follow the playing. A staff whose manual no MIDI
+  channel reaches plays that manual directly, up to 16 such manuals a score.
 - By default a part named Pedal (Pedal, Ped., Pedale, Pédale) plays the Pedal,
   and so does the last staff of a score with three staves or more. The other
   staves play the organ's preferred manual.
@@ -735,6 +799,13 @@ opens a score straight away.
   notes come from the key, or from an accidental over the sign. The ornament's
   notes are thirty-seconds of the score's beat, between 50 and 125 ms.
 - **A note already sounding** where the playing starts is struck at once.
+- **Manual changes in the score's text.** Staff text that names a manual moves
+  the staff to that manual from that note: **Man. II** or **Manual 2** (the
+  keyboard by its place, 1 the pedal, 2 the first manual, up to VI), or a
+  division word such as **Gt**, **Great**, **G.O.**, **HW**, **Sw**,
+  **Récit**, **Pos**, **Positif**, **RP**, **Ch**, **Solo**, **Bomb**, **OW**,
+  **BW**, **Echo** or **Ped**, matched to the organ's manual of that name.
+  Case, and dots, colons and spaces at the ends, do not matter.
 
 ### Marks
 
@@ -804,8 +875,8 @@ identity, so a set moved to another drive or renamed keeps its settings.
 | Stops, couplers and tremulants drawn | Only through **Save state** (below) | `organs/<organ>.mporgan` | When **Save state** is pressed |
 | Levels, noise and audio-group balance, and switches such as a blower that starts on load, which the organ marks to be remembered | Yes, each organ's own marked ones, and only where they differ from the organ's default | `organs/<organ>.mporgan`, `control` and `switch` lines | One second after the last change, and at once on closing or before another organ loads |
 | Swell shoes and the crescendo | No; shoes start open | | |
-| Master volume | Yes, per organ | `organs/<organ>.mporgan` | While the fader is dragged |
-| Temperament, pitch, transposition | Yes, per organ | `organs/<organ>.mporgan` | Within a quarter of a second of the change |
+| Master volume | Yes, per organ; an organ opened for the first time starts at the volume in force, at most 0 dB | `organs/<organ>.mporgan` | While the fader is dragged |
+| Temperament, pitch, transposition, unevenness, **Sound realism** | Yes, per organ | `organs/<organ>.mporgan` | Within a quarter of a second of the change |
 | Combination set in use, window place and state of the Combinations window, page windows | Yes, per organ | `organs/<organ>.mporgan` | When changed |
 | Registrations, counts, frames | Yes, per set | `combinations/<organ>[.<set>].mpcomb` | When captured |
 | Panels | Yes, per organ | `organs/<organ>.mppanels` | See [Panels](window.md#panels) |
