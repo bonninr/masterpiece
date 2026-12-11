@@ -94,6 +94,9 @@ struct LevelGeneralShotsProbe final : mp::test::Test {
       };
       // The sequencer: dashes before the first frame, then the frame alone,
       // and levels of generals: the level and a dash before the first (#1640).
+      // The Simple display mode always counts in levels: off for the sequencer.
+      proc.setSimpleMode(false, false);
+      proc.setStepperLevels(false);
       save("sequencer-none.png");
       MP_CHECK(editor.stepFrameNumbersForTest() == "|---", "dashes before the first frame");
       proc.setStepperLevels(true);
