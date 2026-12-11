@@ -29,7 +29,7 @@ Controls are enlarged for a finger. The code states the target as about 48 logic
 |---|---|---|
 | Title bar of a panel or dialog | 48 | native |
 | Row of a popup menu | at least 48, font 20 | system default |
-| Menu buttons (**File**, **Organ**, **View**, **Settings**, **Help**) | As wide as the name, at least 84 | As wide as the name, 52 to 88 |
+| Menu buttons (**File**, **Organ**, **View**, **Settings**, **Window**, **Help**) | As wide as the name, at least 84 | As wide as the name, 52 to 88 |
 | Icon on a page's tab that opens the page in its own window | 44 wide, the tab's full height | 16 wide |
 | Sequencer step buttons (previous, next) | 44 wide | 30 |
 | **Set** button | 64 wide | 56 |
@@ -119,7 +119,7 @@ The build enables file sharing and the document browser, so a package can also b
 
 Audio goes through the device's audio system. On Android the low-latency interface needs Android 8.0 (API level 26), the minimum of the app. The iPhone and iPad app declares background audio: the organ keeps sounding when the screen locks or another app comes to the front.
 
-The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 10 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio...** opens the **Audio** tab. See [Audio, room and mixer](audio.md).
+The first start picks the default output, a rate of at least 44.1 kHz and a buffer of about 20 ms; see [Installing Masterpiece](installing.md#first-start). **Settings > Audio...** opens the **Audio** tab. See [Audio, room and mixer](audio.md).
 
 The engine renders with the NEON vector unit on 64-bit ARM, so the **Faster audio engine** box applies on a phone as on a Raspberry Pi. The Android emulator (`x86_64`) uses AVX2 or SSE2.
 
@@ -146,7 +146,7 @@ Phones and tablets have no memory setting of their own. The same limit and the s
 
 ### The limit
 
-**Memory limit** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 95% of memory**, computed from the device's total memory, and kept under the ceiling the system sets for one program. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
+**Memory limit** on **Settings > Performance...** is the most memory the samples and the voice pool of one organ may take. It shows in the **Advanced** display mode. Its default is **Default: 95% (N)**, computed from the device's total memory, and kept under the ceiling the system sets for one program. The other choices are 50%, 60%, 70% and 90% of memory. It takes effect at the next load.
 
 A load that would pass the limit stops with an alert titled **Not enough memory for this organ** and shows the console without sound, so that **Organ settings** can be opened. A load that reaches the limit part-way plays with some stops or notes silent and says so in an alert titled **Only part of this organ fits**, which names the choices that make the organ fit. **Stops, ranks and perspectives** in **Organ settings** shows **About &lt;size&gt; for this choice (the limit is &lt;size&gt;)** for the stops kept, in red when the choice passes the limit.
 

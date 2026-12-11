@@ -32,7 +32,7 @@ The settings are on the **Loading** tab of **Organ settings**, and each takes ef
 | Technique | Setting | What it does |
 |---|---|---|
 | **Release streaming** | **Stream releases from disk** | A release tail is several seconds of room sound, played once from its start and never looped. Masterpiece keeps only its first frames in memory and streams the rest from disk into a per-voice ring buffer while it sounds. Attacks and sustain loops stay in memory. |
-| **24-bit storage** | **Bits per sample**: **As recorded - 16 or 24-bit, as each file is** | The source files are 24-bit. Samples are held as 24-bit integers, so the audio in memory is bit-for-bit identical to the file. A 16-bit file is held as 16-bit integers, also bit-for-bit. The 32-bit float baseline widens every sample. |
+| **24-bit storage** | **Bits per sample**: **As recorded** | The source files are 24-bit. Samples are held as 24-bit integers, so the audio in memory is bit-for-bit identical to the file. A 16-bit file is held as 16-bit integers, also bit-for-bit. The 32-bit float baseline widens every sample. |
 | **20-bit storage** | **Bits per sample**: **20-bit - a sixth less than the source** | Samples are requantised to 20 bits against each file's own peak and packed so two samples take five bytes: two and a half bytes a sample. |
 | **16-bit storage** | **Bits per sample**: **16-bit - two thirds of that, inaudible** | Samples are requantised to 16 bits against each file's own peak, so a quiet stop still uses every bit. |
 | **Lossless compression** | **Compression in memory** | 16-bit and 24-bit samples are held split Rice coded and decoded as they play, bit for bit what the file holds. See [Compression](#compression). Greyed out for 20-bit and 32-bit float storage. |
@@ -55,6 +55,8 @@ The **Quality** list sets several of these at once:
 ## Compression
 
 With **Compression in memory** on, each sample is cut into blocks of 4,096 frames, each block predicted and its residuals Rice coded, and the voices decode the blocks they play as they play them. The samples a voice plays are bit for bit the file's samples. Measured on a tenth of the Friesach set on a two-core Intel Core i3, the coded samples take a third of the bytes of plain 24-bit storage, and they decode at 224 million frames a second. On the whole Friesach set with the 0.9.0 build, the coded samples take 5,394.5 MB at 24 bits (0.333 of plain), 3,301.5 MB at 16 bits (0.306) and 1,661.9 MB at 16 bits mono (0.308).
+
+The box beside **Compression in memory** chooses the level: **Light compression** (about two thirds of plain at 24 bits and three quarters at 16 bits, at almost no processor cost), **Medium compression** (about half) and **Maximum compression** (the figures above). The experimental **Lossy light** and **Lossy max** first round away the low bits under each recording's own noise floor, then code as **Maximum compression**.
 
 The decoding is done on the render threads, so a compressed organ takes more processor time per voice than a plain one. The benchmarks `perf.voice.coded-playback` and `perf.codec.split-rice-decode` measure it on the machine they run on. See [Architecture](architecture.md#samples-held-compressed).
 
@@ -119,7 +121,7 @@ Measured with Masterpiece 0.9.0 on a 4-core Debian 13 machine with an NVMe disk,
 
 The cache is keyed to a fingerprint of everything that changes the bytes in memory: the organ definition's size and modification time, storage width, mono folding, load rate, preload head, loop selection, release streaming and the ranks requested. Any change is a cache miss that rebuilds the cache, so a stale cache is never read. This was verified on a five-rank load: a cache is reused at the settings it was written with, and rebuilt to exactly the expected size when the storage width or the channels change.
 
-By default Masterpiece keeps a single cache file and replaces it when the organ or settings change, so the cache stays the size of one organ. The **Sample cache** list offers **One cache, replaced as organs change**, **One cache per organ (uses more disk)** and **Off**.
+With **Sample cache** **On**, each organ keeps one cache file, rebuilt in place when its loading settings change; **Off** keeps none. An organ's own **Organ cache** setting can turn its cache on or off.
 
 ## Sample-rate conversion
 
@@ -136,6 +138,8 @@ Memory falls in exact proportion to the load rate: a 96 kHz sample set played th
 Pitch and level are unchanged at every rate. A converted attack joined to a converted streamed release tail matches a fully resident render to 0.0 dB across the whole release.
 
 The **Sample rate** list offers **As recorded**, **48 kHz** and **44.1 kHz**.
+
+At **As recorded**, each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays its samples without interpolation while its pitch holds still. A pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is interpolated during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once by a half-band upsampler; the latency it adds is reported to a plugin host. The environment variable `MP_FEAT_NATIVE_RATE=0` turns that path off.
 
 ## Audio fidelity
 

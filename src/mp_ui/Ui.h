@@ -485,6 +485,10 @@ public:
     loaded.ok = true;
     finishLoad(proc_.loadedOrganFile(), true, loaded);
   }
+  // The same with the load's own result, for a load that read its samples.
+  void organLoadedForTest(const MasterpieceProcessor::LoadResult& loaded, bool graphicsOnly) {
+    finishLoad(proc_.loadedOrganFile(), graphicsOnly, loaded);
+  }
   MainView viewForTest() const { return view_; }
   int currentTabForTest() const { return pageTabs_.getCurrentTabIndex(); }
   int tabCountForTest() const { return pageTabs_.getNumTabs(); }

@@ -19,6 +19,9 @@ Open **Help > Diagnostics...**, the **Diagnostics** tab of the settings window.
 | **Send the report and the log** | Phones and tablets only. Shares a report file, the log and the previous log through the system's share sheet. |
 | **Log every MIDI message and what became of it** | Same as `--log-midi`. Lasts until Masterpiece quits. |
 | **Log every key release: the release played, its length and start** | Same as `--log-releases`. Lasts until Masterpiece quits. |
+| **Export the diagnostics** | Saves a `.zip` (`masterpiece-diagnostics-<date>-<time>.zip`) with the report, the logs, the settings and the counters below, to attach to a bug report. |
+| **Log audio blocks: late ones and the slowest, once a second**, **Log render threads, once a second**, **Log voices: sounding, the most at once, the pool, once a second**, **Log compression, once a second**, **Log disk streaming: reads and underruns, once a second**, **Log memory: the samples resident, once a second** | Each writes one line a second to the log (`log: <type>: <figures>`) and adds its figures to the report. Off at each start; on until Masterpiece quits. |
+| **Automatic setup** | Measures the computer on a generated organ and sets the engine settings that give the most voices. See [Automatic setup](general-settings.md#automatic-setup). Not on Android or iPhone. |
 | **Check for updates daily** | The once-a-day update check (see [Files and folders](files.md#privacy)). **Help > Check for updates...** asks at once. |
 
 The files are `masterpiece.log` and `masterpiece.previous.log` in the settings folder (see [Files and folders](files.md)). At each start the current log becomes the previous log and replaces the older one. After a crash, copy `masterpiece.previous.log` before starting Masterpiece again: a second start moves the log of the next session over it. The plugins write no log.
@@ -37,10 +40,13 @@ The files are `masterpiece.log` and `masterpiece.previous.log` in the settings f
 | MIDI inputs | The names of the inputs the system lists. A keyboard missing here is not visible to the system. |
 | Organ, the definition, the organ folder | The loaded organ's path, whether the file exists and can be read, and whether the folder that holds its samples exists. |
 | Ranks, stops, console pages | The size of the loaded organ. |
+| Keyboards | One line per keyboard: its stops, and the channel and device that play it; or `no stops of its own`, `it sounds only through couplers` or `nothing`. |
 | Samples kept as | The resident format, the memory limit and the number of stream underruns. |
 | Impulse response | The loaded room impulse response, or `none`. |
 
 Lines start with `ok` for a passed check, `FAILED` for a failed one, and blanks for facts.
+
+Beside the report, the tab keeps two live sections up to date. **Disk streaming** gives the underruns (with how many a minute and how long ago the last one was), the reads and their speed, the time of one read on average, at the 99th percentile and at worst, and the voices streaming and waiting for a read. **Latency** gives the block size and rate, the device's output latency and the time from key to sound, the render time per block, and the late blocks. Each ends with advice when its figures call for it. **Export the diagnostics** includes both.
 
 ## Reporting a problem on GitHub
 
@@ -66,10 +72,11 @@ Check these in order.
 | No stop is drawn | Draw a stop on a division that a manual plays. The stop list marks stops that cannot sound (see [A stop that does not sound](#a-stop-that-does-not-sound)). |
 | The meters stay flat while keys sound on screen | The audio device. The log line `audio device:` names it. Pick another device or driver under **Settings > Audio...**. A saved setup that has no live output falls back to the defaults at the next start, and the log says so. |
 | The volume slider is at the bottom | The slider covers -40 dB to +24 dB and -40 dB is silence. |
-| Keys on a MIDI keyboard do nothing, the on-screen keyboard works | The input is switched off or the channel plays no manual. Tick the keyboard under **Settings > MIDI...** and check the manual's channel. For eight seconds after such a note the status line reads **\<device\> plays no manual on channel N: set its channel in Settings > MIDI**. Start with `--log-midi`: the log names the cause, for example `channel 2 plays no manual`. |
+| Keys on a MIDI keyboard do nothing, the on-screen keyboard works | The input is switched off or the channel plays no manual. Tick the keyboard under **Settings > MIDI...** and check the manual's channel. A drawn manual without a channel says so in its tooltip: **NAME: no channel set, set it in Settings > MIDI**. For eight seconds after such a note the status line reads **\<device\> plays no manual on channel N: set its channel in Settings > MIDI**. Start with `--log-midi`: the log names the cause, for example `channel 2 plays no manual`. |
 | A MIDI input shows **in use by another program; opened when it is free** | See [A MIDI input is held by another program](#a-midi-input-is-held-by-another-program). |
 | The status line shows **N awaiting a licence** or **licensed samples not loaded** | The set needs its publisher's licence confirmed. Choose **Organ > Licence accepted** and answer **Load the samples**. |
 | The dialog **This organ's samples are encrypted** appears | The samples are in the encrypted `.hbw` or `.hbx` form. Masterpiece skips them and cannot play them. |
+| The dialog **This organ's samples are in another program's format** appears | The samples are WAV files in the compressed format of the program the set was made for. Their pipes are silent. Install the set with its samples as uncompressed WAV files. |
 | **N missing (named in the log)** | Sample files are absent. See [A package cannot be found](#a-package-cannot-be-found). |
 | Only some pipes are silent | Samples are missing, unreadable, or left out. See [A stop that does not sound](#a-stop-that-does-not-sound). |
 | The load is still running | The engine is silent during the load, and notes played meanwhile are dropped. |
@@ -82,9 +89,9 @@ Masterpiece counts blocks that took longer to render than the audio they make. T
 
 | Cause | Remedy |
 |---|---|
-| Audio buffer too small | Raise the buffer under **Settings > Audio...**. The line **Note delay: %1 ms (buffer %2 ms, output %3 ms)** shows the delay it costs. A first start picks about 10 ms. |
+| Audio buffer too small | Raise the buffer under **Settings > Audio...**. The line **Note delay: X ms (buffer Y ms, output Z ms)** shows the delay it costs. A first start picks about 20 ms. |
 | A sample rate below 44.1 kHz | The program moves such a device to 48 kHz, or 44.1 kHz, at startup and logs it. |
-| Too many voices for the processor | Choose a lower **Performance** preset, or lower **Polyphony limit**, in **Settings > Performance...**. A new pipe takes the place of a dying one past the limit. |
+| Too many voices for the processor | Choose a lower **Performance** preset, lower **Polyphony limit**, or turn on **Automatic limit**, in **Settings > Performance...**; **Automatic setup** on the **Audio** tab finds the settings that give the most voices. A new pipe takes the place of a dying one past the limit. |
 | The engine setting | **Faster audio engine** is on by default and renders several samples at a time on AVX2 or NEON processors. Switch it off to test whether it is the cause. |
 | Convolution reverb | **Impulse-response reverb** (**Organ > Reverb...**) is the most expensive stage of the audio callback. Switch it off, or tick **Bypass all effects** in **Organ settings > Loading**. |
 | Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings**. The box is **Stream releases from disk** on the **Loading** tab of Organ settings. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
@@ -187,7 +194,7 @@ On iPhone and iPad a load holds while Masterpiece is in the background and goes 
 
 ## Memory is full
 
-Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 200 MB free. Two dialogs follow.
+Masterpiece stops a load at the memory limit (default: 95% of the computer's memory; the voice pool counts against it), and before the system runs short of free memory, keeping 200 MB free; a sample cache larger than the memory free is passed over and the samples are read from their files. Two dialogs follow.
 
 - **Not enough memory for this organ**: nothing loaded. The console shows silent so that Organ settings can be opened from the **Organ** menu.
 - **Only part of this organ fits**: the samples read so far play, other stops or notes are silent, and the status line shows **INCOMPLETE (memory limit)** or **INCOMPLETE (memory low)**. At the limit the message ends by pointing to **Memory limit**; for low memory it starts with closing other programs.
@@ -244,7 +251,7 @@ Format and sample support:
 - GrandOrgue divisional couplers are skipped on import.
 - Password-protected archives cannot be opened.
 - A solid RAR 4 set split into volumes is read after extracting it.
-- `.rar` and `.orgue` are the package formats.
+- `.rar` and `.orgue` are the package formats; 7-Zip and ZIP files are refused with a message naming the format.
 - A set that requires a publisher's licence loads its samples only after you confirm that you hold it. Masterpiece cannot check the licence.
 - Demonstration sets ship only part of an organ; their other stops are disabled.
 
