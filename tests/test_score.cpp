@@ -569,6 +569,33 @@ public:
     const std::string xml = readScoreFixture("organ-trio.musicxml");
     MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "organ-trio.musicxml"), "the trio opens");
     MP_CHECK(panel.staves().size() == 3, "three staves, got " + std::to_string(panel.staves().size()));
+    {
+      // The tempo's "-" and "+" keep room for their text: at 17 px they kept
+      // 1 px, and "+" was drawn as "...".
+      int buttons = 0;
+      std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+        if (auto* b = dynamic_cast<juce::Button*>(&c);
+            b != nullptr && dynamic_cast<juce::Slider*>(c.getParentComponent()) != nullptr) {
+          ++buttons;
+          MP_CHECK(b->getWidth() >= 24, "the tempo's \"" + b->getButtonText().toStdString() + "\" is " +
+                                            std::to_string(b->getWidth()) + " px wide");
+        }
+        for (auto* child : c.getChildren()) visit(*child);
+      };
+      visit(panel);
+      MP_CHECK(buttons == 2, "the tempo has two buttons, found " + std::to_string(buttons));
+      // At 800 px, as "Fit window to page" leaves the window, every button
+      // of the bar keeps its width: the ones on the right go to a second row.
+      for (const int width : {800, 1000, 1440}) {
+        panel.setSize(width, 700);
+        for (auto* c : panel.getChildren())
+          if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->isVisible())
+            MP_CHECK(b->getWidth() >= 20 && b->getRight() <= width,
+                     "at " + std::to_string(width) + " px, \"" + b->getButtonText().toStdString() + "\" is at " +
+                         b->getBounds().toString().toStdString());
+      }
+      panel.setSize(1000, 700);
+    }
     MP_CHECK(panel.keyboardForStaff(3) == 701, "the last of three staves plays the pedal");
     // The pedal here is as wide as the manual, so the organ's preferred
     // keyboard may be the pedal: the hands' staves still go to a manual.

@@ -874,7 +874,7 @@ void ScorePanel::readTimeline() {
 // --- layout and engraving ------------------------------------------------
 
 juce::Rectangle<int> ScorePanel::pageArea() const {
-  return getLocalBounds().withTrimmedTop(kBar + kMargin).reduced(kMargin);
+  return getLocalBounds().withTrimmedTop((twoRows_ ? 2 * kBar : kBar) + kMargin).reduced(kMargin);
 }
 
 juce::Rectangle<int> ScorePanel::slotArea(int slot) const {
@@ -897,12 +897,24 @@ void ScorePanel::resized() {
   zoomIn_.setBounds(bar.removeFromLeft(28));
   bar.removeFromLeft(8);
   play_.setBounds(bar.removeFromLeft(64));
-  tempo_.setBounds(bar.removeFromLeft(108));
+  // The number's box and its two buttons, each as wide as the zoom buttons:
+  // at 108 the buttons kept 1 px of text room, and "+" was drawn as "...".
+  tempo_.setBounds(bar.removeFromLeft(70 + 2 * 28));
   bar.removeFromLeft(4);
   manuals_.setBounds(bar.removeFromLeft(90));
   bar.removeFromLeft(8);
   mark_.setBounds(bar.removeFromLeft(70));
   bar.removeFromLeft(8);
+  // A narrow window, as "Fit window to page" makes it: the registration and
+  // the buttons on the right go to a second row. On one row at 800 px they
+  // were squeezed to nothing.
+  const int rest = 28 + 80 + 28 + 8 + 84 + 4 + 70 + (detach_.isVisible() ? 76 : 0);
+  const bool twoRows = bar.getWidth() < rest;
+  if (twoRows) bar = getLocalBounds().removeFromTop(2 * kBar).removeFromBottom(kBar).reduced(4, 3);
+  if (twoRows != twoRows_) {
+    twoRows_ = twoRows;
+    repaint();
+  }
   regPrev_.setBounds(bar.removeFromLeft(28));
   regLabel_.setBounds(bar.removeFromLeft(80));
   regNext_.setBounds(bar.removeFromLeft(28));
