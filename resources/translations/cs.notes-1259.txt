@@ -1,6 +1,4 @@
 "Other versions of this organ" = "Další verze těchto varhan"
-"Learn on and off (two messages)..." = "Naučit zapnutí a vypnutí (dvě zprávy)..."
-"Learn one message as" = "Učit jednu zprávu jako"
 "Install another package..." = "Instalovat další balíček..."
 "Levels from 1" = "Úrovně od 1"
 "Levels from 0" = "Úrovně od 0"

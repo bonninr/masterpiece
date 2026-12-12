@@ -68,6 +68,8 @@ public:
   // A program change or a system exclusive message has none.
   static bool heldOffered(MidiTargetKind kind, MidiSourceKind source);
 
+  // The whole window's content, tabs and all, for the manual's pictures.
+  static std::unique_ptr<juce::Component> makeContent(MasterpieceProcessor& p, MidiTargetKind kind, Id id);
   // The Send tab on its own, for the manual window.
   static std::unique_ptr<juce::Component> makeSendPanel(MasterpieceProcessor& p,
                                                         MidiTargetKind kind, Id id);

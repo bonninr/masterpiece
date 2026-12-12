@@ -1,6 +1,4 @@
 "Other versions of this organ" = "Otras versiones de este órgano"
-"Learn on and off (two messages)..." = "Aprender tirado y empujado (dos mensajes)..."
-"Learn one message as" = "Aprender un mensaje como"
 "Install another package..." = "Instalar otro paquete..."
 "Levels from 1" = "Niveles desde 1"
 "Levels from 0" = "Niveles desde 0"
