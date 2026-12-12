@@ -19732,6 +19732,135 @@ public:
 };
 static MidiParameterReceiveTest g_midiParameterReceive;
 
+// Keep both (#1654): one console button works controls of different kinds,
+// a stop and a transposer button; Move here takes the message as before.
+class MidiKeepBothTest final : public mp::test::Test {
+public:
+  MidiKeepBothTest() : Test("functional.midi.keep-both", Category::Functional) {}
+  void run() override {
+    mp::MidiBinding stop;
+    stop.source.kind = mp::MidiSourceKind::Note;
+    stop.source.channel = 3;
+    stop.source.number = 60;
+    stop.targetKind = mp::MidiTargetKind::Switch;
+    stop.targetId = 1101;
+    stop.trigger = mp::MidiTrigger::Toggle;
+    mp::MidiBinding up = stop;
+    up.targetKind = mp::MidiTargetKind::TransposeUp;
+    up.targetId = 0;
+    mp::MidiBinding next = stop;
+    next.targetKind = mp::MidiTargetKind::StepperNext;
+    next.targetId = 0;
+
+    mp::MidiMap map;
+    map.bind(stop);
+    MP_CHECK(map.displacedBy(up).size() == 1, "a transposer button on the stop's note would take it");
+    map.bindAlongside(up);
+    map.bindAlongside(next);
+    mp::MidiAction cross[mp::MidiMap::kMaxCross];
+    auto first = map.actionFor(stop.source, 127);
+    int n = map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    MP_CHECK(first.kind == mp::MidiTargetKind::Switch && first.targetId == 1101, "the stop still answers");
+    MP_CHECK(n == 2 && cross[0].kind == mp::MidiTargetKind::TransposeUp && cross[1].kind == mp::MidiTargetKind::StepperNext,
+             "and the two buttons beside it, got " + std::to_string(n));
+    MP_CHECK(map.crossActions(stop.source, 0, cross, mp::MidiMap::kMaxCross) == 0,
+             "the release fires neither button");
+    MP_CHECK(map.bindings().size() == 3, "three bindings listed");
+    MP_CHECK(map.displacedBy(up).empty(), "a button already beside the stop is no conflict");
+
+    const std::string text = map.toText();
+    MP_CHECK(text.find(" also") != std::string::npos, "saved with the option also");
+    mp::MidiMap copy;
+    MP_CHECK(copy.fromText(text), "read back");
+    MP_CHECK(copy.actionFor(stop.source, 127).targetId == 1101 &&
+                 copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 2,
+             "all three after a restart");
+
+    // Clearing the stop leaves the buttons on the message.
+    copy.unbindTarget(mp::MidiTargetKind::Switch, 1101);
+    first = copy.actionFor(stop.source, 127);
+    n = copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    // Which button comes first after a restart follows the file's order.
+    const bool upFirst = first.kind == mp::MidiTargetKind::TransposeUp;
+    MP_CHECK((upFirst || first.kind == mp::MidiTargetKind::StepperNext) && n == 1 &&
+                 cross[0].kind == (upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp),
+             "a button takes the stop's place and the other rides beside it");
+    MP_CHECK(copy.toText().find((upFirst ? std::string("transpose-up") : std::string("stepper-next")) +
+                                " 0 1 0 toggle 0 127 any\n") != std::string::npos,
+             "the button in the stop's place is saved without also");
+    copy.unbindOne(stop.source, upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp, 0);
+    MP_CHECK(copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && copy.bindings().size() == 1,
+             "clearing one button leaves the other");
+
+    // Move here: bind() takes the message from all of them.
+    mp::MidiBinding setter = stop;
+    setter.targetKind = mp::MidiTargetKind::Setter;
+    setter.targetId = 0;
+    MP_CHECK(map.displacedBy(setter).size() == 3, "the setter would take all three");
+    map.bind(setter);
+    MP_CHECK(map.actionFor(stop.source, 127).kind == mp::MidiTargetKind::Setter &&
+                 map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && map.bindings().size() == 1,
+             "moved here, the setter alone answers");
+
+    // The MIDI window asks for rows new to a message, and not for rows marked
+    // to keep the others.
+    mp::MidiMap win;
+    win.bind(stop);
+    mp::MidiBinding row = up;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).size() == 1, "the window sees the stop");
+    row.alongside = true;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).empty(), "a row kept beside it asks nothing");
+    win.setBindingsFor(mp::MidiTargetKind::TransposeUp, 0, {row});
+    MP_CHECK(win.actionFor(stop.source, 127).targetId == 1101 &&
+                 win.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the window's Keep both keeps the stop");
+
+    // Right-click Learn: the learn sees what it would take, and learns beside it.
+    mp::MidiMap learn;
+    learn.bind(stop);
+    learn.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    MP_CHECK(learn.learnDisplaces(stop.source).size() == 1, "the learn names the stop");
+    MP_CHECK(learn.learnFrom(stop.source, true), "learned with Keep both");
+    MP_CHECK(learn.actionFor(stop.source, 127).targetId == 1101 &&
+                 learn.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the stop and the frame button both answer");
+
+    // In the engine: one press draws the stop and asks for the transposer.
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(false);
+    proc.midiMap().bind(stop);
+    proc.midiMap().bindAlongside(up);
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer press;
+    press.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, press);
+    MP_CHECK(proc.switchEngaged(1101), "the press draws the stop");
+    MP_CHECK(proc.takeConsoleAction() == mp::MidiTargetKind::TransposeUp, "and works the transposer button");
+
+    // A learn onto the stop's note waits for the player while an editor asks.
+    proc.setAskOnLearnConflict(true);
+    proc.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    juce::MidiBuffer learnPress;
+    learnPress.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, learnPress);
+    proc.serviceMidiRequests();
+    MP_CHECK(proc.learnConflict() != nullptr && proc.learnConflict()->others.size() == 2,
+             "the learn waits, naming the stop and the transposer button");
+    proc.resolveLearnConflict(mp::MasterpieceProcessor::LearnChoice::KeepBoth);
+    MP_CHECK(proc.learnConflict() == nullptr && proc.midiMap().bindings().size() == 3, "Keep both keeps all three");
+    proc.setAskOnLearnConflict(false);
+  }
+};
+static MidiKeepBothTest g_midiKeepBoth;
+
 // Learn on and off in the MIDI window (#927): a tab moved on and then off is
 // heard as two messages, and they become the rows that work the stop. One
 // controller at two values is one row that follows the tab; a note pressed

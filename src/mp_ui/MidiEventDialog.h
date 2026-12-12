@@ -52,6 +52,15 @@ public:
   static juce::String describeBinding(const MidiBinding& b);
   // The same, with a note named as a player reads it: "Note C2 (36) ch 2".
   static juce::String describeIncoming(const MidiBinding& b);
+  // One message, several controls (#1654): asks whether a message that
+  // already works `others` keeps them beside `learned`. Keep both is the
+  // default answer; Escape cancels.
+  // The question's title and text.
+  static std::pair<juce::String, juce::String> keepBothText(const MasterpieceProcessor& p, const MidiBinding& learned,
+                                                            const std::vector<MidiBinding>& others);
+  static void askKeepBoth(const MasterpieceProcessor& p, const MidiBinding& learned,
+                          const std::vector<MidiBinding>& others,
+                          std::function<void(MasterpieceProcessor::LearnChoice)> done);
   // The rest of an object's mapping, for the same headers: each message it
   // sends ("Sends Note 36 ch 2") and each key ("Key ctrl + Q").
   static juce::StringArray sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id);

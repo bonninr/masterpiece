@@ -291,6 +291,7 @@ void MidiMap::clear() {
   bySource_.clear();
   byAnyDevice_.clear();
   alsoDrives_.clear();
+  crossDrives_.clear();
   ordered_.clear();
   latchState_.clear();
   sends_.clear();
@@ -314,6 +315,10 @@ void MidiMap::rebuildOrdered() {
     ordered_.push_back(b);
   }
   for (const auto& [src, more] : alsoDrives_) {
+    (void)src;
+    ordered_.insert(ordered_.end(), more.begin(), more.end());
+  }
+  for (const auto& [src, more] : crossDrives_) {
     (void)src;
     ordered_.insert(ordered_.end(), more.begin(), more.end());
   }
@@ -356,7 +361,18 @@ void MidiMap::bindFrom(const MidiMap& other, MidiBinding binding) {
   if (binding.source.deviceId != MidiDeviceMap::kAnyDevice)
     binding.source.deviceId = devices_.idFor(other.devices().nameFor(binding.source.deviceId),
                                              other.devices().identifierFor(binding.source.deviceId));
-  bind(binding);
+  if (binding.alongside)
+    bindAlongside(binding);
+  else
+    bind(binding);
+}
+
+bool MidiMap::isCross(const MidiBinding& binding) const {
+  const auto cross = crossDrives_.find(binding.source);
+  if (cross == crossDrives_.end()) return false;
+  for (const auto& b : cross->second)
+    if (b.targetKind == binding.targetKind && b.targetId == binding.targetId) return true;
+  return false;
 }
 
 void MidiMap::bind(const MidiBinding& binding) {
@@ -377,11 +393,7 @@ void MidiMap::bind(const MidiBinding& binding) {
   // And a piston learned for a second divisional, or a second division's
   // cancel: one console piston that sets several manuals at once (#637).
   const auto existing = bySource_.find(binding.source);
-  const bool shares = isContinuousTarget(binding.targetKind) ||
-                      binding.targetKind == MidiTargetKind::RouteKeyboard ||
-                      binding.targetKind == MidiTargetKind::Switch ||
-                      binding.targetKind == MidiTargetKind::PlayerDivisional ||
-                      binding.targetKind == MidiTargetKind::PlayerDivisionalCancel;
+  const bool shares = joinsKind(binding.targetKind);
   // The same target learned again: its binding changes, and whatever else
   // the message works keeps working.
   if (existing != bySource_.end() && existing->second.targetKind == binding.targetKind &&
@@ -429,8 +441,68 @@ void MidiMap::bind(const MidiBinding& binding) {
     return;
   }
   alsoDrives_.erase(binding.source);
+  crossDrives_.erase(binding.source);
   bySource_[binding.source] = binding;
   rebuildOrdered();
+}
+
+bool MidiMap::joinsKind(MidiTargetKind k) {
+  return isContinuousTarget(k) || k == MidiTargetKind::RouteKeyboard || k == MidiTargetKind::Switch ||
+         k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel;
+}
+
+std::vector<MidiBinding> MidiMap::displacedBy(const MidiBinding& binding) const {
+  std::vector<MidiBinding> out;
+  const auto existing = bySource_.find(binding.source);
+  if (existing == bySource_.end()) return out;
+  const MidiBinding& first = existing->second;
+  const auto same = [&](const MidiBinding& b) {
+    return b.targetKind == binding.targetKind && b.targetId == binding.targetId;
+  };
+  if (same(first)) return out;
+  // Already beside it (#1654).
+  if (const auto cross = crossDrives_.find(binding.source); cross != crossDrives_.end())
+    if (std::any_of(cross->second.begin(), cross->second.end(), same)) return out;
+  // Joined, as bind() joins them: two stops, two shoes, two divisionals.
+  if (joinsKind(binding.targetKind) && first.targetKind == binding.targetKind) return out;
+  if (binding.exactValues && isValuePiston(binding.targetKind) && first.exactValues && isValuePiston(first.targetKind))
+    return out;
+  out.push_back(first);
+  for (const auto* list : {&alsoDrives_, &crossDrives_})
+    if (const auto more = list->find(binding.source); more != list->end())
+      for (const auto& b : more->second)
+        if (!same(b)) out.push_back(b);
+  return out;
+}
+
+void MidiMap::bindAlongside(const MidiBinding& learned) {
+  if (learned.source.kind == MidiSourceKind::None || learned.targetKind == MidiTargetKind::None) return;
+  MidiBinding binding = learned;
+  binding.alongside = !binding.exactValues;
+  if (binding.exactValues || displacedBy(binding).empty()) {
+    bind(binding);
+    return;
+  }
+  auto& list = crossDrives_[binding.source];
+  if (static_cast<int>(list.size()) >= kMaxCross) return;
+  list.erase(std::remove_if(list.begin(), list.end(),
+                            [&](const MidiBinding& b) {
+                              return b.targetKind == binding.targetKind && b.targetId == binding.targetId;
+                            }),
+             list.end());
+  list.push_back(binding);
+  rebuildOrdered();
+}
+
+void MidiMap::promoteCross(const MidiSource& source) {
+  if (bySource_.count(source) != 0) return;
+  const auto cross = crossDrives_.find(source);
+  if (cross == crossDrives_.end() || cross->second.empty()) return;
+  bySource_[source] = cross->second.front();
+  // The message's first control now: saved without "also".
+  bySource_[source].alongside = false;
+  cross->second.erase(cross->second.begin());
+  if (cross->second.empty()) crossDrives_.erase(cross);
 }
 
 void MidiMap::removeBindings(const std::function<bool(const MidiBinding&)>& pick) {
@@ -447,6 +519,14 @@ void MidiMap::removeBindings(const std::function<bool(const MidiBinding&)>& pick
     }
     it = more.empty() ? alsoDrives_.erase(it) : std::next(it);
   }
+  std::vector<MidiSource> sources;
+  for (auto it = crossDrives_.begin(); it != crossDrives_.end();) {
+    auto& more = it->second;
+    more.erase(std::remove_if(more.begin(), more.end(), pick), more.end());
+    sources.push_back(it->first);
+    it = more.empty() ? crossDrives_.erase(it) : std::next(it);
+  }
+  for (const auto& src : sources) promoteCross(src);
   rebuildOrdered();
 }
 
@@ -466,10 +546,31 @@ bool MidiMap::replace(const MidiBinding& binding) {
         rebuildOrdered();
         return true;
       }
+  if (const auto cross = crossDrives_.find(binding.source); cross != crossDrives_.end())
+    for (auto& b : cross->second)
+      if (b.targetKind == binding.targetKind && b.targetId == binding.targetId) {
+        b = binding;
+        rebuildOrdered();
+        return true;
+      }
   return false;
 }
 
 void MidiMap::unbindOne(const MidiSource& source, MidiTargetKind kind, Id targetId) {
+  // A control of another kind on the same message (#1654).
+  if (const auto cross = crossDrives_.find(source); cross != crossDrives_.end()) {
+    auto& list = cross->second;
+    const auto before = list.size();
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const MidiBinding& b) { return b.targetKind == kind && b.targetId == targetId; }),
+               list.end());
+    const bool changed = list.size() != before;
+    if (list.empty()) crossDrives_.erase(cross);
+    if (changed) {
+      rebuildOrdered();
+      return;
+    }
+  }
   const auto it = bySource_.find(source);
   if (it == bySource_.end()) return;
   auto more = alsoDrives_.find(source);
@@ -481,6 +582,7 @@ void MidiMap::unbindOne(const MidiSource& source, MidiTargetKind kind, Id target
       if (more->second.empty()) alsoDrives_.erase(more);
     } else {
       bySource_.erase(it);
+      promoteCross(source);
     }
     rebuildOrdered();
     return;
@@ -524,6 +626,20 @@ void MidiMap::unbindTarget(MidiTargetKind kind, Id targetId) {
   }
   for (auto it = alsoDrives_.begin(); it != alsoDrives_.end();)
     it = it->second.empty() ? alsoDrives_.erase(it) : std::next(it);
+  // The controls of other kinds on the same messages (#1654): the target
+  // leaves them, and a message it left with nothing passes to the next.
+  std::vector<MidiSource> crossSources;
+  for (auto& [src, list] : crossDrives_) {
+    const auto before = list.size();
+    list.erase(std::remove_if(list.begin(), list.end(),
+                              [&](const MidiBinding& b) { return b.targetKind == kind && b.targetId == targetId; }),
+               list.end());
+    changed = changed || list.size() != before;
+    crossSources.push_back(src);
+  }
+  for (const auto& src : crossSources) promoteCross(src);
+  for (auto it = crossDrives_.begin(); it != crossDrives_.end();)
+    it = it->second.empty() ? crossDrives_.erase(it) : std::next(it);
   if (changed) rebuildOrdered();
 }
 
@@ -533,7 +649,7 @@ const MidiBinding* MidiMap::bindingFor(MidiTargetKind kind, Id targetId) const {
   return nullptr;
 }
 
-MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs) const {
+MidiMap::SourceIt MidiMap::findBinding(const MidiSource& source) const {
   // Most specific first. A mapping that names a device and a channel beats one
   // that names only a device, which beats one that names neither — so a player
   // can map their whole rig loosely and then pin one keyboard exactly, without
@@ -586,15 +702,43 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       if (step & 2) probe.deviceId = MidiDeviceMap::kAnyDevice;
       it = find(probe);
     }
+  return it;
+}
+
+MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs) const {
+  const auto it = findBinding(source);
   if (it == bySource_.end()) return {};
-  const MidiBinding& b = it->second;
+  return bindingAction(it->first, it->second, source, value, timeMs, true);
+}
+
+int MidiMap::crossActions(const MidiSource& source, int value, MidiAction* out, int max) const {
+  if (crossDrives_.empty() || max <= 0) return 0;
+  const auto it = findBinding(source);
+  if (it == bySource_.end()) return 0;
+  const auto cross = crossDrives_.find(it->first);
+  if (cross == crossDrives_.end()) return 0;
+  int n = 0;
+  for (const auto& b : cross->second) {
+    if (n >= max) break;
+    // No debounce of their own: the message's first control keeps the clock.
+    if (const MidiAction action = bindingAction(it->first, b, source, value, -1.0, false); action.valid())
+      out[n++] = action;
+  }
+  return n;
+}
+
+MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, const MidiSource& source, int value,
+                                  double timeMs, bool primary) const {
+  // The further controls of the same kind ride on the message's first one;
+  // a control of another kind beside it (#1654) acts alone.
+  const auto noMore = alsoDrives_.end();
 
   // Pistons on one controller, a value each: the piston whose value arrived
   // fires, once, and every other value is nothing to them.
   if (b.exactValues && isValuePiston(b.targetKind)) {
     const MidiBinding* fired = b.highValue == value ? &b : nullptr;
     if (fired == nullptr)
-      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+      if (const auto more = (primary ? alsoDrives_.find(key) : noMore); more != noMore)
         for (const auto& other : more->second)
           if (other.exactValues && other.highValue == value) {
             fired = &other;
@@ -606,7 +750,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     action.targetId = fired->targetId;
     // The divisions that share this value press with it.
     if (isDivisionalPiston(fired->targetKind))
-      if (const auto shared = valueShares_.find(it->first); shared != valueShares_.end())
+      if (const auto shared = valueShares_.find(key); shared != valueShares_.end())
         if (const auto rest = shared->second.find(value); rest != shared->second.end() && !rest->second.empty())
           action.alsoDrives = &rest->second;
     return action;
@@ -619,7 +763,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
                     (b.targetKind == MidiTargetKind::Switch || b.targetKind == MidiTargetKind::Setter);
   if (b.debounceMs > 0 && timeMs >= 0.0 && !held && b.bit < 0 && b.targetKind != MidiTargetKind::ContinuousControl &&
       b.targetKind != MidiTargetKind::Keyboard && (b.exactValues ? value == b.highValue : b.isOn(value))) {
-    auto [last, fresh] = pressLastMs_.try_emplace(it->first, timeMs);
+    auto [last, fresh] = pressLastMs_.try_emplace(key, timeMs);
     if (!fresh) {
       if (timeMs - last->second < b.debounceMs) return {};
       last->second = timeMs;
@@ -641,8 +785,8 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       // Each further switch on this message has its own trigger, so a
       // release this one ignores may still be one another acts on.
       MidiAction own = switchAction(b, value);
-      const auto more = alsoDrives_.find(it->first);
-      if (more == alsoDrives_.end()) return own;
+      const auto more = (primary ? alsoDrives_.find(key) : noMore);
+      if (more == noMore) return own;
       own.alsoDrives = &more->second;
       if (!own.valid()) {
         own.kind = b.targetKind;
@@ -673,7 +817,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       // stays where it is; another control on the same programs may still
       // take it.
       action.value = controlValue(b, source, value);
-      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+      if (const auto more = (primary ? alsoDrives_.find(key) : noMore); more != noMore)
         action.alsoDrives = &more->second;
       if (action.value < 0 && action.alsoDrives == nullptr) return {};
       break;
@@ -683,7 +827,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
       break;
     case MidiTargetKind::RouteKeyboard:
       // Every manual this control is learned for, to step through.
-      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+      if (const auto more = (primary ? alsoDrives_.find(key) : noMore); more != noMore)
         action.alsoDrives = &more->second;
       // A piston fires on the press. A drawstop or tab used for this sends
       // one message going on and another going off, and each is a press.
@@ -740,7 +884,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::PlayerDivisional:
     case MidiTargetKind::PlayerDivisionalCancel:
       // On the press, with every other division's piston it is learned for.
-      if (const auto more = alsoDrives_.find(it->first); more != alsoDrives_.end())
+      if (const auto more = (primary ? alsoDrives_.find(key) : noMore); more != noMore)
         action.alsoDrives = &more->second;
       if (value <= 0) action.kind = MidiTargetKind::None;
       break;
@@ -882,7 +1026,7 @@ bool MidiMap::learnTakes(const MidiSource& source) const {
          source.kind == MidiSourceKind::Rpn || source.kind == MidiSourceKind::Nrpn;
 }
 
-bool MidiMap::learnFrom(const MidiSource& source) {
+bool MidiMap::learnFrom(const MidiSource& source, bool alongside) {
   if (!learnTakes(source)) return false;
 
   // Learning normally replaces whatever that target had: a player re-touching
@@ -918,9 +1062,44 @@ bool MidiMap::learnFrom(const MidiSource& source) {
   b.targetId = learnTarget_;
   b.trigger = learnTrigger_;
   b.latching = learnTrigger_ == MidiTrigger::Toggle;
-  bind(b);
+  if (alongside)
+    bindAlongside(b);
+  else
+    bind(b);
   cancelLearn();
   return true;
+}
+
+std::vector<MidiBinding> MidiMap::learnDisplaces(const MidiSource& source) const {
+  if (!learnTakes(source)) return {};
+  MidiBinding b;
+  b.source = source;
+  b.targetKind = learnKind_;
+  b.targetId = learnTarget_;
+  b.trigger = learnTrigger_;
+  auto out = displacedBy(b);
+  out.erase(std::remove_if(out.begin(), out.end(),
+                           [&](const MidiBinding& o) { return o.targetKind == learnKind_ && o.targetId == learnTarget_; }),
+            out.end());
+  return out;
+}
+
+std::vector<MidiBinding> MidiMap::conflictsFor(MidiTargetKind kind, Id targetId,
+                                               const std::vector<MidiBinding>& bindings) const {
+  std::vector<MidiBinding> out;
+  for (MidiBinding b : bindings) {
+    if (b.source.kind == MidiSourceKind::None || b.alongside) continue;
+    b.targetKind = kind;
+    b.targetId = targetId;
+    for (const auto& o : displacedBy(b)) {
+      if (o.targetKind == kind && o.targetId == targetId) continue;
+      const bool listed = std::any_of(out.begin(), out.end(), [&](const MidiBinding& x) {
+        return x.source == o.source && x.targetKind == o.targetKind && x.targetId == o.targetId;
+      });
+      if (!listed) out.push_back(o);
+    }
+  }
+  return out;
 }
 
 // ------------------------------------------------------- the MIDI window
@@ -933,7 +1112,10 @@ void MidiMap::setBindingsFor(MidiTargetKind kind, Id targetId,
     b.targetKind = kind;
     b.targetId = targetId;
     b.latching = b.trigger == MidiTrigger::Toggle;
-    bind(b);
+    if (b.alongside)
+      bindAlongside(b);
+    else
+      bind(b);
   }
 }
 
@@ -1320,7 +1502,7 @@ std::string MidiMap::toText() const {
   // One heading per kind of line, naming every field, so the file reads as a
   // table. The reader skips them.
   out << "# <source> <channel> <number> <target> <id> <latching> <invert> <trigger> <low> "
-         "<high> <device> [<device identifier>] [| debounce=<ms> exact bit=<0-6>]\n";
+         "<high> <device> [<device identifier>] [| debounce=<ms> exact bit=<0-6> also]\n";
   for (const auto& b : ordered_) {
     out << kindName(b.source.kind) << ' ' << b.source.channel << ' '
         << b.source.number << ' ' << targetName(b.targetKind) << ' '
@@ -1338,6 +1520,7 @@ std::string MidiMap::toText() const {
     if (b.debounceMs > 0) options += " debounce=" + std::to_string(b.debounceMs);
     if (b.exactValues) options += " exact";
     if (b.bit >= 0) options += " bit=" + std::to_string(b.bit);
+    if (b.alongside) options += " also";
     if (!options.empty()) out << " |" << options;
     out << '\n';
   }
@@ -1690,6 +1873,7 @@ bool MidiMap::fromText(const std::string& text) {
       if (opt.rfind("debounce=", 0) == 0) b.debounceMs = std::max(0, std::atoi(opt.c_str() + 9));
       if (opt == "exact") b.exactValues = true;
       if (opt.rfind("bit=", 0) == 0) b.bit = std::clamp(std::atoi(opt.c_str() + 4), 0, 6);
+      if (opt == "also") b.alongside = true;
     }
     if (b.source.kind == MidiSourceKind::None ||
         b.targetKind == MidiTargetKind::None) {
@@ -1697,7 +1881,10 @@ bool MidiMap::fromText(const std::string& text) {
       unread_.push_back({lineNumber, line});
       continue;
     }
-    bind(b);
+    if (b.alongside)
+      bindAlongside(b);
+    else
+      bind(b);
   }
   return !anyBad;
 }

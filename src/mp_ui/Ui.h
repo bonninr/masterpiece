@@ -584,6 +584,7 @@ private:
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;
   uint32_t shownLearned_ = 0;
+  bool askingKeepBoth_ = false;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A
   // viewport moves its viewed component itself, and with the console viewed

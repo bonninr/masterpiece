@@ -677,9 +677,45 @@ private:
     }
   }
 
-  // One message works one control: a message another control used moves
-  // here, and the line under the buttons names what lost it (#1012).
+  // A message another control of another kind uses asks first (#1654): Keep
+  // both works both, Move here takes it, and the line under the buttons names
+  // what lost it (#1012); Cancel puts the rows back.
   void commit() {
+    if (asking_) return;
+    const auto others = proc_.bindingConflicts(kind_, id_, rows_);
+    if (others.empty()) {
+      apply();
+      return;
+    }
+    MidiBinding learned;
+    learned.targetKind = kind_;
+    learned.targetId = id_;
+    for (const auto& r : rows_)
+      if (std::any_of(others.begin(), others.end(), [&](const MidiBinding& o) { return o.source == r.source; })) {
+        learned.source = r.source;
+        break;
+      }
+    asking_ = true;
+    juce::Component::SafePointer<juce::Component> self(this);
+    MidiEventDialog::askKeepBoth(proc_, learned, others, [this, self, others](MasterpieceProcessor::LearnChoice c) {
+      if (self == nullptr) return;
+      asking_ = false;
+      using Choice = MasterpieceProcessor::LearnChoice;
+      if (c == Choice::Cancel) {
+        rows_.clear();
+        for (const auto* b : proc_.midiMap().bindingsFor(kind_, id_)) rows_.push_back(*b);
+      } else {
+        if (c == Choice::KeepBoth)
+          for (auto& r : rows_)
+            if (std::any_of(others.begin(), others.end(), [&](const MidiBinding& o) { return o.source == r.source; }))
+              r.alongside = true;
+        apply();
+      }
+      rebuild();
+    });
+  }
+
+  void apply() {
     const auto displaced = proc_.setObjectBindings(kind_, id_, rows_);
     if (displaced.empty()) return;
     juce::StringArray names;
@@ -698,6 +734,7 @@ private:
   MidiTargetKind kind_;
   Id id_;
   std::vector<MidiBinding> rows_;
+  bool asking_ = false;
   std::vector<std::unique_ptr<ReceiveRow>> rowViews_;
   int listening_ = -1;
   bool pairListening_ = false;
@@ -1580,6 +1617,40 @@ juce::String MidiEventDialog::describeIncoming(const MidiBinding& b) {
   juce::String what = TRANS("Note %1").replace("%1", noteName(b.source.number));
   if (b.source.channel > 0) what << " " << TRANS("ch %1").replace("%1", juce::String(b.source.channel));
   return what;
+}
+
+std::pair<juce::String, juce::String> MidiEventDialog::keepBothText(const MasterpieceProcessor& p,
+                                                                   const MidiBinding& learned,
+                                                                   const std::vector<MidiBinding>& others) {
+  juce::StringArray names;
+  for (const auto& b : others) {
+    const auto name = targetName(p, b.targetKind, b.targetId);
+    names.addIfNotAlreadyThere(name.isNotEmpty() ? name : TRANS("another control"));
+  }
+  const auto control = targetName(p, learned.targetKind, learned.targetId);
+  juce::String message = TRANS("%1 already works these controls:").replace("%1", describeIncoming(learned));
+  for (const auto& n : names) message << "\n  - " << n;
+  message << "\n\n" << TRANS("Keep both: one press works all of them. Move here: only %1 answers it.")
+                           .replace("%1", control.isNotEmpty() ? control : TRANS("this control"));
+  return {TRANS("Learn %1").replace("%1", control), message};
+}
+
+void MidiEventDialog::askKeepBoth(const MasterpieceProcessor& p, const MidiBinding& learned,
+                                  const std::vector<MidiBinding>& others,
+                                  std::function<void(MasterpieceProcessor::LearnChoice)> done) {
+  using Choice = MasterpieceProcessor::LearnChoice;
+  const auto [title, message] = keepBothText(p, learned, others);
+  juce::AlertWindow::showAsync(
+      juce::MessageBoxOptions()
+          .withIconType(juce::MessageBoxIconType::QuestionIcon)
+          .withTitle(title)
+          .withMessage(message)
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Keep both"), 1).withPreferredAction())
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Move here"), 2))
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Cancel"), 0).withRole(juce::MessageBoxButtonRole::cancel)),
+      [done = std::move(done)](int result) {
+        if (done) done(result == 1 ? Choice::KeepBoth : result == 2 ? Choice::MoveHere : Choice::Cancel);
+      });
 }
 
 juce::StringArray MidiEventDialog::sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id) {

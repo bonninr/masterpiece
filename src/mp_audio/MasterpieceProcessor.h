@@ -957,6 +957,19 @@ public:
   // and the last one's binding: the editor shows each as it lands.
   uint32_t learnedCount() const { return learnedCount_; }
   const MidiBinding& lastLearned() const { return lastLearned_; }
+  // A learn whose message already works controls of other kinds (#1654),
+  // held on the message thread until the player chooses. Only while an
+  // editor asks: without one, a learn moves the message as before.
+  struct LearnConflict {
+    MidiBinding learned;
+    std::vector<MidiBinding> others;
+  };
+  enum class LearnChoice { KeepBoth, MoveHere, Cancel };
+  void setAskOnLearnConflict(bool ask) { askOnLearnConflict_ = ask; }
+  const LearnConflict* learnConflict() const { return learnConflict_ ? &*learnConflict_ : nullptr; }
+  void resolveLearnConflict(LearnChoice choice);
+  // The controls of other kinds the rows would take their message from.
+  std::vector<MidiBinding> bindingConflicts(MidiTargetKind kind, Id id, const std::vector<MidiBinding>& rows) const;
 
   // Which of the player's keyboards is meant, found by playing it: the next
   // key pressed on a console (not on screen) is taken, not played, and its
@@ -4194,6 +4207,8 @@ private:
   MidiSource takenSource_;
   uint32_t learnedCount_ = 0;
   MidiBinding lastLearned_;
+  bool askOnLearnConflict_ = false;
+  std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
   int sharedCounts_[3] = {0, 0, 0};

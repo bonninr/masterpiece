@@ -1455,6 +1455,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   addAndMakeVisible(top_);
   addChildComponent(learnToast_);
   shownLearned_ = proc_.learnedCount();
+  // A learn onto a message that already works another control asks (#1654).
+  proc_.setAskOnLearnConflict(true);
   // A thin line along the bottom, the whole width of the window, instead of
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
@@ -1665,6 +1667,8 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  proc_.setAskOnLearnConflict(false);
+  proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
   if (macMenuBar_) juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -3931,6 +3935,19 @@ void MasterpieceEditor::timerCallback() {
                               juce::String::fromUTF8(" \xe2\x86\x90 ") + MidiEventDialog::describeIncoming(b);
     learnToast_.show(text, getLocalBounds());
     top_.setStatus(TRANS("Learned: %1").replace("%1", text));
+  }
+
+  // A learn onto a message that already works controls of other kinds
+  // (#1654): Keep both, Move here or Cancel.
+  if (const auto* conflict = proc_.learnConflict(); conflict != nullptr && !askingKeepBoth_) {
+    askingKeepBoth_ = true;
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    MidiEventDialog::askKeepBoth(proc_, conflict->learned, conflict->others,
+                                 [self](MasterpieceProcessor::LearnChoice choice) {
+                                   if (self == nullptr) return;
+                                   self->askingKeepBoth_ = false;
+                                   self->proc_.resolveLearnConflict(choice);
+                                 });
   }
 
   // A voicing step pressed on the console, for the rank chosen on the
