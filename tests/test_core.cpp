@@ -7384,6 +7384,52 @@ public:
       MP_CHECK(tremDivision == 2, "the tremulant stays with the Great it shakes");
     }
 
+    // Sherborne (#1658): each stop sounds only its knob's noises through its
+    // stop rows and plays its pipes through the switch network. Its switch
+    // works no coupler and no tremulant: the stop is registration, and
+    // General Cancel puts it in.
+    {
+      mp::OrganModel c = m;
+      mp::Stop own;
+      own.stopId = 22;
+      own.divisionId = 1;
+      own.name = "Sw. Open Diapason 8";
+      own.controllingSwitchId = 10184;
+      for (int effect : {mp::StopRankEntry::kOnEngage, mp::StopRankEntry::kOnDisengage}) {
+        mp::StopRankEntry e;
+        e.rankId = 93;
+        e.actionType = mp::StopRankEntry::kStopSwitch;
+        e.actionEffect = effect;
+        own.ranks.push_back(e);
+      }
+      c.stops[22] = own;
+      mp::Switch knob;
+      knob.switchId = 10184;
+      knob.name = "Sw. Open Diapason 8";
+      knob.dispInstanceId = 10184;
+      knob.clickable = true;
+      knob.latching = true;
+      c.switches[10184] = knob;
+      mp::Rank r;
+      r.rankId = 93;
+      mp::Pipe pipe;
+      pipe.pipeId = 930;
+      r.pipes.push_back(pipe);
+      c.ranks[93] = r;
+      bool registered = false;
+      for (const auto& e : PC::collect(c, nullptr)) registered = registered || (e.kind == K::Stop && e.id == 22);
+      MP_CHECK(registered, "a stop whose own switch sounds only its knob is still registration");
+      // The same rows on a coupler's switch are that coupler's click.
+      mp::KeyAction coupler;
+      coupler.sourceKeyboard = 2;
+      coupler.destKeyboard = 1;
+      coupler.conditionSwitchId = 10184;
+      c.keyActions.push_back(coupler);
+      registered = false;
+      for (const auto& e : PC::collect(c, nullptr)) registered = registered || (e.kind == K::Stop && e.id == 22);
+      MP_CHECK(!registered, "on a coupler's switch the same rows are the coupler's click");
+    }
+
     // #591, Ashton: a unison off gates each key's wire into its division's
     // inputs, and waits on no key action.
     {
