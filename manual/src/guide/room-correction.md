@@ -58,6 +58,20 @@ Many measurement programs also export the correction as a list of parametric fil
 
 The imported bands are saved as an EQ profile named after the file. **Export...** writes the pair's bands back to a text file.
 
+## Speaker corrections
+
+Spinorama measures speakers and publishes a parametric EQ for about 1,100 models. The **Speaker** box in the Output EQ window finds one by any words of its brand or model, in any order.
+
+1. Type part of the name, such as `ls50 kef` or `8030`, and press Enter. The first search fetches the list of speakers from the network; later searches use the copy on the computer.
+2. Choose the speaker from the list. Masterpiece fetches its correction and reads it as an import: the preamp sets the EQ's gain, and each filter becomes a band.
+3. The bands are saved as a profile named after the speaker, such as `KEF LS50 Meta (Spinorama)`, and the pair follows it.
+
+A credit line beside the box names Spinorama, the source of the measurement and the licence, CC BY-NC-SA 4.0, with a link to the site. **Export...** of such a profile writes the credit and the licence at the top of the file. The licence allows non-commercial use and asks that shared copies keep the same licence.
+
+**Fetch the speaker list again**, at the end of the list, reads the list from the network again, for speakers added since. Without a network the saved list still shows, and a speaker fetched once still works. A speaker never fetched needs the network. The site answers at most 60 requests an hour from one address.
+
+The list and the fetched corrections are kept in the `spinorama` folder beside `settings.mpglobal`.
+
 ## Speaker profiles
 
 An EQ profile is a set of output EQ bands with a name, such as "Studio monitors" or "Church speakers". Profiles belong to your speakers, so every organ uses them.
