@@ -371,6 +371,11 @@ static juce::String loadingSummary(const MasterpieceProcessor& p) {
   return parts.joinIntoString(", ");
 }
 
+// The tuning panel's names for the sound realism, in English for a report.
+static juce::String soundRealismName(int tier) {
+  return tier >= 3 ? juce::String("Most realistic") : tier == 2 ? juce::String("Balanced") : juce::String("Fastest");
+}
+
 // In English, for an issue.
 juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceCheck& c) {
   juce::String out;
@@ -389,6 +394,18 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
     out << juce::String("Audio") << ": " << juce::String(rate, 0) << " Hz, " << block << " " << juce::String("frames a block") << " ("
         << juce::String(1000.0 * block / rate, 1) << " ms)\n";
   out << juce::String("Voice limit") << ": " << p.voicePool() << "\n";
+  // The player's sound settings that change the voices a computer plays
+  // (#1622), so two reports compare like with like.
+  out << juce::String("Polyphony limit") << ": " << p.polyphonyLimit()
+      << (p.autoVoiceLimit() ? juce::String(", automatic limit on") : juce::String()) << "\n";
+  out << juce::String("Prefetch") << ": "
+      << (p.prefetchVoices() > 0 ? juce::String(p.prefetchVoices()) + " voices ahead" : juce::String("off")) << "\n";
+  out << juce::String("Sound realism") << ": " << soundRealismName(p.windRealism()) << "\n";
+  if (std::abs(p.pipeFlow() - 1.0f) > 0.001f)
+    out << juce::String("Pipe wind flow") << ": " << juce::roundToInt(100.0f * p.pipeFlow()) << "%\n";
+  if (p.pipeDetuneCents() > 0.0f || p.windSwayCents() > 0.0f || p.pipeDriftCents() > 0.0f)
+    out << juce::String("Unevenness") << ": detune " << juce::String(p.pipeDetuneCents(), 1) << ", sway "
+        << juce::String(p.windSwayCents(), 1) << ", drift " << juce::String(p.pipeDriftCents(), 1) << " cents\n";
   out << juce::String("Loading") << ": " << loadingSummary(p) << "\n\n";
   const auto& player = c.playerSetup();
   int width = 10;
