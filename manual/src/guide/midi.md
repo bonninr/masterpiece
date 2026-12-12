@@ -216,7 +216,7 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | Item | What it does |
 |---|---|
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
-| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Light lamp**. |
+| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Light lamp**. **Push button** is for a momentary button or a lit tab that springs back: press it and let it go, and each later press switches the stop. |
 | **Learn one message as** | **Toggle**, **While held**, **Draw only**, **Cancel only** (see [What a stop does with each message](#what-a-stop-does-with-each-message)). |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
