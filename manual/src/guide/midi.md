@@ -221,6 +221,18 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
 
+### One message for several controls
+
+A console button can work controls of different kinds at once, such as a stop and a transposer button, or a piston and the stepper. When a learn takes a message that already works a control of another kind, a box asks **Learn \<object\>**: it lists the controls the message works now and offers three answers.
+
+| Answer | What it does |
+|---|---|
+| **Keep both** | The message works the controls it worked before and the new one. One press works all of them. |
+| **Move here** | Only the new control answers the message; the others no longer do. |
+| **Cancel** | Nothing changes. |
+
+The MIDI window asks the same when a row takes such a message. A message works up to eight controls of other kinds beside its first one. Clearing the first control leaves the others on the message. A message kept for several controls is saved with the option `also` in the mapping file; a file without it keeps the old behaviour, where the last control learned takes the message.
+
 Right-click a swell shoe, wheel or slider to see **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. The two position items set the ends of the pedal's travel from the pedal's last position, so move the pedal to the position first. A box reading **Move the pedal first** appears when Masterpiece has no position yet or both ends would be equal.
 
 Right-click a piston in the Combinations window (generals, divisionals, cancels, **Pedal with**, the setter and every sequencer button, the digits **0** to **9** among them) to map it: **Learn**, **MIDI window...** and **Clear mapping**. The setter and **Pedal with** offer **Learn: while held** and **Learn: toggle** in place of **Learn**. A general and a divisional also have **Name...** and **Empty**; see [Names for generals and divisionals](playing.md#names-for-generals-and-divisionals). On a general, the menu adds **Learn level N** and **Clear level N**: a console button of its own for that general of the level shown, for a console with more buttons than a level; its bindings are listed above them. The player's reversibles, **Again** and the crescendo's **<** and **>** are mapped the same way. Right-clicking again while a learn is armed cancels it.
@@ -355,7 +367,7 @@ One row per message that operates the object. **New event** adds a row and start
 | **Listen** | Takes the next press from a console and fills the row with it. The button reads **Listening...** until a message arrives; press it again to cancel. The press is taken, not acted on, and its release is swallowed. | | |
 | **X** | Removes the row. | | |
 
-Add a row for every message that operates the object. A message that another stop, coupler or shoe already uses works both; one used by an object of another kind moves here, and the row says **Moved here from \<object\>, which no longer answers it.**
+Add a row for every message that operates the object. A message that another stop, coupler or shoe already uses works both; one used by an object of another kind asks first (see [One message for several controls](#one-message-for-several-controls)); with **Move here** the row says **Moved here from \<object\>, which no longer answers it.**
 
 ### Send tab
 
