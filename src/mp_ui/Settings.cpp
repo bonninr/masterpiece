@@ -6306,6 +6306,10 @@ private:
 };
 }  // namespace
 
+std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId) {
+  return std::make_unique<OutputEqPanel>(p, busId);
+}
+
 // A mixer tab in a window of its own: the strips side by side, scrolling
 // when they outgrow it. Closing it puts the tab back. It floats above the
 // Organ settings window it comes from, which stays above the console: opened

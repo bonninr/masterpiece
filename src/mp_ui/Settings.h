@@ -1014,6 +1014,9 @@ private:
   LanguagePanel& language_;
 };
 
+// One output's EQ panel, as its button opens it, for the manual's pictures.
+std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
+
 class SettingsWindow : public juce::Component {
 public:
   // Without a device manager (a plugin) there are no Audio and MIDI tabs.
