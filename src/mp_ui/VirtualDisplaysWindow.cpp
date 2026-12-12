@@ -75,12 +75,15 @@ void VirtualDisplaysPanel::timerCallback() {
   }
   if (!on_) return;
   bool changed = false;
-  for (auto& line : proc_.takeDisplayLines()) {
-    auto& slot = shown_[line.id];
-    changed = changed || slot.text != line.text || slot.colour != line.colour;
-    slot = std::move(line);
-  }
+  for (auto& line : proc_.takeDisplayLines()) changed = showLine(std::move(line)) || changed;
   if (changed) repaint();
+}
+
+bool VirtualDisplaysPanel::showLine(MasterpieceProcessor::DisplayLine line) {
+  auto& slot = shown_[line.id];
+  const bool changed = slot.text != line.text || slot.colour != line.colour;
+  slot = std::move(line);
+  return changed;
 }
 
 juce::Rectangle<int> VirtualDisplaysPanel::panelBounds(size_t index) const {

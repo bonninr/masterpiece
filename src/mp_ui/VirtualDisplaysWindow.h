@@ -26,6 +26,8 @@ public:
   static juce::Colour textColour(int colour);
   // The panel's two 16-character lines from a message's 32 characters.
   static std::pair<juce::String, juce::String> lines(const std::string& text);
+  // Shows one display's message; true when the panel changed.
+  bool showLine(MasterpieceProcessor::DisplayLine line);
 
 private:
   void timerCallback() override;
