@@ -756,6 +756,14 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
   return action;
 }
 
+std::vector<MidiBinding> MidiMap::bindingsForButton(const MidiBinding& base, const MidiSource& press) {
+  MidiBinding b = base;
+  b.source = press;
+  b.trigger = MidiTrigger::Toggle;
+  b.latching = true;
+  return {b};
+}
+
 std::vector<MidiBinding> MidiMap::bindingsForOnOff(const MidiBinding& base, const MidiSource& on,
                                                    int onValue, const MidiSource& off, int offValue) {
   MidiBinding b = base;

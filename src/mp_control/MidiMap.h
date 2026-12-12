@@ -677,6 +677,10 @@ public:
   // cancels it. `base` carries the switch's own settings.
   static std::vector<MidiBinding> bindingsForOnOff(const MidiBinding& base, const MidiSource& on,
                                                    int onValue, const MidiSource& off, int offValue);
+  // A momentary button that works a latching switch (#1640): a lit tab that
+  // sends a message going down and another coming up, the program keeping
+  // its lamp. Each press flips the switch; the release does nothing.
+  static std::vector<MidiBinding> bindingsForButton(const MidiBinding& base, const MidiSource& press);
   // The send that gives a console back what it sent for that tab (#1245):
   // its lamp or magnet follows the switch with the same messages. One
   // message at two values is sent at those values; two messages go out as a
