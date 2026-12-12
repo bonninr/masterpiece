@@ -24,6 +24,7 @@
 #include "Mobile.h"
 #include "../mp_audio/Translations.h"
 #include "../mp_audio/EqText.h"
+#include "../mp_audio/SpeakerCorrections.h"
 
 namespace mp::ui {
 namespace {
@@ -4827,8 +4828,20 @@ public:
     corrHelp_.onClick = [] {
       juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
     };
+    // Speaker corrections from Spinorama (#1650): type a name, then Enter.
+    addAndMakeVisible(speakerName_);
+    styleLabel(speakerName_, TRANS("Speaker"));
+    addAndMakeVisible(speakerSearch_);
+    speakerSearch_.setTextToShowWhenEmpty(TRANS("Brand or model, then Enter"), juce::Colours::grey);
+    speakerSearch_.setTooltip(TRANS("A correction for your speaker, measured and published by Spinorama: any words "
+                                    "of the brand or model, in any order"));
+    speakerSearch_.onReturnKey = [this] { findSpeakers(); };
+    addAndMakeVisible(credit_);
+    credit_.setURL(juce::URL(SpeakerCorrections::kSiteUrl));
+    credit_.setJustificationType(juce::Justification::centredLeft);
+    credit_.setFont(juce::Font(juce::FontOptions(13.0f)), false, juce::Justification::centredLeft);
     showValues();
-    setSize(760, 470 + 2 * (kRow + kGap));
+    setSize(760, 470 + 3 * (kRow + kGap));
   }
 
   void resized() override {
@@ -4851,6 +4864,12 @@ public:
     saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
     prof.removeFromLeft(kGap);
     deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
+    r.removeFromTop(kGap);
+    auto spk = r.removeFromTop(kRow);
+    speakerName_.setBounds(spk.removeFromLeft(100));
+    speakerSearch_.setBounds(spk.removeFromLeft(260).reduced(0, 1));
+    spk.removeFromLeft(kGap);
+    credit_.setBounds(spk);
     auto corr = r.removeFromBottom(kRow);
     r.removeFromBottom(kGap);
     corrName_.setBounds(corr.removeFromLeft(120));
@@ -4934,6 +4953,101 @@ private:
     show(proc_.busEq(busId()));
     showProfiles();
     showCorrection();
+    showCredit();
+  }
+  // The credit line under a profile made from a Spinorama file.
+  void showCredit() {
+    const auto speaker = SpeakerCorrections::speakerOf(proc_.busEqProfile(busId()));
+    if (speaker.empty()) {
+      credit_.setVisible(false);
+      return;
+    }
+    const auto source = SpeakerCorrections::sourceOf(speakers().file(speaker, false));
+    credit_.setButtonText(SpeakerCorrections::credit(source));
+    credit_.setTooltip(TRANS("The correction's source and its licence: for non-commercial use, shared alike"));
+    credit_.setVisible(true);
+  }
+  SpeakerCorrections& speakers() {
+    if (speakers_ == nullptr) speakers_ = std::make_shared<SpeakerCorrections>(speakerFolder());
+    return *speakers_;
+  }
+  juce::File speakerFolder() const { return proc_.globalSettingsFile().getParentDirectory().getChildFile("spinorama"); }
+  void findSpeakers() {
+    const auto query = speakerSearch_.getText().trim();
+    if (query.isEmpty() || fetching_) return;
+    if (speakers().names().empty()) {
+      // The list once, from the network; the cache after.
+      fetching_ = true;
+      speakerSearch_.setEnabled(false);
+      juce::Component::SafePointer<OutputEqPanel> self(this);
+      const auto folder = speakerFolder();
+      juce::Thread::launch([self, folder] {
+        auto fresh = std::make_shared<SpeakerCorrections>(folder);
+        juce::String why;
+        const bool ok = fresh->fetchList(&why);
+        juce::MessageManager::callAsync([self, fresh, ok, why] {
+          if (self == nullptr) return;
+          self->fetching_ = false;
+          self->speakerSearch_.setEnabled(true);
+          if (!ok) {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                   TRANS("The speaker list was not fetched"), why);
+            return;
+          }
+          self->speakers_ = fresh;
+          self->findSpeakers();
+        });
+      });
+      return;
+    }
+    size_t total = 0;
+    const auto found = speakers().search(query.toStdString(), kShownSpeakers, &total);
+    juce::PopupMenu menu;
+    menu.addSectionHeader(TRANS("Speaker corrections"));
+    for (size_t i = 0; i < found.size(); ++i) menu.addItem(static_cast<int>(i) + 1, juce::String::fromUTF8(found[i].c_str()));
+    if (found.empty()) menu.addItem(-1, TRANS("No speakers match %1").replace("%1", query), false);
+    else if (total > found.size())
+      menu.addItem(-1, TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())), false);
+    menu.addSeparator();
+    menu.addItem(-2, TRANS("Fetch the speaker list again"));
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&speakerSearch_), [self, found](int chosen) {
+      if (self == nullptr) return;
+      if (chosen == -2) {
+        self->speakers().forget();  // fetched again
+        self->findSpeakers();
+        return;
+      }
+      if (chosen >= 1 && static_cast<size_t>(chosen) <= found.size()) self->chooseSpeaker(found[static_cast<size_t>(chosen) - 1]);
+    });
+  }
+  // The speaker's file from the cache or the network, read as an imported
+  // profile for this pair.
+  void chooseSpeaker(const std::string& speaker) {
+    fetching_ = true;
+    speakerSearch_.setEnabled(false);
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    auto list = speakers_;
+    juce::Thread::launch([self, list, speaker] {
+      juce::String why;
+      const auto text = list->file(speaker, true, &why);
+      juce::MessageManager::callAsync([self, speaker, text, why] {
+        if (self == nullptr) return;
+        self->fetching_ = false;
+        self->speakerSearch_.setEnabled(true);
+        std::vector<std::string> left;
+        const auto name = SpeakerCorrections::profileName(speaker);
+        if (text.empty() || !self->proc_.importEqProfile(name, text, left)) {
+          juce::AlertWindow::showMessageBoxAsync(
+              juce::MessageBoxIconType::WarningIcon, TRANS("The speaker correction was not read"),
+              why.isNotEmpty() ? why : TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", juce::String::fromUTF8(speaker.c_str())));
+          return;
+        }
+        self->proc_.setBusEqProfile(self->busId(), name);
+        juce::Logger::writeToLog("output EQ: speaker correction " + juce::String::fromUTF8(speaker.c_str()));
+        self->showValues();
+      });
+    });
   }
   void showProfiles() {
     profile_.clear(juce::dontSendNotification);
@@ -5043,7 +5157,14 @@ private:
                             if (self == nullptr || fc.getURLResults().isEmpty()) return;
                             const auto f = pickedFile(fc);
                             self->proc_.rememberDialogFolder("roomcorrection", f);
-                            if (!f.replaceWithText(juce::String::fromUTF8(EqText::fromEq(self->shown()).c_str())))
+                            // A Spinorama correction keeps its credit and licence (share-alike).
+                            std::string text = EqText::fromEq(self->shown());
+                            const auto speaker = SpeakerCorrections::speakerOf(self->proc_.busEqProfile(self->busId()));
+                            if (!speaker.empty())
+                              text = SpeakerCorrections::exportHeader(
+                                         speaker, SpeakerCorrections::sourceOf(self->speakers().file(speaker, false))) +
+                                     text;
+                            if (!f.replaceWithText(juce::String::fromUTF8(text.c_str())))
                               juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                                      TRANS("The EQ was not saved"),
                                                                      TRANS("The file could not be written."));
@@ -5070,6 +5191,12 @@ private:
   juce::ToggleButton corrOn_{TRANS("On")};
   juce::Slider corrLevel_;
   std::unique_ptr<juce::FileChooser> chooser_;
+  static constexpr size_t kShownSpeakers = 14;
+  juce::Label speakerName_;
+  juce::TextEditor speakerSearch_;
+  juce::HyperlinkButton credit_;
+  std::shared_ptr<SpeakerCorrections> speakers_;
+  bool fetching_ = false;
 };
 
 // The rows of a box that grows with the pairs, in a viewport that scrolls

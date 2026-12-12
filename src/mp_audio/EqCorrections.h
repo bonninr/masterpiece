@@ -215,7 +215,6 @@ public:
     return found;
   }
 
-private:
   // Without spaces and hyphens: "HD 600" and "hd600" alike.
   static std::string squeeze(const std::string& s) {
     std::string out;
@@ -223,6 +222,8 @@ private:
       if (c != ' ' && c != '-' && c != '\t') out += c;
     return out;
   }
+
+private:
   struct Column {
     const uint8_t* data = nullptr;
     size_t size = 0;
