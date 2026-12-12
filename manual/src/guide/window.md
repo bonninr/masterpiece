@@ -206,7 +206,7 @@ first: the check plays the organ aloud.
 |---|---|
 | **Start**, **Stop** | Starts the check; stops it, every key up and the player's settings and registration back. |
 | **Apply the best settings** | Sets the options of the best run, when it plays at least 5 % more voices than the player's own settings. It also sets the polyphony limit to the measured voices. The status reads **Applied: \<setup\>, polyphony \<N\>**. |
-| **Copy report** | Copies the report: the build, the operating system, the processor, the voice limit, how the organ is loaded, and one line per run with its voices, chord and stops. |
+| **Copy report** | Copies the report: the build, the operating system, the processor, the voice limit, the polyphony limit, prefetch, the sound realism, the pipe wind flow and unevenness when set, how the organ is loaded, and one line per run with its voices, chord and stops. |
 
 The window reads **Load an organ first.** with no organ loaded. At the end it
 reads **Done. Your settings are back; the best can be applied.** or **Done.
