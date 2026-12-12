@@ -934,6 +934,8 @@ private:
   juce::Slider id_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
   juce::Label widthLabel_;
   juce::ComboBox width_;
+  juce::Label colourLabel_;
+  juce::ComboBox colour_;
   juce::Label headerLabel_;
   juce::TextEditor header_;
   juce::Label linesLabel_;

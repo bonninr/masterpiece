@@ -2378,6 +2378,9 @@ public:
     int width = 32;
     juce::String prefix = "7D";
     std::array<int, 4> lines{2, 3, 4, 7};  // organ, temperament, pitch, crescendo
+    // The Hauptwerk message's colour byte: 0 off, 1 white, 2 red, 3 green,
+    // 4 yellow, 5 blue, 6 magenta, 7 cyan (#1656).
+    int colour = 1;
   };
   const LcdSetup& lcdSetup() const { return lcdSetup_; }
   void setLcdSetup(const LcdSetup& setup);
@@ -2734,6 +2737,9 @@ public:
   // Re-sends every line regardless, for a console plugged in mid-session and
   // for the settings page's test button.
   int refreshLcdPanels();
+  // Blanks every display at once, for the program's way out (#1656): a
+  // display keeps showing what it was sent after the program has gone.
+  void clearLcdPanels();
 
   // --- memory / streaming ----------------------------------------------
   // How much of each sample is preloaded. The head is a MINIMUM: it is always
@@ -3927,6 +3933,13 @@ private:
   std::atomic<int> pendingPower_{0};
   std::atomic<int64_t> pendingTemperament_{0};
   std::atomic<int> powerNotArmedSeconds_{0};
+  // What a held quit or power-off button shows on the displays (#1656), from
+  // the audio thread: 0 nothing, kind * 10 + seconds left while held (kind 1
+  // quit, 2 power off), 100 + kind once it fired.
+  std::atomic<int> powerShown_{0};
+  // The organ a load under way reads, for the displays.
+  mutable std::mutex loadingNameLock_;
+  std::string loadingName_;
   std::atomic<bool> powerTooShort_{false};
   juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);

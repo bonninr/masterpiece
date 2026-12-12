@@ -7625,6 +7625,18 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   width_.setSelectedId(3, juce::dontSendNotification); // 32, the usual one
   width_.onChange = [this] { rebuild(); };
 
+  // The backlight colour the Hauptwerk message carries (#1656).
+  addAndMakeVisible(colourLabel_);
+  styleLabel(colourLabel_, TRANS("Colour"));
+  addAndMakeVisible(colour_);
+  {
+    int cid = 1;
+    for (const auto& c : {TRANS("Off"), TRANS("White"), TRANS("Red"), TRANS("Green"), TRANS("Yellow"), TRANS("Blue"),
+                          TRANS("Magenta"), TRANS("Cyan")})
+      colour_.addItem(c, cid++);
+  }
+  colour_.onChange = [this] { rebuild(); };
+
   addAndMakeVisible(headerLabel_);
   styleLabel(headerLabel_, TRANS("Sys-ex prefix (hex)"));
   addAndMakeVisible(header_);
@@ -7657,6 +7669,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
     if (const int widths[] = {16, 20, 32, 40}; widths[w] == setup.width)
       width_.setSelectedId(item, juce::dontSendNotification);
   header_.setText(setup.prefix, juce::dontSendNotification);
+  colour_.setSelectedId(juce::jlimit(0, 7, setup.colour) + 1, juce::dontSendNotification);
   showWidth();
   for (size_t i = 0; i < lines_.size(); ++i)
     lines_[i]->setSelectedId(setup.lines[i], juce::dontSendNotification);
@@ -7684,6 +7697,7 @@ DisplayPanel::~DisplayPanel() { stopTimer(); }
 void DisplayPanel::showWidth() {
   const auto prefix = header_.getText().trim();
   width_.setEnabled(prefix.isNotEmpty() && !prefix.equalsIgnoreCase("7D"));
+  colour_.setEnabled(prefix.isEmpty() || prefix.equalsIgnoreCase("7D"));
 }
 
 // The setup belongs to the processor, which owns the state a line shows and
@@ -7695,6 +7709,7 @@ void DisplayPanel::rebuild() {
   const int widths[] = {16, 20, 32, 40};
   s.width = widths[juce::jlimit(0, 3, width_.getSelectedId() - 1)];
   s.prefix = header_.getText().trim();
+  s.colour = juce::jlimit(0, 7, colour_.getSelectedId() - 1);
   for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 11, lines_[i]->getSelectedId());
   proc_.setLcdSetup(s);
   showWidth();
@@ -7731,6 +7746,10 @@ void DisplayPanel::resized() {
   row = r.removeFromTop(kRow);
   widthLabel_.setBounds(row.removeFromLeft(labelW));
   width_.setBounds(row.removeFromLeft(110).reduced(0, 1));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  colourLabel_.setBounds(row.removeFromLeft(labelW));
+  colour_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   r.removeFromTop(4);
   row = r.removeFromTop(kRow);
   headerLabel_.setBounds(row.removeFromLeft(labelW));

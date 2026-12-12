@@ -72,13 +72,17 @@ struct LcdState {
   int transpose = 0;
   int stopsDrawn = 0;
   int crescendoStep = 0;
+  // A notice that takes over every panel while it lasts (#1656): the organ
+  // loading ("Loading 45%"), a quit or power-off button held. The first line
+  // is the notice, the second its detail; further lines go blank.
+  std::string notice, noticeDetail;
 
   bool operator==(const LcdState& o) const {
     return organName == o.organName && temperament == o.temperament &&
            combinationSet == o.combinationSet && combination == o.combination &&
            combinationLevel == o.combinationLevel && combinationGeneral == o.combinationGeneral && pitchHz == o.pitchHz &&
            transpose == o.transpose && stopsDrawn == o.stopsDrawn &&
-           crescendoStep == o.crescendoStep;
+           crescendoStep == o.crescendoStep && notice == o.notice && noticeDetail == o.noticeDetail;
   }
   bool operator!=(const LcdState& o) const { return !(*this == o); }
 };
@@ -121,6 +125,14 @@ class LcdPanels {
   // player sees the truncation before the hardware does.
   static std::string renderLine(const LcdLine& line, const LcdState& state,
                                 int width);
+
+  // The stepper's place written out when it fits (#1656): "L3" reads
+  // "Level 3", "G2" "General 2", a divisional "D4" "Divisional 4".
+  static std::string longPlace(const std::string& shortPlace);
+
+  // Blank text for every line of every panel, for the program's last
+  // message: a display keeps what it was sent after the program is gone.
+  std::vector<SysexMessage> blankAll();
 
   // Seven-bit, printable ASCII. Accented Latin letters lose their accents
   // rather than the message losing its tail.
