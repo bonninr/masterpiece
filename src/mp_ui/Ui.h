@@ -20,6 +20,7 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "VirtualDisplaysWindow.h"
 #include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
@@ -721,7 +722,9 @@ private:
   void toggleTuner();
   // Live statistics (#1421): the computer and the engine while playing.
   std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
+  std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
+  void toggleVirtualDisplays();
   // The performance check (#1422): the best settings for this computer and
   // this organ, measured on it.
   std::unique_ptr<juce::DocumentWindow> perfCheckWindow_;
