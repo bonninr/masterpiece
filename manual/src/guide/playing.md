@@ -594,7 +594,7 @@ stated share of its reference.
 ### Harmonics knobs
 
 Some Hauptwerk-format sets give each stop a **Harmonics** knob, such as the
-Caen demo with 55 of them. The knob raises or lowers the third and upper
+Caen demo with 16 of them. The knob raises or lowers the third and upper
 harmonics of the stop's pipes by about 0.19 dB a step, 6 dB for 32 steps. At
 its starting value the pipes sound as recorded. Pipes already sounding follow
 the knob as it moves.
