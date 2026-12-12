@@ -17,6 +17,7 @@ const char* triggerName(MidiTrigger t) {
     case MidiTrigger::EngageOnly: return "on";
     case MidiTrigger::DisengageOnly: return "off";
     case MidiTrigger::ToggleBoth: return "toggle-both";
+    case MidiTrigger::Relative: return "relative";
     case MidiTrigger::Toggle: break;
   }
   return "toggle";
@@ -50,6 +51,7 @@ MidiTrigger triggerFrom(const std::string& s) {
   if (s == "on") return MidiTrigger::EngageOnly;
   if (s == "off") return MidiTrigger::DisengageOnly;
   if (s == "toggle-both") return MidiTrigger::ToggleBoth;
+  if (s == "relative") return MidiTrigger::Relative;
   return MidiTrigger::Toggle;
 }
 
@@ -816,6 +818,12 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
       // A program range gives -1 for a program outside it, and the control
       // stays where it is; another control on the same programs may still
       // take it.
+      if (b.trigger == MidiTrigger::Relative) {
+        action.relative = true;
+        action.delta = value < 64 ? value : value - 128;
+        action.value = 0;
+        return action;
+      }
       action.value = controlValue(b, source, value);
       if (const auto more = (primary ? alsoDrives_.find(key) : noMore); more != noMore)
         action.alsoDrives = &more->second;

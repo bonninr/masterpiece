@@ -1,0 +1,7 @@
+"Controllers" = "Controllers"
+"Lights on" = "Lampjes op"
+"Set up device" = "Apparaat instellen"
+"Puts the device in the mode where the program lights its pads, now and at every organ load" = "Zet het apparaat in de modus waarin het programma de pads verlicht, nu en bij elke orgellading"
+"Every output" = "Elke uitgang"
+"Stops" = "Registers"
+"This file is not a device profile: %1" = "Dit bestand is geen apparaatprofiel: %1"

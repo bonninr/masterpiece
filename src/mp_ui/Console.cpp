@@ -1457,6 +1457,7 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
         case MidiTrigger::Momentary: what << "  " << TRANS("(while held)"); break;
         case MidiTrigger::EngageOnly: what << "  " << TRANS("(draw only)"); break;
         case MidiTrigger::DisengageOnly: what << "  " << TRANS("(cancel only)"); break;
+        case MidiTrigger::Relative: what << "  " << TRANS("(encoder)"); break;
         case MidiTrigger::Toggle:
         case MidiTrigger::ToggleBoth: what << "  " << TRANS("(toggle)"); break;
       }

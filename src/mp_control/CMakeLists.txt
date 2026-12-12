@@ -1,4 +1,4 @@
-add_library(mp_control STATIC Control.h Control.cpp MidiMap.h MidiMap.cpp
+add_library(mp_control STATIC Control.h Control.cpp MidiMap.h MidiMap.cpp DeviceProfile.h DeviceProfile.cpp
                               GrandOrgueMidi.h GrandOrgueMidi.cpp GrandOrgueCmb.h
                               GrandOrgueSettings.h GrandOrgueSettings.cpp
                               SwitchNetwork.h SwitchNetwork.cpp

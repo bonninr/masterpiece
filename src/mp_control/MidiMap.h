@@ -330,6 +330,9 @@ enum class MidiTrigger {
   // on-off events, for a tab that sends one message going down and another
   // coming up, each a change.
   ToggleBoth,
+  // An endless encoder (D#1653): 1 to 63 turns a control up by that many
+  // steps, 65 to 127 down by 128 minus the value.
+  Relative,
 };
 
 struct MidiBinding {
@@ -399,6 +402,9 @@ struct MidiAction {
   // it since this button last did.
   bool toggled = false;
   int value = 0;        // for ContinuousControl, 0..127
+  // An encoder's turn: the control moves by `delta` from where it is.
+  bool relative = false;
+  int delta = 0;
   // Further continuous controls the same controller drives -- one pedal for
   // two swell boxes -- each with its own window; further manuals one control
   // steps a keyboard through; or further switches one button works (#551),

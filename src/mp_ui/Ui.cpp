@@ -1653,6 +1653,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   setSize(1280, 760);
   setResizable(true, true);
   top_.setStatus(TRANS("No organ loaded."));
+  // The controller profiles a learn from a pad looks in (#1652).
+  proc_.setDeviceProfiles(ControllersPanel::loadProfiles());
   startTimerHz(4);
 }
 
@@ -2371,6 +2373,15 @@ void MasterpieceEditor::toggleRecorder() {
   }
   showFloating(*recorderWindow_, !recorderWindow_->isVisible(),
                juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::toggleControllers() {
+  if (controllersWindow_ == nullptr) {
+    controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) controllersWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
+  }
+  showFloating(*controllersWindow_, !controllersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
 void MasterpieceEditor::toggleStatistics() {
@@ -3777,6 +3788,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
+  menu.addItem(27, TRANS("Controllers"), true, controllersWindow_ != nullptr && controllersWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -3789,6 +3801,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 24) safe->toggleStatistics();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
+                       if (c == 27) safe->toggleControllers();
                      }};
 }
 
