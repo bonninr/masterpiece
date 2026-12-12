@@ -199,7 +199,7 @@ public:
     dir.deleteRecursively();
     dir.createDirectory();
     dir.getChildFile("speakers.txt").replaceWithText("ADS L520\nGenelec 8030C\nKEF LS50 Meta\n");
-    dir.getChildFile("ADS L520.txt").replaceWithText(juce::String(file));
+    dir.getChildFile("ADS L520.txt").replaceWithText(juce::String(file), false, false, "\n");
     mp::SpeakerCorrections list(dir);
     MP_CHECK(list.names().size() == 3, "the cached list");
     size_t total = 0;
