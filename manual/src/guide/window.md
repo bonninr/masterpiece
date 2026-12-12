@@ -173,6 +173,7 @@ ticked item closes the window.
 | **Split keyboard** | The Split keyboard window. See [Split keyboard](split-keyboard.md). |
 | **Statistics** | The Statistics window. See [Statistics](#statistics). |
 | **Performance check** | The Performance check window. See [Performance check](#performance-check). |
+| **Virtual displays** | Console LCD panels on the screen. See [Virtual displays](#virtual-displays). |
 
 ### Statistics
 
@@ -215,6 +216,28 @@ engine, real-time render threads, rendering on every logical processor, quick
 sleep, the sharing of the render threads, prefetch, and all effects bypassed;
 an option the computer lacks is left out. For a silent measurement on a
 generated organ, see [Automatic setup](general-settings.md#automatic-setup).
+
+### Virtual displays
+
+**Window > Virtual displays** shows a console's LCD panels on the screen, for
+testing a display setup without the hardware. Each panel shows the Hauptwerk
+LCD message for its display number, `F0 7D 01 <id low> <id high> <colour> <32
+characters> F7`, as two lines of 16 characters in the message's colour. The
+panels read every message Masterpiece sends to its MIDI output: the lines of
+[Console displays](midi.md#console-displays) and the display events of the
+[Send tab](midi.md#send-tab). While the window shows, these messages go out
+with no port ticked under **MIDI outputs**, and every line goes out again when
+the window opens.
+
+| Control | What it does |
+|---|---|
+| **Add panel** | Adds a panel, numbered one above the highest panel. |
+| Display number | The number beside **Display**. Click it to type another number, 0 to 16383. |
+| **×** | Removes the panel. |
+
+A panel reads **No message yet** until a message for its number arrives. The
+panel list is kept with the organ, as `virtualpanels <number> ...` in
+`organs/<organ>.mporgan`.
 
 ### Help
 
