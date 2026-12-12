@@ -526,6 +526,14 @@ struct Voice {
   // The pitch the pipe sounds, for its harmonic level (#809); 0 when its
   // layer adjusts none.
   double harmonicHz = 0.0;
+  // The layer's harmonics knob (#1626), as an index into the table
+  // setHarmonicControls() hands over, -1 for none; the value its shelf was
+  // last worked out for, and the knob's own starting value (no change).
+  int harmonicIndex = -1;
+  int harmonicNow = 0;
+  int harmonicCentre = 0;
+  // The wind brightness for this pipe against the template's.
+  float windTiltScale = 1.0f;
   // The player's shelves for this one pipe (#1188), a bass shelf at 200 Hz and
   // a treble shelf at 3 kHz, as a rank's are. 0 dB is no shelf.
   float pipeBassDb = 0.0f;
@@ -608,6 +616,10 @@ struct VoiceStart {
   int pitchFrom = 0;
   double pitchPerUnit = 0.0;
   double pitchFloor = 0.0;
+  // The layer's harmonics knob; see Voice::harmonicIndex.
+  int harmonicIndex = -1;
+  int harmonicFrom = 0;
+  int harmonicCentre = 0;
   float voicingGain = 1.0f;  // the voicing's level; see Voice::voicingGain
   // The pipe's own shelves; see Voice::pipeBassDb.
   float pipeBassDb = 0.0f;
@@ -1069,6 +1081,12 @@ public:
     pitchValues_ = values;
     pitchCount_ = count;
   }
+  // The organ's harmonics knobs for the next block, the same way (#1626): a
+  // pipe sounding works its shelf out again when its knob moves.
+  void setHarmonicControls(const int* values, int count) {
+    harmonicValues_ = values;
+    harmonicCount_ = count;
+  }
   // After a change to the voicing: each pipe sounding moves to the level
   // gainOf(pipeId) gives it, by `step` of the way each block (#765).
   template <class F>
@@ -1508,6 +1526,8 @@ private:
   int layerLevelCount_ = 0;
   const int* pitchValues_ = nullptr;
   int pitchCount_ = 0;
+  const int* harmonicValues_ = nullptr;
+  int harmonicCount_ = 0;
   float voicingStep_ = 1.0f;
 
   // --- streaming --------------------------------------------------------
@@ -1665,7 +1685,9 @@ private:
   // renderBuses().
   void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
-  void armShelf(Voice& v, size_t index);
+  // keepState: a shelf already running keeps its filter state, for a knob
+  // that moves while the pipe sounds.
+  void armShelf(Voice& v, size_t index, bool keepState = false);
   // Counted from the read path, which is const because reading a sample does
   // not change the engine — but an underrun is exactly the thing a player must
   // be told about, so it is recorded rather than swallowed.

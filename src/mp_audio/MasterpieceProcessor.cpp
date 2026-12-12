@@ -2284,6 +2284,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     voices_.setLiveGains(nullptr, 0, nullptr, 0);
   advanceLayerLevels(numFrames);
   advancePitchControls();
+  advanceHarmonicControls();
   retargetVoicing(numFrames);
   if (!blockLog_.empty())
     blockWindUs_ = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - w0) * 1.0e6;
@@ -7436,6 +7437,8 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     vs.levelIndex = layerLevelIndexOf(layer);
     // Its pitch control, the same way (#828).
     followPitchControl(pipe, layer, vs);
+    // Its harmonics knob (#1626).
+    followHarmonicControl(layer, vs);
 
     // How hard the key was struck. The organ states the attenuation at the
     // softest touch; full velocity is unattenuated. Inverted, the sense
@@ -12466,6 +12469,21 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     pitchControlIds_ = std::move(ids);
     pitchControlValues_.assign(pitchControlIds_.size(), 0);
   }
+  // The harmonics knobs, the same way (#1626).
+  {
+    harmonicControlIndex_.clear();
+    std::vector<Id> ids;
+    for (const auto& [rankId, rank] : model_.ranks)
+      for (const auto& pipe : rank.pipes)
+        for (const auto& layer : pipe.layers)
+          if (layer.harmonicControlId != 0 && model_.continuousControls.count(layer.harmonicControlId) != 0)
+            ids.push_back(layer.harmonicControlId);
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    for (size_t i = 0; i < ids.size(); ++i) harmonicControlIndex_[ids[i]] = static_cast<int>(i);
+    harmonicControlIds_ = std::move(ids);
+    harmonicControlValues_.assign(harmonicControlIds_.size(), 0);
+  }
   phases.mark("model: wind");
   stages_.reset(model_);
   stageScratch_.reserve(64);
@@ -14409,6 +14427,28 @@ void MasterpieceProcessor::advancePitchControls() {
   for (size_t i = 0; i < pitchControlIds_.size(); ++i)
     pitchControlValues_[i] = net().value(pitchControlIds_[i]);
   voices_.setPitchControls(pitchControlValues_.data(), static_cast<int>(pitchControlValues_.size()));
+}
+
+void MasterpieceProcessor::advanceHarmonicControls() {
+  if (harmonicControlIds_.empty() || graph_.engineSwitch.simpleWavOnly) {
+    voices_.setHarmonicControls(nullptr, 0);
+    return;
+  }
+  for (size_t i = 0; i < harmonicControlIds_.size(); ++i)
+    harmonicControlValues_[i] = net().value(harmonicControlIds_[i]);
+  voices_.setHarmonicControls(harmonicControlValues_.data(), static_cast<int>(harmonicControlValues_.size()));
+}
+
+void MasterpieceProcessor::followHarmonicControl(const PipeLayer& layer, VoiceStart& vs) const {
+  if (layer.harmonicControlId == 0 || graph_.engineSwitch.simpleWavOnly) return;
+  const auto it = harmonicControlIndex_.find(layer.harmonicControlId);
+  const auto cc = model_.continuousControls.find(layer.harmonicControlId);
+  if (it == harmonicControlIndex_.end() || cc == model_.continuousControls.end()) return;
+  // The knob's own starting value is the layer as recorded: the level moves
+  // by the steps away from it.
+  vs.harmonicIndex = it->second;
+  vs.harmonicFrom = net().value(layer.harmonicControlId);
+  vs.harmonicCentre = cc->second.defaultValue;
 }
 
 void MasterpieceProcessor::followPitchControl(const Pipe& pipe, const PipeLayer& layer,

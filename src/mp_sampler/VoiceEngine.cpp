@@ -541,7 +541,8 @@ void playerShelfFigures(double sampleRate, bool high, double hz, double db, floa
 }
 } // namespace
 
-void VoiceEngine::armShelf(Voice& v, size_t index) {
+void VoiceEngine::armShelf(Voice& v, size_t index, bool keepState) {
+  const bool was = v.shelf;
   v.shelf = false;
   if (v.layer == nullptr || index >= shelfFigures_.size()) return;
   ShelfFigures fig;
@@ -555,9 +556,13 @@ void VoiceEngine::armShelf(Voice& v, size_t index) {
   // the second and third harmonic of the pipe's pitch, half its level there,
   // most of it from the third harmonic up. A pipe whose third harmonic lies
   // above the audible band has nothing to adjust.
+  // Its knob moves the level from there, a step at a time (#1626).
   const double pitch = v.harmonicHz;
-  if (v.layer->harmonicLevelDb != 0.0 && pitch > 0.0 && 3.0 * pitch < 0.45 * sampleRate_) {
-    shelfFigures(sampleRate_, pitch * std::sqrt(6.0) / 1000.0, 100.0, v.layer->harmonicLevelDb, f);
+  const double harmonicDb =
+      v.layer->harmonicLevelDb + (v.harmonicIndex >= 0 ? (v.harmonicNow - v.harmonicCentre) * PipeLayer::kHarmonicDbPerStep
+                                                       : 0.0);
+  if (std::fabs(harmonicDb) > 1.0e-3 && pitch > 0.0 && 3.0 * pitch < 0.45 * sampleRate_) {
+    shelfFigures(sampleRate_, pitch * std::sqrt(6.0) / 1000.0, 100.0, harmonicDb, f);
     fig.section[fig.count++] = ShelfSection{f[0], f[1], f[2], f[3], f[4]};
   }
   // The player's own for this pipe, at a rank's frequencies.
@@ -572,6 +577,7 @@ void VoiceEngine::armShelf(Voice& v, size_t index) {
   if (fig.count == 0) return;
   v.shelf = true;
   shelfFigures_[index] = fig;
+  if (keepState && was) return;
   float* z = shelfState_.data() + index * static_cast<size_t>(numChannels_) * kShelfStates;
   std::fill(z, z + static_cast<size_t>(numChannels_) * kShelfStates, 0.0f);
 }
@@ -1172,7 +1178,11 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   // The pitch the pipe sounds: its recording's, else its key's at its rank's
   // footage.
   v.harmonicHz = 0.0;
-  if (start.layer != nullptr && start.layer->harmonicLevelDb != 0.0) {
+  v.harmonicIndex = start.harmonicIndex;
+  v.harmonicNow = start.harmonicFrom;
+  v.harmonicCentre = start.harmonicCentre;
+  v.windTiltScale = start.layer != nullptr ? static_cast<float>(start.layer->harmonicFlowScale()) : 1.0f;
+  if (start.layer != nullptr && (start.layer->harmonicLevelDb != 0.0 || start.harmonicIndex >= 0)) {
     const auto& atts = start.layer->attacks;
     if (start.attackIndex >= 0 && static_cast<size_t>(start.attackIndex) < atts.size())
       v.harmonicHz = atts[static_cast<size_t>(start.attackIndex)].sample.resolvedPitchHz;
@@ -1929,6 +1939,14 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     renderVoice(v, shifted, channels, numFrames - skip, thread, frameOffset + skip);
     return;
   }
+  // A harmonics knob moved since the last block: the shelf follows (#1626).
+  if (harmonicValues_ != nullptr && v.harmonicIndex >= 0 && v.harmonicIndex < harmonicCount_) {
+    const int now = harmonicValues_[v.harmonicIndex];
+    if (now != v.harmonicNow) {
+      v.harmonicNow = now;
+      armShelf(v, index, true);
+    }
+  }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
   const float tilt = windTiltFor(v);
   if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
@@ -1947,7 +1965,7 @@ float VoiceEngine::windTiltFor(const Voice& v) const {
   const float amp = v.phase == VoicePhase::Release
                         ? v.heldWindAmp
                         : windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth).ampMul;
-  const float t = std::clamp((amp - 1.0f) * windBrightness_, -0.6f, 0.6f);
+  const float t = std::clamp((amp - 1.0f) * windBrightness_ * v.windTiltScale, -0.6f, 0.6f);
   return std::fabs(t) < 1.0e-3f ? 0.0f : t;
 }
 
