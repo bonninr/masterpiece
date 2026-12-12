@@ -587,6 +587,18 @@ Each step plays fewer voices under a full organ. The setting applies at once
 and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
 with no saved setting loads at **Fastest**.
 
+At **Most realistic**, each pipe follows the wind curve its definition gives
+for the upper harmonics: the level they lose when its air flow drops to a
+stated share of its reference.
+
+### Harmonics knobs
+
+Some Hauptwerk-format sets give each stop a **Harmonics** knob, such as the
+Caen demo with 16 of them. The knob raises or lowers the third and upper
+harmonics of the stop's pipes by about 0.19 dB a step, 6 dB for 32 steps. At
+its starting value the pipes sound as recorded. Pipes already sounding follow
+the knob as it moves.
+
 ## Metronome
 
 ![The Metronome window](../images/window-metronome.png)

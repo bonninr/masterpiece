@@ -6,6 +6,7 @@
 
 #include "RandomWalk.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <cstdint>
@@ -188,6 +189,27 @@ struct PipeLayer {
   // 1.25 dB. Heard as a high shelf between the second and third harmonic of
   // the pipe's own pitch. 0 dB is no shelf at all.
   double harmonicLevelDb = 0.0;  // HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels
+  // The knob that moves that level while the organ plays (#1626): each step
+  // away from the knob's own starting value moves it kHarmonicDbPerStep. 0 is
+  // no knob.
+  Id harmonicControlId = 0;  // HarmonicShaping_IncrementingContinuousControlID
+  static constexpr double kHarmonicDbPerStep = 12.0 / 64.0;
+  // How the upper harmonics follow the wind: they fall harmonicFlowAttnDb
+  // when the pipe's air flow drops to harmonicFlowPct of its reference.
+  // Hauptwerk's template values, 96.8% and 2 dB, are the wind brightness as
+  // it stands; another pair scales it.
+  double harmonicFlowPct = 96.8;     // HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate
+  double harmonicFlowAttnDb = 2.0;   // HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls
+  // The extra depth of the tremulant's and the wind model's movement at the
+  // third harmonic. Read; no set in the organ walk sets one other than 0.
+  double harmonicTremDepthDb = 0.0;  // HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic
+  double harmonicWindDepthDb = 0.0;  // HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic
+  // The wind brightness for this layer against the template's (1: as is).
+  double harmonicFlowScale() const {
+    if (!(harmonicFlowPct > 0.0 && harmonicFlowPct < 100.0)) return 1.0;
+    const double perPct = harmonicFlowAttnDb / (100.0 - harmonicFlowPct);
+    return std::clamp(perPct / (2.0 / 3.2), 0.0, 4.0);
+  }
   // GrandOrgue's Percussive: the pipe is struck, and its attack plays its
   // recording to the end, any loop in the file unused. Let go, it rings on.
   bool percussive = false;

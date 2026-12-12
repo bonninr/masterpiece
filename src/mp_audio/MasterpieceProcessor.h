@@ -3389,6 +3389,12 @@ private:
   std::vector<Id> pitchControlIds_;
   std::vector<int> pitchControlValues_;
   void advancePitchControls();
+  // The harmonics knobs (#1626), the same way.
+  void advanceHarmonicControls();
+  void followHarmonicControl(const PipeLayer& layer, VoiceStart& vs) const;
+  std::unordered_map<Id, int> harmonicControlIndex_;
+  std::vector<Id> harmonicControlIds_;
+  std::vector<int> harmonicControlValues_;
   // Fills `vs` so the voice follows its layer's pitch control from here on.
   void followPitchControl(const Pipe& pipe, const PipeLayer& layer, VoiceStart& vs) const;
   void retargetVoicing(int numFrames);
