@@ -68,6 +68,21 @@ public:
     MP_CHECK(!mp::isOtherCompressedWav(tagOnly), "format 0xFFFF alone is not: a damaged file stays damaged");
     MP_CHECK(!mp::isOtherCompressedWav(std::filesystem::temp_directory_path() / "mp-1522-none.wav"),
              "a missing file is not");
+    // The same from an archive's bytes.
+    const std::string otherBytes = wav(0xFFFF, "HWc4"), pcmBytes = wav(1, "");
+    MP_CHECK(mp::isOtherCompressedWav(otherBytes.data(), otherBytes.size()), "from an archive: another program's format");
+    MP_CHECK(!mp::isOtherCompressedWav(pcmBytes.data(), pcmBytes.size()), "from an archive: plain PCM is not");
+    // The reason in the log (#1487).
+    const auto says = [](const std::string& why, const std::string& part) {
+      MP_CHECK(why.find(part) != std::string::npos, "the reason says \"" + part + "\": " + why);
+    };
+    says(mp::whyUnreadable(tagOnly), "WAV format 0xFFFF, 2 channels, 48000 Hz, 32 bits, 16 bytes of audio");
+    says(mp::whyUnreadable(std::filesystem::temp_directory_path() / "mp-1522-none.wav"), "the file does not open: ");
+    says(mp::whyUnreadable("", 0), "the file is empty");
+    says(mp::whyUnreadable("wvpk....", 8), "no WAV header, the file begins with 77 76 70 6B");
+    says(mp::whyUnreadable(pcmBytes.data(), pcmBytes.size() - 6), "16 bytes of audio, 10 of them in the file");
+    const std::string bare = pcmBytes.substr(0, 12);
+    says(mp::whyUnreadable(bare.data(), bare.size()), "a WAV file with no format chunk");
     std::error_code ec;
     for (const auto& p : {other, pcm, pcmChunk, tagOnly}) std::filesystem::remove(p, ec);
   }

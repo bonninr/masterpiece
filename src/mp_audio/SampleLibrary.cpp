@@ -19,6 +19,8 @@
 #include <filesystem>
 #include <fstream>
 #include <ostream>
+#include <sstream>
+#include <system_error>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -109,29 +111,107 @@ bool isEncrypted(const std::string& file) {
 
 }  // namespace
 
-bool isOtherCompressedWav(const std::filesystem::path& path) {
-  std::ifstream in(path, std::ios::binary);
-  unsigned char head[12];
-  if (!in.read(reinterpret_cast<char*>(head), 12)) return false;
-  if (std::memcmp(head, "RIFF", 4) != 0 || std::memcmp(head + 8, "WAVE", 4) != 0) return false;
-  bool tagged = false, chunk = false;
+namespace {
+
+// What a RIFF/WAVE header says, as far as the data chunk.
+struct WavHeader {
+  size_t read = 0;  // of the first 12 bytes
+  unsigned char head[12] = {};
+  bool wave = false, fmt = false, data = false, otherChunk = false;
+  uint32_t tag = 0, channels = 0, rate = 0, bits = 0, dataSize = 0;
+  int64_t dataAt = 0;
+};
+
+WavHeader readWavHeader(std::istream& in) {
+  WavHeader h;
+  in.read(reinterpret_cast<char*>(h.head), 12);
+  h.read = static_cast<size_t>(in.gcount());
+  if (h.read < 12 || std::memcmp(h.head, "RIFF", 4) != 0 || std::memcmp(h.head + 8, "WAVE", 4) != 0) return h;
+  h.wave = true;
   // The chunks before the data: a few, each small.
   for (int i = 0; i < 16; ++i) {
     unsigned char c[8];
     if (!in.read(reinterpret_cast<char*>(c), 8)) break;
     const uint32_t size = c[4] | (c[5] << 8) | (c[6] << 16) | (static_cast<uint32_t>(c[7]) << 24);
-    if (std::memcmp(c, "data", 4) == 0) break;
-    if (std::memcmp(c, "fmt ", 4) == 0 && size >= 2) {
-      unsigned char t[2];
-      if (!in.read(reinterpret_cast<char*>(t), 2)) break;
-      tagged = t[0] == 0xFF && t[1] == 0xFF;
-      in.seekg(static_cast<std::streamoff>(size - 2 + (size & 1)), std::ios::cur);
-      continue;
+    if (std::memcmp(c, "data", 4) == 0) {
+      h.data = true;
+      h.dataSize = size;
+      h.dataAt = static_cast<int64_t>(in.tellg());
+      break;
     }
-    if (std::memcmp(c, "HWc", 3) == 0) chunk = true;
-    in.seekg(static_cast<std::streamoff>(size + (size & 1)), std::ios::cur);
+    int64_t left = static_cast<int64_t>(size) + (size & 1);
+    if (std::memcmp(c, "fmt ", 4) == 0 && size >= 2) {
+      unsigned char t[16] = {};
+      const auto want = static_cast<std::streamsize>(std::min<uint32_t>(size, 16));
+      if (!in.read(reinterpret_cast<char*>(t), want)) break;
+      h.fmt = true;
+      h.tag = t[0] | (t[1] << 8);
+      h.channels = t[2] | (t[3] << 8);
+      h.rate = t[4] | (t[5] << 8) | (t[6] << 16) | (static_cast<uint32_t>(t[7]) << 24);
+      h.bits = t[14] | (t[15] << 8);
+      left -= want;
+    }
+    if (std::memcmp(c, "HWc", 3) == 0) h.otherChunk = true;
+    in.seekg(static_cast<std::streamoff>(left), std::ios::cur);
   }
-  return tagged && chunk;
+  return h;
+}
+
+bool otherCompressed(const WavHeader& h) { return h.tag == 0xFFFF && h.otherChunk; }
+
+std::string whyNot(const WavHeader& h, int64_t fileSize) {
+  if (fileSize == 0) return "the file is empty";
+  char text[160];
+  if (!h.wave) {
+    std::string first;
+    for (size_t i = 0; i < std::min<size_t>(h.read, 4); ++i) {
+      std::snprintf(text, sizeof text, "%s%02X", i > 0 ? " " : "", h.head[i]);
+      first += text;
+    }
+    return "no WAV header, the file begins with " + first;
+  }
+  if (!h.fmt) return "a WAV file with no format chunk";
+  std::snprintf(text, sizeof text, "WAV format 0x%04X, %u channels, %u Hz, %u bits", h.tag, h.channels, h.rate, h.bits);
+  std::string why = text;
+  if (!h.data) return why + ", no audio data";
+  const int64_t there = std::max<int64_t>(0, fileSize - h.dataAt);
+  why += ", " + std::to_string(h.dataSize) + " bytes of audio";
+  if (there < static_cast<int64_t>(h.dataSize)) why += ", " + std::to_string(there) + " of them in the file";
+  return why;
+}
+
+std::istringstream headerOf(const void* data, size_t size) {
+  // The chunks before the audio fit in far less.
+  return std::istringstream(std::string(static_cast<const char*>(data), std::min<size_t>(size, 1 << 16)), std::ios::binary);
+}
+
+}  // namespace
+
+bool isOtherCompressedWav(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return in && otherCompressed(readWavHeader(in));
+}
+
+bool isOtherCompressedWav(const void* data, size_t size) {
+  auto in = headerOf(data, size);
+  return otherCompressed(readWavHeader(in));
+}
+
+std::string whyUnreadable(const std::filesystem::path& path) {
+  errno = 0;
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    const int error = errno;
+    return "the file does not open" + (error != 0 ? ": " + std::generic_category().message(error) : std::string());
+  }
+  std::error_code ec;
+  const auto size = std::filesystem::file_size(path, ec);
+  return whyNot(readWavHeader(in), ec ? -1 : static_cast<int64_t>(size));
+}
+
+std::string whyUnreadable(const void* data, size_t size) {
+  auto in = headerOf(data, size);
+  return whyNot(readWavHeader(in), static_cast<int64_t>(size));
 }
 
 namespace {
@@ -1807,8 +1887,10 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           continue;
         }
         report.failed += readsFor(refIt->first);
-        if (report.failedFiles.size() < 50)
+        if (report.failedFiles.size() < 50) {
           report.failedFiles.push_back(ref.fileName);
+          report.failedWhy[ref.fileName] = whyUnreadable(path);
+        }
         continue;
       }
       store(refIt->first, std::move(buffer));
@@ -1970,8 +2052,15 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           std::lock_guard<std::mutex> lock(resultMutex);
           if (progress != nullptr) progress->done.fetch_add(1, std::memory_order_relaxed);
           if (!ok) {
+            if (isOtherCompressedWav(item.bytes->getData(), item.bytes->getSize())) {
+              report.otherCompressed += readsFor(id);
+              continue;
+            }
             report.failed += readsFor(id);
-            if (report.failedFiles.size() < 50) report.failedFiles.push_back(item.key);
+            if (report.failedFiles.size() < 50) {
+              report.failedFiles.push_back(item.key);
+              report.failedWhy[item.key] = whyUnreadable(item.bytes->getData(), item.bytes->getSize());
+            }
             continue;
           }
           store(id, std::move(buffer));
