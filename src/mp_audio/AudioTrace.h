@@ -57,6 +57,8 @@ public:
   // The start's clock time, the processors and their speed classes, and the
   // notes.
   juce::StringArray header() const;
+  // Each processor's speed class by its number: the higher, the faster.
+  static std::vector<int> speedClasses();
 
 private:
   bool on_ = false;

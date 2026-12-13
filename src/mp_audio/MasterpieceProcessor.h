@@ -4286,6 +4286,12 @@ private:
     // processor time, and page faults in the block.
     float waitUs, lagUs, workerWallUs, workerCpuUs, stolenUs, audioCpuUs;
     int jobs, faults;
+    // VoiceEngine::BlockTrace::threads, the audio thread first.
+    struct Thread {
+      int16_t processor;
+      uint16_t voices;
+      float us;
+    } threads[VoiceEngine::BlockTrace::kThreads];
   };
   std::vector<BlockRecord> blockLog_;
   std::atomic<size_t> blockLogCount_{0};
