@@ -2309,7 +2309,13 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   // buffer, added to the output here, in order.
   const auto finishAtOnce = [&](bool rooms) {
     PairJob job{this, nullptr, numFrames, rooms, true};
-    voices_.runTasks(buses, &finishPairTask, &job);
+    // With a few voices and no room the pairs take a few microseconds here.
+    // Waking a thread for each, and waiting for it, made blocks late on a
+    // busy computer with nothing playing. A room or a room correction is a
+    // convolution for every pair, which the threads share at any time.
+    bool convolves = anyBusReverb;
+    for (const auto& c : busCorrection_) convolves = convolves || (rooms && c != nullptr);
+    voices_.runTasks(buses, &finishPairTask, &job, convolves || voices_.enoughVoicesToShare());
   };
   bool pairsAtOnce = prerendered && mixBusCapture_ == nullptr &&
                      static_cast<int>(pairOut_.size()) >= buses && pairOut_.front().getNumSamples() >= numFrames;
