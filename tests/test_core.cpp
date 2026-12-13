@@ -10369,8 +10369,9 @@ public:
 
       // A bell that chimed once (#1548): one loop over the whole file and a
       // cue inside it. An organ defined in GrandOrgue's format keeps the loop,
-      // as GrandOrgue does, and the cue marks the file's own release; any
-      // other keeps the rule of #53 and drops the loop.
+      // as GrandOrgue does, and the cue marks the file's own release. Any
+      // other does the same when the file has no other loop (#1659, Oloron's
+      // pedal, whose held notes stopped); with others, the rule of #53 above.
       {
         const auto f = root.getChildFile("bell.wav");
         f.deleteFile();
@@ -10399,13 +10400,10 @@ public:
           const mp::SampleBuffer* b = lib.provider()(11);
           MP_CHECK(b != nullptr, "the bell loads");
           if (b == nullptr) continue;
-          if (go) {
-            MP_CHECK(b->loops() && b->loopStart == 1 && b->loopEnd == 2000,
-                     "a GrandOrgue organ keeps the loop with a cue inside it");
-            MP_CHECK(b->releaseCue == 500, "and its release starts at the cue");
-          } else {
-            MP_CHECK(!b->loops(), "any other organ drops the loop that runs past the cue");
-          }
+          MP_CHECK(b->loops() && b->loopStart == 1 && b->loopEnd == 2000,
+                   go ? "a GrandOrgue organ keeps the loop with a cue inside it"
+                      : "any other organ keeps it too, the only loop of the file (#1659)");
+          MP_CHECK(b->releaseCue == 500, "and its release starts at the cue");
         }
       }
 
