@@ -176,7 +176,7 @@ void MasterpieceProcessor::writeBlockLog() {
   std::fprintf(f, "block total_us budget_us pre_us midi_us controls_us wind_us render_us dsp_us "
                   "note_ons note_offs active_before active_after stolen wait_us lag_us worker_wall_us "
                   "worker_cpu_us worker_stolen_us audio_cpu_us jobs faults\n");
-  for (size_t i = 0; i < blockLogCount_; ++i) {
+  for (size_t i = 0; i < std::min(blockLogCount_.load(), blockLog_.size()); ++i) {
     const auto& r = blockLog_[i];
     std::fprintf(f, "%zu %.0f %.0f %.0f %.0f %.0f %.0f %.0f %.0f %d %d %d %d %d %.0f %.0f %.0f %.0f %.0f %.0f %d %d\n",
                  i, r.totalUs, r.budgetUs, r.preUs, r.midiUs, r.controlsUs, r.windUs, r.renderUs, r.dspUs,
@@ -184,6 +184,76 @@ void MasterpieceProcessor::writeBlockLog() {
                  r.workerWallUs, r.workerCpuUs, r.stolenUs, r.audioCpuUs, r.jobs, r.faults);
   }
   std::fclose(f);
+}
+
+void MasterpieceProcessor::startAudioTrace() {
+  if (trace_.on()) return;
+  if (blockLog_.empty()) blockLog_.resize(AudioTrace::kCalls);
+  voices_.setTracing(true);
+  trace_.start();
+}
+
+bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
+  if (!trace_.on()) return false;
+  file.deleteFile();
+  juce::FileOutputStream out(file);
+  if (!out.openedOk()) return false;
+  const auto line = [&out](const juce::String& s) { out << s << "\n"; };
+  line("MASTERPIECE AUDIO TRACE 1");
+  line("rate," + juce::String(getSampleRate(), 0) + ",block," + juce::String(getBlockSize()) + ",render threads," +
+       juce::String(renderThreadCount()));
+  for (const auto& h : trace_.header()) line(h);
+
+  line({});
+  line("LOCKS HELD OUTSIDE THE AUDIO THREAD, 50 us OR MORE");
+  line("at_ms,waited_us,held_us,function,line");
+  const auto us = [](juce::int64 a, juce::int64 b) {
+    return juce::String(1.0e6 * juce::Time::highResolutionTicksToSeconds(b - a), 0);
+  };
+  const size_t holds = trace_.holdCount();
+  for (size_t i = holds > AudioTrace::kHolds ? holds - AudioTrace::kHolds : 0; i < holds; ++i) {
+    const auto& h = trace_.hold(i);
+    line(juce::String(trace_.msSinceStart(h.got), 3) + "," + us(h.asked, h.got) + "," + us(h.got, h.released) + "," +
+         h.function + "," + juce::String(h.line));
+  }
+
+  // Written while the sound card plays on: the oldest rows, which it may be
+  // replacing, are left out. Late calls are listed as far back as they are
+  // kept, the rest for the last 150000.
+  const size_t calls = trace_.callCount();
+  const size_t first = calls > AudioTrace::kCalls ? calls - AudioTrace::kCalls + 2000 : 0;
+  const size_t whole = std::max(first, calls > 150000 ? calls - 150000 : size_t{0});
+  line({});
+  line("CALLS, " + juce::String(static_cast<juce::int64>(calls)) + " IN ALL");
+  line("call,at_ms,budget_us,gap_us,took_us,lock_us,core,priority,dropouts,voices,total_us,pre_us,midi_us,"
+       "controls_us,wind_us,render_us,dsp_us,audio_cpu_us,wait_us,lag_us,worker_wall_us,worker_cpu_us,"
+       "worker_stolen_us,jobs,faults,note_ons,note_offs,stolen");
+  const double rate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+  const size_t logged = blockLogCount_.load();
+  juce::int64 before = 0;
+  for (size_t i = first; i < calls; ++i) {
+    const auto& c = trace_.call(i);
+    const double budget = 1.0e6 * c.frames / rate;
+    const double gap = before != 0 ? 1.0e6 * juce::Time::highResolutionTicksToSeconds(c.begin - before) : 0.0;
+    const double took = 1.0e6 * juce::Time::highResolutionTicksToSeconds(c.end - c.begin);
+    before = c.begin;
+    if (i < whole && took < budget && gap < 1.8 * budget) continue;
+    juce::String s;
+    s << juce::String(static_cast<juce::int64>(i)) << "," << juce::String(trace_.msSinceStart(c.begin), 3) << ","
+      << juce::String(budget, 0) << "," << juce::String(gap, 0) << "," << juce::String(took, 0) << ","
+      << (c.entered != 0 ? us(c.begin, c.entered) : juce::String("-")) << "," << c.core << "," << c.priority << ","
+      << c.driverDropouts << "," << c.voices;
+    if (c.logged && c.block < logged && logged - c.block < blockLog_.size()) {
+      const auto& r = blockLog_[c.block % blockLog_.size()];
+      for (float v : {r.totalUs, r.preUs, r.midiUs, r.controlsUs, r.windUs, r.renderUs, r.dspUs, r.audioCpuUs, r.waitUs,
+                      r.lagUs, r.workerWallUs, r.workerCpuUs, r.stolenUs})
+        s << "," << juce::String(v, 0);
+      for (int v : {r.jobs, r.faults, r.noteOns, r.noteOffs, r.stolen}) s << "," << v;
+    }
+    line(s);
+  }
+  out.flush();
+  return out.getStatus().wasOk();
 }
 
 static juce::String realtimeState(bool on);
@@ -11411,6 +11481,7 @@ bool MasterpieceProcessor::stopSourcesEngaged(Id stopId) const {
 }
 
 void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+  trace_.entered();
   juce::ScopedNoDenormals noDenormals;
   // The render workers start waking now, while this thread reads MIDI and
   // moves the wind (MP_PARALLEL early=1).
@@ -11516,7 +11587,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     graph_.engineSwitch.simpleWavOnly = simpleParam;
   }
 
-  const bool logBlocks = !blockLog_.empty() && blockLogCount_ < blockLog_.size();
+  // The last 400000 blocks: a block past the end takes the oldest one's place.
+  const bool logBlocks = !blockLog_.empty();
   const auto tick = [] { return juce::Time::getHighResolutionTicks(); };
   const auto us = [](juce::int64 a, juce::int64 b) {
     return static_cast<float>(juce::Time::highResolutionTicksToSeconds(b - a) * 1.0e6);
@@ -11722,7 +11794,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   }
   if (logBlocks) {
     const juce::int64 t5 = tick();
-    BlockRecord& r = blockLog_[blockLogCount_++];
+    trace_.logged(blockLogCount_.load());
+    BlockRecord& r = blockLog_[blockLogCount_++ % blockLog_.size()];
     r.totalUs = us(t0, t5);
     r.budgetUs = getSampleRate() > 0.0
                      ? static_cast<float>(1.0e6 * buffer.getNumSamples() / getSampleRate())
@@ -15145,7 +15218,8 @@ bool MasterpieceProcessor::writeDiagnosticsZip(const juce::File& zip, const juce
                    "report.txt", juce::Time::getCurrentTime());
   juce::StringArray names{"report.txt"};
   for (const auto& f : files) {
-    if (!f.existsAsFile() || f.getSize() > kMaxFile || names.contains(f.getFileName())) continue;
+    const bool trace = f.getFileName() == "audio-trace.csv";
+    if (!f.existsAsFile() || (f.getSize() > kMaxFile && !trace) || names.contains(f.getFileName())) continue;
     names.add(f.getFileName());
     builder.addFile(f, 9, f.getFileName());
   }

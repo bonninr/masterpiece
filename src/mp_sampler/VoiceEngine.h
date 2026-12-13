@@ -1368,7 +1368,12 @@ public:
     int64_t stolenNs = 0;      // sum over jobs of clock minus processor time
     int jobs = 0;
   };
-  void setTracing(bool on) { tracing_.store(on, std::memory_order_relaxed); }
+  void setTracing(bool on) {
+    // The thread clock measures itself for 20 ms at its first use: here,
+    // and never in an audio callback.
+    if (on) (void)threadCpuNs();
+    tracing_.store(on, std::memory_order_relaxed);
+  }
   BlockTrace takeBlockTrace();
   static int64_t threadCpuNs();
   // Which render thread the caller is: 1 and up on a worker, 0 anywhere

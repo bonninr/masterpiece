@@ -99,6 +99,10 @@ public:
   }
 
   void initialise(const juce::String& commandLine) override {
+    // A debug build beside the player's own: a settings folder of its own.
+    if (const auto folder = juce::SystemStats::getEnvironmentVariable("MASTERPIECE_DATAFOLDER", {});
+        juce::File::isAbsolutePath(folder))
+      mp::setDataFolder(juce::File(folder));
     // A shutdown or reboot ends the program with SIGTERM. Left to its default
     // the signal ends it at once, without shutdown(), and at the next start
     // that looked like a crash. Handled, it is an ordinary quit.
@@ -254,7 +258,8 @@ public:
     // Audio first: the device's real rate and block size are what the engine
     // must be prepared for, and asking for them before the organ loads means
     // the voice pool and DSP are sized once rather than twice.
-    player_ = std::make_unique<juce::AudioProcessorPlayer>();
+    if (juce::SystemStats::getEnvironmentVariable("MASTERPIECE_AUDIOTRACE", "1") != "0") proc_->startAudioTrace();
+    player_ = std::make_unique<TracedPlayer>(*proc_);
     devices_ = std::make_unique<UsableDeviceManager>();
     // The automatic setup tries drivers and buffer sizes on these.
     mp::ui::setAudioDevices(devices_.get());
@@ -1019,6 +1024,10 @@ public:
     osc_.reset();
     api_.reset();
 #endif
+    // MASTERPIECE_AUDIOTRACE=<file>: the audio trace, written on the way out.
+    if (const auto path = juce::SystemStats::getEnvironmentVariable("MASTERPIECE_AUDIOTRACE", {});
+        proc_ && juce::File::isAbsolutePath(path))
+      proc_->writeAudioTrace(juce::File(path));
     if (touchLog_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(touchLog_.get());
     if (heldFinger_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(heldFinger_.get());
     // The device state is written on the way out rather than on every change:
@@ -1499,6 +1508,26 @@ private:
   };
   std::vector<Routed> routes_;
 
+  // The player, with every call of the sound card in the audio trace.
+  struct TracedPlayer final : juce::AudioProcessorPlayer {
+    explicit TracedPlayer(mp::MasterpieceProcessor& p) : proc(p) {}
+    void audioDeviceAboutToStart(juce::AudioIODevice* d) override {
+      device = d;
+      proc.audioTrace().note("device," + d->getTypeName() + "," + d->getName() + "," +
+                             juce::String(d->getCurrentSampleRate(), 0) + " Hz," +
+                             juce::String(d->getCurrentBufferSizeSamples()) + " frames," +
+                             juce::String(d->getOutputLatencyInSamples()) + " frames of latency");
+      juce::AudioProcessorPlayer::audioDeviceAboutToStart(d);
+    }
+    void audioDeviceIOCallbackWithContext(const float* const* in, int ins, float* const* out, int outs, int frames,
+                                          const juce::AudioIODeviceCallbackContext& context) override {
+      proc.audioTrace().began(frames, device != nullptr ? device->getXRunCount() : 0);
+      juce::AudioProcessorPlayer::audioDeviceIOCallbackWithContext(in, ins, out, outs, frames, context);
+      proc.audioTrace().ended(proc.soundingVoices());
+    }
+    mp::MasterpieceProcessor& proc;
+    juce::AudioIODevice* device = nullptr;
+  };
   std::unique_ptr<juce::AudioProcessorPlayer> player_;
   // Told when the device manager changes device or channels.
   struct DeviceWatch : juce::ChangeListener {

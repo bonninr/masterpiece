@@ -6,6 +6,7 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "AudioTrace.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/MidiMap.h"
@@ -107,12 +108,21 @@ public:
   // holds it may call another that takes it, and the audio thread may call
   // these from inside its own block. The window waits at most one block.
   struct AudioLock {
-    explicit AudioLock(MasterpieceProcessor& p) : owner(p), lock(p.getCallbackLock()) {}
+    explicit AudioLock(MasterpieceProcessor& p, const char* who = __builtin_FUNCTION(), int at = __builtin_LINE())
+        : owner(p), function(who), line(at), asked(juce::Time::getHighResolutionTicks()),
+          lock(p.getCallbackLock()), got(juce::Time::getHighResolutionTicks()) {}
     // What was changed under the lock is handed to the window as the lock is
     // let go: see publishShown().
-    ~AudioLock() { owner.publishShown(); }
+    ~AudioLock() {
+      owner.publishShown();
+      owner.trace_.held(asked, got, juce::Time::getHighResolutionTicks(), function, line);
+    }
     MasterpieceProcessor& owner;
+    const char* const function;
+    const int line;
+    const juce::int64 asked;
     const juce::ScopedLock lock;
+    const juce::int64 got;
   };
 
   MasterpieceProcessor();
@@ -391,6 +401,11 @@ public:
   int organLoads() const { return organLoads_.load(std::memory_order_acquire); }
   // Late blocks since the program started, without taking the worst block
   // as takeAudioLoad() does.
+  // Every call of the sound card recorded, for the diagnostics. Started once,
+  // before the sound card is.
+  void startAudioTrace();
+  AudioTrace& audioTrace() { return trace_; }
+  bool writeAudioTrace(const juce::File& file) const;
   int64_t lateBlocksTotal() const { return lateBlocks_.load(std::memory_order_relaxed); }
   int soundingVoices() const { return soundingVoices_.load(std::memory_order_relaxed); }
   // The most voices sounding at once since the organ was loaded or the
@@ -4282,7 +4297,8 @@ private:
     int jobs, faults;
   };
   std::vector<BlockRecord> blockLog_;
-  size_t blockLogCount_ = 0;
+  std::atomic<size_t> blockLogCount_{0};
+  AudioTrace trace_;
   std::string blockLogPath_;
   double blockWindUs_ = 0.0;
   void writeBlockLog();
