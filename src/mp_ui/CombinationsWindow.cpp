@@ -96,6 +96,25 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
                                  "cancels the Pedal divisional of the same number"));
   pedalCoupler_.setButtonText(TRANS("Pedal with"));
   pedalCoupler_.onClick = [this] { proc_.setPedalCombinationsCoupled(pedalCoupler_.getToggleState()); };
+  addChildComponent(divOwnLevel_);
+  divOwnLevel_.setClickingTogglesState(true);
+  divOwnLevel_.setButtonText(TRANS("Own level"));
+  divOwnLevel_.setTooltip(TRANS("While on, the divisionals have a level of their own, moved by their own - and +; "
+                                "the generals' level leaves it alone"));
+  divOwnLevel_.onClick = [this] {
+    proc_.setOwnDivisionalLevels(divOwnLevel_.getToggleState());
+    applyView();
+  };
+  for (auto* b : {&divLevelDown_, &divLevelUp_}) addChildComponent(*b);
+  addChildComponent(divLevel_);
+  divLevel_.setJustificationType(juce::Justification::centred);
+  divLevel_.setColour(juce::Label::textColourId, kText);
+  divLevelDown_.setTooltip(TRANS("The divisionals' level before"));
+  divLevelUp_.setTooltip(TRANS("The divisionals' next level"));
+  divLevelDown_.onClick = [this] { proc_.stepDivisionalLevel(-1); };
+  divLevelUp_.onClick = [this] { proc_.stepDivisionalLevel(1); };
+  divLevelDown_.onRightClick = [this] { showMidiMenu(divLevelDown_, MidiTargetKind::DivisionalLevelDown, 0, false); };
+  divLevelUp_.onRightClick = [this] { showMidiMenu(divLevelUp_, MidiTargetKind::DivisionalLevelUp, 0, false); };
   addChildComponent(pedalManual_);
   pedalManual_.setTooltip(TRANS("The manual whose divisionals take the Pedal's with them"));
   pedalManual_.onChange = [this] {
@@ -416,6 +435,10 @@ void CombinationsPanel::applyView() {
     c->setVisible(crescendoShown());
   pedalCoupler_.setVisible(divisionalsOpen && proc_.coupledDivisions().valid());
   pedalManual_.setVisible(pedalCoupler_.isVisible());
+  const bool ownShown = divisionalsOpen && !simple_ && proc_.stepperLevels();
+  divOwnLevel_.setVisible(ownShown);
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&divLevelDown_, &divLevel_, &divLevelUp_})
+    c->setVisible(ownShown && proc_.ownDivisionalLevels());
   stepPrev_.setButtonText(levels_ ? "-" : "<");
   stepNext_.setButtonText(levels_ ? "+" : ">");
   stepPrev_.setTooltip(levels_ ? TRANS("The general before") : juce::String());
@@ -566,7 +589,8 @@ int CombinationsPanel::preferredWidth() const {
     w = std::max(w, kDivisionLabelW + std::min(static_cast<int>(reversibles_.size()), kReversiblesPerRow) *
                                           (scaled(kPistonW) + kGap));
   if (!divisions_.empty()) {
-    w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 170);
+    w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 170 +
+                        (!simple_ && proc_.stepperLevels() ? 90 + 150 + 26 + 70 + 26 : 0));
     w = std::max(w, kDivisionLabelW + divisionalsPerRow() * (divisionalW() + kGap) + kGap * 2 + scaled(kPistonW));
   }
   w = std::max(w, kDivisionLabelW + 200 + kGap + 90 + 70);
@@ -651,6 +675,12 @@ void CombinationsPanel::resized() {
     row.removeFromLeft(kGap * 2);
     pedalCoupler_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 90)).reduced(1));
     pedalManual_.setBounds(row.removeFromLeft(juce::jmin(row.getWidth(), 150)).reduced(1));
+    if (divOwnLevel_.isVisible()) {
+      divLevelUp_.setBounds(row.removeFromRight(26).reduced(1));
+      divLevel_.setBounds(row.removeFromRight(70));
+      divLevelDown_.setBounds(row.removeFromRight(26).reduced(1));
+      divOwnLevel_.setBounds(row.removeFromRight(90).reduced(1));
+    }
     r.removeFromTop(kGap);
     const int dw = divisionalW(), dh = divisionalH(), per = divisionalsPerRow(), lines = divisionalRows();
     for (auto& d : divisions_) {
@@ -769,6 +799,12 @@ void CombinationsPanel::refreshState() {
   pedalCoupler_.setColour(juce::TextButton::buttonOnColourId, kLit);
   pedalCoupler_.setColour(juce::TextButton::textColourOnId, kBackground);
   pedalCoupler_.setToggleState(proc_.pedalCombinationsCoupled(), juce::dontSendNotification);
+  divOwnLevel_.setColour(juce::TextButton::buttonOnColourId, kLit);
+  divOwnLevel_.setColour(juce::TextButton::textColourOnId, kBackground);
+  divOwnLevel_.setToggleState(proc_.ownDivisionalLevels(), juce::dontSendNotification);
+  divLevel_.setText(TRANS("Level %1").replace("%1", juce::String(proc_.divisionalLevel())), juce::dontSendNotification);
+  divLevelDown_.setEnabled(proc_.divisionalLevel() > 1);
+  divLevelUp_.setEnabled(proc_.divisionalLevel() < PlayerCombinations::kMaxLevels);
 
   for (size_t i = 0; i < generals_.size(); ++i) {
     const int n = static_cast<int>(i) + 1;
@@ -811,14 +847,14 @@ void CombinationsPanel::refreshState() {
   for (int i = 0; i < perLevel; ++i) {
     const int f = base + i + 1;
     paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
-                pc.frame() == f);
+                pc.frameRecalled() && pc.frame() == f);
   }
   const bool divisionalLast = pc.lastDivisional() > 0 &&
                               (proc_.simpleMode() || proc_.stepperLevels());
   level_.setText(divisionalLast ? TRANS("Level %1, divisional %2")
                                       .replace("%1", juce::String(pc.memoryLevel()))
                                       .replace("%2", juce::String(pc.lastDivisional()))
-                 : pc.frame() >= 1 ? TRANS("Level %1, general %2")
+                 : pc.frameRecalled() ? TRANS("Level %1, general %2")
                                        .replace("%1", juce::String(base / perLevel + 1))
                                        .replace("%2", juce::String(pc.frame() - base -
                                                                     (proc_.levelsFromZero() ? 1 : 0)))
@@ -827,8 +863,9 @@ void CombinationsPanel::refreshState() {
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
   stepFirst_.setEnabled(pc.frame() != 1);
-  stepBack10_.setEnabled(pc.frame() > 1);
-  stepForward10_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
+  stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
+  stepForward10_.setEnabled(levels_ ? base + perLevel < PlayerCombinations::kMaxFrames
+                                    : pc.frame() < PlayerCombinations::kMaxFrames);
 
   if (crescendoShown()) {
     const int step = proc_.playerCrescendoStep();

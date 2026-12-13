@@ -173,6 +173,17 @@ public:
   // when it does not, so the divisionals are the one bank there is. Every
   // divisional call here reads and writes the bank of this level.
   int memoryLevel() const;
+  // The level of the frame the stepper is on, as above, whatever the
+  // divisionals use.
+  int generalLevel() const;
+  // Divisionals with a level of their own (#1640): their own up and down
+  // move it, and the generals' level leaves it alone. Off, they work at the
+  // generals' level. The level starts at 1 at every reset.
+  void setOwnDivisionalLevels(bool on) { ownLevels_ = on; }
+  bool ownDivisionalLevels() const { return ownLevels_; }
+  int ownDivisionalLevel() const { return ownLevel_; }
+  // One level up or down, 1 to kMaxLevels; false at either end.
+  bool stepOwnDivisionalLevel(int by);
   // The level size now, in frames, or 0 with levels off. Read at every call,
   // so the setting is never out of step.
   void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
@@ -207,6 +218,11 @@ public:
   // as they are. Its place is kept: storing into frame 010 with 000 to 004
   // set needs no frames inserted, and moves none.
   int frame() const { return frame_; }
+  // A level chosen by its button moves no stop (#1655): the place waits at
+  // the level's first frame until a general or a step recalls one.
+  bool chooseLevel(int firstFrame);
+  // The frame was recalled or stored, and not only reached by its level.
+  bool frameRecalled() const { return frame_ >= 1 && !levelOnly_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
   bool stepNext(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
@@ -322,11 +338,14 @@ private:
   std::vector<int> litDivisional_;  // by division index
   std::vector<int> litLevel_;       // by division index: the level it was lit at
   int lastDivisional_ = 0;
+  bool ownLevels_ = false;
+  int ownLevel_ = 1;
   // Levels 2 to kMaxLevels: (divisionIndex * (kMaxLevels - 1) + level - 2) *
   // (kMaxDivisionals + 1) + piston
   std::vector<Registration> levelDivisionals_;
   std::function<int()> levelSource_;
   int frame_ = 0;
+  bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;

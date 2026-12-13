@@ -19324,11 +19324,16 @@ public:
   void run() override {
     const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
     mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
     PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
     PlayerPistonsProcessorTest::Keep keepCombinations(proc.combinationFileFor(odf));
     keepCombinations.file.deleteFile();
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
     const auto& pc = proc.playerCombinations();
+    // The Advanced view, where ten on is ten frames; in the Simple view and
+    // with levels it only chooses a level (functional.control.sequencer-levels).
+    proc.setSimpleMode(false, false);
+    proc.setStepperLevels(false);
 
     MP_CHECK(!proc.stepperLast() && pc.frame() == 0, "an empty sequence has no last frame");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 10, "but its frames are there: ten on from none is 009 (#1245)");
@@ -19433,7 +19438,20 @@ public:
     MP_CHECK(proc.levelStep() == 8, "levels of eight generals");
     MP_CHECK(proc.stepperDigit(7) && pc.frame() == 8, "the eighth general of level 1 is frame 8");
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
+    // A level button chooses the level and moves no stop (#1655), Set on or
+    // off; the general pressed next recalls.
+    proc.setStopEngaged(901, true);
+    const int usedBefore = pc.lastUsedFrame();
+    proc.setCaptureMode(true);
+    MP_CHECK(proc.stepperJump(10) && pc.lastUsedFrame() == usedBefore, "with Set on, a level stores nothing");
+    proc.setCaptureMode(false);
+    MP_CHECK(proc.stopEngaged(901) && proc.lcdState().combination == "L2 -",
+             "level 2 chosen, the stop still drawn: " + proc.lcdState().combination);
+    MP_CHECK(!pc.frameRecalled(), "no general of it recalled");
+    MP_CHECK(proc.stepperNext() && pc.frame() == 9 && proc.lcdState().combination == "L2 G1" && !proc.stopEngaged(901),
+             "a step on recalls the level's first general");
+    MP_CHECK(pc.frameRecalled(), "and is at it");
+    MP_CHECK(proc.stepperDigit(7) && pc.frame() == 16, "general 8 of level 2");
     // The console's displays show the place as the main window does (#1246).
     MP_CHECK(proc.lcdState().combination == "L2 G8",
              "an LCD line shows the level and the general, short: " + proc.lcdState().combination);
@@ -19444,14 +19462,15 @@ public:
                  mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
              "an LCD panel line for the level and one for the general");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
-    // A divisional shows as a general does (#1553).
+    // A divisional leaves the general's place on the displays (#1655).
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
+    MP_CHECK(proc.stepperDigit(2) && proc.lcdState().combination == "L3 G3", "its third general");
     proc.pressDivisional(pc.divisions()[0].divisionId, 4);
-    MP_CHECK(proc.lcdState().combination == "L3 D4" && proc.lcdState().combinationGeneral == "D4",
-             "an LCD line shows the level and the divisional: " + proc.lcdState().combination);
+    MP_CHECK(proc.lcdState().combination == "L3 G3" && proc.lcdState().combinationGeneral == "G3",
+             "a divisional leaves the general shown: " + proc.lcdState().combination);
     MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "L3 G2",
              "a general brings the general's text back: " + proc.lcdState().combination);
-    MP_CHECK(proc.stepperJump(-20) && pc.frame() == 1, "back to level 1");
+    MP_CHECK(proc.stepperJump(-10) && proc.stepperJump(-10) && pc.frame() == 1, "back to level 1");
     MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");

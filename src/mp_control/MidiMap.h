@@ -139,6 +139,10 @@ enum class MidiTargetKind {
   // A console display that shows the program's state as text, sent again
   // whenever the text changes: id = a ConsoleText.
   ConsoleDisplay,
+  // The divisionals' own level a step up or down (#1640), with Own level on
+  // in the Combinations window.
+  DivisionalLevelUp,
+  DivisionalLevelDown,
   // The sequencer's current frame recalled again, GrandOrgue's Current.
   StepperCurrent,
   // A mix's live level (LiveLevels.h), driven like a shoe: id = the mix's
@@ -583,6 +587,8 @@ public:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
       case MidiTargetKind::StepperFrame:
+      case MidiTargetKind::DivisionalLevelUp:
+      case MidiTargetKind::DivisionalLevelDown:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:

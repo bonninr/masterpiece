@@ -33,9 +33,16 @@ public:
     panel.setSize(620, panel.preferredHeight(620));
     const int simpleHeight = panel.preferredHeight(620);
     auto* insert = buttonCalled(panel, "Insert");
-    auto* plus = buttonCalled(panel, "+");
+    // The generals' own +; the divisionals' stays hidden until Own level is on (#1640).
+    bool plusShown = false, ownLevelShown = false;
+    for (auto* c : panel.getChildren())
+      if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->getButtonText() == "+" && b->isVisible()) {
+        plusShown = plusShown || b->getTooltip() == "The next general";
+        ownLevelShown = ownLevelShown || b->getTooltip() == "The divisionals' next level";
+      }
     MP_CHECK(insert != nullptr && !insert->isVisible(), "Simple: no Insert");
-    MP_CHECK(plus != nullptr && plus->isVisible(), "Simple: + steps through the generals");
+    MP_CHECK(plusShown, "Simple: + steps through the generals");
+    MP_CHECK(!ownLevelShown, "the divisionals' level waits for Own level");
     // The player's generals in their own row, as in 0.9: beside the stepper's 1.
     auto* one = buttonCalled(panel, "1");
     int onesShown = 0;

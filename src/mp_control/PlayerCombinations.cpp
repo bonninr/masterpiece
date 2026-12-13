@@ -474,11 +474,22 @@ void PlayerCombinations::clearAll() {
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
+  levelOnly_ = false;
   lastDivisional_ = 0;
+  ownLevel_ = 1;
   unlight();
 }
 
-int PlayerCombinations::memoryLevel() const {
+int PlayerCombinations::memoryLevel() const { return ownLevels_ ? ownLevel_ : generalLevel(); }
+
+bool PlayerCombinations::stepOwnDivisionalLevel(int by) {
+  const int to = std::clamp(ownLevel_ + by, 1, kMaxLevels);
+  if (to == ownLevel_) return false;
+  ownLevel_ = to;
+  return true;
+}
+
+int PlayerCombinations::generalLevel() const {
   const int size = levelSource_ ? levelSource_() : 0;
   if (size < 1 || frame_ < 1) return 1;
   // Frames past the last level share its bank, so their divisionals still work.
@@ -919,6 +930,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
                                    const Reader& isEngaged,
                                    std::vector<Change>& out) {
   frame_ = oneBased;
+  levelOnly_ = false;
   Registration& r = frames_[static_cast<size_t>(oneBased)];
   if (capturing) captureInto(r, 0, true, isEngaged);
   else if (r.set) recallInto(r, 0, true, out);
@@ -929,7 +941,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
 
 bool PlayerCombinations::stepNext(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
-  (void)capturing;
+  if (levelOnly_) return fireFrame(frame_, capturing, isEngaged, out);  // the level's first general
   if (frame_ >= kMaxFrames) return false;  // held at the end, never wrapped
   return fireFrame(frame_ + 1, capturing, isEngaged, out);
 }
@@ -938,6 +950,13 @@ bool PlayerCombinations::stepPrev(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
   if (frame_ <= 1) return false;
   return fireFrame(frame_ - 1, capturing, isEngaged, out);
+}
+
+bool PlayerCombinations::chooseLevel(int firstFrame) {
+  if (firstFrame < 1 || firstFrame > kMaxFrames) return false;
+  frame_ = firstFrame;
+  levelOnly_ = true;
+  return true;
 }
 
 bool PlayerCombinations::gotoFrame(int oneBased, bool capturing,
