@@ -1324,8 +1324,18 @@ public:
   // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
   // each task on one thread, in no set order; back when all are done. Tasks
   // are taken one at a time, so a slow one does not hold up the others.
-  // Audio thread only, between renders.
-  void runTasks(int count, void (*fn)(void*, int), void* ctx);
+  // Audio thread only, between renders. At most `maxHelpers` workers are
+  // woken, and with 0 every task runs here: a small job ends sooner than a
+  // worker wakes, and waits on no thread the system holds back.
+  static constexpr int kEveryWorker = 1 << 20;
+  void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
+  // Whether the voices counted at the last render are enough for a second
+  // thread, as render() itself decides.
+  bool enoughVoicesToShare() const { return voiceHelpers() > 0; }
+  // The workers those voices are worth, beside the audio thread.
+  int voiceHelpers() const { return std::max(0, static_cast<int>(liveCount_) / std::max(1, minVoicesPerThread_) - 1); }
+  // How often runTasks() woke workers, for tests.
+  int64_t sharedTaskRuns() const { return sharedTaskRuns_; }
 
   // Run on each render worker, on its own thread, before the next share it
   // renders: what the platform asks of a thread that works to the audio
@@ -1786,6 +1796,7 @@ private:
   // and how many there are this job.
   ParallelTuning tuning_;
   bool jobDynamic_ = false;
+  int64_t sharedTaskRuns_ = 0;
   // A runTasks() job: the function and its argument.
   void (*jobTask_)(void*, int) = nullptr;
   void* jobTaskCtx_ = nullptr;

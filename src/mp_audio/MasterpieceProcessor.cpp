@@ -501,7 +501,8 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // again, and the audio thread with them.
   blockSeconds_.store(juce::jmax(1, blockFrames) / sampleRate_);
   realtimeGeneration_.fetch_add(1);
-  if (realtimeThreads_.load() || bindThreads_.load()) voices_.setWorkerHook([this] { realtimeHere(); });
+  // Always: a render thread keeps its full speed whatever the choices.
+  voices_.setWorkerHook([this] { realtimeHere(); });
   if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
 }
 
@@ -522,10 +523,12 @@ juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realt
 static std::atomic<int> realtimeWorkersNow{0};
 static std::atomic<int> workgroupWorkersNow{0};
 static std::atomic<int> boundWorkersNow{0};
+static std::atomic<int> fullSpeedWorkersNow{0};
 
 int MasterpieceProcessor::realtimeWorkers() { return realtimeWorkersNow.load(); }
 int MasterpieceProcessor::workgroupWorkers() { return workgroupWorkersNow.load(); }
 int MasterpieceProcessor::boundWorkers() { return boundWorkersNow.load(); }
+int MasterpieceProcessor::fullSpeedWorkers() { return fullSpeedWorkersNow.load(); }
 
 void MasterpieceProcessor::realtimeHere() {
   // The thread's own: the workgroup token is left on the thread that joined,
@@ -535,6 +538,7 @@ void MasterpieceProcessor::realtimeHere() {
     bool inGroup = false;
     bool realtime = false;
     bool bound = false;
+    bool fullSpeed = false;
     void unbind() {
       if (bound) {
         realtime::unbind();
@@ -558,9 +562,17 @@ void MasterpieceProcessor::realtimeHere() {
     ~State() {
       normal();
       unbind();
+      if (fullSpeed) fullSpeedWorkersNow.fetch_sub(1);
     }
   };
   thread_local State here;
+
+  // Never slowed down to save power, real-time or not: the block waits for
+  // every render thread.
+  if (!here.fullSpeed && realtime::keepFullSpeed()) {
+    here.fullSpeed = true;
+    fullSpeedWorkersNow.fetch_add(1);
+  }
 
   // Bound or placed by the system (#1483), whatever the priority. The audio
   // thread is never bound, and the first processor in the order is left to
@@ -2148,6 +2160,12 @@ void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots
     else
       voices_.renderBuses(halfBusOuts_.data(), slots, numCh, frames, mixBusFilter);
   }
+  // Every pair's voices at once: each pair raises its own in finishPair(),
+  // which every pair reaches unless a capture leaves some out.
+  if (pairs > 0 && mixBusCapture_ == nullptr) {
+    raiseFrames_ = frames;
+    return;
+  }
   for (int s = 0; s < slots; ++s) {
     const int pair = basePair + s / perPair, slot = s % perPair;
     for (int c = 0; c < numCh; ++c)
@@ -2176,6 +2194,7 @@ void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int n
 
 bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   prePairs_ = 0;
+  raiseFrames_ = -1;
   const int perPair = unenclosedBus_ + 1 + rankEq_.groupBuses();
   if (pairs <= 1 || pairs > pairsPrepared_ || numFrames > pairPlanes_.getNumSamples() ||
       2 * pairs * perPair > pairPlanes_.getNumChannels())
@@ -2201,7 +2220,14 @@ void MasterpieceProcessor::finishPair(juce::AudioBuffer<float>& dest, int pair) 
   const int numFrames = dest.getNumSamples();
   const int numBuses = unenclosedBus_ + 1;
   const int groups = prePerPair_ - numBuses;
-  float* const* const* outs = pairBusOuts_.data() + static_cast<size_t>(pair) * static_cast<size_t>(prePerPair_);
+  const size_t first = static_cast<size_t>(pair) * static_cast<size_t>(prePerPair_);
+  float* const* const* outs = pairBusOuts_.data() + first;
+  if (raiseFrames_ >= 0)
+    for (int s = 0; s < prePerPair_; ++s)
+      for (int c = 0; c < 2; ++c)
+        halfBand_.addInto((pair * voiceSlotsPerPair_ + s) * halfChannels_ + c,
+                          halfBusOuts_[first + static_cast<size_t>(s)][c], raiseFrames_, outs[s][c], numFrames,
+                          nativePending_);
 #if MP_ENABLE_DSP
   const bool enclosuresActive = !graph_.engineSwitch.simpleWavOnly && graph_.engineSwitch.enableEnclosure;
   const size_t enclosureSlot = static_cast<size_t>(std::clamp(pair, 0, kEnclosureFilterSlots - 1));
@@ -2424,7 +2450,13 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   // buffer, added to the output here, in order.
   const auto finishAtOnce = [&](bool rooms) {
     PairJob job{this, nullptr, numFrames, rooms, true};
-    voices_.runTasks(buses, &finishPairTask, &job);
+    // With a few voices and no room the pairs take a few microseconds here.
+    // Waking a thread for each, and waiting for it, made blocks late on a
+    // busy computer with nothing playing. A room or a room correction is a
+    // convolution for every pair, which the threads share at any time.
+    bool convolves = anyBusReverb;
+    for (const auto& c : busCorrection_) convolves = convolves || (rooms && c != nullptr);
+    voices_.runTasks(buses, &finishPairTask, &job, convolves ? VoiceEngine::kEveryWorker : voices_.voiceHelpers());
   };
   bool pairsAtOnce = prerendered && mixBusCapture_ == nullptr &&
                      static_cast<int>(pairOut_.size()) >= buses && pairOut_.front().getNumSamples() >= numFrames;
@@ -2451,13 +2483,37 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     if (pairScratch_.getNumSamples() < numFrames) pairScratch_.setSize(2, numFrames, false, false, true);
     const bool ordered = static_cast<int>(renderOrder_.size()) == buses &&
                          static_cast<int>(sendsInto_.size()) == buses && static_cast<int>(sendTap_.size()) == buses;
+    // Outputs that play into others go one after the other from their sends
+    // on. What comes before, each output's boxes and own EQ groups, needs no
+    // other output, so the threads share it here.
+    const bool finished = prerendered && mixBusCapture_ == nullptr && voices_.enoughVoicesToShare() &&
+                          static_cast<int>(pairOut_.size()) >= buses &&
+                          pairOut_.front().getNumSamples() >= numFrames;
+    if (finished) {
+      PairJob job{this, nullptr, numFrames, false, false};
+      voices_.runTasks(
+          buses,
+          [](void* ctx, int k) {
+            juce::ScopedNoDenormals noDenormals;
+            const auto& j = *static_cast<const PairJob*>(ctx);
+            juce::AudioBuffer<float> view(j.self->pairOut_[static_cast<size_t>(k)].getArrayOfWritePointers(), 2,
+                                          j.numFrames);
+            view.clear();
+            j.self->finishPair(view, k);
+          },
+          &job, voices_.voiceHelpers());
+    }
     for (int k = 0; k < buses; ++k) {
       const int i = ordered ? renderOrder_[static_cast<size_t>(k)] : k;
       const bool captured = mixBusCapture_ != nullptr && i < static_cast<int>(mixBusCapture_->size());
       juce::AudioBuffer<float> pair(pairScratch_.getArrayOfWritePointers(), 2, numFrames);
       juce::AudioBuffer<float>& dest = captured ? (*mixBusCapture_)[static_cast<size_t>(i)] : pair;
-      dest.clear(0, numFrames);
-      renderOneMixBus(dest, buses <= 1 ? -1 : i);
+      if (finished) {
+        for (int ch = 0; ch < 2; ++ch) dest.copyFrom(ch, 0, pairOut_[static_cast<size_t>(i)], ch, 0, numFrames);
+      } else {
+        dest.clear(0, numFrames);
+        renderOneMixBus(dest, buses <= 1 ? -1 : i);
+      }
       // What other outputs play into this one, before its room, through its
       // own fader, mute and solo: its own pipes already passed them, and an
       // output made only of what the others send has nothing else (#1188).

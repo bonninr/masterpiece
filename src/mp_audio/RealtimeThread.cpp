@@ -36,6 +36,10 @@
 
 namespace mp::realtime {
 
+#if !defined(_WIN32)
+bool keepFullSpeed() { return false; }
+#endif
+
 std::vector<int> bindingOrder(const std::vector<Processor>& processors) {
   // Each processor's place on its core: 0 for the first of the core, 1 for
   // its second thread.
@@ -66,15 +70,15 @@ static thread_local HANDLE mmcss = nullptr;
 // Hybrid processors (Intel since the 12th generation) put a thread the
 // system judges unimportant on the efficiency cores, at a lower clock.
 // Asked for, never: a render thread that runs slow makes the block late.
-static void throttleForPower(bool allowed) {
+bool keepFullSpeed() {
 #ifdef THREAD_POWER_THROTTLING_CURRENT_VERSION
   THREAD_POWER_THROTTLING_STATE state{};
   state.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
-  state.ControlMask = allowed ? 0 : THREAD_POWER_THROTTLING_EXECUTION_SPEED;
+  state.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
   state.StateMask = 0;
-  SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state));
+  return SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &state, sizeof(state)) != 0;
 #else
-  (void)allowed;
+  return false;
 #endif
 }
 
@@ -87,14 +91,13 @@ bool makeRealtime(double) {
     DWORD task = 0;
     mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
   }
-  throttleForPower(false);
+  keepFullSpeed();
   return mmcss != nullptr;
 }
 
 void makeNormal() {
   if (mmcss != nullptr) AvRevertMmThreadCharacteristics(mmcss);
   mmcss = nullptr;
-  throttleForPower(true);
 }
 
 // JUCE puts its WASAPI thread in MMCSS itself, and an ASIO driver runs its

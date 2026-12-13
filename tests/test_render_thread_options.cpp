@@ -10,6 +10,7 @@
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/RealtimeThread.h"
 
+#include <chrono>
 #include <string>
 #include <thread>
 #include <vector>
@@ -128,6 +129,46 @@ public:
                "every processor but one, as the file says: " + std::to_string(older.renderThreadCount()));
       MP_CHECK(older.realtimeThreads() == P::realtimeThreadsSupported(), "real-time as the file says");
       older.releaseResources();
+    }
+    {
+      // Real-time off and unbound: Windows is still asked never to slow a
+      // render thread down.
+      file.replaceWithText("realtimethreads 0\nbindthreads 0\nrenderthreads 4\n");
+      const int before = P::fullSpeedWorkers();
+      P plain;
+      plain.loadGlobalDefaults();
+      plain.prepareToPlay(48000.0, 256);
+      MP_CHECK(!plain.realtimeThreads() && !plain.bindThreads(), "neither choice is on");
+      plain.setPairCount(8);
+      // A room on one output, so every block has work for the helpers.
+      const auto ir = juce::File::createTempFile(".wav");
+      {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> writer(
+            wav.createWriterFor(new juce::FileOutputStream(ir), 48000.0, 2, 24, {}, 0));
+        MP_CHECK(writer != nullptr, "the room's file opens");
+        juce::AudioBuffer<float> room(2, 4800);
+        room.clear();
+        for (int ch = 0; ch < 2; ++ch) room.setSample(ch, 0, 0.5f);
+        writer->writeFromAudioSampleBuffer(room, 0, room.getNumSamples());
+      }
+      plain.setBusReverb(1, ir.getFullPathName().toStdString(), 0.5f, true);
+      juce::AudioBuffer<float> out(juce::jmax(2, plain.getTotalNumOutputChannels()), 256);
+      juce::MidiBuffer midi;
+#if defined(_WIN32)
+      const int wanted = 3;
+#else
+      const int wanted = 0;
+#endif
+      for (int i = 0; i < 400 && P::fullSpeedWorkers() - before < wanted; ++i) {
+        out.clear();
+        plain.processBlock(out, midi);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      MP_CHECK(P::fullSpeedWorkers() - before == wanted,
+               "every helper keeps its full speed: " + std::to_string(P::fullSpeedWorkers() - before));
+      plain.releaseResources();
+      ir.deleteFile();
     }
     if (hadFile)
       file.replaceWithText(saved);
