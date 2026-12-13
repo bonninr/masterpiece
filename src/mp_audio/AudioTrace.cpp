@@ -58,28 +58,38 @@ void AudioTrace::note(const juce::String& what) {
   notes_.add(at + "," + what);
 }
 
-juce::StringArray AudioTrace::header() const {
-  juce::StringArray out;
-  out.add("started," + startTime_.toISO8601(true));
+std::vector<int> AudioTrace::speedClasses() {
+  std::vector<int> out;
 #if JUCE_WINDOWS
-  // The higher the class, the faster the processor; one class on a computer
-  // whose processors are all alike.
   ULONG bytes = 0;
   GetSystemCpuSetInformation(nullptr, 0, &bytes, GetCurrentProcess(), 0);
   std::vector<char> sets(bytes);
   if (bytes > 0 && GetSystemCpuSetInformation(reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(sets.data()), bytes,
                                               &bytes, GetCurrentProcess(), 0)) {
-    juce::String line("speed class of each processor");
     for (ULONG at = 0; at + sizeof(SYSTEM_CPU_SET_INFORMATION) <= bytes;) {
       const auto* s = reinterpret_cast<const SYSTEM_CPU_SET_INFORMATION*>(sets.data() + at);
       if (s->Size == 0) break;
-      if (s->Type == CpuSetInformation)
-        line << "," << int(s->CpuSet.LogicalProcessorIndex) << ":" << int(s->CpuSet.EfficiencyClass);
+      if (s->Type == CpuSetInformation) {
+        const size_t n = s->CpuSet.LogicalProcessorIndex;
+        if (out.size() <= n) out.resize(n + 1, 0);
+        out[n] = int(s->CpuSet.EfficiencyClass);
+      }
       at += s->Size;
     }
-    out.add(line);
   }
 #endif
+  return out;
+}
+
+juce::StringArray AudioTrace::header() const {
+  juce::StringArray out;
+  out.add("started," + startTime_.toISO8601(true));
+  // The higher the class, the faster the processor; one class on a computer
+  // whose processors are all alike.
+  juce::String line("speed class of each processor");
+  const auto classes = speedClasses();
+  for (size_t n = 0; n < classes.size(); ++n) line << "," << int(n) << ":" << classes[n];
+  out.add(line);
   const juce::ScopedLock lock(notesLock_);
   out.addArray(notes_);
   return out;

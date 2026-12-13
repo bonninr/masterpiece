@@ -1367,6 +1367,14 @@ public:
     int64_t workerCpuNs = 0;   // that job's processor time
     int64_t stolenNs = 0;      // sum over jobs of clock minus processor time
     int jobs = 0;
+    // Each render thread in this block: the processor it ended its work on
+    // (-1: it had none), its clock time and the voices it rendered. The
+    // first is the audio thread, whose time and processor are not here.
+    static constexpr int kThreads = 24;
+    struct Thread {
+      int processor = -1, voices = 0;
+      int64_t ns = 0;
+    } threads[kThreads];
   };
   void setTracing(bool on) {
     // The thread clock measures itself for 20 ms at its first use: here,
@@ -1769,6 +1777,11 @@ private:
   std::atomic<int64_t> traceHandoutNs_{0}, traceWaitNs_{0}, traceStartLagNs_{0}, traceWallNs_{0},
       traceCpuNs_{0}, traceStolenNs_{0};
   std::atomic<int> traceJobs_{0};
+  struct ThreadTrace {
+    std::atomic<int> processor{-1}, voices{0};
+    std::atomic<int64_t> ns{0};
+  };
+  std::array<ThreadTrace, BlockTrace::kThreads> traceThreads_{};
   static thread_local int64_t tlTraceT0, tlTraceC0;
   std::vector<std::unique_ptr<Worker>> workers_;
   // Held where the list of workers changes, and by setWorkerHook() to wake

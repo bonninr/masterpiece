@@ -223,11 +223,51 @@ bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
   const size_t calls = trace_.callCount();
   const size_t first = calls > AudioTrace::kCalls ? calls - AudioTrace::kCalls + 2000 : 0;
   const size_t whole = std::max(first, calls > 150000 ? calls - 150000 : size_t{0});
+  // Where the system ran the render threads, over every call kept: whether the
+  // slow processors take part, and what a voice costs on each.
+  const size_t done = blockLogCount_.load();
+  const auto eachCall = [&](auto&& use) {
+    for (size_t i = first; i < calls; ++i) {
+      const auto& c = trace_.call(i);
+      if (c.logged && c.block < done && done - c.block < blockLog_.size()) use(c, blockLog_[c.block % blockLog_.size()]);
+    }
+  };
+  struct Use {
+    juce::int64 shares = 0, voices = 0, lateShares = 0;
+    double us = 0.0;
+  };
+  std::vector<Use> uses(256);
+  const double rateHere = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+  eachCall([&](const AudioTrace::Call& c, const BlockRecord& r) {
+    const bool late = juce::Time::highResolutionTicksToSeconds(c.end - c.begin) * rateHere >= c.frames;
+    for (int k = 1; k < VoiceEngine::BlockTrace::kThreads; ++k) {
+      const auto& t = r.threads[k];
+      if (t.processor < 0 || t.processor >= static_cast<int>(uses.size())) continue;
+      auto& u = uses[static_cast<size_t>(t.processor)];
+      ++u.shares;
+      u.lateShares += late ? 1 : 0;
+      u.voices += t.voices;
+      u.us += t.us;
+    }
+  });
+  const auto classes = AudioTrace::speedClasses();
   line({});
+  line("RENDER THREADS BY PROCESSOR");
+  line("processor,speed_class,shares,shares_in_late_calls,voices,us,us_per_share");
+  for (size_t n = 0; n < uses.size(); ++n) {
+    const auto& u = uses[n];
+    if (u.shares == 0) continue;
+    line(juce::String(static_cast<int>(n)) + "," + (n < classes.size() ? juce::String(classes[n]) : juce::String("-")) +
+         "," + juce::String(u.shares) + "," + juce::String(u.lateShares) + "," + juce::String(u.voices) + "," +
+         juce::String(u.us, 0) + "," + juce::String(u.us / static_cast<double>(u.shares), 1));
+  }
+
+  line({});
+  line("render_threads: processor/us/voices for each thread that worked; audio_voices: those of the audio thread");
   line("CALLS, " + juce::String(static_cast<juce::int64>(calls)) + " IN ALL");
   line("call,at_ms,budget_us,gap_us,took_us,lock_us,core,priority,dropouts,voices,total_us,pre_us,midi_us,"
        "controls_us,wind_us,render_us,dsp_us,audio_cpu_us,wait_us,lag_us,worker_wall_us,worker_cpu_us,"
-       "worker_stolen_us,jobs,faults,note_ons,note_offs,stolen");
+       "worker_stolen_us,jobs,faults,note_ons,note_offs,stolen,audio_voices,render_threads");
   const double rate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
   const size_t logged = blockLogCount_.load();
   juce::int64 before = 0;
@@ -248,7 +288,12 @@ bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
       for (float v : {r.totalUs, r.preUs, r.midiUs, r.controlsUs, r.windUs, r.renderUs, r.dspUs, r.audioCpuUs, r.waitUs,
                       r.lagUs, r.workerWallUs, r.workerCpuUs, r.stolenUs})
         s << "," << juce::String(v, 0);
-      for (int v : {r.jobs, r.faults, r.noteOns, r.noteOffs, r.stolen}) s << "," << v;
+      for (int v : {r.jobs, r.faults, r.noteOns, r.noteOffs, r.stolen, static_cast<int>(r.threads[0].voices)})
+        s << "," << v;
+      s << ",";
+      for (int k = 1; k < VoiceEngine::BlockTrace::kThreads; ++k)
+        if (const auto& t = r.threads[k]; t.processor >= 0)
+          s << (k > 1 ? " " : "") << int(t.processor) << "/" << juce::String(t.us, 0) << "/" << int(t.voices);
     }
     line(s);
   }
@@ -11818,6 +11863,9 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     r.workerCpuUs = bt.workerCpuNs * 1.0e-3f;
     r.stolenUs = bt.stolenNs * 1.0e-3f;
     r.jobs = bt.jobs;
+    for (int k = 0; k < VoiceEngine::BlockTrace::kThreads; ++k)
+      r.threads[k] = {static_cast<int16_t>(bt.threads[k].processor),
+                      static_cast<uint16_t>(juce::jlimit(0, 65535, bt.threads[k].voices)), bt.threads[k].ns * 1.0e-3f};
     r.audioCpuUs = (VoiceEngine::threadCpuNs() - cpu0) * 1.0e-3f;
     r.faults = static_cast<int>(processPageFaults() - faults0);
   }

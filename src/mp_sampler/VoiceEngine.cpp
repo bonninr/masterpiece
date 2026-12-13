@@ -3411,6 +3411,8 @@ void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* o
       simdFramesHere = 0;
     }
   } flush{simdFrames_};
+  if (tracing_.load(std::memory_order_relaxed) && thread >= 0 && thread < BlockTrace::kThreads)
+    traceThreads_[static_cast<size_t>(thread)].voices.fetch_add(static_cast<int>(count), std::memory_order_relaxed);
   const auto ahead = static_cast<size_t>(tuning_.prefetch);
   if (ahead == 0) {
     for (size_t i = 0; i < count; ++i)
@@ -3860,6 +3862,13 @@ void VoiceEngine::finishJob() {
     if (wall >= was) traceCpuNs_.store(cpu, std::memory_order_relaxed);
     traceStolenNs_.fetch_add(std::max<int64_t>(0, wall - cpu), std::memory_order_relaxed);
     traceJobs_.fetch_add(1, std::memory_order_relaxed);
+    if (renderThreadHere > 0 && renderThreadHere < BlockTrace::kThreads) {
+      auto& here = traceThreads_[static_cast<size_t>(renderThreadHere)];
+      here.ns.fetch_add(wall, std::memory_order_relaxed);
+#if defined(_WIN32)
+      here.processor.store(static_cast<int>(GetCurrentProcessorNumber()), std::memory_order_relaxed);
+#endif
+    }
   }
   if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
   if (tuning_.atomicWait) {
@@ -3977,6 +3986,11 @@ VoiceEngine::BlockTrace VoiceEngine::takeBlockTrace() {
   t.workerCpuNs = traceCpuNs_.exchange(0, std::memory_order_relaxed);
   t.stolenNs = traceStolenNs_.exchange(0, std::memory_order_relaxed);
   t.jobs = traceJobs_.exchange(0, std::memory_order_relaxed);
+  for (size_t i = 0; i < traceThreads_.size(); ++i) {
+    t.threads[i].processor = traceThreads_[i].processor.exchange(-1, std::memory_order_relaxed);
+    t.threads[i].voices = traceThreads_[i].voices.exchange(0, std::memory_order_relaxed);
+    t.threads[i].ns = traceThreads_[i].ns.exchange(0, std::memory_order_relaxed);
+  }
   return t;
 }
 
