@@ -1294,7 +1294,7 @@ private:
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
-     #if JUCE_MAC
+     #if JUCE_MAC || JUCE_LINUX
       fullScreenSync_.startTimer(250);
      #endif
     }
@@ -1455,6 +1455,24 @@ private:
         window.fullScreenSeen_ = now;
       }
       DocWindow& window;
+    } fullScreenSync_{*this};
+   #elif JUCE_LINUX
+    // The desktop ended full screen by itself: the console follows (#1674).
+    struct FullScreenSync final : juce::Timer {
+      explicit FullScreenSync(DocWindow& w) : window(w) {}
+      void timerCallback() override {
+        auto* ed = window.editor_;
+        if (ed == nullptr || window.isMinimised()) return;
+        bool covers = true;
+        if (ed->fullScreen()) {
+          const auto bounds = window.getScreenBounds();
+          if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(bounds))
+            covers = mp::ui::coversDisplay(bounds, d->logicalBounds.getSmallestIntegerContainer());
+        }
+        if (cover.ended(ed->fullScreen(), covers)) ed->setFullScreen(false);
+      }
+      DocWindow& window;
+      mp::ui::FullScreenCover cover;
     } fullScreenSync_{*this};
    #endif
   };
