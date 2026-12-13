@@ -333,20 +333,26 @@ chooses **Levels from 1** or **Levels from 0**; the
 - A level holds a number of generals, set with **-** and **+** beside the box
   (**10 a level** by default, 1 to 10).
 - **<** and **>** step through the generals (**The general before**, **The next
-  general**); the level buttons move a level (**The level before**, **The next
-  level**); the numbered buttons pick a general of the level.
+  general**); the numbered buttons pick a general of the level.
+- The level buttons (**The level before**, **The next level**) choose a level.
+  The stops stay as they are until a general is pressed, and the display shows a
+  dash for the general. **>** then recalls the first general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
-  in pale green and the general in pale orange. A divisional pressed last shows its
-  number in pale blue.
-- Console displays read **L2 G3**, and **L2 D3** for a divisional.
+  in pale green and the general in pale orange. A divisional leaves them as they
+  are; the Combinations window shows its number.
+- Console displays read **L2 G3**, and **L2 -** for a level just chosen.
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
 - The divisionals follow the level too: each level has its own bank of
   divisionals, up to 40 levels. Level 1 is the set's own bank. In levels mode
   (and in the **Simple** display mode) the divisionals recall from the level
   the stepper is on; with the **Sequencer** they always use level 1.
-- Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
-  `settings.mpglobal`.
+- **Own level** on the Divisionals row gives the divisionals a level of their
+  own. Their **-** and **+** beside it move it, and the generals' level
+  buttons leave it alone. Right-click **-** or **+** to map a console button
+  to it. Each organ load starts at level 1.
+- Kept for every organ: `stepperlevels`, `levelsize`, `levelsfromzero` and
+  `divisionallevels` in `settings.mpglobal`.
 
 ### Combination sets
 
