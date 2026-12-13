@@ -38,6 +38,7 @@ add_library(mp_audio STATIC
   SettingsArchive.h SettingsArchive.cpp
   PerformanceCheck.h PerformanceCheck.cpp
   SystemConditions.h SystemConditions.cpp
+  AudioTrace.h AudioTrace.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Ui.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/AccessibleToggle.h

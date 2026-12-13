@@ -7455,6 +7455,9 @@ void LogPanel::exportDiagnostics() {
                           files.add(log, log.getSiblingFile("masterpiece.previous.log"));
                           for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
                             files.add(f);
+                          const auto trace = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                                 .getChildFile("audio-trace.csv");
+                          if (proc_.writeAudioTrace(trace)) files.add(trace);
                           const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
                           if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
                             zip.revealToUser();

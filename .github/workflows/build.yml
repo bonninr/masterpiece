@@ -67,7 +67,7 @@ on:
 # and built again with the profile. A push to dev waits a while first (see
 # targets), so of several merges made together only the last is built.
 env:
-  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+  PGO: ${{ inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev') || github.ref == 'refs/heads/preview/audio-debug' }}
 
 # Pushing twice in a minute should not pay for two builds of the older commit.
 # A label run has a group of its own, so labelling a pull request does not
@@ -143,6 +143,8 @@ jobs:
             {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"}
           ]'
           keep='if env.PR == "true" then map(select(.pr != false)) else . end | map(del(.pr))'
+          # A test build for one player's Windows computer.
+          if [ "$GITHUB_REF" = refs/heads/preview/audio-debug ]; then keep='map(select(.os == "windows-latest")) | map(del(.pr))'; fi
           echo "build=$(jq -c "$keep" <<<"$build")" >> "$GITHUB_OUTPUT"
           echo "plugins=$(jq -c "$keep" <<<"$plugins")" >> "$GITHUB_OUTPUT"
           jq -r "$keep | .[].artifact" <<<"$build"
@@ -684,7 +686,7 @@ jobs:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.
     # Pull requests leave the plugins to dev and main: fewer runners a push.
-    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request' && github.ref != 'refs/heads/preview/audio-debug'
     strategy:
       fail-fast: false
       matrix:
@@ -862,7 +864,7 @@ jobs:
   # tagged release skips it. Pull requests skip it too while the Apple runners
   # are the queue's bottleneck; every merge into dev still builds it.
   ios:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' && github.event.action != 'labeled' }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'pull_request' && github.event.action != 'labeled' && github.ref != 'refs/heads/preview/audio-debug' }}
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -962,7 +964,7 @@ jobs:
   # a developer account. Built on release tags too, and published with them.
   # Skipped on pull requests while the Apple runners are the bottleneck.
   ios-device:
-    if: github.event_name != 'pull_request' && github.event.action != 'labeled'
+    if: github.event_name != 'pull_request' && github.event.action != 'labeled' && github.ref != 'refs/heads/preview/audio-debug'
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -1029,7 +1031,7 @@ jobs:
   # runner itself (see android/README.md), which is what takes the time.
   android:
     # Pull requests leave Android to dev and main: fewer runners a push.
-    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request' && github.ref != 'refs/heads/preview/audio-debug'
     runs-on: ubuntu-22.04
     env:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
