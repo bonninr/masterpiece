@@ -1746,8 +1746,8 @@ private:
     size_t begin = 0, end = 0;  // its share of jobList_
     // Its share of each bus's list, for renderBuses().
     std::vector<size_t> busBegin, busEnd;
-    // Moved on by the audio thread to hand this worker a share, and only
-    // this worker: a render that needs two threads wakes one.
+    // The number of the last job the audio thread called this worker for, and
+    // only this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
     // Whether it rendered a share into its planes this job; the audio thread
@@ -1789,11 +1789,28 @@ private:
 
   // Job handshake. A worker looks at its ticket for a few microseconds before
   // it sleeps on its condition variable, and the audio thread looks at the
-  // count of shares outstanding the same way: the renders of one block follow
+  // threads holding the job the same way: the renders of one block follow
   // each other more closely than a thread can be put to sleep and woken.
   std::mutex jobMutex_;
   std::condition_variable doneCv_;
-  std::atomic<int> jobsOutstanding_{0};
+  // The job in hand, in one word: its number, whether each worker called has a
+  // share of its own, and how many threads hold it, the audio thread among
+  // them. Work taken a piece at a time needs no set number of threads: a
+  // worker enters the job it was called for only while it is open, and the
+  // audio thread, once no piece is left, closes it and waits for the workers
+  // inside alone. One the system wakes late finds the job closed and sleeps
+  // again, and the block ends without it. With shares of its own every worker
+  // called is counted from the start.
+  static constexpr int kJobNumberShift = 11;
+  static constexpr uint32_t kJobShares = 1u << 10;
+  static constexpr uint32_t kJobHolders = kJobShares - 1;
+  std::atomic<uint32_t> job_{0};
+  uint32_t jobNumber_ = 0;  // audio thread only
+  // Under jobMutex_, the job's fields set: opens it to the first `helpers`
+  // workers.
+  void openJob(size_t helpers, bool shares);
+  // On a worker: whether it takes part in that job.
+  bool enterJob(uint32_t number);
   std::atomic<bool> shuttingDown_{false};
   int jobChannels_ = 0;
   int jobFrames_ = 0;
@@ -1837,7 +1854,7 @@ private:
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
-  // The audio thread's wait for its workers, shared by both kinds of job.
+  // The audio thread lets go of the job and waits for the workers inside.
   void waitForWorkers();
   // A worker's end of a job, and the audio thread's wake of its helpers, by
   // the lock and condition variables or by the atomics themselves.
