@@ -267,7 +267,8 @@ bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
   line("CALLS, " + juce::String(static_cast<juce::int64>(calls)) + " IN ALL");
   line("call,at_ms,budget_us,gap_us,took_us,lock_us,core,priority,dropouts,voices,total_us,pre_us,midi_us,"
        "controls_us,wind_us,render_us,dsp_us,audio_cpu_us,wait_us,lag_us,worker_wall_us,worker_cpu_us,"
-       "worker_stolen_us,jobs,faults,note_ons,note_offs,stolen,audio_voices,render_threads");
+       "worker_stolen_us,jobs,faults,note_ons,note_offs,stolen,audio_voices,core_end,voices_us,slowest_output,"
+       "slowest_output_us,quiet_outputs,voice_limit,realtime_threads,render_threads");
   const double rate = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
   const size_t logged = blockLogCount_.load();
   juce::int64 before = 0;
@@ -290,7 +291,9 @@ bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
         s << "," << juce::String(v, 0);
       for (int v : {r.jobs, r.faults, r.noteOns, r.noteOffs, r.stolen, static_cast<int>(r.threads[0].voices)})
         s << "," << v;
-      s << ",";
+      s << "," << c.coreEnd << "," << juce::String(r.voicesUs, 0) << "," << r.slowestOutput << ","
+        << juce::String(r.slowestOutputUs, 0) << "," << r.quietOutputs << "," << r.voiceCap << "," << r.realtimeThreads
+        << ",";
       for (int k = 1; k < VoiceEngine::BlockTrace::kThreads; ++k)
         if (const auto& t = r.threads[k]; t.processor >= 0)
           s << (k > 1 ? " " : "") << int(t.processor) << "/" << juce::String(t.us, 0) << "/" << int(t.voices);
@@ -2320,6 +2323,16 @@ void MasterpieceProcessor::finishPairTask(void* job, int k) {
   const auto& j = *static_cast<const PairJob*>(job);
   MasterpieceProcessor& p = *j.self;
   const int i = j.order != nullptr ? j.order[k] : k;
+  struct Timed {
+    float* us;
+    juce::int64 t0;
+    ~Timed() {
+      if (us != nullptr)
+        *us = static_cast<float>(
+            juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - t0) * 1.0e6);
+    }
+  } timed{p.blockLog_.empty() || i >= LiveLevels::kMaxPairs ? nullptr : &p.outputUs_[static_cast<size_t>(i)],
+          p.blockLog_.empty() ? 0 : juce::Time::getHighResolutionTicks()};
   juce::AudioBuffer<float>& dest = p.pairOut_[static_cast<size_t>(i)];
   juce::AudioBuffer<float> view(dest.getArrayOfWritePointers(), 2, j.numFrames);
   view.clear();
@@ -2526,7 +2539,12 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
       led = false;
     }
   } pairsDone{prePairs_, boxesLed_};
+  const juce::int64 v0 = blockLog_.empty() ? 0 : juce::Time::getHighResolutionTicks();
   const bool prerendered = outCh >= 2 && buses > 1 && prerenderPairs(buses, numFrames);
+  if (!blockLog_.empty()) {
+    blockVoicesUs_ = juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks() - v0) * 1.0e6;
+    outputUs_.fill(0.0f);
+  }
   // And then the pairs themselves at once, each on a thread of its own, when
   // none plays into another and nothing captures them: each into its own
   // buffer, added to the output here, in order.
@@ -11868,6 +11886,13 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
                       static_cast<uint16_t>(juce::jlimit(0, 65535, bt.threads[k].voices)), bt.threads[k].ns * 1.0e-3f};
     r.audioCpuUs = (VoiceEngine::threadCpuNs() - cpu0) * 1.0e-3f;
     r.faults = static_cast<int>(processPageFaults() - faults0);
+    r.voicesUs = static_cast<float>(blockVoicesUs_);
+    const auto slowest = std::max_element(outputUs_.begin(), outputUs_.end());
+    r.slowestOutputUs = *slowest;
+    r.slowestOutput = *slowest > 0.0f ? static_cast<int>(slowest - outputUs_.begin()) + 1 : 0;
+    r.quietOutputs = quietOutputs();
+    r.voiceCap = autoVoiceCap();
+    r.realtimeThreads = realtimeWorkers();
   }
 
   // The organ's own output trim, before the player's fader: it is part of how

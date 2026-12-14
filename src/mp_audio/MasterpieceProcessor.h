@@ -4295,6 +4295,12 @@ private:
     // processor time, and page faults in the block.
     float waitUs, lagUs, workerWallUs, workerCpuUs, stolenUs, audioCpuUs;
     int jobs, faults;
+    // The voices of every output, then the outputs' own work: the sum is
+    // renderUs. The output that took longest, the outputs left out as
+    // silent, the automatic voice limit (0: none) and the render threads
+    // with real-time priority.
+    float voicesUs, slowestOutputUs;
+    int slowestOutput, quietOutputs, voiceCap, realtimeThreads;
     // VoiceEngine::BlockTrace::threads, the audio thread first.
     struct Thread {
       int16_t processor;
@@ -4306,7 +4312,8 @@ private:
   std::atomic<size_t> blockLogCount_{0};
   AudioTrace trace_;
   std::string blockLogPath_;
-  double blockWindUs_ = 0.0;
+  double blockWindUs_ = 0.0, blockVoicesUs_ = 0.0;
+  std::array<float, LiveLevels::kMaxPairs> outputUs_{};  // this block, by output
   void writeBlockLog();
   // The streamed releases' rings: sized at each load from timed reads of the
   // organ's files, or at the length the player chose (0: Automatic).

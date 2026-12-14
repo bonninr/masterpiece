@@ -19,7 +19,7 @@ public:
   struct Call {
     juce::int64 begin = 0, entered = 0, end = 0;  // ticks; entered: processBlock's first line
     uint64_t block = 0;                           // the block log's number, with `logged`
-    int frames = 0, core = -1, priority = 0, driverDropouts = 0, voices = 0;
+    int frames = 0, core = -1, coreEnd = -1, priority = 0, driverDropouts = 0, voices = 0;
     bool logged = false;
   };
   // Another thread that kept the audio thread out, or could have.

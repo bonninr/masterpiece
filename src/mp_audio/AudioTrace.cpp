@@ -36,6 +36,9 @@ void AudioTrace::ended(int voices) {
   if (!on_ || !inCall_) return;
   inCall_ = false;
   now_.voices = voices;
+#if JUCE_WINDOWS
+  now_.coreEnd = static_cast<int>(GetCurrentProcessorNumber());
+#endif
   now_.end = juce::Time::getHighResolutionTicks();
   const size_t n = calls_.load(std::memory_order_relaxed);
   call_[n % kCalls] = now_;
