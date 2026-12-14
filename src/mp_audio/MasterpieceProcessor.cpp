@@ -403,6 +403,18 @@ static juce::String realtimeState(bool on) {
                        : "on (" + how + ")";
 }
 
+juce::String MasterpieceProcessor::audioThreadState() const {
+  switch (static_cast<realtime::AudioThread>(audioThread_.load(std::memory_order_relaxed))) {
+    case realtime::AudioThread::Ordinary: return "ordinary";
+    case realtime::AudioThread::FullSpeed: return "ordinary at full speed";
+    case realtime::AudioThread::Raised: return "real-time";
+    case realtime::AudioThread::Already: return "real-time from the driver";
+    case realtime::AudioThread::Refused: return "refused real-time";
+    case realtime::AudioThread::Unknown: break;
+  }
+  return "not known";
+}
+
 juce::String MasterpieceProcessor::realtimeMethod() { return realtime::method(); }
 juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realtime::refusal()); }
 
@@ -11425,10 +11437,17 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   readPluginBuses();
 
   // Real-time render threads turned on or off, or a new device: the audio
-  // thread follows, once (it does anything only on Linux).
+  // thread follows, once. On Windows a plugin leaves its host's thread alone.
   if (const uint32_t g = realtimeGeneration_.load(std::memory_order_relaxed); g != audioThreadGeneration_) {
     audioThreadGeneration_ = g;
-    realtime::setAudioThread(realtimeThreads_.load(), blockSeconds_.load());
+#if JUCE_WINDOWS
+    const bool ours = wrapperType == wrapperType_Undefined || wrapperType == wrapperType_Standalone;
+#else
+    constexpr bool ours = true;
+#endif
+    if (ours)
+      audioThread_.store(static_cast<int>(realtime::setAudioThread(realtimeThreads_.load(), blockSeconds_.load())),
+                         std::memory_order_relaxed);
   }
 
   // Counted in before looking at the flag, counted out on every way out.

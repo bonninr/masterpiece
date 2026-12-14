@@ -19,6 +19,24 @@
 #include <pthread.h>
 #include <sched.h>
 #endif
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <avrt.h>
+
+namespace mp::test {
+static int threadPriority() { return GetThreadPriority(GetCurrentThread()); }
+static bool joinProAudio() {
+  DWORD task = 0;
+  return AvSetMmThreadCharacteristicsW(L"Pro Audio", &task) != nullptr;
+}
+}  // namespace mp::test
+#endif
 
 using mp::test::Category;
 
@@ -78,6 +96,35 @@ public:
     MP_CHECK(countAfter == countBefore, "let go, every processor again: " + std::to_string(countAfter) + " of " +
                                             std::to_string(countBefore));
     MP_CHECK(boundTo >= 0, "a processor the program may use");
+#endif
+
+#if defined(_WIN32)
+    // An audio driver's own thread: real-time as the render threads are, and
+    // given back when the choice is off. One that is real-time stays as it is.
+    {
+      using A = mp::realtime::AudioThread;
+      A raised = A::Unknown, off = A::Unknown, already = A::Unknown;
+      int priorityBefore = 0, priorityRaised = 0, priorityOff = 0;
+      std::thread driver([&] {
+        priorityBefore = mp::test::threadPriority();
+        raised = mp::realtime::setAudioThread(true, 0.01);
+        priorityRaised = mp::test::threadPriority();
+        off = mp::realtime::setAudioThread(false, 0.01);
+        priorityOff = mp::test::threadPriority();
+        // As a driver that asked for itself: registered before the first block.
+        const bool own = mp::test::joinProAudio();
+        already = mp::realtime::setAudioThread(true, 0.01);
+        if (!own) already = A::Already;
+      });
+      driver.join();
+      MP_CHECK(raised == A::Raised, "the driver's thread becomes real-time, got " +
+                                        std::to_string(static_cast<int>(raised)) + ", priority " +
+                                        std::to_string(priorityBefore) + " to " + std::to_string(priorityRaised));
+      MP_CHECK(off == A::FullSpeed, "off, it is ordinary at full speed, got " + std::to_string(static_cast<int>(off)));
+      MP_CHECK(priorityOff == priorityBefore, "and has its own priority again");
+      MP_CHECK(already == A::Already, "a thread real-time already stays as it is, got " +
+                                          std::to_string(static_cast<int>(already)));
+    }
 #endif
 
     using P = mp::MasterpieceProcessor;
