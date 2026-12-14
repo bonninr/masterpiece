@@ -9050,23 +9050,31 @@ bool MasterpieceProcessor::fillCrescendoSteps() {
 }
 
 bool MasterpieceProcessor::stepperFirst() {
-  if (player_.frame() == 1) return false;
+  if (player_.frame() == 1 && player_.frameRecalled()) return false;
   return stepperGoto(1);
 }
 
 bool MasterpieceProcessor::stepperLast() {
   const int last = player_.lastUsedFrame();
-  if (last < 1 || player_.frame() == last) return false;
+  if (last < 1 || (player_.frame() == last && player_.frameRecalled())) return false;
   return stepperGoto(last);
 }
 
 bool MasterpieceProcessor::stepperJump(int frames) {
-  // Every frame is there, set or not (#1245). Ten on is a level on: ten
-  // frames, or the level size when levels are shown (#1246).
-  if (std::abs(frames) == 10) frames = frames > 0 ? levelStep() : -levelStep();
+  // Every frame is there, set or not (#1245). Ten on is a level on when
+  // levels are shown (#1246), and a level only waits for its general.
+  if (std::abs(frames) == 10 && (stepperLevels_ || simpleMode())) return chooseGeneralLevel(frames > 0 ? 1 : -1);
   const int to = std::clamp(player_.frame() + frames, 1, PlayerCombinations::kMaxFrames);
   if (to == player_.frame()) return false;
   return stepperGoto(to);
+}
+
+bool MasterpieceProcessor::chooseGeneralLevel(int by) {
+  const AudioLock audio(*this);
+  const int n = levelStep();
+  const int level = (std::max(player_.frame(), 1) - 1) / n + by;
+  if (level < 0) return false;
+  return player_.chooseLevel(level * n + 1);
 }
 
 bool MasterpieceProcessor::stepperDigit(int digit) {
@@ -14618,18 +14626,16 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
 
 std::pair<std::string, std::string> MasterpieceProcessor::combinationParts() const {
   if (!simpleMode() && !stepperLevels()) return {};
-  // A divisional pressed last shows as a general does: its level and number.
-  if (player_.lastDivisional() > 0)
-    return {"L" + std::to_string(player_.memoryLevel()), "D" + std::to_string(player_.lastDivisional())};
   const int frame = player_.frame();
   if (frame < 1) return {};
   const int perLevel = std::max(1, levelStep());
+  if (!player_.frameRecalled()) return {"L" + std::to_string((frame - 1) / perLevel + 1), "-"};
   return {"L" + std::to_string((frame - 1) / perLevel + 1), "G" + std::to_string((frame - 1) % perLevel + 1)};
 }
 
 std::string MasterpieceProcessor::combinationText() const {
   const int frame = player_.frame();
-  // Short, to read from the bench: "L3 G2", "L3 D4".
+  // Short, to read from the bench: "L3 G2".
   if (const auto [level, general] = combinationParts(); !level.empty()) return level + " " + general;
   if (frame < 1) return "-";
   char b[16];
@@ -14676,10 +14682,9 @@ int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
     // The digit that ends the number of the frame shown (#1172); none before
     // the sequencer has been at a frame.
     case MidiTargetKind::StepperDigit: {
-      const int frame = player_.frame();
-      return frame >= 1 && PlayerCombinations::shownNumber(frame) % 10 == static_cast<int>(id) ? 1 : 0;
+      return player_.frameRecalled() && PlayerCombinations::shownNumber(player_.frame()) % levelStep() == static_cast<int>(id) ? 1 : 0;
     }
-    case MidiTargetKind::StepperFrame: return player_.frame() == static_cast<int>(id) ? 1 : 0;
+    case MidiTargetKind::StepperFrame: return player_.frameRecalled() && player_.frame() == static_cast<int>(id) ? 1 : 0;
     default: return -1;
   }
 }

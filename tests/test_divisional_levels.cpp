@@ -1,7 +1,5 @@
-// Memory levels of the divisionals (#1553): the level the generals' level
-// buttons select also selects the bank of divisionals, so each piston of each
-// division holds one registration per level. Level 1 is the bank every file
-// already holds.
+// The divisionals keep one bank at every level of the generals (#1655): a
+// level button changes neither their registrations nor their lamps.
 #include "MpTest.h"
 
 #include "../src/mp_control/PlayerCombinations.h"
@@ -50,96 +48,61 @@ public:
 
     PC pc;
     make(pc);
-    MP_CHECK(pc.memoryLevel() == 1, "no frame chosen: level 1");
+    MP_CHECK(pc.generalLevel() == 1, "no frame chosen: level 1");
     drawn = {100};
-    MP_CHECK(pc.captureDivisional(1, 2, read), "Pedal divisional 2 captures at level 1");
+    MP_CHECK(pc.captureDivisional(1, 2, read), "Pedal divisional 2 captures");
     drawn = {102};
-    MP_CHECK(pc.captureDivisional(3, 2, read), "Great divisional 2 captures at level 1");
-    MP_CHECK(pc.litDivisional(3) == 2, "and lights");
+    MP_CHECK(pc.captureDivisional(3, 2, read), "Great divisional 2 captures");
+    pc.setDivisionalName(3, 2, "Cornet");
 
-    MP_CHECK(goTo(pc, 9) && pc.memoryLevel() == 2, "frame 9 of levels of eight is level 2");
-    MP_CHECK(pc.litDivisional(3) == 0, "a level change puts the divisional lamps out");
-    MP_CHECK(!pc.divisionalSet(3, 2), "level 2 starts with no divisional 2");
-    drawn = {103};
-    MP_CHECK(pc.captureDivisional(3, 2, read), "Great divisional 2 captures at level 2");
-    MP_CHECK(pc.litDivisional(3) == 2 && pc.lastDivisional() == 2, "and lights at level 2");
+    // Another level of generals leaves the divisionals as they are.
+    MP_CHECK(goTo(pc, 9) && pc.generalLevel() == 2, "frame 9 of levels of eight is level 2");
+    MP_CHECK(pc.divisionalSet(3, 2) && pc.divisionalName(3, 2) == "Cornet", "the divisional is there at level 2");
     out.clear();
     pc.recallDivisional(3, 2, out);
-    MP_CHECK(engaged(103) && !engaged(102), "level 2 recalls its own stops");
-    MP_CHECK(!pc.divisionalSet(1, 2), "the Pedal's divisional 2 of level 2 is untouched");
-    MP_CHECK(!pc.captureDivisional(3, 6, read), "a piston beyond the count shown does not exist at any level");
-
-    MP_CHECK(goTo(pc, 1) && pc.memoryLevel() == 1, "back to level 1");
-    MP_CHECK(pc.litDivisional(3) == 0 && pc.lastDivisional() == 0, "no divisional lit after the move");
-    out.clear();
-    pc.recallDivisional(3, 2, out);
-    MP_CHECK(engaged(102) && !engaged(103), "level 1 recalls its own stops");
+    MP_CHECK(engaged(102), "and recalls its stops");
     out.clear();
     pc.recallDivisional(1, 2, out);
-    MP_CHECK(engaged(100) && !engaged(102), "the Pedal's level-1 divisional is as it was");
+    MP_CHECK(engaged(100), "the Pedal's too");
 
-    // Clearing touches the level shown only.
-    goTo(pc, 9);
-    pc.setDivisionalName(3, 2, "Mixture");
-    pc.clearDivisional(3, 2);
-    MP_CHECK(!pc.divisionalSet(3, 2) && pc.divisionalName(3, 2).empty(), "level 2's piston is cleared");
-    goTo(pc, 1);
-    MP_CHECK(pc.divisionalSet(3, 2), "level 1's piston stays");
+    // A level button alone chooses the level: the divisional's lamp stays lit.
+    out.clear();
+    pc.recallDivisional(3, 2, out);
+    pc.lightDivisional(3, 2);
+    MP_CHECK(pc.litDivisional(3) == 2, "the divisional is lit");
+    MP_CHECK(pc.chooseLevel(17) && pc.generalLevel() == 3 && !pc.frameRecalled(), "level 3, no general of it yet");
+    MP_CHECK(pc.litDivisional(3) == 2, "the lamp stays on a level change");
 
-    // Save and load: both levels come back, names too.
-    goTo(pc, 9);
+    // Stored at another level, it is the one divisional of every level.
     drawn = {103};
-    pc.captureDivisional(3, 2, read);
-    pc.setDivisionalName(3, 2, "Mixture");
-    goTo(pc, 1);
-    pc.setDivisionalName(3, 2, "Cornet");
-    const std::string text = pc.toText();
+    MP_CHECK(pc.captureDivisional(3, 2, read), "captures at level 3");
+    MP_CHECK(goTo(pc, 1), "back to level 1");
+    out.clear();
+    pc.recallDivisional(3, 2, out);
+    MP_CHECK(engaged(103) && !engaged(102), "level 1 recalls what level 3 stored");
+
+    // Banks of higher levels in a file stay in it, unused.
+    const std::string text =
+        "counts 10 5\ndivisional 3 2 s102\ndivisionallevel 3 2 2 s103\n"
+        "divisionalname 3 2 Cornet\ndivisionallevelname 3 2 2 Mixture\n";
     PC again;
     make(again);
-    MP_CHECK(again.fromText(text), "the file reads");
-    out.clear();
-    again.recallDivisional(3, 2, out);
-    MP_CHECK(engaged(102) && !engaged(103) && again.divisionalName(3, 2) == "Cornet", "level 1 comes back");
+    MP_CHECK(again.fromText(text), "a file with a second level reads");
     goTo(again, 9);
     out.clear();
     again.recallDivisional(3, 2, out);
-    MP_CHECK(engaged(103) && !engaged(102) && again.divisionalName(3, 2) == "Mixture", "level 2 comes back");
-    MP_CHECK(again.toText() == text, "and writes the same file");
+    MP_CHECK(engaged(102) && !engaged(103) && again.divisionalName(3, 2) == "Cornet", "level 1's bank at every level");
+    MP_CHECK(again.toText() == text, "and the file is written the same: " + again.toText());
 
-    // Levels off: one bank, and the file as it was written before levels.
+    // The sequencer alone: the same bank, and no lines of levels.
     PC off;
     make(off);
     levelSize = 0;
     drawn = {102};
     off.captureDivisional(3, 2, read);
-    off.setDivisionalName(3, 2, "Cornet");
     goTo(off, 9);
-    MP_CHECK(off.memoryLevel() == 1 && off.divisionalSet(3, 2), "levels off: the frame does not change the bank");
-    MP_CHECK(off.toText() == "counts 10 5\ndivisional 3 2 s102\ndivisionalname 3 2 Cornet\n",
-             "levels off: the file is the one written before levels");
-
-    // A file written before levels loads into level 1.
-    levelSize = 8;
-    PC old;
-    make(old);
-    MP_CHECK(old.fromText("counts 10 5\ndivisional 3 2 s102\ndivisionalname 3 2 Cornet\n"),
-             "a file from before reads");
-    MP_CHECK(old.divisionalSet(3, 2) && old.divisionalName(3, 2) == "Cornet", "it is level 1");
-    goTo(old, 9);
-    MP_CHECK(!old.divisionalSet(3, 2) && old.divisionalName(3, 2).empty(), "and level 2 is empty");
-
-    // Frames past the last level share its bank: levels of one frame reach
-    // frame 41 and beyond, and their divisionals still store and recall.
-    levelSize = 1;
-    PC deep;
-    make(deep);
-    MP_CHECK(goTo(deep, PC::kMaxLevels + 5) && deep.memoryLevel() == PC::kMaxLevels,
-             "a frame past the last level works at the last level");
-    drawn = {103};
-    MP_CHECK(deep.captureDivisional(3, 2, read), "a divisional captures there");
-    out.clear();
-    deep.recallDivisional(3, 2, out);
-    MP_CHECK(engaged(103), "and recalls");
+    MP_CHECK(off.generalLevel() == 1 && off.divisionalSet(3, 2), "levels off: one bank");
+    MP_CHECK(off.toText() == "counts 10 5\ndivisional 3 2 s102\n", "levels off: one line");
   }
 };
 static DivisionalLevelsTest g_divisionalLevels;
