@@ -3507,7 +3507,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   // it at once, at the old block size, into scratch sized for the new one --
   // past its end whenever the buffer got smaller (#267, found with
   // AddressSanitizer).
-  jobsOutstanding_.store(0, std::memory_order_release);
+  job_.store(0, std::memory_order_release);
   const int scratchFrames = maxFrames_;
   const size_t planesPerWorker =
       static_cast<size_t>(numChannels_) * static_cast<size_t>(std::max(1, busCount_));
@@ -3618,6 +3618,8 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
         seen = wk->ticket.load(std::memory_order_acquire);
+        // Woken after the others took every piece: the block goes on alone.
+        if (!enterJob(seen)) continue;
         // Live statistics: the time this job takes, while they are on.
         struct Busy {
           Worker* w;
@@ -3803,9 +3805,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
       workers_[w]->begin = count * (w + 1) / shares;
       workers_[w]->end = count * (w + 2) / shares;
     }
-    jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-    for (size_t w = 0; w < helpers; ++w)
-      workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+    if (helpers > 0) openJob(helpers, !dynamic);
   }
   if (helpers > 0) {
     noteHandout(numFrames);
@@ -3851,6 +3851,25 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   }
 }
 
+void VoiceEngine::openJob(size_t helpers, bool shares) {
+  jobNumber_ = (jobNumber_ + 1) & (UINT32_MAX >> kJobNumberShift);
+  if (jobNumber_ == 0) jobNumber_ = 1;  // 0 is a worker never called
+  const uint32_t holders = shares ? static_cast<uint32_t>(helpers) + 1 : 1;
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->rendered = false;
+  job_.store((jobNumber_ << kJobNumberShift) | (shares ? kJobShares : 0u) | holders, std::memory_order_release);
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.store(jobNumber_, std::memory_order_release);
+}
+
+bool VoiceEngine::enterJob(uint32_t number) {
+  uint32_t job = job_.load(std::memory_order_acquire);
+  while ((job >> kJobNumberShift) == number) {
+    if ((job & kJobShares) != 0) return true;  // counted in since it opened
+    if ((job & kJobHolders) == 0) return false;
+    if (job_.compare_exchange_weak(job, job + 1, std::memory_order_acquire, std::memory_order_acquire)) return true;
+  }
+  return false;
+}
+
 void VoiceEngine::finishJob() {
   if (tlTraceT0 >= 0) {
     const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -3870,9 +3889,11 @@ void VoiceEngine::finishJob() {
 #endif
     }
   }
-  if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) != 1) return;
+  // The last one out wakes the audio thread; while that still holds the job,
+  // nobody does.
+  if ((job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) != 1) return;
   if (tuning_.atomicWait) {
-    atomicNotifyOne(jobsOutstanding_);
+    atomicNotifyOne(job_);
     return;
   }
   // Under the lock, so the audio thread cannot miss it between its test and
@@ -3911,8 +3932,7 @@ void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx, int max
     jobTaskCtx_ = ctx;
     jobCount_ = static_cast<size_t>(count);
     cursor_.store(0, std::memory_order_relaxed);
-    jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-    for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+    openJob(helpers, false);
   }
   wakeWorkers(helpers);
   for (;;) {
@@ -4008,12 +4028,14 @@ void VoiceEngine::waitForWorkers() {
             std::memory_order_relaxed);
     }
   } waitTrace{this, tracing, w0};
-  const auto finished = [&] { return jobsOutstanding_.load(std::memory_order_acquire) == 0; };
+  const bool alone = (job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) == 1;
+  const auto finished = [&] { return (job_.load(std::memory_order_acquire) & kJobHolders) == 0; };
   const auto sleep = [&] {
+    if (alone) return;
     if (tuning_.atomicWait) {
-      for (int n = jobsOutstanding_.load(std::memory_order_acquire); n != 0;
-           n = jobsOutstanding_.load(std::memory_order_acquire))
-        atomicWait(jobsOutstanding_, n, std::memory_order_acquire);
+      for (uint32_t job = job_.load(std::memory_order_acquire); (job & kJobHolders) != 0;
+           job = job_.load(std::memory_order_acquire))
+        atomicWait(job_, job, std::memory_order_acquire);
       return;
     }
     std::unique_lock<std::mutex> lock(jobMutex_);
@@ -4022,7 +4044,7 @@ void VoiceEngine::waitForWorkers() {
   if (spinHoldoff_ > 0) {
     if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
     sleep();
-  } else if (spinFor(tuning_.barrierSpinUs, finished)) {
+  } else if (alone || spinFor(tuning_.barrierSpinUs, finished)) {
     spinMisses_ = 0;
   } else {
     // One late worker is a worker the system took away for a moment; several
@@ -4143,8 +4165,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         jobDynamic_ = true;
         jobCount_ = chunks_.size();
         cursor_.store(0, std::memory_order_relaxed);
-        jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-        for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+        if (helpers > 0) openJob(helpers, false);
       }
       if (helpers > 0) {
         noteHandout(numFrames);
@@ -4204,8 +4225,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       jobFrames_ = numFrames;
       jobBuses_ = numBuses;
       jobDynamic_ = false;
-      jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-      for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+      openJob(helpers, true);
     }
     noteHandout(numFrames);
     wakeWorkers(helpers);
