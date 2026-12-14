@@ -3215,7 +3215,7 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         // Keyed on the manual and the channel: two bindings can send the
         // same note to different manuals and each has to be released on its
         // own, and a manual two channels reach lets go of each press apart.
-        const int key = mappedNoteKey(msg.getChannel(), hit.keyboardId, hit.midiNote);
+        const PressId key = mappedNoteKey(deviceId, msg.getChannel(), hit.keyboardId, hit.midiNote);
         if (hit.on && msg.isNoteOn()) {
           // A GrandOrgue manual's key map moves a device's note to the key
           // it plays, after the transposer, as GrandOrgue does. A short-octave
@@ -7197,11 +7197,11 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
     played = mappedKey(keyboard, played);
     if (sounding < 0) return;
   }
-  startNoteOnKeyboard(keyboard, noteKey(channel, midiNote), sounding, velocity, played);
+  startNoteOnKeyboard(keyboard, noteKey(noteDeviceId_, channel, midiNote), sounding, velocity, played);
 }
 
 void MasterpieceProcessor::playDirect(const ScorePlayer::DirectNote& d) {
-  const int key = mappedNoteKey(0, d.keyboard, d.note);
+  const PressId key = mappedNoteKey(MidiDeviceMap::kAnyDevice, 0, d.keyboard, d.note);
   if (d.on) {
     keyPressed(d.note);
     startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
@@ -7320,10 +7320,10 @@ bool MasterpieceProcessor::applyVoicingStep(MidiTargetKind kind) {
 }
 
 void MasterpieceProcessor::stopNote(int channel, int midiNote, int velocity) {
-  keyUp(noteKey(channel, midiNote), velocity);
+  keyUp(noteKey(noteDeviceId_, channel, midiNote), velocity);
 }
 
-void MasterpieceProcessor::keyUp(int key, int velocity) {
+void MasterpieceProcessor::keyUp(PressId key, int velocity) {
   // The option turned off with the pedal down: let go of what it held.
   if (sustainDown_ && !sustainPedal()) setSustainDown(false);
   // The key's "out" noise, as the key comes up, whether or not the pedal
@@ -7346,9 +7346,9 @@ void MasterpieceProcessor::setSustainDown(bool down) {
   if (down) return;
   // Released in the order they were let go; a copy, since releasing can
   // reach back here through the switch network.
-  const std::vector<int> keys(sustainedKeys_.begin(), sustainedKeys_.end());
+  const std::vector<PressId> keys(sustainedKeys_.begin(), sustainedKeys_.end());
   sustainedKeys_.clear();
-  for (int key : keys) stopNoteByKey(key, 0);
+  for (PressId key : keys) stopNoteByKey(key, 0);
 }
 
 void MasterpieceProcessor::releaseChannel(int channel, int deviceId) {
@@ -7357,20 +7357,20 @@ void MasterpieceProcessor::releaseChannel(int channel, int deviceId) {
   auto fromHere = [channel, deviceId](int ch, int dev) {
     return ch == channel && (deviceId == MidiDeviceMap::kAnyDevice || dev == deviceId);
   };
-  std::vector<int> keys;
+  std::vector<PressId> keys;
   for (const auto& [key, held] : soundingNotes_)
     if (fromHere(held.channel, held.device)) keys.push_back(key);
   for (const auto& [key, origin] : heldKeySwitchOrigin_)
     if (fromHere(origin.first, origin.second)) keys.push_back(key);
   for (const auto& [key, origin] : eventKeyOrigin_)
     if (fromHere(origin.channel, origin.device)) keys.push_back(key);
-  for (int key : keys) {
+  for (PressId key : keys) {
     sustainedKeys_.erase(std::remove(sustainedKeys_.begin(), sustainedKeys_.end(), key), sustainedKeys_.end());
     stopNoteByKey(key, 0);
   }
 }
 
-void MasterpieceProcessor::stopNoteByKey(int key, int velocity) {
+void MasterpieceProcessor::stopNoteByKey(PressId key, int velocity) {
   const CoupledScope coupled(*this);
   if (const auto sent = keySends_.find(key); sent != keySends_.end()) {
     sendKey(sent->second.first, sent->second.second, velocity, false);
@@ -7788,7 +7788,7 @@ void MasterpieceProcessor::updateCoupledKeys() {
   for (size_t i = 0; i < lit.size(); ++i) keysCoupled_[i].store(lit[i], std::memory_order_relaxed);
 }
 
-void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, int noteKeyId,
+void MasterpieceProcessor::startNoteOnKeyboard(Id keyboard, PressId noteKeyId,
                                                int midiNote, int velocity,
                                                int playedNote) {
   const CoupledScope coupled(*this);
@@ -9023,7 +9023,8 @@ void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
           noteChannel_ = held.channel;
           noteDeviceId_ = held.device;
           const bool byManual = midiMap_.hasChannelBinding(held.device, held.channel);
-          const int newKey = byManual ? mappedNoteKey(held.channel, next, key & 0xff) : key;
+          const PressId newKey =
+              byManual ? mappedNoteKey(held.device, held.channel, next, static_cast<int>(key & 0xff)) : key;
           startNoteOnKeyboard(next, newKey, held.midiNote, held.velocity, held.playedNote);
         }
         noteChannel_ = savedChannel;

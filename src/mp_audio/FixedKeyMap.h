@@ -1,5 +1,5 @@
 #pragma once
-// A map from an int key to a value with room made once, so adding and taking
+// A map from an integer key to a value with room made once, so adding and taking
 // out entries on the audio thread never allocates. The entries lie together in
 // insertion order (an erase moves the last one into the gap), which is what a
 // walk over them reads; a separate open-addressing index finds a key.
@@ -14,7 +14,7 @@ namespace mp {
 template <class V>
 class FixedKeyMap {
  public:
-  using Entry = std::pair<int, V>;
+  using Entry = std::pair<int64_t, V>;
   using iterator = Entry*;
   using const_iterator = const Entry*;
 
@@ -34,19 +34,19 @@ class FixedKeyMap {
 
   size_t size() const { return size_; }
   bool empty() const { return size_ == 0; }
-  size_t count(int key) const { return find(key) != end() ? 1 : 0; }
+  size_t count(int64_t key) const { return find(key) != end() ? 1 : 0; }
 
   iterator begin() { return items_.data(); }
   iterator end() { return items_.data() + size_; }
   const_iterator begin() const { return items_.data(); }
   const_iterator end() const { return items_.data() + size_; }
 
-  iterator find(int key) { return items_.data() + position(key); }
-  const_iterator find(int key) const { return items_.data() + position(key); }
+  iterator find(int64_t key) { return items_.data() + position(key); }
+  const_iterator find(int64_t key) const { return items_.data() + position(key); }
 
   // Sets the key's value, adding the key when it is new; false, and nothing
   // changed, when the map is full.
-  bool set(int key, const V& value) {
+  bool set(int64_t key, const V& value) {
     const size_t at = position(key);
     if (at < size_) {
       items_[at].second = value;
@@ -80,18 +80,20 @@ class FixedKeyMap {
   }
 
  private:
-  size_t home(int key) const {
-    return static_cast<size_t>((static_cast<uint32_t>(key) * 0x9E3779B1u) >> shift_) & mask_;
+  size_t home(int64_t key) const {
+    const auto k = static_cast<uint64_t>(key);
+    const auto folded = static_cast<uint32_t>(k) ^ (static_cast<uint32_t>(k >> 32) * 0x85EBCA6Bu);
+    return static_cast<size_t>((folded * 0x9E3779B1u) >> shift_) & mask_;
   }
   // The entry's position, or size_ when there is none.
-  size_t position(int key) const {
+  size_t position(int64_t key) const {
     if (index_.empty()) return size_;
     for (size_t i = home(key); index_[i] >= 0; i = (i + 1) & mask_)
       if (items_[static_cast<size_t>(index_[i])].first == key) return static_cast<size_t>(index_[i]);
     return size_;
   }
   // The index place that holds position `pos` of the entry with this key.
-  size_t slotOf(int key, size_t pos) const {
+  size_t slotOf(int64_t key, size_t pos) const {
     size_t i = home(key);
     while (static_cast<size_t>(index_[i]) != pos) i = (i + 1) & mask_;
     return i;
