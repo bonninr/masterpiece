@@ -30,14 +30,28 @@ std::string refusal();
 bool makeRealtime(double blockSeconds);
 
 // Undoes makeRealtime() on the calling thread; nothing if it never took.
+// The thread keeps its full speed.
 void makeNormal();
 
-// The audio thread itself. On Linux, JUCE's ALSA thread is an ordinary
-// thread: on, it becomes real-time like the render threads, unless an audio
-// server (JACK) has made it real-time already; off, it goes back to what it
-// was. Elsewhere the system's audio thread is real-time already and this
-// does nothing.
-void setAudioThread(bool on, double blockSeconds);
+// Asks Windows never to slow the calling thread down to save power, real-time
+// or not. False where the system has no such request or refused it.
+bool keepFullSpeed();
+
+// The audio thread itself. JUCE's ALSA thread on Linux and an ASIO driver's
+// on Windows may be ordinary threads: on, it becomes real-time like the render
+// threads, unless the driver or an audio server (JACK) has made it real-time
+// already; off, it goes back to what it was. On Windows it keeps its full
+// speed either way. On macOS and iOS the system's audio thread is real-time
+// already and this does nothing.
+enum class AudioThread {
+  Unknown,    // no block yet
+  Ordinary,   // an ordinary thread, as chosen or as the system leaves it
+  FullSpeed,  // ordinary, never slowed down to save power
+  Raised,     // made real-time here
+  Already,    // real-time before
+  Refused,    // asked for, and the system said no
+};
+AudioThread setAudioThread(bool on, double blockSeconds);
 
 // Binding a render thread to one logical processor (#1483), a choice of its
 // own beside real-time priority. Off, the system places the threads, on any
