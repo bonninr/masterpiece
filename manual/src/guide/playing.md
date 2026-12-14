@@ -587,6 +587,22 @@ Each step plays fewer voices under a full organ. The setting applies at once
 and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
 with no saved setting loads at **Fastest**.
 
+### Pipe wind flow
+
+**Pipe wind flow** in the tuning panel scales the air every pipe draws from the
+wind, as a share of the organ's own figures: a larger share makes a full chord
+pull the wind further. A set that plays fewer perspectives than its producer
+recorded draws less air; the figure the producer gives brings the wind's
+movement back.
+
+| Control | What it does | Default | Range |
+|---|---|---|---|
+| **Pipe wind flow** | The share of the organ's own figures. A double click returns to 100%. | 100% | 0 to 500% in steps of 5% |
+| **Reset** | Returns to 100%, the organ's own figures. | | |
+
+The setting applies at once. Masterpiece saves it per organ as `pipeflow` in
+`organs/<organ>.mporgan` when it differs from 100%.
+
 ## Metronome
 
 ![The Metronome window](../images/window-metronome.png)
