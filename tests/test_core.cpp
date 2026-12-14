@@ -54,6 +54,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <chrono>
 #include <limits>
@@ -6266,6 +6267,112 @@ public:
   }
 };
 
+// A helper thread the system holds back: the block takes its work and ends
+// without it, with the same samples, and the thread joins again when it can.
+class VoiceEngineLateHelperTest final : public mp::test::Test {
+public:
+  VoiceEngineLateHelperTest() : Test("functional.voice.late-helper", Category::Functional) {}
+
+  void run() override {
+    for (const bool lockFree : {false, true}) {
+      rounds(lockFree, false);
+      rounds(lockFree, true);
+    }
+  }
+
+private:
+  void rounds(bool lockFree, bool buses) {
+    constexpr int kVoices = 256;
+    constexpr int kFrames = 256;
+    const std::string how = std::string(lockFree ? "lock-free" : "lock") + (buses ? ", buses" : ", one bus") + ": ";
+    voicetest::Fixture fx;
+    mp::VoiceEngine held, free;
+    for (auto* e : {&held, &free}) {
+      mp::VoiceEngine::ParallelTuning t;
+      t.atomicWait = lockFree;
+      e->setParallelTuning(t);
+      e->setBusCount(2);
+      e->prepare(48000.0, kVoices, 2, kFrames);
+      e->setSampleProvider(fx.provider());
+      e->setShareFrom(0.0);
+      e->setRenderThreads(4, 8);
+      for (int i = 0; i < kVoices; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.gain = 0.01f * static_cast<float>(1 + i % 7);
+        st.busIndex = i % 2;
+        e->startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+    }
+    // Every helper of one engine stands still until let go, after two
+    // seconds at most.
+    std::atomic<bool> go{false};
+    std::atomic<int> standing{0};
+    held.setWorkerHook([&] {
+      standing.fetch_add(1);
+      const auto t0 = std::chrono::steady_clock::now();
+      while (!go.load() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2))
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    for (int k = 0; k < 2000 && standing.load() < 3; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    MP_CHECK(standing.load() == 3, how + "three helpers stand still");
+
+    const auto block = [&](mp::VoiceEngine& e, std::vector<float>& out) {
+      out.assign(4 * kFrames, 0.0f);
+      float* a[2] = {out.data(), out.data() + kFrames};
+      float* b[2] = {out.data() + 2 * kFrames, out.data() + 3 * kFrames};
+      float* const* both[2] = {a, b};
+      if (buses)
+        e.renderBuses(both, 2, 2, kFrames);
+      else
+        e.render(a, 2, kFrames);
+    };
+    std::vector<float> x, y;
+    double worstMs = 0.0;
+    bool same = true;
+    for (int n = 0; n < 8; ++n) {
+      const auto t0 = std::chrono::steady_clock::now();
+      block(held, x);
+      worstMs = std::max(worstMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      block(free, y);
+      same = same && x == y;
+    }
+    MP_CHECK(worstMs < 1000.0, how + "no block waits for a helper standing still, worst " + std::to_string(worstMs) +
+                                   " ms");
+    MP_CHECK(same, how + "the same samples");
+    bool heard = false;
+    for (const float v : x) heard = heard || v != 0.0f;
+    MP_CHECK(heard, how + "voices sound");
+
+    // Let go, they look for the jobs they missed, find them closed, and take
+    // part in the next ones.
+    go.store(true);
+    same = true;
+    for (int n = 0; n < 400; ++n) {
+      block(held, x);
+      block(free, y);
+      same = same && x == y;
+      if (n % 50 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    MP_CHECK(same, how + "the same samples with the helpers back");
+
+    // Tasks: each one runs once, helpers early, late or asleep.
+    std::vector<std::atomic<int>> ran(9);
+    bool once = true;
+    for (int n = 0; n < 2000; ++n) {
+      for (auto& r : ran) r.store(0);
+      held.runTasks(
+          static_cast<int>(ran.size()),
+          [](void* ctx, int k) { (*static_cast<std::vector<std::atomic<int>>*>(ctx))[static_cast<size_t>(k)].fetch_add(1); },
+          &ran);
+      for (auto& r : ran) once = once && r.load() == 1;
+    }
+    MP_CHECK(once, how + "every task runs once");
+    held.setWorkerHook({});
+  }
+};
+
 // setWorkerHook(): what joins the render workers to Apple's audio workgroup
 // runs once on each worker, on that worker, and again each time it is set.
 class VoiceEngineWorkerHookTest final : public mp::test::Test {
@@ -6306,7 +6413,13 @@ public:
       const std::lock_guard<std::mutex> lock(m);
       return ran;
     };
+    // The workers run it on their own, with nothing to render.
+    const auto waitFor = [&](size_t n) {
+      for (int k = 0; k < 2000 && runs().size() < n; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
 
+    waitFor(3);
+    MP_CHECK(runs().size() == 3, "the workers run the hook before any block");
     renderSome();
     auto seen = runs();
     MP_CHECK(seen.size() == 3, "the hook runs once on each of the three workers");
@@ -6318,19 +6431,43 @@ public:
     MP_CHECK(runs().size() == 3, "blocks after it do not run it again");
 
     e.setWorkerHook(hook);
+    waitFor(6);
     renderSome();
     MP_CHECK(runs().size() == 6, "set again, it runs again on every worker");
 
     // A new pool: its workers run the hook set before it.
     e.setRenderThreads(3, 8);
+    waitFor(8);
     renderSome();
     MP_CHECK(runs().size() == 8, "the workers of a new pool run it too");
 
     e.setWorkerHook({});
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
+
+    // Render threads held for 40 ms. The block ends in time: a few voices are
+    // the audio thread's alone, and of enough voices to share it takes what
+    // the held threads have not begun.
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto timed = [&] {
+      const auto t0 = std::chrono::steady_clock::now();
+      e.render(out, 2, kFrames);
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const double shared = timed();
+    MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
+    MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
+    e.setShareFrom(0.15);
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const double alone = timed();
+    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
+    MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
+    e.setWorkerHook({});
   }
 };
+static VoiceEngineLateHelperTest g_voiceLateHelper;
 static VoiceEngineWorkerHookTest g_voiceWorkerHook;
 
 class VoiceEngineThreadingTest final : public mp::test::Test {
