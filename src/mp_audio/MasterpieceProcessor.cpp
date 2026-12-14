@@ -366,6 +366,9 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
     tuning.prefetch = prefetchVoices_.load();
   }
   voices_.setParallelTuning(tuning);
+  // A few stops take a few percent of a block: the audio thread plays them
+  // alone, and no other thread can make that block late.
+  voices_.setShareFrom(0.15);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
   if (std::getenv("MP_PARALLEL") != nullptr || quickSleep_.load() || renderSharing_.load() != 0 ||
       prefetchVoices_.load() != 0)

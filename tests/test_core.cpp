@@ -6306,7 +6306,13 @@ public:
       const std::lock_guard<std::mutex> lock(m);
       return ran;
     };
+    // The workers run it on their own, with nothing to render.
+    const auto waitFor = [&](size_t n) {
+      for (int k = 0; k < 2000 && runs().size() < n; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
 
+    waitFor(3);
+    MP_CHECK(runs().size() == 3, "the workers run the hook before any block");
     renderSome();
     auto seen = runs();
     MP_CHECK(seen.size() == 3, "the hook runs once on each of the three workers");
@@ -6318,17 +6324,39 @@ public:
     MP_CHECK(runs().size() == 3, "blocks after it do not run it again");
 
     e.setWorkerHook(hook);
+    waitFor(6);
     renderSome();
     MP_CHECK(runs().size() == 6, "set again, it runs again on every worker");
 
     // A new pool: its workers run the hook set before it.
     e.setRenderThreads(3, 8);
+    waitFor(8);
     renderSome();
     MP_CHECK(runs().size() == 8, "the workers of a new pool run it too");
 
     e.setWorkerHook({});
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
+
+    // Render threads held for 40 ms. A few voices are the audio
+    // thread's alone and end in time; enough voices to share wait for them.
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto timed = [&] {
+      const auto t0 = std::chrono::steady_clock::now();
+      e.render(out, 2, kFrames);
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const double shared = timed();
+    MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
+    MP_CHECK(shared > 10.0, "a shared block waits for a held thread: " + std::to_string(shared) + " ms");
+    e.setShareFrom(0.15);
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const double alone = timed();
+    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
+    MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
+    e.setWorkerHook({});
   }
 };
 static VoiceEngineWorkerHookTest g_voiceWorkerHook;

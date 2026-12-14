@@ -3438,7 +3438,10 @@ void VoiceEngine::stopWorkers() {
   }
   for (auto& w : workers_)
     if (w->thread.joinable()) w->thread.join();
-  workers_.clear();
+  {
+    std::lock_guard<std::mutex> lock(workerListMutex_);
+    workers_.clear();
+  }
   shuttingDown_.store(false, std::memory_order_release);
 }
 
@@ -3475,7 +3478,17 @@ void VoiceEngine::setWorkerHook(std::function<void()> hook) {
     std::lock_guard<std::mutex> lock(workerHookMutex_);
     workerHook_ = std::move(hook);
   }
-  workerHookGeneration_.fetch_add(1, std::memory_order_acq_rel);
+  {
+    // Under the lock, so no worker misses it between its test and its sleep.
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    workerHookGeneration_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  std::lock_guard<std::mutex> lock(workerListMutex_);
+  for (auto& w : workers_) {
+    w->bell.fetch_add(1, std::memory_order_release);
+    atomicNotifyAll(w->bell);
+    w->wake.notify_all();
+  }
 }
 
 void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
@@ -3524,6 +3537,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
+    std::lock_guard<std::mutex> lock(workerListMutex_);
     workers_.push_back(std::move(worker));
   }
 
@@ -3541,7 +3555,23 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       };
       uint32_t alertSeen = alertSeq_.load(std::memory_order_acquire);
       const auto alerted = [&] { return alertSeq_.load(std::memory_order_acquire) != alertSeen; };
-      const auto calledOrAlerted = [&] { return called() || alerted(); };
+      const auto hookDue = [&] { return workerHookGeneration_.load(std::memory_order_acquire) != hookSeen; };
+      const auto calledOrAlerted = [&] { return called() || alerted() || hookDue(); };
+      // setWorkerHook() was called since this worker last looked: run the
+      // hook here, on this thread. Between jobs, never inside one: asking the
+      // system for real-time priority takes a time of its own, and the audio
+      // thread waits for a job.
+      const auto runHook = [&] {
+        const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
+        if (hookNow == hookSeen) return;
+        hookSeen = hookNow;
+        std::function<void()> hook;
+        {
+          std::lock_guard<std::mutex> lock(workerHookMutex_);
+          hook = workerHook_;
+        }
+        if (hook) hook();
+      };
       // Sleeps until called or alerted, or until `until` when it is set.
       const auto sleepUntil = [&](std::chrono::steady_clock::time_point until, bool timed) {
         if (tuning_.atomicWait) {
@@ -3563,6 +3593,8 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       for (;;) {
         bool ready = spinning_.load(std::memory_order_relaxed) && spinFor(tuning_.workerSpinUs, called);
         while (!ready) {
+          runHook();
+          if (called()) break;
           // Up on its own shortly before the next block is due.
           const int64_t period = periodNs_.load(std::memory_order_relaxed);
           if (tuning_.prewakeUs > 0 && period > 0) {
@@ -3607,18 +3639,6 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           const int64_t lag = tlTraceT0 - traceHandoutNs_.load(std::memory_order_relaxed);
           int64_t was = traceStartLagNs_.load(std::memory_order_relaxed);
           while (lag > was && !traceStartLagNs_.compare_exchange_weak(was, lag, std::memory_order_relaxed)) {}
-        }
-        // setWorkerHook() was called since this worker last looked: run the
-        // hook here, on this thread.
-        const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
-        if (hookNow != hookSeen) {
-          hookSeen = hookNow;
-          std::function<void()> hook;
-          {
-            std::lock_guard<std::mutex> lock(workerHookMutex_);
-            hook = workerHook_;
-          }
-          if (hook) hook();
         }
         // Never more than the scratch holds, whatever the job says.
         const int channels = std::min(jobChannels_, numChannels_);
@@ -3754,8 +3774,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   const size_t count = jobList_.size();
   size_t shares = 1;
   if (!workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_)
-    shares = std::min(workers_.size() + 1,
-                      count / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+    shares = std::min(workers_.size() + 1, threadsWorth(count));
   if (shares <= 1) {
     renderList(jobList_.data(), count, out, numChannels, numFrames, 0);
     return;
@@ -4094,7 +4113,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
                            static_cast<uint32_t>(std::min(count, from + chunk))});
     }
     if (threaded)
-      helpers = std::min(workers_.size() + 1, total / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+      helpers = std::min(workers_.size() + 1, threadsWorth(total));
     helpers = helpers > 1 ? helpers - 1 : 0;
     const bool viaSlots = helpers > 0;
     // A helper is woken only when there is a chunk for it.
@@ -4148,8 +4167,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     const size_t count = busLists_[static_cast<size_t>(b)].size();
     size_t shares = 1;
     if (threaded)
-      shares = std::min(workers_.size() + 1,
-                        count / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+      shares = std::min(workers_.size() + 1, threadsWorth(count));
     if (shares < 1) shares = 1;
     for (size_t w = 0; w < workers_.size(); ++w) {
       Worker& wk = *workers_[w];

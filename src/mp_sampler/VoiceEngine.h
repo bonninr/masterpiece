@@ -1333,16 +1333,22 @@ public:
   // thread, as render() itself decides.
   bool enoughVoicesToShare() const { return voiceHelpers() > 0; }
   // The workers those voices are worth, beside the audio thread.
-  int voiceHelpers() const { return std::max(0, static_cast<int>(liveCount_) / std::max(1, minVoicesPerThread_) - 1); }
+  int voiceHelpers() const { return static_cast<int>(threadsWorth(static_cast<size_t>(std::max(0, static_cast<int>(liveCount_))))) - 1; }
+  // The part of a block's time its voices must take, on one thread of a slow
+  // computer, before other threads join. Below it the block waits for no
+  // thread but the audio thread. 0, the default: minVoicesPerThread alone.
+  void setShareFrom(double partOfBlock) { shareFrom_ = std::max(0.0, partOfBlock); }
+  double shareFrom() const { return shareFrom_; }
   // How often runTasks() woke workers, for tests.
   int64_t sharedTaskRuns() const { return sharedTaskRuns_; }
 
-  // Run on each render worker, on its own thread, before the next share it
-  // renders: what the platform asks of a thread that works to the audio
+  // Run on each render worker, on its own thread, between the shares it
+  // renders, at once when it has none: no block waits for it. It does what
+  // the platform asks of a thread that works to the audio
   // deadline (on Apple, joining the audio device's workgroup, so the
   // scheduler keeps it on a performance core). Set again to run it again, on
   // every worker; empty does nothing. The engine knows nothing of what it
-  // does. One atomic load per share while nothing changes.
+  // does. One atomic load per wait while nothing changes.
   void setWorkerHook(std::function<void()> hook);
   // Late-block tracing: per block, how long the audio thread waited for the
   // render threads, how late the latest one started after its hand-out, and
@@ -1754,12 +1760,24 @@ private:
   std::atomic<int> traceJobs_{0};
   static thread_local int64_t tlTraceT0, tlTraceC0;
   std::vector<std::unique_ptr<Worker>> workers_;
+  // Held where the list of workers changes, and by setWorkerHook() to wake
+  // them, which may come from another thread.
+  std::mutex workerListMutex_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
   // the lock only when the count moved.
   std::mutex workerHookMutex_;
   std::function<void()> workerHook_;
   std::atomic<uint32_t> workerHookGeneration_{0};
   int minVoicesPerThread_ = 32;
+  double shareFrom_ = 0.0;
+  // Threads worth using for this many voices, the audio thread counted.
+  size_t threadsWorth(size_t voices) const {
+    // What a voice costs one frame on a slow computer, measured on a
+    // two-core 3.3 GHz processor of 2012 with every realism option on.
+    constexpr double kVoiceFrameSeconds = 6.0e-9;
+    if (static_cast<double>(voices) * kVoiceFrameSeconds * sampleRate_ < shareFrom_) return 1;
+    return std::max(size_t{1}, voices / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+  }
   int maxFrames_ = 0;
 
   // Job handshake. A worker looks at its ticket for a few microseconds before

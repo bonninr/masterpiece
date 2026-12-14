@@ -192,6 +192,7 @@ public:
     proc.setOutputSends(2, {1});
     proc.setOutputSends(3, {1});
     // One voice is enough for a thread, so two voices are shared.
+    const_cast<mp::VoiceEngine&>(proc.voiceEngine()).setShareFrom(0.0);
     const_cast<mp::VoiceEngine&>(proc.voiceEngine()).setRenderThreads(threads, 1);
     const int64_t before = proc.voiceEngine().sharedTaskRuns();
     proc.setStopEngaged(901, true);
