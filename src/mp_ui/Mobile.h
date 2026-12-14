@@ -123,6 +123,40 @@ inline bool followsSystemFullScreen(bool now, bool before, bool console, bool se
   return !settling && now == before && now != console;
 }
 
+// Linux: full screen is the window over the whole display, and the desktop
+// can end it by itself, from GNOME's overview or by moving the window
+// (#1674). The console leaves full screen when the window has covered the
+// display and two checks in a row find it smaller or elsewhere. A desktop
+// that keeps a panel of its own never lets the window cover the display, and
+// there the console stays as the player set it.
+class FullScreenCover {
+public:
+  // At every check. True when the console should leave full screen.
+  bool ended(bool consoleFull, bool covers) {
+    if (!consoleFull) {
+      covered_ = false;
+      misses_ = 0;
+      return false;
+    }
+    if (covers) {
+      covered_ = true;
+      misses_ = 0;
+      return false;
+    }
+    return covered_ && ++misses_ >= 2;
+  }
+
+private:
+  bool covered_ = false;
+  int misses_ = 0;
+};
+
+// Whether a window covers a display, to the pixel or two that a scale factor
+// rounds away.
+inline bool coversDisplay(juce::Rectangle<int> window, juce::Rectangle<int> display) {
+  return window.expanded(2).contains(display);
+}
+
 // Every window showFloating showed, and any other marked kFollowsFront, above
 // the console while this program is in front and not above anyone else's
 // windows when it is not (#1427): the split, the learning windows and the
