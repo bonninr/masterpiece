@@ -3868,13 +3868,15 @@ void VoiceEngine::wakeWorkers(size_t helpers) {
   }
 }
 
-void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx) {
+void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers) {
   if (count <= 0 || fn == nullptr) return;
-  const size_t helpers = std::min(workers_.size(), static_cast<size_t>(count - 1));
+  const size_t helpers =
+      std::min({workers_.size(), static_cast<size_t>(count - 1), static_cast<size_t>(std::max(0, maxHelpers))});
   if (helpers == 0) {
     for (int k = 0; k < count; ++k) fn(ctx, k);
     return;
   }
+  ++sharedTaskRuns_;
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobTask_ = fn;

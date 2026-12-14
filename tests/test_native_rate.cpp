@@ -51,10 +51,13 @@ juce::File writeRateOrgan(const juce::File& root) {
       "<ObjectList ObjectType=\"Rank\"><Rank><RankID>201</RankID><Name>A</Name></Rank></ObjectList>"
       "<ObjectList ObjectType=\"Pipe_SoundEngine01\">"
       "<Pipe_SoundEngine01><PipeID>301</PipeID><RankID>201</RankID><NormalMIDINoteNumber>72</NormalMIDINoteNumber></Pipe_SoundEngine01>"
+      "<Pipe_SoundEngine01><PipeID>302</PipeID><RankID>201</RankID><NormalMIDINoteNumber>74</NormalMIDINoteNumber></Pipe_SoundEngine01>"
       "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">"
       "<Pipe_SoundEngine01_Layer><LayerID>401</LayerID><PipeID>301</PipeID></Pipe_SoundEngine01_Layer>"
+      "<Pipe_SoundEngine01_Layer><LayerID>402</LayerID><PipeID>302</PipeID></Pipe_SoundEngine01_Layer>"
       "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\">"
       "<Pipe_SoundEngine01_AttackSample><UniqueID>501</UniqueID><LayerID>401</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample>"
+      "<Pipe_SoundEngine01_AttackSample><UniqueID>502</UniqueID><LayerID>402</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample>"
       "</ObjectList><ObjectList ObjectType=\"Keyboard\">"
       "<Keyboard><KeyboardID>701</KeyboardID><Name>I</Name><DefaultInputOutputKeyboardAsgnCode>1</DefaultInputOutputKeyboardAsgnCode>"
       "<KeyGen_NumberOfKeys>61</KeyGen_NumberOfKeys><KeyGen_MIDINoteNumberOfFirstKey>36</KeyGen_MIDINoteNumberOfFirstKey></Keyboard>"
@@ -80,23 +83,34 @@ struct Heard {
 };
 
 // The organ on a 96 kHz device, the stop drawn, a key held from the first
-// block, `total` frames played in blocks of `frames`.
-Heard play(const juce::File& odf, bool native, int frames, int total) {
+// block, `total` frames played in blocks of `frames`. With several outputs the
+// rank plays on the second, and what that one gives is heard.
+Heard play(const juce::File& odf, bool native, int frames, int total, int outputs = 1) {
   Heard h;
   mp::MasterpieceProcessor proc;
   proc.setNativeRate(native);
+  if (outputs > 1) {
+    juce::AudioProcessor::BusesLayout layout;
+    layout.outputBuses.add(juce::AudioChannelSet::discreteChannels(2 * outputs));
+    if (!proc.setBusesLayout(layout)) return h;
+    proc.setPairCount(outputs);
+  }
   proc.prepareToPlay(96000.0, 256);
   if (!proc.loadOrgan(odf, 0, false).ok) return h;
+  if (outputs > 1) {
+    proc.setPairCount(outputs);
+    proc.setRankRoutes({{201, mp::BusId{2}}});
+  }
   h.active = proc.nativeRateActive();
   h.latency = proc.nativeRateLatency();
   proc.setStopEngaged(901, true);
-  juce::AudioBuffer<float> buf(2, frames);
+  juce::AudioBuffer<float> buf(2 * outputs, frames);
   for (int done = 0; done < total; done += frames) {
     juce::MidiBuffer m;
     if (done == 0) m.addEvent(juce::MidiMessage::noteOn(1, 72, 0.8f), 0);
     buf.clear();
     proc.processBlock(buf, m);
-    for (int s = 0; s < frames; ++s) h.left.push_back(buf.getSample(0, s));
+    for (int s = 0; s < frames; ++s) h.left.push_back(buf.getSample(outputs > 1 ? 2 : 0, s));
   }
   return h;
 }
@@ -140,11 +154,87 @@ public:
                   level);
       MP_CHECK(std::fabs(level) < 0.1, name + ": the level holds: " + std::to_string(level) + " dB");
       MP_CHECK(gap < -40.0, name + ": the sound is the device-rate one: " + std::to_string(gap) + " dB");
+      // Each output raises its own voices, on the thread that finishes it.
+      const Heard several = play(odf, true, frames, total, 3);
+      MP_CHECK(several.active && several.left.size() == native.left.size(), name + ": three outputs sound");
+      if (several.left.size() != native.left.size()) continue;
+      gapOf(several.left, native.left, 0, 0, gap, level);
+      MP_CHECK(std::fabs(level) < 0.01 && gap < -100.0,
+               name + ": the second of three outputs gives the sound of one alone: " + std::to_string(gap) + " dB");
     }
     root.deleteRecursively();
   }
 };
 static NativeRateTest g_nativeRate;
+
+// Outputs that play into the first one: the threads share what each output
+// does on its own, and the first still hears every output that feeds it.
+class SharedSendsTest final : public mp::test::Test {
+public:
+  SharedSendsTest() : Test("functional.output.shared-sends", Category::Functional) {}
+
+  struct Result {
+    std::vector<float> first, second;
+    int64_t shared = 0;
+  };
+
+  static Result sound(const juce::File& odf, bool native, int threads) {
+    Result r;
+    mp::MasterpieceProcessor proc;
+    proc.setNativeRate(native);
+    juce::AudioProcessor::BusesLayout layout;
+    layout.outputBuses.add(juce::AudioChannelSet::discreteChannels(6));
+    if (!proc.setBusesLayout(layout)) return r;
+    proc.prepareToPlay(96000.0, 256);
+    if (!proc.loadOrgan(odf, 0, false).ok) return r;
+    proc.setPairCount(3);
+    proc.setRankRoutes({{201, mp::BusId{2}}});
+    proc.setOutputSends(2, {1});
+    proc.setOutputSends(3, {1});
+    // One voice is enough for a thread, so two voices are shared.
+    const_cast<mp::VoiceEngine&>(proc.voiceEngine()).setRenderThreads(threads, 1);
+    const int64_t before = proc.voiceEngine().sharedTaskRuns();
+    proc.setStopEngaged(901, true);
+    juce::AudioBuffer<float> buf(6, 256);
+    for (int block = 0; block < 200; ++block) {
+      juce::MidiBuffer m;
+      if (block == 0) {
+        m.addEvent(juce::MidiMessage::noteOn(1, 72, 0.8f), 0);
+        m.addEvent(juce::MidiMessage::noteOn(1, 74, 0.8f), 0);
+      }
+      buf.clear();
+      proc.processBlock(buf, m);
+      for (int s = 0; s < 256; ++s) {
+        r.first.push_back(buf.getSample(0, s));
+        r.second.push_back(buf.getSample(2, s));
+      }
+    }
+    r.shared = proc.voiceEngine().sharedTaskRuns() - before;
+    return r;
+  }
+
+  void run() override {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_shared_sends_test");
+    const auto odf = writeRateOrgan(root);
+    for (const bool native : {false, true}) {
+      const std::string name = native ? "samples' rate" : "device's rate";
+      const Result alone = sound(odf, native, 1), several = sound(odf, native, 4);
+      MP_CHECK(!alone.first.empty() && alone.first.size() == several.first.size(), name + ": both runs sound");
+      if (alone.first.empty() || alone.first.size() != several.first.size()) continue;
+      MP_CHECK(alone.shared == 0 && several.shared > 0, name + ": four threads share the outputs");
+      float peak = 0.0f;
+      for (const float v : alone.first) peak = std::max(peak, std::fabs(v));
+      MP_CHECK(peak > 0.01f, name + ": the first output hears the second");
+      double gap = 0.0, level = 0.0;
+      gapOf(several.first, alone.first, 0, 0, gap, level);
+      MP_CHECK(gap < -100.0, name + ": the first output is the same: " + std::to_string(gap) + " dB");
+      gapOf(several.second, alone.second, 0, 0, gap, level);
+      MP_CHECK(gap < -100.0, name + ": and the second: " + std::to_string(gap) + " dB");
+    }
+    root.deleteRecursively();
+  }
+};
+static SharedSendsTest g_sharedSends;
 
 }  // namespace
 

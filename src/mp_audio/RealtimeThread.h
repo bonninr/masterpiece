@@ -30,7 +30,12 @@ std::string refusal();
 bool makeRealtime(double blockSeconds);
 
 // Undoes makeRealtime() on the calling thread; nothing if it never took.
+// The thread keeps its full speed.
 void makeNormal();
+
+// Asks Windows never to slow the calling thread down to save power, real-time
+// or not. False where the system has no such request or refused it.
+bool keepFullSpeed();
 
 // The audio thread itself. On Linux, JUCE's ALSA thread is an ordinary
 // thread: on, it becomes real-time like the render threads, unless an audio

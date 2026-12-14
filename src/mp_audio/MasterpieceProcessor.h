@@ -1542,6 +1542,8 @@ public:
   int automaticRenderThreads() const;
   // How many render workers are bound to a processor now.
   static int boundWorkers();
+  // Render workers Windows was asked never to slow down to save power.
+  static int fullSpeedWorkers();
   // The threads that render, the audio thread included.
   int renderThreadCount() const { return voices_.renderThreads(); }
   // The automatic count of render threads for this many logical processors.
@@ -4891,6 +4893,9 @@ private:
   int voiceSlotsPerPair_ = 0;  // slots a pair's streams are given, one more than its buses and groups
   int halfChannels_ = 2;
   HalfBandUpsampler halfBand_;
+  // The voices' frames that finishPair() still has to raise for each pair, or
+  // -1: each pair's planes are raised on the thread that finishes it.
+  int raiseFrames_ = -1;
   juce::AudioBuffer<float> halfPlanes_;
   std::vector<float* const*> halfBusOuts_;
   void decideNativeRate();
