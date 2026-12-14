@@ -1574,6 +1574,8 @@ public:
   static juce::String realtimeRefusal();
   // How many render workers are real-time now, and how many in a workgroup.
   static int realtimeWorkers();
+  // What the audio thread itself runs as, for the diagnostic report.
+  juce::String audioThreadState() const;
   static int workgroupWorkers();
   void audioWorkgroupContextChanged(const juce::AudioWorkgroup& workgroup) override;
   void setCancelResetsKeyboards(bool on) {
@@ -4387,6 +4389,7 @@ private:
   std::atomic<double> blockSeconds_{0.0};
   std::atomic<uint32_t> realtimeGeneration_{0};
   uint32_t audioThreadGeneration_ = 0; // the audio thread's own
+  std::atomic<int> audioThread_{0};    // a realtime::AudioThread
   void realtimeHere(); // on a render worker, from the engine's hook
   juce::StringArray ownInputs_, inputsOff_;
   // Per device id, whether its messages are dropped: read on MIDI threads.

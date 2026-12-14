@@ -87,11 +87,11 @@ const char* method() { return "MMCSS Pro Audio"; }
 std::string refusal() { return {}; }
 
 bool makeRealtime(double) {
+  keepFullSpeed();
   if (mmcss == nullptr) {
     DWORD task = 0;
     mmcss = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
   }
-  keepFullSpeed();
   return mmcss != nullptr;
 }
 
@@ -100,9 +100,20 @@ void makeNormal() {
   mmcss = nullptr;
 }
 
-// JUCE puts its WASAPI thread in MMCSS itself, and an ASIO driver runs its
-// own thread.
-void setAudioThread(bool, double) {}
+// JUCE puts its WASAPI thread in MMCSS itself. An ASIO driver runs a thread of
+// its own, an ordinary one where the driver leaves it so: below the render
+// threads it hands work to and waits for, and on a hybrid processor open to an
+// efficiency core at a lower clock. A thread MMCSS has already stays as it is.
+AudioThread setAudioThread(bool on, double blockSeconds) {
+  const bool fast = keepFullSpeed();
+  if (!on) {
+    makeNormal();
+    return fast ? AudioThread::FullSpeed : AudioThread::Ordinary;
+  }
+  SetLastError(ERROR_SUCCESS);
+  if (makeRealtime(blockSeconds)) return AudioThread::Raised;
+  return GetLastError() == ERROR_THREAD_ALREADY_IN_TASK ? AudioThread::Already : AudioThread::Refused;
+}
 
 #if defined(_WIN32_WINNT) && _WIN32_WINNT >= 0x0A00
 // The system's CPU sets in binding order, read once. The efficiency class is
@@ -198,7 +209,7 @@ void makeNormal() {
 }
 
 // Core Audio's own thread is real-time already.
-void setAudioThread(bool, double) {}
+AudioThread setAudioThread(bool, double) { return AudioThread::Already; }
 
 // The system places every thread itself; a thread has no way to be bound.
 bool bindingSupported() { return false; }
@@ -389,17 +400,17 @@ void makeNormal() {
   saved.changed = false;
 }
 
-void setAudioThread(bool on, double blockSeconds) {
+AudioThread setAudioThread(bool on, double blockSeconds) {
   if (!on) {
     makeNormal();
-    return;
+    return AudioThread::Ordinary;
   }
   int policy = SCHED_OTHER;
   sched_param param{};
-  if (pthread_getschedparam(pthread_self(), &policy, &param) != 0) return;
+  if (pthread_getschedparam(pthread_self(), &policy, &param) != 0) return AudioThread::Refused;
   // JACK's thread, real-time at the priority the server chose: left so.
-  if (!saved.changed && (policy == SCHED_FIFO || policy == SCHED_RR)) return;
-  makeRealtime(blockSeconds);
+  if (!saved.changed && (policy == SCHED_FIFO || policy == SCHED_RR)) return AudioThread::Already;
+  return makeRealtime(blockSeconds) ? AudioThread::Raised : AudioThread::Refused;
 }
 
 // A number from a file under /sys, or -1.
@@ -474,7 +485,7 @@ const char* method() { return ""; }
 std::string refusal() { return {}; }
 bool makeRealtime(double) { return false; }
 void makeNormal() {}
-void setAudioThread(bool, double) {}
+AudioThread setAudioThread(bool, double) { return AudioThread::Ordinary; }
 bool bindingSupported() { return false; }
 bool bindToSlot(int) { return false; }
 void unbind() {}

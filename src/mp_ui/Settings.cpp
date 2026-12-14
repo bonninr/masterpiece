@@ -7183,7 +7183,7 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
     out.add("Render threads " + juce::String(p.renderThreadCount()) + ", faster engine " + onOff(p.fasterEngine()) +
             ", real-time threads " + onOff(p.realtimeThreads()) + ", every processor " + onOff(p.everyProcessor()) +
-            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()));
+            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
     const juce::String check = p.lastPerformanceCheck();
     out.add("Performance check: " + (check.isEmpty() ? juce::String("none since start") : "best " + check));
   }
