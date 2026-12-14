@@ -6445,8 +6445,9 @@ public:
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
 
-    // Render threads held for 40 ms. A few voices are the audio
-    // thread's alone and end in time; enough voices to share wait for them.
+    // Render threads held for 40 ms. The block ends in time: a few voices are
+    // the audio thread's alone, and of enough voices to share it takes what
+    // the held threads have not begun.
     e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto timed = [&] {
@@ -6456,7 +6457,7 @@ public:
     };
     const double shared = timed();
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
-    MP_CHECK(shared > 10.0, "a shared block waits for a held thread: " + std::to_string(shared) + " ms");
+    MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
     e.setShareFrom(0.15);
     e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));

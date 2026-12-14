@@ -303,7 +303,8 @@ public:
         part.clear();
         proc.processBlock(part, none);
       }
-      if (block == 7 * second) r.quietWhilePlaying = proc.quietOutputs();
+      // Two seconds and more after that block: the others are silent again.
+      if (block == 8 * second - 1) r.quietWhilePlaying = proc.quietOutputs();
     }
     return r;
   }
