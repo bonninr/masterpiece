@@ -336,15 +336,14 @@ chooses **Levels from 1** or **Levels from 0**; the
   general**); the level buttons move a level (**The level before**, **The next
   level**); the numbered buttons pick a general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
-  in pale green and the general in pale orange. A divisional pressed last shows its
-  number in pale blue.
-- Console displays read **L2 G3**, and **L2 D3** for a divisional.
+  in pale green and the general in pale orange.
+- A level button chooses the level. The stops stay as they are until you press
+  a general, and the displays show a dash in its place: **L2 -**. **>** recalls
+  the first general of the level.
+- Console displays read **L2 G3**. A divisional leaves the general shown.
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
-- The divisionals follow the level too: each level has its own bank of
-  divisionals, up to 40 levels. Level 1 is the set's own bank. In levels mode
-  (and in the **Simple** display mode) the divisionals recall from the level
-  the stepper is on; with the **Sequencer** they always use level 1.
+- The divisionals are the same at every level of generals.
 - Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
   `settings.mpglobal`.
 
@@ -360,7 +359,7 @@ organ has the default set and any number of named sets.
 | **Delete** | Deletes the set in use and returns to the default set. The default set cannot be deleted. |
 
 A set holds the organ's own pistons that were captured, the player's generals,
-divisionals of every level, reversibles and frames, and the counts of generals,
+divisionals, reversibles and frames, and the counts of generals,
 divisionals and reversibles. A set that
 defines fewer pistons than the last one leaves none of the last one behind.
 

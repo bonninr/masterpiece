@@ -891,6 +891,10 @@ public:
   bool stepperFirst();
   bool stepperLast();
   bool stepperJump(int frames);
+  // A level up (+1) or down (-1) while the stepper works in levels (#1655).
+  // It chooses the level only: no stop moves and Set stores nothing until a
+  // general is pressed. False at either end.
+  bool chooseGeneralLevel(int by);
   // A digit button, 0 to 9, as on GrandOrgue's setter: the frame of the ten
   // the current one is among whose shown number (from 000) ends in it. Like
   // the frame prompt, it stops at the last frame that holds anything unless
@@ -2384,10 +2388,11 @@ public:
   // What the panels are showing. Shared with the settings preview rather than
   // reassembled there: a preview that computes its own idea of the state will
   // eventually disagree with the hardware, and then it is worse than none.
-  // The stepper's place, short: "L3 G2", "L3 D4", "Frame 012".
+  // The stepper's place, short: "L3 G2", "L3 -", "Frame 012".
   std::string combinationText() const;
-  // The level and the general ("L3", "G2"; a divisional "D4") while the
-  // stepper works in levels; both empty otherwise.
+  // The level and the general ("L3", "G2"; "-" for a level chosen with no
+  // general pressed yet) while the stepper works in levels; both empty
+  // otherwise. A divisional leaves them as they are (#1655).
   std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
 
