@@ -4260,7 +4260,10 @@ std::vector<int64_t> VoiceEngine::threadBusyNs() const {
 
 VoiceEngine::PhaseCount VoiceEngine::countPhases() const {
   PhaseCount c;
-  for (const Voice& v : voices_) {
+  // Up to the last one sounding: every slot of the largest pool is 48 MB to
+  // read, a millisecond of the audio thread at every block.
+  for (size_t i = 0; i < scanEnd_; ++i) {
+    const Voice& v = voices_[i];
     if (v.phase == VoicePhase::Attack) ++c.attack;
     else if (v.phase == VoicePhase::Loop) ++c.loop;
     else if (v.phase == VoicePhase::Release) ++c.release;
