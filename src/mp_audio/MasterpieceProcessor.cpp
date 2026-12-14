@@ -201,7 +201,7 @@ bool MasterpieceProcessor::writeAudioTrace(const juce::File& file) const {
   const auto line = [&out](const juce::String& s) { out << s << "\n"; };
   line("MASTERPIECE AUDIO TRACE 1");
   line("rate," + juce::String(getSampleRate(), 0) + ",block," + juce::String(getBlockSize()) + ",render threads," +
-       juce::String(renderThreadCount()));
+       juce::String(renderThreadCount()) + ",audio thread," + audioThreadState());
   for (const auto& h : trace_.header()) line(h);
 
   line({});
