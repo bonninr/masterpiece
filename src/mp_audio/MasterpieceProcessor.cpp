@@ -786,6 +786,11 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
       // The voices' planes at the samples' rate, a slot each, and the memory
       // of the raise to the device's rate for every pair's slots.
       voiceSlotsPerPair_ = perPair + 1;
+      // New planes: what they hold is not known until a block cleared them.
+      busDirty_.assign(static_cast<size_t>(pairs * voiceSlotsPerPair_), uint8_t{1});
+      busQuiet_.assign(static_cast<size_t>(pairs * voiceSlotsPerPair_), 0);
+      pairIdle_.assign(static_cast<size_t>(pairs), uint8_t{0});
+      skipNow_ = false;
       halfChannels_ = juce::jmax(2, getTotalNumOutputChannels());
       if (nativeActive_) {
         const int engineBlock = (maxBlock_ + 1) / 2 + 1;
@@ -1718,6 +1723,10 @@ void MasterpieceProcessor::applyEnclosures(int bus, size_t slot, juce::dsp::Audi
   for (size_t m = 0; m < boxes.size(); ++m) {
     const auto encIt = model_.enclosures.find(boxes[m]);
     if (encIt == model_.enclosures.end() || slot >= filters[m].size()) continue;
+    if (boxesLed_) {
+      filters[m][slot].follow(filters[m][0], block);
+      continue;
+    }
     filters[m][slot].processBlock(block, encIt->second, net().shutterFor(encIt->second),
                                   graph_.engineSwitch);
   }
@@ -2038,8 +2047,10 @@ void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots
       slots > static_cast<int>(halfBusOuts_.size()))
     return;
   float* const* half = halfPlanes_.getArrayOfWritePointers();
+  if (pairs <= 0) skipNow_ = false;  // other voices go into the same planes
   for (int s = 0; s < slots; ++s) {
     halfBusOuts_[static_cast<size_t>(s)] = half + s * stride;
+    if (pairs > 0 && clearAlready(s, perPair)) continue;
     for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[s * stride + c], frames);
   }
   if (frames > 0) {
@@ -2072,6 +2083,7 @@ void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int n
   const int frames = voiceFrames_;
   if (frames > halfPlanes_.getNumSamples() || numCh > halfPlanes_.getNumChannels()) return;
   float* const* half = halfPlanes_.getArrayOfWritePointers();
+  skipNow_ = false;  // as in renderVoiceBuses()
   for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[c], frames);
   if (frames > 0) voices_.render(half, numCh, frames, bus, mixBusFilter);
   const int pair = mixBusFilter < 0 ? 0 : mixBusFilter;
@@ -2087,9 +2099,21 @@ bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   if (pairs <= 1 || pairs > pairsPrepared_ || numFrames > pairPlanes_.getNumSamples() ||
       2 * pairs * perPair > pairPlanes_.getNumChannels())
     return false;
+  leadBoxes(numFrames);
+  // What the planes hold is known only while the layout stands.
+  const bool skipped = skipNow_;
+  skipNow_ = skipQuiet_ && mixBusCapture_ == nullptr;
+  if (!skipped || !skipNow_ || quietPerPair_ != perPair || quietFrames_ != numFrames) {
+    std::fill(busDirty_.begin(), busDirty_.end(), uint8_t{1});
+    std::fill(busQuiet_.begin(), busQuiet_.end(), 0);
+    std::fill(pairIdle_.begin(), pairIdle_.end(), uint8_t{0});
+    quietPerPair_ = perPair;
+    quietFrames_ = numFrames;
+  }
   float* const* planes = pairPlanes_.getArrayOfWritePointers();
   for (int s = 0; s < pairs * perPair; ++s) {
     pairBusOuts_[static_cast<size_t>(s)] = planes + 2 * s;
+    if (clearAlready(s, perPair)) continue;
     juce::FloatVectorOperations::clear(planes[2 * s], numFrames);
     juce::FloatVectorOperations::clear(planes[2 * s + 1], numFrames);
   }
@@ -2097,6 +2121,22 @@ bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   prePairs_ = pairs;
   prePerPair_ = perPair;
   return true;
+}
+
+void MasterpieceProcessor::leadBoxes(int numFrames) {
+  boxesLed_ = false;
+#if MP_ENABLE_DSP
+  if (numFrames <= 0 || numFrames > maxBlock_ || graph_.engineSwitch.simpleWavOnly ||
+      !graph_.engineSwitch.enableEnclosure)
+    return;
+  for (size_t bus = 0; bus < busEnclosures_.size(); ++bus)
+    for (size_t m = 0; m < busEnclosures_[bus].size(); ++m) {
+      const auto it = model_.enclosures.find(busEnclosures_[bus][m]);
+      if (it != model_.enclosures.end() && !enclosureFilters_[bus][m].empty())
+        enclosureFilters_[bus][m][0].lead(it->second, net().shutterFor(it->second), numFrames);
+    }
+  boxesLed_ = true;
+#endif
 }
 
 // A pair whose voices prerenderPairs() rendered: its EQ groups into their
@@ -2109,10 +2149,30 @@ void MasterpieceProcessor::finishPair(juce::AudioBuffer<float>& dest, int pair) 
   const int numBuses = unenclosedBus_ + 1;
   const int groups = prePerPair_ - numBuses;
   const size_t first = static_cast<size_t>(pair) * static_cast<size_t>(prePerPair_);
+  uint8_t* const dirty = busDirty_.data() + pair * voiceSlotsPerPair_;
+  if (skipNow_) {
+    int* const quiet = busQuiet_.data() + pair * voiceSlotsPerPair_;
+    const int enough = static_cast<int>(kQuietSeconds * sampleRate_);
+    for (int s = 0; s < prePerPair_; ++s)
+      quiet[s] = voices_.voicesListed(pair * prePerPair_ + s) > 0 ? 0 : std::min(quiet[s], enough) + numFrames;
+    // A group sounds through its bus.
+    for (int g = 0; g < groups; ++g) {
+      int& into = quiet[rankEq_.parentOf(g)];
+      into = std::min(into, quiet[numBuses + g]);
+    }
+    bool sounding = false;
+    for (int s = 0; s < prePerPair_; ++s) {
+      dirty[s] = quiet[s] <= enough ? 1 : 0;
+      sounding = sounding || dirty[s] != 0;
+    }
+    pairIdle_[static_cast<size_t>(pair)] = sounding ? 0 : 1;
+    if (!sounding) return;
+  }
+  const auto idle = [&](int s) { return skipNow_ && dirty[s] == 0; };
   float* const* const* outs = pairBusOuts_.data() + first;
   if (raiseFrames_ >= 0)
     for (int s = 0; s < prePerPair_; ++s)
-      for (int c = 0; c < 2; ++c)
+      for (int c = 0; c < 2 && !idle(s); ++c)
         halfBand_.addInto((pair * voiceSlotsPerPair_ + s) * halfChannels_ + c,
                           halfBusOuts_[first + static_cast<size_t>(s)][c], raiseFrames_, outs[s][c], numFrames,
                           nativePending_);
@@ -2121,12 +2181,14 @@ void MasterpieceProcessor::finishPair(juce::AudioBuffer<float>& dest, int pair) 
   const size_t enclosureSlot = static_cast<size_t>(std::clamp(pair, 0, kEnclosureFilterSlots - 1));
 #endif
   for (int g = 0; g < groups; ++g) {
+    if (idle(numBuses + g)) continue;
     float* const* planes = outs[numBuses + g];
     rankEq_.process(g, pair, planes, 2, numFrames);
     float* const* into = outs[rankEq_.parentOf(g)];
     for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::add(into[ch], planes[ch], numFrames);
   }
   for (int bus = 0; bus < numBuses; ++bus) {
+    if (idle(bus)) continue;
     float* const* planes = outs[bus];
 #if MP_ENABLE_DSP
     if (enclosuresActive && bus < static_cast<int>(busEnclosures_.size())) {
@@ -2147,6 +2209,19 @@ void MasterpieceProcessor::finishPairTask(void* job, int k) {
   juce::AudioBuffer<float> view(dest.getArrayOfWritePointers(), 2, j.numFrames);
   view.clear();
   p.finishPair(view, i);
+  // Nothing in it, and no room, correction or filter of its own that could
+  // still ring: nothing to add to the output either.
+  const auto at = static_cast<size_t>(i);
+  bool rings = at < p.busConvolvers_.size() && p.busConvolvers_[at] != nullptr;
+  if (j.rooms)
+    rings = rings || (at < p.busEq_.size() && p.busEq_[at] != nullptr) ||
+            (at < p.busCorrection_.size() && p.busCorrection_[at] != nullptr) ||
+            (at < p.busAlign_.size() && p.busAlign_[at] != nullptr) ||
+            (at < p.busFilters_.size() && p.busFilters_[at] != nullptr);
+  if (p.skipNow_ && p.pairIdle_[at] != 0) {
+    if (!rings) return;
+    p.pairIdle_[at] = 0;
+  }
 #if MP_ENABLE_DSP
   if (!p.graph_.engineSwitch.simpleWavOnly && i < static_cast<int>(p.busConvolvers_.size()) &&
       p.busConvolvers_[static_cast<size_t>(i)] != nullptr)
@@ -2330,8 +2405,12 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   // each pair from it.
   struct PairsDone {
     int& pairs;
-    ~PairsDone() { pairs = 0; }
-  } pairsDone{prePairs_};
+    bool& led;
+    ~PairsDone() {
+      pairs = 0;
+      led = false;
+    }
+  } pairsDone{prePairs_, boxesLed_};
   const bool prerendered = outCh >= 2 && buses > 1 && prerenderPairs(buses, numFrames);
   // And then the pairs themselves at once, each on a thread of its own, when
   // none plays into another and nothing captures them: each into its own
@@ -2362,6 +2441,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     const bool ordered = static_cast<int>(renderOrder_.size()) == buses;
     for (int k = 0; k < buses; ++k) {
       const int i = ordered ? renderOrder_[static_cast<size_t>(k)] : k;
+      if (skipNow_ && pairIdle_[static_cast<size_t>(i)] != 0) continue;
       const juce::AudioBuffer<float> view(pairOut_[static_cast<size_t>(i)].getArrayOfWritePointers(), 2, numFrames);
       addBusToOutput(i, view, output, numFrames);
     }

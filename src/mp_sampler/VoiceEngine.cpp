@@ -4027,6 +4027,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   if (busOut == nullptr || numBuses <= 0 || numFrames <= 0 || numChannels <= 0) return;
   // More buses than the threads were given room for, or the lists not made
   // yet: bus by bus, as before.
+  listsMade_ = false;
   if (numBuses > static_cast<int>(busLists_.size()) ||
       (!workers_.empty() && numBuses > static_cast<int>(workers_.front()->busBegin.size()))) {
     if (mixBuses > 0) {
@@ -4055,6 +4056,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   size_t lastActive = 0;
   int crossfading = 0;
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
+  listsMade_ = true;
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
     // Each voice's first lines were last written by the thread that rendered

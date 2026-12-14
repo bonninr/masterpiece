@@ -2923,6 +2923,13 @@ public:
   // samples no longer halve, plays the voices at the device's rate until the
   // next load.
   void setNativeRate(bool on) { nativeRate_ = on; }
+  // Whether silent boxes and outputs are left out (kQuietSeconds). On; off
+  // for tests, to compare the sound.
+  void setSkipQuiet(bool on) { skipQuiet_.store(on); }
+  // The outputs left out of the last block, for tests.
+  int quietOutputs() const {
+    return skipNow_ ? static_cast<int>(std::count(pairIdle_.begin(), pairIdle_.end(), uint8_t{1})) : 0;
+  }
   bool nativeRate() const { return nativeRate_; }
   bool nativeRateActive() const { return nativeActive_; }
   // The rate the voices render at, and the output frames the path adds.
@@ -4896,6 +4903,23 @@ private:
   // The voices' frames that finishPair() still has to raise for each pair, or
   // -1: each pair's planes are raised on the thread that finishes it.
   int raiseFrames_ = -1;
+  // An output's bus with no pipe for two seconds holds nothing: its boxes,
+  // EQ groups and raise are left out until its next note, and an output whose
+  // buses are all silent is left out whole. By output and bus: the frames
+  // since a pipe last played, and whether the bus's planes hold sound.
+  static constexpr double kQuietSeconds = 2.0;
+  std::vector<int> busQuiet_;
+  std::vector<uint8_t> busDirty_;
+  std::vector<uint8_t> pairIdle_;  // this block: nothing in this output
+  std::atomic<bool> skipQuiet_{true};
+  bool skipNow_ = false;           // this block
+  int quietPerPair_ = 0, quietFrames_ = 0;
+  bool boxesLed_ = false;          // this block: leadBoxes() moved the boxes
+  size_t quietSlot(int s, int perPair) const {
+    return static_cast<size_t>((s / perPair) * voiceSlotsPerPair_ + s % perPair);
+  }
+  bool clearAlready(int s, int perPair) const { return skipNow_ && busDirty_[quietSlot(s, perPair)] == 0; }
+  void leadBoxes(int numFrames);
   juce::AudioBuffer<float> halfPlanes_;
   std::vector<float* const*> halfBusOuts_;
   void decideNativeRate();

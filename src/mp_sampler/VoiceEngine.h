@@ -1329,6 +1329,12 @@ public:
   // worker wakes, and waits on no thread the system holds back.
   static constexpr int kEveryWorker = 1 << 20;
   void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
+  // The voices of one bus at the last renderBuses(). Where that rendered bus
+  // by bus and made no lists, every bus counts as playing.
+  size_t voicesListed(int bus) const {
+    if (!listsMade_ || bus < 0 || bus >= static_cast<int>(busLists_.size())) return 1;
+    return busLists_[static_cast<size_t>(bus)].size();
+  }
   // Whether the voices counted at the last render are enough for a second
   // thread, as render() itself decides.
   bool enoughVoicesToShare() const { return voiceHelpers() > 0; }
@@ -1769,6 +1775,7 @@ private:
   std::function<void()> workerHook_;
   std::atomic<uint32_t> workerHookGeneration_{0};
   int minVoicesPerThread_ = 32;
+  bool listsMade_ = false;  // by the last renderBuses()
   double shareFrom_ = 0.0;
   // Threads worth using for this many voices, the audio thread counted.
   size_t threadsWorth(size_t voices) const {
