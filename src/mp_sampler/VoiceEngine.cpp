@@ -1170,8 +1170,14 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   v.releaseGain = 1.0f;
   // The releases the note may end on, decoded ahead (#1343): a release
   // starts at its first block, tens of milliseconds after the strike at the
-  // soonest, and the streamer thread has them ready by then.
-  if (start.layer != nullptr && provider_ && blockCache_.active())
+  // soonest, and the streamer thread has them ready by then. A set coded in
+  // groups needs none of it: a tail decodes what its first block plays, and
+  // a chord's thousands of requests, each under the cache's one lock, held
+  // the render threads up (#1676).
+  const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads &&
+                        buf->coded != nullptr && splitRiceHasGroups(*buf->coded) &&
+                        !alignTable_.load(std::memory_order_relaxed);
+  if (!byGroups && start.layer != nullptr && provider_ && blockCache_.active())
     for (const auto& r : start.layer->releases)
       if (const SampleBuffer* rb = provider_(r.sample.sampleId); rb != nullptr && rb->coded != nullptr)
         blockCache_.want(*rb->coded, 0);
@@ -1890,8 +1896,19 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
   const SampleBuffer* rb = v.buffer;
   if (ob == nullptr || rb == nullptr || windows_.empty()) return;
   const size_t index = static_cast<size_t>(&v - voices_.data());
-  const DecodedWindow* a = &windows_[index * 2];
-  const DecodedWindow* b = &windows_[index * 2 + 1];
+  DecodedWindow* const a = &windows_[index * 2];
+  DecodedWindow* const b = &windows_[index * 2 + 1];
+  // The two periods the match reads of the tail, held in its window first:
+  // by groups, not the whole block.
+  if (rb->coded != nullptr && scratch.groupReads && !alignTable_.load(std::memory_order_relaxed) &&
+      v.alignPeriod > 0.0 && v.alignPeriod < 1900.0 && v.cursor >= 0.0 && splitRiceHasGroups(*rb->coded)) {
+    const auto at = static_cast<int64_t>(v.cursor);
+    scratch.onceUnlessCached = true;
+    scratch.onceBefore = 0;
+    scratch.ahead = 0;
+    holdFrames(v.window == 0 ? *a : *b, *rb->coded, at,
+               std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod) + 2, rb->numFrames - 1), scratch);
+  }
   // Each buffer answers as SampleBuffer::sample() does; a coded one from the
   // voice's windows and the thread's blocks.
   const auto reader = [&](const SampleBuffer& buf) {
