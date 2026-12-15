@@ -242,6 +242,31 @@ public:
       proc.setPedalManual(0);
       MP_CHECK(proc.coupledDivisions().manual == 801, "and goes back to the manual worked out");
 
+      // Linked divisions (D#1214): two manuals' divisionals go together, as
+      // a set's reeds in a division of their own go with their manual.
+      proc.setPedalCombinationsCoupled(false);
+      MP_CHECK(!proc.divisionsLinked(801, 803), "no link to begin with");
+      proc.setDivisionsLinked(801, 803, true);
+      MP_CHECK(proc.divisionsLinked(803, 801), "a link holds both ways");
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(903, true);
+      proc.setCaptureMode(true);
+      proc.pressDivisional(801, 3);
+      proc.setCaptureMode(false);
+      MP_CHECK(pc.divisionalSet(801, 3) && pc.divisionalSet(803, 3), "Set stores the linked division's piston too");
+      MP_CHECK(!pc.divisionalSet(802, 3), "and leaves the Pedal, uncoupled, alone");
+      proc.pressDivisionalCancel(803);
+      MP_CHECK(!proc.stopEngaged(901) && !proc.stopEngaged(903), "either one's cancel takes both");
+      proc.pressDivisional(803, 3);
+      MP_CHECK(proc.stopEngaged(901) && proc.stopEngaged(903), "either one's piston recalls both");
+      MP_CHECK(pc.litDivisional(801) == 3 && pc.litDivisional(803) == 3, "and lights both");
+      proc.saveSettings();
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with its link");
+      MP_CHECK(proc.divisionsLinked(801, 803), "the link is kept with the organ");
+      proc.setDivisionsLinked(803, 801, false);
+      MP_CHECK(!proc.divisionsLinked(801, 803), "and undone from either side");
+      proc.saveSettings();
+
       // A console button toggles it.
       mp::MidiBinding b;
       b.source.kind = mp::MidiSourceKind::ControlChange;

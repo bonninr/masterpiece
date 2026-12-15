@@ -26,6 +26,17 @@ public:
   void mouseUp(const juce::MouseEvent& e) override;
 };
 
+// A division's name on its row of divisionals: a right-click links it with
+// another division (D#1214).
+class RowNameLabel : public juce::Label {
+public:
+  std::function<void()> onRightClick;
+  void mouseDown(const juce::MouseEvent& e) override {
+    if (e.mods.isPopupMenu() && onRightClick) onRightClick();
+    else juce::Label::mouseDown(e);
+  }
+};
+
 // The generals' and divisionals' text, grown with View > Piston size: the
 // default look stops at 16 px however large the piston (mdehn38, #1221).
 class PistonLook : public juce::LookAndFeel_V4 {
@@ -198,7 +209,7 @@ private:
   std::vector<Id> pedalManuals_;
   struct DivisionRow {
     Id divisionId = 0;
-    std::unique_ptr<juce::Label> name;
+    std::unique_ptr<RowNameLabel> name;
     std::vector<std::unique_ptr<PistonButton>> pistons;
     std::unique_ptr<PistonButton> cancel;
   };

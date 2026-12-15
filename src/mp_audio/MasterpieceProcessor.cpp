@@ -3787,6 +3787,9 @@ juce::String MasterpieceProcessor::settingsBody() const {
   text << "basscouplers " << (bassCouplers_ ? 1 : 0) << "\n";
   if (bassTop_.load() > 0) text << "bassrange " << bassTop_.load() << "\n";
   if (pedalManual_.load() != 0) text << "pedalmanual " << pedalManual_.load() << "\n";
+  for (int i = 0; i < divisionLinkCount_; ++i)
+    text << "linkeddivisions " << divisionLinks_[static_cast<size_t>(i)].first << " "
+         << divisionLinks_[static_cast<size_t>(i)].second << "\n";
   text << "releases " << static_cast<int>(samples_.releaseChoice()) << "\n";
   text << "releaselength " << samples_.releaseMaxMs() << "\n";
   text << "releasecutoff " << releaseCutoffDb_ << "\n";
@@ -3960,6 +3963,13 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
   else if (key == "basscouplers") bassCouplers_ = on;
   else if (key == "bassrange") bassTop_.store(juce::jlimit(0, 127, val.getIntValue()));
   else if (key == "pedalmanual") pedalManual_.store(val.getIntValue());
+  else if (key == "linkeddivisions") {
+    const auto parts = juce::StringArray::fromTokens(val, " ", "");
+    if (parts.size() == 2 && divisionLinkCount_ < kMaxDivisionLinks) {
+      const Id a = parts[0].getIntValue(), b = parts[1].getIntValue();
+      if (a != 0 && b != 0 && a != b) divisionLinks_[static_cast<size_t>(divisionLinkCount_++)] = {a, b};
+    }
+  }
   else if (key == "releases")
     samples_.setReleaseChoice(static_cast<SampleLibrary::ReleaseChoice>(juce::jlimit(0, 3, val.getIntValue())));
   else if (key == "releaselength") samples_.setReleaseMaxMs(val.getIntValue());
@@ -4398,6 +4408,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   voicing_.usingB = false;
   pageWindows_.clear();
   pedalManual_.store(0);
+  divisionLinkCount_ = 0;
   bassTop_.store(0);
   combinationSet_.clear();
   combWindow_ = {};
@@ -8952,9 +8963,13 @@ bool MasterpieceProcessor::storeIntoTarget() {
     case StoreTarget::Kind::Divisional:
       stored = player_.captureDivisional(storeTarget_.divisionId, storeTarget_.n, read);
       if (stored) player_.lightDivisional(storeTarget_.divisionId, storeTarget_.n);
-      if (const Id pedal = coupledPedalFor(storeTarget_.divisionId);
-          stored && pedal != 0 && player_.captureDivisional(pedal, storeTarget_.n, read))
-        player_.lightDivisional(pedal, storeTarget_.n);
+      if (stored) {
+        DivisionFollowers with{};
+        const int count = followersOf(storeTarget_.divisionId, with);
+        for (int i = 0; i < count; ++i)
+          if (player_.captureDivisional(with[static_cast<size_t>(i)], storeTarget_.n, read))
+            player_.lightDivisional(with[static_cast<size_t>(i)], storeTarget_.n);
+      }
       break;
     case StoreTarget::Kind::Step:
       // Into the step the sequencer is on; the frames after it stay as they are.
@@ -8977,11 +8992,13 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
   };
   storeTarget_ = {StoreTarget::Kind::Divisional, divisionId, n};
   // While the Pedal combinations are coupled, the Pedal's piston of the same
-  // number goes with this one, stored and recalled together.
-  const Id pedal = coupledPedalFor(divisionId);
+  // number goes with this one, stored and recalled together; so do the
+  // pistons of every linked division (D#1214).
+  DivisionFollowers with{};
+  const int count = followersOf(divisionId, with);
   if (captureMode()) {
     bool stored = player_.captureDivisional(divisionId, n, read);
-    if (pedal != 0) stored = player_.captureDivisional(pedal, n, read) || stored;
+    for (int i = 0; i < count; ++i) stored = player_.captureDivisional(with[static_cast<size_t>(i)], n, read) || stored;
     if (stored) combinationsDirty_.store(true, std::memory_order_release);
     afterPistonStore();
     return;
@@ -8989,19 +9006,26 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
   // One never captured cancels its division when the player has it so (#1536).
   const bool clears = emptyCombinationsClear_.load();
   const bool own = clears || player_.divisionalSet(divisionId, n);
-  const bool coupled = pedal != 0 && (clears || player_.divisionalSet(pedal, n));
-  if (!own && !coupled) {
+  std::array<bool, kMaxDivisionLinks + 1> recalls{};
+  bool any = own;
+  for (int i = 0; i < count; ++i) {
+    recalls[static_cast<size_t>(i)] = clears || player_.divisionalSet(with[static_cast<size_t>(i)], n);
+    any = any || recalls[static_cast<size_t>(i)];
+  }
+  if (!any) {
     // Nothing to recall: lit, so the press shows (#1532).
     player_.lightDivisional(divisionId, n);
-    if (pedal != 0) player_.lightDivisional(pedal, n);
+    for (int i = 0; i < count; ++i) player_.lightDivisional(with[static_cast<size_t>(i)], n);
     return;
   }
   playerScratch_.clear();
   if (own) player_.recallDivisional(divisionId, n, playerScratch_);
-  if (coupled) player_.recallDivisional(pedal, n, playerScratch_);
+  for (int i = 0; i < count; ++i)
+    if (recalls[static_cast<size_t>(i)]) player_.recallDivisional(with[static_cast<size_t>(i)], n, playerScratch_);
   applyPlayerChanges();
   if (own) player_.lightDivisional(divisionId, n);
-  if (coupled) player_.lightDivisional(pedal, n);
+  for (int i = 0; i < count; ++i)
+    if (recalls[static_cast<size_t>(i)]) player_.lightDivisional(with[static_cast<size_t>(i)], n);
 }
 
 void MasterpieceProcessor::routeFromControl(const MidiAction& action) {
@@ -9133,13 +9157,14 @@ void MasterpieceProcessor::pressGeneralCancel() {
 
 void MasterpieceProcessor::pressDivisionalCancel(Id divisionId) {
   const AudioLock audio(*this);
-  const Id pedal = coupledPedalFor(divisionId);
+  DivisionFollowers with{};
+  const int count = followersOf(divisionId, with);
   playerScratch_.clear();
   player_.divisionalCancel(divisionId, playerScratch_);
-  if (pedal != 0) player_.divisionalCancel(pedal, playerScratch_);
+  for (int i = 0; i < count; ++i) player_.divisionalCancel(with[static_cast<size_t>(i)], playerScratch_);
   applyPlayerChanges();
   player_.lightDivisional(divisionId, 0);
-  if (pedal != 0) player_.lightDivisional(pedal, 0);
+  for (int i = 0; i < count; ++i) player_.lightDivisional(with[static_cast<size_t>(i)], 0);
 }
 
 void MasterpieceProcessor::setPlayerPistonCounts(int generals, int divisionals) {
@@ -9434,7 +9459,70 @@ void MasterpieceProcessor::resetPlayerCombinations() {
   if (std::none_of(divisions.begin(), divisions.end(),
                    [this](const auto& d) { return d.divisionId == pedalManual_.load(); }))
     pedalManual_.store(0);
+  // A link to a division this organ has no row for is dropped.
+  {
+    const auto hasRow = [&divisions](Id id) {
+      return std::any_of(divisions.begin(), divisions.end(), [id](const auto& d) { return d.divisionId == id; });
+    };
+    int kept = 0;
+    for (int i = 0; i < divisionLinkCount_; ++i) {
+      const auto link = divisionLinks_[static_cast<size_t>(i)];
+      if (hasRow(link.first) && hasRow(link.second)) divisionLinks_[static_cast<size_t>(kept++)] = link;
+    }
+    divisionLinkCount_ = kept;
+  }
   player_.reset(std::move(elements), std::move(divisions));
+}
+
+std::vector<std::pair<Id, Id>> MasterpieceProcessor::divisionLinks() const {
+  const juce::ScopedLock lock(getCallbackLock());
+  return {divisionLinks_.begin(), divisionLinks_.begin() + divisionLinkCount_};
+}
+
+bool MasterpieceProcessor::divisionsLinked(Id a, Id b) const {
+  const juce::ScopedLock lock(getCallbackLock());
+  for (int i = 0; i < divisionLinkCount_; ++i) {
+    const auto l = divisionLinks_[static_cast<size_t>(i)];
+    if ((l.first == a && l.second == b) || (l.first == b && l.second == a)) return true;
+  }
+  return false;
+}
+
+void MasterpieceProcessor::setDivisionsLinked(Id a, Id b, bool on) {
+  if (a == 0 || b == 0 || a == b) return;
+  {
+    const AudioLock audio(*this);
+    int found = -1;
+    for (int i = 0; i < divisionLinkCount_; ++i) {
+      const auto l = divisionLinks_[static_cast<size_t>(i)];
+      if ((l.first == a && l.second == b) || (l.first == b && l.second == a)) found = i;
+    }
+    if (on && found < 0 && divisionLinkCount_ < kMaxDivisionLinks)
+      divisionLinks_[static_cast<size_t>(divisionLinkCount_++)] = {a, b};
+    if (!on && found >= 0) {
+      for (int i = found; i + 1 < divisionLinkCount_; ++i)
+        divisionLinks_[static_cast<size_t>(i)] = divisionLinks_[static_cast<size_t>(i + 1)];
+      --divisionLinkCount_;
+    }
+  }
+  markSettingsDirty();
+}
+
+int MasterpieceProcessor::followersOf(Id divisionId, DivisionFollowers& out) const {
+  int n = 0;
+  const auto add = [&](Id id) {
+    if (id == 0 || id == divisionId || n >= static_cast<int>(out.size())) return;
+    for (int i = 0; i < n; ++i)
+      if (out[static_cast<size_t>(i)] == id) return;
+    out[static_cast<size_t>(n++)] = id;
+  };
+  add(coupledPedalFor(divisionId));
+  for (int i = 0; i < divisionLinkCount_; ++i) {
+    const auto l = divisionLinks_[static_cast<size_t>(i)];
+    if (l.first == divisionId) add(l.second);
+    if (l.second == divisionId) add(l.first);
+  }
+  return n;
 }
 
 void MasterpieceProcessor::fireCombination(Id comboId) {

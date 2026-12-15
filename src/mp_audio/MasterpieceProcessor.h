@@ -863,6 +863,16 @@ public:
     pedalManual_.store(division);
     markSettingsDirty();
   }
+  // Linked divisions (D#1214): two divisions whose divisionals of the same
+  // number recall, store and cancel together, as the Pedal does with its
+  // manual. A set may put a manual's reeds or a floating division in a
+  // division of its own (St Edmundsbury's Great reeds), or the player plays
+  // two divisions from one keyboard (Nancy's Grand Orgue and Bombarde).
+  // Kept with the organ, at most kMaxDivisionLinks.
+  static constexpr int kMaxDivisionLinks = 8;
+  std::vector<std::pair<Id, Id>> divisionLinks() const;
+  bool divisionsLinked(Id a, Id b) const;
+  void setDivisionsLinked(Id a, Id b, bool on);
   // A change made on the audio thread (a MIDI button) raises a flag; the
   // window's save tick writes the global file.
   bool saveGlobalIfDirty() {
@@ -3326,6 +3336,14 @@ private:
     const CoupledDivisions cd = coupledDivisions();
     return pedalCoupled_.load() && cd.valid() && divisionId == cd.manual ? cd.pedal : 0;
   }
+  // Read and written under the callback lock: the audio thread reads them
+  // as a MIDI piston fires.
+  std::array<std::pair<Id, Id>, kMaxDivisionLinks> divisionLinks_{};
+  int divisionLinkCount_ = 0;
+  // The divisions whose divisionals go with this one's: the coupled Pedal
+  // and every linked division, each once. Fills `out`, returns the count.
+  using DivisionFollowers = std::array<Id, kMaxDivisionLinks + 1>;
+  int followersOf(Id divisionId, DivisionFollowers& out) const;
   void resetPlayerCombinations();
   void applyPlayerChanges();
   bool playerElementEngaged(const PlayerCombinations::Element& e) const;
