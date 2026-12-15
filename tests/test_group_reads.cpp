@@ -329,7 +329,8 @@ public:
     for (auto& m : makers) m.join();
     rank.makePipes();
     plain.makePipes();
-    for (const int threads : {std::min(8, cores), std::min(24, cores)}) {
+    for (const int threads : {8, 12, 16, 24}) {
+      if (threads > cores) break;
       for (int round = 0; round < 2; ++round)
         for (const int way : {0, 1, 2}) {
           const Result r = measure(way == 2 ? plain : rank, way == 1, threads);
@@ -337,7 +338,6 @@ public:
                       "%.0f us, steady %.0f us\n",
                       threads, way == 0 ? "whole blocks" : way == 1 ? "by groups   " : "uncompressed", r.start, r.strike, r.after, r.steady);
         }
-      if (cores <= 8) break;
     }
   }
 };
