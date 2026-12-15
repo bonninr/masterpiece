@@ -259,6 +259,10 @@ private:
   Csr wiresBySource_, wiresByCondition_, wiresByDest_;
   // Whether another plain wire into this one's destination fires.
   bool heldByAnother(int32_t w) const;
+  // A division input switch that a plain wire still holds in (wiredHold), or
+  // whose division note a key action still reaches (keyedInput).
+  bool wiredHold(int32_t s) const;
+  bool keyedInput(int32_t s) const;
   // What else a switch moves: control linkages it gates, division inputs it
   // plays, whether a stop, pallet or key action reads it.
   Csr linksByCondition_, inputsBySwitch_;
