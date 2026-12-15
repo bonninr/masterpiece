@@ -3220,32 +3220,40 @@ private:
   // — a coupler is nothing more than an edge of that graph.
   void startNote(int channel, int midiNote, int velocity);
   void stopNote(int channel, int midiNote, int velocity);
+  // One press of a key, as held until its release (noteKey, mappedNoteKey).
+  using PressId = int64_t;
   // The same, with the manual already decided. A mapped rig names it outright;
   // an unmapped one derives it from the channel.
   // `playedNote` is the key as played on that manual, before transposition;
   // -1 when it is `midiNote` itself. It is what the drawn manual lights.
-  void startNoteOnKeyboard(Id keyboard, int noteKeyId, int midiNote,
+  void startNoteOnKeyboard(Id keyboard, PressId noteKeyId, int midiNote,
                            int velocity, int playedNote = -1);
-  void stopNoteByKey(int noteKeyId, int velocity);
+  void stopNoteByKey(PressId noteKeyId, int velocity);
   // A key let go: held over while the sustain pedal is down, released
   // otherwise. Audio thread.
-  void keyUp(int noteKeyId, int velocity);
+  void keyUp(PressId noteKeyId, int velocity);
   // The pedal down or up; up releases every key it held over.
   void setSustainDown(bool down);
-  // Notes are held per (channel, key): two manuals playing the same key are
-  // two separate presses and one release must not silence both.
-  static int noteKey(int channel, int midiNote) {
-    return (channel << 8) | (midiNote & 0xff);
+  // Notes are held per (device, channel, key): two manuals playing the same
+  // key are two separate presses and one release must not silence both.
+  static PressId noteKey(int device, int channel, int midiNote) {
+    return onDevice(device, (channel << 8) | (midiNote & 0xff));
   }
-  // A press the player's mapping sent to a manual: held per (channel, manual,
-  // key), apart from the keys above. One channel can reach several manuals,
+  // A press the player's mapping sent to a manual: held per (device, channel,
+  // manual, key), apart from the keys above. One channel can reach several manuals,
   // and one manual can hear several channels; a release lets go only of what
   // its own channel pressed. Keyed on the manual alone, a Grand Orgue still
   // bound to the channel the Positif took let go of its held key when the
-  // same key was let go on the Positif (#1124).
-  static int mappedNoteKey(int channel, Id keyboard, int midiNote) {
-    return (1 << 29) | ((channel & 0x1f) << 24) |
-           ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff);
+  // same key was let go on the Positif (#1124). Keyed with no device, two
+  // MIDI keyboards on one channel that both reach a manual let go of each
+  // other's key there.
+  static PressId mappedNoteKey(int device, int channel, Id keyboard, int midiNote) {
+    return onDevice(device, (1 << 29) | ((channel & 0x1f) << 24) |
+                                ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff));
+  }
+  static PressId onDevice(int device, int key) {
+    return static_cast<PressId>((static_cast<uint64_t>(static_cast<uint32_t>(device)) << 32) |
+                                static_cast<uint32_t>(key));
   }
   // Recall or capture the combination this switch fires, if it fires one.
   // Returns true when the switch was a piston, so the caller knows it has
@@ -3582,7 +3590,7 @@ private:
   std::vector<std::pair<Id, bool>> networkMoves_;  // reserved at load, never grown
   size_t networkMovesDropped_ = 0;
   // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
-  std::unordered_map<int, std::pair<Id, int>> eventKeys_;
+  std::unordered_map<PressId, std::pair<Id, int>> eventKeys_;
   // "Stop changes leave the notes already held alone" in event mode. Pipe
   // moves the keys cause (keyMoves_) sound as the network says; a stop or
   // tremulant moved while keys are down leaves their keyed pipes as they
@@ -4160,7 +4168,7 @@ private:
   std::atomic<bool> sustainPedal_{false};
   // Audio thread: whether the pedal is down, and the keys let go under it.
   bool sustainDown_ = false;
-  std::vector<int> sustainedKeys_;
+  std::vector<PressId> sustainedKeys_;
   std::atomic<bool> learnNoiseFilter_{false};
   // Keys held while learning with the noise filter on, until one has been
   // held long enough. Audio thread only.
@@ -4395,7 +4403,7 @@ private:
   std::map<std::tuple<int, int, std::string>, std::string> displayLines_;
   // Keys played on a manual that sends them on, by key id, so the note-off
   // goes out on the note the note-on did.
-  std::unordered_map<int, std::pair<Id, int>> keySends_;
+  std::unordered_map<PressId, std::pair<Id, int>> keySends_;
   // sysExOnly: the system exclusive sends alone, which go first after a load:
   // a controller's mode message comes before the lamps it lights.
   void emitSends(bool sysExOnly = false);
@@ -4425,7 +4433,7 @@ private:
   void sendKey(Id keyboard, int midiNote, int velocity, bool on);
   // Where each held key switch came from, as (channel, device): a key can be
   // a switch with no note sounding, on an organ played through its pallets.
-  std::unordered_map<int, std::pair<int, int>> heldKeySwitchOrigin_;
+  std::unordered_map<PressId, std::pair<int, int>> heldKeySwitchOrigin_;
   // Release everything played from this channel of this device -- what All
   // Notes Off and its relatives mean, per the MIDI standard.
   void releaseChannel(int channel, int deviceId);
@@ -4519,7 +4527,7 @@ private:
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.
-  std::unordered_map<int, HeldNote> eventKeyOrigin_;
+  std::unordered_map<PressId, HeldNote> eventKeyOrigin_;
   // Which keys are down on which manual, by manual id (low six bits) and key.
   // Written on the audio thread where a note starts or stops on a manual,
   // read by the drawn manuals, so a key lights on the manual it reached
@@ -4534,7 +4542,7 @@ private:
   void setKeyDown(Id keyboard, int note, bool down);
   // The keys held on a channel whose manual a piston is switching, to strike
   // again on the new one. Reserved at prepare, so the switch does not allocate.
-  std::vector<std::pair<int, HeldNote>> rerouteScratch_;
+  std::vector<std::pair<PressId, HeldNote>> rerouteScratch_;
   // The registration the sounding notes were started with, owned by the audio
   // thread, so a change can be told from what is already playing.
   std::unordered_set<Id> appliedStops_;
@@ -4699,7 +4707,7 @@ private:
   std::unordered_set<Id> keySwitchIds_;
   // The key switches held down, by the same key id soundingNotes_ uses, so a
   // note-off finds the switch its note-on engaged.
-  std::unordered_map<int, Id> heldKeySwitches_;
+  std::unordered_map<PressId, Id> heldKeySwitches_;
   // Open pallets and the note id their voices sound under. Reserved at load
   // to the number of pallets, so opening one does not allocate.
   std::unordered_map<Id, uint64_t> palletNotes_;

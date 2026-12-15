@@ -74,6 +74,7 @@ public:
     constexpr mp::Id kGreat = 2, kPositif = 3;
     constexpr int kC = 60;
     constexpr int kConsole = 3;  // a MIDI device; 1 is the split keyboard's own
+    constexpr int kPedalboard = 4;
 
     // Each setup: the bindings it makes, the channels the Great and the
     // Positif are played on and the devices they come from (0: the host).
@@ -124,6 +125,23 @@ public:
            p.editMidiMap([&](mp::MidiMap& map) { map.addKeyboardBinding(b); });
          },
          3, 2, kConsole, kConsole},
+        // Two MIDI keyboards on one channel: the Great hears any device, so
+        // the second one plays the Great's C along with the Positif's. Its
+        // release lets go of its own press; the first one's key holds on.
+        {"two devices on channel 1, the Great set for any device",
+         [](mp::MasterpieceProcessor& p) {
+           p.editMidiMap([&](mp::MidiMap& map) {
+             mp::MidiMap::KeyboardBinding b;
+             b.channel = 1;
+             b.keyboardId = kPositif;
+             b.deviceId = kPedalboard;
+             map.addKeyboardBinding(b);
+             b.keyboardId = kGreat;
+             b.deviceId = 0;
+             map.addKeyboardBinding(b);
+           });
+         },
+         1, 1, kConsole, kPedalboard},
     };
 
     for (const Setup& setup : setups) {
