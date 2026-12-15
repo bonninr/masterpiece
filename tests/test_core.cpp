@@ -19606,6 +19606,8 @@ public:
     const auto& pc = proc.playerCombinations();
 
     MP_CHECK(proc.levelStep() == 10, "the sequencer reads ten frames to a level");
+    // An empty general clears the stops here, so its recall shows (#1692).
+    proc.setEmptyCombinationsClear(true);
     proc.setStepperLevels(true);
     proc.setLevelSize(8);
     MP_CHECK(proc.levelStep() == 8, "levels of eight generals");
