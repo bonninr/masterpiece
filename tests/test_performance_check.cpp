@@ -317,6 +317,7 @@ public:
     {
       // A run for each count in place of "Every logical processor"; the
       // best count joins the combination.
+      using V = std::vector<int>;
       ModelRig rig;
       rig.procs = 16;
       rig.threadsNowValue = 15;
