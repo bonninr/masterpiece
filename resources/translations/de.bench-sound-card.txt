@@ -1,0 +1,3 @@
+"Through the sound card" = "Über die Soundkarte"
+"Plays the generated organ through the sound card at zero volume, so the check includes the card and its driver. Turn it off when another program uses the card." = "Spielt die erzeugte Orgel mit Lautstärke null über die Soundkarte, damit der Test die Karte und ihren Treiber einschließt. Schalten Sie es aus, wenn ein anderes Programm die Karte verwendet."
+"The sound card changed during the check. The best settings measured before stay applied." = "Die Soundkarte hat sich während des Tests geändert. Die zuvor gemessenen besten Einstellungen bleiben angewendet."

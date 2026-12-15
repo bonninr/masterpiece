@@ -27,7 +27,9 @@ public:
   void hold(int keys) override;
   int stopCount() const override { return static_cast<int>(order_.size()); }
   void drawStops(int n) override;
-  int64_t lateBlocks() const override { return proc_.lateBlocksTotal(); }
+  int64_t lateBlocks() const override { return proc_.lateBlocksTotal() + (extraLate_ ? extraLate_() : 0); }
+  // Late blocks counted elsewhere as well: the sound card's own (#1685).
+  void addLateSource(std::function<int64_t()> f) { extraLate_ = std::move(f); }
   int voices() const override { return proc_.soundingVoices(); }
   // The pool the check runs with: lifted past the player's limit
   // (fullOrgan), as far as the memory free allows.
@@ -35,6 +37,8 @@ public:
   void restore() override;
   double speed() override { return processorSpeed(); }
   std::string heat() override;
+  int logicalProcessors() const override { return MasterpieceProcessor::usableProcessors(); }
+  int threadsNow() const override { return proc_.renderThreadCount(); }
   // An organ loaded under the check: its registration and keys forgotten,
   // the settings alone put back.
   void organChanged();
@@ -63,6 +67,7 @@ private:
   // The stops drawStops() draws, a division's at a time in turn: the first
   // few stops sound on every manual, as the chord does.
   std::vector<Id> order_;
+  std::function<int64_t()> extraLate_;
 };
 
 // The switches a stop waits on besides its own knob, among `candidates`:
@@ -110,8 +115,9 @@ public:
 };
 
 // The first-start check (#1422): the bench organ (TestSound.h) generated and
-// loaded in an engine of its own, which renders at the audio device's pace
-// and sounds nowhere; the check plays it, and the best setup goes to the
+// loaded in an engine of its own, which renders in the sound card's own calls
+// at zero volume (#1685), or at the device's pace on a thread of its own when
+// the player turns that off or no card plays; the check plays it, and the best setup goes to the
 // player's engine, at the end or when stopped, the best so far. The player's
 // organ, registration and keys stay as they are, and any organ can be
 // loaded, whatever its definition says of its keys.
@@ -149,6 +155,8 @@ public:
   // putting back what was there before it started.
   bool changed() const { return changed_; }
   void restorePrevious();
+  // Whether the run under way plays through the sound card.
+  bool throughCard() const { return card_ != nullptr; }
 
 private:
   enum class Phase { Idle, Preparing, Measuring, Done };
@@ -166,6 +174,8 @@ private:
   std::unique_ptr<ProcessorPerfRig> rig_;
   std::unique_ptr<PerformanceCheck> check_;
   std::unique_ptr<juce::Thread> preparer_, pacer_;
+  std::unique_ptr<juce::AudioIODeviceCallback> card_;
+  void detachCard();
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
   std::atomic<bool> cancelled_{false};
   std::vector<int64_t> runMs_;
