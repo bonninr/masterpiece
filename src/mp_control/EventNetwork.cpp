@@ -461,6 +461,22 @@ bool EventNetwork::heldByAnother(int32_t w) const {
   return false;
 }
 
+bool EventNetwork::wiredHold(int32_t s) const {
+  for (const int32_t* o = wiresByDest_.begin(s); o != wiresByDest_.end(s); ++o) {
+    const Wire& y = wires_[static_cast<size_t>(*o)];
+    if (y.engage == 1 && y.disengage == 2 && fired_[static_cast<size_t>(*o)] != 0) return true;
+  }
+  return false;
+}
+
+bool EventNetwork::keyedInput(int32_t s) const {
+  for (const int32_t* in = inputsBySwitch_.begin(s); in != inputsBySwitch_.end(s); ++in) {
+    const auto& [div, note] = inputs_[static_cast<size_t>(*in)];
+    if (divKeyed_[static_cast<size_t>(div) * kNotes + static_cast<size_t>(note)] != 0) return true;
+  }
+  return false;
+}
+
 void EventNetwork::judgeWire(int32_t w) {
   const bool now = fires(w);
   if (now == (fired_[static_cast<size_t>(w)] != 0)) return;
@@ -476,7 +492,11 @@ void EventNetwork::judgeWire(int32_t w) {
   if (!now && code == 7 && rules_.code7Momentary && x.dstLatching) return;
   // NetworkRules::sharedHold: a plain wire letting go leaves a momentary
   // destination that another plain wire still holds in.
-  if (!now && x.engage == 1 && code == 2 && rules_.sharedHold && !x.dstLatching && heldByAnother(w)) return;
+  // The same for a division input switch that a key action still reaches:
+  // a coupled keyboard holds it in while the keyboard wired to it lets go.
+  if (!now && x.engage == 1 && code == 2 && rules_.sharedHold && !x.dstLatching &&
+      (heldByAnother(w) || keyedInput(x.dst)))
+    return;
   if (engages(code)) push(now_, Ev::SetSwitch, x.dst, 1);
   else if (disengages(code)) push(now_, Ev::SetSwitch, x.dst, 0);
 }
@@ -1086,8 +1106,15 @@ void EventNetwork::settleSounding() {
     const bool keyed = divKeyedNext_[k] != 0;
     if (keyed != (divKeyed_[k] != 0)) {
       const auto note = static_cast<int32_t>(k);
-      for (const int32_t* s = inputSwitchesByNote_.begin(note); s != inputSwitchesByNote_.end(note); ++s)
+      for (const int32_t* s = inputSwitchesByNote_.begin(note); s != inputSwitchesByNote_.end(note); ++s) {
+        // NetworkRules::sharedHold: the last key action letting go leaves an
+        // input switch that the organ's own wiring still holds in. Ermelo's
+        // keys reach their division by wires from the key switches; the same
+        // key coupled from another manual took the held note's input out with
+        // it on its release, and the pipes behind it stopped.
+        if (!keyed && rules_.sharedHold && wiredHold(*s)) continue;
         push(now_, Ev::SetSwitch, *s, keyed ? 1 : 0);
+      }
     }
     divNoteNext_[k] = static_cast<uint16_t>(divKeyedNext_[k] + divInput_[k]);
   }
