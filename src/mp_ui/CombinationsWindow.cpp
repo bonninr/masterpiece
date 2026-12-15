@@ -853,6 +853,10 @@ void CombinationsPanel::refreshState() {
                     ? TRANS("Press Set, then a general, to store what is drawn. - and + step through the "
                             "generals, the level buttons through the levels. Right-click any piston to map "
                             "it to your console.")
+                : proc_.emptyCombinationsClear()
+                    ? TRANS("Press Set, then a piston, to store what is drawn. "
+                            "A piston never set clears the stops it could set. Right-click any piston "
+                            "to map it to your console.")
                     : TRANS("Press Set, then a piston, to store what is drawn. "
                             "A piston never set does nothing. Right-click any piston "
                             "to map it to your console."),

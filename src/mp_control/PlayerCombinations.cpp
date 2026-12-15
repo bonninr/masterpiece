@@ -653,13 +653,17 @@ bool PlayerCombinations::captureDivisional(Id divisionId, int n,
 
 void PlayerCombinations::recallGeneral(int n, std::vector<Change>& out) const {
   if (n < 1 || n > generalCount_) return;
-  recallInto(generals_[static_cast<size_t>(n)], 0, true, out);
+  const Registration& r = generals_[static_cast<size_t>(n)];
+  if (!r.set && emptyCancels()) generalCancel(out);
+  else recallInto(r, 0, true, out);
 }
 
 void PlayerCombinations::recallDivisional(Id divisionId, int n,
                                           std::vector<Change>& out) const {
-  if (const Registration* r = divisional(divisionId, n))
-    recallInto(*r, divisionId, false, out);
+  const Registration* r = divisional(divisionId, n);
+  if (r == nullptr) return;
+  if (!r->set && emptyCancels()) divisionalCancel(divisionId, out);
+  else recallInto(*r, divisionId, false, out);
 }
 
 // A cancel puts every element off, draws those whose switch says so and
@@ -927,6 +931,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
   levelOnly_ = false;
   Registration& r = frames_[static_cast<size_t>(oneBased)];
   if (capturing) captureInto(r, 0, true, isEngaged);
+  else if (!r.set && emptyCancels()) generalCancel(out);
   else recallInto(r, 0, true, out);
   unlight();
   return true;

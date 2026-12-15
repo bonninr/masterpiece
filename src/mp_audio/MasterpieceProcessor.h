@@ -1332,6 +1332,14 @@ public:
   // started on, after pistons moved it (#90). Off by default, as in Hauptwerk
   // and GrandOrgue, whose General Cancel leaves the master couplers alone.
   bool cancelResetsKeyboards() const { return cancelResetsKeyboards_.load(); }
+  // Whether a general, divisional or sequencer step never set cancels what it
+  // could set, as a new organ's blank pistons do (#1536). Off by default: the
+  // stops stay as they are (#1692).
+  bool emptyCombinationsClear() const { return emptyCombinationsClear_.load(); }
+  void setEmptyCombinationsClear(bool on) {
+    emptyCombinationsClear_.store(on);
+    writeGlobalFile();
+  }
   // Whether the combinations window stays above every other program's
   // windows, not only above the console (#130). The program's, not an organ's.
   bool combinationsOnTop() const { return combinationsOnTop_; }
@@ -4156,6 +4164,7 @@ private:
   // Keyboards moved by pistons, and where they were before (#90).
   std::atomic<bool> pistonRouted_{false};
   std::atomic<bool> cancelResetsKeyboards_{false};
+  std::atomic<bool> emptyCombinationsClear_{false};
   std::atomic<bool> stopsLeaveHeldNotes_{false};
   std::atomic<bool> sustainPedal_{false};
   // Audio thread: whether the pedal is down, and the keys let go under it.
