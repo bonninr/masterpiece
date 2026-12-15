@@ -6241,6 +6241,14 @@ juce::File MasterpieceProcessor::consoleMidiFile() {
       .getChildFile("console.mpmidi");
 }
 
+// The lines of the console file this version cannot read, as a newer one wrote
+// them: they go back into the file with every save (#1214).
+static juce::String consoleFileText(const MidiMap& console, const MidiMap& previous) {
+  juce::String text(console.toText());
+  for (const auto& u : previous.unreadLines()) text << juce::String::fromUTF8(u.text.c_str()).trimEnd() << "\n";
+  return text;
+}
+
 bool MasterpieceProcessor::saveMidiMap() const {
   if (savesHeld()) return false;
   // Two files: what belongs to this organ -- its stops, shoes, manuals,
@@ -6254,6 +6262,8 @@ bool MasterpieceProcessor::saveMidiMap() const {
   console.clearKeyboardBindings();
   console.keepOnlyConsoleSendsAndShortcuts();
   const auto cf = consoleMidiFile();
+  MidiMap previous;
+  if (cf.existsAsFile()) previous.fromText(cf.loadFileAsString().toStdString());
   {
     using Key = std::pair<MidiTargetKind, Id>;
     std::map<Key, std::vector<MidiBinding>> byManual;
@@ -6271,8 +6281,7 @@ bool MasterpieceProcessor::saveMidiMap() const {
     }
     // What the console file held by manual for pistons this organ has none
     // for: another organ's, kept.
-    MidiMap previous;
-    if (cf.existsAsFile() && previous.fromText(cf.loadFileAsString().toStdString())) {
+    {
       std::map<Key, std::vector<MidiBinding>> kept;
       for (const auto& b : previous.bindings())
         if ((b.targetKind == MidiTargetKind::PlayerDivisional ||
@@ -6293,8 +6302,29 @@ bool MasterpieceProcessor::saveMidiMap() const {
     for (const auto& b : previous.bindings())
       if (consolePedalOf(b) > 0) console.bindFrom(previous, b);
   }
+  // Saved before an organ brought the console's buttons into memory, as a knob
+  // learned with no organ open: the file's own stay beside it (#1214).
+  if (!consoleMidiRead_.load(std::memory_order_acquire)) {
+    const MidiMap learned = console;
+    for (const auto& b : previous.bindings()) {
+      if (!MidiMap::isConsoleTarget(b.targetKind) || !learned.bindingsFor(b.targetKind, b.targetId).empty()) continue;
+      MidiSource source = b.source;
+      if (source.deviceId != MidiDeviceMap::kAnyDevice)
+        source.deviceId = console.devices().idFor(previous.devices().nameFor(b.source.deviceId),
+                                                  previous.devices().identifierFor(b.source.deviceId));
+      const auto& rows = learned.bindings();
+      if (std::any_of(rows.begin(), rows.end(), [&](const MidiBinding& l) { return l.source == source; })) continue;
+      console.bindFrom(previous, b);
+    }
+    for (const auto& s : previous.sends())
+      if (MidiMap::isConsoleTarget(s.targetKind) && learned.sendsFor(s.targetKind, s.targetId).empty())
+        console.setSendsFor(s.targetKind, s.targetId, previous.sendsFor(s.targetKind, s.targetId));
+    for (const auto& k : previous.shortcuts())
+      if (MidiMap::isConsoleTarget(k.targetKind) && learned.shortcutsFor(k.targetKind, k.targetId).empty())
+        console.setShortcutsFor(k.targetKind, k.targetId, previous.shortcutsFor(k.targetKind, k.targetId));
+  }
   cf.getParentDirectory().createDirectory();
-  mp::writeTextFile(cf, juce::String(console.toText()));
+  mp::writeTextFile(cf, consoleFileText(console, previous));
 
   const auto f = organFileForSaving("midi", ".mpmidi");
   if (f.getFullPathName().isEmpty()) return false;
@@ -6324,9 +6354,16 @@ void MasterpieceProcessor::applyConsoleMidi() {
   // Nothing saved for the console yet: whatever the organ's own file carried
   // stays, and moves to the console file with the next save.
   const auto cf = consoleMidiFile();
-  if (!cf.existsAsFile()) return;
+  if (!cf.existsAsFile()) {
+    consoleMidiRead_.store(true, std::memory_order_release);
+    return;
+  }
   MidiMap console;
-  if (!console.fromText(cf.loadFileAsString().toStdString())) return;
+  console.fromText(cf.loadFileAsString().toStdString());
+  // A line this version cannot read leaves the others in use (#1214).
+  for (const auto& u : console.unreadLines())
+    juce::Logger::writeToLog("midi: line " + juce::String(u.number) + " of " + cf.getFileName() +
+                             " not read, kept in the file: " + juce::String::fromUTF8(u.text.c_str()));
   // An organ's own file can still hold the player's generals and the like,
   // saved before they had a file of their own (#103). They stay beside the
   // console's wherever the console does not use the same button: dropped,
@@ -6366,6 +6403,7 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& k : console.shortcuts())
     if (MidiMap::isConsoleTarget(k.targetKind)) keyed.insert({k.targetKind, k.targetId});
   for (const auto& [kind, id] : keyed) midiMap_.setShortcutsFor(kind, id, console.shortcutsFor(kind, id));
+  consoleMidiRead_.store(true, std::memory_order_release);
 }
 
 const std::vector<PlayerCombinations::Division>& MasterpieceProcessor::playedRows() const {
@@ -6454,7 +6492,8 @@ void MasterpieceProcessor::applyConsolePedals(const MidiMap& console) {
 std::optional<MidiBinding> MasterpieceProcessor::consolePedal(int n) const {
   MidiMap console;
   const auto cf = consoleMidiFile();
-  if (!cf.existsAsFile() || !console.fromText(cf.loadFileAsString().toStdString())) return std::nullopt;
+  if (!cf.existsAsFile()) return std::nullopt;
+  console.fromText(cf.loadFileAsString().toStdString());
   const auto rows = console.bindingsFor(MidiTargetKind::ContinuousControl, consolePedalTarget(n));
   if (rows.empty()) return std::nullopt;
   // The device in this map's numbering, as the rows of the MIDI window name it.
@@ -6468,6 +6507,7 @@ void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> sour
   MidiMap console;
   const auto cf = consoleMidiFile();
   if (cf.existsAsFile()) console.fromText(cf.loadFileAsString().toStdString());
+  const MidiMap previous = console;
   console.setBindingsFor(MidiTargetKind::ContinuousControl, consolePedalTarget(n), {});
   if (source) {
     MidiBinding b;
@@ -6478,7 +6518,7 @@ void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> sour
     console.bindFrom(midiMap_, b);
   }
   cf.getParentDirectory().createDirectory();
-  mp::writeTextFile(cf, juce::String(console.toText()));
+  mp::writeTextFile(cf, consoleFileText(console, previous));
   const AudioLock audio(*this);
   applyConsolePedals(console);
 }
@@ -6505,6 +6545,7 @@ void MasterpieceProcessor::clearDefaultConsole() {
 bool MasterpieceProcessor::loadMidiMap() {
   midiMapUnknownManuals_ = 0;
   playedRowsValid_ = false;
+  consoleMidiRead_.store(false, std::memory_order_release);
   switchMidiOwner_ = switchMidiOwners(model_);
   // The last organ's stops and shoes go: their switch and control numbers
   // mean other things here. They lingered when this organ had no file.
