@@ -557,6 +557,11 @@ private:
   // cache's fingerprint; empty when no cache is read or written.
   std::string samplesStamp_;
   std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const;
+  // One line in cache-history.txt beside the caches: when, which cache, what
+  // became of it. Read by the diagnostics export.
+  // cacheFile: the cache the line is about, by default the current one.
+  void noteCacheEvent(const std::string& what, const std::string& cacheFile = {}) const;
+  mutable std::mutex historyMutex_;
   CacheMode cacheMode_ = CacheMode::Single;
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};

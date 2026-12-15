@@ -244,4 +244,89 @@ public:
 };
 static CacheAnyFolderTest g_cacheAnyFolder;
 
+// A file the definition does not name, in a folder with samples: a thumbnail
+// database, a note, another program's settings. The cache stays good. A
+// changed sample still makes it out of date. Each outcome gets a line in
+// cache-history.txt beside the caches.
+class CacheOtherFilesTest final : public mp::test::Test {
+public:
+  CacheOtherFilesTest() : Test("functional.load.cache-other-files", Category::Functional) {}
+
+  void run() override {
+    using L = mp::SampleLibrary;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_other_files");
+    root.deleteRecursively();
+    root.createDirectory();
+    const auto cacheDir = root.getChildFile("cache");
+    cacheDir.createDirectory();
+    mp::OrganModel model;
+    for (int i = 1; i <= 6; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeWav(root.getChildFile(name));
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    auto load = [&](CapturedLog& log) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(1);
+      lib.setCacheDir(cacheDir.getFullPathName().toStdString());
+      lib.setCacheMode(L::CacheMode::PerOrgan);
+      lib.setCacheIdentity("Organ-2", "definition 00aa|100");
+      const auto report = lib.loadAll(model, root.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest);
+      lib.finishCacheWrite(false);
+      (void)log;
+      return report.loaded;
+    };
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: saved"), "the first load saves a cache: " + log.all());
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails");
+    root.getChildFile("desktop.ini").replaceWithText("[.ShellClassInfo]");
+    root.getChildFile("notes.txt").replaceWithText("another program's file");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"),
+               "files the definition does not name leave the cache good: " + log.all());
+    }
+    root.getChildFile("notes.txt").replaceWithText("another program's file, changed later");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"), "a change to such a file leaves it good too: " + log.all());
+    }
+    {
+      // A sample of another length.
+      juce::WavAudioFormat wav;
+      std::unique_ptr<juce::FileOutputStream> os(root.getChildFile("s2.wav").createOutputStream());
+      os->setPosition(0);
+      os->truncate();
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          wav.createWriterFor(os.release(), 48000.0, 1, 16, juce::StringPairArray(), 0));
+      juce::AudioBuffer<float> tone(1, 9600);
+      tone.clear();
+      w->writeFromAudioSampleBuffer(tone, 0, 9600);
+    }
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: not read"), "a changed sample makes the cache out of date: " + log.all());
+    }
+    const auto history = cacheDir.getChildFile("cache-history.txt");
+    MP_CHECK(history.existsAsFile(), "the history file is there");
+    juce::StringArray lines;
+    history.readLines(lines);
+    lines.removeEmptyStrings();
+    MP_CHECK(lines.size() >= 3, "it holds a line for each outcome: " + history.loadFileAsString().toStdString());
+    MP_CHECK(lines[0].contains("samples-Organ-2.mpcache not read: there is no cache"),
+             "the first line says there was no cache yet: " + lines[0].toStdString());
+    MP_CHECK(history.loadFileAsString().contains("samples-Organ-2.mpcache saved"), "a save has its line");
+    MP_CHECK(lines[lines.size() - 1].contains("saved") && lines[lines.size() - 2].contains("not read"),
+             "the last lines say the cache was passed over and written again: " +
+                 history.loadFileAsString().toStdString());
+    root.deleteRecursively();
+  }
+};
+static CacheOtherFilesTest g_cacheOtherFiles;
+
 #endif  // MP_TEST_HAS_AUDIO
