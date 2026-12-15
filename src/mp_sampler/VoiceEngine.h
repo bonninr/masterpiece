@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -1777,12 +1778,50 @@ private:
   int minVoicesPerThread_ = 32;
   bool listsMade_ = false;  // by the last renderBuses()
   double shareFrom_ = 0.0;
+  // What a voice costs one frame on a slow computer, measured on a two-core
+  // 3.3 GHz processor of 2012 with every realism option on: the least a voice
+  // is taken to cost here.
+  static constexpr double kVoiceFrameSeconds = 6.0e-9;
+  // What a voice costs one frame on this computer, as the audio thread timed
+  // it rendering alone (#1704): a Raspberry Pi takes several times the
+  // figure above. Audio thread only.
+  double voiceFrameSeconds_ = kVoiceFrameSeconds;
+  // Times a render the audio thread does alone, of enough voices to time.
+  struct AloneTimer {
+    VoiceEngine* engine = nullptr;
+    size_t voices = 0;
+    int frames = 0;
+    std::chrono::steady_clock::time_point start;
+    AloneTimer(VoiceEngine* e, size_t v, int f) : voices(v), frames(f) {
+      if (e->shareFrom_ <= 0.0 || v < kTimedVoices || f <= 0) return;
+      engine = e;
+      start = std::chrono::steady_clock::now();
+    }
+    ~AloneTimer() {
+      if (engine == nullptr) return;
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      engine->noteVoiceCost(seconds / (static_cast<double>(voices) * frames));
+    }
+    AloneTimer(const AloneTimer&) = delete;
+    AloneTimer& operator=(const AloneTimer&) = delete;
+  };
+  static constexpr size_t kTimedVoices = 32;
+
+public:
+  // A measured cost of one voice for one frame. Up at once, down slowly: one
+  // block the system interrupted shares sooner, as before RC2, and one quick
+  // block never keeps a slow computer on one thread. Public for tests.
+  void noteVoiceCost(double seconds) {
+    if (!(seconds > 0.0)) return;
+    const double rate = seconds > voiceFrameSeconds_ ? 0.5 : 0.05;
+    voiceFrameSeconds_ = std::max(kVoiceFrameSeconds, voiceFrameSeconds_ + rate * (seconds - voiceFrameSeconds_));
+  }
+  double voiceFrameSeconds() const { return voiceFrameSeconds_; }
+
+private:
   // Threads worth using for this many voices, the audio thread counted.
   size_t threadsWorth(size_t voices) const {
-    // What a voice costs one frame on a slow computer, measured on a
-    // two-core 3.3 GHz processor of 2012 with every realism option on.
-    constexpr double kVoiceFrameSeconds = 6.0e-9;
-    if (static_cast<double>(voices) * kVoiceFrameSeconds * sampleRate_ < shareFrom_) return 1;
+    if (static_cast<double>(voices) * voiceFrameSeconds_ * sampleRate_ < shareFrom_) return 1;
     return std::max(size_t{1}, voices / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
   }
   int maxFrames_ = 0;

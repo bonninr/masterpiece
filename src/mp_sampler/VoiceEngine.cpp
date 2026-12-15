@@ -3778,6 +3778,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   if (!workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_)
     shares = std::min(workers_.size() + 1, threadsWorth(count));
   if (shares <= 1) {
+    const AloneTimer timer(this, count, numFrames);
     renderList(jobList_.data(), count, out, numChannels, numFrames, 0);
     return;
   }
@@ -4168,6 +4169,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       // Every chunk in order, whichever thread rendered it.
       for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
     } else {
+      const AloneTimer timer(this, total, numFrames);
       for (int b = 0; b < numBuses; ++b) {
         const auto& list = busLists_[static_cast<size_t>(b)];
         renderList(list.data(), list.size(), busOut[b], numChannels, numFrames, 0);
@@ -4186,11 +4188,18 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     }
     return;
   }
+  // Whether the threads share at all: the block's voices together, as the
+  // chunks above count them. Bus by bus, an organ with a few boxes kept every
+  // voice on the audio thread (#1704).
+  size_t total = 0;
+  for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+  const bool share = threaded && threadsWorth(total) > 1;
   for (int b = 0; b < numBuses; ++b) {
     const size_t count = busLists_[static_cast<size_t>(b)].size();
     size_t shares = 1;
-    if (threaded)
-      shares = std::min(workers_.size() + 1, threadsWorth(count));
+    if (share)
+      shares = std::min(workers_.size() + 1,
+                        std::max(size_t{1}, count / static_cast<size_t>(std::max(1, minVoicesPerThread_))));
     if (shares < 1) shares = 1;
     for (size_t w = 0; w < workers_.size(); ++w) {
       Worker& wk = *workers_[w];
@@ -4218,6 +4227,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   }
 
   // The audio thread's share of every bus: the first, as render() takes it.
+  // Timed when it renders them all alone.
+  const AloneTimer timer(this, helpers == 0 ? total : 0, numFrames);
   for (int b = 0; b < numBuses; ++b) {
     const auto& list = busLists_[static_cast<size_t>(b)];
     size_t shares = 1;

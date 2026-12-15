@@ -6470,6 +6470,81 @@ public:
 static VoiceEngineLateHelperTest g_voiceLateHelper;
 static VoiceEngineWorkerHookTest g_voiceWorkerHook;
 
+// A slow computer (#1704): what a voice costs here, timed, decides when the
+// threads share. And the voices of the whole block count, whatever bus they
+// sound on.
+class VoiceEngineShareSlowComputerTest final : public mp::test::Test {
+public:
+  VoiceEngineShareSlowComputerTest() : Test("functional.voice.share-slow-computer", Category::Functional) {}
+
+  void run() override {
+    constexpr int kFrames = 256;
+    voicetest::Fixture fx;
+    const auto fill = [&](mp::VoiceEngine& e, int n, int buses) {
+      for (int i = 0; i < n; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.gain = 0.01f;
+        st.busIndex = i % buses;
+        e.startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+    };
+    std::vector<float> l(kFrames), r(kFrames);
+    float* out[2] = {l.data(), r.data()};
+
+    {
+      mp::VoiceEngine e;
+      e.prepare(48000.0, 256, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      fill(e, 128, 1);
+      e.render(out, 2, kFrames);
+      // Whatever this computer timed: a fast computer's cost.
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(!e.enoughVoicesToShare(), "128 voices of a fast computer stay on the audio thread");
+      // Four times the cost of a fast computer: a Raspberry Pi.
+      for (int k = 0; k < 2; ++k) e.noteVoiceCost(1.0e-7);
+      MP_CHECK(e.voiceFrameSeconds() > 5.0e-8, "a slow voice raises the cost at once: " +
+                                                     std::to_string(e.voiceFrameSeconds()));
+      MP_CHECK(e.enoughVoicesToShare(), "128 voices of a slow computer are shared");
+      e.noteVoiceCost(1.0e-9);
+      MP_CHECK(e.enoughVoicesToShare(), "one quick block leaves the sharing on");
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(std::fabs(e.voiceFrameSeconds() - 6.0e-9) < 1e-12, "the cost never falls below a fast computer's");
+      MP_CHECK(!e.enoughVoicesToShare(), "quick blocks bring the audio thread back alone");
+    }
+
+    // Four buses of 160 voices, fixed shares: no bus alone is worth sharing,
+    // the block is, and the render threads take part.
+    for (const bool chunks : {false, true}) {
+      mp::VoiceEngine e;
+      mp::VoiceEngine::ParallelTuning t;
+      t.dynamic = chunks;
+      e.setParallelTuning(t);
+      e.setBusCount(4);
+      e.prepare(48000.0, 640, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      e.setTiming(true);
+      fill(e, 640, 4);
+      std::vector<std::vector<float>> planes(8, std::vector<float>(kFrames));
+      float* p[4][2];
+      for (int b = 0; b < 4; ++b)
+        for (int c = 0; c < 2; ++c) p[b][c] = planes[static_cast<size_t>(2 * b + c)].data();
+      float* const* buses[4] = {p[0], p[1], p[2], p[3]};
+      for (int n = 0; n < 4; ++n) e.renderBuses(buses, 4, 2, kFrames);
+      int64_t busy = 0;
+      for (const int64_t ns : e.threadBusyNs()) busy += ns;
+      MP_CHECK(busy > 0, std::string(chunks ? "chunks" : "fixed shares") +
+                             ": the render threads share 640 voices on four buses");
+    }
+  }
+};
+static VoiceEngineShareSlowComputerTest g_voiceShareSlowComputer;
+
 class VoiceEngineThreadingTest final : public mp::test::Test {
 public:
   VoiceEngineThreadingTest()
