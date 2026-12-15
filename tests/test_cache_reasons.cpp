@@ -65,6 +65,15 @@ public:
              "a setting that differs is named: " + L::cacheDifference(base, "v1|definition 00aa|100|w3|m0|r0"));
     MP_CHECK(L::cacheDifference(base, base + "|z1") == "was written with other settings: - -> z1",
              "a setting only one side has is named");
+    // A cache from a build before #1659: no setting changed (#1695).
+    const std::string before = "v1|definition 00aa|100|w1|l0|s0|c0|r2", after = "v1|definition 00aa|100|w1|l0|c1|s0|c0|r2";
+    for (const auto& [from, to] : {std::pair{before, after}, std::pair{after, before}})
+      MP_CHECK(L::cacheDifference(from, to) ==
+                   "was written by another version of Masterpiece, which reads the samples' loops differently",
+               "another version's cache is named as that: " + L::cacheDifference(from, to));
+    MP_CHECK(L::cacheDifference(before, "v1|definition 00aa|100|w1|l0|c1|s0|c1|r2").find("other settings: c0 -> c1") !=
+                 std::string::npos,
+             "a setting that changed too is still named");
 
     // The same in a real load.
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_reasons");

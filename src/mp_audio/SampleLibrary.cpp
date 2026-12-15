@@ -2707,7 +2707,20 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
         return i;
     return parts.size();
   };
-  const auto w = split(written), n = split(wanted);
+  auto w = split(written), n = split(wanted);
+  // The rules the samples' loops were read by, after the loop choice ("l0"):
+  // "g1" GrandOrgue's, "c1" the others' since #1659, none before it. No
+  // setting of the player's, so a cache from before is named as what it is.
+  const auto takeLoopRules = [](std::vector<std::string>& parts) {
+    for (size_t i = 1; i < parts.size(); ++i)
+      if ((parts[i] == "c1" || parts[i] == "g1") && parts[i - 1].size() == 2 && parts[i - 1][0] == 'l') {
+        const std::string rules = parts[i];
+        parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(i));
+        return rules;
+      }
+    return std::string();
+  };
+  const bool loopRulesDiffer = takeLoopRules(w) != takeLoopRules(n);
   const size_t ws = settingsFrom(w), ns = settingsFrom(n);
   const auto at = [](const std::vector<std::string>& v, size_t i) { return i < v.size() ? v[i] : std::string(); };
   std::string out;
@@ -2732,6 +2745,9 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
       if (isFiles(n[i])) filesDiffer = true;
       else now += (now.empty() ? "" : " ") + n[i];
     }
+  if (loopRulesDiffer)
+    out += (out.empty() ? "" : "; ") +
+           std::string("was written by another version of Masterpiece, which reads the samples' loops differently");
   if (filesDiffer) out += (out.empty() ? "" : "; ") + std::string("was written for other sample files");
   if (!was.empty() || !now.empty())
     out += (out.empty() ? "was written with other settings: " : "; and with other settings: ") +
