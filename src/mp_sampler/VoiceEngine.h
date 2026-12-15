@@ -1320,6 +1320,17 @@ public:
   // Called at the start of an audio callback: with earlyWake, the workers
   // start waking now. Nothing otherwise.
   void alertWorkers();
+  // A block that starts voices (#1676): a chord of a full registration
+  // starts a thousand voices and more on the audio thread before the block
+  // is handed out, and a worker woken only then starts late. Every worker
+  // wakes now and looks for its job for `spinUs`, a block's time, so the
+  // waking overlaps the starts. Whatever earlyWake says.
+  void wakeForStarts(int spinUs);
+  // How many times wakeForStarts() woke the workers, for tests.
+  int64_t startWakes() const { return startWakes_; }
+  // The voices the audio thread rendered itself at the last renderBuses()
+  // with fixed shares, for tests.
+  size_t audioShareVoices() const { return audioShareVoices_; }
 
   // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
   // each task on one thread, in no set order; back when all are done. Tasks
@@ -1827,6 +1838,11 @@ private:
   size_t jobCount_ = 0;
   alignas(64) std::atomic<size_t> cursor_{0};
   std::atomic<uint32_t> alertSeq_{0};
+  // How long an alerted worker looks for its job: alertSpinUs, or a block's
+  // time after wakeForStarts().
+  std::atomic<int> alertSpinNowUs_{1000};
+  int64_t startWakes_ = 0;  // audio thread only
+  size_t audioShareVoices_ = 0;  // audio thread only
   // When the last job was handed out and the block's period, for prewakeUs.
   std::atomic<int64_t> handoutNs_{0};
   std::atomic<int64_t> periodNs_{0};
@@ -1860,6 +1876,8 @@ private:
   // the lock and condition variables or by the atomics themselves.
   void finishJob();
   void wakeWorkers(size_t helpers);
+  // Every worker up to look for a job: alertWorkers() and wakeForStarts().
+  void signalWorkers();
   // Whether the threads look before they sleep, and for how many more
   // renders they do not: see kSpinHoldoffRenders.
   std::atomic<bool> spinning_{true};

@@ -3611,7 +3611,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           if (called()) break;
           if (alerted()) {
             alertSeen = alertSeq_.load(std::memory_order_acquire);
-            if (spinFor(tuning_.alertSpinUs, called)) break;
+            if (spinFor(alertSpinNowUs_.load(std::memory_order_relaxed), called)) break;
           }
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
@@ -3944,8 +3944,20 @@ void VoiceEngine::noteHandout(int numFrames) {
   periodNs_.store(static_cast<int64_t>(numFrames * 1.0e9 / sampleRate_), std::memory_order_relaxed);
 }
 
+void VoiceEngine::wakeForStarts(int spinUs) {
+  if (workers_.empty()) return;
+  ++startWakes_;
+  alertSpinNowUs_.store(std::max(tuning_.alertSpinUs, spinUs), std::memory_order_relaxed);
+  signalWorkers();
+}
+
 void VoiceEngine::alertWorkers() {
   if (!tuning_.earlyWake || workers_.empty()) return;
+  alertSpinNowUs_.store(tuning_.alertSpinUs, std::memory_order_relaxed);
+  signalWorkers();
+}
+
+void VoiceEngine::signalWorkers() {
   if (tuning_.atomicWait) {
     alertSeq_.fetch_add(1, std::memory_order_acq_rel);
     for (auto& w : workers_) {
@@ -4186,12 +4198,19 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     }
     return;
   }
+  // Fixed shares: the threads the whole block's voices are worth, and each
+  // bus cut into that many (#1676). Counted bus by bus, eighteen outputs of
+  // a few hundred voices each stayed under the bar one at a time, and the
+  // audio thread played four voices in five alone.
+  size_t blockShares = 1;
+  if (threaded) {
+    size_t total = 0;
+    for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+    blockShares = std::max(size_t{1}, std::min(workers_.size() + 1, threadsWorth(total)));
+  }
   for (int b = 0; b < numBuses; ++b) {
     const size_t count = busLists_[static_cast<size_t>(b)].size();
-    size_t shares = 1;
-    if (threaded)
-      shares = std::min(workers_.size() + 1, threadsWorth(count));
-    if (shares < 1) shares = 1;
+    const size_t shares = std::max(size_t{1}, std::min(blockShares, count));
     for (size_t w = 0; w < workers_.size(); ++w) {
       Worker& wk = *workers_[w];
       if (w + 1 < shares) {
@@ -4218,12 +4237,14 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   }
 
   // The audio thread's share of every bus: the first, as render() takes it.
+  audioShareVoices_ = 0;
   for (int b = 0; b < numBuses; ++b) {
     const auto& list = busLists_[static_cast<size_t>(b)];
     size_t shares = 1;
     for (size_t w = 0; w < helpers; ++w)
       if (workers_[w]->busBegin[static_cast<size_t>(b)] < workers_[w]->busEnd[static_cast<size_t>(b)])
         shares = w + 2;
+    audioShareVoices_ += list.size() / shares;
     renderList(list.data(), list.size() / shares, busOut[b], numChannels, numFrames, 0);
   }
   if (helpers > 0) waitForWorkers();

@@ -11620,6 +11620,26 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
   }
 
+  // A block that starts voices wakes the render threads now (#1676): a key
+  // of a full registration, or a stop drawn under held keys, starts a
+  // thousand voices and more here, a millisecond and a half on a fast
+  // computer, and threads woken only at the hand-out after it came up to
+  // another millisecond and a half late. Woken now, they come up while the
+  // voices start. A note-on is rare beside the blocks: the threads stay
+  // asleep through a held chord.
+  if (voices_.renderThreads() > 1 && !isNonRealtime()) {
+    bool starts = stopsChanged_.load(std::memory_order_relaxed);
+    for (const auto meta : midi) {
+      if (starts) break;
+      starts = meta.getMessage().isNoteOn();
+    }
+    for (const auto& e : recordedPlayback_) {
+      if (starts) break;
+      starts = e.message.isNoteOn();
+    }
+    if (starts) voices_.wakeForStarts(static_cast<int>(blockSeconds_.load(std::memory_order_relaxed) * 1.0e6));
+  }
+
   // A stop drawn or pushed in since the last block reaches the notes already
   // sounding, before this block's own keys are dealt with.
   if (stopsChanged_.exchange(false, std::memory_order_acq_rel)) {

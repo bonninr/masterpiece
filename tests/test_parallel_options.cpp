@@ -589,4 +589,115 @@ public:
 
 static VoiceCountCrossfadeTest g_voiceCountCrossfade;
 
+// Fixed shares over many outputs (#1676): eighteen buses of a hundred voices
+// each, every one under the bar for a second thread on its own. The block's
+// 1,800 voices are worth every thread, and the audio thread renders its own
+// share of them, as the dynamic chunks share them.
+class FixedSharesManyBusesTest final : public mp::test::Test {
+public:
+  FixedSharesManyBusesTest() : Test("functional.voice.fixed-shares-many-buses", Category::Functional) {}
+  void run() override {
+    constexpr int kBlock = 256, kBuses = 18, kVoices = 1800, kThreads = 8;
+    Bank bank(64, 24000);
+    mp::VoiceEngine eng;
+    eng.prepare(96000.0, kVoices, 2, kBlock);
+    eng.setSampleProvider(bank.provider());
+    eng.setBusCount(kBuses);
+    mp::VoiceEngine::ParallelTuning t;
+    t.dynamic = false;
+    eng.setParallelTuning(t);
+    eng.setShareFrom(0.15);
+    eng.setRenderThreads(kThreads, 32);
+    for (int i = 0; i < kVoices; ++i) {
+      const auto s = static_cast<size_t>(i % bank.sampleCount);
+      mp::VoiceStart st;
+      st.pipe = &bank.pipes[s];
+      st.layer = &bank.pipes[s].layers[0];
+      st.ratio = 1.0 + 0.0007 * (i % 89);
+      st.gain = 0.001f;
+      st.busIndex = i % kBuses;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> planes(static_cast<size_t>(kBuses) * 2 * kBlock, 0.0f);
+    std::vector<float*> chans(static_cast<size_t>(kBuses) * 2);
+    for (size_t c = 0; c < chans.size(); ++c) chans[c] = planes.data() + c * kBlock;
+    std::vector<float* const*> busOut(kBuses);
+    for (int b = 0; b < kBuses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + b * 2;
+    for (int k = 0; k < 4; ++k) {
+      std::fill(planes.begin(), planes.end(), 0.0f);
+      eng.beginBlock(kBlock);
+      eng.renderBuses(busOut.data(), kBuses, 2, kBlock, -1);
+    }
+    const size_t own = eng.audioShareVoices();
+    MP_CHECK(own <= kVoices / kThreads + kBuses,
+             "the audio thread renders an eighth of the voices, " + std::to_string(own) + " of " +
+                 std::to_string(kVoices));
+    MP_CHECK(own > 0, "and a share of its own");
+  }
+};
+
+static FixedSharesManyBusesTest g_fixedSharesManyBuses;
+
+// A block that starts a chord (#1676): the audio thread spends 1.5 ms
+// starting voices before it hands the block out. The render threads,
+// asleep since the last block, start that much later when woken only at
+// the hand-out; woken at the block's start, they are up by then. The latest
+// start after the hand-out and the render's own time, medians of 40 blocks,
+// each after 20 ms of quiet.
+class StartWakePerfTest final : public mp::test::Test {
+public:
+  StartWakePerfTest() : Test("perf.voice.start-wake", Category::Perf) {}
+  struct Result {
+    double lagUs, renderUs;
+  };
+  static Result measure(Bank& bank, bool early, int threads) {
+    constexpr int kBlock = 512, kVoices = 4000;
+    mp::VoiceEngine eng;
+    eng.prepare(96000.0, kVoices, 2, kBlock);
+    eng.setSampleProvider(bank.provider());
+    eng.setShareFrom(0.15);
+    eng.setRenderThreads(threads, 32);
+    eng.setTracing(true);
+    for (int i = 0; i < kVoices; ++i) {
+      const auto s = static_cast<size_t>(i % bank.sampleCount);
+      mp::VoiceStart st;
+      st.pipe = &bank.pipes[s];
+      st.layer = &bank.pipes[s].layers[0];
+      st.ratio = 1.0 + 0.0007 * (i % 89);
+      st.gain = 0.001f;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> l(kBlock), r(kBlock);
+    float* out[2] = {l.data(), r.data()};
+    std::vector<double> lags, renders;
+    for (int k = 0; k < 44; ++k) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      if (early) eng.wakeForStarts(5333);
+      busyFor(std::chrono::microseconds(1500));
+      eng.takeBlockTrace();
+      const auto t0 = Clock::now();
+      eng.render(out, 2, kBlock);
+      const double us = std::chrono::duration<double, std::micro>(Clock::now() - t0).count();
+      const auto t = eng.takeBlockTrace();
+      if (k < 4) continue;
+      lags.push_back(static_cast<double>(t.startLagNs) / 1000.0);
+      renders.push_back(us);
+    }
+    std::sort(lags.begin(), lags.end());
+    std::sort(renders.begin(), renders.end());
+    return {lags[lags.size() / 2], renders[renders.size() / 2]};
+  }
+  void run() override {
+    Bank bank(64, 24000);
+    const int threads = std::max(2, std::min(24, static_cast<int>(std::thread::hardware_concurrency())));
+    const Result late = measure(bank, false, threads), early = measure(bank, true, threads);
+    std::printf("        %d threads, a chord's block after 20 ms of quiet, woken at the hand-out / at the "
+                "block's start: latest start %.0f / %.0f us, render %.0f / %.0f us\n",
+                threads, late.lagUs, early.lagUs, late.renderUs, early.renderUs);
+    MP_CHECK(early.renderUs <= late.renderUs * 1.1, "woken at the block's start, the render takes no longer");
+  }
+};
+
+static StartWakePerfTest g_startWakePerf;
+
 } // namespace
