@@ -12,6 +12,7 @@
 #include "../src/mp_core/Utf8Path.h"
 
 #include <cmath>
+#include <cstring>
 
 using mp::test::Category;
 
@@ -328,5 +329,106 @@ public:
   }
 };
 static CacheOtherFilesTest g_cacheOtherFiles;
+
+// A cache from an earlier release carries a stamp over every file in the
+// sample folders. It serves on while those files stand as they were. A file
+// change there that the new stamp leaves alone makes it out of date this
+// once, and the cache written then carries the new stamp.
+class CacheEarlierStampTest final : public mp::test::Test {
+public:
+  CacheEarlierStampTest() : Test("functional.load.cache-earlier-stamp", Category::Functional) {}
+
+  void run() override {
+    using L = mp::SampleLibrary;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_earlier_stamp");
+    root.deleteRecursively();
+    root.createDirectory();
+    const auto cacheDir = root.getChildFile("cache");
+    cacheDir.createDirectory();
+    mp::OrganModel model;
+    for (int i = 1; i <= 6; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeWav(root.getChildFile(name));
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const std::string rootPath = root.getFullPathName().toStdString();
+    auto load = [&](CapturedLog& log) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(1);
+      lib.setCacheDir(cacheDir.getFullPathName().toStdString());
+      lib.setCacheMode(L::CacheMode::PerOrgan);
+      lib.setCacheIdentity("Organ-3", "definition 00aa|100");
+      const auto report = lib.loadAll(model, rootPath, 0, mp::LoopSelection::Longest);
+      lib.finishCacheWrite(false);
+      (void)log;
+      return report.loaded;
+    };
+    const auto cacheFile = cacheDir.getChildFile("samples-Organ-3.mpcache");
+    // The fingerprint sits after the magic and the version, as a 32-bit
+    // length and its bytes.
+    auto fingerprintOf = [&] {
+      juce::MemoryBlock b;
+      cacheFile.loadFileAsData(b);
+      if (b.getSize() < 12) return std::string();
+      uint32_t n = 0;
+      std::memcpy(&n, static_cast<const char*>(b.getData()) + 8, 4);
+      if (b.getSize() < 12 + static_cast<size_t>(n)) return std::string();
+      return std::string(static_cast<const char*>(b.getData()) + 12, n);
+    };
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: saved"), "the first load saves a cache: " + log.all());
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails");
+    // The cache as an earlier release wrote it: the same, with the stamp of
+    // every file in the folder.
+    {
+      mp::SampleLibrary lib;
+      const std::string now = "|n" + lib.sampleFilesStamp(model, rootPath);
+      const std::string earlier = "|f" + lib.sampleFilesStamp(model, rootPath, false);
+      MP_CHECK(now.substr(2) != earlier.substr(2), "the two stamps differ with a file the definition does not name");
+      std::string fp = fingerprintOf();
+      const auto at = fp.find(now);
+      MP_CHECK(at != std::string::npos, "the cache carries the new stamp: " + fp);
+      if (at == std::string::npos) return;
+      fp.replace(at, now.size(), earlier);
+      juce::MemoryBlock b;
+      cacheFile.loadFileAsData(b);
+      uint32_t n = 0;
+      std::memcpy(&n, static_cast<const char*>(b.getData()) + 8, 4);
+      juce::MemoryOutputStream out;
+      out.write(b.getData(), 8);
+      const auto len = static_cast<uint32_t>(fp.size());
+      out.write(&len, 4);
+      out.write(fp.data(), fp.size());
+      out.write(static_cast<const char*>(b.getData()) + 12 + n, b.getSize() - 12 - n);
+      MP_CHECK(cacheFile.replaceWithData(out.getData(), out.getDataSize()), "the earlier cache is written");
+    }
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read") && !log.has("cache: saved"),
+               "an earlier release's cache serves on, as it is: " + log.all());
+      MP_CHECK(fingerprintOf().find("|f") != std::string::npos, "and keeps its stamp");
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails, changed later");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: not read") && log.has("was written for other sample files") &&
+                   log.has("cache: saved"),
+               "a change it counted makes it out of date this once: " + log.all());
+      MP_CHECK(fingerprintOf().find("|n") != std::string::npos, "and the new cache carries the new stamp");
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails, changed again");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"), "after that such changes leave it good: " + log.all());
+    }
+    root.deleteRecursively();
+  }
+};
+static CacheEarlierStampTest g_cacheEarlierStamp;
 
 #endif  // MP_TEST_HAS_AUDIO

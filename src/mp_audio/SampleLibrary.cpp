@@ -1511,7 +1511,14 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     bool fromCache = false;
     std::string why;
     try {
-      fromCache = readCache(*cached, fingerprint, progress, &why);
+      const auto earlier = [&] {
+        const std::string tag = "|n" + samplesStamp_;
+        std::string e = fingerprint;
+        if (const auto at = e.find(tag); !samplesStamp_.empty() && at != std::string::npos)
+          e.replace(at, tag.size(), "|f" + sampleFilesStamp(model, organRootDir, false));
+        return e;
+      };
+      fromCache = readCache(*cached, fingerprint, progress, &why, earlier);
       // Said in the log: a cache passed over looks, from outside, like a cache
       // that does not work.
       if (!fromCache && !(progress != nullptr && progress->isCancelled()))
@@ -2531,7 +2538,8 @@ uint8_t widthCode(const mp::SampleBuffer& b) {
 // it by name, size and time of change: "<files>-<hash>". A file replaced, cut short,
 // swapped or touched changes it. One listing per folder; Windows lists sizes
 // and times with the names, elsewhere each file is one stat.
-std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const {
+std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
+                                            bool namedOnly) const {
   // Only the files the definition names, by folder. Any other file in those
   // folders (a thumbnail database, a note, another program's settings) has
   // nothing to do with the samples, and a change to it once made every
@@ -2571,7 +2579,7 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
     uint64_t sum = 0;
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
       std::error_code fe;
-      if (names.count(lower(mp::utf8Of(it->path().filename()))) == 0) continue;
+      if (namedOnly && names.count(lower(mp::utf8Of(it->path().filename()))) == 0) continue;
       if (!it->is_regular_file(fe)) continue;
       uint64_t size = 0;
       int64_t when = 0;
@@ -2644,7 +2652,10 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|r2";
   // The sample files as the load found them: a cache of files since changed
   // is passed over and written again.
-  if (!samplesStamp_.empty()) s += "|f" + samplesStamp_;
+  // Tagged n: the files the definition names. A cache tagged f, from an
+  // earlier release, was stamped over every file in the sample folders, and
+  // readCache still takes it while those files stand as they were.
+  if (!samplesStamp_.empty()) s += "|n" + samplesStamp_;
   // The packages a composite found with other organs (#289): a cache written
   // before they were found held only the composite's own samples, and came
   // back after they were (Zamardi-Buda: 263 of 5228). Only when there are
@@ -2705,8 +2716,10 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
     out = "was written for another definition, or another version of this one (" + at(w, 1) + "; this load: " +
           at(n, 1) + ")";
   // The settings each side has that the other lacks; the sample files'
-  // stamp ("f<files>-<hash>") is named apart.
-  const auto isFiles = [](const std::string& p) { return p.size() > 1 && p[0] == 'f' && std::isdigit(static_cast<unsigned char>(p[1])); };
+  // stamp ("n<files>-<hash>", "f" from an earlier release) is named apart.
+  const auto isFiles = [](const std::string& p) {
+    return p.size() > 1 && (p[0] == 'n' || p[0] == 'f') && std::isdigit(static_cast<unsigned char>(p[1]));
+  };
   std::string was, now;
   bool filesDiffer = false;
   for (size_t i = ws; i < w.size(); ++i)
@@ -2966,7 +2979,8 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 }
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
-                              LoadProgress* progress, std::string* why) const {
+                              LoadProgress* progress, std::string* why,
+                              const std::function<std::string()>& earlier) const {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -2985,7 +2999,11 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
   if (!getStr(is, got)) return passedOver(path + " is damaged");
-  if (got != fingerprint) return passedOver(path + " " + cacheDifference(got, fingerprint));
+  // A cache from an earlier release serves on while every file in its sample
+  // folders stands as it was; the next cache written for the organ carries
+  // the new stamp.
+  if (got != fingerprint && !(earlier && got.find("|f") != std::string::npos && got == earlier()))
+    return passedOver(path + " " + cacheDifference(got, fingerprint));
 
   // This cache is this load's, and it is the organ's resident audio written
   // out, so its size is what reading it back would cost. Past the memory
