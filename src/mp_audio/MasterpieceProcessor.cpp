@@ -6239,7 +6239,7 @@ juce::File MasterpieceProcessor::consoleMidiFile() {
 
 // The lines of the console file this version cannot read, as a newer one wrote
 // them: they go back into the file with every save (#1214).
-static juce::String consoleText(const MidiMap& console, const MidiMap& previous) {
+static juce::String consoleFileText(const MidiMap& console, const MidiMap& previous) {
   juce::String text(console.toText());
   for (const auto& u : previous.unreadLines()) text << juce::String::fromUTF8(u.text.c_str()).trimEnd() << "\n";
   return text;
@@ -6320,7 +6320,7 @@ bool MasterpieceProcessor::saveMidiMap() const {
         console.setShortcutsFor(k.targetKind, k.targetId, previous.shortcutsFor(k.targetKind, k.targetId));
   }
   cf.getParentDirectory().createDirectory();
-  mp::writeTextFile(cf, consoleText(console, previous));
+  mp::writeTextFile(cf, consoleFileText(console, previous));
 
   const auto f = organFileForSaving("midi", ".mpmidi");
   if (f.getFullPathName().isEmpty()) return false;
@@ -6514,7 +6514,7 @@ void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> sour
     console.bindFrom(midiMap_, b);
   }
   cf.getParentDirectory().createDirectory();
-  mp::writeTextFile(cf, consoleText(console, previous));
+  mp::writeTextFile(cf, consoleFileText(console, previous));
   const AudioLock audio(*this);
   applyConsolePedals(console);
 }
