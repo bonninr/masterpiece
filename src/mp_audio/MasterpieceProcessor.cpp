@@ -366,6 +366,9 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
     tuning.prefetch = prefetchVoices_.load();
   }
   voices_.setParallelTuning(tuning);
+  // A few stops take a few percent of a block: the audio thread plays them
+  // alone, and no other thread can make that block late.
+  voices_.setShareFrom(0.15);
   voices_.setRenderThreads(threads, graph_.parallel.minVoicesPerThread);
   if (std::getenv("MP_PARALLEL") != nullptr || quickSleep_.load() || renderSharing_.load() != 0 ||
       prefetchVoices_.load() != 0)
@@ -386,7 +389,8 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // again, and the audio thread with them.
   blockSeconds_.store(juce::jmax(1, blockFrames) / sampleRate_);
   realtimeGeneration_.fetch_add(1);
-  if (realtimeThreads_.load() || bindThreads_.load()) voices_.setWorkerHook([this] { realtimeHere(); });
+  // Always: a render thread keeps its full speed whatever the choices.
+  voices_.setWorkerHook([this] { realtimeHere(); });
   if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
 }
 
@@ -399,6 +403,18 @@ static juce::String realtimeState(bool on) {
                        : "on (" + how + ")";
 }
 
+juce::String MasterpieceProcessor::audioThreadState() const {
+  switch (static_cast<realtime::AudioThread>(audioThread_.load(std::memory_order_relaxed))) {
+    case realtime::AudioThread::Ordinary: return "ordinary";
+    case realtime::AudioThread::FullSpeed: return "ordinary at full speed";
+    case realtime::AudioThread::Raised: return "real-time";
+    case realtime::AudioThread::Already: return "real-time from the driver";
+    case realtime::AudioThread::Refused: return "refused real-time";
+    case realtime::AudioThread::Unknown: break;
+  }
+  return "not known";
+}
+
 juce::String MasterpieceProcessor::realtimeMethod() { return realtime::method(); }
 juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realtime::refusal()); }
 
@@ -407,10 +423,12 @@ juce::String MasterpieceProcessor::realtimeRefusal() { return juce::String(realt
 static std::atomic<int> realtimeWorkersNow{0};
 static std::atomic<int> workgroupWorkersNow{0};
 static std::atomic<int> boundWorkersNow{0};
+static std::atomic<int> fullSpeedWorkersNow{0};
 
 int MasterpieceProcessor::realtimeWorkers() { return realtimeWorkersNow.load(); }
 int MasterpieceProcessor::workgroupWorkers() { return workgroupWorkersNow.load(); }
 int MasterpieceProcessor::boundWorkers() { return boundWorkersNow.load(); }
+int MasterpieceProcessor::fullSpeedWorkers() { return fullSpeedWorkersNow.load(); }
 
 void MasterpieceProcessor::realtimeHere() {
   // The thread's own: the workgroup token is left on the thread that joined,
@@ -420,6 +438,7 @@ void MasterpieceProcessor::realtimeHere() {
     bool inGroup = false;
     bool realtime = false;
     bool bound = false;
+    bool fullSpeed = false;
     void unbind() {
       if (bound) {
         realtime::unbind();
@@ -443,9 +462,17 @@ void MasterpieceProcessor::realtimeHere() {
     ~State() {
       normal();
       unbind();
+      if (fullSpeed) fullSpeedWorkersNow.fetch_sub(1);
     }
   };
   thread_local State here;
+
+  // Never slowed down to save power, real-time or not: the block waits for
+  // every render thread.
+  if (!here.fullSpeed && realtime::keepFullSpeed()) {
+    here.fullSpeed = true;
+    fullSpeedWorkersNow.fetch_add(1);
+  }
 
   // Bound or placed by the system (#1483), whatever the priority. The audio
   // thread is never bound, and the first processor in the order is left to
@@ -771,6 +798,11 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
       // The voices' planes at the samples' rate, a slot each, and the memory
       // of the raise to the device's rate for every pair's slots.
       voiceSlotsPerPair_ = perPair + 1;
+      // New planes: what they hold is not known until a block cleared them.
+      busDirty_.assign(static_cast<size_t>(pairs * voiceSlotsPerPair_), uint8_t{1});
+      busQuiet_.assign(static_cast<size_t>(pairs * voiceSlotsPerPair_), 0);
+      pairIdle_.assign(static_cast<size_t>(pairs), uint8_t{0});
+      skipNow_ = false;
       halfChannels_ = juce::jmax(2, getTotalNumOutputChannels());
       if (nativeActive_) {
         const int engineBlock = (maxBlock_ + 1) / 2 + 1;
@@ -1703,6 +1735,10 @@ void MasterpieceProcessor::applyEnclosures(int bus, size_t slot, juce::dsp::Audi
   for (size_t m = 0; m < boxes.size(); ++m) {
     const auto encIt = model_.enclosures.find(boxes[m]);
     if (encIt == model_.enclosures.end() || slot >= filters[m].size()) continue;
+    if (boxesLed_) {
+      filters[m][slot].follow(filters[m][0], block);
+      continue;
+    }
     filters[m][slot].processBlock(block, encIt->second, net().shutterFor(encIt->second),
                                   graph_.engineSwitch);
   }
@@ -2023,8 +2059,10 @@ void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots
       slots > static_cast<int>(halfBusOuts_.size()))
     return;
   float* const* half = halfPlanes_.getArrayOfWritePointers();
+  if (pairs <= 0) skipNow_ = false;  // other voices go into the same planes
   for (int s = 0; s < slots; ++s) {
     halfBusOuts_[static_cast<size_t>(s)] = half + s * stride;
+    if (pairs > 0 && clearAlready(s, perPair)) continue;
     for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[s * stride + c], frames);
   }
   if (frames > 0) {
@@ -2032,6 +2070,12 @@ void MasterpieceProcessor::renderVoiceBuses(float* const* const* outs, int slots
       voices_.renderBuses(halfBusOuts_.data(), slots, numCh, frames, -1, pairs);
     else
       voices_.renderBuses(halfBusOuts_.data(), slots, numCh, frames, mixBusFilter);
+  }
+  // Every pair's voices at once: each pair raises its own in finishPair(),
+  // which every pair reaches unless a capture leaves some out.
+  if (pairs > 0 && mixBusCapture_ == nullptr) {
+    raiseFrames_ = frames;
+    return;
   }
   for (int s = 0; s < slots; ++s) {
     const int pair = basePair + s / perPair, slot = s % perPair;
@@ -2051,6 +2095,7 @@ void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int n
   const int frames = voiceFrames_;
   if (frames > halfPlanes_.getNumSamples() || numCh > halfPlanes_.getNumChannels()) return;
   float* const* half = halfPlanes_.getArrayOfWritePointers();
+  skipNow_ = false;  // as in renderVoiceBuses()
   for (int c = 0; c < numCh; ++c) juce::FloatVectorOperations::clear(half[c], frames);
   if (frames > 0) voices_.render(half, numCh, frames, bus, mixBusFilter);
   const int pair = mixBusFilter < 0 ? 0 : mixBusFilter;
@@ -2061,13 +2106,26 @@ void MasterpieceProcessor::renderVoicesInto(float* const* dest, int numCh, int n
 
 bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   prePairs_ = 0;
+  raiseFrames_ = -1;
   const int perPair = unenclosedBus_ + 1 + rankEq_.groupBuses();
   if (pairs <= 1 || pairs > pairsPrepared_ || numFrames > pairPlanes_.getNumSamples() ||
       2 * pairs * perPair > pairPlanes_.getNumChannels())
     return false;
+  leadBoxes(numFrames);
+  // What the planes hold is known only while the layout stands.
+  const bool skipped = skipNow_;
+  skipNow_ = skipQuiet_ && mixBusCapture_ == nullptr;
+  if (!skipped || !skipNow_ || quietPerPair_ != perPair || quietFrames_ != numFrames) {
+    std::fill(busDirty_.begin(), busDirty_.end(), uint8_t{1});
+    std::fill(busQuiet_.begin(), busQuiet_.end(), 0);
+    std::fill(pairIdle_.begin(), pairIdle_.end(), uint8_t{0});
+    quietPerPair_ = perPair;
+    quietFrames_ = numFrames;
+  }
   float* const* planes = pairPlanes_.getArrayOfWritePointers();
   for (int s = 0; s < pairs * perPair; ++s) {
     pairBusOuts_[static_cast<size_t>(s)] = planes + 2 * s;
+    if (clearAlready(s, perPair)) continue;
     juce::FloatVectorOperations::clear(planes[2 * s], numFrames);
     juce::FloatVectorOperations::clear(planes[2 * s + 1], numFrames);
   }
@@ -2075,6 +2133,22 @@ bool MasterpieceProcessor::prerenderPairs(int pairs, int numFrames) {
   prePairs_ = pairs;
   prePerPair_ = perPair;
   return true;
+}
+
+void MasterpieceProcessor::leadBoxes(int numFrames) {
+  boxesLed_ = false;
+#if MP_ENABLE_DSP
+  if (numFrames <= 0 || numFrames > maxBlock_ || graph_.engineSwitch.simpleWavOnly ||
+      !graph_.engineSwitch.enableEnclosure)
+    return;
+  for (size_t bus = 0; bus < busEnclosures_.size(); ++bus)
+    for (size_t m = 0; m < busEnclosures_[bus].size(); ++m) {
+      const auto it = model_.enclosures.find(busEnclosures_[bus][m]);
+      if (it != model_.enclosures.end() && !enclosureFilters_[bus][m].empty())
+        enclosureFilters_[bus][m][0].lead(it->second, net().shutterFor(it->second), numFrames);
+    }
+  boxesLed_ = true;
+#endif
 }
 
 // A pair whose voices prerenderPairs() rendered: its EQ groups into their
@@ -2086,18 +2160,47 @@ void MasterpieceProcessor::finishPair(juce::AudioBuffer<float>& dest, int pair) 
   const int numFrames = dest.getNumSamples();
   const int numBuses = unenclosedBus_ + 1;
   const int groups = prePerPair_ - numBuses;
-  float* const* const* outs = pairBusOuts_.data() + static_cast<size_t>(pair) * static_cast<size_t>(prePerPair_);
+  const size_t first = static_cast<size_t>(pair) * static_cast<size_t>(prePerPair_);
+  uint8_t* const dirty = busDirty_.data() + pair * voiceSlotsPerPair_;
+  if (skipNow_) {
+    int* const quiet = busQuiet_.data() + pair * voiceSlotsPerPair_;
+    const int enough = static_cast<int>(kQuietSeconds * sampleRate_);
+    for (int s = 0; s < prePerPair_; ++s)
+      quiet[s] = voices_.voicesListed(pair * prePerPair_ + s) > 0 ? 0 : std::min(quiet[s], enough) + numFrames;
+    // A group sounds through its bus.
+    for (int g = 0; g < groups; ++g) {
+      int& into = quiet[rankEq_.parentOf(g)];
+      into = std::min(into, quiet[numBuses + g]);
+    }
+    bool sounding = false;
+    for (int s = 0; s < prePerPair_; ++s) {
+      dirty[s] = quiet[s] <= enough ? 1 : 0;
+      sounding = sounding || dirty[s] != 0;
+    }
+    pairIdle_[static_cast<size_t>(pair)] = sounding ? 0 : 1;
+    if (!sounding) return;
+  }
+  const auto idle = [&](int s) { return skipNow_ && dirty[s] == 0; };
+  float* const* const* outs = pairBusOuts_.data() + first;
+  if (raiseFrames_ >= 0)
+    for (int s = 0; s < prePerPair_; ++s)
+      for (int c = 0; c < 2 && !idle(s); ++c)
+        halfBand_.addInto((pair * voiceSlotsPerPair_ + s) * halfChannels_ + c,
+                          halfBusOuts_[first + static_cast<size_t>(s)][c], raiseFrames_, outs[s][c], numFrames,
+                          nativePending_);
 #if MP_ENABLE_DSP
   const bool enclosuresActive = !graph_.engineSwitch.simpleWavOnly && graph_.engineSwitch.enableEnclosure;
   const size_t enclosureSlot = static_cast<size_t>(std::clamp(pair, 0, kEnclosureFilterSlots - 1));
 #endif
   for (int g = 0; g < groups; ++g) {
+    if (idle(numBuses + g)) continue;
     float* const* planes = outs[numBuses + g];
     rankEq_.process(g, pair, planes, 2, numFrames);
     float* const* into = outs[rankEq_.parentOf(g)];
     for (int ch = 0; ch < 2; ++ch) juce::FloatVectorOperations::add(into[ch], planes[ch], numFrames);
   }
   for (int bus = 0; bus < numBuses; ++bus) {
+    if (idle(bus)) continue;
     float* const* planes = outs[bus];
 #if MP_ENABLE_DSP
     if (enclosuresActive && bus < static_cast<int>(busEnclosures_.size())) {
@@ -2118,6 +2221,19 @@ void MasterpieceProcessor::finishPairTask(void* job, int k) {
   juce::AudioBuffer<float> view(dest.getArrayOfWritePointers(), 2, j.numFrames);
   view.clear();
   p.finishPair(view, i);
+  // Nothing in it, and no room, correction or filter of its own that could
+  // still ring: nothing to add to the output either.
+  const auto at = static_cast<size_t>(i);
+  bool rings = at < p.busConvolvers_.size() && p.busConvolvers_[at] != nullptr;
+  if (j.rooms)
+    rings = rings || (at < p.busEq_.size() && p.busEq_[at] != nullptr) ||
+            (at < p.busCorrection_.size() && p.busCorrection_[at] != nullptr) ||
+            (at < p.busAlign_.size() && p.busAlign_[at] != nullptr) ||
+            (at < p.busFilters_.size() && p.busFilters_[at] != nullptr);
+  if (p.skipNow_ && p.pairIdle_[at] != 0) {
+    if (!rings) return;
+    p.pairIdle_[at] = 0;
+  }
 #if MP_ENABLE_DSP
   if (!p.graph_.engineSwitch.simpleWavOnly && i < static_cast<int>(p.busConvolvers_.size()) &&
       p.busConvolvers_[static_cast<size_t>(i)] != nullptr)
@@ -2301,8 +2417,12 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
   // each pair from it.
   struct PairsDone {
     int& pairs;
-    ~PairsDone() { pairs = 0; }
-  } pairsDone{prePairs_};
+    bool& led;
+    ~PairsDone() {
+      pairs = 0;
+      led = false;
+    }
+  } pairsDone{prePairs_, boxesLed_};
   const bool prerendered = outCh >= 2 && buses > 1 && prerenderPairs(buses, numFrames);
   // And then the pairs themselves at once, each on a thread of its own, when
   // none plays into another and nothing captures them: each into its own
@@ -2315,7 +2435,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     // convolution for every pair, which the threads share at any time.
     bool convolves = anyBusReverb;
     for (const auto& c : busCorrection_) convolves = convolves || (rooms && c != nullptr);
-    voices_.runTasks(buses, &finishPairTask, &job, convolves || voices_.enoughVoicesToShare());
+    voices_.runTasks(buses, &finishPairTask, &job, convolves ? VoiceEngine::kEveryWorker : voices_.voiceHelpers());
   };
   bool pairsAtOnce = prerendered && mixBusCapture_ == nullptr &&
                      static_cast<int>(pairOut_.size()) >= buses && pairOut_.front().getNumSamples() >= numFrames;
@@ -2333,6 +2453,7 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     const bool ordered = static_cast<int>(renderOrder_.size()) == buses;
     for (int k = 0; k < buses; ++k) {
       const int i = ordered ? renderOrder_[static_cast<size_t>(k)] : k;
+      if (skipNow_ && pairIdle_[static_cast<size_t>(i)] != 0) continue;
       const juce::AudioBuffer<float> view(pairOut_[static_cast<size_t>(i)].getArrayOfWritePointers(), 2, numFrames);
       addBusToOutput(i, view, output, numFrames);
     }
@@ -2342,13 +2463,37 @@ void MasterpieceProcessor::renderMixBuses(juce::AudioBuffer<float>& output, int 
     if (pairScratch_.getNumSamples() < numFrames) pairScratch_.setSize(2, numFrames, false, false, true);
     const bool ordered = static_cast<int>(renderOrder_.size()) == buses &&
                          static_cast<int>(sendsInto_.size()) == buses && static_cast<int>(sendTap_.size()) == buses;
+    // Outputs that play into others go one after the other from their sends
+    // on. What comes before, each output's boxes and own EQ groups, needs no
+    // other output, so the threads share it here.
+    const bool finished = prerendered && mixBusCapture_ == nullptr && voices_.enoughVoicesToShare() &&
+                          static_cast<int>(pairOut_.size()) >= buses &&
+                          pairOut_.front().getNumSamples() >= numFrames;
+    if (finished) {
+      PairJob job{this, nullptr, numFrames, false, false};
+      voices_.runTasks(
+          buses,
+          [](void* ctx, int k) {
+            juce::ScopedNoDenormals noDenormals;
+            const auto& j = *static_cast<const PairJob*>(ctx);
+            juce::AudioBuffer<float> view(j.self->pairOut_[static_cast<size_t>(k)].getArrayOfWritePointers(), 2,
+                                          j.numFrames);
+            view.clear();
+            j.self->finishPair(view, k);
+          },
+          &job, voices_.voiceHelpers());
+    }
     for (int k = 0; k < buses; ++k) {
       const int i = ordered ? renderOrder_[static_cast<size_t>(k)] : k;
       const bool captured = mixBusCapture_ != nullptr && i < static_cast<int>(mixBusCapture_->size());
       juce::AudioBuffer<float> pair(pairScratch_.getArrayOfWritePointers(), 2, numFrames);
       juce::AudioBuffer<float>& dest = captured ? (*mixBusCapture_)[static_cast<size_t>(i)] : pair;
-      dest.clear(0, numFrames);
-      renderOneMixBus(dest, buses <= 1 ? -1 : i);
+      if (finished) {
+        for (int ch = 0; ch < 2; ++ch) dest.copyFrom(ch, 0, pairOut_[static_cast<size_t>(i)], ch, 0, numFrames);
+      } else {
+        dest.clear(0, numFrames);
+        renderOneMixBus(dest, buses <= 1 ? -1 : i);
+      }
       // What other outputs play into this one, before its room, through its
       // own fader, mute and solo: its own pipes already passed them, and an
       // output made only of what the others send has nothing else (#1188).
@@ -9056,23 +9201,31 @@ bool MasterpieceProcessor::fillCrescendoSteps() {
 }
 
 bool MasterpieceProcessor::stepperFirst() {
-  if (player_.frame() == 1) return false;
+  if (player_.frame() == 1 && player_.frameRecalled()) return false;
   return stepperGoto(1);
 }
 
 bool MasterpieceProcessor::stepperLast() {
   const int last = player_.lastUsedFrame();
-  if (last < 1 || player_.frame() == last) return false;
+  if (last < 1 || (player_.frame() == last && player_.frameRecalled())) return false;
   return stepperGoto(last);
 }
 
 bool MasterpieceProcessor::stepperJump(int frames) {
-  // Every frame is there, set or not (#1245). Ten on is a level on: ten
-  // frames, or the level size when levels are shown (#1246).
-  if (std::abs(frames) == 10) frames = frames > 0 ? levelStep() : -levelStep();
+  // Every frame is there, set or not (#1245). Ten on is a level on when
+  // levels are shown (#1246), and a level only waits for its general.
+  if (std::abs(frames) == 10 && (stepperLevels_ || simpleMode())) return chooseGeneralLevel(frames > 0 ? 1 : -1);
   const int to = std::clamp(player_.frame() + frames, 1, PlayerCombinations::kMaxFrames);
   if (to == player_.frame()) return false;
   return stepperGoto(to);
+}
+
+bool MasterpieceProcessor::chooseGeneralLevel(int by) {
+  const AudioLock audio(*this);
+  const int n = levelStep();
+  const int level = (std::max(player_.frame(), 1) - 1) / n + by;
+  if (level < 0) return false;
+  return player_.chooseLevel(level * n + 1);
 }
 
 bool MasterpieceProcessor::stepperDigit(int digit) {
@@ -11292,10 +11445,17 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   readPluginBuses();
 
   // Real-time render threads turned on or off, or a new device: the audio
-  // thread follows, once (it does anything only on Linux).
+  // thread follows, once. On Windows a plugin leaves its host's thread alone.
   if (const uint32_t g = realtimeGeneration_.load(std::memory_order_relaxed); g != audioThreadGeneration_) {
     audioThreadGeneration_ = g;
-    realtime::setAudioThread(realtimeThreads_.load(), blockSeconds_.load());
+#if JUCE_WINDOWS
+    const bool ours = wrapperType == wrapperType_Undefined || wrapperType == wrapperType_Standalone;
+#else
+    constexpr bool ours = true;
+#endif
+    if (ours)
+      audioThread_.store(static_cast<int>(realtime::setAudioThread(realtimeThreads_.load(), blockSeconds_.load())),
+                         std::memory_order_relaxed);
   }
 
   // Counted in before looking at the flag, counted out on every way out.
@@ -14624,18 +14784,16 @@ int MasterpieceProcessor::masterVolumeForMidi() const {
 
 std::pair<std::string, std::string> MasterpieceProcessor::combinationParts() const {
   if (!simpleMode() && !stepperLevels()) return {};
-  // A divisional pressed last shows as a general does: its level and number.
-  if (player_.lastDivisional() > 0)
-    return {"L" + std::to_string(player_.memoryLevel()), "D" + std::to_string(player_.lastDivisional())};
   const int frame = player_.frame();
   if (frame < 1) return {};
   const int perLevel = std::max(1, levelStep());
+  if (!player_.frameRecalled()) return {"L" + std::to_string((frame - 1) / perLevel + 1), "-"};
   return {"L" + std::to_string((frame - 1) / perLevel + 1), "G" + std::to_string((frame - 1) % perLevel + 1)};
 }
 
 std::string MasterpieceProcessor::combinationText() const {
   const int frame = player_.frame();
-  // Short, to read from the bench: "L3 G2", "L3 D4".
+  // Short, to read from the bench: "L3 G2".
   if (const auto [level, general] = combinationParts(); !level.empty()) return level + " " + general;
   if (frame < 1) return "-";
   char b[16];
@@ -14682,10 +14840,9 @@ int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
     // The digit that ends the number of the frame shown (#1172); none before
     // the sequencer has been at a frame.
     case MidiTargetKind::StepperDigit: {
-      const int frame = player_.frame();
-      return frame >= 1 && PlayerCombinations::shownNumber(frame) % 10 == static_cast<int>(id) ? 1 : 0;
+      return player_.frameRecalled() && PlayerCombinations::shownNumber(player_.frame()) % levelStep() == static_cast<int>(id) ? 1 : 0;
     }
-    case MidiTargetKind::StepperFrame: return player_.frame() == static_cast<int>(id) ? 1 : 0;
+    case MidiTargetKind::StepperFrame: return player_.frameRecalled() && player_.frame() == static_cast<int>(id) ? 1 : 0;
     default: return -1;
   }
 }

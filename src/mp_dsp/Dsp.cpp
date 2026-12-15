@@ -154,6 +154,8 @@ void EnclosureFilter::prepare(const juce::dsp::ProcessSpec& spec) {
   shelfDb_ = -1.0;   // forces the first updateFor to place the filter
   lastKeyValid_ = false;
   shelfLowPass_ = false;
+  ramp_.assign(std::max<size_t>(512, spec.maximumBlockSize), 1.0f);
+  shelfMade_ = shelfTaken_ = 0;
 }
 
 void EnclosureFilter::reset(double sampleRate) {
@@ -244,6 +246,39 @@ void EnclosureFilter::updateFor(const Enclosure& e) {
   const auto c = shelfLowPass_ ? Shelves::makeHighShelf(sampleRate_, hz, q, depthGain)
                                : Shelves::makeLowShelf(sampleRate_, hz, q, depthGain);
   for (auto& f : shelf_) *f.coefficients = c;
+  ++shelfMade_;
+}
+
+void EnclosureFilter::lead(const Enclosure& e, double shutter01, int numSamples) {
+  numSamples = std::min(numSamples, static_cast<int>(ramp_.size()));
+  smoothShutter_.setTargetValue(clamp01(shutter01));
+  smoothShutter_.skip(numSamples);
+  updateFor(e);
+  shelfTaken_ = shelfMade_;
+  ramping_ = gain_.isSmoothing();
+  if (ramping_)
+    for (int i = 0; i < numSamples; ++i) ramp_[static_cast<size_t>(i)] = gain_.getNextValue();
+  still_ = gain_.getTargetValue();
+}
+
+void EnclosureFilter::follow(const EnclosureFilter& leader, juce::dsp::AudioBlock<float> block) {
+  if (this != &leader && shelfTaken_ != leader.shelfMade_) {
+    for (size_t i = 0; i < std::min(shelf_.size(), leader.shelf_.size()); ++i)
+      *shelf_[i].coefficients = *leader.shelf_[i].coefficients;
+    shelfTaken_ = leader.shelfMade_;
+  }
+  const int n = std::min(static_cast<int>(block.getNumSamples()), static_cast<int>(leader.ramp_.size()));
+  for (size_t ch = 0; ch < block.getNumChannels(); ++ch) {
+    if (ch < shelf_.size()) {
+      auto one = block.getSingleChannelBlock(ch);
+      shelf_[ch].process(juce::dsp::ProcessContextReplacing<float>(one));
+    }
+    if (leader.ramping_)
+      juce::FloatVectorOperations::multiply(block.getChannelPointer(ch), leader.ramp_.data(), n);
+    else if (leader.still_ != 1.0f)
+      juce::FloatVectorOperations::multiply(block.getChannelPointer(ch), leader.still_, n);
+  }
+  for (auto& f : shelf_) f.snapToZero();
 }
 
 float EnclosureFilter::process(float x, const Enclosure& e, double shutter01,
@@ -270,6 +305,7 @@ void EnclosureFilter::processBlock(juce::dsp::AudioBlock<float> block,
   smoothShutter_.setTargetValue(clamp01(shutter01));
   smoothShutter_.skip(numSamples);
   updateFor(e);
+  shelfTaken_ = kOwnShelf;
 
   const auto numCh = block.getNumChannels();
   // Channels beyond those prepared take the level alone: the audio thread

@@ -1324,22 +1324,37 @@ public:
   // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
   // each task on one thread, in no set order; back when all are done. Tasks
   // are taken one at a time, so a slow one does not hold up the others.
-  // Audio thread only, between renders. `share` false runs them all here:
-  // a small job ends sooner than a worker wakes, and waits on no thread the
-  // system holds back.
-  void runTasks(int count, void (*fn)(void*, int), void* ctx, bool share = true);
+  // Audio thread only, between renders. At most `maxHelpers` workers are
+  // woken, and with 0 every task runs here: a small job ends sooner than a
+  // worker wakes, and waits on no thread the system holds back.
+  static constexpr int kEveryWorker = 1 << 20;
+  void runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers = kEveryWorker);
+  // The voices of one bus at the last renderBuses(). Where that rendered bus
+  // by bus and made no lists, every bus counts as playing.
+  size_t voicesListed(int bus) const {
+    if (!listsMade_ || bus < 0 || bus >= static_cast<int>(busLists_.size())) return 1;
+    return busLists_[static_cast<size_t>(bus)].size();
+  }
   // Whether the voices counted at the last render are enough for a second
   // thread, as render() itself decides.
-  bool enoughVoicesToShare() const { return liveCount_ >= 2 * minVoicesPerThread_; }
+  bool enoughVoicesToShare() const { return voiceHelpers() > 0; }
+  // The workers those voices are worth, beside the audio thread.
+  int voiceHelpers() const { return static_cast<int>(threadsWorth(static_cast<size_t>(std::max(0, static_cast<int>(liveCount_))))) - 1; }
+  // The part of a block's time its voices must take, on one thread of a slow
+  // computer, before other threads join. Below it the block waits for no
+  // thread but the audio thread. 0, the default: minVoicesPerThread alone.
+  void setShareFrom(double partOfBlock) { shareFrom_ = std::max(0.0, partOfBlock); }
+  double shareFrom() const { return shareFrom_; }
   // How often runTasks() woke workers, for tests.
   int64_t sharedTaskRuns() const { return sharedTaskRuns_; }
 
-  // Run on each render worker, on its own thread, before the next share it
-  // renders: what the platform asks of a thread that works to the audio
+  // Run on each render worker, on its own thread, between the shares it
+  // renders, at once when it has none: no block waits for it. It does what
+  // the platform asks of a thread that works to the audio
   // deadline (on Apple, joining the audio device's workgroup, so the
   // scheduler keeps it on a performance core). Set again to run it again, on
   // every worker; empty does nothing. The engine knows nothing of what it
-  // does. One atomic load per share while nothing changes.
+  // does. One atomic load per wait while nothing changes.
   void setWorkerHook(std::function<void()> hook);
   // Late-block tracing: per block, how long the audio thread waited for the
   // render threads, how late the latest one started after its hand-out, and
@@ -1731,8 +1746,8 @@ private:
     size_t begin = 0, end = 0;  // its share of jobList_
     // Its share of each bus's list, for renderBuses().
     std::vector<size_t> busBegin, busEnd;
-    // Moved on by the audio thread to hand this worker a share, and only
-    // this worker: a render that needs two threads wakes one.
+    // The number of the last job the audio thread called this worker for, and
+    // only this worker: a render that needs two threads wakes one.
     std::atomic<uint32_t> ticket{0};
     std::condition_variable wake;
     // Whether it rendered a share into its planes this job; the audio thread
@@ -1751,21 +1766,51 @@ private:
   std::atomic<int> traceJobs_{0};
   static thread_local int64_t tlTraceT0, tlTraceC0;
   std::vector<std::unique_ptr<Worker>> workers_;
+  // Held where the list of workers changes, and by setWorkerHook() to wake
+  // them, which may come from another thread.
+  std::mutex workerListMutex_;
   // setWorkerHook(): the hook, and how many times it was set. A worker takes
   // the lock only when the count moved.
   std::mutex workerHookMutex_;
   std::function<void()> workerHook_;
   std::atomic<uint32_t> workerHookGeneration_{0};
   int minVoicesPerThread_ = 32;
+  bool listsMade_ = false;  // by the last renderBuses()
+  double shareFrom_ = 0.0;
+  // Threads worth using for this many voices, the audio thread counted.
+  size_t threadsWorth(size_t voices) const {
+    // What a voice costs one frame on a slow computer, measured on a
+    // two-core 3.3 GHz processor of 2012 with every realism option on.
+    constexpr double kVoiceFrameSeconds = 6.0e-9;
+    if (static_cast<double>(voices) * kVoiceFrameSeconds * sampleRate_ < shareFrom_) return 1;
+    return std::max(size_t{1}, voices / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+  }
   int maxFrames_ = 0;
 
   // Job handshake. A worker looks at its ticket for a few microseconds before
   // it sleeps on its condition variable, and the audio thread looks at the
-  // count of shares outstanding the same way: the renders of one block follow
+  // threads holding the job the same way: the renders of one block follow
   // each other more closely than a thread can be put to sleep and woken.
   std::mutex jobMutex_;
   std::condition_variable doneCv_;
-  std::atomic<int> jobsOutstanding_{0};
+  // The job in hand, in one word: its number, whether each worker called has a
+  // share of its own, and how many threads hold it, the audio thread among
+  // them. Work taken a piece at a time needs no set number of threads: a
+  // worker enters the job it was called for only while it is open, and the
+  // audio thread, once no piece is left, closes it and waits for the workers
+  // inside alone. One the system wakes late finds the job closed and sleeps
+  // again, and the block ends without it. With shares of its own every worker
+  // called is counted from the start.
+  static constexpr int kJobNumberShift = 11;
+  static constexpr uint32_t kJobShares = 1u << 10;
+  static constexpr uint32_t kJobHolders = kJobShares - 1;
+  std::atomic<uint32_t> job_{0};
+  uint32_t jobNumber_ = 0;  // audio thread only
+  // Under jobMutex_, the job's fields set: opens it to the first `helpers`
+  // workers.
+  void openJob(size_t helpers, bool shares);
+  // On a worker: whether it takes part in that job.
+  bool enterJob(uint32_t number);
   std::atomic<bool> shuttingDown_{false};
   int jobChannels_ = 0;
   int jobFrames_ = 0;
@@ -1809,7 +1854,7 @@ private:
   std::vector<std::vector<uint32_t>> busLists_;
   int busCount_ = 1;
   int lastThreads_ = 1;
-  // The audio thread's wait for its workers, shared by both kinds of job.
+  // The audio thread lets go of the job and waits for the workers inside.
   void waitForWorkers();
   // A worker's end of a job, and the audio thread's wake of its helpers, by
   // the lock and condition variables or by the atomics themselves.

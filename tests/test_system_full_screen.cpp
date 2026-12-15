@@ -24,4 +24,30 @@ public:
 };
 static SystemFullScreenTest g_systemFullScreen;
 
+// Linux: the desktop ends full screen by itself, and the console follows
+// (#1674).
+class FullScreenCoverTest final : public mp::test::Test {
+public:
+  FullScreenCoverTest() : Test("unit.ui.full-screen-cover", Category::Functional) {}
+
+  void run() override {
+    const juce::Rectangle<int> display(0, 0, 1920, 1080);
+    MP_CHECK(mp::ui::coversDisplay({0, 0, 1920, 1080}, display), "the whole display");
+    MP_CHECK(mp::ui::coversDisplay({1, 0, 1919, 1079}, display), "a pixel of rounding");
+    MP_CHECK(!mp::ui::coversDisplay({0, 32, 1920, 1048}, display), "a panel above the window");
+    MP_CHECK(!mp::ui::coversDisplay({300, 0, 1920, 1080}, display), "a moved window");
+
+    mp::ui::FullScreenCover cover;
+    MP_CHECK(!cover.ended(true, false) && !cover.ended(true, false), "still on its way in");
+    MP_CHECK(!cover.ended(true, true), "full screen");
+    MP_CHECK(!cover.ended(true, false), "one check alone changes nothing");
+    MP_CHECK(!cover.ended(true, true), "covered again: the count starts over");
+    MP_CHECK(!cover.ended(true, false) && cover.ended(true, false), "ended by the desktop: the console leaves");
+    MP_CHECK(!cover.ended(false, true), "in a window: nothing");
+    for (int i = 0; i < 5; ++i)
+      MP_CHECK(!cover.ended(true, false), "a desktop that keeps its panel: the console stays full screen");
+  }
+};
+static FullScreenCoverTest g_fullScreenCover;
+
 #endif

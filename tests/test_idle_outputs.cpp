@@ -43,7 +43,7 @@ public:
       engine.prepare(48000.0, 64, 2, 256);
       engine.setRenderThreads(4);
       Tasks here;
-      engine.runTasks(8, &Tasks::run, &here, false);
+      engine.runTasks(8, &Tasks::run, &here, 0);
       MP_CHECK(here.eachOnce() && here.elsewhere.load() == 0, "a small job: every task once, on the calling thread");
       MP_CHECK(engine.sharedTaskRuns() == 0, "and no worker is woken");
       Tasks shared;
