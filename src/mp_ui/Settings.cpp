@@ -2463,6 +2463,9 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   cancelResets_.onClick = [this] {
     proc_.setCancelResetsKeyboards(cancelResets_.getToggleState());
   };
+  addAndMakeVisible(emptyClears_);
+  emptyClears_.setToggleState(proc_.emptyCombinationsClear(), juce::dontSendNotification);
+  emptyClears_.onClick = [this] { proc_.setEmptyCombinationsClear(emptyClears_.getToggleState()); };
   addAndMakeVisible(leaveHeld_);
   leaveHeld_.setToggleState(proc_.stopsLeaveHeldNotes(), juce::dontSendNotification);
   leaveHeld_.setTooltip(TRANS("Off, a stop or coupler moved while keys are held sounds or stops on those "
@@ -2690,7 +2693,7 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
 void MidiPanel::applyPart() {
   std::vector<juce::Component*> console{&inputsLabel_, &outputsLabel_, &feedback_, &echoLitLabel_,
                                         &echoLit_, &echoDarkLabel_, &echoDark_, &holdEcho_, &cancelResets_,
-                                        &leaveHeld_, &sustain_, &noiseFilter_, &archive_, &archiveSilence_,
+                                        &emptyClears_, &leaveHeld_, &sustain_, &noiseFilter_, &archive_, &archiveSilence_,
                                         &archiveSize_, &archiveAge_};
   // The tab's whole purpose, so Simple mode shows these too. The console's
   // own buttons learned here (page, size, panel, keyboard, combinations) sit
@@ -2727,7 +2730,7 @@ void MidiPanel::applyPart() {
   for (auto& v : pistonLines_) organ.push_back(v.get());
   // What Simple mode leaves out: the console builder's settings.
   const std::vector<juce::Component*> professional{
-      &cancelResets_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
+      &cancelResets_, &emptyClears_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
       &consoleHeading_, &learnPagePrev_, &learnPageNext_,
       &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
       &keyboardsHeading_, &learnManuals_, &noPistons_, &useAsDefault_, &clearDefault_, &defaultNote_};
@@ -3398,6 +3401,7 @@ void MidiPanel::resized() {
   }
   if (part_ == Part::Console && !shownSimple_) {
     cancelResets_.setBounds(r.removeFromTop(kRow));
+    emptyClears_.setBounds(r.removeFromTop(kRow));
     leaveHeld_.setBounds(r.removeFromTop(kRow));
     noiseFilter_.setBounds(r.removeFromTop(kRow));
     row = r.removeFromTop(kRow);
@@ -6310,6 +6314,10 @@ std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int 
   return std::make_unique<OutputEqPanel>(p, busId);
 }
 
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p) {
+  return std::make_unique<RankRoutingPanel>(p, [] {});
+}
+
 // A mixer tab in a window of its own: the strips side by side, scrolling
 // when they outgrow it. Closing it puts the tab back. It floats above the
 // Organ settings window it comes from, which stays above the console: opened
@@ -7314,7 +7322,7 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
     out.add("Render threads " + juce::String(p.renderThreadCount()) + ", faster engine " + onOff(p.fasterEngine()) +
             ", real-time threads " + onOff(p.realtimeThreads()) + ", every processor " + onOff(p.everyProcessor()) +
-            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()));
+            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
     const juce::String check = p.lastPerformanceCheck();
     out.add("Performance check: " + (check.isEmpty() ? juce::String("none since start") : "best " + check));
   }
@@ -7586,6 +7594,11 @@ void LogPanel::exportDiagnostics() {
                           files.add(log, log.getSiblingFile("masterpiece.previous.log"));
                           for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
                             files.add(f);
+                          // Why caches were read, passed over and written,
+                          // over more sessions than the two logs hold.
+                          if (const auto history = proc_.cacheDirectory().getChildFile("cache-history.txt");
+                              history.existsAsFile())
+                            files.add(history);
                           const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
                           if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
                             zip.revealToUser();

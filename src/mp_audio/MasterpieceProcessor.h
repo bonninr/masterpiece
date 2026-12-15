@@ -891,6 +891,10 @@ public:
   bool stepperFirst();
   bool stepperLast();
   bool stepperJump(int frames);
+  // A level up (+1) or down (-1) while the stepper works in levels (#1655).
+  // It chooses the level only: no stop moves and Set stores nothing until a
+  // general is pressed. False at either end.
+  bool chooseGeneralLevel(int by);
   // A digit button, 0 to 9, as on GrandOrgue's setter: the frame of the ten
   // the current one is among whose shown number (from 000) ends in it. Like
   // the frame prompt, it stops at the last frame that holds anything unless
@@ -1328,6 +1332,14 @@ public:
   // started on, after pistons moved it (#90). Off by default, as in Hauptwerk
   // and GrandOrgue, whose General Cancel leaves the master couplers alone.
   bool cancelResetsKeyboards() const { return cancelResetsKeyboards_.load(); }
+  // Whether a general, divisional or sequencer step never set cancels what it
+  // could set, as a new organ's blank pistons do (#1536). Off by default: the
+  // stops stay as they are (#1692).
+  bool emptyCombinationsClear() const { return emptyCombinationsClear_.load(); }
+  void setEmptyCombinationsClear(bool on) {
+    emptyCombinationsClear_.store(on);
+    writeGlobalFile();
+  }
   // Whether the combinations window stays above every other program's
   // windows, not only above the console (#130). The program's, not an organ's.
   bool combinationsOnTop() const { return combinationsOnTop_; }
@@ -1542,6 +1554,8 @@ public:
   int automaticRenderThreads() const;
   // How many render workers are bound to a processor now.
   static int boundWorkers();
+  // Render workers Windows was asked never to slow down to save power.
+  static int fullSpeedWorkers();
   // The threads that render, the audio thread included.
   int renderThreadCount() const { return voices_.renderThreads(); }
   // The automatic count of render threads for this many logical processors.
@@ -1557,6 +1571,8 @@ public:
   static juce::String realtimeRefusal();
   // How many render workers are real-time now, and how many in a workgroup.
   static int realtimeWorkers();
+  // What the audio thread itself runs as, for the diagnostic report.
+  juce::String audioThreadState() const;
   static int workgroupWorkers();
   void audioWorkgroupContextChanged(const juce::AudioWorkgroup& workgroup) override;
   void setCancelResetsKeyboards(bool on) {
@@ -2384,10 +2400,11 @@ public:
   // What the panels are showing. Shared with the settings preview rather than
   // reassembled there: a preview that computes its own idea of the state will
   // eventually disagree with the hardware, and then it is worse than none.
-  // The stepper's place, short: "L3 G2", "L3 D4", "Frame 012".
+  // The stepper's place, short: "L3 G2", "L3 -", "Frame 012".
   std::string combinationText() const;
-  // The level and the general ("L3", "G2"; a divisional "D4") while the
-  // stepper works in levels; both empty otherwise.
+  // The level and the general ("L3", "G2"; "-" for a level chosen with no
+  // general pressed yet) while the stepper works in levels; both empty
+  // otherwise. A divisional leaves them as they are (#1655).
   std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
 
@@ -2921,6 +2938,13 @@ public:
   // samples no longer halve, plays the voices at the device's rate until the
   // next load.
   void setNativeRate(bool on) { nativeRate_ = on; }
+  // Whether silent boxes and outputs are left out (kQuietSeconds). On; off
+  // for tests, to compare the sound.
+  void setSkipQuiet(bool on) { skipQuiet_.store(on); }
+  // The outputs left out of the last block, for tests.
+  int quietOutputs() const {
+    return skipNow_ ? static_cast<int>(std::count(pairIdle_.begin(), pairIdle_.end(), uint8_t{1})) : 0;
+  }
   bool nativeRate() const { return nativeRate_; }
   bool nativeRateActive() const { return nativeActive_; }
   // The rate the voices render at, and the output frames the path adds.
@@ -3204,32 +3228,40 @@ private:
   // — a coupler is nothing more than an edge of that graph.
   void startNote(int channel, int midiNote, int velocity);
   void stopNote(int channel, int midiNote, int velocity);
+  // One press of a key, as held until its release (noteKey, mappedNoteKey).
+  using PressId = int64_t;
   // The same, with the manual already decided. A mapped rig names it outright;
   // an unmapped one derives it from the channel.
   // `playedNote` is the key as played on that manual, before transposition;
   // -1 when it is `midiNote` itself. It is what the drawn manual lights.
-  void startNoteOnKeyboard(Id keyboard, int noteKeyId, int midiNote,
+  void startNoteOnKeyboard(Id keyboard, PressId noteKeyId, int midiNote,
                            int velocity, int playedNote = -1);
-  void stopNoteByKey(int noteKeyId, int velocity);
+  void stopNoteByKey(PressId noteKeyId, int velocity);
   // A key let go: held over while the sustain pedal is down, released
   // otherwise. Audio thread.
-  void keyUp(int noteKeyId, int velocity);
+  void keyUp(PressId noteKeyId, int velocity);
   // The pedal down or up; up releases every key it held over.
   void setSustainDown(bool down);
-  // Notes are held per (channel, key): two manuals playing the same key are
-  // two separate presses and one release must not silence both.
-  static int noteKey(int channel, int midiNote) {
-    return (channel << 8) | (midiNote & 0xff);
+  // Notes are held per (device, channel, key): two manuals playing the same
+  // key are two separate presses and one release must not silence both.
+  static PressId noteKey(int device, int channel, int midiNote) {
+    return onDevice(device, (channel << 8) | (midiNote & 0xff));
   }
-  // A press the player's mapping sent to a manual: held per (channel, manual,
-  // key), apart from the keys above. One channel can reach several manuals,
+  // A press the player's mapping sent to a manual: held per (device, channel,
+  // manual, key), apart from the keys above. One channel can reach several manuals,
   // and one manual can hear several channels; a release lets go only of what
   // its own channel pressed. Keyed on the manual alone, a Grand Orgue still
   // bound to the channel the Positif took let go of its held key when the
-  // same key was let go on the Positif (#1124).
-  static int mappedNoteKey(int channel, Id keyboard, int midiNote) {
-    return (1 << 29) | ((channel & 0x1f) << 24) |
-           ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff);
+  // same key was let go on the Positif (#1124). Keyed with no device, two
+  // MIDI keyboards on one channel that both reach a manual let go of each
+  // other's key there.
+  static PressId mappedNoteKey(int device, int channel, Id keyboard, int midiNote) {
+    return onDevice(device, (1 << 29) | ((channel & 0x1f) << 24) |
+                                ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff));
+  }
+  static PressId onDevice(int device, int key) {
+    return static_cast<PressId>((static_cast<uint64_t>(static_cast<uint32_t>(device)) << 32) |
+                                static_cast<uint32_t>(key));
   }
   // Recall or capture the combination this switch fires, if it fires one.
   // Returns true when the switch was a piston, so the caller knows it has
@@ -3263,6 +3295,8 @@ private:
   std::atomic<bool> midiMapDirty_{false};
   std::atomic<bool> masterGainDirty_{false};
   std::atomic<bool> holdSaves_{false};
+  // The console file's buttons are in midiMap_: an organ load puts them there.
+  std::atomic<bool> consoleMidiRead_{false};
   // Shoe positions that move switches: the crescendo, the blower, enclosure
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
@@ -3566,7 +3600,7 @@ private:
   std::vector<std::pair<Id, bool>> networkMoves_;  // reserved at load, never grown
   size_t networkMovesDropped_ = 0;
   // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
-  std::unordered_map<int, std::pair<Id, int>> eventKeys_;
+  std::unordered_map<PressId, std::pair<Id, int>> eventKeys_;
   // "Stop changes leave the notes already held alone" in event mode. Pipe
   // moves the keys cause (keyMoves_) sound as the network says; a stop or
   // tremulant moved while keys are down leaves their keyed pipes as they
@@ -4140,11 +4174,12 @@ private:
   // Keyboards moved by pistons, and where they were before (#90).
   std::atomic<bool> pistonRouted_{false};
   std::atomic<bool> cancelResetsKeyboards_{false};
+  std::atomic<bool> emptyCombinationsClear_{false};
   std::atomic<bool> stopsLeaveHeldNotes_{false};
   std::atomic<bool> sustainPedal_{false};
   // Audio thread: whether the pedal is down, and the keys let go under it.
   bool sustainDown_ = false;
-  std::vector<int> sustainedKeys_;
+  std::vector<PressId> sustainedKeys_;
   std::atomic<bool> learnNoiseFilter_{false};
   // Keys held while learning with the noise filter on, until one has been
   // held long enough. Audio thread only.
@@ -4349,6 +4384,7 @@ private:
   std::atomic<double> blockSeconds_{0.0};
   std::atomic<uint32_t> realtimeGeneration_{0};
   uint32_t audioThreadGeneration_ = 0; // the audio thread's own
+  std::atomic<int> audioThread_{0};    // a realtime::AudioThread
   void realtimeHere(); // on a render worker, from the engine's hook
   juce::StringArray ownInputs_, inputsOff_;
   // Per device id, whether its messages are dropped: read on MIDI threads.
@@ -4378,7 +4414,7 @@ private:
   std::map<std::tuple<int, int, std::string>, std::string> displayLines_;
   // Keys played on a manual that sends them on, by key id, so the note-off
   // goes out on the note the note-on did.
-  std::unordered_map<int, std::pair<Id, int>> keySends_;
+  std::unordered_map<PressId, std::pair<Id, int>> keySends_;
   // sysExOnly: the system exclusive sends alone, which go first after a load:
   // a controller's mode message comes before the lamps it lights.
   void emitSends(bool sysExOnly = false);
@@ -4408,7 +4444,7 @@ private:
   void sendKey(Id keyboard, int midiNote, int velocity, bool on);
   // Where each held key switch came from, as (channel, device): a key can be
   // a switch with no note sounding, on an organ played through its pallets.
-  std::unordered_map<int, std::pair<int, int>> heldKeySwitchOrigin_;
+  std::unordered_map<PressId, std::pair<int, int>> heldKeySwitchOrigin_;
   // Release everything played from this channel of this device -- what All
   // Notes Off and its relatives mean, per the MIDI standard.
   void releaseChannel(int channel, int deviceId);
@@ -4502,7 +4538,7 @@ private:
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.
-  std::unordered_map<int, HeldNote> eventKeyOrigin_;
+  std::unordered_map<PressId, HeldNote> eventKeyOrigin_;
   // Which keys are down on which manual, by manual id (low six bits) and key.
   // Written on the audio thread where a note starts or stops on a manual,
   // read by the drawn manuals, so a key lights on the manual it reached
@@ -4517,7 +4553,7 @@ private:
   void setKeyDown(Id keyboard, int note, bool down);
   // The keys held on a channel whose manual a piston is switching, to strike
   // again on the new one. Reserved at prepare, so the switch does not allocate.
-  std::vector<std::pair<int, HeldNote>> rerouteScratch_;
+  std::vector<std::pair<PressId, HeldNote>> rerouteScratch_;
   // The registration the sounding notes were started with, owned by the audio
   // thread, so a change can be told from what is already playing.
   std::unordered_set<Id> appliedStops_;
@@ -4682,7 +4718,7 @@ private:
   std::unordered_set<Id> keySwitchIds_;
   // The key switches held down, by the same key id soundingNotes_ uses, so a
   // note-off finds the switch its note-on engaged.
-  std::unordered_map<int, Id> heldKeySwitches_;
+  std::unordered_map<PressId, Id> heldKeySwitches_;
   // Open pallets and the note id their voices sound under. Reserved at load
   // to the number of pallets, so opening one does not allocate.
   std::unordered_map<Id, uint64_t> palletNotes_;
@@ -4891,6 +4927,26 @@ private:
   int voiceSlotsPerPair_ = 0;  // slots a pair's streams are given, one more than its buses and groups
   int halfChannels_ = 2;
   HalfBandUpsampler halfBand_;
+  // The voices' frames that finishPair() still has to raise for each pair, or
+  // -1: each pair's planes are raised on the thread that finishes it.
+  int raiseFrames_ = -1;
+  // An output's bus with no pipe for two seconds holds nothing: its boxes,
+  // EQ groups and raise are left out until its next note, and an output whose
+  // buses are all silent is left out whole. By output and bus: the frames
+  // since a pipe last played, and whether the bus's planes hold sound.
+  static constexpr double kQuietSeconds = 2.0;
+  std::vector<int> busQuiet_;
+  std::vector<uint8_t> busDirty_;
+  std::vector<uint8_t> pairIdle_;  // this block: nothing in this output
+  std::atomic<bool> skipQuiet_{true};
+  bool skipNow_ = false;           // this block
+  int quietPerPair_ = 0, quietFrames_ = 0;
+  bool boxesLed_ = false;          // this block: leadBoxes() moved the boxes
+  size_t quietSlot(int s, int perPair) const {
+    return static_cast<size_t>((s / perPair) * voiceSlotsPerPair_ + s % perPair);
+  }
+  bool clearAlready(int s, int perPair) const { return skipNow_ && busDirty_[quietSlot(s, perPair)] == 0; }
+  void leadBoxes(int numFrames);
   juce::AudioBuffer<float> halfPlanes_;
   std::vector<float* const*> halfBusOuts_;
   void decideNativeRate();

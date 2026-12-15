@@ -143,4 +143,43 @@ public:
 };
 static MetronomeSoundKeptTest g_metronomeSoundKept;
 
+// A stopped metronome starts again on the first beat of the bar, and the beat
+// shown is the one just struck: the accent sounds while "1" shows.
+class MetronomeRestartTest final : public mp::test::Test {
+public:
+  MetronomeRestartTest() : Test("functional.audio.metronome-restart", Category::Functional) {}
+
+  void run() override {
+    mp::Metronome m;
+    m.prepare(kRate);
+    m.setTempo(120.0);
+    m.setBeatsPerBar(4);
+    m.setLevel(0.5f);
+    juce::AudioBuffer<float> block(2, kBeat);
+    // One beat of audio: the beat shown after its click, and whether the
+    // click was the accent's 1500 Hz or the other beats' 1000 Hz.
+    const auto beat = [&] {
+      block.clear();
+      m.process(block);
+      std::vector<float> s(block.getReadPointer(0), block.getReadPointer(0) + 800);
+      return std::make_pair(m.currentBeat(), crossingsPerSecond(s, 0, 800) > 2500.0);
+    };
+    m.setEnabled(true);
+    MP_CHECK(m.currentBeat() == 0, "no beat shows before the first click");
+    for (int want : {1, 2, 3, 4, 1, 2}) {
+      const auto [shown, accent] = beat();
+      MP_CHECK(shown == want, "beat " + std::to_string(want) + " shows with its click, got " + std::to_string(shown));
+      MP_CHECK(accent == (want == 1), "the accent is on beat 1 alone, at beat " + std::to_string(want));
+    }
+    m.setEnabled(false);
+    beat();
+    MP_CHECK(m.currentBeat() == 0, "no beat shows while stopped");
+    m.setEnabled(true);
+    const auto [shown, accent] = beat();
+    MP_CHECK(shown == 1 && accent, "started again after beat 2, the first click is beat 1 with its accent, got beat " +
+                                       std::to_string(shown));
+  }
+};
+static MetronomeRestartTest g_metronomeRestart;
+
 #endif
