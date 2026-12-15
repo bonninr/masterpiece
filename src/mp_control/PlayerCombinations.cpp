@@ -85,11 +85,22 @@ bool isEffect(const OrganModel& model, const Stop& stop) {
   // and tremulant's movement through a stop of the Pedal worked by the
   // coupler's or tremulant's own switch, so every Pedal divisional switched
   // the Swell tremulant.
-  bool clickOnly = !stop.ranks.empty();
+  // Only a switch that also works a coupler or a tremulant makes it one
+  // (#1658): Sherborne's own stops sound only their knobs too, and play
+  // their pipes through the switch network.
+  bool clickOnly = !stop.ranks.empty() && stop.controllingSwitchId != 0;
   for (const auto& entry : stop.ranks)
     clickOnly = clickOnly && entry.actionType == StopRankEntry::kStopSwitch &&
                 entry.actionEffect != StopRankEntry::kWhileEngaged;
-  if (clickOnly) return true;
+  if (clickOnly) {
+    for (const auto& [id, trem] : model.tremulants)
+      if (trem.controllingSwitchId == stop.controllingSwitchId) return true;
+    for (const auto& action : model.keyActions)
+      if (action.conditionSwitchId == stop.controllingSwitchId) return true;
+    for (const auto& [id, division] : model.divisions)
+      for (const auto& action : division.keyActions)
+        if (action.conditionSwitchId == stop.controllingSwitchId) return true;
+  }
   bool anyRank = false;
   for (const auto& entry : stop.ranks) {
     const auto rit = model.ranks.find(entry.rankId);
@@ -474,14 +485,14 @@ void PlayerCombinations::clearAll() {
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
+  levelOnly_ = false;
   lastDivisional_ = 0;
   unlight();
 }
 
-int PlayerCombinations::memoryLevel() const {
+int PlayerCombinations::generalLevel() const {
   const int size = levelSource_ ? levelSource_() : 0;
   if (size < 1 || frame_ < 1) return 1;
-  // Frames past the last level share its bank, so their divisionals still work.
   return std::min((frame_ - 1) / size + 1, kMaxLevels);
 }
 
@@ -919,6 +930,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
                                    const Reader& isEngaged,
                                    std::vector<Change>& out) {
   frame_ = oneBased;
+  levelOnly_ = false;
   Registration& r = frames_[static_cast<size_t>(oneBased)];
   if (capturing) captureInto(r, 0, true, isEngaged);
   else if (r.set) recallInto(r, 0, true, out);
@@ -929,7 +941,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
 
 bool PlayerCombinations::stepNext(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
-  (void)capturing;
+  if (levelOnly_) return fireFrame(frame_, capturing, isEngaged, out);  // the level's first general
   if (frame_ >= kMaxFrames) return false;  // held at the end, never wrapped
   return fireFrame(frame_ + 1, capturing, isEngaged, out);
 }
@@ -938,6 +950,13 @@ bool PlayerCombinations::stepPrev(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
   if (frame_ <= 1) return false;
   return fireFrame(frame_ - 1, capturing, isEngaged, out);
+}
+
+bool PlayerCombinations::chooseLevel(int firstFrame) {
+  if (firstFrame < 1 || firstFrame > kMaxFrames) return false;
+  frame_ = firstFrame;
+  levelOnly_ = true;
+  return true;
 }
 
 bool PlayerCombinations::gotoFrame(int oneBased, bool capturing,

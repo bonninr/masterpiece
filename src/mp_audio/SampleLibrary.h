@@ -611,7 +611,8 @@ private:
   // Every loop of the file a voice may play: the smpl chunk's loops less those
   // reaching past the release cue and those that overlap no other. An organ
   // defined in GrandOrgue's format keeps a loop with a cue inside it, as
-  // GrandOrgue does (#1548).
+  // GrandOrgue does (#1548); any other keeps it when the file has no other
+  // loop (#1659).
   static std::vector<SampleBuffer::LoopSpan> usableLoops(
       const juce::AudioFormatReader& reader, bool grandOrgueLoops = false);
   // Where the chosen loop ends in the FULL file — this is what decides how

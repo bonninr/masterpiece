@@ -21,6 +21,16 @@ void styleHeading(juce::Label& l, const juce::String& text) {
   l.setColour(juce::Label::textColourId, juce::Colours::orange);
 }
 
+constexpr int kWideWidth = 520, kPanelHeight = 424, kRowHeight = 28;
+
+// The panel's width: a phone held upright is narrower than the wide layout,
+// and the call-out draws its border, 20 a side, around the panel.
+int widthForScreen() {
+  if (!kMobile) return kWideWidth;
+  const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+  return d == nullptr ? kWideWidth : juce::jlimit(300, kWideWidth, d->userArea.getWidth() - 40);
+}
+
 juce::String signedSemitones(int n) {
   return n > 0 ? "+" + juce::String(n) : juce::String(n);
 }
@@ -176,7 +186,8 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   note_.setColour(juce::Label::textColourId, kTextDim);
   note_.setJustificationType(juce::Justification::topLeft);
 
-  setSize(520, 424);
+  const int width = widthForScreen();
+  setSize(width, width < kWideWidth ? kPanelHeight + kRowHeight : kPanelHeight);
   refresh();
   startTimerHz(4);
 }
@@ -287,22 +298,29 @@ void TuningPanel::showMidiMenu() {
 
 void TuningPanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  constexpr int kLabel = 110, kRow = 28, kGap = 8;
+  constexpr int kLabel = 110, kRow = kRowHeight, kGap = 8;
+  // Narrow: the temperament's buttons take a row of their own, and the pitch
+  // buttons start at the left edge.
+  const bool narrow = getWidth() < kWideWidth;
 
   auto row = r.removeFromTop(kRow);
   temperamentLabel_.setBounds(row.removeFromLeft(kLabel));
+  if (narrow) {
+    temperament_.setBounds(row.reduced(0, 2));
+    row = r.removeFromTop(kRow);
+  }
   midi_.setBounds(row.removeFromRight(54).reduced(0, 2));
   row.removeFromRight(6);
   scala_.setBounds(row.removeFromRight(100).reduced(0, 2));
   row.removeFromRight(6);
-  temperament_.setBounds(row.reduced(0, 2));
+  if (!narrow) temperament_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   row = r.removeFromTop(kRow);
   pitchLabel_.setBounds(row.removeFromLeft(kLabel));
   pitch_.setBounds(row);
   row = r.removeFromTop(kRow);
-  row.removeFromLeft(kLabel);
+  if (!narrow) row.removeFromLeft(kLabel);
   native_.setBounds(row.removeFromLeft(140).reduced(0, 2));
   row.removeFromLeft(4);
   for (auto* b : {&a415_, &a440_, &a442_}) {
