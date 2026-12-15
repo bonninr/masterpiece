@@ -1014,6 +1014,9 @@ private:
   LanguagePanel& language_;
 };
 
+// The Rank routing panel of the Outputs tab, for pictures.
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
+
 class SettingsWindow : public juce::Component {
 public:
   // Without a device manager (a plugin) there are no Audio and MIDI tabs.

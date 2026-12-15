@@ -33,10 +33,23 @@ struct RankMatrix {
   std::vector<RankMatrixRow> rows;
 };
 
+// A position's column name. A set with a slider for each division's position
+// names the groups "close", "close (1201)", "close (1202)" (Alessandria): one
+// column for them all.
+inline std::string matrixPosition(const std::string& perspective) {
+  const auto open = perspective.rfind(" (");
+  if (open == std::string::npos || open == 0 || perspective.back() != ')') return perspective;
+  const auto digits = perspective.substr(open + 2, perspective.size() - open - 3);
+  if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+    return perspective;
+  return perspective.substr(0, open);
+}
+
 inline RankMatrix rankMatrix(std::vector<RankMatrixRow> rows) {
   RankMatrix m;
   std::set<int> divisions;
   std::set<std::string> perspectives;
+  for (auto& r : rows) r.perspective = matrixPosition(r.perspective);
   for (const auto& r : rows) {
     if (r.perspective.empty()) continue;
     divisions.insert(r.division);
