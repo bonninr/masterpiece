@@ -1,6 +1,5 @@
 // A piston pressed with nothing stored lights up (#1532): the player sees the
 // press reach it, on the screen or from the console, before anything is set.
-// And it cancels what it could set, as a new organ's blank pistons do (#1536).
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -50,12 +49,30 @@ public:
       proc.pressGeneral(3);
       MP_CHECK(pc.litGeneral() == 3, "General 3 lit after its press: " + std::to_string(pc.litGeneral()));
       MP_CHECK(!pc.generalSet(3), "and still holds nothing");
-      MP_CHECK(!proc.stopEngaged(901), "General 3, never set, cancels the drawn stop");
-      proc.setStopEngaged(901, true);
+      MP_CHECK(proc.stopEngaged(901), "General 3, never set, leaves the drawn stop (#1692)");
       proc.pressDivisional(801, 2);
       MP_CHECK(pc.litDivisional(801) == 2, "Divisional 2 lit after its press: " + std::to_string(pc.litDivisional(801)));
       MP_CHECK(pc.litGeneral() == 0, "General 3 dark again");
-      MP_CHECK(!proc.stopEngaged(901), "Divisional 2, never set, cancels its division's stop");
+      MP_CHECK(proc.stopEngaged(901), "Divisional 2, never set, leaves its division's stop");
+      MP_CHECK(proc.stepperNext() && proc.stopEngaged(901), "and so does a sequencer step never set");
+      // With the setting on, each cancels what it could set (#1536).
+      const juce::File global = proc.globalSettingsFile();
+      const bool hadGlobal = global.existsAsFile();
+      const juce::String keptGlobal = hadGlobal ? global.loadFileAsString() : juce::String();
+      MP_CHECK(!proc.emptyCombinationsClear(), "the setting is off by default");
+      proc.setEmptyCombinationsClear(true);
+      MP_CHECK(global.loadFileAsString().contains("emptycombinationsclear 1"), "and is kept with the program's settings");
+      proc.pressGeneral(3);
+      MP_CHECK(!proc.stopEngaged(901) && pc.litGeneral() == 3 && !pc.generalSet(3), "on, General 3 cancels the stop");
+      proc.setStopEngaged(901, true);
+      proc.pressDivisional(801, 2);
+      MP_CHECK(!proc.stopEngaged(901) && pc.litDivisional(801) == 2, "Divisional 2 cancels its division's stop");
+      proc.setStopEngaged(901, true);
+      MP_CHECK(proc.stepperNext() && !proc.stopEngaged(901), "and a sequencer step the organ's");
+      proc.setEmptyCombinationsClear(false);
+      MP_CHECK(!global.loadFileAsString().contains("emptycombinationsclear"), "off again, it leaves no line");
+      if (hadGlobal) global.replaceWithText(keptGlobal);
+      else global.deleteFile();
       proc.settingsFileFor(odf).deleteFile();
       proc.combinationFileFor(odf).deleteFile();
     }

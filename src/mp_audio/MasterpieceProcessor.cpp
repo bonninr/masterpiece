@@ -125,6 +125,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
   // The divisionals share the generals' levels: one level for the console.
+  player_.setEmptyCancels([this] { return emptyCombinationsClear_.load(); });
   player_.setLevelSource([this] { return stepperLevels_ || simpleMode() ? levelSize_ : 0; });
   setReleaseCutoffDb(releaseCutoffDb_);
   // After masterGain and simpleWavOnly, which keep their places.
@@ -4800,6 +4801,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "loadticks "
        << (loadTicks_.load(std::memory_order_acquire) ? 1 : 0) << "\n";
   if (cancelResetsKeyboards_.load()) text << "cancelresetskeyboards 1\n";
+  if (emptyCombinationsClear_.load()) text << "emptycombinationsclear 1\n";
   if (stopsLeaveHeldNotes_.load()) text << "stopsleaveheldnotes 1\n";
   if (sustainPedal_.load()) text << "sustainpedal 1\n";
   if (pedalCoupled_.load()) text << "pedalcombinationscoupled 1\n";
@@ -5151,6 +5153,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       loadTicks_.store(val.getIntValue() != 0, std::memory_order_release);
     } else if (key == "cancelresetskeyboards") {
       cancelResetsKeyboards_.store(val.getIntValue() != 0);
+    } else if (key == "emptycombinationsclear") {
+      emptyCombinationsClear_.store(val.getIntValue() != 0);
     } else if (key == "stopsleaveheldnotes") {
       stopsLeaveHeldNotes_.store(val.getIntValue() != 0);
     } else if (key == "sustainpedal") {
@@ -8788,8 +8792,13 @@ void MasterpieceProcessor::pressGeneral(int n) {
     afterPistonStore();
     return;
   }
-  // Never captured, it cancels the organ, is chosen for Set to fill and lit,
-  // so the press shows (#1532, #1536).
+  // Never captured: nothing to recall, but it is chosen, for Set to fill,
+  // and lit, so the press shows (#1532). It cancels the organ when the player
+  // has it so (#1536).
+  if (!player_.generalSet(n) && !emptyCombinationsClear_.load()) {
+    player_.lightGeneral(n);
+    return;
+  }
   playerScratch_.clear();
   player_.recallGeneral(n, playerScratch_);
   applyPlayerChanges();
@@ -8936,14 +8945,22 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
     afterPistonStore();
     return;
   }
-  // One never captured cancels its division, and lights, so the press shows
-  // (#1532, #1536).
+  // One never captured cancels its division when the player has it so (#1536).
+  const bool clears = emptyCombinationsClear_.load();
+  const bool own = clears || player_.divisionalSet(divisionId, n);
+  const bool coupled = pedal != 0 && (clears || player_.divisionalSet(pedal, n));
+  if (!own && !coupled) {
+    // Nothing to recall: lit, so the press shows (#1532).
+    player_.lightDivisional(divisionId, n);
+    if (pedal != 0) player_.lightDivisional(pedal, n);
+    return;
+  }
   playerScratch_.clear();
-  player_.recallDivisional(divisionId, n, playerScratch_);
-  if (pedal != 0) player_.recallDivisional(pedal, n, playerScratch_);
+  if (own) player_.recallDivisional(divisionId, n, playerScratch_);
+  if (coupled) player_.recallDivisional(pedal, n, playerScratch_);
   applyPlayerChanges();
-  player_.lightDivisional(divisionId, n);
-  if (pedal != 0) player_.lightDivisional(pedal, n);
+  if (own) player_.lightDivisional(divisionId, n);
+  if (coupled) player_.lightDivisional(pedal, n);
 }
 
 void MasterpieceProcessor::routeFromControl(const MidiAction& action) {

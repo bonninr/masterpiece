@@ -178,6 +178,9 @@ public:
   // The level size now, in frames, or 0 with levels off. Read at every call,
   // so the setting is never out of step.
   void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
+  // Whether a piston or sequencer step never set cancels what it could set
+  // (#1536). Nothing given, or false: it leaves the stops as they are (#1692).
+  void setEmptyCancels(std::function<bool()> source) { emptyCancels_ = std::move(source); }
   // The divisional pressed last, while its lamp is lit at this level; 0 when
   // a general, a cancel or a level change has moved on.
   int lastDivisional() const;
@@ -333,6 +336,7 @@ private:
   // (kMaxDivisionals + 1) + piston
   std::vector<Registration> levelDivisionals_;
   std::function<int()> levelSource_;
+  std::function<bool()> emptyCancels_;
   int frame_ = 0;
   bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
@@ -353,6 +357,7 @@ private:
   void setDivisionalNameAt(Id divisionId, int level, int n, std::string name);
   void captureInto(Registration& r, Id divisionScope, bool all,
                    const Reader& isEngaged) const;
+  bool emptyCancels() const { return emptyCancels_ && emptyCancels_(); }
   void recallInto(const Registration& r, Id divisionScope, bool all,
                   std::vector<Change>& out) const;
   bool fireFrame(int oneBased, bool capturing, const Reader& isEngaged,

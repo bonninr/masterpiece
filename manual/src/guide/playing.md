@@ -245,10 +245,11 @@ Names of targets read `General 3`, `Pedal divisional 2` (the division's name) an
 
 Pressing a general sets every element of the registration to its stored state.
 Pressing a divisional sets the elements of its division. A registration stored
-with nothing drawn recalls as a cancel. A piston or sequencer step that was
-never set cancels what it could set: a general and a step the whole organ, a
-divisional its own division. Pressing it also chooses it as the target for
-**Set**.
+with nothing drawn recalls as a cancel. A piston or sequencer step that was never
+set leaves the stops as they are; pressing a piston also chooses it as the target
+for **Set**. With **Empty combinations clear the stops**
+(**Settings > MIDI...**, off by default), it cancels what it could set: a general
+and a step the whole organ, a divisional its own division.
 
 ### Generals and cancels
 
