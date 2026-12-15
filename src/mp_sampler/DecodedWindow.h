@@ -120,14 +120,10 @@ struct DecodeScratch {
   // an attack up to its loop, a tail. A loop's blocks come from the cache, as
   // they are read round after round.
   bool groupReads = true;
+  bool groupTails = true;  // and the tails so, or whole from the cache
   int64_t onceBefore = 0;  // frames before this one are played once by the voice rendered
   bool onceUnlessCached = false;  // a tail: from the cache when its block is there, else by groups
   int64_t ahead = 0;       // frames the voice rendered plays in this audio block
-  // Groups decoded past what the audio block plays, once a voice is under
-  // way: fewer, longer decodes. A voice's first decode takes fewer of them, a
-  // number of its sample's own, so a chord's later decodes fall in different
-  // audio blocks.
-  int groupsAhead = 0;
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;
 };

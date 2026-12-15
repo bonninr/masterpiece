@@ -1329,12 +1329,14 @@ public:
   // What starting this pipe reads of the engine's own tables, fetched ahead.
   void prefetchStart(Id pipeId) const;
   // Samples coded in groups read group by group where a voice plays them
-  // once (DecodeScratch::groupReads). On unless MP_FEAT_GROUP_READS=0; the
-  // sound is the same to the bit. Before playing starts.
-  void setGroupReads(bool on);
-  // Groups decoded past what a block plays (DecodeScratch::groupsAhead), 0 to
-  // 12. The sound is the same to the bit. Before playing starts.
-  void setGroupsAhead(int groups);
+  // once (DecodeScratch::groupReads). Left alone, on from kGroupReadThreads
+  // render threads up: that many wait for memory when a chord's blocks are
+  // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
+  // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
+  // The sound is the same to the bit. Before playing starts.
+  static constexpr int kGroupReadThreads = 16;
+  void setGroupReads(bool on, bool tails = true);
+  bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
   // How many times wakeForStarts() woke the workers, for tests.
   int64_t startWakes() const { return startWakes_; }
   // The voices the audio thread rendered itself at the last renderBuses()
@@ -1641,8 +1643,9 @@ public:
   // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
   static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
   static size_t fixedBlockCacheBytes();
-  bool groupReads_ = true;  // see DecodeScratch::groupReads
-  int groupsAhead_ = 0;     // see DecodeScratch::groupsAhead
+  int groupReads_ = -1;     // see setGroupReads(): -1 by the thread count
+  bool groupTails_ = true;  // see DecodeScratch::groupTails
+  void applyGroupReads();
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
   void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }

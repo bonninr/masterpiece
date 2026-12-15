@@ -148,15 +148,14 @@ struct Rank {
 class GroupReadsSoundTest final : public mp::test::Test {
 public:
   GroupReadsSoundTest() : Test("functional.voice.group-reads", Category::Functional) {}
-  static std::vector<float> play(Rank& rank, bool coded, bool groups, int block, uint64_t* decoded, int ahead = 0) {
+  static std::vector<float> play(Rank& rank, bool coded, bool groups, int block, uint64_t* decoded, bool tails = true) {
     mp::VoiceEngine eng;
     eng.setCodedWindows(coded);
     eng.prepare(48000.0, 64, 2, block);
     eng.setSampleProvider(rank.provider());
     eng.setReleasePhaseAlign(true);
     eng.setReleaseCutoff(3.0e-5f);
-    eng.setGroupReads(groups);
-    eng.setGroupsAhead(ahead);
+    eng.setGroupReads(groups, tails);
     const int n = static_cast<int>(rank.pipes.size());
     std::vector<float> out, l(static_cast<size_t>(block)), r(static_cast<size_t>(block));
     float* planes[2] = {l.data(), r.data()};
@@ -187,6 +186,21 @@ public:
     return out;
   }
   void run() override {
+    {
+      mp::VoiceEngine eng;
+      eng.setCodedWindows(true);
+      eng.prepare(48000.0, 64, 2, 512);
+      MP_CHECK(!eng.groupReads(), "one thread decodes whole blocks");
+      eng.setRenderThreads(8, 32);
+      MP_CHECK(!eng.groupReads(), "eight too");
+      eng.setRenderThreads(mp::VoiceEngine::kGroupReadThreads, 32);
+      MP_CHECK(eng.groupReads(), "from sixteen up they decode by groups");
+      eng.setRenderThreads(4, 32);
+      MP_CHECK(!eng.groupReads(), "and whole blocks again with fewer");
+      eng.setGroupReads(true);
+      eng.setRenderThreads(8, 32);
+      MP_CHECK(eng.groupReads(), "chosen by hand, it stays");
+    }
     for (const bool wide : {false, true}) {
       Rank plain, coded;
       for (int i = 0; i < 12; ++i) {
@@ -225,11 +239,11 @@ public:
         MP_CHECK(level > 0.05, what + ": it sounds");
         MP_CHECK(ab <= kNear, what + ": whole blocks play what plain samples play, " + std::to_string(ab));
         MP_CHECK(ac <= kNear, what + ": groups play what plain samples play, " + std::to_string(ac));
-        for (const int ahead : {4, 8, 12}) {
-          const auto d = play(coded, true, true, block, nullptr, ahead);
+        {
+          const auto d = play(coded, true, true, block, nullptr, false);
           double ad = 0.0;
           for (size_t i = 0; i < a.size(); ++i) ad = std::max(ad, static_cast<double>(std::fabs(a[i] - d[i])));
-          MP_CHECK(ad <= kNear, what + ": and " + std::to_string(ahead) + " groups ahead, " + std::to_string(ad));
+          MP_CHECK(ad <= kNear, what + ": and with the tails whole, " + std::to_string(ad));
         }
         MP_CHECK(groups < whole, what + ": fewer whole blocks decoded, " + std::to_string(groups) + " of " +
                                      std::to_string(whole));
@@ -247,19 +261,18 @@ class StrikePerfTest final : public mp::test::Test {
 public:
   StrikePerfTest() : Test("perf.voice.strike", Category::Perf) {}
   struct Result {
-    double start, strike, after, steady;
+    double start, strike, after, steady, letGo;
   };
-  static Result measure(Rank& rank, bool groups, int ahead, int threads) {
+  static Result measure(Rank& rank, bool groups, bool tails, int threads) {
     constexpr int kBlock = 512, kStrike = 1760, kHeld = 4000;
     const int n = static_cast<int>(rank.pipes.size());
-    std::vector<double> starts, strikes, afters, steadies;
+    std::vector<double> starts, strikes, afters, steadies, letGos;
     mp::VoiceEngine eng;
     eng.setCodedWindows(true);
     eng.prepare(96000.0, 16384, 2, kBlock);
     eng.setSampleProvider(rank.provider());
     eng.setBusCount(1);
-    eng.setGroupReads(groups);
-    eng.setGroupsAhead(ahead);
+    eng.setGroupReads(groups, tails);
     eng.setShareFrom(0.15);
     eng.setRenderThreads(threads, 32);
     std::vector<float> l(kBlock), r(kBlock);
@@ -301,13 +314,14 @@ public:
       for (int k = 0; k < 20; ++k) worst = std::max(worst, render());
       afters.push_back(worst);
       eng.noteOff(100 + chord, mp::NoteRelease{});
-      for (int k = 0; k < 30; ++k) steadies.push_back(render());
+      letGos.push_back(render());
+      for (int k = 0; k < 29; ++k) steadies.push_back(render());
     }
     const auto mid = [](std::vector<double>& v) {
       std::sort(v.begin(), v.end());
       return v[v.size() / 2];
     };
-    return {mid(starts), mid(strikes), mid(afters), mid(steadies)};
+    return {mid(starts), mid(strikes), mid(afters), mid(steadies), mid(letGos)};
   }
   void run() override {
     const int cores = static_cast<int>(std::thread::hardware_concurrency());
@@ -344,17 +358,16 @@ public:
       struct Way {
         const char* name;
         bool plain, groups;
-        int ahead;
+        bool tails;
         std::vector<Result> runs;
       };
-      std::vector<Way> ways{{"whole blocks       ", false, false, 0, {}}, {"by groups          ", false, true, 0, {}},
-                            {"by groups, 4 ahead ", false, true, 4, {}},  {"by groups, 8 ahead ", false, true, 8, {}},
-                            {"by groups, 12 ahead", false, true, 12, {}}, {"uncompressed       ", true, false, 0, {}}};
+      std::vector<Way> ways{{"whole blocks     ", false, false, false, {}}, {"by groups        ", false, true, true, {}},
+                            {"attacks by groups", false, true, false, {}}, {"uncompressed     ", true, false, false, {}}};
       constexpr int kRounds = 7;
       for (int round = 0; round < kRounds; ++round)
         for (size_t k = 0; k < ways.size(); ++k) {
           Way& w = ways[(k + static_cast<size_t>(round)) % ways.size()];
-          w.runs.push_back(measure(w.plain ? plain : rank, w.groups, w.ahead, threads));
+          w.runs.push_back(measure(w.plain ? plain : rank, w.groups, w.tails, threads));
         }
       for (auto& w : ways) {
         const auto of = [&](double Result::*part) {
@@ -365,8 +378,8 @@ public:
           std::snprintf(text, sizeof text, "%5.0f (%5.0f-%5.0f)", v[v.size() / 2], v.front(), v.back());
           return std::string(text);
         };
-        std::printf("        %2d threads, %s: struck block %s, slowest of the 20 after %s, steady %s us\n", threads,
-                    w.name, of(&Result::strike).c_str(), of(&Result::after).c_str(), of(&Result::steady).c_str());
+        std::printf("        %2d threads, %s: struck block %s, slowest of the 20 after %s, let go %s, steady %s us\n", threads,
+                    w.name, of(&Result::strike).c_str(), of(&Result::after).c_str(), of(&Result::letGo).c_str(), of(&Result::steady).c_str());
       }
     }
   }

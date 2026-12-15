@@ -331,6 +331,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
                       fixed != 0 ? fixed : std::max(kBlockCacheStartBytes, blockCacheCeiling_));
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
+    applyGroupReads();
   }
   // The voicing shelves: figures and state for every voice, and the audio
   // thread's buffer; the workers' come with the workers.
@@ -374,21 +375,23 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
     if (decodeScratch_[t] == nullptr) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
-      decodeScratch_[t]->groupReads = groupReads_ && featureOn("group-reads", true);
-      decodeScratch_[t]->groupsAhead = groupsAhead_;
     }
 }
 
-void VoiceEngine::setGroupReads(bool on) {
-  groupReads_ = on;
-  for (auto& s : decodeScratch_)
-    if (s != nullptr) s->groupReads = on;
+void VoiceEngine::setGroupReads(bool on, bool tails) {
+  groupReads_ = on ? 1 : 0;
+  groupTails_ = tails;
+  applyGroupReads();
 }
 
-void VoiceEngine::setGroupsAhead(int groups) {
-  groupsAhead_ = std::clamp(groups, 0, 12);
+void VoiceEngine::applyGroupReads() {
+  const bool on = groupReads_ >= 0 ? groupReads_ == 1
+                                   : lastThreads_ >= kGroupReadThreads && featureOn("group-reads", true);
   for (auto& s : decodeScratch_)
-    if (s != nullptr) s->groupsAhead = groupsAhead_;
+    if (s != nullptr) {
+      s->groupReads = on;
+      s->groupTails = groupTails_;
+    }
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {
@@ -1183,6 +1186,7 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   // a chord's thousands of requests, each under the cache's one lock, held
   // the render threads up (#1676).
   const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads &&
+                        groupTails_ &&
                         buf->coded != nullptr && splitRiceHasGroups(*buf->coded) &&
                         !alignTable_.load(std::memory_order_relaxed);
   if (!byGroups && start.layer != nullptr && provider_ && blockCache_.active())
@@ -1908,7 +1912,7 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
   DecodedWindow* const b = &windows_[index * 2 + 1];
   // The two periods the match reads of the tail, held in its window first:
   // by groups, not the whole block.
-  if (rb->coded != nullptr && scratch.groupReads && !alignTable_.load(std::memory_order_relaxed) &&
+  if (rb->coded != nullptr && scratch.groupReads && scratch.groupTails && !alignTable_.load(std::memory_order_relaxed) &&
       v.alignPeriod > 0.0 && v.alignPeriod < 1900.0 && v.cursor >= 0.0 && splitRiceHasGroups(*rb->coded)) {
     const auto at = static_cast<int64_t>(v.cursor);
     scratch.onceUnlessCached = true;
@@ -3549,6 +3553,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   stopWorkers();
   minVoicesPerThread_ = minVoicesPerThread > 0 ? minVoicesPerThread : 1;
   lastThreads_ = numThreads;
+  applyGroupReads();
 
   // numThreads counts the audio thread, which always renders a share itself.
   const int extra = numThreads > 1 ? numThreads - 1 : 0;
@@ -3581,6 +3586,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   }
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
+  applyGroupReads();
   makeShelfScratch(static_cast<size_t>(extra) + 1);
   makeTiltScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
