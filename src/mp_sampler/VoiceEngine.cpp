@@ -1,5 +1,6 @@
 #include "VoiceEngine.h"
 #include "../mp_core/Features.h"
+#include "../mp_core/Prefetch.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
 #include "TouchPages.h"
@@ -3988,6 +3989,13 @@ void VoiceEngine::noteHandout(int numFrames) {
                        .count(),
                    std::memory_order_relaxed);
   periodNs_.store(static_cast<int64_t>(numFrames * 1.0e9 / sampleRate_), std::memory_order_relaxed);
+}
+
+void VoiceEngine::prefetchStart(Id pipeId) const {
+  if (!speakingHead_.empty()) prefetchLines(&speakingHead_[speakingBucket(pipeId)], 1);
+  if (pipeClosedAt_.size() == kClosedPlaces)
+    prefetchLines(&pipeClosedAt_[static_cast<size_t>(((static_cast<uint64_t>(pipeId) + 1) * 0x9E3779B97F4A7C15ull) >> 48)],
+                  sizeof(PipeClosed));
 }
 
 void VoiceEngine::wakeForStarts(int spinUs) {

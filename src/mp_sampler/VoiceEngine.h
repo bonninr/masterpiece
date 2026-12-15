@@ -1326,6 +1326,8 @@ public:
   // wakes now and looks for its job for `spinUs`, a block's time, so the
   // waking overlaps the starts. Whatever earlyWake says.
   void wakeForStarts(int spinUs);
+  // What starting this pipe reads of the engine's own tables, fetched ahead.
+  void prefetchStart(Id pipeId) const;
   // Samples coded in groups read group by group where a voice plays them
   // once (DecodeScratch::groupReads). On unless MP_FEAT_GROUP_READS=0; the
   // sound is the same to the bit. Before playing starts.

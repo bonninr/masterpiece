@@ -3330,6 +3330,19 @@ private:
   // Which windchest each pipe stands on, resolved at load so a note-on does
   // not search for it.
   std::unordered_map<Id, int> pipeWindIndex_;
+  // What a note-on reads of a pipe's place, every table's answer together, by
+  // Pipe::startIndex; empty while a table is being rebuilt. See
+  // buildPipeStarts().
+  struct PipeStart {
+    int busIndex = 0;
+    int windIndex = -1;
+    int tremIndex = -1;
+    double tremAmpDepthDb = 0.0;
+    double tremPitchDepthPct = 0.0;
+  };
+  std::vector<PipeStart> pipeStarts_;
+  PipeStart findPipeStart(const Pipe& pipe) const;
+  void buildPipeStarts();
   // The pipes by id, resolved at load like the wind chests: a pipe that plays
   // a neighbour's samples has to find that neighbour when it sounds, and a
   // note-on must not search.
@@ -3571,6 +3584,7 @@ private:
   struct NetworkSink final : NetworkListener {
     MasterpieceProcessor* owner = nullptr;
     void switchMoved(Id switchId, bool engaged, double time) override;
+    void pipeComing(const Pipe* pipe, int ahead) override;
     void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
     // A division's note played or let go: its key action noises, the
     // StopRank rows that sound on the key's edges (#998), as the legacy key
@@ -3669,6 +3683,8 @@ private:
   juce::AbstractFifo directKeysFifo_{256};
   std::array<ScorePlayer::DirectNote, 256> directKeys_{};
   void playDirect(const ScorePlayer::DirectNote& d);
+  void wakeForBlockStarts();
+  uint64_t startsWokenAt_ = ~uint64_t{0};  // the block it last woke them in
   MidiArchive archive_;
   std::atomic<bool> archiveOn_{false};
   int archiveSilence_ = 30, archiveMegabytes_ = 500, archiveDays_ = 90;
