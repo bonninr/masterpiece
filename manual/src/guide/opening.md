@@ -85,6 +85,8 @@ The definition names its sample files relative to a package folder. The folder i
 
 When a set was reorganised with symbolic links, and the folder derived from the definition holds no `OrganInstallationPackages`, Masterpiece looks in the sample libraries it knows. A library is a folder that holds an `OrganInstallationPackages` folder. The library that holds the packages the definition names is used, and the log says `load: packages found in a known library`.
 
+A GrandOrgue `.organ` file names its packages by the folders in its sample paths, `OrganInstallationPackages/002512/...`. The search reads those folders too, so such a file finds its set from any folder once the set's root is a known library.
+
 Libraries come from two places:
 
 - `Hauptwerk/HauptwerkSampleSetsAndComponents` in the home folder, when it holds an `OrganInstallationPackages` folder.
