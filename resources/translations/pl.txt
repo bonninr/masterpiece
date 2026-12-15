@@ -607,7 +607,7 @@ countries: pl
 "Send events leave out a console's own message" = "Zdarzenia wysyłania pomijają własny komunikat kontuaru"
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Dla kontuaru, który sam zapala swoje lampki: rejestr poruszony z kontuaru pomija zdarzenie wysyłania powtarzające ten sam komunikat"
 "General Cancel also puts the keyboards back on their own manuals" = "Kasowanie generalne przywraca też klawiaturom ich własne manuały"
-"Generals, divisionals and steps never set clear the stops" = "Nigdy nieustawione kombinacje i kroki wyłączają głosy"
+"Empty combinations clear the stops" = "Puste kombinacje wyłączają głosy"
 "Sustain pedal: controller 64 holds the notes let go" = "Pedał sustain: kontroler 64 trzyma puszczone nuty"
 "Learn manual buttons..." = "Ucz przyciski manuałów..."
 "Learn page +" = "Ucz stronę +"

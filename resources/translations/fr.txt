@@ -607,7 +607,7 @@ countries: fr be ca ch lu mc
 "Send events leave out a console's own message" = "Les événements d'envoi omettent le message propre de la console"
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Pour une console qui allume ses propres voyants : un jeu actionné depuis la console omet l'événement d'envoi qui répète le même message"
 "General Cancel also puts the keyboards back on their own manuals" = "L'annulateur général remet aussi les claviers MIDI sur leurs propres claviers"
-"Generals, divisionals and steps never set clear the stops" = "Les généraux, divisionnaires et pas jamais programmés annulent les jeux"
+"Empty combinations clear the stops" = "Les combinaisons vides annulent les jeux"
 "Sustain pedal: controller 64 holds the notes let go" = "Pédale de sustain : le contrôleur 64 maintient les notes relâchées"
 "Learn manual buttons..." = "Apprendre les boutons de clavier..."
 "Learn page +" = "Apprendre page +"

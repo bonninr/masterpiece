@@ -607,7 +607,7 @@ countries: cz
 "Send events leave out a console's own message" = "Události odesílání vynechávají vlastní zprávu hracího stolu"
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Pro hrací stůl, který si sám rozsvěcuje kontrolky: rejstrík přesunutý z hracího stolu vynechá událost odesílání se stejnou zprávou"
 "General Cancel also puts the keyboards back on their own manuals" = "Generální zrušení vrací také klaviatury na jejich vlastní manuály"
-"Generals, divisionals and steps never set clear the stops" = "Nikdy nenastavené kombinace a kroky vypínají rejstříky"
+"Empty combinations clear the stops" = "Prázdné kombinace vypínají rejstříky"
 "Sustain pedal: controller 64 holds the notes let go" = "Pedál sustain: ovladač 64 drží noty, které jste uvolnili"
 "Learn manual buttons..." = "Učit tlačítka manuálů..."
 "Learn page +" = "Učit stranu +"
