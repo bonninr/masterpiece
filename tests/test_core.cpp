@@ -15629,7 +15629,7 @@ public:
       ref.fileName = name;
       model.samples[i] = ref;
     }
-    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles); };
+    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles, "*.mpcache"); };
 
     {
       mp::SampleLibrary lib;
@@ -15694,7 +15694,7 @@ public:
     {
       // One flipped bit in a sample's audio, as a failing disk leaves it: the
       // cache is refused and the organ read from its samples, every one.
-      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false).getFirst();
+      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache").getFirst();
       juce::MemoryBlock bytes;
       cache.loadFileAsData(bytes);
       auto* raw = static_cast<unsigned char*>(bytes.getData());

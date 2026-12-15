@@ -425,7 +425,7 @@ public:
       const auto* buf = lib.provider()(1);
       if (buf != nullptr) storedBytes = static_cast<int64_t>(buf->residentBytes());
     }
-    const auto files = cacheDir.findChildFiles(juce::File::findFiles, false);
+    const auto files = cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache");
     MP_CHECK(files.size() == 1, "the cache was written");
     if (files.size() != 1) return;
     juce::MemoryBlock cache;

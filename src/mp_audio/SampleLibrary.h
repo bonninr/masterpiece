@@ -533,13 +533,21 @@ public:
   // another definition or another version of it, or the settings that differ
   // ("w2 -> w3").
   static std::string cacheDifference(const std::string& written, const std::string& wanted);
+  // The sample files' sizes and times, part of a cache's fingerprint: the
+  // files the definition names, or with namedOnly false every file in the
+  // sample folders, as earlier releases stamped their caches.
+  std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
+                               bool namedOnly = true) const;
 
 private:
   // `why`, when given, says why a cache was passed over before its samples
   // were read: none there, another program version, another organ or other
   // settings, or more than memory allows. Empty when it was read.
+  // earlier: the fingerprint a cache of an earlier release would carry for
+  // the same load, asked only when the cache holds another one.
   bool readCache(Store& out, const std::string& fingerprint,
-                 LoadProgress* progress = nullptr, std::string* why = nullptr) const;
+                 LoadProgress* progress = nullptr, std::string* why = nullptr,
+                 const std::function<std::string()>& earlier = {}) const;
 
   std::shared_ptr<const OrganArchive> archive_;
   std::string archivePrefix_;
@@ -556,7 +564,11 @@ private:
   // The sample files as the load found them (sampleFilesStamp), part of the
   // cache's fingerprint; empty when no cache is read or written.
   std::string samplesStamp_;
-  std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const;
+  // One line in cache-history.txt beside the caches: when, which cache, what
+  // became of it. Read by the diagnostics export.
+  // cacheFile: the cache the line is about, by default the current one.
+  void noteCacheEvent(const std::string& what, const std::string& cacheFile = {}) const;
+  mutable std::mutex historyMutex_;
   CacheMode cacheMode_ = CacheMode::Single;
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};

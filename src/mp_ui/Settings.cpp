@@ -7455,6 +7455,11 @@ void LogPanel::exportDiagnostics() {
                           files.add(log, log.getSiblingFile("masterpiece.previous.log"));
                           for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
                             files.add(f);
+                          // Why caches were read, passed over and written,
+                          // over more sessions than the two logs hold.
+                          if (const auto history = proc_.cacheDirectory().getChildFile("cache-history.txt");
+                              history.existsAsFile())
+                            files.add(history);
                           const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
                           if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
                             zip.revealToUser();

@@ -20,6 +20,7 @@
 #include <fstream>
 #include <ostream>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <functional>
@@ -1510,13 +1511,23 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
     bool fromCache = false;
     std::string why;
     try {
-      fromCache = readCache(*cached, fingerprint, progress, &why);
+      const auto earlier = [&] {
+        const std::string tag = "|n" + samplesStamp_;
+        std::string e = fingerprint;
+        if (const auto at = e.find(tag); !samplesStamp_.empty() && at != std::string::npos)
+          e.replace(at, tag.size(), "|f" + sampleFilesStamp(model, organRootDir, false));
+        return e;
+      };
+      fromCache = readCache(*cached, fingerprint, progress, &why, earlier);
       // Said in the log: a cache passed over looks, from outside, like a cache
       // that does not work.
       if (!fromCache && !(progress != nullptr && progress->isCancelled()))
-        juce::Logger::writeToLog("cache: not read: " +
-                                 juce::String::fromUTF8((why.empty() ? cachePath() + " is damaged or cut short" : why).c_str()) +
+      {
+        const std::string reason = why.empty() ? cachePath() + " is damaged or cut short" : why;
+        juce::Logger::writeToLog("cache: not read: " + juce::String::fromUTF8(reason.c_str()) +
                                  "; the samples are read from their files");
+        noteCacheEvent("not read: " + reason);
+      }
     } catch (const std::bad_alloc&) {
       cached->clear();
       juce::Logger::writeToLog("cache: the system refused memory reading it back");
@@ -2029,14 +2040,19 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   bool keep = cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0 &&
               !stoppedShort && report.failed == 0;
   if (!keep && cacheMode_ != CacheMode::Off && !cacheDir_.empty() && report.loaded > 0)
-    juce::Logger::writeToLog(stoppedShort ? juce::String("cache: not written: the load stopped short")
-                                          : "cache: not written: " + juce::String(report.failed) +
-                                                " sample(s) could not be read, and a cache holds the whole organ");
+  {
+    const std::string reason = stoppedShort ? std::string("the load stopped short")
+                                            : std::to_string(report.failed) +
+                                                  " sample(s) could not be read, and a cache holds the whole organ";
+    juce::Logger::writeToLog("cache: not written: " + juce::String::fromUTF8(reason.c_str()));
+    noteCacheEvent("not written: " + reason);
+  }
   // Nor when the files changed while they were read: the cache would hold
   // what was read under the stamp of the files as they were before.
   if (keep && !samplesStamp_.empty() && sampleFilesStamp(model, organRootDir) != samplesStamp_) {
     keep = false;
     juce::Logger::writeToLog("cache: not written: the sample files changed during the load");
+    noteCacheEvent("not written: the sample files changed during the load");
   }
   std::shared_ptr<const Store> written = next;
   publish(std::move(next));
@@ -2063,17 +2079,21 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // it, and a write cut short by quitting is otherwise invisible.
       std::error_code sizeError;
       const auto bytes = std::filesystem::file_size(mp::pathOf(path), sizeError);
-      if (saved)
+      if (saved) {
         juce::Logger::writeToLog("cache: saved " +
                                  juce::String(sizeError ? 0.0 : bytes / 1048576.0, 1) +
                                  " MB in " + juce::String(seconds, 1) + " s");
-      else if (cacheStop_.load())
+        noteCacheEvent("saved " + std::to_string(sizeError ? 0 : bytes / 1048576) + " MB", path);
+      } else if (cacheStop_.load()) {
         juce::Logger::writeToLog("cache: write stopped after " + juce::String(seconds, 1) +
                                  " s, for another load or at quit; that organ's next load"
                                  " reads the samples again");
-      else
+        noteCacheEvent("write stopped, for another load or at quit", path);
+      } else {
         juce::Logger::writeToLog("cache: not saved to " + juce::String(path) +
                                  "; the next load reads the samples again");
+        noteCacheEvent("not saved", path);
+      }
       cacheWriting_.store(false);
     });
   }
@@ -2518,18 +2538,27 @@ uint8_t widthCode(const mp::SampleBuffer& b) {
 // it by name, size and time of change: "<files>-<hash>". A file replaced, cut short,
 // swapped or touched changes it. One listing per folder; Windows lists sizes
 // and times with the names, elsewhere each file is one stat.
-std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir) const {
+std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
+                                            bool namedOnly) const {
+  // Only the files the definition names, by folder. Any other file in those
+  // folders (a thumbnail database, a note, another program's settings) has
+  // nothing to do with the samples, and a change to it once made every
+  // cache of the set count as out of date.
+  const auto lower = [](std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+  };
   std::vector<std::filesystem::path> folders;
-  {
-    std::unordered_set<std::string> seen;
-    for (const auto& [id, ref] : model.samples) {
-      (void)id;
-      if (ref.fileName.empty()) continue;
-      auto folder =
-          resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId)
-              .parent_path();
-      if (seen.insert(mp::utf8Of(folder)).second) folders.push_back(std::move(folder));
-    }
+  std::unordered_map<std::string, std::unordered_set<std::string>> named;  // folder -> file names, lower case
+  for (const auto& [id, ref] : model.samples) {
+    (void)id;
+    if (ref.fileName.empty()) continue;
+    const auto file =
+        resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId);
+    auto folder = file.parent_path();
+    auto& names = named[mp::utf8Of(folder)];
+    if (names.empty()) folders.push_back(std::move(folder));
+    names.insert(lower(mp::utf8Of(file.filename())));
   }
   std::sort(folders.begin(), folders.end());
   const auto fnv = [](uint64_t x, const void* p, size_t n) {
@@ -2545,10 +2574,12 @@ std::string SampleLibrary::sampleFilesStamp(const OrganModel& model, const std::
   for (const auto& wanted : folders) {
     std::error_code ec;
     const auto folder = std::filesystem::is_directory(wanted, ec) ? wanted : resolveIgnoringCase(wanted);
+    const auto& names = named[mp::utf8Of(wanted)];
     // The files of a folder in any order: their hashes are summed.
     uint64_t sum = 0;
     for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
       std::error_code fe;
+      if (namedOnly && names.count(lower(mp::utf8Of(it->path().filename()))) == 0) continue;
       if (!it->is_regular_file(fe)) continue;
       uint64_t size = 0;
       int64_t when = 0;
@@ -2621,7 +2652,10 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|r2";
   // The sample files as the load found them: a cache of files since changed
   // is passed over and written again.
-  if (!samplesStamp_.empty()) s += "|f" + samplesStamp_;
+  // Tagged n: the files the definition names. A cache tagged f, from an
+  // earlier release, was stamped over every file in the sample folders, and
+  // readCache still takes it while those files stand as they were.
+  if (!samplesStamp_.empty()) s += "|n" + samplesStamp_;
   // The packages a composite found with other organs (#289): a cache written
   // before they were found held only the composite's own samples, and came
   // back after they were (Zamardi-Buda: 263 of 5228). Only when there are
@@ -2673,7 +2707,20 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
         return i;
     return parts.size();
   };
-  const auto w = split(written), n = split(wanted);
+  auto w = split(written), n = split(wanted);
+  // The rules the samples' loops were read by, after the loop choice ("l0"):
+  // "g1" GrandOrgue's, "c1" the others' since #1659, none before it. No
+  // setting of the player's, so a cache from before is named as what it is.
+  const auto takeLoopRules = [](std::vector<std::string>& parts) {
+    for (size_t i = 1; i < parts.size(); ++i)
+      if ((parts[i] == "c1" || parts[i] == "g1") && parts[i - 1].size() == 2 && parts[i - 1][0] == 'l') {
+        const std::string rules = parts[i];
+        parts.erase(parts.begin() + static_cast<std::ptrdiff_t>(i));
+        return rules;
+      }
+    return std::string();
+  };
+  const bool loopRulesDiffer = takeLoopRules(w) != takeLoopRules(n);
   const size_t ws = settingsFrom(w), ns = settingsFrom(n);
   const auto at = [](const std::vector<std::string>& v, size_t i) { return i < v.size() ? v[i] : std::string(); };
   std::string out;
@@ -2682,8 +2729,10 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
     out = "was written for another definition, or another version of this one (" + at(w, 1) + "; this load: " +
           at(n, 1) + ")";
   // The settings each side has that the other lacks; the sample files'
-  // stamp ("f<files>-<hash>") is named apart.
-  const auto isFiles = [](const std::string& p) { return p.size() > 1 && p[0] == 'f' && std::isdigit(static_cast<unsigned char>(p[1])); };
+  // stamp ("n<files>-<hash>", "f" from an earlier release) is named apart.
+  const auto isFiles = [](const std::string& p) {
+    return p.size() > 1 && (p[0] == 'n' || p[0] == 'f') && std::isdigit(static_cast<unsigned char>(p[1]));
+  };
   std::string was, now;
   bool filesDiffer = false;
   for (size_t i = ws; i < w.size(); ++i)
@@ -2696,11 +2745,35 @@ std::string SampleLibrary::cacheDifference(const std::string& written, const std
       if (isFiles(n[i])) filesDiffer = true;
       else now += (now.empty() ? "" : " ") + n[i];
     }
+  if (loopRulesDiffer)
+    out += (out.empty() ? "" : "; ") +
+           std::string("was written by another version of Masterpiece, which reads the samples' loops differently");
   if (filesDiffer) out += (out.empty() ? "" : "; ") + std::string("was written for other sample files");
   if (!was.empty() || !now.empty())
     out += (out.empty() ? "was written with other settings: " : "; and with other settings: ") +
            (was.empty() ? std::string("-") : was) + " -> " + (now.empty() ? std::string("-") : now);
   return out.empty() ? "was written for another load" : out;
+}
+
+void SampleLibrary::noteCacheEvent(const std::string& what, const std::string& cacheFile) const {
+  if (cacheDir_.empty() || cacheMode_ == CacheMode::Off) return;
+  const auto file = mp::pathOf(cacheDir_) / "cache-history.txt";
+  // The last lines only: a record of why caches were read, passed over and
+  // written, kept across sessions for the diagnostics, which hold the logs
+  // of two sessions alone.
+  constexpr size_t kKeep = 200;
+  const std::lock_guard<std::mutex> lock(historyMutex_);
+  std::vector<std::string> lines;
+  {
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);) lines.push_back(std::move(line));
+  }
+  const std::string when = juce::Time::getCurrentTime().formatted("%Y-%m-%d %H:%M:%S").toStdString();
+  const std::string name = mp::utf8Of(mp::pathOf(cacheFile.empty() ? cachePath() : cacheFile).filename());
+  lines.push_back(when + " " + name + " " + what);
+  const size_t from = lines.size() > kKeep ? lines.size() - kKeep : 0;
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  for (size_t i = from; i < lines.size(); ++i) out << lines[i] << '\n';
 }
 
 std::string SampleLibrary::cachePath() const {
@@ -2922,7 +2995,8 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 }
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
-                              LoadProgress* progress, std::string* why) const {
+                              LoadProgress* progress, std::string* why,
+                              const std::function<std::string()>& earlier) const {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -2941,7 +3015,11 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
     return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
   if (!getStr(is, got)) return passedOver(path + " is damaged");
-  if (got != fingerprint) return passedOver(path + " " + cacheDifference(got, fingerprint));
+  // A cache from an earlier release serves on while every file in its sample
+  // folders stands as it was; the next cache written for the organ carries
+  // the new stamp.
+  if (got != fingerprint && !(earlier && got.find("|f") != std::string::npos && got == earlier()))
+    return passedOver(path + " " + cacheDifference(got, fingerprint));
 
   // This cache is this load's, and it is the organ's resident audio written
   // out, so its size is what reading it back would cost. Past the memory
