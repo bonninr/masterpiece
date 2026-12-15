@@ -94,6 +94,20 @@ Libraries are collected automatically. Masterpiece has no setting that lists the
 
 For a layout that cannot be worked out from the path, the **Organ folder** row on the **Loading** tab of Organ settings, shown in the Advanced display mode, names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
 
+### GrandOrgue definitions for Hauptwerk sets
+
+A GrandOrgue `.organ` file written for an unpacked Hauptwerk set names its samples by paths such as `OrganInstallationPackages\002512\Pipe\050-d.wav`, relative to the set's root. **File > Open organ...** opens such a file directly. **File > Install organ package...** takes packages only.
+
+Masterpiece takes the root as the folder of the `.organ` file, or its parent when that folder is `OrganDefinitions`:
+
+```
+<root>/<name>.organ
+<root>/OrganDefinitions/<name>.organ
+<root>/OrganInstallationPackages/002512/...
+```
+
+When the `.organ` file sits in another folder, the **Organ folder** row names the set's root.
+
 ## Installing an organ package
 
 **File > Install organ package...** puts an organ's packages into the organs folder, as an installed organ. It asks for the package first, reads it (**Reading the package...**), and lists its components: organ definitions, sample packages and other files. Each row has the **Action**, the **Type**, the version **In the package**, the version **Installed**, and the **Size**. The action is **Install**, **Upgrade**, **Reinstall**, **Install the older version**, **Skip** or **Leave as it is**, as the versions say. The file dialog offers `.rar`, `.orgue`, `.CompPkg_Hauptwerk_rar`, `.HauptwerkOrgan` and `.zip` files.
