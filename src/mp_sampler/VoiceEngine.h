@@ -1332,6 +1332,9 @@ public:
   // once (DecodeScratch::groupReads). On unless MP_FEAT_GROUP_READS=0; the
   // sound is the same to the bit. Before playing starts.
   void setGroupReads(bool on);
+  // Groups decoded past what a block plays (DecodeScratch::groupsAhead), 0 to
+  // 12. The sound is the same to the bit. Before playing starts.
+  void setGroupsAhead(int groups);
   // How many times wakeForStarts() woke the workers, for tests.
   int64_t startWakes() const { return startWakes_; }
   // The voices the audio thread rendered itself at the last renderBuses()
@@ -1639,6 +1642,7 @@ public:
   static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
   static size_t fixedBlockCacheBytes();
   bool groupReads_ = true;  // see DecodeScratch::groupReads
+  int groupsAhead_ = 0;     // see DecodeScratch::groupsAhead
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
   void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }

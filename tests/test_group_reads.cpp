@@ -148,7 +148,7 @@ struct Rank {
 class GroupReadsSoundTest final : public mp::test::Test {
 public:
   GroupReadsSoundTest() : Test("functional.voice.group-reads", Category::Functional) {}
-  static std::vector<float> play(Rank& rank, bool coded, bool groups, int block, uint64_t* decoded) {
+  static std::vector<float> play(Rank& rank, bool coded, bool groups, int block, uint64_t* decoded, int ahead = 0) {
     mp::VoiceEngine eng;
     eng.setCodedWindows(coded);
     eng.prepare(48000.0, 64, 2, block);
@@ -156,6 +156,7 @@ public:
     eng.setReleasePhaseAlign(true);
     eng.setReleaseCutoff(3.0e-5f);
     eng.setGroupReads(groups);
+    eng.setGroupsAhead(ahead);
     const int n = static_cast<int>(rank.pipes.size());
     std::vector<float> out, l(static_cast<size_t>(block)), r(static_cast<size_t>(block));
     float* planes[2] = {l.data(), r.data()};
@@ -224,6 +225,12 @@ public:
         MP_CHECK(level > 0.05, what + ": it sounds");
         MP_CHECK(ab <= kNear, what + ": whole blocks play what plain samples play, " + std::to_string(ab));
         MP_CHECK(ac <= kNear, what + ": groups play what plain samples play, " + std::to_string(ac));
+        for (const int ahead : {4, 8, 12}) {
+          const auto d = play(coded, true, true, block, nullptr, ahead);
+          double ad = 0.0;
+          for (size_t i = 0; i < a.size(); ++i) ad = std::max(ad, static_cast<double>(std::fabs(a[i] - d[i])));
+          MP_CHECK(ad <= kNear, what + ": and " + std::to_string(ahead) + " groups ahead, " + std::to_string(ad));
+        }
         MP_CHECK(groups < whole, what + ": fewer whole blocks decoded, " + std::to_string(groups) + " of " +
                                      std::to_string(whole));
       }
@@ -242,7 +249,7 @@ public:
   struct Result {
     double start, strike, after, steady;
   };
-  static Result measure(Rank& rank, bool groups, int threads) {
+  static Result measure(Rank& rank, bool groups, int ahead, int threads) {
     constexpr int kBlock = 512, kStrike = 1760, kHeld = 4000;
     const int n = static_cast<int>(rank.pipes.size());
     std::vector<double> starts, strikes, afters, steadies;
@@ -252,6 +259,7 @@ public:
     eng.setSampleProvider(rank.provider());
     eng.setBusCount(1);
     eng.setGroupReads(groups);
+    eng.setGroupsAhead(ahead);
     eng.setShareFrom(0.15);
     eng.setRenderThreads(threads, 32);
     std::vector<float> l(kBlock), r(kBlock);
@@ -331,13 +339,35 @@ public:
     plain.makePipes();
     for (const int threads : {8, 12, 16, 24}) {
       if (threads > cores) break;
-      for (int round = 0; round < 2; ++round)
-        for (const int way : {0, 1, 2}) {
-          const Result r = measure(way == 2 ? plain : rank, way == 1, threads);
-          std::printf("        %2d threads, %s: starts %.0f us, struck block %.0f us, slowest of the 20 after "
-                      "%.0f us, steady %.0f us\n",
-                      threads, way == 0 ? "whole blocks" : way == 1 ? "by groups   " : "uncompressed", r.start, r.strike, r.after, r.steady);
+      // The ways taken in turn, round after round, each starting a place
+      // later, so a slow spell of the machine falls on all of them.
+      struct Way {
+        const char* name;
+        bool plain, groups;
+        int ahead;
+        std::vector<Result> runs;
+      };
+      std::vector<Way> ways{{"whole blocks       ", false, false, 0, {}}, {"by groups          ", false, true, 0, {}},
+                            {"by groups, 4 ahead ", false, true, 4, {}},  {"by groups, 8 ahead ", false, true, 8, {}},
+                            {"by groups, 12 ahead", false, true, 12, {}}, {"uncompressed       ", true, false, 0, {}}};
+      constexpr int kRounds = 7;
+      for (int round = 0; round < kRounds; ++round)
+        for (size_t k = 0; k < ways.size(); ++k) {
+          Way& w = ways[(k + static_cast<size_t>(round)) % ways.size()];
+          w.runs.push_back(measure(w.plain ? plain : rank, w.groups, w.ahead, threads));
         }
+      for (auto& w : ways) {
+        const auto of = [&](double Result::*part) {
+          std::vector<double> v;
+          for (const auto& r : w.runs) v.push_back(r.*part);
+          std::sort(v.begin(), v.end());
+          char text[64];
+          std::snprintf(text, sizeof text, "%5.0f (%5.0f-%5.0f)", v[v.size() / 2], v.front(), v.back());
+          return std::string(text);
+        };
+        std::printf("        %2d threads, %s: struck block %s, slowest of the 20 after %s, steady %s us\n", threads,
+                    w.name, of(&Result::strike).c_str(), of(&Result::after).c_str(), of(&Result::steady).c_str());
+      }
     }
   }
 };

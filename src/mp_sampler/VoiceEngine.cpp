@@ -375,6 +375,7 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
       decodeScratch_[t]->groupReads = groupReads_ && featureOn("group-reads", true);
+      decodeScratch_[t]->groupsAhead = groupsAhead_;
     }
 }
 
@@ -382,6 +383,12 @@ void VoiceEngine::setGroupReads(bool on) {
   groupReads_ = on;
   for (auto& s : decodeScratch_)
     if (s != nullptr) s->groupReads = on;
+}
+
+void VoiceEngine::setGroupsAhead(int groups) {
+  groupsAhead_ = std::clamp(groups, 0, 12);
+  for (auto& s : decodeScratch_)
+    if (s != nullptr) s->groupsAhead = groupsAhead_;
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {

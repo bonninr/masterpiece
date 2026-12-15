@@ -72,7 +72,13 @@ bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   w.data = w.own;
   w.serial = 0;  // until the groups are in
   const int64_t start = at - keep;
-  const int64_t end = std::min({std::max(last, first + sc.ahead) + 1, frames, start + kWindowFrames - kGroup});
+  const int64_t needed = std::max(last, first + sc.ahead) + 1;
+  const int64_t more = onward ? sc.groupsAhead
+                              : static_cast<int64_t>(s.serial % static_cast<uint64_t>(sc.groupsAhead + 1));
+  // Never into the loop's own blocks, which come from the cache.
+  const int64_t further = sc.onceUnlessCached ? needed + more * kGroup
+                                              : std::max(needed, std::min(needed + more * kGroup, sc.onceBefore));
+  const int64_t end = std::min({further, frames, start + kWindowFrames - kGroup});
   int64_t count = keep;
   while (start + count < end || count == keep) {
     const int64_t from = start + count;
