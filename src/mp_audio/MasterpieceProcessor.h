@@ -1328,6 +1328,10 @@ public:
   // global defaults because it belongs to the program, not to any one organ.
   juce::File lastOrgan() const;
   bool reopenLastOrgan() const { return reopenLastOrgan_; }
+  // Whether the program window opens in full screen on a desktop (#1683):
+  // a console that boots straight into the organ. Off by default.
+  bool startFullScreen() const { return startFullScreen_; }
+  void setStartFullScreen(bool on);
   // Whether General Cancel also puts every keyboard back on the manual it
   // started on, after pistons moved it (#90). Off by default, as in Hauptwerk
   // and GrandOrgue, whose General Cancel leaves the master couplers alone.
@@ -4006,6 +4010,7 @@ private:
   // Off unless asked for: reopening at start is what turns one crash into a
   // loop of them.
   bool reopenLastOrgan_ = false;
+  bool startFullScreen_ = false;
   bool updateCheck_ = true;
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check

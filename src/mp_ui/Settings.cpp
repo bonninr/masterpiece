@@ -181,6 +181,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openCache_ = proc_.cacheMode();
   openLoadTicks_ = proc_.loadTicks();
   openReopen_ = proc_.reopenLastOrgan();
+  openFullScreenStart_ = proc_.startFullScreen();
   openFaster_ = proc_.fasterEngine();
   openRealtime_ = proc_.realtimeThreads();
   openEveryProcessor_ = proc_.everyProcessor();
@@ -669,6 +670,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the organ last loaded completely opens at start, "
             "after an unexpected close too."));
   reopen_.onClick = [this] { proc_.setReopenLastOrgan(reopen_.getToggleState()); };
+  // A desktop's window only: a phone or tablet shows the console on the
+  // whole screen already.
+  if (!kMobile) addAndMakeVisible(fullScreenStart_);
+  fullScreenStart_.setToggleState(proc_.startFullScreen(), juce::dontSendNotification);
+  fullScreenStart_.setTooltip(
+      TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
+            "comes up ready to play. F11 or Escape leaves full screen."));
+  fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
   // The vector engine, on unless the player turns it off. It changes at
   // once, so the same chord can be heard both ways.
   addAndMakeVisible(faster_);
@@ -1001,6 +1010,8 @@ void EnginePanel::revert() {
   loadTicks_.setToggleState(openLoadTicks_, juce::dontSendNotification);
   proc_.setReopenLastOrgan(openReopen_);
   reopen_.setToggleState(openReopen_, juce::dontSendNotification);
+  proc_.setStartFullScreen(openFullScreenStart_);
+  fullScreenStart_.setToggleState(openFullScreenStart_, juce::dontSendNotification);
   if (proc_.fasterEngine() != openFaster_) proc_.setFasterEngine(openFaster_);
   faster_.setToggleState(openFaster_, juce::dontSendNotification);
   showFasterUnit();
@@ -1465,12 +1476,12 @@ void EnginePanel::applyPart() {
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
+  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
                      &cacheWhenLabel_, &cacheWhen_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &cacheLabel_, &cache_,
+  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
   displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
   const List& mine = part_ == Part::Organ ? organ : part_ == Part::Performance ? performance : general;
@@ -1628,6 +1639,7 @@ void EnginePanel::resized() {
   pair(displayModeLabel_, displayMode_, 300);
   if (displayMode_.isVisible()) r.removeFromTop(kGap);
   line(reopen_);
+  line(fullScreenStart_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});

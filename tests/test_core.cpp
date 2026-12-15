@@ -3678,6 +3678,16 @@ public:
       mp::MasterpieceProcessor p;
       p.loadGlobalDefaults();
       MP_CHECK(p.reopenLastOrgan(), "the new key is honoured");
+      MP_CHECK(!p.startFullScreen(), "full screen at start is off by default (#1683)");
+      p.setStartFullScreen(true);
+      MP_CHECK(global.file.loadFileAsString().contains("startfullscreen 1"), "full screen at start is saved");
+    }
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      MP_CHECK(p.startFullScreen(), "full screen at start is read back");
+      p.setStartFullScreen(false);
+      MP_CHECK(!global.file.loadFileAsString().contains("startfullscreen"), "off writes no key");
     }
 
     global.file.deleteFile();

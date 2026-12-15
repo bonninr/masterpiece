@@ -149,6 +149,7 @@ public:
           "  --odf <file>             open this organ\n"
           "  --gui-only               draw its console without reading any audio\n"
           "  --console-page <n>       show this console page once the organ is up (from 1)\n"
+          "  --fullscreen             start in full screen\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
           "  --compress-samples <light|medium|max|on|off>  hold samples compressed, lossless\n"
@@ -905,6 +906,14 @@ public:
     }
 
     if (odf != juce::File()) win_->editor().loadOrgan(odf, guiOnly);
+
+    // Full screen from the start (#1683): the setting, or --fullscreen for
+    // this session alone. Asked once the window is on screen, where a Linux
+    // window manager takes the request.
+    if (!mp::ui::kMobile && (args.contains("--fullscreen") || proc_->startFullScreen()))
+      juce::Timer::callAfterDelay(300, [this] {
+        if (win_ != nullptr) win_->editor().setFullScreen(true);
+      });
 
     // An unclean end is written to the log. Nothing waits for a click: on a
     // console that starts by itself there is nobody to give one.

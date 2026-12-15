@@ -1224,3 +1224,5 @@ countries: nl be sr
 "limit %1, %2 held in time" = "limiet %1, %2 op tijd"
 "This organ's samples are in another program's format" = "De samples van dit orgel staan in het formaat van een ander programma"
 "%1 of its samples are stored in the compressed format of the program the set was made for, which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as uncompressed WAV files play in Masterpiece." = "%1 van de samples zijn opgeslagen in het gecomprimeerde formaat van het programma waarvoor de set is gemaakt, dat Masterpiece niet kan lezen. De pijpen waar ze bij horen zwijgen. Samples die als ongecomprimeerde WAV-bestanden zijn geïnstalleerd, spelen in Masterpiece."
+"Start Masterpiece in full screen" = "Masterpiece op volledig scherm starten"
+"Off by default. On, the window opens in full screen: a console that starts by itself comes up ready to play. F11 or Escape leaves full screen." = "Standaard uit. Aan opent het venster op volledig scherm: een speeltafel die vanzelf start, is meteen klaar om te spelen. F11 of Escape verlaat het volledige scherm."
