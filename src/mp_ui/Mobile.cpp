@@ -437,6 +437,12 @@ bool touchInput() {
   return on;
 }
 
+static std::atomic<bool> mainTouchOn{false};
+
+void setMainTouch(bool on) { mainTouchOn.store(on, std::memory_order_relaxed); }
+
+bool mainTouch() { return touchInput() || mainTouchOn.load(std::memory_order_relaxed); }
+
 juce::Rectangle<int> screenArea() {
   // The whole display: on a phone or tablet the console runs in kiosk mode,
   // with the system's bars hidden (see the app's main window). Each panel is

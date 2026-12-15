@@ -9,6 +9,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "Mobile.h"
 
 #include <functional>
 #include <memory>
@@ -24,6 +25,13 @@ public:
   std::function<void()> onRightClick;
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  // Touch: a finger held still opens what a right-click opens, and the
+  // piston stays as it was. For a test to fire.
+  LongPress& longPress() { return longPress_; }
+
+private:
+  LongPress longPress_;
 };
 
 // The generals' and divisionals' text, grown with View > Piston size: the

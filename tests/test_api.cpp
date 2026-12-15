@@ -997,6 +997,62 @@ public:
 };
 static ApiMomentaryPressTest g_apiMomentaryPress;
 
+// MIDI learn from the web console (#1675): a long press on a switch, a
+// tremulant or a piston starts the learn its menu on the console starts.
+class ApiLearnTest final : public mp::test::Test {
+public:
+  ApiLearnTest() : Test("functional.api.learn", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<o><a>26</a><b>Zimbelstern</b><d>Y</d></o>"
+        "<o><a>31</a><b>Piston: Zimbelstern</b><d>N</d></o></ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\"><o><a>31</a><b>26</b><f>3</f><g>7</g></o></ObjectList>"
+        "</Hauptwerk>";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-api-learn");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("learn.Organ_Hauptwerk_xml");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      ControlModel m(proc);
+      const auto& map = proc.midiMap();
+      const int stop = findSwitch(m, "Zimbelstern");
+      const int piston = findSwitch(m, "Piston: Zimbelstern");
+      MP_CHECK(stop >= 0 && piston >= 0, "the switches are listed");
+
+      MP_CHECK(m.learn(Type::Switch, stop) == Error::None, "learning the stop");
+      MP_CHECK(map.learning() && map.learningKind() == mp::MidiTargetKind::Switch && map.learningTarget() == 26,
+               "the stop's switch is learning");
+      MP_CHECK(m.cancelLearn() == Error::None && !map.learning(), "a cancel ends it");
+
+      MP_CHECK(m.learn(Type::Switch, piston) == Error::None, "learning the piston");
+      MP_CHECK(map.learning() && map.learningTarget() == 31, "the piston is learning");
+      MP_CHECK(!proc.switchEngaged(26), "and learning it changes nothing");
+      m.cancelLearn();
+
+      if (m.count(Type::General) > 0) {
+        MP_CHECK(m.learn(Type::General, 0) == Error::None, "learning the first general");
+        MP_CHECK(map.learningKind() == mp::MidiTargetKind::PlayerGeneral && map.learningTarget() == 1,
+                 "the player's general 1 is learning");
+        m.cancelLearn();
+      }
+      MP_CHECK(m.learn(Type::Switch, 9999) == Error::OutOfRange, "a switch past the end is refused");
+      MP_CHECK(m.learn(Type::Temperament, 0) == Error::ReadOnly, "a temperament has no learn");
+      MP_CHECK(!map.learning(), "and nothing is learning");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static ApiLearnTest g_apiLearn;
+
 // The organ's own console pages over HTTP: a page with one drawstop, drawn
 // red when in and green when drawn. The picture shows the knob as it stands,
 // a tap draws the stop, and the change comes back as the knob's rectangle
@@ -1174,6 +1230,45 @@ public:
     tap("up", 10, 10);
     block();
     MP_CHECK(proc.shownSwitchEngaged(1101), "a tap beside the knob leaves the stop");
+
+    // A finger (#1675): the stop changes as it lifts, and a press held for
+    // the menu is let go with nothing changed.
+    const auto touch = [&](const std::string& phase, int x, int y) {
+      const std::string b = "{\"phase\": \"" + phase + "\", \"x\": " + std::to_string(x) + ", \"y\": " +
+                            std::to_string(y) + ", \"touch\": true}";
+      return call([&cli, b] { return cli.Post("/api/v1/pages/0/pointer", b, "application/json"); });
+    };
+    r = touch("down", 120, 230);
+    MP_CHECK(r && r->status == 200, "a finger's press is taken");
+    block();
+    MP_CHECK(proc.shownSwitchEngaged(1101), "and leaves the stop drawn while it is down");
+    r = touch("cancel", 120, 230);
+    MP_CHECK(r && r->status == 200, "a cancel is taken");
+    block();
+    MP_CHECK(proc.shownSwitchEngaged(1101), "and leaves the stop drawn");
+    touch("down", 120, 230);
+    touch("up", 120, 230);
+    block();
+    MP_CHECK(!proc.shownSwitchEngaged(1101), "a finger's tap retires the stop as it lifts");
+    tap("down", 120, 230);
+    tap("up", 120, 230);
+    block();
+    MP_CHECK(proc.shownSwitchEngaged(1101), "and a click draws it again on the press");
+
+    // MIDI learn for the stop under the finger.
+    const auto learnAt = [&](int x, int y) {
+      const std::string b = "{\"x\": " + std::to_string(x) + ", \"y\": " + std::to_string(y) + "}";
+      return call([&cli, b] { return cli.Post("/api/v1/pages/0/learn", b, "application/json"); });
+    };
+    r = learnAt(120, 230);
+    MP_CHECK(r && r->status == 200 && body(r)["name"].toString() == "Principal 8",
+             "a learn at the knob names its stop, got " + (r ? r->body : std::string()));
+    MP_CHECK(proc.midiMap().learning() && proc.midiMap().learningTarget() == 1101, "and the stop is learning");
+    r = call([&cli] { return cli.Post("/api/v1/learn/cancel", "{}", "application/json"); });
+    MP_CHECK(r && r->status == 200 && !proc.midiMap().learning(), "a cancel ends it");
+    r = learnAt(10, 10);
+    MP_CHECK(r && r->status == 404 && !proc.midiMap().learning(), "a learn beside the knob finds nothing");
+    MP_CHECK(proc.shownSwitchEngaged(1101), "and learning changed no stop");
 
     r = tap("sideways", 120, 230);
     MP_CHECK(r && r->status == 400, "an unknown phase is refused");

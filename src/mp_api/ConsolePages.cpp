@@ -165,6 +165,7 @@ ConsolePages::View* ConsolePages::view(int page, int layout, Error& error) {
   // As a page window builds its console: the layout, then the page.
   v->console = std::make_unique<ui::ConsoleView>(proc_);
   auto& c = *v->console;
+  c.setTouchInput(false, false);
   c.setLayout(layout);
   c.rebuild();
   c.setPage(page);
@@ -231,7 +232,7 @@ juce::var ConsolePages::changes(int page, int layout, int64_t since, Error& erro
   return out;
 }
 
-Error ConsolePages::pointer(int page, int layout, Phase phase, juce::Point<int> at) {
+Error ConsolePages::pointer(int page, int layout, Phase phase, juce::Point<int> at, bool touch) {
   Error error;
   View* v = view(page, layout, error);
   if (v == nullptr) return error;
@@ -241,6 +242,9 @@ Error ConsolePages::pointer(int page, int layout, Phase phase, juce::Point<int> 
     case Phase::Down:
       // A press left open by a browser that never sent its release ends here.
       if (v->held) c.releaseAt(v->heldAt);
+      // The browser times the hold and asks for the menu itself: the console
+      // here opens none.
+      c.setTouchInput(touch, false);
       c.pressAt(p, false);
       v->held = true;
       v->heldSince = juce::Time::getMillisecondCounter();
@@ -256,8 +260,28 @@ Error ConsolePages::pointer(int page, int layout, Phase phase, juce::Point<int> 
       c.releaseAt(p);
       v->held = false;
       break;
+    case Phase::Cancel:
+      if (!v->held) break;
+      c.cancelPress();
+      v->held = false;
+      break;
   }
   c.lookForChanges();
+  return Error::None;
+}
+
+Error ConsolePages::learnAt(int page, int layout, juce::Point<int> at, juce::String& name) {
+  Error error;
+  View* v = view(page, layout, error);
+  if (v == nullptr) return error;
+  const Id id = v->console->switchAt(at + v->art.getPosition());
+  if (id == 0) return Error::OutOfRange;
+  const auto& model = proc_.organModel();
+  const auto it = model.switches.find(id);
+  // A drawstop toggles, a piston fires while held, as the console's menu.
+  const bool latching = it == model.switches.end() || it->second.latching;
+  proc_.beginLearnAs(MidiTargetKind::Switch, id, latching ? MidiTrigger::Toggle : MidiTrigger::Momentary);
+  name = it != model.switches.end() ? juce::String::fromUTF8(it->second.name.c_str()) : juce::String(static_cast<int>(id));
   return Error::None;
 }
 

@@ -36,6 +36,66 @@ const setValue = (type, i, value) => send("PUT", `${type}/${i}/value`, { value }
 const press = (type, i) => send("POST", `${type}/${i}/press`);
 const setProgram = (prop, value) => send("PUT", `program/${prop}`, { value });
 
+// Press and hold: a finger held still for half a second opens a small menu
+// with MIDI learn (#1675), as a right-click does with a mouse. A ring fills
+// on the button while the finger waits; a slide or a lift before then is an
+// ordinary press.
+const HOLD_MS = 500;
+function learnMenu(x, y, name, learn) {
+  closeLearnMenu();
+  const m = el("div", { id: "learnMenu", class: "learnmenu" }, el("div", { class: "dim" }, name));
+  const item = (text, act) => {
+    const b = el("button", {}, text);
+    b.addEventListener("click", () => { closeLearnMenu(); act(); });
+    m.append(b);
+  };
+  item("MIDI learn", async () => {
+    if (await learn()) flash(`Learning ${name}: send the MIDI message for it`);
+  });
+  item("Cancel learning", () => send("POST", "learn/cancel"));
+  document.body.append(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(4, Math.min(x, innerWidth - r.width - 4))}px`;
+  m.style.top = `${Math.max(4, Math.min(y, innerHeight - r.height - 4))}px`;
+  setTimeout(() => addEventListener("pointerdown", closeOutside, true), 0);
+}
+function closeOutside(e) { if (!e.target.closest("#learnMenu")) closeLearnMenu(); }
+function closeLearnMenu() {
+  removeEventListener("pointerdown", closeOutside, true);
+  const m = $("learnMenu");
+  if (m) m.remove();
+}
+async function sent(method, path, body) {
+  const r = await fetch(url(path), { method, headers: headers(), body: body ? JSON.stringify(body) : "{}" });
+  if (r.ok) return r.json().catch(() => ({}));
+  const e = (await r.json().catch(() => ({}))).error || r.status;
+  flash(e === "not-allowed" ? "Changes are not allowed, or the token is wrong (Access, below)" : `Refused: ${e}`);
+  return null;
+}
+// A button that opens the menu on a long press with a finger, or a
+// right-click. The click that ends a long press does nothing.
+function holdable(b, name, type, index) {
+  const learn = async () => (await sent("POST", `${type}/${index}/learn`)) !== null;
+  let timer = 0, at = null, held = false;
+  const stop = () => { clearTimeout(timer); timer = 0; b.classList.remove("holding"); };
+  b.addEventListener("pointerdown", (e) => {
+    held = false;
+    if (e.pointerType === "mouse") return;
+    at = { x: e.clientX, y: e.clientY };
+    b.classList.add("holding");
+    timer = setTimeout(() => { stop(); held = true; learnMenu(at.x, at.y, name, learn); }, HOLD_MS);
+  });
+  b.addEventListener("pointermove", (e) => {
+    if (timer && Math.hypot(e.clientX - at.x, e.clientY - at.y) > 8) stop();
+  });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) b.addEventListener(ev, stop);
+  b.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  b.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (!held && !timer) learnMenu(e.clientX, e.clientY, name, learn);
+  });
+}
+
 function flash(text) {
   $("state").textContent = text;
   clearTimeout(flash.t);
@@ -210,6 +270,7 @@ function switchButtons(items, kind = "stops") {
       title: s.available ? s.name : `${s.name}: not available in this set` }, s.name || `Switch ${s.index}`);
     if (s.available) b.addEventListener("click", () =>
       s.latching ? setValue("switches", s.index, "toggle") : press("switches", s.index));
+    holdable(b, s.name || `Switch ${s.index}`, "switches", s.index);
     state.el.switch[s.index] = b;
     box.append(b);
   }
@@ -278,6 +339,7 @@ function organPanel() {
     for (const t of state.tremulants) {
       const b = el("button", { class: "tremulant", title: `${(t.rate / 100).toFixed(2)} Hz, depth ${(t.depth / 10).toFixed(1)}%` }, t.name);
       b.addEventListener("click", () => setValue("tremulants", t.index, t.value === 1 ? 0 : 1));
+      holdable(b, t.name, "tremulants", t.index);
       b.classList.toggle("on", t.value === 1);
       state.el.tremulant[t.index] = { b, t };
       row.append(b);
@@ -315,6 +377,7 @@ function combinationPanel() {
   for (const g of state.generals) {
     const b = el("button", { title: `General ${g.name}` }, g.name);
     b.addEventListener("click", () => press("generals", g.index));
+    holdable(b, `General ${g.name}`, "generals", g.index);
     state.el.general[g.index] = b;
     gen.append(b);
   }
@@ -334,6 +397,7 @@ function combinationPanel() {
     for (const d of list) {
       const b = el("button", { title: d.name }, d.name.split(" ").pop());
       b.addEventListener("click", () => press("divisionals", d.index));
+      holdable(b, d.name, "divisionals", d.index);
       state.el.divisional[d.index] = b;
       row.append(b);
     }
@@ -418,7 +482,7 @@ async function refreshAll() {
 // A page is drawn by the program, as its window draws it, and sent as a
 // picture; after a change only the parts drawn anew are fetched again. Taps
 // and drags go back to the program, which carries them out as clicks.
-const page = { list: [], index: -1, layout: 0, serial: -1, busy: false, again: false, down: false,
+const page = { list: [], index: -1, layout: 0, serial: -1, busy: false, again: false, down: false, touch: false,
   chain: Promise.resolve(), move: null, soon: 0 };
 
 // The address names a page (#page=2) for a device kept on one jamb; else
@@ -539,22 +603,56 @@ function sendPointer(phase, at) {
 
 {
   const c = $("pageCanvas");
+  // A finger held still on a stop, coupler or piston opens the menu: the
+  // press is let go with nothing changed, as on the console itself.
+  const hold = { timer: 0, at: null, client: null };
+  const endHold = () => { clearTimeout(hold.timer); hold.timer = 0; };
+  const pageMenu = (x, y, at) => {
+    const i = page.index, layout = page.layout;
+    learnMenu(x, y, "MIDI", async () => {
+      const r = await sent("POST", `pages/${i}/learn`, { layout, ...at });
+      if (r && r.name) flash(`Learning ${r.name}: send the MIDI message for it`);
+      return false;
+    });
+  };
   c.addEventListener("pointerdown", (e) => {
     if (page.index < 0 || page.serial < 0) return;
     e.preventDefault();
+    page.touch = e.pointerType !== "mouse";
+    if (e.button === 2) return;
     c.setPointerCapture(e.pointerId);
     page.down = true;
-    sendPointer("down", pagePoint(e));
+    const at = pagePoint(e);
+    page.chain = page.chain.then(() =>
+      send("POST", `pages/${page.index}/pointer`, { layout: page.layout, phase: "down", touch: page.touch, ...at })).then(pageChanged);
+    if (!page.touch) return;
+    hold.at = at;
+    hold.client = { x: e.clientX, y: e.clientY };
+    hold.timer = setTimeout(() => {
+      hold.timer = 0;
+      page.down = false;
+      sendPointer("cancel", hold.at);
+      pageMenu(hold.client.x, hold.client.y, hold.at);
+    }, HOLD_MS);
   });
-  c.addEventListener("pointermove", (e) => { if (page.down) sendPointer("move", pagePoint(e)); });
-  const up = (e) => {
+  c.addEventListener("pointermove", (e) => {
+    if (hold.timer && Math.hypot(e.clientX - hold.client.x, e.clientY - hold.client.y) > 8) endHold();
+    if (page.down) sendPointer("move", pagePoint(e));
+  });
+  const up = (phase) => (e) => {
+    endHold();
     if (!page.down) return;
     page.down = false;
-    sendPointer("up", pagePoint(e));
+    sendPointer(phase, pagePoint(e));
   };
-  c.addEventListener("pointerup", up);
-  c.addEventListener("pointercancel", up);
-  c.addEventListener("contextmenu", (e) => e.preventDefault());
+  c.addEventListener("pointerup", up("up"));
+  // The browser took the touch over, for a scroll or a zoom: nothing changes.
+  c.addEventListener("pointercancel", up("cancel"));
+  c.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (page.index < 0 || page.touch) return;
+    pageMenu(e.clientX, e.clientY, pagePoint(e));
+  });
 }
 $("view").addEventListener("change", () => {
   const v = $("view").value;
