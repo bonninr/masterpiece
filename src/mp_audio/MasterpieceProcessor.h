@@ -3279,6 +3279,8 @@ private:
   std::atomic<bool> midiMapDirty_{false};
   std::atomic<bool> masterGainDirty_{false};
   std::atomic<bool> holdSaves_{false};
+  // The console file's buttons are in midiMap_: an organ load puts them there.
+  std::atomic<bool> consoleMidiRead_{false};
   // Shoe positions that move switches: the crescendo, the blower, enclosure
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
