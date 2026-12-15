@@ -304,10 +304,12 @@ public:
   void run() override {
     const int cores = static_cast<int>(std::thread::hardware_concurrency());
     const char* want = std::getenv("MP_STRIKE_SAMPLES");
-    const int samples = want != nullptr ? std::atoi(want) : 1500;
-    Rank rank;
-    rank.attacks.resize(static_cast<size_t>(samples));
-    rank.releases.resize(static_cast<size_t>(samples));
+    const int samples = want != nullptr ? std::atoi(want) : 1000;
+    Rank rank, plain;
+    for (Rank* r : {&rank, &plain}) {
+      r->attacks.resize(static_cast<size_t>(samples));
+      r->releases.resize(static_cast<size_t>(samples));
+    }
     std::vector<std::thread> makers;
     for (int t = 0; t < cores; ++t)
       makers.emplace_back([&, t] {
@@ -315,8 +317,10 @@ public:
           auto a = tone(96000, 60.0 + i % 700, 96000.0, static_cast<uint32_t>(i) + 1u, true);
           a.loopStart = 30000 + (i * 97) % 20000;
           a.loopEnd = 95000;
+          plain.attacks[static_cast<size_t>(i)] = a;
           mp::codeSampleBuffer(a, mp::SplitRiceLevel::UltraLight);
           auto r = tone(48000, 60.0 + i % 700, 96000.0, static_cast<uint32_t>(i) + 9001u, true);
+          plain.releases[static_cast<size_t>(i)] = r;
           mp::codeSampleBuffer(r, mp::SplitRiceLevel::UltraLight);
           rank.attacks[static_cast<size_t>(i)] = std::move(a);
           rank.releases[static_cast<size_t>(i)] = std::move(r);
@@ -324,13 +328,14 @@ public:
       });
     for (auto& m : makers) m.join();
     rank.makePipes();
+    plain.makePipes();
     for (const int threads : {std::min(8, cores), std::min(24, cores)}) {
       for (int round = 0; round < 2; ++round)
-        for (const bool groups : {false, true}) {
-          const Result r = measure(rank, groups, threads);
+        for (const int way : {0, 1, 2}) {
+          const Result r = measure(way == 2 ? plain : rank, way == 1, threads);
           std::printf("        %2d threads, %s: starts %.0f us, struck block %.0f us, slowest of the 20 after "
                       "%.0f us, steady %.0f us\n",
-                      threads, groups ? "by groups   " : "whole blocks", r.start, r.strike, r.after, r.steady);
+                      threads, way == 0 ? "whole blocks" : way == 1 ? "by groups   " : "uncompressed", r.start, r.strike, r.after, r.steady);
         }
       if (cores <= 8) break;
     }
