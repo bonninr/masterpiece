@@ -90,7 +90,7 @@ All files below are in the settings folder, named `<organ>` as described above.
 | `organs/<organ>.mppanels` | The organ's panels (**View** menu panels). | When a panel changes |
 | `midi/<organ>.mpmidi` | The organ's MIDI mapping: manuals, stops, shoes, divisionals. | When the mapping changes |
 | `midi/console.mpmidi` | The player's console on every organ: stepper, generals, setter, **Again**, the crescendo's **<** and **>**, the reversibles and the expression pedals. | With the organ's MIDI mapping |
-| `combinations/<organ>.mpcomb` | The default combination set: the organ's pistons as the player set them, and the player's generals, divisionals, divisional levels, reversibles and stepper frames (lines prefixed `player`). The organ's own switches are not stored in them. | When a piston is stored |
+| `combinations/<organ>.mpcomb` | The default combination set: the organ's pistons as the player set them, and the player's generals, divisionals, reversibles and stepper frames (lines prefixed `player`). The organ's own switches are not stored in them. | When a piston is stored |
 | `combinations/<organ>.<set>.mpcomb` | A named combination set. | **Save as new set...** |
 | `split/<organ>.mpsplit` | The organ's split keyboard layout. | When the layout changes |
 

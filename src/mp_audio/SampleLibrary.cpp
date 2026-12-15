@@ -873,6 +873,11 @@ std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
   // loop's end marker, starts no release inside the loop; and an end one
   // past the file's last frame, from tools that count the end exclusive,
   // loops to the file's end.
+  //
+  // A file with no other loop keeps the one its cue falls inside (#1659,
+  // pedal notes that stopped after a few seconds): a held note needs a loop,
+  // and the cue marks only where the file's own release begins.
+  std::vector<Span> pastCue;
   const int64_t lastCue = lastCueInFile(reader);
   const int64_t fileFrames = reader.lengthInSamples;
   const int cap = juce::jmin(declared, 64);
@@ -886,9 +891,13 @@ std::vector<SampleBuffer::LoopSpan> SampleLibrary::usableLoops(
     // GrandOrgue keeps such a loop and plays it until the key is let go,
     // the cue marking only where the file's own release begins: an organ
     // defined for it is read that way (#1548, a bell that chimed once).
-    if (!grandOrgueLoops && lastCue > s && lastSample > lastCue) continue;
+    if (!grandOrgueLoops && lastCue > s && lastSample > lastCue) {
+      pastCue.push_back({s, e});
+      continue;
+    }
     loops.push_back({s, e});
   }
+  if (loops.empty()) loops = std::move(pastCue);
   if (loops.size() > 1) {
     std::vector<Span> linked;
     for (size_t i = 0; i < loops.size(); ++i)
@@ -950,8 +959,10 @@ int64_t SampleLibrary::releaseCueInFile(const juce::AudioFormatReader& reader,
   // An organ defined in GrandOrgue's format keeps a loop with a cue inside
   // it (usableLoops); GrandOrgue starts the file's own release at its last
   // cue. A cue on the loop's start or its last frame marks the loop (#189,
-  // #1461), not a release.
-  if (best < 0 && grandOrgueLoops && loopEnd > 0)
+  // #1461), not a release. Any other organ keeps such a loop only when the
+  // file has no other (#1659), and its last cue is then the release.
+  const int64_t lastCue = lastCueInFile(reader);
+  if (best < 0 && loopEnd > 0 && (grandOrgueLoops || (lastCue > loopStart && lastCue < loopEnd - 1)))
     for (int i = 0; i < numCues; ++i) {
       const juce::String key = "Cue" + juce::String(i) + "Offset";
       if (!meta.containsKey(key)) continue;
@@ -2588,7 +2599,8 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
-  if (grandOrgueLoops_) s += "|g1";
+  // The others hold a file's only loop with a cue inside it since #1659.
+  s += grandOrgueLoops_ ? "|g1" : "|c1";
   s += "|s" + std::to_string(streamReleases_ ? 1 : 0);
   s += "|t" + std::to_string(streamHead_);
   s += "|tp" + std::to_string(streamHeadPercent_);

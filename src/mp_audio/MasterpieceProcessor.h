@@ -891,6 +891,10 @@ public:
   bool stepperFirst();
   bool stepperLast();
   bool stepperJump(int frames);
+  // A level up (+1) or down (-1) while the stepper works in levels (#1655).
+  // It chooses the level only: no stop moves and Set stores nothing until a
+  // general is pressed. False at either end.
+  bool chooseGeneralLevel(int by);
   // A digit button, 0 to 9, as on GrandOrgue's setter: the frame of the ten
   // the current one is among whose shown number (from 000) ends in it. Like
   // the frame prompt, it stops at the last frame that holds anything unless
@@ -1542,6 +1546,8 @@ public:
   int automaticRenderThreads() const;
   // How many render workers are bound to a processor now.
   static int boundWorkers();
+  // Render workers Windows was asked never to slow down to save power.
+  static int fullSpeedWorkers();
   // The threads that render, the audio thread included.
   int renderThreadCount() const { return voices_.renderThreads(); }
   // The automatic count of render threads for this many logical processors.
@@ -1557,6 +1563,8 @@ public:
   static juce::String realtimeRefusal();
   // How many render workers are real-time now, and how many in a workgroup.
   static int realtimeWorkers();
+  // What the audio thread itself runs as, for the diagnostic report.
+  juce::String audioThreadState() const;
   static int workgroupWorkers();
   void audioWorkgroupContextChanged(const juce::AudioWorkgroup& workgroup) override;
   void setCancelResetsKeyboards(bool on) {
@@ -2384,10 +2392,11 @@ public:
   // What the panels are showing. Shared with the settings preview rather than
   // reassembled there: a preview that computes its own idea of the state will
   // eventually disagree with the hardware, and then it is worse than none.
-  // The stepper's place, short: "L3 G2", "L3 D4", "Frame 012".
+  // The stepper's place, short: "L3 G2", "L3 -", "Frame 012".
   std::string combinationText() const;
-  // The level and the general ("L3", "G2"; a divisional "D4") while the
-  // stepper works in levels; both empty otherwise.
+  // The level and the general ("L3", "G2"; "-" for a level chosen with no
+  // general pressed yet) while the stepper works in levels; both empty
+  // otherwise. A divisional leaves them as they are (#1655).
   std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
 
@@ -2942,6 +2951,13 @@ public:
   // samples no longer halve, plays the voices at the device's rate until the
   // next load.
   void setNativeRate(bool on) { nativeRate_ = on; }
+  // Whether silent boxes and outputs are left out (kQuietSeconds). On; off
+  // for tests, to compare the sound.
+  void setSkipQuiet(bool on) { skipQuiet_.store(on); }
+  // The outputs left out of the last block, for tests.
+  int quietOutputs() const {
+    return skipNow_ ? static_cast<int>(std::count(pairIdle_.begin(), pairIdle_.end(), uint8_t{1})) : 0;
+  }
   bool nativeRate() const { return nativeRate_; }
   bool nativeRateActive() const { return nativeActive_; }
   // The rate the voices render at, and the output frames the path adds.
@@ -4383,6 +4399,7 @@ private:
   std::atomic<double> blockSeconds_{0.0};
   std::atomic<uint32_t> realtimeGeneration_{0};
   uint32_t audioThreadGeneration_ = 0; // the audio thread's own
+  std::atomic<int> audioThread_{0};    // a realtime::AudioThread
   void realtimeHere(); // on a render worker, from the engine's hook
   juce::StringArray ownInputs_, inputsOff_;
   // Per device id, whether its messages are dropped: read on MIDI threads.
@@ -4925,6 +4942,26 @@ private:
   int voiceSlotsPerPair_ = 0;  // slots a pair's streams are given, one more than its buses and groups
   int halfChannels_ = 2;
   HalfBandUpsampler halfBand_;
+  // The voices' frames that finishPair() still has to raise for each pair, or
+  // -1: each pair's planes are raised on the thread that finishes it.
+  int raiseFrames_ = -1;
+  // An output's bus with no pipe for two seconds holds nothing: its boxes,
+  // EQ groups and raise are left out until its next note, and an output whose
+  // buses are all silent is left out whole. By output and bus: the frames
+  // since a pipe last played, and whether the bus's planes hold sound.
+  static constexpr double kQuietSeconds = 2.0;
+  std::vector<int> busQuiet_;
+  std::vector<uint8_t> busDirty_;
+  std::vector<uint8_t> pairIdle_;  // this block: nothing in this output
+  std::atomic<bool> skipQuiet_{true};
+  bool skipNow_ = false;           // this block
+  int quietPerPair_ = 0, quietFrames_ = 0;
+  bool boxesLed_ = false;          // this block: leadBoxes() moved the boxes
+  size_t quietSlot(int s, int perPair) const {
+    return static_cast<size_t>((s / perPair) * voiceSlotsPerPair_ + s % perPair);
+  }
+  bool clearAlready(int s, int perPair) const { return skipNow_ && busDirty_[quietSlot(s, perPair)] == 0; }
+  void leadBoxes(int numFrames);
   juce::AudioBuffer<float> halfPlanes_;
   std::vector<float* const*> halfBusOuts_;
   void decideNativeRate();

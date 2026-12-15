@@ -168,11 +168,13 @@ public:
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
   bool anyDivisionalNamed() const;
-  // The memory level the divisionals work at, from 1: the level of the frame
-  // the stepper is on, when the console shows levels of generals. Level 1
-  // when it does not, so the divisionals are the one bank there is. Every
-  // divisional call here reads and writes the bank of this level.
-  int memoryLevel() const;
+  // The memory level the divisionals work at: always 1, the one bank, whatever
+  // the level of the generals (#1655). The banks above hold what a file has
+  // for them and go back to it unchanged.
+  static constexpr int memoryLevel() { return 1; }
+  // The level of the frame the stepper is on, from 1, when the console shows
+  // levels of generals; 1 when it does not.
+  int generalLevel() const;
   // The level size now, in frames, or 0 with levels off. Read at every call,
   // so the setting is never out of step.
   void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
@@ -207,6 +209,11 @@ public:
   // as they are. Its place is kept: storing into frame 010 with 000 to 004
   // set needs no frames inserted, and moves none.
   int frame() const { return frame_; }
+  // A level chosen by its button moves no stop (#1655): the place waits at
+  // the level's first frame until a general or a step recalls one.
+  bool chooseLevel(int firstFrame);
+  // The frame was recalled or stored, and not only reached by its level.
+  bool frameRecalled() const { return frame_ >= 1 && !levelOnly_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
   bool stepNext(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
@@ -327,6 +334,7 @@ private:
   std::vector<Registration> levelDivisionals_;
   std::function<int()> levelSource_;
   int frame_ = 0;
+  bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;

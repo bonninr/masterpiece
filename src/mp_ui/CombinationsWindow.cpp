@@ -811,14 +811,10 @@ void CombinationsPanel::refreshState() {
   for (int i = 0; i < perLevel; ++i) {
     const int f = base + i + 1;
     paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
-                pc.frame() == f);
+                pc.frameRecalled() && pc.frame() == f);
   }
-  const bool divisionalLast = pc.lastDivisional() > 0 &&
-                              (proc_.simpleMode() || proc_.stepperLevels());
-  level_.setText(divisionalLast ? TRANS("Level %1, divisional %2")
-                                      .replace("%1", juce::String(pc.memoryLevel()))
-                                      .replace("%2", juce::String(pc.lastDivisional()))
-                 : pc.frame() >= 1 ? TRANS("Level %1, general %2")
+  // A divisional leaves the general's place as it is (#1655).
+  level_.setText(pc.frameRecalled() ? TRANS("Level %1, general %2")
                                        .replace("%1", juce::String(base / perLevel + 1))
                                        .replace("%2", juce::String(pc.frame() - base -
                                                                     (proc_.levelsFromZero() ? 1 : 0)))
@@ -826,9 +822,10 @@ void CombinationsPanel::refreshState() {
                  juce::dontSendNotification);
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
-  stepFirst_.setEnabled(pc.frame() != 1);
-  stepBack10_.setEnabled(pc.frame() > 1);
-  stepForward10_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
+  stepFirst_.setEnabled(pc.frame() != 1 || !pc.frameRecalled());
+  stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
+  stepForward10_.setEnabled(levels_ ? (std::max(pc.frame(), 1) - 1) / perLevel * perLevel + perLevel < PlayerCombinations::kMaxFrames
+                                    : pc.frame() < PlayerCombinations::kMaxFrames);
 
   if (crescendoShown()) {
     const int step = proc_.playerCrescendoStep();

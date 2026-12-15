@@ -4033,14 +4033,14 @@ void MasterpieceEditor::timerCallback() {
   // to read from the bench; the label's text says it in words.
   const auto [levelPart, placePart] = proc_.combinationParts();
   const bool place = levels && !levelPart.empty();
-  const bool divisional = place && placePart.front() == 'D';
   juce::String levelNumber, placeNumber;
   if (place) {
     levelNumber = juce::String(levelPart.substr(1));
-    placeNumber = juce::String(placePart.substr(1));
+    // A level just chosen has a dash until a general is pressed (#1655).
+    placeNumber = placePart.front() == 'G' ? juce::String(placePart.substr(1)) : juce::String("-");
   } else if (levels) {
     // Before the first general: the level and a dash (#1640).
-    levelNumber = juce::String(juce::jmax(1, seq.memoryLevel()));
+    levelNumber = juce::String(juce::jmax(1, seq.generalLevel()));
     placeNumber = "-";
   } else {
     // The sequencer: the frame alone, dashes before the first (#1640).
@@ -4048,16 +4048,14 @@ void MasterpieceEditor::timerCallback() {
                       ? juce::String("---")
                       : juce::String::formatted("%03d", PlayerCombinations::shownNumber(seq.frame()));
   }
-  if (!stepFrame_.large || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber ||
-      stepFrame_.divisional != divisional) {
+  if (!stepFrame_.large || stepFrame_.levelNumber != levelNumber || stepFrame_.placeNumber != placeNumber) {
     stepFrame_.large = true;
     stepFrame_.levelNumber = levelNumber;
     stepFrame_.placeNumber = placeNumber;
-    stepFrame_.divisional = divisional;
     stepFrame_.repaint();
   }
   if (place)
-    stepFrame_.setText((divisional ? TRANS("Level %1, divisional %2") : TRANS("Level %1, general %2"))
+    stepFrame_.setText((placeNumber == "-" ? TRANS("Level %1") : TRANS("Level %1, general %2"))
                            .replace("%1", levelNumber)
                            .replace("%2", placeNumber),
                        juce::dontSendNotification);

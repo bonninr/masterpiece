@@ -101,13 +101,15 @@ void StatisticsPanel::timerCallback() {
   at_ = now;
 
   // As tall as what it shows: one row a core and a render thread.
+  // A phone window fills the screen instead: a desktop size would carry the
+  // close cross off its right edge.
   const int cores = static_cast<int>(cores_.size());
   const int coreRows = (cores + 1) / 2;
   // Five headings; then the rows: all cores and the cores, four for the
   // blocks, the workers and a note, three for the voices, three for memory.
   const int rows = 1 + coreRows + 4 + static_cast<int>(workers_.size()) + 1 + 3 + 3;
   const int want = kPad * 2 + 5 * (6 + kRow + 2) + rows * kRow;
-  if (std::abs(getHeight() - want) > 4) setSize(kWidth, want);
+  if (!kMobile && std::abs(getHeight() - want) > 4) setSize(kWidth, want);
   repaint();
 }
 
