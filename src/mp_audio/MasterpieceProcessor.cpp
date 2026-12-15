@@ -2705,7 +2705,12 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   // is routed the way it was when it was played. They go in after the split
   // keyboard, which has already had its say over what was recorded.
   const size_t takeFrom = midiScratch_.size();
+  // A take with registration of its own sets the switches from it: the
+  // console messages that moved them would move them a second time, and a
+  // toggling button would put a stop back in.
+  const bool ownRegistration = recorder_.hasRegistration();
   for (const auto& e : recordedPlayback_) {
+    if (ownRegistration && worksRegistration(e.deviceId, e.message)) continue;
     midiScratch_.emplace_back(e.deviceId, e.message);
     midiOffsets_.push_back(e.offset);
   }
@@ -2730,6 +2735,18 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
     // sample this way; at the block's start, every note in a block of 2048
     // frames moved by up to 43 ms.
     eventOffset_ = midiOffsets_[m];
+
+    // A registration move of a take (#1360): the organ's switch itself, at
+    // its place among the take's notes.
+    if (m >= takeFrom && m < takeTo) {
+      uint32_t switchId = 0;
+      bool engaged = false;
+      if (MidiRecorder::readRegistration(msg, switchId, engaged)) {
+        if (model_.switches.count(static_cast<Id>(switchId)) != 0)
+          setSwitchEngaged(static_cast<Id>(switchId), engaged);
+        continue;
+      }
+    }
 
     // Mirror device input in the keyboard state, so drawn manuals and the
     // piano strip light up for an external console exactly as they do for
@@ -9357,6 +9374,17 @@ void MasterpieceProcessor::resetPlayerCombinations() {
     const auto knob = stopKnob_.find(e.id);
     if (knob != stopKnob_.end()) belongs(registrationSwitches_, knob->second, e.divisionId);
   }
+  // A take's registration follows the latching ones (#1360): a piston's
+  // press is not a state, and what it moves is followed instead.
+  takeSwitches_.clear();
+  for (const auto& [sw, division] : registrationSwitches_) {
+    (void)division;
+    const auto it = model_.switches.find(sw);
+    if (it != model_.switches.end() && it->second.latching) takeSwitches_.push_back(sw);
+  }
+  std::sort(takeSwitches_.begin(), takeSwitches_.end());
+  takeSwitchState_.assign(takeSwitches_.size(), 2);
+  takeWasRecording_ = false;
   knobTwins_.clear();
   std::unordered_map<Id, std::vector<Id>> stopsOfKnob;
   for (const auto& e : elements)
@@ -11564,6 +11592,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // does. The console is part of what says which manual a note plays, and a
   // take that lost it played on whatever the channel means in the organ's own
   // assignment -- the pedal, whose code there is 1.
+  recordRegistration();
   recorder_.process(midi, buffer.getNumSamples(), recordedPlayback_);
   // The score panel's playing merges into the buffer. One atomic load while idle.
   scorePlayer_.process(midi, buffer.getNumSamples());
@@ -14441,12 +14470,70 @@ bool MasterpieceProcessor::saveTakeForSequencer(const juce::File& file, bool mar
   return stream != nullptr && out.writeTo(*stream, 1);
 }
 
+void MasterpieceProcessor::recordRegistration() {
+  const bool recording = recorder_.isRecording();
+  if (recording) {
+    // A recording begun: every switch, so the take opens on its registration.
+    const bool whole = !takeWasRecording_;
+    for (size_t i = 0; i < takeSwitches_.size(); ++i) {
+      const uint8_t now = engagedSwitches_.count(takeSwitches_[i]) != 0 ? 1 : 0;
+      if (!whole && now == takeSwitchState_[i]) continue;
+      takeSwitchState_[i] = now;
+      recorder_.captureRegistration(static_cast<uint32_t>(takeSwitches_[i]), now != 0);
+    }
+  }
+  takeWasRecording_ = recording;
+}
+
+bool MasterpieceProcessor::worksRegistration(int deviceId, const juce::MidiMessage& msg) const {
+  MidiSource source;
+  if (msg.isNoteOnOrOff()) {
+    source.kind = MidiSourceKind::Note;
+    source.number = msg.getNoteNumber();
+  } else if (msg.isController()) {
+    source.kind = MidiSourceKind::ControlChange;
+    source.number = msg.getControllerNumber();
+  } else if (msg.isProgramChange()) {
+    source.kind = MidiSourceKind::ProgramChange;
+    source.number = msg.getProgramChangeNumber();
+  } else if (msg.isSysEx()) {
+    source.kind = MidiSourceKind::SysEx;
+    source.number = sysExId(msg.getSysExData(), msg.getSysExDataSize());
+  } else {
+    return false;
+  }
+  source.channel = source.kind == MidiSourceKind::SysEx ? 0 : msg.getChannel();
+  source.deviceId = deviceId;
+  // The sequencer's buttons, the player's pistons and the setter as well:
+  // played back, a piston would also store into the player's memory.
+  const MidiTargetKind kind = midiMap_.actionFor(source, 127).kind;
+  switch (kind) {
+    case MidiTargetKind::Switch:
+    case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperFrame:
+    case MidiTargetKind::PlayerGeneral:
+    case MidiTargetKind::PlayerGeneralCancel:
+    case MidiTargetKind::PlayerDivisional:
+    case MidiTargetKind::PlayerDivisionalCancel:
+    case MidiTargetKind::Setter:
+      return true;
+    default:
+      return showsFrame(kind);
+  }
+}
+
 bool MasterpieceProcessor::saveTake(const juce::File& file) {
+  recorder_.setOrganName(model_.organName);
   return recorder_.saveToFile(file, [this](int id) { return midiMap_.devices().nameFor(id); });
 }
 
 bool MasterpieceProcessor::loadTake(const juce::File& file) {
-  return recorder_.loadFromFile(file, [this](const std::string& name) { return midiMap_.devices().idFor(name); });
+  const bool loaded =
+      recorder_.loadFromFile(file, [this](const std::string& name) { return midiMap_.devices().idFor(name); });
+  // Registration recorded on another organ names its switches: played here
+  // it would draw whatever these numbers mean on this one. The notes stay.
+  if (loaded && recorder_.hasRegistration() && recorder_.organName() != model_.organName) recorder_.dropRegistration();
+  return loaded;
 }
 
 void MasterpieceProcessor::setArchiveSettings(const ArchiveSettings& s, bool save) {
