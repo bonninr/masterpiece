@@ -1334,7 +1334,7 @@ public:
   // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
   // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
   // The sound is the same to the bit. Before playing starts.
-  static constexpr int kGroupReadThreads = 16;
+  static constexpr int kGroupReadThreads = 17;
   void setGroupReads(bool on, bool tails = true);
   bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
   // How many times wakeForStarts() woke the workers, for tests.
