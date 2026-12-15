@@ -100,6 +100,12 @@ public:
   // place; honours the same runtime switches as process().
   void processBlock(juce::dsp::AudioBlock<float> block, const Enclosure& e,
                     double shutter01, const EngineSwitch& sw);
+  // One block of a box that several outputs play through: lead() moves the
+  // shutter, the shelf and the level once, on the first output's filter, and
+  // follow() applies them to each output's own signal. An output that was
+  // silent while the shoe moved is right at its next note.
+  void lead(const Enclosure& e, double shutter01, int numSamples);
+  void follow(const EnclosureFilter& leader, juce::dsp::AudioBlock<float> block);
   // Jump the smoother without a ramp (used when recalling a registration).
   void snapTo(double shutter01);
 
@@ -155,6 +161,14 @@ private:
   };
   Key lastKey_;
   bool lastKeyValid_ = false;
+  // lead(): this block's level, sample by sample while it moves, and how
+  // many shelves were made, so a follower copies only a new one.
+  std::vector<float> ramp_;
+  bool ramping_ = false;
+  float still_ = 1.0f;
+  // kOwnShelf: processBlock() made its own, so the next follow() copies.
+  static constexpr unsigned kOwnShelf = ~0u;
+  unsigned shelfMade_ = 0, shelfTaken_ = 0;
 };
 
 } // namespace mp::dsp

@@ -168,10 +168,10 @@ public:
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
   bool anyDivisionalNamed() const;
-  // The memory level the divisionals work at, from 1: the level of the frame
-  // the stepper is on, when the console shows levels of generals. Level 1
-  // when it does not, so the divisionals are the one bank there is. Every
-  // divisional call here reads and writes the bank of this level.
+  // The memory level the divisionals work at, from 1: their own level with
+  // Own level on, else 1, the one bank, whatever the level of the generals
+  // (#1655). Every divisional call here reads and writes the bank of this
+  // level.
   int memoryLevel() const;
   // The level of the frame the stepper is on, as above, whatever the
   // divisionals use.

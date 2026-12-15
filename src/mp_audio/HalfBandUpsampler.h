@@ -17,13 +17,20 @@
 //
 // Each stream (one bus's channel) keeps its last 2K + 1 inputs and the one
 // output a block of odd length leaves for the next. A stream whose input and
-// memory are silent costs a scan of the input.
+// memory are silent costs a scan of the input. Streams share no memory, so
+// threads may raise different streams at once.
 #pragma once
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <vector>
+
+#if defined(_M_X64) || defined(__x86_64__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__)
+#include <arm_neon.h>
+#endif
 
 namespace mp {
 
@@ -42,7 +49,6 @@ public:
     hist_.assign(static_cast<size_t>(streams_) * kHistory, 0.0f);
     carry_.assign(static_cast<size_t>(streams_), 0.0f);
     quiet_.assign(static_cast<size_t>(streams_), kHistory);
-    work_.assign(static_cast<size_t>(kHistory + std::max(1, maxInFrames)), 0.0f);
     spill_.assign(kHistory, 0.0f);
     capacity_ = std::max(1, maxInFrames);
   }
@@ -82,31 +88,65 @@ public:
       carry = 0.0f;
       return;
     }
-    float* w = work_.data();
+    // The memory and then the input, a piece at a time, in a buffer of the
+    // call's own.
+    constexpr int kPiece = 256;
+    float w[kHistory + kPiece];
     std::copy(hist, hist + kHistory, w);
-    std::copy(in, in + inFrames, w + kHistory);
     const float* taps = taps_.data();
     const int q = pending;  // the output frame of the first input's even phase
     if (pending != 0) out[0] += carry;
     float last = 0.0f;
-    for (int i = 0; i < inFrames; ++i) {
-      const float* x = w + i;
-      float even = 0.0f;
-      for (int j = 0; j <= kHistory; ++j) even += taps[j] * x[j];
-      const float odd = w[kHistory + i - kK];
-      const int e = q + 2 * i, o = e + 1;
-      if (e >= 0 && e < outFrames) out[e] += even;
-      if (o >= 0 && o < outFrames) out[o] += odd;
-      else if (o == outFrames) last = odd;
+    for (int at = 0; at < inFrames; at += kPiece) {
+      const int n = std::min(kPiece, inFrames - at);
+      std::copy(in + at, in + at + n, w + kHistory);
+      for (int i = 0; i < n; ++i) {
+        const float even = dot(taps, w + i);
+        const float odd = w[kHistory + i - kK];
+        const int e = q + 2 * (at + i), o = e + 1;
+        if (e >= 0 && e < outFrames) out[e] += even;
+        if (o >= 0 && o < outFrames) out[o] += odd;
+        else if (o == outFrames) last = odd;
+      }
+      std::copy(w + n, w + n + kHistory, w);
     }
     carry = last;
-    std::copy(w + inFrames, w + inFrames + kHistory, hist);
+    std::copy(w, w + kHistory, hist);
     int trailing = 0;
     while (trailing < inFrames && in[inFrames - 1 - trailing] == 0.0f) ++trailing;
     quiet = trailing == inFrames ? std::min(kHistory, quiet + inFrames) : trailing;
   }
 
 private:
+  // The even phase: kHistory + 1 taps, two more than a multiple of eight.
+  static float dot(const float* taps, const float* x) {
+    constexpr int kTaps = kHistory + 1, kWhole = kTaps / 8 * 8;
+    float sum = 0.0f;
+#if defined(_M_X64) || defined(__x86_64__)
+    __m128 a = _mm_setzero_ps(), b = _mm_setzero_ps();
+    for (int j = 0; j < kWhole; j += 8) {
+      a = _mm_add_ps(a, _mm_mul_ps(_mm_loadu_ps(taps + j), _mm_loadu_ps(x + j)));
+      b = _mm_add_ps(b, _mm_mul_ps(_mm_loadu_ps(taps + j + 4), _mm_loadu_ps(x + j + 4)));
+    }
+    float lanes[4];
+    _mm_storeu_ps(lanes, _mm_add_ps(a, b));
+    sum = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+#elif defined(__ARM_NEON) || defined(__ARM_NEON__)
+    float32x4_t a = vdupq_n_f32(0.0f), b = vdupq_n_f32(0.0f);
+    for (int j = 0; j < kWhole; j += 8) {
+      a = vaddq_f32(a, vmulq_f32(vld1q_f32(taps + j), vld1q_f32(x + j)));
+      b = vaddq_f32(b, vmulq_f32(vld1q_f32(taps + j + 4), vld1q_f32(x + j + 4)));
+    }
+    float lanes[4];
+    vst1q_f32(lanes, vaddq_f32(a, b));
+    sum = (lanes[0] + lanes[1]) + (lanes[2] + lanes[3]);
+#else
+    for (int j = 0; j < kWhole; ++j) sum += taps[j] * x[j];
+#endif
+    for (int j = kWhole; j < kTaps; ++j) sum += taps[j] * x[j];
+    return sum;
+  }
+
   void design() {
     constexpr double kPi = 3.14159265358979323846;
     constexpr double kBeta = 8.96;
@@ -133,7 +173,7 @@ private:
     (void)n;
   }
 
-  std::vector<float> taps_, hist_, carry_, work_, spill_;
+  std::vector<float> taps_, hist_, carry_, spill_;
   std::vector<int> quiet_;
   float spillCarry_ = 0.0f;
   int spillQuiet_ = kHistory;
