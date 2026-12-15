@@ -1326,6 +1326,10 @@ public:
   // wakes now and looks for its job for `spinUs`, a block's time, so the
   // waking overlaps the starts. Whatever earlyWake says.
   void wakeForStarts(int spinUs);
+  // Samples coded in groups read group by group where a voice plays them
+  // once (DecodeScratch::groupReads). On unless MP_FEAT_GROUP_READS=0; the
+  // sound is the same to the bit. Before playing starts.
+  void setGroupReads(bool on);
   // How many times wakeForStarts() woke the workers, for tests.
   int64_t startWakes() const { return startWakes_; }
   // The voices the audio thread rendered itself at the last renderBuses()
@@ -1632,6 +1636,7 @@ public:
   // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
   static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
   static size_t fixedBlockCacheBytes();
+  bool groupReads_ = true;  // see DecodeScratch::groupReads
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
   void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }

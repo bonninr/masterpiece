@@ -151,6 +151,14 @@ void DecodedBlockCache::dropWants() {
   wantTail_ = wantHead_.load(std::memory_order_acquire);
 }
 
+CachedBlock* DecodedBlockCache::acquireReady(const SplitRiceStream& s, int64_t block) {
+  if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return nullptr;
+  const Lock lock(lock_);
+  CachedBlock* hit = lookup(s.serial, block);
+  if (hit != nullptr) hits_.fetch_add(1, std::memory_order_relaxed);
+  return hit;
+}
+
 CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc) {
   if (!active() || block < 0 || static_cast<size_t>(block) >= s.blockCount()) return nullptr;
   CachedBlock* b = nullptr;

@@ -204,6 +204,27 @@ void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, u
 bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, ValueForm form, unsigned char* out,
                               SplitRiceScratch& scratch, CodecError* error = nullptr);
 
+// The frames of an ultra light stereo block that are coded on their own: a
+// group can be decoded without the rest of its block.
+inline constexpr int kSplitRiceGroupFrames = 256;
+// Where a reader's next group lies, so that it is found with no walk over
+// the widths of the groups before it.
+struct SplitRiceGroupCursor {
+  uint64_t serial = 0;
+  int64_t group = -1;      // counted from the sample's start
+  size_t valuesAt = 0;     // where its values start in the stream's data
+};
+// Whether the stream's blocks are coded in such groups: stereo, ultra light,
+// lossless.
+bool splitRiceHasGroups(const SplitRiceStream& stream);
+// Decodes `count` groups from `group`, all of one block, into a voice's
+// storage, exactly as decodeSplitRiceBlockInto() gives those frames. How many
+// frames came in `frames`: fewer than the groups hold at the sample's end.
+// False when the block is coded another way.
+bool decodeSplitRiceGroups(const SplitRiceStream& stream, int64_t group, int count, ValueForm form,
+                           unsigned char* out, SplitRiceScratch& scratch, SplitRiceGroupCursor& cursor,
+                           int* frames);
+
 // Decodes `count` frames from `firstFrame`, the blocks that hold them only.
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,
                            int32_t* out, CodecError* error = nullptr);

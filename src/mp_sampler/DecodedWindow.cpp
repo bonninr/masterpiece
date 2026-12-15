@@ -3,6 +3,7 @@
 #include "DecodedWindow.h"
 
 #include <algorithm>
+#include <cstring>
 #include <iterator>
 
 namespace mp {
@@ -35,6 +36,66 @@ bool putBlock(DecodedWindow& w, const SplitRiceStream& s, int64_t block, int64_t
   return true;
 }
 
+// Points the window at a cached block, which it lets go of when it moves on.
+void readCached(DecodedWindow& w, const SplitRiceStream& s, CachedBlock* c) {
+  DecodedBlockCache::release(w.pinned);
+  w.pinned = c;
+  w.data = c->data;
+  w.stream = &s;
+  w.serial = s.serial;
+  w.form = valueFormFor(s.bitDepth);
+  w.start = c->start;
+  w.count = c->count;
+  w.block = c->block;
+}
+
+// Frames `first` to `last`, and as far as the audio block plays, decoded by
+// groups into the window's own storage: on from the frames it holds, when
+// `first` lies in its last few. False when the block is not coded in groups.
+bool holdGroups(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64_t last, DecodeScratch& sc) {
+  constexpr int64_t kGroup = kSplitRiceGroupFrames;
+  const auto frames = static_cast<int64_t>(s.numFrames);
+  const size_t frameBytes = static_cast<size_t>(s.channels) * valueBytes(valueFormFor(s.bitDepth));
+  const int64_t held = w.start + w.count;
+  const bool onward = w.pinned == nullptr && w.data == w.own && w.serial == s.serial && w.count > 0 &&
+                      held % kGroup == 0 && first >= std::max(w.start, held - kWindowMargin) && first <= held;
+  int64_t at = first / kGroup * kGroup;
+  int64_t keep = 0;
+  if (onward) {
+    at = held;
+    keep = std::min(kWindowMargin, w.count);
+    std::memmove(w.own, w.own + static_cast<size_t>(w.count - keep) * frameBytes,
+                 static_cast<size_t>(keep) * frameBytes);
+  } else if (w.pinned != nullptr) {
+    w.clear();
+  }
+  w.data = w.own;
+  w.serial = 0;  // until the groups are in
+  const int64_t start = at - keep;
+  const int64_t end = std::min({std::max(last, first + sc.ahead) + 1, frames, start + kWindowFrames - kGroup});
+  int64_t count = keep;
+  while (start + count < end || count == keep) {
+    const int64_t from = start + count;
+    if (from >= frames) break;
+    const int64_t blockEnd = std::min((from / kBlock + 1) * kBlock, frames);
+    const int groups = static_cast<int>(
+        std::max<int64_t>(1, (std::min(std::max(end, from + 1), blockEnd) - from + kGroup - 1) / kGroup));
+    int got = 0;
+    if (!decodeSplitRiceGroups(s, from / kGroup, groups, valueFormFor(s.bitDepth),
+                               w.own + static_cast<size_t>(count) * frameBytes, sc.rice, w.groups, &got))
+      return false;
+    count += got;
+  }
+  std::memset(w.own + static_cast<size_t>(count) * frameBytes, 0, static_cast<size_t>(kWindowPad) * frameBytes);
+  w.stream = &s;
+  w.serial = s.serial;
+  w.form = valueFormFor(s.bitDepth);
+  w.start = start;
+  w.count = count;
+  w.block = (start + count - 1) / kBlock;
+  return first >= start && last < start + count;
+}
+
 }  // namespace
 
 DecodeScratch::DecodeScratch() {
@@ -48,6 +109,26 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
   first = std::clamp<int64_t>(first, 0, frames - 1);
   last = std::clamp<int64_t>(last, first, frames - 1);
   if (w.holds(&s, first, last)) return true;
+  // Frames the voice plays once: only the groups this audio block reads.
+  if (sc.groupReads && (sc.onceUnlessCached || first < sc.onceBefore) && splitRiceHasGroups(s)) {
+    if (sc.onceUnlessCached && sc.cache != nullptr) {
+      CachedBlock* c = sc.cache->acquireReady(s, first / kBlock);
+      if (c != nullptr && first >= c->start && last < c->start + c->count) {
+        if (w.pinned != c) sc.cache->want(s, c->block + 1);
+        readCached(w, s, c);
+        return true;
+      }
+      DecodedBlockCache::release(c);
+    }
+    if (holdGroups(w, s, first, last, sc)) {
+      // The loop's first block decoded ahead, off this thread, as the voice
+      // gets to the block before it.
+      const int64_t next = w.block + 1;
+      if (!sc.onceUnlessCached && sc.cache != nullptr && next * kBlock >= sc.onceBefore) sc.cache->want(s, next);
+      return true;
+    }
+    w.clear();
+  }
   // From the blocks every voice shares: the block the last frame is in,
   // whose margin often holds the first too, or the first frame's.
   if (sc.cache != nullptr && sc.cache->active()) {
@@ -60,15 +141,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
         // The next one decoded ahead, off this thread, when the window first
         // moves into this block.
         if (w.pinned != c) sc.cache->want(s, c->block + 1);
-        DecodedBlockCache::release(w.pinned);
-        w.pinned = c;
-        w.data = c->data;
-        w.stream = &s;
-        w.serial = s.serial;
-        w.form = valueFormFor(s.bitDepth);
-        w.start = c->start;
-        w.count = c->count;
-        w.block = c->block;
+        readCached(w, s, c);
         return true;
       }
       DecodedBlockCache::release(c);

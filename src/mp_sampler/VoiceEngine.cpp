@@ -1,4 +1,5 @@
 #include "VoiceEngine.h"
+#include "../mp_core/Features.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
 #include "TouchPages.h"
@@ -372,7 +373,14 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
     if (decodeScratch_[t] == nullptr) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
+      decodeScratch_[t]->groupReads = groupReads_ && featureOn("group-reads", true);
     }
+}
+
+void VoiceEngine::setGroupReads(bool on) {
+  groupReads_ = on;
+  for (auto& s : decodeScratch_)
+    if (s != nullptr) s->groupReads = on;
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {
@@ -2288,6 +2296,20 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   const float storeScale =
       storageScale(buf) * (v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f);
 
+  // What a coded sample's windows decode (DecodeScratch::groupReads): the
+  // frames before the block its loop's reads start in are played once.
+  if constexpr (Coded) {
+    if (scratch != nullptr) {
+      constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+      const bool tail = v.phase == VoicePhase::Release;
+      scratch->onceUnlessCached = tail;
+      scratch->onceBefore =
+          tail ? 0
+               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - 2) / kBlockFrames * kBlockFrames
+                           : static_cast<int64_t>(coded->numFrames);
+      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * kHoldAhead;
+    }
+  }
   // One raw count of the voice's sample, and four of them interpolated, for
   // the reads off the interior: a coded sample answers from either window,
   // or from the thread's blocks.
@@ -2324,6 +2346,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             : 0;
     float peak = 0.0f;
     bool read = false;
+    // The frames this block plays, held first: read one at a time from
+    // outside the window, each would decode its block whole.
+    if constexpr (Coded) {
+      const auto k = static_cast<int64_t>(v.cursor);
+      if (scratch->groupReads && k < total && splitRiceHasGroups(*coded))
+        holdFrames(wins[v.window], *coded, k - 1, k + static_cast<int64_t>(span) + 2, *scratch);
+    }
     for (int k = 0; k < 16; ++k) {
       const auto f = static_cast<int64_t>(v.cursor + span * (k + 0.5) / 16.0);
       if (f >= total) break;

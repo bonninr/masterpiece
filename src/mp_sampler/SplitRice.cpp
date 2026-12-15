@@ -2450,6 +2450,88 @@ bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, Value
   return why == CodecError::None;
 }
 
+bool splitRiceHasGroups(const SplitRiceStream& s) {
+  static_assert(kSplitRiceGroupFrames == kGroup);
+  if (s.channels != 2 || !s.shifts.empty() || s.blockOffsets.empty()) return false;
+  const size_t at = s.blockOffsets[0];
+  return at < s.data.size() && (s.data[at] & kLanesMode) != 0;
+}
+
+bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, ValueForm form,
+                           unsigned char* out, SplitRiceScratch& scratch, SplitRiceGroupCursor& cur,
+                           int* frames) {
+  constexpr int kGroupsPerBlock = static_cast<int>(kSplitRiceBlockFrames) / kGroup;
+  if (group < 0 || count < 1 || out == nullptr || s.channels != 2 || !s.shifts.empty()) return false;
+  const auto block = static_cast<size_t>(group / kGroupsPerBlock);
+  const int first = static_cast<int>(group % kGroupsPerBlock);
+  if (block >= s.blockOffsets.size() || s.data.size() < kTail) return false;
+  const size_t limit = s.data.size() - kTail;
+  const size_t begin = s.blockOffsets[block];
+  const size_t end = block + 1 < s.blockOffsets.size() ? s.blockOffsets[block + 1] : limit;
+  if (begin >= end || end > limit) return false;
+  const uint8_t* const data = s.data.data();
+  const int modeByte = data[begin];
+  constexpr int kWanted = kPackedMode | kAlignedMode | kLanesMode;
+  if ((modeByte & kWanted) != kWanted) return false;
+  const int n = static_cast<int>(s.framesInBlock(block));
+  const int groups = (n + kGroup - 1) / kGroup;
+  if (first + count > groups) return false;
+  const size_t startBytes = static_cast<size_t>(groups) * 32;
+  const size_t codeBytes = (static_cast<size_t>(groups * kLaneRunsPerGroup) * 3 + 7) / 8;
+  const size_t head = begin + 1 + startBytes + codeBytes;
+  if (head > end) return false;
+  const uint8_t* const codes = data + begin + 1 + startBytes;
+  // A group's eight codes are three bytes of their own.
+  const auto widthOf = [&](int run) -> int {
+    const unsigned bit = static_cast<unsigned>(run) * 3;
+    const int code = static_cast<int>((ld32(codes + (bit >> 3)) >> (bit & 7)) & 7);
+    return code < kAlignedCodes ? static_cast<int>(kAlignedWidths[code]) : -1;
+  };
+  size_t at = head;
+  if (cur.serial == s.serial && cur.group == group && first > 0) {
+    at = cur.valuesAt;
+  } else {
+    for (int j = 0; j < first * kLaneRunsPerGroup; ++j) {
+      const int w = widthOf(j);
+      if (w < 0) return false;
+      at += static_cast<size_t>(w) * (kRun / 8);
+    }
+  }
+  LanesBlock b;
+  b.mode = modeByte & 3;
+  b.groups = count;
+  b.starts = data + begin + 1 + 32 * static_cast<size_t>(first);
+  size_t body = 0;
+  for (int r = 0; r < count * kLaneRunsPerGroup; ++r) {
+    const int w = widthOf(first * kLaneRunsPerGroup + r);
+    if (w < 0) return false;
+    b.w[r] = static_cast<uint8_t>(w);
+    body += static_cast<size_t>(w) * (kRun / 8);
+  }
+  if (at > end || end - at < body) return false;
+  b.values = data + at;
+  const int got = std::min(count * kGroup, n - first * kGroup);
+  int32_t* const counts = form != ValueForm::F32 ? scratch.cycle.data() : nullptr;
+  unsigned char* const floats = form == ValueForm::F32 ? out : nullptr;
+  CodecError why;
+#if defined(MP_SR_X86)
+  const bool vector = machineHasVector() && vectorWanted().load(std::memory_order_relaxed);
+  if (vector && machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
+    why = decodeLanesAvx2(b, got, s.bitDepth, counts, floats);
+  else if (vector)
+    why = decodeLanesSse41(b, got, s.bitDepth, counts, floats);
+  else
+#endif
+    why = decodeLanesPlain(b, got, s.bitDepth, counts, floats);
+  if (why != CodecError::None) return false;
+  if (counts != nullptr) storeSplitRiceValues(counts, static_cast<size_t>(got) * 2, form, out);
+  cur.serial = s.serial;
+  cur.group = group + count;
+  cur.valuesAt = at + body;
+  if (frames != nullptr) *frames = got;
+  return true;
+}
+
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,
                            int32_t* out, CodecError* error) {
   const CodecError why =
