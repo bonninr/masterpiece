@@ -19,6 +19,14 @@ public:
     MP_CHECK(m.ranks(2, "front").empty(), "a rank of one place is in no cell");
     MP_CHECK(!mp::rankMatrix({{1, 0, "front"}, {2, 1, "front"}}).useful(), "one position makes no grid");
 
+    // A slider for each division's position (Alessandria): the groups
+    // "close", "close (1201)" and the like share one column per position.
+    auto s = mp::rankMatrix({{1, 0, "close"}, {2, 0, "rear"}, {3, 1, "close (1201)"}, {4, 1, "rear (1202)"},
+                             {5, 2, "close (1301)"}, {6, 2, "rear (1302)"}, {7, 2, "level (a)"}});
+    MP_CHECK((s.perspectives == std::vector<std::string>{"close", "level (a)", "rear"}), "a column for each position");
+    MP_CHECK((s.ranks(1, "close") == std::vector<mp::Id>{3}), "a division's own slider group in the position's column");
+    MP_CHECK((s.ranks(2, "rear") == std::vector<mp::Id>{6}), "the third division's rear in the rear column");
+
     // Positions as the set's names give them, with their usual spellings.
     MP_CHECK(mp::perspectiveOf("Principal 8 Rear") == "rear", "Rear at the end");
     MP_CHECK(mp::perspectiveOf("Rear: Ped Octave 4") == "rear", "Rear as a prefix");

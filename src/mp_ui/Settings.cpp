@@ -6179,6 +6179,10 @@ private:
 };
 }  // namespace
 
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p) {
+  return std::make_unique<RankRoutingPanel>(p, [] {});
+}
+
 // A mixer tab in a window of its own: the strips side by side, scrolling
 // when they outgrow it. Closing it puts the tab back. It floats above the
 // Organ settings window it comes from, which stays above the console: opened
