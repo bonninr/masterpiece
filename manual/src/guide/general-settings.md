@@ -368,6 +368,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `pistonsleavebass` | `1`. Written only while on. | **Pistons leave the bass coupler** in the combinations window |
 | `pistonsstaylit` | `1`. Written only while on. | **Pistons stay lit until another is pressed** in the combinations window |
 | `stepperlevels`, `levelsize`, `levelsfromzero` | The sequencer as levels of generals, the generals in a level, and levels numbered from 0. Written only when not the default. | The sequencer's box in the combinations window |
+| `divisionallevels` | `1`: the divisionals have a level of their own. Written only while on. | **Own level** in the combinations window |
 | `showkeys` | `0`. Written only while off. | **View > Highlight played keys** |
 | `smallpagesfill` | `1`. Written only while on. | **View > Scale small pages to fit** |
 | `rememberwindows` | `0`. Written only while off. | **View > Remember window positions** |

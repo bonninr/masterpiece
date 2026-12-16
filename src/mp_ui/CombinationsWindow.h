@@ -194,6 +194,10 @@ private:
   // "Pedal combinations coupled": the chosen manual's divisionals take the
   // Pedal's of the same number with them. Shown when the organ has both.
   PistonButton pedalCoupler_;
+  // The divisionals' own level (#1640): on and off, and a step down or up.
+  PistonButton divOwnLevel_;
+  PistonButton divLevelDown_{"-"}, divLevelUp_{"+"};
+  juce::Label divLevel_;
   juce::ComboBox pedalManual_;
   std::vector<Id> pedalManuals_;
   struct DivisionRow {

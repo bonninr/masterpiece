@@ -2989,6 +2989,12 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperForward10:
           stepperJump(10);
           continue;
+        case MidiTargetKind::DivisionalLevelUp:
+          stepDivisionalLevel(1);
+          continue;
+        case MidiTargetKind::DivisionalLevelDown:
+          stepDivisionalLevel(-1);
+          continue;
         case MidiTargetKind::StepperBack10:
           stepperJump(-10);
           continue;
@@ -4847,6 +4853,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (learnAlsoSends_) text << "learnalsosends 1\n";
   if (stepperLevels_) text << "stepperlevels 1\n";
   if (levelSize_ != 10) text << "levelsize " << levelSize_ << "\n";
+  if (player_.ownDivisionalLevels()) text << "divisionallevels 1\n";
   if (levelsFromZero_) text << "levelsfromzero 1\n";
   if (stopListSize_ != 0) text << "stoplistsize " << stopListSize_ << "\n";
   if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
@@ -5271,6 +5278,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       pistonSize_ = std::clamp(val.getIntValue(), 0, kMaxViewSize);
     } else if (key == "bigframenumber") {
       bigFrameNumber_ = val.getIntValue() != 0;
+    } else if (key == "divisionallevels") {
+      player_.setOwnDivisionalLevels(val.getIntValue() != 0);
     } else if (key == "levelsize") {
       levelSize_ = std::clamp(val.getIntValue(), 1, kMaxLevelSize);
     } else if (key == "learnalsosends") {
@@ -9285,6 +9294,22 @@ bool MasterpieceProcessor::chooseGeneralLevel(int by) {
   const int level = (std::max(player_.frame(), 1) - 1) / n + by;
   if (level < 0) return false;
   return player_.chooseLevel(level * n + 1);
+}
+
+void MasterpieceProcessor::setOwnDivisionalLevels(bool on) {
+  if (player_.ownDivisionalLevels() == on) return;
+  {
+    const AudioLock audio(*this);
+    player_.setOwnDivisionalLevels(on);
+  }
+  writeGlobalFile();
+}
+
+bool MasterpieceProcessor::stepDivisionalLevel(int by) {
+  if (!player_.ownDivisionalLevels()) return false;
+  const AudioLock audio(*this);
+  // A divisional's lamp belongs to its level: a new level lights none.
+  return player_.stepOwnDivisionalLevel(by);
 }
 
 bool MasterpieceProcessor::stepperDigit(int digit) {
@@ -15116,6 +15141,8 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::StepperFirst: stepperFirst(); break;
         case MidiTargetKind::StepperLast: stepperLast(); break;
         case MidiTargetKind::StepperForward10: stepperJump(10); break;
+        case MidiTargetKind::DivisionalLevelUp: stepDivisionalLevel(1); break;
+        case MidiTargetKind::DivisionalLevelDown: stepDivisionalLevel(-1); break;
         case MidiTargetKind::StepperBack10: stepperJump(-10); break;
         case MidiTargetKind::StepperDigit: stepperDigit(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::StepperCurrent: stepperGoto(std::max(player_.frame(), 1)); break;

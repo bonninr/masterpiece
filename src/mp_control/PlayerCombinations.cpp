@@ -487,7 +487,17 @@ void PlayerCombinations::clearAll() {
   frame_ = 0;
   levelOnly_ = false;
   lastDivisional_ = 0;
+  ownLevel_ = 1;
   unlight();
+}
+
+int PlayerCombinations::memoryLevel() const { return ownLevels_ ? ownLevel_ : 1; }
+
+bool PlayerCombinations::stepOwnDivisionalLevel(int by) {
+  const int to = std::clamp(ownLevel_ + by, 1, kMaxLevels);
+  if (to == ownLevel_) return false;
+  ownLevel_ = to;
+  return true;
 }
 
 int PlayerCombinations::generalLevel() const {

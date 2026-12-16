@@ -895,6 +895,14 @@ public:
   // It chooses the level only: no stop moves and Set stores nothing until a
   // general is pressed. False at either end.
   bool chooseGeneralLevel(int by);
+  // Divisionals with a level of their own (#1640): their up and down move it,
+  // and the generals' level leaves it alone. Kept in the general settings.
+  bool ownDivisionalLevels() const { return player_.ownDivisionalLevels(); }
+  void setOwnDivisionalLevels(bool on);
+  int divisionalLevel() const { return player_.memoryLevel(); }
+  // One level up (+1) or down (-1); false at either end or with the setting
+  // off.
+  bool stepDivisionalLevel(int by);
   // A digit button, 0 to 9, as on GrandOrgue's setter: the frame of the ten
   // the current one is among whose shown number (from 000) ends in it. Like
   // the frame prompt, it stops at the last frame that holds anything unless

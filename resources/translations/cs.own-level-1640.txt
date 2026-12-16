@@ -1,0 +1,4 @@
+"Own level" = "Vlastní úroveň"
+"While on, the divisionals have a level of their own, moved by their own - and +; the generals' level leaves it alone" = "Je-li zapnuto, mají manuálové kombinace vlastní úroveň, kterou mění jejich vlastní - a +. Úroveň generálních kombinací ji nemění"
+"The divisionals' level before" = "Předchozí úroveň manuálových kombinací"
+"The divisionals' next level" = "Další úroveň manuálových kombinací"

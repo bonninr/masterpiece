@@ -334,8 +334,10 @@ chooses **Levels from 1** or **Levels from 0**; the
 - A level holds a number of generals, set with **-** and **+** beside the box
   (**10 a level** by default, 1 to 10).
 - **<** and **>** step through the generals (**The general before**, **The next
-  general**); the level buttons move a level (**The level before**, **The next
-  level**); the numbered buttons pick a general of the level.
+  general**); the numbered buttons pick a general of the level.
+- The level buttons (**The level before**, **The next level**) choose a level.
+  The stops stay as they are until a general is pressed, and the display shows a
+  dash for the general. **>** then recalls the first general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
   in pale green and the general in pale orange.
 - A level button chooses the level. The stops stay as they are until you press
@@ -345,7 +347,12 @@ chooses **Levels from 1** or **Levels from 0**; the
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
 - The divisionals are the same at every level of generals.
-- Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
+- **Own level** on the Divisionals row gives the divisionals levels of their
+  own, up to 40. Their **-** and **+** beside it move it, and the generals'
+  level buttons leave it alone. Right-click **-** or **+** to map a console
+  button to it. Each organ load starts at level 1, the set's own bank.
+- Kept for every organ: `stepperlevels`, `levelsize`, `levelsfromzero` and
+  `divisionallevels` in
   `settings.mpglobal`.
 
 ### Combination sets

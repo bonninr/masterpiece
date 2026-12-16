@@ -159,6 +159,8 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperPrev: return "stepper-prev";
     case MidiTargetKind::StepperFirst: return "stepper-first";
     case MidiTargetKind::StepperLast: return "stepper-last";
+    case MidiTargetKind::DivisionalLevelUp: return "divisional-level-up";
+    case MidiTargetKind::DivisionalLevelDown: return "divisional-level-down";
     case MidiTargetKind::StepperForward10: return "stepper-forward-10";
     case MidiTargetKind::StepperBack10: return "stepper-back-10";
     case MidiTargetKind::StepperDigit: return "stepper-digit";
@@ -228,6 +230,8 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-prev") return MidiTargetKind::StepperPrev;
   if (s == "stepper-first") return MidiTargetKind::StepperFirst;
   if (s == "stepper-last") return MidiTargetKind::StepperLast;
+  if (s == "divisional-level-up") return MidiTargetKind::DivisionalLevelUp;
+  if (s == "divisional-level-down") return MidiTargetKind::DivisionalLevelDown;
   if (s == "stepper-forward-10") return MidiTargetKind::StepperForward10;
   if (s == "stepper-back-10") return MidiTargetKind::StepperBack10;
   if (s == "stepper-digit") return MidiTargetKind::StepperDigit;
@@ -693,6 +697,8 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::StepperPrev:
     case MidiTargetKind::StepperFirst:
     case MidiTargetKind::StepperLast:
+    case MidiTargetKind::DivisionalLevelUp:
+    case MidiTargetKind::DivisionalLevelDown:
     case MidiTargetKind::StepperForward10:
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:

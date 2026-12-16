@@ -168,13 +168,22 @@ public:
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
   bool anyDivisionalNamed() const;
-  // The memory level the divisionals work at: always 1, the one bank, whatever
-  // the level of the generals (#1655). The banks above hold what a file has
-  // for them and go back to it unchanged.
-  static constexpr int memoryLevel() { return 1; }
-  // The level of the frame the stepper is on, from 1, when the console shows
-  // levels of generals; 1 when it does not.
+  // The memory level the divisionals work at, from 1: their own level with
+  // Own level on, else 1, the one bank, whatever the level of the generals
+  // (#1655). Every divisional call here reads and writes the bank of this
+  // level.
+  int memoryLevel() const;
+  // The level of the frame the stepper is on, as above, whatever the
+  // divisionals use.
   int generalLevel() const;
+  // Divisionals with a level of their own (#1640): their own up and down
+  // move it, and the generals' level leaves it alone. Off, they work at the
+  // generals' level. The level starts at 1 at every reset.
+  void setOwnDivisionalLevels(bool on) { ownLevels_ = on; }
+  bool ownDivisionalLevels() const { return ownLevels_; }
+  int ownDivisionalLevel() const { return ownLevel_; }
+  // One level up or down, 1 to kMaxLevels; false at either end.
+  bool stepOwnDivisionalLevel(int by);
   // The level size now, in frames, or 0 with levels off. Read at every call,
   // so the setting is never out of step.
   void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
@@ -332,6 +341,8 @@ private:
   std::vector<int> litDivisional_;  // by division index
   std::vector<int> litLevel_;       // by division index: the level it was lit at
   int lastDivisional_ = 0;
+  bool ownLevels_ = false;
+  int ownLevel_ = 1;
   // Levels 2 to kMaxLevels: (divisionIndex * (kMaxLevels - 1) + level - 2) *
   // (kMaxDivisionals + 1) + piston
   std::vector<Registration> levelDivisionals_;
