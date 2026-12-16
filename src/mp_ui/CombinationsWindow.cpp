@@ -1266,6 +1266,20 @@ void CombinationsWindow::minimisationStateChanged(bool isNowMinimised) {
     if (safe != nullptr) safe->showOrHide(false);
   });
 }
+
+// labwc minimises a window and sends no ConfigureNotify, which is where JUCE
+// looks for a change of state: the callback above never came, and the window
+// went on taking the clicks and touches on its old area (#1639, RC1).
+void CombinationsWindow::MinimiseWatch::timerCallback() {
+  if (window == nullptr || !window->open_) {
+    stopTimer();
+    return;
+  }
+  if (window->isOnDesktop() && window->isMinimised()) {
+    stopTimer();
+    window->showOrHide(false);
+  }
+}
 #endif
 
 void CombinationsWindow::showOrHide(bool show) {
@@ -1273,6 +1287,13 @@ void CombinationsWindow::showOrHide(bool show) {
   if (show) refreshToggles();
   showFloating(*this, show, onTopNow());
   remember();
+ #if JUCE_LINUX
+  minimiseWatch_.window = this;
+  if (show)
+    minimiseWatch_.startTimer(250);
+  else
+    minimiseWatch_.stopTimer();
+ #endif
 }
 
 // The three choices are the program's, and the settings file is read at start

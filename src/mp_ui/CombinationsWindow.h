@@ -294,6 +294,16 @@ private:
   // it is visible: shutting the app down hides it, and reading that back as
   // "closed" meant a window left open never came back.
   bool open_ = false;
+ #if JUCE_LINUX
+  // Some compositors (labwc, the Raspberry Pi OS desktop) minimise a window
+  // without moving or resizing it, so JUCE never calls
+  // minimisationStateChanged. While the window is open this looks at its
+  // state four times a second instead.
+  struct MinimiseWatch : juce::Timer {
+    CombinationsWindow* window = nullptr;
+    void timerCallback() override;
+  } minimiseWatch_;
+ #endif
 };
 
 } // namespace mp::ui
