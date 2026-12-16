@@ -518,11 +518,39 @@ void CombinationsPanel::rebuild() {
   for (const auto& d : pc.divisions()) {
     DivisionRow row;
     row.divisionId = d.divisionId;
-    row.name = std::make_unique<juce::Label>();
-    row.name->setText(juce::String(d.name), juce::dontSendNotification);
-    row.name->setColour(juce::Label::textColourId, kText);
-    addAndMakeVisible(*row.name);
+    row.name = std::make_unique<RowNameLabel>();
     const Id div = d.divisionId;
+    // A linked division shows whom it goes with (D#1214).
+    juce::StringArray with;
+    for (const auto& o : pc.divisions())
+      if (o.divisionId != div && proc_.divisionsLinked(div, o.divisionId)) with.add(juce::String::fromUTF8(o.name.c_str()));
+    row.name->setText(with.isEmpty() ? juce::String(d.name) : juce::String(d.name) + " + " + with.joinIntoString(" + "),
+                      juce::dontSendNotification);
+    row.name->setTooltip(with.isEmpty()
+                             ? TRANS("Right-click to link this division's divisionals with another division's")
+                             : TRANS("Its divisionals recall, store and cancel those of %1 with the same number")
+                                   .replace("%1", with.joinIntoString(", ")));
+    row.name->setColour(juce::Label::textColourId, kText);
+    row.name->onRightClick = [this, div, raw = row.name.get()] {
+      juce::PopupMenu menu;
+      menu.addSectionHeader(TRANS("Link divisionals with"));
+      std::vector<Id> others;
+      for (const auto& o : proc_.playerCombinations().divisions()) {
+        if (o.divisionId == div) continue;
+        others.push_back(o.divisionId);
+        menu.addItem(static_cast<int>(others.size()), juce::String::fromUTF8(o.name.c_str()), true,
+                     proc_.divisionsLinked(div, o.divisionId));
+      }
+      juce::Component::SafePointer<CombinationsPanel> safe(this);
+      showMenu(menu, juce::PopupMenu::Options().withTargetComponent(raw), [safe, div, others](int choice) {
+        if (safe == nullptr || choice < 1 || choice > static_cast<int>(others.size())) return;
+        const Id other = others[static_cast<size_t>(choice - 1)];
+        safe->proc_.setDivisionsLinked(div, other, !safe->proc_.divisionsLinked(div, other));
+        safe->rebuild();
+        safe->applyView();
+      });
+    };
+    addAndMakeVisible(*row.name);
     for (int n = 1; n <= pc.divisionalCount(); ++n) {
       auto b = std::make_unique<PistonButton>(juce::String(n));
       b->setLookAndFeel(&pistonLook_);

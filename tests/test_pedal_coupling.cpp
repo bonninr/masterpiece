@@ -87,16 +87,19 @@ juce::File writeOrgan(const juce::File& root) {
       "<ObjectList ObjectType=\"Sample\"><Sample><SampleID>101</SampleID><InstallationPackageID>1</InstallationPackageID>"
       "<SampleFilename>tone.wav</SampleFilename><Pitch_SpecificationMethodCode>1</Pitch_SpecificationMethodCode>"
       "<Pitch_ExactSamplePitch>130.81</Pitch_ExactSamplePitch></Sample></ObjectList>"
-      "<ObjectList ObjectType=\"Rank\"><Rank><RankID>201</RankID><Name>A</Name></Rank><Rank><RankID>202</RankID><Name>B</Name></Rank></ObjectList>"
+      "<ObjectList ObjectType=\"Rank\"><Rank><RankID>201</RankID><Name>A</Name></Rank><Rank><RankID>202</RankID><Name>B</Name></Rank><Rank><RankID>203</RankID><Name>C</Name></Rank></ObjectList>"
       "<ObjectList ObjectType=\"Pipe_SoundEngine01\">"
       "<Pipe_SoundEngine01><PipeID>301</PipeID><RankID>201</RankID><NormalMIDINoteNumber>36</NormalMIDINoteNumber></Pipe_SoundEngine01>"
       "<Pipe_SoundEngine01><PipeID>302</PipeID><RankID>202</RankID><NormalMIDINoteNumber>36</NormalMIDINoteNumber></Pipe_SoundEngine01>"
+      "<Pipe_SoundEngine01><PipeID>303</PipeID><RankID>203</RankID><NormalMIDINoteNumber>36</NormalMIDINoteNumber></Pipe_SoundEngine01>"
       "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">"
       "<Pipe_SoundEngine01_Layer><LayerID>401</LayerID><PipeID>301</PipeID></Pipe_SoundEngine01_Layer>"
       "<Pipe_SoundEngine01_Layer><LayerID>402</LayerID><PipeID>302</PipeID></Pipe_SoundEngine01_Layer>"
+      "<Pipe_SoundEngine01_Layer><LayerID>403</LayerID><PipeID>303</PipeID></Pipe_SoundEngine01_Layer>"
       "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\">"
       "<Pipe_SoundEngine01_AttackSample><UniqueID>501</UniqueID><LayerID>401</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample>"
       "<Pipe_SoundEngine01_AttackSample><UniqueID>502</UniqueID><LayerID>402</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample>"
+      "<Pipe_SoundEngine01_AttackSample><UniqueID>503</UniqueID><LayerID>403</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample>"
       "</ObjectList><ObjectList ObjectType=\"Keyboard\">"
       "<Keyboard><KeyboardID>701</KeyboardID><Name>I</Name><DefaultInputOutputKeyboardAsgnCode>2</DefaultInputOutputKeyboardAsgnCode>"
       "<Hint_PrimaryAssociatedDivisionID>801</Hint_PrimaryAssociatedDivisionID>"
@@ -123,6 +126,8 @@ juce::File writeOrgan(const juce::File& root) {
       "<StopRank><StopID>901</StopID><RankID>201</RankID><MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
       "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
       "<StopRank><StopID>902</StopID><RankID>202</RankID><MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
+      "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
+      "<StopRank><StopID>903</StopID><RankID>203</RankID><MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
       "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
       "</ObjectList><ObjectList ObjectType=\"Switch\">"
       "<Switch><SwitchID>1101</SwitchID><Name>Principal</Name><Latching>Y</Latching></Switch>"
@@ -241,6 +246,32 @@ public:
       MP_CHECK(proc.coupledDivisions().manual == 803, "the choice is kept with the organ");
       proc.setPedalManual(0);
       MP_CHECK(proc.coupledDivisions().manual == 801, "and goes back to the manual worked out");
+
+      // Linked divisions (D#1214): two manuals' divisionals go together, as
+      // a set's reeds in a division of their own go with their manual.
+      proc.setPedalCombinationsCoupled(false);
+      MP_CHECK(!proc.divisionsLinked(801, 803), "no link to begin with");
+      proc.setDivisionsLinked(801, 803, true);
+      MP_CHECK(proc.divisionsLinked(803, 801), "a link holds both ways");
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(903, true);
+      proc.setCaptureMode(true);
+      proc.pressDivisional(801, 3);
+      proc.setCaptureMode(false);
+      MP_CHECK(pc.divisionalSet(801, 3) && pc.divisionalSet(803, 3), "Set stores the linked division's piston too");
+      MP_CHECK(!pc.divisionalSet(802, 3), "and leaves the Pedal, uncoupled, alone");
+      proc.pressDivisionalCancel(803);
+      MP_CHECK(!proc.stopEngaged(901) && !proc.stopEngaged(903), "either one's cancel takes both");
+      proc.pressDivisional(803, 3);
+      MP_CHECK(proc.stopEngaged(901) && proc.stopEngaged(903), "either one's piston recalls both");
+      MP_CHECK(pc.litDivisional(801) == 3 && pc.litDivisional(803) == 3, "and lights both");
+      proc.saveSettings();
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads with its link");
+      MP_CHECK(proc.divisionsLinked(801, 803), "the link is kept with the organ");
+      proc.setDivisionsLinked(803, 801, false);
+      MP_CHECK(!proc.divisionsLinked(801, 803), "and undone from either side");
+      proc.setPedalCombinationsCoupled(true);
+      proc.saveSettings();
 
       // A console button toggles it.
       mp::MidiBinding b;
