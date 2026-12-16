@@ -53,6 +53,13 @@ enum class LoopSelection {
 // A .wav in another program's own compressed format (#1522): format tag
 // 0xFFFF and a chunk named HWc..., which Masterpiece cannot decode.
 bool isOtherCompressedWav(const std::filesystem::path& path);
+// The same for a file read from an archive: its first bytes are enough.
+bool isOtherCompressedWav(const void* data, size_t size);
+
+// Why a sample that is there did not read, for the log (#1487): the system's
+// reason when the file does not open, else what its header holds.
+std::string whyUnreadable(const std::filesystem::path& path);
+std::string whyUnreadable(const void* data, size_t size);
 
 struct SampleLoadReport {
   int loaded = 0;
@@ -68,6 +75,7 @@ struct SampleLoadReport {
   int standIns = 0;   // standard-component noises that were missing, played as generated ones
   std::vector<std::string> missingFiles;
   std::vector<std::string> failedFiles;
+  std::unordered_map<std::string, std::string> failedWhy;  // by name in failedFiles
 };
 
 // A compression level as the organ's settings file and the sample cache

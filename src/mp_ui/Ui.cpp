@@ -2697,8 +2697,11 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       juce::Logger::writeToLog("samples: and " +
                                juce::String(result.samples.missingFileCount - static_cast<int>(result.samples.missingFiles.size())) +
                                " more missing");
-    for (const auto& f : result.samples.failedFiles)
-      juce::Logger::writeToLog("samples: unreadable " + juce::String(f));
+    for (const auto& f : result.samples.failedFiles) {
+      const auto why = result.samples.failedWhy.find(f);
+      juce::Logger::writeToLog("samples: unreadable " + juce::String(f) +
+                               (why != result.samples.failedWhy.end() ? ": " + juce::String(why->second) : juce::String()));
+    }
     if (result.samples.standIns > 0)
       juce::Logger::writeToLog("samples: " + juce::String(result.samples.standIns) +
                                " standard noises played as generated ones");
