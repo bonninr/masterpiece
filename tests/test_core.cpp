@@ -577,6 +577,7 @@ public:
 
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_core/JpegCheck.h"
+#include "../src/mp_ui/VirtualDisplaysWindow.h"
 #include "../src/mp_ui/BmpImage.h"
 #include "../src/mp_ui/UpdateCheck.h"
 #include "../src/mp_ui/Console.h"
@@ -20091,6 +20092,75 @@ public:
   }
 };
 static MidiParameterReceiveTest g_midiParameterReceive;
+
+// Virtual LCD panels (#1649): the window reads the Hauptwerk LCD messages
+// Masterpiece sends, with no console wired.
+class VirtualDisplaysTest final : public mp::test::Test {
+public:
+  VirtualDisplaysTest() : Test("functional.midi.virtual-displays", Category::Functional) {}
+  void run() override {
+    auto lcd = [](int id, int colour, const std::string& text, std::vector<uint8_t> prefix = {0x7D}) {
+      std::vector<uint8_t> m{0xF0};
+      m.insert(m.end(), prefix.begin(), prefix.end());
+      m.insert(m.end(), {0x01, static_cast<uint8_t>(id & 127), static_cast<uint8_t>(id >> 7), static_cast<uint8_t>(colour)});
+      std::string t = text;
+      t.resize(32, ' ');
+      for (char c : t) m.push_back(static_cast<uint8_t>(c));
+      m.push_back(0xF7);
+      return m;
+    };
+    mp::MasterpieceProcessor::DisplayLine line;
+    auto m = lcd(300, 3, "Organ name      L3 G2");
+    MP_CHECK(mp::MasterpieceProcessor::readLcdMessage(m.data(), static_cast<int>(m.size()), line), "an LCD message reads");
+    MP_CHECK(line.id == 300 && line.colour == 3 && line.text.substr(16, 5) == "L3 G2", "its id, colour and text");
+    auto other = lcd(5, 1, "x", {0x00, 0x21, 0x09});
+    MP_CHECK(mp::MasterpieceProcessor::readLcdMessage(other.data(), static_cast<int>(other.size()), line) && line.id == 5,
+             "a longer prefix reads");
+    std::vector<uint8_t> note{0x90, 60, 100};
+    MP_CHECK(!mp::MasterpieceProcessor::readLcdMessage(note.data(), 3, line), "a note is no display message");
+    auto bad = m;
+    bad[bad.size() - 37] = 0x02;
+    MP_CHECK(!mp::MasterpieceProcessor::readLcdMessage(bad.data(), static_cast<int>(bad.size()), line),
+             "another message of the same length is no LCD message");
+    const auto [top, bottom] = mp::ui::VirtualDisplaysPanel::lines("Organ name      L3 G2");
+    MP_CHECK(top.trimEnd() == "Organ name" && bottom.trimEnd() == "L3 G2", "two lines of 16");
+
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer none;
+    auto block = [&] {
+      buf.clear();
+      none.clear();
+      proc.processBlock(buf, none);
+    };
+    proc.sendSysexOut(m);
+    block();
+    MP_CHECK(proc.takeDisplayLines().empty(), "with the window closed nothing is caught");
+    proc.setVirtualDisplays(true);
+    block();
+    proc.takeDisplayLines();
+    proc.sendSysexOut(m);
+    block();
+    const auto caught = proc.takeDisplayLines();
+    MP_CHECK(caught.size() == 1 && caught[0].id == 300 && caught[0].colour == 3,
+             "with no output the window gets the message, got " + std::to_string(caught.size()));
+    MP_CHECK(proc.takeDisplayLines().empty(), "each message once");
+    proc.setVirtualDisplays(false);
+
+    proc.setVirtualPanels({300, 2, 99999});
+    MP_CHECK(proc.saveSettings(), "saved");
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "loads again");
+    const std::vector<int> want{300, 2, 16383};
+    MP_CHECK(proc.virtualPanels() == want, "the panels come back with the organ");
+  }
+};
+static VirtualDisplaysTest g_virtualDisplays;
 
 // Learn on and off in the MIDI window (#927): a tab moved on and then off is
 // heard as two messages, and they become the rows that work the stop. One

@@ -4374,6 +4374,11 @@ bool MasterpieceProcessor::saveSettings() const {
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
     if (pipeFlow() != 1.0f) text << "pipeflow " << juce::String(pipeFlow(), 2) << "\n";
+    if (!virtualPanels_.empty()) {
+      text << "virtualpanels";
+      for (int id : virtualPanels_) text << " " << id;
+      text << "\n";
+    }
     if (windRealism() != 1) text << "windrealism " << windRealism() << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
@@ -4432,6 +4437,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   pipeFlow_.store(1.0f, std::memory_order_relaxed);
+  virtualPanels_.clear();
   applyWindRealism(1);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
@@ -4588,6 +4594,13 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "pipedrift") {
       pipeDriftCents_.store(juce::jlimit(0.0f, kMaxUnevennessCents, val.getFloatValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "virtualpanels") {
+      virtualPanels_.clear();
+      for (const auto& part : juce::StringArray::fromTokens(val, " ", ""))
+        if (part.containsOnly("0123456789") && part.isNotEmpty())
+          virtualPanels_.push_back(juce::jlimit(0, 16383, part.getIntValue()));
       continue;
     }
     if (key == "pipeflow") {
@@ -5664,6 +5677,7 @@ void MasterpieceProcessor::sendPortBuffers() {
   for (size_t i = 0; i < portOut_.size(); ++i) {
     auto& out = portOut_[i];
     if (out.isEmpty()) continue;
+    if (virtualDisplays()) catchDisplays(out);
     if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
     if (portProbe) portProbe(outPortLabels_[i], out);
     out.clear();
@@ -9649,7 +9663,7 @@ void MasterpieceProcessor::clearLcdPanels() {
 }
 
 int MasterpieceProcessor::pumpLcdPanels() {
-  if (lcd_.empty() || midiOut_ == nullptr) return 0;
+  if (lcd_.empty() || (midiOut_ == nullptr && !virtualDisplays())) return 0;
   auto msgs = lcd_.update(lcdState());
   if (msgs.empty()) return 0;
   for (const auto& m : msgs) logSysexOut(m);
@@ -9669,7 +9683,7 @@ void MasterpieceProcessor::logSysexOut(const std::vector<uint8_t>& bytes) const 
 }
 
 void MasterpieceProcessor::sendSysexOut(std::vector<uint8_t> bytes) {
-  if (midiOut_ == nullptr) return;
+  if (midiOut_ == nullptr && !virtualDisplays()) return;
   logSysexOut(bytes);
   std::lock_guard<std::mutex> lk(lcdQueueLock_);
   lcdQueue_.push_back(std::move(bytes));
@@ -9735,6 +9749,61 @@ void MasterpieceProcessor::setLiveLevelFromMidi(MidiTargetKind kind, Id targetId
       break;
     default: break;
   }
+}
+
+void MasterpieceProcessor::setVirtualDisplays(bool on) {
+  if (virtualDisplays_.exchange(on, std::memory_order_acq_rel) == on || !on) return;
+  // Every line again: the sends with the next block, the panels now.
+  lampsAfterLoad_.store(true, std::memory_order_release);
+  refreshLcdPanels();
+}
+
+void MasterpieceProcessor::setVirtualPanels(std::vector<int> ids) {
+  for (int& id : ids) id = juce::jlimit(0, 16383, id);
+  if (ids == virtualPanels_) return;
+  virtualPanels_ = std::move(ids);
+  markSettingsDirty();
+}
+
+bool MasterpieceProcessor::readLcdMessage(const uint8_t* data, int size, DisplayLine& out) {
+  // F0 <prefix> 01 <id LSB> <id MSB> <colour> <32 characters> F7, read from
+  // the end: the prefix is the player's, one byte or more.
+  if (data == nullptr || size < 39 || data[0] != 0xF0 || data[size - 1] != 0xF7) return false;
+  const int text = size - 33;
+  if (data[text - 4] != 0x01) return false;
+  for (int k = 1; k < size - 1; ++k)
+    if (data[k] > 0x7F) return false;
+  out.id = data[text - 3] | (data[text - 2] << 7);
+  out.colour = data[text - 1];
+  out.text.assign(reinterpret_cast<const char*>(data + text), 32);
+  return true;
+}
+
+void MasterpieceProcessor::catchDisplays(const juce::MidiBuffer& out) {
+  for (const auto meta : out) {
+    DisplayLine line;
+    if (!readLcdMessage(meta.data, meta.numBytes, line)) continue;
+    const auto w = displayFifo_.write(1);
+    if (w.blockSize1 + w.blockSize2 == 0) return;  // the window is behind: it takes the rest later
+    auto& raw = displayRing_[static_cast<size_t>(w.blockSize1 > 0 ? w.startIndex1 : w.startIndex2)];
+    raw.id = static_cast<uint16_t>(line.id);
+    raw.colour = static_cast<uint8_t>(line.colour);
+    std::memcpy(raw.text, line.text.data(), 32);
+  }
+}
+
+std::vector<MasterpieceProcessor::DisplayLine> MasterpieceProcessor::takeDisplayLines() {
+  std::vector<DisplayLine> lines;
+  const auto r = displayFifo_.read(displayFifo_.getNumReady());
+  auto take = [&](int start, int count) {
+    for (int k = 0; k < count; ++k) {
+      const auto& raw = displayRing_[static_cast<size_t>(start + k)];
+      lines.push_back({raw.id, raw.colour, std::string(raw.text, 32)});
+    }
+  };
+  take(r.startIndex1, r.blockSize1);
+  take(r.startIndex2, r.blockSize2);
+  return lines;
 }
 
 int MasterpieceProcessor::refreshLcdPanels() {
@@ -11824,7 +11893,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // there is one sender to the port. try_lock rather than lock: a panel line
   // arriving a block late is invisible, and waiting on a message-thread lock
   // here would not be.
-  if (midiOut_ != nullptr) {
+  if (midiOut_ != nullptr || virtualDisplays()) {
     std::unique_lock<std::mutex> lk(lcdQueueLock_, std::try_to_lock);
     if (lk.owns_lock() && !lcdQueue_.empty()) {
       for (const auto& m : lcdQueue_)
@@ -11834,6 +11903,8 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
   }
 
+  // The virtual panels read the same stream the console gets.
+  if (virtualDisplays() && !outgoing_.isEmpty()) catchDisplays(outgoing_);
   // Send anything the console should reflect (lit drawstops, moved shoes).
   if (midiOut_ != nullptr && !outgoing_.isEmpty())
     sendOut(outgoing_);
@@ -14841,7 +14912,7 @@ void MasterpieceProcessor::holdEchoOf(const MidiSource& source) {
 
 void MasterpieceProcessor::emitSends(bool sysExOnly) {
   const auto& sends = midiMap_.sends();
-  if ((midiOut_ == nullptr && !outgoingProbe) || sends.empty()) return;
+  if ((midiOut_ == nullptr && !outgoingProbe && !virtualDisplays()) || sends.empty()) return;
   // Sized to the list; a list that changed shape starts over, which sends
   // every lamp's current state -- what a console needs when it is set up.
   if (sentValues_.size() != sends.size()) sentValues_.assign(sends.size(), -1);

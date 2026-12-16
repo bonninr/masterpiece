@@ -2766,6 +2766,27 @@ public:
   // display keeps showing what it was sent after the program has gone.
   void clearLcdPanels();
 
+  // Virtual LCD panels (#1649), for testing a console's displays without the
+  // hardware. While the window shows, the display messages go out as if a
+  // console were wired, and each Hauptwerk LCD message Masterpiece sends to
+  // its MIDI output lands here too: the audio thread writes, the window takes.
+  struct DisplayLine {
+    int id = 0;
+    int colour = 1;    // 0 off, 1 white, 2 red, 3 green, 4 yellow, 5 blue, 6 magenta, 7 cyan
+    std::string text;  // 32 characters, two lines of 16
+  };
+  // On: every display line goes out again, for the panels to start full.
+  void setVirtualDisplays(bool on);
+  bool virtualDisplays() const { return virtualDisplays_.load(std::memory_order_relaxed); }
+  // The LCD messages sent since the last call, oldest first. Message thread.
+  std::vector<DisplayLine> takeDisplayLines();
+  // The panels' display numbers, kept with the organ.
+  const std::vector<int>& virtualPanels() const { return virtualPanels_; }
+  void setVirtualPanels(std::vector<int> ids);
+  // One Hauptwerk LCD message read back: any prefix, then 01, the id's low
+  // and high 7 bits, the colour and 32 characters.
+  static bool readLcdMessage(const uint8_t* data, int size, DisplayLine& out);
+
   // --- memory / streaming ----------------------------------------------
   // How much of each sample is preloaded. The head is a MINIMUM: it is always
   // extended to cover the sustain loop, because a sample whose loop is missing
@@ -3934,6 +3955,19 @@ private:
   // 10 ms late is invisible, and blocking for it would not be.
   std::mutex lcdQueueLock_;
   std::vector<SysexMessage> lcdQueue_;
+  // The virtual panels' messages, from the audio thread to the window: one
+  // writer at a time, as the output has one sender.
+  struct RawDisplayLine {
+    uint16_t id = 0;
+    uint8_t colour = 1;
+    char text[32] = {};
+  };
+  static constexpr int kDisplayRing = 256;
+  std::atomic<bool> virtualDisplays_{false};
+  juce::AbstractFifo displayFifo_{kDisplayRing};
+  std::array<RawDisplayLine, kDisplayRing> displayRing_{};
+  std::vector<int> virtualPanels_;
+  void catchDisplays(const juce::MidiBuffer& out);
   // Written only by the audio thread, read only by the meter. `held_` is the
   // audio thread's own running value and needs no synchronisation; the atomic
   // is the copy the UI is allowed to see.

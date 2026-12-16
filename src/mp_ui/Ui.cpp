@@ -2376,6 +2376,15 @@ void MasterpieceEditor::toggleRecorder() {
                juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleVirtualDisplays() {
+  if (virtualDisplaysWindow_ == nullptr) {
+    virtualDisplaysWindow_ = std::make_unique<VirtualDisplaysWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) virtualDisplaysWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+  }
+  showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleStatistics() {
   if (statisticsWindow_ == nullptr) {
     statisticsWindow_ = std::make_unique<StatisticsWindow>(proc_);
@@ -3783,6 +3792,8 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
+  menu.addItem(26, TRANS("Virtual displays"), true,
+               virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -3795,6 +3806,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 24) safe->toggleStatistics();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
+                       if (c == 26) safe->toggleVirtualDisplays();
                      }};
 }
 
