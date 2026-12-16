@@ -4,6 +4,7 @@
 // same stop recorded from the other positions.
 
 #include "OrganModel.h"
+#include "Perspectives.h"
 
 #include <algorithm>
 #include <set>
@@ -35,14 +36,22 @@ struct RankMatrix {
 
 // A position's column name. A set with a slider for each division's position
 // names the groups "close", "close (1201)", "close (1202)" (Alessandria): one
-// column for them all.
+// column for them all. Named by their sliders, the groups carry the division
+// too, "pedale close" and "grande organo close": the position word alone,
+// or the grid had a column for each division's position, too narrow to read
+// (JPIL04, D#1420).
 inline std::string matrixPosition(const std::string& perspective) {
-  const auto open = perspective.rfind(" (");
-  if (open == std::string::npos || open == 0 || perspective.back() != ')') return perspective;
-  const auto digits = perspective.substr(open + 2, perspective.size() - open - 3);
-  if (digits.empty() || !std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
-    return perspective;
-  return perspective.substr(0, open);
+  std::string name = perspective;
+  const auto open = name.rfind(" (");
+  if (open != std::string::npos && open != 0 && name.back() == ')') {
+    const auto digits = name.substr(open + 2, name.size() - open - 3);
+    if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+      name = name.substr(0, open);
+  }
+  // A bracket left is the group's own ("level (a)"): kept whole.
+  if (!name.empty() && name.back() != ')')
+    if (const std::string position = perspectiveOf(name); !position.empty()) return position;
+  return name;
 }
 
 inline RankMatrix rankMatrix(std::vector<RankMatrixRow> rows) {
