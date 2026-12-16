@@ -34,6 +34,7 @@ add_library(mp_audio STATIC
   Convolver.h Convolver.cpp
   RoomCorrection.h RoomCorrection.cpp
   EqCorrections.h EqCorrectionsBundle.cpp
+  SpeakerCorrections.h SpeakerCorrections.cpp
   Translations.h Translations.cpp
   SettingsArchive.h SettingsArchive.cpp
   PerformanceCheck.h PerformanceCheck.cpp

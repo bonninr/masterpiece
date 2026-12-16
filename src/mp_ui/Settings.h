@@ -1017,6 +1017,8 @@ private:
   LanguagePanel& language_;
 };
 
+// One output's EQ panel, as its button opens it, for the manual's pictures.
+std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
 // The Rank routing panel of the Outputs tab, for pictures.
 std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
 
