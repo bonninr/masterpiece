@@ -889,5 +889,26 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev
   })
   .catch(() => {});
 </script>
+<!-- After a download from the release tiles: an offer to support the
+     project. The download goes on whatever the visitor chooses. -->
+<dialog class="support" id="support">
+  <p class="support-title">Download started</p>
+  <p>Do you want to support the OpenPipes project?</p>
+  <div class="support-buttons">
+    <a class="btn primary" href="https://ko-fi.com/openpipesorg" target="_blank" rel="noopener">Support on Ko-fi</a>
+    <button class="btn" type="button" id="support-close">Close</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const d = document.getElementById('support');
+  if (!d || !d.showModal) return;
+  document.querySelectorAll('.platforms a[data-asset]').forEach(a =>
+    a.addEventListener('click', () => setTimeout(() => d.showModal(), 300)));
+  document.getElementById('support-close').addEventListener('click', () => d.close());
+  d.querySelector('a').addEventListener('click', () => d.close());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
+})();
+</script>
 </body>
 </html>
