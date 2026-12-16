@@ -42,6 +42,11 @@ struct Layer {
   int harmonicNum = 8;
   double harmonicDb = 0.0;
   double shelfDb = 0.0;  // the voicing EQ (#815), above 2 kHz
+  // A harmonics knob (#1626): its starting value, the value at the strike,
+  // and the value it moves to after the first block; -1 for no knob.
+  int knobCentre = -1;
+  int knobFrom = 0;
+  int knobLater = 0;
 };
 
 // One voice of the tone through a layer, rendered in blocks of `block` frames.
@@ -71,9 +76,17 @@ std::vector<float> play(double f0, const Layer& l, int block) {
   start.velocity = 127;
   start.ratio = 1.0;
   start.gain = 1.0f;
+  int knob[1] = {l.knobFrom};
+  if (l.knobCentre >= 0) {
+    start.harmonicIndex = 0;
+    start.harmonicFrom = l.knobFrom;
+    start.harmonicCentre = l.knobCentre;
+    eng.setHarmonicControls(knob, 1);
+  }
   std::vector<float> y(24000, 0.0f);
   if (eng.startVoice(start, 7) < 0) return {};
   for (size_t from = 0; from < y.size();) {
+    if (from > 0) knob[0] = l.knobLater;
     const int n = static_cast<int>(std::min<size_t>(static_cast<size_t>(block), y.size() - from));
     float* out[1] = {y.data() + from};
     eng.render(out, 1, n);
@@ -207,5 +220,89 @@ public:
   }
 };
 static HarmonicLevelTest g_harmonicLevel;
+
+// The knob that moves that level, and the wind curve (#1626).
+class HarmonicKnobTest final : public mp::test::Test {
+public:
+  HarmonicKnobTest() : Test("functional.sampler.harmonic-knob", Category::Functional) {}
+  void run() override {
+    // The loader: the compact knob, and the long-form wind curve and depths.
+    mp::OdfLoader l;
+    mp::OdfLoader::Options o;
+    mp::OrganModel m;
+    mp::OdfDiagnostics d;
+    MP_CHECK(l.loadFromXmlString(
+                 "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+                 "<ObjectList ObjectType=\"_General\"><o><a>1</a></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Rank\"><o><a>201</a><b>R</b></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Pipe_SoundEngine01\">"
+                 "<o><a>301</a><b>201</b><d>69</d></o><o><a>302</a><b>201</b><d>70</d></o>"
+                 "<o><a>303</a><b>201</b><d>71</d></o></ObjectList>"
+                 "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\">"
+                 "<o><a>401</a><b>301</b><h1>1514</h1></o>"
+                 "<Pipe_SoundEngine01_Layer><LayerID>402</LayerID><PipeID>302</PipeID>"
+                 "<HarmonicShaping_IncrementingContinuousControlID>1515</HarmonicShaping_IncrementingContinuousControlID>"
+                 "<HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate>9e+1</HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate>"
+                 "<HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls>2</HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls>"
+                 "<HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic>1.5</HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic>"
+                 "<HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic>-1</HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic>"
+                 "</Pipe_SoundEngine01_Layer>"
+                 "<o><a>403</a><b>303</b></o>"
+                 "</ObjectList></Hauptwerk>",
+                 "a.Organ_Hauptwerk_xml", o, m, d),
+             "the definition loads");
+    const auto& pipes = m.ranks.at(201).pipes;
+    if (pipes.size() != 3 || pipes[0].layers.empty() || pipes[1].layers.empty() || pipes[2].layers.empty()) {
+      MP_CHECK(false, "three pipes of one layer each");
+      return;
+    }
+    const auto& a = pipes[0].layers[0];
+    const auto& b = pipes[1].layers[0];
+    const auto& c = pipes[2].layers[0];
+    MP_CHECK(a.harmonicControlId == 1514, "a compact row names its knob");
+    MP_CHECK(b.harmonicControlId == 1515, "a long-form row names its knob");
+    MP_CHECK(c.harmonicControlId == 0, "a row that names none has none");
+    MP_CHECK(b.harmonicFlowPct == 90.0 && b.harmonicFlowAttnDb == 2.0 && b.harmonicTremDepthDb == 1.5 &&
+                 b.harmonicWindDepthDb == -1.0,
+             "the wind curve and the depths read");
+    MP_CHECK(std::fabs(c.harmonicFlowScale() - 1.0) < 1e-9, "the template curve is the wind brightness as it stands");
+    MP_CHECK(std::fabs(b.harmonicFlowScale() - 0.32) < 1e-9,
+             "2 dB at 90% is a third of the template's slope: " + fmt(b.harmonicFlowScale()));
+
+    const double f0 = 220.0;
+    Layer plain;
+    plain.recordedHz = f0;
+    const std::vector<float> p = play(f0, plain, 256);
+    // At its starting value the knob changes nothing, sample for sample.
+    Layer centre = plain;
+    centre.knobCentre = 63;
+    centre.knobFrom = centre.knobLater = 63;
+    MP_CHECK(!p.empty() && play(f0, centre, 256) == p, "the knob at its starting value renders bit for bit the same");
+    // 32 steps up is +6 dB, the same shelf as a fixed +6 dB.
+    Layer fixed = plain;
+    fixed.harmonicDb = 6.0;
+    const std::vector<float> q = play(f0, fixed, 256);
+    Layer up = centre;
+    up.knobFrom = up.knobLater = 95;
+    MP_CHECK(play(f0, up, 256) == q, "32 steps up is the fixed +6 dB shelf");
+    // Added to the layer's own level: +6 dB fixed and 32 steps down cancel.
+    Layer both = fixed;
+    both.knobCentre = 63;
+    both.knobFrom = both.knobLater = 31;
+    MP_CHECK(play(f0, both, 256) == p, "the knob adds to the layer's own level");
+    // Moved while the pipe sounds: the steady tone takes the new level.
+    Layer moved = centre;
+    moved.knobLater = 95;
+    const std::vector<float> mv = play(f0, moved, 256);
+    for (int h : kHarmonics) {
+      const double hz = f0 * h;
+      const double want = levelDb(q, hz) - levelDb(p, hz);
+      const double got = levelDb(mv, hz) - levelDb(p, hz);
+      MP_CHECK(std::fabs(got - want) < 0.05,
+               "harmonic " + std::to_string(h) + " after the knob moves: " + fmt(got) + " dB, expected " + fmt(want));
+    }
+  }
+};
+static HarmonicKnobTest g_harmonicKnob;
 
 }  // namespace

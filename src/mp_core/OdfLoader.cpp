@@ -902,6 +902,15 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     // The level of the third and upper harmonics (#809).
     layer.harmonicLevelDb =
         fieldDouble(row, "HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels", "c1", 0.0);
+    // Its knob, its wind curve and its modulation depths (#1626).
+    layer.harmonicControlId = fieldInt(row, "HarmonicShaping_IncrementingContinuousControlID", "h1", 0);
+    layer.harmonicFlowPct = fieldDouble(row, "HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate", nullptr, 96.8);
+    layer.harmonicFlowAttnDb =
+        fieldDouble(row, "HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls", nullptr, 2.0);
+    layer.harmonicTremDepthDb =
+        fieldDouble(row, "HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
+    layer.harmonicWindDepthDb =
+        fieldDouble(row, "HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
     // Masterpiece's own, written by the GrandOrgue import.
     layer.percussive = fieldBool(row, "MasterpiecePercussive", nullptr, false);
     layer.independentRelease =
