@@ -1013,6 +1013,16 @@ public:
     mp::OrganModel bare;
     MP_CHECK(mp::findLibraryHolding({mine.string()}, bare).empty(),
              "a definition naming no package matches nothing");
+
+    // A GrandOrgue file written over the unpacked set names the package in
+    // its sample paths only, kept apart from the set (krasnit, D#1214).
+    mp::OrganModel go;
+    mp::SampleRef gs;
+    gs.sampleId = 1;
+    gs.fileName = "OrganInstallationPackages\\002213\\Pipe\\036-C.wav";
+    go.samples[1] = gs;
+    const std::string c = mp::findLibraryHolding({other.string(), mine.string()}, go);
+    MP_CHECK(!c.empty() && fs::equivalent(c, mine, ec), "a GrandOrgue file's package path finds its library");
   }
 };
 
