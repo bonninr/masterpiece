@@ -893,7 +893,8 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev
      project. The download goes on whatever the visitor chooses. -->
 <dialog class="support" id="support">
   <p class="support-title">Download started</p>
-  <p>Do you want to support the OpenPipes project?</p>
+  <p>Masterpiece is free and open source. Donations help pay for server costs, build farm hardware, and future software and hardware development of the OpenPipes.org project.</p>
+  <p class="support-ask">Do you want to support the OpenPipes project?</p>
   <div class="support-buttons">
     <a class="btn primary" href="https://ko-fi.com/openpipesorg" target="_blank" rel="noopener">Support on Ko-fi</a>
     <button class="btn" type="button" id="support-close">Close</button>
@@ -904,7 +905,15 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev
   const d = document.getElementById('support');
   if (!d || !d.showModal) return;
   document.querySelectorAll('.platforms a[data-asset]').forEach(a =>
-    a.addEventListener('click', () => setTimeout(() => d.showModal(), 300)));
+    a.addEventListener('click', () => {
+      // Once per visitor in 90 days: a second file or the next version asks nothing.
+      const key = 'mp-support-shown', now = Date.now();
+      try {
+        if (now - Number(localStorage.getItem(key) || 0) < 90 * 864e5) return;
+        localStorage.setItem(key, String(now));
+      } catch (e) { /* no storage: ask each time */ }
+      setTimeout(() => d.showModal(), 300);
+    }));
   document.getElementById('support-close').addEventListener('click', () => d.close());
   d.querySelector('a').addEventListener('click', () => d.close());
   d.addEventListener('click', e => { if (e.target === d) d.close(); });

@@ -461,3 +461,5 @@ dialog.support::backdrop { background: rgba(0, 0, 0, .6); }
 .support p { margin: 0; color: var(--muted); }
 .support-buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 24px; }
 .support-buttons .btn { cursor: pointer; font-family: inherit; }
+
+.support p.support-ask { margin-top: 14px; color: var(--ink); }
