@@ -34,6 +34,7 @@ The window is titled **Settings**, opens at 960 x 560 pixels and can be resized.
 |---|---|---|---|---|---|
 | **Display mode** | How much the Settings and Organ settings windows show. | **Simple** | **Simple**, **Advanced** | At once | Both |
 | **Reopen the last organ when Masterpiece starts** | Loads, at start, the organ that last loaded completely, after an unexpected close too. | Off | On, off | At the next start | Both |
+| **Start Masterpiece in full screen** | Opens the window in full screen, so a console that starts with the computer comes up ready to play. F11 or Escape leaves full screen. Windows, macOS and Linux. | Off | On, off | At the next start | Both |
 | **Click at each 10% while loading** | Plays a short tap at each 10% of a load, so a large set can be followed by ear. | Off | On, off | At the next load | Advanced |
 | **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
 | **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
@@ -346,6 +347,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | Key | Value | Written by |
 |---|---|---|
 | `reopenlastorgan` | `1` or `0`. Always written. | **Reopen the last organ when Masterpiece starts** on the General tab |
+| `startfullscreen` | `1` while the setting is on; absent while it is off. | **Start Masterpiece in full screen** on the General tab |
 | `updatecheck` | `0` when the update check is off; absent while it is on. | **Check for updates daily** on the Diagnostics tab |
 | `updatecheckedat` | Seconds since 1970 of the last update check. | The update check |
 | `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** tab |

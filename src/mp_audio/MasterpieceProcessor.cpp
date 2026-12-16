@@ -4812,6 +4812,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // A new key: the old one was written on every save, whether or not anyone
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
+  if (startFullScreen_) text << "startfullscreen 1\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
   if (sharedPistonCounts())
     text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << "\n";
@@ -5134,6 +5135,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // reopen off and turns it on only by choosing to.
     } else if (key == "reopenlastorgan") {
       reopenLastOrgan_ = val.getIntValue() != 0;
+    } else if (key == "startfullscreen") {
+      startFullScreen_ = val.getIntValue() != 0;
     } else if (key == "newkeyboardsignorevelocity") {
       mp::setNewKeyboardsIgnoreVelocity(val.getIntValue() != 0);
     } else if (key == "sharedpistoncounts") {
@@ -6035,6 +6038,12 @@ void MasterpieceProcessor::markUpdateChecked() {
 void MasterpieceProcessor::setNewKeyboardsIgnoreVelocity(bool on) {
   if (mp::newKeyboardsIgnoreVelocity() == on) return;
   mp::setNewKeyboardsIgnoreVelocity(on);
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setStartFullScreen(bool on) {
+  if (startFullScreen_ == on) return;
+  startFullScreen_ = on;
   writeGlobalFile();
 }
 

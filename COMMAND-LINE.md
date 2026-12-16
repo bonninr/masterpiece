@@ -53,6 +53,12 @@ mode the crash-recovery prompt and the first-run wizard are skipped.
 Show this console page once the organ is loaded, counting from 1. It is useful
 for sets that put their jambs or their pistons on pages of their own.
 
+### `--fullscreen`
+
+Start this session in full screen. The **Start Masterpiece in full screen**
+setting on **Settings > General...** keeps its value. F11 or Escape leaves full
+screen.
+
 ### `--organ-root <folder>`
 
 The folder that holds the organ's `OrganInstallationPackages`, for an

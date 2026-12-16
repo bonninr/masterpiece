@@ -56,6 +56,10 @@ In this mode the first-run wizard is skipped, the first-load **Organ settings** 
 
 Shows console page `n` once the organ has loaded, counting from 1. A value outside the organ's pages is ignored. Use it for sets that put jambs or pistons on pages of their own.
 
+### `--fullscreen`
+
+Starts this session in full screen. The **Start Masterpiece in full screen** setting on **Settings > General...** keeps its value. F11 or Escape leaves full screen. Windows, macOS and Linux.
+
 ### `--organ-root <folder>`
 
 The folder that holds the organ's `OrganInstallationPackages`. Use it when the definition's own path does not lead to the samples: a definition copied elsewhere, or samples moved to another drive. The same setting exists as **Organ folder** in **Organ settings > Loading**.

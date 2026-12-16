@@ -1222,3 +1222,5 @@ countries: de at ch li lu
 "limit %1, %2 held in time" = "Grenze %1, %2 rechtzeitig"
 "This organ's samples are in another program's format" = "Die Samples dieser Orgel liegen im Format eines anderen Programms vor"
 "%1 of its samples are stored in the compressed format of the program the set was made for, which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as uncompressed WAV files play in Masterpiece." = "%1 ihrer Samples sind im komprimierten Format des Programms gespeichert, für das das Set erstellt wurde, und Masterpiece kann sie nicht lesen. Die Pfeifen, zu denen sie gehören, schweigen. Als unkomprimierte WAV-Dateien installierte Samples spielen in Masterpiece."
+"Start Masterpiece in full screen" = "Masterpiece im Vollbild starten"
+"Off by default. On, the window opens in full screen: a console that starts by itself comes up ready to play. F11 or Escape leaves full screen." = "Standardmäßig aus. Eingeschaltet öffnet sich das Fenster im Vollbild: ein Spieltisch, der von selbst startet, ist sofort spielbereit. F11 oder Escape beendet das Vollbild."
