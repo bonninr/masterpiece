@@ -1,0 +1,65 @@
+name: flatpak dev
+
+# The Flatpak of dev, at its own pace. It builds profile-guided inside its own
+# container and takes 75 to 95 minutes, longer than the rest of a dev build,
+# and it is a convenience package for Linux: the dev release (dev-latest.yml)
+# publishes without waiting for it. When this build is done, its bundle joins
+# the prerelease 0.11.0-dev under the same name as before, and the release
+# notes say which build it is.
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+# A newer push to dev makes an older Flatpak build pointless.
+concurrency:
+  group: flatpak-dev
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  flatpak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
+      options: --privileged
+    env:
+      TAG: 0.11.0-dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Profile-guided
+        run: touch .pgo
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/io.github.bonninr.Masterpiece.yml
+          bundle: masterpiece-linux-x86_64.flatpak
+          cache-key: flatpak-builder-sdk2-${{ hashFiles('packaging/flatpak/*.yml') }}
+          upload-artifact: false
+
+      - name: Check the bundle
+        run: |
+          test -s masterpiece-linux-x86_64.flatpak
+          ls -l masterpiece-linux-x86_64.flatpak
+
+      - name: Add to the dev release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          command -v gh >/dev/null || {
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz | tar xz -C /tmp
+            export PATH=/tmp/gh_2.63.2_linux_amd64/bin:$PATH
+          }
+          short=${GITHUB_SHA:0:7}
+          name="masterpiece-$TAG-linux-x86_64.flatpak"
+          cp masterpiece-linux-x86_64.flatpak "$name"
+          gh release upload "$TAG" "$name" --clobber
+          # One line in the notes, replaced at each build.
+          notes=$(gh release view "$TAG" --json body --jq .body | grep -v '^Flatpak: ')
+          printf '%s\n\nFlatpak: build %s, %s UTC.\n' "$notes" "$short" "$(date -u +'%Y-%m-%d %H:%M')" > notes.md
+          gh release edit "$TAG" --notes-file notes.md

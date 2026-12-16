@@ -22,4 +22,8 @@ juce::Image loadBmpImage(const juce::File& file);
 // Any image the console asks for: JUCE's own formats first, then BMP.
 juce::Image loadConsoleImage(const juce::File& file);
 
+// JUCE's decoders behind a check of JPEG headers: a damaged JPEG gives an
+// invalid image (see mp_core/JpegCheck.h).
+juce::Image decodeImage(const void* data, size_t size);
+
 } // namespace mp

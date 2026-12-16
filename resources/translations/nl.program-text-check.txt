@@ -1,0 +1,1 @@
+"A program from 1 to 128, or a program and bank: \"21 bank 1024\", the bank from 0 to 16383" = "Een programma van 1 tot 128, of programma en bank: \"21 bank 1024\", de bank van 0 tot 16383"

@@ -248,6 +248,22 @@ public:
                    std::to_string(r.samples.wanted) + ")");
       proc.releaseResources();
     }
+    // Less memory free than the whole cache holds, enough for each sample:
+    // the cache is passed over and the organ read from its files, whole
+    // (#1529). Before, the cache asked for all of its size at once and the
+    // load stopped with no sample read.
+    {
+      mp::MasterpieceProcessor proc;
+      proc.overrideCacheMode(mp::SampleLibrary::CacheMode::PerOrgan);
+      proc.prepareToPlay(48000.0, 256);
+      proc.memoryProbe = [] { return int64_t{300} * 1024; };
+      const auto r = proc.loadOrgan(odf, 0, false);
+      MP_CHECK(proc.sampleLibrary().cacheBytesRead() == 0, "a cache larger than the memory free is passed over");
+      MP_CHECK(r.ok && !r.incomplete && !r.memoryLow && r.samples.loaded == kPipes,
+               "and the samples, read from their files, all load (" + std::to_string(r.samples.loaded) + " of " +
+                   std::to_string(r.samples.wanted) + ")");
+      proc.releaseResources();
+    }
     root.deleteRecursively();
   }
 };
@@ -263,7 +279,9 @@ public:
 #if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
     MP_CHECK(free > 0, "the system says how much memory is free (" + std::to_string(free) + ")");
 #endif
-    MP_CHECK(mp::memoryReserveBytes() >= int64_t{256} * 1024 * 1024, "at least 256 MB is kept free");
+    const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+    MP_CHECK(mp::processMemoryCeilingBytes() > 0 || mp::memoryReserveBytes() == mp::desktopReserveBytes(total),
+             "the desktop reserve is kept free");
   }
 };
 
@@ -407,7 +425,7 @@ public:
       const auto* buf = lib.provider()(1);
       if (buf != nullptr) storedBytes = static_cast<int64_t>(buf->residentBytes());
     }
-    const auto files = cacheDir.findChildFiles(juce::File::findFiles, false);
+    const auto files = cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache");
     MP_CHECK(files.size() == 1, "the cache was written");
     if (files.size() != 1) return;
     juce::MemoryBlock cache;

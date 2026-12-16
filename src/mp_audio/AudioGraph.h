@@ -92,6 +92,7 @@ struct BusGroup {
   int groupId = 0;
   std::vector<BusId> members; // primary bus ids, in user order
   AllocationAlgorithm algorithm = AllocationAlgorithm::StaticOctaveCycled;
+  std::string name;  // the player's own, or empty
 };
 
 struct PerspectiveRoute {

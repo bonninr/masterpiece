@@ -1,0 +1,1 @@
+"%1: no channel set, set it in Settings > MIDI" = "%1: geen kanaal ingesteld, stel het in bij Instellingen > MIDI"

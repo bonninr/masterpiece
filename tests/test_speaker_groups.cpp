@@ -10,6 +10,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/Settings.h"
 
 #include <algorithm>
 #include <atomic>
@@ -276,6 +277,43 @@ public:
 };
 static SameSpeakerTest g_sameSpeaker;
 
+// A speaker group with no outputs ticked silences the ranks sent to it, with
+// one pair or several (#1550); an output ticked in it brings them back.
+class SilentGroupTest final : public mp::test::Test {
+public:
+  SilentGroupTest() : Test("functional.output.speaker-groups.silent-group", Category::Functional) {}
+  void run() override {
+    const Organ organ("mp-speaker-groups-silent");
+    mp::MasterpieceProcessor probe;
+    Keep global(probe.globalSettingsFile());
+    Keep organSettings(probe.settingsFileFor(organ.odf));
+    global.file.getParentDirectory().createDirectory();
+    mp::BusGroup silent;
+    silent.groupId = 9;
+    silent.name = "SILENT";
+    for (int pairs : {1, 2}) {
+      const auto out = render(organ.odf, 2 * pairs, {36}, [&](mp::MasterpieceProcessor& p) {
+        p.setPairCount(pairs);
+        p.setSpeakerGroups({silent});
+        p.setRankRoutes({{kRank, 9}});
+      });
+      MP_CHECK(soundingPairs(out).empty(),
+               "a rank sent to a group with no outputs is silent, " + std::to_string(pairs) + " pair(s): " +
+                   list(soundingPairs(out)));
+    }
+    mp::BusGroup heard = silent;
+    heard.members = {mp::BusId{2}};
+    const auto out = render(organ.odf, 4, {36}, [&](mp::MasterpieceProcessor& p) {
+      p.setPairCount(2);
+      p.setSpeakerGroups({heard});
+      p.setRankRoutes({{kRank, 9}});
+    });
+    MP_CHECK(soundingPairs(out) == std::vector<int>{2}, "with output 2 ticked it sounds there: " + list(soundingPairs(out)));
+    organ.root.deleteRecursively();
+  }
+};
+static SilentGroupTest g_silentGroup;
+
 // A mono pair: left and right at half level each on its one channel. A
 // pair's copies carry exactly what its own channels carry.
 class MonoAndCopiesTest final : public mp::test::Test {
@@ -358,10 +396,12 @@ public:
     b.members = {mp::BusId{2}, mp::BusId{3}};
     b.algorithm = mp::AllocationAlgorithm::StaticByRank;
     proc.setSpeakerGroups({a, b});
+    proc.setSpeakerGroupName(2, " Gallery\tright ");
     MP_CHECK(proc.saveGlobalDefaults(), "the global file is written");
     const auto text = global.file.loadFileAsString();
     MP_CHECK(text.contains("buses 1:0,1 2m:4,5 3:6,7,10,11"), "the pairs line: " + text.toStdString());
     MP_CHECK(text.contains("groups 1:1,2 2:2,3/rank"), "the groups line: " + text.toStdString());
+    MP_CHECK(text.contains("groupname 2 Gallery right"), "the group's name line: " + text.toStdString());
 
     mp::MasterpieceProcessor next;
     next.loadGlobalDefaults();
@@ -376,6 +416,8 @@ public:
                  m.groups[1].algorithm == mp::AllocationAlgorithm::StaticByRank &&
                  m.groups[1].members == (std::vector<mp::BusId>{mp::BusId{2}, mp::BusId{3}}),
              "the two groups with their methods");
+    MP_CHECK(m.groups.size() == 2 && m.groups[1].name == "Gallery right" && m.groups[0].name.empty(),
+             "the name comes back");
 
     // A file from before: no mono, no method.
     global.file.replaceWithText("buses 1:0,1 2:2,3\ngroups 5:1,2\n");
@@ -1184,6 +1226,28 @@ public:
   }
 };
 static OutputFuzzTest g_outputFuzz;
+
+// A speaker group's ticks: each output by its number and the name the player
+// typed in Outputs (#1364).
+class OutputTickNamesTest final : public mp::test::Test {
+public:
+  OutputTickNamesTest() : Test("functional.output.speaker-groups.output-names", Category::Functional) {}
+
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.setOutputName(1, "Gallery left");
+    const auto& mixer = proc.mixer();
+    MP_CHECK(!mixer.buses.empty(), "an output to name");
+    // The middle dot by its code point, whatever the source file's encoding.
+    MP_CHECK(mp::ui::outputTickText(mixer, 1) == "1 " + juce::String::charToString(0x00B7) + " Gallery left",
+             "a named output shows its number and name: " + mp::ui::outputTickText(mixer, 1).toStdString());
+    if (mixer.buses.size() > 1)
+      MP_CHECK(mp::ui::outputTickText(mixer, 2) == "2", "an output with no name shows its number");
+    proc.setOutputName(1, "");
+    MP_CHECK(mp::ui::outputTickText(proc.mixer(), 1) == "1", "a cleared name leaves the number");
+  }
+};
+static OutputTickNamesTest g_outputTickNames;
 
 }  // namespace
 

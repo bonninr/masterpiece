@@ -8,7 +8,8 @@
 
 namespace mp::ui {
 namespace {
-constexpr int kSteps = 4;
+constexpr int kSteps = 5;
+constexpr int kSoundStep = 3, kOrganStep = 4;
 constexpr int kRow = 28;
 
 // The room's share of the sound when the Test Sound organ first loads.
@@ -176,6 +177,30 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     midiInputs_.push_back(std::move(b));
   }
 
+  {
+    const juce::String names[kSounds] = {TRANS("Fastest"), TRANS("Balanced"), TRANS("Most realistic")};
+    const juce::String notes[kSounds] = {
+        TRANS("The wind moves each pipe's level. The most voices: every pipe plays its samples as recorded."),
+        TRANS("The wind also moves each pipe's pitch, a little flat while its chest sags. Under a full "
+              "organ, about half the voices of Fastest."),
+        TRANS("The wind also moves each pipe's harmonics, darker while its chest sags and brighter while "
+              "it rises. Under a full organ, about two thirds of the voices of Balanced.")};
+    for (int i = 0; i < kSounds; ++i) {
+      auto& b = sounds_[static_cast<size_t>(i)];
+      b.setButtonText(names[i]);
+      b.setRadioGroupId(2);
+      b.setToggleState(proc_.windRealism() == i + 1, juce::dontSendNotification);
+      b.onClick = [this, i] {
+        if (sounds_[static_cast<size_t>(i)].getToggleState()) proc_.setWindRealism(i + 1);
+      };
+      addChildComponent(b);
+      auto& n = soundNotes_[static_cast<size_t>(i)];
+      style(n, 13.0f, juce::Colours::grey);
+      n.setText(notes[i], juce::dontSendNotification);
+      addChildComponent(n);
+    }
+  }
+
   addChildComponent(openOrgan_);
   // Choosing an organ is the wizard's last question: the wizard closes and the
   // organ chooser opens, so the console is in view while the organ loads (#591).
@@ -193,6 +218,12 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   testSoundNote_.setText(TRANS("A small organ generated on this device in a few seconds, to check the audio and "
                                "MIDI setup before a sample set is installed. One manual, one stop and a swell "
                                "pedal, in a large stone room. Created and loaded on Finish."),
+                         juce::dontSendNotification);
+  addChildComponent(checkPerfNote_);
+  style(checkPerfNote_, 13.0f, juce::Colours::grey);
+  checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
+                               "organ, silently, for one or two minutes, and sets the engine settings that give the "
+                               "most voices. Your audio settings stay as they are. Also in Settings > Audio."),
                          juce::dontSendNotification);
 
   addAndMakeVisible(back_);
@@ -238,10 +269,13 @@ void WizardPanel::showStep(int step) {
   for (auto& c : roleLabels_) c.setVisible(step_ == 2);
   for (auto& c : roleChannels_) c.setVisible(step_ == 2);
   for (auto& c : roleDevices_) c.setVisible(step_ == 2);
-  openOrgan_.setVisible(step_ == 3);
-  organStatus_.setVisible(step_ == 3);
-  testSound_.setVisible(step_ == 3);
-  testSoundNote_.setVisible(step_ == 3);
+  for (auto& b : sounds_) b.setVisible(step_ == kSoundStep);
+  for (auto& n : soundNotes_) n.setVisible(step_ == kSoundStep);
+  openOrgan_.setVisible(step_ == kOrganStep);
+  organStatus_.setVisible(step_ == kOrganStep);
+  testSound_.setVisible(step_ == kOrganStep);
+  testSoundNote_.setVisible(step_ == kOrganStep);
+  checkPerfNote_.setVisible(step_ == kOrganStep && automaticSetupOffered());
 
   switch (step_) {
     case 0:
@@ -254,7 +288,7 @@ void WizardPanel::showStep(int step) {
     case 1:
       title_.setText(TRANS("Audio device"), juce::dontSendNotification);
       body_.setText(
-          TRANS("Output device and buffer size. 256 or 512 samples suit most computers.\n\n"
+          TRANS("Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\n"
                 "Also in Settings > Audio."),
           juce::dontSendNotification);
       break;
@@ -279,6 +313,13 @@ void WizardPanel::showStep(int step) {
                 "its own. A keyboard with no channel plays from no MIDI device.\n\n"
                 "Also in Settings > MIDI."),
           juce::dontSendNotification);
+      break;
+    case kSoundStep:
+      title_.setText(TRANS("Sound realism"), juce::dontSendNotification);
+      body_.setText(TRANS("How much the wind of a chest moves its pipes while it sags and rises. Each step "
+                          "sounds closer to a real organ and plays fewer voices at once.\n\n"
+                          "Also in the tuning panel on the top bar."),
+                    juce::dontSendNotification);
       break;
     default:
       title_.setText(TRANS("Organ"), juce::dontSendNotification);
@@ -319,8 +360,16 @@ void WizardPanel::finish(bool testSound) {
   // An installation set up here has been asked for its channels.
   // Keyboards only: the defaults stay as the player left them.
   proc_.setConsoleAsked();
-  if (!keyboardsOnly_) proc_.saveGlobalDefaults();
+  // The organ loaded already, from the command line, plays by the channels
+  // set here at once, unless it has its own: they reached it only at the
+  // next start.
+  if (!keyboardsOnly_) {
+    proc_.applyDefaultConsoleNow();
+    proc_.saveGlobalDefaults();
+  }
   if (onFinished) onFinished();
+  // Skipped or finished, the first organ is measured, on every platform.
+  if (!keyboardsOnly_ && automaticSetupOffered() && onCheckPerformance) onCheckPerformance();
   // Held here: closing the dialog deletes this panel.
   auto load = onLoadOrgan;
   auto& proc = proc_;
@@ -388,12 +437,22 @@ void WizardPanel::resized() {
     }
     return;
   }
+  if (step_ == kSoundStep) {
+    for (int i = 0; i < kSounds; ++i) {
+      sounds_[static_cast<size_t>(i)].setBounds(r.removeFromTop(kRow).withTrimmedLeft(12).withWidth(300));
+      soundNotes_[static_cast<size_t>(i)].setBounds(r.removeFromTop(40).withTrimmedLeft(36));
+      r.removeFromTop(6);
+    }
+    return;
+  }
   openOrgan_.setBounds(r.removeFromTop(kRow + 4).withWidth(200));
   r.removeFromTop(8);
   organStatus_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(16);
   testSound_.setBounds(r.removeFromTop(kRow).withWidth(320));
   testSoundNote_.setBounds(r.removeFromTop(72).withTrimmedLeft(24));
+  r.removeFromTop(8);
+  checkPerfNote_.setBounds(r.removeFromTop(56));
 }
 
 }  // namespace mp::ui

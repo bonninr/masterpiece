@@ -11,11 +11,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -146,6 +148,128 @@ public:
   }
 };
 TestSoundPlaysTest g_testSoundPlays;
+
+// The device changes again and again while an organ loads on another thread,
+// as a player switching interfaces during a load does: the load and the device
+// both rebuilt the engine at once and the program crashed. Each load ends with
+// the organ, which then plays at the last block size asked for.
+class DeviceChangeDuringLoadTest final : public mp::test::Test {
+public:
+  DeviceChangeDuringLoadTest() : Test("functional.playing.device-change-during-load", Category::Functional) {}
+  void run() override {
+    const fs::path dir = freshFolder("mp_test_sound_device");
+    mp::TestSoundOptions o;
+    o.keyStep = 1;
+    o.roomSeconds = 2.0;
+    const mp::TestSoundResult r = mp::writeTestSound(dir, o);
+    MP_CHECK(r.ok, "the organ is written: " + r.error);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File odf(juce::String::fromUTF8(r.organFile.u8string().c_str()));
+      const juce::File settings = proc.settingsFileFor(odf);
+      const double rates[] = {44100.0, 96000.0, 22050.0, 48000.0};
+      const int blocks[] = {1, 17, 4096, 64, 512};
+      int during = 0, i = 0;
+      for (int round = 0; round < 12; ++round) {
+        std::atomic<bool> done{false};
+        bool ok = false;
+        std::thread loader([&] {
+          ok = proc.loadOrgan(odf, 0, false).ok;
+          done = true;
+        });
+        while (!done) {
+          proc.releaseResources();
+          proc.prepareToPlay(rates[i % 4], blocks[i % 5]);
+          if (proc.organLoading()) ++during;
+          ++i;
+          std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        loader.join();
+        MP_CHECK(ok, "load " + std::to_string(round + 1) + " ends with the organ");
+      }
+      MP_CHECK(during > 20, "the device changed during the loads, " + std::to_string(during) + " times");
+      proc.releaseResources();
+      proc.prepareToPlay(48000.0, 4096);
+      juce::AudioBuffer<float> buf(2, 4096);
+      float peak = 0.0f;
+      bool finite = true;
+      for (int b = 0; b < 12; ++b) {
+        buf.clear();
+        juce::MidiBuffer midi;
+        if (b == 0) midi.addEvent(juce::MidiMessage::noteOn(2, 60, 0.8f), 0);
+        proc.processBlock(buf, midi);
+        for (int c = 0; c < 2; ++c)
+          for (int s = 0; s < buf.getNumSamples(); ++s) finite = finite && std::isfinite(buf.getSample(c, s));
+        peak = std::max(peak, buf.getMagnitude(0, buf.getNumSamples()));
+      }
+      MP_CHECK(finite && peak > 0.01f && peak < 1.0f, "the organ plays at 4096 frames, peak " + std::to_string(peak));
+      settings.deleteFile();
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+};
+
+// A sample changed after its organ was cached is read again: the cache knows
+// the sample files by name, size and time of change. The changed file keeps
+// its size, as a corrected sample of the same length does.
+class CacheSeesChangedSamplesTest final : public mp::test::Test {
+public:
+  CacheSeesChangedSamplesTest() : Test("functional.playing.cache-sees-changed-samples", Category::Functional) {}
+  void run() override {
+    const fs::path dir = freshFolder("mp_test_sound_cache");
+    mp::TestSoundOptions o;
+    o.roomSeconds = 1.0;
+    const mp::TestSoundResult r = mp::writeTestSound(dir, o);
+    MP_CHECK(r.ok, "the organ is written: " + r.error);
+    const juce::File odf(juce::String::fromUTF8(r.organFile.u8string().c_str()));
+    const juce::File cache(juce::String::fromUTF8((dir / "cache").u8string().c_str()));
+    const auto keyPeak = [&] {
+      mp::MasterpieceProcessor proc;
+      proc.setCacheDirectory(cache);
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      for (int i = 0; i < 600 && proc.cacheWriting(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      juce::AudioBuffer<float> buf(2, 256);
+      float peak = 0.0f;
+      for (int b = 0; b < 60; ++b) {
+        buf.clear();
+        juce::MidiBuffer midi;
+        if (b == 4) midi.addEvent(juce::MidiMessage::noteOn(2, 60, 0.8f), 0);
+        proc.processBlock(buf, midi);
+        peak = std::max(peak, buf.getMagnitude(0, buf.getNumSamples()));
+      }
+      settings.deleteFile();
+      return peak;
+    };
+    const float first = keyPeak();
+    MP_CHECK(first > 0.01f, "key 60 sounds, peak " + std::to_string(first));
+    const float cached = keyPeak();
+    MP_CHECK(std::abs(cached - first) < 0.1f * first, "and sounds the same from the cache, peak " + std::to_string(cached));
+
+    // Key 60's sample silenced in place: the same size, a later time.
+    const fs::path wav = dir / "TestSound" / "060.wav";
+    std::string b = bytes(wav);
+    const size_t data = b.find("data");
+    MP_CHECK(data != std::string::npos && data + 8 < b.size(), "060.wav has its data");
+    std::fill(b.begin() + static_cast<std::ptrdiff_t>(data + 8), b.end(), '\0');
+    {
+      std::ofstream f(wav, std::ios::binary | std::ios::trunc);
+      f.write(b.data(), static_cast<std::streamsize>(b.size()));
+    }
+    const juce::File wavFile(juce::String::fromUTF8(wav.u8string().c_str()));
+    wavFile.setLastModificationTime(wavFile.getLastModificationTime() + juce::RelativeTime::seconds(10));
+    const float changed = keyPeak();
+    MP_CHECK(changed < 0.001f, "the silenced sample is read again, not taken from the cache: peak " +
+                                   std::to_string(changed));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+  }
+};
+DeviceChangeDuringLoadTest g_deviceChangeDuringLoad;
+CacheSeesChangedSamplesTest g_cacheSeesChangedSamples;
 #endif
 
 }  // namespace

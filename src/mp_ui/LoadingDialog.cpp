@@ -132,6 +132,9 @@ void LoadingDialog::timerCallback() {
   const double f = p.fraction();
   barValue_ = f;  // negative keeps the bar indeterminate rather than faking 0%
 
+  // Amber only while the samples load and will not fit.
+  if (phase != LoadProgress::Phase::LoadingSamples)
+    detail_.setColour(juce::Label::textColourId, juce::Colours::grey);
   if (phase == LoadProgress::Phase::LoadingSamples || phase == LoadProgress::Phase::ReadingCache) {
     const int done = p.done.load(std::memory_order_relaxed);
     const int total = p.total.load(std::memory_order_relaxed);
@@ -141,10 +144,26 @@ void LoadingDialog::timerCallback() {
                               .replace("%2", juce::String(total));
       const auto eta = estimateRemaining();
       if (eta.isNotEmpty()) text += "   -   " + TRANS("%1 left").replace("%1", eta);
+      // The whole load at the mean sample so far, against the memory it may
+      // take, all through the load; in amber while it does not fit, with time
+      // to cancel and choose 16-bit samples, streamed releases or compression
+      // rather than meet the stop.
+      bool short_ = false;
+      if (phase == LoadProgress::Phase::LoadingSamples) {
+        const int64_t need = p.projectedBytes(), room = p.roomBytes();
+        if (need > 0 && room > 0) {
+          const double gb = 1024.0 * 1024.0 * 1024.0;
+          text += "   -   " + TRANS("projected memory %1 GB, available %2 GB")
+                                    .replace("%1", juce::String(static_cast<double>(need) / gb, 1))
+                                    .replace("%2", juce::String(static_cast<double>(room) / gb, 1));
+          short_ = need > room;
+        }
+      }
+      detail_.setColour(juce::Label::textColourId, short_ ? juce::Colour(0xffe8a33d) : juce::Colours::grey);
       detail_.setText(text, juce::dontSendNotification);
     }
   } else if (phase == LoadProgress::Phase::SavingCache) {
-    if (cancel_.getButtonText() != TRANS("Skip the cache")) cancel_.setButtonText(TRANS("Skip the cache"));
+    if (cancel_.getButtonText() != TRANS("Skip cache")) cancel_.setButtonText(TRANS("Skip cache"));
     if (!cancelling_) {
       const double mb = 1024.0 * 1024.0;
       const auto done = static_cast<double>(proc_.cacheBytesDone());

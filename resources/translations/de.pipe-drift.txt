@@ -1,0 +1,2 @@
+"Pipe drift" = "Pfeifendrift"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "Die Tonhöhe jeder Pfeife wandert langsam, solange sie klingt, um bis zu diesen Betrag, jede Pfeife für sich. Hörbar bei Tönen, die nach dem Einschalten angeschlagen werden; aus kostet es nichts."

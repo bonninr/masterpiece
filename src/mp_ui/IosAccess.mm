@@ -13,6 +13,9 @@
 //
 // The bookmarks are kept, one per line with the path, so a package or folder
 // opened before is lent again at the next start without being picked again.
+// A bookmark the system reports stale is made again while its access is held,
+// and a document that comes back under another path is remembered under the
+// new one: heldLocation() gives the new path for the old.
 
 #include "Mobile.h"
 
@@ -20,6 +23,8 @@
  #import <Foundation/Foundation.h>
  #import <UIKit/UIKit.h>
  #include <cmath>
+ #include <utility>
+ #include <vector>
 
 namespace juce {
 // Defined in juce_URL.cpp: the bookmark the file chooser keeps in a URL.
@@ -33,6 +38,18 @@ namespace {
 NSMutableArray* heldUrls() {
   static NSMutableArray* urls = [[NSMutableArray alloc] init];
   return urls;
+}
+
+// How each remembered document's loan went at this start, for the checks.
+juce::StringArray& restoreReport() {
+  static juce::StringArray lines;
+  return lines;
+}
+
+// Documents that came back under another path: old path, new path.
+std::vector<std::pair<juce::String, juce::String>>& moves() {
+  static std::vector<std::pair<juce::String, juce::String>> m;
+  return m;
 }
 
 juce::File heldList() {
@@ -50,25 +67,45 @@ juce::File fileOf(NSURL* url) {
 
 // Starts access and keeps the URL. A path inside the app's own container
 // needs no grant and reports none: it is returned all the same.
-juce::File hold(NSURL* url) {
+juce::File hold(NSURL* url, bool* started = nullptr) {
+  if (started != nullptr) *started = false;
   if (url == nil || ![url isFileURL]) return {};
-  if ([url startAccessingSecurityScopedResource]) [heldUrls() addObject:url];
+  // One loan a document: each start takes a grant from the system that only a
+  // stop gives back, and these are held to the end. A document picked again,
+  // or remembered twice, reads through the loan it has.
+  NSString* path = [url path];
+  for (NSURL* held in heldUrls()) {
+    NSString* heldPath = [held path];
+    if ([heldPath isEqualToString:path]) {
+      if (started != nullptr) *started = true;
+      return fileOf(url);
+    }
+  }
+  if ([url startAccessingSecurityScopedResource]) {
+    [heldUrls() addObject:url];
+    if (started != nullptr) *started = true;
+  }
   return fileOf(url);
 }
 
-// Written while the access is held, which a bookmark needs.
-void remember(NSURL* url) {
+// The bookmark of a URL, base64, made while its access is held; empty when
+// the system gives none.
+juce::String bookmarkOf(NSURL* url) {
   NSError* error = nil;
   NSData* data = [url bookmarkDataWithOptions:0
                includingResourceValuesForKeys:nil
                                 relativeToURL:nil
                                         error:&error];
-  if (data == nil) return;
-  const juce::String path = fileOf(url).getFullPathName();
+  if (data == nil) return {};
   NSString* encoded = [data base64EncodedStringWithOptions:0];
-  // Assigned: "String mark(CharPointer_UTF8([...]))" parses as a function
-  // declaration with an array parameter.
-  const juce::String mark = juce::String::fromUTF8([encoded UTF8String]);
+  return juce::String::fromUTF8([encoded UTF8String]);
+}
+
+// Written while the access is held, which a bookmark needs.
+void remember(NSURL* url) {
+  const juce::String mark = bookmarkOf(url);
+  if (mark.isEmpty()) return;
+  const juce::String path = fileOf(url).getFullPathName();
   juce::StringArray lines, kept;
   lines.addLines(heldList().loadFileAsString());
   for (const auto& line : lines)
@@ -78,15 +115,22 @@ void remember(NSURL* url) {
   heldList().replaceWithText(kept.joinIntoString("\n") + "\n");
 }
 
-NSURL* resolve(NSData* bookmark) {
+NSURL* resolve(NSData* bookmark, bool* isStale = nullptr, juce::String* why = nullptr) {
+  if (isStale != nullptr) *isStale = false;
   if (bookmark == nil) return nil;
   BOOL stale = NO;
   NSError* error = nil;
-  return [NSURL URLByResolvingBookmarkData:bookmark
-                                   options:0
-                             relativeToURL:nil
-                       bookmarkDataIsStale:&stale
-                                     error:&error];
+  NSURL* url = [NSURL URLByResolvingBookmarkData:bookmark
+                                         options:0
+                                   relativeToURL:nil
+                             bookmarkDataIsStale:&stale
+                                           error:&error];
+  if (isStale != nullptr) *isStale = stale == YES;
+  if (url == nil && error != nil && why != nullptr) {
+    NSString* text = [error localizedDescription];
+    *why = juce::String::fromUTF8([text UTF8String]);
+  }
+  return url;
 }
 
 }  // namespace
@@ -94,6 +138,9 @@ NSURL* resolve(NSData* bookmark) {
 juce::File holdPickedAccess(const juce::URL& picked) {
   juce::URL copy(picked);
   NSURL* url = resolve((NSData*)juce::getURLBookmark(copy));
+  // No bookmark in the URL: the file's own path, as a file URL.
+  if (url == nil && picked.isLocalFile())
+    url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:picked.getLocalFile().getFullPathName().toRawUTF8()]];
   if (url == nil)
     url = [NSURL URLWithString:[NSString stringWithUTF8String:picked.toString(true).toRawUTF8()]];
   const auto file = hold(url);
@@ -105,20 +152,60 @@ juce::File holdPickedAccess(const juce::URL& picked) {
 void restoreHeldAccess() {
   juce::StringArray lines, kept;
   lines.addLines(heldList().loadFileAsString());
+  restoreReport().clear();
+  moves().clear();
+  bool changed = false;
   for (const auto& line : lines) {
+    const auto path = line.upToFirstOccurrenceOf("\t", false, false);
     const auto mark = line.fromFirstOccurrenceOf("\t", false, false);
-    if (mark.isEmpty()) continue;
+    if (mark.isEmpty()) {
+      changed = changed || line.isNotEmpty();
+      continue;
+    }
     NSData* data = [[NSData alloc] initWithBase64EncodedString:[NSString stringWithUTF8String:mark.toRawUTF8()]
                                                        options:0];
-    NSURL* url = resolve(data);
+    bool stale = false, started = false;
+    juce::String why;
+    NSURL* url = resolve(data, &stale, &why);
    #if !__has_feature(objc_arc)
     [data release];
    #endif
-    // A document that has gone, or whose loan was withdrawn, is dropped.
-    if (url != nil && hold(url).exists()) kept.add(line);
+    // A bookmark that no longer resolves is dropped: the document has gone,
+    // or its loan was withdrawn.
+    if (url == nil) {
+      restoreReport().add(path + ": bookmark not resolved" + (why.isNotEmpty() ? " (" + why + ")" : juce::String()));
+      changed = true;
+      continue;
+    }
+    const juce::File now = hold(url, &started);
+    const juce::String nowPath = now.getFullPathName();
+    juce::String kind = started ? "access started" : "no access needed or given";
+    juce::String keptLine = line;
+    // Renewed while the access is held: a stale bookmark stops resolving, and
+    // a document under another path is found again by the new one.
+    if (stale || nowPath != path) {
+      const juce::String fresh = bookmarkOf(url);
+      keptLine = nowPath + "\t" + (fresh.isNotEmpty() ? fresh : mark);
+      changed = true;
+      if (nowPath != path) moves().push_back({path, nowPath});
+      kind << (stale ? ", bookmark renewed" : "") << (nowPath != path ? ", now at " + nowPath : juce::String());
+    }
+    kind << (now.exists() ? ", found" : ", not found now");
+    restoreReport().add(path + ": " + kind);
+    // Kept while its bookmark resolves: a document on a drive that is away,
+    // or not downloaded yet, is lent again when it is back.
+    kept.add(keptLine);
   }
-  if (kept.size() != lines.size())
-    heldList().replaceWithText(kept.joinIntoString("\n") + (kept.isEmpty() ? "" : "\n"));
+  if (changed) heldList().replaceWithText(kept.joinIntoString("\n") + (kept.isEmpty() ? "" : "\n"));
+}
+
+juce::StringArray heldDocumentReport() { return restoreReport(); }
+
+juce::File heldLocation(const juce::File& remembered) {
+  if (remembered == juce::File()) return remembered;
+  const juce::String path = remembered.getFullPathName();
+  const juce::String now = movedPath(path, moves());
+  return now == path ? remembered : juce::File(now);
 }
 
 juce::StringArray heldDocuments() {

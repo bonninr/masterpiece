@@ -51,6 +51,11 @@ public:
   // Wet/dry mixed in place. Does nothing when disabled or with no IR loaded,
   // so it is safe to call unconditionally from processBlock.
   void process(juce::AudioBuffer<float>& buffer);
+  // An offline render (#1466): silence through the engines until the room is
+  // in effect and has faded in over the placeholder, up to `maxMs`, so a
+  // bounce that starts at once hears the room a live device hears after its
+  // idle blocks. The engines hold nothing yet, and silence leaves them so.
+  void settleOffline(int numSamples, int maxMs);
 
   // A Hauptwerk impulse-response package ships the same room once per
   // sample rate, as "<name>-44100Hz.wav", "-48000Hz.wav" and so on. Given any

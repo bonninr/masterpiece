@@ -156,7 +156,7 @@ std::string jorganHauptwerkXml(const JOrganOrgan& o) {
     Emitter::set(st, "Name", c.name);
     Emitter::set(st, "DivisionID", kb(c.manual));
     Emitter::set(st, "ControllingSwitchID", sw);
-    if (c.unisonOff) continue;
+    if (c.unisonOff || c.keys == 0) continue;  // no keys: a NumberOfKeys of 0 would mean all
     const auto& man = o.manuals[c.manual];
     auto ka = out.row("KeyAction");
     Emitter::set(ka, "SourceKeyboardID", kb(c.manual));
@@ -164,8 +164,8 @@ std::string jorganHauptwerkXml(const JOrganOrgan& o) {
     Emitter::set(ka, "DestDivisionID", kb(c.dest));
     Emitter::set(ka, "ActionTypeCode", 1);
     Emitter::set(ka, "ActionEffectCode", 1);
-    Emitter::set(ka, "MIDINoteNumOfFirstSourceKey", man.firstMidi);
-    Emitter::set(ka, "NumberOfKeys", man.keys);
+    Emitter::set(ka, "MIDINoteNumOfFirstSourceKey", c.keys < 0 ? man.firstMidi : c.firstKey);
+    Emitter::set(ka, "NumberOfKeys", c.keys < 0 ? man.keys : c.keys);
     Emitter::set(ka, "MIDINoteNumberIncrement", c.shift);
     Emitter::set(ka, "ConditionSwitchID", sw);
     Emitter::yn(ka, "ConditionSwitchLinkIfEngaged", true);

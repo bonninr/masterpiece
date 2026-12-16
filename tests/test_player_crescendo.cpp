@@ -13,6 +13,7 @@
 
 #include <set>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -172,8 +173,82 @@ public:
       proc.readCombinations();
       MP_CHECK(proc.playerCrescendoStepSet(10) && !proc.playerCrescendoStepSet(9), "step 10 comes back");
     }
+    runOnTwins(root);
     mp::setDataFolder(before);
     root.deleteRecursively();
+  }
+
+  // Alessandria's GrandOrgue set (JPIL04, #1294): one knob works a rank and
+  // its tremmed copy, Stop = knob AND tremulant, Twin = knob AND NOT
+  // tremulant, one sounding at a time. The silent twin read as off, so the
+  // crescendo took the knob the hands drew for its own and pushed it in on
+  // the way back.
+  void runOnTwins(const juce::File& root) {
+    const juce::File file = root.getChildFile("twins.organ");
+    file.replaceWithText(
+        "[Organ]\r\nChurchName=Twins\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfWindchestGroups=1\r\n"
+        "NumberOfSwitches=4\r\n"
+        "[WindchestGroup001]\r\nName=Main\r\n"
+        "[Switch001]\r\nName=Flauto 4 knob\r\nDisplayed=Y\r\nDefaultToEngaged=N\r\n"
+        "[Switch002]\r\nName=Tremulant\r\nDisplayed=Y\r\nDefaultToEngaged=N\r\n"
+        "[Switch003]\r\nName=Not Tremulant\r\nDisplayed=N\r\nFunction=Not\r\nSwitch001=002\r\n"
+        "[Switch004]\r\nName=Octave 2 knob\r\nDisplayed=Y\r\nDefaultToEngaged=N\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=3\r\nFirstAccessibleKeyMIDINoteNumber=36\r\n"
+        "NumberOfAccessibleKeys=3\r\nNumberOfStops=3\r\nStop001=001\r\nStop002=002\r\nStop003=003\r\n"
+        "[Stop001]\r\nName=Flauto 4\r\nFunction=And\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=003\r\n"
+        "NumberOfLogicalPipes=3\r\nNumberOfAccessiblePipes=3\r\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=001\r\nPipe001=F\\036.wav\r\n"
+        "Pipe002=F\\037.wav\r\nPipe003=F\\038.wav\r\n"
+        "[Stop002]\r\nName=Flauto 4\r\nFunction=And\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=002\r\n"
+        "NumberOfLogicalPipes=3\r\nNumberOfAccessiblePipes=3\r\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=001\r\nPipe001=T\\036.wav\r\n"
+        "Pipe002=T\\037.wav\r\nPipe003=T\\038.wav\r\n"
+        "[Stop003]\r\nName=Octave 2\r\nFunction=And\r\nSwitchCount=1\r\nSwitch001=004\r\nNumberOfLogicalPipes=3\r\nNumberOfAccessiblePipes=3\r\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\r\nWindchestGroup=001\r\nPipe001=O\\036.wav\r\n"
+        "Pipe002=O\\037.wav\r\nPipe003=O\\038.wav\r\n");
+    mp::MasterpieceProcessor proc;
+    MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the twins load");
+    const mp::Id pedal = proc.playerCrescendoControl();
+    mp::Id knob = 0, octave = 0;
+    std::vector<mp::Id> flutes;
+    for (const auto& [id, sw] : proc.organModel().switches)
+      if (sw.name == "Flauto 4 knob") knob = id;
+    for (const auto& [id, s] : proc.organModel().stops) {
+      if (s.name == "Flauto 4") flutes.push_back(id);
+      if (s.name == "Octave 2") octave = id;
+    }
+    MP_CHECK(pedal != 0 && knob != 0 && octave != 0 && flutes.size() == 2, "the pedal, the knob, both twins");
+    if (pedal == 0 || knob == 0 || flutes.size() != 2) return;
+    const auto sounding = [&] {
+      int n = 0;
+      for (const mp::Id f : flutes) n += proc.stopEngaged(f) ? 1 : 0;
+      return n;
+    };
+    mp::Id tremulant = 0;
+    for (const auto& [id, sw] : proc.organModel().switches)
+      if (sw.name == "Tremulant") tremulant = id;
+    MP_CHECK(tremulant != 0, "the tremulant's switch");
+    // Step 10 holds the Octave and the Flauto as set with the tremulant on:
+    // its tremmed twin.
+    proc.gotoCrescendoStep(10);
+    proc.setSwitchEngaged(tremulant, true);
+    proc.setSwitchEngaged(knob, true);
+    proc.setStopEngaged(octave, true);
+    MP_CHECK(sounding() == 1, "the tremmed twin sounds with the tremulant on");
+    MP_CHECK(proc.storeIntoTarget(), "step 10 set");
+    proc.setStopEngaged(octave, false);
+    proc.setSwitchEngaged(knob, false);
+    proc.setSwitchEngaged(tremulant, false);
+    proc.setContinuousControl(pedal, 0);
+    // The hands draw the knob: the plain twin sounds, the tremmed one not.
+    proc.setSwitchEngaged(knob, true);
+    MP_CHECK(sounding() == 1, "one twin sounds with the knob in");
+    proc.setContinuousControl(pedal, 127);
+    MP_CHECK(proc.stopEngaged(octave), "open: the Octave added");
+    proc.setContinuousControl(pedal, 0);
+    MP_CHECK(!proc.stopEngaged(octave), "closed: the Octave retired");
+    MP_CHECK(proc.switchEngaged(knob) && sounding() == 1,
+             "the knob the hands drew stays in, its twin sounding (#1294)");
   }
 #endif
 };

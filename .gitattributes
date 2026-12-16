@@ -21,3 +21,4 @@
 *.ico   binary
 *.wav   binary
 *.mp4   binary
+*.bin   binary

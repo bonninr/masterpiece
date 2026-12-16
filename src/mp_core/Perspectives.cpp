@@ -129,6 +129,30 @@ Id levelControlOf(const Rank& rank) {
   return found;
 }
 
+// The words before a rank name's first colon, past its number: "close" for
+// "028. Close: Sw. Open Diapason 8". Empty when the name has no colon.
+std::string prefixOf(const std::string& rankName) {
+  const std::string name = lowerTrim(rankName);
+  const auto colon = name.find(':');
+  if (colon == std::string::npos) return {};
+  size_t start = 0;
+  while (start < colon && std::isdigit(static_cast<unsigned char>(name[start]))) ++start;
+  if (start > 0) {
+    if (start < colon && name[start] == '.') ++start;
+    if (start == colon || !std::isspace(static_cast<unsigned char>(name[start]))) start = 0;
+  }
+  return lowerTrim(name.substr(start, colon - start));
+}
+
+// The prefix every rank of the group carries, or empty.
+std::string commonPrefixOf(const OrganModel& model, const std::vector<Id>& ranks) {
+  if (ranks.empty()) return {};
+  const std::string p = prefixOf(model.ranks.at(ranks.front()).name);
+  for (const Id r : ranks)
+    if (prefixOf(model.ranks.at(r).name) != p) return {};
+  return p;
+}
+
 // A surround set gives each microphone position a level slider of its own
 // (Buckeburg: "Volume Direct chan.", "Volume Diffuse chan.", "Volume Distant
 // chan."), and every layer of a rank answers to one. That is the organ's own
@@ -163,6 +187,28 @@ std::map<std::string, std::vector<Id>> byLevelControl(const OrganModel& model, s
     if (touched.size() >= 2) ++spanning;
   }
   if (spanning * 2 <= stops) return {};
+
+  // A small group whose ranks carry the prefix every rank of one large group
+  // carries belongs to that position (#1304). Sherborne gives each position's
+  // Swell a slider of its own, the mix through the swell box: 12 ranks each,
+  // under the tenth, numbered "028. Close: Sw. Open Diapason 8" and "100.
+  // Main: ...". Left out of every group, the Swell's Main and Surround ranks
+  // loaded with the Close alone.
+  std::map<std::string, Id> largeByPrefix;
+  std::set<std::string> sharedPrefixes;
+  for (const auto& [c, ranks] : groups) {
+    const std::string p = commonPrefixOf(model, ranks);
+    if (p.empty()) continue;
+    if (!largeByPrefix.emplace(p, c).second) sharedPrefixes.insert(p);
+  }
+  for (const auto& p : sharedPrefixes) largeByPrefix.erase(p);
+  for (auto it = small.begin(); it != small.end();) {
+    const auto large = largeByPrefix.find(commonPrefixOf(model, it->second));
+    if (large == largeByPrefix.end()) { ++it; continue; }
+    auto& into = groups[large->second];
+    into.insert(into.end(), it->second.begin(), it->second.end());
+    it = small.erase(it);
+  }
 
   // A small group joins when every rank in it names the same position:
   // Ashton's Rear has a slider of its own and covers the Great alone, 11
@@ -253,6 +299,13 @@ bool groupedByWindchest(const OrganModel& model) {
   if (model.rankWindchests.empty()) return false;
   const auto groups = perspectivesOf(model);
   return !groups.empty() && groups == windchestsOf(model);
+}
+
+std::map<Id, std::string> perspectiveByRank(const OrganModel& model) {
+  std::map<Id, std::string> by;
+  for (const auto& [name, ranks] : perspectivesOf(model))
+    for (Id id : ranks) by[id] = name;
+  return by;
 }
 
 }  // namespace mp

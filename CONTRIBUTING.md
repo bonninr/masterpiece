@@ -5,7 +5,8 @@ pull requests are all welcome.
 
 ## Before you open a pull request
 
-- Branch from `main` and keep each pull request to one change.
+- Branch from `dev` and open the pull request into `dev`, code and manual alike.
+  Keep each pull request to one change.
 - Run the test suite (`mp_tests`); CI runs it on every supported platform.
 - Describe what the change does for a player, and how you tested it.
 
@@ -28,6 +29,37 @@ English. The files are UTF-8 without a byte order mark.
 `TRANS("...")` strings in the sources. `strings.txt` is a template that Git
 ignores. The test suite fails when a language file lacks a string the code
 has, or holds one the code no longer has.
+
+## Testing the plugin without a DAW
+
+`mp_plughost` (in `tools/plughost/`) loads the built plugin the way a DAW does
+and checks it step by step: scan and load, buses and layouts, playing a chord,
+an offline bounce, state saved and restored into a fresh instance, two unloads and reloads. Each
+step prints `PASS`, `FAIL` or `INFO`; any failure gives exit code 1. It hosts
+the formats the plugin is built in: VST3 and LV2 on Linux and Windows, VST3
+and the Audio Unit on macOS.
+
+```sh
+cmake --preset dev-fast -DMP_BUILD_PLUGIN=ON -DMP_BUILD_PLUGHOST=ON
+cmake --build build/dev-fast --target mp_plughost MasterpiecePlugin_All
+out=build/dev-fast/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+host=build/dev-fast/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+$host $out/VST3/Masterpiece.vst3 --test-sound
+$host $out/LV2/Masterpiece.lv2 --organ tests/fixtures/minimal.Organ_Hauptwerk_xml
+```
+
+- `--test-sound`: generates the Test Sound organ (one stop, drawn) and fails
+  on a silent main bus.
+- `--organ <file>`: any organ; its sound is reported, not required, since its
+  stops may all be off.
+- `--buses N`: also tries N stereo output buses, reported as information.
+- `--seconds S`: playing time per run, 2 by default.
+
+The organ reaches the plugin as a DAW project gives it back: the plugin's
+saved state, inside the format's own container, through `setStateInformation`.
+On macOS the Audio Unit is found only once installed in
+`~/Library/Audio/Plug-Ins/Components`; `auval -v aumu Msp1 Mspc` validates
+it there.
 
 ## Licence of contributions
 

@@ -111,6 +111,12 @@ public:
     block(pc);
     block(pc);
     MP_CHECK(asked.empty(), "not armed in the first two minutes");
+    // Said on the screen, not only in the log (#1368).
+    {
+      const juce::String n = proc.takePowerNotice();
+      MP_CHECK(n.contains("two minutes"), "the player is told why: " + n.toStdString());
+      MP_CHECK(proc.takePowerNotice().isEmpty(), "once");
+    }
 
     seconds(mp::MasterpieceProcessor::kPowerArmSeconds);
 
@@ -120,6 +126,7 @@ public:
     block(up);
     seconds(4.0);
     MP_CHECK(asked.empty(), "let go before three seconds: nothing happens");
+    MP_CHECK(proc.takePowerNotice().contains("three seconds"), "and told to hold it three seconds");
 
     // Held: the lamp blinks while it is held, then the power off is asked.
     block(down);
@@ -133,6 +140,7 @@ public:
     MP_CHECK(asked.empty(), "two seconds held: not yet");
     seconds(1.5);
     MP_CHECK(asked.empty(), "three seconds held, shutting down not allowed: refused");
+    MP_CHECK(proc.takePowerNotice().contains("Remote control"), "and told where to allow it");
     block(up);
     MP_CHECK(proc.readyLampState() == 1, "and the lamp lit again");
 

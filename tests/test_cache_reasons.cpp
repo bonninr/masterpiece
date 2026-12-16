@@ -9,8 +9,10 @@
 #include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/SampleLibrary.h"
+#include "../src/mp_core/Utf8Path.h"
 
 #include <cmath>
+#include <cstring>
 
 using mp::test::Category;
 
@@ -63,6 +65,15 @@ public:
              "a setting that differs is named: " + L::cacheDifference(base, "v1|definition 00aa|100|w3|m0|r0"));
     MP_CHECK(L::cacheDifference(base, base + "|z1") == "was written with other settings: - -> z1",
              "a setting only one side has is named");
+    // A cache from a build before #1659: no setting changed (#1695).
+    const std::string before = "v1|definition 00aa|100|w1|l0|s0|c0|r2", after = "v1|definition 00aa|100|w1|l0|c1|s0|c0|r2";
+    for (const auto& [from, to] : {std::pair{before, after}, std::pair{after, before}})
+      MP_CHECK(L::cacheDifference(from, to) ==
+                   "was written by another version of Masterpiece, which reads the samples' loops differently",
+               "another version's cache is named as that: " + L::cacheDifference(from, to));
+    MP_CHECK(L::cacheDifference(before, "v1|definition 00aa|100|w1|l0|c1|s0|c1|r2").find("other settings: c0 -> c1") !=
+                 std::string::npos,
+             "a setting that changed too is still named");
 
     // The same in a real load.
     const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_reasons");
@@ -186,6 +197,17 @@ public:
     // later: the copy's definition carries another date.
     const auto first = writeInstalledOrgan(dir.getChildFile("E"));
     MP_CHECK(dir.getChildFile("E").copyDirectoryTo(dir.getChildFile("G")), "the set is copied");
+    // With the samples' times kept to the last tick, as a copy in the file
+    // manager, cp -a or rsync -a keeps them: a sample file with another time
+    // is a changed one. juce::File sets whole milliseconds only.
+    for (const auto& f : dir.getChildFile("E").findChildFiles(juce::File::findFiles, true, "*.wav")) {
+      const auto to = dir.getChildFile("G").getChildFile(f.getRelativePathFrom(dir.getChildFile("E")));
+      std::error_code ec;
+      std::filesystem::last_write_time(mp::pathOf(to.getFullPathName().toStdString()),
+                                       std::filesystem::last_write_time(mp::pathOf(f.getFullPathName().toStdString()), ec),
+                                       ec);
+      MP_CHECK(!ec, "the sample keeps its time: " + ec.message());
+    }
     const auto second = dir.getChildFile("G").getChildFile("OrganDefinitions").getChildFile("moved.Organ_Hauptwerk_xml");
     second.setLastModificationTime(juce::Time::getCurrentTime() + juce::RelativeTime::hours(2));
     // The suite's own cache folder; a cache left by an earlier run goes first.
@@ -231,5 +253,191 @@ public:
   }
 };
 static CacheAnyFolderTest g_cacheAnyFolder;
+
+// A file the definition does not name, in a folder with samples: a thumbnail
+// database, a note, another program's settings. The cache stays good. A
+// changed sample still makes it out of date. Each outcome gets a line in
+// cache-history.txt beside the caches.
+class CacheOtherFilesTest final : public mp::test::Test {
+public:
+  CacheOtherFilesTest() : Test("functional.load.cache-other-files", Category::Functional) {}
+
+  void run() override {
+    using L = mp::SampleLibrary;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_other_files");
+    root.deleteRecursively();
+    root.createDirectory();
+    const auto cacheDir = root.getChildFile("cache");
+    cacheDir.createDirectory();
+    mp::OrganModel model;
+    for (int i = 1; i <= 6; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeWav(root.getChildFile(name));
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    auto load = [&](CapturedLog& log) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(1);
+      lib.setCacheDir(cacheDir.getFullPathName().toStdString());
+      lib.setCacheMode(L::CacheMode::PerOrgan);
+      lib.setCacheIdentity("Organ-2", "definition 00aa|100");
+      const auto report = lib.loadAll(model, root.getFullPathName().toStdString(), 0, mp::LoopSelection::Longest);
+      lib.finishCacheWrite(false);
+      (void)log;
+      return report.loaded;
+    };
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: saved"), "the first load saves a cache: " + log.all());
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails");
+    root.getChildFile("desktop.ini").replaceWithText("[.ShellClassInfo]");
+    root.getChildFile("notes.txt").replaceWithText("another program's file");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"),
+               "files the definition does not name leave the cache good: " + log.all());
+    }
+    root.getChildFile("notes.txt").replaceWithText("another program's file, changed later");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"), "a change to such a file leaves it good too: " + log.all());
+    }
+    {
+      // A sample of another length.
+      juce::WavAudioFormat wav;
+      std::unique_ptr<juce::FileOutputStream> os(root.getChildFile("s2.wav").createOutputStream());
+      os->setPosition(0);
+      os->truncate();
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          wav.createWriterFor(os.release(), 48000.0, 1, 16, juce::StringPairArray(), 0));
+      juce::AudioBuffer<float> tone(1, 9600);
+      tone.clear();
+      w->writeFromAudioSampleBuffer(tone, 0, 9600);
+    }
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: not read"), "a changed sample makes the cache out of date: " + log.all());
+    }
+    const auto history = cacheDir.getChildFile("cache-history.txt");
+    MP_CHECK(history.existsAsFile(), "the history file is there");
+    juce::StringArray lines;
+    history.readLines(lines);
+    lines.removeEmptyStrings();
+    MP_CHECK(lines.size() >= 3, "it holds a line for each outcome: " + history.loadFileAsString().toStdString());
+    MP_CHECK(lines[0].contains("samples-Organ-2.mpcache not read: there is no cache"),
+             "the first line says there was no cache yet: " + lines[0].toStdString());
+    MP_CHECK(history.loadFileAsString().contains("samples-Organ-2.mpcache saved"), "a save has its line");
+    MP_CHECK(lines[lines.size() - 1].contains("saved") && lines[lines.size() - 2].contains("not read"),
+             "the last lines say the cache was passed over and written again: " +
+                 history.loadFileAsString().toStdString());
+    root.deleteRecursively();
+  }
+};
+static CacheOtherFilesTest g_cacheOtherFiles;
+
+// A cache from an earlier release carries a stamp over every file in the
+// sample folders. It serves on while those files stand as they were. A file
+// change there that the new stamp leaves alone makes it out of date this
+// once, and the cache written then carries the new stamp.
+class CacheEarlierStampTest final : public mp::test::Test {
+public:
+  CacheEarlierStampTest() : Test("functional.load.cache-earlier-stamp", Category::Functional) {}
+
+  void run() override {
+    using L = mp::SampleLibrary;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp_cache_earlier_stamp");
+    root.deleteRecursively();
+    root.createDirectory();
+    const auto cacheDir = root.getChildFile("cache");
+    cacheDir.createDirectory();
+    mp::OrganModel model;
+    for (int i = 1; i <= 6; ++i) {
+      const auto name = "s" + std::to_string(i) + ".wav";
+      writeWav(root.getChildFile(name));
+      mp::SampleRef ref;
+      ref.sampleId = i;
+      ref.fileName = name;
+      model.samples[i] = ref;
+    }
+    const std::string rootPath = root.getFullPathName().toStdString();
+    auto load = [&](CapturedLog& log) {
+      mp::SampleLibrary lib;
+      lib.setLoadThreads(1);
+      lib.setCacheDir(cacheDir.getFullPathName().toStdString());
+      lib.setCacheMode(L::CacheMode::PerOrgan);
+      lib.setCacheIdentity("Organ-3", "definition 00aa|100");
+      const auto report = lib.loadAll(model, rootPath, 0, mp::LoopSelection::Longest);
+      lib.finishCacheWrite(false);
+      (void)log;
+      return report.loaded;
+    };
+    const auto cacheFile = cacheDir.getChildFile("samples-Organ-3.mpcache");
+    // The fingerprint sits after the magic and the version, as a 32-bit
+    // length and its bytes.
+    auto fingerprintOf = [&] {
+      juce::MemoryBlock b;
+      cacheFile.loadFileAsData(b);
+      if (b.getSize() < 12) return std::string();
+      uint32_t n = 0;
+      std::memcpy(&n, static_cast<const char*>(b.getData()) + 8, 4);
+      if (b.getSize() < 12 + static_cast<size_t>(n)) return std::string();
+      return std::string(static_cast<const char*>(b.getData()) + 12, n);
+    };
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: saved"), "the first load saves a cache: " + log.all());
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails");
+    // The cache as an earlier release wrote it: the same, with the stamp of
+    // every file in the folder.
+    {
+      mp::SampleLibrary lib;
+      const std::string now = "|n" + lib.sampleFilesStamp(model, rootPath);
+      const std::string earlier = "|f" + lib.sampleFilesStamp(model, rootPath, false);
+      MP_CHECK(now.substr(2) != earlier.substr(2), "the two stamps differ with a file the definition does not name");
+      std::string fp = fingerprintOf();
+      const auto at = fp.find(now);
+      MP_CHECK(at != std::string::npos, "the cache carries the new stamp: " + fp);
+      if (at == std::string::npos) return;
+      fp.replace(at, now.size(), earlier);
+      juce::MemoryBlock b;
+      cacheFile.loadFileAsData(b);
+      uint32_t n = 0;
+      std::memcpy(&n, static_cast<const char*>(b.getData()) + 8, 4);
+      juce::MemoryOutputStream out;
+      out.write(b.getData(), 8);
+      const auto len = static_cast<uint32_t>(fp.size());
+      out.write(&len, 4);
+      out.write(fp.data(), fp.size());
+      out.write(static_cast<const char*>(b.getData()) + 12 + n, b.getSize() - 12 - n);
+      MP_CHECK(cacheFile.replaceWithData(out.getData(), out.getDataSize()), "the earlier cache is written");
+    }
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read") && !log.has("cache: saved"),
+               "an earlier release's cache serves on, as it is: " + log.all());
+      MP_CHECK(fingerprintOf().find("|f") != std::string::npos, "and keeps its stamp");
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails, changed later");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && log.has("cache: not read") && log.has("was written for other sample files") &&
+                   log.has("cache: saved"),
+               "a change it counted makes it out of date this once: " + log.all());
+      MP_CHECK(fingerprintOf().find("|n") != std::string::npos, "and the new cache carries the new stamp");
+    }
+    root.getChildFile("Thumbs.db").replaceWithText("thumbnails, changed again");
+    {
+      CapturedLog log;
+      MP_CHECK(load(log) == 6 && !log.has("not read"), "after that such changes leave it good: " + log.all());
+    }
+    root.deleteRecursively();
+  }
+};
+static CacheEarlierStampTest g_cacheEarlierStamp;
 
 #endif  // MP_TEST_HAS_AUDIO

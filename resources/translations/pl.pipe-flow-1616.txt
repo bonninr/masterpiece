@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Przepływ powietrza piszczałek"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "Powietrze, które każda piszczałka pobiera z wiatru, jako część własnych wartości organów. Zestaw wczytany z mniejszą liczbą perspektyw niż nagrano pobiera mniej powietrza: wartość jego producenta tutaj przywraca wiatrowi ruch. Zapisywane dla tych organów."
+"Back to 100%, the organ's own figures." = "Powrót do 100%, własne wartości organów."

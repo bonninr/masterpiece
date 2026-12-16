@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Windverbrauch der Pfeifen"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "Die Luft, die jede Pfeife dem Wind entnimmt, als Anteil der eigenen Werte der Orgel. Ein Set, das mit weniger Perspektiven geladen ist als aufgenommen, verbraucht weniger Luft: der Wert seines Herstellers hier gibt dem Wind seine Bewegung zurück. Für diese Orgel gespeichert."
+"Back to 100%, the organ's own figures." = "Zurück auf 100 %, die eigenen Werte der Orgel."

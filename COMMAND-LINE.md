@@ -29,7 +29,7 @@ quotes. Options may come in any order, unless a section below says otherwise.
 ### `<organ file>`
 
 An organ to open at startup. It can be a definition (`.Organ_Hauptwerk_xml`,
-`.CustomOrgan_Hauptwerk_xml`), a GrandOrgue `.organ` file, or a package (`.rar`,
+`.CustomOrgan_Hauptwerk_xml`), a GrandOrgue `.organ` file (gzip-compressed or plain), or a package (`.rar`,
 `.orgue`). It is the same as `--odf`, and it is what **Open with Masterpiece**
 passes from a file manager. The file has to exist; anything else is ignored.
 
@@ -231,12 +231,13 @@ Fold stereo samples to one channel as they load. It halves the memory, but the
 stereo image is lost. `on`, `1`, `true` and `yes` turn it on; anything else
 turns it off. The default is `off`.
 
-### `--compress-samples <on | off>`
+### `--compress-samples <light | medium | max | on | off>`
 
-Hold the samples in memory with lossless compression, decoded as they play:
-about a third of the memory of the same format held plain. It applies to
-`int16` and `int24`. The same words as `--load-mono` turn it on. The default is
-`off`.
+Hold the samples in memory with lossless compression, decoded as they play.
+`light` takes about two thirds of the memory of the same format held plain at
+24 bits and three quarters at 16 bits, at almost no processor cost; `medium`
+about half; `max` (also `maximum` and `on`) about a third. It applies to
+`int16` and `int24`. The default is `off`.
 
 ### `--program-couplers <on | off>`
 

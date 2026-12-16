@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -49,11 +50,18 @@ enum class LoopSelection {
   First,        // the file's own first loop, whatever the author intended
 };
 
+// A .wav in another program's own compressed format (#1522): format tag
+// 0xFFFF and a chunk named HWc..., which Masterpiece cannot decode.
+bool isOtherCompressedWav(const std::filesystem::path& path);
+
 struct SampleLoadReport {
   int loaded = 0;
   int missing = 0;    // referenced but not on disk
   int missingFileCount = 0;  // the files behind `missing`: one file can serve several samples
   int encrypted = 0;  // .hbw/.hbx — ADR-003, we do not decode these
+  // .wav files in another program's own compressed format (format tag
+  // 0xFFFF with an HWc chunk, #1522): a closed codec, not decoded.
+  int otherCompressed = 0;
   int wanted = 0;     // what the pipework asked for, of which `loaded` arrived
   int licensed = 0;   // left out: the publisher's licence is not confirmed
   int failed = 0;     // present but unreadable
@@ -64,22 +72,62 @@ struct SampleLoadReport {
 
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
-// levels, 2 light, 3 high, 4 max.
-inline int compressSetting(SplitRiceLevel level) {
+// levels, 2 light, 3 high, 4 max, 5 ultra light (#1343), 6 lossy light and
+// 7 lossy max (#1477), each over kLossyCodecLevel.
+inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
+  if (lossy == LossyLevel::Light) return 6;
+  if (lossy == LossyLevel::Max) return 7;
   switch (level) {
     case SplitRiceLevel::Light: return 2;
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
+    case SplitRiceLevel::UltraLight: return 5;
     default: return 1;
   }
 }
+// The presets the player chooses from (#1343): light about 1.5x at almost no
+// processor cost, medium about 2x, maximum about 3x; then the lossy ones
+// (#1477), which round away the bits under the recording's noise first.
+enum class CompressPreset { Light, Medium, Maximum, LossyLight, LossyMax };
+inline SplitRiceLevel presetLevel(CompressPreset p) {
+  switch (p) {
+    case CompressPreset::Light: return SplitRiceLevel::UltraLight;
+    case CompressPreset::Medium: return SplitRiceLevel::Light;
+    case CompressPreset::LossyLight:
+    case CompressPreset::LossyMax: return kLossyCodecLevel;
+    default: return SplitRiceLevel::Medium;
+  }
+}
+inline LossyLevel presetLossy(CompressPreset p) {
+  return p == CompressPreset::LossyLight ? LossyLevel::Light
+         : p == CompressPreset::LossyMax ? LossyLevel::Max
+                                         : LossyLevel::None;
+}
+inline CompressPreset compressPreset(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
+  if (lossy == LossyLevel::Light) return CompressPreset::LossyLight;
+  if (lossy == LossyLevel::Max) return CompressPreset::LossyMax;
+  switch (level) {
+    case SplitRiceLevel::UltraLight: return CompressPreset::Light;
+    case SplitRiceLevel::Light: return CompressPreset::Medium;
+    default: return CompressPreset::Maximum;
+  }
+}
+// A settings file's number to a level, as it was saved. High and max are no
+// longer offered but still decode: an organ saved at one keeps it, and with it
+// the sample cache written at it, until the player chooses another.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
+    case 5: return SplitRiceLevel::UltraLight;
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
+    case 6:
+    case 7: return kLossyCodecLevel;
     default: return SplitRiceLevel::Medium;
   }
+}
+inline LossyLevel lossyFromCompressSetting(int setting) {
+  return setting == 6 ? LossyLevel::Light : setting == 7 ? LossyLevel::Max : LossyLevel::None;
 }
 
 class SampleLibrary {
@@ -157,6 +205,40 @@ public:
   // it once. It is a real conversion, so it is also a real decision: nothing
   // above the target's Nyquist survives it.
   void setLoadSampleRate(double hz) { loadRate_ = hz > 0.0 ? hz : 0.0; }
+  // Samples retuned at load (BakeResampler.h): each sample held whole is
+  // resampled to the pitch it will play at and to the device's rate, and a
+  // voice then plays its frames with no interpolation. `ratio` gives the
+  // pitch ratio for a sample, from its id and the note its file declares
+  // (negative for none), 1 for a sample that only takes the device's rate
+  // and zero or less for one to keep exactly as recorded; it is
+  // called on the loading threads. `stamp` names everything the ratios
+  // depend on, for the sample cache. An empty `ratio` turns it off.
+  void setBake(double deviceRate, std::function<double(Id, double)> ratio, std::string stamp) {
+    bakeRate_ = ratio ? deviceRate : 0.0;
+    bakeRatio_ = std::move(ratio);
+    bakeStamp_ = bakeRatio_ ? std::move(stamp) : std::string();
+  }
+  // The fade each retuned sample's loop is given in its frames, in
+  // milliseconds, from its id: what its pipe's layer asks of a voice, so the
+  // voice has none to render. 0 keeps the loop as recorded.
+  void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  bool bakes() const { return static_cast<bool>(bakeRatio_); }
+  // A file recorded at half the device's rate keeps that rate when it is
+  // retuned at load, so the voices can render at the samples' rate and the
+  // processor raise each bus once (#1591). The pitch is baked as before.
+  void setBakeKeepsHalfRate(bool on) { bakeHalfRate_ = on; }
+  // The one rate every sample held has, false for none loaded or for a mix:
+  // the rate the voices can render at.
+  bool uniformRate(double& hz) const;
+  // How many samples the last load retuned.
+  size_t bakedCount() const;
+  // What readInto takes for one sample.
+  struct Bake {
+    double rate = 0.0;                     // the device's, 0 to keep the file's
+    std::function<double(double)> ratio;   // from the file's note
+    double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
+    bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
+  };
   double loadSampleRate() const { return loadRate_; }
 
   void setStorage(SampleStorage s) { storage_ = s; }
@@ -173,6 +255,12 @@ public:
   // Read only while the samples are coded.
   void setCodeLevel(mp::SplitRiceLevel level) { codeLevel_ = level; }
   mp::SplitRiceLevel codeLevel() const { return codeLevel_; }
+  // The lossy level (#1477): None keeps every count; Light and Max round
+  // away the bits under each block's noise floor, then code at
+  // kLossyCodecLevel whatever the level above. Read only while the samples
+  // are coded; the cache keeps it and is written again when it changes.
+  void setCodeLossy(mp::LossyLevel lossy) { codeLossy_ = lossy; }
+  mp::LossyLevel codeLossy() const { return codeLossy_; }
   // The samples loaded that are held coded.
   size_t codedCount() const;
 
@@ -238,6 +326,10 @@ public:
   // default: these files are gigabytes, and a cache per organ per settings
   // combination fills a disk without ever being asked to.
   void setCacheMode(CacheMode m) { cacheMode_ = m; }
+  // Stand-ins for every sample: one silent looped buffer, nothing read from
+  // disk. For traces of the organ network (ProcessorTrace), never for play.
+  void setStandIns(bool on) { standIns_ = on; }
+  bool standIns() const { return standIns_; }
   CacheMode cacheMode() const { return cacheMode_; }
 
   // Identifies WHICH organ, for the filename, and whether the definition has
@@ -390,6 +482,10 @@ public:
   // out. `stopped`, when given, ends an archive's pass at the next file it
   // passes: in a solid set the waveform can lie at the far end, a walk of a
   // minute or more, and a cancelled load does not wait for it (#1139).
+  // The note each of these samples' files states (readFileMidiNote), read
+  // from the header alone. Files on disk; a sample with no note is left out.
+  std::unordered_map<Id, double> readFileMidiNotes(const std::vector<Id>& sampleIds, const OrganModel& model,
+                                                   const std::string& organRootDir) const;
   std::unordered_map<Id, WaveformFile> readWaveformFiles(const std::vector<Id>& sampleIds,
                                                          const OrganModel& model,
                                                          const std::string& organRootDir,
@@ -437,13 +533,21 @@ public:
   // another definition or another version of it, or the settings that differ
   // ("w2 -> w3").
   static std::string cacheDifference(const std::string& written, const std::string& wanted);
+  // The sample files' sizes and times, part of a cache's fingerprint: the
+  // files the definition names, or with namedOnly false every file in the
+  // sample folders, as earlier releases stamped their caches.
+  std::string sampleFilesStamp(const OrganModel& model, const std::string& organRootDir,
+                               bool namedOnly = true) const;
 
 private:
   // `why`, when given, says why a cache was passed over before its samples
   // were read: none there, another program version, another organ or other
   // settings, or more than memory allows. Empty when it was read.
+  // earlier: the fingerprint a cache of an earlier release would carry for
+  // the same load, asked only when the cache holds another one.
   bool readCache(Store& out, const std::string& fingerprint,
-                 LoadProgress* progress = nullptr, std::string* why = nullptr) const;
+                 LoadProgress* progress = nullptr, std::string* why = nullptr,
+                 const std::function<std::string()>& earlier = {}) const;
 
   std::shared_ptr<const OrganArchive> archive_;
   std::string archivePrefix_;
@@ -457,6 +561,14 @@ private:
   std::string standardNoiseDir_;
   std::string cacheOrganId_;
   std::string cacheOdfStamp_;
+  // The sample files as the load found them (sampleFilesStamp), part of the
+  // cache's fingerprint; empty when no cache is read or written.
+  std::string samplesStamp_;
+  // One line in cache-history.txt beside the caches: when, which cache, what
+  // became of it. Read by the diagnostics export.
+  // cacheFile: the cache the line is about, by default the current one.
+  void noteCacheEvent(const std::string& what, const std::string& cacheFile = {}) const;
+  mutable std::mutex historyMutex_;
   CacheMode cacheMode_ = CacheMode::Single;
   mutable int64_t cacheRead_ = 0;
   mutable std::atomic<int64_t> cacheWritten_{0};
@@ -477,7 +589,8 @@ private:
                        int64_t maxFrames, LoopSelection selection,
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
-                       int releaseMaxMs = 0);
+                       int releaseMaxMs = 0, bool grandOrgueLoops = false,
+                       const Bake* bake = nullptr);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -491,26 +604,34 @@ private:
   // FILE frames, or -1 when the file marks no such point.
   // The last cue point in the file, where a release begins; -1 for none.
   static int64_t lastCueInFile(const juce::AudioFormatReader& reader);
+  // `grandOrgueLoops`: the rules of an organ defined in GrandOrgue's format
+  // (usableLoops); `loopStart` is the chosen loop's, for those rules.
   static int64_t releaseCueInFile(const juce::AudioFormatReader& reader,
-                                  int64_t totalFrames, int64_t loopEnd);
+                                  int64_t totalFrames, int64_t loopEnd,
+                                  bool grandOrgueLoops = false, int64_t loopStart = -1);
   // What the file's own smpl chunk says it sounds at, as a fractional
   // concert-pitch MIDI note. Left negative when the file declares none.
   static void readFileMidiNote(const juce::AudioFormatReader& reader,
                                SampleBuffer& out);
   static void readLoopPoints(const juce::AudioFormatReader& reader,
-                             SampleBuffer& out, LoopSelection selection);
+                             SampleBuffer& out, LoopSelection selection,
+                             bool grandOrgueLoops = false);
   // Choose one loop from the metadata, judged against `limitFrames`.
   static void pickLoop(const juce::AudioFormatReader& reader,
                        int64_t limitFrames, LoopSelection selection,
-                       int64_t& outStart, int64_t& outEnd);
+                       int64_t& outStart, int64_t& outEnd, bool grandOrgueLoops = false);
   // Every loop of the file a voice may play: the smpl chunk's loops less those
-  // reaching past the release cue and those that overlap no other.
+  // reaching past the release cue and those that overlap no other. An organ
+  // defined in GrandOrgue's format keeps a loop with a cue inside it, as
+  // GrandOrgue does (#1548); any other keeps it when the file has no other
+  // loop (#1659).
   static std::vector<SampleBuffer::LoopSpan> usableLoops(
-      const juce::AudioFormatReader& reader);
+      const juce::AudioFormatReader& reader, bool grandOrgueLoops = false);
   // Where the chosen loop ends in the FULL file — this is what decides how
   // much has to be preloaded for a note to sustain.
   static int64_t selectLoopEnd(const juce::AudioFormatReader& reader,
-                               int64_t totalFrames, LoopSelection selection);
+                               int64_t totalFrames, LoopSelection selection,
+                               bool grandOrgueLoops = false);
 
   juce::AudioFormatManager formats_;
   int loadThreads_ = 0;
@@ -518,6 +639,11 @@ private:
   SampleStorage storage_ = SampleStorage::Int24;
   bool codeSamples_ = false;
   mp::SplitRiceLevel codeLevel_ = mp::SplitRiceLevel::Medium;
+  mp::LossyLevel codeLossy_ = mp::LossyLevel::None;
+  // The level samples are coded at: a lossy level's own, or the one chosen.
+  mp::SplitRiceLevel codingLevel() const {
+    return codeLossy_ != mp::LossyLevel::None ? mp::kLossyCodecLevel : codeLevel_;
+  }
   bool loadMono_ = false;
   // How many notes of a rank are loaded: 1 for every note, 2 for every
   // second, 3 for every third.
@@ -525,8 +651,26 @@ private:
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
+  double bakeRate_ = 0.0;
+  bool bakeHalfRate_ = false;
+  std::function<double(Id, double)> bakeRatio_;
+  std::function<double(Id)> bakeFadeMs_;
+  // One sample's request, in `one`; null while nothing is retuned.
+  const Bake* bakeFor(Id id, Bake& one) const {
+    if (!bakeRatio_) return nullptr;
+    one.rate = bakeRate_;
+    one.keepHalfRate = bakeHalfRate_;
+    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    return &one;
+  }
+  std::string bakeStamp_;
+  // The organ loading is defined in GrandOrgue's format: its files' loops
+  // and cues are read by GrandOrgue's rules (usableLoops). Set by loadAll.
+  bool grandOrgueLoops_ = false;
   bool streamReleases_ = false;
   bool licenceConfirmed_ = false;
+  bool standIns_ = false;
   int64_t streamHead_ = 48000; // one second
   int streamHeadPercent_ = 0;
   // What the audio thread reads. Always points at one of `generations_`.

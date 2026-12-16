@@ -24,7 +24,17 @@ class ScorePlayer {
 public:
   struct Event {
     double seconds = 0.0;
-    uint8_t channel = 1;  // 1..16
+    // 1..16: a MIDI channel. 17..32: a direct slot, the keyboard named for it
+    // in play(): a manual no channel reaches (#1319).
+    uint8_t channel = 1;
+    uint8_t note = 60;
+    bool on = true;
+  };
+  static constexpr int kFirstDirect = 17;
+  static constexpr int kDirectSlots = 16;
+  // A note for a direct slot's keyboard, handed to the processor each block.
+  struct DirectNote {
+    int keyboard = 0;
     uint8_t note = 60;
     bool on = true;
   };
@@ -32,8 +42,9 @@ public:
   void prepare(double sampleRate);
 
   // Message thread. `events` sorted by time, note-offs before note-ons at the
-  // same moment (orderEvents() does it). Starts at `fromSeconds`.
-  void play(std::vector<Event> events, double fromSeconds);
+  // same moment (orderEvents() does it). Starts at `fromSeconds`. `direct`
+  // names the keyboard of each direct slot, channel 17 first.
+  void play(std::vector<Event> events, double fromSeconds, std::array<int, kDirectSlots> direct = {});
   // Stops; the keys it holds are let go in the next block.
   void stop();
   bool isPlaying() const { return playing_.load(std::memory_order_acquire); }
@@ -57,13 +68,28 @@ public:
 
   // Audio thread, once per block, after the recorder.
   void process(juce::MidiBuffer& midi, int numSamples);
+  // Audio thread, right after process(): the block's notes for direct slots,
+  // in order; the list is empty afterwards.
+  template <typename F>
+  void takeDirect(F&& play) {
+    for (int i = 0; i < directCount_; ++i) play(direct_[static_cast<size_t>(i)]);
+    directCount_ = 0;
+  }
 
 private:
   void releaseHeld(juce::MidiBuffer& midi);
+  // A note on a channel or a direct slot; false when the block's direct list
+  // is full, and the event waits for the next block.
+  bool send(juce::MidiBuffer& midi, int channel, int note, bool on, int offset);
 
   juce::SpinLock lock_;
   // Guarded by lock_.
   std::vector<Event> events_;
+  std::array<int, kDirectSlots> slots_{};
+  // Audio thread: the block's direct notes, taken by the processor. Room for
+  // every direct key at once, so a release always fits in one block.
+  std::array<DirectNote, kDirectSlots * 128> direct_{};
+  int directCount_ = 0;
   double startAt_ = 0.0;
   bool restart_ = false;
   bool stopRequested_ = false;
@@ -78,7 +104,7 @@ private:
   // How many of the playing's notes hold each key, by channel and note: two
   // staves given the same manual share keys, and a key goes up only when the
   // last of them lets go.
-  std::array<uint8_t, 16 * 128> held_{};
+  std::array<uint8_t, (16 + kDirectSlots) * 128> held_{};
   int heldCount_ = 0;
 
   std::atomic<bool> active_{false};   // the audio thread has work: playing or releasing

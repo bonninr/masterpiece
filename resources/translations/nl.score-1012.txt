@@ -13,7 +13,7 @@
 "The next jump mark" = "De volgende springmarkering"
 "Page back" = "Pagina terug"
 "Page forward" = "Pagina verder"
-"Learn a console button for" = "Een knop van de speeltafel leren voor"
+"Learn button for" = "Knop leren voor"
 "Line" = "Regel"
 "Jump" = "Sprong"
 "Step" = "Stap"

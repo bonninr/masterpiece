@@ -1,0 +1,2 @@
+"Pipe drift" = "Drift píšťal"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "Výška každé píšťaly se během znění pomalu mění, nejvýše o tuto hodnotu, každá píšťala zvlášť. Slyšet u tónů zahraných po zapnutí; vypnuto nic nestojí."

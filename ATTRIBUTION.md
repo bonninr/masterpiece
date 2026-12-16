@@ -171,6 +171,12 @@ packages, and [WavPack](https://www.wavpack.com/), which decodes compressed samp
 (both BSD licence), and [sfArkLib](https://github.com/raboof/sfArkLib) (GPL-3.0),
 which unpacks sfArk SoundFonts for jOrgan organs.
 
+The voicing EQ's headphone corrections are those computed by
+[AutoEq](https://github.com/jaakkopasanen/AutoEq), Copyright (c) 2018-2022
+Jaakko Pasanen, under the MIT licence
+([resources/eq/AutoEq-LICENCE.txt](resources/eq/AutoEq-LICENCE.txt)), from the
+measurements of the labs it names; `tools/gen-eq-corrections.py` bundles them.
+
 The score panel engraves with [Verovio](https://www.verovio.org/) (LGPL-3.0) in
 the [Bravura](https://github.com/steinbergmedia/bravura) music font (SIL Open
 Font License 1.1).

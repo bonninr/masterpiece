@@ -155,4 +155,19 @@ inline double tuningErrorCents(double unit, double maxCents, double maxHz, doubl
   return unit * std::min(maxCents, hzCents);
 }
 
+// Pipe drift: a pipe's own slow wander in pitch while it sounds, as the
+// pipes of an organ move a little apart with the wind and the temperature,
+// measured in percent of its depth. It crosses its range in a few seconds
+// (a settled speed of 40 % a second) and turns back at the walls, so a held
+// note moves and two pipes move apart.
+inline RandomWalk pipeDriftWalk() {
+  RandomWalk w;
+  w.on = true;
+  w.damping = 1.0;
+  w.accel = 40.0 * 1.4142135623730951;  // speed spread = accel / sqrt(2 x damping)
+  w.fn = 11;
+  w.maxPct = 100.0;
+  return w;
+}
+
 } // namespace mp

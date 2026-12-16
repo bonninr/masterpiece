@@ -39,7 +39,7 @@ endif()
 # loop runs on its timers there.
 option(MP_BUILD_CLAP "Build the plugin as CLAP too (clap-juce-extensions)" OFF)
 set(MP_CLAP_JUCE_DIR "" CACHE PATH "A clap-juce-extensions checkout with its submodules; fetched when empty")
-set(MP_CLAP_JUCE_COMMIT "3837f4a" CACHE STRING "clap-juce-extensions commit")
+set(MP_CLAP_JUCE_COMMIT "1a1f724" CACHE STRING "clap-juce-extensions commit")
 if(MP_BUILD_CLAP)
   if(MP_CLAP_JUCE_DIR STREQUAL "")
     include(FetchContent)

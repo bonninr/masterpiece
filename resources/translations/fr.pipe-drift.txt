@@ -1,0 +1,2 @@
+"Pipe drift" = "Dérive des tuyaux"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "La hauteur de chaque tuyau varie lentement pendant qu'il sonne, jusqu'à cette valeur, chaque tuyau pour lui-même. Audible sur les notes jouées une fois activée ; désactivée, elle ne coûte rien."

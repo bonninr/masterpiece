@@ -110,4 +110,24 @@ public:
 };
 static LoadPlanTest g_loadPlan;
 
+// Each rank's perspective, for the rank routing list's choices of a division
+// and a perspective (#1341).
+class PerspectiveByRankTest final : public mp::test::Test {
+public:
+  PerspectiveByRankTest() : Test("functional.loader.perspective-by-rank", Category::Functional) {}
+  void run() override {
+    const auto by = mp::perspectiveByRank(twoPerspectives(true));
+    MP_CHECK(by.size() == 6, "six ranks have a perspective, the blower none: " + std::to_string(by.size()));
+    MP_CHECK(by.count(1) && by.at(1) == "front" && by.count(5) && by.at(5) == "rear" && by.count(7) == 0,
+             "the front's and the rear's");
+    mp::OrganModel one;
+    mp::Rank r;
+    r.rankId = 1;
+    r.name = "Principal 8";
+    one.ranks[1] = r;
+    MP_CHECK(mp::perspectiveByRank(one).empty(), "an organ recorded from one place: none");
+  }
+};
+static PerspectiveByRankTest g_perspectiveByRank;
+
 }  // namespace

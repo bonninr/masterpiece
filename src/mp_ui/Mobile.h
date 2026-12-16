@@ -13,6 +13,19 @@ inline constexpr bool kMobile = true;
 inline constexpr bool kMobile = false;
 #endif
 
+// Whether the automatic setup is offered: on computers and iPads. On Android
+// and on an iPhone it would run for many minutes on a small, warm processor,
+// and its numbers would not hold for long.
+inline bool automaticSetupOffered() {
+#if JUCE_ANDROID
+  return false;
+#elif JUCE_IOS
+  return juce::SystemStats::getDeviceDescription().containsIgnoreCase("iPad");
+#else
+  return true;
+#endif
+}
+
 // Whether presses are worked as a finger's: on phones and tablets, and
 // elsewhere with MASTERPIECE_TOUCH=1, which tries it with a mouse.
 bool touchInput();
@@ -102,6 +115,55 @@ void showInPlace(juce::TopLevelWindow& window);
 // the window is hidden (#140: on top the first time, not after reopening, and
 // a window remade on every change of focus caught clicks where it had been).
 void showFloating(juce::DocumentWindow& window, bool show, bool onTop);
+// macOS: the system's full screen and View > Full screen are one (#1429).
+// Whether the console takes the system's state `now`: the same at the check
+// before, so not a window on its way in or out, different from the
+// console's, and no change the program asked for still settling.
+inline bool followsSystemFullScreen(bool now, bool before, bool console, bool settling) {
+  return !settling && now == before && now != console;
+}
+
+// Linux: full screen is the window over the whole display, and the desktop
+// can end it by itself, from GNOME's overview or by moving the window
+// (#1674). The console leaves full screen when the window has covered the
+// display and two checks in a row find it smaller or elsewhere. A desktop
+// that keeps a panel of its own never lets the window cover the display, and
+// there the console stays as the player set it.
+class FullScreenCover {
+public:
+  // At every check. True when the console should leave full screen.
+  bool ended(bool consoleFull, bool covers) {
+    if (!consoleFull) {
+      covered_ = false;
+      misses_ = 0;
+      return false;
+    }
+    if (covers) {
+      covered_ = true;
+      misses_ = 0;
+      return false;
+    }
+    return covered_ && ++misses_ >= 2;
+  }
+
+private:
+  bool covered_ = false;
+  int misses_ = 0;
+};
+
+// Whether a window covers a display, to the pixel or two that a scale factor
+// rounds away.
+inline bool coversDisplay(juce::Rectangle<int> window, juce::Rectangle<int> display) {
+  return window.expanded(2).contains(display);
+}
+
+// Every window showFloating showed, and any other marked kFollowsFront, above
+// the console while this program is in front and not above anyone else's
+// windows when it is not (#1427): the split, the learning windows and the
+// console profiles were left above other programs. `except` keeps a rule of
+// its own (the combinations window). The main window's timer calls it.
+void followFront(bool front, const juce::Component* except = nullptr);
+inline const juce::Identifier kFollowsFront{"mpFollowsFront"};
 
 // On a phone or tablet every panel and dialog is shown inside the main window,
 // in this layer over the console: one window for the system to place, turn
@@ -164,6 +226,14 @@ class DesktopTooltips : public juce::TooltipWindow {
 public:
   DesktopTooltips() : juce::TooltipWindow(nullptr, 700) {}
   juce::String getTipFor(juce::Component& component) override;
+  // The size of the window the tip belongs to (#1432). JUCE takes it from the
+  // component under the mouse, transforms and all: over the console, a page
+  // drawn at a third of its size, the tip came out a third of its size and,
+  // placed by the same factor, far from the pointer.
+  float getDesktopScaleFactor() const override;
+
+private:
+  juce::Component::SafePointer<juce::Component> window_;
 };
 
 // Gives a dialog's content tooltips of its own, which go with it.
@@ -178,6 +248,14 @@ bool inOwnTooltips(const juce::Component& component);
 void keepFileDialogsWithProgram();
 #else
 inline void keepFileDialogsWithProgram() {}
+#endif
+
+// macOS: the system's thermal state ("nominal", "fair", "serious",
+// "critical"), for the performance check. Empty elsewhere.
+#if JUCE_MAC
+juce::String macThermalState();
+#else
+inline juce::String macThermalState() { return {}; }
 #endif
 
 // Closes the front-most window other than `mainWindow`, as its own close
@@ -242,6 +320,18 @@ juce::File holdPickedAccess(const juce::URL& picked);
 void restoreHeldAccess();
 // The paths of what is remembered as lent, for the checks in the Log tab.
 juce::StringArray heldDocuments();
+// One line per remembered document for those checks: its path and how its
+// loan went at this start (bookmark resolved, renewed, access started).
+juce::StringArray heldDocumentReport();
+// Where a remembered path is now. The system may give a lent document another
+// path at a later start: the app's own folder after it is installed again, a
+// file the player moved. The path itself when nothing moved.
+juce::File heldLocation(const juce::File& remembered);
 #endif
+
+// `path` after the file or folder it lies in moved: each move is the old path
+// and the new one. The path itself when no move holds it.
+juce::String movedPath(const juce::String& path,
+                       const std::vector<std::pair<juce::String, juce::String>>& moves);
 
 }  // namespace mp::ui

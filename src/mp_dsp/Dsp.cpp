@@ -15,8 +15,6 @@ const juce::dsp::LookupTableTransform<float>& sineTable() {
   return table;
 }
 
-constexpr double kTwoPi = juce::MathConstants<double>::twoPi;
-
 // Shutter inertia: how long the shades take to follow the shoe. Slow enough to
 // kill zipper noise, fast enough that the swell still feels immediate.
 constexpr double kShutterRampSeconds = 0.05;
@@ -78,10 +76,7 @@ void TremulantLfo::drift(const Tremulant& t, int numFrames) {
   depthMul_ = static_cast<float>(depthWalk_.step(dt));
 }
 
-float TremulantLfo::nextSample(const Tremulant& t, bool engaged,
-                               const EngineSwitch& sw) {
-  if (sw.simpleWavOnly || !sw.enableTremulant) return 0.0f;
-
+void TremulantLfo::rearm(const Tremulant& t, bool engaged) {
   // Re-arm the ramps only when the request or the file's ramp settings change;
   // SmoothedValue does the per-sample work.
   if (engaged != lastEngaged_ || t.startPercent != lastStartPercent_ ||
@@ -94,14 +89,44 @@ float TremulantLfo::nextSample(const Tremulant& t, bool engaged,
     lastStartPercent_ = t.startPercent;
     lastStopPercent_ = t.stopPercent;
   }
+}
+
+float TremulantLfo::nextSample(const Tremulant& t, bool engaged,
+                               const EngineSwitch& sw) {
+  if (sw.simpleWavOnly || !sw.enableTremulant) return 0.0f;
+  rearm(t, engaged);
 
   // A rate of zero or a nonsense rate from a malformed ODF must not spin the
   // phase accumulator out of range; clamp to something an organ can produce.
   const double hz = std::clamp(rateHz_.getNextValue() * rateMul_, 0.0, 40.0);
   const float depth = std::clamp(depthEnv_.getNextValue(), 0.0f, 1.0f);
 
-  phase_ += kTwoPi * hz / sampleRate_;
-  if (phase_ >= kTwoPi) phase_ -= kTwoPi * std::floor(phase_ / kTwoPi);
+  step(hz);
+
+  return depth * depthMul_ * sineTable()(static_cast<float>(phase_));
+}
+
+float TremulantLfo::advance(const Tremulant& t, bool engaged, const EngineSwitch& sw,
+                            int frames) {
+  if (sw.simpleWavOnly || !sw.enableTremulant || frames <= 0) return 0.0f;
+  rearm(t, engaged);
+
+  // The rate at rest, the usual case: the same step every frame, worked out
+  // once. Gliding, it moves a frame at a time as in nextSample.
+  if (rateHz_.isSmoothing()) {
+    for (int f = 0; f < frames; ++f) step(std::clamp(rateHz_.getNextValue() * rateMul_, 0.0, 40.0));
+  } else {
+    const double hz = std::clamp(rateHz_.getTargetValue() * rateMul_, 0.0, 40.0);
+    const double inc = kTwoPi * hz / sampleRate_;
+    for (int f = 0; f < frames; ++f) {
+      phase_ += inc;
+      if (phase_ >= kTwoPi) phase_ -= kTwoPi * std::floor(phase_ / kTwoPi);
+    }
+  }
+  float depth = depthEnv_.getTargetValue();
+  if (depthEnv_.isSmoothing())
+    for (int f = 0; f < frames; ++f) depth = depthEnv_.getNextValue();
+  depth = std::clamp(depth, 0.0f, 1.0f);
 
   return depth * depthMul_ * sineTable()(static_cast<float>(phase_));
 }
@@ -127,7 +152,10 @@ void EnclosureFilter::prepare(const juce::dsp::ProcessSpec& spec) {
   gain_.setCurrentAndTargetValue(1.0f);
   cutoffHz_ = 0.0;
   shelfDb_ = -1.0;   // forces the first updateFor to place the filter
+  lastKeyValid_ = false;
   shelfLowPass_ = false;
+  ramp_.assign(std::max<size_t>(512, spec.maximumBlockSize), 1.0f);
+  shelfMade_ = shelfTaken_ = 0;
 }
 
 void EnclosureFilter::reset(double sampleRate) {
@@ -152,6 +180,23 @@ EnclosureFilter::Shelf EnclosureFilter::keyOf(double maxHz, double minHz) {
 
 void EnclosureFilter::updateFor(const Enclosure& e) {
   const double s = clamp01(smoothShutter_.getCurrentValue());
+
+  // The same figures as the last block: the corner, the gain target and the
+  // shelf's test would all come out as they did, so none is worked out again.
+  const bool caching = skipSwitch().load(std::memory_order_relaxed);
+  const Key key{s,
+                sampleRate_,
+                e.closedMaxHz,
+                e.closedMinHz,
+                e.closedShelfDb,
+                e.openMaxHz,
+                e.openMinHz,
+                e.closedAttnDb,
+                e.openAttnDb,
+                e.linearAmplitude};
+  if (caching && lastKeyValid_ && key == lastKey_) return;
+  lastKey_ = key;
+  lastKeyValid_ = true;
 
   // The shelf's corner moves geometrically between the closed and open
   // figures: shades are heard in octaves, not hertz, so a linear sweep would
@@ -201,6 +246,39 @@ void EnclosureFilter::updateFor(const Enclosure& e) {
   const auto c = shelfLowPass_ ? Shelves::makeHighShelf(sampleRate_, hz, q, depthGain)
                                : Shelves::makeLowShelf(sampleRate_, hz, q, depthGain);
   for (auto& f : shelf_) *f.coefficients = c;
+  ++shelfMade_;
+}
+
+void EnclosureFilter::lead(const Enclosure& e, double shutter01, int numSamples) {
+  numSamples = std::min(numSamples, static_cast<int>(ramp_.size()));
+  smoothShutter_.setTargetValue(clamp01(shutter01));
+  smoothShutter_.skip(numSamples);
+  updateFor(e);
+  shelfTaken_ = shelfMade_;
+  ramping_ = gain_.isSmoothing();
+  if (ramping_)
+    for (int i = 0; i < numSamples; ++i) ramp_[static_cast<size_t>(i)] = gain_.getNextValue();
+  still_ = gain_.getTargetValue();
+}
+
+void EnclosureFilter::follow(const EnclosureFilter& leader, juce::dsp::AudioBlock<float> block) {
+  if (this != &leader && shelfTaken_ != leader.shelfMade_) {
+    for (size_t i = 0; i < std::min(shelf_.size(), leader.shelf_.size()); ++i)
+      *shelf_[i].coefficients = *leader.shelf_[i].coefficients;
+    shelfTaken_ = leader.shelfMade_;
+  }
+  const int n = std::min(static_cast<int>(block.getNumSamples()), static_cast<int>(leader.ramp_.size()));
+  for (size_t ch = 0; ch < block.getNumChannels(); ++ch) {
+    if (ch < shelf_.size()) {
+      auto one = block.getSingleChannelBlock(ch);
+      shelf_[ch].process(juce::dsp::ProcessContextReplacing<float>(one));
+    }
+    if (leader.ramping_)
+      juce::FloatVectorOperations::multiply(block.getChannelPointer(ch), leader.ramp_.data(), n);
+    else if (leader.still_ != 1.0f)
+      juce::FloatVectorOperations::multiply(block.getChannelPointer(ch), leader.still_, n);
+  }
+  for (auto& f : shelf_) f.snapToZero();
 }
 
 float EnclosureFilter::process(float x, const Enclosure& e, double shutter01,
@@ -227,17 +305,34 @@ void EnclosureFilter::processBlock(juce::dsp::AudioBlock<float> block,
   smoothShutter_.setTargetValue(clamp01(shutter01));
   smoothShutter_.skip(numSamples);
   updateFor(e);
+  shelfTaken_ = kOwnShelf;
 
   const auto numCh = block.getNumChannels();
   // Channels beyond those prepared take the level alone: the audio thread
   // never allocates, and prepare() sizes the shelves for every output.
   const size_t filtered = std::min(numCh, shelf_.size());
-  for (int i = 0; i < numSamples; ++i) {
-    const float g = gain_.getNextValue();
-    for (size_t ch = 0; ch < numCh; ++ch) {
-      const float x = block.getSample(static_cast<int>(ch), i);
-      block.setSample(static_cast<int>(ch), i,
-                      (ch < filtered ? shelf_[ch].processSample(x) : x) * g);
+  // Each channel's shelf over the whole block, then the level: the biquad's
+  // state stays in registers for the block, where a sample at a time across
+  // the channels stored and reloaded it every sample. The same arithmetic
+  // in the same order, the result the same to the bit.
+  for (size_t ch = 0; ch < filtered; ++ch) {
+    auto one = block.getSingleChannelBlock(ch);
+    shelf_[ch].process(juce::dsp::ProcessContextReplacing<float>(one));
+  }
+  if (!gain_.isSmoothing()) {
+    // A level at rest: one multiply a sample, none at unity.
+    const float g = gain_.getTargetValue();
+    if (g != 1.0f)
+      for (size_t ch = 0; ch < numCh; ++ch)
+        juce::FloatVectorOperations::multiply(block.getChannelPointer(ch), g, numSamples);
+  } else {
+    constexpr int kChunk = 256;
+    float gains[kChunk];
+    for (int from = 0; from < numSamples; from += kChunk) {
+      const int n = std::min(kChunk, numSamples - from);
+      for (int i = 0; i < n; ++i) gains[i] = gain_.getNextValue();
+      for (size_t ch = 0; ch < numCh; ++ch)
+        juce::FloatVectorOperations::multiply(block.getChannelPointer(ch) + from, gains, n);
     }
   }
   for (auto& f : shelf_) f.snapToZero();

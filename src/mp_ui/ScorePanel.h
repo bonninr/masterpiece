@@ -137,6 +137,9 @@ public:
   // The keyboard a staff plays at a moment of the playing: the last manual
   // change before it, or the score's own.
   Id keyboardForStaffAt(int staff, double ms) const;
+  // Manual changes the score writes as staff text, "Gt." or "Sw." (#1327),
+  // added as manual change marks where the player set none.
+  void addStaffTextManuals();
   bool muted(int staff) const { return muted_.count(staff) != 0; }
 
   // The score's own settings (#1012), saved into its file with the marks:
@@ -259,7 +262,10 @@ private:
   void chooseManuals();
   void refreshButtons();
   void readTimeline();
-  std::vector<ScorePlayer::Event> eventsForPlaying(double fromSeconds = 0.0) const;
+  // `slots`, when given, receives the keyboard of each direct slot the
+  // events use (channels 17 and up), for ScorePlayer::play().
+  std::vector<ScorePlayer::Event> eventsForPlaying(double fromSeconds = 0.0,
+                                                 std::array<int, ScorePlayer::kDirectSlots>* slots = nullptr) const;
   double firstNoteMsOnPage(int slot) const;
   juce::Rectangle<int> pageArea() const;
   juce::Rectangle<int> slotArea(int slot) const;
@@ -328,6 +334,8 @@ private:
   // and any number typed or stepped. The tempo marks that follow keep their
   // proportion: the whole score plays at the same ratio to what is written.
   juce::Slider tempo_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
+  // The bar on two rows: the panel too narrow for one (resized()).
+  bool twoRows_ = false;
   double scoreBpm_ = 120.0;
   void showTempo();
   juce::TextButton manuals_{TRANS("Manuals...")};
