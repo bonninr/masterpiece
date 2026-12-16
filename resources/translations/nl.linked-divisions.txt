@@ -1,0 +1,3 @@
+"Right-click to link this division's divisionals with another division's" = "Klik rechts om de deelcombinaties van dit werk te koppelen aan die van een ander werk"
+"Its divisionals recall, store and cancel those of %1 with the same number" = "De deelcombinaties roepen die van %1 met hetzelfde nummer op, slaan ze op en heffen ze op"
+"Link divisionals with" = "Deelcombinaties koppelen aan"
