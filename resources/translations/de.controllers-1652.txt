@@ -1,0 +1,7 @@
+"Controllers" = "Controller"
+"Lights on" = "Lichter an"
+"Set up device" = "Gerät einrichten"
+"Puts the device in the mode where the program lights its pads, now and at every organ load" = "Versetzt das Gerät in den Modus, in dem das Programm seine Pads beleuchtet, jetzt und bei jedem Laden einer Orgel"
+"Every output" = "Jeder Ausgang"
+"Stops" = "Register"
+"This file is not a device profile: %1" = "Diese Datei ist kein Geräteprofil: %1"

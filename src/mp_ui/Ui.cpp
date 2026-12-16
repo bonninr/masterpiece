@@ -1455,6 +1455,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   addAndMakeVisible(top_);
   addChildComponent(learnToast_);
   shownLearned_ = proc_.learnedCount();
+  // A learn onto a message that already works another control asks (#1654).
+  proc_.setAskOnLearnConflict(true);
   // A thin line along the bottom, the whole width of the window, instead of
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
@@ -1651,6 +1653,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   setSize(1280, 760);
   setResizable(true, true);
   top_.setStatus(TRANS("No organ loaded."));
+  // The controller profiles a learn from a pad looks in (#1652).
+  proc_.setDeviceProfiles(ControllersPanel::loadProfiles());
   startTimerHz(4);
 }
 
@@ -1665,6 +1669,8 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  proc_.setAskOnLearnConflict(false);
+  proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
   if (macMenuBar_) juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -2383,6 +2389,15 @@ void MasterpieceEditor::toggleVirtualDisplays() {
     if (!kMobile) virtualDisplaysWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
   }
   showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::toggleControllers() {
+  if (controllersWindow_ == nullptr) {
+    controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) controllersWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
+  }
+  showFloating(*controllersWindow_, !controllersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
 
 void MasterpieceEditor::toggleStatistics() {
@@ -3794,6 +3809,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
   menu.addItem(26, TRANS("Virtual displays"), true,
                virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
+  menu.addItem(27, TRANS("Controllers"), true, controllersWindow_ != nullptr && controllersWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -3807,6 +3823,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
                        if (c == 26) safe->toggleVirtualDisplays();
+                       if (c == 27) safe->toggleControllers();
                      }};
 }
 
@@ -3953,6 +3970,19 @@ void MasterpieceEditor::timerCallback() {
                               juce::String::fromUTF8(" \xe2\x86\x90 ") + MidiEventDialog::describeIncoming(b);
     learnToast_.show(text, getLocalBounds());
     top_.setStatus(TRANS("Learned: %1").replace("%1", text));
+  }
+
+  // A learn onto a message that already works controls of other kinds
+  // (#1654): Keep both, Move here or Cancel.
+  if (const auto* conflict = proc_.learnConflict(); conflict != nullptr && !askingKeepBoth_) {
+    askingKeepBoth_ = true;
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    MidiEventDialog::askKeepBoth(proc_, conflict->learned, conflict->others,
+                                 [self](MasterpieceProcessor::LearnChoice choice) {
+                                   if (self == nullptr) return;
+                                   self->askingKeepBoth_ = false;
+                                   self->proc_.resolveLearnConflict(choice);
+                                 });
   }
 
   // A voicing step pressed on the console, for the rank chosen on the

@@ -21,6 +21,7 @@
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
 #include "VirtualDisplaysWindow.h"
+#include "ControllersWindow.h"
 #include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
@@ -585,6 +586,7 @@ private:
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;
   uint32_t shownLearned_ = 0;
+  bool askingKeepBoth_ = false;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A
   // viewport moves its viewed component itself, and with the console viewed
@@ -725,6 +727,8 @@ private:
   std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
   void toggleVirtualDisplays();
+  std::unique_ptr<juce::DocumentWindow> controllersWindow_;
+  void toggleControllers();
   // The performance check (#1422): the best settings for this computer and
   // this organ, measured on it.
   std::unique_ptr<juce::DocumentWindow> perfCheckWindow_;

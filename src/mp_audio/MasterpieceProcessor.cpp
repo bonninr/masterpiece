@@ -1,6 +1,7 @@
 #include "MasterpieceProcessor.h"
 #include "EqText.h"
 #include "../mp_control/ConsoleProfile.h"
+#include "MpControllers.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
 #include "../mp_sampler/TouchPages.h"
@@ -2929,11 +2930,17 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
     // the capture still waits: it plays nothing and moves nothing.
     if (takenRelease) continue;
 
-    const MidiAction action = midiMap_.actionFor(source, value, blockTimeMs_);
-    if (action.valid() && logging)
+    const MidiAction mapped = midiMap_.actionFor(source, value, blockTimeMs_);
+    // The controls of other kinds the same message works (#1654, Keep both).
+    MidiAction cross[MidiMap::kMaxCross];
+    const int crossCount = midiMap_.crossActions(source, value, cross, MidiMap::kMaxCross);
+    if ((mapped.valid() || crossCount > 0) && logging)
       juce::Logger::writeToLog("midi:     consumed by a mapping, kind=" +
-                               juce::String(static_cast<int>(action.kind)));
-    if (action.valid()) {
+                               juce::String(static_cast<int>(mapped.kind)) +
+                               (crossCount > 0 ? ", and " + juce::String(crossCount) + " more" : juce::String()));
+    // Each action works its control. True when the message is spent; false
+    // when it still plays a note, as a swell set by note velocities does.
+    const auto perform = [&](const MidiAction& action) -> bool {
       switch (action.kind) {
         case MidiTargetKind::Switch: {
           // A button that toggles flips the switch as it is now: a stop a
@@ -2961,68 +2968,72 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
             for (const auto& b : *action.alsoDrives)
               if (const MidiAction more = midiMap_.switchAction(b, value); more.valid()) apply(more);
           if (midiSendsHoldEcho_) holdEchoOf(source);
-          continue;
+          return true;
         }
         case MidiTargetKind::ContinuousControl:
           // A program outside a program range leaves its control alone
           // (#925).
-          if (action.value >= 0) setControlValue(action.targetId, action.value);
+          if (action.relative)
+            setControlValue(action.targetId,
+                            juce::jlimit(0, 127, continuousControlValue(action.targetId) + action.delta));
+          else if (action.value >= 0)
+            setControlValue(action.targetId, action.value);
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
               if (const int v = MidiMap::controlValue(b, source, value); v >= 0) setControlValue(b.targetId, v);
           // A note that sets a swell from its velocity is still a note: a
           // sequencer writes the expression into the notes it plays, and the
           // manual sounds them (#220).
-          if (source.kind == MidiSourceKind::Note) break;
-          continue;
+          if (source.kind == MidiSourceKind::Note) return false;
+          return true;
         case MidiTargetKind::StepperNext:
           stepperNext();
-          continue;
+          return true;
         case MidiTargetKind::StepperPrev:
           stepperPrev();
-          continue;
+          return true;
         case MidiTargetKind::StepperFirst:
           stepperFirst();
-          continue;
+          return true;
         case MidiTargetKind::StepperLast:
           stepperLast();
-          continue;
+          return true;
         case MidiTargetKind::StepperForward10:
           stepperJump(10);
-          continue;
+          return true;
         case MidiTargetKind::DivisionalLevelUp:
           stepDivisionalLevel(1);
-          continue;
+          return true;
         case MidiTargetKind::DivisionalLevelDown:
           stepDivisionalLevel(-1);
-          continue;
+          return true;
         case MidiTargetKind::StepperBack10:
           stepperJump(-10);
-          continue;
+          return true;
         case MidiTargetKind::StepperDigit:
           stepperDigit(static_cast<int>(action.targetId));
-          continue;
+          return true;
         case MidiTargetKind::StepperCurrent:
           stepperGoto(std::max(player_.frame(), 1));
-          continue;
+          return true;
         case MidiTargetKind::StepperFrame:
           stepperGoto(static_cast<int>(action.targetId));
-          continue;
+          return true;
         case MidiTargetKind::CrescendoUp:
           gotoCrescendoStep(playerCrescendoStep() + 1);
-          continue;
+          return true;
         case MidiTargetKind::CrescendoDown:
           gotoCrescendoStep(playerCrescendoStep() - 1);
-          continue;
+          return true;
         case MidiTargetKind::PlayerGeneral:
           pressGeneral(static_cast<int>(action.targetId));
-          continue;
+          return true;
         case MidiTargetKind::PlayerGeneralCancel:
           pressGeneralCancel();
-          continue;
+          return true;
         case MidiTargetKind::PlayerReversible:
           pressReversible(static_cast<int>(action.targetId));
-          continue;
+          return true;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
@@ -3030,24 +3041,24 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives)
               pressDivisional(playerDivisionalDivision(b.targetId), playerDivisionalPiston(b.targetId));
-          continue;
+          return true;
         case MidiTargetKind::PlayerDivisionalCancel:
           pressDivisionalCancel(action.targetId);
           if (action.alsoDrives != nullptr)
             for (const auto& b : *action.alsoDrives) pressDivisionalCancel(b.targetId);
-          continue;
+          return true;
         case MidiTargetKind::Setter:
           setCaptureMode(action.toggled ? !captureMode() : action.engage);
-          continue;
+          return true;
         // On the audio thread, so the file is written later, by the message
         // thread's next save of the global settings.
         case MidiTargetKind::PedalCombinationsCoupled:
           pedalCoupled_.store(action.toggled ? !pedalCoupled_.load() : action.engage);
           globalDirty_.store(true, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::RouteKeyboard:
           routeFromControl(action);
-          continue;
+          return true;
         // The console belongs to the editor, and this is the audio thread, so
         // the action is left in a slot for the editor to collect. One slot is
         // enough: these are thumb pistons, pressed at human speed, and
@@ -3065,43 +3076,43 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::TemperamentPrev:
           pendingConsoleAction_.store(static_cast<int>(action.kind),
                                       std::memory_order_release);
-          continue;
+          return true;
         // The EQ's filters are worked out on the message thread, so the
         // preset waits there too: its id, or -1 and -2 for the next and the
         // one before.
         case MidiTargetKind::VoicingEqPreset:
           pendingEqPreset_.store(static_cast<int>(action.targetId), std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::VoicingEqPresetNext:
           pendingEqPreset_.store(-1, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::VoicingEqPresetPrev:
           pendingEqPreset_.store(-2, std::memory_order_release);
-          continue;
+          return true;
         // A temperament waits for the message thread, as the EQ presets do.
         case MidiTargetKind::Temperament:
           pendingTemperament_.store(action.targetId + 1, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::QuitProgram:
         case MidiTargetKind::PowerOffComputer:
           powerButton(action.kind, action.engage,
                       source.kind == MidiSourceKind::Note || source.kind == MidiSourceKind::ControlChange);
-          continue;
+          return true;
         case MidiTargetKind::ScorePageForward:
         case MidiTargetKind::ScorePageBack:
           turnScorePage(action.kind == MidiTargetKind::ScorePageForward);
-          continue;
+          return true;
         case MidiTargetKind::ScoreCommand:
           queueScoreCommand(static_cast<int>(action.targetId));
-          continue;
+          return true;
         // Raised here, carried out on the message thread. Never from a take
         // being played: a button's press in a take is not the player's.
         case MidiTargetKind::RecorderRecord:
           if (m < takeFrom || m >= takeTo) pendingRecorder_.store(1, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::RecorderPlay:
           if (m < takeFrom || m >= takeTo) pendingRecorder_.store(2, std::memory_order_release);
-          continue;
+          return true;
         // A voicing step waits for the message thread, where the Voicing tab
         // changes the voicing too.
         case MidiTargetKind::VoicingLevelDown:
@@ -3109,7 +3120,7 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::VoicingTuneDown:
         case MidiTargetKind::VoicingTuneUp:
           pendingVoicingStep_.store(static_cast<int>(action.kind), std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::RankLevel:
         case MidiTargetKind::DivisionLevel:
         case MidiTargetKind::GroupLevel:
@@ -3121,44 +3132,50 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
             for (const auto& b : *action.alsoDrives)
               if (const int v = MidiMap::controlValue(b, source, value); v >= 0)
                 setLiveLevelFromMidi(b.targetKind, b.targetId, v);
-          continue;
+          return true;
         // A strip's mute or solo, toggled on the press; the live levels'
         // switches are atomics, so the audio thread sets them itself.
         case MidiTargetKind::StripMute:
         case MidiTargetKind::StripSolo:
           toggleStripFromMidi(action.kind, action.targetId);
-          continue;
+          return true;
         // GrandOrgue's own panel (#1012). The master volume as the system
         // exclusive master volume sets it: full is 0 dB, nothing is silence,
         // even in dB over the lower 40.
         case MidiTargetKind::MasterVolume:
           if (action.value >= 0) setMasterVolumeFromMidi(action.value);
-          continue;
+          return true;
         // The metronome runs in this callback, so it is set here; its tempo
         // and beats are kept with the general settings.
         case MidiTargetKind::MetronomeOn:
           metronome_.setEnabled(action.toggled ? !metronome_.enabled() : action.engage);
-          continue;
+          return true;
         case MidiTargetKind::MetronomeTempo:
           metronome_.setTempo(juce::jlimit(20.0, 300.0, metronome_.tempo() + static_cast<double>(action.targetId)));
           globalDirty_.store(true, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::MetronomeBeats:
           metronome_.setBeatsPerBar(juce::jlimit(0, 16, metronome_.beatsPerBar() + static_cast<int>(action.targetId)));
           globalDirty_.store(true, std::memory_order_release);
-          continue;
+          return true;
         // The pitch and the panic wait for the message thread.
         case MidiTargetKind::PitchStep:
           pendingPitchCents_.fetch_add(static_cast<int>(action.targetId), std::memory_order_acq_rel);
-          continue;
+          return true;
         case MidiTargetKind::Panic:
           pendingPanic_.store(true, std::memory_order_release);
-          continue;
+          return true;
         case MidiTargetKind::ConsoleDisplay:
         case MidiTargetKind::Keyboard:
         case MidiTargetKind::None:
-          break;
+          return false;
       }
+      return false;
+    };
+    if (mapped.valid() || crossCount > 0) {
+      bool spent = mapped.valid() && perform(mapped);
+      for (int i = 0; i < crossCount; ++i) spent = perform(cross[i]) || spent;
+      if (spent) continue;
     }
 
     // Unmapped messages keep the default behaviour, so an organ is playable
@@ -3542,7 +3559,14 @@ void MasterpieceProcessor::applyTakenCapture() {
     learned.targetKind = midiMap_.learningKind();
     learned.targetId = midiMap_.learningTarget();
     learned.source = takenSource_;
-    if (midiMap_.learnFrom(takenSource_)) {
+    learned.trigger = midiMap_.learningTrigger();
+    // A message that already works controls of other kinds waits for the
+    // player: Keep both, Move here or Cancel (#1654).
+    if (auto others = askOnLearnConflict_ ? midiMap_.learnDisplaces(takenSource_) : std::vector<MidiBinding>{};
+        !others.empty()) {
+      learnConflict_ = LearnConflict{learned, std::move(others)};
+      midiMap_.cancelLearn();
+    } else if (midiMap_.learnFrom(takenSource_)) {
       lastLearned_ = learned;
       ++learnedCount_;
     }
@@ -3585,6 +3609,30 @@ void MasterpieceProcessor::applyTakenCapture() {
   pistonLamps_.clear();
   midiMapDirty_.store(true, std::memory_order_release);
   takePending_.store(false, std::memory_order_release);
+}
+
+void MasterpieceProcessor::resolveLearnConflict(LearnChoice choice) {
+  if (!learnConflict_) return;
+  const LearnConflict conflict = std::move(*learnConflict_);
+  learnConflict_.reset();
+  if (choice == LearnChoice::Cancel) return;
+  {
+    const AudioLock audio(*this);
+    const MidiBinding& b = conflict.learned;
+    midiMap_.beginLearnAs(b.targetKind, b.targetId, b.trigger);
+    if (midiMap_.learnFrom(b.source, choice == LearnChoice::KeepBoth)) {
+      lastLearned_ = b;
+      ++learnedCount_;
+    }
+    midiMap_.cancelLearn();
+    pistonLamps_.clear();
+    midiMapDirty_.store(true, std::memory_order_release);
+  }
+}
+
+std::vector<MidiBinding> MasterpieceProcessor::bindingConflicts(MidiTargetKind kind, Id id,
+                                                                const std::vector<MidiBinding>& rows) const {
+  return midiMap_.conflictsFor(kind, id, rows);
 }
 
 bool MasterpieceProcessor::repeatsQuickly(const MidiSource& source, int value) {
@@ -14456,6 +14504,10 @@ void MasterpieceProcessor::serviceMidiRequests() {
     const AudioLock audio(*this);
     applyTakenCapture();
   }
+  if (learnedCount_ != litLearned_) {
+    litLearned_ = learnedCount_;
+    lightLearnedPad(lastLearned_);
+  }
   if (const int left = powerNotArmedSeconds_.exchange(0, std::memory_order_acq_rel); left > 0) {
     juce::Logger::writeToLog("midi: quit/power-off button ignored, armed in " + juce::String(left) + " s");
     powerNotice_ = TRANS("Quit and power-off buttons work once Masterpiece has run two minutes: %1 s left")
@@ -15249,6 +15301,175 @@ void MasterpieceProcessor::setObjectSends(MidiTargetKind kind, Id id,
         }
   }
   saveMidiMap();
+}
+
+void MasterpieceProcessor::assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, Id switchId,
+                                           const std::string& output, int lamp, int off) {
+  editMidiMapKeepingSent([&](MidiMap& map) {
+    if (switchId == 0)
+      profile.clear(map, pad);
+    else
+      profile.assign(map, pad, switchId, output, lamp, off);
+  });
+}
+
+bool MasterpieceProcessor::lightLearnedPad(const MidiBinding& learned) {
+  if (learned.targetKind != MidiTargetKind::Switch || learned.source.deviceId == 0) return false;
+  const std::string output = outputLabelForInput(learned.source.deviceId).toStdString();
+  if (output.empty()) return false;
+  const int found = DeviceProfile::forPort(deviceProfiles_, output);
+  if (found < 0) return false;
+  const auto& profile = deviceProfiles_[static_cast<size_t>(found)];
+  const DevicePad* pad = profile.padFor(learned.source.kind, learned.source.channel, learned.source.number);
+  if (pad == nullptr) return false;
+  {
+    const AudioLock lock(*this);
+    const std::vector<MidiSend> before = midiMap_.sends();
+    const std::vector<int> sentBefore = sentValues_;
+    if (!profile.addLamp(midiMap_, *pad, learned.targetId, output)) return false;
+    // As assignDevicePad: rows kept keep what they sent; the lamp goes out
+    // at the next block.
+    const auto& after = midiMap_.sends();
+    sentValues_.assign(after.size(), -1);
+    std::vector<bool> used(before.size(), false);
+    for (size_t i = 0; i < after.size(); ++i)
+      for (size_t j = 0; j < before.size(); ++j)
+        if (!used[j] && before[j] == after[i]) {
+          used[j] = true;
+          sentValues_[i] = j < sentBefore.size() ? sentBefore[j] : -1;
+          break;
+        }
+    pistonLamps_.clear();
+  }
+  saveMidiMap();
+  return true;
+}
+
+void MasterpieceProcessor::editMidiMapKeepingSent(const std::function<void(MidiMap&)>& edit) {
+  {
+    const AudioLock lock(*this);
+    const std::vector<MidiSend> before = midiMap_.sends();
+    const std::vector<int> sentBefore = sentValues_;
+    edit(midiMap_);
+    const auto& after = midiMap_.sends();
+    sentValues_.assign(after.size(), -1);
+    std::vector<bool> used(before.size(), false);
+    for (size_t i = 0; i < after.size(); ++i)
+      for (size_t j = 0; j < before.size(); ++j)
+        if (!used[j] && before[j] == after[i]) {
+          used[j] = true;
+          sentValues_[i] = j < sentBefore.size() ? sentBefore[j] : -1;
+          break;
+        }
+    pistonLamps_.clear();
+  }
+  saveMidiMap();
+}
+
+void MasterpieceProcessor::assignDeviceFader(const DeviceProfile& profile, const DeviceFader& fader, Id controlId,
+                                             const std::string& output) {
+  editMidiMapKeepingSent([&](MidiMap& map) { profile.assignFader(map, fader, controlId, output); });
+}
+
+int MasterpieceProcessor::autoAssignDevice(const DeviceProfile& profile, const std::string& output,
+                                           DeviceColouring colouring, bool perRow, int off) {
+  // The stops by division, in the organ's order; a stop's MIDI switch is the
+  // one its knob is learned on.
+  std::vector<Id> order;
+  std::map<Id, std::vector<Id>> byDivision;
+  std::map<Id, std::string> nameOf;
+  std::set<Id> seen;
+  for (const auto& s : stopList()) {
+    if (!s.playable || s.control) continue;
+    const auto it = model_.stops.find(s.stopId);
+    if (it == model_.stops.end() || it->second.controllingSwitchId == 0) continue;
+    const Id sw = midiSwitchFor(playerSwitchFor(it->second.controllingSwitchId));
+    if (sw == 0 || !seen.insert(sw).second) continue;
+    if (byDivision.count(s.divisionId) == 0) order.push_back(s.divisionId);
+    byDivision[s.divisionId].push_back(sw);
+    nameOf[sw] = it->second.name;
+  }
+  std::vector<std::vector<Id>> groups;
+  for (Id d : order) {
+    if (perRow || groups.empty()) groups.emplace_back();
+    auto& g = groups.back();
+    g.insert(g.end(), byDivision[d].begin(), byDivision[d].end());
+  }
+  const auto plan = profile.autoLayout(groups);
+  // The colour of a name in the profile, in any case.
+  auto colourNamed = [&](const std::string& name) {
+    const juce::String n(name);
+    for (const auto& [cn, value] : profile.colours)
+      if (n.equalsIgnoreCase(juce::String(cn))) return value;
+    return -1;
+  };
+  std::map<Id, int> lampOfSwitch;
+  for (size_t g = 0; g < groups.size(); ++g)
+    for (Id sw : groups[g]) {
+      int lamp = -1;
+      if (!profile.colours.empty()) {
+        if (colouring == DeviceColouring::ByDivision)
+          lamp = profile.colours[g % profile.colours.size()].second;
+        else if (colouring == DeviceColouring::ByFamily) {
+          const PadFamily f = padFamily(nameOf[sw]);
+          lamp = colourNamed(familyColourName(f));
+          if (lamp < 0) lamp = profile.colours[static_cast<size_t>(f) % profile.colours.size()].second;
+        }
+      }
+      lampOfSwitch[sw] = lamp;
+    }
+  editMidiMapKeepingSent([&](MidiMap& map) {
+    for (const auto& pad : profile.pads) profile.clear(map, pad);
+    for (const auto& [padIndex, sw] : plan)
+      profile.assign(map, profile.pads[padIndex], sw, output, lampOfSwitch[sw], off);
+  });
+  return static_cast<int>(plan.size());
+}
+
+bool MasterpieceProcessor::showDeviceFaders(const DeviceProfile& profile, const std::string& output) {
+  if (profile.faderSetup.empty()) return false;
+  sendMidiNow(profile.faderSetup, output);
+  return true;
+}
+
+bool MasterpieceProcessor::releaseDevice(const DeviceProfile& profile, const std::string& output) {
+  if (profile.release.empty()) return false;
+  sendMidiNow(profile.release, output);
+  return true;
+}
+
+std::vector<DeviceProfile> MasterpieceProcessor::standardDeviceProfiles() {
+  std::vector<DeviceProfile> out;
+  std::vector<std::pair<std::string, std::string>> files;
+  for (int i = 0; i < MpControllers::namedResourceListSize; ++i) {
+    int size = 0;
+    const char* data = MpControllers::getNamedResource(MpControllers::namedResourceList[i], size);
+    if (data != nullptr && size > 0)
+      files.emplace_back(MpControllers::getNamedResourceOriginalFilename(MpControllers::namedResourceList[i]),
+                         std::string(data, static_cast<size_t>(size)));
+  }
+  // In file-name order, the same on every platform.
+  std::sort(files.begin(), files.end());
+  for (const auto& [name, text] : files) {
+    DeviceProfile p;
+    if (DeviceProfile::parseXml(text, p)) out.push_back(std::move(p));
+  }
+  // A built-in profile only where no device file has its name.
+  for (const auto& p : DeviceProfile::builtIn())
+    if (std::none_of(out.begin(), out.end(), [&](const DeviceProfile& d) { return d.name == p.name; }))
+      out.push_back(p);
+  return out;
+}
+
+bool MasterpieceProcessor::setUpDevice(const DeviceProfile& profile, const std::string& output) {
+  if (profile.init.empty()) return false;
+  std::vector<uint8_t> load = loadMessage_;
+  if (std::search(load.begin(), load.end(), profile.init.begin(), profile.init.end()) == load.end()) {
+    load.insert(load.end(), profile.init.begin(), profile.init.end());
+    setLoadMessage(juce::String(midiText(load)));
+  }
+  sendMidiNow(profile.init, output);
+  return true;
 }
 
 void MasterpieceProcessor::setObjectShortcuts(MidiTargetKind kind, Id id,

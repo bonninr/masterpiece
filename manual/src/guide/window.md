@@ -174,6 +174,7 @@ ticked item closes the window.
 | **Statistics** | The Statistics window. See [Statistics](#statistics). |
 | **Performance check** | The Performance check window. See [Performance check](#performance-check). |
 | **Virtual displays** | Console LCD panels on the screen. See [Virtual displays](#virtual-displays). |
+| **Controllers** | The Controllers window, for pad grids. See [Controllers](#controllers). |
 
 ### Statistics
 
@@ -238,6 +239,75 @@ the window opens.
 A panel reads **No message yet** until a message for its number arrives. The
 panel list is kept with the organ, as `virtualpanels <number> ...` in
 `organs/<organ>.mporgan`.
+### Controllers
+
+The Controllers window draws a matrix controller, such as a Launchpad or an APC mini, as it sits on the desk: its square pads, round buttons, logo, faders and knobs, each in its place. Each pad works a stop, coupler, tremulant or piston and lights in its colour while that switch is on. Each fader or knob works an expression pedal, the crescendo or another continuous control of the organ.
+
+| Control | What it does |
+|---|---|
+| **Device** | The devices plugged in come first, one entry each with its port: a Launchpad's MIDI and DAW ports make one device, and a second Launchpad of the same model gets its own entry. Every model follows, for a device that is not plugged in yet. |
+| **Lights on** | The MIDI output the pad lights go to, or **Every output**. Choosing a plugged-in device picks its output. |
+| **Set up device** | Puts the device in the mode where Masterpiece lights its pads, now and at every organ load: the device file's messages join **On organ load** (see [Messages on organ load and unload](midi.md#messages-on-organ-load-and-unload)). Greyed when the device needs none. |
+| **Faders** | Switches a Launchpad MK2, Pro, X, Mini MK3 or Pro MK3 between the stop pads and its own fader layout. Greyed on a device whose faders sit beside the pads, such as an APC mini: those show all the time. |
+| **Add a device file...** | Reads a device file and keeps a copy in the `controllers` folder of the settings folder. |
+
+The device fills the left of the window at the largest size that fits, with the labels printed on its buttons. A pad shows the stop it works on two lines, name and footage, in its colour while the stop is on. The division of a row of stops stands at the start of the row. A fader or knob shows the name and position of its control.
+
+Click a pad, a button or a fader to select it. Ctrl+click adds a pad to the selection, and **Find on device** selects the next pad you press or the next fader you move on the device itself. The side panel shows the selection:
+
+| Control | What it does |
+|---|---|
+| **ON** | The colour the selected pads light in while their stops are on. |
+| **OFF** | **Dark**, or a colour for the pads while their stops are off. |
+| **Assign...** | Opens the picker for the selection. A double-click on a pad does the same. |
+| **Clear** | Frees the selected pads or fader. |
+| **Copy colours**, **Paste colours** | Copy the on and off colours of a pad and give them to the selected pads. |
+
+A right-click on a pad gives the same commands.
+
+The picker lists the organ's stops, couplers, tremulants and pistons on four tabs, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. For a fader, the picker lists the organ's continuous controls.
+
+**Automatic layout** gives every stop a pad at once. **PADS** puts one division on each row or fills the pads in order. **COLOURS** colours the pads by family (principals blue, flutes green, strings yellow, reeds red, woodwinds such as oboes and bassoons orange, mixtures and mutations violet), by division or in one colour. **Assign every stop** applies the choice.
+
+Each pad writes ordinary MIDI map entries for the organ: a receive event on the pad's message that toggles the switch, and a send event that lights the pad. A fader writes a receive event and, on a device that shows positions, a send event that moves its lights. All of them show in the MIDI windows and are saved with the organ.
+
+A stop learned the usual way, with **Learn** on its right-click menu, from a pad of a known device lights that pad too: Masterpiece adds the send event in the device's lamp colour on the device's output. A pad that lights already keeps its send.
+
+#### Device files
+
+Masterpiece comes with device files for every Launchpad (the first Launchpad, S, Mini, MK2, Pro, X, Mini MK3 and Pro MK3) and for the APC mini and APC mini mk2. A device file is XML; a file in the `controllers` folder of the settings folder adds a device or replaces one of the same name.
+
+```xml
+<controller name="My grid" type="matrix">
+  <port match="my grid midi"/>
+  <grid rows="9" columns="9"/>
+  <pads kind="note" channel="1" row="1" column="0" rows="8" columns="8" first="81" rowStep="-10" columnStep="1"/>
+  <pad kind="cc" channel="1" row="0" column="8" number="99" shape="logo"/>
+  <lamp on="21" off="0" flashChannel="2" pulseChannel="3"/>
+  <colour name="Red" value="5"/>
+  <palette>#000000 #1e1e1e ...</palette>
+  <setup>F0 00 20 29 02 0D 0E 01 F7</setup>
+  <release>F0 00 20 29 02 0D 0E 00 F7</release>
+  <faders port="my grid daw" setup="..." release="...">
+    <fader shape="fader" row="1" column="0" length="8" kind="cc" channel="5" number="21"/>
+  </faders>
+</controller>
+```
+
+| Element | Meaning |
+|---|---|
+| `port` | `match`: a piece of the port name that finds the device; the longest matching piece wins. Several allowed. |
+| `grid` | Rows and columns of the drawing. |
+| `pads` | A block of pads: `note` or `cc`, the channel, the top-left cell, its size, the top-left number and the steps to the next row and column. `shape` is `square`, `round` or `logo`. `lampChannel` sends the lights on another channel. |
+| `pad` | One pad, with its row, column and number. |
+| `lamp` | The value that lights a pad, the value that puts it out, and the channels that make it flash and pulse. |
+| `colour` | A colour name and its value, for the **Colour** menu. |
+| `palette` | The colour each value lights, 128 of them, for the drawing. |
+| `setup`, `release` | The messages that set the device's mode and hand it back, in hexadecimal. |
+| `faders` | The faders and knobs: the port they send on, the messages that show the fader layout and leave it, and `feedback="no"` for controls with no lights. |
+| `fader` | One control: `shape` is `fader`, `knob` or `encoder` (an endless knob that sends steps up from 1 and down from 127); its row, column and the cells a fader runs over (`length`, `orient="horizontal"`); `kind`, channel and number. |
+
+The older text profiles, one setting per line, still load.
 
 ### Help
 
@@ -476,7 +546,7 @@ themselves are described on [MIDI and consoles](midi.md).
 
 | Object | Menu |
 |---|---|
-| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **Learn on and off (two messages)...**; a submenu **Learn one message as** with **Toggle**, **While held**, **Draw only** and **Cancel only**; **MIDI window...**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. |
+| Drawstop, coupler, piston | The object's name, then its current MIDI mappings (`Note 36 ch 1  (toggle)`, `CC 20  (while held)`, `(draw only)`, `(cancel only)`), what it sends and its computer key, or **Not mapped**; **Learn** (**Learn (while held)** for a piston or another held button); **MIDI window...**, which holds **Learn on and off** and the behaviours **Toggle**, **While held**, **Draw only** and **Cancel only**; and **Clear mapping**. A stop that sounds at least one rank also offers **Voicing...**: a small window with **Volume**, **Treble** and **Bass** for every rank the stop sounds, the same values as the **Voicing** tab of Organ settings, saved with the organ. |
 | Swell shoe, crescendo, dial, slider; expression pedal fader | The control's name, its mappings (`CC 7 ch 1  (closed at 0, open at 127)`) or **Not mapped**, **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. |
 | Key of a drawn manual | The MIDI window of that manual: which keyboard plays it and the controls that bring it to a keyboard. |
 | Stop, coupler, tremulant, piston, shoe or slider on a panel; stop in the plain stop list | The same menu as the object on the console. A stop reaches the drawstop the console draws for it. |

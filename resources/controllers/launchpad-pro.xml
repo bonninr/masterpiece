@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Launchpad Pro (2015), Programmer layout, on its second (standalone) port. -->
+<controller name="Launchpad Pro" type="matrix">
+  <port match="launchpad pro"/>
+  <grid rows="10" columns="10"/>
+  <pads kind="cc" channel="1" row="0" column="1" rows="1" columns="8" first="91" rowStep="0" columnStep="1" shape="round" labels="▲|▼|◀|▶|Session|Note|Device|User"/>
+  <pads kind="cc" channel="1" row="1" column="0" rows="8" columns="1" first="80" rowStep="-10" columnStep="0" shape="round" labels="Shift|Click|Undo|Delete|Quantise|Duplicate|Double|Record"/>
+  <pads kind="note" channel="1" row="1" column="1" rows="8" columns="8" first="81" rowStep="-10" columnStep="1" shape="square"/>
+  <pads kind="cc" channel="1" row="1" column="9" rows="8" columns="1" first="89" rowStep="-10" columnStep="0" shape="round" labels="▶|▶|▶|▶|▶|▶|▶|▶"/>
+  <pads kind="cc" channel="1" row="9" column="1" rows="1" columns="8" first="1" rowStep="0" columnStep="1" shape="round" labels="Rec Arm|Track Sel|Mute|Solo|Volume|Pan|Sends|Stop Clip"/>
+  <lamp on="21" off="0"/>
+  <colour name="Red" value="5"/>
+  <colour name="Orange" value="9"/>
+  <colour name="Yellow" value="13"/>
+  <colour name="Lime" value="17"/>
+  <colour name="Green" value="21"/>
+  <colour name="Mint" value="29"/>
+  <colour name="Cyan" value="37"/>
+  <colour name="Blue" value="45"/>
+  <colour name="Violet" value="49"/>
+  <colour name="Magenta" value="53"/>
+  <colour name="Pink" value="57"/>
+  <colour name="White" value="3"/>
+  <colour name="Dim red" value="7"/>
+  <colour name="Dim yellow" value="15"/>
+  <colour name="Dim green" value="23"/>
+  <colour name="Dim blue" value="47"/>
+  <colour name="Dim white" value="1"/>
+  <palette>
+    #000000 #1c1c1c #7c7c7c #fcfcfc #ff4d47 #ff0a00 #5a0100 #190000
+    #ffbd62 #ff5600 #5a1d00 #241800 #fdfd21 #fdfd00 #585800 #181800
+    #80fd2a #40fd00 #165800 #132800 #34fd2b #00fd00 #005800 #001800
+    #33fd46 #00fd00 #005800 #001800 #32fd7e #00fd3a #005814 #001c0f
+    #2ffcb0 #00fc91 #005831 #00180f #39bfff #00a7ff #004051 #001018
+    #4186ff #0050ff #001a5a #000719 #4647ff #0000ff #00005b #000019
+    #8347ff #5000ff #160067 #0b0032 #ff49ff #ff00ff #5a005a #190019
+    #ff4d84 #ff0752 #5a011b #210010 #ff1900 #9b3500 #7a5100 #3e6400
+    #003800 #005432 #00537e #0000ff #00444d #1b00d2 #7c7c7c #202020
+    #ff0a00 #bafd00 #aaed00 #56fd00 #008800 #00fc7a #00a7ff #001bff
+    #3500ff #7700ff #b4177e #412000 #ff4a00 #83e100 #65fd00 #00fd00
+    #00fd00 #45fd61 #00fcca #5086ff #274dc9 #827aed #d30cff #ff065a
+    #ff7d00 #b9b100 #8afd00 #825d00 #392800 #0d4c05 #005037 #131329
+    #101f5a #6a3c17 #ac0400 #e15135 #dc6900 #ffe100 #99e100 #5fb500
+    #1b1b31 #dcfd54 #76fcb8 #9697ff #8b61ff #404040 #747474 #defcfc
+    #a40400 #350000 #00d100 #004000 #b9b100 #3d3000 #b45d00 #4a1400
+  </palette>
+  <setup>F0 00 20 29 02 10 2C 03 F7</setup>
+  <release>F0 00 20 29 02 10 2C 00 F7</release>
+  <!-- Fader layout: eight faders, one per column, controllers 21 to 28. -->
+  <faders setup="F0 00 20 29 02 10 2C 02 F7 F0 00 20 29 02 10 2B 00 00 15 00 01 00 0D 00 02 00 09 00 03 00 05 00 04 00 35 00 05 00 2D 00 06 00 25 00 07 00 03 00 F7" release="F0 00 20 29 02 10 2C 03 F7">
+    <fader shape="fader" row="1" column="1" length="8" kind="cc" channel="1" number="21"/>
+    <fader shape="fader" row="1" column="2" length="8" kind="cc" channel="1" number="22"/>
+    <fader shape="fader" row="1" column="3" length="8" kind="cc" channel="1" number="23"/>
+    <fader shape="fader" row="1" column="4" length="8" kind="cc" channel="1" number="24"/>
+    <fader shape="fader" row="1" column="5" length="8" kind="cc" channel="1" number="25"/>
+    <fader shape="fader" row="1" column="6" length="8" kind="cc" channel="1" number="26"/>
+    <fader shape="fader" row="1" column="7" length="8" kind="cc" channel="1" number="27"/>
+    <fader shape="fader" row="1" column="8" length="8" kind="cc" channel="1" number="28"/>
+  </faders>
+</controller>

@@ -26,6 +26,7 @@
 #include "../src/mp_audio/Favourites.h"
 #include "../src/mp_control/Control.h"
 #include "../src/mp_control/Registration.h"
+#include "../src/mp_control/DeviceProfile.h"
 #include "../src/mp_control/MidiMap.h"
 #include "../src/mp_control/GrandOrgueMidi.h"
 #include "../src/mp_control/LcdPanel.h"
@@ -20161,6 +20162,299 @@ public:
   }
 };
 static VirtualDisplaysTest g_virtualDisplays;
+
+// Device profiles (#1652): the file form, the built-in grids, and a pad
+// assigned to a stop as a receive binding plus a lamp send.
+class DeviceProfileTest final : public mp::test::Test {
+public:
+  DeviceProfileTest() : Test("functional.midi.device-profiles", Category::Functional) {}
+  void run() override {
+    const auto& built = mp::DeviceProfile::builtIn();
+    MP_CHECK(built.size() == 1 && built[0].padAt(7, 0)->number == 0, "APC mini, note 0 bottom left");
+    MP_CHECK(mp::DeviceProfile::forPort(built, "APC MINI") == 0, "port names match in any case");
+
+    // The device files that come with the program (D#1653).
+    const auto all = mp::MasterpieceProcessor::standardDeviceProfiles();
+    MP_CHECK(all.size() == 10, "eight Launchpads and two APC minis, each once");
+    auto named = [&](const std::string& n) -> const mp::DeviceProfile* {
+      for (const auto& d : all)
+        if (d.name == n) return &d;
+      return nullptr;
+    };
+    for (const auto& d : all)
+      MP_CHECK(d.pads.size() >= 64, "every device file has its pads: " + d.name);
+    const int lp = mp::DeviceProfile::forPort(all, "MIDIIN2 (LPMiniMK3 MIDI) Launchpad Mini MK3 LPMiniMK3 MIDI");
+    MP_CHECK(lp >= 0 && all[static_cast<size_t>(lp)].name == "Launchpad Mini MK3",
+             "the longest matching piece names the model");
+    MP_CHECK(mp::DeviceProfile::forPort(all, "Roland A-49") == -1, "a keyboard matches none");
+    const auto* mini = named("Launchpad Mini MK3");
+    MP_CHECK(mini != nullptr && mini->padAt(1, 0)->number == 81 && mini->padAt(8, 0)->number == 11 && mini->padAt(8, 7)->number == 18,
+             "programmer layout, 81 top left under the round top row");
+    MP_CHECK(mini->padAt(0, 0)->shape == mp::PadShape::Round && mini->padAt(0, 8)->shape == mp::PadShape::Logo,
+             "round top buttons and the logo");
+    MP_CHECK(!mini->init.empty() && mini->init.front() == 0xF0 && !mini->release.empty(),
+             "programmer mode by system exclusive, and back");
+    MP_CHECK(mini->palette.size() == 128 && mini->paletteColour(5) == 0xff0a00, "the 128 colours, 5 red");
+    MP_CHECK(mini->faders.size() == 8 && mini->faders[0].number == 21 && mini->faders[0].channel == 5,
+             "eight faders, controller 21 up, channel 5");
+    const auto* mk1 = named("Launchpad");
+    MP_CHECK(mk1 != nullptr && mk1->palette.size() == 128 && mk1->faders.empty(), "the first Launchpad: red and green");
+    const auto* apc = named("APC mini");
+    MP_CHECK(apc != nullptr && apc->faders.size() == 9 && apc->faders[8].row == 9 && apc->faders[8].number == 56 &&
+                 apc->faders[0].shape == mp::ControlShape::Fader,
+             "the APC mini file, nine linear faders under the pads, in place of the built-in profile");
+    const auto* apc2 = named("APC mini mk2");
+    MP_CHECK(apc2 != nullptr && mp::DeviceProfile::forPort(all, "APC mini mk2 Control") ==
+                                    static_cast<int>(apc2 - all.data()) &&
+                 apc2->padAt(0, 0)->number == 56 && apc2->padAt(0, 0)->lampChannelOr() == 7 &&
+                 apc2->padAt(8, 0)->lampChannelOr() == 1 && !apc2->faders[0].feedback,
+             "APC mini mk2: pads lit on channel 7, buttons on their own, faders without lights");
+    mp::MidiMap am;
+    apc2->assign(am, *apc2->padAt(0, 0), 77, "APC mini mk2 Control", 5);
+    MP_CHECK(am.sendsFor(mp::MidiTargetKind::Switch, 77)[0].channel == 7 && apc2->switchOf(am, *apc2->padAt(0, 0)) == 77,
+             "its pad answers on its own channel and lights on channel 7");
+    apc2->assignFader(am, apc2->faders[0], 900, "APC mini mk2 Control");
+    MP_CHECK(am.sendsFor(mp::MidiTargetKind::ContinuousControl, 900).empty(), "nothing goes back to a plain fader");
+    MP_CHECK(mini->faders[0].row == 1 && mini->faders[0].length == 8 && named("Launchpad Pro MK3")->faders[0].column == 1,
+             "pad-grid faders run down the columns of square pads");
+
+    // One device of two ports, and two of a model (the second unit "2-").
+    const auto units = mp::DeviceProfile::units(
+        all, {"LPMiniMK3 MIDI", "LPMiniMK3 DAW", "2- LPMiniMK3 MIDI", "2- LPMiniMK3 DAW", "Roland A-49",
+              "Launchpad Mini MK3 LPMiniMK3 DAW"});
+    MP_CHECK(units.size() == 2, "two Launchpads, each one device");
+    MP_CHECK(units[0].padPort == "LPMiniMK3 MIDI" && units[0].faderPort == "LPMiniMK3 DAW",
+             "the DAW port joins its pads");
+    MP_CHECK(units[1].padPort == "2- LPMiniMK3 MIDI" && units[1].faderPort == "2- LPMiniMK3 DAW",
+             "the second unit keeps its own ports");
+    const auto linuxNames = mp::DeviceProfile::units(
+        all, {"Launchpad Mini MK3 LPMiniMK3 MIDI", "Launchpad Mini MK3 LPMiniMK3 DAW"});
+    MP_CHECK(linuxNames.size() == 1 && linuxNames[0].faderPort == "Launchpad Mini MK3 LPMiniMK3 DAW",
+             "a DAW port that names the model is no second device");
+
+    // Automatic layout: one division per row.
+    const auto placed = mini->autoLayout({{1, 2, 3}, {4}});
+    MP_CHECK(placed.size() == 4 && mini->pads[placed[0].first].row == 1 && mini->pads[placed[3].first].row == 2 &&
+                 mini->pads[placed[3].first].col == 0,
+             "each division starts a row of square pads");
+
+    // A fader works a continuous control both ways.
+    mp::MidiMap fm;
+    mini->assignFader(fm, mini->faders[0], 900, "LPMiniMK3 DAW");
+    MP_CHECK(mini->controlOf(fm, mini->faders[0]) == 900, "the fader works the control");
+    const auto fs = fm.sendsFor(mp::MidiTargetKind::ContinuousControl, 900);
+    MP_CHECK(fs.size() == 1 && fs[0].number == 21 && fs[0].device == "LPMiniMK3 DAW", "the control moves the fader");
+
+    // An endless encoder turns its control by steps.
+    mp::DeviceFader enc;
+    enc.shape = mp::ControlShape::Encoder;
+    enc.number = 48;
+    mp::MidiMap em;
+    mini->assignFader(em, enc, 901, "x");
+    const auto up = em.actionFor({mp::MidiSourceKind::ControlChange, 1, 48, 0}, 3);
+    const auto down = em.actionFor({mp::MidiSourceKind::ControlChange, 1, 48, 0}, 126);
+    MP_CHECK(up.relative && up.delta == 3 && down.relative && down.delta == -2 && up.targetId == 901,
+             "an encoder turns up by 3 and down by 2");
+
+    MP_CHECK(mp::padFamily("Trompette 8") == mp::PadFamily::Reed &&
+                 mp::padFamily("Ped. Open Wood 16") == mp::PadFamily::Principal &&
+                 mp::padFamily("Rohrflöte 4") == mp::PadFamily::Flute &&
+                 mp::padFamily("Viola da Gamba 8") == mp::PadFamily::String &&
+                 mp::padFamily("Mixtur IV") == mp::PadFamily::Mixture &&
+                 mp::padFamily("Nachthorn 4") == mp::PadFamily::Flute &&
+                 mp::padFamily("Basson-hautbois 8") == mp::PadFamily::Woodwind &&
+                 mp::padFamily("Cor anglais 8") == mp::PadFamily::Woodwind &&
+                 mp::padFamily("Trompette en chamade 8") == mp::PadFamily::Reed &&
+                 mp::padFamily("Nasard 2 2/3") == mp::PadFamily::Mutation &&
+                 mp::padFamily("Quint 10 2/3") == mp::PadFamily::Mutation &&
+                 mp::padFamily("Quintade 8") == mp::PadFamily::Flute &&
+                 mp::padFamily("Sesquialtera II") == mp::PadFamily::Mixture &&
+                 std::string(mp::familyColourName(mp::PadFamily::Woodwind)) == "Orange",
+             "stop families by name");
+
+    mp::DeviceProfile p;
+    std::string why;
+    MP_CHECK(mp::DeviceProfile::parse("name Pads\nport my pads\ngrid 2 2\npads note 2 36 2 1\n"
+                                      "pad 2 0 cc 2 100\nlamp 64 1\ncolours red 5 green 64\n# a comment\n",
+                                      p, &why),
+             "a profile reads");
+    MP_CHECK(p.rows == 3 && p.cols == 2 && p.pads.size() == 5, "a pad outside the grid grows it");
+    MP_CHECK(p.padFor(mp::MidiSourceKind::Note, 2, 39) != nullptr, "row step and column step");
+    MP_CHECK(p.padFor(mp::MidiSourceKind::ControlChange, 2, 100) != nullptr, "a controller pad");
+    mp::DeviceProfile again;
+    MP_CHECK(mp::DeviceProfile::parse(p.toText(), again) && again.toText() == p.toText(), "text round trip");
+    MP_CHECK(!mp::DeviceProfile::parse("grid 2 2\npads note 1 120 10 1\n", again, &why) &&
+                 why.find("line 2") == 0,
+             "a pad beyond 127 names its line");
+    MP_CHECK(!mp::DeviceProfile::parse("name Empty\n", again, &why), "a profile without pads is refused");
+    MP_CHECK(!mp::DeviceProfile::parse("grid 2 2\nflash 3\n", again, &why), "an unknown setting is refused");
+
+    mp::MidiMap map;
+    const mp::DevicePad& pad = *p.padAt(0, 0);
+    p.assign(map, pad, 1101, "My pads", 5);
+    MP_CHECK(p.switchOf(map, pad) == 1101, "the pad works the stop");
+    auto act = map.actionFor({mp::MidiSourceKind::Note, 2, 36, 0}, 127);
+    MP_CHECK(act.kind == mp::MidiTargetKind::Switch && act.targetId == 1101, "the pad's note reaches the stop");
+    auto sends = map.sendsFor(mp::MidiTargetKind::Switch, 1101);
+    MP_CHECK(sends.size() == 1 && sends[0].number == 36 && sends[0].high == 5 && sends[0].low == 1 &&
+                 sends[0].device == "My pads",
+             "the stop lights the pad in red on its output");
+    p.assign(map, pad, 1202, "My pads");
+    MP_CHECK(map.sendsFor(mp::MidiTargetKind::Switch, 1101).empty() && map.bindingsFor(mp::MidiTargetKind::Switch, 1101).empty(),
+             "a pad given to another stop leaves the first");
+    MP_CHECK(map.sendsFor(mp::MidiTargetKind::Switch, 1202)[0].high == 64, "the profile's lamp value by default");
+    p.clear(map, pad);
+    MP_CHECK(p.switchOf(map, pad) == 0 && map.sends().empty() && map.bindings().empty(), "a cleared pad is free");
+
+    // A stop learned from a pad (D#1653): only the lamp joins, once, beside
+    // the stop's own sends.
+    mp::MidiSend own;
+    own.targetKind = mp::MidiTargetKind::Switch;
+    own.targetId = 1303;
+    own.kind = mp::MidiSourceKind::Note;
+    own.channel = 9;
+    own.number = 70;
+    map.setSendsFor(mp::MidiTargetKind::Switch, 1303, {own});
+    MP_CHECK(p.addLamp(map, pad, 1303, "My pads"), "the learned pad gets its lamp");
+    sends = map.sendsFor(mp::MidiTargetKind::Switch, 1303);
+    MP_CHECK(sends.size() == 2 && sends[0].number == 70 && sends[1].number == 36 && sends[1].high == 64 &&
+                 sends[1].device == "My pads",
+             "the lamp joins the stop's own send");
+    MP_CHECK(!p.addLamp(map, pad, 1303, "My pads") && map.sendsFor(mp::MidiTargetKind::Switch, 1303).size() == 2,
+             "a pad lit already gets no second lamp");
+    MP_CHECK(map.bindingsFor(mp::MidiTargetKind::Switch, 1303).empty(), "the lamp adds no receive event");
+  }
+};
+static DeviceProfileTest g_deviceProfiles;
+
+// Keep both (#1654): one console button works controls of different kinds,
+// a stop and a transposer button; Move here takes the message as before.
+class MidiKeepBothTest final : public mp::test::Test {
+public:
+  MidiKeepBothTest() : Test("functional.midi.keep-both", Category::Functional) {}
+  void run() override {
+    mp::MidiBinding stop;
+    stop.source.kind = mp::MidiSourceKind::Note;
+    stop.source.channel = 3;
+    stop.source.number = 60;
+    stop.targetKind = mp::MidiTargetKind::Switch;
+    stop.targetId = 1101;
+    stop.trigger = mp::MidiTrigger::Toggle;
+    mp::MidiBinding up = stop;
+    up.targetKind = mp::MidiTargetKind::TransposeUp;
+    up.targetId = 0;
+    mp::MidiBinding next = stop;
+    next.targetKind = mp::MidiTargetKind::StepperNext;
+    next.targetId = 0;
+
+    mp::MidiMap map;
+    map.bind(stop);
+    MP_CHECK(map.displacedBy(up).size() == 1, "a transposer button on the stop's note would take it");
+    map.bindAlongside(up);
+    map.bindAlongside(next);
+    mp::MidiAction cross[mp::MidiMap::kMaxCross];
+    auto first = map.actionFor(stop.source, 127);
+    int n = map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    MP_CHECK(first.kind == mp::MidiTargetKind::Switch && first.targetId == 1101, "the stop still answers");
+    MP_CHECK(n == 2 && cross[0].kind == mp::MidiTargetKind::TransposeUp && cross[1].kind == mp::MidiTargetKind::StepperNext,
+             "and the two buttons beside it, got " + std::to_string(n));
+    MP_CHECK(map.crossActions(stop.source, 0, cross, mp::MidiMap::kMaxCross) == 0,
+             "the release fires neither button");
+    MP_CHECK(map.bindings().size() == 3, "three bindings listed");
+    MP_CHECK(map.displacedBy(up).empty(), "a button already beside the stop is no conflict");
+
+    const std::string text = map.toText();
+    MP_CHECK(text.find(" also") != std::string::npos, "saved with the option also");
+    mp::MidiMap copy;
+    MP_CHECK(copy.fromText(text), "read back");
+    MP_CHECK(copy.actionFor(stop.source, 127).targetId == 1101 &&
+                 copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 2,
+             "all three after a restart");
+
+    // Clearing the stop leaves the buttons on the message.
+    copy.unbindTarget(mp::MidiTargetKind::Switch, 1101);
+    first = copy.actionFor(stop.source, 127);
+    n = copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    // Which button comes first after a restart follows the file's order.
+    const bool upFirst = first.kind == mp::MidiTargetKind::TransposeUp;
+    MP_CHECK((upFirst || first.kind == mp::MidiTargetKind::StepperNext) && n == 1 &&
+                 cross[0].kind == (upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp),
+             "a button takes the stop's place and the other rides beside it");
+    MP_CHECK(copy.toText().find((upFirst ? std::string("transpose-up") : std::string("stepper-next")) +
+                                " 0 1 0 toggle 0 127 any\n") != std::string::npos,
+             "the button in the stop's place is saved without also");
+    copy.unbindOne(stop.source, upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp, 0);
+    MP_CHECK(copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && copy.bindings().size() == 1,
+             "clearing one button leaves the other");
+
+    // Move here: bind() takes the message from all of them.
+    mp::MidiBinding setter = stop;
+    setter.targetKind = mp::MidiTargetKind::Setter;
+    setter.targetId = 0;
+    MP_CHECK(map.displacedBy(setter).size() == 3, "the setter would take all three");
+    map.bind(setter);
+    MP_CHECK(map.actionFor(stop.source, 127).kind == mp::MidiTargetKind::Setter &&
+                 map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && map.bindings().size() == 1,
+             "moved here, the setter alone answers");
+
+    // The MIDI window asks for rows new to a message, and not for rows marked
+    // to keep the others.
+    mp::MidiMap win;
+    win.bind(stop);
+    mp::MidiBinding row = up;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).size() == 1, "the window sees the stop");
+    row.alongside = true;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).empty(), "a row kept beside it asks nothing");
+    win.setBindingsFor(mp::MidiTargetKind::TransposeUp, 0, {row});
+    MP_CHECK(win.actionFor(stop.source, 127).targetId == 1101 &&
+                 win.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the window's Keep both keeps the stop");
+
+    // Right-click Learn: the learn sees what it would take, and learns beside it.
+    mp::MidiMap learn;
+    learn.bind(stop);
+    learn.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    MP_CHECK(learn.learnDisplaces(stop.source).size() == 1, "the learn names the stop");
+    MP_CHECK(learn.learnFrom(stop.source, true), "learned with Keep both");
+    MP_CHECK(learn.actionFor(stop.source, 127).targetId == 1101 &&
+                 learn.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the stop and the frame button both answer");
+
+    // In the engine: one press draws the stop and asks for the transposer.
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(false);
+    proc.midiMap().bind(stop);
+    proc.midiMap().bindAlongside(up);
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer press;
+    press.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, press);
+    MP_CHECK(proc.switchEngaged(1101), "the press draws the stop");
+    MP_CHECK(proc.takeConsoleAction() == mp::MidiTargetKind::TransposeUp, "and works the transposer button");
+
+    // A learn onto the stop's note waits for the player while an editor asks.
+    proc.setAskOnLearnConflict(true);
+    proc.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    juce::MidiBuffer learnPress;
+    learnPress.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, learnPress);
+    proc.serviceMidiRequests();
+    MP_CHECK(proc.learnConflict() != nullptr && proc.learnConflict()->others.size() == 2,
+             "the learn waits, naming the stop and the transposer button");
+    proc.resolveLearnConflict(mp::MasterpieceProcessor::LearnChoice::KeepBoth);
+    MP_CHECK(proc.learnConflict() == nullptr && proc.midiMap().bindings().size() == 3, "Keep both keeps all three");
+    proc.setAskOnLearnConflict(false);
+  }
+};
+static MidiKeepBothTest g_midiKeepBoth;
 
 // Learn on and off in the MIDI window (#927): a tab moved on and then off is
 // heard as two messages, and they become the rows that work the stop. One

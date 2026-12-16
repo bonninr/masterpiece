@@ -8,6 +8,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
+#include "../mp_control/DeviceProfile.h"
 #include "../mp_control/MidiMap.h"
 #include "../mp_control/ConsolePedals.h"
 #include "../mp_control/Combinations.h"
@@ -969,6 +970,19 @@ public:
   // and the last one's binding: the editor shows each as it lands.
   uint32_t learnedCount() const { return learnedCount_; }
   const MidiBinding& lastLearned() const { return lastLearned_; }
+  // A learn whose message already works controls of other kinds (#1654),
+  // held on the message thread until the player chooses. Only while an
+  // editor asks: without one, a learn moves the message as before.
+  struct LearnConflict {
+    MidiBinding learned;
+    std::vector<MidiBinding> others;
+  };
+  enum class LearnChoice { KeepBoth, MoveHere, Cancel };
+  void setAskOnLearnConflict(bool ask) { askOnLearnConflict_ = ask; }
+  const LearnConflict* learnConflict() const { return learnConflict_ ? &*learnConflict_ : nullptr; }
+  void resolveLearnConflict(LearnChoice choice);
+  // The controls of other kinds the rows would take their message from.
+  std::vector<MidiBinding> bindingConflicts(MidiTargetKind kind, Id id, const std::vector<MidiBinding>& rows) const;
 
   // Which of the player's keyboards is meant, found by playing it: the next
   // key pressed on a console (not on screen) is taken, not played, and its
@@ -1031,6 +1045,45 @@ public:
   // A row already sent stays sent; a changed row goes out with its object's
   // state. `quietNew` takes a new row's state without sending it: the
   // player has not set its message yet.
+  // A pad of a controller profile (#1652) works this switch and lights with
+  // it on the output named; switch 0 takes the pad off every switch. Saved
+  // with the organ's map, the lamp sent at once.
+  void assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, Id switchId,
+                       const std::string& output, int lamp = -1, int off = -1);
+  // Adds the profile's mode messages to the messages on organ load, when
+  // they are not there yet, and sends them now. False when there are none.
+  bool setUpDevice(const DeviceProfile& profile, const std::string& output);
+  // A device fader works a continuous control, its position shown back on
+  // the device; 0 clears it.
+  void assignDeviceFader(const DeviceProfile& profile, const DeviceFader& fader, Id controlId,
+                         const std::string& output);
+  // Every stop on the device's square pads, one division to a row, top row
+  // first, in the organ's order; earlier pads of the device are cleared.
+  // Returns how many stops found a pad.
+  // How an automatic layout colours its pads (D#1653).
+  enum class DeviceColouring { ByFamily, ByDivision, One };
+  // `perRow`: each division starts a row; otherwise the stops fill the pads
+  // in order. `off` is the value an off pad shows, the profile's when -1.
+  int autoAssignDevice(const DeviceProfile& profile, const std::string& output,
+                       DeviceColouring colouring = DeviceColouring::ByFamily, bool perRow = true, int off = -1);
+  // Shows the device's faders (its fader layout) or hands its lights back.
+  bool showDeviceFaders(const DeviceProfile& profile, const std::string& output);
+  bool releaseDevice(const DeviceProfile& profile, const std::string& output);
+  // The controller profiles a learn looks in: the built-in ones and the
+  // player's own, set by the UI from the settings folder. Message thread.
+  // The profiles that come with the program: the matrix controller files
+  // (resources/controllers), then the built-in text profiles.
+  static std::vector<DeviceProfile> standardDeviceProfiles();
+  // Runs an edit of the MIDI map under the audio lock; rows kept keep what
+  // they sent, new rows go out at the next block.
+  void editMidiMapKeepingSent(const std::function<void(MidiMap&)>& edit);
+  void setDeviceProfiles(std::vector<DeviceProfile> profiles) { deviceProfiles_ = std::move(profiles); }
+  const std::vector<DeviceProfile>& deviceProfiles() const { return deviceProfiles_; }
+  // A stop learned from a pad of a known grid lights that pad too, in the
+  // profile's lamp colour, on the output of the pad's device (D#1653). False
+  // when the message comes from no known pad or the pad lights already.
+  // Message thread.
+  bool lightLearnedPad(const MidiBinding& learned);
   void setObjectSends(MidiTargetKind kind, Id id, const std::vector<MidiSend>& rows,
                       bool quietNew = false);
   void setObjectShortcuts(MidiTargetKind kind, Id id, const std::vector<KeyShortcut>& rows);
@@ -4289,7 +4342,11 @@ private:
   MidiCapture takenFor_ = MidiCapture::None;
   MidiSource takenSource_;
   uint32_t learnedCount_ = 0;
+  uint32_t litLearned_ = 0;
+  std::vector<DeviceProfile> deviceProfiles_ = standardDeviceProfiles();
   MidiBinding lastLearned_;
+  bool askOnLearnConflict_ = false;
+  std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
   int sharedCounts_[3] = {0, 0, 0};
