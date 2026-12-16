@@ -267,7 +267,7 @@ Masterpiece always keeps a log of the session and the previous one beside it. Th
 | **Log every MIDI message and what became of it** | The same as `--log-midi`: which manual, stop or control each message reached and, when nothing sounded, why. For keys or pedals that do nothing, or the wrong thing. | Off | At once; lasts until Masterpiece closes |
 | **Log every key release: the release played, its length and start** | The same as `--log-releases`: the release chosen for each key release, its length and where it started. | Off | At once; lasts until Masterpiece closes |
 | **Log audio blocks: late ones and the slowest, once a second**, **Log render threads, once a second**, **Log voices: sounding, the most at once, the pool, once a second**, **Log compression, once a second**, **Log disk streaming: reads and underruns, once a second**, **Log memory: the samples resident, once a second** | Each writes one line a second to the log (`log: <type>: <figures>`), and its figures go into **Copy the report**. | Off | At once; lasts until Masterpiece closes |
-| **Export the diagnostics** | Saves a `.zip` with the report, the logs, the settings and these counters, to attach to a bug report: `masterpiece-diagnostics-<date>-<time>.zip`. | | At once |
+| **Export the diagnostics** | Saves a `.zip` with the report, the logs, the settings, these counters and `cache-history.txt`, the last 200 cache outcomes with their reasons, to attach to a bug report: `masterpiece-diagnostics-<date>-<time>.zip`. | | At once |
 | **Automatic setup** | The same as on the Audio tab. See [Automatic setup](#automatic-setup). | | At once |
 | **Check for updates daily** | Reads the newest version's number from GitHub, a few bytes, once a day, and offers the download page when it is newer. **Help > Check for updates...** checks at once. See [Files and folders](files.md#privacy). | On | At the next start; `updatecheck` in the global file |
 
@@ -287,6 +287,7 @@ Each line of the report starts with `ok` for a passed test, `FAILED` for a faile
 | **Cache files** | The number and total size of the `.mpcache` files in the cache folder. A fact. |
 | **Organs unpacked from their archives** | The number of folders in `Packaged`, where package archives are unpacked. A fact. |
 | **Log** | Passes when the log file exists; reports its path and size in KB. Fails when no log is being written. |
+| Keyboards | One line per keyboard of the organ loaded: its number and name, its stops, and the channels and devices that play it, such as `Keyboard 2 "Great": 24 stops; played by channel 2 of any device`. Facts only. |
 | **Audio** | Passes when the audio device runs; reports its rate and block size in frames. Fails with **Audio: not running**. |
 | **MIDI inputs** | The names of the MIDI inputs the system lists, or `none`. A fact. |
 | **Organ** | When an organ is loaded: passes when its definition file still exists. Without an organ the line reads **No organ is loaded**. |

@@ -293,7 +293,7 @@ The profiles are files in the `consoles` folder of the data folder, one per prof
 
 The press threshold is the middle of the binding's value window (above 63 for the default window of 0 to 127). A console that sends 64 for a press registers. Each distinct system exclusive message is one button; a console that sends its pistons this way maps each piston by learning it.
 
-**Controller, one value** lets one controller work many objects, a value each: a console that sends controller 20 with a value per tab, or a notation or sequencer program that sends a value per combination. It is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons. **Controller, one bit** is for a console that reports a group of tabs as one value, bit 0 for the first tab.
+**Controller, one value** lets one controller work many objects, a value each: a console that sends controller 20 with a value per tab, or a notation or sequencer program that sends a value per combination. It is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons. Divisionals of several divisions learned on one controller and one value press together, as one console button for the same piston on each manual; a new value for one of them leaves the others on theirs. **Controller, one bit** is for a console that reports a group of tabs as one value, bit 0 for the first tab.
 
 One message can work several objects of the same kind:
 
