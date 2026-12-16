@@ -120,6 +120,17 @@ public:
                  report.contains("logical processors") && report.contains("Loading: ") && report.contains("-bit") &&
                  (report.contains("stereo") || report.contains("mono")) && report.contains("compression") && report.contains("releases "),
              "a report to copy:\n" + report.toStdString());
+    // The sound settings that change the voices (#1622).
+    MP_CHECK(report.contains("Polyphony limit: ") && report.contains("Prefetch: ") &&
+                 report.contains("Sound realism: Fastest"),
+             "the report names the polyphony limit, prefetch and sound realism:\n" + report.toStdString());
+    proc.setWindRealism(3);
+    proc.setPipeFlow(1.5f);
+    const auto changed = mp::ui::perfCheckReport(proc, check);
+    MP_CHECK(changed.contains("Sound realism: Most realistic") && changed.contains("Pipe wind flow: 150%"),
+             "a changed realism and wind flow show:\n" + changed.toStdString());
+    proc.setWindRealism(1);
+    proc.setPipeFlow(1.0f);
 
     proc.setAutoVoiceLimit(autoWas);
     proc.releaseResources();
