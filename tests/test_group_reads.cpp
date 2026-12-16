@@ -269,6 +269,9 @@ public:
     std::vector<double> starts, strikes, afters, steadies, letGos;
     mp::VoiceEngine eng;
     eng.setCodedWindows(true);
+    // Every sample is in memory: no voice streams, and 16,384 rings of two
+    // seconds would ask the system for 25 GB.
+    eng.setStreamRings(false);
     eng.prepare(96000.0, 16384, 2, kBlock);
     eng.setSampleProvider(rank.provider());
     eng.setBusCount(1);
