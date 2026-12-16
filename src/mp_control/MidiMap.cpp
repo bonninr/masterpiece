@@ -174,6 +174,9 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::TemperamentPrev: return "temperament-prev";
     case MidiTargetKind::PlayerGeneral: return "general";
     case MidiTargetKind::PlayerReversible: return "reversible";
+    case MidiTargetKind::PlayerScoped: return "scoped";
+    case MidiTargetKind::ScopeShow: return "scope-show";
+    case MidiTargetKind::ScopeSet: return "scope-set";
     case MidiTargetKind::PlayerGeneralCancel: return "general-cancel";
     case MidiTargetKind::PlayerDivisional: return "divisional";
     case MidiTargetKind::PlayerDivisionalCancel: return "divisional-cancel";
@@ -243,6 +246,9 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "temperament-prev") return MidiTargetKind::TemperamentPrev;
   if (s == "general") return MidiTargetKind::PlayerGeneral;
   if (s == "reversible") return MidiTargetKind::PlayerReversible;
+  if (s == "scoped") return MidiTargetKind::PlayerScoped;
+  if (s == "scope-show") return MidiTargetKind::ScopeShow;
+  if (s == "scope-set") return MidiTargetKind::ScopeSet;
   if (s == "general-cancel") return MidiTargetKind::PlayerGeneralCancel;
   if (s == "divisional") return MidiTargetKind::PlayerDivisional;
   if (s == "divisional-cancel") return MidiTargetKind::PlayerDivisionalCancel;
@@ -636,6 +642,8 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::Setter:
     case MidiTargetKind::PedalCombinationsCoupled:
     case MidiTargetKind::MetronomeOn:
+    case MidiTargetKind::ScopeShow:
+    case MidiTargetKind::ScopeSet:
       return switchAction(b, value);
     case MidiTargetKind::Switch: {
       // Each further switch on this message has its own trigger, so a
@@ -712,6 +720,7 @@ MidiAction MidiMap::actionFor(const MidiSource& source, int value, double timeMs
     case MidiTargetKind::TemperamentPrev:
     case MidiTargetKind::PlayerGeneral:
     case MidiTargetKind::PlayerReversible:
+    case MidiTargetKind::PlayerScoped:
     case MidiTargetKind::PlayerGeneralCancel:
     case MidiTargetKind::VoicingEqPreset:
     case MidiTargetKind::VoicingEqPresetNext:
@@ -1147,6 +1156,9 @@ bool MidiMap::sendsOnOff(MidiTargetKind k) {
     case MidiTargetKind::RecorderPlay:
     case MidiTargetKind::PlayerGeneral:
     case MidiTargetKind::PlayerReversible:
+    case MidiTargetKind::PlayerScoped:
+    case MidiTargetKind::ScopeShow:
+    case MidiTargetKind::ScopeSet:
     case MidiTargetKind::PlayerDivisional:
     case MidiTargetKind::PlayerGeneralCancel:  // lit briefly at each press (#1058)
     case MidiTargetKind::Setter:

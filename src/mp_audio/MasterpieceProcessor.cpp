@@ -3016,6 +3016,15 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::PlayerReversible:
           pressReversible(static_cast<int>(action.targetId));
           continue;
+        case MidiTargetKind::PlayerScoped:
+          pressScoped(static_cast<int>(action.targetId));
+          continue;
+        case MidiTargetKind::ScopeShow:
+          setShowScope(action.toggled ? !showScope() : action.engage);
+          continue;
+        case MidiTargetKind::ScopeSet:
+          setScopeArmed(action.toggled ? !scopeArmed() : action.engage);
+          continue;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(action.targetId),
                           playerDivisionalPiston(action.targetId));
@@ -8873,6 +8882,81 @@ void MasterpieceProcessor::setReversibleCount(int n) {
   keepSharedPistonCounts();
 }
 
+void MasterpieceProcessor::pressScoped(int n) {
+  const AudioLock audio(*this);
+  const auto read = [this](const PlayerCombinations::Element& e) {
+    return playerElementEngaged(e);
+  };
+  storeTarget_ = {StoreTarget::Kind::Scoped, 0, n};
+  if (scopeArmed_) {
+    scopeArmed_ = false;
+    if (player_.setScope(n, read)) combinationsDirty_.store(true, std::memory_order_release);
+    if (showScope_) shownScope_ = n;
+    return;
+  }
+  if (showScope_) {
+    playerScratch_.clear();
+    player_.drawScope(n, playerScratch_);
+    applyPlayerChanges();
+    shownScope_ = n;
+    return;
+  }
+  if (captureMode()) {
+    if (player_.captureScoped(n, read))
+      combinationsDirty_.store(true, std::memory_order_release);
+    afterPistonStore();
+    return;
+  }
+  playerScratch_.clear();
+  player_.recallScoped(n, playerScratch_);
+  applyPlayerChanges();
+  if (player_.scopeSet(n)) player_.lightScoped(n);
+}
+
+bool MasterpieceProcessor::scopedLit(int n) const {
+  if (showScope_) return shownScope_ == n;
+  return player_.scopedLit(n);
+}
+
+void MasterpieceProcessor::setScopedCount(int n) {
+  player_.setScopedCount(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::clearScoped(int n) {
+  const AudioLock audio(*this);
+  if (!player_.scopeSet(n)) return;
+  player_.clearScoped(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::setScopedRowName(int row, const juce::String& name) {
+  if (juce::String(juce::CharPointer_UTF8(player_.scopedRowName(row).c_str())) == name.trim()) return;
+  player_.setScopedRowName(row, name.trim().toStdString());
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::setShowScope(bool on) {
+  const AudioLock audio(*this);
+  if (on == showScope_) return;
+  const auto& elements = player_.elements();
+  if (on) {
+    scopeKept_.assign(elements.size(), 0);
+    for (size_t i = 0; i < elements.size(); ++i) scopeKept_[i] = playerElementEngaged(elements[i]) ? 1 : 0;
+    showScope_ = true;
+    shownScope_ = 0;
+    return;
+  }
+  showScope_ = false;
+  shownScope_ = 0;
+  // The registration drawn before Show scope came on, back as it was.
+  if (scopeKept_.size() != elements.size()) return;
+  playerScratch_.clear();
+  for (size_t i = 0; i < elements.size(); ++i)
+    playerScratch_.push_back({elements[i].kind, elements[i].id, scopeKept_[i] != 0});
+  applyPlayerChanges();
+}
+
 void MasterpieceProcessor::setSharedPistonCounts(bool on) {
   if (on == sharedPistonCounts()) return;
   if (on) {
@@ -8923,6 +9007,7 @@ std::string MasterpieceProcessor::storeTargetName() const {
     case StoreTarget::Kind::Step: return "Step " + std::to_string(t.n);
     case StoreTarget::Kind::Crescendo: return "Crescendo step " + std::to_string(t.n);
     case StoreTarget::Kind::Reversible: return "Reversible " + std::to_string(t.n);
+    case StoreTarget::Kind::Scoped: return "Scoped piston " + std::to_string(t.n);
     case StoreTarget::Kind::Divisional: {
       const auto d = model_.divisions.find(t.divisionId);
       const std::string div = d != model_.divisions.end() && !d->second.name.empty()
@@ -8948,6 +9033,9 @@ bool MasterpieceProcessor::storeIntoTarget() {
       break;
     case StoreTarget::Kind::Reversible:
       stored = player_.captureReversible(storeTarget_.n, read);
+      break;
+    case StoreTarget::Kind::Scoped:
+      stored = player_.captureScoped(storeTarget_.n, read);
       break;
     case StoreTarget::Kind::Divisional:
       stored = player_.captureDivisional(storeTarget_.divisionId, storeTarget_.n, read);
@@ -9434,6 +9522,10 @@ void MasterpieceProcessor::resetPlayerCombinations() {
   if (std::none_of(divisions.begin(), divisions.end(),
                    [this](const auto& d) { return d.divisionId == pedalManual_.load(); }))
     pedalManual_.store(0);
+  // Another organ: a kept registration belongs to the one before.
+  showScope_ = scopeArmed_ = false;
+  shownScope_ = 0;
+  scopeKept_.clear();
   player_.reset(std::move(elements), std::move(divisions));
 }
 
@@ -14890,6 +14982,9 @@ int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
   switch (kind) {
     case MidiTargetKind::PlayerGeneral: return player_.litGeneral() == static_cast<int>(id) ? 1 : 0;
     case MidiTargetKind::PlayerReversible: return reversibleLit(static_cast<int>(id)) ? 1 : 0;
+    case MidiTargetKind::PlayerScoped: return scopedLit(static_cast<int>(id)) ? 1 : 0;
+    case MidiTargetKind::ScopeShow: return showScope_ ? 1 : 0;
+    case MidiTargetKind::ScopeSet: return scopeArmed_ ? 1 : 0;
     case MidiTargetKind::PlayerDivisional:
       return player_.litDivisional(playerDivisionalDivision(id)) == playerDivisionalPiston(id) ? 1 : 0;
     case MidiTargetKind::Setter: return captureMode() ? 1 : 0;
@@ -15106,6 +15201,9 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::PlayerGeneral: pressGeneral(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::PlayerGeneralCancel: pressGeneralCancel(); break;
         case MidiTargetKind::PlayerReversible: pressReversible(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::PlayerScoped: pressScoped(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::ScopeShow: setShowScope(!showScope()); break;
+        case MidiTargetKind::ScopeSet: setScopeArmed(!scopeArmed()); break;
         case MidiTargetKind::PlayerDivisional:
           pressDivisional(playerDivisionalDivision(k.targetId), playerDivisionalPiston(k.targetId));
           break;

@@ -807,7 +807,7 @@ public:
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
   struct StoreTarget {
-    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible };
+    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible, Scoped };
     Kind kind = Kind::None;
     Id divisionId = 0;
     int n = 0;
@@ -839,6 +839,24 @@ public:
   bool sharedPistonCounts() const { return sharedCounts_[0] > 0; }
   void setSharedPistonCounts(bool on);
   void clearReversible(int n);
+  // Scoped pistons (D#1653, PlayerCombinations). A press, in this order:
+  // with Set scope armed, stores what is drawn as the scope; with Show scope
+  // on, draws the scope and puts every other control off; with Set, stores
+  // the registration of the scope's controls; otherwise recalls it.
+  void pressScoped(int n);
+  bool scopedLit(int n) const;
+  void setScopedCount(int n);
+  void clearScoped(int n);
+  void setScopedRowName(int row, const juce::String& name);
+  // Show scope: on, keeps the registration drawn now; off, draws it again.
+  bool showScope() const { return showScope_; }
+  void setShowScope(bool on);
+  // The piston whose scope Show scope draws now, 0 for none.
+  int shownScope() const { return shownScope_; }
+  // Set scope: armed, the next scoped piston pressed takes what is drawn as
+  // its scope.
+  bool scopeArmed() const { return scopeArmed_; }
+  void setScopeArmed(bool on) { scopeArmed_ = on; }
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -3314,6 +3332,12 @@ private:
   // True while a piston applies its registration, so the switches it moves do
   // not count as the player moving them.
   bool applyingPistons_ = false;
+  // Show scope and Set scope (D#1653), and the registration Show scope
+  // keeps, one flag per player element.
+  std::atomic<bool> showScope_{false};
+  std::atomic<bool> scopeArmed_{false};
+  std::atomic<int> shownScope_{0};
+  std::vector<char> scopeKept_;
   std::atomic<bool> pedalCoupled_{false};
   // The general cancel's lamp: lit for this many samples more after a press,
   // so a console lamp or display can follow the button (#1058).
