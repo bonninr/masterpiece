@@ -7,6 +7,7 @@
 #include "Perspectives.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 #include <string>
 #include <vector>
@@ -49,9 +50,21 @@ inline std::string matrixPosition(const std::string& perspective) {
       name = name.substr(0, open);
   }
   // A bracket left is the group's own ("level (a)"): kept whole.
-  if (!name.empty() && name.back() != ')')
-    if (const std::string position = perspectiveOf(name); !position.empty()) return position;
-  return name;
+  if (name.empty() || name.back() == ')') return name;
+  if (const std::string position = perspectiveOf(name); !position.empty()) return position;
+  // The position word inside a slider's name, "03. audiogroup close level"
+  // and "pedale close level" (Alessandria): the one word of the name that
+  // names a position.
+  std::string found, word;
+  for (const char c : name + " ") {
+    if (std::isalpha(static_cast<unsigned char>(c)) != 0) { word += c; continue; }
+    if (const std::string p = word.empty() ? std::string() : perspectiveOf(word); !p.empty()) {
+      if (!found.empty() && found != p) return name;
+      found = p;
+    }
+    word.clear();
+  }
+  return found.empty() ? name : found;
 }
 
 inline RankMatrix rankMatrix(std::vector<RankMatrixRow> rows) {

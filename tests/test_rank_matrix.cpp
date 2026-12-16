@@ -33,6 +33,15 @@ public:
                                  {4, 1, "grande organo rear (1202)"}});
     MP_CHECK((named.perspectives == std::vector<std::string>{"close", "rear"}), "the position word alone heads a column");
 
+    // Slider names with a word after the position: "03. AudioGroup Close
+    // Level" and a division's own "Pedale Close Level" (Alessandria).
+    auto levels = mp::rankMatrix({{1, 0, "03. audiogroup close level"}, {2, 0, "05. audiogroup rear level"},
+                                  {3, 1, "pedale close level"}, {4, 1, "pedale rear level (1202)"},
+                                  {5, 2, "grande organo front level"}, {6, 2, "close front level"}});
+    MP_CHECK((levels.perspectives == std::vector<std::string>{"close", "close front level", "front", "rear"}),
+             "the position word inside a slider's name heads a column; two positions keep the name whole");
+    MP_CHECK((levels.ranks(1, "close") == std::vector<mp::Id>{3}), "a division's close slider in the close column");
+
     // Positions as the set's names give them, with their usual spellings.
     MP_CHECK(mp::perspectiveOf("Principal 8 Rear") == "rear", "Rear at the end");
     MP_CHECK(mp::perspectiveOf("Rear: Ped Octave 4") == "rear", "Rear as a prefix");
