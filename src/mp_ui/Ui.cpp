@@ -2346,11 +2346,18 @@ void MasterpieceEditor::showMetronome(bool show) {
     const auto b = getScreenBounds();
     const auto& place = proc_.metronomeWindowPlace();
     if (!kMobile) {
-      // A place on a screen no longer there is forgotten.
-      const bool onScreen =
-          place.w > 0 && juce::Desktop::getInstance().getDisplays().getDisplayForPoint(juce::Point<int>(place.x + 40, place.y + 20)) != nullptr;
+      // A place on a screen no longer there is forgotten. JUCE gives the
+      // nearest display for any point, so the test is whether a display
+      // holds the window's title bar: one unplugged left the window there,
+      // out of reach (lecchu74, D#1648).
+      const juce::Point<int> grip(place.x + 40, place.y + 20);
+      const auto& displays = juce::Desktop::getInstance().getDisplays().displays;
+      const bool onScreen = place.w > 0 && std::any_of(displays.begin(), displays.end(), [grip](const auto& d) {
+                              return d.userArea.contains(grip);
+                            });
       if (onScreen) metronomeWindow_->setTopLeftPosition(place.x, place.y);
       else metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
+      keepOnScreen(*metronomeWindow_);
     }
   }
   if (!show) proc_.rememberMetronome();
