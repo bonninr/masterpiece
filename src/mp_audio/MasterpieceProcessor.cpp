@@ -583,6 +583,11 @@ void MasterpieceProcessor::setRenderThreadsChosen(int threads) {
   writeGlobalFile();
 }
 
+void MasterpieceProcessor::setBenchThroughCard(bool on) {
+  if (benchThroughCard_.exchange(on) == on) return;
+  writeGlobalFile();
+}
+
 void MasterpieceProcessor::setEveryProcessor(bool on) {
   if (everyProcessor_.load() == on) return;
   everyProcessor_.store(on);
@@ -4929,6 +4934,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // #1483. A file from before has neither: unbound, the automatic count.
   text << "bindthreads " << (bindThreads_.load() ? 1 : 0) << "\n";
   text << "renderthreads " << renderThreadsChosen_.load() << "\n";
+  if (!benchThroughCard_.load()) text << "benchcard 0\n";
   for (const auto& name : inputsOff_) text << "midiinputoff " << name << "\n";
   for (const auto& name : midiOutputNames_) text << "midioutput " << name << "\n";
   if (const auto page = scorePageMessage(); !(page == ScorePageMessage{}))
@@ -5336,6 +5342,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
     } else if (key == "bindthreads") {
       bindThreads_.store(val.getIntValue() != 0 && bindThreadsSupported());
       voices_.setWorkerHook([this] { realtimeHere(); });
+    } else if (key == "benchcard") {
+      benchThroughCard_.store(val.getIntValue() != 0);
     } else if (key == "renderthreads") {
       const int threads = std::clamp(val.getIntValue(), 0, kMaxRenderThreads);
       if (renderThreadsChosen_.exchange(threads) != threads) {

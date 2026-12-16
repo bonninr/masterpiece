@@ -73,22 +73,23 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStar
   // more voices on some machines, and last elsewhere, where it mostly loses.
  #if JUCE_MAC || JUCE_IOS
   const O order[] = {O::Realtime, O::QuickSleep, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::Threads, O::BypassEffects};
  #elif JUCE_WINDOWS
   // Fixed shares won 11 of the 20 Windows and Linux cells, most of them on
   // Windows; prefetch 4/4 gave Windows up to 7%.
   const O order[] = {O::Realtime, O::FixedShares, O::Prefetch, O::Chunks32,
-                     O::Faster, O::EveryProcessor, O::QuickSleep, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::Threads, O::QuickSleep, O::BypassEffects};
  #else
   const O order[] = {O::Realtime, O::Chunks32, O::FixedShares, O::Prefetch,
-                     O::Faster, O::EveryProcessor, O::QuickSleep, O::BypassEffects};
+                     O::Faster, O::EveryProcessor, O::Threads, O::QuickSleep, O::BypassEffects};
  #endif
   const bool many = MasterpieceProcessor::usableProcessors() > 1;
   std::vector<O> out;
   for (const O o : order) {
     if (o == O::Faster && simd::detect() == simd::Isa::None) continue;
     if (o == O::Realtime && !MasterpieceProcessor::realtimeThreadsSupported()) continue;
-    if ((o == O::EveryProcessor || o == O::QuickSleep || o == O::FixedShares || o == O::Chunks32) && !many)
+    if ((o == O::EveryProcessor || o == O::Threads || o == O::QuickSleep || o == O::FixedShares ||
+         o == O::Chunks32) && !many)
       continue;
     // Bypassing the effects changes the sound: the player's choice alone.
     if (o == O::BypassEffects && firstStart) continue;
@@ -104,6 +105,7 @@ PerfSetup ProcessorPerfRig::save() {
   setup_.quickSleep = proc_.quickSleep();
   setup_.sharing = proc_.renderSharing();
   setup_.prefetch = proc_.prefetchVoices();
+  setup_.threads = proc_.renderThreadsChosen();
   engine_ = proc_.engineSwitch();
   setup_.bypassEffects = engine_.simpleWavOnly;
   autoVoices_ = proc_.autoVoiceLimit();
@@ -227,6 +229,7 @@ void ProcessorPerfRig::apply(const PerfSetup& s) {
   if (proc_.quickSleep() != s.quickSleep) proc_.setQuickSleep(s.quickSleep);
   if (proc_.renderSharing() != s.sharing) proc_.setRenderSharing(s.sharing);
   if (proc_.prefetchVoices() != s.prefetch) proc_.setPrefetchVoices(s.prefetch);
+  if (proc_.renderThreadsChosen() != s.threads) proc_.setRenderThreadsChosen(s.threads);
   auto sw = proc_.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -285,6 +288,7 @@ void applyPerfSetup(MasterpieceProcessor& p, const PerfSetup& s) {
   if (p.quickSleep() != s.quickSleep) p.setQuickSleep(s.quickSleep);
   if (p.renderSharing() != s.sharing) p.setRenderSharing(s.sharing);
   if (p.prefetchVoices() != s.prefetch) p.setPrefetchVoices(s.prefetch);
+  if (p.renderThreadsChosen() != s.threads) p.setRenderThreadsChosen(s.threads);
   auto sw = p.engineSwitch();
   if (sw.simpleWavOnly != s.bypassEffects) {
     sw.simpleWavOnly = s.bypassEffects;
@@ -318,6 +322,7 @@ juce::String optionLabel(const PerformanceCheck::Run& r, const PerfSetup& player
     case O::FixedShares: return juce::String(player.sharing == 1 ? "Chunks of 16" : "Fixed shares");
     case O::Chunks32: return juce::String(player.sharing == 2 ? "Chunks of 16" : "Chunks of 32");
     case O::Prefetch: return juce::String("Prefetch") + " " + onOff(player.prefetch == 0);
+    case O::Threads: return juce::String("Render threads") + " " + juce::String(r.setup.threads);
     case O::Best: return juce::String("Best combination");
     case O::Again: return juce::String("Your settings again");
   }
@@ -433,6 +438,21 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
         << juce::String("voices") << "\n";
     out << juce::String(describeSetup(best->setup)) << "\n";
   }
+  // The render threads your settings used, for the series of counts (#1684).
+  if (!c.runs().empty() && c.runs().front().threadsUsed > 0)
+    out << juce::String("Render threads") << ": " << c.runs().front().threadsUsed
+        << (c.playerSetup().threads > 0 ? juce::String() : juce::String(" (automatic)")) << "\n";
+  // Two runs of the same settings apart: the share of a gain that is the
+  // computer's own variation.
+  if (const int spread = c.spreadPercent(); spread > PerformanceCheck::kGainPercent)
+    out << juce::String("Your settings measured %1 and %2 voices, %3% apart. A setup counts as better above that "
+                        "spread.")
+               .replace("%1", juce::String(c.runs().front().voices))
+               .replace("%2", juce::String(c.runs().back().option == PerformanceCheck::Option::Again
+                                               ? c.runs().back().voices
+                                               : c.runs().front().voices))
+               .replace("%3", juce::String(spread))
+        << "\n";
   if (c.cancelled()) out << juce::String("Stopped before the end.") << "\n";
   return out;
 }
@@ -666,6 +686,52 @@ private:
   int block_;
 };
 
+// Renders the bench engine in the sound card's own calls (#1685), after the
+// player's engine: the card, its driver and its audio thread are measured
+// with the engine. Its output goes nowhere, and the card plays the player's
+// engine alone.
+class BenchCardCallback final : public juce::AudioIODeviceCallback {
+public:
+  explicit BenchCardCallback(MasterpieceProcessor& bench)
+      : bench_(bench), buf_(2, std::max(8192, bench.getBlockSize())) {}
+  void audioDeviceAboutToStart(juce::AudioIODevice* d) override {
+    // Another rate or a larger block than the bench was prepared for: the
+    // bench stops playing, and the check stops with the best so far.
+    const bool fits = d != nullptr && std::abs(d->getCurrentSampleRate() - bench_.getSampleRate()) < 0.5 &&
+                      d->getCurrentBufferSizeSamples() <= buf_.getNumSamples();
+    if (!fits) changed_.store(true);
+    last_ = 0;
+  }
+  void audioDeviceStopped() override { last_ = 0; }
+  void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* out, int outs, int frames,
+                                        const juce::AudioIODeviceCallbackContext&) override {
+    for (int c = 0; c < outs; ++c)
+      if (out[c] != nullptr) juce::FloatVectorOperations::clear(out[c], frames);
+    if (changed_.load(std::memory_order_relaxed) || frames <= 0 || frames > buf_.getNumSamples()) return;
+    // The card's own lateness: a call a block and a half after the one
+    // before, whatever the engine's time.
+    const auto now = juce::Time::getHighResolutionTicks();
+    const double rate = bench_.getSampleRate();
+    if (last_ != 0 && rate > 0.0 &&
+        juce::Time::highResolutionTicksToSeconds(now - last_) > 1.5 * frames / rate)
+      late_.fetch_add(1, std::memory_order_relaxed);
+    last_ = now;
+    juce::AudioBuffer<float> view(buf_.getArrayOfWritePointers(), buf_.getNumChannels(), frames);
+    const juce::ScopedLock lock(bench_.getCallbackLock());
+    bench_.processBlock(view, none_);
+  }
+  int64_t lateCalls() const { return late_.load(std::memory_order_relaxed); }
+  bool changed() const { return changed_.load(std::memory_order_relaxed); }
+
+private:
+  MasterpieceProcessor& bench_;
+  juce::AudioBuffer<float> buf_;
+  juce::MidiBuffer none_;
+  juce::int64 last_ = 0;
+  std::atomic<int64_t> late_{0};
+  std::atomic<bool> changed_{false};
+};
+
 juce::AudioDeviceManager* g_devices = nullptr;
 
 // One folder per process: the program and a plugin, or two test runs, that
@@ -699,7 +765,14 @@ BenchCheck::~BenchCheck() {
   if (preparer_ != nullptr) preparer_->stopThread(-1);
   if (check_ != nullptr && check_->running()) check_->cancel();
   if (pacer_ != nullptr) pacer_->stopThread(2000);
+  detachCard();
   if (bench_ != nullptr) bench_->releaseResources();
+}
+
+void BenchCheck::detachCard() {
+  if (card_ == nullptr) return;
+  if (auto* devices = audioDevices()) devices->removeAudioCallback(card_.get());
+  card_.reset();
 }
 
 void BenchCheck::start() {
@@ -710,7 +783,7 @@ void BenchCheck::start() {
   const int block = player_.getBlockSize() > 0 ? player_.getBlockSize() : 256;
   previous_ = {player_.fasterEngine(), player_.realtimeThreads(), player_.everyProcessor(),
                player_.engineSwitch().simpleWavOnly, player_.quickSleep(), player_.renderSharing(),
-               player_.prefetchVoices()};
+               player_.prefetchVoices(), player_.renderThreadsChosen()};
   previousPolyphony_ = player_.polyphonyLimit();
   changed_ = false;
   bench_ = std::make_unique<MasterpieceProcessor>();
@@ -788,9 +861,21 @@ void BenchCheck::prepared(const juce::File& organ, const juce::String& error) {
   }
   // Past any voice limit: the check measures the computer.
   bench_->setPolyphonyLimit(MasterpieceProcessor::maxPolyphonySetting());
-  pacer_ = std::make_unique<BenchPacer>(*bench_, bench_->getSampleRate(), bench_->getBlockSize());
-  pacer_->startThread(juce::Thread::Priority::highest);
+  // Through the sound card when it plays at the bench's rate (#1685); else
+  // at the device's pace on a thread of its own, as in a plugin.
+  auto* devices = audioDevices();
+  auto* device = devices != nullptr ? devices->getCurrentAudioDevice() : nullptr;
   rig_ = std::make_unique<ProcessorPerfRig>(*bench_);
+  if (player_.benchThroughCard() && device != nullptr && device->isPlaying() &&
+      std::abs(device->getCurrentSampleRate() - bench_->getSampleRate()) < 0.5) {
+    auto card = std::make_unique<BenchCardCallback>(*bench_);
+    rig_->addLateSource([c = card.get()] { return c->lateCalls(); });
+    card_ = std::move(card);
+    devices->addAudioCallback(card_.get());
+  } else {
+    pacer_ = std::make_unique<BenchPacer>(*bench_, bench_->getSampleRate(), bench_->getBlockSize());
+    pacer_->startThread(juce::Thread::Priority::highest);
+  }
   check_ = std::make_unique<PerformanceCheck>(*rig_);
   measureStartMs_ = runStartMs_ = nowMs();
   runMs_.clear();
@@ -816,6 +901,12 @@ void BenchCheck::timerCallback() {
   if (nowMs() - lastHeatMs_ >= 2000) {
     lastHeatMs_ = nowMs();
     sampleConditions();
+  }
+  if (auto* card = dynamic_cast<BenchCardCallback*>(card_.get()); card != nullptr && card->changed()) {
+    // The sound card changed under the check: the best so far.
+    stop();
+    say(TRANS("The sound card changed during the check. The best settings measured before stay applied."));
+    return;
   }
   if (check_->tick(nowMs())) {
     estimate(nowMs());
@@ -847,6 +938,8 @@ void BenchCheck::stop() {
 void BenchCheck::finish() {
   stopTimer();
   if (pacer_ != nullptr) pacer_->stopThread(2000);
+  const bool card = card_ != nullptr;
+  detachCard();
   juce::String status = TRANS("Performance check stopped.");
   if (check_ != nullptr) {
     const auto* best = check_->best();
@@ -861,7 +954,8 @@ void BenchCheck::finish() {
       status = TRANS("Done. Your settings are the best measured.");
     }
     if (best != nullptr)
-      player_.setLastPerformanceCheck("bench, " + juce::String(best->voices) + " voices (" +
+      player_.setLastPerformanceCheck(juce::String(card ? "bench through the sound card, " : "bench, ") +
+                                      juce::String(best->voices) + " voices (" +
                                       juce::String(describeSetup(best->setup)) + "), " +
                                       juce::String(describeConditions(busyPercent_, hottest_)));
   }
@@ -907,6 +1001,14 @@ public:
       undo.setVisible(false);
     };
     addChildComponent(undo);
+    // #1685: the sound card's part, on by default; the next check reads it.
+    card.setButtonText(TRANS("Through the sound card"));
+    card.setTooltip(TRANS("Plays the generated organ through the sound card at zero volume, so the check "
+                          "includes the card and its driver. Turn it off when another program uses the card."));
+    card.setToggleState(p.benchThroughCard(), juce::dontSendNotification);
+    card.setColour(juce::ToggleButton::textColourId, kText);
+    card.onClick = [this, &p] { p.setBenchThroughCard(card.getToggleState()); };
+    addAndMakeVisible(card);
     addAndMakeVisible(bar);
     left.setColour(juce::Label::textColourId, kDim);
     left.setJustificationType(juce::Justification::centredRight);
@@ -952,12 +1054,14 @@ public:
     stop.setBounds(buttons.removeFromLeft(100));
     buttons.removeFromLeft(8);
     undo.setBounds(buttons.removeFromLeft(200));
+    card.setBounds(buttons.removeFromRight(180));
   }
   BenchCheck check;
   double shown = 0.0;  // the bar reads it on its own timer
   juce::Label intro, conditions, status, left;
   juce::ProgressBar bar{shown};
   juce::TextButton stop, undo;
+  juce::ToggleButton card;
 };
 
 }  // namespace

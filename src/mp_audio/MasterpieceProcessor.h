@@ -1605,6 +1605,11 @@ public:
   // Linux box (2026-12-08).
   int prefetchVoices() const { return prefetchVoices_.load(); }
   void setPrefetchVoices(int ahead);
+  // The automatic setup plays its generated organ through the sound card, at
+  // zero volume (#1685): the card and its driver are measured with the
+  // engine. On by default; saved.
+  bool benchThroughCard() const { return benchThroughCard_.load(); }
+  void setBenchThroughCard(bool on);
   // The last performance check's best setup and voices, for the
   // diagnostics report; empty before one.
   juce::String lastPerformanceCheck() const;
@@ -4535,6 +4540,7 @@ private:
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
+  std::atomic<bool> benchThroughCard_{true};
   std::atomic<int> renderSharing_{0};
   std::atomic<int> prefetchVoices_{4};
   juce::String lastPerformanceCheck_;  // message thread
