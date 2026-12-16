@@ -3780,6 +3780,18 @@ private:
   const bool hostOwnsOutput_ = wrapperType != juce::AudioProcessor::wrapperType_Undefined &&
                                wrapperType != juce::AudioProcessor::wrapperType_Standalone;
   MidiRecorder recorder_;
+  // The switches a take's registration follows (#1360): the registration's
+  // latching switches, in order, set at each load. Their states as last
+  // recorded (2: not yet), and whether the last block recorded.
+  std::vector<Id> takeSwitches_;
+  std::vector<uint8_t> takeSwitchState_;
+  bool takeWasRecording_ = false;
+  // Audio thread, before the recorder's block: the full registration when a
+  // recording begins, then each switch that moved since the block before.
+  void recordRegistration();
+  // A console message that works the registration (a stop, a coupler, a
+  // piston, a step): a take with registration of its own leaves it out.
+  bool worksRegistration(int deviceId, const juce::MidiMessage& msg) const;
   ScorePlayer scorePlayer_;
   // Clicks for pressKeyDirect(): written by the message thread, read by the audio one.
   juce::AbstractFifo directKeysFifo_{256};

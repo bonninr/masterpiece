@@ -21,6 +21,8 @@ void MidiRecorder::startRecording(Take take) {
     // thread. A busy organist produces perhaps 50 events a second.
     events_.reserve(16384);
     writePos_ = 0;
+    registration_ = false;
+    registrationEvents_ = 0;
   } else {
     // The same room after the take that is kept: a take read from a file
     // holds exactly what it needs, and the audio thread must not grow it.
@@ -56,6 +58,79 @@ void MidiRecorder::clear() {
   writePos_ = playPos_ = 0;
   playIndex_ = 0;
   held_.clear();
+  registration_ = false;
+  registrationEvents_ = 0;
+  organ_.clear();
+}
+
+void MidiRecorder::captureRegistration(uint32_t switchId, bool engaged) {
+  if (state_ != State::Recording) return;
+  events_.push_back({writePos_, registrationEvent(switchId, engaged), 0});
+  registration_ = true;
+  ++registrationEvents_;
+}
+
+void MidiRecorder::dropRegistration() {
+  uint32_t id = 0;
+  bool on = false;
+  events_.erase(std::remove_if(events_.begin(), events_.end(),
+                               [&](const Event& e) { return readRegistration(e.message, id, on); }),
+                events_.end());
+  registration_ = false;
+  registrationEvents_ = 0;
+  playIndex_ = std::min(playIndex_, events_.size());
+}
+
+namespace {
+// The bytes after FF 7F and the length: the non-commercial ID 7D, then "MP".
+constexpr uint8_t kTag[3] = {0x7D, 0x4D, 0x50};
+constexpr uint8_t kSwitch = 0x01, kOrgan = 0x02;
+
+juce::MidiMessage metaOf(const std::vector<uint8_t>& data) {
+  // One length byte: every event here is shorter than 128 bytes.
+  std::vector<uint8_t> raw{0xFF, 0x7F, static_cast<uint8_t>(data.size())};
+  raw.insert(raw.end(), data.begin(), data.end());
+  return juce::MidiMessage(raw.data(), static_cast<int>(raw.size()));
+}
+
+// The data of one of these events, kind first, or nullptr.
+const uint8_t* ownData(const juce::MidiMessage& m, int& size) {
+  if (!m.isMetaEvent() || m.getMetaEventType() != 0x7F) return nullptr;
+  size = m.getMetaEventLength();
+  const uint8_t* d = m.getMetaEventData();
+  if (size < 4 || d[0] != kTag[0] || d[1] != kTag[1] || d[2] != kTag[2]) return nullptr;
+  return d + 3;
+}
+}  // namespace
+
+juce::MidiMessage MidiRecorder::registrationEvent(uint32_t switchId, bool engaged) {
+  return metaOf({kTag[0], kTag[1], kTag[2], kSwitch, static_cast<uint8_t>(switchId >> 24),
+                 static_cast<uint8_t>(switchId >> 16), static_cast<uint8_t>(switchId >> 8),
+                 static_cast<uint8_t>(switchId), static_cast<uint8_t>(engaged ? 1 : 0)});
+}
+
+bool MidiRecorder::readRegistration(const juce::MidiMessage& m, uint32_t& switchId, bool& engaged) {
+  int size = 0;
+  const uint8_t* d = ownData(m, size);
+  if (d == nullptr || d[0] != kSwitch || size != 9) return false;
+  switchId = static_cast<uint32_t>(d[1]) << 24 | static_cast<uint32_t>(d[2]) << 16 |
+             static_cast<uint32_t>(d[3]) << 8 | d[4];
+  engaged = d[5] != 0;
+  return true;
+}
+
+juce::MidiMessage MidiRecorder::organEvent(const std::string& name) {
+  std::vector<uint8_t> data{kTag[0], kTag[1], kTag[2], kOrgan};
+  data.insert(data.end(), name.begin(), name.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(name.size(), 120)));
+  return metaOf(data);
+}
+
+bool MidiRecorder::readOrgan(const juce::MidiMessage& m, std::string& name) {
+  int size = 0;
+  const uint8_t* d = ownData(m, size);
+  if (d == nullptr || d[0] != kOrgan) return false;
+  name.assign(reinterpret_cast<const char*>(d + 1), static_cast<size_t>(size - 4));
+  return true;
 }
 
 double MidiRecorder::lengthSeconds() const {
@@ -152,7 +227,7 @@ std::vector<MidiRecorder::TakeEvent> MidiRecorder::takeEvents() const {
 }
 
 bool MidiRecorder::writeTake(const juce::File& file, const std::vector<TakeEvent>& events,
-                             const DeviceName& nameOf) {
+                             const DeviceName& nameOf, const std::string& organ) {
   if (events.empty()) return false;
   juce::MidiFile mf;
   // Ticks per quarter note; with a 1 second = 1 quarter mapping below this
@@ -164,6 +239,7 @@ bool MidiRecorder::writeTake(const juce::File& file, const std::vector<TakeEvent
   // reader takes 120 bpm, and a take played back at half its length.
   juce::MidiMessageSequence tempo;
   tempo.addEvent(juce::MidiMessage::tempoMetaEvent(1000000), 0.0);
+  if (!organ.empty()) tempo.addEvent(organEvent(organ), 0.0);
   mf.addTrack(tempo);
 
   // A track per console, the one of no console first.
@@ -192,7 +268,7 @@ bool MidiRecorder::writeTake(const juce::File& file, const std::vector<TakeEvent
 }
 
 bool MidiRecorder::saveToFile(const juce::File& file, const DeviceName& nameOf) {
-  if (!writeTake(file, takeEvents(), nameOf)) return false;
+  if (!writeTake(file, takeEvents(), nameOf, organ_)) return false;
   // The take is on disk now, so a new recording may replace it without asking.
   saved_ = true;
   return true;
@@ -220,7 +296,14 @@ bool MidiRecorder::loadFromFile(const juce::File& file, const DeviceId& idOf) {
     }
     for (int i = 0; i < track->getNumEvents(); ++i) {
       const auto& m = track->getEventPointer(i)->message;
-      if (m.isMetaEvent()) continue; // tempo and names carry no performance
+      // Tempo and names carry no performance; the registration does.
+      if (std::string organ; readOrgan(m, organ)) organ_ = organ;
+      uint32_t id = 0;
+      bool on = false;
+      const bool registration = readRegistration(m, id, on);
+      if (m.isMetaEvent() && !registration) continue;
+      registration_ = registration_ || registration;
+      if (registration) ++registrationEvents_;
       events_.push_back(
           {static_cast<int64_t>(m.getTimeStamp() * sampleRate_), m, device});
     }

@@ -51,11 +51,14 @@ public:
   State state() const { return state_; }
   bool isRecording() const { return state_ == State::Recording; }
   bool isPlaying() const { return state_ == State::Playing; }
-  bool empty() const { return events_.empty(); }
+  // No message played: a take of its opening registration alone is empty.
+  bool empty() const { return events_.size() == registrationEvents_; }
   // True when a take is there that has never been written to a file. A new
   // recording over it would throw it away, so the player is asked first.
-  bool hasUnsavedTake() const { return !events_.empty() && !saved_; }
-  int eventCount() const { return static_cast<int>(events_.size()); }
+  bool hasUnsavedTake() const { return !empty() && !saved_; }
+  // The messages played, the take's registration left out.
+  int eventCount() const { return static_cast<int>(events_.size() - registrationEvents_); }
+  int registrationCount() const { return static_cast<int>(registrationEvents_); }
   double lengthSeconds() const;
   double positionSeconds() const;
 
@@ -71,6 +74,33 @@ public:
   // but the on-screen keys. They arrived between blocks, so they are placed
   // at the start of the block they were read in.
   void captureLive(const juce::MidiMessage& message, int deviceId);
+
+  // The registration of a take (#1360): every stop, coupler and tremulant
+  // the player can draw, as it stood when the recording began, then each
+  // move of one, whatever moved it: a console's button, the mouse, a piston
+  // or the crescendo. Kept as the organ's own switch numbers, so a take plays
+  // back with its registration on any console, whatever its MIDI mapping.
+  // Called on the audio thread before process(), while recording: the move
+  // falls at the start of the coming block, ahead of its notes.
+  void captureRegistration(uint32_t switchId, bool engaged);
+  // The take holds registration of its own. Playback then sets the switches
+  // from it, and leaves out the console messages that worked them.
+  bool hasRegistration() const { return registration_; }
+  // Leaves the take's registration out: a take of another organ names
+  // switches this organ does not have, or has under other meanings.
+  void dropRegistration();
+  // The organ a take was played on, kept in its file.
+  void setOrganName(std::string name) { organ_ = std::move(name); }
+  const std::string& organName() const { return organ_; }
+
+  // A registration move as a message: a sequencer-specific meta event (FF
+  // 7F), 7D 4D 50 01, then the switch number in four bytes and 1 or 0. Other
+  // programs skip such events; Masterpiece reads them back.
+  static juce::MidiMessage registrationEvent(uint32_t switchId, bool engaged);
+  static bool readRegistration(const juce::MidiMessage& m, uint32_t& switchId, bool& engaged);
+  // The organ's name, in the same kind of event: 7D 4D 50 02 and the name.
+  static juce::MidiMessage organEvent(const std::string& name);
+  static bool readOrgan(const juce::MidiMessage& m, std::string& name);
 
   // A console's name for its id, and back: a file holds the name, since ids
   // mean nothing in another session.
@@ -91,7 +121,9 @@ public:
   // (a quarter note a second, 960 ticks), then a track per console opening
   // with its name as a Device Name event (FF 09); what came from no console is
   // in a track with no name. Times are seconds from the start of the take.
-  static bool writeTake(const juce::File& file, const std::vector<TakeEvent>& events, const DeviceName& nameOf);
+  // The organ's name, when given, opens the first track as an organ event.
+  static bool writeTake(const juce::File& file, const std::vector<TakeEvent>& events, const DeviceName& nameOf,
+                        const std::string& organ = {});
   // Where the take ends: where recording stopped, or just after the last event
   // of a take read from a file.
   double endSeconds() const { return static_cast<double>(writePos_) / sampleRate_; }
@@ -128,6 +160,10 @@ private:
   std::vector<Held> held_;
   // Playback was started again from the top while it was running.
   bool restarted_ = false;
+  // The take holds registration events, and the organ it was played on.
+  bool registration_ = false;
+  size_t registrationEvents_ = 0;
+  std::string organ_;
   void releaseHeld(std::vector<Playback>& out);
 };
 
