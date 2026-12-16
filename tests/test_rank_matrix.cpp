@@ -27,6 +27,12 @@ public:
     MP_CHECK((s.ranks(1, "close") == std::vector<mp::Id>{3}), "a division's own slider group in the position's column");
     MP_CHECK((s.ranks(2, "rear") == std::vector<mp::Id>{6}), "the third division's rear in the rear column");
 
+    // Groups named by their sliders, with the division in the name: one
+    // column per position all the same (JPIL04, D#1420).
+    auto named = mp::rankMatrix({{1, 0, "pedale close"}, {2, 0, "pedale rear"}, {3, 1, "grande organo close"},
+                                 {4, 1, "grande organo rear (1202)"}});
+    MP_CHECK((named.perspectives == std::vector<std::string>{"close", "rear"}), "the position word alone heads a column");
+
     // Positions as the set's names give them, with their usual spellings.
     MP_CHECK(mp::perspectiveOf("Principal 8 Rear") == "rear", "Rear at the end");
     MP_CHECK(mp::perspectiveOf("Rear: Ped Octave 4") == "rear", "Rear as a prefix");
