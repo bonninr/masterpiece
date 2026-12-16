@@ -4429,7 +4429,7 @@ bool MasterpieceProcessor::saveSettings() const {
            << (combWindow_.open ? 1 : 0) << "\n";
     for (const auto& p : pageWindows_)
       text << "pagewindow " << p.page << " " << p.x << " " << p.y << " " << p.w << " " << p.h << " "
-           << p.layout << " " << (p.borderless ? 1 : 0) << "\n";
+           << p.layout << " " << (p.borderless ? 1 : 0) << " " << (p.touch ? 1 : 0) << "\n";
     if (!temperamentChoice_.empty())
       text << "temperament " << juce::String(temperamentChoice_) << "\n";
     if (masterPitchSetting() > 0.0)
@@ -4626,14 +4626,15 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       continue;
     }
     if (key == "pagewindow") {
-      // "pagewindow <page> <x> <y> <w> <h> [<layout>]"
+      // "pagewindow <page> <x> <y> <w> <h> [<layout> [<borderless> [<touch>]]]"
       auto tok = juce::StringArray::fromTokens(val, " ", "");
       tok.removeEmptyStrings();
       if (tok.size() >= 5 && tok[3].getIntValue() > 0 && tok[4].getIntValue() > 0)
         pageWindows_.push_back({tok[0].getIntValue(), tok[1].getIntValue(), tok[2].getIntValue(),
                                 tok[3].getIntValue(), tok[4].getIntValue(),
                                 tok.size() >= 6 ? tok[5].getIntValue() : -1,
-                                tok.size() >= 7 ? tok[6].getIntValue() != 0 : false});
+                                tok.size() >= 7 ? tok[6].getIntValue() != 0 : false,
+                                tok.size() >= 8 ? tok[7].getIntValue() != 0 : false});
       continue;
     }
     if (key == "eq") {
@@ -4907,6 +4908,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (pistonsStayLit_) text << "pistonsstaylit 1\n";
   if (!showPlayedKeys_.load()) text << "showkeys 0\n";
   if (smallPagesFill_.load()) text << "smallpagesfill 1\n";
+  if (touchScreen_.load()) text << "touchscreen 1\n";
   if (narrowStrips_.load()) text << "narrowstrips 1\n";
   if (!rememberWindowPlaces_.load()) text << "rememberwindows 0\n";
   text << "displaymode " << (simpleMode_.load() ? "simple" : "professional") << "\n";
@@ -5294,6 +5296,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       simpleMode_.store(val.trim() == "simple");
     } else if (key == "smallpagesfill") {
       smallPagesFill_.store(val.getIntValue() != 0);
+    } else if (key == "touchscreen") {
+      touchScreen_.store(val.getIntValue() != 0);
     } else if (key == "rememberwindows") {
       rememberWindowPlaces_.store(val.getIntValue() != 0);
     } else if (key == "fasterengine") {

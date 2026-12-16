@@ -261,6 +261,16 @@ def openapi(spec):
             "parameters": [type_param, index_param, session_header],
             "responses": {"200": {"description": "Done", "content": {"application/json": {"schema": {"type": "object"}}}},
                           **error_responses()}}},
+        "/api/v1/{type}/{index}/learn": {"post": {
+            "summary": "MIDI learn: the next MIDI message maps to a switch, tremulant, general or divisional",
+            "operationId": "learn",
+            "parameters": [type_param, index_param, session_header],
+            "responses": {"200": {"description": "Learning", "content": {"application/json": {"schema": {"type": "object"}}}},
+                          **error_responses()}}},
+        "/api/v1/learn/cancel": {"post": {
+            "summary": "End a MIDI learn under way", "operationId": "cancelLearn",
+            "responses": {"200": {"description": "Done", "content": {"application/json": {"schema": {"type": "object"}}}},
+                          **error_responses()}}},
         "/api/v1/pages": {"get": {
             "summary": "The organ's console pages, with their sizes and layouts", "operationId": "listPages",
             "responses": {"200": {"description": "{session, pages: [{index, name, width, height, layouts: [{layout, portrait}]}]}",
@@ -286,10 +296,22 @@ def openapi(spec):
             "parameters": [page_param],
             "requestBody": {"required": True, "content": {"application/json": {"schema": {
                 "type": "object", "required": ["phase", "x", "y"],
-                "properties": {"phase": {"type": "string", "enum": ["down", "move", "up"]},
+                "properties": {"phase": {"type": "string", "enum": ["down", "move", "up", "cancel"],
+                                         "description": "cancel lets go and changes nothing"},
                                "x": {"type": "integer"}, "y": {"type": "integer"},
-                               "layout": {"type": "integer", "minimum": 0}}}}}},
+                               "layout": {"type": "integer", "minimum": 0},
+                               "touch": {"type": "boolean",
+                                         "description": "A finger: a stop changes as it lifts"}}}}}},
             "responses": {"200": {"description": "Done", "content": {"application/json": {"schema": {"type": "object"}}}},
+                          **error_responses()}}},
+        "/api/v1/pages/{page}/learn": {"post": {
+            "summary": "MIDI learn for the switch drawn at a point of a console page", "operationId": "pageLearn",
+            "parameters": [page_param],
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {
+                "type": "object", "required": ["x", "y"],
+                "properties": {"x": {"type": "integer"}, "y": {"type": "integer"},
+                               "layout": {"type": "integer", "minimum": 0}}}}}},
+            "responses": {"200": {"description": "{name}: the switch learning", "content": {"application/json": {"schema": {"type": "object"}}}},
                           **error_responses()}}},
         "/api/v1/events": {"get": {
             "summary": "Every change, as server-sent events", "operationId": "events",

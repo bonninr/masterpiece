@@ -63,3 +63,11 @@ details.all .stops button { min-width: 0; min-height: 32px; font-size: 13px; }
 body.pageonly header, body.pageonly footer { display: none; }
 body.pageonly #page { height: 100vh; padding: 0; }
 body.pageonly #pageBack { display: block; }
+/* Press and hold (#1675): a ring fills round the button while the finger
+   waits, then the menu opens where it pressed. */
+@keyframes hold { from { box-shadow: 0 0 0 0 #4aa8d8; } to { box-shadow: 0 0 0 4px #4aa8d8; } }
+button.holding { animation: hold .5s linear forwards; }
+.learnmenu { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: 4px; min-width: 170px;
+  padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px #0008; }
+.learnmenu .dim { padding: 0 2px 4px; }
+.learnmenu button { text-align: left; }

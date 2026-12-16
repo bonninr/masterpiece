@@ -347,15 +347,53 @@ void ApiServer::routes() {
     const juce::var body = juce::JSON::parse(juce::String(req.body));
     const juce::String phase = body["phase"].toString();
     const auto whole = [](const juce::var& n) { return n.isInt() || n.isInt64() || n.isDouble(); };
-    if (!whole(body["x"]) || !whole(body["y"]) || (phase != "down" && phase != "move" && phase != "up"))
+    if (!whole(body["x"]) || !whole(body["y"]) || (phase != "down" && phase != "move" && phase != "up" && phase != "cancel"))
       return fail(res, Error::BadValue);
     const int layout = body.hasProperty("layout") ? static_cast<int>(body["layout"]) : 0;
     const juce::Point<int> at(static_cast<int>(body["x"]), static_cast<int>(body["y"]));
     const auto ph = phase == "down"   ? ConsolePages::Phase::Down
                     : phase == "move" ? ConsolePages::Phase::Move
-                                      : ConsolePages::Phase::Up;
+                    : phase == "up"   ? ConsolePages::Phase::Up
+                                      : ConsolePages::Phase::Cancel;
+    // A finger: a stop changes as it lifts, so a press held for the menu
+    // leaves it as it was (#1675).
+    const bool touch = body["touch"].isBool() && static_cast<bool>(body["touch"]);
     Error e = Error::None;
-    if (!onMessageThread([&] { e = pages_->pointer(page, layout, ph, at); })) return fail(res, Error::Busy);
+    if (!onMessageThread([&] { e = pages_->pointer(page, layout, ph, at, touch); })) return fail(res, Error::Busy);
+    if (e != Error::None) return fail(res, e);
+    reply(res, juce::var(new juce::DynamicObject()));
+  });
+
+  srv.Post(R"(/api/v1/pages/(\d+)/learn)", [this, mayChange](const httplib::Request& req, httplib::Response& res) {
+    if (!mayChange(req, res)) return;
+    const int page = std::atoi(req.matches[1].str().c_str());
+    const juce::var body = juce::JSON::parse(juce::String(req.body));
+    const auto whole = [](const juce::var& n) { return n.isInt() || n.isInt64() || n.isDouble(); };
+    if (!whole(body["x"]) || !whole(body["y"])) return fail(res, Error::BadValue);
+    const int layout = body.hasProperty("layout") ? static_cast<int>(body["layout"]) : 0;
+    const juce::Point<int> at(static_cast<int>(body["x"]), static_cast<int>(body["y"]));
+    Error e = Error::None;
+    juce::String name;
+    if (!onMessageThread([&] { e = pages_->learnAt(page, layout, at, name); })) return fail(res, Error::Busy);
+    if (e != Error::None) return fail(res, e);
+    auto* o = new juce::DynamicObject();
+    o->setProperty("name", name);
+    reply(res, juce::var(o));
+  });
+  srv.Post("/api/v1/learn/cancel", [this, mayChange](const httplib::Request& req, httplib::Response& res) {
+    if (!mayChange(req, res)) return;
+    Error e = Error::None;
+    if (!onMessageThread([&] { e = model_.cancelLearn(); })) return fail(res, Error::Busy);
+    if (e != Error::None) return fail(res, e);
+    reply(res, juce::var(new juce::DynamicObject()));
+  });
+  srv.Post(R"(/api/v1/(\w+)/(\d+)/learn)", [this, typeOf, mayChange](const httplib::Request& req, httplib::Response& res) {
+    if (!mayChange(req, res)) return;
+    const TypeInfo* info = typeOf(req.matches[1]);
+    if (info == nullptr) return fail(res, Error::UnknownType);
+    const int index = std::atoi(req.matches[2].str().c_str());
+    Error e = Error::None;
+    if (!onMessageThread([&] { e = model_.learn(info->type, index); })) return fail(res, Error::Busy);
     if (e != Error::None) return fail(res, e);
     reply(res, juce::var(new juce::DynamicObject()));
   });

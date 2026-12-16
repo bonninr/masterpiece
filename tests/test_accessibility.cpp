@@ -412,7 +412,113 @@ public:
   }
 };
 
+// The Touch option on a computer (#1675): the stop list follows the main
+// window's setting, a press held on a stop opens its MIDI menu and leaves it
+// as it was, a ring shows halfway through the wait, and a console drawn for a
+// browser opens no menu of its own and lets a cancelled press change nothing.
+class TouchOptionTest final : public mp::test::Test {
+public:
+  TouchOptionTest() : Test("functional.ui.touch-option", Category::Functional) {}
+
+  void run() override {
+    TestOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    juce::MessageManager::getInstance();
+
+    // The ring: shown at half the wait, gone when the press ends or fires.
+    {
+      juce::Component host;
+      host.setSize(200, 200);
+      mp::ui::LongPress lp;
+      int fired = 0;
+      lp.onHeld = [&fired] { ++fired; };
+      lp.begin({50, 50}, &host);
+      MP_CHECK(lp.waiting() && !lp.ringShown() && host.getNumChildComponents() == 0,
+               "no ring at the press");
+      lp.halfway();
+      MP_CHECK(lp.ringShown() && host.getNumChildComponents() == 1, "the ring shows halfway");
+      lp.end();
+      MP_CHECK(host.getNumChildComponents() == 0 && !lp.held() && fired == 0, "a lift takes it away");
+      lp.begin({50, 50}, &host);
+      lp.halfway();
+      lp.fire();
+      MP_CHECK(host.getNumChildComponents() == 0 && lp.held() && fired == 1, "a hold takes it away and fires");
+      lp.begin({50, 50});
+      lp.halfway();
+      MP_CHECK(host.getNumChildComponents() == 0, "a press with no host draws no ring");
+      lp.end();
+    }
+
+    // The stop list: the main window's setting.
+    mp::ui::StopJamb jamb(proc);
+    auto* button = jamb.stopButtonAt(0);
+    MP_CHECK(button != nullptr, "the stop is in the list");
+    if (button == nullptr) return;
+    int opened = 0;
+    button->onMidiMenu = [&opened](mp::ui::StopButton&) { ++opened; };
+    const auto middle = button->getLocalBounds().getCentre();
+
+    mp::ui::setMainTouch(false);
+    button->mouseDown(pressAt(*button, middle));
+    MP_CHECK(!button->longPress().waiting(), "with the option off, a press starts no wait");
+    button->mouseUp(pressAt(*button, middle));
+    runOneBlock(proc);
+    MP_CHECK(proc.stopEngaged(901), "and a click draws the stop");
+
+    mp::ui::setMainTouch(true);
+    MP_CHECK(mp::ui::mainTouch(), "the option is on");
+    button->mouseDown(pressAt(*button, middle));
+    MP_CHECK(button->longPress().waiting(), "with the option on, a press starts the wait");
+    button->longPress().fire();
+    button->mouseUp(pressAt(*button, middle));
+    runOneBlock(proc);
+    MP_CHECK(opened == 1, "a press held opens the MIDI menu, got " + std::to_string(opened));
+    MP_CHECK(proc.stopEngaged(901), "and leaves the stop drawn");
+
+    button->mouseDown(pressAt(*button, middle));
+    button->mouseDrag(pressAt(*button, middle + juce::Point<int>(30, 0)));
+    MP_CHECK(!button->longPress().waiting(), "a slide ends the wait");
+    button->mouseUp(pressAt(*button, middle + juce::Point<int>(30, 0)));
+    MP_CHECK(opened == 1, "and opens no menu");
+
+    button->mouseDown(pressAt(*button, middle));
+    button->mouseUp(pressAt(*button, middle));
+    runOneBlock(proc);
+    MP_CHECK(!proc.stopEngaged(901), "a tap retires the stop as the finger lifts");
+    mp::ui::setMainTouch(false);
+
+    // A console drawn for a browser: the browser times the hold.
+    mp::ui::ConsoleView console(proc);
+    console.setTouchInput(true, false);
+    const juce::Point<int> knob(120, 230);
+    console.pressAt(knob, false);
+    MP_CHECK(!console.longPress().waiting(), "a browser's console starts no wait of its own");
+    console.cancelPress();
+    runOneBlock(proc);
+    MP_CHECK(!proc.stopEngaged(901), "a cancelled press leaves the stop as it was");
+    console.pressAt(knob, false);
+    runOneBlock(proc);
+    MP_CHECK(!proc.stopEngaged(901), "a finger's press leaves the stop until it lifts");
+    console.releaseAt(knob);
+    runOneBlock(proc);
+    MP_CHECK(proc.stopEngaged(901), "and the lift draws it");
+    MP_CHECK(console.switchAt(knob) == 1101, "the stop's switch is found at the knob");
+    MP_CHECK(console.switchAt({5, 5}) == 0, "and none where nothing is drawn");
+
+    // Saved with the panel.
+    mp::ui::PanelLayout layout;
+    layout.touch = true;
+    mp::ui::PanelLayout back;
+    MP_CHECK(back.fromText(layout.toText()) && back.touch && back == layout, "a panel keeps its Touch option");
+    layout.touch = false;
+    MP_CHECK(back.fromText(layout.toText()) && !back.touch, "and reads back off");
+  }
+};
+
 static StopListAccessibilityTest g_stopListAccessibility;
+static TouchOptionTest g_touchOption;
 static ConsoleAccessibilityTest g_consoleAccessibility;
 static TouchLongPressTest g_touchLongPress;
 static StopListMidiMenuTest g_stopListMidiMenu;

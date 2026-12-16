@@ -1527,6 +1527,14 @@ public:
     smallPagesFill_.store(on, std::memory_order_relaxed);
     writeGlobalFile();
   }
+  // Whether the main window's console is worked with a finger (View > Touch
+  // screen): a press held still opens what a right-click opens, and a stop
+  // changes as the finger lifts. Each page window and panel has its own.
+  bool touchScreen() const { return touchScreen_.load(std::memory_order_relaxed); }
+  void setTouchScreen(bool on) {
+    touchScreen_.store(on, std::memory_order_relaxed);
+    writeGlobalFile();
+  }
   // Whether dialogs and the windows beside the console reopen where they
   // were left (View > Remember window positions). Off, they open centred at
   // their last size.
@@ -2090,6 +2098,8 @@ public:
     int layout = -1;
     // Whether the window was without a title bar.
     bool borderless = false;
+    // Whether the window is worked with a finger, as touchScreen().
+    bool touch = false;
     bool operator==(const PagePlace&) const = default;
   };
   const std::vector<PagePlace>& pageWindowPlaces() const { return pageWindows_; }
@@ -4495,6 +4505,7 @@ private:
   std::atomic<uint32_t> unplayedCount_{0};
   std::atomic<bool> narrowStrips_{false};
   std::atomic<bool> smallPagesFill_{false};
+  std::atomic<bool> touchScreen_{false};
   std::atomic<bool> rememberWindowPlaces_{true};
   std::atomic<bool> simpleMode_{true};
   // See storeTarget(). Written where a piston or step is chosen, under the

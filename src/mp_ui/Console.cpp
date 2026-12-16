@@ -1282,9 +1282,9 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
   }
 
   // Touch: a finger held still opens the menu.
-  if (touch_) {
+  if (touch_ && holdMenus_) {
     if (!longPress_.onHeld) longPress_.onHeld = [this] { onLongPress(); };
-    longPress_.begin(where);
+    longPress_.begin(where, this);
   }
 
   // Topmost first: the controls are painted last, so they are hit first.
@@ -1358,6 +1358,12 @@ void ConsoleView::onLongPress() {
     heldButton_ = 0;
   }
   openMenuAt(longPress_.where(), false);
+}
+
+Id ConsoleView::switchAt(juce::Point<int> where) const {
+  for (auto it = items_.rbegin(); it != items_.rend(); ++it)
+    if (it->clickable && it->switchId != 0 && it->hitBounds.contains(where)) return it->switchId;
+  return 0;
 }
 
 void ConsoleView::openMenuAt(juce::Point<int> p, bool keys) {
@@ -1635,6 +1641,11 @@ void ConsoleView::releaseAt(juce::Point<int> where) {
   sendKey(heldChannel_, heldKey_, false);
   heldKey_ = -1;
   repaint(keysBounds());
+}
+
+void ConsoleView::cancelPress() {
+  tappedStop_ = 0;
+  releaseAt({});
 }
 
 void ConsoleView::resized() {}

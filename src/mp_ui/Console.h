@@ -116,7 +116,12 @@ public:
   // Touch: a finger held still opens what a right-click opens (LongPress),
   // and a stop is drawn as the finger lifts, so a held one opens its menu
   // and stays as it was. On where touchInput() says.
-  void setTouchInput(bool on) { touch_ = on; }
+  // `menus` off: the hold opens no menu here, for a console drawn for a
+  // browser that times the hold itself.
+  void setTouchInput(bool on, bool menus = true) { touch_ = on; holdMenus_ = menus; }
+  // Lets go of a press and changes nothing: a stop under a finger stays.
+  void cancelPress();
+  bool touchInputOn() const { return touch_; }
   // The long press under way, for a test to fire.
   LongPress& longPress() { return longPress_; }
   // Position a dragged control from a mouse point inside its image.
@@ -127,6 +132,8 @@ public:
   void pressAt(juce::Point<int> where, bool keys);
   void dragTo(juce::Point<int> where);
   void releaseAt(juce::Point<int> where);
+  // The switch drawn at a point, topmost first; 0 where there is none.
+  Id switchAt(juce::Point<int> where) const;
   // Repaints what changed in the engine since the last look, each thing in
   // its own rectangle; true when anything did. The timer looks while the
   // console is on the screen; a console drawn for a browser looks when asked.
@@ -357,6 +364,7 @@ private:
   // Touch: the stop under the finger, drawn or retired as it lifts unless it
   // was held or slid off.
   bool touch_ = touchInput();
+  bool holdMenus_ = true;
   Id tappedStop_ = 0;
   juce::Rectangle<int> tappedStopBounds_;
   LongPress longPress_;

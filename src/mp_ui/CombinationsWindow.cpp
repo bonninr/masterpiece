@@ -67,14 +67,34 @@ juce::String describe(const MidiBinding& b) {
 
 void PistonButton::mouseDown(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) {
+    longPress_.end();
     if (onRightClick) onRightClick();
     return;
+  }
+  // The main window's Touch screen setting: a finger held still opens the
+  // menu, and the piston fires as the finger lifts.
+  if (mainTouch() && onRightClick) {
+    longPress_.onHeld = [this] {
+      setState(juce::Button::buttonNormal);
+      if (onRightClick) onRightClick();
+    };
+    longPress_.begin(e.getPosition(), this);
   }
   juce::TextButton::mouseDown(e);
 }
 
+void PistonButton::mouseDrag(const juce::MouseEvent& e) {
+  if (longPress_.waiting()) longPress_.moved(e.getPosition());
+  juce::TextButton::mouseDrag(e);
+}
+
 void PistonButton::mouseUp(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) return;
+  longPress_.end();
+  if (longPress_.held()) {
+    setState(juce::Button::buttonNormal);
+    return;
+  }
   juce::TextButton::mouseUp(e);
 }
 

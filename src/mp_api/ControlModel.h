@@ -42,6 +42,12 @@ public:
   // A Set; `value` comes back as the value now. For a switch, 2 toggles.
   Error set(Type type, int index, int& value);
   Error press(Type type, int index);
+  // MIDI learn for an object, as its menu on the console offers it: the
+  // next MIDI message the program receives maps to it. A drawstop, coupler
+  // or tremulant toggles; a piston fires while held. `cancel` ends a learn
+  // under way instead, whatever object it is for.
+  Error learn(Type type, int index);
+  Error cancelLearn();
   // Every value of a type in index order.
   juce::var dump(Type type, Error& error);
   // The program object, every property with its value.

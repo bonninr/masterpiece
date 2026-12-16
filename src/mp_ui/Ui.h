@@ -13,6 +13,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "AccessibleToggle.h"
+#include "Mobile.h"
 #include "CombinationsWindow.h"
 #include "CouplersWindow.h"
 #include "LearnInTurnWindow.h"
@@ -82,12 +83,16 @@ public:
     return createAccessibilityHandler();
   }
 
+  // Touch: a finger held still opens the MIDI menu, for a test to fire.
+  LongPress& longPress() { return longPress_; }
+
 protected:
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
   juce::String accessibleName_;
   bool draggedAcross_ = false;
+  LongPress longPress_;
 };
 
 // One division's stops, as a column of latching buttons. A stop whose ranks
@@ -435,6 +440,8 @@ public:
   static juce::ResizableWindow* menuTarget(const std::vector<juce::ResizableWindow*>& detached,
                                            const juce::Component* active);
   juce::ResizableWindow* frontDetachedWindow() const;
+  // Its panel, when that window is a panel's.
+  PanelView* frontPanelView() const;
   bool fullScreen() const { return fullScreen_; }
   // For tests: the band brought over the console, or taken away, as the
   // mouse at the top edge does; and where the menus and the console are.
@@ -601,7 +608,7 @@ private:
   std::vector<std::unique_ptr<PageWindow>> pageWindows_;
   // `layout` is the console layout the window shows, -1 for the main window's.
   void openPageWindow(int page, juce::Rectangle<int> bounds = {}, int layout = -1,
-                        bool borderless = false);
+                        bool borderless = false, bool touch = false);
   // "main layout", "alternate layout 2 (portrait)": how a layout is offered.
   juce::String layoutName(int layout) const;
   void closePageWindow(PageWindow* window);

@@ -85,6 +85,9 @@ struct PanelLayout {
   // Whether the panel fits itself to the window instead, whatever size the
   // player chose.
   bool fitToWindow = false;
+  // Whether the panel is worked with a finger: a press held still opens an
+  // element's mapping, and a stop changes as the finger lifts.
+  bool touch = false;
 
   std::string toText() const;
   bool fromText(const std::string& text);
@@ -165,6 +168,9 @@ public:
   // Touch: a finger held still opens an element's mapping, and a stop
   // changes as the finger lifts (LongPress). On where touchInput() says.
   void setTouchInput(bool on) { touch_ = on; }
+  bool touchInputOn() const { return touch_; }
+  // The same from the panel's own setting, kept with its layout.
+  void setTouch(bool on);
 
 private:
   class Cell;
@@ -229,7 +235,7 @@ private:
 
   juce::TextButton smaller_{"-"}, bigger_{"+"};
   juce::Label size_{};
-  juce::ToggleButton fit_{TRANS("Fit")};
+  juce::ToggleButton fit_{TRANS("Fit")}, finger_{TRANS("Touch")};
 };
 
 // A panel in a window of its own.

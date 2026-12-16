@@ -11,6 +11,7 @@
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "Console.h"
+#include "Mobile.h"
 
 #include <functional>
 
@@ -32,6 +33,7 @@ public:
   std::function<void()> onMenu;
   juce::String pageName() const { return console_.pageName(console_.currentPage()); }
   juce::Rectangle<int> artworkBounds() const { return console_.artworkBounds(); }
+  void setTouch(bool on) { console_.setTouchInput(on || touchInput()); }
 
 private:
   ConsoleView console_;
@@ -57,6 +59,9 @@ public:
   // Without a title bar, for a screen of its own.
   bool borderless() const { return borderless_; }
   void setBorderless(bool on);
+  // Worked with a finger: a press held still opens the menu of a control.
+  bool touch() const { return touch_; }
+  void setTouch(bool on);
   // The window's own menu.
   void showMenu();
 
@@ -69,6 +74,7 @@ private:
   PageView* view_ = nullptr;  // owned by the window as its content
   int layout_ = -1;
   bool borderless_ = false;
+  bool touch_ = false;
 };
 
 }  // namespace mp::ui

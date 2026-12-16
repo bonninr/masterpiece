@@ -879,6 +879,42 @@ Error ControlModel::press(Type type, int index) {
   }
 }
 
+Error ControlModel::learn(Type type, int index) {
+  Error e;
+  if (!ensure(e)) return e;
+  if (index < 0 || index >= count(type)) return Error::OutOfRange;
+  switch (type) {
+    case Type::Switch: {
+      const auto& s = switches_[static_cast<size_t>(index)];
+      proc_.beginLearnAs(MidiTargetKind::Switch, static_cast<Id>(s.id),
+                         s.latching ? MidiTrigger::Toggle : MidiTrigger::Momentary);
+      return Error::None;
+    }
+    case Type::Tremulant: {
+      const auto sw = tremulants_[static_cast<size_t>(index)].switchId;
+      if (sw == 0) return Error::ReadOnly;
+      proc_.beginLearnAs(MidiTargetKind::Switch, static_cast<Id>(sw), MidiTrigger::Toggle);
+      return Error::None;
+    }
+    case Type::General:
+      proc_.beginLearnAs(MidiTargetKind::PlayerGeneral, static_cast<Id>(index + 1), MidiTrigger::Momentary);
+      return Error::None;
+    case Type::Divisional: {
+      const auto& d = divisionals_[static_cast<size_t>(index)];
+      proc_.beginLearnAs(MidiTargetKind::PlayerDivisional, playerDivisionalTarget(static_cast<Id>(d.id), d.division),
+                         MidiTrigger::Momentary);
+      return Error::None;
+    }
+    default:
+      return Error::ReadOnly;
+  }
+}
+
+Error ControlModel::cancelLearn() {
+  proc_.cancelLearn();
+  return Error::None;
+}
+
 // Off unless the player allowed it, and never in the first two minutes: a
 // noisy input learned for this would otherwise shut a console down at every
 // power-on, before anyone could reach it.

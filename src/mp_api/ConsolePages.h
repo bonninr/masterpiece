@@ -42,10 +42,16 @@ public:
   // {serial, areas: [{x, y, w, h}]} in the page's pixels.
   juce::var changes(int page, int layout, int64_t since, Error& error);
 
-  enum class Phase { Down, Move, Up };
-  // A tap or a drag at a point in the page's pixels, as a mouse makes it.
+  // Cancel lets go of the press and changes nothing: a finger held for the
+  // menu, or a touch the browser took over for scrolling.
+  enum class Phase { Down, Move, Up, Cancel };
+  // A tap or a drag at a point in the page's pixels, as a mouse makes it, or
+  // as a finger makes it with `touch`: a stop then changes as it lifts.
   // Drawn manuals are not played from a browser.
-  Error pointer(int page, int layout, Phase phase, juce::Point<int> at);
+  Error pointer(int page, int layout, Phase phase, juce::Point<int> at, bool touch = false);
+  // MIDI learn for the switch drawn at a point, as a long press on the
+  // console offers it. `name` comes back as the switch's name.
+  Error learnAt(int page, int layout, juce::Point<int> at, juce::String& name);
 
   // Pages kept drawn at once; the one longest unused makes room.
   static constexpr int kMaxViews = 4;

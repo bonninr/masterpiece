@@ -151,14 +151,30 @@ bool StopButton::keyPressed(const juce::KeyPress& key) {
 
 void StopButton::mouseDown(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) {
+    longPress_.end();
     if (onMidiMenu) onMidiMenu(*this);
     return;
+  }
+  // The main window's Touch screen setting: a finger held still opens the
+  // MIDI menu, and the stop moves as the finger lifts.
+  if (mainTouch() && onMidiMenu) {
+    longPress_.onHeld = [this] {
+      setState(juce::Button::buttonNormal);
+      if (onMidiMenu) onMidiMenu(*this);
+    };
+    longPress_.begin(e.getPosition(), this);
   }
   juce::TextButton::mouseDown(e);
 }
 
 void StopButton::mouseUp(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) return;
+  longPress_.end();
+  // Held for its menu: the stop stays as it was.
+  if (longPress_.held()) {
+    setState(juce::Button::buttonNormal);
+    return;
+  }
   // A drag that went across other stops has set them all; letting go is not
   // a click as well.
   if (std::exchange(draggedAcross_, false)) {
@@ -170,6 +186,7 @@ void StopButton::mouseUp(const juce::MouseEvent& e) {
 
 void StopButton::mouseDrag(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) return;
+  if (longPress_.waiting()) longPress_.moved(e.getPosition());
   if (onDragAcross && onDragAcross(*this, e)) {
     draggedAcross_ = true;
     return;
@@ -1399,6 +1416,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // Dialogs open in the middle of this window.
   setDialogCentre(this);
   setRememberWindowPlaces(proc_.rememberWindowPlaces());
+  console_.setTouchInput(proc_.touchScreen() || touchInput());
+  setMainTouch(proc_.touchScreen());
   juce::Desktop::getInstance().addGlobalMouseListener(&wheelFocus_);
 
   // The licence question, asked from the loading thread before a sample is
@@ -1738,6 +1757,13 @@ juce::ResizableWindow* MasterpieceEditor::frontDetachedWindow() const {
   for (const auto& w : pageWindows_) detached.push_back(w.get());
   for (const auto& w : panelWindows_) detached.push_back(w.get());
   return menuTarget(detached, juce::TopLevelWindow::getActiveTopLevelWindow());
+}
+
+PanelView* MasterpieceEditor::frontPanelView() const {
+  auto* front = frontDetachedWindow();
+  for (size_t i = 0; front != nullptr && i < panelWindows_.size(); ++i)
+    if (panelWindows_[i].get() == front) return panels_[i].get();
+  return nullptr;
 }
 
 void MasterpieceEditor::setFullScreen(bool on) {
@@ -2176,7 +2202,7 @@ juce::String MasterpieceEditor::layoutName(int layout) const {
 }
 
 void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, int layout,
-                                       bool borderless) {
+                                       bool borderless, bool touch) {
   if (auto* open = pageWindowFor(page)) {
     open->toFront(true);
     return;
@@ -2221,6 +2247,7 @@ void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, in
     window->setBounds(area.getX() + offset, area.getY() + offset, w, h);
   }
   if (borderless) window->setBorderless(true);
+  window->setTouch(touch);
   window->onClosed = [this](PageWindow* w) {
     // Not from inside the window's own callback.
     juce::Component::SafePointer<MasterpieceEditor> self(this);
@@ -2256,7 +2283,7 @@ void MasterpieceEditor::rememberPageWindows() {
   for (const auto& w : pageWindows_) {
     const auto b = w->getBounds();
     places.push_back({w->page(), b.getX(), b.getY(), b.getWidth(), b.getHeight(), w->layout(),
-                       w->borderless()});
+                       w->borderless(), w->touch()});
   }
   proc_.setPageWindowPlaces(std::move(places));
 }
@@ -2284,7 +2311,7 @@ void MasterpieceEditor::restorePageWindows() {
   const auto places = proc_.pageWindowPlaces();
   for (const auto& p : places)
     if (p.page >= 0 && p.page < console_.pageCount())
-      openPageWindow(p.page, {p.x, p.y, p.w, p.h}, p.layout, p.borderless);
+      openPageWindow(p.page, {p.x, p.y, p.w, p.h}, p.layout, p.borderless, p.touch);
 }
 
 namespace {
@@ -3725,6 +3752,14 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
   const bool frontFull = front != nullptr ? front->isFullScreen() : fullScreen_;
   menu.addItem(18, TRANS("Fit window to page"), front != nullptr ? frontPage != nullptr && !frontFull : !fullScreen_);
   menu.addItem(21, TRANS("Remember window positions"), true, proc_.rememberWindowPlaces());
+  // The window in front again: a jamb on a touch screen beside a main window
+  // worked with a mouse.
+  auto* frontPanel = frontPanelView();
+  if (!touchInput())
+    menu.addItem(22, TRANS("Touch screen"), true,
+                 frontPage != nullptr    ? frontPage->touch()
+                 : frontPanel != nullptr ? frontPanel->layout().touch
+                                         : proc_.touchScreen());
   if (onFullScreen) {
     juce::PopupMenu::Item full(TRANS("Full screen"));
     full.setID(20).setTicked(frontFull);
@@ -3782,6 +3817,17 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                            w->setFullScreen(!w->isFullScreen());
                          else
                            safe->setFullScreen(!safe->fullScreen_);
+                       }
+                       if (c == 22) {
+                         if (auto* page = dynamic_cast<PageWindow*>(safe->frontDetachedWindow())) {
+                           page->setTouch(!page->touch());
+                         } else if (auto* panel = safe->frontPanelView()) {
+                           panel->setTouch(!panel->layout().touch);
+                         } else {
+                           safe->proc_.setTouchScreen(!safe->proc_.touchScreen());
+                           safe->console_.setTouchInput(safe->proc_.touchScreen() || touchInput());
+                           setMainTouch(safe->proc_.touchScreen());
+                         }
                        }
                        if (c == 21) {
                          safe->proc_.setRememberWindowPlaces(!safe->proc_.rememberWindowPlaces());
