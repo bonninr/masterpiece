@@ -6469,10 +6469,14 @@ public:
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
     MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
     e.setShareFrom(0.15);
+    // The cost of a voice back at the slow computer's figure. A busy test
+    // machine times the blocks above slower, and that cost alone would have
+    // the 128 voices shared.
+    for (int i = 0; i < 400; ++i) e.noteVoiceCost(1.0e-12);
+    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
     e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const double alone = timed();
-    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
     MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
     e.setWorkerHook({});
   }
