@@ -1129,7 +1129,16 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
                            juce::DocumentWindow::closeButton),
       proc_(p),
       panel_(std::make_unique<CombinationsPanel>(p)) {
+ #if JUCE_LINUX
+  // Its own title bar, with a close button only. labwc, the Raspberry Pi OS
+  // desktop, minimises an X11 window and leaves it mapped at its place, so
+  // the window went on taking the touches on the console beneath (#1639).
+  // Without the compositor's frame there is no minimise button to press.
+  setUsingNativeTitleBar(false);
+  setTitleBarHeight(28);
+ #else
   setUsingNativeTitleBar(true);
+ #endif
   setResizable(true, false);
   viewport_.setViewedComponent(panel_.get(), false);
   // Sideways too, on a screen narrower than a long row of divisionals.
