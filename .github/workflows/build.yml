@@ -16,7 +16,7 @@ on:
   # Tags are built by release.yml. A build of dev is published as the rolling
   # prerelease by dev-latest.yml. A branch named preview/<name> is a test
   # build for players: it is built on each push and published as the
-  # prerelease 0.10.0-<name> by the preview job at the end.
+  # prerelease 0.11.0-<name> by the preview job at the end.
   push:
     branches: [main, dev, 'preview/**']
     paths-ignore:
@@ -100,7 +100,7 @@ jobs:
       # merge is built, profile-guided, and published.
       - name: Wait for the rest of a series of merges
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
-        run: sleep 900
+        run: sleep 60
 
       - id: lists
         env:
@@ -128,9 +128,9 @@ jobs:
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-linux-x86_64"},
             {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-windows"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm64", "artifact": "masterpiece-linux-arm64",
-             "arm": true, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
+             "arm": true, "pr": false, "debarch": "arm64", "triple": "aarch64-linux-gnu"},
             {"os": "ubuntu-22.04", "preset": "ci-linux-arm", "artifact": "masterpiece-linux-armhf",
-             "arm": true, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
+             "arm": true, "pr": false, "debarch": "armhf", "triple": "arm-linux-gnueabihf"},
             {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-macos-arm64",
              "mac": true, "macarch": "arm64", "pr": false,
              "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
@@ -140,12 +140,7 @@ jobs:
           ]'
           plugins='[
             {"os": "ubuntu-22.04", "preset": "ci-linux", "artifact": "masterpiece-plugins-linux-x86_64"},
-            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-arm64",
-             "mac": true, "macarch": "arm64", "pr": false, "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0"},
-            {"os": "macos-15", "preset": "ci-macos", "artifact": "masterpiece-plugins-macos-x86_64",
-             "mac": true, "macarch": "x86_64", "pr": false,
-             "cmake_extra": "-DCMAKE_OSX_DEPLOYMENT_TARGET=10.15 -DCMAKE_OSX_ARCHITECTURES=x86_64"}
+            {"os": "windows-latest", "preset": "ci-windows", "artifact": "masterpiece-plugins-windows"}
           ]'
           keep='if env.PR == "true" then map(select(.pr != false)) else . end | map(del(.pr))'
           echo "build=$(jq -c "$keep" <<<"$build")" >> "$GITHUB_OUTPUT"
@@ -245,13 +240,35 @@ jobs:
       # without it, which takes most of the link time out of every run.
       # The ARM presets leave the test suite out; a profile-guided ARM build
       # adds it back, for the training to run under emulation.
+      # A profile trained this week is kept in the cache and used again by
+      # the dev builds and pull requests after it: they build once, with no
+      # instrumented build and no training. GCC and Clang only: an MSVC
+      # profile belongs to the exact link it was made for. A tagged release
+      # always trains its own.
+      - name: Profile kept from this week
+        id: pgo-kept
+        if: env.PGO == 'true' && runner.os != 'Windows' && !startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - name: Restore the kept profile
+        id: pgo-cache
+        if: steps.pgo-kept.outputs.week != ''
+        uses: actions/cache/restore@v4
+        with:
+          path: build/${{ matrix.preset }}/pgo
+          key: pgo-${{ matrix.preset }}-${{ steps.pgo-kept.outputs.week }}
+      - name: Training needed
+        if: env.PGO == 'true'
+        shell: bash
+        run: echo "PGO_TRAIN=${{ steps.pgo-cache.outputs.cache-hit == 'true' && 'false' || 'true' }}" >> "$GITHUB_ENV"
+
       - name: Configure
         run: >
           cmake --preset ${{ matrix.preset }}
           -DMP_BUILD_PLUGIN=OFF
           -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}
-          -DMP_PGO=${{ env.PGO == 'true' && 'GENERATE' || '' }}
-          ${{ env.PGO == 'true' && matrix.arm && '-DMP_BUILD_TESTS=ON' || '' }}
+          -DMP_PGO=${{ env.PGO == 'true' && (env.PGO_TRAIN == 'true' && 'GENERATE' || 'USE') || '' }}
+          ${{ env.PGO == 'true' && env.PGO_TRAIN == 'true' && matrix.arm && '-DMP_BUILD_TESTS=ON' || '' }}
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
@@ -276,46 +293,41 @@ jobs:
       # hour there. The suite's own verdict is the run after the second
       # build; here it only trains.
       - name: Profile training
-        if: env.PGO == 'true'
+        if: env.PGO == 'true' && env.PGO_TRAIN == 'true'
         shell: bash
         # An instrumented MSVC program that cannot find the profiling runtime
         # waits on a message box; the time limit ends the job in that case.
-        # The ARM builds train under emulation: 24 to 31 minutes on dev before
-        # the compression levels (#1009), over 40 after, and from 28 to past 75
-        # on the same program in November 2026, as the runners vary: 120 keeps
-        # a slow runner from failing a build that is fine.
-        timeout-minutes: ${{ matrix.arm && 120 || 40 }}
+        # The training is one session of real playing (src/mp_audio/
+        # ProfileSession.h): a generated organ played as an organist plays
+        # it, in the settings players use, about four minutes of music.
+        timeout-minutes: ${{ matrix.arm && 60 || 30 }}
         env:
           LLVM_PROFILE_FILE: ${{ github.workspace }}/build/${{ matrix.preset }}/pgo/%p-%m.profraw
         run: |
           B=build/${{ matrix.preset }}
-          # By its exact name: MSVC's profile files sit beside it as mp_tests!1.pgc.
-          TESTS=$(find $B/tests -type f \( -name mp_tests -o -name mp_tests.exe \) | head -1)
-          test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
-          case "${{ matrix.debarch }}" in
-            arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
-            armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
-          esac
-          start=$SECONDS
-          if [ -n "${{ matrix.arm }}" ]; then
-            "$TESTS" --no-perf > train-tests.log 2>&1 || echo "training: some tests failed"
-          else
-            "$TESTS" > train-tests.log 2>&1 || echo "training: some tests failed"
-          fi
-          grep -F -A1 '[FAIL]' train-tests.log || true
-          tail -3 train-tests.log
-          echo "test suite: $((SECONDS - start)) s"
           start=$SECONDS
           apps=$B/apps/MasterpieceApp/MasterpieceApp_artefacts/Release
-          case "${{ runner.os }}" in
-            Windows) "$apps/Masterpiece.exe" --train-profile ;;
-            macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
-            Linux)
-              if [ -z "${{ matrix.arm }}" ]; then
-                xvfb-run -a "$apps/Masterpiece" --train-profile
-              fi ;;
-          esac
-          echo "program: $((SECONDS - start)) s"
+          if [ -n "${{ matrix.arm }}" ]; then
+            # Under emulation, through the test program (GCC keeps one profile
+            # per object file, so the libraries it trains are the program's),
+            # on the small organ.
+            TESTS=$(find $B/tests -type f -name mp_tests | head -1)
+            test -n "$TESTS" || { echo "the test suite was not built"; exit 1; }
+            case "${{ matrix.debarch }}" in
+              arm64) export LD_LIBRARY_PATH=/usr/aarch64-linux-gnu/lib:/usr/lib/aarch64-linux-gnu ;;
+              armhf) export LD_LIBRARY_PATH=/usr/arm-linux-gnueabihf/lib:/usr/lib/arm-linux-gnueabihf ;;
+            esac
+            MP_TRAIN_SMALL=1 "$TESTS" --only train.session
+          else
+            # The program itself: MSVC keeps one profile per program file, so
+            # only the program's own run reaches it.
+            case "${{ runner.os }}" in
+              Windows) "$apps/Masterpiece.exe" --train-profile ;;
+              macOS)   "$apps/Masterpiece.app/Contents/MacOS/Masterpiece" --train-profile ;;
+              Linux)   xvfb-run -a "$apps/Masterpiece" --train-profile ;;
+            esac
+          fi
+          echo "training: $((SECONDS - start)) s"
           if [ "${{ runner.os }}" = macOS ]; then
             xcrun llvm-profdata merge -output=$B/pgo/default.profdata $B/pgo/*.profraw
           fi
@@ -325,8 +337,15 @@ jobs:
             macOS)   ls -l $B/pgo/default.profdata ;;
           esac
 
+      - name: Keep the profile for this week
+        if: env.PGO_TRAIN == 'true' && steps.pgo-kept.outputs.week != ''
+        uses: actions/cache/save@v4
+        with:
+          path: build/${{ matrix.preset }}/pgo
+          key: pgo-${{ matrix.preset }}-${{ steps.pgo-kept.outputs.week }}
+
       - name: Build (profile-guided)
-        if: env.PGO == 'true'
+        if: env.PGO == 'true' && env.PGO_TRAIN == 'true'
         shell: bash
         run: |
           cmake --preset ${{ matrix.preset }} -DMP_PGO=USE
@@ -586,6 +605,48 @@ jobs:
           # fills the account's storage on its own.
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
 
+      # The Mac plugins in the same job as the Mac program: macOS runners are
+      # few, and a dev push with a job each for the program and the plugins of
+      # both Macs waited for runners until it was cancelled. A build folder of
+      # its own, with the plugins job's settings.
+      - name: Plugins (macOS)
+        if: matrix.mac
+        run: |
+          cmake --preset ${{ matrix.preset }} -B build/mac-plugins             -DMP_ENABLE_LTO=${{ github.event_name == 'pull_request' && 'OFF' || 'ON' }}             -DMP_BUILD_STANDALONE=OFF -DMP_BUILD_TESTS=OFF -DMP_BUILD_VALIDATOR=OFF -DMP_BUILD_PLUGHOST=ON             -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache             "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"             ${{ matrix.cmake_extra }}
+          cmake --build build/mac-plugins --config Release
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          stage=dist/plugins/Masterpiece-plugins
+          mkdir -p "$stage"
+          for b in AU/Masterpiece.component VST3/Masterpiece.vst3; do
+            test -d "$out/$b" || { echo "not built: $b"; exit 1; }
+            file "$out/$b/Contents/MacOS/Masterpiece" | grep -q "${{ matrix.macarch }}"
+            cp -R "$out/$b" "$stage/"
+          done
+          ditto -c -k --keepParent "$stage" "dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip"
+
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      # The Audio Unit is found once installed; auval checks it there too.
+      - name: Plugin host (macOS)
+        if: matrix.mac
+        run: |
+          out=build/mac-plugins/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/mac-plugins/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          au=~/Library/Audio/Plug-Ins/Components
+          mkdir -p $au && cp -R "$out/AU/Masterpiece.component" $au/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          $host "$out/VST3/Masterpiece.vst3" --test-sound --buses 2
+          $host $au/Masterpiece.component --test-sound --buses 2
+          if command -v auval > /dev/null; then auval -v aumu Msp1 Mspc; fi
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.mac
+        with:
+          name: masterpiece-plugins-macos-${{ matrix.macarch }}
+          path: dist/masterpiece-plugins-macos-${{ matrix.macarch }}.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 3 }}
+
       # The Windows zip and the Linux tarballs as one folder, the way the Mac
       # zip is. The plugins have packages of their own (the plugins job).
       - name: Package (Windows and Linux)
@@ -622,7 +683,8 @@ jobs:
   plugins:
     needs: targets
     # Not profile-guided, so the "pgo" label has nothing new for it to build.
-    if: github.event.action != 'labeled'
+    # Pull requests leave the plugins to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -674,6 +736,7 @@ jobs:
           -DMP_BUILD_STANDALONE=OFF
           -DMP_BUILD_TESTS=OFF
           -DMP_BUILD_VALIDATOR=OFF
+          -DMP_BUILD_PLUGHOST=ON
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DMP_VEROVIO_CCACHE_DIR=${{ github.workspace }}/.ccache-verovio"
@@ -719,6 +782,17 @@ jobs:
             find "$stage" -maxdepth 3 | sort
           fi
 
+      # Each plugin in a headless host, loaded as a DAW loads it: layouts,
+      # playing with the Test Sound organ, state, unloads (tools/plughost).
+      - name: Plugin host
+        shell: bash
+        run: |
+          out=build/${{ matrix.preset }}/apps/MasterpiecePlugin/MasterpiecePlugin_artefacts/Release
+          host=build/${{ matrix.preset }}/tools/plughost/mp_plughost_artefacts/Release/mp_plughost
+          for b in VST3/Masterpiece.vst3 LV2/Masterpiece.lv2; do
+            echo "== $b"; "$host" "$out/$b" --test-sound --buses 2
+          done
+
       - uses: actions/upload-artifact@v4
         if: matrix.mac
         with:
@@ -742,10 +816,12 @@ jobs:
   # packaging/flatpak; the bundle installs with "flatpak install".
   # Built for what is merged into dev and main, and for a build started by
   # hand; not for a pull request, which it only slowed, nor for a preview.
+  # On dev the Flatpak builds in flatpak-dev.yml, at its own pace: the dev
+  # release does not wait for it.
   flatpak:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'))
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (inputs.pgo || contains(github.event.pull_request.labels.*.name, 'pgo') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && 180 || 90 }}
     container:
@@ -952,7 +1028,8 @@ jobs:
   # will not publish an APK without it. The first step installs JUCE for the
   # runner itself (see android/README.md), which is what takes the time.
   android:
-    if: github.event.action != 'labeled'
+    # Pull requests leave Android to dev and main: fewer runners a push.
+    if: github.event.action != 'labeled' && github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     env:
       KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -1038,7 +1115,7 @@ jobs:
 
   # A preview branch's builds, at addresses that never change, as dev's are
   # in dev-latest.yml: preview/audio-routing becomes the prerelease
-  # 0.10.0-audio-routing, its files replaced on each push. Testers download
+  # 0.11.0-audio-routing, its files replaced on each push. Testers download
   # without signing in. A prerelease is never the latest release, so the
   # site and the update check stay on the tagged release.
   preview:
@@ -1057,7 +1134,7 @@ jobs:
 
       - name: Package
         run: |
-          TAG="0.10.0-${GITHUB_REF_NAME#preview/}"
+          TAG="0.11.0-${GITHUB_REF_NAME#preview/}"
           echo "TAG=$TAG" >> "$GITHUB_ENV"
           mkdir -p dist
           for d in artifacts/*/; do

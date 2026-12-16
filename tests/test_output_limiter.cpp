@@ -4,6 +4,7 @@
 // and the output is bit for bit what the engine made. On, it holds the
 // signal under a ceiling, with the two channels of a pair linked.
 #include "MpTest.h"
+#include "../src/mp_audio/OutputLimits.h"
 
 #ifdef MP_TEST_HAS_AUDIO
 
@@ -513,11 +514,11 @@ public:
       p.mixer().buses.push_back(b);
     }
     MP_CHECK(p.outputChannelsWanted() == 8, "pairs up to channels 7 and 8 want eight");
-    juce::AudioProcessor::BusesLayout l64, l65;
-    l64.outputBuses.add(juce::AudioChannelSet::discreteChannels(64));
-    l65.outputBuses.add(juce::AudioChannelSet::discreteChannels(65));
-    MP_CHECK(p.checkBusesLayoutSupported(l64), "the engine takes 64 outputs");
-    MP_CHECK(!p.checkBusesLayoutSupported(l65), "65 outputs are more than the engine takes");
+    juce::AudioProcessor::BusesLayout lMax, lOver;
+    lMax.outputBuses.add(juce::AudioChannelSet::discreteChannels(mp::kMaxOutputChannels));
+    lOver.outputBuses.add(juce::AudioChannelSet::discreteChannels(mp::kMaxOutputChannels + 1));
+    MP_CHECK(p.checkBusesLayoutSupported(lMax), "the engine takes its full count of outputs");
+    MP_CHECK(!p.checkBusesLayoutSupported(lOver), "one more output is more than the engine takes");
 
     organ.root.deleteRecursively();
   }

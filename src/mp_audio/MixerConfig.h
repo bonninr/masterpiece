@@ -21,6 +21,7 @@
 #include "VoicingEq.h"
 
 #include <algorithm>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -37,6 +38,21 @@ struct BusReverb {
   bool enabled = false;
 
   bool active() const { return enabled && !irFile.empty(); }
+};
+
+// An output pair's FIR room correction (#1434): an impulse response file,
+// on or off, with a level trim. Kept while it names a file, on or off; heard
+// only while on. RoomCorrection.h does the filtering.
+struct RoomCorrectionSettings {
+  static constexpr float kMinDb = -24.0f, kMaxDb = 12.0f;
+  std::string file;  // empty: none
+  bool on = true;
+  float levelDb = 0.0f;
+
+  bool active() const { return on && !file.empty(); }
+  bool operator==(const RoomCorrectionSettings& o) const {
+    return file == o.file && on == o.on && levelDb == o.levelDb;
+  }
 };
 
 // An output's own EQ (#1188): the ten bands of the organ's voicing EQ, for
@@ -59,6 +75,17 @@ struct MixerConfig {
   // EQ, and no filters, delay or inversion (#1188).
   std::unordered_map<int, VoicingEqSettings> busEq;
   std::unordered_map<int, BusFilters> busFilters;
+  // EQ profiles for speakers (#1463): named EQs, the machine's, and the one
+  // each pair follows by BusId.value. A pair with a profile has the
+  // profile's EQ as its own in busEq; one with none keeps its own.
+  std::map<std::string, VoicingEqSettings> eqProfiles;
+  std::unordered_map<int, std::string> busProfile;
+  // The pairs' room corrections (#1434), by BusId.value as the rooms are.
+  std::unordered_map<int, RoomCorrectionSettings> busCorrection;
+  const RoomCorrectionSettings* correctionFor(BusId id) const {
+    const auto it = busCorrection.find(id.value);
+    return it == busCorrection.end() ? nullptr : &it->second;
+  }
   const VoicingEqSettings* eqFor(BusId id) const {
     const auto it = busEq.find(id.value);
     return it == busEq.end() ? nullptr : &it->second;

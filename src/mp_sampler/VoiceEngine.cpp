@@ -1,15 +1,81 @@
 #include "VoiceEngine.h"
+#include "AtomicWait.h"
 #include "ReleaseAlign.h"
+#include "TouchPages.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 #if defined(_M_X64) || defined(__x86_64__)
 #include <immintrin.h>  // _mm_pause
+
+#endif
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/mman.h>
+#include <time.h>
 #endif
 
 namespace mp {
+
+bool ZeroPages::assign(size_t bytes) {
+  clear();
+  if (bytes == 0) return true;
+#if defined(_WIN32)
+  void* p = VirtualAlloc(nullptr, bytes, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+  if (p == nullptr) return false;
+#else
+  void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED) return false;
+#endif
+  data_ = static_cast<unsigned char*>(p);
+  size_ = bytes;
+  return true;
+}
+
+void ZeroPages::clear() {
+  if (data_ == nullptr) return;
+#if defined(_WIN32)
+  VirtualFree(data_, 0, MEM_RELEASE);
+#else
+  munmap(data_, size_);
+#endif
+  data_ = nullptr;
+  size_ = 0;
+}
+
+}  // namespace mp
+
+namespace mp {
+namespace {
+// Frames the vector code played on this thread since its last list of
+// voices: added to the engine's count once a list, where one add a voice
+// from every thread passed the count's cache line from core to core.
+thread_local uint64_t simdFramesHere = 0;
+inline void fetchLine(const char* p) {
+#if defined(_M_X64) || defined(__x86_64__)
+  _mm_prefetch(p, _MM_HINT_T0);
+#elif defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(p, 0, 3);
+#else
+  (void)p;
+#endif
+}
+// Voices fetched ahead of the audio thread's own passes over the pool.
+constexpr size_t kScanAhead = 24;
+}  // namespace
+
 namespace {
 
 // Hermite (Catmull-Rom) interpolation. Organ pipes are held tones with strong
@@ -162,14 +228,41 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   isa_ = simdWanted_ ? simd::detect() : simd::Isa::None;
   simdFrames_.store(0, std::memory_order_relaxed);
   sampleRate_ = sampleRate > 0.0 ? sampleRate : 48000.0;
+  windTiltCoef_ = static_cast<float>(1.0 - std::exp(-2.0 * 3.141592653589793 * 1500.0 / sampleRate_));
   numChannels_ = numChannels > 0 ? numChannels : 2;
   maxFrames_ = maxBlockFrames > 0 ? maxBlockFrames : 2048;
   voices_.assign(static_cast<size_t>(std::max(1, maxVoices)), Voice{});
   speaking_.assign(voices_.size(), SpeakingPipe{});
+  {
+    size_t buckets = 64;
+    while (buckets < voices_.size() * 2) buckets *= 2;
+    speakingHead_.assign(buckets, -1);
+    speakingNext_.assign(voices_.size(), -1);
+    speakingPrev_.assign(voices_.size(), -1);
+  }
+  heldSlots_.clear();
+  heldSlots_.reserve(voices_.size());
+  heldAt_.assign(voices_.size(), -1);
+  heldPipeHead_.assign(speakingHead_.size(), -1);
+  heldPipeNext_.assign(voices_.size(), -1);
+  heldPipePrev_.assign(voices_.size(), -1);
+  heldPipe_.assign(voices_.size(), 0);
+  heldKey_.assign(voices_.size(), kHeldByAny);
+  heldPipeScratch_.clear();
+  heldPipeScratch_.reserve(voices_.size());
+  releasedQueue_.clear();
+  releasedQueue_.reserve(voices_.size() * 2);
+  releasedHead_ = 0;
+  releasedTag_.assign(voices_.size(), 0);
   // Pipes held at once with an independent release: a key noise per key and
   // a few stop actions. Past this, a release is not sounded.
   heldReleases_.assign(std::min<size_t>(voices_.size(), 512), HeldRelease{});
   heldReleaseCount_ = 0;
+  // The setup a voice's first render finishes: a slot's start and release.
+  pendingStart_.assign(voices_.size(), PendingStart{});
+  pendingRelease_.assign(voices_.size(), NoteRelease{});
+  pendingChosen_.assign(voices_.size(), -1);
+  lateCrossfades_.store(0, std::memory_order_relaxed);
   jobList_.clear();
   jobList_.reserve(voices_.size());
   for (auto& list : busLists_) {
@@ -185,7 +278,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   blockCounter_ = 0;
   // Room for every pipe a pool can sound, so a release on the audio thread
   // never makes the table grow.
-  pipeClosedAt_.reserve(voices_.size() * 4);
+  pipeClosedAt_.assign(kClosedPlaces, PipeClosed{});
   stats_ = EngineStats{};
 
   // One ring per voice, allocated here and never again: the audio thread must
@@ -206,17 +299,34 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   underruns_.store(0, std::memory_order_relaxed);
   streaming_.store(0, std::memory_order_relaxed);
   streamReads_.store(0, std::memory_order_relaxed);
+  streamSamples_.store(0, std::memory_order_relaxed);
+  streamPeak_.store(0, std::memory_order_relaxed);
+  queueNow_.store(0, std::memory_order_relaxed);
+  queuePeak_.store(0, std::memory_order_relaxed);
+  lastUnderrunMs_.store(-1.0, std::memory_order_relaxed);
+  preparedMs_.store(steadyMs(), std::memory_order_relaxed);
+  readMicros_.reset();
 
   // Two windows a voice for samples held coded, and the audio thread's
   // scratch; the workers' scratch comes with the workers.
   windows_.clear();
   windowBytes_.clear();
   decodeScratch_.clear();
+  blockCache_.reset(0, 0);
+  blockCache_.onWantArg = this;
+  blockCache_.onWant = [](void* self) {
+    auto* e = static_cast<VoiceEngine*>(self);
+    e->streamKick_.store(true, std::memory_order_release);
+    e->streamCv_.notify_one();
+  };
   if (codedWindows_) {
-    windowBytes_.assign(voices_.size() * 2 * kWindowBytes, 0);
-    windows_.assign(voices_.size() * 2, DecodedWindow{});
+    windowBytes_.assign(voices_.size() * 2 * kWindowBytes);
+    windows_.assign(windowBytes_.data() != nullptr ? voices_.size() * 2 : 0, DecodedWindow{});
     for (size_t w = 0; w < windows_.size(); ++w)
-      windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+      windows_[w].own = windows_[w].data = windowBytes_.data() + w * kWindowBytes;
+    const size_t fixed = fixedBlockCacheBytes();
+    blockCache_.reset(fixed != 0 ? fixed : kBlockCacheStartBytes,
+                      fixed != 0 ? fixed : std::max(kBlockCacheStartBytes, blockCacheCeiling_));
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
   }
@@ -227,14 +337,42 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   shelfScratch_.clear();
   shelfScratch_.resize(kMaxDecodeThreads);
   makeShelfScratch(1);
+  // Every buffer above that only reserved memory or took zero pages from the
+  // system is written once here, so the audio thread's first use of it is no
+  // page fault.
+  touchReserved(heldSlots_);
+  touchReserved(heldPipeScratch_);
+  touchReserved(releasedQueue_);
+  touchReserved(jobList_);
+  for (auto& list : busLists_) touchReserved(list);
+  touchReserved(stealList_);
+  // The windows of the first slots only: the pool fills from slot 0 up, and
+  // the rest stay lazy pages that cost nothing until a voice uses them.
+  touchPages(windowBytes_.data(), std::min<size_t>(windowBytes_.size(), size_t{512} * 2 * kWindowBytes));
+
+  tiltScratch_.clear();
+  tiltScratch_.resize(kMaxDecodeThreads);
+  makeTiltScratch(1);
+  tiltState_.fill(0.0f);
+  tiltSeen_.fill(0);
+  tiltMode_ = TiltMode::Off;
   startStreamer();
+}
+
+size_t VoiceEngine::fixedBlockCacheBytes() {
+  const char* e = std::getenv("MP_BLOCK_CACHE_MB");
+  if (e == nullptr || *e == '\0') return 0;
+  return static_cast<size_t>(std::strtoull(e, nullptr, 10)) << 20;
 }
 
 void VoiceEngine::makeDecodeScratch(size_t threads) {
   if (windows_.empty()) return;
   threads = std::min(threads, decodeScratch_.size());
   for (size_t t = 0; t < threads; ++t)
-    if (decodeScratch_[t] == nullptr) decodeScratch_[t] = std::make_unique<DecodeScratch>();
+    if (decodeScratch_[t] == nullptr) {
+      decodeScratch_[t] = std::make_unique<DecodeScratch>();
+      decodeScratch_[t]->cache = &blockCache_;
+    }
 }
 
 void VoiceEngine::makeShelfScratch(size_t threads) {
@@ -242,6 +380,107 @@ void VoiceEngine::makeShelfScratch(size_t threads) {
   const size_t floats = static_cast<size_t>(numChannels_) * kShelfChunk;
   for (size_t t = 0; t < threads; ++t)
     if (shelfScratch_[t] == nullptr) shelfScratch_[t] = std::make_unique<std::vector<float>>(floats, 0.0f);
+}
+
+void VoiceEngine::makeTiltScratch(size_t threads) {
+  threads = std::min(threads, tiltScratch_.size());
+  const size_t floats = static_cast<size_t>(kTiltGroups) * 4 * static_cast<size_t>(maxFrames_);
+  for (size_t t = 0; t < threads; ++t)
+    if (tiltScratch_[t] == nullptr) {
+      tiltScratch_[t] = std::make_unique<TiltScratch>();
+      tiltScratch_[t]->planes.assign(floats, 0.0f);
+    }
+}
+
+void VoiceEngine::beginTilt(TiltMode mode, int stride, int numFrames, int buses) {
+  const bool on = chestTilt_ && windBrightness_ > 0.0f && windMods_ != nullptr && stride > 0 &&
+                  numFrames <= maxFrames_ && !tiltScratch_.empty() && tiltScratch_[0] != nullptr;
+  tiltMode_ = on ? mode : TiltMode::Off;
+  tiltStride_ = stride;
+  tiltFrames_ = numFrames;
+  tiltBuses_ = buses;
+}
+
+int VoiceEngine::tiltGroupFor(const Voice& v, int thread, int framesNeeded) {
+  if (tiltMode_ == TiltMode::Off || thread < 0 || static_cast<size_t>(thread) >= tiltScratch_.size() ||
+      tiltScratch_[static_cast<size_t>(thread)] == nullptr || framesNeeded > tiltFrames_ || v.busIndex < 0 ||
+      v.busIndex >= tiltStride_)
+    return -1;
+  // Each mix pair's buses are groups of their own in every mode, so a pair's
+  // filter memory is never another pair's, even when render() or a flat
+  // renderBuses() takes the pairs one after the other in the same block.
+  if (v.mixBus < 0) return -1;
+  const int g = v.busIndex + v.mixBus * tiltStride_;
+  if (g >= kTiltGroups || (tiltMode_ == TiltMode::Paired && g >= tiltBuses_)) return -1;
+  TiltScratch& ts = *tiltScratch_[static_cast<size_t>(thread)];
+  if (ts.touched[static_cast<size_t>(g)] == 0) {
+    ts.touched[static_cast<size_t>(g)] = 1;
+    for (int s = 0; s < 2; ++s)
+      for (int c = 0; c < 2; ++c) {
+        float* p = tiltPlane(thread, g, s, c);
+        std::fill(p, p + tiltFrames_, 0.0f);
+      }
+  }
+  return g;
+}
+
+void VoiceEngine::flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels,
+                            int numFrames) {
+  if (tiltMode_ == TiltMode::Off) return;
+  const int channels = std::min(numChannels, 2);
+  const float a = windTiltCoef_;
+  for (int g = 0; g < kTiltGroups; ++g) {
+    // The threads' planes added in thread order into the first that holds
+    // any, so the sum is the same whichever thread rendered which voice.
+    int first = -1;
+    for (size_t t = 0; t < tiltScratch_.size(); ++t) {
+      if (tiltScratch_[t] == nullptr || tiltScratch_[t]->touched[static_cast<size_t>(g)] == 0) continue;
+      tiltScratch_[t]->touched[static_cast<size_t>(g)] = 0;
+      if (first < 0) {
+        first = static_cast<int>(t);
+        continue;
+      }
+      for (int s = 0; s < 2; ++s)
+        for (int c = 0; c < channels; ++c) {
+          float* dst = tiltPlane(first, g, s, c);
+          const float* src = tiltPlane(static_cast<int>(t), g, s, c);
+          for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
+        }
+    }
+    if (first < 0) continue;
+    float* const* dest = out;
+    if (tiltMode_ != TiltMode::Single) {
+      // Flat: one pair's buses, each pair's group into its bus.
+      const int bus = tiltMode_ == TiltMode::Flat ? g % tiltStride_ : g;
+      if (busOut == nullptr || bus >= numBuses) continue;
+      dest = busOut[bus];
+    }
+    if (dest == nullptr) continue;
+    // A group silent for a block starts again from a silent filter: its
+    // pipes are gone, and what the old state held decays within a few
+    // samples anyway.
+    if (blockCounter_ > tiltSeen_[static_cast<size_t>(g)] + 1)
+      for (int k = 0; k < 4; ++k) tiltState_[static_cast<size_t>(g * 4 + k)] = 0.0f;
+    tiltSeen_[static_cast<size_t>(g)] = blockCounter_;
+    for (int c = 0; c < channels; ++c) {
+      const float* cs = tiltPlane(first, g, 0, c);
+      const float* ds = tiltPlane(first, g, 1, c);
+      float* y = dest[c];
+      float lpC = tiltState_[static_cast<size_t>(g * 4 + c)];
+      // The slope stream starts each block from silence, as the slopes are new.
+      float lpD = 0.0f;
+      for (int i = 0; i < numFrames; ++i) {
+        lpC += a * (cs[i] - lpC);
+        lpD += a * (ds[i] - lpD);
+        y[i] += (cs[i] - lpC) + static_cast<float>(i + 1) * (ds[i] - lpD);
+      }
+      // The next block's ramps start where these ended: what the start stream
+      // holds moves on by the block's length of slope.
+      lpC += static_cast<float>(numFrames) * lpD;
+      tiltState_[static_cast<size_t>(g * 4 + c)] = std::fabs(lpC) < 1.0e-20f ? 0.0f : lpC;
+    }
+  }
+  tiltMode_ = TiltMode::Off;
 }
 
 namespace {
@@ -341,7 +580,8 @@ uint64_t VoiceEngine::blocksDecoded() const {
   uint64_t n = 0;
   for (const auto& s : decodeScratch_)
     if (s != nullptr) n += s->decodes.load(std::memory_order_relaxed);
-  return n;
+  // And what the streamer thread decoded ahead of the voices.
+  return n + aheadScratch_.decodes.load(std::memory_order_relaxed);
 }
 
 void VoiceEngine::setStreamSeconds(double seconds) {
@@ -387,9 +627,19 @@ int64_t VoiceEngine::bytesPerVoice(double sampleRate, double streamSeconds, bool
   // The voice, its stream record, and its places in the render and steal
   // lists; the ring, stereo, when there is one; its two windows, when samples
   // are held coded.
-  return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t)) +
+  return static_cast<int64_t>(sizeof(Voice) + sizeof(VoiceStream) + 2 * sizeof(uint32_t) +
+                              sizeof(PendingStart) + sizeof(NoteRelease) + sizeof(int32_t)) +
          (rings ? ringFrames * 2 * static_cast<int64_t>(sizeof(float)) : 0) +
          (codedWindows ? static_cast<int64_t>(2 * (kWindowBytes + sizeof(DecodedWindow))) : 0);
+}
+
+int64_t VoiceEngine::poolBytes(int voices, double sampleRate, double streamSeconds, bool rings,
+                              bool codedWindows) {
+  const int64_t n = std::max(0, voices);
+  const int64_t windowed = codedWindows ? std::min<int64_t>(n, kWindowedVoicesCounted) : 0;
+  return n * bytesPerVoice(sampleRate, streamSeconds, rings, false) +
+         windowed * (bytesPerVoice(sampleRate, streamSeconds, false, true) -
+                     bytesPerVoice(sampleRate, streamSeconds, false, false));
 }
 
 void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
@@ -414,7 +664,11 @@ void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
   st.channels = buf.numChannels;
   st.tail = buf.tail;
   st.armed.store(true, std::memory_order_release);
-  streaming_.fetch_add(1, std::memory_order_relaxed);
+  {
+    const int64_t now = streaming_.fetch_add(1, std::memory_order_relaxed) + 1;
+    int64_t peak = streamPeak_.load(std::memory_order_relaxed);
+    while (now > peak && !streamPeak_.compare_exchange_weak(peak, now, std::memory_order_relaxed)) {}
+  }
   streamKick_.store(true, std::memory_order_release);
   streamCv_.notify_one();
 }
@@ -441,14 +695,22 @@ float VoiceEngine::streamedSample(size_t voiceIndex, const SampleBuffer& buf,
   if (frame >= buf.totalFrames()) return 0.0f;
   // Acquire: everything the streamer wrote before publishing `filled` is
   // visible here. This one load is the whole synchronisation.
-  const int64_t filled = st.filled();
+  int64_t filled = st.filled();
+  // Offline the render waits for the disk, once per shortfall: a wait that
+  // ran out leaves the stream starved, and the frames after it play silence
+  // with no wait of their own until the ring catches up.
+  if (offset >= filled && waitForStreams_.load(std::memory_order_relaxed) &&
+      !st.starved.load(std::memory_order_relaxed))
+    filled = awaitStream(st, offset);
   if (offset >= filled) {
     // The disk did not keep up. Silence for this frame, and a count, because
     // a release that goes quiet halfway is exactly the fault a player would
     // hear and have no way to diagnose. Counted once per shortfall: this
     // runs for every frame, channel and interpolation tap.
-    if (!st.starved.exchange(true, std::memory_order_relaxed))
+    if (!st.starved.exchange(true, std::memory_order_relaxed)) {
       underruns_.fetch_add(1, std::memory_order_relaxed);
+      lastUnderrunMs_.store(steadyMs(), std::memory_order_relaxed);
+    }
     return 0.0f;
   }
   if (st.starved.load(std::memory_order_relaxed))
@@ -456,6 +718,23 @@ float VoiceEngine::streamedSample(size_t voiceIndex, const SampleBuffer& buf,
   const int ch = channel < st.channels ? channel : st.channels - 1;
   const size_t idx = st.place(offset) + static_cast<size_t>(ch);
   return idx < st.ring.size() ? st.ring[idx] : 0.0f;
+}
+
+int64_t VoiceEngine::awaitStream(const VoiceStream& st, int64_t offset) const {
+  // Beyond the ring's reach from where the voice last read: the streamer
+  // cannot fill it before the voice moves on, so no wait.
+  if (offset - st.readFrom.load(std::memory_order_acquire) >= st.frames()) return st.filled();
+  const uint64_t generation = st.fill.load(std::memory_order_acquire) >> VoiceStream::kFillBits;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kStreamWaitMs);
+  for (int64_t filled = st.filled();; filled = st.filled()) {
+    if (offset < filled || !st.armed.load(std::memory_order_acquire) ||
+        (st.fill.load(std::memory_order_acquire) >> VoiceStream::kFillBits) != generation ||
+        std::chrono::steady_clock::now() >= until)
+      return filled;
+    streamKick_.store(true, std::memory_order_release);
+    streamCv_.notify_one();
+    std::this_thread::sleep_for(std::chrono::microseconds(100));
+  }
 }
 
 void VoiceEngine::publishReadPosition(size_t voiceIndex, const Voice& v) {
@@ -491,7 +770,7 @@ void VoiceEngine::streamerLoop() {
       // costs, and the resident head of a sample is far longer.
       if (streaming_.load(std::memory_order_acquire) == 0)
         streamCv_.wait_for(lock, std::chrono::milliseconds(50), [this] {
-          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0;
+          return streamQuit_ || streaming_.load(std::memory_order_acquire) > 0 || blockCache_.wanted();
         });
       // A pass that read something goes round again at once: there may be
       // more due. One that found every ring full enough waits a little, and
@@ -499,15 +778,23 @@ void VoiceEngine::streamerLoop() {
       // short has no ten milliseconds to give.
       else if (!worked)
         streamCv_.wait_for(lock, std::chrono::milliseconds(10), [this] {
-          return streamQuit_ || streamKick_.load(std::memory_order_acquire);
+          return streamQuit_ || streamKick_.load(std::memory_order_acquire) || blockCache_.wanted();
         });
       if (streamQuit_) return;
     }
+    // The decoded blocks' watchdog: a chunk more when the cache is too small
+    // for what plays. Every pass, streaming or not: an organ loaded whole
+    // streams nothing, and its coded samples need the cache all the same.
+    blockCache_.watch();
+    blockCache_.decodeAhead(aheadScratch_);
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
     streamKick_.store(false, std::memory_order_relaxed);
     worked = false;
-    if (streaming_.load(std::memory_order_acquire) == 0) continue;
+    if (streaming_.load(std::memory_order_acquire) == 0) {
+      queueNow_.store(0, std::memory_order_relaxed);
+      continue;
+    }
     streamPasses_.fetch_add(1, std::memory_order_relaxed);
 
     // Which rings are due. A ring is topped up once half of it is free, in
@@ -530,6 +817,12 @@ void VoiceEngine::streamerLoop() {
       if (room <= 0 || remaining <= 0) continue;
       if (room < capacity / 2 && room < remaining) continue;
       due.push_back({filled - readFrom, i});
+    }
+    {
+      const auto waiting = static_cast<int64_t>(due.size());
+      queueNow_.store(waiting, std::memory_order_relaxed);
+      int64_t peak = queuePeak_.load(std::memory_order_relaxed);
+      while (waiting > peak && !queuePeak_.compare_exchange_weak(peak, waiting, std::memory_order_relaxed)) {}
     }
     if (due.empty()) continue;
     // The voice closest to running out first. A pass takes a few of them and
@@ -565,9 +858,12 @@ void VoiceEngine::streamerLoop() {
         const int64_t at = filled % capacity;
         const int64_t want = std::min({room, capacity - at, remaining});
         float* dest = st.ring.data() + static_cast<size_t>(at) * static_cast<size_t>(channels);
+        const double readStart = steadyMs();
         const int64_t got = tail->read(base + filled, static_cast<int>(want), dest, channels);
+        readMicros_.record(static_cast<int>((steadyMs() - readStart) * 1000.0));
         if (got <= 0) break;
         streamReads_.fetch_add(1, std::memory_order_relaxed);
+        streamSamples_.fetch_add(got * channels, std::memory_order_relaxed);
         worked = true;
         // Publish only if the slot is still this voice's: taken over while
         // the read ran, the frames just written belong to nobody, and the
@@ -596,9 +892,21 @@ void VoiceEngine::quiesce() {
 }
 
 void VoiceEngine::reset() {
+  // Blocks asked ahead belong to the samples about to go: an organ unloaded
+  // while the streamer thread decoded one read freed memory.
+  blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
   for (auto& s : speaking_) s = SpeakingPipe{};
+  clearSpeakingIndex();
+  heldSlots_.clear();
+  std::fill(heldAt_.begin(), heldAt_.end(), -1);
+  std::fill(heldPipeHead_.begin(), heldPipeHead_.end(), -1);
+  std::fill(heldPipeNext_.begin(), heldPipeNext_.end(), -1);
+  std::fill(heldPipePrev_.begin(), heldPipePrev_.end(), -1);
+  releasedQueue_.clear();
+  releasedHead_ = 0;
+  std::fill(releasedTag_.begin(), releasedTag_.end(), 0u);
   heldReleaseCount_ = 0;
   stats_ = EngineStats{};
   freeHint_ = 0;
@@ -645,33 +953,29 @@ int VoiceEngine::allocateVoice() {
   // arrives with the pool full steals hundreds of voices in one block, and
   // looking over the whole pool twice for each was the dearest moment the
   // engine had, at the moment it had least to spare.
+  // The voices dying away come off the front of the queue they joined at
+  // release, so a full pool costs a step a stolen voice, however many tails
+  // ring. A slot that went quiet or was taken since carries another tag.
+  while (releasedHead_ < releasedQueue_.size()) {
+    const ReleasedSlot e = releasedQueue_[releasedHead_++];
+    if (voices_[e.slot].phase != VoicePhase::Release || releasedTag_[e.slot] != e.tag) continue;
+    releasedTag_[e.slot] = 0;
+    ++stats_.stolenVoices;
+    return static_cast<int>(e.slot);
+  }
   for (;;) {
-    if (stealStage_ == 0 || stealBlock_ != blockCounter_) {
-      stealList_.clear();
-      for (size_t i = 0; i < voices_.size(); ++i)
-        if (voices_[i].phase == VoicePhase::Release) stealList_.push_back(static_cast<uint32_t>(i));
-      std::sort(stealList_.begin(), stealList_.end(), [this](uint32_t a, uint32_t b) {
-        const Voice& x = voices_[a];
-        const Voice& y = voices_[b];
-        if (x.releasedAtBlock != y.releasedAtBlock) return x.releasedAtBlock < y.releasedAtBlock;
-        return a < b;
-      });
-      stealStage_ = 1;
-      stealNext_ = 0;
-      stealBlock_ = blockCounter_;
+    if (stealStage_ == 2 && stealBlock_ == blockCounter_) {
+      while (stealNext_ < stealList_.size()) {
+        const uint32_t i = stealList_[stealNext_++];
+        const Voice& v = voices_[i];
+        // Still what it was when the order was made: a slot already taken
+        // from the list is a new voice now.
+        if (!v.active() || v.startedAtBlock == blockCounter_) continue;
+        ++stats_.stolenVoices;
+        return static_cast<int>(i);
+      }
+      return -1;
     }
-    while (stealNext_ < stealList_.size()) {
-      const uint32_t i = stealList_[stealNext_++];
-      const Voice& v = voices_[i];
-      // Still what it was when the order was made: a slot already taken from
-      // the list is a new voice now.
-      const bool takeable = stealStage_ == 1 ? v.phase == VoicePhase::Release
-                                             : v.active() && v.startedAtBlock != blockCounter_;
-      if (!takeable) continue;
-      ++stats_.stolenVoices;
-      return static_cast<int>(i);
-    }
-    if (stealStage_ != 1) return -1;
     stealList_.clear();
     for (size_t i = 0; i < voices_.size(); ++i) {
       const Voice& v = voices_[i];
@@ -687,7 +991,27 @@ int VoiceEngine::allocateVoice() {
     });
     stealStage_ = 2;
     stealNext_ = 0;
+    stealBlock_ = blockCounter_;
   }
+}
+
+void VoiceEngine::queueReleased(size_t slot) {
+  if (releasedTag_.empty()) return;
+  // Full: the entries already taken or gone stale leave, in order. At most
+  // one entry a slot is live, so half the room is always free after.
+  if (releasedQueue_.size() == releasedQueue_.capacity()) {
+    size_t keep = 0;
+    for (size_t i = releasedHead_; i < releasedQueue_.size(); ++i) {
+      const ReleasedSlot e = releasedQueue_[i];
+      if (voices_[e.slot].phase == VoicePhase::Release && releasedTag_[e.slot] == e.tag)
+        releasedQueue_[keep++] = e;
+    }
+    releasedQueue_.resize(keep);
+    releasedHead_ = 0;
+  }
+  if (++releasedSerial_ == 0) ++releasedSerial_;
+  releasedTag_[slot] = releasedSerial_;
+  releasedQueue_.push_back(ReleasedSlot{static_cast<uint32_t>(slot), releasedSerial_});
 }
 
 int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
@@ -701,7 +1025,12 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   if (start.joinSpeaking && !start.oneShot) {
     const int joined = joinSpeakingPipe(start, noteId);
     if (joined >= 0) {
-      if (start.layer->independentRelease) holdRelease(voices_[static_cast<size_t>(joined)], noteId);
+      if (start.layer->independentRelease) {
+        // The held release copies the voice as it started.
+        Voice& j = voices_[static_cast<size_t>(joined)];
+        if (j.pending != 0) settleVoice(j, false);
+        holdRelease(j, noteId);
+      }
       return joined;
     }
   }
@@ -728,46 +1057,26 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     return -1;
   }
 
+  // What the audio thread's other work reads before this voice's first
+  // render: its place in the indexes, its phase, routing, wind draw, steal
+  // order and whether it is struck. The rest is finishStart's.
   Voice& v = voices_[static_cast<size_t>(slot)];
   v = Voice{};
-  if (!windows_.empty()) {
-    windows_[static_cast<size_t>(slot) * 2].clear();
-    windows_[static_cast<size_t>(slot) * 2 + 1].clear();
-  }
   v.phase = VoicePhase::Attack;
   v.buffer = buf;
   v.pipeId = start.pipe->pipeId;
+  addHeld(static_cast<size_t>(slot));  // after pipeId: the held chain files it by pipe
   v.sampleId = attack.sample.sampleId;
   v.noteId = noteId;
+  heldKey_[static_cast<size_t>(slot)] = noteId;
   v.attackId = start.attackId != 0 ? start.attackId : attack.id;
   v.attackIndex = start.attackIndex;
   v.attackVelocity = start.velocity;
-  v.cursor = 0.0;
-  // The file may have been recorded at a different rate than we are running at;
-  // fold that into the same cursor step as the temperament ratio.
-  v.ratio = start.ratio * (buf->sampleRate / sampleRate_);
-  if (!(v.ratio > 0.0)) v.ratio = 1.0;
   v.gain = start.gain;
-  v.releaseGain = 1.0f;
   v.layer = start.layer;
-  v.pipeBassDb = start.pipeBassDb;
-  v.pipeBrightDb = start.pipeBrightDb;
-  // The pitch the pipe sounds: its recording's, else its key's at its rank's
-  // footage.
-  v.harmonicHz = 0.0;
-  if (start.layer != nullptr && start.layer->harmonicLevelDb != 0.0) {
-    const auto& atts = start.layer->attacks;
-    if (start.attackIndex >= 0 && static_cast<size_t>(start.attackIndex) < atts.size())
-      v.harmonicHz = atts[static_cast<size_t>(start.attackIndex)].sample.resolvedPitchHz;
-    if (!(v.harmonicHz > 0.0) && start.pipe != nullptr)
-      v.harmonicHz = 440.0 * std::pow(2.0, (start.pipe->midiNote - 69) / 12.0) *
-                     (start.pipe->basePitch64ftHarmonicNum > 0 ? start.pipe->basePitch64ftHarmonicNum : 8) / 8.0;
-  }
-  armShelf(v, static_cast<size_t>(slot));
   v.busIndex = start.busIndex;
   v.mixBus = start.mixBus;
   v.windIndex = start.windIndex;
-  v.delayFrames = start.startOffset > 0 ? start.startOffset : 0;
   v.windFlow = start.windFlowKgPerSec;
   v.windAmpDepth = start.windAmpDepth;
   v.windPitchDepth = start.windPitchDepth;
@@ -778,34 +1087,15 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.heldWindAmp = w.ampMul;
     v.heldWindPitch = w.pitchRatio;
   }
-  v.tremIndex = start.tremIndex;
-  v.tremAmpDepth = start.tremAmpDepth;
-  v.tremPitchDepth = start.tremPitchDepth;
-  if (start.tremIndex >= 0 && start.tremDepthRandom.active())
-    v.tremWalk.start(start.tremDepthRandom, start.tremRandomSeed);
-  else
-    v.tremWalk.stop();
+  // The air draw's drift is stepped when the wind's demand is gathered, which
+  // comes before the voice's first render.
   if (start.windIndex >= 0 && start.windFlowRandom.active())
     v.flowWalk.start(start.windFlowRandom, start.windRandomSeed);
   else
     v.flowWalk.stop();
-  v.swayIndex = start.swayIndex;
-  v.rankIndex = start.rankIndex;
-  v.levelIndex = start.levelIndex;
-  v.pitchIndex = start.pitchIndex;
-  v.pitchFrom = start.pitchFrom;
-  v.pitchPerUnit = start.pitchPerUnit;
-  v.pitchFloor = start.pitchFloor;
   v.voicingGain = v.voicingTarget = start.voicingGain;
-  v.attackBoost = start.attackBoost;
-  v.attackTotal = v.attackLeft = start.attackBoost != 0.0f && start.attackFrames > 0 ? start.attackFrames : 0;
   v.startedAtBlock = blockCounter_;
   v.startedAtFrame = framesRendered_;
-  // If only this sample's head is resident, tell the streamer to start
-  // fetching the rest. It has from now until the voice reaches the end of the
-  // head — seconds — which is why a two second ring is ample.
-  if (buf->streams()) armStream(static_cast<size_t>(slot), *buf, buf->numFrames);
-  else disarmStream(static_cast<size_t>(slot));
 
   // The ODF wins over the file when it declares a loop, because the sample set
   // author edited the ODF to fix a bad or missing chunk. A declared loop that
@@ -822,22 +1112,6 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.loopStart = start.loopStartOverride;
     v.loopEnd = start.loopEndOverride;
   }
-  // A fade stated longer than the loop, or than the frames before it, runs as
-  // far as they go.
-  if (v.loops()) {
-    v.loopFadeWanted = static_cast<int64_t>(start.loopCrossfadeMs * 0.001 * buf->sampleRate);
-    v.loopFade = std::max<int64_t>(
-        0, std::min({v.loopFadeWanted, v.loopStart - 1, v.loopEnd - v.loopStart - 1}));
-    // The file's loops, when it holds several and the layer names none of its
-    // own (#824). The first pass plays the buffer's loop; each wrap picks.
-    if (v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd &&
-        buf->allLoops.size() > 1) {
-      v.loopSet = buf->allLoops.data();
-      v.loopSetSize = static_cast<uint32_t>(buf->allLoops.size());
-      v.loopRandom = static_cast<uint32_t>(noteId * 2654435761u) ^
-                     static_cast<uint32_t>(v.pipeId * 40503u) ^ static_cast<uint32_t>(slot);
-    }
-  }
   // With no loop in force and no release to go to, there is nothing for a
   // held key to sustain or to let go into: the pipe is struck, as a bell is,
   // and its recording plays to its end, as GrandOrgue plays it. A pipe with a
@@ -850,10 +1124,121 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.percussive = start.layer->percussive ||
                  (!start.oneShot && !v.loops() && start.layer->releases.empty() &&
                   !start.layer->releasesLeftOut);
-  speaking_[static_cast<size_t>(slot)] =
-      start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{};
+  setSpeaking(static_cast<size_t>(slot),
+              start.joinSpeaking && !start.oneShot ? SpeakingPipe{v.pipeId, v.layer} : SpeakingPipe{});
+  // If only this sample's head is resident, tell the streamer to start
+  // fetching the rest. It has from now until the voice reaches the end of the
+  // head — seconds — which is why a two second ring is ample. Armed here,
+  // with a lazy start too: the streamer's lead starts at the note-on.
+  if (buf->streams()) armStream(static_cast<size_t>(slot), *buf, buf->numFrames);
+  else disarmStream(static_cast<size_t>(slot));
+  // A held release copies the voice as it started, so its setup is not left
+  // for later.
+  if (!lazyStarts_ || start.layer->independentRelease || pendingStart_.size() != voices_.size()) {
+    finishStart(v, static_cast<size_t>(slot), start, noteId);
+  } else {
+    PendingStart& p = pendingStart_[static_cast<size_t>(slot)];
+    p.start = start;
+    p.noteId = noteId;
+    v.pending = Voice::kPendingStart;
+  }
   if (start.layer->independentRelease) holdRelease(v, noteId);
   return slot;
+}
+
+void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, uint64_t noteId) {
+  v.pending &= static_cast<uint8_t>(~Voice::kPendingStart);
+  const SampleBuffer* const buf = v.buffer;
+  if (!windows_.empty()) {
+    windows_[slot * 2].clear();
+    windows_[slot * 2 + 1].clear();
+  }
+  v.cursor = 0.0;
+  // The file may have been recorded at a different rate than we are running at;
+  // fold that into the same cursor step as the temperament ratio.
+  v.ratio = start.ratio / buf->bakedRatio * (buf->sampleRate / sampleRate_);
+  if (!(v.ratio > 0.0)) v.ratio = 1.0;
+  v.gain = start.gain;
+  v.releaseGain = 1.0f;
+  // The releases the note may end on, decoded ahead (#1343): a release
+  // starts at its first block, tens of milliseconds after the strike at the
+  // soonest, and the streamer thread has them ready by then.
+  if (start.layer != nullptr && provider_ && blockCache_.active())
+    for (const auto& r : start.layer->releases)
+      if (const SampleBuffer* rb = provider_(r.sample.sampleId); rb != nullptr && rb->coded != nullptr)
+        blockCache_.want(*rb->coded, 0);
+  v.pipeBassDb = start.pipeBassDb;
+  v.pipeBrightDb = start.pipeBrightDb;
+  // The pitch the pipe sounds: its recording's, else its key's at its rank's
+  // footage.
+  v.harmonicHz = 0.0;
+  if (start.layer != nullptr && start.layer->harmonicLevelDb != 0.0) {
+    const auto& atts = start.layer->attacks;
+    if (start.attackIndex >= 0 && static_cast<size_t>(start.attackIndex) < atts.size())
+      v.harmonicHz = atts[static_cast<size_t>(start.attackIndex)].sample.resolvedPitchHz;
+    if (!(v.harmonicHz > 0.0) && start.pipe != nullptr)
+      v.harmonicHz = 440.0 * std::pow(2.0, (start.pipe->midiNote - 69) / 12.0) *
+                     (start.pipe->basePitch64ftHarmonicNum > 0 ? start.pipe->basePitch64ftHarmonicNum : 8) / 8.0;
+  }
+  armShelf(v, slot);
+  v.delayFrames = start.startOffset > 0 ? start.startOffset : 0;
+  v.windTiltWas = 0.0f;
+  v.windTiltLp[0] = v.windTiltLp[1] = 0.0f;
+  v.tremIndex = start.tremIndex;
+  v.tremAmpDepth = start.tremAmpDepth;
+  v.tremPitchDepth = start.tremPitchDepth;
+  if (start.tremIndex >= 0 && start.tremDepthRandom.active())
+    v.tremWalk.start(start.tremDepthRandom, start.tremRandomSeed);
+  else
+    v.tremWalk.stop();
+  v.swayIndex = start.swayIndex;
+  v.driftCents = start.driftCents;
+  if (start.driftCents > 0.0)
+    v.driftWalk.start(pipeDriftWalk(), start.driftSeed);
+  else
+    v.driftWalk.stop();
+  v.rankIndex = start.rankIndex;
+  v.levelIndex = start.levelIndex;
+  v.pitchIndex = start.pitchIndex;
+  v.pitchFrom = start.pitchFrom;
+  v.pitchPerUnit = start.pitchPerUnit;
+  v.pitchFloor = start.pitchFloor;
+  v.attackBoost = start.attackBoost;
+  v.attackTotal = v.attackLeft = start.attackBoost != 0.0f && start.attackFrames > 0 ? start.attackFrames : 0;
+  // A fade stated longer than the loop, or than the frames before it, runs as
+  // far as they go.
+  if (v.loops()) {
+    v.loopFadeWanted = static_cast<int64_t>(start.loopCrossfadeMs * 0.001 * buf->sampleRate);
+    v.loopFade = std::max<int64_t>(
+        0, std::min({v.loopFadeWanted, v.loopStart - 1, v.loopEnd - v.loopStart - 1}));
+    // The fade is in the frames already (SampleBuffer::loopFadeBaked).
+    if (buf->loopFadeBaked > 0 && v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd)
+      v.loopFade = 0;
+    // The file's loops, when it holds several and the layer names none of its
+    // own (#824). The first pass plays the buffer's loop; each wrap picks.
+    if (v.loopStart == buf->loopStart && v.loopEnd == buf->loopEnd &&
+        buf->allLoops.size() > 1) {
+      v.loopSet = buf->allLoops.data();
+      v.loopSetSize = static_cast<uint32_t>(buf->allLoops.size());
+      v.loopRandom = static_cast<uint32_t>(noteId * 2654435761u) ^
+                     static_cast<uint32_t>(v.pipeId * 40503u) ^ static_cast<uint32_t>(slot);
+    }
+  }
+}
+
+void VoiceEngine::settleVoice(Voice& v, bool count) {
+  const size_t slot = static_cast<size_t>(&v - voices_.data());
+  if ((v.pending & Voice::kPendingStart) != 0) {
+    const PendingStart& p = pendingStart_[slot];
+    finishStart(v, slot, p.start, p.noteId);
+  }
+  if ((v.pending & Voice::kPendingRelease) != 0) {
+    v.pending &= static_cast<uint8_t>(~Voice::kPendingRelease);
+    finishRelease(v, pendingRelease_[slot], false, false, pendingChosen_[slot]);
+    // The block's count was taken before this crossfade began.
+    if (count && v.xfadeBuf != nullptr && v.relXfadeLeft > 0)
+      lateCrossfades_.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 void VoiceEngine::holdRelease(const Voice& started, uint64_t noteId) {
@@ -918,7 +1303,7 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   r.percussive = false;
   r.quietFrames = 0;
   armShelf(r, s);
-  speaking_[s] = SpeakingPipe{};
+  setSpeaking(s, SpeakingPipe{});
   releaseVoice(r, release, true);
   // No release to sound, or not resident: nothing plays.
   if (!r.releaseIsSample) {
@@ -927,10 +1312,40 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   }
 }
 
+void VoiceEngine::setSpeaking(size_t slot, SpeakingPipe s) {
+  SpeakingPipe& old = speaking_[slot];
+  if (!speakingHead_.empty()) {
+    if (old.pipeId != 0) {  // out of its chain
+      const int32_t prev = speakingPrev_[slot], next = speakingNext_[slot];
+      if (prev >= 0) speakingNext_[static_cast<size_t>(prev)] = next;
+      else speakingHead_[speakingBucket(old.pipeId)] = next;
+      if (next >= 0) speakingPrev_[static_cast<size_t>(next)] = prev;
+      speakingPrev_[slot] = speakingNext_[slot] = -1;
+    }
+    if (s.pipeId != 0) {  // at the head of its own
+      int32_t& head = speakingHead_[speakingBucket(s.pipeId)];
+      speakingNext_[slot] = head;
+      speakingPrev_[slot] = -1;
+      if (head >= 0) speakingPrev_[static_cast<size_t>(head)] = static_cast<int32_t>(slot);
+      head = static_cast<int32_t>(slot);
+    }
+  }
+  old = s;
+}
+
+void VoiceEngine::clearSpeakingIndex() {
+  std::fill(speakingHead_.begin(), speakingHead_.end(), -1);
+  std::fill(speakingNext_.begin(), speakingNext_.end(), -1);
+  std::fill(speakingPrev_.begin(), speakingPrev_.end(), -1);
+}
+
 int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
   const Id pipeId = start.pipe->pipeId;
   if (pipeId == 0) return -1;
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  if (speakingHead_.empty()) return -1;
+  for (int32_t at = speakingHead_[speakingBucket(pipeId)]; at >= 0;
+       at = speakingNext_[static_cast<size_t>(at)]) {
+    const size_t slot = static_cast<size_t>(at);
     const SpeakingPipe& s = speaking_[slot];
     if (s.pipeId != pipeId || s.layer != start.layer) continue;
     Voice& v = voices_[slot];
@@ -943,15 +1358,48 @@ int VoiceEngine::joinSpeakingPipe(const VoiceStart& start, uint64_t noteId) {
       if (v.holders[h] == noteId) return static_cast<int>(slot);
     if (v.holderCount >= Voice::kMaxHolders) return -1;
     v.holders[v.holderCount++] = noteId;
+    heldKey_[slot] = kHeldByAny;
     return static_cast<int>(slot);
   }
   return -1;
 }
 
+void VoiceEngine::recordPipeClosed(Id pipeId, int64_t at) {
+  if (pipeClosedAt_.size() != kClosedPlaces) return;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  size_t oldest = first;
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const size_t i = (first + p) & (kClosedPlaces - 1);
+    PipeClosed& e = pipeClosedAt_[i];
+    if (e.key == key || e.key == 0) {
+      e.key = key;
+      e.at = at;
+      return;
+    }
+    if (e.at < pipeClosedAt_[oldest].at || p == 0) oldest = i;
+  }
+  pipeClosedAt_[oldest] = PipeClosed{key, at};
+}
+
+bool VoiceEngine::findPipeClosed(Id pipeId, int64_t& at) const {
+  if (pipeClosedAt_.size() != kClosedPlaces) return false;
+  const uint64_t key = static_cast<uint64_t>(pipeId) + 1;
+  const size_t first = static_cast<size_t>((key * 0x9E3779B97F4A7C15ull) >> 48);
+  for (size_t p = 0; p < kClosedProbes; ++p) {
+    const PipeClosed& e = pipeClosedAt_[(first + p) & (kClosedPlaces - 1)];
+    if (e.key == key) {
+      at = e.at;
+      return true;
+    }
+  }
+  return false;
+}
+
 int64_t VoiceEngine::msSincePipeClosed(Id pipeId) const {
-  const auto it = pipeClosedAt_.find(pipeId);
-  if (it == pipeClosedAt_.end() || sampleRate_ <= 0.0) return INT64_MAX;
-  return static_cast<int64_t>(static_cast<double>(framesRendered_ - it->second) * 1000.0 /
+  int64_t at = 0;
+  if (!findPipeClosed(pipeId, at) || sampleRate_ <= 0.0) return INT64_MAX;
+  return static_cast<int64_t>(static_cast<double>(framesRendered_ - at) * 1000.0 /
                               sampleRate_);
 }
 
@@ -973,7 +1421,7 @@ bool narrowSampleBuffer(SampleBuffer& buf) {
   return true;
 }
 
-bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level) {
+bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level, LossyLevel lossy) {
   if (buf.coded != nullptr) return true;
   if (buf.numFrames <= 0 || buf.numChannels < 1 || buf.numChannels > kSplitRiceMaxChannels)
     return false;
@@ -1006,10 +1454,23 @@ bool codeSampleBuffer(SampleBuffer& buf, SplitRiceLevel level) {
   if (shift > 0)
     for (auto& v : values) v >>= shift;  // exact: the bits shifted out are zero
   const int depth = wide && shift < 8 ? 24 : 16;
+  const auto frames = static_cast<uint64_t>(buf.numFrames);
+  std::vector<uint8_t> shifts;
+  if (lossy != LossyLevel::None) {
+    std::vector<LoopSeam> seams;
+    if (buf.loopStart >= 0 && buf.loopEnd > buf.loopStart) seams.emplace_back(buf.loopStart, buf.loopEnd);
+    for (const SampleBuffer::LoopSpan& loop : buf.allLoops) seams.emplace_back(loop.start, loop.end);
+    NoiseFloorPlan plan = planNoiseFloor(values.data(), frames, buf.numChannels, depth, buf.sampleRate,
+                                         lossyMarginDb(lossy), seams);
+    if (std::any_of(plan.shifts.begin(), plan.shifts.end(), [](uint8_t s) { return s != 0; })) {
+      applyNoiseFloorShifts(values.data(), frames, buf.numChannels, depth, plan.shifts);
+      shifts = std::move(plan.shifts);
+    }
+  }
   auto stream = std::make_shared<SplitRiceStream>();
-  if (!encodeSplitRice(values.data(), static_cast<uint64_t>(buf.numFrames), buf.numChannels,
-                       depth, *stream, nullptr, level))
+  if (!encodeSplitRice(values.data(), frames, buf.numChannels, depth, *stream, nullptr, level))
     return false;
+  stream->shifts = std::move(shifts);
   buf.coded = std::move(stream);
   buf.pcmScale = std::ldexp(buf.pcmScale, shift);
   std::vector<Pcm24>().swap(buf.pcm24);
@@ -1025,10 +1486,45 @@ void VoiceEngine::noteOff(uint64_t noteId, const NoteRelease& release) {
 void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
                                 const NoteRelease& release) {
   if (heldReleaseCount_ > 0) letGoReleases(noteId, pipeId, release);
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  if (pipeId != 0 && !heldPipeHead_.empty()) {
+    // One pipe: its chain. Gathered first, since releasing drops slots from it.
+    heldPipeScratch_.clear();
+    for (int32_t at = heldPipeHead_[speakingBucket(pipeId)]; at >= 0; at = heldPipeNext_[static_cast<size_t>(at)])
+      if (heldPipe_[static_cast<size_t>(at)] == pipeId) heldPipeScratch_.push_back(at);
+    for (const int32_t at : heldPipeScratch_) {
+      const size_t slot = static_cast<size_t>(at);
+      const Voice& v = voices_[slot];
+      if (!v.active() || v.phase == VoicePhase::Release) {
+        if (heldAt_[slot] >= 0) dropHeldAt(static_cast<size_t>(heldAt_[slot]));
+        continue;
+      }
+      if (v.pipeId != pipeId) continue;
+      releaseHeldSlot(slot, noteId, release);
+    }
+    return;
+  }
+  for (size_t i = 0; i < heldSlots_.size();) {
+    const size_t slot = static_cast<size_t>(heldSlots_[i]);
+    // Another key's voice: left unread. One gone quiet stays listed until
+    // the wind's reader or its own key finds it.
+    if (const uint64_t key = heldKey_[slot]; key != noteId && key != kHeldByAny) {
+      ++i;
+      continue;
+    }
     Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) continue;
+    if (!v.active() || v.phase == VoicePhase::Release) {
+      dropHeldAt(i);
+      continue;
+    }
+    ++i;
     if (pipeId != 0 && v.pipeId != pipeId) continue;
+    releaseHeldSlot(slot, noteId, release);
+  }
+}
+
+void VoiceEngine::releaseHeldSlot(size_t slot, uint64_t noteId, const NoteRelease& release) {
+  Voice& v = voices_[slot];
+  {
     if (v.noteId != noteId) {
       // Held by this key alongside another: it lets go, the pipe speaks on.
       for (int h = 0; h < v.holderCount; ++h)
@@ -1036,255 +1532,307 @@ void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
           v.holders[h] = v.holders[--v.holderCount];
           break;
         }
-      continue;
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
+      return;
     }
     // Another key still holds it: the pipe passes to that key.
     if (v.holderCount > 0) {
       v.noteId = v.holders[--v.holderCount];
-      continue;
+      heldKey_[slot] = v.holderCount > 0 ? kHeldByAny : v.noteId;
+      return;
     }
     // A struck pipe let go by its last key rings on to the end of its
     // recording. It is no longer the pipe a key holds open, so the next key
     // to reach it strikes it again.
     if (v.percussive) {
-      speaking_[slot] = SpeakingPipe{};
-      continue;
+      setSpeaking(slot, SpeakingPipe{});
+      return;
     }
     releaseVoice(v, release);
   }
 }
 
 void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool independent) {
-  {
-    speaking_[static_cast<size_t>(&v - voices_.data())] = SpeakingPipe{};
-    stealStage_ = 0;  // the voices to take first have changed
-    if (v.pipeId != 0) pipeClosedAt_[v.pipeId] = framesRendered_;
+  const size_t slot = static_cast<size_t>(&v - voices_.data());
+  // A release that is a voice of its own, or is logged, is chosen here: the
+  // caller reads its outcome, and the log's ring has one writer.
+  const bool now = !lazyStarts_ || independent || logReleases_.load(std::memory_order_acquire) ||
+                   pendingRelease_.size() != voices_.size() || pendingChosen_.size() != voices_.size();
+  if (now && v.pending != 0) settleVoice(v, false);
+  setSpeaking(slot, SpeakingPipe{});
+  stealStage_ = 0;  // the voices to take first have changed
+  if (v.pipeId != 0) recordPipeClosed(v.pipeId, framesRendered_);
 
-    // Pick the release sample that matches the attack this voice actually
-    // played — that pairing is what makes a release sound like the same pipe.
-    // How long the key was held, from when this voice started. Nothing
-    // measured it before, so every release was chosen as if the key had been
-    // held for no time at all: Nancy's held notes took the release written
-    // for short ones, whose tail is shorter (#120). A caller that knows the
-    // hold time better passes it.
-    int64_t heldMs = release.holdTimeMs;
-    if (heldMs <= 0 && sampleRate_ > 0.0)
-      heldMs = static_cast<int64_t>(
-          static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
-    int chosen = -1;
-    // A struck pipe's release sounds only as a voice of its own: cut short
-    // by Panic, its attack fades.
-    if (v.layer != nullptr && (independent || !v.layer->percussive)) {
-      NoteRelease rel = release;
-      rel.holdTimeMs = heldMs;
-      rel.attackIndex = v.attackIndex;
-      rel.attackId = v.attackId;
-      rel.attackVelocity = v.attackVelocity;
-      if (v.layer->releaseSelectControlId != 0 && controlReader_)
-        rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
-      chosen = selectRelease(*v.layer, rel);
-    }
+  // How long the key was held, from when this voice started. Nothing
+  // measured it before, so every release was chosen as if the key had been
+  // held for no time at all: Nancy's held notes took the release written
+  // for short ones, whose tail is shorter (#120). A caller that knows the
+  // hold time better passes it.
+  NoteRelease rel = release;
+  int64_t heldMs = release.holdTimeMs;
+  if (heldMs <= 0 && sampleRate_ > 0.0)
+    heldMs = static_cast<int64_t>(
+        static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
+  rel.holdTimeMs = heldMs;
+  // A control moves between the note-off and the render: read it now.
+  if (v.layer != nullptr && (independent || !v.layer->percussive) &&
+      v.layer->releaseSelectControlId != 0 && controlReader_)
+    rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
 
-    const SampleBuffer* relBuf = nullptr;
-    Id relSampleId = 0;
-    double xfadeMs = 0.0;
-    if (chosen >= 0 && v.layer != nullptr) {
-      const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
-      relSampleId = r.sample.sampleId;
-      xfadeMs = r.releaseCrossfadeMs;
-      if (provider_) relBuf = provider_(relSampleId);
-      // Held coded, with no windows to read it through: as if not resident.
-      if (relBuf != nullptr && relBuf->coded != nullptr && windows_.empty()) relBuf = nullptr;
-    }
-
-    // The attack being left: it keeps sounding through the crossfade, so its
-    // buffer, cursor and loop have to survive the swap below.
-    const bool logging = logReleases_.load(std::memory_order_acquire);
-    ReleaseEvent ev;
-    if (logging) {
-      ev.pipeId = v.pipeId;
-      ev.attackSampleId = v.sampleId;
-      ev.heldMs = heldMs;
-      ev.velocity = release.velocity;
-      ev.releaseCount = v.layer != nullptr ? static_cast<int>(v.layer->releases.size()) : 0;
-      ev.chosen = chosen;
-      ev.attackFrame = static_cast<int64_t>(v.cursor);
-      ev.attackRate = v.buffer != nullptr ? v.buffer->sampleRate : 0.0;
-      ev.attackLooping = v.loops();
-      ev.crossfadeMs = xfadeMs;
-    }
-    const SampleBuffer* oldBuf = v.buffer;
-    const double oldCursor = v.cursor;
-    const int64_t oldLoopStart = v.loopStart;
-    const int64_t oldLoopEnd = v.loopEnd;
-
-    v.phase = VoicePhase::Release;
-    v.releasedAtBlock = blockCounter_;
-    v.releaseIsSample = (relBuf != nullptr && relBuf->numFrames > 0);
-    if (v.releaseIsSample && independent) {
-      // A sound of its own, at full level from its first frame.
-      v.releaseGain = 1.0f;
-      v.xfadeBuf = nullptr;
-      v.relXfadeLength = 0;
-      v.relXfadeLeft = 0;
-    } else if (v.releaseIsSample) {
-      v.xfadeBuf = oldBuf;
-      v.xfadeOldCursor = oldCursor;
-      v.xfadeOldLoopStart = oldLoopStart;
-      v.xfadeOldLoopEnd = oldLoopEnd;
-      v.xfadeOldLoopFade = v.loopFade;
-      v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
-      v.relXfadeLeft = v.relXfadeLength;
-      // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
-      // crossfade swaps instantly, as authored.
-      v.releaseGain = v.relXfadeLength > 0 ? 0.0f : 1.0f;
-      // A coded attack goes on being read through the window it was read
-      // through, which becomes the voice's other one; the release takes the
-      // first.
-      if (oldBuf != nullptr && oldBuf->coded != nullptr) v.window ^= 1u;
-    } else {
-      v.releaseGain = 1.0f;
-      v.xfadeBuf = nullptr;
-      v.relXfadeLength = 0;
-      v.relXfadeLeft = 0;
-    }
-    if (relBuf != nullptr && relBuf->numFrames > 0) {
-      // A real release sample: swap the backing store and play from its head.
-      // The playback ratio carries over unchanged — the release is the same
-      // pipe at the same pitch, so it must be resampled identically.
-      // At its own pitch. The ratio so far tunes the ATTACK's recording to the
-      // pipe; a release is its own file, recorded -- or measured -- at a pitch
-      // and a rate of its own, and played at the attack's speed it sounded
-      // off by the difference (#90: the release "at a different pitch" on a
-      // Tromba and a Trumpet). Rescaled by the two recorded pitches and rates;
-      // the attack, fading out under it, keeps its speed.
-      double scale = 1.0;
-      const auto& att = v.layer->attacks;
-      const double attackHz =
-          v.attackIndex >= 0 && static_cast<size_t>(v.attackIndex) < att.size()
-              ? att[static_cast<size_t>(v.attackIndex)].sample.resolvedPitchHz
-              : 0.0;
-      const double releaseHz = v.layer->releases[static_cast<size_t>(chosen)].sample.resolvedPitchHz;
-      if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
-      if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
-        scale *= relBuf->sampleRate / oldBuf->sampleRate;
-      if (scale > 0.0 && std::isfinite(scale)) {
-        v.ratio *= scale;
-        v.xfadeRatioScale = 1.0 / scale;
-      }
-      v.buffer = relBuf;
-      v.sampleId = relSampleId;
-      // ...unless the set ships attack, loop and release as ONE recording and
-      // points the release at a marker inside it. Starting at the head then
-      // replays the attack and the whole sustain: the note goes on sounding
-      // for as long as the original took to reach its release, and a piece
-      // piles up note on note. The organ says so in the release's load range;
-      // the file says where, with a cue point.
-      const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
-      const bool fromMarker = row.loadStartValue > 0 || row.loadStartType > 0;
-      // With no marker, the release is what follows the loop, as GrandOrgue
-      // reads a pipe's own file; a file with nothing there was left out of
-      // the choice at load (ReleaseSample::empty).
-      v.cursor = !fromMarker ? 0.0
-                 : relBuf->releaseCue > 0 ? static_cast<double>(relBuf->releaseCue)
-                 : relBuf->loopEnd > 0 && relBuf->loopEnd < relBuf->totalFrames()
-                     ? static_cast<double>(relBuf->loopEnd)
-                     : 0.0;
-      // In phase with the attack it follows: otherwise the two meet wherever
-      // the key let go, and the crossfade cancels or adds by the timing of
-      // the key (#525). Every release, as GrandOrgue aligns every release:
-      // a definition that leaves PhaseAlignAutomatically off dipped or
-      // swelled at the note-off by the moment the key let go (#565). The
-      // attack keeps its own speed under the release; one release frame is
-      // xfadeRatioScale of its frames.
-      if (!independent && oldBuf != nullptr && phaseAlign_.load(std::memory_order_relaxed)) {
-        const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
-        if (hz > 0.0 && relBuf->sampleRate > 0.0 &&
-            (oldBuf->coded != nullptr || relBuf->coded != nullptr)) {
-          // A coded sample is decoded on the thread that renders the voice:
-          // the start is found there, before its first frame.
-          v.alignPending = true;
-          v.alignPeriod = relBuf->sampleRate / hz;
-        } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
-          const ReleaseAlignment al =
-              alignTable_.load(std::memory_order_relaxed)
-                  ? alignReleaseTableWith(
-                        *oldBuf, [&](int64_t i, int ch) { return oldBuf->sample(i, ch); }, oldCursor,
-                        oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
-                        [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
-                  : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
-                                 *relBuf, v.cursor, relBuf->sampleRate / hz);
-          if (al.aligned) v.cursor += al.offset;
-          if (logging) {
-            ev.aligned = al.aligned;
-            ev.alignFrames = static_cast<float>(al.offset);
-          }
-        }
-      }
-      // GrandOrgue's scaled releases (CreateReleaseSampler). A key let go
-      // during the attack: the release was recorded after a full-grown note,
-      // so it is scaled down, from 0.2 at once to 1 at the attack's end, the
-      // attack taken as 500 ms in the bass to 50 ms from MIDI 96.
-      // An independent release is a noise of its own, played as recorded.
-      if (!independent) {
-        const bool shortGain = shortNoteGain_.load(std::memory_order_relaxed);
-        const bool staccato = staccatoFade_.load(std::memory_order_relaxed);
-        if (shortGain || staccato) {
-          const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
-          int note = hz > 0.0 ? static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / 440.0))) : 60;
-          if (note > 133 || note <= 0) note = 60;
-          const double held = static_cast<double>(heldMs);
-          if (shortGain) {
-            const double attackMs = note >= 96 ? 50.0 : note < 24 ? 500.0 : 500.0 + (24.0 - note) * 6.25;
-            if (held < attackMs) {
-              const double a = held / attackMs;
-              v.releaseLevel = static_cast<float>(0.2 + 0.8 * (2.0 * a - a * a));
-            }
-          }
-          // A staccato note: the room had no time to fill, so the release
-          // fades to silence, over longer the longer the note was held.
-          if (staccato && relBuf->sampleRate > 0.0) {
-            const double releaseSeconds =
-                std::max(0.0, static_cast<double>(relBuf->totalFrames()) - v.cursor) / relBuf->sampleRate;
-            const double fullRoomMs = std::clamp(60.0 * releaseSeconds + 40.0, 100.0, 350.0);
-            if (held < fullRoomMs) {
-              const double fadeMs = fullRoomMs + 6000.0 * held / fullRoomMs;
-              v.releaseLevelStep = static_cast<float>(v.releaseLevel / (fadeMs * sampleRate_ / 1000.0));
-            }
-          }
-        }
-      }
-      // A release is a one-shot: it must not inherit the attack's loop.
-      v.loopStart = -1;
-      v.loopEnd = -1;
-      // The voice has swapped to a different sample, so its ring has to follow.
-      // Releases are the samples worth streaming: several seconds each, played
-      // once, straight through, and never looped.
-      const size_t slot = static_cast<size_t>(&v - voices_.data());
+  v.phase = VoicePhase::Release;
+  v.releasedAtBlock = blockCounter_;
+  queueReleased(slot);
+  if (now) {
+    finishRelease(v, rel, independent, true);
+  } else {
+    // The release sample is chosen now and its tail's stream armed, so the
+    // streamer's lead starts at the note-off, as an eager release gives it;
+    // the swap, alignment and crossfade wait for the first render.
+    const int chosen = chooseRelease(v, rel, independent);
+    if (const SampleBuffer* relBuf = releaseBufferFor(v, chosen); relBuf != nullptr && relBuf->numFrames > 0) {
       if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
       else disarmStream(slot);
     }
-    // No matching release sample: the voice fades from wherever it is, which
-    // is what a rank without releases should do rather than cutting abruptly.
-    if (logging) {
-      if (v.releaseIsSample) {
-        const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
-        ev.releaseSampleId = relSampleId;
-        ev.releaseFrames = relBuf->totalFrames();
-        ev.releaseRate = relBuf->sampleRate;
-        ev.startFrame = static_cast<int64_t>(v.cursor);
-        ev.cueWanted = row.loadStartValue > 0 || row.loadStartType > 0;
-        ev.cueFound = relBuf->releaseCue > 0;
-        ev.streamed = relBuf->streams();
-        ev.residentFrames = relBuf->numFrames;
+    pendingRelease_[slot] = rel;
+    pendingChosen_[slot] = chosen;
+    v.pending |= Voice::kPendingRelease;
+  }
+}
+
+int VoiceEngine::chooseRelease(const Voice& v, const NoteRelease& release, bool independent) const {
+  // A struck pipe's release sounds only as a voice of its own: cut short
+  // by Panic, its attack fades.
+  if (v.layer == nullptr || (!independent && v.layer->percussive)) return -1;
+  NoteRelease rel = release;
+  rel.attackIndex = v.attackIndex;
+  rel.attackId = v.attackId;
+  rel.attackVelocity = v.attackVelocity;
+  return selectRelease(*v.layer, rel);
+}
+
+const SampleBuffer* VoiceEngine::releaseBufferFor(const Voice& v, int chosen) const {
+  if (chosen < 0 || v.layer == nullptr || !provider_) return nullptr;
+  const SampleBuffer* b = provider_(v.layer->releases[static_cast<size_t>(chosen)].sample.sampleId);
+  // Held coded, with no windows to read it through: as if not resident.
+  if (b != nullptr && b->coded != nullptr && windows_.empty()) return nullptr;
+  return b;
+}
+
+void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool independent, bool mayLog,
+                                int preChosen) {
+  // Pick the release sample that matches the attack this voice actually
+  // played — that pairing is what makes a release sound like the same pipe.
+  const int64_t heldMs = release.holdTimeMs;
+  // Chosen at the note-off, with the stream armed there, when the release
+  // waited for its first render.
+  const bool armHere = preChosen == kChooseHere;
+  const int chosen = armHere ? chooseRelease(v, release, independent) : preChosen;
+
+  const SampleBuffer* relBuf = releaseBufferFor(v, chosen);
+  Id relSampleId = 0;
+  double xfadeMs = 0.0;
+  if (chosen >= 0 && v.layer != nullptr) {
+    const ReleaseSample& r = v.layer->releases[static_cast<size_t>(chosen)];
+    relSampleId = r.sample.sampleId;
+    // At least the player's minimum (#1411).
+    xfadeMs = std::max(r.releaseCrossfadeMs, static_cast<double>(releaseXfadeMinMs_));
+  }
+
+  // The attack being left: it keeps sounding through the crossfade, so its
+  // buffer, cursor and loop have to survive the swap below.
+  const bool logging = mayLog && logReleases_.load(std::memory_order_acquire);
+  ReleaseEvent ev;
+  if (logging) {
+    ev.pipeId = v.pipeId;
+    ev.attackSampleId = v.sampleId;
+    ev.heldMs = heldMs;
+    ev.velocity = release.velocity;
+    ev.releaseCount = v.layer != nullptr ? static_cast<int>(v.layer->releases.size()) : 0;
+    ev.chosen = chosen;
+    ev.attackFrame = static_cast<int64_t>(v.cursor);
+    ev.attackRate = v.buffer != nullptr ? v.buffer->sampleRate : 0.0;
+    ev.attackLooping = v.loops();
+    ev.crossfadeMs = xfadeMs;
+  }
+  const SampleBuffer* oldBuf = v.buffer;
+  const double oldCursor = v.cursor;
+  const int64_t oldLoopStart = v.loopStart;
+  const int64_t oldLoopEnd = v.loopEnd;
+
+  v.releaseIsSample = (relBuf != nullptr && relBuf->numFrames > 0);
+  if (v.releaseIsSample && independent) {
+    // A sound of its own, at full level from its first frame.
+    v.releaseGain = 1.0f;
+    v.xfadeBuf = nullptr;
+    v.relXfadeLength = 0;
+    v.relXfadeLeft = 0;
+  } else if (v.releaseIsSample) {
+    v.xfadeBuf = oldBuf;
+    v.xfadeOldCursor = oldCursor;
+    v.xfadeOldLoopStart = oldLoopStart;
+    v.xfadeOldLoopEnd = oldLoopEnd;
+    v.xfadeOldLoopFade = v.loopFade;
+    v.relXfadeLength = static_cast<int>(std::max(0.0, xfadeMs) * sampleRate_ / 1000.0);
+    v.relXfadeCurve = static_cast<uint8_t>(releaseCurve_);
+    v.relXfadeLeft = v.relXfadeLength;
+    // The render loop ramps this 0 -> 1 over the crossfade; a zero-length
+    // crossfade swaps instantly, as authored.
+    v.releaseGain = v.relXfadeLength > 0 ? 0.0f : 1.0f;
+    // A coded attack goes on being read through the window it was read
+    // through, which becomes the voice's other one; the release takes the
+    // first.
+    if (oldBuf != nullptr && oldBuf->coded != nullptr) v.window ^= 1u;
+  } else {
+    v.releaseGain = 1.0f;
+    v.xfadeBuf = nullptr;
+    v.relXfadeLength = 0;
+    v.relXfadeLeft = 0;
+  }
+  if (relBuf != nullptr && relBuf->numFrames > 0) {
+    // A real release sample: swap the backing store and play from its head.
+    // The playback ratio carries over unchanged — the release is the same
+    // pipe at the same pitch, so it must be resampled identically.
+    // At its own pitch. The ratio so far tunes the ATTACK's recording to the
+    // pipe; a release is its own file, recorded -- or measured -- at a pitch
+    // and a rate of its own, and played at the attack's speed it sounded
+    // off by the difference (#90: the release "at a different pitch" on a
+    // Tromba and a Trumpet). Rescaled by the two recorded pitches and rates;
+    // the attack, fading out under it, keeps its speed.
+    double scale = 1.0;
+    const auto& att = v.layer->attacks;
+    const double attackHz =
+        v.attackIndex >= 0 && static_cast<size_t>(v.attackIndex) < att.size()
+            ? att[static_cast<size_t>(v.attackIndex)].sample.resolvedPitchHz
+            : 0.0;
+    const double releaseHz = v.layer->releases[static_cast<size_t>(chosen)].sample.resolvedPitchHz;
+    if (attackHz > 0.0 && releaseHz > 0.0) scale *= attackHz / releaseHz;
+    if (oldBuf != nullptr && oldBuf->sampleRate > 0.0 && relBuf->sampleRate > 0.0)
+      scale *= relBuf->sampleRate / oldBuf->sampleRate;
+    // And by what each was retuned by at load: the attack's ratio has its
+    // own divided out, the release's takes its place.
+    if (oldBuf != nullptr) scale *= oldBuf->bakedRatio / relBuf->bakedRatio;
+    if (scale > 0.0 && std::isfinite(scale)) {
+      v.ratio *= scale;
+      v.xfadeRatioScale = 1.0 / scale;
+    }
+    v.buffer = relBuf;
+    v.sampleId = relSampleId;
+    // ...unless the set ships attack, loop and release as ONE recording and
+    // points the release at a marker inside it. Starting at the head then
+    // replays the attack and the whole sustain: the note goes on sounding
+    // for as long as the original took to reach its release, and a piece
+    // piles up note on note. The organ says so in the release's load range;
+    // the file says where, with a cue point.
+    const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
+    const bool fromMarker = row.loadStartValue > 0 || row.loadStartType > 0;
+    // With no marker, the release is what follows the loop, as GrandOrgue
+    // reads a pipe's own file; a file with nothing there was left out of
+    // the choice at load (ReleaseSample::empty).
+    v.cursor = !fromMarker ? 0.0
+               : relBuf->releaseCue > 0 ? static_cast<double>(relBuf->releaseCue)
+               : relBuf->loopEnd > 0 && relBuf->loopEnd < relBuf->totalFrames()
+                   ? static_cast<double>(relBuf->loopEnd)
+                   : 0.0;
+    // In phase with the attack it follows: otherwise the two meet wherever
+    // the key let go, and the crossfade cancels or adds by the timing of
+    // the key (#525). Every release, as GrandOrgue aligns every release:
+    // a definition that leaves PhaseAlignAutomatically off dipped or
+    // swelled at the note-off by the moment the key let go (#565). The
+    // attack keeps its own speed under the release; one release frame is
+    // xfadeRatioScale of its frames.
+    if (!independent && oldBuf != nullptr && phaseAlign_.load(std::memory_order_relaxed)) {
+      const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
+      if (hz > 0.0 && relBuf->sampleRate > 0.0 &&
+          (oldBuf->coded != nullptr || relBuf->coded != nullptr)) {
+        // A coded sample is decoded on the thread that renders the voice:
+        // the start is found there, before its first frame.
+        v.alignPending = true;
+        v.alignPeriod = relBuf->sampleRate / (hz * relBuf->bakedRatio);
+      } else if (hz > 0.0 && relBuf->sampleRate > 0.0) {
+        const ReleaseAlignment al =
+            alignTable_.load(std::memory_order_relaxed)
+                ? alignReleaseTableWith(
+                      *oldBuf, [&](int64_t i, int ch) { return oldBuf->sample(i, ch); }, oldCursor,
+                      oldLoopStart, oldLoopEnd, v.xfadeRatioScale, *relBuf,
+                      [&](int64_t i, int ch) { return relBuf->sample(i, ch); }, v.cursor)
+                : alignRelease(*oldBuf, oldCursor, oldLoopStart, oldLoopEnd, v.xfadeRatioScale,
+                               *relBuf, v.cursor, relBuf->sampleRate / (hz * relBuf->bakedRatio));
+        // A whole frame: a tail between frames reads every frame through the
+        // interpolator for its whole life, even at its recorded pitch, and
+        // tails are most of what a fast passage sounds. Half a frame is
+        // 10 us at 48 kHz, inside the crossfade.
+        if (al.aligned) v.cursor += std::round(al.offset);
+        if (logging) {
+          ev.aligned = al.aligned;
+          ev.alignFrames = static_cast<float>(al.offset);
+        }
       }
-      const size_t head = releaseHead_.load(std::memory_order_relaxed);
-      if (head - releaseTail_.load(std::memory_order_acquire) >= kReleaseRing) {
-        releaseDropped_.fetch_add(1, std::memory_order_relaxed);
-      } else {
-        releaseRing_[head % kReleaseRing] = ev;
-        releaseHead_.store(head + 1, std::memory_order_release);
+    }
+    // GrandOrgue's scaled releases (CreateReleaseSampler). A key let go
+    // during the attack: the release was recorded after a full-grown note,
+    // so it is scaled down, from 0.2 at once to 1 at the attack's end, the
+    // attack taken as 500 ms in the bass to 50 ms from MIDI 96.
+    // An independent release is a noise of its own, played as recorded.
+    if (!independent) {
+      const bool shortGain = shortNoteGain_.load(std::memory_order_relaxed);
+      const bool staccato = staccatoFade_.load(std::memory_order_relaxed);
+      if (shortGain || staccato) {
+        const double hz = releaseHz > 0.0 ? releaseHz : attackHz;
+        int note = hz > 0.0 ? static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / 440.0))) : 60;
+        if (note > 133 || note <= 0) note = 60;
+        const double held = static_cast<double>(heldMs);
+        if (shortGain) {
+          const double attackMs = note >= 96 ? 50.0 : note < 24 ? 500.0 : 500.0 + (24.0 - note) * 6.25;
+          if (held < attackMs) {
+            const double a = held / attackMs;
+            v.releaseLevel = static_cast<float>(0.2 + 0.8 * (2.0 * a - a * a));
+          }
+        }
+        // A staccato note: the room had no time to fill, so the release
+        // fades to silence, over longer the longer the note was held.
+        if (staccato && relBuf->sampleRate > 0.0) {
+          const double releaseSeconds =
+              std::max(0.0, static_cast<double>(relBuf->totalFrames()) - v.cursor) / relBuf->sampleRate;
+          const double fullRoomMs = std::clamp(60.0 * releaseSeconds + 40.0, 100.0, 350.0);
+          if (held < fullRoomMs) {
+            const double fadeMs = fullRoomMs + 6000.0 * held / fullRoomMs;
+            v.releaseLevelStep = static_cast<float>(v.releaseLevel / (fadeMs * sampleRate_ / 1000.0));
+          }
+        }
       }
+    }
+    // A release is a one-shot: it must not inherit the attack's loop.
+    v.loopStart = -1;
+    v.loopEnd = -1;
+    // The voice has swapped to a different sample, so its ring has to follow.
+    // Releases are the samples worth streaming: several seconds each, played
+    // once, straight through, and never looped.
+    const size_t slot = static_cast<size_t>(&v - voices_.data());
+    if (armHere) {
+      if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
+      else disarmStream(slot);
+    }
+  }
+  // No matching release sample: the voice fades from wherever it is, which
+  // is what a rank without releases should do rather than cutting abruptly.
+  if (logging) {
+    if (v.releaseIsSample) {
+      const ReleaseSample& row = v.layer->releases[static_cast<size_t>(chosen)];
+      ev.releaseSampleId = relSampleId;
+      ev.releaseFrames = relBuf->totalFrames();
+      ev.releaseRate = relBuf->sampleRate;
+      ev.startFrame = static_cast<int64_t>(v.cursor);
+      ev.cueWanted = row.loadStartValue > 0 || row.loadStartType > 0;
+      ev.cueFound = relBuf->releaseCue > 0;
+      ev.streamed = relBuf->streams();
+      ev.residentFrames = relBuf->numFrames;
+    }
+    const size_t head = releaseHead_.load(std::memory_order_relaxed);
+    if (head - releaseTail_.load(std::memory_order_acquire) >= kReleaseRing) {
+      releaseDropped_.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      releaseRing_[head % kReleaseRing] = ev;
+      releaseHead_.store(head + 1, std::memory_order_release);
     }
   }
 }
@@ -1352,16 +1900,18 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
           : alignReleaseWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                              v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor,
                              v.alignPeriod);
-  if (al.aligned) v.cursor += al.offset;
+  if (al.aligned) v.cursor += std::round(al.offset);  // a whole frame, as above
 }
 
 void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
-                              int numFrames, int thread) {
+                              int numFrames, int thread, int frameOffset) {
   const size_t index = static_cast<size_t>(&v - voices_.data());
   DecodeScratch* const scratch =
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
           ? decodeScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
+  // The setup the audio thread left for this voice's first render.
+  if (v.pending != 0) settleVoice(v, true);
   if (v.alignPending) {
     if (scratch != nullptr) alignPendingRelease(v, *scratch);
     else v.alignPending = false;
@@ -1376,22 +1926,37 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
     float* shifted[kMaxChannels];
     const int channels = std::min(numChannels, kMaxChannels);
     for (int c = 0; c < channels; ++c) shifted[c] = out[c] + skip;
-    renderVoice(v, shifted, channels, numFrames - skip, thread);
+    renderVoice(v, shifted, channels, numFrames - skip, thread, frameOffset + skip);
     return;
   }
   const bool meter = meterSlices_ > 0 && static_cast<int>(index % static_cast<size_t>(meterSlices_)) == meterSlice_;
-  if (!v.shelf && !meter) {
+  const float tilt = windTiltFor(v);
+  if (!v.shelf && !meter && tilt == 0.0f && v.windTiltWas == 0.0f) {
     renderVoiceRaw(v, index, out, numChannels, numFrames, scratch);
     return;
   }
-  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter);
+  const int group = (tilt != 0.0f || v.windTiltWas != 0.0f) && !v.shelf && !meter
+                        ? tiltGroupFor(v, thread, frameOffset + numFrames)
+                        : -1;
+  renderVoiceNow(v, index, out, numChannels, numFrames, thread, scratch, meter, tilt, group, frameOffset);
+}
+
+float VoiceEngine::windTiltFor(const Voice& v) const {
+  if (windBrightness_ <= 0.0f || v.windIndex < 0 || windMods_ == nullptr || v.windIndex >= windCount_) return 0.0f;
+  // A tail keeps the wind it last spoke with, as its level does.
+  const float amp = v.phase == VoicePhase::Release
+                        ? v.heldWindAmp
+                        : windForPipe(windModFor(v.windIndex), v.windAmpDepth, v.windPitchDepth).ampMul;
+  const float t = std::clamp((amp - 1.0f) * windBrightness_, -0.6f, 0.6f);
+  return std::fabs(t) < 1.0e-3f ? 0.0f : t;
 }
 
 // A shelved voice, or a voice the meters measure this block, is rendered
 // alone into this thread's buffer, a chunk at a time, passed through its shelf
 // channel by channel and added to the output. A metered voice keeps its peak.
 void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int numChannels,
-                                 int numFrames, int thread, DecodeScratch* scratch, bool meter) {
+                                 int numFrames, int thread, DecodeScratch* scratch, bool meter, float tilt,
+                                 int tiltGroup, int frameOffset) {
   std::vector<float>* buf =
       thread >= 0 && static_cast<size_t>(thread) < shelfScratch_.size()
           ? shelfScratch_[static_cast<size_t>(thread)].get()
@@ -1412,12 +1977,49 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     const int n = std::min(kShelfChunk, numFrames - done);
     for (int c = 0; c < channels; ++c) std::fill(planes[c], planes[c] + n, 0.0f);
     renderVoiceRaw(v, index, planes, channels, n, scratch);
+    // The wind's tilt (#1322): the part above the low-pass, more or less of
+    // it, ramped across the block from where it stood.
+    // In a shared group (setChestTilt) the pipe adds its sound times the ramp's
+    // start and times its slope to the group's planes, and the group is
+    // filtered once after the render. A pipe that started late in the block
+    // ramps from there: its start is moved back by the frames before it.
+    if (tiltGroup >= 0) {
+      const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+      const float start = v.windTiltWas - step * static_cast<float>(frameOffset);
+      for (int c = 0; c < std::min(channels, 2); ++c) {
+        const float* x = planes[c];
+        float* cs = tiltPlane(thread, tiltGroup, 0, c) + frameOffset + done;
+        float* ds = tiltPlane(thread, tiltGroup, 1, c) + frameOffset + done;
+        for (int i = 0; i < n; ++i) {
+          cs[i] += start * x[i];
+          ds[i] += step * x[i];
+        }
+      }
+    } else if (tilt != 0.0f || v.windTiltWas != 0.0f)
+      for (int c = 0; c < std::min(channels, 2); ++c) {
+        float* x = planes[c];
+        float lp = v.windTiltLp[c];
+        const float a = windTiltCoef_;
+        const float step = (tilt - v.windTiltWas) / static_cast<float>(numFrames);
+        float t = v.windTiltWas + step * static_cast<float>(done);
+        for (int i = 0; i < n; ++i) {
+          lp += a * (x[i] - lp);
+          t += step;
+          x[i] += t * (x[i] - lp);
+        }
+        v.windTiltLp[c] = std::fabs(lp) < 1.0e-20f ? 0.0f : lp;
+      }
     for (int c = 0; c < channels; ++c) {
       // Every section but the last filters the plane in place; the last adds
       // to the output. Metered, the last one stays in place too, and the
       // plane is measured and added below.
       float* x = planes[c];
       float* y = out[c] + done;
+      // Only the wind's tilt: the plane as it is.
+      if (sections == 0 && !meter) {
+        for (int i = 0; i < n; ++i) y[i] += x[i];
+        continue;
+      }
       for (int s = 0; s < sections; ++s) {
         const ShelfSection& q = f.section[s];
         float* z = state + c * kShelfStates + s * 2;
@@ -1456,6 +2058,7 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
     done += n;
   }
   if (meter) v.meterPeak = peak;
+  v.windTiltWas = tilt;
 }
 
 void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int numChannels,
@@ -1468,11 +2071,12 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
       disarmStream(index);
       return;
     }
-    if (v.buffer->wide())
-      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
-    else
+    // Its windows hold the sample's own width, as a plain sample does.
+    if (v.buffer->coded->bitDepth <= 16)
       renderVoiceFrom<int16_t, true>(v, index, out, numChannels, numFrames, scratch);
-    publishReadPosition(index, v);
+    else
+      renderVoiceFrom<Pcm24, true>(v, index, out, numChannels, numFrames, scratch);
+    if (v.buffer->streams()) publishReadPosition(index, v);
     fallReleaseLevel(v, index, numFrames);
     return;
   }
@@ -1486,7 +2090,8 @@ void VoiceEngine::renderVoiceRaw(Voice& v, size_t index, float* const* out, int 
     renderVoiceFrom<int16_t, false>(v, index, out, numChannels, numFrames, scratch);
   else
     renderVoiceFrom<float, false>(v, index, out, numChannels, numFrames, scratch);
-  publishReadPosition(index, v);
+  // Only a streaming sample has a ring to tell where it reads.
+  if (v.buffer != nullptr && v.buffer->streams()) publishReadPosition(index, v);
   fallReleaseLevel(v, index, numFrames);
 }
 
@@ -1536,6 +2141,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // straight runs.
     if (swayRatios_ != nullptr && v.swayIndex >= 0 && v.swayIndex < swayCount_)
       wind.pitchRatio *= swayRatios_[v.swayIndex];
+    // Pipe drift, the same way: the pipe's own wander, a step a block.
+    if (v.driftWalk.on() && numFrames > 0) {
+      v.driftWalk.step(static_cast<double>(numFrames) / sampleRate_);
+      wind.pitchRatio *= std::exp2(v.driftCents * v.driftWalk.percent() / 120000.0);
+    }
     // The organ's pitch control, from where it stood when the pipe started:
     // a detune slider, or a key's pitch settling once it is down (#828).
     // Nothing at all while the control has not moved, so the pipe renders
@@ -1547,6 +2157,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     }
     v.heldWindAmp = wind.ampMul;
     v.heldWindPitch = wind.pitchRatio;
+  }
+  // A tail keeps the shades' level of its last speaking block: the bus
+  // filter applies the level now, so the tail is scaled by then over now.
+  if (enclosureLevels_ != nullptr && v.busIndex >= 0 && v.busIndex < enclosureCount_) {
+    const float now = enclosureLevels_[v.busIndex];
+    if (v.phase != VoicePhase::Release) v.heldEnclosureLevel = now;
+    else if (v.heldEnclosureLevel > 0.0f && now > 1.0e-4f) wind.ampMul *= v.heldEnclosureLevel / now;
   }
   // The player's live levels, once per voice per block like the wind; held
   // tails follow them too. Nothing at all while every fader is at full.
@@ -1562,7 +2179,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     if (std::fabs(v.voicingTarget - v.voicingGain) < 1.0e-4f) v.voicingGain = v.voicingTarget;
   }
   if (v.voicingGain != 1.0f) wind.ampMul *= v.voicingGain;
-  const double windRatio = v.ratio * wind.pitchRatio;
+  // On the grid the runs make their positions on at once (SimdRun.h), and
+  // the voice's position with it: a tremulant's steps leave it off.
+  // A step within a twentieth of a cent of the recorded pitch is the
+  // recorded pitch: the voice plays its frames as they are stored.
+  double wanted = v.ratio * wind.pitchRatio;
+  if (std::fabs(wanted - 1.0) < kUnitySnap) wanted = 1.0;
+  const double windRatio = simd::onGrid(wanted);
+  v.cursor = simd::onGrid(v.cursor);
   // The tremulant, as a ramp across the block. Its own value is a signed
   // swing in -1..1; this pipe's depths turn that into a gain and a pitch.
   const TremMod trem = tremModFor(v.tremIndex);
@@ -1590,7 +2214,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   }
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
-  float ampDepth = v.tremAmpDepth;
+  // Read only under a tremulant in motion: it lies in the voice's cold lines,
+  // and at rest its product with the swing is zero either way.
+  float ampDepth = tremMoving ? v.tremAmpDepth : 0.0f;
   float ampStep = trem.ampStep;
   // The drift of this pipe's share of the tremulant (#806). The depth moves
   // from one block to the next and is ramped across the block with the
@@ -1684,8 +2310,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // A release tail heard below the cutoff for a twentieth of a second ends.
   // Its level is read from sixteen frames across what this block will play,
   // at the level they will be played at.
+  // A tail heard at least four times the cutoff is read again 20 ms later,
+  // sixteen times the cutoff 40 ms later: a fall that steep takes longer.
+  if (v.loudFrames > 0) v.loudFrames -= numFrames;
   if (releaseCutoff_ > 0.0f && v.phase == VoicePhase::Release && v.releaseIsSample &&
-      v.xfadeBuf == nullptr && v.relXfadeLeft <= 0 && v.delayFrames <= 0) {
+      v.xfadeBuf == nullptr && v.relXfadeLeft <= 0 && v.delayFrames <= 0 && v.loudFrames <= 0) {
     const double span = windRatio * static_cast<double>(numFrames);
     const VoiceStream* st =
         streaming && voiceIndex < streams_.size() ? streams_[voiceIndex].get() : nullptr;
@@ -1726,6 +2355,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
       } else {
         v.quietFrames = 0;
+        const double rest = level >= 16.0f * releaseCutoff_ ? 0.04 : level >= 4.0f * releaseCutoff_ ? 0.02 : 0.0;
+        v.loudFrames = static_cast<int>(rest * sampleRate_);
       }
     }
   }
@@ -1757,6 +2388,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         DecodedWindow& w = wins[v.window];
         if (!w.holds(coded, first, last) && !holdFrames(w, *coded, first, last, *scratch))
           return false;
+        // At the loop's last block, its first one decoded ahead for the wrap.
+        constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+        if (scratch->cache != nullptr && v.phase != VoicePhase::Release && v.loops() &&
+            wins[v.window].block == (v.loopEnd - 1) / kBlockFrames)
+          scratch->cache->want(*coded, v.loopStart / kBlockFrames);
       }
       const DecodedWindow& w = wins[v.window];
       frames = reinterpret_cast<const T*>(w.data);
@@ -1777,6 +2413,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                           double& limit) -> bool {
     if ((ob.coded != nullptr) != Coded) return false;
     if constexpr (Coded) {
+      if (valueFormFor(ob.coded->bitDepth) != valueFormFor(coded->bitDepth)) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
       int64_t last = o + kHoldAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)
@@ -1791,6 +2428,70 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       base = 0;
     }
     return true;
+  };
+
+  // A streamed voice's ring, for the frames the per-frame path reads from
+  // it: copied out a run at a time, in file order and with the wrap undone,
+  // so each tap is one load. Read a sample at a time, every tap of every
+  // frame and channel took a call, its checks and a division to find its
+  // place: a fifth of the render thread's time on a set that streams. The
+  // run holds file frames [ringLo, ringHi), all of them published; a run
+  // cut short by what is published or by the file's end says so, and the
+  // frames past it are silence, looked at again on the next frame.
+  constexpr int kRingRun = 64;
+  constexpr int kRingRunChannels = 8;
+  float ringRun[kRingRun * kRingRunChannels];
+  int64_t ringLo = 0;
+  int64_t ringHi = 0;
+  bool ringShort = false;
+  int ringAt = -1;
+  // Offline the frames go one at a time through streamedSample(), which waits
+  // for the disk; a run would play what the streamer has not reached yet as
+  // a shortfall (#1466).
+  const VoiceStream* const ringSt =
+      streaming && ringRunReads_ && !waitForStreams_.load(std::memory_order_relaxed) &&
+              voiceIndex < streams_.size() && bufChannels <= kRingRunChannels &&
+              streams_[voiceIndex]->channels == bufChannels
+          ? streams_[voiceIndex].get()
+          : nullptr;
+  const auto gatherRing = [&](int64_t f, int at) {
+    ringLo = ringHi = f;
+    ringShort = true;
+    ringAt = at;
+    const VoiceStream& st = *ringSt;
+    if (!st.armed.load(std::memory_order_acquire)) return;
+    const int64_t first = f - st.base;
+    if (first < 0) return;
+    // Acquire: every frame below what is published was written before it.
+    const int64_t end = std::min({first + kRingRun, st.filled(), total - st.base});
+    if (end <= first) return;
+    const int64_t lap = st.frames();
+    const auto chans = static_cast<size_t>(bufChannels);
+    float* dest = ringRun;
+    for (int64_t o = first; o < end;) {
+      const int64_t at0 = o % lap;
+      const int64_t n = std::min(end - o, lap - at0);
+      std::memcpy(dest, st.ring.data() + static_cast<size_t>(at0) * chans,
+                  static_cast<size_t>(n) * chans * sizeof(float));
+      dest += static_cast<size_t>(n) * chans;
+      o += n;
+    }
+    ringHi = st.base + end;
+    ringShort = end < first + kRingRun;
+    // Read in time: a shortfall counted before is over.
+    if (st.starved.load(std::memory_order_relaxed)) st.starved.store(false, std::memory_order_relaxed);
+  };
+  // A frame past what the run holds, as streamedSample() answers it: silence,
+  // and a shortfall counted once when the frame is in the file and the
+  // streamer has not reached it.
+  const auto ringShortfall = [&](int64_t f) -> float {
+    const VoiceStream& st = *ringSt;
+    if (!st.armed.load(std::memory_order_acquire) || f - st.base < 0 || f >= total) return 0.0f;
+    if (!st.starved.load(std::memory_order_relaxed) && !st.starved.exchange(true, std::memory_order_relaxed)) {
+      underruns_.fetch_add(1, std::memory_order_relaxed);
+      lastUnderrunMs_.store(steadyMs(), std::memory_order_relaxed);
+    }
+    return 0.0f;
   };
 
   for (int i = 0; i < numFrames; ++i) {
@@ -1862,10 +2563,12 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           double attackSteps[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
+          float ins[kXfadeChunk];
+          float gones[kXfadeChunk];
+          releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
-            const float t = 1.0f - static_cast<float>(left - k) / length;
-            tailLevels[k] = (level * t) * storeScale;
-            attackLevels[k] = level * oldScale * (1.0f - t);
+            tailLevels[k] = (level * ins[k]) * storeScale;
+            attackLevels[k] = level * oldScale * gones[k];
             tailSteps[k] = windRatio;
             attackSteps[k] = oldRatio;
           }
@@ -1874,10 +2577,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       attackSteps, attackLevels, out, numChannels, i, n, oldBase);
-          v.releaseGain = 1.0f - static_cast<float>(left - (n - 1)) / length;
+          // The last frame's gain, worked out with the run's.
+          v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -1937,22 +2641,25 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const int left = v.relXfadeLeft;
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
+          float ins[kXfadeChunk];
+          float gones[kXfadeChunk];
+          releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
-            const float t = 1.0f - static_cast<float>(left - k) / length;
-            tailLevels[k] = (levels[k] * t) * storeScale;
-            attackLevels[k] = levels[k] * oldScale * (1.0f - t);
+            tailLevels[k] = (levels[k] * ins[k]) * storeScale;
+            attackLevels[k] = levels[k] * oldScale * gones[k];
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
                                              tailLevels, out, numChannels, i, n, fbase);
           v.xfadeOldCursor =
               simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
                                       oldRatios, attackLevels, out, numChannels, i, n, oldBase);
-          v.releaseGain = 1.0f - static_cast<float>(left - (n - 1)) / length;
+          // The last frame's gain, worked out with the run's.
+          v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -1990,7 +2697,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             const float env = envReal * storeScale;
             v.cursor = simd::renderRun(isa_, frames, bufChannels, v.cursor, windRatio, env, out,
                                        numChannels, i, n, fbase);
-            simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+            simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
           }
@@ -2033,11 +2740,17 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
             }
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+            // The pitch at rest and only the level moving, as under the wind:
+            // one step for the run.
+            if (tremRatio == 1.0 && tremRatioStep == 1.0)
+              v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
                                                out, numChannels, i, n, fbase);
+            else
+              v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
+                                                 out, numChannels, i, n, fbase);
             tremPhase = phase;
             tremRatio = swing;
-            simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+            simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
           }
@@ -2075,6 +2788,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
       if (held && v.cursor < limit) {
         double steps[kTremChunk];
+        double left[kTremChunk];
+        float levels[kTremChunk];
         float ownEnvs[kTremChunk];
         float earlierEnvs[kTremChunk];
         const int want = std::min(numFrames - i, kTremChunk);
@@ -2085,30 +2800,57 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         float phase = tremPhase;
         double swing = tremRatio;
         int n = 0;
-        // Every frame of the run reads short of the limit.
-        for (; n < want && p < limit; ++n) {
+        // No tremulant moving and the positions exact (SimdRun.h): frame m
+        // is at cursor + m * step, so the run's length is counted and the
+        // fade's ramp made with no chain from one frame to the next, and both
+        // runs take one step for the run. The same numbers as the loop below.
+        const bool steady = !tremMoving && simd::gridExact(v.cursor, windRatio, want);
+        if (steady) {
+          n = std::min(want, static_cast<int>((limit - v.cursor) / windRatio) + 1);
+          while (n > 0 && v.cursor + static_cast<double>(n - 1) * windRatio >= limit) --n;
+          while (n < want && v.cursor + static_cast<double>(n) * windRatio < limit) ++n;
+          for (int m = 0; m < n; ++m) left[m] = end - (v.cursor + static_cast<double>(m) * windRatio);
+          for (int m = 0; m < n; ++m) levels[m] = base;
+          p = v.cursor + static_cast<double>(n) * windRatio;
+        }
+        // Every frame of the run reads short of the limit. The positions and
+        // the tremulant's levels go a frame after another; the fade's ramp,
+        // a division a frame, is worked out after them in a loop of its own,
+        // which the compiler puts in vector registers.
+        for (; !steady && n < want && p < limit; ++n) {
           float e = base;
           if (tremMoving) {
             e *= 1.0f + ampDepth * phase;
             if (e < 0.0f) e = 0.0f;
             phase += ampStep;
           }
-          const float own = loopFadeOwn(static_cast<float>((end - p) / fade));
-          ownEnvs[n] = (e * own) * storeScale;
-          earlierEnvs[n] = (e * (1.0f - own)) * storeScale;
+          levels[n] = e;
+          left[n] = end - p;
           steps[n] = tremMoving ? windRatio * swing : windRatio;
           p += steps[n];
           if (tremMoving) swing *= tremRatioStep;
         }
+        for (int m = 0; m < n; ++m) {
+          const float own = loopFadeOwn(static_cast<float>(left[m] / fade));
+          ownEnvs[m] = (levels[m] * own) * storeScale;
+          earlierEnvs[m] = (levels[m] * (1.0f - own)) * storeScale;
+        }
         if (n >= kMinSimdRun) {
           const double before = v.cursor - static_cast<double>(loopLen);
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+          if (steady) {
+            v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
                                              out, numChannels, i, n, fbase);
-          simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+            simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
                                   numChannels, i, n, earlierBase);
+          } else {
+            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
+                                               out, numChannels, i, n, fbase);
+            simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
+                                    numChannels, i, n, earlierBase);
+          }
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
         }
@@ -2157,7 +2899,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               const float env = v.gain * wind.ampMul * v.releaseGain;
               v.cursor = base + simd::renderRun(isa_, ring, st.channels, v.cursor - base,
                                                 windRatio, env, out, numChannels, i, n);
-              simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+              simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
             }
@@ -2187,7 +2929,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                                                         ratios, envs, out, numChannels, i, n);
               tremPhase = phase;
               tremRatio = swing;
-              simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+              simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
             }
@@ -2283,7 +3025,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.relXfadeLeft = 0;
           tremPhase = phase;
           tremRatio = swing;
-          simdFrames_.fetch_add(static_cast<uint64_t>(n), std::memory_order_relaxed);
+          simdFramesHere += static_cast<uint64_t>(n);
           if (ends) {
             v.releaseGain -= static_cast<float>(fadeStep);
             v.phase = VoicePhase::Idle;
@@ -2352,8 +3094,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const float t =
               1.0f - static_cast<float>(v.relXfadeLeft) /
                          static_cast<float>(v.relXfadeLength);
-          v.releaseGain = t;
-          xfadeOld = 1.0f - t;
+          float in, gone;
+          releaseXfadeGains(v.relXfadeCurve, t, in, gone);
+          v.releaseGain = in;
+          xfadeOld = gone;
         } else {
           v.releaseGain = 1.0f;
           v.xfadeBuf = nullptr;
@@ -2457,10 +3201,16 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         // frames before the seam it answers with silence, and every streamed
         // sample gets a three-frame hole punched in it exactly once. Small
         // enough to pass a render comparison, loud enough to be a click.
-        const auto tap = [&](int64_t f, int srcCh) {
-          return f < resident
-                     ? raw(f, srcCh) * storeScale
-                     : streamedSample(voiceIndex, buf, f, srcCh);
+        const auto tap = [&](int64_t f, int srcCh) -> float {
+          if (f < resident) return raw(f, srcCh) * storeScale;
+          if (ringSt == nullptr) return streamedSample(voiceIndex, buf, f, srcCh);
+          if (f < ringLo || f >= ringHi) {
+            // Past a run cut short: looked at again once a frame.
+            if (!(ringShort && ringAt == i && f >= ringHi)) gatherRing(f, i);
+            if (f < ringLo || f >= ringHi) return ringShortfall(f);
+          }
+          return ringRun[static_cast<size_t>(f - ringLo) * static_cast<size_t>(bufChannels) +
+                         static_cast<size_t>(srcCh)];
         };
         for (int ch = 0; ch < numChannels; ++ch) {
           const int srcCh = ch < bufChannels ? ch : bufChannels - 1;
@@ -2559,9 +3309,22 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
 void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
-  for (size_t slot = 0; slot < scanEnd_; ++slot) {
+  for (size_t i = 0; i < heldSlots_.size();) {
+    // What this pass reads of a voice lies in its first line and in its cold
+    // lines (the air it draws): fetched ahead, voice after voice.
+    if (i + 8 < heldSlots_.size()) {
+      const char* q = reinterpret_cast<const char*>(&voices_[static_cast<size_t>(heldSlots_[i + 8])]);
+      fetchLine(q);
+      fetchLine(q + offsetof(Voice, windFlow));
+      fetchLine(q + offsetof(Voice, flowWalk));
+    }
+    const size_t slot = static_cast<size_t>(heldSlots_[i]);
     Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) continue;
+    if (!v.active() || v.phase == VoicePhase::Release) {
+      dropHeldAt(i);
+      continue;
+    }
+    ++i;
     if (v.windIndex < 0 || v.windIndex >= count) continue;
     if (v.flowWalk.on())
       out[v.windIndex] += v.windFlow * static_cast<float>(v.flowWalk.step(dtSeconds));
@@ -2594,12 +3357,11 @@ inline bool spinFor(int microseconds, Done done) {
   }
 }
 
-// A worker that has just finished a share looks for the next one this long
-// before it sleeps: a block with enclosures is several renders a few
-// microseconds apart, and going to sleep between them cost more than the
-// renders. The audio thread looks this long for its workers to finish.
-constexpr int kWorkerSpinMicros = 40;
-constexpr int kBarrierSpinMicros = 150;
+// A worker that has just finished a share looks for the next one for
+// ParallelTuning::workerSpinUs before it sleeps: a block with enclosures is
+// several renders a few microseconds apart, and going to sleep between them
+// cost more than the renders. The audio thread looks for barrierSpinUs for
+// its workers to finish.
 // Looking instead of sleeping pays only while there is a core for every
 // thread. When the workers were not done within the look -- fewer cores than
 // threads, or a machine busy with something else -- nobody looks for this many
@@ -2608,10 +3370,59 @@ constexpr int kSpinHoldoffRenders = 256;
 constexpr int kSpinMissesBeforeHoldoff = 4;
 } // namespace
 
+namespace {
+inline void prefetchLine(const void* p) {
+#if defined(_M_X64) || defined(__x86_64__)
+  _mm_prefetch(static_cast<const char*>(p), _MM_HINT_T0);
+#elif defined(__GNUC__) || defined(__clang__)
+  __builtin_prefetch(p, 0, 3);
+#else
+  (void)p;
+#endif
+}
+}  // namespace
+
+// The voice's state and the sample bytes at its read position, ahead of its
+// turn: with thousands of voices each one's first lines miss every cache.
+
+void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
+  prefetchLine(&v);
+  prefetchLine(reinterpret_cast<const char*>(&v) + 64);
+  const SampleBuffer* b = v.buffer;
+  if (b == nullptr || b->coded != nullptr) return;
+  const auto frame = static_cast<int64_t>(v.cursor);
+  if (frame < 0 || frame >= b->numFrames) return;
+  const auto at = static_cast<size_t>(frame) * static_cast<size_t>(b->numChannels);
+  const char* p = nullptr;
+  if (!b->pcm16.empty()) p = reinterpret_cast<const char*>(b->pcm16.data() + at);
+  else if (!b->pcm24.empty()) p = reinterpret_cast<const char*>(b->pcm24.data() + at);
+  else if (!b->pcm20.empty()) p = reinterpret_cast<const char*>(b->pcm20.data()) + ((at * 5) >> 1);
+  else if (!b->frames.empty()) p = reinterpret_cast<const char*>(b->frames.data() + at);
+  if (p == nullptr) return;
+  for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
+}
+
 void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
                              int numChannels, int numFrames, int thread) {
-  for (size_t i = 0; i < count; ++i)
+  struct Flush {
+    std::atomic<uint64_t>& total;
+    ~Flush() {
+      if (simdFramesHere != 0) total.fetch_add(simdFramesHere, std::memory_order_relaxed);
+      simdFramesHere = 0;
+    }
+  } flush{simdFrames_};
+  const auto ahead = static_cast<size_t>(tuning_.prefetch);
+  if (ahead == 0) {
+    for (size_t i = 0; i < count; ++i)
+      renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+    return;
+  }
+  const int lines = tuning_.prefetchLines;
+  for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchVoice(voices_[list[i]], lines);
+  for (size_t i = 0; i < count; ++i) {
+    if (i + ahead < count) prefetchVoice(voices_[list[i + ahead]], lines);
     renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+  }
 }
 
 void VoiceEngine::stopWorkers() {
@@ -2620,10 +3431,17 @@ void VoiceEngine::stopWorkers() {
     std::lock_guard<std::mutex> lock(jobMutex_);
     shuttingDown_.store(true, std::memory_order_release);
   }
-  for (auto& w : workers_) w->wake.notify_all();
+  for (auto& w : workers_) {
+    w->wake.notify_all();
+    w->bell.fetch_add(1, std::memory_order_release);
+    atomicNotifyAll(w->bell);
+  }
   for (auto& w : workers_)
     if (w->thread.joinable()) w->thread.join();
-  workers_.clear();
+  {
+    std::lock_guard<std::mutex> lock(workerListMutex_);
+    workers_.clear();
+  }
   shuttingDown_.store(false, std::memory_order_release);
 }
 
@@ -2632,16 +3450,45 @@ void VoiceEngine::setBusCount(int buses) {
   if (buses == busCount_ && static_cast<int>(busLists_.size()) == buses) return;
   busCount_ = buses;
   busLists_.assign(static_cast<size_t>(buses), {});
-  for (auto& list : busLists_) list.reserve(voices_.size());
+  for (auto& list : busLists_) {
+    list.reserve(voices_.size());
+    touchReserved(list);
+  }
   if (!workers_.empty()) setRenderThreads(lastThreads_, minVoicesPerThread_);
 }
+
+void VoiceEngine::setParallelTuning(const ParallelTuning& tuning) {
+  const bool running = !workers_.empty();
+  stopWorkers();
+  tuning_ = tuning;
+  tuning_.chunk = std::max(1, tuning_.chunk);
+  tuning_.workerSpinUs = std::max(0, tuning_.workerSpinUs);
+  tuning_.barrierSpinUs = std::max(0, tuning_.barrierSpinUs);
+  if (running) setRenderThreads(lastThreads_, minVoicesPerThread_);
+}
+
+namespace {
+thread_local int renderThreadHere = 0;
+}  // namespace
+
+int VoiceEngine::currentRenderThread() { return renderThreadHere; }
 
 void VoiceEngine::setWorkerHook(std::function<void()> hook) {
   {
     std::lock_guard<std::mutex> lock(workerHookMutex_);
     workerHook_ = std::move(hook);
   }
-  workerHookGeneration_.fetch_add(1, std::memory_order_acq_rel);
+  {
+    // Under the lock, so no worker misses it between its test and its sleep.
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    workerHookGeneration_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  std::lock_guard<std::mutex> lock(workerListMutex_);
+  for (auto& w : workers_) {
+    w->bell.fetch_add(1, std::memory_order_release);
+    atomicNotifyAll(w->bell);
+    w->wake.notify_all();
+  }
 }
 
 void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
@@ -2658,14 +3505,30 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   // it at once, at the old block size, into scratch sized for the new one --
   // past its end whenever the buffer got smaller (#267, found with
   // AddressSanitizer).
-  jobsOutstanding_.store(0, std::memory_order_release);
+  job_.store(0, std::memory_order_release);
   const int scratchFrames = maxFrames_;
   const size_t planesPerWorker =
       static_cast<size_t>(numChannels_) * static_cast<size_t>(std::max(1, busCount_));
   workers_.reserve(static_cast<size_t>(extra));
+  // Every chunk a job can have, so the audio thread never allocates.
+  chunks_.reserve(voices_.size() + static_cast<size_t>(std::max(1, busCount_)));
+  touchReserved(chunks_);
+  if (tuning_.dynamic) {
+    chunkSlots_ = voices_.size() / static_cast<size_t>(tuning_.chunk) + static_cast<size_t>(std::max(1, busCount_)) + 1;
+    const size_t planes = chunkSlots_ * static_cast<size_t>(numChannels_);
+    chunkScratch_.assign(planes * static_cast<size_t>(maxFrames_), 0.0f);
+    chunkPlanes_.resize(planes);
+    for (size_t c = 0; c < planes; ++c) chunkPlanes_[c] = chunkScratch_.data() + c * static_cast<size_t>(maxFrames_);
+  } else {
+    chunkSlots_ = 0;
+    chunkScratch_.clear();
+    chunkScratch_.shrink_to_fit();
+    chunkPlanes_.clear();
+  }
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
   makeShelfScratch(static_cast<size_t>(extra) + 1);
+  makeTiltScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
     auto worker = std::make_unique<Worker>();
     worker->scratch.assign(planesPerWorker * static_cast<size_t>(maxFrames_), 0.0f);
@@ -2674,6 +3537,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
       worker->planes[c] = worker->scratch.data() + c * static_cast<size_t>(maxFrames_);
     worker->busBegin.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
     worker->busEnd.assign(static_cast<size_t>(std::max(1, busCount_)), 0);
+    std::lock_guard<std::mutex> lock(workerListMutex_);
     workers_.push_back(std::move(worker));
   }
 
@@ -2682,35 +3546,132 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
     // Thread 0 is the audio thread; worker n renders as thread n + 1.
     const int thread = static_cast<int>(n) + 1;
     wk->thread = std::thread([this, wk, scratchFrames, thread]() {
+      renderThreadHere = thread;
       uint32_t seen = 0;
       uint32_t hookSeen = 0;
       const auto called = [&] {
         return wk->ticket.load(std::memory_order_acquire) != seen ||
                shuttingDown_.load(std::memory_order_acquire);
       };
+      uint32_t alertSeen = alertSeq_.load(std::memory_order_acquire);
+      const auto alerted = [&] { return alertSeq_.load(std::memory_order_acquire) != alertSeen; };
+      const auto hookDue = [&] { return workerHookGeneration_.load(std::memory_order_acquire) != hookSeen; };
+      const auto calledOrAlerted = [&] { return called() || alerted() || hookDue(); };
+      // setWorkerHook() was called since this worker last looked: run the
+      // hook here, on this thread. Between jobs, never inside one: asking the
+      // system for real-time priority takes a time of its own, and the audio
+      // thread waits for a job.
+      const auto runHook = [&] {
+        const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
+        if (hookNow == hookSeen) return;
+        hookSeen = hookNow;
+        std::function<void()> hook;
+        {
+          std::lock_guard<std::mutex> lock(workerHookMutex_);
+          hook = workerHook_;
+        }
+        if (hook) hook();
+      };
+      // Sleeps until called or alerted, or until `until` when it is set.
+      const auto sleepUntil = [&](std::chrono::steady_clock::time_point until, bool timed) {
+        if (tuning_.atomicWait) {
+          if (timed) {
+            std::this_thread::sleep_until(until);
+            return;
+          }
+          for (uint32_t b = wk->bell.load(std::memory_order_acquire); !calledOrAlerted();
+               b = wk->bell.load(std::memory_order_acquire))
+            atomicWait(wk->bell, b, std::memory_order_acquire);
+          return;
+        }
+        std::unique_lock<std::mutex> lock(jobMutex_);
+        if (timed)
+          wk->wake.wait_until(lock, until, calledOrAlerted);
+        else
+          wk->wake.wait(lock, calledOrAlerted);
+      };
       for (;;) {
-        if (!spinning_.load(std::memory_order_relaxed) ||
-            !spinFor(kWorkerSpinMicros, called)) {
-          std::unique_lock<std::mutex> lock(jobMutex_);
-          wk->wake.wait(lock, called);
+        bool ready = spinning_.load(std::memory_order_relaxed) && spinFor(tuning_.workerSpinUs, called);
+        while (!ready) {
+          runHook();
+          if (called()) break;
+          // Up on its own shortly before the next block is due.
+          const int64_t period = periodNs_.load(std::memory_order_relaxed);
+          if (tuning_.prewakeUs > 0 && period > 0) {
+            const int64_t at = handoutNs_.load(std::memory_order_relaxed) + period -
+                               static_cast<int64_t>(tuning_.prewakeUs) * 1000;
+            const auto until = std::chrono::steady_clock::time_point(
+                std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(at)));
+            if (until > std::chrono::steady_clock::now()) {
+              sleepUntil(until, true);
+              if (called() || spinFor(tuning_.prewakeUs * 2, called)) break;
+            }
+          }
+          sleepUntil({}, false);
+          if (called()) break;
+          if (alerted()) {
+            alertSeen = alertSeq_.load(std::memory_order_acquire);
+            if (spinFor(tuning_.alertSpinUs, called)) break;
+          }
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
         seen = wk->ticket.load(std::memory_order_acquire);
-        // setWorkerHook() was called since this worker last looked: run the
-        // hook here, on this thread.
-        const uint32_t hookNow = workerHookGeneration_.load(std::memory_order_acquire);
-        if (hookNow != hookSeen) {
-          hookSeen = hookNow;
-          std::function<void()> hook;
-          {
-            std::lock_guard<std::mutex> lock(workerHookMutex_);
-            hook = workerHook_;
+        // Woken after the others took every piece: the block goes on alone.
+        if (!enterJob(seen)) continue;
+        // Live statistics: the time this job takes, while they are on.
+        struct Busy {
+          Worker* w;
+          bool on;
+          std::chrono::steady_clock::time_point t0;
+          ~Busy() {
+            if (on)
+              w->busyNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                      std::chrono::steady_clock::now() - t0)
+                                      .count(),
+                                  std::memory_order_relaxed);
           }
-          if (hook) hook();
+        } busyTime{wk, timing_.load(std::memory_order_relaxed), {}};
+        if (busyTime.on) busyTime.t0 = std::chrono::steady_clock::now();
+        // Late-block tracing: the job's start, closed in finishJob() so the
+        // audio thread sees it in the same block.
+        if (tracing_.load(std::memory_order_relaxed)) {
+          tlTraceT0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                          std::chrono::steady_clock::now().time_since_epoch()).count();
+          tlTraceC0 = threadCpuNs();
+          const int64_t lag = tlTraceT0 - traceHandoutNs_.load(std::memory_order_relaxed);
+          int64_t was = traceStartLagNs_.load(std::memory_order_relaxed);
+          while (lag > was && !traceStartLagNs_.compare_exchange_weak(was, lag, std::memory_order_relaxed)) {}
         }
         // Never more than the scratch holds, whatever the job says.
         const int channels = std::min(jobChannels_, numChannels_);
         const int frames = std::min(jobFrames_, scratchFrames);
+
+        // Dynamic chunks of every bus: each into its bus's planes, cleared
+        // when the first chunk of that bus arrives.
+        // Tasks: one at a time until none are left.
+        if (jobTask_ != nullptr) {
+          for (;;) {
+            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+            if (k >= jobCount_) break;
+            jobTask_(jobTaskCtx_, static_cast<int>(k));
+          }
+          finishJob();
+          continue;
+        }
+
+        if (jobBuses_ > 0 && jobDynamic_) {
+          const int buses = std::min(jobBuses_, static_cast<int>(wk->busBegin.size()));
+          for (;;) {
+            const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+            if (k >= jobCount_) break;
+            const Chunk& ch = chunks_[k];
+            if (static_cast<int>(ch.bus) >= buses) continue;
+            renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, channels, frames), channels,
+                       frames, thread);
+          }
+          finishJob();
+          continue;
+        }
 
         // A share of every bus, each into its own planes.
         if (jobBuses_ > 0) {
@@ -2724,10 +3685,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
             renderList(busLists_[static_cast<size_t>(b)].data() + from, to - from, planes, channels,
                        frames, thread);
           }
-          if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-            std::lock_guard<std::mutex> done(jobMutex_);
-            doneCv_.notify_one();
-          }
+          finishJob();
           continue;
         }
 
@@ -2735,18 +3693,25 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
         // stand maxFrames_ apart; clearing channels * frames from the start
         // of the scratch left the second channel of any block shorter than
         // the largest holding the block before it, and summed it in again.
-        for (int c = 0; c < channels; ++c)
-          std::fill(wk->planes[static_cast<size_t>(c)],
-                    wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
-        renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
-                   frames, thread);
-
-        if (jobsOutstanding_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
-          // Under the lock, so the audio thread cannot miss it between its
-          // test and its sleep.
-          std::lock_guard<std::mutex> done(jobMutex_);
-          doneCv_.notify_one();
+        if (jobDynamic_) {
+          const size_t chunk = static_cast<size_t>(tuning_.chunk);
+          for (;;) {
+            const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
+            if (from >= jobCount_) break;
+            renderList(jobList_.data() + from, std::min(chunk, jobCount_ - from),
+                       chunkSlot(from / chunk, channels, frames), channels, frames, thread);
+          }
+          wk->rendered = false;  // its chunks are summed from their slots
+        } else {
+          for (int c = 0; c < channels; ++c)
+            std::fill(wk->planes[static_cast<size_t>(c)],
+                      wk->planes[static_cast<size_t>(c)] + frames, 0.0f);
+          renderList(jobList_.data() + wk->begin, wk->end - wk->begin, wk->planes.data(), channels,
+                     frames, thread);
+          wk->rendered = true;
         }
+
+        finishJob();
       }
     });
   }
@@ -2761,6 +3726,14 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
     framesRendered_ += numFrames;
   }
   if (out == nullptr || numFrames <= 0 || numChannels <= 0) return;
+  CountLateCrossfades lateCount{this};
+  beginTilt(TiltMode::Single, std::max(1, busCount_), numFrames, kTiltGroups);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* out;
+    int channels, frames;
+    ~TiltFlush() { e->flushTilt(out, nullptr, 0, channels, frames); }
+  } tiltFlush{this, out, numChannels, numFrames};
 
   // The voices this call renders, found in one pass over the pool. The split
   // below is of these: sharing out the pool by slot gave the first threads
@@ -2770,6 +3743,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   int active = 0;
   size_t firstFree = voices_.size();
   size_t lastActive = 0;
+  int crossfading = 0;
   jobList_.clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
@@ -2778,17 +3752,22 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
       continue;
     }
     ++active;
+    // Two samples sound while an attack crossfades into its release.
+    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
     lastActive = i + 1;
     if (v.buffer == nullptr) continue;
     if (busIndex >= 0 && v.busIndex != busIndex) continue;
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     jobList_.push_back(static_cast<uint32_t>(i));
   }
-  stats_.activeVoices = active;
-  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
+  // Counted as Hauptwerk counts its polyphony: every sample sounding, one
+  // stereo sample a voice, the release of a note-off as one more while it
+  // crossfades from the attack.
+  stats_.activeVoices = active + crossfading;
   scanEnd_ = lastActive;
   // Where the next voice looks for a slot, and how many are in use: voices
   // end inside the render below, and are counted out at the next one.
+  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 
@@ -2797,34 +3776,60 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   const size_t count = jobList_.size();
   size_t shares = 1;
   if (!workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_)
-    shares = std::min(workers_.size() + 1,
-                      count / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+    shares = std::min(workers_.size() + 1, threadsWorth(count));
   if (shares <= 1) {
+    const AloneTimer timer(this, count, numFrames);
     renderList(jobList_.data(), count, out, numChannels, numFrames, 0);
     return;
   }
 
   // Equal shares of the list, in order: the same voices and the same thread
-  // count give the same shares on every run.
-  const size_t helpers = shares - 1;
+  // count give the same shares on every run. Or chunks, each into its slot.
+  const bool dynamic = tuning_.dynamic && count <= chunkSlots_ * static_cast<size_t>(tuning_.chunk);
+  size_t helpers = shares - 1;
+  // A helper is woken only when there is a chunk or a share for it.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    helpers = std::min(helpers, (count + chunk - 1) / chunk - 1);
+  }
   {
     std::lock_guard<std::mutex> lock(jobMutex_);
     jobChannels_ = numChannels;
     jobFrames_ = numFrames;
     jobBuses_ = 0;
+    jobDynamic_ = dynamic;
+    jobCount_ = count;
+    cursor_.store(0, std::memory_order_relaxed);
     for (size_t w = 0; w < helpers; ++w) {
       workers_[w]->begin = count * (w + 1) / shares;
       workers_[w]->end = count * (w + 2) / shares;
     }
-    jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-    for (size_t w = 0; w < helpers; ++w)
-      workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+    if (helpers > 0) openJob(helpers, !dynamic);
   }
-  for (size_t w = 0; w < helpers; ++w) workers_[w]->wake.notify_one();
+  if (helpers > 0) {
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
+  }
 
-  // The audio thread takes the first share rather than blocking idle.
-  renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
-  waitForWorkers();
+  // The audio thread takes the first share rather than blocking idle; with
+  // dynamic chunks, chunks as the workers do.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    for (;;) {
+      const size_t from = cursor_.fetch_add(chunk, std::memory_order_relaxed);
+      if (from >= count) break;
+      renderList(jobList_.data() + from, std::min(chunk, count - from), chunkSlot(from / chunk, numChannels, numFrames),
+                 numChannels, numFrames, 0);
+    }
+  } else {
+    renderList(jobList_.data(), count / shares, out, numChannels, numFrames, 0);
+  }
+  if (helpers > 0) waitForWorkers();
+  // Every chunk in order, whichever thread rendered it.
+  if (dynamic) {
+    const size_t chunk = static_cast<size_t>(tuning_.chunk);
+    for (size_t k = 0; k * chunk < count; ++k) sumChunkSlot(k, out, numChannels, numFrames);
+  }
 
   // Sum the scratches of the workers that rendered, in a fixed order. This
   // does NOT reproduce the inline path bit for bit — float addition is not
@@ -2836,6 +3841,7 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   // renders reproducible and bugs repeatable; exact equality with inline
   // rendering is not achievable without giving up the parallelism.
   for (size_t w = 0; w < helpers; ++w) {
+    if (!workers_[w]->rendered) continue;
     for (int c = 0; c < numChannels; ++c) {
       const float* src = workers_[w]->planes[static_cast<size_t>(c)];
       float* dst = out[c];
@@ -2844,13 +3850,188 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   }
 }
 
+void VoiceEngine::openJob(size_t helpers, bool shares) {
+  jobNumber_ = (jobNumber_ + 1) & (UINT32_MAX >> kJobNumberShift);
+  if (jobNumber_ == 0) jobNumber_ = 1;  // 0 is a worker never called
+  const uint32_t holders = shares ? static_cast<uint32_t>(helpers) + 1 : 1;
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->rendered = false;
+  job_.store((jobNumber_ << kJobNumberShift) | (shares ? kJobShares : 0u) | holders, std::memory_order_release);
+  for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.store(jobNumber_, std::memory_order_release);
+}
+
+bool VoiceEngine::enterJob(uint32_t number) {
+  uint32_t job = job_.load(std::memory_order_acquire);
+  while ((job >> kJobNumberShift) == number) {
+    if ((job & kJobShares) != 0) return true;  // counted in since it opened
+    if ((job & kJobHolders) == 0) return false;
+    if (job_.compare_exchange_weak(job, job + 1, std::memory_order_acquire, std::memory_order_acquire)) return true;
+  }
+  return false;
+}
+
+void VoiceEngine::finishJob() {
+  if (tlTraceT0 >= 0) {
+    const int64_t wall = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                             std::chrono::steady_clock::now().time_since_epoch()).count() - tlTraceT0;
+    const int64_t cpu = threadCpuNs() - tlTraceC0;
+    tlTraceT0 = -1;
+    int64_t was = traceWallNs_.load(std::memory_order_relaxed);
+    while (wall > was && !traceWallNs_.compare_exchange_weak(was, wall, std::memory_order_relaxed)) {}
+    if (wall >= was) traceCpuNs_.store(cpu, std::memory_order_relaxed);
+    traceStolenNs_.fetch_add(std::max<int64_t>(0, wall - cpu), std::memory_order_relaxed);
+    traceJobs_.fetch_add(1, std::memory_order_relaxed);
+  }
+  // The last one out wakes the audio thread; while that still holds the job,
+  // nobody does.
+  if ((job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) != 1) return;
+  if (tuning_.atomicWait) {
+    atomicNotifyOne(job_);
+    return;
+  }
+  // Under the lock, so the audio thread cannot miss it between its test and
+  // its sleep.
+  std::lock_guard<std::mutex> done(jobMutex_);
+  doneCv_.notify_one();
+}
+
+void VoiceEngine::wakeWorkers(size_t helpers) {
+  if (tracing_.load(std::memory_order_relaxed))
+    traceHandoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                              std::chrono::steady_clock::now().time_since_epoch()).count(),
+                          std::memory_order_relaxed);
+  for (size_t w = 0; w < helpers; ++w) {
+    if (tuning_.atomicWait) {
+      workers_[w]->bell.fetch_add(1, std::memory_order_release);
+      atomicNotifyOne(workers_[w]->bell);
+    } else {
+      workers_[w]->wake.notify_one();
+    }
+  }
+}
+
+void VoiceEngine::runTasks(int count, void (*fn)(void*, int), void* ctx, int maxHelpers) {
+  if (count <= 0 || fn == nullptr) return;
+  const size_t helpers =
+      std::min({workers_.size(), static_cast<size_t>(count - 1), static_cast<size_t>(std::max(0, maxHelpers))});
+  if (helpers == 0) {
+    for (int k = 0; k < count; ++k) fn(ctx, k);
+    return;
+  }
+  ++sharedTaskRuns_;
+  {
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    jobTask_ = fn;
+    jobTaskCtx_ = ctx;
+    jobCount_ = static_cast<size_t>(count);
+    cursor_.store(0, std::memory_order_relaxed);
+    openJob(helpers, false);
+  }
+  wakeWorkers(helpers);
+  for (;;) {
+    const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+    if (k >= static_cast<size_t>(count)) break;
+    fn(ctx, static_cast<int>(k));
+  }
+  waitForWorkers();
+  jobTask_ = nullptr;
+}
+
+void VoiceEngine::noteHandout(int numFrames) {
+  if (tuning_.prewakeUs <= 0) return;
+  handoutNs_.store(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                       std::chrono::steady_clock::now().time_since_epoch())
+                       .count(),
+                   std::memory_order_relaxed);
+  periodNs_.store(static_cast<int64_t>(numFrames * 1.0e9 / sampleRate_), std::memory_order_relaxed);
+}
+
+void VoiceEngine::alertWorkers() {
+  if (!tuning_.earlyWake || workers_.empty()) return;
+  if (tuning_.atomicWait) {
+    alertSeq_.fetch_add(1, std::memory_order_acq_rel);
+    for (auto& w : workers_) {
+      w->bell.fetch_add(1, std::memory_order_release);
+      atomicNotifyOne(w->bell);
+    }
+    return;
+  }
+  {
+    std::lock_guard<std::mutex> lock(jobMutex_);
+    alertSeq_.fetch_add(1, std::memory_order_acq_rel);
+  }
+  for (auto& w : workers_) w->wake.notify_one();
+}
+
+thread_local int64_t VoiceEngine::tlTraceT0 = -1;
+thread_local int64_t VoiceEngine::tlTraceC0 = 0;
+
+int64_t VoiceEngine::threadCpuNs() {
+#if defined(_WIN32)
+  // Cycles of this thread, at the processor's nominal rate: precise to the
+  // cycle, where the thread times tick at the scheduler's quantum.
+  static const double nsPerCycle = [] {
+    ULONG64 c0 = 0, c1 = 0;
+    LARGE_INTEGER f, q0, q1;
+    QueryPerformanceFrequency(&f);
+    QueryThreadCycleTime(GetCurrentThread(), &c0);
+    QueryPerformanceCounter(&q0);
+    do QueryPerformanceCounter(&q1); while ((q1.QuadPart - q0.QuadPart) * 1000 < f.QuadPart * 20);
+    QueryThreadCycleTime(GetCurrentThread(), &c1);
+    const double ns = 1.0e9 * static_cast<double>(q1.QuadPart - q0.QuadPart) / static_cast<double>(f.QuadPart);
+    return c1 > c0 ? ns / static_cast<double>(c1 - c0) : 0.0;
+  }();
+  ULONG64 c = 0;
+  QueryThreadCycleTime(GetCurrentThread(), &c);
+  return static_cast<int64_t>(static_cast<double>(c) * nsPerCycle);
+#else
+  timespec ts{};
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return static_cast<int64_t>(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+VoiceEngine::BlockTrace VoiceEngine::takeBlockTrace() {
+  BlockTrace t;
+  t.waitNs = traceWaitNs_.exchange(0, std::memory_order_relaxed);
+  t.startLagNs = traceStartLagNs_.exchange(0, std::memory_order_relaxed);
+  t.workerWallNs = traceWallNs_.exchange(0, std::memory_order_relaxed);
+  t.workerCpuNs = traceCpuNs_.exchange(0, std::memory_order_relaxed);
+  t.stolenNs = traceStolenNs_.exchange(0, std::memory_order_relaxed);
+  t.jobs = traceJobs_.exchange(0, std::memory_order_relaxed);
+  return t;
+}
+
 void VoiceEngine::waitForWorkers() {
-  const auto finished = [&] { return jobsOutstanding_.load(std::memory_order_acquire) == 0; };
-  if (spinHoldoff_ > 0) {
-    if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
+  const bool tracing = tracing_.load(std::memory_order_relaxed);
+  const auto w0 = tracing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  struct WaitTrace {
+    VoiceEngine* e;
+    bool on;
+    std::chrono::steady_clock::time_point w0;
+    ~WaitTrace() {
+      if (on)
+        e->traceWaitNs_.fetch_add(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - w0).count(),
+            std::memory_order_relaxed);
+    }
+  } waitTrace{this, tracing, w0};
+  const bool alone = (job_.fetch_sub(1, std::memory_order_acq_rel) & kJobHolders) == 1;
+  const auto finished = [&] { return (job_.load(std::memory_order_acquire) & kJobHolders) == 0; };
+  const auto sleep = [&] {
+    if (alone) return;
+    if (tuning_.atomicWait) {
+      for (uint32_t job = job_.load(std::memory_order_acquire); (job & kJobHolders) != 0;
+           job = job_.load(std::memory_order_acquire))
+        atomicWait(job_, job, std::memory_order_acquire);
+      return;
+    }
     std::unique_lock<std::mutex> lock(jobMutex_);
     doneCv_.wait(lock, finished);
-  } else if (spinFor(kBarrierSpinMicros, finished)) {
+  };
+  if (spinHoldoff_ > 0) {
+    if (--spinHoldoff_ == 0) spinning_.store(true, std::memory_order_relaxed);
+    sleep();
+  } else if (alone || spinFor(tuning_.barrierSpinUs, finished)) {
     spinMisses_ = 0;
   } else {
     // One late worker is a worker the system took away for a moment; several
@@ -2860,44 +4041,79 @@ void VoiceEngine::waitForWorkers() {
       spinHoldoff_ = kSpinHoldoffRenders;
       spinning_.store(false, std::memory_order_relaxed);
     }
-    std::unique_lock<std::mutex> lock(jobMutex_);
-    doneCv_.wait(lock, finished);
+    sleep();
   }
 }
 
 void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int numChannels,
-                              int numFrames, int mixBus) {
+                              int numFrames, int mixBus, int mixBuses) {
   if (busOut == nullptr || numBuses <= 0 || numFrames <= 0 || numChannels <= 0) return;
   // More buses than the threads were given room for, or the lists not made
   // yet: bus by bus, as before.
+  listsMade_ = false;
   if (numBuses > static_cast<int>(busLists_.size()) ||
       (!workers_.empty() && numBuses > static_cast<int>(workers_.front()->busBegin.size()))) {
-    for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b, mixBus);
+    if (mixBuses > 0) {
+      const int perPair = numBuses / mixBuses;
+      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b % perPair, b / perPair);
+    } else {
+      for (int b = 0; b < numBuses; ++b) render(busOut[b], numChannels, numFrames, b, mixBus);
+    }
     return;
   }
+
+  CountLateCrossfades lateCount{this};
+  beginTilt(mixBuses > 0 ? TiltMode::Paired : TiltMode::Flat, mixBuses > 0 ? numBuses / mixBuses : numBuses,
+            numFrames, numBuses);
+  struct TiltFlush {
+    VoiceEngine* e;
+    float* const* const* busOut;
+    int buses, channels, frames;
+    ~TiltFlush() { e->flushTilt(nullptr, busOut, buses, channels, frames); }
+  } tiltFlush{this, busOut, numBuses, numChannels, numFrames};
 
   // One pass over the pool for every bus: the same voices, in the same
   // order, as render() finds for each bus.
   int active = 0;
   size_t firstFree = voices_.size();
   size_t lastActive = 0;
+  int crossfading = 0;
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
+  listsMade_ = true;
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
+    // Each voice's first lines were last written by the thread that rendered
+    // it: the ones ahead are fetched while this one is read.
+    if (i + kScanAhead < scanEnd_) {
+      const char* q = reinterpret_cast<const char*>(&voices_[i + kScanAhead]);
+      fetchLine(q);
+      fetchLine(q + 64);
+    }
     if (!v.active()) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
     }
     ++active;
+    // Two samples sound while an attack crossfades into its release.
+    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
     lastActive = i + 1;
     if (v.buffer == nullptr) continue;
+    if (mixBuses > 0) {
+      const int perPair = numBuses / mixBuses;
+      if (v.mixBus < 0 || v.mixBus >= mixBuses || v.busIndex < 0 || v.busIndex >= perPair) continue;
+      busLists_[static_cast<size_t>(v.mixBus * perPair + v.busIndex)].push_back(static_cast<uint32_t>(i));
+      continue;
+    }
     if (mixBus >= 0 && v.mixBus != mixBus) continue;
     if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
     busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
   }
-  stats_.activeVoices = active;
-  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
+  // Counted as Hauptwerk counts its polyphony: every sample sounding, one
+  // stereo sample a voice, the release of a note-off as one more while it
+  // crossfades from the attack.
+  stats_.activeVoices = active + crossfading;
   scanEnd_ = lastActive;
+  if (firstFree == voices_.size() && scanEnd_ < voices_.size()) firstFree = scanEnd_;
   freeHint_ = firstFree < voices_.size() ? firstFree : 0;
   liveCount_ = active;
 
@@ -2905,12 +4121,85 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   const bool threaded =
       !workers_.empty() && numFrames <= maxFrames_ && numChannels <= numChannels_;
   size_t helpers = 0;
+  // Dynamic chunks: every bus's list cut into chunks, taken by whichever
+  // thread is free, as many threads as the whole block's voices call for.
+  if (tuning_.dynamic && chunkSlots_ > 0) {
+    size_t total = 0;
+    chunks_.clear();
+    for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+    // About eight chunks a thread: enough for the threads to finish
+    // together, and a tenth of the chunk buffers the audio thread sums
+    // afterwards when thousands of voices sound.
+    const auto chunk = std::max(static_cast<size_t>(tuning_.chunk), total / (8 * (workers_.size() + 1)));
+    for (int b = 0; b < numBuses; ++b) {
+      const size_t count = busLists_[static_cast<size_t>(b)].size();
+      for (size_t from = 0; from < count; from += chunk)
+        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
+                           static_cast<uint32_t>(std::min(count, from + chunk))});
+    }
+    if (threaded)
+      helpers = std::min(workers_.size() + 1, threadsWorth(total));
+    helpers = helpers > 1 ? helpers - 1 : 0;
+    const bool viaSlots = helpers > 0;
+    // A helper is woken only when there is a chunk for it.
+    if (!chunks_.empty()) helpers = std::min(helpers, chunks_.size() - 1);
+    if (viaSlots) {
+      {
+        std::lock_guard<std::mutex> lock(jobMutex_);
+        jobChannels_ = numChannels;
+        jobFrames_ = numFrames;
+        jobBuses_ = numBuses;
+        jobDynamic_ = true;
+        jobCount_ = chunks_.size();
+        cursor_.store(0, std::memory_order_relaxed);
+        if (helpers > 0) openJob(helpers, false);
+      }
+      if (helpers > 0) {
+        noteHandout(numFrames);
+        wakeWorkers(helpers);
+      }
+      for (;;) {
+        const size_t k = cursor_.fetch_add(1, std::memory_order_relaxed);
+        if (k >= chunks_.size()) break;
+        const Chunk& ch = chunks_[k];
+        renderList(busLists_[ch.bus].data() + ch.from, ch.to - ch.from, chunkSlot(k, numChannels, numFrames),
+                   numChannels, numFrames, 0);
+      }
+      if (helpers > 0) waitForWorkers();
+      // Every chunk in order, whichever thread rendered it.
+      for (size_t k = 0; k < chunks_.size(); ++k) sumChunkSlot(k, busOut[chunks_[k].bus], numChannels, numFrames);
+    } else {
+      const AloneTimer timer(this, total, numFrames);
+      for (int b = 0; b < numBuses; ++b) {
+        const auto& list = busLists_[static_cast<size_t>(b)];
+        renderList(list.data(), list.size(), busOut[b], numChannels, numFrames, 0);
+      }
+    }
+    for (int b = 0; b < numBuses; ++b) {
+      const auto& list = busLists_[static_cast<size_t>(b)];
+      for (size_t i = 0; i < list.size(); ++i) {
+        if (i + kScanAhead < list.size()) fetchLine(reinterpret_cast<const char*>(&voices_[list[i + kScanAhead]]));
+        const uint32_t idx = list[i];
+        if (!voices_[idx].active()) {
+          if (liveCount_ > 0) --liveCount_;
+          if (idx < freeHint_) freeHint_ = idx;
+        }
+      }
+    }
+    return;
+  }
+  // Whether the threads share at all: the block's voices together, as the
+  // chunks above count them. Bus by bus, an organ with a few boxes kept every
+  // voice on the audio thread (#1704).
+  size_t total = 0;
+  for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
+  const bool share = threaded && threadsWorth(total) > 1;
   for (int b = 0; b < numBuses; ++b) {
     const size_t count = busLists_[static_cast<size_t>(b)].size();
     size_t shares = 1;
-    if (threaded)
+    if (share)
       shares = std::min(workers_.size() + 1,
-                        count / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
+                        std::max(size_t{1}, count / static_cast<size_t>(std::max(1, minVoicesPerThread_))));
     if (shares < 1) shares = 1;
     for (size_t w = 0; w < workers_.size(); ++w) {
       Worker& wk = *workers_[w];
@@ -2930,13 +4219,16 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
       jobChannels_ = numChannels;
       jobFrames_ = numFrames;
       jobBuses_ = numBuses;
-      jobsOutstanding_.store(static_cast<int>(helpers), std::memory_order_release);
-      for (size_t w = 0; w < helpers; ++w) workers_[w]->ticket.fetch_add(1, std::memory_order_release);
+      jobDynamic_ = false;
+      openJob(helpers, true);
     }
-    for (size_t w = 0; w < helpers; ++w) workers_[w]->wake.notify_one();
+    noteHandout(numFrames);
+    wakeWorkers(helpers);
   }
 
   // The audio thread's share of every bus: the first, as render() takes it.
+  // Timed when it renders them all alone.
+  const AloneTimer timer(this, helpers == 0 ? total : 0, numFrames);
   for (int b = 0; b < numBuses; ++b) {
     const auto& list = busLists_[static_cast<size_t>(b)];
     size_t shares = 1;
@@ -2968,6 +4260,45 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
         for (int i = 0; i < numFrames; ++i) dst[i] += src[i];
       }
     }
+}
+
+std::vector<int64_t> VoiceEngine::threadBusyNs() const {
+  std::vector<int64_t> out;
+  out.reserve(workers_.size());
+  for (const auto& w : workers_) out.push_back(w->busyNs.load(std::memory_order_relaxed));
+  return out;
+}
+
+VoiceEngine::PhaseCount VoiceEngine::countPhases() const {
+  PhaseCount c;
+  // Up to the last one sounding: every slot of the largest pool is 48 MB to
+  // read, a millisecond of the audio thread at every block.
+  for (size_t i = 0; i < scanEnd_; ++i) {
+    const Voice& v = voices_[i];
+    if (v.phase == VoicePhase::Attack) ++c.attack;
+    else if (v.phase == VoicePhase::Loop) ++c.loop;
+    else if (v.phase == VoicePhase::Release) ++c.release;
+  }
+  return c;
+}
+
+double VoiceEngine::steadyMs() {
+  return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+VoiceEngine::StreamDiagnostics VoiceEngine::streamDiagnostics() const {
+  StreamDiagnostics d;
+  d.underruns = underruns_.load(std::memory_order_relaxed);
+  d.lastUnderrunMs = lastUnderrunMs_.load(std::memory_order_relaxed);
+  d.sinceMs = preparedMs_.load(std::memory_order_relaxed);
+  d.reads = streamReads_.load(std::memory_order_relaxed);
+  d.samplesRead = streamSamples_.load(std::memory_order_relaxed);
+  d.streamingNow = streaming_.load(std::memory_order_relaxed);
+  d.streamingPeak = streamPeak_.load(std::memory_order_relaxed);
+  d.queueNow = queueNow_.load(std::memory_order_relaxed);
+  d.queuePeak = queuePeak_.load(std::memory_order_relaxed);
+  d.readMicros = readMicros_.summary();
+  return d;
 }
 
 } // namespace mp

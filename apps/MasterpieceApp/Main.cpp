@@ -18,8 +18,10 @@
 #include "../../src/mp_audio/MasterpieceProcessor.h"
 #include "../../src/mp_audio/DataFolder.h"
 #include "../../src/mp_audio/MidiPorts.h"
+#include "../../src/mp_audio/StartBuffer.h"
 #include "../../src/mp_audio/SystemMemory.h"
 #include "../../src/mp_ui/Ui.h"
+#include "../../src/mp_ui/PerformanceCheckWindow.h"
 #include "../../src/mp_ui/OrganSettings.h"
 #include "../../src/mp_ui/Settings.h"
 #include "../../src/mp_ui/UpdateCheck.h"
@@ -149,7 +151,7 @@ public:
           "  --console-page <n>       show this console page once the organ is up (from 1)\n"
           "  --storage <format>       int16, int20, int24 or float32 samples in memory\n"
           "  --load-mono <on|off>     load samples as mono\n"
-          "  --compress-samples <light|medium|high|max|on|off>  hold samples compressed, lossless\n"
+          "  --compress-samples <light|medium|max|on|off>  hold samples compressed, lossless\n"
           "  --stream-releases <on|off>  stream release tails from disk\n"
           "  --preload-head <frames>  minimum head of every sample (0 = whole file)\n"
           "  --load-rate <Hz>         convert samples to this rate as they load\n"
@@ -254,6 +256,8 @@ public:
     // the voice pool and DSP are sized once rather than twice.
     player_ = std::make_unique<juce::AudioProcessorPlayer>();
     devices_ = std::make_unique<UsableDeviceManager>();
+    // The automatic setup tries drivers and buffer sizes on these.
+    mp::ui::setAudioDevices(devices_.get());
     // The driver, rate and buffer a player chose are properties of the
     // machine, not of any organ, and re-choosing them every launch is the
     // kind of thing that makes a program feel unfinished. JUCE serialises
@@ -286,8 +290,11 @@ public:
     // sound and every top octave comes out wrong (#90). Nobody chooses that
     // for an organ, so a rate below 44.1 kHz moves to 48 kHz, or 44.1 kHz,
     // whatever was saved. And a setup Masterpiece picked itself -- a first
-    // start, or the defaults after a saved one failed -- gets a buffer of
-    // about 10 ms: small enough to play, large enough not to crackle.
+    // start, or the defaults after a saved one failed -- gets about 20 ms of
+    // buffer: the smallest size the device offers at 20 ms or more, 1024
+    // frames at 48 kHz. Not every player has a professional interface, and a
+    // first start that stutters is worse than one a little late; the player
+    // lowers it in the audio settings.
     if (auto* dev = devices_->getCurrentAudioDevice()) {
       auto setup = devices_->getAudioDeviceSetup();
       bool change = false;
@@ -303,10 +310,7 @@ public:
       }
       if (pickedHere) {
         const double rate = setup.sampleRate > 0.0 ? setup.sampleRate : dev->getCurrentSampleRate();
-        const int wanted = juce::roundToInt(rate * 0.010);
-        int best = 0;
-        for (int size : dev->getAvailableBufferSizes())
-          if (best == 0 || std::abs(size - wanted) < std::abs(best - wanted)) best = size;
+        const int best = mp::safeStartBuffer(dev->getAvailableBufferSizes(), rate);
         if (best > 0 && best != dev->getCurrentBufferSizeSamples()) {
           setup.bufferSize = best;
           change = true;
@@ -459,7 +463,10 @@ public:
       juce::Logger::writeToLog(powerOff ? "control API: shutting the computer down" : "control API: quitting");
       if (powerOff) {
 #if JUCE_WINDOWS
-        juce::ChildProcess().start("shutdown /s /t 10");
+        const auto shutdownExe =
+            juce::File::getSpecialLocation(juce::File::windowsSystemDirectory).getChildFile("shutdown.exe");
+        if (!juce::ChildProcess().start(juce::StringArray{shutdownExe.getFullPathName(), "/s", "/t", "10"}, 0))
+          juce::Logger::writeToLog("control API: " + shutdownExe.getFullPathName() + " could not be started");
 #elif JUCE_MAC
         juce::ChildProcess().start(juce::StringArray{
             "/bin/sh", "-c", "(sleep 5; osascript -e 'tell application \"System Events\" to shut down') &"});
@@ -484,6 +491,10 @@ public:
     proc_->forgetCrash();
     if (odf == juce::File() && proc_->reopenLastOrgan()) {
       odf = proc_->lastOrgan();
+     #if JUCE_IOS
+      // A lent package may come back under another path at this start.
+      odf = mp::ui::heldLocation(odf);
+     #endif
       // Reopened after an unclean end too. That is usually a power cut or a
       // killed process, and a console with no screen has nobody to open the
       // organ by hand. The program is started once per login, so an organ
@@ -759,9 +770,15 @@ public:
         proc_->overrideSetting("mono");
       } else if (args[i] == "--compress-samples" && i + 1 < args.size()) {
         const auto v = args[++i].unquoted().trim().toLowerCase();
-        mp::SplitRiceLevel level = mp::SplitRiceLevel::Medium;
-        const bool named = mp::splitRiceLevelFromName(v.toRawUTF8(), level);
-        const bool numbered = v.containsOnly("01234") && v.getIntValue() >= 1;
+        // The presets by name; the codec's own levels by theirs.
+        mp::SplitRiceLevel level = mp::presetLevel(mp::CompressPreset::Maximum);
+        const bool preset = v == "light" || v == "medium" || v == "max" || v == "maximum";
+        if (preset)
+          level = mp::presetLevel(v == "light"    ? mp::CompressPreset::Light
+                                  : v == "medium" ? mp::CompressPreset::Medium
+                                                  : mp::CompressPreset::Maximum);
+        const bool named = preset || mp::splitRiceLevelFromName(v.toRawUTF8(), level);
+        const bool numbered = v.containsOnly("0123456") && v.getIntValue() >= 1;
         if (numbered) level = mp::levelFromCompressSetting(v.getIntValue());
         proc_->setCodeSamples(named || numbered || v == "on" || v == "true" || v == "yes");
         proc_->setCodeLevel(level);
@@ -1060,6 +1077,7 @@ public:
       if (auto* dialog = dynamic_cast<juce::DialogWindow*>(desktop.getComponent(i))) delete dialog;
     win_.reset();
     player_.reset();
+    mp::ui::setAudioDevices(nullptr);
     devices_.reset();
     if (proc_) proc_->setReleaseLogging(false);
     if (loadStillRunning_)
@@ -1218,6 +1236,13 @@ private:
       // with no title bar, and back where it was.
       if (!mp::ui::kMobile)
         ed->onFullScreen = [this](bool on) {
+         #if JUCE_MAC
+          // The system's own full screen, in a space of its own, the same as
+          // the green button's (#1429).
+          fullScreenAsked_ = juce::Time::getMillisecondCounter();
+          if (isFullScreen() != on) setFullScreen(on);
+          return;
+         #endif
           if (on) {
             setTitleBarHeight(0);
             setResizable(false, false);
@@ -1269,6 +1294,9 @@ private:
           juce::Desktop::getInstance().getDisplays().getDisplayForPoint(getBounds().getCentre()) == nullptr)
         centreWithSize(getWidth(), getHeight());
       if (!isFullScreen()) mp::ui::keepOnScreen(*this);
+     #if JUCE_MAC || JUCE_LINUX
+      fullScreenSync_.startTimer(250);
+     #endif
     }
 
     void closeButtonPressed() override {
@@ -1394,6 +1422,7 @@ private:
       // what happens after a load both live out here.
       panel->onOpenOrgan = [this] { editor_->chooseAndLoadOrgan(); };
       panel->onLoadOrgan = [this](const juce::File& organ) { editor_->loadOrgan(organ); };
+      panel->onCheckPerformance = [this] { editor_->checkPerformanceAfterLoad(); };
       juce::DialogWindow::LaunchOptions opts;
       opts.content.setOwned(panel.release());
       opts.dialogTitle = keyboardsOnly ? TRANS("MIDI keyboards") : TRANS("Welcome to Masterpiece");
@@ -1408,6 +1437,44 @@ private:
     juce::AudioDeviceManager& devices_;
     mp::ui::MasterpieceEditor* editor_ = nullptr;
     juce::Component::SafePointer<juce::DialogWindow> organSettings_;
+   #if JUCE_MAC
+    // The console follows the system's full screen, entered or left with the
+    // green button, Ctrl-Cmd-F or the window menu (#1429): it thought itself
+    // full screen in a window, or in a window while the system's was on.
+    juce::uint32 fullScreenAsked_ = 0;
+    bool fullScreenSeen_ = false;
+    struct FullScreenSync final : juce::Timer {
+      explicit FullScreenSync(DocWindow& w) : window(w) {}
+      void timerCallback() override {
+        auto* ed = window.editor_;
+        if (ed == nullptr) return;
+        const bool now = window.isFullScreen();
+        const bool settling = juce::Time::getMillisecondCounter() - window.fullScreenAsked_ < 2000;
+        if (mp::ui::followsSystemFullScreen(now, window.fullScreenSeen_, ed->fullScreen(), settling))
+          ed->setFullScreen(now);
+        window.fullScreenSeen_ = now;
+      }
+      DocWindow& window;
+    } fullScreenSync_{*this};
+   #elif JUCE_LINUX
+    // The desktop ended full screen by itself: the console follows (#1674).
+    struct FullScreenSync final : juce::Timer {
+      explicit FullScreenSync(DocWindow& w) : window(w) {}
+      void timerCallback() override {
+        auto* ed = window.editor_;
+        if (ed == nullptr || window.isMinimised()) return;
+        bool covers = true;
+        if (ed->fullScreen()) {
+          const auto bounds = window.getScreenBounds();
+          if (const auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect(bounds))
+            covers = mp::ui::coversDisplay(bounds, d->logicalBounds.getSmallestIntegerContainer());
+        }
+        if (cover.ended(ed->fullScreen(), covers)) ed->setFullScreen(false);
+      }
+      DocWindow& window;
+      mp::ui::FullScreenCover cover;
+    } fullScreenSync_{*this};
+   #endif
   };
 
   std::unique_ptr<mp::MasterpieceProcessor> proc_;

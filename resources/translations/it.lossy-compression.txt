@@ -1,0 +1,3 @@
+"Lossy light" = "Con perdita leggera"
+"Lossy max" = "Con perdita massima"
+"Lossy light and Lossy max are experimental: they round away the low bits under the recording's own noise floor before compression, for less memory still. Lossy light keeps the added noise 6 dB under that floor, Lossy max at it." = "Con perdita leggera e Con perdita massima sono sperimentali: prima della compressione arrotondano i bit bassi che stanno sotto il rumore proprio della registrazione, per ancora meno memoria. Con perdita leggera tiene il rumore aggiunto 6 dB sotto quel livello, Con perdita massima a quel livello."

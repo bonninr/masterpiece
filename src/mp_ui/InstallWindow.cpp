@@ -22,6 +22,29 @@ juce::String sizeText(int64_t bytes) {
 
 juce::String utf8(const std::string& s) { return juce::String::fromUTF8(s.c_str()); }
 
+// The storage choices, in the order the list shows them.
+enum StorageItem { kAsShipped = 1, kLossless };
+
+juce::String timeText(double seconds) {
+  const int whole = static_cast<int>(seconds + 0.5);
+  if (whole < 60) return TRANS("%1 s").replace("%1", juce::String(whole));
+  return TRANS("%1 min %2 s").replace("%1", juce::String(whole / 60)).replace("%2", juce::String(whole % 60));
+}
+
+juce::String keptReason(const StorageReport::Kept& k) {
+  switch (k.why) {
+    case StoreResult::NotPcm: return TRANS("not 16- or 24-bit PCM");
+    case StoreResult::NotWav: return TRANS("not a WAV file");
+    case StoreResult::Damaged: return TRANS("damaged WAV chunks");
+    case StoreResult::EncodeFailed: return TRANS("could not be encoded");
+    case StoreResult::WriteFailed: return TRANS("could not be written");
+    case StoreResult::Differs: return TRANS("the decoded copy differs");
+    case StoreResult::LoopsDiffer: return TRANS("length, loops or markers changed");
+    default: break;
+  }
+  return {};
+}
+
 juce::String typeText(InstallComponent::Kind k) {
   switch (k) {
     case InstallComponent::Kind::Organ: return TRANS("Organ");
@@ -74,6 +97,21 @@ InstallPanel::InstallPanel(MasterpieceProcessor& p, Mode mode, juce::File packag
   addAndMakeVisible(folderButton_);
   folderButton_.setTooltip(TRANS("The folder installed organs are kept in, on any drive"));
   folderButton_.onClick = [this] { chooseFolder(); };
+
+  // How the samples installed are stored (#1470). Absent from Uninstall.
+  if (mode_ == Mode::Install) {
+    addAndMakeVisible(storageLabel_);
+    storageLabel_.setColour(juce::Label::textColourId, kDim);
+    storageLabel_.setText(TRANS("Sample storage"), juce::dontSendNotification);
+    addAndMakeVisible(storage_);
+    storage_.addItem(TRANS("Keep as shipped"), kAsShipped);
+    storage_.addItem(TRANS("Lossless WavPack"), kLossless);
+    storage_.setSelectedId(kAsShipped, juce::dontSendNotification);
+    storage_.setTitle(TRANS("Sample storage"));
+    storage_.setTooltip(TRANS("How the installed samples are stored. Lossless WavPack keeps every bit in less space. "
+                              "Each sample is decoded and checked before it replaces the original."));
+    storageLabel_.attachToComponent(&storage_, true);
+  }
 
   addAndMakeVisible(table_);
   table_.setModel(this);
@@ -460,14 +498,30 @@ void InstallPanel::start() {
   if (mode_ == Mode::Install) {
     setBusy(true, TRANS("Installing..."));
     auto archive = archive_;
+    auto phase = phase_;
+    const InstallStorage storage = storageChoice();
+    // What the install writes: each component's folder, or its file.
+    std::vector<juce::File> written;
+    for (const auto& c : chosen) written.push_back(root().getChildFile(utf8(c.id)));
     juce::Thread::launch([=] {
       std::string error;
       const bool ok = installComponents(*archive, chosen, organsRoot, error, [=](double f) {
         fraction->store(f);
         return alive->load() && !cancel->load();
       });
+      // The samples in place, re-encoded one by one: a cancel here leaves
+      // the organ installed, each sample as shipped or converted whole.
+      std::shared_ptr<const StorageReport> report;
+      if (ok && storage != InstallStorage::AsShipped && alive->load()) {
+        phase->store(1);
+        fraction->store(0.0);
+        report = std::make_shared<const StorageReport>(storeSamples(written, storage, [=](double f) {
+          fraction->store(f);
+          return alive->load() && !cancel->load();
+        }));
+      }
       juce::MessageManager::callAsync([=] {
-        if (safe != nullptr) safe->finishInstall(ok, utf8(error));
+        if (safe != nullptr) safe->finishInstall(ok, utf8(error), report);
       });
     });
     return;
@@ -495,7 +549,37 @@ void InstallPanel::start() {
       }));
 }
 
-void InstallPanel::finishInstall(bool ok, const juce::String& error) {
+InstallStorage InstallPanel::storageChoice() const {
+  return storage_.getSelectedId() == kLossless ? InstallStorage::WavPackLossless : InstallStorage::AsShipped;
+}
+
+juce::String InstallPanel::storageReportText(const StorageReport& r) const {
+  juce::String text;
+  text << TRANS("%1 sample(s) converted, %2 already in WavPack, %3 kept as shipped.")
+              .replace("%1", juce::String(r.converted))
+              .replace("%2", juce::String(r.alreadyWavPack))
+              .replace("%3", juce::String(static_cast<int>(r.kept.size())))
+       << "\n";
+  text << TRANS("Size of the samples: %1 before, %2 after.")
+              .replace("%1", sizeText(r.bytesBefore))
+              .replace("%2", sizeText(r.bytesAfter))
+       << "\n";
+  text << TRANS("Time taken: %1.").replace("%1", timeText(r.seconds)) << "\n";
+  if (r.cancelled) text << TRANS("Cancelled: the samples not reached are kept as shipped.") << "\n";
+  if (!r.kept.empty()) {
+    text << "\n" << TRANS("Kept as shipped:") << "\n";
+    const size_t shown = std::min<size_t>(r.kept.size(), 20);
+    for (size_t i = 0; i < shown; ++i) {
+      const juce::File f(utf8(r.kept[i].path));
+      text << f.getRelativePathFrom(root()) << ": " << keptReason(r.kept[i]) << "\n";
+    }
+    if (r.kept.size() > shown)
+      text << TRANS("and %1 more").replace("%1", juce::String(static_cast<int>(r.kept.size() - shown))) << "\n";
+  }
+  return text.trimEnd();
+}
+
+void InstallPanel::finishInstall(bool ok, const juce::String& error, std::shared_ptr<const StorageReport> report) {
   setBusy(false);
   if (!ok) {
     status_.setText(error == "cancelled" ? TRANS("Cancelled. The organs folder is as it was.")
@@ -543,6 +627,10 @@ void InstallPanel::finishInstall(bool ok, const juce::String& error) {
   another_.setVisible(mode_ == Mode::Install && !kMobile);
   showRows();
   resized();
+  // The install report: what the storage choice did to the samples.
+  if (report != nullptr)
+    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon, TRANS("Install report"),
+                                           storageReportText(*report), {}, this);
 }
 
 void InstallPanel::finishUninstall(bool ok, const juce::String& error) {
@@ -561,6 +649,9 @@ void InstallPanel::setBusy(bool busy, const juce::String& what) {
   cancel_button_.setVisible(busy);
   close_.setVisible(!busy);
   folderButton_.setEnabled(!busy);
+  storage_.setEnabled(!busy);
+  phase_->store(0);
+  shownPhase_ = 0;
   if (busy) {
     openButton_.setVisible(false);
     another_.setVisible(false);
@@ -573,7 +664,13 @@ void InstallPanel::setBusy(bool busy, const juce::String& what) {
 }
 
 void InstallPanel::timerCallback() {
-  if (busy_) progress_ = fraction_->load();
+  if (!busy_) return;
+  progress_ = fraction_->load();
+  const int phase = phase_->load();
+  if (phase != shownPhase_) {
+    shownPhase_ = phase;
+    if (phase == 1) status_.setText(TRANS("Storing the samples with WavPack..."), juce::dontSendNotification);
+  }
 }
 
 // ---------------------------------------------------------------- table
@@ -649,6 +746,12 @@ void InstallPanel::resized() {
   if (another_.isVisible()) another_.setBounds(bottom.removeFromLeft(juce::jmin(200, bottom.getWidth() - 10)));
   if (openButton_.isVisible()) openButton_.setBounds(bottom.removeFromLeft(juce::jmin(320, bottom.getWidth() - 10)));
   r.removeFromBottom(6);
+  if (mode_ == Mode::Install) {
+    auto row = r.removeFromBottom(kMobile ? 40 : 28);
+    row.removeFromLeft(130);  // the label, attached on the left
+    storage_.setBounds(row.removeFromLeft(220).reduced(0, 2));
+    r.removeFromBottom(4);
+  }
   summary_.setBounds(r.removeFromBottom(22));
   status_.setBounds(r.removeFromBottom(22));
   if (bar_.isVisible()) {

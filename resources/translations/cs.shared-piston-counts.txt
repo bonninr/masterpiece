@@ -1,0 +1,2 @@
+"Same combination buttons on every organ" = "Stejná tlačítka kombinací na všech varhanách"
+"For every organ: the numbers of generals, divisionals and reversibles in Combinations stay as they are now, so a console's pistons are set up once. A change on one organ is every organ's." = "Pro všechny varhany: počty generálních, divizních a reverzibilních tlačítek v Kombinacích zůstanou jako nyní, takže se pistony hracího stolu nastaví jen jednou. Změna na jedněch varhanách platí pro všechny."

@@ -1,0 +1,3 @@
+"Pipe wind flow" = "Portata d'aria delle canne"
+"The air every pipe draws from the wind, as a share of the organ's own figures. A set loaded with fewer perspectives than it was recorded with draws less air: its producer's figure here brings the wind's movement back. Saved for this organ." = "L'aria che ogni canna prende dal vento, come quota dei valori propri dell'organo. Un set caricato con meno prospettive di quelle registrate consuma meno aria: il valore del suo produttore qui restituisce al vento il suo movimento. Salvato per questo organo."
+"Back to 100%, the organ's own figures." = "Torna al 100 %, i valori propri dell'organo."

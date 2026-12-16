@@ -27,6 +27,28 @@ Id divisionOfKeyboard(const OrganModel& model, int keyboardId) {
   return 0;
 }
 
+}  // namespace
+
+// The division a player plays a division from. A set may split one manual's
+// pipework over several divisions to wire its ventils: Caen's Grand Orgue is
+// "GrandOrgue" and "GrandOrgueAnches", both on the first manual, which names
+// the first as its division and the second as its second one. The reeds are
+// still the Grand Orgue's, and its divisionals must reach them (#1523). A
+// division no keyboard names first, named by exactly one keyboard, is that
+// keyboard's own division; any other stays itself.
+Id playedDivision(const OrganModel& model, Id div) {
+  if (div == 0) return 0;
+  for (const auto& [kid, kb] : model.keyboards)
+    if (kb.primaryDivisionHint == div) return div;
+  const auto it = model.divisions.find(div);
+  if (it == model.divisions.end() || it->second.keyboardIds.size() != 1) return div;
+  const auto kb = model.keyboards.find(it->second.keyboardIds.front());
+  if (kb == model.keyboards.end() || kb->second.primaryDivisionHint == 0) return div;
+  return kb->second.primaryDivisionHint;
+}
+
+namespace {
+
 // One division when every vote agrees, 0 when they disagree or there are none.
 struct Vote {
   Id division = 0;
@@ -57,6 +79,28 @@ bool isEffect(const OrganModel& model, const Stop& stop) {
   if (mentions(stop.name, "noise") || mentions(stop.name, "blower")) return true;
   const auto div = model.divisions.find(stop.divisionId);
   if (div != model.divisions.end() && mentions(div->second.name, "noise")) return true;
+  // A stop that sounds only as its knob moves is that knob's click: every rank
+  // row works on the stop's own switch and sounds once as it engages or
+  // disengages. Bacsfa and the other sets of its builder sound each coupler's
+  // and tremulant's movement through a stop of the Pedal worked by the
+  // coupler's or tremulant's own switch, so every Pedal divisional switched
+  // the Swell tremulant.
+  // Only a switch that also works a coupler or a tremulant makes it one
+  // (#1658): Sherborne's own stops sound only their knobs too, and play
+  // their pipes through the switch network.
+  bool clickOnly = !stop.ranks.empty() && stop.controllingSwitchId != 0;
+  for (const auto& entry : stop.ranks)
+    clickOnly = clickOnly && entry.actionType == StopRankEntry::kStopSwitch &&
+                entry.actionEffect != StopRankEntry::kWhileEngaged;
+  if (clickOnly) {
+    for (const auto& [id, trem] : model.tremulants)
+      if (trem.controllingSwitchId == stop.controllingSwitchId) return true;
+    for (const auto& action : model.keyActions)
+      if (action.conditionSwitchId == stop.controllingSwitchId) return true;
+    for (const auto& [id, division] : model.divisions)
+      for (const auto& action : division.keyActions)
+        if (action.conditionSwitchId == stop.controllingSwitchId) return true;
+  }
   bool anyRank = false;
   for (const auto& entry : stop.ranks) {
     const auto rit = model.ranks.find(entry.rankId);
@@ -145,7 +189,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   std::vector<std::pair<Id, Id>> stops;  // (division, stop)
   for (const auto& [id, stop] : model.stops)
     if (!isEffect(model, stop) && !onBlower(stop) && (stop.controllingSwitchId == 0 || moved(stop)))
-      stops.emplace_back(stop.divisionId, id);
+      stops.emplace_back(playedDivision(model, stop.divisionId), id);
   std::sort(stops.begin(), stops.end());
   auto cancelStateOf = [&](Id sw) {
     const auto it = model.switches.find(sw);
@@ -189,29 +233,42 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   // norm", and the knob standing for the node is the first one found: the
   // one players draw was left out of every capture and cancel (#258). Each
   // of them is the coupler.
+  //
+  // A knob holds its switch: it latches, and its wire engages and disengages
+  // with it (1/2). A reversible piston springs back and flips the switch at
+  // each press (3/7), and a helper ("__mirror of 8018", the second drawing of
+  // a knob, wired both ways) is the knob itself again. Taken as couplers, the
+  // player's crescendo "drew" Alessandria's II-I piston and so flipped II 8 I
+  // off, then took the mirror back and the coupler with it (#1356).
   std::unordered_map<Id, std::vector<Id>> knobsInto;
-  for (const auto& l : model.switchLinkages) {
+  for (const auto& l : readableSwitchLinkages(model.switchLinkages)) {
     if (l.sourceSwitchId == l.destSwitchId || !l.sourceWhenEngaged) continue;
+    if (l.engageAction != 1 || l.disengageAction != 2) continue;
     const auto it = model.switches.find(l.sourceSwitchId);
-    if (it != model.switches.end() && it->second.dispInstanceId != 0 && it->second.clickable)
-      knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
+    if (it == model.switches.end() || !it->second.latching || it->second.name.rfind("__", 0) == 0) continue;
+    if (it->second.dispInstanceId != 0 && it->second.clickable) knobsInto[l.destSwitchId].push_back(l.sourceSwitchId);
   }
 
   std::map<Id, Vote> couplers;
   std::unordered_set<Id> bassOrMelody;
-  // One switch the keys wait on, played from division `div`.
-  auto addCondition = [&](Id conditionSwitchId, Id div, bool extreme) {
+  // Switches whose keys play while they are off: unison offs.
+  std::unordered_set<Id> unisonOffs;
+  // One switch the keys wait on, played from division `div`. `off`: the keys
+  // play while it is off.
+  auto addCondition = [&](Id conditionSwitchId, Id div, bool extreme, bool off = false) {
     Id condition = conditionSwitchId;
     if (const auto d = delayedBy.find(condition); d != delayedBy.end()) condition = d->second;
     const Id sw = player(condition);
     if (notRegistration.count(sw) != 0 || notRegistration.count(conditionSwitchId) != 0) return;
-    couplers[sw].add(div);
+    couplers[sw].add(playedDivision(model, div));
     if (extreme) bassOrMelody.insert(sw);
+    if (off) unisonOffs.insert(sw);
     if (const auto k = knobsInto.find(condition); k != knobsInto.end())
       for (Id knob : k->second)
         if (knob != sw && notRegistration.count(knob) == 0) {
-          couplers[knob].add(div);
+          couplers[knob].add(playedDivision(model, div));
           if (extreme) bassOrMelody.insert(knob);
+          if (off) unisonOffs.insert(knob);
         }
   };
   auto addActions = [&](const std::vector<KeyAction>& actions, Id fallbackDivision) {
@@ -220,7 +277,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       Id div = ka.sourceDivision != 0 ? ka.sourceDivision
                                       : divisionOfKeyboard(model, ka.sourceKeyboard);
       if (div == 0) div = fallbackDivision;
-      addCondition(ka.conditionSwitchId, div, ka.actionType == 2 || ka.actionType == 3);
+      addCondition(ka.conditionSwitchId, div, ka.actionType == 2 || ka.actionType == 3, !ka.conditionWhenEngaged);
     }
   };
   addActions(model.keyActions, 0);
@@ -241,13 +298,16 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       ++inputsOf[in.divisionId];
     }
     std::map<std::pair<Id, Id>, int> gated;  // (knob, division) -> inputs gated
+    std::set<Id> gatedOff;                   // knobs whose inputs play while they are off
     for (const auto& l : model.switchLinkages) {
       if (l.conditionSwitchId == 0) continue;
       const auto d = inputDivision.find(l.destSwitchId);
-      if (d != inputDivision.end()) ++gated[{l.conditionSwitchId, d->second}];
+      if (d == inputDivision.end()) continue;
+      ++gated[{l.conditionSwitchId, d->second}];
+      if (!l.conditionWhenEngaged) gatedOff.insert(l.conditionSwitchId);
     }
     for (const auto& [key, n] : gated)
-      if (2 * n >= inputsOf[key.second]) addCondition(key.first, key.second, false);
+      if (2 * n >= inputsOf[key.second]) addCondition(key.first, key.second, false, gatedOff.count(key.first) != 0);
   }
 
   // Tremulants: the division of the stops whose pipes they shake.
@@ -261,7 +321,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
           if (rit == model.ranks.end()) continue;
           for (const Pipe& p : rit->second.pipes) {
             const auto tp = model.tremulantPipes.find(p.pipeId);
-            if (tp != model.tremulantPipes.end()) byTrem[tp->second.tremulantId].add(stop.divisionId);
+            if (tp != model.tremulantPipes.end()) byTrem[tp->second.tremulantId].add(playedDivision(model, stop.divisionId));
           }
         }
     for (const auto& [id, t] : model.tremulants) {
@@ -290,7 +350,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
       const int manual = (sw.asgnCode - 1700) / 10;
       for (const auto& [did, d] : model.divisions)
         if (manual > 0 && d.manualNumber == manual) div = did;
-      tremulants[knob].add(div);
+      tremulants[knob].add(playedDivision(model, div));
     }
   }
 
@@ -305,6 +365,7 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
     const auto it = model.switches.find(sw);
     e.name = it != model.switches.end() ? it->second.name : std::string();
     e.bassOrMelody = bassOrMelody.count(sw) != 0 || (it != model.switches.end() && it->second.bassOrMelody);
+    e.unisonOff = unisonOffs.count(sw) != 0;
     e.cancelState = cancelStateOf(sw);
     out.push_back(std::move(e));
   };
@@ -312,11 +373,56 @@ std::vector<PlayerCombinations::Element> PlayerCombinations::collect(
   for (const auto& [sid, sw] : model.switches)
     if (sw.isCoupler && notRegistration.count(sid) == 0) addSwitch(sid, 0);
   for (const auto& [sw, vote] : tremulants) addSwitch(sw, vote.result());
+
+  // A keyboard can play more than one division: Caen's Grand Orgue keys
+  // play "GrandOrgue" (the fonds) and "GrandOrgueAnches" (the reeds), the
+  // second named by the keyboard's second division hint. They are one
+  // manual to the player, so its divisionals take both (#1523): a division
+  // played from one keyboard only belongs to that keyboard's own division.
+  {
+    std::unordered_map<Id, Id> partOf;
+    for (const auto& [id, div] : model.divisions) {
+      if (div.keyboardIds.size() != 1) continue;
+      const Id own = divisionOfKeyboard(model, div.keyboardIds.front());
+      if (own != 0 && own != id && model.divisions.count(own) != 0) partOf.emplace(id, own);
+    }
+    for (auto& e : out)
+      if (const auto it = partOf.find(e.divisionId); it != partOf.end()) e.divisionId = it->second;
+  }
   if (onConsole)
     out.erase(std::remove_if(out.begin(), out.end(),
                              [&](const Element& e) { return !onConsole(e); }),
               out.end());
   return out;
+}
+
+namespace {
+
+// The rows of one manual, lowest division number first.
+std::vector<Id> rowsOfManual(const OrganModel& model, const std::vector<PlayerCombinations::Division>& rows,
+                             int manual) {
+  std::vector<Id> ids;
+  for (const auto& r : rows)
+    if (divisionKeyboard(model, r.divisionId) == manual) ids.push_back(r.divisionId);
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
+}  // namespace
+
+int PlayerCombinations::manualSlot(const OrganModel& model, const std::vector<Division>& rows, Id division) {
+  const int manual = divisionKeyboard(model, division);
+  if (manual < 0) return -1;
+  const auto ids = rowsOfManual(model, rows, manual);
+  const auto it = std::find(ids.begin(), ids.end(), division);
+  return it == ids.end() ? -1 : manual + 1000 * static_cast<int>(it - ids.begin());
+}
+
+Id PlayerCombinations::divisionAtSlot(const OrganModel& model, const std::vector<Division>& rows, int slot) {
+  if (slot < 0) return 0;
+  const auto ids = rowsOfManual(model, rows, slot % 1000);
+  const size_t ordinal = static_cast<size_t>(slot / 1000);
+  return ordinal < ids.size() ? ids[ordinal] : 0;
 }
 
 std::vector<PlayerCombinations::Division> PlayerCombinations::divisionsOf(
@@ -354,8 +460,12 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   frames_.assign(kMaxFrames + 1, blank);
   crescendo_.assign(kCrescendoSteps + 1, blank);
   crescendoDrew_.assign(elements_.size(), 0);
+  reversibles_.assign(kMaxReversibles + 1, blank);
+  reversibleDrew_.assign(kMaxReversibles + 1, std::vector<char>(elements_.size(), 0));
   divisionals_.assign(divisions_.size() * (kMaxDivisionals + 1), blank);
+  levelDivisionals_.assign(divisions_.size() * (kMaxLevels - 1) * (kMaxDivisionals + 1), blank);
   litDivisional_.assign(divisions_.size(), 0);
+  litLevel_.assign(divisions_.size(), 1);
   clearAll();
 }
 
@@ -364,15 +474,26 @@ void PlayerCombinations::clearAll() {
   divisionalCount_ = kDefaultDivisionals;
   std::fill(crescendoDrew_.begin(), crescendoDrew_.end(), 0);
   crescendoStep_ = 0;
-  for (auto* bank : {&generals_, &frames_, &divisionals_, &crescendo_})
+  for (auto* bank : {&generals_, &frames_, &divisionals_, &levelDivisionals_, &crescendo_,
+                     &reversibles_})
     for (auto& r : *bank) {
       r.set = false;
       std::fill(r.drawn.begin(), r.drawn.end(), 0);
     }
+  for (auto& drew : reversibleDrew_) std::fill(drew.begin(), drew.end(), 0);
+  reversibleCount_ = 0;
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
+  levelOnly_ = false;
+  lastDivisional_ = 0;
   unlight();
+}
+
+int PlayerCombinations::generalLevel() const {
+  const int size = levelSource_ ? levelSource_() : 0;
+  if (size < 1 || frame_ < 1) return 1;
+  return std::min((frame_ - 1) / size + 1, kMaxLevels);
 }
 
 const std::string& PlayerCombinations::generalName(int n) const {
@@ -394,18 +515,35 @@ void PlayerCombinations::setGeneralName(int n, std::string name) {
 
 const std::string& PlayerCombinations::divisionalName(Id divisionId, int n) const {
   static const std::string none;
-  const auto it = divisionalNames_.find({divisionId, n});
+  const auto it = divisionalNames_.find({divisionId, nameKey(memoryLevel(), n)});
   return it != divisionalNames_.end() ? it->second : none;
 }
 
 void PlayerCombinations::setDivisionalName(Id divisionId, int n, std::string name) {
-  if (n < 1 || n > kMaxDivisionals || divisionIndex(divisionId) < 0) return;
+  setDivisionalNameAt(divisionId, memoryLevel(), n, std::move(name));
+}
+
+bool PlayerCombinations::anyDivisionalNamed() const {
+  const int level = memoryLevel();
+  for (const auto& named : divisionalNames_) {
+    const int key = named.first.second - 1;
+    if (key / (kMaxDivisionals + 1) + 1 == level && key % (kMaxDivisionals + 1) + 1 <= divisionalCount_)
+      return true;
+  }
+  return false;
+}
+
+void PlayerCombinations::setDivisionalNameAt(Id divisionId, int level, int n, std::string name) {
+  if (n < 1 || n > kMaxDivisionals || level < 1 || level > kMaxLevels ||
+      divisionIndex(divisionId) < 0)
+    return;
   for (auto& c : name)
     if (c == '\n' || c == '\r' || c == '\t') c = ' ';
   const auto first = name.find_first_not_of(' ');
   const auto last = name.find_last_not_of(' ');
-  if (first == std::string::npos) divisionalNames_.erase({divisionId, n});
-  else divisionalNames_[{divisionId, n}] = name.substr(first, last - first + 1);
+  const std::pair<Id, int> key{divisionId, nameKey(level, n)};
+  if (first == std::string::npos) divisionalNames_.erase(key);
+  else divisionalNames_[key] = name.substr(first, last - first + 1);
 }
 
 void PlayerCombinations::setGeneralCount(int n) {
@@ -431,11 +569,22 @@ int PlayerCombinations::divisionIndex(Id divisionId) const {
   return -1;
 }
 
+PlayerCombinations::Registration* PlayerCombinations::slotOf(int d, int level, int n) {
+  if (d < 0 || n < 1 || n > kMaxDivisionals || level < 1 || level > kMaxLevels) return nullptr;
+  if (level == 1)
+    return &divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) + static_cast<size_t>(n)];
+  return &levelDivisionals_[(static_cast<size_t>(d) * (kMaxLevels - 1) + static_cast<size_t>(level - 2)) *
+                                (kMaxDivisionals + 1) +
+                            static_cast<size_t>(n)];
+}
+
+PlayerCombinations::Registration* PlayerCombinations::divisionalAt(Id divisionId, int level, int n) {
+  if (n > divisionalCount_) return nullptr;
+  return slotOf(divisionIndex(divisionId), level, n);
+}
+
 PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisionId, int n) {
-  const int d = divisionIndex(divisionId);
-  if (d < 0 || n < 1 || n > divisionalCount_) return nullptr;
-  return &divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) +
-                       static_cast<size_t>(n)];
+  return divisionalAt(divisionId, memoryLevel(), n);
 }
 
 const PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisionId,
@@ -481,7 +630,7 @@ bool PlayerCombinations::storeGeneral(int n, const Reader& isEngaged) {
 bool PlayerCombinations::storeDivisional(Id divisionId, int n, const Reader& isEngaged) {
   if (n < 1 || n > kMaxDivisionals) return false;
   if (n > divisionalCount_) setDivisionalCount(n);
-  Registration* r = divisional(divisionId, n);
+  Registration* r = divisionalAt(divisionId, 1, n);
   if (r == nullptr) return false;
   captureInto(*r, divisionId, false, isEngaged);
   return true;
@@ -504,13 +653,17 @@ bool PlayerCombinations::captureDivisional(Id divisionId, int n,
 
 void PlayerCombinations::recallGeneral(int n, std::vector<Change>& out) const {
   if (n < 1 || n > generalCount_) return;
-  recallInto(generals_[static_cast<size_t>(n)], 0, true, out);
+  const Registration& r = generals_[static_cast<size_t>(n)];
+  if (!r.set && emptyCancels()) generalCancel(out);
+  else recallInto(r, 0, true, out);
 }
 
 void PlayerCombinations::recallDivisional(Id divisionId, int n,
                                           std::vector<Change>& out) const {
-  if (const Registration* r = divisional(divisionId, n))
-    recallInto(*r, divisionId, false, out);
+  const Registration* r = divisional(divisionId, n);
+  if (r == nullptr) return;
+  if (!r->set && emptyCancels()) divisionalCancel(divisionId, out);
+  else recallInto(*r, divisionId, false, out);
 }
 
 // A cancel puts every element off, draws those whose switch says so and
@@ -527,6 +680,73 @@ void PlayerCombinations::divisionalCancel(Id divisionId,
       out.push_back({e.kind, e.id, e.cancelState == 1});
 }
 
+bool PlayerCombinations::captureReversible(int n, const Reader& isEngaged) {
+  if (n < 1 || n > kMaxReversibles) return false;
+  captureInto(reversibles_[static_cast<size_t>(n)], 0, true, isEngaged);
+  // A new scope: nothing of it is the piston's yet.
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  std::fill(drew.begin(), drew.end(), 0);
+  return true;
+}
+
+void PlayerCombinations::fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out) {
+  if (n < 1 || n > kMaxReversibles || !isEngaged) return;
+  const Registration& r = reversibles_[static_cast<size_t>(n)];
+  if (!r.set) return;
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  size_t scope = 0;
+  bool allOn = true;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    ++scope;
+    if (!isEngaged(elements_[i])) allOn = false;
+  }
+  if (scope == 0) return;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    const Element& e = elements_[i];
+    if (!allOn) {
+      // Draw what is off, and remember it as the piston's.
+      if (!isEngaged(e)) {
+        out.push_back({e.kind, e.id, true});
+        drew[i] = 1;
+      }
+    } else if (scope == 1 || drew[i]) {
+      // All on: back go the piston's own, or the one element of a toggle.
+      out.push_back({e.kind, e.id, false});
+      drew[i] = 0;
+    }
+  }
+}
+
+bool PlayerCombinations::reversibleLit(int n, const Reader& isEngaged) const {
+  if (!reversibleSet(n) || !isEngaged) return false;
+  const Registration& r = reversibles_[static_cast<size_t>(n)];
+  bool any = false;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!r.drawn[i]) continue;
+    if (!isEngaged(elements_[i])) return false;
+    any = true;
+  }
+  return any;
+}
+
+void PlayerCombinations::setReversibleCount(int n) { reversibleCount_ = std::clamp(n, 0, kMaxReversibles); }
+
+bool PlayerCombinations::reversibleSet(int n) const {
+  return n >= 1 && n <= kMaxReversibles && static_cast<size_t>(n) < reversibles_.size() &&
+         reversibles_[static_cast<size_t>(n)].set;
+}
+
+void PlayerCombinations::clearReversible(int n) {
+  if (n < 1 || n > kMaxReversibles) return;
+  Registration& r = reversibles_[static_cast<size_t>(n)];
+  r.set = false;
+  std::fill(r.drawn.begin(), r.drawn.end(), 0);
+  auto& drew = reversibleDrew_[static_cast<size_t>(n)];
+  std::fill(drew.begin(), drew.end(), 0);
+}
+
 bool PlayerCombinations::generalSet(int n) const {
   return n >= 1 && n <= kMaxGenerals && generals_[static_cast<size_t>(n)].set;
 }
@@ -538,7 +758,15 @@ bool PlayerCombinations::divisionalSet(Id divisionId, int n) const {
 
 int PlayerCombinations::litDivisional(Id divisionId) const {
   const int d = divisionIndex(divisionId);
-  return d < 0 ? 0 : litDivisional_[static_cast<size_t>(d)];
+  if (d < 0 || litLevel_[static_cast<size_t>(d)] != memoryLevel()) return 0;
+  return litDivisional_[static_cast<size_t>(d)];
+}
+
+int PlayerCombinations::lastDivisional() const {
+  if (lastDivisional_ < 1) return 0;
+  for (const auto& division : divisions_)
+    if (litDivisional(division.divisionId) == lastDivisional_) return lastDivisional_;
+  return 0;
 }
 
 void PlayerCombinations::registrationMoved(Id divisionId) {
@@ -568,12 +796,14 @@ void PlayerCombinations::clearGeneral(int n) {
 
 void PlayerCombinations::clearDivisional(Id divisionId, int n) {
   const int d = divisionIndex(divisionId);
-  if (d < 0 || n < 1 || n > kMaxDivisionals) return;
-  Registration& r = divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) + static_cast<size_t>(n)];
-  r.set = false;
-  std::fill(r.drawn.begin(), r.drawn.end(), 0);
-  divisionalNames_.erase({divisionId, n});
-  if (static_cast<size_t>(d) < litDivisional_.size() && litDivisional_[static_cast<size_t>(d)] == n)
+  const int level = memoryLevel();
+  Registration* slot = slotOf(d, level, n);
+  if (slot == nullptr) return;
+  slot->set = false;
+  std::fill(slot->drawn.begin(), slot->drawn.end(), 0);
+  divisionalNames_.erase({divisionId, nameKey(level, n)});
+  if (static_cast<size_t>(d) < litDivisional_.size() && litDivisional_[static_cast<size_t>(d)] == n &&
+      litLevel_[static_cast<size_t>(d)] == level)
     litDivisional_[static_cast<size_t>(d)] = 0;
 }
 
@@ -584,8 +814,11 @@ void PlayerCombinations::lightGeneral(int n) {
 
 void PlayerCombinations::lightDivisional(Id divisionId, int n) {
   litGeneral_ = 0;
+  lastDivisional_ = n;
   const int d = divisionIndex(divisionId);
-  if (d >= 0) litDivisional_[static_cast<size_t>(d)] = n;
+  if (d < 0) return;
+  litDivisional_[static_cast<size_t>(d)] = n;
+  litLevel_[static_cast<size_t>(d)] = memoryLevel();
 }
 
 // ------------------------------------------------------------- crescendo
@@ -695,8 +928,10 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
                                    const Reader& isEngaged,
                                    std::vector<Change>& out) {
   frame_ = oneBased;
+  levelOnly_ = false;
   Registration& r = frames_[static_cast<size_t>(oneBased)];
   if (capturing) captureInto(r, 0, true, isEngaged);
+  else if (!r.set && emptyCancels()) generalCancel(out);
   else recallInto(r, 0, true, out);
   unlight();
   return true;
@@ -704,7 +939,7 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
 
 bool PlayerCombinations::stepNext(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
-  (void)capturing;
+  if (levelOnly_) return fireFrame(frame_, capturing, isEngaged, out);  // the level's first general
   if (frame_ >= kMaxFrames) return false;  // held at the end, never wrapped
   return fireFrame(frame_ + 1, capturing, isEngaged, out);
 }
@@ -713,6 +948,13 @@ bool PlayerCombinations::stepPrev(bool capturing, const Reader& isEngaged,
                                   std::vector<Change>& out) {
   if (frame_ <= 1) return false;
   return fireFrame(frame_ - 1, capturing, isEngaged, out);
+}
+
+bool PlayerCombinations::chooseLevel(int firstFrame) {
+  if (firstFrame < 1 || firstFrame > kMaxFrames) return false;
+  frame_ = firstFrame;
+  levelOnly_ = true;
+  return true;
 }
 
 bool PlayerCombinations::gotoFrame(int oneBased, bool capturing,
@@ -752,6 +994,11 @@ bool PlayerCombinations::deleteFrame() {
 //   frame <n> [key...]
 //   generalname <n> <name to the end of the line>
 //   divisionalname <division> <n> <name to the end of the line>
+//   divisionallevel <division> <level> <n> [key...]            (levels 2 and up)
+//   divisionallevelname <division> <level> <n> <name ...>      (levels 2 and up)
+//
+// The divisional lines are level 1's, so a file with one level is written as
+// it always was.
 //
 // Keys are s<stop> and w<switch>, so a file survives an organ update that
 // adds or reorders stops. A piston captured empty is written with no keys,
@@ -777,6 +1024,16 @@ std::string PlayerCombinations::toText() const {
       out << "divisional " << divisions_[d].divisionId << ' ' << n;
       keys(r);
     }
+  for (size_t d = 0; d < divisions_.size(); ++d)
+    for (int level = 2; level <= kMaxLevels; ++level)
+      for (int n = 1; n <= kMaxDivisionals; ++n) {
+        const auto& r = levelDivisionals_[(d * (kMaxLevels - 1) + static_cast<size_t>(level - 2)) *
+                                              (kMaxDivisionals + 1) +
+                                          static_cast<size_t>(n)];
+        if (!r.set) continue;
+        out << "divisionallevel " << divisions_[d].divisionId << ' ' << level << ' ' << n;
+        keys(r);
+      }
   for (int n = 1; n <= kMaxFrames; ++n)
     if (frames_[static_cast<size_t>(n)].set) {
       out << "frame " << n;
@@ -787,10 +1044,22 @@ std::string PlayerCombinations::toText() const {
       out << "crescendo " << n;
       keys(crescendo_[static_cast<size_t>(n)]);
     }
+  // A line of its own: a file read by a build without reversibles keeps its counts.
+  if (reversibleCount_ != 0) out << "reversiblecount " << reversibleCount_ << '\n';
+  for (int n = 1; n <= kMaxReversibles; ++n)
+    if (reversibles_[static_cast<size_t>(n)].set) {
+      out << "reversible " << n;
+      keys(reversibles_[static_cast<size_t>(n)]);
+    }
   for (int n = 1; n <= kMaxGenerals; ++n)
     if (!generalName(n).empty()) out << "generalname " << n << ' ' << generalName(n) << '\n';
-  for (const auto& [key, name] : divisionalNames_)
-    out << "divisionalname " << key.first << ' ' << key.second << ' ' << name << '\n';
+  for (const auto& [key, name] : divisionalNames_) {
+    const int at = key.second - 1;
+    const int level = at / (kMaxDivisionals + 1) + 1;
+    const int n = at % (kMaxDivisionals + 1) + 1;
+    if (level == 1) out << "divisionalname " << key.first << ' ' << n << ' ' << name << '\n';
+    else out << "divisionallevelname " << key.first << ' ' << level << ' ' << n << ' ' << name << '\n';
+  }
   return out.str();
 }
 
@@ -837,6 +1106,20 @@ bool PlayerCombinations::fromText(const std::string& text) {
       if (d < 0) { ok = false; continue; }  // a division this organ lacks
       readKeys(ls, divisionals_[static_cast<size_t>(d) * (kMaxDivisionals + 1) +
                                 static_cast<size_t>(n)]);
+    } else if (what == "divisionallevel") {
+      long long div = 0;
+      int level = 0, n = 0;
+      if (!(ls >> div >> level >> n) || level < 2 || level > kMaxLevels) { ok = false; continue; }
+      Registration* r = slotOf(divisionIndex(static_cast<Id>(div)), level, n);
+      if (r == nullptr) { ok = false; continue; }
+      readKeys(ls, *r);
+    } else if (what == "divisionallevelname") {
+      long long div = 0;
+      int level = 0, n = 0;
+      if (!(ls >> div >> level >> n)) { ok = false; continue; }
+      std::string name;
+      std::getline(ls, name);
+      setDivisionalNameAt(static_cast<Id>(div), level, n, name);
     } else if (what == "frame") {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxFrames) { ok = false; continue; }
@@ -845,6 +1128,14 @@ bool PlayerCombinations::fromText(const std::string& text) {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kCrescendoSteps) { ok = false; continue; }
       readKeys(ls, crescendo_[static_cast<size_t>(n)]);
+    } else if (what == "reversiblecount") {
+      int n = 0;
+      if (ls >> n) setReversibleCount(n);
+      else ok = false;
+    } else if (what == "reversible") {
+      int n = 0;
+      if (!(ls >> n) || n < 1 || n > kMaxReversibles) { ok = false; continue; }
+      readKeys(ls, reversibles_[static_cast<size_t>(n)]);
     } else if (what == "divisionalname") {
       long long div = 0;
       int n = 0;
@@ -970,7 +1261,7 @@ std::vector<PlayerCombinations::Suggestion> PlayerCombinations::suggestRegistrat
     if (e.kind == ElementKind::Stop)
       tutti[i] = traits[i].family != ToneFamily::Celeste && traits[i].family != ToneFamily::Percussion;
     else
-      tutti[i] = !e.bassOrMelody && !(isTremulant && isTremulant(e.id));
+      tutti[i] = !e.bassOrMelody && !e.unisonOff && !(isTremulant && isTremulant(e.id));
   }
   out.push_back({"Tutti", tutti, kept});
   return out;

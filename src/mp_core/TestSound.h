@@ -47,6 +47,24 @@ inline constexpr const char* kTestSoundStem = "TestSound";
 TestSoundResult writeTestSound(const std::filesystem::path& folder, const TestSoundOptions& options = {},
                                  const std::function<bool(double)>& progress = {});
 
+// The bench organ: what the performance check plays at first start, silently,
+// on a second engine (#1422). Two manuals of 61 keys with 12 stops each, a
+// rank of 16 stereo samples behind each stop, every sample its own file with
+// a loop and a 1.5 s release: about 150 MB, past any processor's cache, as a
+// sample set is. Plain tones and noise: the check measures the work of a
+// voice, which the timbre does not change.
+struct BenchOrganOptions {
+  int sampleRate = 48000;
+  int manuals = 2;
+  int stopsPerManual = 12;
+  int threads = 0;  // 0: every core
+};
+inline constexpr const char* kBenchStem = "PerformanceBench";
+// Writes <folder>/PerformanceBench.organ and <folder>/PerformanceBench/, or
+// keeps them when they are there already, whole.
+TestSoundResult writeBenchOrgan(const std::filesystem::path& folder, const BenchOrganOptions& options = {},
+                                const std::function<bool(double)>& progress = {});
+
 // The generated key that sounds `key`, nearest first and the lower on a tie.
 int testSoundSourceKey(int key, const TestSoundOptions& options);
 

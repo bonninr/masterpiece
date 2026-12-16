@@ -6,15 +6,20 @@
 #include "MpTest.h"
 
 #include "../src/mp_core/CodmCompiler.h"
+#include "../src/mp_sampler/TouchPages.h"
+#include "../src/mp_audio/FixedKeyMap.h"
 #include "../src/mp_core/GrandOrgueImport.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_core/Perspectives.h"
+#include "../src/mp_core/ContainerPath.h"
 #include "../src/mp_core/PathCase.h"
 #include "../src/mp_core/Utf8Path.h"
 #include "../src/mp_core/KeyboardLayout.h"
 #include "../src/mp_core/OdfLoader.h"
 #include "../src/mp_core/Temperament.h"
 #include "../src/mp_audio/AudioGraph.h"
+#include "../src/mp_core/LoadProgress.h"
+#include "../src/mp_audio/SystemMemory.h"
 #include "../src/mp_audio/MixerConfig.h"
 #include "../src/mp_audio/VoicingSet.h"
 #include "../src/mp_audio/VoicingSelection.h"
@@ -28,6 +33,7 @@
 
 #include <set>
 #include "../src/mp_control/StageSwitches.h"
+#include "../src/mp_control/EventNetwork.h"
 #include "../src/mp_control/PlayerCombinations.h"
 #include "../src/mp_control/WindSolver.h"
 #include "../src/mp_control/SwitchNetwork.h"
@@ -48,11 +54,14 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <chrono>
+#include <limits>
 #include <clocale>
 #include <ctime>
 #include <thread>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
@@ -108,6 +117,43 @@ public:
              "garbage should be Unknown");
   }
 };
+
+// touchPages keeps the content of the memory it touches.
+class TouchPagesTest final : public mp::test::Test {
+public:
+  TouchPagesTest() : Test("functional.memory.touch-pages", Category::Functional) {}
+  void run() override {
+    constexpr size_t kPage = 4096;
+    std::vector<unsigned char> raw(5 * kPage);
+    // A start that is not on a page boundary, and three pages of pattern.
+    unsigned char* p = raw.data();
+    while (reinterpret_cast<uintptr_t>(p) % kPage != 0) ++p;
+    p += 100;
+    const size_t n = 3 * kPage;
+    for (size_t i = 0; i < n; ++i) p[i] = static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    mp::touchPages(p, n);
+    bool same = true;
+    for (size_t i = 0; i < n; ++i) same = same && p[i] == static_cast<unsigned char>((i * 7 + 3) & 0xFF);
+    MP_CHECK(same, "three pages keep their pattern");
+
+    std::vector<unsigned char> small(10, 0xAB);
+    mp::touchPages(small.data() + 3, 5);
+    bool kept = true;
+    for (unsigned char c : small) kept = kept && c == 0xAB;
+    MP_CHECK(kept, "a few bytes inside a page keep their value");
+
+    mp::touchPages(small.data(), 0);
+    mp::touchPages(nullptr, 100);
+    MP_CHECK(small[0] == 0xAB, "zero bytes and a null start touch nothing");
+
+    std::vector<int> reserved;
+    reserved.reserve(5000);
+    reserved.push_back(42);
+    mp::touchReserved(reserved);
+    MP_CHECK(reserved.size() == 1 && reserved[0] == 42, "a reserved vector keeps its elements");
+  }
+};
+static TouchPagesTest g_touchPages;
 
 class LoaderRejectsUnknownTest final : public mp::test::Test {
 public:
@@ -530,6 +576,7 @@ public:
 };
 
 #ifdef MP_TEST_HAS_AUDIO
+#include "../src/mp_core/JpegCheck.h"
 #include "../src/mp_ui/BmpImage.h"
 #include "../src/mp_ui/UpdateCheck.h"
 #include "../src/mp_ui/Console.h"
@@ -569,6 +616,57 @@ public:
              "a file not named by rate is used as it is");
   }
 };
+
+// A room file with NaN or infinity among its samples, or one over a minute
+// long, is refused: the first would silence the organ, the second took over
+// a gigabyte. A good room after them still loads.
+class RoomRefusedTest final : public mp::test::Test {
+public:
+  RoomRefusedTest() : Test("functional.dsp.room-refused", Category::Functional) {}
+  void run() override {
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-room-refused");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    struct Cleanup { juce::File d; ~Cleanup() { d.deleteRecursively(); } } cleanup{dir};
+    const auto write = [](const juce::File& f, const juce::AudioBuffer<float>& b, double rate) {
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(
+          f.createOutputStream().release(), rate, static_cast<unsigned>(b.getNumChannels()), 32, {}, 0));
+      w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+    };
+    juce::AudioBuffer<float> ir(2, 4800);
+    ir.clear();
+    ir.setSample(0, 0, 1.0f);
+    ir.setSample(1, 0, 1.0f);
+    for (const float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+      auto b = ir;
+      b.setSample(1, 100, bad);
+      const auto f = dir.getChildFile(std::isnan(bad) ? "nan.wav" : "inf.wav");
+      write(f, b, 48000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), (f.getFileName() + " is refused").toStdString());
+    }
+    // 61 s at 96 kHz is refused.
+    {
+      juce::AudioBuffer<float> longer(1, 61 * 96000 + 1);
+      longer.clear();
+      longer.setSample(0, 0, 1.0f);
+      const auto f = dir.getChildFile("long.wav");
+      write(f, longer, 96000.0);
+      mp::Convolver room;
+      room.prepare({48000.0, 512u, 2});
+      MP_CHECK(!room.loadImpulseResponse(f), "a room over a minute long is refused");
+    }
+    const auto good = dir.getChildFile("good.wav");
+    write(good, ir, 48000.0);
+    mp::Convolver room;
+    room.prepare({48000.0, 512u, 2});
+    MP_CHECK(room.loadImpulseResponse(good), "a good room loads");
+  }
+};
+static RoomRefusedTest g_roomRefused;
 
 // A room loaded as an impulse response is heard (#494). Its level comes from
 // its power octave by octave, whatever the file's own scale or how dark the
@@ -705,6 +803,43 @@ private:
 // Console artwork in BMP. JUCE reads PNG, JPEG and GIF; the older Hauptwerk
 // sets paint their consoles in BMP, and those came out black (issue #24).
 // The depths and layouts checked here are the ones such a set uses.
+// Organ artwork in JPEG passes a header check before the JPEG decoder sees
+// it: the decoder carries on after a fatal error, and a garbled header
+// divided by zero and ended the program. A good JPEG still decodes.
+class JpegCheckTest final : public mp::test::Test {
+public:
+  JpegCheckTest() : Test("functional.ui.jpeg-check", Category::Functional) {}
+  void run() override {
+    juce::Image img(juce::Image::RGB, 48, 32, true);
+    img.clear(img.getBounds(), juce::Colours::orange);
+    juce::MemoryOutputStream out;
+    MP_CHECK(juce::JPEGImageFormat().writeImageToStream(img, out), "JUCE writes a JPEG");
+    const auto* good = static_cast<const uint8_t*>(out.getData());
+    const size_t size = out.getDataSize();
+    MP_CHECK(mp::jpegLooksSafe(good, size), "a JPEG JUCE wrote passes the check");
+    const juce::Image back = mp::decodeImage(good, size);
+    MP_CHECK(back.isValid() && back.getWidth() == 48 && back.getHeight() == 32, "a good JPEG decodes at 48 x 32");
+
+    std::vector<uint8_t> bytes(good, good + size);
+    // The frame header's first component: sampling factors of zero.
+    for (size_t i = 2; i + 12 < bytes.size(); ++i)
+      if (bytes[i] == 0xff && bytes[i + 1] == 0xc0) { bytes[i + 11] = 0x00; break; }
+    MP_CHECK(!mp::jpegLooksSafe(bytes.data(), bytes.size()), "sampling factors of zero fail the check");
+    MP_CHECK(!mp::decodeImage(bytes.data(), bytes.size()).isValid(), "a JPEG that fails the check gives an invalid image");
+
+    // Random bytes behind a JPEG start, as a damaged download leaves them.
+    std::vector<uint8_t> junk = {0xff, 0xd8, 0xff, 0xe0};
+    uint32_t x = 12345;
+    for (int i = 0; i < 20000; ++i) {
+      x = x * 1664525u + 1013904223u;
+      junk.push_back(static_cast<uint8_t>(x >> 24));
+    }
+    MP_CHECK(!mp::decodeImage(junk.data(), junk.size()).isValid(), "random bytes after a JPEG start give an invalid image");
+    MP_CHECK(!mp::jpegLooksSafe(good, 3), "a JPEG cut after three bytes fails the check");
+  }
+};
+static JpegCheckTest g_jpegCheck;
+
 class BmpImageTest final : public mp::test::Test {
 public:
   BmpImageTest() : Test("functional.ui.bmp-artwork", Category::Functional) {}
@@ -737,6 +872,21 @@ public:
     { std::ofstream f(junk, std::ios::binary); f << "not a bitmap at all"; }
     MP_CHECK(!mp::loadBmpImage(juce::File(junk.string())).isValid(),
              "a file that is not a BMP gives an invalid image");
+
+    // A top-down BMP whose height is -2^31: refused, with no exception.
+    {
+      std::ifstream in(dir / "btd.bmp", std::ios::binary);
+      std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      MP_CHECK(bytes.size() > 26, "the top-down BMP exists");
+      if (bytes.size() > 26) {
+        bytes[22] = 0; bytes[23] = 0; bytes[24] = 0; bytes[25] = (char)0x80;
+        const auto tall = dir / "tall.bmp";
+        { std::ofstream f(tall, std::ios::binary); f.write(bytes.data(), (std::streamsize)bytes.size()); }
+        bool threw = false, valid = false;
+        try { valid = mp::loadBmpImage(juce::File(tall.string())).isValid(); } catch (...) { threw = true; }
+        MP_CHECK(!threw && !valid, "a BMP of height -2^31 gives an invalid image");
+      }
+    }
   }
 
 private:
@@ -863,6 +1013,16 @@ public:
     mp::OrganModel bare;
     MP_CHECK(mp::findLibraryHolding({mine.string()}, bare).empty(),
              "a definition naming no package matches nothing");
+
+    // A GrandOrgue file written over the unpacked set names the package in
+    // its sample paths only, kept apart from the set (krasnit, D#1214).
+    mp::OrganModel go;
+    mp::SampleRef gs;
+    gs.sampleId = 1;
+    gs.fileName = "OrganInstallationPackages\\002213\\Pipe\\036-C.wav";
+    go.samples[1] = gs;
+    const std::string c = mp::findLibraryHolding({other.string(), mine.string()}, go);
+    MP_CHECK(!c.empty() && fs::equivalent(c, mine, ec), "a GrandOrgue file's package path finds its library");
   }
 };
 
@@ -1178,6 +1338,71 @@ public:
     MP_CHECK(bank.value(31) == 63, "a detune link centres: (0 + 126) / 2");
   }
 };
+
+#ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
+// The organ's own divisional holds a stop in through a switch no player
+// reaches (Nowa Ruda: "Divisionals: 16" keeps "Bordun 16" drawn beside its
+// knob), and its own divisional cancel lists that switch. General Cancel lets
+// it go too.
+class GeneralCancelHeldSwitchTest final : public mp::test::Test {
+public:
+  GeneralCancelHeldSwitchTest()
+    : Test("functional.control.general-cancel-held-switch", Category::Functional) {}
+  void run() override {
+    const juce::File dir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                               .getChildFile("mp-gc-held");
+    dir.getChildFile("OrganDefinitions").createDirectory();
+    const juce::File odf =
+        dir.getChildFile("OrganDefinitions").getChildFile("gc.Organ_Hauptwerk_xml");
+    odf.replaceWithText(
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>GC held</Identification_Name></_General></ObjectList>"
+        "<ObjectList ObjectType=\"Division\"><Division><DivisionID>1</DivisionID><Name>HW</Name></Division></ObjectList>"
+        "<ObjectList ObjectType=\"Switch\">"
+        "<Switch><SwitchID>16</SwitchID><Name>Bordun 16</Name><Latching>Y</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>21016</SwitchID><Name>Divisionals: 16</Name><Latching>Y</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>23016</SwitchID><Name>Wykonawcze: 16</Name><Latching>Y</Latching>"
+        "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>"
+        "<Switch><SwitchID>61</SwitchID><Name>Divisional HW: Piano</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "<Switch><SwitchID>65</SwitchID><Name>Divisional HW: 0</Name><Latching>N</Latching><Clickable>Y</Clickable></Switch>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"SwitchLinkage\">"
+        "<SwitchLinkage><SourceSwitchID>16</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "<SwitchLinkage><SourceSwitchID>21016</SourceSwitchID><DestSwitchID>23016</DestSwitchID>"
+        "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+        "</ObjectList>"
+        "<ObjectList ObjectType=\"Stop\"><Stop><StopID>16</StopID><Name>Bordun 16</Name>"
+        "<DivisionID>1</DivisionID><ControllingSwitchID>23016</ControllingSwitchID></Stop></ObjectList>"
+        "<ObjectList ObjectType=\"Combination\"><Combination><CombinationID>61</CombinationID><Name>I P</Name>"
+        "<CombinationTypeCode>3</CombinationTypeCode><ActivatingSwitchID>61</ActivatingSwitchID>"
+        "<AllowsCapture>N</AllowsCapture></Combination>"
+        "<Combination><CombinationID>65</CombinationID><Name>I 0</Name><CombinationTypeCode>7</CombinationTypeCode>"
+        "<ActivatingSwitchID>65</ActivatingSwitchID><AllowsCapture>N</AllowsCapture></Combination></ObjectList>"
+        "<ObjectList ObjectType=\"CombinationElement\"><CombinationElement><CombinationElementID>6116</CombinationElementID>"
+        "<CombinationID>61</CombinationID><ControlledSwitchID>21016</ControlledSwitchID>"
+        "<InitialStoredStateIsEngaged>Y</InitialStoredStateIsEngaged></CombinationElement>"
+        "<CombinationElement><CombinationElementID>6516</CombinationElementID><CombinationID>65</CombinationID>"
+        "<ControlledSwitchID>21016</ControlledSwitchID><InitialStoredStateIsEngaged>N</InitialStoredStateIsEngaged>"
+        "</CombinationElement></ObjectList>"
+        "</Hauptwerk>");
+    mp::MasterpieceProcessor proc;
+    const juce::File settings = proc.settingsFileFor(odf);
+    const bool hadSettings = settings.existsAsFile();
+    MP_CHECK(proc.loadOrgan(odf, 0, /*graphicsOnly=*/true).ok, "the organ loads");
+    proc.setSwitchEngaged(61, true);
+    if (proc.switchEngaged(61)) proc.setSwitchEngaged(61, false);
+    MP_CHECK(proc.switchEngaged(21016) && proc.stopEngaged(16),
+             "the divisional draws Bordun 16 through its own switch");
+    proc.pressGeneralCancel();
+    MP_CHECK(!proc.switchEngaged(21016), "General Cancel lets the held switch go");
+    MP_CHECK(!proc.stopEngaged(16), "and Bordun 16 goes in");
+    if (!hadSettings) settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+#endif
 
 #ifdef MP_TEST_HAS_AUDIO  // the processor and JUCE: full build only
 // The Swell panel moves the control a player moves. On the custom-organ
@@ -1710,6 +1935,17 @@ public:
                    "a.Organ_Hauptwerk_xml", o, m, d),
                "uppercase HBX must be detected");
       MP_CHECK(m.hasEncryptedSamples, "uppercase extension must set flag");
+    }
+    // An encrypted definition, as a free evaluation set ships it: refused
+    // with a plain reason, not a parse error.
+    {
+      mp::OrganModel m;
+      mp::OdfDiagnostics d;
+      const std::string blob = std::string("\xff\xff\xff\xffHPWFr,\nG\xcc]", 13) + std::string(64, '\x5f');
+      MP_CHECK(!l.loadFromXmlString(blob, "Haverhill.Organ.Hauptwerk.hbx", o, m, d),
+               "an encrypted definition does not load");
+      MP_CHECK(!d.errors.empty() && d.errors.front().find("encrypted") != std::string::npos,
+               "the reason names the encryption: " + (d.errors.empty() ? std::string("none") : d.errors.front()));
     }
   }
 };
@@ -2298,6 +2534,76 @@ public:
 static ReleaseAllTest g_releaseAll;
 static LoopSeamAndClockTest g_loopSeamAndClock;
 
+// The table of pipe closing times is fixed: the last 30000 of 100000 distinct
+// pipes stay found with their own time, and an unknown pipe reads as never
+// closed.
+class PipeClosedTableTest final : public mp::test::Test {
+public:
+  PipeClosedTableTest() : Test("functional.voice.pipe-closed-table", Category::Functional) {}
+  void run() override {
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 256, 1);
+    constexpr int kPipes = 100000;
+    for (int id = 1; id <= kPipes; ++id) eng.recordPipeClosed(id, id);
+    int found = 0, wrong = 0;
+    for (int id = kPipes - 29999; id <= kPipes; ++id) {
+      int64_t at = -1;
+      if (eng.findPipeClosed(id, at)) {
+        ++found;
+        if (at != id) ++wrong;
+      }
+    }
+    MP_CHECK(found == 30000, "the last 30000 pipes are found");
+    MP_CHECK(wrong == 0, "each keeps its own closing time");
+    int64_t at = 0;
+    MP_CHECK(!eng.findPipeClosed(kPipes + 5, at), "a pipe never released is not found");
+    MP_CHECK(eng.msSincePipeClosed(kPipes + 5) == INT64_MAX, "and reads as never closed");
+    eng.recordPipeClosed(kPipes, 7 + kPipes);
+    MP_CHECK(eng.findPipeClosed(kPipes, at) && at == 7 + kPipes, "a pipe released again takes the later time");
+  }
+};
+static PipeClosedTableTest g_pipeClosedTable;
+
+// FixedKeyMap: entries come and go in any order, and the lookups stay right.
+class FixedKeyMapTest final : public mp::test::Test {
+public:
+  FixedKeyMapTest() : Test("functional.memory.fixed-key-map", Category::Functional) {}
+  void run() override {
+    mp::FixedKeyMap<int> m;
+    m.reset(4096);
+    MP_CHECK(m.empty() && m.find(5) == m.end(), "a new map is empty");
+    // Keys that crowd the same places: multiples of a large power of two.
+    for (int i = 0; i < 3000; ++i) MP_CHECK(m.set(i * 65536 + (i & 255), i), "a key is added");
+    MP_CHECK(m.size() == 3000, "3000 keys held");
+    for (int i = 0; i < 3000; i += 2) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      MP_CHECK(it != m.end() && it->second == i, "the key is found");
+      m.erase(it);
+    }
+    int wrong = 0;
+    for (int i = 0; i < 3000; ++i) {
+      const auto it = m.find(i * 65536 + (i & 255));
+      const bool there = it != m.end();
+      if (there != (i % 2 == 1) || (there && it->second != i)) ++wrong;
+    }
+    MP_CHECK(wrong == 0 && m.size() == 1500, "after taking out every other key the rest are found, the others gone");
+    size_t walked = 0;
+    for (const auto& [key, value] : m) {
+      (void)key;
+      walked += value % 2 == 1 ? 1 : 0;
+    }
+    MP_CHECK(walked == 1500, "a walk reaches every entry once");
+    MP_CHECK(m.set(7, 70) && m.set(7, 71) && m.find(7)->second == 71 && m.size() == 1501,
+             "a key set twice holds one entry");
+    m.clear();
+    MP_CHECK(m.empty() && m.find(7) == m.end(), "clear empties it");
+    mp::FixedKeyMap<int> tiny;
+    tiny.reset(2);
+    MP_CHECK(tiny.set(1, 1) && tiny.set(2, 2) && !tiny.set(3, 3), "a full map refuses a new key");
+  }
+};
+static FixedKeyMapTest g_fixedKeyMap;
+
 // The vector runs (SimdRun) against the per-frame path: the same notes, held
 // and released, in every storage format, mono and stereo, rendered both ways.
 // The answer is the same to the last bit: the engine's files are built
@@ -2873,6 +3179,190 @@ public:
 };
 static PipeSoundsOnceTest g_pipeSoundsOnce;
 
+// A pipe on a sagging chest speaks darker, and brighter on a rise (#1322):
+// its upper harmonics follow the pressure as its level does.
+class WindBrightnessTest final : public mp::test::Test {
+public:
+  WindBrightnessTest() : Test("functional.voice.wind-brightness", Category::Functional) {}
+  void run() override {
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so brightness can be told apart from level.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.velocity = 100;
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.windIndex = 0;
+    // High against whole: the share of the sound above the fundamental.
+    const auto brightness = [](const std::vector<float>& v) {
+      double hi = 0.0, all = 0.0;
+      for (size_t i = 1; i < v.size(); ++i) {
+        const double d = static_cast<double>(v[i]) - v[i - 1];
+        hi += d * d;
+        all += static_cast<double>(v[i]) * v[i];
+      }
+      return all > 0.0 ? std::sqrt(hi / all) : 0.0;
+    };
+    const auto play = [&](float amp, bool on = true) {
+      mp::VoiceEngine::WindMod w;
+      w.ampMul = amp;
+      mp::VoiceEngine eng;
+      eng.prepare(48000.0, 256, 1);
+      if (on) eng.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+      eng.setSampleProvider(fx.provider());
+      eng.setWindMods(&w, 1);
+      eng.startVoice(st, 1);
+      std::vector<float> out(256);
+      float* o[1] = {out.data()};
+      for (int b = 0; b < 8; ++b) {
+        std::fill(out.begin(), out.end(), 0.0f);
+        eng.render(o, 1, 256);
+      }
+      return brightness(out);
+    };
+    const double steady = play(1.0f), sagged = play(0.9f), risen = play(1.1f);
+    // Off as the engine starts: the tone holds whatever the wind does.
+    const double off = play(0.9f, false);
+    MP_CHECK(std::abs(off - steady) < steady * 0.001, "off unless turned on: " + std::to_string(off) + " against " +
+                                                          std::to_string(steady));
+    mp::MasterpieceProcessor proc;
+    MP_CHECK(proc.windRealism() == 1 && !proc.windPitch() && !proc.windHarmonics(),
+             "the program starts with the wind on the level alone, the fastest");
+    proc.setWindRealism(2);
+    MP_CHECK(proc.windPitch() && !proc.windHarmonics(), "the second step adds the pitch");
+    proc.setWindRealism(3);
+    MP_CHECK(proc.windPitch() && proc.windHarmonics(), "the third the harmonics");
+    MP_CHECK(sagged < steady * 0.97, "a sagging chest: darker, " + std::to_string(sagged) + " against " +
+                                         std::to_string(steady));
+    MP_CHECK(risen > steady * 1.03, "a rising chest: brighter, " + std::to_string(risen) + " against " +
+                                        std::to_string(steady));
+  }
+};
+static WindBrightnessTest g_windBrightness;
+
+// One tilt filter for every pipe sounding into a bus (#1569) gives the sound
+// the filter on each pipe gives, with one thread or several.
+class ChestTiltTest final : public mp::test::Test {
+public:
+  ChestTiltTest() : Test("functional.voice.chest-tilt", Category::Functional) {}
+
+  // `pairs`: the voices on two mix pairs, each pair's buses rendered on its
+  // own, one pair after the other in every block.
+  static std::vector<float> play(bool chest, int threads, float brightness, float depth = 0.04f, float rate = 0.05f,
+                                 bool pairs = false) {
+    constexpr int kBlocks = 200, kFrames = 256, kVoices = 24;
+    voicetest::Fixture fx;
+    // A fundamental and a high harmonic, so the tilt has something to move.
+    for (int i = 0; i < fx.attack.numFrames; ++i)
+      fx.attack.frames[static_cast<size_t>(i)] = static_cast<float>(
+          0.5 * std::sin(2.0 * 3.141592653589793 * 440.0 * i / 48000.0) +
+          0.3 * std::sin(2.0 * 3.141592653589793 * 7040.0 * i / 48000.0));
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 64, 2, kFrames);
+    eng.setBusCount(2);
+    eng.setSampleProvider(fx.provider());
+    eng.setWindBrightness(brightness);
+    eng.setChestTilt(chest);
+    if (threads > 1) eng.setRenderThreads(threads, 1);
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 100;
+      st.ratio = 1.0 + 0.004 * i;
+      st.gain = 0.05f;
+      st.windIndex = i % 2;
+      st.busIndex = (i / 2) % 2;
+      st.mixBus = pairs ? (i / 4) % 2 : 0;
+      st.windAmpDepth = 0.5f + 0.25f * static_cast<float>(i % 5);
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    mp::VoiceEngine::WindMod wind[2];
+    std::vector<float> out;
+    std::vector<float> plane[2][2];
+    for (auto& bus : plane)
+      for (auto& ch : bus) ch.assign(kFrames, 0.0f);
+    float* b0[2] = {plane[0][0].data(), plane[0][1].data()};
+    float* b1[2] = {plane[1][0].data(), plane[1][1].data()};
+    float* const* buses[2] = {b0, b1};
+    for (int b = 0; b < kBlocks; ++b) {
+      for (int k = 0; k < 2; ++k) {
+        wind[k].ampMul = 0.95f + depth * static_cast<float>(std::sin(static_cast<double>(rate) * b + 1.7 * k));
+        wind[k].pitchRatio = 1.0;
+      }
+      eng.setWindMods(wind, 2);
+      for (auto& bus : plane)
+        for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+      eng.beginBlock(kFrames);
+      for (int p = 0; p < (pairs ? 2 : 1); ++p) {
+        if (pairs)
+          for (auto& bus : plane)
+            for (auto& ch : bus) std::fill(ch.begin(), ch.end(), 0.0f);
+        if (pairs)
+          eng.renderBuses(buses, 2, 2, kFrames, p);
+        else
+          eng.renderBuses(buses, 2, 2, kFrames);
+        for (auto& bus : plane)
+          for (auto& ch : bus) out.insert(out.end(), ch.begin(), ch.end());
+      }
+    }
+    return out;
+  }
+
+  static double db(const std::vector<float>& a, const std::vector<float>& ref) {
+    double diff = 0.0, sig = 0.0;
+    for (size_t i = 0; i < ref.size(); ++i) {
+      const double d = static_cast<double>(a[i]) - ref[i];
+      diff += d * d;
+      sig += static_cast<double>(ref[i]) * ref[i];
+    }
+    return 10.0 * std::log10(std::max(diff, 1.0e-30) / std::max(sig, 1.0e-30));
+  }
+
+  void run() override {
+    constexpr float on = mp::VoiceEngine::kWindBrightnessOn;
+    for (const int threads : {1, 4}) {
+      const auto perVoice = play(false, threads, on);
+      const auto perChest = play(true, threads, on);
+      const auto flat = play(true, threads, 0.0f);
+      MP_CHECK(perVoice.size() == perChest.size() && !perVoice.empty(), "both renders have output");
+      const double moved = db(perVoice, flat);
+      const double gap = db(perChest, perVoice);
+      std::printf("        %d thread(s): tilt moves the sound %.1f dB below it; one filter per chest and bus differs %.1f dB below it\n",
+                  threads, moved, gap);
+      MP_CHECK(moved > -40.0, "the tilt is audible in this setup");
+      MP_CHECK(gap < -70.0, "one filter per chest and bus matches one per voice: " + std::to_string(gap) + " dB");
+    }
+    // Two mix pairs rendered one after the other: each pair keeps its own
+    // filter memory.
+    for (const int threads : {1, 4}) {
+      const auto perVoice = play(false, threads, on, 0.04f, 0.05f, true);
+      const auto perChest = play(true, threads, on, 0.04f, 0.05f, true);
+      const double gap = db(perChest, perVoice);
+      std::printf("        two pairs, %d thread(s): one filter per chest and bus differs %.1f dB below it\n", threads, gap);
+      MP_CHECK(perVoice.size() == perChest.size() && gap < -70.0,
+               "two pairs one after the other match one filter per voice: " + std::to_string(gap) + " dB");
+    }
+    const auto strongChest = play(true, 1, on, 0.2f, 0.25f);
+    const auto strongVoice = play(false, 1, on, 0.2f, 0.25f);
+    std::printf("        strong wind (0.2, 0.25 rad a block): one filter per chest and bus differs %.1f dB below the sound\n",
+                db(strongChest, strongVoice));
+    const auto one = play(true, 1, on);
+    const auto four = play(true, 4, on);
+    double worst = 0.0;
+    for (size_t i = 0; i < one.size() && i < four.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(one[i] - four[i])));
+    std::printf("        1 thread against 4 helpers: largest difference %.2e\n", worst);
+    MP_CHECK(one.size() == four.size() && worst < 1.0e-5, "four helpers match one thread: " + std::to_string(worst));
+  }
+};
+static ChestTiltTest g_chestTilt;
+
 // Once a pipe's valve closes, the chest no longer reaches it: what sounds is
 // its release and the room. A releasing voice therefore keeps the wind it last
 // spoke with. Following the chest instead slid every tail in pitch and level
@@ -2983,6 +3473,7 @@ public:
       eng.prepare(48000.0, 512, 1);
       eng.setSampleProvider(fx.provider());
       eng.setWindMods(&wind, 1);
+      eng.setWindBrightness(0.0f);  // the level alone; the tone has its own test
       mp::VoiceStart s = st;
       s.windAmpDepth = depth;
       eng.startVoice(s, 1);
@@ -3026,6 +3517,7 @@ public:
     for (auto* e : {&steady, &moving}) {
       e->prepare(48000.0, kBlock, 1);
       e->setSampleProvider(fx.provider());
+      e->setWindBrightness(0.0f);  // the level alone; the tone has its own test
       e->startVoice(st, 1);
     }
     steady.setWindMods(&steadyWind, 1);
@@ -5373,6 +5865,64 @@ public:
                    std::to_string(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false)) + " bytes)");
       MP_CHECK(mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, true) > 700000,
                "and a ring is the bulk of a streaming one");
+      // Decode windows are held by the voices that sound: 5,800 voices count
+      // the windows of 2,048, and the pool is the size it is held at.
+      {
+        const int64_t base = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, false);
+        const int64_t win = mp::VoiceEngine::bytesPerVoice(48000.0, 2.0, false, true) - base;
+        MP_CHECK(win > 40000, "two windows a voice, about 50 KB");
+        MP_CHECK(mp::VoiceEngine::poolBytes(5800, 48000.0, 2.0, false, true) ==
+                     5800 * base + mp::VoiceEngine::kWindowedVoicesCounted * win,
+                 "a large pool counts the windows of the voices that sound");
+        MP_CHECK(mp::VoiceEngine::poolBytes(1000, 48000.0, 2.0, false, true) == 1000 * (base + win),
+                 "a small one counts them all");
+        mp::ZeroPages pages;
+        MP_CHECK(pages.assign(size_t{64} << 20), "64 MB of zero pages");
+        bool zero = true;
+        for (size_t i = 0; i < pages.size(); i += 4096) zero = zero && pages.data()[i] == 0;
+        MP_CHECK(zero, "and they read zero");
+      }
+      // A desktop keeps what its system needs free, the same on 16 GB as on
+      // 128 GB, a tenth of a small device's memory at most (#1628); the
+      // default limit is 95% of the memory.
+      {
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::kSystemReserveBytes == 300 * (int64_t{1} << 20), "300 MB kept");
+        MP_CHECK(mp::desktopReserveBytes(16 * gb) == mp::kSystemReserveBytes, "the reserve kept on 16 GB");
+        MP_CHECK(mp::desktopReserveBytes(128 * gb) == mp::kSystemReserveBytes, "and the same on 128 GB");
+        MP_CHECK(mp::desktopReserveBytes(gb) == gb / 10, "100 MB kept on a 1 GB tablet");
+      }
+      if (mp::processMemoryCeilingBytes() <= 0) {
+        const int64_t total = int64_t{juce::SystemStats::getMemorySizeInMegabytes()} * 1024 * 1024;
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "the reserve of this computer");
+        mp::setMemoryReserveMB(500);
+        MP_CHECK(mp::memoryReserveBytes() == int64_t{500} * 1024 * 1024, "the player's choice of 500 MB kept");
+        mp::setMemoryReserveMB(0);
+        MP_CHECK(mp::memoryReserveBytes() == mp::desktopReserveBytes(total), "and the default again");
+        constexpr int64_t gb = int64_t{1} << 30;
+        MP_CHECK(mp::clampReserveMB(300, 16 * gb) == 300, "300 MB typed is kept");
+        MP_CHECK(mp::clampReserveMB(0, 16 * gb) == 50 && mp::clampReserveMB(10, 16 * gb) == 50, "50 MB at least");
+        MP_CHECK(mp::clampReserveMB(9999999, 16 * gb) == 8192, "half of 16 GB at most");
+        MP_CHECK(mp::MasterpieceProcessor::defaultMemoryLimitMB() ==
+                     juce::SystemStats::getMemorySizeInMegabytes() * 95 / 100,
+                 "the default limit is 95% of the memory");
+      }
+      // The load's estimate: the mean sample without its outliers, times the
+      // samples left, beside what is in.
+      {
+        mp::LoadProgress lp;
+        lp.resetBudget(0);
+        lp.total.store(1000);
+        for (int i = 0; i < 100; ++i) {
+          const int64_t bytes = i % 50 == 49 ? 50'000'000 : 1'000'000;  // a long release now and then
+          lp.charge(bytes);
+          lp.done.store(i + 1);
+        }
+        const int64_t projected = lp.projectedBytes();
+        const int64_t expect = lp.usedBytes.load() + int64_t{1'000'000} * 900;
+        MP_CHECK(projected > expect - 2'000'000 && projected < expect + 2'000'000,
+                 "projected " + std::to_string(projected) + ", expected about " + std::to_string(expect));
+      }
       voicetest::Fixture fx;
       fx.attack = streamed;
       mp::VoiceEngine eng;
@@ -5727,6 +6277,112 @@ public:
   }
 };
 
+// A helper thread the system holds back: the block takes its work and ends
+// without it, with the same samples, and the thread joins again when it can.
+class VoiceEngineLateHelperTest final : public mp::test::Test {
+public:
+  VoiceEngineLateHelperTest() : Test("functional.voice.late-helper", Category::Functional) {}
+
+  void run() override {
+    for (const bool lockFree : {false, true}) {
+      rounds(lockFree, false);
+      rounds(lockFree, true);
+    }
+  }
+
+private:
+  void rounds(bool lockFree, bool buses) {
+    constexpr int kVoices = 256;
+    constexpr int kFrames = 256;
+    const std::string how = std::string(lockFree ? "lock-free" : "lock") + (buses ? ", buses" : ", one bus") + ": ";
+    voicetest::Fixture fx;
+    mp::VoiceEngine held, free;
+    for (auto* e : {&held, &free}) {
+      mp::VoiceEngine::ParallelTuning t;
+      t.atomicWait = lockFree;
+      e->setParallelTuning(t);
+      e->setBusCount(2);
+      e->prepare(48000.0, kVoices, 2, kFrames);
+      e->setSampleProvider(fx.provider());
+      e->setShareFrom(0.0);
+      e->setRenderThreads(4, 8);
+      for (int i = 0; i < kVoices; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.gain = 0.01f * static_cast<float>(1 + i % 7);
+        st.busIndex = i % 2;
+        e->startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+    }
+    // Every helper of one engine stands still until let go, after two
+    // seconds at most.
+    std::atomic<bool> go{false};
+    std::atomic<int> standing{0};
+    held.setWorkerHook([&] {
+      standing.fetch_add(1);
+      const auto t0 = std::chrono::steady_clock::now();
+      while (!go.load() && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2))
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    });
+    for (int k = 0; k < 2000 && standing.load() < 3; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    MP_CHECK(standing.load() == 3, how + "three helpers stand still");
+
+    const auto block = [&](mp::VoiceEngine& e, std::vector<float>& out) {
+      out.assign(4 * kFrames, 0.0f);
+      float* a[2] = {out.data(), out.data() + kFrames};
+      float* b[2] = {out.data() + 2 * kFrames, out.data() + 3 * kFrames};
+      float* const* both[2] = {a, b};
+      if (buses)
+        e.renderBuses(both, 2, 2, kFrames);
+      else
+        e.render(a, 2, kFrames);
+    };
+    std::vector<float> x, y;
+    double worstMs = 0.0;
+    bool same = true;
+    for (int n = 0; n < 8; ++n) {
+      const auto t0 = std::chrono::steady_clock::now();
+      block(held, x);
+      worstMs = std::max(worstMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+      block(free, y);
+      same = same && x == y;
+    }
+    MP_CHECK(worstMs < 1000.0, how + "no block waits for a helper standing still, worst " + std::to_string(worstMs) +
+                                   " ms");
+    MP_CHECK(same, how + "the same samples");
+    bool heard = false;
+    for (const float v : x) heard = heard || v != 0.0f;
+    MP_CHECK(heard, how + "voices sound");
+
+    // Let go, they look for the jobs they missed, find them closed, and take
+    // part in the next ones.
+    go.store(true);
+    same = true;
+    for (int n = 0; n < 400; ++n) {
+      block(held, x);
+      block(free, y);
+      same = same && x == y;
+      if (n % 50 == 0) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    MP_CHECK(same, how + "the same samples with the helpers back");
+
+    // Tasks: each one runs once, helpers early, late or asleep.
+    std::vector<std::atomic<int>> ran(9);
+    bool once = true;
+    for (int n = 0; n < 2000; ++n) {
+      for (auto& r : ran) r.store(0);
+      held.runTasks(
+          static_cast<int>(ran.size()),
+          [](void* ctx, int k) { (*static_cast<std::vector<std::atomic<int>>*>(ctx))[static_cast<size_t>(k)].fetch_add(1); },
+          &ran);
+      for (auto& r : ran) once = once && r.load() == 1;
+    }
+    MP_CHECK(once, how + "every task runs once");
+    held.setWorkerHook({});
+  }
+};
+
 // setWorkerHook(): what joins the render workers to Apple's audio workgroup
 // runs once on each worker, on that worker, and again each time it is set.
 class VoiceEngineWorkerHookTest final : public mp::test::Test {
@@ -5767,7 +6423,13 @@ public:
       const std::lock_guard<std::mutex> lock(m);
       return ran;
     };
+    // The workers run it on their own, with nothing to render.
+    const auto waitFor = [&](size_t n) {
+      for (int k = 0; k < 2000 && runs().size() < n; ++k) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
 
+    waitFor(3);
+    MP_CHECK(runs().size() == 3, "the workers run the hook before any block");
     renderSome();
     auto seen = runs();
     MP_CHECK(seen.size() == 3, "the hook runs once on each of the three workers");
@@ -5779,20 +6441,119 @@ public:
     MP_CHECK(runs().size() == 3, "blocks after it do not run it again");
 
     e.setWorkerHook(hook);
+    waitFor(6);
     renderSome();
     MP_CHECK(runs().size() == 6, "set again, it runs again on every worker");
 
     // A new pool: its workers run the hook set before it.
     e.setRenderThreads(3, 8);
+    waitFor(8);
     renderSome();
     MP_CHECK(runs().size() == 8, "the workers of a new pool run it too");
 
     e.setWorkerHook({});
     renderSome();
     MP_CHECK(runs().size() == 8, "an empty hook does nothing");
+
+    // Render threads held for 40 ms. The block ends in time: a few voices are
+    // the audio thread's alone, and of enough voices to share it takes what
+    // the held threads have not begun.
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const auto timed = [&] {
+      const auto t0 = std::chrono::steady_clock::now();
+      e.render(out, 2, kFrames);
+      return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const double shared = timed();
+    MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
+    MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
+    e.setShareFrom(0.15);
+    e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    const double alone = timed();
+    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
+    MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
+    e.setWorkerHook({});
   }
 };
+static VoiceEngineLateHelperTest g_voiceLateHelper;
 static VoiceEngineWorkerHookTest g_voiceWorkerHook;
+
+// A slow computer (#1704): what a voice costs here, timed, decides when the
+// threads share. And the voices of the whole block count, whatever bus they
+// sound on.
+class VoiceEngineShareSlowComputerTest final : public mp::test::Test {
+public:
+  VoiceEngineShareSlowComputerTest() : Test("functional.voice.share-slow-computer", Category::Functional) {}
+
+  void run() override {
+    constexpr int kFrames = 256;
+    voicetest::Fixture fx;
+    const auto fill = [&](mp::VoiceEngine& e, int n, int buses) {
+      for (int i = 0; i < n; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.gain = 0.01f;
+        st.busIndex = i % buses;
+        e.startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+    };
+    std::vector<float> l(kFrames), r(kFrames);
+    float* out[2] = {l.data(), r.data()};
+
+    {
+      mp::VoiceEngine e;
+      e.prepare(48000.0, 256, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      fill(e, 128, 1);
+      e.render(out, 2, kFrames);
+      // Whatever this computer timed: a fast computer's cost.
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(!e.enoughVoicesToShare(), "128 voices of a fast computer stay on the audio thread");
+      // Four times the cost of a fast computer: a Raspberry Pi.
+      for (int k = 0; k < 2; ++k) e.noteVoiceCost(1.0e-7);
+      MP_CHECK(e.voiceFrameSeconds() > 5.0e-8, "a slow voice raises the cost at once: " +
+                                                     std::to_string(e.voiceFrameSeconds()));
+      MP_CHECK(e.enoughVoicesToShare(), "128 voices of a slow computer are shared");
+      e.noteVoiceCost(1.0e-9);
+      MP_CHECK(e.enoughVoicesToShare(), "one quick block leaves the sharing on");
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(std::fabs(e.voiceFrameSeconds() - 6.0e-9) < 1e-12, "the cost never falls below a fast computer's");
+      MP_CHECK(!e.enoughVoicesToShare(), "quick blocks bring the audio thread back alone");
+    }
+
+    // Four buses of 160 voices, fixed shares: no bus alone is worth sharing,
+    // the block is, and the render threads take part.
+    for (const bool chunks : {false, true}) {
+      mp::VoiceEngine e;
+      mp::VoiceEngine::ParallelTuning t;
+      t.dynamic = chunks;
+      e.setParallelTuning(t);
+      e.setBusCount(4);
+      e.prepare(48000.0, 640, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      e.setTiming(true);
+      fill(e, 640, 4);
+      std::vector<std::vector<float>> planes(8, std::vector<float>(kFrames));
+      float* p[4][2];
+      for (int b = 0; b < 4; ++b)
+        for (int c = 0; c < 2; ++c) p[b][c] = planes[static_cast<size_t>(2 * b + c)].data();
+      float* const* buses[4] = {p[0], p[1], p[2], p[3]};
+      for (int n = 0; n < 4; ++n) e.renderBuses(buses, 4, 2, kFrames);
+      int64_t busy = 0;
+      for (const int64_t ns : e.threadBusyNs()) busy += ns;
+      MP_CHECK(busy > 0, std::string(chunks ? "chunks" : "fixed shares") +
+                             ": the render threads share 640 voices on four buses");
+    }
+  }
+};
+static VoiceEngineShareSlowComputerTest g_voiceShareSlowComputer;
 
 class VoiceEngineThreadingTest final : public mp::test::Test {
 public:
@@ -6668,6 +7429,52 @@ public:
       MP_CHECK(first && second && !node, "every knob wired into a coupler's node is the coupler");
     }
 
+    // A GrandOrgue coupler as Alessandria's (#1356): knob 8018 is what the
+    // key action waits on; reversible piston 12503 flips it (3/7, springing
+    // back) and "__mirror of 8018" is its second drawing, wired both ways.
+    // Only the knob is the coupler: the crescendo "drew" the piston, which
+    // flipped the coupler off, and took the mirror back with the coupler.
+    {
+      mp::OrganModel a = m;
+      for (const auto& [id, name] : {std::pair<mp::Id, const char*>{8018, "Coupler: II 8 I"},
+                                     {12503, "Piston II-I"}, {30001, "__mirror of 8018"}}) {
+        mp::Switch s;
+        s.switchId = id;
+        s.name = name;
+        s.dispInstanceId = id;
+        s.clickable = true;
+        s.latching = id != 12503;
+        a.switches[id] = s;
+      }
+      mp::SwitchLinkage flip;
+      flip.sourceSwitchId = 12503;
+      flip.destSwitchId = 8018;
+      flip.engageAction = 3;
+      flip.disengageAction = 7;
+      a.switchLinkages.push_back(flip);
+      for (const auto& [from, to] : {std::pair<mp::Id, mp::Id>{8018, 30001}, {30001, 8018}}) {
+        mp::SwitchLinkage l;
+        l.sourceSwitchId = from;
+        l.destSwitchId = to;
+        a.switchLinkages.push_back(l);
+      }
+      mp::KeyAction coupled;
+      coupled.sourceKeyboard = 2;
+      coupled.destKeyboard = 1;
+      coupled.conditionSwitchId = 8018;
+      a.keyActions.push_back(coupled);
+      const auto got = PC::collect(a, nullptr);
+      bool knob = false, piston = false, mirror = false;
+      for (const auto& e : got) {
+        knob = knob || (e.kind == K::Switch && e.id == 8018);
+        piston = piston || (e.kind == K::Switch && e.id == 12503);
+        mirror = mirror || (e.kind == K::Switch && e.id == 30001);
+      }
+      MP_CHECK(knob, "the coupler's knob is registration");
+      MP_CHECK(!piston, "a reversible piston into a coupler is never registration");
+      MP_CHECK(!mirror, "a knob's mirror is never registration beside the knob");
+    }
+
     // A coupler worked through a delay, as Friesach's are (#90): knob 45
     // conditions a ramp whose top stage engages 145, the switch the key action
     // waits on. The coupler is registered as its knob.
@@ -6765,6 +7572,86 @@ public:
                "a coupler that sounds its own action noise is still a coupler");
     }
 
+    // Bacsfa: a stop of the Pedal, worked by the Great's tremulant switch,
+    // sounds only the tremulant's engaging and disengaging clicks. It is the
+    // tremulant's noise, and the Pedal's divisionals leave the tremulant alone.
+    {
+      mp::OrganModel c = m;
+      mp::Stop click;
+      click.stopId = 21;
+      click.divisionId = 1;
+      click.name = "TremulantEffect_400";
+      click.controllingSwitchId = 400;
+      for (int effect : {mp::StopRankEntry::kOnEngage, mp::StopRankEntry::kOnDisengage}) {
+        mp::StopRankEntry e;
+        e.rankId = 92;
+        e.actionType = mp::StopRankEntry::kStopSwitch;
+        e.actionEffect = effect;
+        click.ranks.push_back(e);
+      }
+      c.stops[21] = click;
+      mp::Rank r;
+      r.rankId = 92;
+      mp::Pipe pipe;
+      pipe.pipeId = 920;
+      r.pipes.push_back(pipe);
+      c.ranks[92] = r;
+      bool clickStop = false;
+      mp::Id tremDivision = 0;
+      for (const auto& e : PC::collect(c, nullptr)) {
+        clickStop = clickStop || (e.kind == K::Stop && e.id == 21);
+        if (e.kind == K::Switch && e.id == 400) tremDivision = e.divisionId;
+      }
+      MP_CHECK(!clickStop, "a stop that only clicks as its knob moves is no registration");
+      MP_CHECK(tremDivision == 2, "the tremulant stays with the Great it shakes");
+    }
+
+    // Sherborne (#1658): each stop sounds only its knob's noises through its
+    // stop rows and plays its pipes through the switch network. Its switch
+    // works no coupler and no tremulant: the stop is registration, and
+    // General Cancel puts it in.
+    {
+      mp::OrganModel c = m;
+      mp::Stop own;
+      own.stopId = 22;
+      own.divisionId = 1;
+      own.name = "Sw. Open Diapason 8";
+      own.controllingSwitchId = 10184;
+      for (int effect : {mp::StopRankEntry::kOnEngage, mp::StopRankEntry::kOnDisengage}) {
+        mp::StopRankEntry e;
+        e.rankId = 93;
+        e.actionType = mp::StopRankEntry::kStopSwitch;
+        e.actionEffect = effect;
+        own.ranks.push_back(e);
+      }
+      c.stops[22] = own;
+      mp::Switch knob;
+      knob.switchId = 10184;
+      knob.name = "Sw. Open Diapason 8";
+      knob.dispInstanceId = 10184;
+      knob.clickable = true;
+      knob.latching = true;
+      c.switches[10184] = knob;
+      mp::Rank r;
+      r.rankId = 93;
+      mp::Pipe pipe;
+      pipe.pipeId = 930;
+      r.pipes.push_back(pipe);
+      c.ranks[93] = r;
+      bool registered = false;
+      for (const auto& e : PC::collect(c, nullptr)) registered = registered || (e.kind == K::Stop && e.id == 22);
+      MP_CHECK(registered, "a stop whose own switch sounds only its knob is still registration");
+      // The same rows on a coupler's switch are that coupler's click.
+      mp::KeyAction coupler;
+      coupler.sourceKeyboard = 2;
+      coupler.destKeyboard = 1;
+      coupler.conditionSwitchId = 10184;
+      c.keyActions.push_back(coupler);
+      registered = false;
+      for (const auto& e : PC::collect(c, nullptr)) registered = registered || (e.kind == K::Stop && e.id == 22);
+      MP_CHECK(!registered, "on a coupler's switch the same rows are the coupler's click");
+    }
+
     // #591, Ashton: a unison off gates each key's wire into its division's
     // inputs, and waits on no key action.
     {
@@ -6788,9 +7675,14 @@ public:
         u.switchLinkages.push_back(l);
       }
       mp::Id division = 0;
+      bool marked = false;
       for (const auto& e : PC::collect(u, nullptr))
-        if (e.kind == K::Switch && e.id == 803) division = e.divisionId;
+        if (e.kind == K::Switch && e.id == 803) {
+          division = e.divisionId;
+          marked = e.unisonOff;
+        }
       MP_CHECK(division == 2, "a unison off written into the keys' wires is the Great's coupler");
+      MP_CHECK(marked, "and known as a unison off, for the ready-made Tutti (#1515)");
 
       // Bückeburg: a compass switch gates only the top keys' wires. It
       // belongs to the console, and stays out of the combinations.
@@ -7369,6 +8261,97 @@ public:
     cres.moveControl(9001, 127, 0, out);
     MP_CHECK(out.size() == 1 && out.front().switchId == 99 && !out.front().engage,
              "a blower's release row stops it and fires nothing else");
+
+    // --- the same crescendo on the event network ---------------------------
+    // Hauptwerk taken literally: every step passed on the way up stays
+    // engaged, so the step below is released and engaged again, and its
+    // switch fires its combination once more.
+    for (mp::Id id : {mp::Id{700}, mp::Id{701}, mp::Id{702}, mp::Id{703}, mp::Id{99}}) {
+      mp::Switch s;
+      s.switchId = id;
+      duren.switches[id] = s;
+    }
+    for (mp::Id id : {mp::Id{5}, mp::Id{9001}}) {
+      mp::ContinuousControl c;
+      c.controlId = id;
+      duren.continuousControls[id] = c;
+    }
+    struct Moves final : mp::NetworkListener {
+      std::vector<std::pair<mp::Id, bool>> moved;
+      void switchMoved(mp::Id id, bool engaged, double) override { moved.emplace_back(id, engaged); }
+    } moves;
+    const auto lastOn = [&moves] {
+      for (auto m = moves.moved.rbegin(); m != moves.moved.rend(); ++m)
+        if (m->second) return m->first;
+      return mp::Id{0};
+    };
+    mp::EventNetwork net;
+    net.setDrivesStages(true);
+    net.setListener(&moves);
+    net.resetSwitches(duren);
+    net.resetControls(duren, nullptr);
+    net.propagate(0, &net.engagedSwitches());
+    net.setValue(5, 13);
+    MP_CHECK(lastOn() == 703 && net.engaged(701) && net.engaged(702) && net.engaged(703),
+             "event: up to 13, each step passed engaged and 703 last");
+    moves.moved.clear();
+    net.setValue(5, 9);
+    MP_CHECK(!net.engaged(703), "event: leaving 13 downwards releases that step");
+    MP_CHECK(moves.moved.size() == 3 && moves.moved[1] == std::make_pair(mp::Id{702}, false) &&
+                 moves.moved[2] == std::make_pair(mp::Id{702}, true),
+             "event: and moves the step below out and in again: " + std::to_string(moves.moved.size()) + " moves");
+    moves.moved.clear();
+    net.setValue(5, 8);
+    MP_CHECK(moves.moved.empty() && net.engaged(702), "event: arriving on 8 from above is still that step");
+    net.setValue(5, 0);
+    MP_CHECK(lastOn() == 700 && net.engaged(700) && !net.engaged(701) && !net.engaged(702),
+             "event: back to the start plays the first step's combination last");
+    moves.moved.clear();
+    net.setValue(5, 6);
+    MP_CHECK(lastOn() == 701 && moves.moved.size() == 1, "event: and forward again plays the next");
+    net.setValue(9001, 127);
+    MP_CHECK(net.engaged(99), "event: the blower starts");
+    moves.moved.clear();
+    net.setValue(9001, 0);
+    MP_CHECK(moves.moved.size() == 1 && moves.moved.front() == std::make_pair(mp::Id{99}, false),
+             "event: a blower's release row stops it and fires nothing else");
+
+    // Alessandria's crescendo: every row claims all four, each switch fires
+    // its step's combination. On the event network a row that engages and
+    // releases for one direction pulses its switch, so each crossing fires.
+    mp::OrganModel ales;
+    for (const auto& [value, id] : {std::pair<int, mp::Id>{2, 800}, {5, 801}, {9, 802}}) {
+      ales.controlStageSwitches.push_back(step(6, value, id));
+      mp::Switch s;
+      s.switchId = id;
+      ales.switches[id] = s;
+      mp::Combination c;
+      c.combinationId = 2000 + id;
+      c.type = 4;
+      c.activatingSwitchId = id;
+      ales.combinations[c.combinationId] = c;
+    }
+    mp::ContinuousControl shoe;
+    shoe.controlId = 6;
+    ales.continuousControls[6] = shoe;
+    mp::EventNetwork pulsed;
+    pulsed.setDrivesStages(true);
+    pulsed.setListener(&moves);
+    pulsed.resetSwitches(ales);
+    pulsed.resetControls(ales, nullptr);
+    pulsed.propagate(0, &pulsed.engagedSwitches());
+    moves.moved.clear();
+    pulsed.setValue(6, 9);
+    MP_CHECK(moves.moved.size() == 6 && lastOn() == 802 && !pulsed.engaged(802),
+             "event, all four: each step passed on the way up pulsed, 802 last: " +
+                 std::to_string(moves.moved.size()) + " moves");
+    moves.moved.clear();
+    pulsed.setValue(6, 3);
+    MP_CHECK(moves.moved.size() == 2 && lastOn() == 801,
+             "event, all four: on the way down, the step whose threshold the shoe passed");
+    moves.moved.clear();
+    pulsed.setValue(6, 0);
+    MP_CHECK(lastOn() == 800, "event, all four: back to the start, the first step");
   }
 };
 
@@ -8233,8 +9216,10 @@ class LcdPanelTest final : public mp::test::Test {
 public:
   LcdPanelTest() : Test("functional.midi.lcd-panels", Category::Functional) {}
 
+  // A prefix of other hardware: one message per line.
   static mp::LcdPanels twoLine() {
     mp::LcdPanels p;
+    p.setHeader({0x41});
     mp::LcdPanel panel;
     panel.hardwareId = 3;
     panel.lineWidth = 16;
@@ -8309,11 +9294,43 @@ public:
       MP_CHECK(m.front() == 0xF0 && m.back() == 0xF7, "framed F0..F7");
       MP_CHECK(m.size() == 1 + 1 + 1 + 1 + 16 + 1,
                "header, hardware id, line index, 16 chars");
-      MP_CHECK(m[1] == 0x7D, "default manufacturer id is the reserved one");
+      MP_CHECK(m[1] == 0x41, "the configured prefix follows F0");
       MP_CHECK(m[2] == 3, "hardware id addresses the panel");
       MP_CHECK(m[3] == 0 && msgs[1][3] == 1, "lines are numbered in order");
       for (size_t i = 1; i + 1 < m.size(); ++i)
         MP_CHECK(m[i] < 0x80, "every payload byte is seven-bit");
+    }
+
+    // --- the Hauptwerk LCD message -----------------------------------------
+    // The default prefix. Byte for byte what Hauptwerk sent to display 0 with
+    // St Anne's, Moseley loaded (captured 2026-12-11): F0 7D 01, the id low
+    // byte first, colour 1 white, two lines of 16, F7.
+    {
+      mp::LcdPanels p;
+      MP_CHECK(p.hauptwerkFrame(), "the default prefix is the Hauptwerk message");
+      mp::LcdPanel panel;
+      panel.hardwareId = 0;
+      panel.lineWidth = 16;
+      panel.lines.push_back({mp::LcdField::OrganName, ""});
+      panel.lines.push_back({mp::LcdField::Literal, "Step 000 Cue 000"});
+      p.addPanel(panel);
+      mp::LcdState s;
+      s.organName = "StAnnesMoseley";
+      const auto msgs = p.update(s);
+      const std::vector<uint8_t> captured{
+          0xF0, 0x7D, 0x01, 0x00, 0x00, 0x01, 0x53, 0x74, 0x41, 0x6E, 0x6E, 0x65, 0x73,
+          0x4D, 0x6F, 0x73, 0x65, 0x6C, 0x65, 0x79, 0x20, 0x20, 0x53, 0x74, 0x65, 0x70,
+          0x20, 0x30, 0x30, 0x30, 0x20, 0x43, 0x75, 0x65, 0x20, 0x30, 0x30, 0x30, 0xF7};
+      MP_CHECK(msgs.size() == 1 && msgs[0] == captured, "one message per panel, the same bytes as Hauptwerk");
+      MP_CHECK(p.update(s).empty(), "an unchanged panel sends nothing");
+
+      mp::LcdPanels q;
+      panel.hardwareId = 130;
+      panel.colour = 3;
+      q.addPanel(panel);
+      const auto m = q.update(s);
+      MP_CHECK(m.size() == 1 && m[0][3] == 2 && m[0][4] == 1 && m[0][5] == 3,
+               "display 130 goes out as 02 01, low byte first, then the colour");
     }
 
     // --- only what changed ------------------------------------------------
@@ -8707,6 +9724,41 @@ public:
     map.bind(shoe);
     MP_CHECK(map.actionFor(cc(11), 0).value == 127,
              "an inverted shoe reads open when the pedal is up");
+
+    // --- a plugin's host, which names no device (#1600) -----------------
+    {
+      mp::MidiMap m;
+      mp::MidiBinding pinned;
+      pinned.source = cc(20, 1);
+      pinned.source.deviceId = m.devices().idFor("Console Stops");
+      pinned.targetKind = mp::MidiTargetKind::ContinuousControl;
+      pinned.targetId = 5;
+      m.bind(pinned);
+      auto kb = mp::MidiMap::KeyboardBinding{};
+      kb.keyboardId = 2;
+      kb.channel = 2;
+      kb.lowKey = 0;
+      kb.highKey = 127;
+      kb.deviceId = pinned.source.deviceId;
+      m.addKeyboardBinding(kb);
+      std::vector<mp::MidiMap::KeyHit> hits;
+      MP_CHECK(!m.actionFor(cc(20, 1), 64).valid() && m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 0,
+               "in the program, a message with no device leaves a console's mappings alone");
+      m.setHostOnly(true);
+      const auto hosted = m.actionFor(cc(20, 1), 64);
+      MP_CHECK(hosted.kind == mp::MidiTargetKind::ContinuousControl && hosted.targetId == 5,
+               "in a plugin, the host's message moves what the console's controller was learned for");
+      hits.clear();
+      MP_CHECK(m.matchKeyboards(0, 2, 60, 100, 0.0, hits) == 1,
+               "and the host's notes play the manual the console was assigned");
+      MP_CHECK(!m.actionFor(cc(20, 3), 64).valid(), "another channel still moves nothing");
+      mp::MidiBinding loose;
+      loose.source = cc(20, 1);
+      loose.targetKind = mp::MidiTargetKind::ContinuousControl;
+      loose.targetId = 6;
+      m.bind(loose);
+      MP_CHECK(m.actionFor(cc(20, 1), 64).targetId == 6, "a mapping with no device comes first");
+    }
 
     // --- a latching drawstop -------------------------------------------
     mp::MidiBinding stop;
@@ -9538,6 +10590,83 @@ public:
         MP_CHECK(b && b->releaseCue < 0, "and marks no release");
       }
 
+      // Held notes that stopped after about 5 s (#1461): a cue on the loop's
+      // own last frame, and a loop end one past the file's last frame. Both
+      // keep the loop; the first still starts the release at that cue.
+      for (const int variant : {0, 1}) {
+        const auto f = root.getChildFile(variant == 0 ? "cue-on-loop-end.wav" : "end-past-file.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        juce::StringPairArray m;
+        m.set("NumSampleLoops", "1");
+        m.set("Loop0Start", "500");
+        m.set("Loop0End", variant == 0 ? "1499" : "2000");
+        if (variant == 0) {
+          m.set("NumCuePoints", "1");
+          m.set("Cue0Identifier", "1"); m.set("Cue0Offset", "1499");
+        }
+        std::unique_ptr<juce::AudioFormatWriter> w(
+            fmt.createWriterFor(os.release(), 48000.0, 1, 16, m, 0));
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i)
+          tone.setSample(0, i, static_cast<float>(0.5 * std::sin(0.05 * i)));
+        w->writeFromAudioSampleBuffer(tone, 0, 2000);
+        w.reset();
+        mp::SampleRef r;
+        r.sampleId = 9 + variant;
+        r.fileName = f.getFileName().toStdString();
+        mp::OrganModel om;
+        om.samples[r.sampleId] = r;
+        mp::SampleLibrary lib;
+        lib.loadAll(om, rootPath, 0, mp::LoopSelection::Longest);
+        const mp::SampleBuffer* b = lib.provider()(r.sampleId);
+        MP_CHECK(b && b->loops() && b->loopStart == 500,
+                 variant == 0 ? "a cue on the loop's last frame keeps the loop"
+                              : "a loop end one past the last frame keeps the loop");
+        MP_CHECK(b && b->loopEnd == (variant == 0 ? 1500 : 2000),
+                 "and the loop ends where the file says");
+      }
+
+      // A bell that chimed once (#1548): one loop over the whole file and a
+      // cue inside it. An organ defined in GrandOrgue's format keeps the loop,
+      // as GrandOrgue does, and the cue marks the file's own release. Any
+      // other does the same when the file has no other loop (#1659, Oloron's
+      // pedal, whose held notes stopped); with others, the rule of #53 above.
+      {
+        const auto f = root.getChildFile("bell.wav");
+        f.deleteFile();
+        std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+        juce::StringPairArray m;
+        m.set("NumSampleLoops", "1");
+        m.set("Loop0Start", "1"); m.set("Loop0End", "1999");
+        m.set("NumCuePoints", "1");
+        m.set("Cue0Identifier", "1"); m.set("Cue0Offset", "500");
+        std::unique_ptr<juce::AudioFormatWriter> w(
+            fmt.createWriterFor(os.release(), 48000.0, 1, 16, m, 0));
+        juce::AudioBuffer<float> tone(1, 2000);
+        for (int i = 0; i < 2000; ++i)
+          tone.setSample(0, i, static_cast<float>(0.5 * std::sin(0.05 * i)));
+        w->writeFromAudioSampleBuffer(tone, 0, 2000);
+        w.reset();
+        for (const bool go : {false, true}) {
+          mp::SampleRef r;
+          r.sampleId = 11;
+          r.fileName = "bell.wav";
+          mp::OrganModel om;
+          om.samples[11] = r;
+          if (go) om.grandOrgueRanks["Stop009"] = {};
+          mp::SampleLibrary lib;
+          lib.loadAll(om, rootPath, 0, mp::LoopSelection::Longest);
+          const mp::SampleBuffer* b = lib.provider()(11);
+          MP_CHECK(b != nullptr, "the bell loads");
+          if (b == nullptr) continue;
+          MP_CHECK(b->loops() && b->loopStart == 1 && b->loopEnd == 2000,
+                   go ? "a GrandOrgue organ keeps the loop with a cue inside it"
+                      : "any other organ keeps it too, the only loop of the file (#1659)");
+          MP_CHECK(b->releaseCue == 500, "and its release starts at the cue");
+        }
+      }
+
       // The preload head is a MINIMUM, not a cap. A head of 500 frames would
       // cut off every loop in this file, and a sample whose loop is missing
       // does not sustain — the note simply dies. So the read is extended to
@@ -9872,13 +11001,12 @@ public:
     MP_CHECK(proc.settingsFileFor(odfA).existsAsFile(),
              "a per-organ settings file now holds the level");
 
-    // A different organ, never touched, must not inherit this one's live
-    // value just because it is still sitting in the parameter.
+    // A different organ, never touched, starts at the level in force when
+    // that is below unity (#1342): the player turned down stays turned down.
     auto r2 = proc.loadOrgan(odfB, 0, true);
     MP_CHECK(r2.ok, "the second fixture loads graphics-only");
-    MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f,
-             "switching to an untouched organ resets to unity rather than "
-             "carrying the first organ's level");
+    MP_CHECK(std::abs(gain() - 0.5f) < 1e-4f,
+             "an untouched organ starts at the level in force, below unity");
 
     // Coming back to the first organ restores exactly what was saved for it,
     // unprompted — no Settings dialog, no explicit save.
@@ -10341,6 +11469,8 @@ public:
       mp::VoiceEngine eng;
       eng.prepare(kSampleRate, kVoices, 2, kBlock);
       eng.setSampleProvider(fx.provider());
+      // The vector paths, as the faster engine (on by default) gives them.
+      eng.setSimd(true);
       if (threads > 1) eng.setRenderThreads(threads, 8);
       for (int i = 0; i < kVoices; ++i) {
         mp::VoiceStart st;
@@ -10603,6 +11733,64 @@ public:
 };
 static VoiceChordStartPerfTest g_voiceChordStartPerf;
 
+// A key let go opens its own voices and no other key's (#1582): 3,000 held
+// voices over 50 keys, a pipe two keys hold, and the time 16 keys take.
+class KeyReleaseIndexTest final : public mp::test::Test {
+public:
+  KeyReleaseIndexTest() : Test("functional.voice.key-release-index", Category::Functional) {}
+  void run() override {
+    constexpr int kPipes = 3000;
+    voicetest::Fixture fx;
+    std::vector<mp::Pipe> pipes(kPipes, fx.pipe);
+    for (int i = 0; i < kPipes; ++i) pipes[static_cast<size_t>(i)].pipeId = 1000 + i;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4096, 2);
+    eng.setSampleProvider(fx.provider());
+    std::vector<int> slots(kPipes, -1);
+    const auto key = [](int i) { return static_cast<uint64_t>(i / 60 + 1); };
+    for (int i = 0; i < kPipes; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &pipes[static_cast<size_t>(i)];
+      st.layer = &pipes[static_cast<size_t>(i)].layers[0];
+      st.joinSpeaking = true;
+      slots[static_cast<size_t>(i)] = eng.startVoice(st, key(i));
+    }
+    // Key 99 holds key 1's first pipe too.
+    {
+      mp::VoiceStart st;
+      st.pipe = &pipes[0];
+      st.layer = &pipes[0].layers[0];
+      st.joinSpeaking = true;
+      MP_CHECK(eng.startVoice(st, 99) == slots[0], "a second key joins the speaking pipe");
+    }
+    const auto released = [&](int i) {
+      return eng.voice(slots[static_cast<size_t>(i)]).phase == mp::VoicePhase::Release;
+    };
+    const auto count = [&](uint64_t k) {
+      int n = 0;
+      for (int i = 0; i < kPipes; ++i) n += key(i) == k && released(i) ? 1 : 0;
+      return n;
+    };
+    eng.noteOff(7, mp::NoteRelease{});
+    int others = 0;
+    for (int i = 0; i < kPipes; ++i) others += key(i) != 7 && released(i) ? 1 : 0;
+    MP_CHECK(count(7) == 60 && others == 0,
+             "key 7 lets its 60 pipes go and no other: " + std::to_string(count(7)) + ", " + std::to_string(others));
+    eng.noteOff(1, mp::NoteRelease{});
+    MP_CHECK(count(1) == 59 && !released(0), "key 1 lets 59 go; the pipe key 99 holds speaks on");
+    eng.noteOff(99, mp::NoteRelease{});
+    MP_CHECK(released(0), "and goes with key 99");
+    const auto t0 = std::chrono::steady_clock::now();
+    for (uint64_t k = 10; k < 26; ++k) eng.noteOff(k, mp::NoteRelease{});
+    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count();
+    int gone = 0;
+    for (uint64_t k = 10; k < 26; ++k) gone += count(k);
+    MP_CHECK(gone == 16 * 60, "16 keys let 960 pipes go: " + std::to_string(gone));
+    std::printf("        16 keys let go over %d held voices: %.0f us\n", kPipes, us);
+  }
+};
+static KeyReleaseIndexTest g_keyReleaseIndex;
+
 // The whole engine with and without the vector runs: 512 looping voices, as
 // perf.voice.polyphony, in two storage formats. The ratio is what an
 // optimised build buys in polyphony on this machine.
@@ -10611,7 +11799,7 @@ public:
   VoiceSimdPerfTest() : Test("perf.voice.polyphony-simd", Category::Perf) {}
 
   static double realtime(mp::simd::Isa isa, voicetest::Fixture& fx, int voices,
-                         double loopFadeMs = 0.0) {
+                         double loopFadeMs = 0.0, double spread = 0.0005) {
     constexpr double kRate = 48000.0;
     constexpr int kBlock = 256, kBlocks = 400;
     mp::VoiceEngine eng;
@@ -10623,7 +11811,7 @@ public:
       st.pipe = &fx.pipe;
       st.layer = &fx.pipe.layers[0];
       st.velocity = 64 + (i % 60);
-      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.ratio = 1.0 + spread * (i % 97);
       st.gain = 0.02f;
       st.loopCrossfadeMs = loopFadeMs;
       eng.startVoice(st, static_cast<uint64_t>(i + 1));
@@ -10661,6 +11849,12 @@ public:
                     format == 0 ? "mono float  " : "stereo 16-bit", off, mp::simd::isaName(isa), on,
                     on / off);
         MP_CHECK(off > 0.0 && on > 0.0, "both ways rendered");
+        // Every voice at the pitch it was recorded at: no interpolation.
+        const double recorded = realtime(isa, fx, 512, 0.0, 0.0);
+        std::printf("        512 voices, %s at the recorded pitch: %s runs %.1fx realtime (%.2fx of the runs above)\n",
+                    format == 0 ? "mono float  " : "stereo 16-bit", mp::simd::isaName(isa), recorded,
+                    recorded / on);
+        MP_CHECK(recorded > 0.0, "the recorded pitch rendered");
       }
     }
 
@@ -10680,6 +11874,462 @@ public:
   }
 };
 static VoiceSimdPerfTest g_voiceSimdPerf;
+
+// Buses nobody sounds on cost nothing and stay silent: renderBuses with helper
+// threads, voices on two of sixteen buses, matches the same voices rendered by
+// the audio thread alone, with equal shares and with dynamic chunks (#1588).
+class VoiceSparseBusSumTest final : public mp::test::Test {
+public:
+  VoiceSparseBusSumTest() : Test("functional.voice.sparse-bus-sum", Category::Functional) {}
+
+  static constexpr int kBuses = 16;
+  static constexpr int kFrames = 64;
+  static constexpr int kBlocks = 50;
+
+  static std::vector<std::vector<float>> renderAll(bool dynamic, int threads) {
+    voicetest::Fixture fx;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 128, 2, kFrames);
+    eng.setSampleProvider(fx.provider());
+    eng.setBusCount(kBuses);
+    mp::VoiceEngine::ParallelTuning tuning;
+    tuning.dynamic = dynamic;
+    eng.setParallelTuning(tuning);
+    if (threads > 1) eng.setRenderThreads(threads, 8);
+    for (int i = 0; i < 80; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.ratio = 1.0 + 0.0005 * (i % 97);
+      st.gain = 0.01f;
+      st.busIndex = i % 2 == 0 ? 3 : 11;
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    // Planes: bus, channel, then the frames of every block in turn.
+    std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                           std::vector<float>(static_cast<size_t>(kBlocks) * kFrames, 0.0f));
+    std::vector<std::vector<float>> block(static_cast<size_t>(kBuses) * 2,
+                                          std::vector<float>(static_cast<size_t>(kFrames), 0.0f));
+    std::vector<float*> chans(static_cast<size_t>(kBuses) * 2);
+    std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+    for (int b = 0; b < kBuses; ++b) {
+      chans[static_cast<size_t>(b) * 2] = block[static_cast<size_t>(b) * 2].data();
+      chans[static_cast<size_t>(b) * 2 + 1] = block[static_cast<size_t>(b) * 2 + 1].data();
+      busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+    }
+    for (int n = 0; n < kBlocks; ++n) {
+      for (auto& p : block) std::fill(p.begin(), p.end(), 0.0f);
+      eng.renderBuses(busOut.data(), kBuses, 2, kFrames);
+      for (size_t p = 0; p < block.size(); ++p)
+        std::copy(block[p].begin(), block[p].end(), planes[p].begin() + static_cast<size_t>(n) * kFrames);
+    }
+    return planes;
+  }
+
+  void run() override {
+    for (const bool dynamic : {false, true}) {
+      const char* mode = dynamic ? "dynamic chunks" : "equal shares";
+      const auto alone = renderAll(dynamic, 1);
+      const auto helped = renderAll(dynamic, 5);
+      float loud = 0.0f;
+      for (int b = 0; b < kBuses; ++b)
+        for (int c = 0; c < 2; ++c) {
+          const auto& a = alone[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          const auto& h = helped[static_cast<size_t>(b) * 2 + static_cast<size_t>(c)];
+          float worst = 0.0f;
+          bool silent = true;
+          for (size_t i = 0; i < a.size(); ++i) {
+            worst = std::max(worst, std::fabs(a[i] - h[i]));
+            if (h[i] != 0.0f) silent = false;
+            loud = std::max(loud, std::fabs(h[i]));
+          }
+          const std::string where = std::string(mode) + ", bus " + std::to_string(b) + " channel " + std::to_string(c);
+          MP_CHECK(worst <= 1e-6f, where + ": helpers match the audio thread alone (worst " + std::to_string(worst) + ")");
+          if (b != 3 && b != 11) MP_CHECK(silent, where + ": a bus without voices is exactly 0.0");
+        }
+      MP_CHECK(loud > 0.0f, std::string(mode) + ": the voiced buses sound");
+    }
+  }
+};
+static VoiceSparseBusSumTest g_voiceSparseBusSum;
+
+// What each thing that moves a voice costs: 512 stereo 16-bit voices at the
+// recorded pitch, one feature at a time, against the plain copy. The figures
+// that say where the next voices are (#1596).
+class VoiceCostPerfTest final : public mp::test::Test {
+public:
+  VoiceCostPerfTest() : Test("perf.voice.costs", Category::Perf) {}
+
+  struct Case {
+    const char* name;
+    std::function<void(mp::VoiceStart&, int)> start;        // each voice's start
+    std::function<void(mp::VoiceEngine&, int)> block;       // before each block
+    std::function<void(voicetest::Fixture&)> fixture;       // the pipe's layer
+  };
+
+  static double realtime(const Case& c, int blockFrames) {
+    constexpr double kRate = 48000.0;
+    constexpr int kVoices = 512;
+    const int blocks = 400 * 256 / blockFrames;
+    voicetest::Fixture fx;
+    fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+    fx.attack.pcm16.resize(fx.attack.frames.size());
+    for (size_t i = 0; i < fx.attack.frames.size(); ++i)
+      fx.attack.pcm16[i] = static_cast<int16_t>(std::lround(fx.attack.frames[i] * 32767.0f));
+    fx.attack.pcmScale = 1.0f / 32767.0f;
+    fx.attack.frames.clear();
+    if (c.fixture) c.fixture(fx);
+    mp::VoiceEngine eng;
+    eng.prepare(kRate, kVoices, 2);
+    eng.setSampleProvider(fx.provider());
+    for (int i = 0; i < kVoices; ++i) {
+      mp::VoiceStart st;
+      st.pipe = &fx.pipe;
+      st.layer = &fx.pipe.layers[0];
+      st.velocity = 64 + (i % 60);
+      st.ratio = 1.0;
+      st.gain = 0.02f;
+      if (c.start) c.start(st, i);
+      eng.startVoice(st, static_cast<uint64_t>(i + 1));
+    }
+    std::vector<float> l(static_cast<size_t>(blockFrames)), r(static_cast<size_t>(blockFrames));
+    float* out[2] = {l.data(), r.data()};
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int b = 0; b < blocks; ++b) {
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      if (c.block) c.block(eng, b);
+      eng.render(out, 2, blockFrames);
+    }
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return (blocks * blockFrames / kRate) / s;
+  }
+
+  void run() override {
+    static mp::VoiceEngine::TremMod trem;
+    static mp::VoiceEngine::WindMod wind;
+    const auto tremBlock = [](bool pitch) {
+      return [pitch](mp::VoiceEngine& e, int b) {
+        // A 6 Hz swing, as a straight line across each block.
+        const double w = 2.0 * 3.141592653589793 * 6.0 / 48000.0;
+        const double a = std::sin(w * 256.0 * b), a1 = std::sin(w * 256.0 * (b + 1));
+        trem.ampStart = static_cast<float>(a);
+        trem.ampStep = static_cast<float>((a1 - a) / 256.0);
+        trem.pitchStart = pitch ? a : 0.0;
+        trem.pitchStep = pitch ? (a1 - a) / 256.0 : 0.0;
+        e.setTremMods(&trem, 1);
+      };
+    };
+    const auto tremStart = [](mp::VoiceStart& st, int) {
+      st.tremIndex = 0;
+      st.tremAmpDepth = 0.2f;
+      st.tremPitchDepth = 0.15;
+    };
+    const std::vector<Case> cases{
+        {"plain copy", nullptr, nullptr, nullptr},
+        {"interpolated (0.05% to 5% off pitch)", [](mp::VoiceStart& st, int i) { st.ratio = 1.0 + 0.0005 * (i % 97); },
+         nullptr, nullptr},
+        {"tremulant at rest", tremStart,
+         [](mp::VoiceEngine& e, int) {
+           trem = {};
+           e.setTremMods(&trem, 1);
+         },
+         nullptr},
+        {"tremulant, level only", tremStart, tremBlock(false), nullptr},
+        {"tremulant, level and pitch", tremStart, tremBlock(true), nullptr},
+        {"wind level moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"wind level and pitch moving", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0 - 0.002 * (1.0 + std::sin(0.05 * b));
+           e.setWindMods(&wind, 1);
+         },
+         nullptr},
+        {"wind tilt, per voice", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(false);
+         },
+         nullptr},
+        {"wind tilt, per chest", [](mp::VoiceStart& st, int) { st.windIndex = 0; },
+         [](mp::VoiceEngine& e, int b) {
+           wind.ampMul = 0.95f + 0.04f * static_cast<float>(std::sin(0.05 * b));
+           wind.pitchRatio = 1.0;
+           e.setWindMods(&wind, 1);
+           e.setWindBrightness(mp::VoiceEngine::kWindBrightnessOn);
+           e.setChestTilt(true);
+         },
+         nullptr},
+        {"pipe drift", [](mp::VoiceStart& st, int i) {
+           st.driftCents = 3.0;
+           st.driftSeed = static_cast<uint64_t>(i) * 7919u + 1;
+         },
+         nullptr, nullptr},
+        {"one shelf (voicing)", nullptr, nullptr,
+         [](voicetest::Fixture& fx) { fx.pipe.layers[0].voicingShelfDb = 3.0; }},
+        {"two shelves (voicing, harmonics)", nullptr, nullptr,
+         [](voicetest::Fixture& fx) {
+           fx.pipe.layers[0].voicingShelfDb = 3.0;
+           fx.pipe.layers[0].harmonicLevelDb = -2.0;
+         }},
+        {"four shelves (and pipe bass, bright)", [](mp::VoiceStart& st, int) {
+           st.pipeBassDb = 2.0f;
+           st.pipeBrightDb = -2.0f;
+         },
+         nullptr,
+         [](voicetest::Fixture& fx) {
+           fx.pipe.layers[0].voicingShelfDb = 3.0;
+           fx.pipe.layers[0].harmonicLevelDb = -2.0;
+         }},
+    };
+    for (const int frames : {256, 64, 1024}) {
+      const double plain = realtime(cases.front(), frames);
+      std::printf("        512 voices, stereo 16-bit, %d frames a block\n", frames);
+      for (const auto& c : cases) {
+        const double x = &c == &cases.front() ? plain : realtime(c, frames);
+        std::printf("          %-40s %6.1fx realtime  %5.2fx of the copy\n", c.name, x, x / plain);
+        MP_CHECK(x > 0.0, std::string(c.name) + " rendered");
+      }
+    }
+
+    // Few voices on a few of many buses, many helpers: what the idle buses and
+    // idle helpers cost on top of the voices (#1588).
+    {
+      constexpr double kRate = 48000.0;
+      constexpr int kBuses = 32;
+      for (const int frames : {64, 256}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(kRate, 128, 2, frames);
+        eng.setSampleProvider(fx.provider());
+        eng.setBusCount(kBuses);
+        eng.setRenderThreads(9, 8);
+        for (int i = 0; i < 64; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          st.busIndex = i % 2 == 0 ? 5 : 20;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        std::vector<std::vector<float>> planes(static_cast<size_t>(kBuses) * 2,
+                                               std::vector<float>(static_cast<size_t>(frames), 0.0f));
+        std::vector<float*> chans(planes.size());
+        std::vector<float* const*> busOut(static_cast<size_t>(kBuses));
+        for (size_t p = 0; p < planes.size(); ++p) chans[p] = planes[p].data();
+        for (int b = 0; b < kBuses; ++b) busOut[static_cast<size_t>(b)] = chans.data() + static_cast<size_t>(b) * 2;
+        const int blocks = 400 * 256 / frames;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int n = 0; n < blocks; ++n) {
+          for (auto& p : planes) std::fill(p.begin(), p.end(), 0.0f);
+          eng.renderBuses(busOut.data(), kBuses, 2, frames);
+        }
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        const double x = (blocks * frames / kRate) / s;
+        std::printf("        64 voices on 2 of %d buses, 8 helper threads, %d frames a block: %.1fx realtime\n",
+                    kBuses, frames, x);
+        MP_CHECK(x > 0.0, "sparse buses rendered");
+      }
+    }
+
+    // What the calling thread spends on 2000 starts and on their releases with
+    // the setup run in the call and left for the render (#1583).
+    {
+      constexpr int kStarts = 2000;
+      for (const bool lazy : {false, true}) {
+        voicetest::Fixture fx;
+        fx.attack = voicetest::makeTone(440.0, 48000.0, 48000, 2);
+        mp::VoiceEngine eng;
+        eng.prepare(48000.0, 2048, 2, 256);
+        eng.setSampleProvider(fx.provider());
+        eng.setLazyStarts(lazy);
+        const auto since = [](std::chrono::steady_clock::time_point t) {
+          return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t).count();
+        };
+        auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kStarts; ++i) {
+          mp::VoiceStart st;
+          st.pipe = &fx.pipe;
+          st.layer = &fx.pipe.layers[0];
+          st.ratio = 1.0 + 0.0005 * (i % 97);
+          st.gain = 0.01f;
+          eng.startVoice(st, static_cast<uint64_t>(i + 1));
+        }
+        const double startUs = since(t0);
+        std::vector<float> l(256, 0.0f), r(256, 0.0f);
+        float* out[2] = {l.data(), r.data()};
+        t0 = std::chrono::steady_clock::now();
+        eng.render(out, 2, 256);
+        const double firstUs = since(t0);
+        t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kStarts; ++i) eng.noteOff(static_cast<uint64_t>(i + 1), mp::NoteRelease{});
+        const double releaseUs = since(t0);
+        t0 = std::chrono::steady_clock::now();
+        eng.render(out, 2, 256);
+        const double lastUs = since(t0);
+        std::printf("        %d voices, setup %-13s start %8.0f us, first render %8.0f us, release %8.0f us, next render %8.0f us\n",
+                    kStarts, lazy ? "at the render" : "in the call", startUs, firstUs, releaseUs, lastUs);
+        MP_CHECK(eng.activeVoiceCount() > 0, "the voices sound");
+      }
+    }
+  }
+};
+static VoiceCostPerfTest g_voiceCostPerf;
+
+// A voice's setup and release choice run at its first render on whichever
+// thread renders it (VoiceEngine::setLazyStarts): a scripted passage of
+// chords, keys let go in the block they went down, restrikes, joined pipes, a
+// steal and one-shot, looped, shelved and release-less pipes sounds the same
+// to the bit with the setup left for the render as with it run in the call.
+class LazyStartIdentityTest final : public mp::test::Test {
+public:
+  LazyStartIdentityTest() : Test("functional.voice.lazy-start-identity", Category::Functional) {}
+
+  struct Rig {
+    mp::SampleBuffer looped = voicetest::makeTone(440.0, 48000.0, 4800, 2);
+    mp::SampleBuffer tail = voicetest::makeTone(220.0, 48000.0, 2400, 2, false);
+    mp::SampleBuffer strike = voicetest::makeTone(330.0, 48000.0, 3000, 2, false);
+    std::vector<mp::Pipe> pipes;
+
+    Rig() {
+      for (int k = 0; k < 24; ++k) {
+        mp::PipeLayer layer;
+        layer.layerId = 1;
+        mp::AttackSample a;
+        a.id = 11;
+        a.sample.sampleId = k % 4 == 2 ? 3 : 1;
+        layer.attacks.push_back(a);
+        if (k % 4 != 2) {
+          mp::ReleaseSample r;
+          r.id = 21;
+          r.sample.sampleId = 2;
+          r.releaseCrossfadeMs = k % 4 == 1 ? 0.0 : 20.0;
+          layer.releases.push_back(r);
+        }
+        if (k % 4 == 3) layer.voicingShelfDb = 3.0;
+        mp::Pipe pipe;
+        pipe.pipeId = 100 + k;
+        pipe.midiNote = 48 + k;
+        pipe.layers.push_back(std::move(layer));
+        pipes.push_back(std::move(pipe));
+      }
+    }
+    mp::SampleProvider provider() {
+      return [this](mp::Id id) -> const mp::SampleBuffer* {
+        if (id == 1) return &looped;
+        if (id == 2) return &tail;
+        if (id == 3) return &strike;
+        return nullptr;
+      };
+    }
+  };
+
+  // 300 blocks of 128 frames, both channels, in one vector.
+  static std::vector<float> play(bool lazy, int threads) {
+    constexpr int kBlocks = 300, kFrames = 128;
+    Rig rig;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 96, 2, kFrames);
+    eng.setSampleProvider(rig.provider());
+    eng.setLazyStarts(lazy);
+    if (threads > 1) eng.setRenderThreads(threads, 4);
+    uint32_t seed = 12345u;
+    const auto next = [&seed](uint32_t n) {
+      seed = seed * 1664525u + 1013904223u;
+      return (seed >> 8) % n;
+    };
+    std::vector<float> all;
+    all.reserve(static_cast<size_t>(kBlocks) * kFrames * 2);
+    std::vector<float> l(kFrames), r(kFrames);
+    float* out[2] = {l.data(), r.data()};
+    std::vector<uint64_t> sounding;
+    uint64_t noteId = 1;
+    for (int b = 0; b < kBlocks; ++b) {
+      std::vector<uint64_t> thisBlock;
+      // Every other block a chord; the tenth ones a burst that exceeds the pool.
+      const int chord = b % 50 == 49 ? 100 : (b % 2 == 0 ? 3 + static_cast<int>(next(10)) : 0);
+      for (int i = 0; i < chord; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &rig.pipes[next(24)];
+        st.layer = &st.pipe->layers[0];
+        st.velocity = 40 + static_cast<int>(next(80));
+        st.ratio = 0.9 + 0.002 * static_cast<double>(next(100));
+        st.gain = 0.01f + 0.0005f * static_cast<float>(next(20));
+        st.busIndex = 0;
+        st.oneShot = next(7) == 0;
+        st.joinSpeaking = next(3) == 0;
+        st.loopCrossfadeMs = next(2) == 0 ? 0.0 : 4.0;
+        st.startOffset = next(5) == 0 ? static_cast<int>(next(100)) : 0;
+        if (next(4) == 0) {
+          st.driftCents = 3.0;
+          st.driftSeed = next(1000) + 1;
+        }
+        const uint64_t id = noteId++;
+        if (eng.startVoice(st, id) >= 0) thisBlock.push_back(id);
+        // A restrike: the same pipe again at once, as its own voice.
+        if (next(9) == 0) {
+          st.joinSpeaking = false;
+          eng.startVoice(st, noteId++);
+        }
+      }
+      // Some of this block's keys let go in the block they went down.
+      for (const uint64_t id : thisBlock) {
+        if (next(5) != 0) {
+          sounding.push_back(id);
+          continue;
+        }
+        mp::NoteRelease rel;
+        rel.velocity = 40 + static_cast<int>(next(80));
+        eng.noteOff(id, rel);
+      }
+      // And some earlier ones, a few blocks on.
+      for (size_t i = 0; i < sounding.size();) {
+        if (next(12) != 0) {
+          ++i;
+          continue;
+        }
+        mp::NoteRelease rel;
+        rel.velocity = 40 + static_cast<int>(next(80));
+        eng.noteOff(sounding[i], rel);
+        sounding[i] = sounding.back();
+        sounding.pop_back();
+      }
+      std::fill(l.begin(), l.end(), 0.0f);
+      std::fill(r.begin(), r.end(), 0.0f);
+      eng.render(out, 2, kFrames);
+      all.insert(all.end(), l.begin(), l.end());
+      all.insert(all.end(), r.begin(), r.end());
+    }
+    return all;
+  }
+
+  void run() override {
+    for (const int threads : {1, 4}) {
+      const std::vector<float> eager = play(false, threads);
+      const std::vector<float> lazy = play(true, threads);
+      const std::string name = std::to_string(threads) + (threads == 1 ? " thread: " : " threads: ");
+      MP_CHECK(eager.size() == lazy.size() && !eager.empty(), name + "the passage rendered both ways");
+      double peak = 0.0;
+      for (const float x : eager) peak = std::max(peak, static_cast<double>(std::fabs(x)));
+      MP_CHECK(peak > 0.01, name + "the passage sounds");
+      MP_CHECK(eager.size() == lazy.size() &&
+                   std::memcmp(eager.data(), lazy.data(), eager.size() * sizeof(float)) == 0,
+               name + "setup left for the render matches setup in the call, bit for bit");
+    }
+  }
+};
+static LazyStartIdentityTest g_lazyStartIdentity;
 
 class TemperamentThroughputTest final : public mp::test::Test {
 public:
@@ -11488,7 +13138,7 @@ public:
     mp::MidiMap map;
     MP_CHECK(map.fromText(shared), "the file parses");
     MP_CHECK(map.keyboardBindings().size() == 3, "all three claims were read");
-    MP_CHECK(map.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(map.dropRepeatedKeyboardBindings() == 0 && map.unknownKeyboardBindings(playable) == 0,
              "three manuals on one channel is a choice, not a fault");
     MP_CHECK(map.keyboardBindings().size() == 3, "all three survive the load");
 
@@ -11501,37 +13151,41 @@ public:
     mp::MidiMap good;
     good.fromText("manual 2 1 0 127 0 1 127 0 0 0 any\n"
                   "manual 3 2 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(good.repairKeyboardBindings(playable) == 0, "a good mapping is kept");
+    MP_CHECK(good.dropRepeatedKeyboardBindings() == 0 && good.unknownKeyboardBindings(playable) == 0,
+             "a good mapping is kept");
     MP_CHECK(good.keyboardBindings().size() == 2, "both assignments survive");
 
     // A split keyboard -- one manual bound twice over two halves.
     mp::MidiMap split;
     split.fromText("manual 2 1 36 60 0 1 127 0 0 0 any\n"
                    "manual 2 1 61 96 0 1 127 0 0 0 any\n");
-    MP_CHECK(split.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(split.dropRepeatedKeyboardBindings() == 0,
              "one manual bound over two halves is kept");
 
     // The same binding listed twice only doubles the work of every note.
     mp::MidiMap twice;
     twice.fromText("manual 2 1 0 127 0 1 127 0 0 0 any\n"
                    "manual 2 1 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(twice.repairKeyboardBindings(playable) == 1,
-             "an identical duplicate goes");
+    MP_CHECK(twice.dropRepeatedKeyboardBindings() == 1,
+             "an identical duplicate is played once");
     MP_CHECK(twice.keyboardBindings().size() == 1, "one copy stays");
 
-    // A manual this organ does not have is stale, whatever else is right.
+    // A manual this organ does not have is counted for the player and kept:
+    // the file is the player's (#1640).
     mp::MidiMap stale;
     stale.fromText("manual 9 5 0 127 0 1 127 0 0 0 any\n"
                    "manual 2 2 0 127 0 1 127 0 0 0 any\n");
-    MP_CHECK(stale.repairKeyboardBindings(playable) == 1, "the stale manual goes");
-    MP_CHECK(stale.keyboardBindings().size() == 1 &&
-                 stale.keyboardBindings().front().keyboardId == 2,
-             "the valid one stays");
+    MP_CHECK(stale.dropRepeatedKeyboardBindings() == 0 && stale.unknownKeyboardBindings(playable) == 1,
+             "the unknown manual is counted");
+    MP_CHECK(stale.keyboardBindings().size() == 2, "and both assignments stay");
+    std::vector<mp::MidiMap::KeyHit> one;
+    stale.matchKeyboards(0, 2, 60, 100, 0.0, one);
+    MP_CHECK(one.size() == 1 && one[0].keyboardId == 2, "the known manual still plays");
 
     // Round trip: what was loaded is what is written back.
     mp::MidiMap again;
     again.fromText(map.toText());
-    MP_CHECK(again.repairKeyboardBindings(playable) == 0,
+    MP_CHECK(again.dropRepeatedKeyboardBindings() == 0,
              "a shared mapping survives being saved and read again");
     MP_CHECK(again.keyboardBindings().size() == 3, "all three come back");
   }
@@ -13174,6 +14828,7 @@ static MemoryLimitTest g_memoryLimit;
 static StartupSafetyTest g_startupSafety;
 static MidiQueueThreadsTest g_midiQueueThreads;
 static PlayerControlTest g_playerControl;
+static GeneralCancelHeldSwitchTest g_generalCancelHeldSwitch;
 static CoupledInputTest g_coupledInput;
 static CoupledReedsTest g_coupledReeds;
 static IrRateTest g_irRate;
@@ -13243,6 +14898,10 @@ public:
     proc.processBlock(buf, midi);
     proc.setPolyphonyLimit(512);
     MP_CHECK(proc.voicePoolSize() == 4096, "a smaller choice limits the pool it has");
+    // The largest choice: 65,536 voices, and nothing above it.
+    proc.setPolyphonyLimit(mp::MasterpieceProcessor::maxPolyphonySetting() + 4096);
+    MP_CHECK(proc.polyphonyLimit() == 65536 && proc.voicePoolSize() == 65536,
+             "the largest pool is 65,536 voices, got " + std::to_string(proc.voicePoolSize()));
     proc.setPolyphonyLimit(saved);
   }
 };
@@ -13254,6 +14913,79 @@ static DetuningTest g_detuning;
 static RankPitchRatioTest g_rankPitch;
 static TremulantVoiceTest g_tremVoice;
 static StreamingTest g_streaming;
+
+// Offline render (#1466): a bounce runs faster than real time, so a disk
+// that keeps up with live playing falls behind it. With the engine told it
+// renders offline, a voice waits for its streamed frames: the bounce plays
+// what a fully loaded sample plays, sample for sample, with no underrun.
+class OfflineStreamingTest final : public mp::test::Test {
+public:
+  OfflineStreamingTest() : Test("functional.samples.streaming-offline", Category::Functional) {}
+
+  struct Result {
+    std::vector<float> out;
+    int64_t underruns = 0;
+  };
+  // One voice of `buf`, as blocks of 256 rendered back to back with no
+  // pause between them: a bounce.
+  static Result bounce(const mp::SampleBuffer& buf, int frames, bool offline) {
+    voicetest::Fixture fx;
+    fx.attack = buf;
+    mp::VoiceEngine eng;
+    eng.prepare(48000.0, 4, 1, 256);
+    eng.setWaitForStreams(offline);
+    eng.setSampleProvider(fx.provider());
+    mp::VoiceStart st;
+    st.pipe = &fx.pipe;
+    st.layer = &fx.pipe.layers[0];
+    st.ratio = 1.0;
+    st.gain = 1.0f;
+    st.oneShot = true;
+    eng.startVoice(st, 1);
+    Result r;
+    std::vector<float> block(256);
+    float* ptr[1] = {block.data()};
+    for (int done = 0; done < frames; done += 256) {
+      std::fill(block.begin(), block.end(), 0.0f);
+      eng.render(ptr, 1, 256);
+      r.out.insert(r.out.end(), block.begin(), block.end());
+    }
+    r.out.resize(static_cast<size_t>(frames));
+    r.underruns = eng.streamUnderruns();
+    return r;
+  }
+
+  void run() override {
+    constexpr int kFrames = 12000;
+    const auto whole = voicetest::makeTone(220.0, 48000.0, kFrames, 1, false);
+    auto disk = std::make_shared<StreamingTest::FakeDisk>();
+    disk->all = whole.frames;
+    // A head of 1000 frames, and a disk that takes 30 ms a read: the voice
+    // reaches the end of the head in four blocks, long before the first read
+    // is back.
+    auto slow = StreamingTest::headOf(whole, 1000, disk);
+    auto tail = std::make_shared<mp::SampleTail>(*slow.tail);
+    const auto fast = tail->read;
+    tail->read = [fast](int64_t start, int n, float* dest, int ch) -> int64_t {
+      std::this_thread::sleep_for(std::chrono::milliseconds(30));
+      return fast(start, n, dest, ch);
+    };
+    slow.tail = tail;
+
+    const auto plain = bounce(whole, kFrames - 8, false);
+    const auto live = bounce(slow, kFrames - 8, false);
+    MP_CHECK(live.underruns > 0, "live, the slow disk falls behind a bounce: " +
+                                     std::to_string(live.underruns) + " underrun(s)");
+    const auto offline = bounce(slow, kFrames - 8, true);
+    MP_CHECK(offline.underruns == 0, "offline, no underrun: " + std::to_string(offline.underruns));
+    double worst = 0.0;
+    for (size_t i = 0; i < plain.out.size(); ++i)
+      worst = std::max(worst, static_cast<double>(std::fabs(plain.out[i] - offline.out[i])));
+    MP_CHECK(worst == 0.0, "offline, the streamed sample bit for bit the loaded one: worst " + std::to_string(worst));
+    MP_CHECK(disk->reads.load() > 0, "and the frames came from the disk");
+  }
+};
+static OfflineStreamingTest g_offlineStreaming;
 static CompactStorageTest g_compactStorage;
 static VoiceEngineInterpolationTest g_voiceInterp;
 static VoiceEngineThreadingTest g_voiceThreading;
@@ -13974,7 +15706,7 @@ public:
       ref.fileName = name;
       model.samples[i] = ref;
     }
-    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles); };
+    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles, "*.mpcache"); };
 
     {
       mp::SampleLibrary lib;
@@ -14039,7 +15771,7 @@ public:
     {
       // One flipped bit in a sample's audio, as a failing disk leaves it: the
       // cache is refused and the organ read from its samples, every one.
-      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false).getFirst();
+      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache").getFirst();
       juce::MemoryBlock bytes;
       cache.loadFileAsData(bytes);
       auto* raw = static_cast<unsigned char*>(bytes.getData());
@@ -14768,6 +16500,32 @@ public:
   }
 };
 static DrawnKeyboardInputTest g_drawnKeyboardInput;
+// A damaged definition with counts of two billion: the conversion ends at
+// once and reads at most 999 of each item, the most GrandOrgue numbers.
+class GrandOrgueHostileCountsTest final : public mp::test::Test {
+public:
+  GrandOrgueHostileCountsTest() : Test("functional.grandorgue.hostile-counts", Category::Functional) {}
+  void run() override {
+    const std::string big = "2147483647";
+    const std::string organ =
+        "[Organ]\nChurchName=Test\nHasPedals=N\nNumberOfManuals=1\n"
+        "NumberOfWindchestGroups=1\nNumberOfRanks=1\nNumberOfGenerals=" + big + "\nNumberOfSwitches=" + big + "\n"
+        "[WindchestGroup001]\nName=Main\nNumberOfEnclosures=" + big + "\nNumberOfTremulants=" + big + "\n"
+        "[Rank001]\nName=Principal 8\nFirstMidiNoteNumber=36\nNumberOfLogicalPipes=" + big + "\n"
+        "WindchestGroup=1\nPipe001=P8.wav\nPipe001AttackCount=" + big + "\nPipe001ReleaseCount=" + big + "\n"
+        "[Manual001]\nName=Great\nNumberOfLogicalKeys=" + big + "\nFirstAccessibleKeyMIDINoteNumber=36\n"
+        "NumberOfAccessibleKeys=" + big + "\nNumberOfStops=1\nStop001=1\nNumberOfCouplers=" + big + "\n"
+        "DisplayKeys=" + big + "\nDisplayKey001Note=-7\n"
+        "[Stop001]\nName=Principal 8\nNumberOfRanks=1\nRank001=1\n"
+        "FirstAccessiblePipeLogicalKeyNumber=1\nNumberOfAccessiblePipes=" + big + "\n";
+    const auto start = std::chrono::steady_clock::now();
+    const mp::GrandOrgueImportReport rep = mp::convertGrandOrgueText(organ);
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    MP_CHECK(s < 30.0, "the conversion took " + std::to_string(s) + " s");
+    (void) rep;
+  }
+};
+static GrandOrgueHostileCountsTest g_grandOrgueHostileCounts;
 // #314: the GrandOrgue demo names all six of its generals "1", and the
 // panels listed six pistons called 1. A name shared by several generals is
 // replaced by the general's number; a name of its own is kept.
@@ -15805,6 +17563,59 @@ public:
                "a Rear recorded for one division is a perspective of its own, got " +
                    std::to_string(withRear.size()));
     }
+
+    // Sherborne (#1304): three mix sliders over the open divisions, and the
+    // Swell's ranks on a slider of their own per position, the mix through
+    // the swell box, under a tenth of the ranks each. The names carry their
+    // number, and "Main" names no position.
+    {
+      mp::OrganModel sm;
+      const char* positions[] = {"Close", "Main", "Surround"};
+      mp::Id next = 1;
+      auto rank = [&](int pos, const std::string& name, mp::Id control, mp::Stop& stop) {
+        mp::Rank r;
+        r.rankId = next++;
+        char number[8];
+        std::snprintf(number, sizeof number, "%03d. ", static_cast<int>(r.rankId));
+        r.name = number + std::string(positions[pos]) + ": " + name;
+        mp::Pipe pipe;
+        pipe.layers.emplace_back();
+        pipe.layers.back().ampScalingControlId = control;
+        r.pipes.push_back(pipe);
+        sm.ranks[r.rankId] = r;
+        mp::StopRankEntry e;
+        e.rankId = r.rankId;
+        stop.ranks.push_back(e);
+      };
+      for (int st = 0; st < 30; ++st) {
+        mp::Stop stop;
+        stop.stopId = st + 1;
+        const bool swell = st >= 26;
+        for (int p = 0; p < 3; ++p)
+          rank(p, (swell ? "Sw. Stop " : "Gt. Stop ") + std::to_string(st),
+               swell ? 930012 + p * 2 : 80002 + p, stop);
+        sm.stops[stop.stopId] = stop;
+      }
+      sm.continuousControls[80002].name = "Close Mix";
+      sm.continuousControls[80003].name = "Main Mix";
+      sm.continuousControls[80004].name = "Surround Mix";
+      const auto groups = mp::perspectivesOf(sm);
+      MP_CHECK(groups.size() == 3 && groups.count("close mix") && groups.count("main mix") &&
+                   groups.count("surround mix"),
+               "the three mix sliders keep their names, got " + std::to_string(groups.size()));
+      bool swellPlaced = groups.size() == 3;
+      for (const auto& [name, ranks] : groups) {
+        swellPlaced = swellPlaced && ranks.size() == 30;
+        for (mp::Id r : ranks) {
+          const std::string& rn = sm.ranks.at(r).name;
+          const std::string want = name.substr(0, name.find(' '));
+          std::string pos = rn.substr(5, rn.find(':') - 5);
+          for (char& c : pos) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+          swellPlaced = swellPlaced && pos == want;
+        }
+      }
+      MP_CHECK(swellPlaced, "each Swell rank goes with its own position's mix");
+    }
   }
 };
 static PerspectivesTest g_perspectives;
@@ -15831,6 +17642,33 @@ public:
   }
 };
 static PathCaseTest g_pathCase;
+
+// A reinstall on an iPhone or iPad gives the app a new folder; organs saved
+// in the old one are found in the new one (#1638).
+class AppFolderMoveTest final : public mp::test::Test {
+public:
+  AppFolderMoveTest() : Test("functional.files.app-folder-move", Category::Functional) {}
+  void run() override {
+    const std::string sim = "/Users/a/Library/Developer/CoreSimulator/Devices/D1/data";
+    const std::string oldHome = sim + "/Containers/Data/Application/930FB6F6-OLD";
+    const std::string home = sim + "/Containers/Data/Application/12AB34CD-NEW";
+    const std::string organ = "/Library/Masterpiece/Packaged/Burea/Burea.organ";
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(home + organ, home) == home + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("/private/var/mobile/Containers/Data/Application/A1/x.organ",
+                                       "/private/var/mobile/Containers/Data/Application/B2") ==
+              std::string("/private/var/mobile/Containers/Data/Application/B2/x.organ")),
+             "the path on a device in the current app folder");
+    // A document the Files app lends sits in a shared folder: kept.
+    const std::string lent = sim + "/Containers/Shared/AppGroup/B28E/File Provider Storage/x.rar";
+    MP_CHECK((mp::inCurrentAppFolder(lent, home) == lent), "a lent document stays where it is");
+    // A computer's paths and names stay as they are.
+    MP_CHECK((mp::inCurrentAppFolder("C:/Organs/x.organ", "C:/Users/a") == std::string("C:/Organs/x.organ")), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder(oldHome + organ, "/home/a") == oldHome + organ), "the path in the current app folder");
+    MP_CHECK((mp::inCurrentAppFolder("Werckmeister III", home) == std::string("Werckmeister III")), "the path in the current app folder");
+  }
+};
+static AppFolderMoveTest g_appFolderMove;
 
 // An archive that cannot be read says why, before any of it is decompressed
 // (#53, and a multi-volume set reported as "does not open"): a password, a
@@ -16649,6 +18487,60 @@ public:
 };
 static DefinitionPackageTest g_definitionPackage;
 
+// A patch beside a set's parts: Patch01_AVO-Vorosbereny holds three corrected
+// samples of package 002546 and no definition, beside the two demo parts that
+// hold the definition and the rest. Opened from the patch or from a part, the
+// three come together, the patch first, so its copy of a sample is the one
+// read. A patch to another package stays out.
+class PatchBesideSetTest final : public mp::test::Test {
+public:
+  PatchBesideSetTest() : Test("functional.archive.patch-beside-set", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    using T = SolidRar4Test;
+    const fs::path dir = fs::temp_directory_path() / "mp-patch-beside-set";
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir);
+    auto put = [&](const std::string& name, const std::vector<std::pair<std::string, std::string>>& files) {
+      std::ofstream(dir / name, std::ios::binary) << T::rar4(files, false);
+    };
+    const std::string p = "OrganInstallationPackages\\002546\\";
+    put("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(1, 100)},
+         {"OrganDefinitions\\Vorosbereny.Organ_Hauptwerk_xml", "<Hauptwerk>v</Hauptwerk>"}});
+    put("02_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar", {{p + "rear\\051-d#.wav", T::pattern(2, 100)}});
+    put("Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar",
+        {{p + "front\\051-d#.wav", T::pattern(9, 100)}, {p + "rear\\051-d#.wav", T::pattern(8, 100)}});
+    put("Patch02_AVO-Other.Organ.CompPkg.Hauptwerk.rar",
+        {{"OrganInstallationPackages\\009999\\a.wav", T::pattern(3, 100)}});
+
+    const std::string patch = "Patch01_AVO-Vorosbereny.Organ.CompPkg.Hauptwerk.rar";
+    for (const std::string opened : {patch, std::string("01_AVO-Vorosbereny_demo.Organ.CompPkg.Hauptwerk.rar")}) {
+      mp::OrganArchive arc;
+      std::string error;
+      MP_CHECK(arc.discover((dir / opened).string(), error) && arc.inspect(error) && arc.index(error),
+               opened + " opens: " + error);
+      std::vector<std::string> names;
+      std::string listed;
+      for (const auto& group : arc.archives()) {
+        names.push_back(fs::path(group.front()).filename().string());
+        listed += " " + names.back();
+      }
+      MP_CHECK(names.size() == 3 && names.front() == patch,
+               opened + ": the patch and both parts, the patch first:" + listed);
+      MP_CHECK(arc.find("OrganDefinitions/Vorosbereny.Organ_Hauptwerk_xml") != nullptr,
+               opened + ": the definition is found in a part");
+      for (const char* s : {"front/051-d#.wav", "rear/051-d#.wav"}) {
+        const auto* e = arc.find(std::string("OrganInstallationPackages/002546/") + s);
+        MP_CHECK(e != nullptr && e->archive == 0, opened + ": the patch's " + s + " is the one read");
+      }
+    }
+    fs::remove_all(dir, ec);
+  }
+};
+static PatchBesideSetTest g_patchBesideSet;
+
 // Two volumes from different copies of a set: the first ends partway through
 // one file and the second continues another. The file across them is lost,
 // and the player is told the volumes do not belong together (St Mary
@@ -16862,6 +18754,39 @@ public:
   }
 };
 static ArchiveMovedTest g_archiveMoved;
+
+// The package chooser lists .7z and .zip beside .rar: a jOrgan set comes as
+// a .7z. Picked there, it said "no archive found at <its path>"; it now names
+// the format and the way in, the organ definition inside.
+class SevenZipPickedTest final : public mp::test::Test {
+public:
+  SevenZipPickedTest() : Test("functional.archive.7z-zip-picked", Category::Functional) {}
+  void run() override {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / "mp-archive-7z";
+    fs::remove_all(dir);
+    fs::create_directories(dir);
+    std::ofstream(dir / "j3.20_Hinners_1905.7z", std::ios::binary) << std::string("7z\xBC\xAF\x27\x1C", 6);
+    std::ofstream(dir / "GOSet.zip", std::ios::binary) << "PK\x03\x04";
+    for (const char* name : {"j3.20_Hinners_1905.7z", "GOSet.zip"}) {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(!a.discover((dir / name).string(), error), std::string(name) + " is not opened");
+      MP_CHECK(error.find(name) != std::string::npos && error.find("Extract it") != std::string::npos &&
+                   error.find(".disposition") != std::string::npos,
+               std::string("the message names the file and the way in: ") + error);
+      MP_CHECK(error.find(std::string(name).find(".7z") != std::string::npos ? "7-Zip archive" : "ZIP archive") !=
+                   std::string::npos,
+               "and the format: " + error);
+    }
+    mp::OrganArchive a;
+    std::string error;
+    MP_CHECK(!a.discover((dir / "Nothing.rar").string(), error) && error.find("no archive found") == 0,
+             "a missing package keeps its message: " + error);
+    fs::remove_all(dir);
+  }
+};
+static SevenZipPickedTest g_sevenZipPicked;
 
 // A RAR 4 volume can be padded after its end-of-archive block -- St.
 // Maximin's first volume has 18 zero bytes there. Read as one stream with the
@@ -17657,11 +19582,16 @@ public:
   void run() override {
     const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
     mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
     PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
     PlayerPistonsProcessorTest::Keep keepCombinations(proc.combinationFileFor(odf));
     keepCombinations.file.deleteFile();
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
     const auto& pc = proc.playerCombinations();
+    // The Advanced view, where ten on is ten frames; in the Simple view and
+    // with levels it only chooses a level (functional.control.sequencer-levels).
+    proc.setSimpleMode(false, false);
+    proc.setStepperLevels(false);
 
     MP_CHECK(!proc.stepperLast() && pc.frame() == 0, "an empty sequence has no last frame");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 10, "but its frames are there: ten on from none is 009 (#1245)");
@@ -17761,14 +19691,50 @@ public:
     const auto& pc = proc.playerCombinations();
 
     MP_CHECK(proc.levelStep() == 10, "the sequencer reads ten frames to a level");
+    // An empty general clears the stops here, so its recall shows (#1692).
+    proc.setEmptyCombinationsClear(true);
     proc.setStepperLevels(true);
     proc.setLevelSize(8);
     MP_CHECK(proc.levelStep() == 8, "levels of eight generals");
     MP_CHECK(proc.stepperDigit(7) && pc.frame() == 8, "the eighth general of level 1 is frame 8");
     MP_CHECK(!proc.stepperDigit(8), "a level of eight has no ninth general");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 16, "the next level: eight on, general 8 of level 2");
+    // A level button chooses the level and moves no stop (#1655), Set on or
+    // off; the general pressed next recalls.
+    proc.setStopEngaged(901, true);
+    const int usedBefore = pc.lastUsedFrame();
+    proc.setCaptureMode(true);
+    MP_CHECK(proc.stepperJump(10) && pc.lastUsedFrame() == usedBefore, "with Set on, a level stores nothing");
+    proc.setCaptureMode(false);
+    MP_CHECK(proc.stopEngaged(901) && proc.lcdState().combination == "L2 -",
+             "level 2 chosen, the stop still drawn: " + proc.lcdState().combination);
+    MP_CHECK(!pc.frameRecalled(), "no general of it recalled");
+    MP_CHECK(proc.stepperNext() && pc.frame() == 9 && proc.lcdState().combination == "L2 G1" && !proc.stopEngaged(901),
+             "a step on recalls the level's first general");
+    MP_CHECK(pc.frameRecalled(), "and is at it");
+    MP_CHECK(proc.stepperDigit(7) && pc.frame() == 16, "general 8 of level 2");
+    // The console's displays show the place as the main window does (#1246).
+    MP_CHECK(proc.lcdState().combination == "L2 G8",
+             "an LCD line shows the level and the general, short: " + proc.lcdState().combination);
+    // One line each: the level on one, the general on the other.
+    MP_CHECK(proc.lcdState().combinationLevel == "L2" && proc.lcdState().combinationGeneral == "G8",
+             "the level and the general apart, for a line each");
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "L2              " &&
+                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
+             "an LCD panel line for the level and one for the general");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
-    MP_CHECK(proc.stepperJump(-10) && pc.frame() == 1, "the level before: general 1 of level 1");
+    // A divisional leaves the general's place on the displays (#1655).
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
+    MP_CHECK(proc.stepperDigit(2) && proc.lcdState().combination == "L3 G3", "its third general");
+    proc.pressDivisional(pc.divisions()[0].divisionId, 4);
+    MP_CHECK(proc.lcdState().combination == "L3 G3" && proc.lcdState().combinationGeneral == "G3",
+             "a divisional leaves the general shown: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperDigit(1) && proc.lcdState().combination == "L3 G2",
+             "a general brings the general's text back: " + proc.lcdState().combination);
+    MP_CHECK(proc.stepperJump(-10) && proc.stepperJump(-10) && pc.frame() == 1, "back to level 1");
+    MP_CHECK(proc.stepperJump(-10) == false, "the first level has none before it");
+    MP_CHECK(proc.stepperFirst() && pc.frameRecalled() && proc.lcdState().combination == "L1 G1",
+             "First recalls its first general");
+    MP_CHECK(!proc.stepperFirst(), "and has nothing to do there");
     proc.setLevelSize(40);
     MP_CHECK(proc.levelSize() == mp::MasterpieceProcessor::kMaxLevelSize, "at most ten generals to a level");
 
@@ -18187,6 +20153,19 @@ public:
       mp::MasterpieceProcessor proc;
       MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads again");
       MP_CHECK(proc.stopEngaged(901), "the saved stop is on again after a new session");
+      MP_CHECK(proc.switchEngaged(1101), "with its knob in");
+      // A saved state from an organ whose stops are drawn by switches
+      // (#1491): the stop line alone must not sound the stop with its knob
+      // out, where no cancel can take it off.
+      proc.setStopEngaged(901, false);
+      MP_CHECK(proc.saveCurrentState(), "the state saves with nothing drawn");
+    }
+    keepSettings.file.appendText("stopon 901\n");
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads a third time");
+      MP_CHECK(!proc.switchEngaged(1101), "the knob is out");
+      MP_CHECK(!proc.stopEngaged(901), "and its stop is silent, whatever the stop line says");
     }
   }
 };
@@ -20477,6 +22456,17 @@ public:
       mp::MasterpieceProcessor::LcdSetup lcd;
       lcd.on = true;
       lcd.displayNumber = 3;
+      // Prefix 7D: Hauptwerk panels of two lines of 16, lines 3 and 4 on the next display.
+      lcd.prefix = "7D";
+      lcd.lines = {2, 5, 6, 8};
+      proc.setLcdSetup(lcd);
+      const auto& hw = proc.lcdPanels().panels();
+      MP_CHECK(hw.size() == 2 && hw[0].hardwareId == 3 && hw[1].hardwareId == 4 && hw[0].lineWidth == 16 &&
+                   hw[0].lines.size() == 2 && hw[1].lines.size() == 2,
+               "four lines fill two Hauptwerk displays");
+      lcd.lines = {2, 5, 1, 1};
+      proc.setLcdSetup(lcd);
+      MP_CHECK(proc.lcdPanels().panels().size() == 1, "blank lines 3 and 4 need no second display");
       lcd.width = 20;
       lcd.prefix = "00 21 7F";
       lcd.lines = {2, 5, 6, 8};
@@ -20946,10 +22936,10 @@ public:
     lcd.targetId = 1101;
     lcd.kind = mp::MidiSourceKind::SysEx;
     lcd.display = mp::MidiDisplay::Lcd;
-    lcd.number = 130;  // two bytes: 1, 2
+    lcd.number = 130;  // two bytes, low first: 2, 1
     lcd.low = 3;       // the colour
     const auto bytes = mp::MidiMap::displayBytes(lcd, "Fl\xc3\xbbte 8");
-    const std::vector<uint8_t> head{0xF0, 0x7D, 0x01, 0x01, 0x02, 0x03, 'F', 'l', 'u', 't', 'e', ' ', '8', ' '};
+    const std::vector<uint8_t> head{0xF0, 0x7D, 0x01, 0x02, 0x01, 0x03, 'F', 'l', 'u', 't', 'e', ' ', '8', ' '};
     MP_CHECK(bytes.size() == 39 && std::equal(head.begin(), head.end(), bytes.begin()) && bytes.back() == 0xF7 &&
                  bytes[37] == ' ',
              "a 32-character display: its id in two bytes, the colour, the name without its accent, padded");
@@ -21839,7 +23829,14 @@ public:
         "<ObjectList ObjectType=\"Switch\">" +
         sw(900, "Key C4", false) + sw(101, "Principal 8", true) + sw(102, "Piccolo 2", true) +
         sw(150, "Great Octave", true) + sw(160, "Tremulant", true) + sw(555, "Pallet C4", false) +
+        sw(170, "Ped. to Gt. Pistons", true) + sw(301, "Pedal piston 1", false) + sw(201, "Great piston 1", false) +
         "</ObjectList><ObjectList ObjectType=\"SwitchLinkage\">"
+        // Upper Norwood's piston coupler: the pedal piston fires the Great's
+        // while 170 is drawn, and 170 is a stop with no ranks.
+        "<SwitchLinkage><SourceSwitchID>301</SourceSwitchID><DestSwitchID>201</DestSwitchID>"
+        "<ConditionSwitchID>170</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+        "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>4</EngageLinkActionCode>"
+        "<DisengageLinkActionCode>7</DisengageLinkActionCode></SwitchLinkage>"
         "<SwitchLinkage><SourceSwitchID>900</SourceSwitchID><DestSwitchID>555</DestSwitchID>"
         "<ConditionSwitchID>101</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
         "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged><EngageLinkActionCode>1</EngageLinkActionCode>"
@@ -21852,7 +23849,7 @@ public:
         "<Name>Tremulant</Name><ControllingSwitchID>160</ControllingSwitchID></Tremulant>"
         "</ObjectList><ObjectList ObjectType=\"Stop\">" +
         stop(1, "Principal 8", 101) + stop(2, "Piccolo 2", 102) + stop(4, "Great Octave", 150) +
-        stop(5, "Tremulant", 160) +
+        stop(5, "Tremulant", 160) + stop(6, "Ped. to Gt. Pistons", 170) +
         "</ObjectList><ObjectList ObjectType=\"Rank\"><Rank><RankID>7</RankID><Name>Principal</Name></Rank>"
         "<Rank><RankID>8</RankID><Name>Stop action noises</Name></Rank>"
         "</ObjectList><ObjectList ObjectType=\"Pipe_SoundEngine01\">" +
@@ -21878,9 +23875,22 @@ public:
       MP_CHECK(!playable[2], "a stop with only its action noise is locked");
       MP_CHECK(playable[4], "the coupler listed as a stop is available");
       MP_CHECK(playable[5], "and so is the tremulant");
-      MP_CHECK(control[4] && control[5] && !control[1] && !control[2], "only those two are controls");
-      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr,
-               "neither refuses a click");
+      MP_CHECK(playable[6], "and the piston coupler, whose switch gates the pistons' wire");
+      MP_CHECK(control[4] && control[5] && control[6] && !control[1] && !control[2],
+               "only those three are controls; the Principal, played through its pallet, is not");
+      MP_CHECK(proc.unavailableFor(150) == nullptr && proc.unavailableFor(160) == nullptr &&
+                   proc.unavailableFor(170) == nullptr,
+               "none refuses a click");
+
+      proc.setSwitchEngaged(170, true);
+      MP_CHECK(proc.switchEngaged(170), "the piston coupler draws");
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(proc.switchEngaged(201), "and the pedal piston fires the Great's");
+      proc.setSwitchEngaged(301, false);
+      proc.setSwitchEngaged(170, false);
+      proc.setSwitchEngaged(301, true);
+      MP_CHECK(!proc.switchEngaged(201), "with the coupler in, it does not");
+      proc.setSwitchEngaged(301, false);
 
       proc.setSwitchEngaged(150, true);
       MP_CHECK(proc.switchEngaged(150), "the coupler draws");
@@ -23003,6 +25013,58 @@ public:
 };
 static PackagedOnCacheDriveTest g_packagedOnCacheDrive;
 
+// A Hauptwerk 3 package carries its definition encrypted (.hbx): opening it
+// says the definition is encrypted, with its name, and not that there is none
+// (Haverhill).
+class EncryptedDefinitionTest final : public mp::test::Test {
+public:
+  EncryptedDefinitionTest() : Test("functional.archive.encrypted-definition", Category::Functional) {}
+
+  void run() override {
+    const auto base =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-encrypted-definition");
+    base.deleteRecursively();
+    base.createDirectory();
+    const auto data = base.getChildFile("data");
+    data.createDirectory();
+    struct Restore {
+      juce::File previous, base;
+      ~Restore() {
+        mp::setDataFolder(previous);
+        base.deleteRecursively();
+      }
+    } restore{mp::dataFolder(), base};
+    mp::setDataFolder(data);
+
+    const auto open = [&](const char* name, const std::vector<std::pair<std::string, std::string>>& files) {
+      const auto archive = base.getChildFile(name);
+      const auto bytes = SolidRar4Test::rar4(files, false);
+      archive.replaceWithData(bytes.data(), bytes.size());
+      mp::MasterpieceProcessor proc;
+      juce::String error;
+      const auto definitions = proc.openPackagedOrgan(archive, error);
+      MP_CHECK(definitions.isEmpty(), std::string(name) + " opens no definition");
+      return error.toStdString();
+    };
+
+    const auto encrypted =
+        open("Old.Organ.CompPkg.Hauptwerk.rar",
+             {{"OrganDefinitions\\Old-Evaluation.Organ.Hauptwerk.hbx", std::string(64, 'x')},
+              {"OrganInstallationPackages\\000958\\PackageID000958.InstallationPackageDefinition.Hauptwerk.xml",
+               "<Hauptwerk/>"}});
+    MP_CHECK(encrypted.find("is encrypted (Old-Evaluation.Organ.Hauptwerk.hbx)") != std::string::npos,
+             "the encrypted definition is named: " + encrypted);
+    MP_CHECK(encrypted.find("no organ definition file") == std::string::npos,
+             "and not reported missing: " + encrypted);
+
+    const auto none = open("Samples.Organ.CompPkg.Hauptwerk.rar",
+                           {{"OrganInstallationPackages\\000959\\Principal\\036-C.wav", std::string(64, 'x')}});
+    MP_CHECK(none.find("no organ definition file") != std::string::npos,
+             "a package with no definition still says so: " + none);
+  }
+};
+static EncryptedDefinitionTest g_encryptedDefinition;
+
 // A GrandOrgue definition kept in a Hauptwerk package's sample folder
 // (Norrfjarden, #637): its root is that folder, two below the one the package
 // was unpacked into, and it names its samples from there. Opened from the
@@ -23592,6 +25654,95 @@ public:
   }
 };
 static MasterVolumeSysExTest g_masterVolumeSysEx;
+
+// An organ loaded for the first time starts at the volume in force, never
+// above 0 dB (#1342): a player at -40 dB for safety stays there. An organ
+// with a volume of its own keeps it.
+class NewOrganVolumeTest final : public mp::test::Test {
+public:
+  NewOrganVolumeTest() : Test("functional.settings.new-organ-volume", Category::Functional) {}
+  void run() override {
+    const juce::File before = mp::dataFolder();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-new-organ-volume");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    {
+      const juce::String dir(MP_TEST_FIXTURES_DIR);
+      const juce::File a(dir + "/minimal.Organ_Hauptwerk_xml"), b(dir + "/m22.tuning.Organ_Hauptwerk_xml"),
+          c(dir + "/m24.expression.Organ_Hauptwerk_xml");
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      auto* param = proc.apvts().getParameter("masterGain");
+      auto gain = [&] { return proc.apvts().getRawParameterValue("masterGain")->load(); };
+      auto set = [&](float g) { param->setValueNotifyingHost(param->convertTo0to1(g)); };
+      const float quiet = juce::Decibels::decibelsToGain(-40.0f);
+      MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ loads");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(b, 0, true).ok, "a second organ, never loaded before");
+      MP_CHECK(std::abs(gain() - quiet) < 1e-4f, "starts at -40 dB, the volume in force");
+      set(param->convertFrom0to1(1.0f));
+      MP_CHECK(gain() > 1.0f, "the fader goes above 0 dB");
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "a third new organ");
+      MP_CHECK(std::abs(gain() - 1.0f) < 1e-4f, "starts at 0 dB, never above");
+      set(0.5f);
+      MP_CHECK(proc.saveMasterGain(), "the third organ keeps a volume of its own");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(c, 0, true).ok, "the third organ again");
+      MP_CHECK(std::abs(gain() - 0.5f) < 1e-3f, "at its own volume");
+      // Settings saved for every organ carry no volume (#1526), and a gain
+      // line an older version left in that file is not applied.
+      set(1.0f);
+      MP_CHECK(proc.saveGlobalDefaults(), "the settings saved as everyone's default");
+      const auto global = data.getChildFile("settings.mpglobal");
+      MP_CHECK(global.existsAsFile() && !global.loadFileAsString().contains("\ngain "),
+               "the default settings hold no master volume");
+      global.replaceWithText(global.loadFileAsString() + "gain 1.0000\n");
+      set(quiet);
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/recorder-keyboards.Organ_Hauptwerk_xml"), 0, true).ok,
+               "a fourth new organ, after the defaults were saved");
+      MP_CHECK(std::abs(gain() - quiet) < 1e-4f, "still at -40 dB, the volume in force");
+    }
+    mp::setDataFolder(before);
+    data.deleteRecursively();
+  }
+};
+static NewOrganVolumeTest g_newOrganVolume;
+// The diagnostic report names each keyboard's stops and what plays it, and
+// marks a played keyboard with no stops of its own (#1535: a demo set's
+// Positif, played from a console's manual, left that manual silent).
+class KeyboardRoutingTest final : public mp::test::Test {
+public:
+  KeyboardRoutingTest() : Test("report.keyboard-routing", Category::Functional) {}
+  void run() override {
+    const juce::String dir(MP_TEST_FIXTURES_DIR);
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/minimal.Organ_Hauptwerk_xml"), 0, true).ok, "the minimal organ loads");
+      const auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 1, "one keyboard");
+      MP_CHECK(!lines.empty() && lines[0].find("Keyboard 701 \"Manual I\": 1 stop; played by ") == 0,
+               "its stop counted: " + (lines.empty() ? std::string() : lines[0]));
+      MP_CHECK(!lines.empty() && lines[0].find("couplers") == std::string::npos, "and not marked");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(juce::File(dir + "/recorder-keyboards.Organ_Hauptwerk_xml"), 0, true).ok,
+               "the two-keyboard organ loads");
+      auto lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2, "two keyboards");
+      MP_CHECK(lines.size() == 2 &&
+                   lines[0] == "Keyboard 701 \"Manual I\": no stops of its own; played by channel 2 with no device; "
+                               "it sounds only through couplers",
+               "a keyboard with no stops, on its own channel, is marked: " + (lines.empty() ? std::string() : lines[0]));
+      proc.setKeyboardForChannel(5, 702);
+      lines = proc.keyboardRouting();
+      MP_CHECK(lines.size() == 2 && lines[1].find("played by channel 5 of any device") != std::string::npos,
+               "a channel set by the player is the one named: " + (lines.size() < 2 ? std::string() : lines[1]));
+    }
+  }
+};
+static KeyboardRoutingTest g_keyboardRouting;
 // TEMPORARY PROBE (#137): move each Hill swell shoe and read the shutters.
 class HillShoeProbe final : public mp::test::Test {
 public:
@@ -24453,7 +26604,7 @@ public:
     for (int b = 0; b < mp::VoicingEqSettings::kBands; ++b)
       for (double db : {-12.0, -3.5, 4.0, 12.0}) {
         const auto want = fixed(b, db);
-        const auto got = mp::VoicingEq::design(b, db, kRate, asCome.hz[static_cast<size_t>(b)],
+        const auto got = mp::VoicingEq::design(mp::VoicingEqSettings::defaultType(b), db, kRate, asCome.hz[static_cast<size_t>(b)],
                                                asCome.q[static_cast<size_t>(b)]);
         same = same && got.b0 == want.b0 && got.b1 == want.b1 && got.b2 == want.b2 && got.a1 == want.a1 &&
                got.a2 == want.a2;
@@ -24951,6 +27102,40 @@ public:
   }
 };
 static DiagnosticsReportTest g_diagnosticsReport;
+
+// Log types switched on one by one in Diagnostics, off by default, each in
+// the report (#1423).
+class LogTypesTest final : public mp::test::Test {
+public:
+  LogTypesTest() : Test("functional.diagnostics.log-types", Category::Functional) {}
+  void run() override {
+    using T = mp::MasterpieceProcessor::LogType;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    bool anyOn = false;
+    for (int t = 0; t < static_cast<int>(T::Count); ++t) anyOn = anyOn || proc.logType(static_cast<T>(t));
+    MP_CHECK(!anyOn, "every log type is off by default");
+    MP_CHECK(proc.writeLogTypes() == 0, "and none writes a line");
+    proc.setLogType(T::Voices, true);
+    proc.setLogType(T::DiskStreaming, true);
+    MP_CHECK(proc.logType(T::Voices) && proc.logType(T::DiskStreaming) && !proc.logType(T::Memory),
+             "a type goes on alone");
+    MP_CHECK(proc.writeLogTypes() == 2, "each type on writes its line, the others none");
+    MP_CHECK(proc.logTypeLine(T::DiskStreaming).contains("underruns"), "disk streaming counts underruns");
+    MP_CHECK(proc.logTypeLine(T::AudioBlocks).contains("late"), "audio blocks count late ones");
+    proc.setLogType(T::Midi, true);
+    MP_CHECK(proc.midiLogging(), "MIDI is the MIDI log");
+    proc.setLogType(T::Midi, false);
+    MP_CHECK(!proc.midiLogging(), "and goes off with it");
+    const auto text = mp::ui::diagnosticsReport(proc);
+    for (const char* name : {"Audio blocks", "Render threads", "Voices", "Compression", "Disk streaming", "MIDI",
+                             "Memory"})
+      MP_CHECK(text.contains(juce::String("Log ") + name + ": "), std::string("the report has ") + name);
+    proc.setLogType(T::Voices, false);
+    proc.setLogType(T::DiskStreaming, false);
+  }
+};
+static LogTypesTest g_logTypes;
 
 // Version 3 of the format named a definition "Name.Organ.Hauptwerk.xml", dots
 // where later versions use underscores (Wildervank). It is offered beside the

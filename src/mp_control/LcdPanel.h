@@ -8,12 +8,14 @@
 // Two things about that are worth stating plainly, because they shape the
 // whole design:
 //
-// 1. **The framing is not in the organ file.** Which manufacturer id, which
-//    command byte, how the display is addressed — all of that belongs to the
-//    console hardware, not the instrument. So the framing is CONFIGURED, not
-//    guessed (ADR-002). The default manufacturer id is 0x7D, which the MIDI
-//    specification reserves for non-commercial use; that is the honest choice
-//    for a message whose real vendor prefix we do not have.
+// 1. **The framing is not in the organ file.** It belongs to the console
+//    hardware. The default prefix 7D sends the Hauptwerk LCD message, the one
+//    console display units are built for:
+//      F0 7D 01 <id LSB> <id MSB> <colour> <32 characters> F7
+//    two 16-character lines per message, the id in two 7-bit bytes, low byte
+//    first (Hauptwerk user guide 7.0.0, "LCD panel system"). Any other prefix
+//    is CONFIGURED for other hardware (ADR-002) and sends one message per line:
+//      F0 <prefix> <display> <line> <text> F7
 //
 // 2. **System exclusive is seven-bit.** Every byte between F0 and F7 must be
 //    0x00..0x7F. A stray high byte does not produce a wrong character, it ends
@@ -41,6 +43,9 @@ enum class LcdField {
   StopsDrawn,    // how many stops are out
   CrescendoStep, // 0 when the shoe is closed
   CombinationSet,
+  Combination,   // the stepper's place: "L3 G2" or "Frame 012"
+  Level,         // "L3": the level alone, for a line of its own
+  General,       // "G2" (a divisional "D4"): the general alone
 };
 
 struct LcdLine {
@@ -49,8 +54,9 @@ struct LcdLine {
 };
 
 struct LcdPanel {
-  int hardwareId = 0;   // which display on the console; sent as one byte
+  int hardwareId = 0;   // which display: 0-16383 in the Hauptwerk message, one byte otherwise
   int lineWidth = 32;   // the classic panel; 16 and 20 also exist
+  int colour = 1;       // Hauptwerk message: 0 off, 1 white, 2 red, 3 green, 4 yellow, 5 blue, 6 magenta, 7 cyan
   std::vector<LcdLine> lines;
 };
 
@@ -60,6 +66,8 @@ struct LcdState {
   std::string organName;
   std::string temperament;
   std::string combinationSet;
+  std::string combination;
+  std::string combinationLevel, combinationGeneral;
   double pitchHz = 440.0;
   int transpose = 0;
   int stopsDrawn = 0;
@@ -67,7 +75,8 @@ struct LcdState {
 
   bool operator==(const LcdState& o) const {
     return organName == o.organName && temperament == o.temperament &&
-           combinationSet == o.combinationSet && pitchHz == o.pitchHz &&
+           combinationSet == o.combinationSet && combination == o.combination &&
+           combinationLevel == o.combinationLevel && combinationGeneral == o.combinationGeneral && pitchHz == o.pitchHz &&
            transpose == o.transpose && stopsDrawn == o.stopsDrawn &&
            crescendoStep == o.crescendoStep;
   }
@@ -89,6 +98,9 @@ class LcdPanels {
   // message they are supposed to introduce.
   bool setHeader(const std::vector<uint8_t>& bytes);
   const std::vector<uint8_t>& header() const { return header_; }
+  // The default prefix: one Hauptwerk LCD message per panel, its lines side
+  // by side in the 32 characters.
+  bool hauptwerkFrame() const { return header_.size() == 1 && header_[0] == 0x7D; }
 
   // The messages needed to bring the displays up to date. Only lines whose
   // text actually changed are returned, so a panel showing a steady
@@ -116,6 +128,7 @@ class LcdPanels {
 
  private:
   SysexMessage encode(int hardwareId, int lineIndex, const std::string& text) const;
+  static SysexMessage encodeHauptwerk(const LcdPanel& panel, const std::string& text);
 
   std::vector<LcdPanel> panels_;
   std::vector<uint8_t> header_{0x7D};

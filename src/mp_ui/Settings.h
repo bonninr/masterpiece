@@ -56,6 +56,27 @@ private:
   std::function<int()> contentHeight_;
 };
 
+// A scrolling tab with a row of buttons pinned under it, always in sight
+// (#1394): Revert, Keep and Load stayed at the end of a long page.
+class FooterHost : public juce::Component {
+public:
+  FooterHost(juce::Viewport& scroll, juce::Component& footer, int footerHeight)
+      : scroll_(scroll), footer_(footer), footerHeight_(footerHeight) {
+    addAndMakeVisible(scroll_);
+    addAndMakeVisible(footer_);
+  }
+  void resized() override {
+    auto r = getLocalBounds();
+    footer_.setBounds(r.removeFromBottom(footerHeight_));
+    scroll_.setBounds(r);
+  }
+
+private:
+  juce::Viewport& scroll_;
+  juce::Component& footer_;
+  int footerHeight_;
+};
+
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
   // Which rows the panel shows. Organ: how this organ is loaded and what it
@@ -66,6 +87,11 @@ public:
   explicit EnginePanel(MasterpieceProcessor& p, Part part = Part::Organ);
   // The height its rows need, for the scrolling tab around it.
   int contentHeight() const;
+  // Revert, Keep, Load and the two saves, in a row of their own that the
+  // Loading tab pins under its scrolling rows (#1394). Shown only on the
+  // organ's part; the window around the panel places it.
+  juce::Component& footer() { return footer_; }
+  static constexpr int kFooterHeight = 40;
   ~EnginePanel() override;
   // Loads the organ again with what this panel now says. Given by a window
   // that can do that; without it, no button is offered.
@@ -96,6 +122,12 @@ private:
   void showFasterUnit();
   void showRealtimeUnit();
   void layoutFooter(juce::Rectangle<int> footer);
+  struct Footer : juce::Component {
+    std::function<void()> onResize;
+    void resized() override {
+      if (onResize) onResize();
+    }
+  } footer_;
   // Shows the rows of this part, fewer in Simple mode (General > Display mode).
   void applyPart();
 
@@ -116,6 +148,7 @@ private:
   bool openMono_ = false;
   bool openCompress_ = false;
   mp::SplitRiceLevel openLevel_ = mp::SplitRiceLevel::Medium;
+  mp::LossyLevel openLossy_ = mp::LossyLevel::None;
   // Whether the program couplers are offered. Off by default.
   bool openProgramCouplers_ = false;
   juce::ToggleButton programCouplers_{TRANS("Extra couplers")};
@@ -137,7 +170,11 @@ private:
   bool openFaster_ = true;
   bool openRealtime_ = false;
   bool openEveryProcessor_ = false;
+  bool openBindThreads_ = false;
+  bool openQuickSleep_ = false;
+  int openRenderThreads_ = 0;
   int openMemLimit_ = 0;
+  int openMemReserve_ = 0;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
   // onChange handlers do not bounce the profile straight back to Custom.
@@ -177,6 +214,8 @@ private:
   juce::ComboBox releaseCutoff_;
   juce::Label releaseShortLabel_;
   juce::ComboBox releaseShort_;
+  juce::Label releaseXfadeLabel_, releaseCurveLabel_;
+  juce::ComboBox releaseXfade_, releaseCurve_;
   void showReleaseLength(int ms);
   // How many notes of a rank are loaded.
   juce::Label sparseLabel_;
@@ -229,7 +268,7 @@ private:
   void enableStreamControls(bool on);
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
-  juce::ToggleButton compress_{TRANS("Lossless compression in memory")};
+  juce::ToggleButton compress_{TRANS("Compression in memory")};
   // Full or light compression, beside the box.
   juce::ComboBox compressLevel_;
   // Greys out compression for the resident formats it does not code (#591),
@@ -240,6 +279,15 @@ private:
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
+  // Bound to processors or placed by the system, and how many (#1483).
+  juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
+  juce::ToggleButton quickSleep_{TRANS("Quick sleep")};
+  juce::Label renderThreadsLabel_;
+  juce::ComboBox renderThreads_;
+  void fillRenderThreads();
+  // The limit lowered while the computer falls behind (#1388).
+  juce::ToggleButton autoVoices_{TRANS("Automatic limit")};
+  // How the organ's wiring is followed: the event network or the classic one.
   juce::ToggleButton portable_{TRANS("Keep a portable copy of this organ")};
   // This organ's own sample cache choice (#1033).
   juce::Label organCacheLabel_;
@@ -248,6 +296,10 @@ private:
   void showOrganCache();
   juce::Label memLimitLabel_;
   juce::ComboBox memLimit_;
+  juce::Label memReserveLabel_;
+  juce::TextEditor memReserve_;
+  void commitMemReserve();
+  void fillMemReserve();
   // Fill the memory-limit choices around the current setting.
   void fillMemLimit();
   juce::Label polyphonyLabel_;
@@ -310,8 +362,13 @@ private:
   void timerCallback() override;
 
   MasterpieceProcessor& proc_;
-  juce::ToggleButton enabled_{TRANS("Metronome")};
-  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_;
+  // Start and stop, large enough for a quick tap (#1415).
+  juce::TextButton enabled_;
+  // The tempo a step at a time, beside its slider.
+  juce::TextButton minus5_{"-5"}, minus1_{"-1"}, plus1_{"+1"}, plus5_{"+5"};
+  juce::Label tempoLabel_, beatsLabel_, levelLabel_, soundLabel_, outputLabel_;
+  juce::ComboBox output_;
+  void showRunning(bool on);
   juce::Slider tempo_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider beats_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -365,6 +422,8 @@ private:
   juce::TextButton audioRecord_{TRANS("Record audio")};
   juce::TextButton audioStop_{TRANS("Stop")};
   juce::TextButton audioFolder_{TRANS("Folder...")};
+  // Opens the folder with the last take selected, to hear it at once (#1392).
+  juce::TextButton audioShow_{TRANS("Show recordings")};
   juce::Label audioStatus_;
   juce::Label audioNote_;
   std::unique_ptr<juce::FileChooser> audioChooser_;
@@ -431,11 +490,23 @@ private:
   // pedal and the first manuals, each a channel or none.
   static constexpr int kDefaultRoles = 6;
   juce::Label defaultChannelsLabel_;
+  // Whether a manual mapped from now on ignores velocity (#1426).
+  juce::ToggleButton newIgnoreVelocity_{TRANS("Ignore velocity on newly mapped manuals")};
+  juce::ToggleButton sharedPistonCounts_{TRANS("Same combination buttons on every organ")};
   std::array<juce::Label, kDefaultRoles> defaultRoleLabels_;
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleChannels_;
   // The device each one comes from, or any device (#942).
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleDevices_;
   void showDefaultChannels();
+  // The console's expression pedals, learned once for every organ (#1389):
+  // each organ's swell shoes take them in order.
+  juce::Label pedalsLabel_;
+  std::array<juce::Label, kConsolePedals> pedalNames_, pedalSources_;
+  std::array<juce::TextButton, kConsolePedals> pedalLearn_, pedalClear_;
+  int pedalLearning_ = 0;  // the pedal a learn waits for, 1-based; 0 none
+  void showPedals();
+  int pedalNameWidth() const;
+  void followPedalLearn();
   // The MIDI outputs, a tick box each beside the inputs (#942, #1020): the
   // connected ports, then ticked ports that are disconnected.
   std::vector<std::unique_ptr<juce::ToggleButton>> outputs_;
@@ -452,6 +523,7 @@ private:
   juce::ToggleButton holdEcho_{TRANS("Send events leave out a console's own message")};
   juce::ToggleButton cancelResets_{
       TRANS("General Cancel also puts the keyboards back on their own manuals")};
+  juce::ToggleButton emptyClears_{TRANS("Empty combinations clear the stops")};
   juce::ToggleButton leaveHeld_{TRANS("Stop changes leave the notes already held alone")};
   juce::ToggleButton sustain_{TRANS("Sustain pedal: controller 64 holds the notes let go")};
   juce::ToggleButton noiseFilter_{TRANS("Debounce: when learning, a key counts once held a quarter second")};
@@ -599,6 +671,7 @@ private:
   // between octaves. A click on a pipe's fader chooses that pipe above.
   juce::Label pipesLabel_, deskFieldLabel_;
   juce::ComboBox deskField_;  // level or tuning
+  juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   std::unique_ptr<VoicingPipeDesk> desk_;
@@ -608,6 +681,9 @@ private:
   void setDeskRange();
   juce::TextButton abSwap_{"A / B"};
   juce::TextButton abCopy_{TRANS("Copy to other")};
+  // The rank shown, its voicing given to other ranks (#1390).
+  juce::TextButton copyTo_{TRANS("Copy to ranks...")};
+  void copyToMenu();
   juce::TextButton resetOne_{TRANS("Reset this")};
   juce::TextButton resetAll_{TRANS("Reset everything")};
   juce::TextButton save_{TRANS("Save for this organ")};
@@ -776,26 +852,44 @@ private:
 // wind system and tremulants as the program read them.
 juce::String diagnosticsReport(MasterpieceProcessor& p);
 
-class LogPanel : public juce::Component {
+// An output as a speaker group's tick shows it: its number, then its name
+// when the player gave it one (#1364).
+juce::String outputTickText(const MixerConfig& mixer, int busId);
+
+class LogPanel : public juce::Component, private juce::Timer {
 public:
-  explicit LogPanel(MasterpieceProcessor& p);
+  LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices);
   void resized() override;
 
 private:
+  void timerCallback() override;
+  void visibilityChanged() override;
+  // Disk streaming and latency, as streamLatencyReport() gives them (#1455).
+  juce::String streamLatency() const;
+  // The report, the logs, the settings and the counters in one .zip.
+  void exportDiagnostics();
   void runChecks();
   // The checks, then the end of the log.
   juce::String reportWithLog();
 
   MasterpieceProcessor& proc_;
+  juce::AudioDeviceManager* devices_ = nullptr;
   juce::Label about_;
+  juce::Label live_;
+  juce::TextButton export_{TRANS("Export the diagnostics")};
+  std::unique_ptr<juce::FileChooser> chooser_;
   juce::TextButton open_{TRANS("Open the log folder")};
   juce::TextButton check_{TRANS("Run the checks")};
   juce::TextButton copy_{TRANS("Copy the report")};
   juce::TextButton send_{TRANS("Send the report and the log")};
+  // The performance check on the generated organ, silent.
+  juce::TextButton silentCheck_{TRANS("Automatic setup")};
+  std::unique_ptr<juce::DocumentWindow> benchWindow_;
   juce::TextEditor report_;
   juce::ScopedMessageBox sending_;
   juce::ToggleButton midi_{TRANS("Log every MIDI message and what became of it")};
   juce::ToggleButton releases_{TRANS("Log every key release: the release played, its length and start")};
+  std::vector<std::unique_ptr<juce::ToggleButton>> logTypes_;  // one per log type but MIDI (#1423)
   juce::ToggleButton updates_{TRANS("Check for updates daily")};
 };
 
@@ -831,6 +925,7 @@ public:
 private:
   void timerCallback() override;
   void rebuild();
+  void showWidth();
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;
@@ -919,6 +1014,9 @@ private:
   EnginePanel& general_;
   LanguagePanel& language_;
 };
+
+// The Rank routing panel of the Outputs tab, for pictures.
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
 
 class SettingsWindow : public juce::Component {
 public:

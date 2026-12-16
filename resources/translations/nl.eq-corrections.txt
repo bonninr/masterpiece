@@ -1,0 +1,7 @@
+"Search headphones" = "Koptelefoon zoeken"
+"Type part of a name, in any order (\"600 senn\"): the preset list then holds the headphones it finds, each with the correction that makes it sound neutral. Return opens the list." = "Typ een deel van een naam, in elke volgorde (\"600 senn\"): de presetlijst bevat dan de gevonden koptelefoons, elk met de correctie die hem neutraal laat klinken. Enter opent de lijst."
+"Speakers" = "Luidsprekers"
+"Headphone corrections" = "Koptelefooncorrecties"
+"No headphones match %1" = "Geen koptelefoon past bij %1"
+"%1 more: type more of the name" = "Nog %1: typ meer van de naam"
+"Headphone corrections: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, MIT licence" = "Koptelefooncorrecties: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, MIT-licentie"

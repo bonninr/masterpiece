@@ -1,5 +1,7 @@
 #include "BmpImage.h"
 
+#include "mp_core/JpegCheck.h"
+
 #include <cstring>
 #include <vector>
 
@@ -123,9 +125,10 @@ juce::Image loadBmpImage(const juce::File& file) {
     paletteCount = r.u32(46);
   }
   if (!r.ok || width <= 0 || height == 0) return {};
+  // A height of -2^31 has no positive twin, so the bounds check comes first.
+  if (width > 20000 || height > 20000 || height < -20000) return {};
   const bool topDown = height < 0;
   if (topDown) height = -height;
-  if (width > 20000 || height > 20000) return {};
 
   Channel cr, cg, cb, ca;
   if (compression == 3 || compression == 6) { // BI_BITFIELDS / BI_ALPHABITFIELDS
@@ -261,9 +264,17 @@ juce::Image loadBmpImage(const juce::File& file) {
 }
 
 juce::Image loadConsoleImage(const juce::File& file) {
-  juce::Image img = juce::ImageFileFormat::loadFrom(file);
+  juce::MemoryBlock data;
+  if (!file.loadFileAsData(data)) return {};
+  juce::Image img = decodeImage(data.getData(), data.getSize());
   if (img.isValid()) return img;
   return loadBmpImage(file);
+}
+
+juce::Image decodeImage(const void* data, size_t size) {
+  const auto* p = static_cast<const uint8_t*>(data);
+  if (size >= 2 && p[0] == 0xff && p[1] == 0xd8 && !jpegLooksSafe(p, size)) return {};
+  return juce::ImageFileFormat::loadFrom(data, size);
 }
 
 } // namespace mp

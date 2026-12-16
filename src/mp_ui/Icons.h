@@ -1,5 +1,5 @@
 // Toolbar icons (#276): a picture and a tooltip where the picture says it
-// at a glance -- Panic's stop sign. The drawings are from Lucide; see
+// at a glance -- Panic's warning triangle. The drawings are from Lucide; see
 // Icons.cpp for their licence.
 #pragma once
 

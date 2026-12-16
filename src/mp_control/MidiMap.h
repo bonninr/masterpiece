@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -145,6 +146,15 @@ enum class MidiTargetKind {
   MixLevel,
   // The score panel's buttons on a console (#1012): id = a ScoreCommand.
   ScoreCommand,
+  // A reversible piston of the player's own (#1329): id = its number from 1.
+  PlayerReversible,
+  // The player's crescendo a stage on or back, as the crescendo window's >
+  // and < (#1371).
+  CrescendoUp,
+  CrescendoDown,
+  // One general of a level on its own button (#1408): id = the frame, from
+  // 1, called whatever level is shown.
+  StepperFrame,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -158,6 +168,14 @@ enum class ScoreCommandId : int {
   PageForward = 7,
 };
 inline constexpr int kScoreCommandCount = 7;
+
+// The sequencer's buttons: a display sent from one of them shows the frame
+// number (#1369).
+inline bool showsFrame(MidiTargetKind k) {
+  return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
+         k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+}
 
 // What a ConsoleDisplay shows.
 enum ConsoleText : int {
@@ -255,9 +273,19 @@ inline int bankedProgram(int msb, int lsb, int program) {
 inline int programPart(int number) { return number & 127; }
 inline int bankMsbPart(int number) { return (number >> 14) & 127; }
 inline int bankLsbPart(int number) { return (number >> 7) & 127; }
-// "21", or "21 bank 8:0" for a program in a bank: counted from 1, as a
+// The bank as one number, 0 to 16383: MSB times 128 plus LSB (#1395).
+inline int programBank(int number) { return bankMsbPart(number) * 128 + bankLsbPart(number); }
+// "21", or "21 bank 1024" for a program in a bank: counted from 1, as a
 // console's manual counts them.
 std::string programText(int number);
+// The other way: "21" or "21 bank 1024" typed into the program box; -1 for
+// text that reads as no program.
+int parseProgramText(const std::string& text);
+
+// Whether a manual mapped from now on ignores velocity (#1426): Settings >
+// MIDI, for every organ. On unless the player turns it off.
+bool newKeyboardsIgnoreVelocity();
+void setNewKeyboardsIgnoreVelocity(bool on);
 
 struct MidiSource {
   MidiSourceKind kind = MidiSourceKind::None;
@@ -554,6 +582,7 @@ public:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
+      case MidiTargetKind::StepperFrame:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
@@ -566,6 +595,7 @@ public:
       case MidiTargetKind::TemperamentPrev:
       case MidiTargetKind::PlayerGeneral:
       case MidiTargetKind::PlayerGeneralCancel:
+      case MidiTargetKind::PlayerReversible:
       case MidiTargetKind::Setter:
       case MidiTargetKind::PedalCombinationsCoupled:
       case MidiTargetKind::VoicingEqPreset:
@@ -608,8 +638,12 @@ public:
   // The pistons a controller can work a value each, as a notation program
   // sends one controller with a value per registration: value 1 the first
   // general, value 2 the second. Fired on their own value, and on no other.
+  static bool isDivisionalPiston(MidiTargetKind k) {
+    return k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel;
+  }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
+           k == MidiTargetKind::PlayerReversible ||
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
@@ -698,9 +732,11 @@ public:
   // program's buttons that light, a general or the setter among them.
   static bool sendsOnOff(MidiTargetKind k);
   // Whether a target has a state for a send to follow at all: the on/off ones,
-  // a control and a manual. A button that only acts, a page turn, has none.
+  // a control and a manual. A button that only acts, a page turn, has none;
+  // a sequencer button has the frame number, for a display (#1369).
   static bool hasSendState(MidiTargetKind k) {
-    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard;
+    return sendsOnOff(k) || k == MidiTargetKind::ContinuousControl || k == MidiTargetKind::Keyboard ||
+           showsFrame(k);
   }
 
   // --- computer keyboard ----------------------------------------------------
@@ -765,9 +801,11 @@ public:
   //                     flips the sense, which is how a normally-closed
   //                     contact is handled.
   //   ignoreVelocity    Tracker action: the key is down or it is not, and a
-  //                     velocity-sensitive sample would be wrong. On by
-  //                     default: a pipe speaks the same however the key is
-  //                     struck. A saved binding keeps what it was saved with.
+  //                     velocity-sensitive sample would be wrong. A new
+  //                     binding takes the player's choice for every organ,
+  //                     on unless turned off (#1426): a pipe speaks the same
+  //                     however the key is struck. A saved binding keeps what
+  //                     it was saved with.
   //   shortOctave       Historic keyboards whose bottom octave omits the
   //                     accidentals and puts other notes on those keys.
   //   debounceMs        Old contacts chatter. Without this one key press
@@ -778,7 +816,7 @@ public:
     int lowKey = 0, highKey = 127;
     int transpose = 0;
     int lowVelocity = 1, highVelocity = 127;
-    bool ignoreVelocity = true;
+    bool ignoreVelocity = newKeyboardsIgnoreVelocity();
     bool shortOctave = false;
     int debounceMs = 0;
     Id keyboardId = 0;
@@ -819,23 +857,28 @@ public:
   // nothing on screen says which, so an assignment takes the channel rather
   // than sharing it. `deviceId` 0 (any console) collides with everything.
   void releaseChannel(int channel, int deviceId, Id keepKeyboardId);
-  // Repair a mapping that cannot be what anyone meant, and say how many
-  // bindings went. Two things are dropped:
-  //   - a binding for a keyboard this organ does not have (a stale file, or
-  //     one written for a different set), and
-  //   - a binding listed twice over, identical in every field, which only
-  //     doubles the work of each note.
+  // The player's file is theirs: nothing here rewrites it (#1640).
+  //   - A binding listed twice over, identical in every field, would play
+  //     every note twice: the copies are dropped from memory only.
+  //   - A binding for a keyboard this organ does not have (a file written for
+  //     another set) does nothing. It is kept and counted, so the player can
+  //     be told.
   //
   // Manuals sharing a channel are NOT a fault. One keyboard playing two
   // divisions is a coupler a player can build for themselves, and a rig with
   // more manuals than keyboards has no other way to reach them. Up to 0.5.3
   // every binding in such a collision was dropped, which made the mapping
   // impossible to keep.
-  int repairKeyboardBindings(const std::vector<Id>& playableKeyboards);
+  int dropRepeatedKeyboardBindings();
+  int unknownKeyboardBindings(const std::vector<Id>& organKeyboards) const;
   // An input only the mappings that name it may take: the split keyboard's
   // (#358). Its notes are the player's keys already routed, on channels of its
   // own, and a mapping made for any input would take them a second time.
   void setExclusiveDevice(int deviceId) { exclusiveDevice_ = deviceId; }
+  // A plugin hears only its host, whose messages name no device: a mapping
+  // learned on a named device in the program answers them too (#1600).
+  void setHostOnly(bool on) { hostOnly_ = on; }
+  bool hostOnly() const { return hostOnly_; }
   int exclusiveDevice() const { return exclusiveDevice_; }
 
   const std::vector<KeyboardBinding>& keyboardBindings() const {
@@ -855,6 +898,12 @@ private:
   MidiDeviceMap devices_;
   std::vector<KeyboardBinding> keyboardBindings_;
   int exclusiveDevice_ = 0;
+  bool hostOnly_ = false;
+  // Whether a binding's device stops a message from this device reaching it.
+  bool deviceMisses(int bindingDevice, int deviceId) const {
+    return bindingDevice != MidiDeviceMap::kAnyDevice && bindingDevice != deviceId &&
+           !(hostOnly_ && deviceId == MidiDeviceMap::kAnyDevice);
+  }
   // Last time each (binding, note) fired, for debouncing. Mutable because
   // matching is const from the caller's point of view — it asks a question —
   // but debouncing is inherently stateful.
@@ -862,9 +911,15 @@ private:
   // The same for a stop's or a piston's binding, by the source it matched.
   mutable std::unordered_map<MidiSource, double, MidiSourceHash> pressLastMs_;
   std::unordered_map<MidiSource, MidiBinding, MidiSourceHash> bySource_;
+  // Each binding that names a device, by its message with no device: what a
+  // host's message finds in a plugin.
+  std::unordered_map<MidiSource, MidiSource, MidiSourceHash> byAnyDevice_;
   // A controller learned for a second continuous control keeps the first: one
   // expression pedal commonly works two swell boxes (#90).
   std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> alsoDrives_;
+  // Per controller and value, the divisional pistons beyond the first that
+  // answer it: what a value piston's action carries as alsoDrives.
+  std::unordered_map<MidiSource, std::map<int, std::vector<MidiBinding>>, MidiSourceHash> valueShares_;
   std::vector<MidiBinding> ordered_; // stable order for the UI and for saving
   std::vector<UnreadLine> unread_;
   std::vector<MidiSend> sends_;

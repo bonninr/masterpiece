@@ -1,8 +1,13 @@
+#include <cstdlib>
 #include "SystemMemory.h"
 
 #include <juce_core/juce_core.h>
 
 #include <algorithm>
+#include <atomic>
+#if !defined(_WIN32)
+ #include <sys/resource.h>
+#endif
 
 #if defined(_WIN32)
  #ifndef NOMINMAX
@@ -123,12 +128,41 @@ std::string memoryFigures() {
 #endif
 }
 
+static std::atomic<int> chosenReserveMB{0};
+
+void setMemoryReserveMB(int mb) { chosenReserveMB.store(std::max(0, mb), std::memory_order_relaxed); }
+
+int memoryReserveMB() { return chosenReserveMB.load(std::memory_order_relaxed); }
+
 int64_t memoryReserveBytes() {
   const int64_t ceiling = processMemoryCeilingBytes();
+  if (const int mb = memoryReserveMB(); mb > 0 && ceiling <= 0) return int64_t{mb} * 1024 * 1024;
   const int64_t total =
       ceiling > 0 ? ceiling
                   : static_cast<int64_t>(juce::SystemStats::getMemorySizeInMegabytes()) * 1024 * 1024;
-  return std::max<int64_t>(int64_t{256} * 1024 * 1024, total / 20);
+  // A desktop keeps memory free: Windows pages the samples out well before
+  // its free figure reaches zero, and with 200 MB kept a full Friesach on
+  // 16 GB played at 650% of the block from the page file. The load leaves a
+  // few stops out instead. What the system needs does not grow with its
+  // memory: a tenth kept 12.8 GB idle on 128 GB, and stopped a load at
+  // 102 GB of a 115 GB limit (#1628). Where the system ends a program at a
+  // ceiling of its own, a twentieth of the ceiling.
+  if (ceiling > 0) return std::max<int64_t>(int64_t{256} * 1024 * 1024, total / 20);
+  return desktopReserveBytes(total);
+}
+
+int64_t processPageFaults() {
+#if defined(_WIN32)
+  PROCESS_MEMORY_COUNTERS pmc{};
+  if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return static_cast<int64_t>(pmc.PageFaultCount);
+  return -1;
+#elif defined(__linux__) || defined(__APPLE__)
+  rusage u{};
+  if (getrusage(RUSAGE_SELF, &u) == 0) return static_cast<int64_t>(u.ru_minflt) + static_cast<int64_t>(u.ru_majflt);
+  return -1;
+#else
+  return -1;
+#endif
 }
 
 }  // namespace mp

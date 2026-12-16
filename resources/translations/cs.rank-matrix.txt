@@ -1,0 +1,3 @@
+"Select or deselect the %1 ranks of this division and position" = "Vybrat nebo zrušit výběr %1 řad tohoto stroje a pozice"
+"Select whole stop" = "Vybrat celý rejstřík"
+"Deselect whole stop" = "Zrušit výběr rejstříku"

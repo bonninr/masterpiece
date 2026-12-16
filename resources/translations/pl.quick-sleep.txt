@@ -1,0 +1,2 @@
+"Quick sleep" = "Szybkie uśpienie"
+"Render threads with no work left sleep at once and wake on a signal. Gives far more voices on some Macs. The performance check tries it." = "Wątki renderujące bez pracy od razu zasypiają i budzą się na sygnał. Na niektórych komputerach Mac daje znacznie więcej głosów. Test wydajności to sprawdza."

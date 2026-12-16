@@ -28,6 +28,16 @@ void keepFileDialogsWithProgram() {
                                                 }];
 }
 
+juce::String macThermalState() {
+  switch ([[NSProcessInfo processInfo] thermalState]) {
+    case NSProcessInfoThermalStateNominal: return "nominal";
+    case NSProcessInfoThermalStateFair: return "fair";
+    case NSProcessInfoThermalStateSerious: return "serious";
+    case NSProcessInfoThermalStateCritical: return "critical";
+  }
+  return {};
+}
+
 }  // namespace mp::ui
 
 #endif

@@ -10,7 +10,9 @@
 //   1. the audio device        nothing is audible without one
 //   2. the MIDI input          and which channel plays which manual, which no
 //                              organ file can guess
-//   3. an organ                the sample set lives wherever the player put it,
+//   3. sound realism       how much the wind moves each pipe, and what
+//                              that costs in voices; also in the tuning panel
+//   4. an organ                the sample set lives wherever the player put it,
 //                              or the Test Sound organ, generated here (#882)
 //
 // Shown once, when there is no global settings file yet, and reachable again
@@ -47,6 +49,9 @@ public:
   std::function<void()> onOpenOrgan;
   // Loads an organ the wizard made: the Test Sound organ.
   std::function<void(const juce::File&)> onLoadOrgan;
+  // Asks the host to run the performance check once the first organ plays,
+  // and keep the best settings.
+  std::function<void()> onCheckPerformance;
 
   // Whether this installation has been through the wizard. A file the player
   // has never had is the only honest signal of a first run.
@@ -91,12 +96,19 @@ private:
   // And the device each one comes from, or any device (#942).
   std::array<juce::ComboBox, kRoles> roleDevices_;
   void showRoleDevices();
+  // Step 3: sound realism, the wind's three steps with what each costs.
+  static constexpr int kSounds = 3;
+  std::array<juce::ToggleButton, kSounds> sounds_;
+  std::array<juce::Label, kSounds> soundNotes_;
   juce::TextButton openOrgan_{TRANS("Choose an organ...")};
   juce::Label organStatus_;
   // Ticked from the start on a phone or tablet, where a sample set takes
   // longest to bring in.
   juce::ToggleButton testSound_{TRANS("Create the Test Sound organ")};
   juce::Label testSoundNote_;
+  // The performance check runs on the first organ loaded and
+  // keeps the best settings. Every platform, phones and tablets too.
+  juce::Label checkPerfNote_;
 
   juce::TextButton back_{TRANS("Back")};
   juce::TextButton next_{TRANS("Next")};

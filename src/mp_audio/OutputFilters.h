@@ -27,8 +27,11 @@
 // JUCE-free: the tests drive it without audio.
 #pragma once
 
+#include "../mp_dsp/SilentBlock.h"
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <complex>
 #include <vector>
@@ -96,7 +99,12 @@ public:
     for (int ch = 0; ch < chans; ++ch) {
       float* x = channels[ch];
       if (x == nullptr) continue;
-      for (size_t s = 0; s < sections_.size(); ++s) {
+      // Silence through sections at rest stays silence; the polarity and
+      // the delay still run.
+      const bool rest = !sections_.empty() && skipSwitch().load(std::memory_order_relaxed) &&
+                        dsp::blockIsPlusZero(x, numFrames) &&
+                        sectionsAtRest(static_cast<size_t>(ch));
+      for (size_t s = 0; s < sections_.size() && !rest; ++s) {
         const Section& q = sections_[s];
         auto& z = state_[static_cast<size_t>(ch) * sections_.size() + s];
         double z1 = z[0], z2 = z[1];
@@ -150,7 +158,25 @@ public:
     return db;
   }
 
+  // Tests only: the skip of silent sections off, to compare the output with
+  // and without it.
+  static void setSkipsForTest(bool on) { skipSwitch().store(on, std::memory_order_relaxed); }
+
 private:
+  static std::atomic<bool>& skipSwitch() {
+    static std::atomic<bool> on{true};
+    return on;
+  }
+  // Whether every section of this channel holds nothing: its memory is zero
+  // and its b0 is not negative, so +0.0f in makes +0.0f out and the memory
+  // stays zero.
+  bool sectionsAtRest(size_t ch) const {
+    for (size_t s = 0; s < sections_.size(); ++s) {
+      const auto& z = state_[ch * sections_.size() + s];
+      if (!(sections_[s].b0 >= 0.0) || z[0] != 0.0 || z[1] != 0.0) return false;
+    }
+    return true;
+  }
   // One filter's sections: Butterworth 12 is one of Q 1/sqrt 2; Butterworth
   // 24 two, of Q 1 / (2 cos(pi/8)) and 1 / (2 cos(3pi/8)); Linkwitz-Riley 24
   // two Butterworth 12s; Linkwitz-Riley 12 two first-order sections.

@@ -1,6 +1,6 @@
-"Sample cache for this organ" = "Samplecache van dit orgel"
+"Organ cache" = "Orgelcache"
 "As in Settings" = "Zoals in Instellingen"
-"Its own cache" = "Eigen cache"
+"Own cache" = "Eigen cache"
 "No cache" = "Geen cache"
 "Its own cache: this organ keeps a sample cache whatever the Sample cache setting says, so its next load is quick. No cache: this organ loads from its files every time and uses no disk for a cache. Takes effect at the next load." = "Eigen cache: dit orgel houdt een samplecache, wat de instelling Samplecache ook zegt, en laadt de volgende keer snel. Geen cache: dit orgel laadt elke keer uit zijn bestanden en gebruikt geen schijfruimte voor een cache. Geldt vanaf de volgende keer laden."
 "On: each organ keeps one sample cache, so its next load is quick. A change to its loading settings rebuilds that cache in place. An organ's own settings can turn its cache on or off." = "Aan: elk orgel houdt één samplecache en laadt de volgende keer snel. Een wijziging van zijn laadinstellingen bouwt die cache op dezelfde plek opnieuw op. De eigen instellingen van een orgel kunnen zijn cache aan- of uitzetten."

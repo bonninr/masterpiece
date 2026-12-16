@@ -150,6 +150,8 @@ struct LoadProgress {
   std::atomic<int64_t> sinceCheck{0};
 
   void resetBudget(int64_t bytes) {
+    inlierBytes.store(0, std::memory_order_relaxed);
+    inliers.store(0, std::memory_order_relaxed);
     budgetBytes.store(bytes, std::memory_order_relaxed);
     usedBytes.store(0, std::memory_order_relaxed);
     sinceCheck.store(0, std::memory_order_relaxed);
@@ -164,26 +166,83 @@ struct LoadProgress {
   // as well as the reserve; one made after (a sample read) is already in the
   // figure, and needing it twice only stops a little early.
   bool charge(int64_t bytes) {
+    noteSample(bytes);
+    if (!chargeCeiling(bytes)) return false;
+    return watch(bytes);
+  }
+  // The size of a sample read, for the estimate of the whole load: a mean
+  // that leaves out the outliers, a sample over four times the mean so far
+  // (a long bass release), once 32 are in.
+  void noteSample(int64_t bytes) {
+    const int n = inliers.load(std::memory_order_relaxed);
+    if (n >= kOutlierAfter && bytes > 4 * (inlierBytes.load(std::memory_order_relaxed) / n)) return;
+    inlierBytes.fetch_add(bytes, std::memory_order_relaxed);
+    inliers.fetch_add(1, std::memory_order_relaxed);
+  }
+  // What the whole load will hold: what is in, and the samples left at the
+  // mean. -1 until enough are in to say.
+  int64_t projectedBytes() const {
+    const int n = inliers.load(std::memory_order_relaxed);
+    const int t = total.load(std::memory_order_relaxed), d = done.load(std::memory_order_relaxed);
+    if (n < kProjectAfter || t <= 0 || d >= t) return -1;
+    return usedBytes.load(std::memory_order_relaxed) +
+           inlierBytes.load(std::memory_order_relaxed) / n * static_cast<int64_t>(t - d);
+  }
+  // What the load may take in all: the ceiling, or what is in and what the
+  // system has free past the reserve, the smaller. -1 when neither is known.
+  int64_t roomBytes() const {
+    const int64_t budget = budgetBytes.load(std::memory_order_relaxed);
+    int64_t room = budget > 0 ? budget : -1;
+    if (freeMemory) {
+      const int64_t free = freeMemory();
+      if (free >= 0) {
+        const int64_t bySystem = usedBytes.load(std::memory_order_relaxed) + free - reserveBytes;
+        room = room < 0 ? bySystem : std::min(room, bySystem);
+      }
+    }
+    return room;
+  }
+  static constexpr int kOutlierAfter = 32;
+  static constexpr int kProjectAfter = 64;
+  std::atomic<int64_t> inlierBytes{0};
+  std::atomic<int> inliers{0};
+  // The ceiling half of charge(): counts `bytes` and stops the load past the
+  // ceiling, with no question to the system.
+  bool chargeCeiling(int64_t bytes) {
     const int64_t used = usedBytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
     const int64_t budget = budgetBytes.load(std::memory_order_relaxed);
     if (budget > 0 && used > budget) {
       askedAtStop.store(bytes, std::memory_order_relaxed);
       return stop(false);
     }
-    if (freeMemory) {
-      const int64_t since = sinceCheck.fetch_add(bytes, std::memory_order_relaxed) + bytes;
-      if (bytes >= checkEveryBytes || since >= checkEveryBytes) {
-        sinceCheck.store(0, std::memory_order_relaxed);
-        const int64_t free = freeMemory();
-        if (free >= 0 && free < reserveBytes + bytes) {
-          freeAtStop.store(free, std::memory_order_relaxed);
-          askedAtStop.store(bytes, std::memory_order_relaxed);
-          return stop(true);
-        }
+    return true;
+  }
+  // The watchdog half: asks the system, at most once in checkEveryBytes, and
+  // stops the load when `bytes` more would leave less than the reserve free.
+  bool watch(int64_t bytes) {
+    if (!freeMemory) return true;
+    const int64_t since = sinceCheck.fetch_add(bytes, std::memory_order_relaxed) + bytes;
+    if (bytes >= checkEveryBytes || since >= checkEveryBytes) {
+      sinceCheck.store(0, std::memory_order_relaxed);
+      const int64_t free = freeMemory();
+      if (free >= 0 && free < reserveBytes + bytes) {
+        freeAtStop.store(free, std::memory_order_relaxed);
+        askedAtStop.store(bytes, std::memory_order_relaxed);
+        return stop(true);
       }
     }
     return true;
   }
+  // Whether `bytes` more would fit in what the system has free now, the
+  // reserve kept; true when the system gives no figure. Asks without
+  // stopping anything.
+  bool fitsFree(int64_t bytes) const {
+    if (!freeMemory) return true;
+    const int64_t free = freeMemory();
+    return free < 0 || free >= reserveBytes + bytes;
+  }
+  // Takes back a charge whose bytes were never taken.
+  void refund(int64_t bytes) { usedBytes.fetch_sub(bytes, std::memory_order_relaxed); }
   // The system refused memory outright: the load stops as it does when free
   // memory runs low, keeping what it read.
   void memoryRefused() {

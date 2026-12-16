@@ -258,10 +258,11 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
-    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light})
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
-        const std::string label = std::string(level == mp::SplitRiceLevel::Light ? "light, " : "") +
+        const std::string label = std::string(level == mp::SplitRiceLevel::Medium ? "" : mp::splitRiceLevelName(level)) +
+                                  (level == mp::SplitRiceLevel::Medium ? "" : ", ") +
                                   std::string(widthName(width)) + ", " + std::to_string(channels) +
                                   " channels";
         const auto plain = plainBuffer(width, 9001, channels, 220.0, 7);
@@ -269,6 +270,8 @@ public:
         MP_CHECK(coded.coded != nullptr, label + ": held coded");
         MP_CHECK(coded.pcm16.empty() && coded.pcm24.empty(), label + ": the plain counts freed");
         MP_CHECK(coded.compact(), label + ": compact");
+        // Ultra light keeps first differences: a loud 16-bit tone gains nothing.
+        if (!(level == mp::SplitRiceLevel::UltraLight && width == Width::Int16))
         MP_CHECK(coded.residentBytes() < plain.residentBytes(),
                  label + ": " + std::to_string(coded.residentBytes()) + " bytes against " +
                      std::to_string(plain.residentBytes()));
@@ -605,6 +608,8 @@ public:
       const auto releaseCoded = codedCopy(releasePlain);
       const auto attackLight = codedCopy(attackPlain, mp::SplitRiceLevel::Light);
       const auto releaseLight = codedCopy(releasePlain, mp::SplitRiceLevel::Light);
+      const auto attackUltra = codedCopy(attackPlain, mp::SplitRiceLevel::UltraLight);
+      const auto releaseUltra = codedCopy(releasePlain, mp::SplitRiceLevel::UltraLight);
       Playing a;
       a.attack = &attackPlain;
       a.release = &releasePlain;
@@ -619,9 +624,13 @@ public:
       Playing c = a;
       c.attack = &attackLight;
       c.release = &releaseLight;
+      Playing u = a;
+      u.attack = &attackUltra;
+      u.release = &releaseUltra;
       const Played plain = play(a, false, isa);
       const Played coded = play(b, true, isa);
       const Played light = play(c, true, isa);
+      const Played ultra = play(u, true, isa);
       // The blocks of the coder each voice reads through, at its ratio.
       double through = 0.0;
       for (const double r : a.ratios)
@@ -632,6 +641,9 @@ public:
       std::printf("    %s, light: %.0f ms (%.2fx), %zu bytes against %zu coded and %zu plain\n", widthName(width),
                   light.seconds * 1e3, light.seconds / plain.seconds, attackLight.residentBytes(),
                   attackCoded.residentBytes(), attackPlain.residentBytes());
+      std::printf("    %s, ultra light: %.0f ms (%.2fx), %zu bytes\n", widthName(width), ultra.seconds * 1e3,
+                  ultra.seconds / plain.seconds, attackUltra.residentBytes());
+      MP_CHECK(same(worstDifference(plain.out, ultra.out)), std::string(widthName(width)) + ": ultra light plays what plain plays");
       MP_CHECK(coded.started == 256, std::string(widthName(width)) + ": every coded voice starts");
       MP_CHECK(same(worstDifference(plain.out, light.out)),
                std::string(widthName(width)) + ": light plays what plain plays");
@@ -674,6 +686,87 @@ public:
   }
 };
 static CodedPlaybackPerfTest g_codedPlaybackPerf;
+
+// The choices of the compression box side by side (#1343): for each, at 16
+// and 24 bits, how many times smaller the samples are held and what 256
+// voices cost to render against plain samples and against Medium compression,
+// the median of three playings each. Light and Medium have to stay lighter
+// on the processor than the level above them, and each has to hold its size.
+class CompressPresetsPerfTest final : public mp::test::Test {
+public:
+  CompressPresetsPerfTest() : Test("perf.voice.compress-presets", Category::Perf) {}
+
+  void run() override {
+    struct Choice {
+      const char* name;
+      mp::SplitRiceLevel level;
+      mp::LossyLevel lossy;
+      // The least size gain on this synthetic tone, at 16 and 24 bits: 90 %
+      // of what each level reaches on it, a guard against a regression. The
+      // box's text holds on recordings: Alessandria's demo reaches 1.41x and
+      // 1.95x with Light, 2.56x and 2.99x with Medium, 3.22x and 3.74x with
+      // Maximum.
+      double leastSmaller16, leastSmaller24;
+    };
+    static constexpr Choice kChoices[] = {
+        {"Light compression", mp::SplitRiceLevel::UltraLight, mp::LossyLevel::None, 1.15, 1.05},
+        {"Medium compression", mp::SplitRiceLevel::Light, mp::LossyLevel::None, 1.7, 1.3},
+        {"Maximum compression", mp::SplitRiceLevel::Medium, mp::LossyLevel::None, 1.8, 1.35},
+        {"Lossy light", mp::SplitRiceLevel::Medium, mp::LossyLevel::Light, 2.05, 2.7},
+        {"Lossy max", mp::SplitRiceLevel::Medium, mp::LossyLevel::Max, 2.4, 3.1},
+    };
+    const auto isa = units().back();
+    auto median = [](const Playing& p, bool windows, mp::simd::Isa unit) {
+      double t[3];
+      for (double& s : t) s = play(p, windows, unit).seconds;
+      std::sort(std::begin(t), std::end(t));
+      return t[1];
+    };
+    for (const Width width : {Width::Int16, Width::Int24}) {
+      auto attackPlain = plainBuffer(width, 96000, 2, 220.0, 41);
+      attackPlain.loopStart = 24000;
+      attackPlain.loopEnd = 95000;
+      const auto releasePlain = plainBuffer(width, 48000, 2, 220.0, 42);
+      Playing a;
+      a.attack = &attackPlain;
+      a.release = &releasePlain;
+      a.ratios.clear();
+      for (int i = 0; i < 256; ++i) a.ratios.push_back(0.5 + 1.5 * i / 255.0);
+      a.loopCrossfade = 64;
+      a.holdBlocks = 375;
+      a.totalBlocks = 563;
+      const double plainSeconds = median(a, false, isa);
+      const double plainBytes = static_cast<double>(attackPlain.residentBytes() + releasePlain.residentBytes());
+      constexpr size_t kCount = std::size(kChoices);
+      double seconds[kCount] = {}, smaller[kCount] = {};
+      for (size_t i = 0; i < kCount; ++i) {
+        const Choice& c = kChoices[i];
+        mp::SampleBuffer attack = attackPlain, release = releasePlain;
+        MP_CHECK(mp::codeSampleBuffer(attack, c.level, c.lossy) && mp::codeSampleBuffer(release, c.level, c.lossy),
+                 std::string(c.name) + ": the buffers code");
+        Playing b = a;
+        b.attack = &attack;
+        b.release = &release;
+        seconds[i] = median(b, true, isa);
+        smaller[i] = plainBytes / static_cast<double>(attack.residentBytes() + release.residentBytes());
+      }
+      for (size_t i = 0; i < kCount; ++i) {
+        const Choice& c = kChoices[i];
+        std::printf("    | %s | %s | %.2fx smaller | CPU %.2fx plain | %.2f of Medium |\n", c.name,
+                    widthName(width), smaller[i], seconds[i] / plainSeconds, seconds[i] / seconds[1]);
+        const double least = width == Width::Int16 ? c.leastSmaller16 : c.leastSmaller24;
+        MP_CHECK(smaller[i] >= least, std::string(c.name) + ", " + widthName(width) + ": " +
+                                                   std::to_string(smaller[i]) + "x smaller, under " +
+                                                   std::to_string(least) + "x");
+      }
+      // Each lighter level is there for the processor time it saves; 10 %
+      // of slack for a busy machine.
+      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Light costs no more than Medium");
+      MP_CHECK(seconds[1] < 1.1 * seconds[2], std::string(widthName(width)) + ": Medium costs no more than Maximum");
+    }
+  }
+};
+static CompressPresetsPerfTest g_compressPresetsPerf;
 
 // A sample whose head is resident and whose rest streams from the disk: the
 // head coded, the rest arriving as it does for any sample.

@@ -180,6 +180,59 @@ juce::File unpackedFonts() {
 // The engraver takes MusicXML and gives back SVG: one page for two bars, with
 // a drawn note for each of the six in the file. Input that is not a score
 // fails with a reason and leaves the engraver usable.
+// Verovio divides by a time signature's beat type: a score with a beat
+// type of 0, an empty one or text in its place stopped the program. The
+// score loads with the beat type read as 4 and keeps its notes.
+class ScoreBadBeatTypeTest final : public mp::test::Test {
+public:
+  ScoreBadBeatTypeTest() : Test("functional.score.bad-beat-type", Category::Functional) {}
+  void run() override {
+    const std::string xml = readScoreFixture("two-bars.musicxml");
+    const size_t at = xml.find("<beat-type>");
+    MP_CHECK(at != std::string::npos, "the fixture has a beat type");
+    if (at == std::string::npos) return;
+    const size_t end = xml.find("</beat-type>", at);
+    for (const std::string bad : {"<beat-type>0</beat-type>", "<beat-type/>", "<beat-type>abc</beat-type>",
+                                  "<beat-type>-4</beat-type>", "<beat-type></beat-type>"}) {
+      std::string broken = xml;
+      broken.replace(at, end + 12 - at, bad);
+      mp::ScoreEngraver eng(MP_TEST_SCORE_DATA_DIR);
+      eng.setPage(800, 600, 40);
+      MP_CHECK(eng.load(broken), bad + ": the score loads: " + eng.error());
+      MP_CHECK(countOf(eng.renderPage(1), "class=\"note\"") == 6, bad + ": six notes are drawn");
+    }
+    // A part of 1,000 staves kept the engraving busy for minutes: refused at once.
+    const size_t attrs = xml.find("<attributes>");
+    MP_CHECK(attrs != std::string::npos, "the fixture has attributes");
+    if (attrs == std::string::npos) return;
+    std::string tall = xml;
+    tall.insert(attrs + 12, "<staves>1000</staves>");
+    mp::ScoreEngraver eng(MP_TEST_SCORE_DATA_DIR);
+    eng.setPage(800, 600, 40);
+    const auto t0 = std::chrono::steady_clock::now();
+    MP_CHECK(!eng.load(tall), "a part of 1,000 staves is refused");
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    MP_CHECK(s < 2.0, "the refusal takes " + std::to_string(s) + " s");
+
+    // A part of 5,001 measures: refused before the engraver sees it. 50,000
+    // empty ones took 3 GB.
+    const size_t partEnd = xml.find("</part>");
+    MP_CHECK(partEnd != std::string::npos, "the fixture has a part");
+    if (partEnd == std::string::npos) return;
+    std::string longer = xml;
+    std::string extra;
+    for (int m = 0; m < 5001; ++m) extra += "<measure number=\"" + std::to_string(1000 + m) + "\"></measure>";
+    longer.insert(partEnd, extra);
+    mp::ScoreEngraver eng2(MP_TEST_SCORE_DATA_DIR);
+    eng2.setPage(800, 600, 40);
+    const auto t1 = std::chrono::steady_clock::now();
+    MP_CHECK(!eng2.load(longer), "a part of 5,001 measures is refused");
+    const double s2 = std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+    MP_CHECK(s2 < 2.0, "the refusal takes " + std::to_string(s2) + " s");
+  }
+};
+static ScoreBadBeatTypeTest g_scoreBadBeatType;
+
 class ScoreEngraverTest final : public mp::test::Test {
 public:
   ScoreEngraverTest() : Test("functional.score.engraver", Category::Functional) {}
@@ -516,6 +569,33 @@ public:
     const std::string xml = readScoreFixture("organ-trio.musicxml");
     MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "organ-trio.musicxml"), "the trio opens");
     MP_CHECK(panel.staves().size() == 3, "three staves, got " + std::to_string(panel.staves().size()));
+    {
+      // The tempo's "-" and "+" keep room for their text: at 17 px they kept
+      // 1 px, and "+" was drawn as "...".
+      int buttons = 0;
+      std::function<void(juce::Component&)> visit = [&](juce::Component& c) {
+        if (auto* b = dynamic_cast<juce::Button*>(&c);
+            b != nullptr && dynamic_cast<juce::Slider*>(c.getParentComponent()) != nullptr) {
+          ++buttons;
+          MP_CHECK(b->getWidth() >= 24, "the tempo's \"" + b->getButtonText().toStdString() + "\" is " +
+                                            std::to_string(b->getWidth()) + " px wide");
+        }
+        for (auto* child : c.getChildren()) visit(*child);
+      };
+      visit(panel);
+      MP_CHECK(buttons == 2, "the tempo has two buttons, found " + std::to_string(buttons));
+      // At 800 px, as "Fit window to page" leaves the window, every button
+      // of the bar keeps its width: the ones on the right go to a second row.
+      for (const int width : {800, 1000, 1440}) {
+        panel.setSize(width, 700);
+        for (auto* c : panel.getChildren())
+          if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->isVisible())
+            MP_CHECK(b->getWidth() >= 20 && b->getRight() <= width,
+                     "at " + std::to_string(width) + " px, \"" + b->getButtonText().toStdString() + "\" is at " +
+                         b->getBounds().toString().toStdString());
+      }
+      panel.setSize(1000, 700);
+    }
     MP_CHECK(panel.keyboardForStaff(3) == 701, "the last of three staves plays the pedal");
     // The pedal here is as wide as the manual, so the organ's preferred
     // keyboard may be the pedal: the hands' staves still go to a manual.
@@ -1473,6 +1553,76 @@ public:
   }
 };
 static ScoreNoConsoleTest g_scoreNoConsole;
+
+// A console with no pedal (#1319, mdehn38 on Friesach): the player gives
+// channel 1 to the Great, which is the pedal's channel in the organ's own
+// numbering, and leaves the pedal without one. No channel reaches the pedal,
+// and the score still plays its pedal staff, and lets it go on Stop.
+class ScorePedalWithoutChannelTest final : public mp::test::Test {
+public:
+  ScorePedalWithoutChannelTest() : Test("functional.score.pedal-without-channel", Category::Functional) {}
+  void run() override {
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto fonts = unpackedFonts();
+    const juce::File before = mp::dataFolder();
+    const auto empty =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-score-pedal-without-channel");
+    empty.deleteRecursively();
+    empty.createDirectory();
+    mp::setDataFolder(empty);
+    {
+      ScoreOrgan organ;
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, kBlock);
+      MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+      proc.setKeyboardForChannel(1, 702);
+      MP_CHECK(proc.clickChannelForKeyboard(701) == 0, "no channel reaches the pedal");
+      proc.setStopEngaged(901, true);
+      proc.setStopEngaged(902, true);
+      runBlock(proc);
+      mp::ui::ScorePanel panel(proc, fonts);
+      panel.setSize(1000, 700);
+      const std::string xml = readScoreFixture("organ-trio.musicxml");
+      MP_CHECK(panel.openData(juce::MemoryBlock(xml.data(), xml.size()), "organ-trio.musicxml"), "the trio opens");
+      panel.play();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      MP_CHECK(proc.keyDownOnKeyboard(702, 72), "the right hand plays the Great");
+      MP_CHECK(proc.keyDownOnKeyboard(701, 48), "the pedal staff plays the pedal");
+      panel.stop();
+      for (int b = 0; b < 4; ++b) runBlock(proc);
+      MP_CHECK(!proc.keyDownOnKeyboard(701, 48), "Stop lets the pedal key go");
+      MP_CHECK(!proc.keyDownOnKeyboard(702, 72), "and the Great's");
+    }
+    mp::setDataFolder(before);
+    empty.deleteRecursively();
+  }
+};
+static ScorePedalWithoutChannelTest g_scorePedalWithoutChannel;
+
+// The same console on screen: a drawn pedal key clicked plays the pedal,
+// although no channel reaches it, and lets go on release.
+class KeyWithoutChannelTest final : public mp::test::Test {
+public:
+  KeyWithoutChannelTest() : Test("functional.console.key-without-channel", Category::Functional) {}
+  void run() override {
+    ScoreOrgan organ;
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, kBlock);
+    MP_CHECK(proc.loadOrgan(organ.odf, 0, false).ok, "the organ loads");
+    proc.setKeyboardForChannel(1, 702);
+    MP_CHECK(proc.clickChannelForKeyboard(701) == 0, "no channel reaches the pedal");
+    proc.setStopEngaged(901, true);
+    runBlock(proc);
+    proc.pressKeyDirect(701, 48, true);
+    runBlock(proc);
+    MP_CHECK(proc.keyDownOnKeyboard(701, 48), "the clicked pedal key is down");
+    MP_CHECK(!proc.keyDownOnKeyboard(702, 48), "on the pedal only");
+    proc.pressKeyDirect(701, 48, false);
+    runBlock(proc);
+    MP_CHECK(!proc.keyDownOnKeyboard(701, 48), "and up on release");
+  }
+};
+static KeyWithoutChannelTest g_keyWithoutChannel;
 
 // Two voices sharing a note leave no key held (JPIL04, #1012): each note-off
 // ends the oldest note on its key, and every note has a length.

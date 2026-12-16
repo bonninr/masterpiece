@@ -1,0 +1,6 @@
+"Copy to ranks..." = "Kopírovat do řad..."
+"Copy to ranks" = "Kopírovat do řad"
+"Copy to" = "Kopírovat do"
+"Every other rank" = "Všechny ostatní řady"
+"Choose one rank to copy from." = "Vyberte jednu řadu, ze které kopírovat."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Předá zobrazenou řadu se všemi jejími píšťalami vybraným řadám"

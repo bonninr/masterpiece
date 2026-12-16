@@ -271,6 +271,7 @@ program:
   - {index: 23, name: pedalCombinationsCoupled, min: 0, max: 1, access: set, doc: The first manual's divisionals also recall the Pedal's of the same number}
   - {index: 24, name: attackDb, min: -120, max: 120, access: set, doc: "The attack's emphasis in tenths of a dB: each pipe begins this much louder, or softer, and comes to its own level over attackMs. 0 is off"}
   - {index: 25, name: attackMs, min: 5, max: 300, access: set, doc: How long the attack's emphasis lasts, in milliseconds}
+  - {index: 26, name: pipeDrift, min: 0, max: 100, access: set, doc: "Each pipe's slow pitch wander while it sounds, in tenths of a cent. 0 is off"}
 
 # Commands (type 9), pressed.
 commands:

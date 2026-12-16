@@ -74,7 +74,8 @@
         "sparseLoading",
         "pedalCombinationsCoupled",
         "attackDb",
-        "attackMs"
+        "attackMs",
+        "pipeDrift"
        ]
       }
      },
