@@ -4875,6 +4875,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "lcd " << (lcdSetup_.on ? 1 : 0) << " " << lcdSetup_.displayNumber << " " << lcdSetup_.width;
   for (int item : lcdSetup_.lines) text << " " << item;
   text << " " << lcdSetup_.prefix << "\n";
+  if (lcdSetup_.colour != 1) text << "lcdcolour " << lcdSetup_.colour << "\n";
   if (cacheDir_.getFullPathName().isNotEmpty())
     text << "cachedir " << cacheDir_.getFullPathName() << "\n";
   if (organsDir_.getFullPathName().isNotEmpty())
@@ -5298,6 +5299,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       if (val.isNotEmpty() &&
           std::find(libraries_.begin(), libraries_.end(), dir) == libraries_.end())
         libraries_.push_back(dir);
+    } else if (key == "lcdcolour") {
+      lcdSetup_.colour = juce::jlimit(0, 7, val.getIntValue());
+      applyLcdSetup();
     } else if (key == "lcd") {
       // "lcd <on> <display> <width> <line1..line4> <prefix bytes...>"
       const auto parts = juce::StringArray::fromTokens(val, " ", "");
@@ -5310,6 +5314,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         juce::StringArray prefix;
         for (int i = 7; i < parts.size(); ++i) prefix.add(parts[i]);
         s.prefix = prefix.joinIntoString(" ");
+        s.colour = lcdSetup_.colour;
         lcdSetup_ = s;
         applyLcdSetup();
       }
@@ -9562,6 +9567,24 @@ LcdState MasterpieceProcessor::lcdState() const {
   const auto [level, general] = combinationParts();
   s.combinationLevel = level;
   s.combinationGeneral = general;
+  // Notices over every panel (#1656): a held quit or power-off button, then
+  // a load under way.
+  if (const int shown = powerShown_.load(std::memory_order_relaxed); shown >= 100) {
+    s.notice = shown == 102 ? "Shutting down" : "Closing";
+    s.noticeDetail = shown == 102 ? "Please wait" : "Goodbye";
+  } else if (shown > 0) {
+    s.notice = shown / 10 == 2 ? "Power off: hold" : "Quit: hold";
+    s.noticeDetail = std::to_string(shown % 10) + (shown % 10 == 1 ? " second more" : " seconds more");
+  } else if (organLoading()) {
+    const int total = loadProgress_.total.load(std::memory_order_relaxed);
+    const int done = loadProgress_.done.load(std::memory_order_relaxed);
+    const auto phase = loadProgress_.phase.load(std::memory_order_relaxed);
+    const bool samples = phase == LoadProgress::Phase::LoadingSamples || phase == LoadProgress::Phase::ReadingCache;
+    s.notice = samples && total > 0 ? "Loading " + std::to_string(juce::jlimit(0, 100, done * 100 / total)) + "%"
+                                    : std::string("Loading...");
+    const std::lock_guard<std::mutex> lk(loadingNameLock_);
+    s.noticeDetail = loadingName_;
+  }
   return s;
 }
 
@@ -9590,6 +9613,7 @@ void MasterpieceProcessor::applyLcdSetup() {
       LcdPanel p;
       p.hardwareId = juce::jlimit(0, 16383, lcdSetup_.displayNumber + d);
       p.lineWidth = 16;
+      p.colour = juce::jlimit(0, 7, lcdSetup_.colour);
       p.lines = {lineFor(a), lineFor(b)};
       lcd_.addPanel(std::move(p));
     }
@@ -9608,6 +9632,20 @@ void MasterpieceProcessor::setLcdSetup(const LcdSetup& setup) {
   applyLcdSetup();
   refreshLcdPanels();
   writeGlobalFile();
+}
+
+void MasterpieceProcessor::clearLcdPanels() {
+  if (lcd_.empty()) return;
+  const auto blanks = lcd_.blankAll();
+  const AudioLock audio(*this);
+  if (midiOut_ == nullptr && !outgoingProbe) return;
+  juce::MidiBuffer out;
+  for (const auto& m : blanks) {
+    logSysexOut(m);
+    out.addEvent(m.data(), static_cast<int>(m.size()), 0);
+  }
+  sendOut(out);
+  if (outgoingProbe) outgoingProbe(out);
 }
 
 int MasterpieceProcessor::pumpLcdPanels() {
@@ -12166,6 +12204,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       p.organLoading_.store(false, std::memory_order_release);
     }
   } loading(*this, !graphicsOnly);
+  {
+    // The displays show which organ is loading (#1656).
+    const std::lock_guard<std::mutex> lk(loadingNameLock_);
+    loadingName_ = odfFile.getFileNameWithoutExtension().toStdString();
+  }
   LoadResult result;
   LoadPhases phases;
   // The organ being left keeps what the player just set on it: the file is
@@ -14262,10 +14305,18 @@ void MasterpieceProcessor::pumpReadyLamp(int numFrames) {
   // The quit and power-off buttons count their time here too, so a held one
   // fires even in a block with no MIDI.
   powerClockFrames_ += static_cast<uint64_t>(juce::jmax(0, numFrames));
-  if (powerHeld_ != MidiTargetKind::None &&
-      static_cast<double>(powerClockFrames_ - powerHeldSince_) >= kPowerHoldSeconds * rate) {
-    pendingPower_.store(powerHeld_ == MidiTargetKind::PowerOffComputer ? 2 : 1, std::memory_order_release);
-    powerHeld_ = MidiTargetKind::None;
+  if (powerHeld_ != MidiTargetKind::None) {
+    const int kind = powerHeld_ == MidiTargetKind::PowerOffComputer ? 2 : 1;
+    const double held = static_cast<double>(powerClockFrames_ - powerHeldSince_) / rate;
+    if (held >= kPowerHoldSeconds) {
+      pendingPower_.store(kind, std::memory_order_release);
+      powerShown_.store(100 + kind, std::memory_order_relaxed);
+      powerHeld_ = MidiTargetKind::None;
+    } else {
+      powerShown_.store(kind * 10 + static_cast<int>(std::ceil(kPowerHoldSeconds - held)), std::memory_order_relaxed);
+    }
+  } else if (const int shown = powerShown_.load(std::memory_order_relaxed); shown > 0 && shown < 100) {
+    powerShown_.store(0, std::memory_order_relaxed);  // let go in time
   }
 
   const ReadyLamp lamp = readyLamp();
@@ -14308,6 +14359,7 @@ void MasterpieceProcessor::powerButton(MidiTargetKind kind, bool pressed, bool h
     if (powerLastPress_ == kind &&
         static_cast<double>(powerClockFrames_ - powerLastPressAt_) <= kPowerTwiceSeconds * rate) {
       pendingPower_.store(kind == MidiTargetKind::PowerOffComputer ? 2 : 1, std::memory_order_release);
+      powerShown_.store(kind == MidiTargetKind::PowerOffComputer ? 102 : 101, std::memory_order_relaxed);
       powerLastPress_ = MidiTargetKind::None;
       return;
     }
@@ -14829,7 +14881,7 @@ void MasterpieceProcessor::emitSends(bool sysExOnly) {
       const bool showsPlace = frameDisplay || static_cast<int>(s.targetId) == kTextFrame;
       if (showsPlace && s.display == MidiDisplay::Lcd && !s.placed())
         if (const auto [level, general] = combinationParts(); !level.empty())
-          text = (level + std::string(16, ' ')).substr(0, 16) + general;
+          text = (LcdPanels::longPlace(level) + std::string(16, ' ')).substr(0, 16) + LcdPanels::longPlace(general);
       now = static_cast<int>(std::hash<std::string>{}(text) & 0x3fffffffu);
     } else if (s.display != MidiDisplay::None && !s.showsValue()) {
       now = 0;

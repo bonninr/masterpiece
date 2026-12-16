@@ -1005,6 +1005,8 @@ public:
     // The organ unloads with the program: its message, while the MIDI output
     // is still open.
     if (proc_ && !loadStillRunning_) proc_->sendUnloadMessage();
+    // The console's displays go blank last: they keep their text otherwise.
+    if (proc_) proc_->clearLcdPanels();
 #if MP_ENABLE_API
     // First: its requests are carried out on the message thread, against the
     // processor, and neither may be gone under it.

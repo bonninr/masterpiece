@@ -19722,9 +19722,13 @@ public:
     // One line each: the level on one, the general on the other.
     MP_CHECK(proc.lcdState().combinationLevel == "L2" && proc.lcdState().combinationGeneral == "G8",
              "the level and the general apart, for a line each");
-    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "L2              " &&
-                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
+    // Written out on a line of their own (#1656).
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "Level 2         " &&
+                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "General 8       ",
              "an LCD panel line for the level and one for the general");
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, "Combination "}, proc.lcdState(), 16) ==
+                 "Combination L2  ",
+             "short again behind a label that leaves no room");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     // A divisional leaves the general's place on the displays (#1655).
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
@@ -19750,6 +19754,76 @@ public:
   }
 };
 static SequencerLevelsTest g_sequencerLevels;
+
+// The console's LCD panels (#1656): the place written out, notices over every
+// panel while the organ loads or a quit button is held, the backlight colour,
+// and blank text as the program's last message.
+class LcdNoticesTest final : public mp::test::Test {
+public:
+  LcdNoticesTest() : Test("functional.midi.lcd-notices", Category::Functional) {}
+  static std::string text(const mp::SysexMessage& m) {
+    // The Hauptwerk message: F0 7D 01 id id colour <32> F7.
+    return m.size() == 39 ? std::string(m.begin() + 6, m.end() - 1) : std::string();
+  }
+  void run() override {
+    MP_CHECK(mp::LcdPanels::longPlace("L3") == "Level 3" && mp::LcdPanels::longPlace("G12") == "General 12" &&
+                 mp::LcdPanels::longPlace("D4") == "Divisional 4" && mp::LcdPanels::longPlace("Frame 012") == "Frame 012" &&
+                 mp::LcdPanels::longPlace("-") == "-",
+             "the place written out, anything else as it is");
+
+    mp::LcdPanels lcd;
+    mp::LcdPanel panel;
+    panel.hardwareId = 2;
+    panel.lineWidth = 16;
+    panel.colour = 3;
+    panel.lines = {{mp::LcdField::OrganName, ""}, {mp::LcdField::Temperament, ""}};
+    lcd.addPanel(panel);
+    mp::LcdState st;
+    st.organName = "Friesach";
+    st.temperament = "Werckmeister III";
+    auto out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && out[0][5] == 3, "the colour byte goes out as set");
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Friesach        Werckmeister III", "the panel's own lines");
+    st.notice = "Loading 45%";
+    st.noticeDetail = "Sherborne";
+    out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Loading 45%     Sherborne       ",
+             "a notice takes the panel over: " + (out.empty() ? std::string() : text(out[0])));
+    MP_CHECK(lcd.update(st).empty(), "a steady notice sends nothing more");
+    st.notice.clear();
+    out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Friesach        Werckmeister III", "the panel comes back after it");
+    out = lcd.blankAll();
+    MP_CHECK(out.size() == 1 && text(out[0]) == std::string(32, ' '), "blank text for the way out");
+
+    // The processor: the colour is kept, and the way out blanks the panels.
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    auto setup = proc.lcdSetup();
+    setup.on = true;
+    setup.colour = 4;
+    proc.setLcdSetup(setup);
+    const auto& lit = proc.lcdPanels().panels();
+    MP_CHECK(!lit.empty() && std::all_of(lit.begin(), lit.end(), [](const auto& p) { return p.colour == 4; }),
+             "every panel lights yellow");
+    std::vector<std::vector<uint8_t>> sent;
+    proc.outgoingProbe = [&sent](const juce::MidiBuffer& b) {
+      for (const auto m : b) sent.emplace_back(m.data, m.data + m.numBytes);
+    };
+    proc.clearLcdPanels();
+    proc.outgoingProbe = nullptr;
+    MP_CHECK(sent.size() == lit.size() &&
+                 std::all_of(sent.begin(), sent.end(),
+                             [&](const auto& m) { return text(m) == std::string(32, ' ') && m[5] == 4; }),
+             "the last messages blank every panel");
+    MP_CHECK(proc.saveGlobalDefaults(), "the global file is written");
+    mp::MasterpieceProcessor next;
+    next.loadGlobalDefaults();
+    MP_CHECK(next.lcdSetup().colour == 4 && next.lcdSetup().on, "the colour comes back");
+    MP_CHECK(next.lcdState().notice.empty(), "no notice on an idle program");
+  }
+};
+static LcdNoticesTest g_lcdNotices;
 
 // A frame is stored into after Insert (a player's report): with Set on, the
 // digit of the frame shown stores into it, and so does the top bar's Set. The
