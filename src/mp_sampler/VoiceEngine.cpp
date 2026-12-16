@@ -1,4 +1,6 @@
 #include "VoiceEngine.h"
+#include "../mp_core/Features.h"
+#include "../mp_core/Prefetch.h"
 #include "AtomicWait.h"
 #include "ReleaseAlign.h"
 #include "TouchPages.h"
@@ -329,6 +331,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
                       fixed != 0 ? fixed : std::max(kBlockCacheStartBytes, blockCacheCeiling_));
     decodeScratch_.resize(kMaxDecodeThreads);
     makeDecodeScratch(1);
+    applyGroupReads();
   }
   // The voicing shelves: figures and state for every voice, and the audio
   // thread's buffer; the workers' come with the workers.
@@ -372,6 +375,22 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
     if (decodeScratch_[t] == nullptr) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
+    }
+}
+
+void VoiceEngine::setGroupReads(bool on, bool tails) {
+  groupReads_ = on ? 1 : 0;
+  groupTails_ = tails;
+  applyGroupReads();
+}
+
+void VoiceEngine::applyGroupReads() {
+  const bool on = groupReads_ >= 0 ? groupReads_ == 1
+                                   : lastThreads_ >= kGroupReadThreads && featureOn("group-reads", true);
+  for (auto& s : decodeScratch_)
+    if (s != nullptr) {
+      s->groupReads = on;
+      s->groupTails = groupTails_;
     }
 }
 
@@ -1168,8 +1187,15 @@ void VoiceEngine::finishStart(Voice& v, size_t slot, const VoiceStart& start, ui
   v.releaseGain = 1.0f;
   // The releases the note may end on, decoded ahead (#1343): a release
   // starts at its first block, tens of milliseconds after the strike at the
-  // soonest, and the streamer thread has them ready by then.
-  if (start.layer != nullptr && provider_ && blockCache_.active())
+  // soonest, and the streamer thread has them ready by then. A set coded in
+  // groups needs none of it: a tail decodes what its first block plays, and
+  // a chord's thousands of requests, each under the cache's one lock, held
+  // the render threads up (#1676).
+  const bool byGroups = !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads &&
+                        groupTails_ &&
+                        buf->coded != nullptr && splitRiceHasGroups(*buf->coded) &&
+                        !alignTable_.load(std::memory_order_relaxed);
+  if (!byGroups && start.layer != nullptr && provider_ && blockCache_.active())
     for (const auto& r : start.layer->releases)
       if (const SampleBuffer* rb = provider_(r.sample.sampleId); rb != nullptr && rb->coded != nullptr)
         blockCache_.want(*rb->coded, 0);
@@ -1892,8 +1918,19 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
   const SampleBuffer* rb = v.buffer;
   if (ob == nullptr || rb == nullptr || windows_.empty()) return;
   const size_t index = static_cast<size_t>(&v - voices_.data());
-  const DecodedWindow* a = &windows_[index * 2];
-  const DecodedWindow* b = &windows_[index * 2 + 1];
+  DecodedWindow* const a = &windows_[index * 2];
+  DecodedWindow* const b = &windows_[index * 2 + 1];
+  // The two periods the match reads of the tail, held in its window first:
+  // by groups, not the whole block.
+  if (rb->coded != nullptr && scratch.groupReads && scratch.groupTails && !alignTable_.load(std::memory_order_relaxed) &&
+      v.alignPeriod > 0.0 && v.alignPeriod < 1900.0 && v.cursor >= 0.0 && splitRiceHasGroups(*rb->coded)) {
+    const auto at = static_cast<int64_t>(v.cursor);
+    scratch.onceUnlessCached = true;
+    scratch.onceBefore = 0;
+    scratch.ahead = 0;
+    holdFrames(v.window == 0 ? *a : *b, *rb->coded, at,
+               std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod) + 2, rb->numFrames - 1), scratch);
+  }
   // Each buffer answers as SampleBuffer::sample() does; a coded one from the
   // voice's windows and the thread's blocks.
   const auto reader = [&](const SampleBuffer& buf) {
@@ -2306,6 +2343,20 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   const float storeScale =
       storageScale(buf) * (v.phase == VoicePhase::Release && v.releaseIsSample ? v.releaseLevel : 1.0f);
 
+  // What a coded sample's windows decode (DecodeScratch::groupReads): the
+  // frames before the block its loop's reads start in are played once.
+  if constexpr (Coded) {
+    if (scratch != nullptr) {
+      constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
+      const bool tail = v.phase == VoicePhase::Release;
+      scratch->onceUnlessCached = tail;
+      scratch->onceBefore =
+          tail ? 0
+               : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - 2) / kBlockFrames * kBlockFrames
+                           : static_cast<int64_t>(coded->numFrames);
+      scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * kHoldAhead;
+    }
+  }
   // One raw count of the voice's sample, and four of them interpolated, for
   // the reads off the interior: a coded sample answers from either window,
   // or from the thread's blocks.
@@ -2342,6 +2393,13 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
             : 0;
     float peak = 0.0f;
     bool read = false;
+    // The frames this block plays, held first: read one at a time from
+    // outside the window, each would decode its block whole.
+    if constexpr (Coded) {
+      const auto k = static_cast<int64_t>(v.cursor);
+      if (scratch->groupReads && k < total && splitRiceHasGroups(*coded))
+        holdFrames(wins[v.window], *coded, k - 1, k + static_cast<int64_t>(span) + 2, *scratch);
+    }
     for (int k = 0; k < 16; ++k) {
       const auto f = static_cast<int64_t>(v.cursor + span * (k + 0.5) / 16.0);
       if (f >= total) break;
@@ -3513,6 +3571,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   stopWorkers();
   minVoicesPerThread_ = minVoicesPerThread > 0 ? minVoicesPerThread : 1;
   lastThreads_ = numThreads;
+  applyGroupReads();
 
   // numThreads counts the audio thread, which always renders a share itself.
   const int extra = numThreads > 1 ? numThreads - 1 : 0;
@@ -3545,6 +3604,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
   }
   // A decoding scratch for each worker, the audio thread's being the first.
   makeDecodeScratch(static_cast<size_t>(extra) + 1);
+  applyGroupReads();
   makeShelfScratch(static_cast<size_t>(extra) + 1);
   makeTiltScratch(static_cast<size_t>(extra) + 1);
   for (int n = 0; n < extra; ++n) {
@@ -3629,7 +3689,7 @@ void VoiceEngine::setRenderThreads(int numThreads, int minVoicesPerThread) {
           if (called()) break;
           if (alerted()) {
             alertSeen = alertSeq_.load(std::memory_order_acquire);
-            if (spinFor(tuning_.alertSpinUs, called)) break;
+            if (spinFor(alertSpinNowUs_.load(std::memory_order_relaxed), called)) break;
           }
         }
         if (shuttingDown_.load(std::memory_order_acquire)) return;
@@ -3963,8 +4023,27 @@ void VoiceEngine::noteHandout(int numFrames) {
   periodNs_.store(static_cast<int64_t>(numFrames * 1.0e9 / sampleRate_), std::memory_order_relaxed);
 }
 
+void VoiceEngine::prefetchStart(Id pipeId) const {
+  if (!speakingHead_.empty()) prefetchLines(&speakingHead_[speakingBucket(pipeId)], 1);
+  if (pipeClosedAt_.size() == kClosedPlaces)
+    prefetchLines(&pipeClosedAt_[static_cast<size_t>(((static_cast<uint64_t>(pipeId) + 1) * 0x9E3779B97F4A7C15ull) >> 48)],
+                  sizeof(PipeClosed));
+}
+
+void VoiceEngine::wakeForStarts(int spinUs) {
+  if (workers_.empty()) return;
+  ++startWakes_;
+  alertSpinNowUs_.store(std::max(tuning_.alertSpinUs, spinUs), std::memory_order_relaxed);
+  signalWorkers();
+}
+
 void VoiceEngine::alertWorkers() {
   if (!tuning_.earlyWake || workers_.empty()) return;
+  alertSpinNowUs_.store(tuning_.alertSpinUs, std::memory_order_relaxed);
+  signalWorkers();
+}
+
+void VoiceEngine::signalWorkers() {
   if (tuning_.atomicWait) {
     alertSeq_.fetch_add(1, std::memory_order_acq_rel);
     for (auto& w : workers_) {
@@ -4206,19 +4285,18 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     }
     return;
   }
-  // Whether the threads share at all: the block's voices together, as the
-  // chunks above count them. Bus by bus, an organ with a few boxes kept every
-  // voice on the audio thread (#1704).
+  // Fixed shares: the threads the whole block's voices are worth, and each
+  // bus cut into that many (#1676). Counted bus by bus, eighteen outputs of
+  // a few hundred voices each stayed under the bar one at a time, and the
+  // audio thread played four voices in five alone; an organ with a few boxes
+  // kept every voice on the audio thread (#1704).
   size_t total = 0;
   for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
-  const bool share = threaded && threadsWorth(total) > 1;
+  size_t blockShares = 1;
+  if (threaded) blockShares = std::max(size_t{1}, std::min(workers_.size() + 1, threadsWorth(total)));
   for (int b = 0; b < numBuses; ++b) {
     const size_t count = busLists_[static_cast<size_t>(b)].size();
-    size_t shares = 1;
-    if (share)
-      shares = std::min(workers_.size() + 1,
-                        std::max(size_t{1}, count / static_cast<size_t>(std::max(1, minVoicesPerThread_))));
-    if (shares < 1) shares = 1;
+    const size_t shares = std::max(size_t{1}, std::min(blockShares, count));
     for (size_t w = 0; w < workers_.size(); ++w) {
       Worker& wk = *workers_[w];
       if (w + 1 < shares) {
@@ -4247,12 +4325,14 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   // The audio thread's share of every bus: the first, as render() takes it.
   // Timed when it renders them all alone.
   const AloneTimer timer(this, helpers == 0 ? total : 0, numFrames);
+  audioShareVoices_ = 0;
   for (int b = 0; b < numBuses; ++b) {
     const auto& list = busLists_[static_cast<size_t>(b)];
     size_t shares = 1;
     for (size_t w = 0; w < helpers; ++w)
       if (workers_[w]->busBegin[static_cast<size_t>(b)] < workers_[w]->busEnd[static_cast<size_t>(b)])
         shares = w + 2;
+    audioShareVoices_ += list.size() / shares;
     renderList(list.data(), list.size() / shares, busOut[b], numChannels, numFrames, 0);
   }
   if (helpers > 0) waitForWorkers();

@@ -53,6 +53,7 @@ struct DecodedWindow {
   unsigned char* data = nullptr;            // what is read: own, or a cached block's
   unsigned char* own = nullptr;             // kWindowBytes, owned by the engine
   CachedBlock* pinned = nullptr;            // the cached block read, when it is one
+  SplitRiceGroupCursor groups;              // the next group, when it is read group by group
 
   bool holds(const SplitRiceStream* s, int64_t first, int64_t last) const {
     return serial != 0 && serial == s->serial && first >= start && last < start + count;
@@ -111,6 +112,18 @@ struct DecodeScratch {
   Pin pins[4];
   int nextPin = 0;
   std::atomic<uint64_t> decodes{0};  // blocks decoded, read by the diagnostics
+  // Reading group by group (#1676): a block of 4096 frames decoded for a
+  // voice's first audio block plays a few hundred of them, and a chord of a
+  // full registration strikes two thousand voices in one audio block, so the
+  // render threads waited for memory. A sample coded in groups is decoded as
+  // far as the audio block plays while it runs through frames it plays once:
+  // an attack up to its loop, a tail. A loop's blocks come from the cache, as
+  // they are read round after round.
+  bool groupReads = true;
+  bool groupTails = true;  // and the tails so, or whole from the cache
+  int64_t onceBefore = 0;  // frames before this one are played once by the voice rendered
+  bool onceUnlessCached = false;  // a tail: from the cache when its block is there, else by groups
+  int64_t ahead = 0;       // frames the voice rendered plays in this audio block
   // The blocks every voice shares, when the engine keeps them (#1343).
   DecodedBlockCache* cache = nullptr;
 };

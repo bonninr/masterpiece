@@ -1339,6 +1339,28 @@ public:
   // Called at the start of an audio callback: with earlyWake, the workers
   // start waking now. Nothing otherwise.
   void alertWorkers();
+  // A block that starts voices (#1676): a chord of a full registration
+  // starts a thousand voices and more on the audio thread before the block
+  // is handed out, and a worker woken only then starts late. Every worker
+  // wakes now and looks for its job for `spinUs`, a block's time, so the
+  // waking overlaps the starts. Whatever earlyWake says.
+  void wakeForStarts(int spinUs);
+  // What starting this pipe reads of the engine's own tables, fetched ahead.
+  void prefetchStart(Id pipeId) const;
+  // Samples coded in groups read group by group where a voice plays them
+  // once (DecodeScratch::groupReads). Left alone, on from kGroupReadThreads
+  // render threads up: that many wait for memory when a chord's blocks are
+  // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
+  // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
+  // The sound is the same to the bit. Before playing starts.
+  static constexpr int kGroupReadThreads = 17;
+  void setGroupReads(bool on, bool tails = true);
+  bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
+  // How many times wakeForStarts() woke the workers, for tests.
+  int64_t startWakes() const { return startWakes_; }
+  // The voices the audio thread rendered itself at the last renderBuses()
+  // with fixed shares, for tests.
+  size_t audioShareVoices() const { return audioShareVoices_; }
 
   // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
   // each task on one thread, in no set order; back when all are done. Tasks
@@ -1642,6 +1664,9 @@ public:
   // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
   static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
   static size_t fixedBlockCacheBytes();
+  int groupReads_ = -1;     // see setGroupReads(): -1 by the thread count
+  bool groupTails_ = true;  // see DecodeScratch::groupTails
+  void applyGroupReads();
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
   void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }
@@ -1888,6 +1913,11 @@ private:
   size_t jobCount_ = 0;
   alignas(64) std::atomic<size_t> cursor_{0};
   std::atomic<uint32_t> alertSeq_{0};
+  // How long an alerted worker looks for its job: alertSpinUs, or a block's
+  // time after wakeForStarts().
+  std::atomic<int> alertSpinNowUs_{1000};
+  int64_t startWakes_ = 0;  // audio thread only
+  size_t audioShareVoices_ = 0;  // audio thread only
   // When the last job was handed out and the block's period, for prewakeUs.
   std::atomic<int64_t> handoutNs_{0};
   std::atomic<int64_t> periodNs_{0};
@@ -1921,6 +1951,8 @@ private:
   // the lock and condition variables or by the atomics themselves.
   void finishJob();
   void wakeWorkers(size_t helpers);
+  // Every worker up to look for a job: alertWorkers() and wakeForStarts().
+  void signalWorkers();
   // Whether the threads look before they sleep, and for how many more
   // renders they do not: see kSpinHoldoffRenders.
   std::atomic<bool> spinning_{true};

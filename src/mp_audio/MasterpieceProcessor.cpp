@@ -2,6 +2,7 @@
 #include "EqText.h"
 #include "../mp_control/ConsoleProfile.h"
 #include "MpControllers.h"
+#include "../mp_core/Prefetch.h"
 #include "DataFolder.h"
 #include "MidiPorts.h"
 #include "../mp_sampler/TouchPages.h"
@@ -672,6 +673,7 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
   enclosureFilters_.clear();
   enclosureBusIndex_.clear();
   pipeStackBus_.clear();
+  pipeStarts_.clear();
   // Stable bus order: enclosure ids ascending, so a reload of the same organ
   // produces the same layout and a saved registration still lines up.
   std::vector<Id> boxes;
@@ -841,6 +843,7 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
   }
   buildActionNoises();
 
+  buildPipeStarts();
   buildVoicePool(samplesPerBlock);
   // Worst case one pipe per rank sounding on a single key.
   resolveScratch_.reserve(model_.ranks.empty() ? 64 : model_.ranks.size());
@@ -6865,6 +6868,7 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
 }
 
 void MasterpieceProcessor::loadTremulantShapes(const std::string& organRootDir) {
+  pipeStarts_.clear();
   tremShapes_.clear();
   tremWaveSlots_.clear();
   tremWaveSlotOf_.clear();
@@ -7352,9 +7356,19 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
   startNoteOnKeyboard(keyboard, noteKey(noteDeviceId_, channel, midiNote), sounding, velocity, played);
 }
 
+// The render threads woken for a block that starts voices (#1676), once a
+// block, before its first one: from the MIDI, a stop drawn under held keys, or
+// a key played on the manual itself (the drawn keys, a score's pedal part).
+void MasterpieceProcessor::wakeForBlockStarts() {
+  if (startsWokenAt_ == blockSerial_ || voices_.renderThreads() <= 1 || isNonRealtime()) return;
+  startsWokenAt_ = blockSerial_;
+  voices_.wakeForStarts(static_cast<int>(blockSeconds_.load(std::memory_order_relaxed) * 1.0e6));
+}
+
 void MasterpieceProcessor::playDirect(const ScorePlayer::DirectNote& d) {
   const PressId key = mappedNoteKey(MidiDeviceMap::kAnyDevice, 0, d.keyboard, d.note);
   if (d.on) {
+    wakeForBlockStarts();
     keyPressed(d.note);
     startNoteOnKeyboard(d.keyboard, key, transposed(d.note), 100, d.note);
   } else {
@@ -7703,6 +7717,59 @@ bool MasterpieceProcessor::startVoicesForKey(Id keyboard, int midiNote,
   return anyStarted;
 }
 
+// Where a pipe stands, from the tables the load and prepareEngine() build.
+MasterpieceProcessor::PipeStart MasterpieceProcessor::findPipeStart(const Pipe& pipe) const {
+  PipeStart at;
+  at.busIndex = busForPipe(pipe.pipeId);
+  if (const auto w = pipeWindIndex_.find(pipe.pipeId); w != pipeWindIndex_.end()) at.windIndex = w->second;
+  // Which tremulant reaches this pipe.
+  const auto tm = model_.tremulantPipes.find(pipe.pipeId);
+  if (tm == model_.tremulantPipes.end()) return at;
+  const auto ti = tremIndexOf_.find(tm->second.tremulantId);
+  if (ti == tremIndexOf_.end()) return at;
+  at.tremIndex = ti->second;
+  // The pipe's recorded waveform, where its file was read (#805).
+  if (tm->second.waveformId != 0 && !tremWaveSlotOf_.empty()) {
+    const auto ws = tremWaveSlotOf_.find(tm->second.waveformId);
+    if (ws != tremWaveSlotOf_.end()) at.tremIndex = static_cast<int>(tremOrder_.size()) + ws->second;
+  }
+  at.tremAmpDepthDb = tm->second.ampDepthDb;
+  at.tremPitchDepthPct = tm->second.pitchDepthPct;
+  return at;
+}
+
+// Every pipe's place, found once (#1676): a chord of a full registration
+// starts two thousand pipes in one block, and each of these lookups waited on
+// memory no cache held. Whatever rebuilds one of the tables clears the list,
+// and a start looks in the tables themselves until it is made again.
+void MasterpieceProcessor::buildPipeStarts() {
+  pipeStarts_.clear();
+  if (!featureOn("pipe-starts", true)) return;
+  size_t pipes = 0;
+  for (const auto& [rankId, rank] : model_.ranks) pipes += rank.pipes.size();
+  pipeStarts_.reserve(pipes);
+  for (auto& [rankId, rank] : model_.ranks)
+    for (Pipe& pipe : rank.pipes) {
+      pipe.startIndex = static_cast<int32_t>(pipeStarts_.size());
+      pipeStarts_.push_back(findPipeStart(pipe));
+    }
+}
+
+// What a pipe's start reads, fetched while the pipes before it start.
+void MasterpieceProcessor::NetworkSink::pipeComing(const Pipe* pipe, int ahead) {
+  if (pipe == nullptr || owner->pipeStarts_.empty()) return;
+  if (ahead == kPipeAhead) {
+    prefetchLines(pipe, sizeof(Pipe));
+  } else if (ahead == kPipeAhead / 2) {
+    if (static_cast<size_t>(pipe->startIndex) < owner->pipeStarts_.size())
+      prefetchLines(&owner->pipeStarts_[static_cast<size_t>(pipe->startIndex)], sizeof(PipeStart));
+    if (!pipe->layers.empty()) prefetchLines(pipe->layers.data(), sizeof(PipeLayer));
+    owner->voices_.prefetchStart(pipe->pipeId);
+  } else if (!pipe->layers.empty() && !pipe->layers.front().attacks.empty()) {
+    prefetchLines(pipe->layers.front().attacks.data(), sizeof(AttackSample));
+  }
+}
+
 // One pipe, every layer of it, under `noteId`. Shared by the key path, which
 // reaches pipes through the stops, and the pallet path, which reaches them
 // through the organ's own switch wiring: a pipe sounds the same whichever way
@@ -7714,6 +7781,9 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
   // A rank sent to a speaker group with no outputs stays silent.
   const int mixBus = mixBusForPipe(rankId, midiNote);
   if (mixBus < 0) return false;
+  const PipeStart at = static_cast<size_t>(pipe.startIndex) < pipeStarts_.size()
+                           ? pipeStarts_[static_cast<size_t>(pipe.startIndex)]
+                           : findPipeStart(pipe);
   for (const auto& layer : pipe.layers) {
     NoteStrike strike;
     strike.velocity = velocity;
@@ -7803,7 +7873,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       vs.driftCents = d;
       vs.driftSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++driftSeedCount_;
     }
-    vs.busIndex = busForPipe(pipe.pipeId);
+    vs.busIndex = at.busIndex;
     // A rank with an EQ plays into its group's bus, which adds into this one.
     // A pipe with an EQ of its own plays into its own group (#1453): one
     // check while no pipe has one.
@@ -7825,8 +7895,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       vs.attackFrames = static_cast<int>(attackMs() * 0.001 * voiceRate());
     }
     {
-      const auto wIt = pipeWindIndex_.find(pipe.pipeId);
-      vs.windIndex = wIt == pipeWindIndex_.end() ? -1 : wIt->second;
+      vs.windIndex = at.windIndex;
       // What this pipe costs its chest. An organ that declares nothing
       // still has to sag under a tutti, or the model is decorative.
       vs.windFlowKgPerSec =
@@ -7853,33 +7922,23 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
       // same chest wobble by different amounts — and the LAYER trims that
       // depth again, which is how one stop on a chest can be left nearly
       // steady while its neighbour shakes.
-      const auto tm = model_.tremulantPipes.find(pipe.pipeId);
-      if (tm != model_.tremulantPipes.end()) {
-        const auto ti = tremIndexOf_.find(tm->second.tremulantId);
-        if (ti != tremIndexOf_.end()) {
-          vs.tremIndex = ti->second;
-          // The pipe's recorded waveform, where its file was read (#805).
-          if (tm->second.waveformId != 0 && !tremWaveSlotOf_.empty()) {
-            const auto ws = tremWaveSlotOf_.find(tm->second.waveformId);
-            if (ws != tremWaveSlotOf_.end())
-              vs.tremIndex = static_cast<int>(tremOrder_.size()) + ws->second;
-          }
-          // The pipe's and the layer's adjustments to the waveform's own
-          // depth, as a linear swing about unity (tremulantAmpSwing); and
-          // percentages of the waveform's pitch swing, in semitones
-          // (tremulantPitchSwingSemitones).
-          vs.tremAmpDepth = static_cast<float>(
-              tremulantAmpSwing(tm->second.ampDepthDb + layer.tremAmpDepthAdjustDb) *
-              juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
-          vs.tremPitchDepth =
-              tremulantPitchSwingSemitones(tm->second.pitchDepthPct) *
-              juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
-          // The drift of the pipe's share (#806), seeded per voice so two
-          // notes of one pipe drift apart, and the same way on every run.
-          if (pipe.tremDepthRandom.active()) {
-            vs.tremDepthRandom = pipe.tremDepthRandom;
-            vs.tremRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++tremSeedCount_;
-          }
+      if (at.tremIndex >= 0) {
+        vs.tremIndex = at.tremIndex;
+        // The pipe's and the layer's adjustments to the waveform's own
+        // depth, as a linear swing about unity (tremulantAmpSwing); and
+        // percentages of the waveform's pitch swing, in semitones
+        // (tremulantPitchSwingSemitones).
+        vs.tremAmpDepth = static_cast<float>(
+            tremulantAmpSwing(at.tremAmpDepthDb + layer.tremAmpDepthAdjustDb) *
+            juce::jlimit(0.0, 4.0, layer.tremAmpDepthAdjustPct / 100.0));
+        vs.tremPitchDepth =
+            tremulantPitchSwingSemitones(at.tremPitchDepthPct) *
+            juce::jlimit(0.0, 4.0, layer.tremPitchDepthAdjustPct / 100.0);
+        // The drift of the pipe's share (#806), seeded per voice so two
+        // notes of one pipe drift apart, and the same way on every run.
+        if (pipe.tremDepthRandom.active()) {
+          vs.tremDepthRandom = pipe.tremDepthRandom;
+          vs.tremRandomSeed = (static_cast<uint64_t>(pipe.pipeId) << 24) ^ ++tremSeedCount_;
         }
       }
     }
@@ -11904,6 +11963,26 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
     }
   }
 
+  // A block that starts voices wakes the render threads now (#1676): a key
+  // of a full registration, or a stop drawn under held keys, starts a
+  // thousand voices and more here, a millisecond and a half on a fast
+  // computer, and threads woken only at the hand-out after it came up to
+  // another millisecond and a half late. Woken now, they come up while the
+  // voices start. A note-on is rare beside the blocks: the threads stay
+  // asleep through a held chord.
+  if (voices_.renderThreads() > 1 && !isNonRealtime()) {
+    bool starts = stopsChanged_.load(std::memory_order_relaxed);
+    for (const auto meta : midi) {
+      if (starts) break;
+      starts = meta.getMessage().isNoteOn();
+    }
+    for (const auto& e : recordedPlayback_) {
+      if (starts) break;
+      starts = e.message.isNoteOn();
+    }
+    if (starts) wakeForBlockStarts();
+  }
+
   // A stop drawn or pushed in since the last block reaches the notes already
   // sounding, before this block's own keys are dealt with.
   if (stopsChanged_.exchange(false, std::memory_order_acq_rel)) {
@@ -12764,6 +12843,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   windOrder_.clear();
   windIndexOf_.clear();
   pipeWindIndex_.clear();
+  pipeStarts_.clear();
   for (const auto& [id, wc] : model_.wind) {
     if (wc.infiniteVolume) continue;
     windOrder_.push_back(id);
@@ -13389,6 +13469,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // into it.
   voices_.reset();
   samples_.clear();
+  pipeStarts_.clear();
   tremShapes_.clear();
   tremWaveSlots_.clear();
   tremWaveSlotOf_.clear();
@@ -13963,6 +14044,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // Only now: starting the organ above moves switches on this thread, and
   // the audio thread's own stage check must not move them at the same time.
   stagesReady_.store(true, std::memory_order_release);
+  buildPipeStarts();
   palletsLive_.store(true, std::memory_order_release);
   palletsOpenEngaged_.store(true, std::memory_order_release);
   timeLinkages_.store(true, std::memory_order_release);

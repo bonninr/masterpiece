@@ -268,6 +268,8 @@ struct Pipe {
   double tuningErrorMaxHz = 0.0;
   // The drift of the air it draws while it speaks (#807).
   RandomWalk windFlowRandom;
+  // Its place in the processor's list of what a start reads; -1 for none.
+  int32_t startIndex = -1;
 };
 
 struct Rank {

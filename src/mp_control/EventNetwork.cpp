@@ -1158,8 +1158,16 @@ void EventNetwork::settleSounding() {
       pipeOn_[static_cast<size_t>(p)] = 0;
       if (listener_ != nullptr) listener_->pipeMoved(pipeRank_[p], pipeId_[p], false, now_, pipePtr_[p]);
     }
-  for (int32_t p : nextList_) {
-    const auto i = static_cast<size_t>(p);
+  const auto coming = [this](size_t at, int ahead) {
+    if (at + static_cast<size_t>(ahead) >= nextList_.size()) return;
+    const auto p = static_cast<size_t>(nextList_[at + static_cast<size_t>(ahead)]);
+    if (pipeOn_[p] == 0) listener_->pipeComing(pipePtr_[p], ahead);
+  };
+  for (size_t k = 0; k < nextList_.size(); ++k) {
+    const auto i = static_cast<size_t>(nextList_[k]);
+    if (listener_ != nullptr)
+      for (const int ahead : {NetworkListener::kPipeAhead, NetworkListener::kPipeAhead / 2, NetworkListener::kPipeAhead / 4})
+        coming(k, ahead);
     if (pipeOn_[i] == 0 && listener_ != nullptr) listener_->pipeMoved(pipeRank_[i], pipeId_[i], true, now_, pipePtr_[i]);
     pipeOn_[i] = pipeNext_[i];
     pipeNext_[i] = 0;
