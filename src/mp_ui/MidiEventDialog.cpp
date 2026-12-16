@@ -1639,6 +1639,17 @@ public:
                                "Kept for the next stops learned."));
     alsoSend_.setToggleState(proc_.learnAlsoSends(), juce::dontSendNotification);
     alsoSend_.onClick = [this] { proc_.setLearnAlsoSends(alsoSend_.getToggleState()); };
+    // A lit tab that springs back (#1640): each press flips the stop, and the
+    // lamp shows where it is.
+    addAndMakeVisible(button_);
+    button_.setButtonText(TRANS("Push button"));
+    button_.setTooltip(TRANS("For a momentary button or a tab that springs back. One press draws the stop and the next "
+                             "press cancels it. Kept for the next stops learned."));
+    button_.setToggleState(learnAsButton(), juce::dontSendNotification);
+    button_.onClick = [this] {
+      learnAsButton() = button_.getToggleState();
+      note_.setText(noteText(), juce::dontSendNotification);
+    };
     addAndMakeVisible(again_);
     again_.onClick = [this] { start(); };
     addAndMakeVisible(close_);
@@ -1648,7 +1659,7 @@ public:
         if (dw != nullptr) dw->closeButtonPressed();
       });
     };
-    setSize(460, 210);
+    setSize(460, 240);
     start();
   }
   ~LearnOnOffContent() override {
@@ -1660,6 +1671,7 @@ public:
     step_.setBounds(r.removeFromTop(30));
     note_.setBounds(r.removeFromTop(64));
     alsoSend_.setBounds(r.removeFromTop(28));
+    button_.setBounds(r.removeFromTop(28));
     auto buttons = r.removeFromBottom(30);
     close_.setBounds(buttons.removeFromRight(110));
     buttons.removeFromRight(8);
@@ -1673,10 +1685,23 @@ private:
     shown_ = -1;
     again_.setButtonText(TRANS("Learn again"));
     again_.setEnabled(false);
-    note_.setText(TRANS("Move the stop on the console: on first, then off. The messages it sends are learned for "
-                        "this stop, in place of the ones it had."),
-                  juce::dontSendNotification);
+    note_.setText(noteText(), juce::dontSendNotification);
     startTimerHz(20);
+  }
+
+  // The choice is the player's console's, the same for every tab: kept while
+  // the program runs.
+  static bool& learnAsButton() {
+    static bool asButton = false;
+    return asButton;
+  }
+
+  juce::String noteText() const {
+    return button_.getToggleState()
+               ? TRANS("Press the button on the console and let it go. Each press then switches this stop, in place "
+                       "of the messages it had.")
+               : TRANS("Move the stop on the console: on first, then off. The messages it sends are learned for "
+                       "this stop, in place of the ones it had.");
   }
 
   void timerCallback() override {
@@ -1688,7 +1713,15 @@ private:
       MidiBinding base;
       const auto sw = proc_.organModel().switches.find(id_);
       base.latching = sw == proc_.organModel().switches.end() || sw->second.latching;
-      const auto rows = MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+      // A button: the press alone, and the lamp lit by the press's message
+      // at its value and dark at 0.
+      const bool asButton = button_.getToggleState();
+      if (asButton) {
+        off = on;
+        offValue = 0;
+      }
+      const auto rows = asButton ? MidiMap::bindingsForButton(base, on)
+                                 : MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
       proc_.setObjectBindings(MidiTargetKind::Switch, id_, rows);
       juce::StringArray what;
       for (const auto& b : rows) what.add(MidiEventDialog::describeBinding(b));
@@ -1721,7 +1754,10 @@ private:
     }
     if (const int step = proc_.midiListenPairStep(); step != shown_) {
       shown_ = step;
-      step_.setText(step == 0 ? TRANS("Move it on...") : TRANS("Now move it off..."), juce::dontSendNotification);
+      if (button_.getToggleState())
+        step_.setText(step == 0 ? TRANS("Press it...") : TRANS("Now let it go..."), juce::dontSendNotification);
+      else
+        step_.setText(step == 0 ? TRANS("Move it on...") : TRANS("Now move it off..."), juce::dontSendNotification);
     }
   }
 
@@ -1730,7 +1766,7 @@ private:
   bool listening_ = false;
   int shown_ = -1;
   juce::Label step_, note_;
-  juce::ToggleButton alsoSend_;
+  juce::ToggleButton alsoSend_, button_;
   juce::TextButton again_, close_{TRANS("Close")};
 };
 

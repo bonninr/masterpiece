@@ -1,0 +1,4 @@
+"Push button" = "Drukknop"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Voor een drukknop of een registerwip die terugveert. Eén druk trekt het register uit en de volgende druk schakelt het af. Blijft gelden voor de volgende geleerde registers."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Druk op de knop van de speeltafel en laat hem los. Elke druk schakelt daarna dit register, in plaats van de berichten die het had."
+"Now let it go..." = "Laat nu los..."

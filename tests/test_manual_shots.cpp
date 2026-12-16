@@ -9,6 +9,7 @@
 #include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_control/Registration.h"
+#include "../src/mp_ui/MidiEventDialog.h"
 #include "../src/mp_ui/CombinationsWindow.h"
 #include "../src/mp_ui/CouplersWindow.h"
 #include "../src/mp_ui/LearnInTurnWindow.h"
@@ -211,6 +212,21 @@ struct ManualShotsProbe final : mp::test::Test {
         editor.chooseViewItemForTest(15);
         save(editor, "stop-list.png");
         editor.chooseViewItemForTest(15);
+        // Learn on and off with Push button on, over the first stop.
+        for (const auto& [id, stop] : proc.organModel().stops) {
+          if (stop.controllingSwitchId == 0) continue;
+          mp::ui::MidiEventDialog::showLearnOnOff(proc, stop.controllingSwitchId);
+          break;
+        }
+        auto& desktop = juce::Desktop::getInstance();
+        for (int i = desktop.getNumComponents(); --i >= 0;)
+          if (auto* window = dynamic_cast<juce::DialogWindow*>(desktop.getComponent(i))) {
+            for (auto* child : window->getContentComponent()->getChildren())
+              if (auto* toggle = dynamic_cast<juce::ToggleButton*>(child); toggle != nullptr && toggle->getButtonText() == TRANS("Push button"))
+                toggle->setToggleState(true, juce::sendNotificationSync);
+            save(*window->getContentComponent(), "learn-push-button.png");
+            delete window;
+          }
       }
     }
     mp::setDataFolder({});

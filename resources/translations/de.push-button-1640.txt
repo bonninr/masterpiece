@@ -1,0 +1,4 @@
+"Push button" = "Taster"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Für einen Taster oder eine Wippe, die zurückfedert. Ein Druck zieht das Register und der nächste stößt es ab. Gilt auch für die nächsten gelernten Register."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Drücken Sie den Taster am Spieltisch und lassen Sie ihn los. Jeder Druck schaltet dann dieses Register, anstelle der bisherigen Meldungen."
+"Now let it go..." = "Jetzt loslassen..."

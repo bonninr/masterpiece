@@ -1,0 +1,4 @@
+"Push button" = "Pulsante"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Per un pulsante o una placchetta che torna indietro. Una pressione inserisce il registro e la successiva lo toglie. Vale anche per i registri appresi dopo."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Premere il pulsante della consolle e rilasciarlo. Ogni pressione commuta poi questo registro, al posto dei messaggi che aveva."
+"Now let it go..." = "Ora rilasciare..."

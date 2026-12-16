@@ -20082,6 +20082,24 @@ public:
     rows = mp::MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
     MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Momentary, "a key is one held row");
 
+    // The same key learned as a button (#1640): a lit tab that springs back.
+    // Each press flips the stop, the release does nothing, and the lamp
+    // follows on the press's note.
+    rows = mp::MidiMap::bindingsForButton(base, on);
+    MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Toggle && rows[0].latching &&
+                 rows[0].source == on,
+             "a button is one row that toggles on the press");
+    if (rows.size() == 1) {
+      mp::MidiMap button;
+      button.bind(rows[0]);
+      const auto press = button.actionFor(on, onValue);
+      MP_CHECK(press.valid() && press.toggled, "the press flips the stop");
+      MP_CHECK(!button.actionFor(on, 0).valid(), "letting it go leaves the stop as it is");
+      const auto lamp = mp::MidiMap::sendForOnOff(mp::MidiTargetKind::Switch, 1, on, onValue, on, 0);
+      MP_CHECK(lamp.kind == mp::MidiSourceKind::Note && lamp.number == 40 && lamp.high == onValue && lamp.low == 0,
+               "its lamp lights on the press's note and goes dark at 0");
+    }
+
     // Two notes: one draws, the other cancels.
     proc.setLearnNoiseFilter(false);
     proc.beginMidiListenPair();
