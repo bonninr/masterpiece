@@ -141,7 +141,7 @@ public:
   void mouseUp(const juce::MouseEvent& e) override;
 
   // The sections a heading folds, one bit each, kept in the global file.
-  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4 };
+  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4, kFoldScoped = 8 };
 
 private:
   bool folded(Fold f) const { return (proc_.combinationsFolded() & f) != 0; }
@@ -206,6 +206,18 @@ private:
   std::vector<std::unique_ptr<PistonButton>> reversibles_;
   int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + kReversiblesPerRow - 1) / kReversiblesPerRow; }
   static constexpr int kReversiblesPerRow = 10;
+
+  // Scoped pistons (D#1653): small numbered pistons ten to a line, each line
+  // with a label of the player's own, and Show scope and Set scope.
+  juce::Label scopedLabel_;
+  juce::TextButton fewerScoped_{"-"};
+  juce::TextButton moreScoped_{"+"};
+  PistonButton showScope_{TRANS("Show scope")};
+  PistonButton setScope_{TRANS("Set scope")};
+  std::vector<std::unique_ptr<PistonButton>> scoped_;
+  std::vector<std::unique_ptr<juce::Label>> scopedRowNames_;
+  int scopedRows() const { return (static_cast<int>(scoped_.size()) + kScopedPerRow - 1) / kScopedPerRow; }
+  static constexpr int kScopedPerRow = PlayerCombinations::kScopedPerRow;
 
   juce::Label divisionalsLabel_;
   juce::TextButton fewerDivisionals_{"-"};

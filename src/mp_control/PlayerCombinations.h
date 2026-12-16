@@ -279,6 +279,34 @@ public:
   int reversibleCount() const { return reversibleCount_; }
   void setReversibleCount(int n);
 
+  // Scoped pistons (D#1653). Each has a scope, the controls it may move, and
+  // a registration of those controls. Set scope stores what is drawn as the
+  // scope; Set stores the drawn state of the scope's controls; a press moves
+  // the scope's controls to that and leaves every other control alone. One
+  // scope serves every memory level; the registration is the divisional
+  // level's, so the levels of the generals leave it alone.
+  static constexpr int kMaxScoped = 100;
+  static constexpr int kScopedPerRow = 10;
+  int scopedCount() const { return scopedCount_; }
+  void setScopedCount(int n);
+  bool setScope(int n, const Reader& isEngaged);
+  bool scopeSet(int n) const;
+  bool captureScoped(int n, const Reader& isEngaged);
+  bool scopedSet(int n) const;
+  void recallScoped(int n, std::vector<Change>& out) const;
+  // The changes that draw the scope and put every other control off: what
+  // Show scope draws. Nothing for a piston with no scope.
+  void drawScope(int n, std::vector<Change>& out) const;
+  // Whether an element is in a piston's scope.
+  bool inScope(int n, size_t element) const;
+  void clearScoped(int n);
+  void lightScoped(int n);
+  bool scopedLit(int n) const;
+  // A label for each row of ten, as a reminder of how the rows are used:
+  // "Swell", "Reeds off". Empty for none.
+  const std::string& scopedRowName(int row) const;
+  void setScopedRowName(int row, std::string name);
+
   // --- persistence ------------------------------------------------------
   std::string toText() const;
   bool fromText(const std::string& text);
@@ -336,6 +364,13 @@ private:
   // By number, then element: drawn by that reversible. Sized at reset.
   std::vector<std::vector<char>> reversibleDrew_;
   int reversibleCount_ = 0;
+  // By number, index 0 unused: the scope (set and drawn flags) and the
+  // registration within it. Sized at reset.
+  std::vector<Registration> scopes_;
+  std::vector<Registration> scoped_;
+  std::vector<char> scopedLit_;
+  std::vector<std::string> scopedRowNames_;
+  int scopedCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index

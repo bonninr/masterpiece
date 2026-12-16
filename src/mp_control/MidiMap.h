@@ -159,6 +159,11 @@ enum class MidiTargetKind {
   // One general of a level on its own button (#1408): id = the frame, from
   // 1, called whatever level is shown.
   StepperFrame,
+  // A scoped piston (D#1653): id = its number from 1.
+  PlayerScoped,
+  // Show scope and Set scope, held or toggled as the setter is.
+  ScopeShow,
+  ScopeSet,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -624,6 +629,9 @@ public:
       case MidiTargetKind::PlayerGeneral:
       case MidiTargetKind::PlayerGeneralCancel:
       case MidiTargetKind::PlayerReversible:
+      case MidiTargetKind::PlayerScoped:
+      case MidiTargetKind::ScopeShow:
+      case MidiTargetKind::ScopeSet:
       case MidiTargetKind::Setter:
       case MidiTargetKind::PedalCombinationsCoupled:
       case MidiTargetKind::VoicingEqPreset:
@@ -671,7 +679,7 @@ public:
   }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
-           k == MidiTargetKind::PlayerReversible ||
+           k == MidiTargetKind::PlayerReversible || k == MidiTargetKind::PlayerScoped ||
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||

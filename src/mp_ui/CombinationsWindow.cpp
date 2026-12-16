@@ -305,7 +305,30 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   fewerReversibles_.onClick = [stepReversibles] { stepReversibles(-1); };
   moreReversibles_.onClick = [stepReversibles] { stepReversibles(1); };
-  for (juce::Label* l : {&generalsLabel_, &divisionalsLabel_, &reversiblesLabel_}) {
+  addAndMakeVisible(scopedLabel_);
+  styleHeading(scopedLabel_, TRANS("Scoped pistons"));
+  for (auto* b : {&fewerScoped_, &moreScoped_}) addAndMakeVisible(*b);
+  fewerScoped_.setTooltip(TRANS("Show ten scoped pistons fewer"));
+  moreScoped_.setTooltip(TRANS("Show ten scoped pistons more"));
+  const auto stepScoped = [this](int d) {
+    const int now = proc_.playerCombinations().scopedCount();
+    proc_.setScopedCount((now + d * 10) / 10 * 10);
+    rebuild();
+  };
+  fewerScoped_.onClick = [stepScoped] { stepScoped(-1); };
+  moreScoped_.onClick = [stepScoped] { stepScoped(1); };
+  for (auto* b : {&showScope_, &setScope_}) {
+    addAndMakeVisible(*b);
+    b->setClickingTogglesState(true);
+  }
+  showScope_.setTooltip(TRANS("While on, a scoped piston draws its scope on the organ and puts every other "
+                              "control off. Turned off, the registration comes back"));
+  showScope_.onClick = [this] { proc_.setShowScope(showScope_.getToggleState()); };
+  showScope_.onRightClick = [this] { showMidiMenu(showScope_, MidiTargetKind::ScopeShow, 0, true); };
+  setScope_.setTooltip(TRANS("Then press a scoped piston: it takes the controls drawn now as its scope"));
+  setScope_.onClick = [this] { proc_.setScopeArmed(setScope_.getToggleState()); };
+  setScope_.onRightClick = [this] { showMidiMenu(setScope_, MidiTargetKind::ScopeSet, 0, true); };
+  for (juce::Label* l : {&generalsLabel_, &divisionalsLabel_, &reversiblesLabel_, &scopedLabel_}) {
     l->addMouseListener(this, false);
     l->setMouseCursor(juce::MouseCursor::PointingHandCursor);
     l->setTooltip(TRANS("Click to fold or open"));
@@ -450,6 +473,15 @@ void CombinationsPanel::applyView() {
   fewerReversibles_.setEnabled(!reversibles_.empty());
   moreReversibles_.setEnabled(static_cast<int>(reversibles_.size()) < PlayerCombinations::kMaxReversibles);
   for (auto& b : reversibles_) b->setVisible(reversiblesOpen);
+  const bool scopedOpen = reversibles && !folded(kFoldScoped);
+  scopedLabel_.setVisible(reversibles);
+  headingText(scopedLabel_, TRANS("Scoped pistons"), kFoldScoped);
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&fewerScoped_, &moreScoped_, &showScope_, &setScope_})
+    c->setVisible(scopedOpen);
+  fewerScoped_.setEnabled(!scoped_.empty());
+  moreScoped_.setEnabled(static_cast<int>(scoped_.size()) < PlayerCombinations::kMaxScoped);
+  for (auto& b : scoped_) b->setVisible(scopedOpen);
+  for (auto& l : scopedRowNames_) l->setVisible(scopedOpen);
   for (juce::Component* c : std::initializer_list<juce::Component*>{
            &crescendoLabel_, &crescendoDown_, &crescendoUp_, &crescendoStep_, &crescendoClear_, &crescendoFill_})
     c->setVisible(crescendoShown());
@@ -512,6 +544,30 @@ void CombinationsPanel::rebuild() {
     b->onRightClick = [this, raw, n] { showMidiMenu(*raw, MidiTargetKind::PlayerReversible, n, false); };
     addChildComponent(*b);
     reversibles_.push_back(std::move(b));
+  }
+
+  scoped_.clear();
+  for (int n = 1; n <= pc.scopedCount(); ++n) {
+    auto b = std::make_unique<PistonButton>(juce::String(n));
+    b->setLookAndFeel(&pistonLook_);
+    auto* raw = b.get();
+    b->setTooltip(TRANS("Scoped piston %1: with Set scope, takes the controls drawn as its scope; with Set, stores "
+                        "them; then moves them and leaves every other control alone").replace("%1", juce::String(n)));
+    b->onClick = [this, n] { proc_.pressScoped(n); };
+    b->onRightClick = [this, raw, n] { showMidiMenu(*raw, MidiTargetKind::PlayerScoped, n, false); };
+    addChildComponent(*b);
+    scoped_.push_back(std::move(b));
+  }
+  scopedRowNames_.clear();
+  for (int row = 0; row < scopedRows(); ++row) {
+    auto l = std::make_unique<juce::Label>();
+    l->setText(juce::String(juce::CharPointer_UTF8(pc.scopedRowName(row).c_str())), juce::dontSendNotification);
+    l->setEditable(false, true, false);
+    l->setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
+    l->setTooltip(TRANS("A label for this row: double-click to write it"));
+    l->onTextChange = [this, row, raw = l.get()] { proc_.setScopedRowName(row, raw->getText()); };
+    addChildComponent(*l);
+    scopedRowNames_.push_back(std::move(l));
   }
 
   divisions_.clear();
@@ -619,6 +675,9 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
     h += kHeading + kSection;
     if (!folded(kFoldReversibles) && !reversibles_.empty())
       h += kGap + reversibleRows() * (scaled(kRow) + kGap);
+    h += kHeading + kSection;
+    if (!folded(kFoldScoped) && !scoped_.empty())
+      h += kGap + scopedRows() * (scaled(kRow) + kGap);
   }
   if (crescendoShown()) h += kRow + kSection;
   h += kRow + kGap + kNoteH + kMargin;
@@ -636,6 +695,10 @@ int CombinationsPanel::preferredWidth() const {
   if (!reversibles_.empty())
     w = std::max(w, kDivisionLabelW + std::min(static_cast<int>(reversibles_.size()), kReversiblesPerRow) *
                                           (scaled(kPistonW) + kGap));
+  if (!scoped_.empty())
+    w = std::max(w, kDivisionLabelW + std::min(static_cast<int>(scoped_.size()), kScopedPerRow) *
+                                          (scaled(kPistonW) + kGap));
+  if (!simple_) w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 100 + 90);
   if (!divisions_.empty()) {
     w = std::max(w, kDivisionLabelW + 26 + 26 + kGap * 2 + 170 +
                         (!simple_ && proc_.stepperLevels() ? 90 + 150 + 26 + 70 + 26 : 0));
@@ -764,6 +827,30 @@ void CombinationsPanel::resized() {
       }
     }
     r.removeFromTop(kSection);
+
+    row = r.removeFromTop(kHeading);
+    scopedLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    if (!folded(kFoldScoped)) {
+      fewerScoped_.setBounds(row.removeFromLeft(26).reduced(1));
+      moreScoped_.setBounds(row.removeFromLeft(26).reduced(1));
+      row.removeFromLeft(kGap * 2);
+      showScope_.setBounds(row.removeFromLeft(100).reduced(1));
+      setScope_.setBounds(row.removeFromLeft(90).reduced(1));
+      if (!scoped_.empty()) {
+        r.removeFromTop(kGap);
+        const int w = scaled(kPistonW), h = scaled(kRow);
+        for (size_t i = 0; i < scoped_.size(); ++i) {
+          const int col = static_cast<int>(i) % kScopedPerRow;
+          const int line = static_cast<int>(i) / kScopedPerRow;
+          scoped_[i]->setBounds(r.getX() + kDivisionLabelW + col * (w + kGap), r.getY() + line * (h + kGap), w, h);
+        }
+        for (size_t line = 0; line < scopedRowNames_.size(); ++line)
+          scopedRowNames_[line]->setBounds(r.getX(), r.getY() + static_cast<int>(line) * (h + kGap),
+                                           kDivisionLabelW - kGap, h);
+        r.removeFromTop(scopedRows() * (h + kGap));
+      }
+    }
+    r.removeFromTop(kSection);
   }
 
   if (crescendoShown()) {
@@ -808,6 +895,7 @@ void CombinationsPanel::mouseUp(const juce::MouseEvent& e) {
   if (e.eventComponent == &generalsLabel_) toggleFold(kFoldGenerals);
   else if (e.eventComponent == &divisionalsLabel_) toggleFold(kFoldDivisionals);
   else if (e.eventComponent == &reversiblesLabel_) toggleFold(kFoldReversibles);
+  else if (e.eventComponent == &scopedLabel_) toggleFold(kFoldScoped);
 }
 
 void CombinationsPanel::timerCallback() {
@@ -831,6 +919,7 @@ void CombinationsPanel::refreshState() {
   if (crescendoLabel_.isVisible() != crescendoShown()) applyView();
   if (static_cast<int>(generals_.size()) != pc.generalCount() ||
       static_cast<int>(reversibles_.size()) != pc.reversibleCount() ||
+      static_cast<int>(scoped_.size()) != pc.scopedCount() ||
       divisions_.size() != pc.divisions().size() ||
       (!divisions_.empty() &&
        static_cast<int>(divisions_.front().pistons.size()) != pc.divisionalCount())) {
@@ -864,6 +953,20 @@ void CombinationsPanel::refreshState() {
     const int n = static_cast<int>(i) + 1;
     paintPiston(*reversibles_[i], pc.reversibleSet(n), proc_.reversibleLit(n));
   }
+  for (size_t i = 0; i < scoped_.size(); ++i) {
+    const int n = static_cast<int>(i) + 1;
+    paintPiston(*scoped_[i], pc.scopeSet(n), proc_.scopedLit(n));
+  }
+  for (size_t row = 0; row < scopedRowNames_.size(); ++row) {
+    auto& l = *scopedRowNames_[row];
+    const juce::String name(juce::CharPointer_UTF8(pc.scopedRowName(static_cast<int>(row)).c_str()));
+    if (!l.isBeingEdited() && l.getText() != name) l.setText(name, juce::dontSendNotification);
+  }
+  showScope_.setToggleState(proc_.showScope(), juce::dontSendNotification);
+  showScope_.setColour(juce::TextButton::buttonOnColourId, kLit);
+  showScope_.setColour(juce::TextButton::textColourOnId, kBackground);
+  setScope_.setToggleState(proc_.scopeArmed(), juce::dontSendNotification);
+  setScope_.setColour(juce::TextButton::buttonOnColourId, kCapture);
   for (auto& d : divisions_) {
     const int lit = pc.litDivisional(d.divisionId);
     for (size_t i = 0; i < d.pistons.size(); ++i) {
@@ -1039,6 +1142,9 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
   } else if (kind == MidiTargetKind::PlayerReversible) {
     menu.addSeparator();
     menu.addItem(9, TRANS("Empty"), proc_.playerCombinations().reversibleSet(static_cast<int>(targetId)));
+  } else if (kind == MidiTargetKind::PlayerScoped) {
+    menu.addSeparator();
+    menu.addItem(12, TRANS("Empty"), proc_.playerCombinations().scopeSet(static_cast<int>(targetId)));
   } else if (kind == MidiTargetKind::StepperDigit) {
     // This one general of the level shown on its own button, whatever level
     // is shown later (#1408): a console with more buttons than a level.
@@ -1087,6 +1193,10 @@ void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,
             break;
           case 9:
             proc_.clearReversible(static_cast<int>(targetId));
+            refreshState();
+            break;
+          case 12:
+            proc_.clearScoped(static_cast<int>(targetId));
             refreshState();
             break;
           case 4:
