@@ -7,6 +7,8 @@ the expression pedals, the on-screen keyboard and the context menus.
 Registration, pistons, tuning and recording are covered on
 [Playing](playing.md).
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/4w88_YYWkm0?rel=0" title="Tutorial 4: On-screen console" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 ![The main window with Nancy's console and a few stops drawn](../images/console-nancy.jpg)
 
 The window opens at 1280 x 760 pixels the first time, and afterwards at the
