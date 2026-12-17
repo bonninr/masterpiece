@@ -68,22 +68,25 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   midi_.setTooltip(TRANS("Learn console buttons for the temperament and the transposer"));
   midi_.onClick = [this] { showMidiMenu(); };
   addAndMakeVisible(scala_);
-  scala_.setTooltip(TRANS("A temperament from a Scala .scl file: twelve notes, repeating at the octave"));
+  scala_.setTooltip(TRANS("A temperament from a Scala .scl file, a Hauptwerk temperament file, or a "
+                          "Hauptwerk package that holds temperaments"));
   scala_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(TRANS("A Scala temperament"), proc_.dialogFolder("scala"), "*.scl");
+    // Hauptwerk keeps installed temperaments in its own folder: start there
+    // the first time, when it exists.
+    juce::File start = proc_.dialogFolder("scala");
+    if (start == juce::File()) {
+      const juce::File hw("C:/Hauptwerk/HauptwerkSampleSetsAndComponents/Temperaments");
+      if (hw.isDirectory()) start = hw;
+    }
+    chooser_ = std::make_unique<juce::FileChooser>(
+        TRANS("A temperament"), start, "*.scl;*.Temperament_Hauptwerk_xml;*.xml;*.rar;*_Hauptwerk_rar");
     chooser_->launchAsync(juce::FileBrowserComponent::openMode |
                               juce::FileBrowserComponent::canSelectFiles,
                           [this](const juce::FileChooser& fc) {
                             const auto f = pickedFile(fc);
                             if (!f.existsAsFile()) return;
                             proc_.rememberDialogFolder("scala", f);
-                            std::string why;
-                            if (!proc_.setTemperament("scala:" + f.getFullPathName().toStdString(), &why))
-                              note_.setText(TRANS("%1 was not loaded: %2")
-                                                .replace("%1", f.getFileName())
-                                                .replace("%2", juce::String(why)),
-                                            juce::dontSendNotification);
-                            fillTemperaments();
+                            loadTemperamentFile(f);
                           });
   };
 
@@ -204,9 +207,10 @@ void TuningPanel::fillTemperaments() {
     temperament_.addItem(juce::String(t.name), static_cast<int>(choices_.size()));
   }
   const std::string& now = proc_.temperamentChoice();
-  if (now.rfind("scala:", 0) == 0) {
+  if (now.rfind("scala:", 0) == 0 || now.rfind("hauptwerk:", 0) == 0) {
     choices_.push_back(now);
-    temperament_.addItem(TRANS("Scala: %1").replace("%1", juce::String(proc_.temperamentName())),
+    temperament_.addItem((now[0] == 's' ? TRANS("Scala: %1") : TRANS("Hauptwerk: %1"))
+                             .replace("%1", juce::String(proc_.temperamentName())),
                          static_cast<int>(choices_.size()));
   }
   refresh();
@@ -239,11 +243,57 @@ void TuningPanel::refresh() {
   up_.setEnabled(proc_.transpose() < 12);
 }
 
+void TuningPanel::chooseTemperament(const std::string& choice, const juce::String& shown) {
+  std::string why;
+  if (!proc_.setTemperament(choice, &why))
+    note_.setText(TRANS("%1 was not loaded: %2").replace("%1", shown).replace("%2", juce::String(why)),
+                  juce::dontSendNotification);
+  fillTemperaments();
+}
+
+void TuningPanel::loadTemperamentFile(const juce::File& f) {
+  const std::string path = f.getFullPathName().toStdString();
+  const juce::String lower = f.getFileName().toLowerCase();
+  if (lower.endsWith(".scl")) {
+    chooseTemperament("scala:" + path, f.getFileName());
+    return;
+  }
+  if (!lower.endsWith(".rar") && !lower.endsWith("_hauptwerk_rar")) {
+    chooseTemperament("hauptwerk:" + path, f.getFileName());
+    return;
+  }
+  // A package: the one temperament it holds, or the player's pick of several.
+  std::string why;
+  const auto found = MasterpieceProcessor::hauptwerkTemperamentsIn(path, why);
+  if (found.empty()) {
+    note_.setText(TRANS("%1 was not loaded: %2").replace("%1", f.getFileName()).replace("%2", juce::String(why)),
+                  juce::dontSendNotification);
+    return;
+  }
+  if (found.size() == 1) {
+    chooseTemperament("hauptwerk:" + path + "|" + found.front(), f.getFileName());
+    return;
+  }
+  juce::PopupMenu menu;
+  for (size_t i = 0; i < found.size(); ++i) {
+    juce::String name = juce::String::fromUTF8(found[i].c_str()).fromLastOccurrenceOf("/", false, false);
+    name = name.upToLastOccurrenceOf(".Temperament_Hauptwerk_xml", false, true);
+    menu.addItem(static_cast<int>(i) + 1, name);
+  }
+  juce::Component::SafePointer<TuningPanel> self(this);
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&scala_),
+           [self, path, found, shown = f.getFileName()](int chosen) {
+             if (self == nullptr || chosen <= 0) return;
+             self->chooseTemperament("hauptwerk:" + path + "|" + found[static_cast<size_t>(chosen - 1)], shown);
+           });
+}
+
 void TuningPanel::timerCallback() {
   // Nothing to keep up to date while nobody can see it.
   if (!isShowing()) return;
   // A MIDI piston may have moved any of these while the panel is open.
-  if (proc_.temperamentChoice().rfind("scala:", 0) == 0 &&
+  const std::string& choice = proc_.temperamentChoice();
+  if ((choice.rfind("scala:", 0) == 0 || choice.rfind("hauptwerk:", 0) == 0) &&
       temperament_.getNumItems() == static_cast<int>(temperamentLibrary().size()) + 1)
     fillTemperaments();
   refresh();

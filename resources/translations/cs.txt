@@ -691,8 +691,6 @@ countries: cz
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Ladění (a')"
-"A temperament from a Scala .scl file: twelve notes, repeating at the octave" = "Temperace ze souboru Scala .scl: dvanáct tónů opakujících se v oktávě"
-"A Scala temperament" = "Temperace Scala"
 "%1 was not loaded: %2" = "%1 nebylo načteno: %2"
 "Original (%1)" = "Původní (%1)"
 "Original temperament" = "Původní ladění"
@@ -702,7 +700,6 @@ countries: cz
 "%1 cents from the organ's own" = "%1 ct oproti varhanám"
 
 # src/mp_ui/TuningPanel.h
-"Scala file..." = "Soubor Scala..."
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Chybí balíček, který tyto varhany hrají"

@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <pugixml.hpp>
 
 namespace mp {
 
@@ -153,6 +154,53 @@ bool parseScala(const std::string& text, Temperament& out, std::string& error) {
   out.centsOffset12.assign(12, 0.0);
   for (int i = 1; i < 12; ++i)
     out.centsOffset12[static_cast<size_t>(i)] = cents[static_cast<size_t>(i - 1)] - 100.0 * i;
+  return true;
+}
+
+bool parseHauptwerkTemperament(const std::string& text, Temperament& out, std::string& error) {
+  pugi::xml_document doc;
+  if (!doc.load_string(text.c_str())) {
+    error = "the file is not XML";
+    return false;
+  }
+  const pugi::xml_node root = doc.child("Hauptwerk");
+  if (!root || std::string(root.attribute("FileFormat").as_string()) != "Temperament") {
+    error = "the file is not a Hauptwerk temperament";
+    return false;
+  }
+  std::string name;
+  double sum[12] = {};
+  int count[12] = {};
+  for (pugi::xml_node list : root.children("ObjectList")) {
+    const std::string type = list.attribute("ObjectType").as_string();
+    if (type == "_General") {
+      name = list.child("_General").child_value("Name");
+    } else if (type == "note") {
+      for (pugi::xml_node n : list.children("note")) {
+        const pugi::xml_node key = n.child("MIDINoteNumberOnEightFootStop");
+        const pugi::xml_node hz = n.child("PitchHz");
+        if (!key || !hz) continue;
+        const int note = key.text().as_int(-1);
+        const double f = hz.text().as_double(0.0);
+        // The middle of the keyboard: the ends of the MIDI range carry only
+        // rounding there, and some files stretch the outer octaves.
+        if (note < 36 || note > 96 || f <= 0.0) continue;
+        const double equalHz = 440.0 * std::pow(2.0, (note - 69) / 12.0);
+        sum[note % 12] += 1200.0 * std::log2(f / equalHz);
+        ++count[note % 12];
+      }
+    }
+  }
+  for (int i = 0; i < 12; ++i)
+    if (count[i] == 0) {
+      error = "the file gives no pitch for every note of the octave";
+      return false;
+    }
+  // Offsets from C, as the library's are: the pitch of A stays the player's.
+  const double c = sum[0] / count[0];
+  out.name = name.empty() ? "Hauptwerk" : name;
+  out.centsOffset12.assign(12, 0.0);
+  for (int i = 1; i < 12; ++i) out.centsOffset12[static_cast<size_t>(i)] = sum[i] / count[i] - c;
   return true;
 }
 

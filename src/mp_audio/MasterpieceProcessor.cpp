@@ -8549,6 +8549,53 @@ std::vector<Id> MasterpieceProcessor::samplesOfStop(Id stopId) const {
 
 // ------------------------------------------------------------ tuning
 
+namespace {
+bool isHauptwerkTemperamentName(const std::string& path) {
+  const std::string p = juce::String(path).toLowerCase().toStdString();
+  const std::string tail = ".temperament_hauptwerk_xml";
+  return p.size() >= tail.size() && p.compare(p.size() - tail.size(), tail.size(), tail) == 0;
+}
+}  // namespace
+
+std::vector<std::string> MasterpieceProcessor::hauptwerkTemperamentsIn(const std::string& package,
+                                                                       std::string& error) {
+  std::vector<std::string> found;
+  OrganArchive archive;
+  if (!archive.open(package, error)) return found;
+  for (const auto& e : archive.entries())
+    if (isHauptwerkTemperamentName(e.path)) found.push_back(e.path);
+  if (found.empty()) error = "the package holds no Hauptwerk temperament";
+  return found;
+}
+
+bool MasterpieceProcessor::readHauptwerkTemperament(const std::string& where, std::string& text,
+                                                    std::string& error) {
+  // A file, or "<package>|<stored path>" for one inside a package.
+  const auto bar = where.find('|');
+  if (bar == std::string::npos) {
+    const juce::File file(juce::String::fromUTF8(where.c_str()));
+    if (!file.existsAsFile()) {
+      error = "the temperament file is missing";
+      return false;
+    }
+    text = file.loadFileAsString().toStdString();
+    return true;
+  }
+  OrganArchive archive;
+  if (!archive.open(where.substr(0, bar), error)) return false;
+  const std::string wanted = OrganArchive::key(where.substr(bar + 1));
+  for (size_t a = 0; a < archive.archives().size() && text.empty(); ++a)
+    if (!archive.read(a, {wanted},
+                      [&](const std::string&, std::vector<char>&& bytes) {
+                        text.assign(bytes.begin(), bytes.end());
+                        return false;
+                      },
+                      error))
+      return false;
+  if (text.empty() && error.empty()) error = "the package no longer holds that temperament";
+  return !text.empty();
+}
+
 bool MasterpieceProcessor::setTemperament(const std::string& choice,
                                           std::string* error, bool remember) {
   const AudioLock audio(*this);
@@ -8565,6 +8612,17 @@ bool MasterpieceProcessor::setTemperament(const std::string& choice,
         if (held.name == scala.name && held.centsOffset12 == scala.centsOffset12) t = &held;
       if (t == nullptr) {
         scalaTunings_.push_back(std::move(scala));
+        t = &scalaTunings_.back();
+      }
+    }
+  } else if (choice.rfind("hauptwerk:", 0) == 0) {
+    Temperament hw;
+    std::string text;
+    if (readHauptwerkTemperament(choice.substr(10), text, why) && parseHauptwerkTemperament(text, hw, why)) {
+      for (const auto& held : scalaTunings_)
+        if (held.name == hw.name && held.centsOffset12 == hw.centsOffset12) t = &held;
+      if (t == nullptr) {
+        scalaTunings_.push_back(std::move(hw));
         t = &scalaTunings_.back();
       }
     }
@@ -8855,7 +8913,9 @@ std::vector<std::string> MasterpieceProcessor::takeReleaseLog() {
 std::string MasterpieceProcessor::temperamentName() const {
   const Temperament& t = activeTuning();
   if (!t.name.empty()) return t.name;
-  return "Equal";
+  // The set names no temperament: its pipes sound as they were recorded,
+  // which is the organ's original tuning, whatever it was (#1719).
+  return "Original";
 }
 
 void MasterpieceProcessor::stepTemperament(int direction) {

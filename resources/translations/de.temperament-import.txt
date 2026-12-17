@@ -1,0 +1,4 @@
+"A temperament from a Scala .scl file, a Hauptwerk temperament file, or a Hauptwerk package that holds temperaments" = "Eine Temperierung aus einer Scala-Datei (.scl), einer Hauptwerk-Temperierungsdatei oder einem Hauptwerk-Paket mit Temperierungen"
+"A temperament" = "Eine Temperierung"
+"Hauptwerk: %1" = "Hauptwerk: %1"
+"From file..." = "Aus Datei..."

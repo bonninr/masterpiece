@@ -691,8 +691,6 @@ countries: de at ch li lu
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Stimmton (a')"
-"A temperament from a Scala .scl file: twelve notes, repeating at the octave" = "Eine Temperierung aus einer Scala-.scl-Datei: zwölf Töne, die sich in der Oktave wiederholen"
-"A Scala temperament" = "Eine Scala-Temperierung"
 "%1 was not loaded: %2" = "%1 wurde nicht geladen: %2"
 "Original (%1)" = "Original (%1)"
 "Original temperament" = "Originale Stimmung"
@@ -702,7 +700,6 @@ countries: de at ch li lu
 "%1 cents from the organ's own" = "%1 Cent von dem der Orgel"
 
 # src/mp_ui/TuningPanel.h
-"Scala file..." = "Scala-Datei..."
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Ein Paket, das diese Orgel spielt, fehlt"
