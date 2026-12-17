@@ -690,7 +690,6 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Diapasón (La)"
-"A Scala temperament" = "Un temperamento de Scala"
 "%1 was not loaded: %2" = "%1 no se cargó: %2"
 "Original (%1)" = "Original (%1)"
 "Original temperament" = "Temperamento original"
@@ -700,7 +699,6 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "%1 cents from the organ's own" = "%1 cents respecto al del órgano"
 
 # src/mp_ui/TuningPanel.h
-"Scala file..." = "Archivo Scala..."
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Falta un paquete que este órgano usa"
