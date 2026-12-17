@@ -9035,6 +9035,7 @@ void MasterpieceProcessor::pressGeneral(int n) {
   if (!player_.generalSet(n) && !emptyCombinationsClear_.load()) {
     flashEmptyPiston();
     player_.lightGeneral(n);
+    player_.markLit(litBeforeEmpty_);
     return;
   }
   playerScratch_.clear();
@@ -9290,6 +9291,7 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
     flashEmptyPiston();
     player_.lightDivisional(divisionId, n);
     for (int i = 0; i < count; ++i) player_.lightDivisional(with[static_cast<size_t>(i)], n);
+    player_.markLit(litBeforeEmpty_);
     return;
   }
   playerScratch_.clear();

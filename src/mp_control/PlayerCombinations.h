@@ -209,6 +209,9 @@ public:
   // Back to `from`, unless the registration moved since it was saved: then
   // the pistons stay as that move left them.
   void restoreLit(const LitState& from);
+  // After the empty piston's own lamp lights: that lighting is not a move
+  // that keeps `to` from coming back.
+  void markLit(LitState& to) const { to.moves = litMoves_; }
   int litDivisional(Id divisionId) const;
   // A hand-drawn change in one division: the general no longer describes the
   // console, and that division's divisional no longer describes the division.

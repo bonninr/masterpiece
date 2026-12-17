@@ -98,6 +98,11 @@ public:
     pc.lightScoped(1);
     pc.lightGeneral(1);
     MP_CHECK(!pc.scopedLit(1), "a general unlights it");
+    // One scoped piston lit at a time: the next one pressed unlights it (#1730).
+    pc.lightScoped(1);
+    pc.lightScoped(2);
+    MP_CHECK(!pc.scopedLit(1) && pc.scopedLit(2), "a second scoped piston unlights the first");
+    pc.lightGeneral(1);
 
     // The file: count, scopes, registrations, row labels.
     pc.setScopedCount(20);

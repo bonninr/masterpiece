@@ -830,7 +830,10 @@ void PlayerCombinations::clearScoped(int n) {
 
 void PlayerCombinations::lightScoped(int n) {
   if (n < 1 || n > kMaxScoped) return;
+  ++litMoves_;
   litGeneral_ = 0;
+  // One scoped piston lit at a time: the last one pressed (#1730).
+  std::fill(scopedLit_.begin(), scopedLit_.end(), 0);
   scopedLit_[static_cast<size_t>(n)] = 1;
 }
 
@@ -941,6 +944,7 @@ void PlayerCombinations::lightGeneral(int n) {
 }
 
 void PlayerCombinations::lightDivisional(Id divisionId, int n) {
+  ++litMoves_;
   litGeneral_ = 0;
   lastDivisional_ = n;
   const int d = divisionIndex(divisionId);
