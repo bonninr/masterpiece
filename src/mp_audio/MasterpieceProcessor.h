@@ -2518,6 +2518,9 @@ public:
   // otherwise. A divisional leaves them as they are (#1655).
   std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
+  // Where the crescendo stands, 0 at rest: the organ's own, or the player's
+  // on an organ without one. -1 when there is none to show (#1724).
+  int crescendoStepShown() const;
 
   // --- the mixer -------------------------------------------------------
   // Whose configuration this is: the player's, not the organ's. No sample set

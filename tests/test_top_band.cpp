@@ -106,8 +106,33 @@ public:
   }
 };
 
+// The crescendo's step under the temperament (#1724): the bare number from
+// 0 up, nothing on an organ without a crescendo, and painted only when set.
+class CrescendoStepTextTest final : public mp::test::Test {
+public:
+  CrescendoStepTextTest() : Test("functional.ui.crescendo-step-text", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    MP_CHECK(mp::ui::crescendoStepText(-1).isEmpty(), "no crescendo: nothing shown");
+    MP_CHECK(mp::ui::crescendoStepText(0) == "0", "at rest: 0");
+    MP_CHECK(mp::ui::crescendoStepText(17) == "17", "step 17: 17");
+
+    mp::ui::TuningButton b;
+    b.setButtonText("Werckmeister III  440");
+    b.setSize(110, 32);
+    for (const int step : {-1, 0, 32}) {
+      b.setStepText(mp::ui::crescendoStepText(step));
+      MP_CHECK(b.stepText() == mp::ui::crescendoStepText(step), "the button keeps the step");
+      const auto shot = b.createComponentSnapshot(b.getLocalBounds());
+      MP_CHECK(shot.isValid(), "the button paints with step " + std::to_string(step));
+    }
+  }
+};
+
 }  // namespace
 
 static TopBandOneRowTest g_topBandOneRow;
+static CrescendoStepTextTest g_crescendoStepText;
 
 #endif  // MP_TEST_HAS_AUDIO

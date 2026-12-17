@@ -9898,6 +9898,12 @@ void MasterpieceProcessor::fireMovedStages() {
   }
 }
 
+int MasterpieceProcessor::crescendoStepShown() const {
+  if (playerCrescendo_ != 0) return player_.crescendoStep();
+  if (const Id cres = stages_.crescendoControl()) return static_cast<int>(stages_.currentStep(cres));
+  return -1;
+}
+
 // What the panels show, gathered from the engine in one place. Message thread
 // only: it builds strings.
 LcdState MasterpieceProcessor::lcdState() const {
@@ -9907,10 +9913,7 @@ LcdState MasterpieceProcessor::lcdState() const {
   s.pitchHz = masterPitchHz();
   s.transpose = transpose();
   s.stopsDrawn = static_cast<int>(engagedStops_.size());
-  if (playerCrescendo_ != 0)
-    s.crescendoStep = player_.crescendoStep();
-  else if (const Id cres = stages_.crescendoControl())
-    s.crescendoStep = static_cast<int>(stages_.currentStep(cres));
+  s.crescendoStep = std::max(0, crescendoStepShown());
   s.transpose = transpose();
   s.combinationSet = combinationSet_.empty() ? std::string("(default)") : combinationSet_;
   s.combination = combinationText();

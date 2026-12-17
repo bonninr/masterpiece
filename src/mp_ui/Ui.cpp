@@ -1231,6 +1231,28 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
   return out;
 }
 
+void TuningButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+  if (step_.isEmpty()) {
+    juce::TextButton::paintButton(g, highlighted, down);
+    return;
+  }
+  auto& lf = getLookAndFeel();
+  lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId), highlighted,
+                          down);
+  const auto colour = findColour(getToggleState() ? textColourOnId : textColourOffId)
+                          .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
+  g.setColour(colour);
+  // The name keeps the button's font, a little smaller to leave the step a
+  // line of its own below it.
+  auto area = getLocalBounds().reduced(4, 1);
+  const auto stepArea = area.removeFromBottom(juce::jmax(9, area.getHeight() * 3 / 10));
+  g.setFont(lf.getTextButtonFont(*this, area.getHeight()).withHeight(juce::jmin(14.0f, area.getHeight() * 0.75f)));
+  g.drawFittedText(getButtonText(), area, juce::Justification::centredBottom, 1);
+  g.setColour(colour.withMultipliedAlpha(0.8f));
+  g.setFont(juce::Font(juce::FontOptions(juce::jmin(11.0f, stepArea.getHeight() * 1.0f))));
+  g.drawFittedText(step_, stepArea, juce::Justification::centredTop, 1);
+}
+
 // ---------------------------------------------------------------- editor
 
 // The organ file dialog. Its own method rather than a lambda in the member
@@ -4194,6 +4216,7 @@ void MasterpieceEditor::timerCallback() {
   {
     const auto tuning = TuningPanel::summary(proc_);
     if (tuningButton_.getButtonText() != tuning) tuningButton_.setButtonText(tuning);
+    tuningButton_.setStepText(crescendoStepText(proc_.crescendoStepShown()));
   }
 
   // Above the console while this program is in front, and not above anyone

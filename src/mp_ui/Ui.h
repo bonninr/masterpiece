@@ -338,6 +338,27 @@ int textButtonTextWidth(juce::TextButton& b);
 // 0, the menu is in the Mac's own menu bar and takes no room.
 TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile);
 
+// The crescendo's step as the tuning button shows it under the temperament
+// (#1724): the bare number, 0 at rest; empty on an organ with no crescendo
+// (step below 0).
+inline juce::String crescendoStepText(int step) { return step < 0 ? juce::String() : juce::String(step); }
+
+// The band's tuning button: what is in force, and the crescendo's step in
+// small figures under it when the organ has a crescendo.
+class TuningButton final : public juce::TextButton {
+ public:
+  void setStepText(const juce::String& t) {
+    if (t == step_) return;
+    step_ = t;
+    repaint();
+  }
+  const juce::String& stepText() const { return step_; }
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+
+ private:
+  juce::String step_;
+};
+
 // The width a page tab gives the icon that opens the page in a window of its
 // own. A finger needs a wider target than a mouse: on phones and tablets the
 // icon takes 44 pixels of the tab and is drawn at the same size as elsewhere.
@@ -763,7 +784,7 @@ private:
   void toggleCombinations();
   // Temperament, pitch and transposer. Labelled with what is in force, so the
   // panel behind it only has to open to change something.
-  juce::TextButton tuningButton_;
+  TuningButton tuningButton_;
   // Releases every key. An organ pipe does not decay, so one stuck note goes
   // on sounding until something stops it -- and the usual causes (a coupler
   // changed mid-chord, a MIDI note-off lost on the cable) leave the player
