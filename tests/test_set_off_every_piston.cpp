@@ -1,7 +1,7 @@
 // "Set turns off after storing" holds for every piston (#591): the console's
 // own pistons, the player's pistons pressed over MIDI or the control API, the
 // sequencer's stepper, as well as those clicked in the combinations window
-// (#130).
+// (#130). Set scope follows it too (#1729).
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -111,6 +111,20 @@ public:
     proc.stepperNext();
     MP_CHECK(proc.captureMode(), "with the option off, stepping keeps Set down");
     proc.setCaptureMode(false);
+
+    // Set scope follows the same option (#1729): off, it stays down while a
+    // series of scoped pistons take the scope; on, it lets go after one.
+    proc.setScopedCount(10);
+    proc.setScopeArmed(true);
+    proc.pressScoped(1);
+    proc.pressScoped(2);
+    MP_CHECK(proc.scopeArmed(), "with the option off, Set scope stays down for the next scoped piston");
+    proc.setScopeArmed(false);
+    proc.setSetOffAfterStore(true);
+    proc.setScopeArmed(true);
+    proc.pressScoped(3);
+    MP_CHECK(!proc.scopeArmed(), "with the option on, a scoped piston that took its scope turns Set scope off");
+    proc.setSetOffAfterStore(false);
 
     proc.settingsFileFor(odf).deleteFile();
     proc.combinationFileFor(odf).deleteFile();

@@ -38,6 +38,8 @@ public:
   }
 
   juce::Point<int> extra() const { return extra_; }
+  // The extra a player gave it before, set ahead of setNaturalSize.
+  void setExtra(juce::Point<int> extra) { extra_ = {std::max(0, extra.x), std::max(0, extra.y)}; }
 
 private:
   juce::Component& panel_;

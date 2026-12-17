@@ -321,6 +321,8 @@ private:
   juce::ToggleButton setOff_{TRANS("Set turns off after storing")};
   juce::ToggleButton leaveBass_{TRANS("Pistons leave the bass coupler")};
   juce::ToggleButton stayLit_{TRANS("Pistons stay lit until another is pressed")};
+  // Moved here from Settings > MIDI: it works on every press, the mouse's too (#1692).
+  juce::ToggleButton emptyClears_{TRANS("Empty combinations clear the stops")};
   juce::ComboBox show_;
   juce::Viewport viewport_;
   std::unique_ptr<CombinationsPanel> panel_;

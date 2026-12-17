@@ -42,6 +42,16 @@ public:
              "the position word inside a slider's name heads a column; two positions keep the name whole");
     MP_CHECK((levels.ranks(1, "close") == std::vector<mp::Id>{3}), "a division's close slider in the close column");
 
+    // The full set's windchest groups name the position in brackets, "1.
+    // Pedale (Close)" and "Key action noises (Rear)" (Alessandria, #1722).
+    auto chests = mp::rankMatrix({{1, 0, "1. pedale (close)"}, {2, 0, "1. pedale (front)"}, {3, 0, "1. pedale (rear)"},
+                                  {4, 1, "2. grande organo (close)"}, {5, 1, "2. grande organo (rear)"},
+                                  {6, -1, "key action noises (close)"}, {7, -1, "blower and ambient noise (rear)"}});
+    MP_CHECK((chests.perspectives == std::vector<std::string>{"close", "front", "rear"}),
+             "a position in brackets heads its column");
+    MP_CHECK((chests.ranks(1, "rear") == std::vector<mp::Id>{5}), "a division's rear group in the rear column");
+    MP_CHECK((chests.ranks(-1, "close") == std::vector<mp::Id>{6}), "the noises' close group in the close column");
+
     // Positions as the set's names give them, with their usual spellings.
     MP_CHECK(mp::perspectiveOf("Principal 8 Rear") == "rear", "Rear at the end");
     MP_CHECK(mp::perspectiveOf("Rear: Ped Octave 4") == "rear", "Rear as a prefix");

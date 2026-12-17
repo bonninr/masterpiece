@@ -830,7 +830,10 @@ void PlayerCombinations::clearScoped(int n) {
 
 void PlayerCombinations::lightScoped(int n) {
   if (n < 1 || n > kMaxScoped) return;
+  ++litMoves_;
   litGeneral_ = 0;
+  // One scoped piston lit at a time: the last one pressed (#1730).
+  std::fill(scopedLit_.begin(), scopedLit_.end(), 0);
   scopedLit_[static_cast<size_t>(n)] = 1;
 }
 
@@ -881,7 +884,26 @@ void PlayerCombinations::registrationMoved(Id divisionId) {
   if (!keepLit_) unlightDivisions(divisionId);
 }
 
+void PlayerCombinations::saveLit(LitState& to) const {
+  to.general = litGeneral_;
+  to.divisional = litDivisional_;  // same sizes each time: no allocation after the first
+  to.level = litLevel_;
+  to.scoped = scopedLit_;
+  to.lastDivisional = lastDivisional_;
+  to.moves = litMoves_;
+}
+
+void PlayerCombinations::restoreLit(const LitState& from) {
+  if (from.moves != litMoves_) return;
+  litGeneral_ = from.general;
+  if (from.divisional.size() == litDivisional_.size()) litDivisional_ = from.divisional;
+  if (from.level.size() == litLevel_.size()) litLevel_ = from.level;
+  if (from.scoped.size() == scopedLit_.size()) scopedLit_ = from.scoped;
+  lastDivisional_ = from.lastDivisional;
+}
+
 void PlayerCombinations::unlightDivisions(Id divisionId) {
+  ++litMoves_;
   litGeneral_ = 0;
   std::fill(scopedLit_.begin(), scopedLit_.end(), 0);
   if (divisionId == kEveryDivision) {
@@ -922,6 +944,7 @@ void PlayerCombinations::lightGeneral(int n) {
 }
 
 void PlayerCombinations::lightDivisional(Id divisionId, int n) {
+  ++litMoves_;
   litGeneral_ = 0;
   lastDivisional_ = n;
   const int d = divisionIndex(divisionId);

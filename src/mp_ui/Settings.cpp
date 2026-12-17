@@ -2475,9 +2475,6 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   cancelResets_.onClick = [this] {
     proc_.setCancelResetsKeyboards(cancelResets_.getToggleState());
   };
-  addAndMakeVisible(emptyClears_);
-  emptyClears_.setToggleState(proc_.emptyCombinationsClear(), juce::dontSendNotification);
-  emptyClears_.onClick = [this] { proc_.setEmptyCombinationsClear(emptyClears_.getToggleState()); };
   addAndMakeVisible(leaveHeld_);
   leaveHeld_.setToggleState(proc_.stopsLeaveHeldNotes(), juce::dontSendNotification);
   leaveHeld_.setTooltip(TRANS("Off, a stop or coupler moved while keys are held sounds or stops on those "
@@ -2705,7 +2702,7 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
 void MidiPanel::applyPart() {
   std::vector<juce::Component*> console{&inputsLabel_, &outputsLabel_, &feedback_, &echoLitLabel_,
                                         &echoLit_, &echoDarkLabel_, &echoDark_, &holdEcho_, &cancelResets_,
-                                        &emptyClears_, &leaveHeld_, &sustain_, &noiseFilter_, &archive_, &archiveSilence_,
+                                        &leaveHeld_, &sustain_, &noiseFilter_, &archive_, &archiveSilence_,
                                         &archiveSize_, &archiveAge_};
   // The tab's whole purpose, so Simple mode shows these too. The console's
   // own buttons learned here (page, size, panel, keyboard, combinations) sit
@@ -2742,7 +2739,7 @@ void MidiPanel::applyPart() {
   for (auto& v : pistonLines_) organ.push_back(v.get());
   // What Simple mode leaves out: the console builder's settings.
   const std::vector<juce::Component*> professional{
-      &cancelResets_, &emptyClears_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
+      &cancelResets_, &leaveHeld_, &noiseFilter_, &archive_, &archiveSilence_, &archiveSize_, &archiveAge_,
       &consoleHeading_, &learnPagePrev_, &learnPageNext_,
       &learnLayout_, &learnStopList_, &learnKeyboard_, &learnCombinations_,
       &keyboardsHeading_, &learnManuals_, &noPistons_, &useAsDefault_, &clearDefault_, &defaultNote_};
@@ -3413,7 +3410,6 @@ void MidiPanel::resized() {
   }
   if (part_ == Part::Console && !shownSimple_) {
     cancelResets_.setBounds(r.removeFromTop(kRow));
-    emptyClears_.setBounds(r.removeFromTop(kRow));
     leaveHeld_.setBounds(r.removeFromTop(kRow));
     noiseFilter_.setBounds(r.removeFromTop(kRow));
     row = r.removeFromTop(kRow);
@@ -6024,7 +6020,17 @@ public:
     viewport_.setScrollBarsShown(true, false);
     viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     showDestinations();
+    // The size the player gave it last time, kept between openings (#1723).
+    grip_.setExtra(savedCalloutExtra("rank-routing"));
     grip_.setNaturalSize(660, 590);
+  }
+  ~RankRoutingPanel() override { saveCalloutExtra("rank-routing", grip_.extra()); }
+
+  // A solid ground: the call-out's own is see-through, and the windows
+  // behind showed between the rows (JPIL04, #1722).
+  void paint(juce::Graphics& g) override {
+    g.setColour(getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
   }
 
   void resized() override {

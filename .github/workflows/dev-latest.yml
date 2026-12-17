@@ -1,9 +1,9 @@
 name: dev-latest
 
 # The newest build of dev, at addresses that never change: each successful
-# build of dev replaces the files of the prerelease "0.12.0-dev", under the
-# same names every time, e.g.
-#   https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-windows-setup.exe
+# build of dev replaces the files of the prerelease "0.12.0-dev"; each name
+# carries the build's short commit (#1728), e.g.
+#   https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-1a2b3c4-windows-setup.exe
 # Testers download without signing in, and the links outlive the build's
 # three-day artifacts. A build of dev is profile-guided and waits for the
 # rest of a series of merges first (build.yml), so the release carries the
@@ -98,8 +98,6 @@ jobs:
                  tar -czf "dist/${name}.tar.gz" -C "$d" . ;;
             esac
           done
-          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-${b#masterpiece-}"; done
-          ls -lh dist
 
       - name: Publish
         if: steps.gate.outputs.ok == 'true'
@@ -115,6 +113,10 @@ jobs:
             RUN=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .html_url)
           fi
           short=${SHA:0:7}
+          # Each build's files carry its commit, so copies kept side by side
+          # tell themselves apart (#1728); the site finds the current names.
+          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-$short-${b#masterpiece-}"; done
+          ls -lh dist
           notes="The newest build of dev, the work toward 0.12.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
           # The changes since the latest release, newest first: the title of each
           # pull request merged into dev, so the list grows with every build.

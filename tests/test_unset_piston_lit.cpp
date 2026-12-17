@@ -46,10 +46,42 @@ public:
       const auto& pc = proc.playerCombinations();
       MP_CHECK(!pc.generalSet(3), "General 3 holds nothing");
       proc.setStopEngaged(901, true);
+      // General 1 holds the drawn stop and is the active piston.
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      proc.pressGeneral(1);
+      MP_CHECK(pc.litGeneral() == 1, "General 1 lit as the active piston");
       proc.pressGeneral(3);
       MP_CHECK(pc.litGeneral() == 3, "General 3 lit after its press: " + std::to_string(pc.litGeneral()));
       MP_CHECK(!pc.generalSet(3), "and still holds nothing");
       MP_CHECK(proc.stopEngaged(901), "General 3, never set, leaves the drawn stop (#1692)");
+      // Lit a quarter of a second only: the active piston lights again (#1692).
+      {
+        juce::AudioBuffer<float> block(2, 256);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 60; ++i) {
+          block.clear();
+          proc.processBlock(block, midi);
+        }
+      }
+      MP_CHECK(pc.litGeneral() == 1, "General 1 lit again after the empty press: " + std::to_string(pc.litGeneral()));
+      // A set piston pressed during the flash stays lit after it.
+      proc.setCaptureMode(true);
+      proc.pressGeneral(2);
+      proc.setCaptureMode(false);
+      proc.pressGeneral(1);
+      proc.pressGeneral(3);
+      proc.pressGeneral(2);
+      {
+        juce::AudioBuffer<float> block(2, 256);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 60; ++i) {
+          block.clear();
+          proc.processBlock(block, midi);
+        }
+      }
+      MP_CHECK(pc.litGeneral() == 2, "General 2, pressed during the flash, stays lit: " + std::to_string(pc.litGeneral()));
       proc.pressDivisional(801, 2);
       MP_CHECK(pc.litDivisional(801) == 2, "Divisional 2 lit after its press: " + std::to_string(pc.litDivisional(801)));
       MP_CHECK(pc.litGeneral() == 0, "General 3 dark again");

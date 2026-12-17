@@ -605,6 +605,7 @@ countries: pl
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Dla kontuaru, który sam zapala swoje lampki: rejestr poruszony z kontuaru pomija zdarzenie wysyłania powtarzające ten sam komunikat"
 "General Cancel also puts the keyboards back on their own manuals" = "Kasowanie generalne przywraca też klawiaturom ich własne manuały"
 "Empty combinations clear the stops" = "Puste kombinacje wyłączają głosy"
+"A piston never set clears the stops it could set: an empty general the whole organ, an empty divisional its division. Off, it leaves the stops drawn." = "Nigdy niezapisany piston wyłącza głosy, które mógłby ustawić: pusta kombinacja generalna całe organy, pusta kombinacja sekcyjna swoją sekcję. Wyłączone: głosy zostają włączone."
 "Sustain pedal: controller 64 holds the notes let go" = "Pedał sustain: kontroler 64 trzyma puszczone nuty"
 "Learn manual buttons..." = "Ucz przyciski manuałów..."
 "Learn page +" = "Ucz stronę +"

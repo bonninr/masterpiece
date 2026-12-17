@@ -3459,6 +3459,11 @@ private:
   // The general cancel's lamp: lit for this many samples more after a press,
   // so a console lamp or display can follow the button (#1058).
   std::atomic<int> cancelLampSamples_{0};
+  // An empty piston that leaves the stops in place lights for a quarter of a
+  // second, then the pistons lit before it light again (#1692).
+  int emptyLampSamples_ = 0;
+  PlayerCombinations::LitState litBeforeEmpty_;
+  void flashEmptyPiston();
   std::atomic<bool> globalDirty_{false};
   CoupledDivisions coupledDivisions_;
   std::atomic<Id> pedalManual_{0};

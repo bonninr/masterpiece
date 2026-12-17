@@ -525,7 +525,6 @@ private:
   juce::ToggleButton holdEcho_{TRANS("Send events leave out a console's own message")};
   juce::ToggleButton cancelResets_{
       TRANS("General Cancel also puts the keyboards back on their own manuals")};
-  juce::ToggleButton emptyClears_{TRANS("Empty combinations clear the stops")};
   juce::ToggleButton leaveHeld_{TRANS("Stop changes leave the notes already held alone")};
   juce::ToggleButton sustain_{TRANS("Sustain pedal: controller 64 holds the notes let go")};
   juce::ToggleButton noiseFilter_{TRANS("Debounce: when learning, a key counts once held a quarter second")};
