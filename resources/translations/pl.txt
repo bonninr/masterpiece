@@ -690,7 +690,6 @@ countries: pl
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Stroj (a')"
-"A temperament from a Scala .scl file: twelve notes, repeating at the octave" = "Temperacja z pliku Scala .scl: dwanaście dźwięków powtarzających się w oktawie"
 "A Scala temperament" = "Temperacja Scala"
 "%1 was not loaded: %2" = "Nie wczytano %1: %2"
 "Original (%1)" = "Oryginalny (%1)"

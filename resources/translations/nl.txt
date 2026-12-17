@@ -686,7 +686,6 @@ countries: nl be sr
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Stemtoon (a')"
-"A temperament from a Scala .scl file: twelve notes, repeating at the octave" = "Een temperatuur uit een Scala-.scl-bestand: twaalf noten, die zich per octaaf herhalen"
 "A Scala temperament" = "Een Scala-temperatuur"
 "%1 was not loaded: %2" = "%1 is niet geladen: %2"
 "Original (%1)" = "Origineel (%1)"
