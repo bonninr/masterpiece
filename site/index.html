@@ -357,35 +357,36 @@
     </div>
     <p class="dev-stamp" id="dev-stamp" hidden></p>
     <p class="lead">The newest features as they arrive, built again after each series of changes toward 0.12.0. Some can still have rough edges: for services and concerts, the release above is the one to play. Reports from this build are welcome on <a href="https://github.com/bonninr/masterpiece/issues">GitHub</a>.</p>
-    <!-- Fixed addresses: .github/workflows/dev-latest.yml replaces the files of
-         the prerelease 0.12.0-dev under the same names after each build of dev.
-         No data-asset here, so pages-downloads.py leaves these links alone. -->
+    <!-- Each build's files carry its short commit (#1728): the script below
+         points each link at the file of the current build; without it, the
+         link opens the prerelease. No data-asset here, so pages-downloads.py
+         leaves these links alone. -->
     <div class="platforms">
       <details class="platform" name="download-dev"><summary>Windows</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-windows-setup.exe">Installer</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-windows.zip">Zip</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-plugins-windows.zip">Plugins</a>
+        <a data-dev-asset="windows-setup.exe" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Installer</a>
+        <a data-dev-asset="windows.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Zip</a>
+        <a data-dev-asset="plugins-windows.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Plugins</a>
         <p>x64</p></div></details>
       <details class="platform" name="download-dev"><summary>macOS</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-macos-arm64.zip">Apple silicon</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-macos-x86_64.zip">Intel</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-plugins-macos-arm64.zip">Plugins, Apple silicon</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-plugins-macos-x86_64.zip">Plugins, Intel</a></div></details>
+        <a data-dev-asset="macos-arm64.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Apple silicon</a>
+        <a data-dev-asset="macos-x86_64.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Intel</a>
+        <a data-dev-asset="plugins-macos-arm64.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Plugins, Apple silicon</a>
+        <a data-dev-asset="plugins-macos-x86_64.zip" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Plugins, Intel</a></div></details>
       <details class="platform" name="download-dev"><summary>Linux</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-linux-x86_64.flatpak">Flatpak</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-linux-x86_64.deb">.deb</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-linux-x86_64.tar.gz">tar.gz</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-plugins-linux-x86_64.tar.gz">Plugins</a>
+        <a data-dev-asset="linux-x86_64.flatpak" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Flatpak</a>
+        <a data-dev-asset="linux-x86_64.deb" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">.deb</a>
+        <a data-dev-asset="linux-x86_64.tar.gz" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">tar.gz</a>
+        <a data-dev-asset="plugins-linux-x86_64.tar.gz" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">Plugins</a>
         <p>x86-64</p></div></details>
       <details class="platform" name="download-dev"><summary>Raspberry Pi</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-linux-arm64.deb">64-bit</a>
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-linux-armhf.deb">32-bit</a>
+        <a data-dev-asset="linux-arm64.deb" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">64-bit</a>
+        <a data-dev-asset="linux-armhf.deb" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">32-bit</a>
         <p>Raspberry Pi OS, .deb</p></div></details>
       <details class="platform" name="download-dev"><summary>Android</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-android.apk">.apk</a>
+        <a data-dev-asset="android.apk" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">.apk</a>
         <p>Android 8 and later</p></div></details>
       <details class="platform" name="download-dev"><summary>iOS</summary><div class="dl">
-        <a href="https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-ios.ipa">.ipa</a>
+        <a data-dev-asset="ios.ipa" href="https://github.com/bonninr/masterpiece/releases/tag/0.12.0-dev">.ipa</a>
         <p>iPhone and iPad, iOS 15 and later, sideloaded</p></div></details>
     </div>
   </div>
@@ -886,6 +887,12 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.12.0-dev
       when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'}) +
       (build ? ' · build ' + build : '');
     el.hidden = false;
+    // Each link to the file named as it says after the build's commit.
+    const rest = name => name.replace(/^masterpiece-0\.12\.0-dev-[0-9a-f]{7}-/, '');
+    document.querySelectorAll('a[data-dev-asset]').forEach(a => {
+      const asset = (rel.assets || []).find(x => rest(x.name) === a.dataset.devAsset);
+      if (asset) a.href = asset.browser_download_url;
+    });
   })
   .catch(() => {});
 </script>
