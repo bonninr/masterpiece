@@ -80,6 +80,41 @@ public:
     divBack.setDivisionalName(7, 10, "");
     MP_CHECK(!divBack.anyDivisionalNamed() && divBack.toText().find("divisionalname") == std::string::npos,
              "no names left, none written");
+
+    // Reversibles and scoped pistons take names too (JPIL04, D#1725):
+    // "Tirasse I / P" on a reversible, "Appel Anches" on a scoped piston.
+    mp::PlayerCombinations rs;
+    rs.reset({stop}, divisions);
+    MP_CHECK(rs.reversibleName(1).empty() && rs.scopedName(1).empty(), "none has a name at first");
+    rs.setReversibleName(2, " Tirasse I / P\n");
+    rs.setScopedName(4, "\tAppel Anches ");
+    rs.setReversibleName(0, "nothing");
+    rs.setReversibleName(mp::PlayerCombinations::kMaxReversibles + 1, "nothing");
+    rs.setScopedName(mp::PlayerCombinations::kMaxScoped + 1, "nothing");
+    MP_CHECK(rs.reversibleName(2) == "Tirasse I / P", "a reversible's name is kept: [" + rs.reversibleName(2) + "]");
+    MP_CHECK(rs.scopedName(4) == "Appel Anches", "a scoped piston's name is kept: [" + rs.scopedName(4) + "]");
+    MP_CHECK(rs.reversibleName(4).empty() && rs.scopedName(2).empty(), "each kind keeps its own names");
+    MP_CHECK(rs.reversibleName(mp::PlayerCombinations::kMaxReversibles + 1).empty() &&
+                 rs.scopedName(mp::PlayerCombinations::kMaxScoped + 1).empty(),
+             "a piston that does not exist takes no name");
+    const std::string rsText = rs.toText();
+    MP_CHECK(rsText.find("reversiblename 2 Tirasse I / P\n") != std::string::npos &&
+                 rsText.find("scopedname 4 Appel Anches\n") != std::string::npos,
+             "saved as lines of their own:\n" + rsText);
+    mp::PlayerCombinations rsBack;
+    rsBack.reset({stop}, divisions);
+    MP_CHECK(rsBack.fromText(rsText), "and read back");
+    MP_CHECK(rsBack.reversibleName(2) == "Tirasse I / P" && rsBack.scopedName(4) == "Appel Anches" &&
+                 rsBack.reversibleName(1).empty() && rsBack.scopedName(1).empty(),
+             "the names read back, and only they");
+    rsBack.clearReversible(2);
+    rsBack.clearScoped(4);
+    MP_CHECK(rsBack.reversibleName(2).empty() && rsBack.scopedName(4).empty(), "emptied, each loses its name");
+    MP_CHECK(rsBack.toText().find("reversiblename") == std::string::npos &&
+                 rsBack.toText().find("scopedname") == std::string::npos,
+             "no names left, none written");
+    rs.fromText("counts 10 5\n");
+    MP_CHECK(rs.reversibleName(2).empty() && rs.scopedName(4).empty(), "another set brings none of them");
   }
 };
 static GeneralNamesTest g_generalNames;

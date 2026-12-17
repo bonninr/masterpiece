@@ -9122,7 +9122,7 @@ void MasterpieceProcessor::setScopedCount(int n) {
 
 void MasterpieceProcessor::clearScoped(int n) {
   const AudioLock audio(*this);
-  if (!player_.scopeSet(n)) return;
+  if (!player_.scopeSet(n) && player_.scopedName(n).empty()) return;
   player_.clearScoped(n);
   combinationsDirty_.store(true, std::memory_order_release);
 }
@@ -9187,8 +9187,20 @@ void MasterpieceProcessor::applySharedPistonCounts() {
 
 void MasterpieceProcessor::clearReversible(int n) {
   const AudioLock audio(*this);
-  if (!player_.reversibleSet(n)) return;
+  if (!player_.reversibleSet(n) && player_.reversibleName(n).empty()) return;
   player_.clearReversible(n);
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::setReversibleName(int n, const juce::String& name) {
+  if (juce::String(juce::CharPointer_UTF8(player_.reversibleName(n).c_str())) == name.trim()) return;
+  player_.setReversibleName(n, name.trim().toStdString());
+  combinationsDirty_.store(true, std::memory_order_release);
+}
+
+void MasterpieceProcessor::setScopedName(int n, const juce::String& name) {
+  if (juce::String(juce::CharPointer_UTF8(player_.scopedName(n).c_str())) == name.trim()) return;
+  player_.setScopedName(n, name.trim().toStdString());
   combinationsDirty_.store(true, std::memory_order_release);
 }
 
