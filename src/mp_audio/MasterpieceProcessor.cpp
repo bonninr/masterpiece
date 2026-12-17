@@ -5815,6 +5815,17 @@ juce::String MasterpieceProcessor::outputLabelForInput(int deviceId) const {
   return i < 0 ? juce::String() : labels[i];
 }
 
+int MasterpieceProcessor::inputIdForDevice(const DeviceProfile& profile, const std::string& output) const {
+  const auto& devices = midiMap_.devices();
+  std::vector<int> found;
+  for (int id = 1; id <= static_cast<int>(devices.size()); ++id)
+    if (profile.matchesPort(devices.nameFor(id))) found.push_back(id);
+  if (!output.empty())
+    for (int id : found)
+      if (outputLabelForInput(id).toStdString() == output) return id;
+  return found.size() == 1 ? found.front() : MidiDeviceMap::kAnyDevice;
+}
+
 void MasterpieceProcessor::setLastOrgan(const juce::File& odf) {
   if (lastOrgan_ == odf) return;
   lastOrgan_ = odf;

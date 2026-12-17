@@ -1,0 +1,2 @@
+"Turn on the %1 input in the MIDI settings. Its keys work stops only from the %1 itself." = "Zapněte vstup %1 v nastavení MIDI. Jeho klávesy ovládají rejstříky jen ze samotného %1."
+"Click a key; double-click to choose what it works. Saved with this organ." = "Klikněte na klávesu; dvojklikem zvolíte, co ovládá. Uloženo s těmito varhanami."

@@ -1,0 +1,2 @@
+"Turn on the %1 input in the MIDI settings. Its keys work stops only from the %1 itself." = "Włącz wejście %1 w ustawieniach MIDI. Jego klawisze sterują głosami tylko z samego %1."
+"Click a key; double-click to choose what it works. Saved with this organ." = "Kliknij klawisz; kliknij dwukrotnie, aby wybrać, czym steruje. Zapisane z tymi organami."

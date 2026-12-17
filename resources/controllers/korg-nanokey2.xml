@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Korg nanoKEY2 (D#1726): 25 keys, notes 48 to 72 on channel 1 with the
+     octave buttons at their middle setting. No lamps; its keys work stops
+     only when they come from the nanoKEY2 itself, so the manuals keep
+     playing the same notes. Black keys sit half a key right of their column. -->
+<controller name="nanoKEY2" type="keyboard" lights="none">
+  <port match="nanokey2"/>
+  <grid rows="2" columns="15"/>
+  <pad kind="note" channel="1" row="1" column="0" number="48" shape="white" label="C3"/>
+  <pad kind="note" channel="1" row="1" column="1" number="50" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="2" number="52" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="3" number="53" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="4" number="55" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="5" number="57" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="6" number="59" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="7" number="60" shape="white" label="C4"/>
+  <pad kind="note" channel="1" row="1" column="8" number="62" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="9" number="64" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="10" number="65" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="11" number="67" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="12" number="69" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="13" number="71" shape="white"/>
+  <pad kind="note" channel="1" row="1" column="14" number="72" shape="white" label="C5"/>
+  <pad kind="note" channel="1" row="0" column="0" number="49" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="1" number="51" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="3" number="54" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="4" number="56" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="5" number="58" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="7" number="61" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="8" number="63" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="10" number="66" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="11" number="68" shape="black"/>
+  <pad kind="note" channel="1" row="0" column="12" number="70" shape="black"/>
+</controller>

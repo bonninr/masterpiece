@@ -20185,14 +20185,14 @@ public:
 
     // The device files that come with the program (D#1653).
     const auto all = mp::MasterpieceProcessor::standardDeviceProfiles();
-    MP_CHECK(all.size() == 10, "eight Launchpads and two APC minis, each once");
+    MP_CHECK(all.size() == 11, "eight Launchpads, two APC minis and a nanoKEY2, each once");
     auto named = [&](const std::string& n) -> const mp::DeviceProfile* {
       for (const auto& d : all)
         if (d.name == n) return &d;
       return nullptr;
     };
     for (const auto& d : all)
-      MP_CHECK(d.pads.size() >= 64, "every device file has its pads: " + d.name);
+      MP_CHECK(d.pads.size() >= (d.ownDevice ? 25u : 64u), "every device file has its pads: " + d.name);
     const int lp = mp::DeviceProfile::forPort(all, "MIDIIN2 (LPMiniMK3 MIDI) Launchpad Mini MK3 LPMiniMK3 MIDI");
     MP_CHECK(lp >= 0 && all[static_cast<size_t>(lp)].name == "Launchpad Mini MK3",
              "the longest matching piece names the model");
@@ -20227,6 +20227,42 @@ public:
     MP_CHECK(am.sendsFor(mp::MidiTargetKind::ContinuousControl, 900).empty(), "nothing goes back to a plain fader");
     MP_CHECK(mini->faders[0].row == 1 && mini->faders[0].length == 8 && named("Launchpad Pro MK3")->faders[0].column == 1,
              "pad-grid faders run down the columns of square pads");
+
+    // A small keyboard (D#1726): 25 keys in two rows, no lamps, its keys
+    // working stops only from itself.
+    const auto* nano = named("nanoKEY2");
+    MP_CHECK(nano != nullptr && nano->ownDevice && !nano->lights && nano->pads.size() == 25 && nano->rows == 2 &&
+                 nano->cols == 15,
+             "nanoKEY2: a keyboard of 25 keys without lamps");
+    MP_CHECK(nano->padAt(1, 0)->number == 48 && nano->padAt(1, 0)->shape == mp::PadShape::WhiteKey &&
+                 nano->padAt(1, 14)->number == 72 && nano->padAt(0, 0)->number == 49 &&
+                 nano->padAt(0, 0)->shape == mp::PadShape::BlackKey && nano->padAt(0, 2) == nullptr &&
+                 nano->padAt(0, 12)->number == 70,
+             "white keys below from C 48 to C 72, black keys above between them");
+    MP_CHECK(mp::DeviceProfile::forPort(all, "nanoKEY2") == static_cast<int>(nano - all.data()) &&
+                 mp::DeviceProfile::forPort(all, "nanoKEY2 nanoKEY2 _ CTRL") == static_cast<int>(nano - all.data()),
+             "the nanoKEY2 by its port, on Windows and Linux");
+    mp::DeviceProfile keys = *nano;
+    keys.bindTo(3);
+    mp::MidiMap km;
+    const mp::DevicePad& c4 = *keys.padFor(mp::MidiSourceKind::Note, 1, 60);
+    keys.assign(km, c4, 1401, "nanoKEY2");
+    MP_CHECK(keys.switchOf(km, c4) == 1401 && km.sends().empty(), "a key works the stop and lights nothing");
+    MP_CHECK(km.actionFor({mp::MidiSourceKind::Note, 1, 60, 3}, 100).targetId == 1401,
+             "the key's note from the nanoKEY2 reaches the stop");
+    MP_CHECK(!km.actionFor({mp::MidiSourceKind::Note, 1, 60, 4}, 100).valid() &&
+                 !km.actionFor({mp::MidiSourceKind::Note, 1, 60, 0}, 100).valid(),
+             "the same note from a manual plays on");
+    MP_CHECK(!keys.addLamp(km, c4, 1401, "nanoKEY2") && km.sends().empty(), "a learned key gets no lamp");
+    keys.clear(km, c4);
+    MP_CHECK(km.bindings().empty(), "a cleared key is free");
+    const auto keyPlan = keys.autoLayout({{1, 2}, {3}});
+    MP_CHECK(keyPlan.size() == 3 && keys.pads[keyPlan[0].first].number == 49 &&
+                 keys.pads[keyPlan[1].first].number == 51 && keys.pads[keyPlan[2].first].number == 48,
+             "an automatic layout fills the black keys, then the white keys, left to right");
+    mp::DeviceProfile grid = *mini;
+    grid.bindTo(3);
+    MP_CHECK(grid.pads[0].deviceId == 0, "a pad grid keeps answering to any console");
 
     // One device of two ports, and two of a model (the second unit "2-").
     const auto units = mp::DeviceProfile::units(

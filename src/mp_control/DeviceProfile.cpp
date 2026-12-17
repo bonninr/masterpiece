@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
 #include <sstream>
 
 #include <pugixml.hpp>
@@ -39,6 +40,7 @@ MidiSource sourceOf(const DevicePad& pad) {
   s.kind = pad.kind;
   s.channel = pad.channel;
   s.number = pad.number;
+  s.deviceId = pad.deviceId;
   return s;
 }
 
@@ -311,6 +313,8 @@ bool readShape(const std::string& word, PadShape& shape) {
   if (w.empty() || w == "square") shape = PadShape::Square;
   else if (w == "round") shape = PadShape::Round;
   else if (w == "logo") shape = PadShape::Logo;
+  else if (w == "white") shape = PadShape::WhiteKey;
+  else if (w == "black") shape = PadShape::BlackKey;
   else return false;
   return true;
 }
@@ -337,6 +341,8 @@ bool DeviceProfile::parseXml(const std::string& text, DeviceProfile& out, std::s
   if (!root) return fail("no controller element");
   DeviceProfile p;
   p.name = trim(root.attribute("name").as_string());
+  p.ownDevice = lower(root.attribute("type").as_string()) == "keyboard";
+  p.lights = lower(root.attribute("lights").as_string()) != "none";
   for (const auto port : root.children("port")) {
     const std::string m = lower(trim(port.attribute("match").as_string()));
     if (!m.empty()) p.ports.push_back(m);
@@ -351,7 +357,7 @@ bool DeviceProfile::parseXml(const std::string& text, DeviceProfile& out, std::s
     if (tag != "pads" && tag != "pad") continue;
     DevicePad base;
     if (!readKind(el.attribute("kind").as_string("note"), base.kind)) return fail(tag + ": kind is note or cc");
-    if (!readShape(el.attribute("shape").as_string(), base.shape)) return fail(tag + ": shape is square, round or logo");
+    if (!readShape(el.attribute("shape").as_string(), base.shape)) return fail(tag + ": shape is square, round, logo, white or black");
     base.channel = el.attribute("channel").as_int(1);
     base.row = el.attribute("row").as_int();
     base.col = el.attribute("column").as_int();
@@ -460,6 +466,11 @@ bool DeviceProfile::parseXml(const std::string& text, DeviceProfile& out, std::s
   return true;
 }
 
+void DeviceProfile::bindTo(int deviceId) {
+  if (!ownDevice) return;
+  for (auto& pad : pads) pad.deviceId = deviceId;
+}
+
 uint32_t DeviceProfile::paletteColour(int value) const {
   if (value < 0 || value >= static_cast<int>(palette.size())) return 0;
   return palette[static_cast<size_t>(value)];
@@ -467,16 +478,12 @@ uint32_t DeviceProfile::paletteColour(int value) const {
 
 std::vector<std::pair<size_t, Id>> DeviceProfile::autoLayout(const std::vector<std::vector<Id>>& groups) const {
   // The square pads, row by row.
+  // Pads given one by one (a keyboard's keys) come in any order.
+  std::map<int, std::vector<size_t>> byRow;
+  for (size_t i = 0; i < pads.size(); ++i)
+    if (takesStops(pads[i].shape)) byRow[pads[i].row].push_back(i);
   std::vector<std::vector<size_t>> rowsOfPads;
-  int lastRow = -1;
-  for (size_t i = 0; i < pads.size(); ++i) {
-    if (pads[i].shape != PadShape::Square) continue;
-    if (pads[i].row != lastRow) {
-      rowsOfPads.emplace_back();
-      lastRow = pads[i].row;
-    }
-    rowsOfPads.back().push_back(i);
-  }
+  for (auto& [row, padsOfRow] : byRow) rowsOfPads.push_back(std::move(padsOfRow));
   for (auto& r : rowsOfPads)
     std::sort(r.begin(), r.end(), [&](size_t a, size_t b) { return pads[a].col < pads[b].col; });
   std::vector<std::pair<size_t, Id>> out;
@@ -507,6 +514,8 @@ void DeviceProfile::assign(MidiMap& map, const DevicePad& pad, Id switchId, cons
   b.trigger = MidiTrigger::Toggle;
   b.latching = true;
   map.bind(b);
+  // A device without lamps has nothing to light.
+  if (!lights) return;
   auto sends = map.sendsFor(MidiTargetKind::Switch, switchId);
   MidiSend s;
   s.targetKind = MidiTargetKind::Switch;
@@ -531,6 +540,7 @@ int DeviceProfile::offOf(const MidiMap& map, const DevicePad& pad) const {
 
 bool DeviceProfile::addLamp(MidiMap& map, const DevicePad& pad, Id switchId, const std::string& output,
                             int lamp) const {
+  if (!lights) return false;
   auto sends = map.sendsFor(MidiTargetKind::Switch, switchId);
   for (const auto& s : sends)
     if (lightsPad(s, pad)) return false;

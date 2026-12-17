@@ -23,6 +23,8 @@ const juce::Colour kText(0xffe6e8ec);
 const juce::Colour kAccent(0xfff0a868);
 const juce::Colour kPadOff(0xff2a2f3a);
 const juce::Colour kPadFree(0xff1d2128);
+const juce::Colour kKeyWhite(0xffd9dce1);
+const juce::Colour kKeyBlack(0xff3a3f48);
 
 constexpr int kEdge = 14;
 constexpr int kTop = 92;
@@ -393,6 +395,11 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p) : proc_(p), profiles
   outputName_.setText(TRANS("Lights on"), juce::dontSendNotification);
   outputName_.setColour(juce::Label::textColourId, kDim);
   addAndMakeVisible(output_);
+  output_.onChange = [this] {
+    bindDevice();
+    showSelection();
+    repaint();
+  };
 
   addAndMakeVisible(setUp_);
   setUp_.setButtonText(TRANS("Set up device"));
@@ -480,7 +487,7 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p) : proc_(p), profiles
   paste_.setButtonText(TRANS("Paste colours"));
   paste_.onClick = [this] {
     const auto* pr = profile();
-    if (pr == nullptr || copiedOn_ < 0) return;
+    if (pr == nullptr || copiedOn_ < 0 || unbound_) return;
     for (size_t i : selected_)
       if (const Id sw = pr->switchOf(proc_.midiMap(), pr->pads[i]); sw != 0)
         proc_.assignDevicePad(*pr, pr->pads[i], sw, output(), copiedOn_, copiedOff_);
@@ -521,7 +528,7 @@ ControllersPanel::ControllersPanel(MasterpieceProcessor& p) : proc_(p), profiles
   assignAll_.setColour(juce::TextButton::textColourOffId, kAccent);
   assignAll_.onClick = [this] {
     const auto* pr = profile();
-    if (pr == nullptr) return;
+    if (pr == nullptr || unbound_) return;
     using C = MasterpieceProcessor::DeviceColouring;
     const C colouring = byDivision_.getToggleState() ? C::ByDivision : oneColour_.getToggleState() ? C::One : C::ByFamily;
     const int n = proc_.autoAssignDevice(*pr, output(), colouring, perRow_.getToggleState());
@@ -615,6 +622,24 @@ void ControllersPanel::chooseUnit(size_t index) {
     if (output_.getItemText(i).toStdString() == u.padPort) output_.setSelectedItemIndex(i, juce::dontSendNotification);
   faderOutput_ = u.faderPort;
   device_.setSelectedId(kUnitIds + static_cast<int>(index), juce::dontSendNotification);
+  bindDevice();
+  showSelection();
+  repaint();
+}
+
+bool ControllersPanel::bindDevice() {
+  unbound_ = false;
+  if (chosen_ < 0 || chosen_ >= static_cast<int>(profiles_.size())) return true;
+  auto& p = profiles_[static_cast<size_t>(chosen_)];
+  if (!p.ownDevice) return true;
+  const int id = proc_.inputIdForDevice(p, output());
+  p.bindTo(id);
+  unbound_ = id == 0;
+  hint_.setText(unbound_ ? TRANS("Turn on the %1 input in the MIDI settings. Its keys work stops only from the %1 itself.")
+                               .replace("%1", juce::String::fromUTF8(p.name.c_str()))
+                         : TRANS("Click a key; double-click to choose what it works. Saved with this organ."),
+                juce::dontSendNotification);
+  return !unbound_;
 }
 
 void ControllersPanel::fillOutputs() {
@@ -655,6 +680,13 @@ void ControllersPanel::choose(int index) {
   fader_ = -1;
   pickerWindow_.reset();
   faders_.setEnabled(std::any_of(p.faders.begin(), p.faders.end(), [&](const DeviceFader& f) { return overPads(f); }));
+  // A device without lamps has no colours to choose.
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&coloursLabel_, &byFamily_, &byDivision_, &oneColour_})
+    c->setVisible(p.lights);
+  if (!p.ownDevice)
+    hint_.setText(TRANS("Click a pad, a button or a fader; double-click to choose what it works. Saved with this organ."),
+                  juce::dontSendNotification);
+  bindDevice();
   layoutDevice();
   showSelection();
   repaint();
@@ -715,6 +747,11 @@ juce::Rectangle<float> ControllersPanel::padBounds(int row, int col) const {
   if (row < 0 || row >= static_cast<int>(rowY_.size())) return {};
   return juce::Rectangle<float>(x0_ + static_cast<float>(col) * cell_, rowY_[static_cast<size_t>(row)], cell_, cell_)
       .reduced(cell_ * 0.06f);
+}
+
+juce::Rectangle<float> ControllersPanel::padBounds(const DevicePad& pad) const {
+  const auto b = padBounds(pad.row, pad.col);
+  return pad.shape == PadShape::BlackKey ? b.translated(cell_ / 2.0f, 0.0f) : b;
 }
 
 juce::Rectangle<float> ControllersPanel::faderBounds(size_t index) const {
@@ -824,16 +861,21 @@ void ControllersPanel::paint(juce::Graphics& g) {
   for (size_t i = 0; i < p.pads.size(); ++i) {
     const auto& pad = p.pads[i];
     if (fadersShown && pad.shape == PadShape::Square) continue;
-    const auto b = padBounds(pad.row, pad.col);
+    const auto b = padBounds(pad);
     if (b.isEmpty()) continue;
     const Id sw = p.switchOf(map, pad);
     juce::String division, name;
     if (sw != 0) splitTarget(MidiEventDialog::targetName(proc_, MidiTargetKind::Switch, sw), division, name);
-    if (sw != 0 && pad.shape == PadShape::Square) rowDivisions[static_cast<size_t>(pad.row)].insert(division);
-    juce::Colour fill = pad.shape == PadShape::Square ? kPadFree : kPadOff;
+    if (sw != 0 && takesStops(pad.shape)) rowDivisions[static_cast<size_t>(pad.row)].insert(division);
+    juce::Colour fill = pad.shape == PadShape::Square     ? kPadFree
+                        : pad.shape == PadShape::WhiteKey ? kKeyWhite
+                        : pad.shape == PadShape::BlackKey ? kKeyBlack
+                                                          : kPadOff;
     if (sw != 0) {
       if (proc_.shownSwitchEngaged(sw)) {
         fill = padColour(p, lampOf(sw, pad));
+      } else if (pad.shape == PadShape::WhiteKey || pad.shape == PadShape::BlackKey) {
+        // A key keeps its colour while its stop is off.
       } else {
         fill = kPadOff.brighter(0.15f);
         const int off = p.offOf(map, pad);
@@ -865,7 +907,7 @@ void ControllersPanel::paint(juce::Graphics& g) {
       g.setColour(fill.getPerceivedBrightness() > 0.55f ? juce::Colour(0xff101318) : kText);
       drawPadText(g, twoLines(name), shape.reduced(2.0f), font, true);
     } else if (!pad.label.empty()) {
-      g.setColour(juce::Colour(0xffaab1bd));
+      g.setColour(fill.getPerceivedBrightness() > 0.55f ? juce::Colour(0xff5a606b) : juce::Colour(0xffaab1bd));
       drawPadText(g, juce::String::fromUTF8(pad.label.c_str()), shape.reduced(2.0f),
                   juce::jlimit(8.0f, 11.0f, cell_ * 0.15f), false);
     }
@@ -999,7 +1041,7 @@ void ControllersPanel::showSelection() {
   const auto& map = proc_.midiMap();
   for (juce::Component* c : std::initializer_list<juce::Component*>{&onLabel_, &offLabel_, &onSwatches_,
                                                                     &offSwatches_, &copy_, &paste_})
-    c->setVisible(fader_ < 0);
+    c->setVisible(fader_ < 0 && (p == nullptr || p->lights));
   if (p != nullptr && fader_ >= 0 && fader_ < static_cast<int>(p->faders.size())) {
     const auto& f = p->faders[static_cast<size_t>(fader_)];
     const Id c = p->controlOf(map, f);
@@ -1056,7 +1098,7 @@ void ControllersPanel::showSelection() {
   offSwatches_.chosen = off;
   onSwatches_.repaint();
   offSwatches_.repaint();
-  assign_.setEnabled(true);
+  assign_.setEnabled(!unbound_);
   clear_.setEnabled(assigned > 0);
   copy_.setEnabled(assigned > 0);
   paste_.setEnabled(assigned > 0 && copiedOn_ >= 0);
@@ -1090,12 +1132,12 @@ void ControllersPanel::assignPad(size_t padIndex, Id switchId) {
 void ControllersPanel::advance() {
   const auto* p = profile();
   if (p == nullptr || selected_.empty()) return;
-  // The next square pad, left to right and row by row.
+  // The next pad that takes stops, left to right and row by row.
   const auto& now = p->pads[selected_.front()];
   size_t best = p->pads.size();
   for (size_t i = 0; i < p->pads.size(); ++i) {
     const auto& d = p->pads[i];
-    if (d.shape != PadShape::Square) continue;
+    if (!takesStops(d.shape)) continue;
     if (!(d.row > now.row || (d.row == now.row && d.col > now.col))) continue;
     if (best == p->pads.size() || d.row < p->pads[best].row ||
         (d.row == p->pads[best].row && d.col < p->pads[best].col))
@@ -1142,6 +1184,7 @@ std::unique_ptr<ControlPicker> ControllersPanel::makePicker() {
 }
 
 void ControllersPanel::openPicker() {
+  if (unbound_ && fader_ < 0) return;
   auto picker = makePicker();
   if (picker == nullptr) return;
   // A window of its own, beside the pads: the console stays clickable, and a
@@ -1164,7 +1207,7 @@ void ControllersPanel::openPicker() {
   const auto* p = profile();
   const auto anchor =
       fader_ >= 0 ? faderBounds(static_cast<size_t>(fader_))
-                  : padBounds(p->pads[selected_.front()].row, p->pads[selected_.front()].col);
+                  : padBounds(p->pads[selected_.front()]);
   const auto global = localAreaToGlobal(anchor.toNearestInt());
   auto bounds = window->getBounds().withPosition(global.getRight() + 16, global.getY() - 60);
   if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect(global))
@@ -1205,7 +1248,7 @@ void ControllersPanel::mouseDown(const juce::MouseEvent& e) {
     for (size_t i = 0; i < p->pads.size() && hitPad < 0; ++i) {
       const auto& pad = p->pads[i];
       if (fadersShown && pad.shape == PadShape::Square) continue;
-      if (padBounds(pad.row, pad.col).contains(at)) hitPad = static_cast<int>(i);
+      if (padBounds(pad).contains(at)) hitPad = static_cast<int>(i);
     }
   if (hitFader >= 0) {
     selectFader(hitFader);
