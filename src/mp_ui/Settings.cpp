@@ -6024,7 +6024,17 @@ public:
     viewport_.setScrollBarsShown(true, false);
     viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     showDestinations();
+    // The size the player gave it last time, kept between openings (#1723).
+    grip_.setExtra(savedCalloutExtra("rank-routing"));
     grip_.setNaturalSize(660, 590);
+  }
+  ~RankRoutingPanel() override { saveCalloutExtra("rank-routing", grip_.extra()); }
+
+  // A solid ground: the call-out's own is see-through, and the windows
+  // behind showed between the rows (JPIL04, #1722).
+  void paint(juce::Graphics& g) override {
+    g.setColour(getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
   }
 
   void resized() override {

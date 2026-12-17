@@ -49,8 +49,16 @@ inline std::string matrixPosition(const std::string& perspective) {
     if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
       name = name.substr(0, open);
   }
-  // A bracket left is the group's own ("level (a)"): kept whole.
-  if (name.empty() || name.back() == ')') return name;
+  // A bracket left is the group's own ("level (a)"): kept whole, unless it
+  // names a position, "1. pedale (close)" (the full Alessandria set's
+  // windchest groups, JPIL04 #1722).
+  if (!name.empty() && name.back() == ')') {
+    const auto at = name.rfind('(');
+    const std::string inside = at == std::string::npos ? std::string() : name.substr(at + 1, name.size() - at - 2);
+    const std::string position = inside.empty() ? std::string() : perspectiveOf(inside);
+    return position.empty() ? name : position;
+  }
+  if (name.empty()) return name;
   if (const std::string position = perspectiveOf(name); !position.empty()) return position;
   // The position word inside a slider's name, "03. audiogroup close level"
   // and "pedale close level" (Alessandria): the one word of the name that

@@ -2414,6 +2414,7 @@ void MasterpieceEditor::toggleVirtualDisplays() {
     virtualDisplaysWindow_ = std::make_unique<VirtualDisplaysWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) virtualDisplaysWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+    keepWindowPlace(*virtualDisplaysWindow_, "virtual-displays");  // where the player last left it (#1723)
   }
   showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2423,6 +2424,7 @@ void MasterpieceEditor::toggleControllers() {
     controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) controllersWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
+    keepWindowPlace(*controllersWindow_, "controllers");  // where the player last left it (#1723)
   }
   showFloating(*controllersWindow_, !controllersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2432,6 +2434,7 @@ void MasterpieceEditor::toggleStatistics() {
     statisticsWindow_ = std::make_unique<StatisticsWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) statisticsWindow_->setTopLeftPosition(b.getRight() - statisticsWindow_->getWidth() - 40, b.getY() + 80);
+    keepWindowPlace(*statisticsWindow_, "statistics");  // where the player last left it (#1723)
   }
   showFloating(*statisticsWindow_, !statisticsWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2442,6 +2445,7 @@ void MasterpieceEditor::toggleTuner() {
     // At the main window's top left, clear of the recorder at its top right.
     const auto b = getScreenBounds();
     if (!kMobile) tunerWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+    keepWindowPlace(*tunerWindow_, "tuner");  // where the player last left it (#1723)
   }
   showFloating(*tunerWindow_, !tunerWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2451,6 +2455,7 @@ void MasterpieceEditor::togglePerfCheck() {
     perfCheckWindow_ = std::make_unique<PerformanceCheckWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) perfCheckWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+    keepWindowPlace(*perfCheckWindow_, "performance-check");  // where the player last left it (#1723)
   }
   if (perfCheckWindow_->isVisible()) perfCheckWindow_->closeButtonPressed();
   else showFloating(*perfCheckWindow_, true, juce::Process::isForegroundProcess());
@@ -2477,6 +2482,7 @@ void MasterpieceEditor::toggleSplitKeyboard() {
     splitWindow_ = std::make_unique<SplitKeyboardWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) splitWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+    keepWindowPlace(*splitWindow_, "split-keyboard");  // where the player last left it (#1723)
   }
   showFloating(*splitWindow_, !splitWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2490,6 +2496,7 @@ void MasterpieceEditor::toggleCouplers() {
     const auto b = getScreenBounds();
     if (!kMobile)
       couplersWindow_->setTopLeftPosition(b.getRight() - couplersWindow_->getWidth() - 20, b.getY() + 80);
+    keepWindowPlace(*couplersWindow_, "couplers");  // where the player last left it (#1723)
   }
   showFloating(*couplersWindow_, !couplersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2499,6 +2506,7 @@ void MasterpieceEditor::showLearnInTurn() {
     learnInTurn_ = std::make_unique<LearnInTurnWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) learnInTurn_->setTopLeftPosition(b.getRight() - learnInTurn_->getWidth() - 20, b.getY() + 80);
+    keepWindowPlace(*learnInTurn_, "learn-in-turn");  // where the player last left it (#1723)
   }
   showFloating(*learnInTurn_, true, juce::Process::isForegroundProcess());
 }

@@ -256,6 +256,14 @@ constexpr bool kLiveOnTop = true;
 // deleted when it closes (#1091). Phones and tablets show every dialog the
 // same way.
 juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
+// A window of the program opens where the player last left it, and at that
+// size when it is resizable; the place is written down as it hides or goes
+// (#1723). `kind` names the window, the same in every language.
+void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind);
+// The size a player added to a call-out panel, such as Rank routing, kept
+// between openings (#1723).
+juce::Point<int> savedCalloutExtra(const juce::String& kind);
+void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra);
 // Closes every dialog opened with `modal` false. They show the organ that is
 // loaded, so a load closes them first.
 void closeModelessDialogs();
