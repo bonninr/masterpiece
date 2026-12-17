@@ -4,7 +4,7 @@ name: flatpak dev
 # container and takes 75 to 95 minutes, longer than the rest of a dev build,
 # and it is a convenience package for Linux: the dev release (dev-latest.yml)
 # publishes without waiting for it. When this build is done, its bundle joins
-# the prerelease 0.11.0-dev under the same name as before, and the release
+# the prerelease 0.12.0-dev under the same name as before, and the release
 # notes say which build it is.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     env:
-      TAG: 0.11.0-dev
+      TAG: 0.12.0-dev
     steps:
       - uses: actions/checkout@v4
 
