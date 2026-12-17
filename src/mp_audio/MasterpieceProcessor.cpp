@@ -9777,6 +9777,10 @@ void MasterpieceProcessor::resetPlayerCombinations() {
   shownScope_ = 0;
   scopeKept_.clear();
   player_.reset(std::move(elements), std::move(divisions));
+  // Sized here, off the audio thread: an empty piston's flash then copies
+  // into it without allocating (#1692).
+  emptyLampSamples_ = 0;
+  player_.saveLit(litBeforeEmpty_);
 }
 
 std::vector<std::pair<Id, Id>> MasterpieceProcessor::divisionLinks() const {
