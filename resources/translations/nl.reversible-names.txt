@@ -1,0 +1,6 @@
+"Reversible %1: %2" = "Wisselpiston %1: %2"
+"Scoped piston %1: %2" = "Piston met bereik %1: %2"
+"Name of reversible %1" = "Naam van wisselpiston %1"
+"Name of scoped piston %1" = "Naam van piston met bereik %1"
+"A name shown on the button, such as Tirasse I / P. Empty shows its number." = "Een naam op de knop, zoals Tirasse I / P. Leeg toont het nummer."
+"A name shown on the piston, such as Appel Anches. Empty shows its number." = "Een naam op de piston, zoals Appel Anches. Leeg toont het nummer."
