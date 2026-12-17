@@ -840,6 +840,7 @@ public:
   bool sharedPistonCounts() const { return sharedCounts_[0] > 0; }
   void setSharedPistonCounts(bool on);
   void clearReversible(int n);
+  void setReversibleName(int n, const juce::String& name);
   // Scoped pistons (D#1653, PlayerCombinations). A press, in this order:
   // with Set scope armed, stores what is drawn as the scope; with Show scope
   // on, draws the scope and puts every other control off; with Set, stores
@@ -849,6 +850,7 @@ public:
   void setScopedCount(int n);
   void clearScoped(int n);
   void setScopedRowName(int row, const juce::String& name);
+  void setScopedName(int n, const juce::String& name);
   // Show scope: on, keeps the registration drawn now; off, draws it again.
   bool showScope() const { return showScope_; }
   void setShowScope(bool on);

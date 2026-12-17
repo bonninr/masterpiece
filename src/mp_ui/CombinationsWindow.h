@@ -204,7 +204,10 @@ private:
   juce::TextButton fewerReversibles_{"-"};
   juce::TextButton moreReversibles_{"+"};
   std::vector<std::unique_ptr<PistonButton>> reversibles_;
-  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + kReversiblesPerRow - 1) / kReversiblesPerRow; }
+  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + reversiblesPerRow() - 1) / reversiblesPerRow(); }
+  // Named (D#1725): wide two-line pistons, five to a line, as named generals.
+  bool namedReversibles() const;
+  int reversiblesPerRow() const;
   static constexpr int kReversiblesPerRow = 10;
 
   // Scoped pistons (D#1653): small numbered pistons ten to a line, each line
@@ -216,7 +219,10 @@ private:
   PistonButton setScope_{TRANS("Set scope")};
   std::vector<std::unique_ptr<PistonButton>> scoped_;
   std::vector<std::unique_ptr<juce::Label>> scopedRowNames_;
-  int scopedRows() const { return (static_cast<int>(scoped_.size()) + kScopedPerRow - 1) / kScopedPerRow; }
+  int scopedRows() const { return (static_cast<int>(scoped_.size()) + scopedPerRow() - 1) / scopedPerRow(); }
+  // Named (D#1725): five to a line, so a row of ten and its label take two.
+  bool namedScoped() const;
+  int scopedPerRow() const;
   static constexpr int kScopedPerRow = PlayerCombinations::kScopedPerRow;
 
   juce::Label divisionalsLabel_;
@@ -267,6 +273,11 @@ private:
   // Divisionals named the same way (JPIL04, #1221): once any has a name, all
   // their pistons are as wide as named generals, five to a line.
   void nameDivisional(Id divisionId, int n);
+  // Reversibles' and scoped pistons' own names (D#1725).
+  void labelReversible(juce::Button& b, int n) const;
+  void labelScoped(juce::Button& b, int n) const;
+  void askName(const juce::String& title, const juce::String& hint, const std::string& now,
+               std::function<void(const juce::String&)> save);
   void labelDivisional(juce::Button& b, Id divisionId, int n) const;
   // The pistons' size from View > Piston size: 1, 1.4 or 1.8 times.
   int scaled(int px) const;

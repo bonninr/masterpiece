@@ -466,6 +466,8 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   scoped_.assign(kMaxScoped + 1, blank);
   scopedLit_.assign(kMaxScoped + 1, 0);
   scopedRowNames_.assign(kMaxScoped / kScopedPerRow, std::string());
+  reversibleNames_.assign(kMaxReversibles + 1, std::string());
+  scopedNames_.assign(kMaxScoped + 1, std::string());
   divisionals_.assign(divisions_.size() * (kMaxDivisionals + 1), blank);
   levelDivisionals_.assign(divisions_.size() * (kMaxLevels - 1) * (kMaxDivisionals + 1), blank);
   litDivisional_.assign(divisions_.size(), 0);
@@ -488,6 +490,8 @@ void PlayerCombinations::clearAll() {
   reversibleCount_ = 0;
   scopedCount_ = 0;
   for (auto& name : scopedRowNames_) name.clear();
+  for (auto& name : reversibleNames_) name.clear();
+  for (auto& name : scopedNames_) name.clear();
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
@@ -510,6 +514,36 @@ int PlayerCombinations::generalLevel() const {
   const int size = levelSource_ ? levelSource_() : 0;
   if (size < 1 || frame_ < 1) return 1;
   return std::min((frame_ - 1) / size + 1, kMaxLevels);
+}
+
+namespace {
+// One line in the file: no line ends or tabs, and no space at either end.
+std::string oneLine(std::string name) {
+  for (auto& c : name)
+    if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+  const auto first = name.find_first_not_of(' ');
+  const auto last = name.find_last_not_of(' ');
+  return first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+}
+
+const std::string& nameAt(const std::vector<std::string>& names, int n) {
+  static const std::string none;
+  return n >= 1 && static_cast<size_t>(n) < names.size() ? names[static_cast<size_t>(n)] : none;
+}
+} // namespace
+
+const std::string& PlayerCombinations::reversibleName(int n) const { return nameAt(reversibleNames_, n); }
+
+void PlayerCombinations::setReversibleName(int n, std::string name) {
+  if (n < 1 || static_cast<size_t>(n) >= reversibleNames_.size()) return;
+  reversibleNames_[static_cast<size_t>(n)] = oneLine(std::move(name));
+}
+
+const std::string& PlayerCombinations::scopedName(int n) const { return nameAt(scopedNames_, n); }
+
+void PlayerCombinations::setScopedName(int n, std::string name) {
+  if (n < 1 || static_cast<size_t>(n) >= scopedNames_.size()) return;
+  scopedNames_[static_cast<size_t>(n)] = oneLine(std::move(name));
 }
 
 const std::string& PlayerCombinations::generalName(int n) const {
@@ -761,6 +795,7 @@ void PlayerCombinations::clearReversible(int n) {
   std::fill(r.drawn.begin(), r.drawn.end(), 0);
   auto& drew = reversibleDrew_[static_cast<size_t>(n)];
   std::fill(drew.begin(), drew.end(), 0);
+  if (static_cast<size_t>(n) < reversibleNames_.size()) reversibleNames_[static_cast<size_t>(n)].clear();
 }
 
 // ---------------------------------------------------------- scoped pistons
@@ -826,6 +861,7 @@ void PlayerCombinations::clearScoped(int n) {
     std::fill(r.drawn.begin(), r.drawn.end(), 0);
   }
   scopedLit_[static_cast<size_t>(n)] = 0;
+  if (static_cast<size_t>(n) < scopedNames_.size()) scopedNames_[static_cast<size_t>(n)].clear();
 }
 
 void PlayerCombinations::lightScoped(int n) {
@@ -1173,6 +1209,10 @@ std::string PlayerCombinations::toText() const {
   }
   for (size_t row = 0; row < scopedRowNames_.size(); ++row)
     if (!scopedRowNames_[row].empty()) out << "scopedrowname " << row << ' ' << scopedRowNames_[row] << '\n';
+  for (int n = 1; n <= kMaxReversibles; ++n)
+    if (!reversibleName(n).empty()) out << "reversiblename " << n << ' ' << reversibleName(n) << '\n';
+  for (int n = 1; n <= kMaxScoped; ++n)
+    if (!scopedName(n).empty()) out << "scopedname " << n << ' ' << scopedName(n) << '\n';
   for (int n = 1; n <= kMaxGenerals; ++n)
     if (!generalName(n).empty()) out << "generalname " << n << ' ' << generalName(n) << '\n';
   for (const auto& [key, name] : divisionalNames_) {
@@ -1279,6 +1319,13 @@ bool PlayerCombinations::fromText(const std::string& text) {
       std::string name;
       std::getline(ls, name);
       setDivisionalName(static_cast<Id>(div), n, name);
+    } else if (what == "reversiblename" || what == "scopedname") {
+      int n = 0;
+      if (!(ls >> n)) { ok = false; continue; }
+      std::string name;
+      std::getline(ls, name);
+      if (what == "reversiblename") setReversibleName(n, name);
+      else setScopedName(n, name);
     } else if (what == "generalname") {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxGenerals) { ok = false; continue; }

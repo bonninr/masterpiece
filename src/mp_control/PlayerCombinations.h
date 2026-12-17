@@ -272,6 +272,10 @@ public:
   void fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out);
   bool reversibleSet(int n) const;
   void clearReversible(int n);
+  // A player's name for the button (D#1725), such as Tirasse I / P. Empty
+  // shows its number. Empty clears it, as it clears a general's.
+  const std::string& reversibleName(int n) const;
+  void setReversibleName(int n, std::string name);
   // Lit while all of its scope is on, as a toggle shows it is in.
   bool reversibleLit(int n, const Reader& isEngaged) const;
   // How many the window and the console show: none until the player asks,
@@ -306,6 +310,9 @@ public:
   // "Swell", "Reeds off". Empty for none.
   const std::string& scopedRowName(int row) const;
   void setScopedRowName(int row, std::string name);
+  // A player's name for one scoped piston (D#1725), such as Appel Anches.
+  const std::string& scopedName(int n) const;
+  void setScopedName(int n, std::string name);
 
   // --- persistence ------------------------------------------------------
   std::string toText() const;
@@ -370,6 +377,8 @@ private:
   std::vector<Registration> scoped_;
   std::vector<char> scopedLit_;
   std::vector<std::string> scopedRowNames_;
+  std::vector<std::string> reversibleNames_;  // by number, index 0 unused
+  std::vector<std::string> scopedNames_;      // by number, index 0 unused
   int scopedCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
