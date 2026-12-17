@@ -2373,6 +2373,10 @@ public:
   // among every port the system has, open or not: the device a new send to
   // its lamps names. Empty where none can be told. Message thread.
   juce::String outputLabelForInput(int deviceId) const;
+  // The input console a device's pads come from (a small keyboard, D#1726):
+  // among the consoles whose names the profile's ports match, the one whose
+  // output is `output`, else the only one. 0 when none can be told.
+  int inputIdForDevice(const DeviceProfile& profile, const std::string& output) const;
   // For tests, which have no MIDI port: output ports by label and name with
   // no port behind them. What each is sent goes to portProbe.
   void setMidiOutputPortsForTest(const std::vector<std::pair<std::string, std::string>>& labelsAndNames);

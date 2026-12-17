@@ -120,6 +120,11 @@ private:
   void advance();
   const DeviceProfile* profile() const;
   juce::Rectangle<float> padBounds(int row, int col) const;
+  // Where a pad is drawn: its cell, a black key half a key to the right.
+  juce::Rectangle<float> padBounds(const DevicePad& pad) const;
+  // A device that works stops only from itself (a small keyboard) binds its
+  // pads to the console found on the chosen output; false when none is.
+  bool bindDevice();
   juce::Rectangle<float> faderBounds(size_t index) const;
   bool overPads(const DeviceFader& f) const;
   std::string output() const;
@@ -153,6 +158,9 @@ private:
   juce::Label autoTitle_, padsLabel_, coloursLabel_;
   juce::TextButton perRow_, inOrder_, byFamily_, byDivision_, oneColour_, assignAll_;
   bool finding_ = false;
+  // A small keyboard not found among the open inputs: its keys take no stops,
+  // as they would also answer to the manuals.
+  bool unbound_ = false;
   std::unique_ptr<juce::DocumentWindow> pickerWindow_;
 };
 

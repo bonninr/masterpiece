@@ -33,8 +33,16 @@
 
 namespace mp {
 
-// How a pad looks on the device, so the screen draws it alike.
-enum class PadShape { Square, Round, Logo };
+// How a pad looks on the device, so the screen draws it alike. The keys of a
+// small keyboard (D#1726) sit in two rows: the white keys below, the black
+// keys above, each black key drawn half a key right of its column, between
+// the white key of its column and the next.
+enum class PadShape { Square, Round, Logo, WhiteKey, BlackKey };
+// Whether a pad takes stops in an automatic layout: the square pads of a
+// grid and the keys of a keyboard.
+inline bool takesStops(PadShape s) {
+  return s == PadShape::Square || s == PadShape::WhiteKey || s == PadShape::BlackKey;
+}
 
 struct DevicePad {
   int row = 0, col = 0;
@@ -48,6 +56,9 @@ struct DevicePad {
   int lampChannelOr() const { return lampChannel > 0 ? lampChannel : channel; }
   // What is printed on or beside it ("Session", an arrow), for the drawing.
   std::string label;
+  // The console its messages must come from, 0 for any. A small keyboard
+  // sends the notes the manuals send: its keys work stops only from itself.
+  int deviceId = 0;
 };
 
 // A continuous control on the device, drawn as what it is where it is: a
@@ -96,6 +107,12 @@ struct DeviceProfile {
   std::vector<uint32_t> palette;
   // The channels on which a lamp value flashes or pulses; 0 when none.
   int flashChannel = 0, pulseChannel = 0;
+  // False for a device without lamps (a small keyboard): a pad it works
+  // gets no send.
+  bool lights = true;
+  // True for a device whose notes the manuals also send (type="keyboard"):
+  // its pads answer only to messages from the device itself.
+  bool ownDevice = false;
   // The device's faders: the port they come on when it differs (a DAW
   // port), the messages that show them and put them away.
   std::vector<DeviceFader> faders;
@@ -107,6 +124,9 @@ struct DeviceProfile {
   // The pad a message comes from, or null: a note or controller on its channel.
   const DevicePad* padFor(MidiSourceKind kind, int channel, int number) const;
   bool matchesPort(const std::string& portName) const;
+  // Each pad answers only to messages from the console `deviceId` (0 for
+  // any), for a profile with ownDevice; others keep answering to any.
+  void bindTo(int deviceId);
   // The profile as text, read back the same by parse().
   std::string toText() const;
 
@@ -131,6 +151,9 @@ struct DeviceProfile {
   //       <fader column="0" kind="cc" channel="5" number="21"/>
   //     </faders>
   //   </controller>
+  //
+  // A small keyboard is type="keyboard" with lights="none", its keys pads of
+  // shape "white" and "black".
   //
   // False with `why` set when the text is not such a file.
   static bool parseXml(const std::string& text, DeviceProfile& out, std::string* why = nullptr);
