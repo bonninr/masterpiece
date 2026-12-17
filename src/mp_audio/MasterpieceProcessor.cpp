@@ -8855,7 +8855,9 @@ std::vector<std::string> MasterpieceProcessor::takeReleaseLog() {
 std::string MasterpieceProcessor::temperamentName() const {
   const Temperament& t = activeTuning();
   if (!t.name.empty()) return t.name;
-  return "Equal";
+  // The set names no temperament: its pipes sound as they were recorded,
+  // which is the organ's original tuning, whatever it was (#1719).
+  return "Original";
 }
 
 void MasterpieceProcessor::stepTemperament(int direction) {
