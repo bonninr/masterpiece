@@ -181,6 +181,7 @@ shown, so they match the settings in force.
 |---|---|
 | View box | **Combinations and sequencer**, **Combinations only** or **Sequencer only**: which parts the window shows. Kept for every organ (`combinationsview`). |
 | **Pistons stay lit until another is pressed** | A piston stays lit until another piston or a cancel is pressed, whatever stops and couplers are moved by hand meanwhile. Off, any hand-drawn change unlights every piston. Off by default; kept for every organ (`pistonsstaylit`). |
+| **Empty combinations clear the stops** | A general, divisional or sequencer step with nothing stored cancels what it could set: a general and a step the whole organ, a divisional its own division. Off, the stops stay as they are. Off by default; kept for every organ (`emptycombinationsclear`). |
 | **Always on top** | Keeps the window above every other program's windows. Off, the window stays above the console while Masterpiece is in front. Off by default; kept for every organ. On Linux the stacking is fixed when the window opens. |
 | **Set turns off after storing** | After a piston has stored a combination, **Set** turns off, so the next press recalls it: the pistons of this window, the organ's own pistons on the console and in panels, and pistons pressed over MIDI. A sequencer step that stores a frame lets **Set** go as well. Off by default; kept for every organ. |
 | **Pistons leave the bass coupler** | The generals, divisionals and sequencer steps neither store nor recall the organ's bass and melody couplers, which stay as the player set them, as on consoles where they belong to the hands. The cancels still push them in. Off by default; kept for every organ. |
@@ -246,10 +247,10 @@ Names of targets read `General 3`, `Pedal divisional 2` (the division's name) an
 Pressing a general sets every element of the registration to its stored state.
 Pressing a divisional sets the elements of its division. A registration stored
 with nothing drawn recalls as a cancel. A piston or sequencer step that was never
-set leaves the stops as they are; pressing a piston also chooses it as the target
-for **Set**. With **Empty combinations clear the stops**
-(**Settings > MIDI...**, off by default), it cancels what it could set: a general
-and a step the whole organ, a divisional its own division.
+set leaves the stops as they are and lights for a quarter of a second; pressing
+it also chooses it as the target for **Set**. With **Empty combinations clear the
+stops** (in the combinations window, off by default), it cancels what it could
+set: a general and a step the whole organ, a divisional its own division.
 
 ### Generals and cancels
 

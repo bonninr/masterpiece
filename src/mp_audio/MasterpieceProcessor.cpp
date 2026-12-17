@@ -9033,6 +9033,7 @@ void MasterpieceProcessor::pressGeneral(int n) {
   // and lit, so the press shows (#1532). It cancels the organ when the player
   // has it so (#1536).
   if (!player_.generalSet(n) && !emptyCombinationsClear_.load()) {
+    flashEmptyPiston();
     player_.lightGeneral(n);
     return;
   }
@@ -9040,6 +9041,12 @@ void MasterpieceProcessor::pressGeneral(int n) {
   player_.recallGeneral(n, playerScratch_);
   applyPlayerChanges();
   player_.lightGeneral(n);
+}
+
+void MasterpieceProcessor::flashEmptyPiston() {
+  // A second empty press inside the flash keeps the state from before the first.
+  if (emptyLampSamples_ == 0) player_.saveLit(litBeforeEmpty_);
+  emptyLampSamples_ = std::max(1, static_cast<int>(sampleRate_ * 0.25));
 }
 
 void MasterpieceProcessor::pressReversible(int n) {
@@ -9279,7 +9286,8 @@ void MasterpieceProcessor::pressDivisional(Id divisionId, int n) {
     any = any || recalls[static_cast<size_t>(i)];
   }
   if (!any) {
-    // Nothing to recall: lit, so the press shows (#1532).
+    // Nothing to recall: lit a moment, so the press shows (#1532, #1692).
+    flashEmptyPiston();
     player_.lightDivisional(divisionId, n);
     for (int i = 0; i < count; ++i) player_.lightDivisional(with[static_cast<size_t>(i)], n);
     return;
@@ -12243,6 +12251,12 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   if (lampsAfterLoad_.exchange(false, std::memory_order_acq_rel)) sendLampsAfterLoad();
   emitSends();
   emitPistonLamps();
+  // An empty piston's flash runs down the same way; then the pistons lit
+  // before it light again (#1692).
+  if (emptyLampSamples_ > 0) {
+    emptyLampSamples_ = std::max(0, emptyLampSamples_ - buffer.getNumSamples());
+    if (emptyLampSamples_ == 0) player_.restoreLit(litBeforeEmpty_);
+  }
   // The general cancel's lamp runs down after the sends that showed it.
   if (const int left = cancelLampSamples_.load(std::memory_order_relaxed); left > 0)
     cancelLampSamples_.store(std::max(0, left - buffer.getNumSamples()), std::memory_order_relaxed);

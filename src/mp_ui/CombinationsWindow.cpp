@@ -1369,6 +1369,11 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
                             "whatever stops and couplers are moved by hand meanwhile."));
   stayLit_.onClick = [this] { proc_.setPistonsStayLit(stayLit_.getToggleState()); };
   content_.addAndMakeVisible(stayLit_);
+  emptyClears_.setColour(juce::ToggleButton::textColourId, juce::Colour(0xffb9c2d0));
+  emptyClears_.setTooltip(TRANS("A piston never set clears the stops it could set: an empty general the whole "
+                                "organ, an empty divisional its division. Off, it leaves the stops drawn."));
+  emptyClears_.onClick = [this] { proc_.setEmptyCombinationsClear(emptyClears_.getToggleState()); };
+  content_.addAndMakeVisible(emptyClears_);
   show_.addItem(TRANS("Combinations and sequencer"), 1);
   show_.addItem(TRANS("Combinations only"), 2);
   show_.addItem(TRANS("Sequencer only"), 3);
@@ -1387,7 +1392,9 @@ CombinationsWindow::CombinationsWindow(MasterpieceProcessor& p)
     leaveBass_.setBounds(row);
     auto second = r.removeFromTop(26).reduced(8, 2);
     show_.setBounds(second.removeFromLeft(240));
-    stayLit_.setBounds(second.withTrimmedLeft(12));
+    second.removeFromLeft(12);
+    emptyClears_.setBounds(second.removeFromRight(std::min(second.getWidth() / 2, 290)));
+    stayLit_.setBounds(second);
     viewport_.setBounds(r);
   };
   setContentNonOwned(&content_, false);
@@ -1422,7 +1429,7 @@ int CombinationsWindow::neededWidth() const {
     return juce::GlyphArrangement::getStringWidthInt(font, b.getButtonText()) + 34;
   };
   const int boxes = 16 + box(leaveBass_) + std::max(260, box(setOff_)) + std::max(150, box(onTop_));
-  const int second = 16 + 240 + 12 + box(stayLit_);
+  const int second = 16 + 240 + 12 + box(stayLit_) + std::max(290, box(emptyClears_));
   int w = std::max({boxes, second, panel_->preferredWidth() + viewport_.getScrollBarThickness()});
   const auto& displays = juce::Desktop::getInstance().getDisplays();
   const auto* d = displays.getDisplayForRect(getScreenBounds());
@@ -1507,6 +1514,7 @@ void CombinationsWindow::refreshToggles() {
   setOff_.setToggleState(proc_.setOffAfterStore(), juce::dontSendNotification);
   leaveBass_.setToggleState(proc_.leaveBassAndMelody(), juce::dontSendNotification);
   stayLit_.setToggleState(proc_.pistonsStayLit(), juce::dontSendNotification);
+  emptyClears_.setToggleState(proc_.emptyCombinationsClear(), juce::dontSendNotification);
   show_.setSelectedId(proc_.combinationsView() + 1, juce::dontSendNotification);
   panel_->showView();
 }

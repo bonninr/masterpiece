@@ -605,6 +605,7 @@ countries: cz
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Pro hrací stůl, který si sám rozsvěcuje kontrolky: rejstrík přesunutý z hracího stolu vynechá událost odesílání se stejnou zprávou"
 "General Cancel also puts the keyboards back on their own manuals" = "Generální zrušení vrací také klaviatury na jejich vlastní manuály"
 "Empty combinations clear the stops" = "Prázdné kombinace vypínají rejstříky"
+"A piston never set clears the stops it could set: an empty general the whole organ, an empty divisional its division. Off, it leaves the stops drawn." = "Nikdy neuložený piston vypne rejstříky, které by mohl nastavit: prázdná generální kombinace celé varhany, prázdná dílčí kombinace svůj stroj. Vypnuto: rejstříky zůstanou zapnuté."
 "Sustain pedal: controller 64 holds the notes let go" = "Pedál sustain: ovladač 64 drží noty, které jste uvolnili"
 "Learn manual buttons..." = "Učit tlačítka manuálů..."
 "Learn page +" = "Učit stranu +"

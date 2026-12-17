@@ -196,6 +196,19 @@ public:
   // The piston whose registration was recalled or captured last, which is the
   // one a console lights. 0 when the registration has since moved on.
   int litGeneral() const { return litGeneral_; }
+  // Which pistons are lit, kept while an empty piston flashes and put back
+  // after (#1692). `moves` counts the registration's moves that unlit them.
+  struct LitState {
+    int general = 0;
+    std::vector<int> divisional, level;
+    std::vector<char> scoped;
+    int lastDivisional = 0;
+    unsigned moves = 0;
+  };
+  void saveLit(LitState& to) const;
+  // Back to `from`, unless the registration moved since it was saved: then
+  // the pistons stay as that move left them.
+  void restoreLit(const LitState& from);
   int litDivisional(Id divisionId) const;
   // A hand-drawn change in one division: the general no longer describes the
   // console, and that division's divisional no longer describes the division.
@@ -386,6 +399,7 @@ private:
   int frame_ = 0;
   bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
+  unsigned litMoves_ = 0;  // the moves that unlit pistons (LitState)
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;
   void unlightDivisions(Id divisionId);
