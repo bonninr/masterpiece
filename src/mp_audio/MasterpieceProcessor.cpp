@@ -9076,7 +9076,9 @@ void MasterpieceProcessor::pressScoped(int n) {
   };
   storeTarget_ = {StoreTarget::Kind::Scoped, 0, n};
   if (scopeArmed_) {
-    scopeArmed_ = false;
+    // Set scope lets go only as Set does (#1729): kept down, it gives one
+    // scope to a series of scoped pistons, pressed one after another.
+    if (setOffAfterStore_.load(std::memory_order_relaxed)) scopeArmed_ = false;
     if (player_.setScope(n, read)) combinationsDirty_.store(true, std::memory_order_release);
     if (showScope_) shownScope_ = n;
     return;

@@ -42,12 +42,14 @@ struct ScopedShotProbe final : mp::test::Test {
     for (size_t i = 0; i < stops.size() && i < 8; ++i) proc.setStopEngaged(stops[i], true);
     proc.setScopeArmed(true);
     proc.pressScoped(1);
+    proc.setScopeArmed(false);  // Set scope stays down until let go (#1729)
     for (size_t i = 4; i < stops.size() && i < 8; ++i) proc.setStopEngaged(stops[i], false);
     proc.setCaptureMode(true);
     proc.pressScoped(1);
     proc.setCaptureMode(false);
     proc.setScopeArmed(true);
     proc.pressScoped(12);
+    proc.setScopeArmed(false);
     proc.pressScoped(1);
     mp::ui::CombinationsPanel panel(proc);
     panel.setSize(900, 600);
