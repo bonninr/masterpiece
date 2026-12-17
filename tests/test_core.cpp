@@ -21603,6 +21603,57 @@ public:
   }
 };
 static ScalaTemperamentTest g_scalaTemperament;
+
+// #1718: a temperament from a Hauptwerk temperament file, the pitch of every
+// MIDI note of an 8' stop, read back to cents from C.
+class HauptwerkTemperamentTest final : public mp::test::Test {
+public:
+  HauptwerkTemperamentTest() : Test("functional.tuning.hauptwerk", Category::Functional) {}
+  void run() override {
+    const auto* werck = mp::findTemperament("Werckmeister III");
+    MP_CHECK(werck != nullptr, "the library has Werckmeister III");
+    if (werck == nullptr) return;
+    // Written at A = 415 Hz, as a file for a Baroque pitch is.
+    const double aCents = werck->centsOffset12[9];
+    std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<Hauptwerk FileFormat=\"Temperament\" FileFormatVersion=\"2.00\">\n"
+        "<ObjectList ObjectType=\"_General\"><_General><Sys_ObjectID>1</Sys_ObjectID>"
+        "<Name>Werckmeister III (test)</Name></_General></ObjectList>\n"
+        "<ObjectList ObjectType=\"note\">\n";
+    for (int n = 0; n < 128; ++n) {
+      const double cents = 100.0 * (n - 69) + werck->centsOffset12[static_cast<size_t>(n % 12)] - aCents;
+      xml += "<note><MIDINoteNumberOnEightFootStop>" + std::to_string(n) +
+             "</MIDINoteNumberOnEightFootStop><PitchHz>" +
+             std::to_string(415.0 * std::pow(2.0, cents / 1200.0)) + "</PitchHz></note>\n";
+    }
+    xml += "</ObjectList>\n</Hauptwerk>\n";
+
+    mp::Temperament t;
+    std::string why;
+    MP_CHECK(mp::parseHauptwerkTemperament(xml, t, why), "a Hauptwerk temperament file reads: " + why);
+    MP_CHECK(t.name == "Werckmeister III (test)", "named by its _General Name");
+    MP_CHECK(t.centsOffset12.size() == 12 && t.centsOffset12[0] == 0.0, "C is the reference");
+    double worst = 0.0;
+    for (size_t i = 0; i < 12 && t.centsOffset12.size() == 12; ++i)
+      worst = std::max(worst, std::abs(t.centsOffset12[i] - werck->centsOffset12[i]));
+    MP_CHECK(worst < 0.01, "every note matches the library's Werckmeister III, worst " + std::to_string(worst) +
+                               " cents, whatever A the file was written at");
+
+    mp::Temperament bad;
+    MP_CHECK(!mp::parseHauptwerkTemperament("<Hauptwerk FileFormat=\"Organ\"/>", bad, why) &&
+                 why.find("temperament") != std::string::npos,
+             "an organ definition is refused, saying why");
+    MP_CHECK(!mp::parseHauptwerkTemperament(
+                 "<Hauptwerk FileFormat=\"Temperament\"><ObjectList ObjectType=\"note\"><note>"
+                 "<MIDINoteNumberOnEightFootStop>60</MIDINoteNumberOnEightFootStop><PitchHz>261.6</PitchHz>"
+                 "</note></ObjectList></Hauptwerk>",
+                 bad, why),
+             "and so is a file missing notes of the octave");
+    MP_CHECK(!mp::parseHauptwerkTemperament("not xml", bad, why), "and text that is not XML");
+  }
+};
+static HauptwerkTemperamentTest g_hauptwerkTemperament;
 #ifdef MP_TEST_HAS_AUDIO
 
 // #55: a battery speaker sleeps after a few seconds of silence and swallows
@@ -22064,6 +22115,31 @@ public:
     MP_CHECK(proc.temperamentChoice().empty() && proc.transpose() == 0 &&
                  std::abs(proc.masterPitchHz() - proc.nativePitchHz()) < 1e-9,
              "an organ starts on its own tuning");
+    MP_CHECK(proc.temperamentName() == "Original",
+             "a set that names no temperament shows Original, got " + proc.temperamentName());
+
+    // #1718: a Hauptwerk temperament file, chosen like a Scala one.
+    {
+      const juce::File hw = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("mp-test-equal.Temperament_Hauptwerk_xml");
+      juce::String xml("<Hauptwerk FileFormat=\"Temperament\" FileFormatVersion=\"2.00\">"
+                       "<ObjectList ObjectType=\"_General\"><_General><Name>Test equal</Name></_General></ObjectList>"
+                       "<ObjectList ObjectType=\"note\">");
+      for (int n = 0; n < 128; ++n)
+        xml << "<note><MIDINoteNumberOnEightFootStop>" << n << "</MIDINoteNumberOnEightFootStop><PitchHz>"
+            << juce::String(440.0 * std::pow(2.0, (n - 69) / 12.0), 9) << "</PitchHz></note>";
+      xml << "</ObjectList></Hauptwerk>";
+      hw.replaceWithText(xml);
+      MP_CHECK(proc.setTemperament("hauptwerk:" + hw.getFullPathName().toStdString()) &&
+                   proc.temperamentName() == "Test equal",
+               "a Hauptwerk temperament file can be chosen, got " + proc.temperamentName());
+      hw.deleteFile();
+      std::string missing;
+      MP_CHECK(!proc.setTemperament("hauptwerk:" + hw.getFullPathName().toStdString(), &missing) &&
+                   !missing.empty(),
+               "a missing one is refused, saying why");
+      proc.setTemperament("");
+    }
 
     MP_CHECK(proc.setTemperament("Werckmeister III") && proc.temperamentName() == "Werckmeister III",
              "a temperament from the library can be chosen");

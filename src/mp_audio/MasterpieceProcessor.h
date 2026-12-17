@@ -721,9 +721,15 @@ public:
   // as it would on a real organ being retuned under the player's hands.
   //
   // The temperament: empty for the organ's own, a name from
-  // temperamentLibrary(), or "scala:<path>" for a Scala file.
+  // temperamentLibrary(), "scala:<path>" for a Scala file, or
+  // "hauptwerk:<path>" for a Hauptwerk temperament file, where the path may be
+  // "<package>|<stored path>" for one inside a Hauptwerk package (#1718).
   bool setTemperament(const std::string& choice, std::string* error = nullptr,
                       bool remember = true);
+  // The Hauptwerk temperaments a package holds, as stored paths.
+  static std::vector<std::string> hauptwerkTemperamentsIn(const std::string& package, std::string& error);
+  // The text of a Hauptwerk temperament: a file, or "<package>|<stored path>".
+  static bool readHauptwerkTemperament(const std::string& where, std::string& text, std::string& error);
   const std::string& temperamentChoice() const { return temperamentChoice_; }
   // The name of the temperament that sounds, for display.
   std::string temperamentName() const;

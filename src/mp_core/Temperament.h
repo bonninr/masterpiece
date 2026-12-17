@@ -25,6 +25,13 @@ const Temperament* findTemperament(const std::string& name);
 // description line.
 bool parseScala(const std::string& text, Temperament& out, std::string& error);
 
+// A temperament from a Hauptwerk temperament file (.Temperament_Hauptwerk_xml):
+// an XML table of the pitch in Hz of every MIDI note on an 8' stop. Each
+// pitch class takes the mean of its notes in the middle of the keyboard,
+// offset from C, so the file's own A does not move the organ's pitch. The
+// name is the file's own _General Name.
+bool parseHauptwerkTemperament(const std::string& text, Temperament& out, std::string& error);
+
 // Absolute sounding frequency (Hz) for a pipe.
 // MIDI 69 @ harmonic 8, 440 Hz base, zero deviation, Equal temperament => 440.0 Hz.
 double pipeTargetHz(int midiNote, int rankBasePitch64ftHarmonicNum, double basePitchHz,
