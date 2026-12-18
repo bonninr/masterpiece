@@ -95,3 +95,34 @@ html {
   border: 0;
   border-radius: 6px;
 }
+
+/* The version tabs above each page: the released manual and the next one. */
+.mp-versions {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 1.2em;
+  border-bottom: 1px solid var(--table-border-color);
+}
+.mp-versions a {
+  padding: 6px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 6px 6px 0 0;
+  color: var(--icons);
+  text-decoration: none;
+  font-weight: 500;
+}
+.mp-versions a:hover {
+  color: var(--icons-hover);
+}
+.mp-versions a.mp-current {
+  color: var(--links);
+  border-color: var(--table-border-color);
+  background: var(--sidebar-bg);
+  margin-bottom: -1px;
+}
+@media print {
+  .mp-versions {
+    display: none;
+  }
+}

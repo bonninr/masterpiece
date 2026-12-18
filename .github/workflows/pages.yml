@@ -120,8 +120,21 @@ jobs:
           v=$(tr -d '[:space:]' < site/version.txt)
           sed -i "s/^title = .*/title = \"Masterpiece $v manual\"/" manual/book.toml
           grep '^title' manual/book.toml
+          # The next version's manual from dev, beside the released one, with
+          # the same look and a tab for each (theme/masterpiece.js).
+          git fetch --depth 1 origin dev
+          next=$(git show FETCH_HEAD:CMakeLists.txt | sed -n 's/^project(Masterpiece VERSION \([0-9.]*\).*/\1/p')
+          rm -rf "$RUNNER_TEMP/next" && mkdir -p "$RUNNER_TEMP/next"
+          git archive FETCH_HEAD manual | tar -x -C "$RUNNER_TEMP/next"
+          cp manual/theme/* "$RUNNER_TEMP/next/manual/theme/"
+          sed -i "s/^title = .*/title = \"Masterpiece $next dev manual\"/; s#^site-url = .*#site-url = \"/docs/0.12/\"#; s#/edit/main/#/edit/dev/#" "$RUNNER_TEMP/next/manual/book.toml"
+          for js in manual/theme/masterpiece.js "$RUNNER_TEMP/next/manual/theme/masterpiece.js"; do
+            sed -i "s/@MP_STABLE@/$v/; s/@MP_NEXT@/$next dev/" "$js"
+          done
           "$RUNNER_TEMP/mdbook" build manual --dest-dir site/docs
           test -f site/docs/index.html
+          "$RUNNER_TEMP/mdbook" build "$RUNNER_TEMP/next/manual" --dest-dir "$PWD/site/docs/0.12"
+          test -f site/docs/0.12/index.html
 
       # The whole manual as one PDF, printed from mdBook's print page by a
       # headless browser: a browser's own Save as PDF of that page left some
