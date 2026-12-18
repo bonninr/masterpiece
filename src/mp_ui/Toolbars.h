@@ -161,7 +161,6 @@ private:
   std::vector<Item> items_;
   bool configured_ = false;
   bool dragging_ = false;
-  std::unique_ptr<juce::LookAndFeel> look_;
 };
 
 // A floating toolbar's own small window, on top of the others. It reports

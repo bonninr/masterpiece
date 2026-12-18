@@ -342,42 +342,6 @@ public:
   std::vector<std::pair<std::unique_ptr<juce::Component>, int>> parts_;
 };
 
-// The toolbars' look: the band's buttons, and the generals as round
-// pistons, as on a console.
-class ToolbarLook final : public juce::LookAndFeel_V4 {
-public:
-  void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over,
-                            bool down) override {
-    const auto r = b.getLocalBounds().toFloat().reduced(1.5f);
-    if (!static_cast<bool>(b.getProperties()["piston"])) {
-      // Lit from above: lighter at the top, a fine highlight under the rim.
-      auto base = bg.interpolatedWith(juce::Colour(0xff3a3f48), 0.5f);
-      if (over) base = base.brighter(0.15f);
-      if (down) base = base.darker(0.3f);
-      g.setGradientFill(juce::ColourGradient(base.brighter(0.2f), 0.0f, r.getY(), base.darker(0.25f), 0.0f,
-                                             r.getBottom(), false));
-      g.fillRoundedRectangle(r, 4.0f);
-      g.setColour(juce::Colour(0xff0a0b0d));
-      g.drawRoundedRectangle(r, 4.0f, 1.0f);
-      g.setColour(juce::Colours::white.withAlpha(down ? 0.04f : 0.10f));
-      g.drawLine(r.getX() + 4.0f, r.getY() + 1.5f, r.getRight() - 4.0f, r.getY() + 1.5f, 1.0f);
-      return;
-    }
-    const float d = juce::jmin(r.getWidth(), r.getHeight());
-    const auto c = r.withSizeKeepingCentre(d, d);
-    auto base = juce::Colour(0xff3a3f48);
-    if (over) base = base.brighter(0.2f);
-    if (down) base = base.darker(0.3f);
-    g.setGradientFill(juce::ColourGradient(base.brighter(0.25f), c.getCentreX(), c.getY(), base.darker(0.35f),
-                                           c.getCentreX(), c.getBottom(), false));
-    g.fillEllipse(c);
-    g.setColour(juce::Colour(0xff0a0b0d));
-    g.drawEllipse(c, 1.0f);
-    g.setColour(juce::Colours::white.withAlpha(0.12f));
-    g.drawEllipse(c.reduced(1.5f), 1.0f);
-  }
-};
-
 std::unique_ptr<juce::TextButton> button(const juce::String& text, const juce::String& tip,
                                          std::function<void()> click) {
   auto b = std::make_unique<juce::TextButton>(text);
@@ -440,14 +404,12 @@ bool makeReleaseTail(P& proc, Toolbar::Item& item) {
 }  // namespace
 
 Toolbar::Toolbar(MasterpieceProcessor& p, ToolbarActions& actions)
-    : proc_(p), actions_(actions), look_(std::make_unique<ToolbarLook>()) {
-  setLookAndFeel(look_.get());
+    : proc_(p), actions_(actions) {
   startTimerHz(4);
 }
 
 Toolbar::~Toolbar() {
   stopTimer();
-  setLookAndFeel(nullptr);
 }
 
 void Toolbar::configure(const ToolbarConfig& config) {
@@ -685,7 +647,6 @@ Toolbar::Item Toolbar::makeItem(const std::string& key) {
     for (int n = 1; n <= count; ++n)
       auto b = button(juce::String(n), TRANS("General %1").replace("%1", juce::String(n)),
                       [&proc, n] { proc.pressGeneral(n); });
-      b->getProperties().set("piston", true);
       row->add(std::move(b), 28);
     if (count == 0) return item;
     item.width = row->width();
