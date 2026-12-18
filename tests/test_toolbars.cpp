@@ -44,7 +44,7 @@ public:
     const auto odd = mp::ui::readToolbarSetup("perf:1:left:voices,bogus,voices,load;nosuch:1:top:x;midi:1:top");
     const auto* p = odd.find("perf");
     MP_CHECK(p != nullptr && p->shown && p->edge == ToolbarEdge::Left, "perf shown at the left");
-    MP_CHECK(p != nullptr && p->items == std::vector<std::string>{"voices", "load"},
+    MP_CHECK(p != nullptr && p->items == (std::vector<std::string>{"voices", "load"}),
              "unknown and repeated items dropped, the order kept");
     MP_CHECK(odd.bars.size() == defaults.bars.size(), "an unknown toolbar adds nothing");
     const auto* m = odd.find("midi");
