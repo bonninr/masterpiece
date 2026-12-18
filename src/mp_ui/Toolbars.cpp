@@ -496,10 +496,12 @@ Toolbar::Item Toolbar::makeItem(const std::string& key) {
     row->add(std::move(l), 64);
     row->add(button("+", TRANS("Transpose a semitone up"), [&proc] { proc.setTranspose(proc.transpose() + 1); }),
              26);
+    raw->setTooltip(TRANS("Transpose"));
     item.refresh = [raw, &proc] {
       const int t = proc.transpose();
-      raw->setText(TRANS("Transpose %1").replace("%1", (t > 0 ? "+" : "") + juce::String(t)),
-                   juce::dontSendNotification);
+      const auto n = (t > 0 ? "+" : "") + juce::String(t);
+      // Beside the console, in a column, the number alone fits.
+      raw->setText(raw->getWidth() < 90 ? n : TRANS("Transpose %1").replace("%1", n), juce::dontSendNotification);
     };
     item.width = row->width();
     item.component = std::move(row);
