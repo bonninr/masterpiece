@@ -80,6 +80,10 @@ struct ToolbarActions {
 
 // One toolbar on screen: its items in a row, or in a column at the left or
 // right edge.
+// The widths of a row's items: each its share of `room` by the width it
+// asks for, `gap` between them, the last one ending at the row's end.
+std::vector<int> stretchToolbarItems(const std::vector<int>& wanted, int room, int gap);
+
 class Toolbar final : public juce::Component, private juce::Timer {
 public:
   Toolbar(MasterpieceProcessor& p, ToolbarActions& actions);

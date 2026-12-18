@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "Toolbars.h"
 
+#include "../mp_audio/SystemMemory.h"
+
 #include <algorithm>
 #include <set>
 
@@ -10,7 +12,7 @@ namespace mp::ui {
 
 const std::vector<ToolbarInfo>& toolbarCatalog() {
   static const std::vector<ToolbarInfo> catalog{
-      {"perf", "Performance", {"load", "voices", "late", "releasetail"}},
+      {"perf", "Performance", {"load", "voices", "late", "memory", "releasetail"}},
       {"midi", "MIDI", {"lights", "notesoff", "midisettings"}},
       {"comb", "Combinations", {"levels", "generals", "set", "cancel", "prevnext", "crescendo"}},
       {"tuning", "Tuning", {"transpose", "temperament"}},
@@ -30,6 +32,7 @@ juce::String toolbarItemName(const std::string& item) {
   static const std::vector<std::pair<std::string, const char*>> names{
       {"load", "Processor load"},   {"voices", "Voices"},
       {"late", "Late blocks"},      {"releasetail", "Release tail"},
+      {"memory", "Free memory"},
       {"lights", "MIDI lights"},    {"notesoff", "All notes off"},
       {"midisettings", "MIDI settings"},
       {"levels", "Memory level"},   {"generals", "General pistons"},
@@ -141,6 +144,23 @@ std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, con
     if (edges[i] == ToolbarEdge::Left) out[i] = area.removeFromLeft(w);
     else if (edges[i] == ToolbarEdge::Right) out[i] = area.removeFromRight(w);
   }
+  return out;
+}
+
+std::vector<int> stretchToolbarItems(const std::vector<int>& wanted, int room, int gap) {
+  std::vector<int> out(wanted.size(), 0);
+  if (wanted.empty()) return out;
+  int total = 0;
+  for (const int w : wanted) total += juce::jmax(0, w);
+  const int free = juce::jmax(0, room - gap * static_cast<int>(wanted.size() - 1));
+  if (total <= 0) return out;
+  // Each takes its share, the last what is left, so the row ends at its edge.
+  int used = 0;
+  for (size_t i = 0; i + 1 < wanted.size(); ++i) {
+    out[i] = static_cast<int>(static_cast<int64_t>(juce::jmax(0, wanted[i])) * free / total);
+    used += out[i];
+  }
+  out.back() = free - used;
   return out;
 }
 
@@ -322,14 +342,21 @@ void Toolbar::paint(juce::Graphics& g) {
 
 void Toolbar::resized() {
   auto r = getLocalBounds().reduced(3, 2);
-  for (auto& i : items_) {
-    if (vertical()) {
+  if (vertical()) {
+    for (auto& i : items_) {
       i.component->setBounds(r.removeFromTop(kToolbarRowHeight - 4));
       r.removeFromTop(2);
-    } else {
-      i.component->setBounds(r.removeFromLeft(i.width));
-      r.removeFromLeft(6);
     }
+    return;
+  }
+  // The items share the row's whole width, each by its own width: they
+  // stretch on a wide window and shrink on a narrow one.
+  std::vector<int> wanted;
+  for (const auto& i : items_) wanted.push_back(i.width);
+  const auto widths = stretchToolbarItems(wanted, r.getWidth(), 6);
+  for (size_t n = 0; n < items_.size(); ++n) {
+    items_[n].component->setBounds(r.removeFromLeft(widths[n]));
+    r.removeFromLeft(6);
   }
 }
 
@@ -381,6 +408,19 @@ Toolbar::Item Toolbar::makeItem(const std::string& key) {
     };
     item.component = std::move(l);
     item.width = 72;
+  } else if (key == "memory") {
+    auto l = readout();
+    l->setTooltip(TRANS("Memory the system has free for more samples"));
+    auto* raw = l.get();
+    item.refresh = [raw] {
+      const auto bytes = availableMemoryBytes();
+      raw->setText(bytes < 0 ? juce::String()
+                             : TRANS("Free %1 GB").replace("%1", juce::String(static_cast<double>(bytes) / (1 << 30), 1)),
+                   juce::dontSendNotification);
+      raw->setColour(juce::Label::textColourId, bytes >= 0 && bytes < (int64_t{1} << 30) ? kAlarm : kText);
+    };
+    item.component = std::move(l);
+    item.width = 92;
   } else if (key == "releasetail") {
     if (!makeReleaseTail(proc, item)) return item;  // not in this build
   } else if (key == "lights") {

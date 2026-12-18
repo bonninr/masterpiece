@@ -81,6 +81,16 @@ public:
       for (size_t j = i + 1; j < r.size(); ++j)
         MP_CHECK(!r[i].intersects(r[j]), "toolbars " + std::to_string(i) + " and " + std::to_string(j) + " apart");
 
+    // The items fill the row: they stretch on a wide one and shrink on a
+    // narrow one, in proportion, and the last ends at the row's end.
+    const auto wide = mp::ui::stretchToolbarItems({100, 50, 50}, 412, 6);
+    MP_CHECK(wide == std::vector<int>({200, 100, 100}), "items stretch by their widths");
+    const auto narrow = mp::ui::stretchToolbarItems({100, 50, 50}, 112, 6);
+    MP_CHECK(narrow == std::vector<int>({50, 25, 25}), "items shrink by their widths");
+    const auto odd = mp::ui::stretchToolbarItems({10, 10, 10}, 112, 6);
+    MP_CHECK(odd[0] + odd[1] + odd[2] + 12 == 112, "the row ends at its end");
+    MP_CHECK(mp::ui::stretchToolbarItems({}, 300, 6).empty(), "an empty row");
+
     // A window too small gives what it has and never a negative size.
     auto tiny = juce::Rectangle<int>(0, 0, 50, 40);
     const auto t = mp::ui::layoutToolbars(tiny, edges);
