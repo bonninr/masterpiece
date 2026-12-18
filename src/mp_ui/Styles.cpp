@@ -17,7 +17,6 @@ enum class Fill { Standard, Flat, Outline, Lit, Bevel, Glossy, Inset, Relief, Ba
 
 struct ButtonSpec {
   const char* key;
-  const char* name;
   Fill fill;
   float radius;      // corners; below zero, a pill
   bool roundPistons; // generals and divisionals as round pistons
@@ -25,23 +24,23 @@ struct ButtonSpec {
 };
 
 const ButtonSpec kButtons[] = {
-    {"standard", "Standard", Fill::Standard, 4.0f, false, 0, 0},
-    {"flat", "Flat", Fill::Flat, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
-    {"outline", "Outline", Fill::Outline, 4.0f, false, 0xff5a616d, 0xffd6dae2},
-    {"lit", "Lit", Fill::Lit, 4.0f, false, 0xff3a3f48, 0xffe6e9ef},
-    {"bevel", "Bevel", Fill::Bevel, 3.0f, false, 0xff474c56, 0xffeef0f4},
-    {"glossy", "Glossy", Fill::Glossy, 5.0f, false, 0xff34506e, 0xfff2f5fa},
-    {"pill", "Pill", Fill::Lit, -1.0f, false, 0xff3a3f48, 0xffe6e9ef},
-    {"inset", "Inset", Fill::Inset, 4.0f, false, 0xff22252b, 0xffc9ced8},
-    {"relief", "Relief", Fill::Relief, 8.0f, false, 0xff1d2026, 0xffc9ced8},
-    {"bar", "Lit bar", Fill::Bar, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
-    {"round", "Round pistons", Fill::Lit, 4.0f, true, 0xff3a3f48, 0xffe6e9ef},
-    {"ivory", "Ivory", Fill::Ivory, 4.0f, true, 0xffe9e2cf, 0xff1b1b1b},
-    {"ebony", "Ebony", Fill::Ebony, 4.0f, true, 0xff141414, 0xffe8e0c8},
-    {"brass", "Brass", Fill::Brass, 4.0f, true, 0xff2b2b2b, 0xfff0e2b6},
-    {"amber", "Amber", Fill::Amber, 2.0f, false, 0xff0b0c0e, 0xffffb347},
-    {"square", "Square", Fill::Flat, 0.0f, false, 0xff4a505b, 0xfff4f6f9},
-    {"contrast", "High contrast", Fill::Contrast, 3.0f, false, 0xff000000, 0xffffffff},
+    {"standard", Fill::Standard, 4.0f, false, 0, 0},
+    {"flat", Fill::Flat, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
+    {"outline", Fill::Outline, 4.0f, false, 0xff5a616d, 0xffd6dae2},
+    {"lit", Fill::Lit, 4.0f, false, 0xff3a3f48, 0xffe6e9ef},
+    {"bevel", Fill::Bevel, 3.0f, false, 0xff474c56, 0xffeef0f4},
+    {"glossy", Fill::Glossy, 5.0f, false, 0xff34506e, 0xfff2f5fa},
+    {"pill", Fill::Lit, -1.0f, false, 0xff3a3f48, 0xffe6e9ef},
+    {"inset", Fill::Inset, 4.0f, false, 0xff22252b, 0xffc9ced8},
+    {"relief", Fill::Relief, 8.0f, false, 0xff1d2026, 0xffc9ced8},
+    {"bar", Fill::Bar, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
+    {"round", Fill::Lit, 4.0f, true, 0xff3a3f48, 0xffe6e9ef},
+    {"ivory", Fill::Ivory, 4.0f, true, 0xffe9e2cf, 0xff1b1b1b},
+    {"ebony", Fill::Ebony, 4.0f, true, 0xff141414, 0xffe8e0c8},
+    {"brass", Fill::Brass, 4.0f, true, 0xff2b2b2b, 0xfff0e2b6},
+    {"amber", Fill::Amber, 2.0f, false, 0xff0b0c0e, 0xffffb347},
+    {"square", Fill::Flat, 0.0f, false, 0xff4a505b, 0xfff4f6f9},
+    {"contrast", Fill::Contrast, 3.0f, false, 0xff000000, 0xffffffff},
 };
 
 const ButtonSpec* buttonSpec = &kButtons[0];
@@ -144,8 +143,16 @@ std::vector<StyleName> windowStyles() {
 }
 
 std::vector<StyleName> buttonStyles() {
+  // Each name written out, so the language files can list it; in kButtons'
+  // order.
+  const juce::String names[] = {TRANS("Standard"), TRANS("Flat"),    TRANS("Outline"),       TRANS("Lit"),
+                                TRANS("Bevel"),    TRANS("Glossy"),  TRANS("Pill"),          TRANS("Inset"),
+                                TRANS("Relief"),   TRANS("Lit bar"), TRANS("Round pistons"), TRANS("Ivory"),
+                                TRANS("Ebony"),    TRANS("Brass"),   TRANS("Amber"),         TRANS("Square"),
+                                TRANS("High contrast")};
+  static_assert(std::size(names) == std::size(kButtons), "a name for every button style");
   std::vector<StyleName> out;
-  for (const auto& b : kButtons) out.push_back({b.key, TRANS(b.name)});
+  for (size_t i = 0; i < std::size(kButtons); ++i) out.push_back({kButtons[i].key, names[i]});
   return out;
 }
 
