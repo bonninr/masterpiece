@@ -257,7 +257,7 @@ bool StopTypes::known(const std::string& type) const {
 }
 
 bool StopTypes::pipe(const std::string& type, double feet, int key, ms::PipeParams& out, float& levelDb,
-                     const std::string& style) const {
+                     const std::string& style, const Voicing* own) const {
   Voicing v;
   if (const auto t = types_.find(type); t != types_.end()) v = t->second;
   else {
@@ -279,6 +279,16 @@ bool StopTypes::pipe(const std::string& type, double feet, int key, ms::PipePara
         v.ovDb += d.ovDb;
         v.celesteCents += d.celesteCents;
       }
+  // The rank's own settings, last.
+  if (own != nullptr) {
+    v.tiltDb += own->tiltDb;
+    v.evenDb += own->evenDb;
+    v.chiffDb += own->chiffDb;
+    v.windDb += own->windDb;
+    v.release *= own->release;
+    v.celesteCents += own->celesteCents;
+    if (own->harmonics > 0) v.harmonics = v.harmonics > 0 ? std::min(v.harmonics, own->harmonics) : own->harmonics;
+  }
   const auto f = families_.find(v.family);
   if (f == families_.end() || !(feet > 0.0)) return false;
   const Family& fam = f->second;
@@ -304,6 +314,12 @@ bool StopTypes::pipe(const std::string& type, double feet, int key, ms::PipePara
   out.windDb += v.windDb;
   out.releaseSeconds *= v.release;
   applySpeech(speechFor(v, type, feet), out);
+  // The rank's own speech time, last: the speech rules cap a slower rise.
+  if (own != nullptr) {
+    out.tau1 *= own->attack;
+    out.ovDecay *= own->attack;
+    out.glideTau *= own->attack;
+  }
   levelDb = fam.gainDb + v.levelDb;
   return true;
 }

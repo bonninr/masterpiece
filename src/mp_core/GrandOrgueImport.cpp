@@ -324,7 +324,15 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   {
     auto g = out.row("_General");
     Emitter::set(g, "Identification_Name", church);
-    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(rawText));
+    // An organ whose definition is edited in place (a synthetic one) names
+    // its own ID, so its saved settings survive every edit.
+    long long id = idFromBytes(rawText);
+    try {
+      const auto own = ini.str("Organ", "UniqueOrganID");
+      if (!own.empty() && std::stoll(own) > 0) id = std::stoll(own);
+    } catch (...) {
+    }
+    Emitter::set(g, "Identification_UniqueOrganID", id);
     Emitter::set(g, "OrganInfo_Location", ini.str("Organ", "ChurchAddress"));
     Emitter::set(g, "OrganInfo_Builder", ini.str("Organ", "OrganBuilder"));
     Emitter::set(g, "OrganInfo_BuildDate", ini.str("Organ", "OrganBuildDate"));

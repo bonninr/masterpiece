@@ -7,6 +7,11 @@
 //   Breaks=<key:feet>,  where a mixture or a repeating rank changes pitch,
 //                       e.g. Breaks=49:2-2/3,61:4 (MIDI key from which on)
 //   LevelDb=<dB>        added to the rank's Gain
+//   TiltDb, EvenDb, Harmonics, Attack, ChiffDb, WindDb, CelesteCents, Release
+//                       the rank's own voicing, as the web editor writes it:
+//                       dB/octave, dB on even harmonics, a harmonic limit,
+//                       speech and release time factors, dB on chiff and
+//                       wind, céleste detune in cents
 // Every other line passes through to Masterpiece's own GrandOrgue loader.
 // Each pipe of a live rank names one short silent file, the rank's own: the
 // definition loads like any organ, and the file tells which rank a loaded

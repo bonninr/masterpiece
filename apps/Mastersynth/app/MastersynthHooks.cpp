@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "LiveVoices.h"
+#include "OrganEditor.h"
 #include "StopTypes.h"
 #include "SynthOrgan.h"
 #include "mp_audio/DataFolder.h"
@@ -167,11 +168,23 @@ private:
   }
   mp::MasterpieceProcessor& proc_;
   juce::String stamp_;
+
+public:
+  // The editor wrote and revoiced already: no second revoicing.
+  void resync() { stamp_ = dataStamp(); }
 };
 
 std::unique_ptr<DataWatch> watch;
 
 }  // namespace
+
+namespace detail {
+juce::File sourcesDir() { return dataDir(); }
+void revoice(mp::MasterpieceProcessor& proc) {
+  voice(proc);
+  if (watch) watch->resync();
+}
+}  // namespace detail
 
 void attachSynth(mp::MasterpieceProcessor& proc) {
   applyRoom(proc, false);
@@ -250,6 +263,10 @@ public:
 class ReverbSlider final : public juce::Component, private juce::ComponentListener, private juce::Timer {
 public:
   ReverbSlider(juce::Component& editor, mp::MasterpieceProcessor& p) : editor_(editor), proc_(p) {
+    edit_.setButtonText(TRANS("Edit organ"));
+    edit_.setTooltip(TRANS("Voice this organ's stops: every change is saved to its file and heard at once"));
+    edit_.onClick = [this] { openOrganEditor(editor_, proc_); };
+    addAndMakeVisible(edit_);
     label_.setText("Reverb", juce::dontSendNotification);
     label_.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(label_);
@@ -280,6 +297,7 @@ public:
   }
   void resized() override {
     auto r = getLocalBounds().reduced(0, 6);
+    edit_.setBounds(r.removeFromLeft(96).reduced(2, 0));
     label_.setBounds(r.removeFromLeft(54));
     slider_.setBounds(r);
   }
@@ -334,12 +352,14 @@ private:
   juce::Rectangle<int> split_;
   bool placing_ = false;
   juce::Label label_;
+  juce::TextButton edit_;
   juce::Slider slider_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 };
 
 std::unique_ptr<ReverbSlider> reverbSlider;
 
 void releaseUi() {
+  closeOrganEditor();
   reverbSlider.reset();
   watch.reset();
 }

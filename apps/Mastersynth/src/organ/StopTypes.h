@@ -90,9 +90,23 @@ public:
   // The pipe of `type` that sounds at `feet` on MIDI `key`: its parameters,
   // f0 set, and the level to add to the rank's (dB).
   // `style` names an entry of data/styles.json; empty or unknown voices plainly.
+  // `own`: the rank's own voicing from the organ file (TiltDb, EvenDb,
+  // Harmonics, Attack, ChiffDb, WindDb, CelesteCents, Release), on top of
+  // the style's; its levelDb is left to the caller.
   bool pipe(const std::string& type, double feet, int key, ms::PipeParams& out, float& levelDb,
-            const std::string& style = {}) const;
+            const std::string& style = {}, const Voicing* own = nullptr) const;
   bool knownStyle(const std::string& style) const { return styles_.count(style) != 0; }
+  // For the organ editor's menus: every type, every fitted family, every style.
+  std::vector<std::string> typeNames() const {
+    std::vector<std::string> out;
+    for (const auto& [n, v] : types_) out.push_back(n);
+    return out;
+  }
+  std::vector<std::string> styleNames() const {
+    std::vector<std::string> out;
+    for (const auto& [n, v] : styles_) out.push_back(n);
+    return out;
+  }
   // The speech a type's pipes get: speech.json's layers and the type's own.
   Speech speechFor(const Voicing& v, const std::string& type, double feet = 8.0) const;
   // Every file the types come from, for noticing a change.
