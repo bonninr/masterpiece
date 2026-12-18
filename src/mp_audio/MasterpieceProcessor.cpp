@@ -7023,12 +7023,15 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
 
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
-  if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly) {
-    bakeShelves_.clear();
-    samples_.setBakeShelves({});
+  bakeShelves_.clear();
+  if (graph_.engineSwitch.simpleWavOnly) {
+    samples_.setBakeShelves({}, {});
     samples_.setBake(0.0, {}, {});
     return;
   }
+  // Retuning at load is the player's choice; the pipes' shelves go into the
+  // samples either way (#1749).
+  const bool retune = tuneAtLoad_.load();
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
   samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
@@ -7045,7 +7048,6 @@ void MasterpieceProcessor::armBake() {
   // shelf and its harmonic level, as the voices would run them (armShelf).
   // None for a layer whose harmonics a knob moves: the voices follow it. A
   // sample two layers share with different shelves keeps them in the voices.
-  bakeShelves_.clear();
   std::unordered_set<Id> shelfClash;
   const bool shelvesOn = featureOn("bake-shelves", true) && sampleRate_ > 0.0;
   const auto shelvesOf = [&](const PipeLayer& layer, double pipeHz) {
@@ -7100,26 +7102,40 @@ void MasterpieceProcessor::armBake() {
   // the sample as recorded for all.
   for (Id id : asRecorded) bakeOwners_.erase(id);
   for (Id id : shelfClash) bakeShelves_.erase(id);
+  for (auto it = bakeShelves_.begin(); it != bakeShelves_.end();)
+    it = bakeOwners_.count(it->first) == 0 ? bakeShelves_.erase(it) : std::next(it);
   // Filtered samples are filtered for their shelves and the device's rate:
-  // the stamp names them, so an organ with none keeps the stamp it had.
-  if (!bakeShelves_.empty()) {
+  // the stamp names them. Nothing to filter turns it off, and an organ with
+  // none keeps the cache it had.
+  if (bakeShelves_.empty()) {
+    samples_.setBakeShelves({}, {});
+  } else {
     std::vector<Id> ids;
-    for (const auto& [id, sh] : bakeShelves_)
-      if (bakeOwners_.count(id) != 0) ids.push_back(id);
+    for (const auto& [id, sh] : bakeShelves_) ids.push_back(id);
     std::sort(ids.begin(), ids.end());
-    mix(-1.0);
-    mix(sampleRate_);
+    uint64_t sh = 1469598103934665603ull;
+    const auto put = [&sh](double v) {
+      uint64_t bits = 0;
+      std::memcpy(&bits, &v, sizeof(bits));
+      sh = (sh ^ bits) * 1099511628211ull;
+    };
+    put(sampleRate_);
     for (Id id : ids) {
-      mix(static_cast<double>(id));
+      put(static_cast<double>(id));
       for (const auto& one : bakeShelves_.at(id))
-        for (double v : one) mix(v);
+        for (double v : one) put(v);
     }
+    samples_.setBakeShelves(
+        [this](Id id) {
+          const auto it = bakeShelves_.find(id);
+          return it == bakeShelves_.end() ? std::vector<std::array<double, 3>>{} : it->second;
+        },
+        juce::String::toHexString(static_cast<juce::int64>(sh)).toStdString());
   }
-  samples_.setBakeShelves([this](Id id) {
-    const auto it = bakeShelves_.find(id);
-    return it == bakeShelves_.end() || bakeOwners_.count(id) == 0 ? std::vector<std::array<double, 3>>{}
-                                                                     : it->second;
-  });
+  if (!retune) {
+    samples_.setBake(0.0, {}, {});
+    return;
+  }
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
   // struck, which plays through its file's loop.
   samples_.setBakeLoopFade([this](Id id) {

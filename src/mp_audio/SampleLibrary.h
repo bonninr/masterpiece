@@ -234,8 +234,12 @@ public:
   // The shelves each retuned sample's pipe layer runs, from its id, to filter
   // into its frames at load (SampleBuffer::shelfBaked). None keeps the frames
   // unfiltered and leaves the shelves to the voices.
-  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id)> shelves) {
+  // Applied with the retuning or without it, at the rate the frames have.
+  // `stamp` names every sample's shelves, for the sample cache; an empty
+  // function turns it off.
+  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id)> shelves, std::string stamp) {
     bakeShelves_ = std::move(shelves);
+    shelfStamp_ = bakeShelves_ ? std::move(stamp) : std::string();
   }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // A file recorded at half the device's rate keeps that rate when it is
@@ -674,14 +678,16 @@ private:
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
   std::function<std::vector<std::array<double, 3>>(Id)> bakeShelves_;
+  std::string shelfStamp_;
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
-    if (!bakeRatio_) return nullptr;
-    one.rate = bakeRate_;
+    if (!bakeRatio_ && !bakeShelves_) return nullptr;
+    one.rate = bakeRatio_ ? bakeRate_ : 0.0;
     one.keepHalfRate = bakeHalfRate_;
-    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+    one.loopFadeMs = bakeRatio_ && bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
     one.shelves = bakeShelves_ ? bakeShelves_(id) : std::vector<std::array<double, 3>>{};
-    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    one.ratio = nullptr;
+    if (bakeRatio_) one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
     return &one;
   }
   std::string bakeStamp_;

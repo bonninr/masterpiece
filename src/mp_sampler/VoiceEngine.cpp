@@ -226,6 +226,7 @@ inline float rawAny(const SampleBuffer& buf, int64_t frame, int channel) {
 
 void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
                           int maxBlockFrames) {
+  fusedShelves_ = featureOn("fused-shelves", true);
   stopWorkers(); // pool sizes depend on everything below
   isa_ = simdWanted_ ? simd::detect() : simd::Isa::None;
   simdFrames_.store(0, std::memory_order_relaxed);
@@ -2080,6 +2081,61 @@ void VoiceEngine::renderVoiceNow(Voice& v, size_t index, float* const* out, int 
         }
         v.windTiltLp[c] = std::fabs(lp) < 1.0e-20f ? 0.0f : lp;
       }
+    // Every section, both channels, in one pass over the frames (#1749): the
+    // two channels' filters are independent chains the processor runs side
+    // by side, and the plane is read once. The same arithmetic in the same
+    // order per channel as the pass per section below, so the same sound.
+    if (fusedShelves_ && sections > 0 && !meter && channels <= 2) {
+      float z[2][kShelfSections][2];
+      for (int c = 0; c < channels; ++c)
+        for (int s = 0; s < sections; ++s) {
+          z[c][s][0] = state[c * kShelfStates + s * 2];
+          z[c][s][1] = state[c * kShelfStates + s * 2 + 1];
+        }
+      const ShelfSection* q = f.section;
+      if (channels == 2) {
+        const float* xl = planes[0];
+        const float* xr = planes[1];
+        float* yl = out[0] + done;
+        float* yr = out[1] + done;
+        for (int i = 0; i < n; ++i) {
+          float l = xl[i], r = xr[i];
+          for (int s = 0; s < sections; ++s) {
+            const float ol = q[s].b0 * l + z[0][s][0];
+            const float orr = q[s].b0 * r + z[1][s][0];
+            z[0][s][0] = q[s].b1 * l - q[s].a1 * ol + z[0][s][1];
+            z[1][s][0] = q[s].b1 * r - q[s].a1 * orr + z[1][s][1];
+            z[0][s][1] = q[s].b2 * l - q[s].a2 * ol;
+            z[1][s][1] = q[s].b2 * r - q[s].a2 * orr;
+            l = ol;
+            r = orr;
+          }
+          yl[i] += l;
+          yr[i] += r;
+        }
+      } else {
+        const float* x = planes[0];
+        float* y = out[0] + done;
+        for (int i = 0; i < n; ++i) {
+          float m = x[i];
+          for (int s = 0; s < sections; ++s) {
+            const float o = q[s].b0 * m + z[0][s][0];
+            z[0][s][0] = q[s].b1 * m - q[s].a1 * o + z[0][s][1];
+            z[0][s][1] = q[s].b2 * m - q[s].a2 * o;
+            m = o;
+          }
+          y[i] += m;
+        }
+      }
+      for (int c = 0; c < channels; ++c)
+        for (int s = 0; s < sections; ++s)
+          for (int k = 0; k < 2; ++k) {
+            const float v = z[c][s][k];
+            state[c * kShelfStates + s * 2 + k] = std::fabs(v) < 1.0e-20f ? 0.0f : v;
+          }
+      done += n;
+      continue;
+    }
     for (int c = 0; c < channels; ++c) {
       // Every section but the last filters the plane in place; the last adds
       // to the output. Metered, the last one stays in place too, and the

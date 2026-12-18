@@ -1206,6 +1206,9 @@ public:
   // - a release after a staccato note faded to silence, the room not yet full.
   void setReleaseAlignTable(bool on) { alignTable_.store(on, std::memory_order_release); }
   void setReleaseShortNoteGain(bool on) { shortNoteGain_.store(on, std::memory_order_release); }
+  // The shelves' pass (#1749): one over the frames for both channels, or one
+  // per section and channel. Set after prepare, for a test to compare them.
+  void setFusedShelves(bool on) { fusedShelves_ = on; }
   void setReleaseStaccatoFade(bool on) { staccatoFade_.store(on, std::memory_order_release); }
   // Each release fades out over this many milliseconds from its note-off,
   // read at every note-off so a change sounds on the next release (#1747).
@@ -1708,6 +1711,9 @@ private:
     int count = 0;
   };
   std::vector<ShelfFigures> shelfFigures_;
+  // The shelves in one pass over the frames, both channels together (#1749);
+  // MP_FEAT_FUSED_SHELVES=0 runs a pass per section and channel, to compare.
+  bool fusedShelves_ = true;
   std::vector<float> shelfState_;  // voices x numChannels_ x kShelfStates
   std::vector<std::unique_ptr<std::vector<float>>> shelfScratch_;
   void makeShelfScratch(size_t threads);
