@@ -146,6 +146,16 @@ public:
       p.saveSettingsIfDirty();
       MP_CHECK(organ.file.loadFileAsString().contains("voicingadj a rank 202 -2.000"),
                "a voicing change is saved on the next flush: " + organ.file.loadFileAsString().toStdString());
+      // Rank routing too, with no button pressed (#1756).
+      const int bus = p.mixer().buses.back().id.value;
+      p.setRankRoutes({{201, mp::BusId{bus}}});
+      p.saveSettingsIfDirty();
+      const auto route = "route 201 bus " + juce::String(bus);
+      MP_CHECK(organ.file.loadFileAsString().contains(route),
+               "a rank's route is saved on the next flush: " + organ.file.loadFileAsString().toStdString());
+      p.followDefault({201});
+      p.saveSettingsIfDirty();
+      MP_CHECK(!organ.file.loadFileAsString().contains(route), "and its return to the default");
       p.releaseResources();
     }
     root.deleteRecursively();
