@@ -23,11 +23,13 @@ public:
     proc.setShowExpressionPedals(true);
     {
       mp::MasterpieceProcessor again;
+      again.loadGlobalDefaults();
       MP_CHECK(again.showExpressionPedals(), "the strip is shown again at the next start");
     }
     proc.setShowExpressionPedals(false);
     {
       mp::MasterpieceProcessor again;
+      again.loadGlobalDefaults();
       MP_CHECK(!again.showExpressionPedals(), "and stays hidden once hidden");
     }
 
