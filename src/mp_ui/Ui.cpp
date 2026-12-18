@@ -2543,6 +2543,7 @@ void MasterpieceEditor::applyToolbars(const ToolbarSetup& setup, bool relayout) 
     }
   }
   if (relayout) proc_.setToolbarSetup(writeToolbarSetup(toolbarSetup_));
+  toolbarSeen_ = proc_.toolbarSetup();
   if (relayout) resized();
 }
 
@@ -2564,6 +2565,7 @@ void MasterpieceEditor::saveToolbarsSoon() {
     if (safe == nullptr) return;
     safe->toolbarSaveDue_ = false;
     safe->proc_.setToolbarSetup(writeToolbarSetup(safe->toolbarSetup_));
+    safe->toolbarSeen_ = safe->proc_.toolbarSetup();
   });
 }
 
@@ -4258,6 +4260,9 @@ void MasterpieceEditor::changeListenerCallback(juce::ChangeBroadcaster* src) {
 void MasterpieceEditor::timerCallback() {
   // The model is the loader's until the load ends: nothing reads it here.
   if (loading_) return;
+  // The toolbars as the settings hold them: read after this window was made
+  // at a start, or put back from a settings backup.
+  if (proc_.toolbarSetup() != toolbarSeen_) applyToolbars(readToolbarSetup(proc_.toolbarSetup()), true);
   // The console's display, set up on the Display tab: only lines whose text
   // changed go out, so a steady display costs nothing.
   proc_.pumpLcdPanels();
