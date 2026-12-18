@@ -346,9 +346,11 @@ private:
   // Some compositors (labwc, the Raspberry Pi OS desktop) minimise a window
   // without moving or resizing it, so JUCE never calls
   // minimisationStateChanged. While the window is open this looks at its
-  // state four times a second instead.
+  // state four times a second instead. A minimised window stays open and
+  // takes no input on the area it left (#1639); restored, it takes it again.
   struct MinimiseWatch : juce::Timer {
     CombinationsWindow* window = nullptr;
+    bool away = false;  // minimised, and its input given up
     void timerCallback() override;
   } minimiseWatch_;
  #endif
