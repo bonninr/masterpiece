@@ -886,6 +886,15 @@ fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.12.0-dev
       when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'}) +
       (build ? ' · build ' + build : '');
     el.hidden = false;
+    // Each build's files carry its commit (#1728): point every link at the
+    // file of this build with the same ending.
+    const base = 'https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-';
+    document.querySelectorAll('a[href^="' + base + '"]').forEach(a => {
+      const end = a.getAttribute('href').slice(base.length);
+      const hit = (rel.assets || []).find(x =>
+        x.name.replace(/^(masterpiece-0\.12\.0-dev-)[0-9a-f]{7}-/, '$1') === 'masterpiece-0.12.0-dev-' + end);
+      if (hit) a.href = hit.browser_download_url;
+    });
   })
   .catch(() => {});
 </script>
