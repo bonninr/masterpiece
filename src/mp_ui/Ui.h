@@ -621,6 +621,8 @@ private:
   // as the setup says.
   ToolbarActions toolbarActions_;
   ToolbarSetup toolbarSetup_;
+  // The settings' text the toolbars last showed or saved.
+  std::string toolbarSeen_;
   std::vector<std::unique_ptr<Toolbar>> toolbars_;
   std::unique_ptr<juce::DocumentWindow> toolbarWindow_;
   // Shows the toolbars as `setup` says and keeps it; `relayout` false while

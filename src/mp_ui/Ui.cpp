@@ -2497,6 +2497,7 @@ void MasterpieceEditor::applyToolbars(const ToolbarSetup& setup, bool relayout) 
   toolbarSetup_ = setup;
   // Read at the start, it is already kept.
   if (relayout) proc_.setToolbarSetup(writeToolbarSetup(setup));
+  toolbarSeen_ = proc_.toolbarSetup();
   const auto& catalog = toolbarCatalog();
   for (size_t i = toolbars_.size(); i < catalog.size(); ++i) {
     toolbars_.push_back(std::make_unique<Toolbar>(proc_, toolbarActions_));
@@ -4149,6 +4150,9 @@ void MasterpieceEditor::changeListenerCallback(juce::ChangeBroadcaster* src) {
 void MasterpieceEditor::timerCallback() {
   // The model is the loader's until the load ends: nothing reads it here.
   if (loading_) return;
+  // The toolbars as the settings hold them: read after this window was made
+  // at a start, or put back from a settings backup.
+  if (proc_.toolbarSetup() != toolbarSeen_) applyToolbars(readToolbarSetup(proc_.toolbarSetup()), true);
   // The console's display, set up on the Display tab: only lines whose text
   // changed go out, so a steady display costs nothing.
   proc_.pumpLcdPanels();
