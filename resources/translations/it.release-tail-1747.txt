@@ -1,0 +1,3 @@
+"Release tail" = "Coda di rilascio"
+"Max" = "Max"
+"Max: every release plays to its end." = "Max: ogni rilascio suona fino alla fine."

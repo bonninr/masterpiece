@@ -1,0 +1,3 @@
+"Release tail" = "Queue de relâchement"
+"Max" = "Max"
+"Max: every release plays to its end." = "Max : chaque relâchement sonne jusqu'au bout."

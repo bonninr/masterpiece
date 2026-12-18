@@ -1,0 +1,3 @@
+"Release tail" = "Doznívání"
+"Max" = "Max"
+"Max: every release plays to its end." = "Max: každé doznění zazní celé."

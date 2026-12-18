@@ -1,0 +1,3 @@
+"Release tail" = "Cola de liberación"
+"Max" = "Máx."
+"Max: every release plays to its end." = "Máx.: cada liberación suena hasta el final."

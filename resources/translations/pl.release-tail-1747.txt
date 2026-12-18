@@ -1,0 +1,3 @@
+"Release tail" = "Wybrzmiewanie"
+"Max" = "Maks."
+"Max: every release plays to its end." = "Maks.: każde wybrzmienie gra do końca."

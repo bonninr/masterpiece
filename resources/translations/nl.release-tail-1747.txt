@@ -1,0 +1,3 @@
+"Release tail" = "Naklank"
+"Max" = "Max"
+"Max: every release plays to its end." = "Max: elke naklank klinkt tot het einde."
