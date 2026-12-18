@@ -619,6 +619,8 @@ private:
   // head has been converted to another rate the tail is measured in the same
   // frames the voice engine asks for. srcRate/dstRate tell it how to get back
   // to the file.
+  // The shelves a streamed head was filtered with, for its tail (#1749).
+  void tailShelves(SampleBuffer& out, const std::vector<std::array<double, 3>>& shelves) const;
   void attachTail(SampleBuffer& out, const std::string& path,
                   int64_t totalFrames, double srcRate, double dstRate) const;
   // Sustain loop from the WAV 'smpl' chunk, applied to what is resident.

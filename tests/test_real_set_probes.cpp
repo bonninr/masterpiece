@@ -212,6 +212,7 @@ public:
     pre.reset();
     r.proc.setExcludedRanks(excluded);
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    if (std::getenv("MP_POLY_STREAM") != nullptr) r.proc.setStreamReleases(true);
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
