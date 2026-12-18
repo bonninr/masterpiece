@@ -1618,6 +1618,10 @@ void CombinationsWindow::refreshToggles() {
 void CombinationsWindow::place(juce::Rectangle<int> besideThis, bool openFirstTime) {
   const auto& saved = proc_.combinationsWindowPlace();
   placing_ = true;
+ #if JUCE_LINUX
+  // Placed anew while minimised: the watch parks it again from here.
+  minimiseWatch_.away = false;
+ #endif
   if (saved.w > 0) {
     juce::Rectangle<int> r(saved.x, saved.y, saved.w, saved.h);
     // Only where a display still is: a window restored onto a monitor that
