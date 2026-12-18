@@ -2461,6 +2461,14 @@ public:
   }
   // The sequencer's frame shown as its number alone, in large bright figures
   // (fabiomancini67, #1271).
+  // The expression pedals beside the stops, shown from the View menu; kept
+  // for the next start and every organ.
+  bool showExpressionPedals() const { return showExpressionPedals_; }
+  void setShowExpressionPedals(bool on) {
+    if (showExpressionPedals_ == on) return;
+    showExpressionPedals_ = on;
+    writeGlobalFile();
+  }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3950,6 +3958,7 @@ private:
   bool levelsFromZero_ = false;
   int stopListSize_ = 0;
   int pistonSize_ = 0;
+  bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and

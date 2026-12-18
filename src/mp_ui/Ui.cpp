@@ -1429,6 +1429,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       expression_(p),
       keyboard_(p.keyboardState(),
                 juce::MidiKeyboardComponent::horizontalKeyboard) {
+  showingSwell_ = p.showExpressionPedals();
   // A slider's value is drawn in its track colour, which JUCE's dark scheme
   // makes a near-black that vanishes into the track (#486). The thumb's blue,
   // dimmed, shows how far each slider is set. On the default look, so every
@@ -3601,6 +3602,7 @@ void MasterpieceEditor::toggleBassCouplers() {
 
 void MasterpieceEditor::toggleSwell() {
   showingSwell_ = !showingSwell_;
+  proc_.setShowExpressionPedals(showingSwell_);
   resized();
 }
 
