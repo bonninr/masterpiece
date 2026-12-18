@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "CalloutGrip.h"
 #include "../mp_audio/DataFolder.h"
@@ -7991,6 +7992,24 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   for (int i = 0; i < fonts.size(); ++i) font_.addItem(fonts[i], i + 2);
   font_.setSelectedId(fonts.indexOf(proc_.textFontSetting()) + 2, juce::dontSendNotification);
   font_.onChange = [this] { proc_.setTextFontSetting(font_.getSelectedId() == 1 ? juce::String() : font_.getText()); };
+  addAndMakeVisible(windowStyleLabel_);
+  styleLabel(windowStyleLabel_, TRANS("Style"));
+  addAndMakeVisible(windowStyle_);
+  addAndMakeVisible(buttonStyleLabel_);
+  styleLabel(buttonStyleLabel_, TRANS("Buttons"));
+  addAndMakeVisible(buttonStyle_);
+  const auto fill = [](juce::ComboBox& box, const std::vector<StyleName>& names, const juce::String& chosen) {
+    for (size_t i = 0; i < names.size(); ++i) box.addItem(names[i].name, static_cast<int>(i) + 1);
+    box.setSelectedId(1, juce::dontSendNotification);
+    for (size_t i = 0; i < names.size(); ++i)
+      if (chosen == names[i].key) box.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
+  };
+  fill(windowStyle_, windowStyles(), proc_.windowStyleSetting());
+  fill(buttonStyle_, buttonStyles(), proc_.buttonStyleSetting());
+  windowStyle_.setTooltip(TRANS("The look of every window. High contrast suits low vision"));
+  buttonStyle_.setTooltip(TRANS("The look of the buttons and pistons"));
+  windowStyle_.onChange = [this] { applyStyles(); };
+  buttonStyle_.onChange = [this] { applyStyles(); };
   language_.addItem(TRANS("System default"), 1);
   language_.addItem("English", 2);
   // Each language is named in itself, so a player who cannot read the current
@@ -8012,6 +8031,15 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   };
 }
 
+void LanguagePanel::applyStyles() {
+  const auto windows = windowStyles();
+  const auto buttons = buttonStyles();
+  const int w = juce::jlimit(0, static_cast<int>(windows.size()) - 1, windowStyle_.getSelectedId() - 1);
+  const int b = juce::jlimit(0, static_cast<int>(buttons.size()) - 1, buttonStyle_.getSelectedId() - 1);
+  proc_.setStyleSettings(windows[static_cast<size_t>(w)].key, buttons[static_cast<size_t>(b)].key);
+  applyStyle(proc_.windowStyleSetting(), proc_.buttonStyleSetting(), proc_.textFontSetting());
+}
+
 void LanguagePanel::resized() {
   auto r = getLocalBounds().reduced(16);
   heading_.setBounds(r.removeFromTop(kRow));
@@ -8024,6 +8052,14 @@ void LanguagePanel::resized() {
   row = r.removeFromTop(kRow);
   fontLabel_.setBounds(row.removeFromLeft(100));
   font_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  windowStyleLabel_.setBounds(row.removeFromLeft(100));
+  windowStyle_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  buttonStyleLabel_.setBounds(row.removeFromLeft(100));
+  buttonStyle_.setBounds(row.removeFromLeft(260).reduced(0, 1));
   r.removeFromTop(kGap);
   note_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
@@ -8031,8 +8067,8 @@ void LanguagePanel::resized() {
 
 int LanguagePanel::contentHeight() {
   // As resized() lays the rows out: the margin, the heading, the list, text
-  // size and font, the note, and the margin again.
-  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + kGap + kRow + kGap + 16;
+  // size, font, window and button styles, the note, and the margin again.
+  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + 4 + kRow + 4 + kRow + kGap + kRow + kGap + 16;
 }
 
 // --------------------------------------------------------------- general

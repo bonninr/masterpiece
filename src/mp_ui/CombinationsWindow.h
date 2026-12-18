@@ -8,6 +8,7 @@
 // this needs to be on screen at all.
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+#include "Styles.h"
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "Mobile.h"
 
@@ -53,6 +54,14 @@ public:
   juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override {
     const float most = 16.0f * static_cast<float>(percent) / 100.0f;
     return juce::Font(juce::FontOptions(juce::jmin(most, static_cast<float>(buttonHeight) * 0.6f)));
+  }
+  // In the chosen button style, round in the round ones (#1751).
+  void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over,
+                            bool down) override {
+    if (!drawStyledButton(g, b, bg, over, down, true)) juce::LookAndFeel_V4::drawButtonBackground(g, b, bg, over, down);
+  }
+  void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool over, bool down) override {
+    if (!drawStyledButtonText(g, b, true)) juce::LookAndFeel_V4::drawButtonText(g, b, over, down);
   }
 };
 

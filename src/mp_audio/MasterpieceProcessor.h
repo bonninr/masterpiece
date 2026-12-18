@@ -1993,6 +1993,11 @@ public:
   int textSizeSetting() const { return textSize_; }
   void setTextSizeSetting(int percent);
   juce::String textFontSetting() const { return textFont_; }
+  // The window and button styles (#1751), by their keys in mp::ui::windowStyles()
+  // and buttonStyles(); empty for the standard ones.
+  juce::String windowStyleSetting() const { return windowStyle_; }
+  juce::String buttonStyleSetting() const { return buttonStyle_; }
+  void setStyleSettings(const juce::String& window, const juce::String& buttons);
   void setTextFontSetting(const juce::String& name);
   // Session-only form of the above: flips the switch without writing the
   // global file. Headless tools use this so a measurement render never
@@ -4283,6 +4288,7 @@ private:
   juce::String language_;  // empty: the system's
   int textSize_ = 100;
   juce::String textFont_;
+  juce::String windowStyle_, buttonStyle_;
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
   mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)

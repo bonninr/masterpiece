@@ -83,7 +83,7 @@ struct ManualShotsProbe final : mp::test::Test {
         panel.setSize(571, 580);
         save(panel, "wizard-step-1.png");
         if (auto* next = button(panel, TRANS("Next")))
-          for (int i = 2; i <= 5 && next->isVisible() && next->isEnabled(); ++i) {
+          for (int i = 2; i <= 6 && next->isVisible() && next->isEnabled(); ++i) {
             next->onClick();
             save(panel, "wizard-step-" + juce::String(i) + ".png");
           }

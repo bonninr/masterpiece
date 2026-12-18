@@ -31,53 +31,6 @@ juce::Component::SafePointer<juce::Component>& hostPointer() {
   return host;
 }
 
-// JUCE's default look, kept, with what a finger needs instead of a mouse on
-// a phone or a tablet, and on every system a list that a click outside
-// closes without doing anything else (#1247).
-class TouchLook : public juce::LookAndFeel_V4 {
-public:
-  // Every scroll bar as wide as the Outputs lists' ones, easy to grab and drag
-  // (#1521); wider still where the system draws them wider.
-  int getDefaultScrollbarWidth() override {
-    return juce::jmax(CalloutGrip::kScrollBar, juce::LookAndFeel_V4::getDefaultScrollbarWidth());
-  }
-  juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
-    return closingClickStays(juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label));
-  }
-  void getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator,
-                                 int standardMenuItemHeight, int& idealWidth,
-                                 int& idealHeight) override {
-    juce::LookAndFeel_V4::getIdealPopupMenuItemSize(text, isSeparator, standardMenuItemHeight,
-                                                    idealWidth, idealHeight);
-    if (kMobile && !isSeparator) {
-      idealHeight = juce::jmax(idealHeight, kTouchTitleBar);
-      idealWidth += 32;
-    }
-  }
-  juce::Font getPopupMenuFont() override {
-    return kMobile ? juce::LookAndFeel_V4::getPopupMenuFont().withHeight(20.0f)
-                   : juce::LookAndFeel_V4::getPopupMenuFont();
-  }
-  // A toggle in a radio group (one choice of several, as the display mode)
-  // draws a round mark with a dot; a plain toggle keeps the square tick box.
-  void drawTickBox(juce::Graphics& g, juce::Component& component, float x, float y, float w, float h,
-                   bool ticked, bool isEnabled, bool highlighted, bool down) override {
-    auto* toggle = dynamic_cast<juce::Button*>(&component);
-    if (toggle == nullptr || toggle->getRadioGroupId() == 0) {
-      juce::LookAndFeel_V4::drawTickBox(g, component, x, y, w, h, ticked, isEnabled, highlighted, down);
-      return;
-    }
-    const juce::Rectangle<float> ring(x, y, w, h);
-    g.setColour(component.findColour(juce::ToggleButton::tickDisabledColourId));
-    g.drawEllipse(ring.reduced(0.5f), 1.0f);
-    if (ticked) {
-      g.setColour(component.findColour(juce::ToggleButton::tickColourId));
-      g.fillEllipse(ring.reduced(w * 0.28f));
-    }
-  }
-};
-
-std::unique_ptr<TouchLook> touchLook;
 }  // namespace
 
 juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o) {
@@ -93,20 +46,6 @@ juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o) {
 
 void showMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& o, std::function<void(int)> done) {
   menu.showMenuAsync(closingClickStays(o), std::move(done));
-}
-
-void installTouchLook() {
-  // On every system: the lists' click outside (#1247); the finger's sizes
-  // only on phones and tablets.
-  if (touchLook != nullptr) return;
-  touchLook = std::make_unique<TouchLook>();
-  juce::LookAndFeel::setDefaultLookAndFeel(touchLook.get());
-}
-
-void removeTouchLook() {
-  if (touchLook == nullptr) return;
-  juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
-  touchLook.reset();
 }
 
 bool isMobilePackage(const juce::String& fileName) {

@@ -969,6 +969,10 @@ private:
   juce::Label note_;
   juce::Label sizeLabel_, fontLabel_;
   juce::ComboBox size_, font_;
+  // The window and button styles (#1751), applied at once.
+  juce::Label windowStyleLabel_, buttonStyleLabel_;
+  juce::ComboBox windowStyle_, buttonStyle_;
+  void applyStyles();
   // The codes behind the list, by item id minus 3. Ids 1 and 2 are the system
   // default and English.
   std::vector<juce::String> codes_;
