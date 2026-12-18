@@ -34,6 +34,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <array>
 #include <vector>
 
 namespace mp {
@@ -230,6 +231,12 @@ public:
   // milliseconds, from its id: what its pipe's layer asks of a voice, so the
   // voice has none to render. 0 keeps the loop as recorded.
   void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  // The shelves each retuned sample's pipe layer runs, from its id, to filter
+  // into its frames at load (SampleBuffer::shelfBaked). None keeps the frames
+  // unfiltered and leaves the shelves to the voices.
+  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id)> shelves) {
+    bakeShelves_ = std::move(shelves);
+  }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // A file recorded at half the device's rate keeps that rate when it is
   // retuned at load, so the voices can render at the samples' rate and the
@@ -246,6 +253,9 @@ public:
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
     bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
+    // The pipe's own shelves to filter into the frames: transition kHz,
+    // width in percent of it, and dB, each a high shelf (layerShelfFigures).
+    std::vector<std::array<double, 3>> shelves;
   };
   double loadSampleRate() const { return loadRate_; }
 
@@ -663,12 +673,14 @@ private:
   bool bakeHalfRate_ = false;
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
+  std::function<std::vector<std::array<double, 3>>(Id)> bakeShelves_;
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
     if (!bakeRatio_) return nullptr;
     one.rate = bakeRate_;
     one.keepHalfRate = bakeHalfRate_;
     one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+    one.shelves = bakeShelves_ ? bakeShelves_(id) : std::vector<std::array<double, 3>>{};
     one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
     return &one;
   }

@@ -32,8 +32,22 @@ mp::SampleBuffer tone(double hz) {
 
 // One voice of the tone through a layer with the given shelf, rendered in
 // blocks of `block` frames.
-std::vector<float> play(double hz, double kHz, double widthPct, double db, int block) {
-  const mp::SampleBuffer buf = tone(hz);
+std::vector<float> play(double hz, double kHz, double widthPct, double db, int block, bool baked = false) {
+  mp::SampleBuffer buf = tone(hz);
+  // Filtered at load (#1749), as SampleLibrary does for a retuned sample.
+  if (baked) {
+    float q[5];
+    mp::layerShelfFigures(kRate, kHz, widthPct, db, q);
+    float z1 = 0.0f, z2 = 0.0f;
+    for (float& x : buf.frames) {
+      const float in = x;
+      const float o = q[0] * in + z1;
+      z1 = q[1] * in - q[3] * o + z2;
+      z2 = q[2] * in - q[4] * o;
+      x = o;
+    }
+    buf.shelfBaked = true;
+  }
   mp::Pipe pipe;
   pipe.pipeId = 100;
   pipe.midiNote = 60;
@@ -148,6 +162,17 @@ public:
       worst = std::max({worst, std::fabs(a256[i] - a100[i]), std::fabs(a256[i] - a1000[i])});
     MP_CHECK(!a256.empty() && worst < 1.0e-5f,
              "blocks of 100, 256 and 1000 frames give the same sound: " + std::to_string(worst));
+
+    // Filtered into the frames at load, the voice runs no shelf of its own
+    // and sounds the same: no shelf twice, none lost (#1749).
+    const std::vector<float> live = play(3000.0, 2.0, 100.0, 4.0, 256);
+    const std::vector<float> baked = play(3000.0, 2.0, 100.0, 4.0, 256, true);
+    float apart = 0.0f;
+    for (size_t i = 0; i < live.size() && i < baked.size(); ++i) apart = std::max(apart, std::fabs(live[i] - baked[i]));
+    MP_CHECK(!baked.empty() && baked.size() == live.size() && apart < 1.0e-5f,
+             "a sample filtered at load sounds as the voice's own shelf: " + std::to_string(apart));
+    const double bakedHigh = rmsDb(play(8000.0, 2.0, 100.0, 6.0, 256, true)) - rmsDb(play(8000.0, 2.0, 100.0, 0.0, 256));
+    MP_CHECK(bakedHigh > 5.5 && bakedHigh < 6.1, "filtered at load, the boost once: " + fmt(bakedHigh) + " dB");
   }
 };
 static VoicingShelfTest g_voicingShelf;

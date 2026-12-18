@@ -7024,6 +7024,8 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
   if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly) {
+    bakeShelves_.clear();
+    samples_.setBakeShelves({});
     samples_.setBake(0.0, {}, {});
     return;
   }
@@ -7039,6 +7041,22 @@ void MasterpieceProcessor::armBake() {
   const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
   uint64_t hash = 1469598103934665603ull;
   std::unordered_set<Id> asRecorded;
+  // The pipe's own shelves to filter into its samples (#1749): its voicing
+  // shelf and its harmonic level, as the voices would run them (armShelf).
+  // None for a layer whose harmonics a knob moves: the voices follow it. A
+  // sample two layers share with different shelves keeps them in the voices.
+  bakeShelves_.clear();
+  std::unordered_set<Id> shelfClash;
+  const bool shelvesOn = featureOn("bake-shelves", true) && sampleRate_ > 0.0;
+  const auto shelvesOf = [&](const PipeLayer& layer, double pipeHz) {
+    std::vector<std::array<double, 3>> sh;
+    if (!shelvesOn || layer.harmonicControlId != 0) return sh;
+    if (layer.voicingShelfDb != 0.0)
+      sh.push_back({layer.voicingShelfKHz, layer.voicingShelfWidthPct, layer.voicingShelfDb});
+    if (std::fabs(layer.harmonicLevelDb) > 1.0e-3 && pipeHz > 0.0 && 3.0 * pipeHz < 0.45 * sampleRate_)
+      sh.push_back({pipeHz * std::sqrt(6.0) / 1000.0, 100.0, layer.harmonicLevelDb});
+    return sh;
+  };
   const auto mix = [&hash](double v) {
     uint64_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -7062,10 +7080,16 @@ void MasterpieceProcessor::armBake() {
             asRecorded.insert(ref.sampleId);
             return;
           }
+          auto sh = shelvesOf(layer, pipeHz);
           if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
             mix(static_cast<double>(ref.sampleId));
             mix(target);
             mix(layer.percussive ? 0.0 : layer.loopCrossfadeMs);
+            if (!sh.empty()) bakeShelves_.emplace(ref.sampleId, std::move(sh));
+          } else {
+            const auto it = bakeShelves_.find(ref.sampleId);
+            const bool same = it == bakeShelves_.end() ? sh.empty() : it->second == sh;
+            if (!same) shelfClash.insert(ref.sampleId);
           }
         };
         for (const auto& a : layer.attacks) own(a.sample);
@@ -7075,6 +7099,27 @@ void MasterpieceProcessor::armBake() {
   // Whichever pipe came first: one layer counting the file's frames keeps
   // the sample as recorded for all.
   for (Id id : asRecorded) bakeOwners_.erase(id);
+  for (Id id : shelfClash) bakeShelves_.erase(id);
+  // Filtered samples are filtered for their shelves and the device's rate:
+  // the stamp names them, so an organ with none keeps the stamp it had.
+  if (!bakeShelves_.empty()) {
+    std::vector<Id> ids;
+    for (const auto& [id, sh] : bakeShelves_)
+      if (bakeOwners_.count(id) != 0) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    mix(-1.0);
+    mix(sampleRate_);
+    for (Id id : ids) {
+      mix(static_cast<double>(id));
+      for (const auto& one : bakeShelves_.at(id))
+        for (double v : one) mix(v);
+    }
+  }
+  samples_.setBakeShelves([this](Id id) {
+    const auto it = bakeShelves_.find(id);
+    return it == bakeShelves_.end() || bakeOwners_.count(id) == 0 ? std::vector<std::array<double, 3>>{}
+                                                                     : it->second;
+  });
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
   // struck, which plays through its file's loop.
   samples_.setBakeLoopFade([this](Id id) {

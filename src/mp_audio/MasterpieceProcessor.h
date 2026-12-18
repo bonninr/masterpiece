@@ -4514,6 +4514,8 @@ private:
     double pipeHz = 0.0;
   };
   std::unordered_map<Id, BakeOwner> bakeOwners_;
+  // The shelves filtered into each retuned sample at load (#1749).
+  std::unordered_map<Id, std::vector<std::array<double, 3>>> bakeShelves_;
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
   void armBake();
