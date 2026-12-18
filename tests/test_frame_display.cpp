@@ -75,7 +75,7 @@ public:
     proc.stepperGoto(12);
     for (int i = 0; i < 4; ++i) block();
     const int step = proc.levelStep();
-    const std::string level = "L" + std::to_string(11 / step + 1), general = "G" + std::to_string(11 % step + 1);
+    const std::string level = "Level " + std::to_string(11 / step + 1), general = "General " + std::to_string(11 % step + 1);
     MP_CHECK(shows(level + std::string(16 - level.size(), ' ') + general),
              "the level on the first line, the general on the second: " +
                  (texts.empty() ? std::string("nothing") : texts.back()));

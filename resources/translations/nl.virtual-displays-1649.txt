@@ -1,0 +1,7 @@
+"Virtual displays" = "Virtuele displays"
+"Add panel" = "Paneel toevoegen"
+"Each panel shows the LCD message for its display number." = "Elk paneel toont het LCD-bericht voor zijn displaynummer."
+"Display number" = "Displaynummer"
+"Remove this panel" = "Dit paneel verwijderen"
+"Display" = "Display"
+"No message yet" = "Nog geen bericht"

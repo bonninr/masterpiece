@@ -4,7 +4,7 @@ name: flatpak dev
 # container and takes 75 to 95 minutes, longer than the rest of a dev build,
 # and it is a convenience package for Linux: the dev release (dev-latest.yml)
 # publishes without waiting for it. When this build is done, its bundle joins
-# the prerelease 0.11.0-dev under the same name as before, and the release
+# the prerelease 0.12.0-dev under the same name as before, and the release
 # notes say which build it is.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-25.08
       options: --privileged
     env:
-      TAG: 0.11.0-dev
+      TAG: 0.12.0-dev
     steps:
       - uses: actions/checkout@v4
 
@@ -56,9 +56,13 @@ jobs:
             export PATH=/tmp/gh_2.63.2_linux_amd64/bin:$PATH
           }
           short=${GITHUB_SHA:0:7}
-          name="masterpiece-$TAG-linux-x86_64.flatpak"
+          name="masterpiece-$TAG-$short-linux-x86_64.flatpak"
           cp masterpiece-linux-x86_64.flatpak "$name"
           gh release upload "$TAG" "$name" --clobber
+          # The Flatpak of an earlier build goes, so one is offered (#1728).
+          for a in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+            case "$a" in *.flatpak) [ "$a" = "$name" ] || gh release delete-asset "$TAG" "$a" -y ;; esac
+          done
           # One line in the notes, replaced at each build.
           notes=$(gh release view "$TAG" --json body --jq .body | grep -v '^Flatpak: ')
           printf '%s\n\nFlatpak: build %s, %s UTC.\n' "$notes" "$short" "$(date -u +'%Y-%m-%d %H:%M')" > notes.md

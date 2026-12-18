@@ -2,6 +2,8 @@
 
 This page covers connecting a keyboard, a pedalboard or a full console to Masterpiece: which MIDI inputs are open, which MIDI channel plays which manual, the window that sets the range, transposition and velocity of one manual, MIDI learn for stops, couplers, pistons and swell shoes, learning a whole console in one pass, console profiles, bringing an organ's settings over from GrandOrgue, what Masterpiece sends back to a console (lamps, motorised faders, key echo, text displays), and where the mapping is stored. Playing a whole organ from one keyboard is covered on [Split keyboard](split-keyboard.md).
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/DJ7WWqzj_gE?rel=0" title="Tutorial 5: MIDI consoles" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 ## How a message reaches the organ
 
 Every MIDI input that Masterpiece opens delivers its messages tagged with the input's name. A mapping can match a message on four things: the input (**Any device** or one named device), the channel (any, or 1 to 16), the message type and its number.
@@ -216,10 +218,20 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | Item | What it does |
 |---|---|
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
-| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Light lamp**. |
-| **Learn one message as** | **Toggle**, **While held**, **Draw only**, **Cancel only** (see [What a stop does with each message](#what-a-stop-does-with-each-message)). |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
+
+### One message for several controls
+
+A console button can work controls of different kinds at once, such as a stop and a transposer button, or a piston and the stepper. When a learn takes a message that already works a control of another kind, a box asks **Learn \<object\>**: it lists the controls the message works now and offers three answers.
+
+| Answer | What it does |
+|---|---|
+| **Keep both** | The message works the controls it worked before and the new one. One press works all of them. |
+| **Move here** | Only the new control answers the message; the others no longer do. |
+| **Cancel** | Nothing changes. |
+
+The MIDI window asks the same when a row takes such a message. A message works up to eight controls of other kinds beside its first one. Clearing the first control leaves the others on the message. A message kept for several controls is saved with the option `also` in the mapping file; a file without it keeps the old behaviour, where the last control learned takes the message.
 
 Right-click a swell shoe, wheel or slider to see **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. The two position items set the ends of the pedal's travel from the pedal's last position, so move the pedal to the position first. A box reading **Move the pedal first** appears when Masterpiece has no position yet or both ends would be equal.
 
@@ -292,7 +304,7 @@ The profiles are files in the `consoles` folder of the data folder, one per prof
 
 The press threshold is the middle of the binding's value window (above 63 for the default window of 0 to 127). A console that sends 64 for a press registers. Each distinct system exclusive message is one button; a console that sends its pistons this way maps each piston by learning it.
 
-**Controller, one value** lets one controller work many objects, a value each: a console that sends controller 20 with a value per tab, or a notation or sequencer program that sends a value per combination. It is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons. **Controller, one bit** is for a console that reports a group of tabs as one value, bit 0 for the first tab.
+**Controller, one value** lets one controller work many objects, a value each: a console that sends controller 20 with a value per tab, or a notation or sequencer program that sends a value per combination. It is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons. Divisionals of several divisions learned on one controller and one value press together, as one console button for the same piston on each manual; a new value for one of them leaves the others on theirs. **Controller, one bit** is for a console that reports a group of tabs as one value, bit 0 for the first tab.
 
 One message can work several objects of the same kind:
 
@@ -304,7 +316,7 @@ Learning a message that an object of another kind uses moves it to the new objec
 
 ### What a stop does with each message
 
-The MIDI window's **What it does** and the right-click **Learn one message as** use the same words.
+The MIDI window's **What it does** sets the behaviour of each event.
 
 | Label | What happens |
 |---|---|
@@ -314,9 +326,9 @@ The MIDI window's **What it does** and the right-click **Learn one message as** 
 | **Draw only** | The press draws the switch; the release is ignored. |
 | **Cancel only** | The press cancels the switch; the release is ignored. |
 
-A rocker tab, or a console with separate draw and cancel buttons per stop, is two rows: one **Draw only** and one **Cancel only**. **Learn on and off (two messages)...** fills both at once. Learning **Draw only** leaves an existing **Cancel only** alone, and the reverse, so both can be taught in turn. Any other learn replaces what the object had. The mapping lines at the top of the right-click menu end in the same word: `Note 36 ch 1  (toggle)`, `CC 20  (while held)`.
+A rocker tab, or a console with separate draw and cancel buttons per stop, is two events: one **Draw only** and one **Cancel only**. **Learn on and off** in the MIDI window fills both at once. Learning **Draw only** leaves an existing **Cancel only** alone, and the reverse, so both can be taught in turn. Any other learn replaces what the object had. The mapping lines at the top of the right-click menu end in the same word: `Note 36 ch 1  (toggle)`, `CC 20  (while held)`.
 
-A new row in the MIDI window starts as **Toggle** for a latching switch and **While held** for a momentary one. Pistons and program buttons other than switches start as **Fires when pressed**. Learning is saved within a moment of the message arriving.
+A new event in the MIDI window starts as **Toggle** for a latching switch and **While held** for a momentary one. Pistons and program buttons other than switches start as **Fires when pressed**. Learning is saved within a moment of the message arriving.
 
 ### Shoes, wheels and sliders
 
@@ -336,13 +348,13 @@ A console's shoe seldom sends the whole 0 to 127, so set the two ends to the val
 
 ### Receive tab
 
-One row per message that operates the object. **New event** adds a row and starts listening at once. A row whose message is not set yet is skipped.
+The tab shows one event at a time as a full form, one field to a line. **Event** chooses the event: `Event 1: Note C4 (60) ch 3`, `Event 2: ...`, each named by its message. **New event** adds one and starts listening at once; **Delete** removes the event shown. **Learn on and off** (stops and switches) takes a tab's two messages and adds an event for each. **Push button** is for a momentary button or a lit tab that springs back: press it and let it go, and each later press switches the stop. An event whose message is not set yet is skipped.
 
 ![The Receive tab of a stop](../images/midi-receive.png)
 
 ![The Receive tab of a swell shoe](../images/midi-receive-shoe.png)
 
-| Column | What it does | Default | Options |
+| Field | What it does | Default | Options |
 |---|---|---|---|
 | **Device** | The input the message must come from. | **Any console** | **Any console** and every input known to the mapping |
 | **Channel** | The channel of the message. | **Any** | **Any**, 1 to 16 |
@@ -350,12 +362,11 @@ One row per message that operates the object. **New event** adds a row and start
 | **Number** | The note (shown as a name with its number), controller number (0 to 127), program number (1 to 128, or a program and bank typed as `21 bank 1024`, the bank from 0 to 16383) or parameter number. A program box whose text names no program keeps the previous program and is outlined in red. For **System exclusive** it shows **Learned message**, which only **Listen** can set. For a shoe with **Note** it offers **Any note**, which takes the velocity of every note on the channel, and with **Program change** a **Range of programs**. | | |
 | **On at**, **Off at** | **Controller, one value**: the value your console sends for on, and for off. | | 0 to 127 |
 | **What it does** | The behaviour (see the table above). For a stop, coupler, tremulant or switch: **Toggle**, **On/Off toggle**, **While held**, **Draw only**, **Cancel only**. For the program's pistons and cancels: **Fires when pressed**. For the setter: **Fires when pressed** and **Toggle**. | Follows the switch, see above | |
-| **Debounce ms** | A press within this time of the last one this row took is contact chatter, and is dropped. A release is never dropped. | 0 (off) | |
+| **Debounce ms** | A press within this time of the last one this event took is contact chatter, and is dropped. A release is never dropped. | 0 (off) | |
 | **Closed at**, **Open at**, **Invert** | Shoes only; see above. These replace **What it does**. | | |
-| **Listen** | Takes the next press from a console and fills the row with it. The button reads **Listening...** until a message arrives; press it again to cancel. The press is taken, not acted on, and its release is swallowed. | | |
-| **X** | Removes the row. | | |
+| **Listen** | Beside **Event**. Takes the next press from a console and fills the event with it. The button reads **Listening...** until a message arrives; press it again to cancel. The press is taken, not acted on, and its release is swallowed. | | |
 
-Add a row for every message that operates the object. A message that another stop, coupler or shoe already uses works both; one used by an object of another kind moves here, and the row says **Moved here from \<object\>, which no longer answers it.**
+Add an event for every message that operates the object. A message that another stop, coupler or shoe already uses works both; one used by an object of another kind asks first (see [One message for several controls](#one-message-for-several-controls)); with **Move here** the tab says **Moved here from \<object\>, which no longer answers it.**
 
 ### Send tab
 
@@ -365,7 +376,7 @@ The messages Masterpiece sends to the MIDI outputs when the object changes, one 
 
 The tab is there for every object with a state a console can show: stops, couplers, tremulants, shoes, the player's generals and divisionals, **Set**, **Pedal with** *manual* and the recorder's buttons. For a stop, coupler or piston, the message goes out whenever the object comes on or goes off, however it moved: the console, a piston, the crescendo, a click or the control API. For a lamp in a drawstop or an LED by a piston. A general or divisional is on while it is the piston last pressed. For a shoe, the message goes out whenever the shoe moves. When the list changes, and each time an organ has loaded, Masterpiece sends the present state of every lamp, so the console's lamps match the drawn stops. A piston with no event of its own lights as the message it is learned on: note on at velocity 127, or controller 127, and 0 when it goes out.
 
-The events are listed on the left: **New event** adds one, **Duplicate** copies the chosen one (the same state to a second lamp or device) and **Delete** removes it. A new event starts from the object's first receive row (type, number and channel), because a lamp usually answers on the message that operates the stop; a shoe's starts as a controller. The form on the right sets the chosen event, and shows only the fields its type uses.
+The events are listed on the left: **New event** adds one, **Duplicate** copies the chosen one (the same state to a second lamp or device) and **Delete** removes it. A new event starts from the object's first receive event (type, number and channel), because a lamp usually answers on the message that operates the stop; a shoe's starts as a controller. The form on the right sets the chosen event, and shows only the fields its type uses.
 
 | Field | What it does | Default | Options |
 |---|---|---|---|
@@ -379,7 +390,7 @@ The events are listed on the left: **New event** adds one, **Duplicate** copies 
 | **Closed**, **Open** (shoe) | The values sent at the two ends of the shoe's travel. A shoe is sent across them, so a fader that wants 0 to 100 gets 0 to 100. | 0 and 127 | 0 to 127 |
 | **When on**, **When off** (hex) | Whole MIDI messages in hex, one or several separated by commas: `F0 7D 01 F7, B0 14 7F`. A message that does not read is outlined in red, and the one before it is kept. | Empty: nothing | Any messages |
 | **Sends** | The bytes the event sends in each state, as they will go out. | | |
-| **Copy received** | Takes the type, channel and number of the object's first receive row. | | |
+| **Copy received** | Takes the type, channel and number of the object's first receive event. | | |
 | **Send on**, **Send off** (**Send open**, **Send closed** for a shoe) | Send the bytes now, to check a lamp's colour or a fader. | | |
 
 With **none** in **When off**, nothing goes out when the stop goes off. **Note Off** sends the off state as a note-off message at the **When off** velocity, for a console whose lamps go out only on a note off. An RPN or NRPN event sends three controllers: the parameter number on 101 and 100 (RPN) or 99 and 98 (NRPN), then the value on data entry, controller 6. For a shoe, **Program change** sends the scaled value as the program number. Hex messages go out again after each load, so a controller's mode message (a pad grid's programmer layout) reaches it every time. The display events send the object's name, or a control's value, to a console's text display, in the format GrandOrgue uses for its displays.

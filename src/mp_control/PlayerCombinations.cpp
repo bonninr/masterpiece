@@ -462,6 +462,12 @@ void PlayerCombinations::reset(std::vector<Element> elements,
   crescendoDrew_.assign(elements_.size(), 0);
   reversibles_.assign(kMaxReversibles + 1, blank);
   reversibleDrew_.assign(kMaxReversibles + 1, std::vector<char>(elements_.size(), 0));
+  scopes_.assign(kMaxScoped + 1, blank);
+  scoped_.assign(kMaxScoped + 1, blank);
+  scopedLit_.assign(kMaxScoped + 1, 0);
+  scopedRowNames_.assign(kMaxScoped / kScopedPerRow, std::string());
+  reversibleNames_.assign(kMaxReversibles + 1, std::string());
+  scopedNames_.assign(kMaxScoped + 1, std::string());
   divisionals_.assign(divisions_.size() * (kMaxDivisionals + 1), blank);
   levelDivisionals_.assign(divisions_.size() * (kMaxLevels - 1) * (kMaxDivisionals + 1), blank);
   litDivisional_.assign(divisions_.size(), 0);
@@ -475,25 +481,69 @@ void PlayerCombinations::clearAll() {
   std::fill(crescendoDrew_.begin(), crescendoDrew_.end(), 0);
   crescendoStep_ = 0;
   for (auto* bank : {&generals_, &frames_, &divisionals_, &levelDivisionals_, &crescendo_,
-                     &reversibles_})
+                     &reversibles_, &scopes_, &scoped_})
     for (auto& r : *bank) {
       r.set = false;
       std::fill(r.drawn.begin(), r.drawn.end(), 0);
     }
   for (auto& drew : reversibleDrew_) std::fill(drew.begin(), drew.end(), 0);
   reversibleCount_ = 0;
+  scopedCount_ = 0;
+  for (auto& name : scopedRowNames_) name.clear();
+  for (auto& name : reversibleNames_) name.clear();
+  for (auto& name : scopedNames_) name.clear();
   for (auto& name : generalNames_) name.clear();
   divisionalNames_.clear();
   frame_ = 0;
   levelOnly_ = false;
   lastDivisional_ = 0;
+  ownLevel_ = 1;
   unlight();
+}
+
+int PlayerCombinations::memoryLevel() const { return ownLevels_ ? ownLevel_ : 1; }
+
+bool PlayerCombinations::stepOwnDivisionalLevel(int by) {
+  const int to = std::clamp(ownLevel_ + by, 1, kMaxLevels);
+  if (to == ownLevel_) return false;
+  ownLevel_ = to;
+  return true;
 }
 
 int PlayerCombinations::generalLevel() const {
   const int size = levelSource_ ? levelSource_() : 0;
   if (size < 1 || frame_ < 1) return 1;
   return std::min((frame_ - 1) / size + 1, kMaxLevels);
+}
+
+namespace {
+// One line in the file: no line ends or tabs, and no space at either end.
+std::string oneLine(std::string name) {
+  for (auto& c : name)
+    if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+  const auto first = name.find_first_not_of(' ');
+  const auto last = name.find_last_not_of(' ');
+  return first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
+}
+
+const std::string& nameAt(const std::vector<std::string>& names, int n) {
+  static const std::string none;
+  return n >= 1 && static_cast<size_t>(n) < names.size() ? names[static_cast<size_t>(n)] : none;
+}
+} // namespace
+
+const std::string& PlayerCombinations::reversibleName(int n) const { return nameAt(reversibleNames_, n); }
+
+void PlayerCombinations::setReversibleName(int n, std::string name) {
+  if (n < 1 || static_cast<size_t>(n) >= reversibleNames_.size()) return;
+  reversibleNames_[static_cast<size_t>(n)] = oneLine(std::move(name));
+}
+
+const std::string& PlayerCombinations::scopedName(int n) const { return nameAt(scopedNames_, n); }
+
+void PlayerCombinations::setScopedName(int n, std::string name) {
+  if (n < 1 || static_cast<size_t>(n) >= scopedNames_.size()) return;
+  scopedNames_[static_cast<size_t>(n)] = oneLine(std::move(name));
 }
 
 const std::string& PlayerCombinations::generalName(int n) const {
@@ -651,21 +701,19 @@ bool PlayerCombinations::captureDivisional(Id divisionId, int n,
   return true;
 }
 
-// A piston nobody has set cancels what it could set, as on a new organ's
-// console: the player sees at once that it holds nothing yet (#1536).
 void PlayerCombinations::recallGeneral(int n, std::vector<Change>& out) const {
   if (n < 1 || n > generalCount_) return;
   const Registration& r = generals_[static_cast<size_t>(n)];
-  if (r.set) recallInto(r, 0, true, out);
-  else generalCancel(out);
+  if (!r.set && emptyCancels()) generalCancel(out);
+  else recallInto(r, 0, true, out);
 }
 
 void PlayerCombinations::recallDivisional(Id divisionId, int n,
                                           std::vector<Change>& out) const {
   const Registration* r = divisional(divisionId, n);
   if (r == nullptr) return;
-  if (r->set) recallInto(*r, divisionId, false, out);
-  else divisionalCancel(divisionId, out);
+  if (!r->set && emptyCancels()) divisionalCancel(divisionId, out);
+  else recallInto(*r, divisionId, false, out);
 }
 
 // A cancel puts every element off, draws those whose switch says so and
@@ -747,6 +795,103 @@ void PlayerCombinations::clearReversible(int n) {
   std::fill(r.drawn.begin(), r.drawn.end(), 0);
   auto& drew = reversibleDrew_[static_cast<size_t>(n)];
   std::fill(drew.begin(), drew.end(), 0);
+  if (static_cast<size_t>(n) < reversibleNames_.size()) reversibleNames_[static_cast<size_t>(n)].clear();
+}
+
+// ---------------------------------------------------------- scoped pistons
+
+void PlayerCombinations::setScopedCount(int n) { scopedCount_ = std::clamp(n, 0, kMaxScoped); }
+
+bool PlayerCombinations::setScope(int n, const Reader& isEngaged) {
+  if (n < 1 || n > kMaxScoped || !isEngaged) return false;
+  Registration& scope = scopes_[static_cast<size_t>(n)];
+  scope.set = true;
+  for (size_t i = 0; i < elements_.size(); ++i) scope.drawn[i] = isEngaged(elements_[i]) ? 1 : 0;
+  // What it held outside the new scope can no longer be recalled.
+  Registration& r = scoped_[static_cast<size_t>(n)];
+  for (size_t i = 0; i < elements_.size(); ++i)
+    if (!scope.drawn[i]) r.drawn[i] = 0;
+  return true;
+}
+
+bool PlayerCombinations::scopeSet(int n) const {
+  return n >= 1 && n <= kMaxScoped && static_cast<size_t>(n) < scopes_.size() && scopes_[static_cast<size_t>(n)].set;
+}
+
+bool PlayerCombinations::inScope(int n, size_t element) const {
+  return scopeSet(n) && element < elements_.size() && scopes_[static_cast<size_t>(n)].drawn[element] != 0;
+}
+
+bool PlayerCombinations::captureScoped(int n, const Reader& isEngaged) {
+  if (!scopeSet(n) || !isEngaged) return false;
+  Registration& r = scoped_[static_cast<size_t>(n)];
+  r.set = true;
+  for (size_t i = 0; i < elements_.size(); ++i)
+    r.drawn[i] = inScope(n, i) && !left(elements_[i]) && isEngaged(elements_[i]) ? 1 : 0;
+  lightScoped(n);
+  return true;
+}
+
+bool PlayerCombinations::scopedSet(int n) const {
+  return scopeSet(n) && scoped_[static_cast<size_t>(n)].set;
+}
+
+void PlayerCombinations::recallScoped(int n, std::vector<Change>& out) const {
+  if (!scopeSet(n)) return;
+  const Registration& r = scoped_[static_cast<size_t>(n)];
+  // Never stored: nothing, unless empty pistons cancel what they could set.
+  if (!r.set && !emptyCancels()) return;
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    if (!inScope(n, i) || left(elements_[i])) continue;
+    out.push_back({elements_[i].kind, elements_[i].id, r.set && r.drawn[i] != 0});
+  }
+}
+
+void PlayerCombinations::drawScope(int n, std::vector<Change>& out) const {
+  if (!scopeSet(n)) return;
+  for (size_t i = 0; i < elements_.size(); ++i)
+    out.push_back({elements_[i].kind, elements_[i].id, inScope(n, i)});
+}
+
+void PlayerCombinations::clearScoped(int n) {
+  if (n < 1 || n > kMaxScoped) return;
+  for (auto* bank : {&scopes_, &scoped_}) {
+    Registration& r = (*bank)[static_cast<size_t>(n)];
+    r.set = false;
+    std::fill(r.drawn.begin(), r.drawn.end(), 0);
+  }
+  scopedLit_[static_cast<size_t>(n)] = 0;
+  if (static_cast<size_t>(n) < scopedNames_.size()) scopedNames_[static_cast<size_t>(n)].clear();
+}
+
+void PlayerCombinations::lightScoped(int n) {
+  if (n < 1 || n > kMaxScoped) return;
+  ++litMoves_;
+  litGeneral_ = 0;
+  // One scoped piston lit at a time: the last one pressed (#1730).
+  std::fill(scopedLit_.begin(), scopedLit_.end(), 0);
+  scopedLit_[static_cast<size_t>(n)] = 1;
+}
+
+bool PlayerCombinations::scopedLit(int n) const {
+  return n >= 1 && n <= kMaxScoped && static_cast<size_t>(n) < scopedLit_.size() &&
+         scopedLit_[static_cast<size_t>(n)] != 0;
+}
+
+const std::string& PlayerCombinations::scopedRowName(int row) const {
+  static const std::string none;
+  if (row < 0 || static_cast<size_t>(row) >= scopedRowNames_.size()) return none;
+  return scopedRowNames_[static_cast<size_t>(row)];
+}
+
+void PlayerCombinations::setScopedRowName(int row, std::string name) {
+  if (row < 0 || static_cast<size_t>(row) >= scopedRowNames_.size()) return;
+  // One line in the file: no line breaks, no spaces at the ends.
+  for (char& c : name)
+    if (c == '\n' || c == '\r') c = ' ';
+  const auto first = name.find_first_not_of(' ');
+  const auto last = name.find_last_not_of(' ');
+  scopedRowNames_[static_cast<size_t>(row)] = first == std::string::npos ? std::string() : name.substr(first, last - first + 1);
 }
 
 bool PlayerCombinations::generalSet(int n) const {
@@ -775,8 +920,28 @@ void PlayerCombinations::registrationMoved(Id divisionId) {
   if (!keepLit_) unlightDivisions(divisionId);
 }
 
+void PlayerCombinations::saveLit(LitState& to) const {
+  to.general = litGeneral_;
+  to.divisional = litDivisional_;  // same sizes each time: no allocation after the first
+  to.level = litLevel_;
+  to.scoped = scopedLit_;
+  to.lastDivisional = lastDivisional_;
+  to.moves = litMoves_;
+}
+
+void PlayerCombinations::restoreLit(const LitState& from) {
+  if (from.moves != litMoves_) return;
+  litGeneral_ = from.general;
+  if (from.divisional.size() == litDivisional_.size()) litDivisional_ = from.divisional;
+  if (from.level.size() == litLevel_.size()) litLevel_ = from.level;
+  if (from.scoped.size() == scopedLit_.size()) scopedLit_ = from.scoped;
+  lastDivisional_ = from.lastDivisional;
+}
+
 void PlayerCombinations::unlightDivisions(Id divisionId) {
+  ++litMoves_;
   litGeneral_ = 0;
+  std::fill(scopedLit_.begin(), scopedLit_.end(), 0);
   if (divisionId == kEveryDivision) {
     std::fill(litDivisional_.begin(), litDivisional_.end(), 0);
     return;
@@ -815,6 +980,7 @@ void PlayerCombinations::lightGeneral(int n) {
 }
 
 void PlayerCombinations::lightDivisional(Id divisionId, int n) {
+  ++litMoves_;
   litGeneral_ = 0;
   lastDivisional_ = n;
   const int d = divisionIndex(divisionId);
@@ -933,8 +1099,8 @@ bool PlayerCombinations::fireFrame(int oneBased, bool capturing,
   levelOnly_ = false;
   Registration& r = frames_[static_cast<size_t>(oneBased)];
   if (capturing) captureInto(r, 0, true, isEngaged);
-  else if (r.set) recallInto(r, 0, true, out);
-  else generalCancel(out);
+  else if (!r.set && emptyCancels()) generalCancel(out);
+  else recallInto(r, 0, true, out);
   unlight();
   return true;
 }
@@ -1053,6 +1219,23 @@ std::string PlayerCombinations::toText() const {
       out << "reversible " << n;
       keys(reversibles_[static_cast<size_t>(n)]);
     }
+  if (scopedCount_ != 0) out << "scopedcount " << scopedCount_ << '\n';
+  for (int n = 1; n <= kMaxScoped; ++n) {
+    if (scopes_[static_cast<size_t>(n)].set) {
+      out << "scope " << n;
+      keys(scopes_[static_cast<size_t>(n)]);
+    }
+    if (scoped_[static_cast<size_t>(n)].set) {
+      out << "scoped " << n;
+      keys(scoped_[static_cast<size_t>(n)]);
+    }
+  }
+  for (size_t row = 0; row < scopedRowNames_.size(); ++row)
+    if (!scopedRowNames_[row].empty()) out << "scopedrowname " << row << ' ' << scopedRowNames_[row] << '\n';
+  for (int n = 1; n <= kMaxReversibles; ++n)
+    if (!reversibleName(n).empty()) out << "reversiblename " << n << ' ' << reversibleName(n) << '\n';
+  for (int n = 1; n <= kMaxScoped; ++n)
+    if (!scopedName(n).empty()) out << "scopedname " << n << ' ' << scopedName(n) << '\n';
   for (int n = 1; n <= kMaxGenerals; ++n)
     if (!generalName(n).empty()) out << "generalname " << n << ' ' << generalName(n) << '\n';
   for (const auto& [key, name] : divisionalNames_) {
@@ -1138,6 +1321,20 @@ bool PlayerCombinations::fromText(const std::string& text) {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxReversibles) { ok = false; continue; }
       readKeys(ls, reversibles_[static_cast<size_t>(n)]);
+    } else if (what == "scopedcount") {
+      int n = 0;
+      if (ls >> n) setScopedCount(n);
+      else ok = false;
+    } else if (what == "scope" || what == "scoped") {
+      int n = 0;
+      if (!(ls >> n) || n < 1 || n > kMaxScoped) { ok = false; continue; }
+      readKeys(ls, (what == "scope" ? scopes_ : scoped_)[static_cast<size_t>(n)]);
+    } else if (what == "scopedrowname") {
+      int row = 0;
+      if (!(ls >> row)) { ok = false; continue; }
+      std::string name;
+      std::getline(ls, name);
+      setScopedRowName(row, name);
     } else if (what == "divisionalname") {
       long long div = 0;
       int n = 0;
@@ -1145,6 +1342,13 @@ bool PlayerCombinations::fromText(const std::string& text) {
       std::string name;
       std::getline(ls, name);
       setDivisionalName(static_cast<Id>(div), n, name);
+    } else if (what == "reversiblename" || what == "scopedname") {
+      int n = 0;
+      if (!(ls >> n)) { ok = false; continue; }
+      std::string name;
+      std::getline(ls, name);
+      if (what == "reversiblename") setReversibleName(n, name);
+      else setScopedName(n, name);
     } else if (what == "generalname") {
       int n = 0;
       if (!(ls >> n) || n < 1 || n > kMaxGenerals) { ok = false; continue; }

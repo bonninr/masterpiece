@@ -40,6 +40,10 @@ public:
   // A pipe starts or stops speaking: through a drawn stop and a played
   // division note, or through its pallet switch.
   virtual void pipeMoved(Id /*rankId*/, Id /*pipeId*/, bool /*on*/, double /*time*/, const Pipe* /*pipe*/) {}
+  // The same pipe about to start, `ahead` pipes from now (kPipeAhead, half of
+  // it, a quarter): what its start reads can be fetched meanwhile.
+  static constexpr int kPipeAhead = 8;
+  virtual void pipeComing(const Pipe* /*pipe*/, int /*ahead*/) {}
 };
 
 // General rules on top of the literal object model: behaviour sample sets by

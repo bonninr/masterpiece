@@ -24,6 +24,7 @@
 #include "Mobile.h"
 #include "../mp_audio/Translations.h"
 #include "../mp_audio/EqText.h"
+#include "../mp_audio/SpeakerCorrections.h"
 
 namespace mp::ui {
 namespace {
@@ -181,6 +182,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   openCache_ = proc_.cacheMode();
   openLoadTicks_ = proc_.loadTicks();
   openReopen_ = proc_.reopenLastOrgan();
+  openFullScreenStart_ = proc_.startFullScreen();
   openFaster_ = proc_.fasterEngine();
   openRealtime_ = proc_.realtimeThreads();
   openEveryProcessor_ = proc_.everyProcessor();
@@ -669,6 +671,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the organ last loaded completely opens at start, "
             "after an unexpected close too."));
   reopen_.onClick = [this] { proc_.setReopenLastOrgan(reopen_.getToggleState()); };
+  // A desktop's window only: a phone or tablet shows the console on the
+  // whole screen already.
+  if (!kMobile) addAndMakeVisible(fullScreenStart_);
+  fullScreenStart_.setToggleState(proc_.startFullScreen(), juce::dontSendNotification);
+  fullScreenStart_.setTooltip(
+      TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
+            "comes up ready to play. F11 or Escape leaves full screen."));
+  fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
   // The vector engine, on unless the player turns it off. It changes at
   // once, so the same chord can be heard both ways.
   addAndMakeVisible(faster_);
@@ -1001,6 +1011,8 @@ void EnginePanel::revert() {
   loadTicks_.setToggleState(openLoadTicks_, juce::dontSendNotification);
   proc_.setReopenLastOrgan(openReopen_);
   reopen_.setToggleState(openReopen_, juce::dontSendNotification);
+  proc_.setStartFullScreen(openFullScreenStart_);
+  fullScreenStart_.setToggleState(openFullScreenStart_, juce::dontSendNotification);
   if (proc_.fasterEngine() != openFaster_) proc_.setFasterEngine(openFaster_);
   faster_.setToggleState(openFaster_, juce::dontSendNotification);
   showFasterUnit();
@@ -1465,12 +1477,12 @@ void EnginePanel::applyPart() {
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &loadTicks_, &cacheDirLabel_,
+  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
                      &cacheWhenLabel_, &cacheWhen_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &cacheLabel_, &cache_,
+  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
   displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
   const List& mine = part_ == Part::Organ ? organ : part_ == Part::Performance ? performance : general;
@@ -1628,6 +1640,7 @@ void EnginePanel::resized() {
   pair(displayModeLabel_, displayMode_, 300);
   if (displayMode_.isVisible()) r.removeFromTop(kGap);
   line(reopen_);
+  line(fullScreenStart_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});
@@ -4827,8 +4840,20 @@ public:
     corrHelp_.onClick = [] {
       juce::URL(juce::String(kDocumentationUrl) + "guide/room-correction.html").launchInDefaultBrowser();
     };
+    // Speaker corrections from Spinorama (#1650): type a name, then Enter.
+    addAndMakeVisible(speakerName_);
+    styleLabel(speakerName_, TRANS("Speaker"));
+    addAndMakeVisible(speakerSearch_);
+    speakerSearch_.setTextToShowWhenEmpty(TRANS("Brand or model, then Enter"), juce::Colours::grey);
+    speakerSearch_.setTooltip(TRANS("A correction for your speaker, measured and published by Spinorama: any words "
+                                    "of the brand or model, in any order"));
+    speakerSearch_.onReturnKey = [this] { findSpeakers(); };
+    addAndMakeVisible(credit_);
+    credit_.setURL(juce::URL(SpeakerCorrections::kSiteUrl));
+    credit_.setJustificationType(juce::Justification::centredLeft);
+    credit_.setFont(juce::Font(juce::FontOptions(13.0f)), false, juce::Justification::centredLeft);
     showValues();
-    setSize(760, 470 + 2 * (kRow + kGap));
+    setSize(760, 470 + 3 * (kRow + kGap));
   }
 
   void resized() override {
@@ -4851,6 +4876,12 @@ public:
     saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
     prof.removeFromLeft(kGap);
     deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
+    r.removeFromTop(kGap);
+    auto spk = r.removeFromTop(kRow);
+    speakerName_.setBounds(spk.removeFromLeft(100));
+    speakerSearch_.setBounds(spk.removeFromLeft(260).reduced(0, 1));
+    spk.removeFromLeft(kGap);
+    credit_.setBounds(spk);
     auto corr = r.removeFromBottom(kRow);
     r.removeFromBottom(kGap);
     corrName_.setBounds(corr.removeFromLeft(120));
@@ -4934,6 +4965,101 @@ private:
     show(proc_.busEq(busId()));
     showProfiles();
     showCorrection();
+    showCredit();
+  }
+  // The credit line under a profile made from a Spinorama file.
+  void showCredit() {
+    const auto speaker = SpeakerCorrections::speakerOf(proc_.busEqProfile(busId()));
+    if (speaker.empty()) {
+      credit_.setVisible(false);
+      return;
+    }
+    const auto source = SpeakerCorrections::sourceOf(speakers().file(speaker, false));
+    credit_.setButtonText(SpeakerCorrections::credit(source));
+    credit_.setTooltip(TRANS("The correction's source and its licence: for non-commercial use, shared alike"));
+    credit_.setVisible(true);
+  }
+  SpeakerCorrections& speakers() {
+    if (speakers_ == nullptr) speakers_ = std::make_shared<SpeakerCorrections>(speakerFolder());
+    return *speakers_;
+  }
+  juce::File speakerFolder() const { return proc_.globalSettingsFile().getParentDirectory().getChildFile("spinorama"); }
+  void findSpeakers() {
+    const auto query = speakerSearch_.getText().trim();
+    if (query.isEmpty() || fetching_) return;
+    if (speakers().names().empty()) {
+      // The list once, from the network; the cache after.
+      fetching_ = true;
+      speakerSearch_.setEnabled(false);
+      juce::Component::SafePointer<OutputEqPanel> self(this);
+      const auto folder = speakerFolder();
+      juce::Thread::launch([self, folder] {
+        auto fresh = std::make_shared<SpeakerCorrections>(folder);
+        juce::String why;
+        const bool ok = fresh->fetchList(&why);
+        juce::MessageManager::callAsync([self, fresh, ok, why] {
+          if (self == nullptr) return;
+          self->fetching_ = false;
+          self->speakerSearch_.setEnabled(true);
+          if (!ok) {
+            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
+                                                   TRANS("The speaker list was not fetched"), why);
+            return;
+          }
+          self->speakers_ = fresh;
+          self->findSpeakers();
+        });
+      });
+      return;
+    }
+    size_t total = 0;
+    const auto found = speakers().search(query.toStdString(), kShownSpeakers, &total);
+    juce::PopupMenu menu;
+    menu.addSectionHeader(TRANS("Speaker corrections"));
+    for (size_t i = 0; i < found.size(); ++i) menu.addItem(static_cast<int>(i) + 1, juce::String::fromUTF8(found[i].c_str()));
+    if (found.empty()) menu.addItem(-1, TRANS("No speakers match %1").replace("%1", query), false);
+    else if (total > found.size())
+      menu.addItem(-1, TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())), false);
+    menu.addSeparator();
+    menu.addItem(-2, TRANS("Fetch the speaker list again"));
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&speakerSearch_), [self, found](int chosen) {
+      if (self == nullptr) return;
+      if (chosen == -2) {
+        self->speakers().forget();  // fetched again
+        self->findSpeakers();
+        return;
+      }
+      if (chosen >= 1 && static_cast<size_t>(chosen) <= found.size()) self->chooseSpeaker(found[static_cast<size_t>(chosen) - 1]);
+    });
+  }
+  // The speaker's file from the cache or the network, read as an imported
+  // profile for this pair.
+  void chooseSpeaker(const std::string& speaker) {
+    fetching_ = true;
+    speakerSearch_.setEnabled(false);
+    juce::Component::SafePointer<OutputEqPanel> self(this);
+    auto list = speakers_;
+    juce::Thread::launch([self, list, speaker] {
+      juce::String why;
+      const auto text = list->file(speaker, true, &why);
+      juce::MessageManager::callAsync([self, speaker, text, why] {
+        if (self == nullptr) return;
+        self->fetching_ = false;
+        self->speakerSearch_.setEnabled(true);
+        std::vector<std::string> left;
+        const auto name = SpeakerCorrections::profileName(speaker);
+        if (text.empty() || !self->proc_.importEqProfile(name, text, left)) {
+          juce::AlertWindow::showMessageBoxAsync(
+              juce::MessageBoxIconType::WarningIcon, TRANS("The speaker correction was not read"),
+              why.isNotEmpty() ? why : TRANS("%1 holds no filter in Equalizer APO text.").replace("%1", juce::String::fromUTF8(speaker.c_str())));
+          return;
+        }
+        self->proc_.setBusEqProfile(self->busId(), name);
+        juce::Logger::writeToLog("output EQ: speaker correction " + juce::String::fromUTF8(speaker.c_str()));
+        self->showValues();
+      });
+    });
   }
   void showProfiles() {
     profile_.clear(juce::dontSendNotification);
@@ -5043,7 +5169,14 @@ private:
                             if (self == nullptr || fc.getURLResults().isEmpty()) return;
                             const auto f = pickedFile(fc);
                             self->proc_.rememberDialogFolder("roomcorrection", f);
-                            if (!f.replaceWithText(juce::String::fromUTF8(EqText::fromEq(self->shown()).c_str())))
+                            // A Spinorama correction keeps its credit and licence (share-alike).
+                            std::string text = EqText::fromEq(self->shown());
+                            const auto speaker = SpeakerCorrections::speakerOf(self->proc_.busEqProfile(self->busId()));
+                            if (!speaker.empty())
+                              text = SpeakerCorrections::exportHeader(
+                                         speaker, SpeakerCorrections::sourceOf(self->speakers().file(speaker, false))) +
+                                     text;
+                            if (!f.replaceWithText(juce::String::fromUTF8(text.c_str())))
                               juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                                      TRANS("The EQ was not saved"),
                                                                      TRANS("The file could not be written."));
@@ -5070,6 +5203,12 @@ private:
   juce::ToggleButton corrOn_{TRANS("On")};
   juce::Slider corrLevel_;
   std::unique_ptr<juce::FileChooser> chooser_;
+  static constexpr size_t kShownSpeakers = 14;
+  juce::Label speakerName_;
+  juce::TextEditor speakerSearch_;
+  juce::HyperlinkButton credit_;
+  std::shared_ptr<SpeakerCorrections> speakers_;
+  bool fetching_ = false;
 };
 
 // The rows of a box that grows with the pairs, in a viewport that scrolls
@@ -5881,7 +6020,17 @@ public:
     viewport_.setScrollBarsShown(true, false);
     viewport_.setScrollBarThickness(CalloutGrip::kScrollBar);
     showDestinations();
+    // The size the player gave it last time, kept between openings (#1723).
+    grip_.setExtra(savedCalloutExtra("rank-routing"));
     grip_.setNaturalSize(660, 590);
+  }
+  ~RankRoutingPanel() override { saveCalloutExtra("rank-routing", grip_.extra()); }
+
+  // A solid ground: the call-out's own is see-through, and the windows
+  // behind showed between the rows (JPIL04, #1722).
+  void paint(juce::Graphics& g) override {
+    g.setColour(getLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId));
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.0f);
   }
 
   void resized() override {
@@ -6178,6 +6327,14 @@ private:
   CalloutGrip grip_{*this};
 };
 }  // namespace
+
+std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId) {
+  return std::make_unique<OutputEqPanel>(p, busId);
+}
+
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p) {
+  return std::make_unique<RankRoutingPanel>(p, [] {});
+}
 
 // A mixer tab in a window of its own: the strips side by side, scrolling
 // when they outgrow it. Closing it puts the tab back. It floats above the
@@ -7455,6 +7612,11 @@ void LogPanel::exportDiagnostics() {
                           files.add(log, log.getSiblingFile("masterpiece.previous.log"));
                           for (const auto& f : mp::dataFolder().findChildFiles(juce::File::findFiles, false, "*.xml;*.json"))
                             files.add(f);
+                          // Why caches were read, passed over and written,
+                          // over more sessions than the two logs hold.
+                          if (const auto history = proc_.cacheDirectory().getChildFile("cache-history.txt");
+                              history.existsAsFile())
+                            files.add(history);
                           const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
                           if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
                             zip.revealToUser();
@@ -7625,6 +7787,18 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
   width_.setSelectedId(3, juce::dontSendNotification); // 32, the usual one
   width_.onChange = [this] { rebuild(); };
 
+  // The backlight colour the Hauptwerk message carries (#1656).
+  addAndMakeVisible(colourLabel_);
+  styleLabel(colourLabel_, TRANS("Colour"));
+  addAndMakeVisible(colour_);
+  {
+    int cid = 1;
+    for (const auto& c : {TRANS("Off"), TRANS("White"), TRANS("Red"), TRANS("Green"), TRANS("Yellow"), TRANS("Blue"),
+                          TRANS("Magenta"), TRANS("Cyan")})
+      colour_.addItem(c, cid++);
+  }
+  colour_.onChange = [this] { rebuild(); };
+
   addAndMakeVisible(headerLabel_);
   styleLabel(headerLabel_, TRANS("Sys-ex prefix (hex)"));
   addAndMakeVisible(header_);
@@ -7657,6 +7831,7 @@ DisplayPanel::DisplayPanel(MasterpieceProcessor& p) : proc_(p) {
     if (const int widths[] = {16, 20, 32, 40}; widths[w] == setup.width)
       width_.setSelectedId(item, juce::dontSendNotification);
   header_.setText(setup.prefix, juce::dontSendNotification);
+  colour_.setSelectedId(juce::jlimit(0, 7, setup.colour) + 1, juce::dontSendNotification);
   showWidth();
   for (size_t i = 0; i < lines_.size(); ++i)
     lines_[i]->setSelectedId(setup.lines[i], juce::dontSendNotification);
@@ -7684,6 +7859,7 @@ DisplayPanel::~DisplayPanel() { stopTimer(); }
 void DisplayPanel::showWidth() {
   const auto prefix = header_.getText().trim();
   width_.setEnabled(prefix.isNotEmpty() && !prefix.equalsIgnoreCase("7D"));
+  colour_.setEnabled(prefix.isEmpty() || prefix.equalsIgnoreCase("7D"));
 }
 
 // The setup belongs to the processor, which owns the state a line shows and
@@ -7695,6 +7871,7 @@ void DisplayPanel::rebuild() {
   const int widths[] = {16, 20, 32, 40};
   s.width = widths[juce::jlimit(0, 3, width_.getSelectedId() - 1)];
   s.prefix = header_.getText().trim();
+  s.colour = juce::jlimit(0, 7, colour_.getSelectedId() - 1);
   for (size_t i = 0; i < lines_.size(); ++i) s.lines[i] = juce::jlimit(1, 11, lines_[i]->getSelectedId());
   proc_.setLcdSetup(s);
   showWidth();
@@ -7731,6 +7908,10 @@ void DisplayPanel::resized() {
   row = r.removeFromTop(kRow);
   widthLabel_.setBounds(row.removeFromLeft(labelW));
   width_.setBounds(row.removeFromLeft(110).reduced(0, 1));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  colourLabel_.setBounds(row.removeFromLeft(labelW));
+  colour_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   r.removeFromTop(4);
   row = r.removeFromTop(kRow);
   headerLabel_.setBounds(row.removeFromLeft(labelW));

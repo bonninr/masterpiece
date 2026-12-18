@@ -167,6 +167,7 @@ private:
   // the global file at once.
   bool openLoadTicks_ = false;
   bool openReopen_ = false;
+  bool openFullScreenStart_ = false;
   bool openFaster_ = true;
   bool openRealtime_ = false;
   bool openEveryProcessor_ = false;
@@ -276,6 +277,7 @@ private:
   void enableCompress();
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
+  juce::ToggleButton fullScreenStart_{TRANS("Start Masterpiece in full screen")};
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
@@ -934,6 +936,8 @@ private:
   juce::Slider id_{juce::Slider::IncDecButtons, juce::Slider::TextBoxLeft};
   juce::Label widthLabel_;
   juce::ComboBox width_;
+  juce::Label colourLabel_;
+  juce::ComboBox colour_;
   juce::Label headerLabel_;
   juce::TextEditor header_;
   juce::Label linesLabel_;
@@ -1013,6 +1017,11 @@ private:
   EnginePanel& general_;
   LanguagePanel& language_;
 };
+
+// One output's EQ panel, as its button opens it, for the manual's pictures.
+std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
+// The Rank routing panel of the Outputs tab, for pictures.
+std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
 
 class SettingsWindow : public juce::Component {
 public:

@@ -1,0 +1,3 @@
+"Touch" = "Dotyk"
+"Touch screen" = "Dotyková obrazovka"
+"For a touch screen: press and hold opens the menu" = "Pro dotykovou obrazovku: stisknutí a podržení otevře nabídku"

@@ -9,6 +9,7 @@
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "Mobile.h"
 
 #include <functional>
 #include <memory>
@@ -24,6 +25,24 @@ public:
   std::function<void()> onRightClick;
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  // Touch: a finger held still opens what a right-click opens, and the
+  // piston stays as it was. For a test to fire.
+  LongPress& longPress() { return longPress_; }
+
+private:
+  LongPress longPress_;
+};
+
+// A division's name on its row of divisionals: a right-click links it with
+// another division (D#1214).
+class RowNameLabel : public juce::Label {
+public:
+  std::function<void()> onRightClick;
+  void mouseDown(const juce::MouseEvent& e) override {
+    if (e.mods.isPopupMenu() && onRightClick) onRightClick();
+    else juce::Label::mouseDown(e);
+  }
 };
 
 // The generals' and divisionals' text, grown with View > Piston size: the
@@ -122,7 +141,7 @@ public:
   void mouseUp(const juce::MouseEvent& e) override;
 
   // The sections a heading folds, one bit each, kept in the global file.
-  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4 };
+  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4, kFoldScoped = 8 };
 
 private:
   bool folded(Fold f) const { return (proc_.combinationsFolded() & f) != 0; }
@@ -185,8 +204,26 @@ private:
   juce::TextButton fewerReversibles_{"-"};
   juce::TextButton moreReversibles_{"+"};
   std::vector<std::unique_ptr<PistonButton>> reversibles_;
-  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + kReversiblesPerRow - 1) / kReversiblesPerRow; }
+  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + reversiblesPerRow() - 1) / reversiblesPerRow(); }
+  // Named (D#1725): wide two-line pistons, five to a line, as named generals.
+  bool namedReversibles() const;
+  int reversiblesPerRow() const;
   static constexpr int kReversiblesPerRow = 10;
+
+  // Scoped pistons (D#1653): small numbered pistons ten to a line, each line
+  // with a label of the player's own, and Show scope and Set scope.
+  juce::Label scopedLabel_;
+  juce::TextButton fewerScoped_{"-"};
+  juce::TextButton moreScoped_{"+"};
+  PistonButton showScope_{TRANS("Show scope")};
+  PistonButton setScope_{TRANS("Set scope")};
+  std::vector<std::unique_ptr<PistonButton>> scoped_;
+  std::vector<std::unique_ptr<juce::Label>> scopedRowNames_;
+  int scopedRows() const { return (static_cast<int>(scoped_.size()) + scopedPerRow() - 1) / scopedPerRow(); }
+  // Named (D#1725): five to a line, so a row of ten and its label take two.
+  bool namedScoped() const;
+  int scopedPerRow() const;
+  static constexpr int kScopedPerRow = PlayerCombinations::kScopedPerRow;
 
   juce::Label divisionalsLabel_;
   juce::TextButton fewerDivisionals_{"-"};
@@ -194,11 +231,15 @@ private:
   // "Pedal combinations coupled": the chosen manual's divisionals take the
   // Pedal's of the same number with them. Shown when the organ has both.
   PistonButton pedalCoupler_;
+  // The divisionals' own level (#1640): on and off, and a step down or up.
+  PistonButton divOwnLevel_;
+  PistonButton divLevelDown_{"-"}, divLevelUp_{"+"};
+  juce::Label divLevel_;
   juce::ComboBox pedalManual_;
   std::vector<Id> pedalManuals_;
   struct DivisionRow {
     Id divisionId = 0;
-    std::unique_ptr<juce::Label> name;
+    std::unique_ptr<RowNameLabel> name;
     std::vector<std::unique_ptr<PistonButton>> pistons;
     std::unique_ptr<PistonButton> cancel;
   };
@@ -232,6 +273,11 @@ private:
   // Divisionals named the same way (JPIL04, #1221): once any has a name, all
   // their pistons are as wide as named generals, five to a line.
   void nameDivisional(Id divisionId, int n);
+  // Reversibles' and scoped pistons' own names (D#1725).
+  void labelReversible(juce::Button& b, int n) const;
+  void labelScoped(juce::Button& b, int n) const;
+  void askName(const juce::String& title, const juce::String& hint, const std::string& now,
+               std::function<void(const juce::String&)> save);
   void labelDivisional(juce::Button& b, Id divisionId, int n) const;
   // The pistons' size from View > Piston size: 1, 1.4 or 1.8 times.
   int scaled(int px) const;
@@ -286,6 +332,8 @@ private:
   juce::ToggleButton setOff_{TRANS("Set turns off after storing")};
   juce::ToggleButton leaveBass_{TRANS("Pistons leave the bass coupler")};
   juce::ToggleButton stayLit_{TRANS("Pistons stay lit until another is pressed")};
+  // Moved here from Settings > MIDI: it works on every press, the mouse's too (#1692).
+  juce::ToggleButton emptyClears_{TRANS("Empty combinations clear the stops")};
   juce::ComboBox show_;
   juce::Viewport viewport_;
   std::unique_ptr<CombinationsPanel> panel_;
@@ -294,6 +342,16 @@ private:
   // it is visible: shutting the app down hides it, and reading that back as
   // "closed" meant a window left open never came back.
   bool open_ = false;
+ #if JUCE_LINUX
+  // Some compositors (labwc, the Raspberry Pi OS desktop) minimise a window
+  // without moving or resizing it, so JUCE never calls
+  // minimisationStateChanged. While the window is open this looks at its
+  // state four times a second instead.
+  struct MinimiseWatch : juce::Timer {
+    CombinationsWindow* window = nullptr;
+    void timerCallback() override;
+  } minimiseWatch_;
+ #endif
 };
 
 } // namespace mp::ui

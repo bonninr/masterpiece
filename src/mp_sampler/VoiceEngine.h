@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -526,6 +527,14 @@ struct Voice {
   // The pitch the pipe sounds, for its harmonic level (#809); 0 when its
   // layer adjusts none.
   double harmonicHz = 0.0;
+  // The layer's harmonics knob (#1626), as an index into the table
+  // setHarmonicControls() hands over, -1 for none; the value its shelf was
+  // last worked out for, and the knob's own starting value (no change).
+  int harmonicIndex = -1;
+  int harmonicNow = 0;
+  int harmonicCentre = 0;
+  // The wind brightness for this pipe against the template's.
+  float windTiltScale = 1.0f;
   // The player's shelves for this one pipe (#1188), a bass shelf at 200 Hz and
   // a treble shelf at 3 kHz, as a rank's are. 0 dB is no shelf.
   float pipeBassDb = 0.0f;
@@ -608,6 +617,10 @@ struct VoiceStart {
   int pitchFrom = 0;
   double pitchPerUnit = 0.0;
   double pitchFloor = 0.0;
+  // The layer's harmonics knob; see Voice::harmonicIndex.
+  int harmonicIndex = -1;
+  int harmonicFrom = 0;
+  int harmonicCentre = 0;
   float voicingGain = 1.0f;  // the voicing's level; see Voice::voicingGain
   // The pipe's own shelves; see Voice::pipeBassDb.
   float pipeBassDb = 0.0f;
@@ -1069,6 +1082,12 @@ public:
     pitchValues_ = values;
     pitchCount_ = count;
   }
+  // The organ's harmonics knobs for the next block, the same way (#1626): a
+  // pipe sounding works its shelf out again when its knob moves.
+  void setHarmonicControls(const int* values, int count) {
+    harmonicValues_ = values;
+    harmonicCount_ = count;
+  }
   // After a change to the voicing: each pipe sounding moves to the level
   // gainOf(pipeId) gives it, by `step` of the way each block (#765).
   template <class F>
@@ -1320,6 +1339,28 @@ public:
   // Called at the start of an audio callback: with earlyWake, the workers
   // start waking now. Nothing otherwise.
   void alertWorkers();
+  // A block that starts voices (#1676): a chord of a full registration
+  // starts a thousand voices and more on the audio thread before the block
+  // is handed out, and a worker woken only then starts late. Every worker
+  // wakes now and looks for its job for `spinUs`, a block's time, so the
+  // waking overlaps the starts. Whatever earlyWake says.
+  void wakeForStarts(int spinUs);
+  // What starting this pipe reads of the engine's own tables, fetched ahead.
+  void prefetchStart(Id pipeId) const;
+  // Samples coded in groups read group by group where a voice plays them
+  // once (DecodeScratch::groupReads). Left alone, on from kGroupReadThreads
+  // render threads up: that many wait for memory when a chord's blocks are
+  // decoded whole. Fewer wait for their own arithmetic, and whole blocks take
+  // less of it. The switch MP_FEAT_GROUP_READS=0 keeps it off.
+  // The sound is the same to the bit. Before playing starts.
+  static constexpr int kGroupReadThreads = 17;
+  void setGroupReads(bool on, bool tails = true);
+  bool groupReads() const { return !decodeScratch_.empty() && decodeScratch_[0] != nullptr && decodeScratch_[0]->groupReads; }
+  // How many times wakeForStarts() woke the workers, for tests.
+  int64_t startWakes() const { return startWakes_; }
+  // The voices the audio thread rendered itself at the last renderBuses()
+  // with fixed shares, for tests.
+  size_t audioShareVoices() const { return audioShareVoices_; }
 
   // fn(ctx, 0) .. fn(ctx, count - 1) on the render threads and this one,
   // each task on one thread, in no set order; back when all are done. Tasks
@@ -1530,6 +1571,8 @@ private:
   int layerLevelCount_ = 0;
   const int* pitchValues_ = nullptr;
   int pitchCount_ = 0;
+  const int* harmonicValues_ = nullptr;
+  int harmonicCount_ = 0;
   float voicingStep_ = 1.0f;
 
   // --- streaming --------------------------------------------------------
@@ -1621,6 +1664,9 @@ public:
   // MP_BLOCK_CACHE_MB fixes the size, for the benchmarks.
   static constexpr size_t kBlockCacheStartBytes = size_t{128} << 20;
   static size_t fixedBlockCacheBytes();
+  int groupReads_ = -1;     // see setGroupReads(): -1 by the thread count
+  bool groupTails_ = true;  // see DecodeScratch::groupTails
+  void applyGroupReads();
   // The most the cache may grow to; set before prepare(). 1 GB by default:
   // a cache that thrashes never runs away with the memory the samples need.
   void setBlockCacheCeiling(size_t bytes) { blockCacheCeiling_ = bytes; }
@@ -1687,7 +1733,9 @@ private:
   // renderBuses().
   void flushTilt(float* const* out, float* const* const* busOut, int numBuses, int numChannels, int numFrames);
   // Sets the voice's shelf from its layer, its state silent.
-  void armShelf(Voice& v, size_t index);
+  // keepState: a shelf already running keeps its filter state, for a knob
+  // that moves while the pipe sounds.
+  void armShelf(Voice& v, size_t index, bool keepState = false);
   // Counted from the read path, which is const because reading a sample does
   // not change the engine — but an underrun is exactly the thing a player must
   // be told about, so it is recorded rather than swallowed.
@@ -1777,12 +1825,50 @@ private:
   int minVoicesPerThread_ = 32;
   bool listsMade_ = false;  // by the last renderBuses()
   double shareFrom_ = 0.0;
+  // What a voice costs one frame on a slow computer, measured on a two-core
+  // 3.3 GHz processor of 2012 with every realism option on: the least a voice
+  // is taken to cost here.
+  static constexpr double kVoiceFrameSeconds = 6.0e-9;
+  // What a voice costs one frame on this computer, as the audio thread timed
+  // it rendering alone (#1704): a Raspberry Pi takes several times the
+  // figure above. Audio thread only.
+  double voiceFrameSeconds_ = kVoiceFrameSeconds;
+  // Times a render the audio thread does alone, of enough voices to time.
+  struct AloneTimer {
+    VoiceEngine* engine = nullptr;
+    size_t voices = 0;
+    int frames = 0;
+    std::chrono::steady_clock::time_point start;
+    AloneTimer(VoiceEngine* e, size_t v, int f) : voices(v), frames(f) {
+      if (e->shareFrom_ <= 0.0 || v < kTimedVoices || f <= 0) return;
+      engine = e;
+      start = std::chrono::steady_clock::now();
+    }
+    ~AloneTimer() {
+      if (engine == nullptr) return;
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      engine->noteVoiceCost(seconds / (static_cast<double>(voices) * frames));
+    }
+    AloneTimer(const AloneTimer&) = delete;
+    AloneTimer& operator=(const AloneTimer&) = delete;
+  };
+  static constexpr size_t kTimedVoices = 32;
+
+public:
+  // A measured cost of one voice for one frame. Up at once, down slowly: one
+  // block the system interrupted shares sooner, as before RC2, and one quick
+  // block never keeps a slow computer on one thread. Public for tests.
+  void noteVoiceCost(double seconds) {
+    if (!(seconds > 0.0)) return;
+    const double rate = seconds > voiceFrameSeconds_ ? 0.5 : 0.05;
+    voiceFrameSeconds_ = std::max(kVoiceFrameSeconds, voiceFrameSeconds_ + rate * (seconds - voiceFrameSeconds_));
+  }
+  double voiceFrameSeconds() const { return voiceFrameSeconds_; }
+
+private:
   // Threads worth using for this many voices, the audio thread counted.
   size_t threadsWorth(size_t voices) const {
-    // What a voice costs one frame on a slow computer, measured on a
-    // two-core 3.3 GHz processor of 2012 with every realism option on.
-    constexpr double kVoiceFrameSeconds = 6.0e-9;
-    if (static_cast<double>(voices) * kVoiceFrameSeconds * sampleRate_ < shareFrom_) return 1;
+    if (static_cast<double>(voices) * voiceFrameSeconds_ * sampleRate_ < shareFrom_) return 1;
     return std::max(size_t{1}, voices / static_cast<size_t>(std::max(1, minVoicesPerThread_)));
   }
   int maxFrames_ = 0;
@@ -1827,6 +1913,11 @@ private:
   size_t jobCount_ = 0;
   alignas(64) std::atomic<size_t> cursor_{0};
   std::atomic<uint32_t> alertSeq_{0};
+  // How long an alerted worker looks for its job: alertSpinUs, or a block's
+  // time after wakeForStarts().
+  std::atomic<int> alertSpinNowUs_{1000};
+  int64_t startWakes_ = 0;  // audio thread only
+  size_t audioShareVoices_ = 0;  // audio thread only
   // When the last job was handed out and the block's period, for prewakeUs.
   std::atomic<int64_t> handoutNs_{0};
   std::atomic<int64_t> periodNs_{0};
@@ -1860,6 +1951,8 @@ private:
   // the lock and condition variables or by the atomics themselves.
   void finishJob();
   void wakeWorkers(size_t helpers);
+  // Every worker up to look for a job: alertWorkers() and wakeForStarts().
+  void signalWorkers();
   // Whether the threads look before they sleep, and for how many more
   // renders they do not: see kSpinHoldoffRenders.
   std::atomic<bool> spinning_{true};

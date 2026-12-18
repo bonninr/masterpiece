@@ -169,36 +169,6 @@ void styleNote(juce::Label& l, const juce::String& text) {
   l.setFont(juce::FontOptions(12.0f));
 }
 
-// Column titles over a list of rows, laid out at the same widths.
-class Header : public juce::Component {
-public:
-  void set(const std::vector<std::pair<juce::String, int>>& columns) {
-    labels_.clear();
-    widths_.clear();
-    for (const auto& [text, width] : columns) {
-      auto l = std::make_unique<juce::Label>();
-      l->setText(text, juce::dontSendNotification);
-      l->setColour(juce::Label::textColourId, kDim);
-      l->setFont(juce::FontOptions(12.0f));
-      addAndMakeVisible(*l);
-      labels_.push_back(std::move(l));
-      widths_.push_back(width);
-    }
-    resized();
-  }
-  void resized() override {
-    auto r = getLocalBounds();
-    for (size_t i = 0; i < labels_.size(); ++i) {
-      labels_[i]->setBounds(r.removeFromLeft(widths_[i]));
-      r.removeFromLeft(kGap);
-    }
-  }
-
-private:
-  std::vector<std::unique_ptr<juce::Label>> labels_;
-  std::vector<int> widths_;
-};
-
 // Lay a row's children left to right at the given widths.
 void layoutRow(juce::Rectangle<int> r, const std::vector<std::pair<juce::Component*, int>>& cells) {
   for (const auto& [c, width] : cells) {
@@ -216,6 +186,16 @@ public:
 
   ReceiveRow(MasterpieceProcessor& p, MidiTargetKind kind, const MidiBinding& b)
       : kind_(kind), binding_(b) {
+    // The form's field names (#1651), at the left of each field.
+    const auto cols = columns(kind);
+    for (const auto& [text, width] : cols) {
+      auto l = std::make_unique<juce::Label>();
+      l->setText(text, juce::dontSendNotification);
+      l->setColour(juce::Label::textColourId, kDim);
+      l->setFont(juce::FontOptions(13.0f));
+      addAndMakeVisible(*l);
+      names_.push_back(std::move(l));
+    }
     device_.addItem(TRANS("Any console"), 1);
     const auto& names = p.midiMap().devices().names();
     for (size_t i = 0; i < names.size(); ++i)
@@ -328,24 +308,37 @@ public:
             {TRANS("Closed at"), 90}, {TRANS("Open at"), 90}, {"", 60}, {"", 84}, {"", 28}};
   }
 
+  // One field to a line, its name at the left (#1651): the event reads in
+  // full, at a size a console's owner reads from the bench.
+  static constexpr int kFormLine = 34;
+  static int formHeight(MidiTargetKind kind) { return static_cast<int>(columns(kind).size() - 2) * kFormLine; }
+
   void resized() override {
-    const auto cols = columns(kind_);
-    std::vector<std::pair<juce::Component*, int>> cells{
-        {&device_, cols[0].second}, {&channel_, cols[1].second},
-        {&event_, cols[2].second}, {&number_, cols[3].second}};
+    std::vector<std::pair<juce::Component*, int>> fields{{&device_, 260}, {&channel_, 120}, {&event_, 260},
+                                                         {&number_, 260}};
     if (pressable(kind_)) {
-      cells.push_back({&action_, cols[4].second});
-      cells.push_back({&low_, cols[5].second});
-      cells.push_back({&high_, cols[6].second});
-      cells.push_back({&debounce_, cols[7].second});
+      fields.push_back({&action_, 260});
+      fields.push_back({&low_, 120});
+      fields.push_back({&high_, 120});
+      fields.push_back({&debounce_, 120});
     } else {
-      cells.push_back({&low_, cols[4].second});
-      cells.push_back({&high_, cols[5].second});
-      cells.push_back({&invert_, cols[6].second});
+      fields.push_back({&low_, 120});
+      fields.push_back({&high_, 120});
+      fields.push_back({&invert_, 160});
     }
-    cells.push_back({&listen_, cols[cols.size() - 2].second});
-    cells.push_back({&delete_, cols.back().second});
-    layoutRow(getLocalBounds().reduced(0, 2), cells);
+    auto r = getLocalBounds();
+    for (size_t i = 0; i < fields.size(); ++i) {
+      auto line = r.removeFromTop(kFormLine).reduced(0, 4);
+      if (i < names_.size()) names_[i]->setBounds(line.removeFromLeft(150));
+      fields[i].first->setBounds(line.removeFromLeft(fields[i].second));
+      // Listen beside the event it fills.
+      if (i == 2) {
+        line.removeFromLeft(kGap * 2);
+        listen_.setBounds(line.removeFromLeft(130));
+      }
+    }
+    for (size_t i = fields.size(); i < names_.size(); ++i) names_[i]->setBounds({});
+    delete_.setBounds({});
   }
 
   void setListening(bool on) {
@@ -472,6 +465,7 @@ private:
   juce::Slider low_, high_, debounce_;
   juce::ToggleButton invert_{TRANS("Invert")};
   juce::TextButton listen_{TRANS("Listen")}, delete_{"X"};
+  std::vector<std::unique_ptr<juce::Label>> names_;
 };
 
 // Every message that works one object, a row each.
@@ -480,13 +474,24 @@ public:
   ReceivePanel(MasterpieceProcessor& p, MidiTargetKind kind, Id id)
       : proc_(p), kind_(kind), id_(id) {
     for (const MidiBinding* b : p.midiMap().bindingsFor(kind, id)) rows_.push_back(*b);
-    addAndMakeVisible(header_);
-    header_.set(ReceiveRow::columns(kind));
-    addAndMakeVisible(viewport_);
-    viewport_.setViewedComponent(&list_, false);
-    viewport_.setScrollBarsShown(true, false);
+    // The events, one at a time (#1651): Event 1, Event 2 and so on, each
+    // named by its message, New and Delete beside them.
+    addAndMakeVisible(chooserName_);
+    chooserName_.setText(TRANS("Event"), juce::dontSendNotification);
+    chooserName_.setColour(juce::Label::textColourId, kDim);
+    addAndMakeVisible(chooser_);
+    chooser_.onChange = [this] {
+      const int i = chooser_.getSelectedId() - 1;
+      if (i < 0 || i == selected_) return;
+      stopListening();
+      selected_ = i;
+      rebuild();
+    };
     addAndMakeVisible(add_);
     add_.onClick = [this] { addRow(); };
+    addAndMakeVisible(remove_);
+    remove_.setTooltip(TRANS("Remove this event"));
+    remove_.onClick = [this] { removeSelected(); };
     // A tab moved on and then off fills its rows from both messages (#927).
     if (kind == MidiTargetKind::Switch) {
       addAndMakeVisible(pair_);
@@ -502,18 +507,16 @@ public:
     addAndMakeVisible(note_);
     styleNote(note_,
               kind == MidiTargetKind::Switch
-                  ? TRANS("Add a row for every message that works this. A rocker tab or a console "
-                          "with separate draw and cancel buttons is two rows: one that draws it and "
-                          "one that cancels it. Listen fills a row from the next message your "
-                          "console sends. One message can work several stops and couplers; a "
-                          "message used by anything else moves here. Saved with this organ.")
+                  ? TRANS("Add an event for every message that works this. A rocker tab or a console "
+                          "with separate draw and cancel buttons is two events: one that draws it and "
+                          "one that cancels it. Listen fills the event from the next message your "
+                          "console sends. One message can work several controls; a message another "
+                          "control uses asks first. Saved with this organ.")
               : pressable(kind)
-                  ? TRANS("Add a row for every message that works this. A rocker tab or a console "
-                          "with separate draw and cancel buttons is two rows: one that draws it and "
-                          "one that cancels it. Listen fills a row from the next message your "
-                          "console sends. A message already used by something else moves here. "
-                          "Saved with this organ.")
-                  : TRANS("Add a row for every pedal or knob that moves this. Closed at and Open "
+                  ? TRANS("Add an event for every message that works this. Listen fills the event "
+                          "from the next message your console sends. One message can work several "
+                          "controls; a message another control uses asks first. Saved with this organ.")
+                  : TRANS("Add an event for every pedal or knob that moves this. Closed at and Open "
                           "at are the values your pedal sends at its two ends, when it does not "
                           "travel the whole 0 to 127; Invert turns a pedal wired backwards around. "
                           "One pedal can move several shoes. Saved with this organ."));
@@ -528,52 +531,75 @@ public:
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
-    header_.setBounds(r.removeFromTop(20));
+    auto top = r.removeFromTop(kRow + 4);
+    chooserName_.setBounds(top.removeFromLeft(150));
+    chooser_.setBounds(top.removeFromLeft(360).reduced(0, 2));
+    top.removeFromLeft(kGap * 2);
+    add_.setBounds(top.removeFromLeft(110).reduced(0, 2));
+    top.removeFromLeft(kGap);
+    remove_.setBounds(top.removeFromLeft(90).reduced(0, 2));
+    top.removeFromLeft(kGap * 2);
+    pair_.setBounds(top.removeFromLeft(180).reduced(0, 2));
+    r.removeFromTop(10);
     note_.setBounds(r.removeFromBottom(64));
     if (moved_.isVisible()) moved_.setBounds(r.removeFromBottom(20));
     r.removeFromBottom(6);
-    auto buttons = r.removeFromBottom(kRow + 2);
-    add_.setBounds(buttons.removeFromLeft(140));
-    buttons.removeFromLeft(kGap);
-    pair_.setBounds(buttons.removeFromLeft(200));
-    r.removeFromBottom(6);
-    viewport_.setBounds(r);
-    empty_.setBounds(r.removeFromTop(48));
-    layoutList();
+    empty_.setBounds(r.withHeight(48));
+    for (auto& v : rowViews_) v->setBounds(r.withHeight(ReceiveRow::formHeight(kind_)));
   }
 
 private:
-  void layoutList() {
-    const int w = juce::jmax(100, viewport_.getMaximumVisibleWidth());
-    list_.setSize(w, static_cast<int>(rowViews_.size()) * kRow);
-    for (size_t i = 0; i < rowViews_.size(); ++i)
-      rowViews_[i]->setBounds(0, static_cast<int>(i) * kRow, w, kRow);
+  // "Event 2: Note C4, ch 3".
+  juce::String eventName(size_t i) const {
+    const auto& b = rows_[i];
+    const juce::String head = TRANS("Event %1").replace("%1", juce::String(static_cast<int>(i) + 1));
+    return b.source.kind == MidiSourceKind::None ? head + ": " + TRANS("Listen...")
+                                                 : head + ": " + MidiEventDialog::describeBinding(b);
   }
 
+  void fillChooser() {
+    chooser_.clear(juce::dontSendNotification);
+    for (size_t i = 0; i < rows_.size(); ++i) chooser_.addItem(eventName(i), static_cast<int>(i) + 1);
+    chooser_.setTextWhenNothingSelected(TRANS("No event yet"));
+    chooser_.setSelectedId(rows_.empty() ? 0 : selected_ + 1, juce::dontSendNotification);
+    chooser_.setEnabled(!rows_.empty());
+    remove_.setEnabled(!rows_.empty());
+  }
+
+  // The chosen event's form; the others wait in the chooser.
   void rebuild() {
     rowViews_.clear();
-    for (size_t i = 0; i < rows_.size(); ++i) {
+    if (selected_ >= static_cast<int>(rows_.size())) selected_ = static_cast<int>(rows_.size()) - 1;
+    if (selected_ < 0 && !rows_.empty()) selected_ = 0;
+    if (selected_ >= 0) {
+      const auto i = static_cast<size_t>(selected_);
       auto row = std::make_unique<ReceiveRow>(proc_, kind_, rows_[i]);
       ReceiveRow* raw = row.get();
       row->onChange = [this, i, raw] {
         rows_[i] = raw->read();
         commit();
+        // The chooser names the event by its message, as it changes.
+        chooser_.changeItemText(static_cast<int>(i) + 1, eventName(i));
       };
       row->onListen = [this, i] { listen(static_cast<int>(i)); };
-      row->onDelete = [this, i] {
-        stopListening();
-        rows_.erase(rows_.begin() + static_cast<long>(i));
-        commit();
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer(this)] {
-          if (safe != nullptr) safe->rebuild();
-        });
-      };
-      row->setListening(static_cast<int>(i) == listening_);
-      list_.addAndMakeVisible(*row);
+      row->setListening(selected_ == listening_);
+      addAndMakeVisible(*row);
       rowViews_.push_back(std::move(row));
     }
+    fillChooser();
     empty_.setVisible(rows_.empty());
-    layoutList();
+    resized();
+  }
+
+  void removeSelected() {
+    if (selected_ < 0 || selected_ >= static_cast<int>(rows_.size())) return;
+    stopListening();
+    rows_.erase(rows_.begin() + selected_);
+    commit();
+    // The form's own button is gone with it: rebuilt after this click.
+    juce::MessageManager::callAsync([safe = juce::Component::SafePointer(this)] {
+      if (safe != nullptr) safe->rebuild();
+    });
   }
 
   void addRow() {
@@ -588,6 +614,7 @@ private:
     if (pairListening_) stopListening();
     rows_.push_back(b);
     listening_ = static_cast<int>(rows_.size()) - 1;
+    selected_ = listening_;
     proc_.beginMidiListen();
     rebuild();
   }
@@ -620,8 +647,7 @@ private:
     if (pairListening_) stopListening();
     proc_.beginMidiListen();
     listening_ = row;
-    for (size_t i = 0; i < rowViews_.size(); ++i)
-      rowViews_[i]->setListening(static_cast<int>(i) == listening_);
+    for (auto& v : rowViews_) v->setListening(selected_ == listening_);
   }
 
   void stopListening() {
@@ -646,6 +672,7 @@ private:
         MidiBinding base;
         const auto sw = proc_.organModel().switches.find(id_);
         base.latching = sw == proc_.organModel().switches.end() || sw->second.latching;
+        selected_ = static_cast<int>(rows_.size());
         for (const MidiBinding& b : MidiMap::bindingsForOnOff(base, on, onValue, off, offValue))
           rows_.push_back(b);
         commit();
@@ -677,9 +704,45 @@ private:
     }
   }
 
-  // One message works one control: a message another control used moves
-  // here, and the line under the buttons names what lost it (#1012).
+  // A message another control of another kind uses asks first (#1654): Keep
+  // both works both, Move here takes it, and the line under the buttons names
+  // what lost it (#1012); Cancel puts the rows back.
   void commit() {
+    if (asking_) return;
+    const auto others = proc_.bindingConflicts(kind_, id_, rows_);
+    if (others.empty()) {
+      apply();
+      return;
+    }
+    MidiBinding learned;
+    learned.targetKind = kind_;
+    learned.targetId = id_;
+    for (const auto& r : rows_)
+      if (std::any_of(others.begin(), others.end(), [&](const MidiBinding& o) { return o.source == r.source; })) {
+        learned.source = r.source;
+        break;
+      }
+    asking_ = true;
+    juce::Component::SafePointer<juce::Component> self(this);
+    MidiEventDialog::askKeepBoth(proc_, learned, others, [this, self, others](MasterpieceProcessor::LearnChoice c) {
+      if (self == nullptr) return;
+      asking_ = false;
+      using Choice = MasterpieceProcessor::LearnChoice;
+      if (c == Choice::Cancel) {
+        rows_.clear();
+        for (const auto* b : proc_.midiMap().bindingsFor(kind_, id_)) rows_.push_back(*b);
+      } else {
+        if (c == Choice::KeepBoth)
+          for (auto& r : rows_)
+            if (std::any_of(others.begin(), others.end(), [&](const MidiBinding& o) { return o.source == r.source; }))
+              r.alongside = true;
+        apply();
+      }
+      rebuild();
+    });
+  }
+
+  void apply() {
     const auto displaced = proc_.setObjectBindings(kind_, id_, rows_);
     if (displaced.empty()) return;
     juce::StringArray names;
@@ -698,13 +761,15 @@ private:
   MidiTargetKind kind_;
   Id id_;
   std::vector<MidiBinding> rows_;
+  bool asking_ = false;
   std::vector<std::unique_ptr<ReceiveRow>> rowViews_;
   int listening_ = -1;
+  int selected_ = 0;
   bool pairListening_ = false;
   int pairShown_ = 0;
-  Header header_;
-  juce::Viewport viewport_;
-  juce::Component list_;
+  juce::Label chooserName_;
+  juce::ComboBox chooser_;
+  juce::TextButton remove_{TRANS("Delete")};
   juce::TextButton add_{TRANS("New event")};
   juce::TextButton pair_{TRANS("Learn on and off")};
   juce::Label empty_, note_, moved_;
@@ -1582,6 +1647,40 @@ juce::String MidiEventDialog::describeIncoming(const MidiBinding& b) {
   return what;
 }
 
+std::pair<juce::String, juce::String> MidiEventDialog::keepBothText(const MasterpieceProcessor& p,
+                                                                   const MidiBinding& learned,
+                                                                   const std::vector<MidiBinding>& others) {
+  juce::StringArray names;
+  for (const auto& b : others) {
+    const auto name = targetName(p, b.targetKind, b.targetId);
+    names.addIfNotAlreadyThere(name.isNotEmpty() ? name : TRANS("another control"));
+  }
+  const auto control = targetName(p, learned.targetKind, learned.targetId);
+  juce::String message = TRANS("%1 already works these controls:").replace("%1", describeIncoming(learned));
+  for (const auto& n : names) message << "\n  - " << n;
+  message << "\n\n" << TRANS("Keep both: one press works all of them. Move here: only %1 answers it.")
+                           .replace("%1", control.isNotEmpty() ? control : TRANS("this control"));
+  return {TRANS("Learn %1").replace("%1", control), message};
+}
+
+void MidiEventDialog::askKeepBoth(const MasterpieceProcessor& p, const MidiBinding& learned,
+                                  const std::vector<MidiBinding>& others,
+                                  std::function<void(MasterpieceProcessor::LearnChoice)> done) {
+  using Choice = MasterpieceProcessor::LearnChoice;
+  const auto [title, message] = keepBothText(p, learned, others);
+  juce::AlertWindow::showAsync(
+      juce::MessageBoxOptions()
+          .withIconType(juce::MessageBoxIconType::QuestionIcon)
+          .withTitle(title)
+          .withMessage(message)
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Keep both"), 1).withPreferredAction())
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Move here"), 2))
+          .withButton(juce::MessageBoxButtonOptions(TRANS("Cancel"), 0).withRole(juce::MessageBoxButtonRole::cancel)),
+      [done = std::move(done)](int result) {
+        if (done) done(result == 1 ? Choice::KeepBoth : result == 2 ? Choice::MoveHere : Choice::Cancel);
+      });
+}
+
 juce::StringArray MidiEventDialog::sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id) {
   juce::StringArray out;
   for (const MidiSend& s : map.sendsFor(kind, id)) {
@@ -1608,7 +1707,7 @@ void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
   auto content = std::make_unique<MidiEventContent>(p, kind, id);
   // Wide enough for a switch's or a piston's row with its off and on values
   // and its debounce time, and for a shoe's range of programs.
-  content->setSize(MidiMap::hasSendState(kind) || pressable(kind) ? 1040 : 760, 500);
+  content->setSize(MidiMap::hasSendState(kind) || pressable(kind) ? 1040 : 960, 500);
   juce::DialogWindow::LaunchOptions o;
   o.content.setOwned(content.release());
   o.dialogTitle = (name.isNotEmpty() ? name : objectName(p, kind, id)) + " - MIDI";
@@ -1639,6 +1738,17 @@ public:
                                "Kept for the next stops learned."));
     alsoSend_.setToggleState(proc_.learnAlsoSends(), juce::dontSendNotification);
     alsoSend_.onClick = [this] { proc_.setLearnAlsoSends(alsoSend_.getToggleState()); };
+    // A lit tab that springs back (#1640): each press flips the stop, and the
+    // lamp shows where it is.
+    addAndMakeVisible(button_);
+    button_.setButtonText(TRANS("Push button"));
+    button_.setTooltip(TRANS("For a momentary button or a tab that springs back. One press draws the stop and the next "
+                             "press cancels it. Kept for the next stops learned."));
+    button_.setToggleState(learnAsButton(), juce::dontSendNotification);
+    button_.onClick = [this] {
+      learnAsButton() = button_.getToggleState();
+      note_.setText(noteText(), juce::dontSendNotification);
+    };
     addAndMakeVisible(again_);
     again_.onClick = [this] { start(); };
     addAndMakeVisible(close_);
@@ -1648,7 +1758,7 @@ public:
         if (dw != nullptr) dw->closeButtonPressed();
       });
     };
-    setSize(460, 210);
+    setSize(460, 240);
     start();
   }
   ~LearnOnOffContent() override {
@@ -1660,6 +1770,7 @@ public:
     step_.setBounds(r.removeFromTop(30));
     note_.setBounds(r.removeFromTop(64));
     alsoSend_.setBounds(r.removeFromTop(28));
+    button_.setBounds(r.removeFromTop(28));
     auto buttons = r.removeFromBottom(30);
     close_.setBounds(buttons.removeFromRight(110));
     buttons.removeFromRight(8);
@@ -1673,10 +1784,23 @@ private:
     shown_ = -1;
     again_.setButtonText(TRANS("Learn again"));
     again_.setEnabled(false);
-    note_.setText(TRANS("Move the stop on the console: on first, then off. The messages it sends are learned for "
-                        "this stop, in place of the ones it had."),
-                  juce::dontSendNotification);
+    note_.setText(noteText(), juce::dontSendNotification);
     startTimerHz(20);
+  }
+
+  // The choice is the player's console's, the same for every tab: kept while
+  // the program runs.
+  static bool& learnAsButton() {
+    static bool asButton = false;
+    return asButton;
+  }
+
+  juce::String noteText() const {
+    return button_.getToggleState()
+               ? TRANS("Press the button on the console and let it go. Each press then switches this stop, in place "
+                       "of the messages it had.")
+               : TRANS("Move the stop on the console: on first, then off. The messages it sends are learned for "
+                       "this stop, in place of the ones it had.");
   }
 
   void timerCallback() override {
@@ -1688,7 +1812,15 @@ private:
       MidiBinding base;
       const auto sw = proc_.organModel().switches.find(id_);
       base.latching = sw == proc_.organModel().switches.end() || sw->second.latching;
-      const auto rows = MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
+      // A button: the press alone, and the lamp lit by the press's message
+      // at its value and dark at 0.
+      const bool asButton = button_.getToggleState();
+      if (asButton) {
+        off = on;
+        offValue = 0;
+      }
+      const auto rows = asButton ? MidiMap::bindingsForButton(base, on)
+                                 : MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
       proc_.setObjectBindings(MidiTargetKind::Switch, id_, rows);
       juce::StringArray what;
       for (const auto& b : rows) what.add(MidiEventDialog::describeBinding(b));
@@ -1721,7 +1853,10 @@ private:
     }
     if (const int step = proc_.midiListenPairStep(); step != shown_) {
       shown_ = step;
-      step_.setText(step == 0 ? TRANS("Move it on...") : TRANS("Now move it off..."), juce::dontSendNotification);
+      if (button_.getToggleState())
+        step_.setText(step == 0 ? TRANS("Press it...") : TRANS("Now let it go..."), juce::dontSendNotification);
+      else
+        step_.setText(step == 0 ? TRANS("Move it on...") : TRANS("Now move it off..."), juce::dontSendNotification);
     }
   }
 
@@ -1730,7 +1865,7 @@ private:
   bool listening_ = false;
   int shown_ = -1;
   juce::Label step_, note_;
-  juce::ToggleButton alsoSend_;
+  juce::ToggleButton alsoSend_, button_;
   juce::TextButton again_, close_{TRANS("Close")};
 };
 
@@ -1745,6 +1880,11 @@ void MidiEventDialog::showLearnOnOff(MasterpieceProcessor& p, Id switchId) {
   o.useNativeTitleBar = true;
   o.resizable = false;
   launchDialog(o);
+}
+
+std::unique_ptr<juce::Component> MidiEventDialog::makeContent(MasterpieceProcessor& p, MidiTargetKind kind,
+                                                              Id id) {
+  return std::make_unique<MidiEventContent>(p, kind, id);
 }
 
 std::unique_ptr<juce::Component> MidiEventDialog::makeSendPanel(MasterpieceProcessor& p,

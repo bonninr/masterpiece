@@ -43,6 +43,7 @@ countries: it ch sm va
 "Frame %1 of %2" = "Passo %1 di %2"
 "Now press the control on your console that should do this. Right-click the piston again to cancel." = "Ora premi sulla consolle il comando che deve eseguire questa funzione. Clicca di nuovo con il tasto destro sul pulsante per annullare."
 "Press Set, then a piston, to store what is drawn. A piston never set does nothing. Right-click any piston to map it to your console." = "Premi Set, poi un pulsante, per memorizzare i registri inseriti. Un pulsante mai programmato non fa nulla. Clicca con il tasto destro su un pulsante per associarlo alla tua consolle."
+"Press Set, then a piston, to store what is drawn. A piston never set clears the stops it could set. Right-click any piston to map it to your console." = "Premi Set, poi un pulsante, per memorizzare i registri inseriti. Un pulsante mai programmato annulla i registri che potrebbe impostare. Clicca con il tasto destro su un pulsante per associarlo alla tua consolle."
 "(default)" = "(predefinito)"
 "Go to a frame" = "Vai a un passo"
 "The frame ending in %1, among the ten shown" = "Il passo che termina con %1, tra i dieci mostrati"
@@ -216,9 +217,6 @@ countries: it ch sm va
 "Listen" = "Ascolta"
 "Invert" = "Inverti"
 "Nothing works this yet. Press New event, then press the button, pull the drawstop or move the pedal on your console." = "Per ora nulla lo comanda. Premi Nuovo evento, poi premi il pulsante, tira il tirante o muovi il pedale sulla tua consolle."
-"Add a row for every message that works this. A rocker tab or a console with separate draw and cancel buttons is two rows: one that draws it and one that cancels it. Listen fills a row from the next message your console sends. A message already used by something else moves here. Saved with this organ." = "Aggiungi una riga per ogni messaggio che lo comanda. Una placchetta o una consolle con pulsanti separati per inserire e disinserire sono due righe: una che lo inserisce e una che lo disinserisce. Ascolta riempie una riga con il prossimo messaggio inviato dalla tua consolle. Un messaggio già usato per altro passa qui. Salvato con questo organo."
-"Add a row for every message that works this. A rocker tab or a console with separate draw and cancel buttons is two rows: one that draws it and one that cancels it. Listen fills a row from the next message your console sends. One message can work several stops and couplers; a message used by anything else moves here. Saved with this organ." = "Aggiungi una riga per ogni messaggio che lo comanda. Una placchetta o una consolle con pulsanti separati per inserire e disinserire sono due righe: una che lo inserisce e una che lo disinserisce. Ascolta riempie una riga con il prossimo messaggio inviato dalla tua consolle. Un messaggio può comandare più registri e unioni; un messaggio già usato per altro passa qui. Salvato con questo organo."
-"Add a row for every pedal or knob that moves this. Closed at and Open at are the values your pedal sends at its two ends, when it does not travel the whole 0 to 127; Invert turns a pedal wired backwards around. One pedal can move several shoes. Saved with this organ." = "Aggiungi una riga per ogni pedale o manopola che lo muove. Chiuso a e Aperto a sono i valori che il tuo pedale invia ai due estremi, quando non percorre tutto l'intervallo da 0 a 127; Inverti rigira un pedale collegato al contrario. Un pedale può muovere più staffe. Salvato con questo organo."
 "New event" = "Nuovo evento"
 "none" = "nessuno"
 "When on" = "All'attivazione"
@@ -606,6 +604,8 @@ countries: it ch sm va
 "Send events leave out a console's own message" = "Gli eventi di invio omettono il messaggio proprio della consolle"
 "For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message" = "Per una consolle che accende le proprie spie: un registro azionato dalla consolle omette l'evento di invio che ripete lo stesso messaggio"
 "General Cancel also puts the keyboards back on their own manuals" = "L'annullatore generale riporta anche le tastiere sui propri manuali"
+"Empty combinations clear the stops" = "Le combinazioni vuote annullano i registri"
+"A piston never set clears the stops it could set: an empty general the whole organ, an empty divisional its division. Off, it leaves the stops drawn." = "Un pistone mai memorizzato toglie i registri che potrebbe inserire: un generale vuoto tutto l'organo, un divisionale vuoto la sua divisione. Disattivato, lascia i registri inseriti."
 "Sustain pedal: controller 64 holds the notes let go" = "Pedale di sustain: il controller 64 mantiene le note rilasciate"
 "Learn manual buttons..." = "Impara pulsanti dei manuali..."
 "Learn page +" = "Impara pagina +"
@@ -691,8 +691,6 @@ countries: it ch sm va
 
 # src/mp_ui/TuningPanel.cpp
 "Pitch (A)" = "Diapason (La)"
-"A temperament from a Scala .scl file: twelve notes, repeating at the octave" = "Un temperamento da un file Scala .scl: dodici note, che si ripetono all'ottava"
-"A Scala temperament" = "Un temperamento Scala"
 "%1 was not loaded: %2" = "%1 non è stato caricato: %2"
 "Original (%1)" = "Originale (%1)"
 "Original temperament" = "Temperamento originale"
@@ -702,7 +700,6 @@ countries: it ch sm va
 "%1 cents from the organ's own" = "%1 cent rispetto a quello dell'organo"
 
 # src/mp_ui/TuningPanel.h
-"Scala file..." = "File Scala..."
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Manca un pacchetto che questo organo suona"
@@ -1223,3 +1220,5 @@ countries: it ch sm va
 "limit %1, %2 held in time" = "limite %1, %2 in tempo"
 "This organ's samples are in another program's format" = "I campioni di quest'organo sono nel formato di un altro programma"
 "%1 of its samples are stored in the compressed format of the program the set was made for, which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as uncompressed WAV files play in Masterpiece." = "%1 dei suoi campioni sono salvati nel formato compresso del programma per cui il set è stato creato, che Masterpiece non sa leggere. Le canne a cui appartengono restano mute. I campioni installati come file WAV non compressi suonano in Masterpiece."
+"Start Masterpiece in full screen" = "Avvia Masterpiece a schermo intero"
+"Off by default. On, the window opens in full screen: a console that starts by itself comes up ready to play. F11 or Escape leaves full screen." = "Disattivato per impostazione predefinita. Attivato, la finestra si apre a schermo intero: una consolle che si avvia da sola è subito pronta per suonare. F11 o Esc escono dallo schermo intero."

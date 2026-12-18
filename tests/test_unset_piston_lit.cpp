@@ -1,6 +1,5 @@
 // A piston pressed with nothing stored lights up (#1532): the player sees the
 // press reach it, on the screen or from the console, before anything is set.
-// And it cancels what it could set, as a new organ's blank pistons do (#1536).
 #include "MpTest.h"
 
 #ifdef MP_TEST_HAS_AUDIO
@@ -47,15 +46,65 @@ public:
       const auto& pc = proc.playerCombinations();
       MP_CHECK(!pc.generalSet(3), "General 3 holds nothing");
       proc.setStopEngaged(901, true);
+      // General 1 holds the drawn stop and is the active piston.
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      proc.pressGeneral(1);
+      MP_CHECK(pc.litGeneral() == 1, "General 1 lit as the active piston");
       proc.pressGeneral(3);
       MP_CHECK(pc.litGeneral() == 3, "General 3 lit after its press: " + std::to_string(pc.litGeneral()));
       MP_CHECK(!pc.generalSet(3), "and still holds nothing");
-      MP_CHECK(!proc.stopEngaged(901), "General 3, never set, cancels the drawn stop");
-      proc.setStopEngaged(901, true);
+      MP_CHECK(proc.stopEngaged(901), "General 3, never set, leaves the drawn stop (#1692)");
+      // Lit a quarter of a second only: the active piston lights again (#1692).
+      {
+        juce::AudioBuffer<float> block(2, 256);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 60; ++i) {
+          block.clear();
+          proc.processBlock(block, midi);
+        }
+      }
+      MP_CHECK(pc.litGeneral() == 1, "General 1 lit again after the empty press: " + std::to_string(pc.litGeneral()));
+      // A set piston pressed during the flash stays lit after it.
+      proc.setCaptureMode(true);
+      proc.pressGeneral(2);
+      proc.setCaptureMode(false);
+      proc.pressGeneral(1);
+      proc.pressGeneral(3);
+      proc.pressGeneral(2);
+      {
+        juce::AudioBuffer<float> block(2, 256);
+        juce::MidiBuffer midi;
+        for (int i = 0; i < 60; ++i) {
+          block.clear();
+          proc.processBlock(block, midi);
+        }
+      }
+      MP_CHECK(pc.litGeneral() == 2, "General 2, pressed during the flash, stays lit: " + std::to_string(pc.litGeneral()));
       proc.pressDivisional(801, 2);
       MP_CHECK(pc.litDivisional(801) == 2, "Divisional 2 lit after its press: " + std::to_string(pc.litDivisional(801)));
       MP_CHECK(pc.litGeneral() == 0, "General 3 dark again");
-      MP_CHECK(!proc.stopEngaged(901), "Divisional 2, never set, cancels its division's stop");
+      MP_CHECK(proc.stopEngaged(901), "Divisional 2, never set, leaves its division's stop");
+      MP_CHECK(proc.stepperNext() && proc.stopEngaged(901), "and so does a sequencer step never set");
+      // With the setting on, each cancels what it could set (#1536).
+      const juce::File global = proc.globalSettingsFile();
+      const bool hadGlobal = global.existsAsFile();
+      const juce::String keptGlobal = hadGlobal ? global.loadFileAsString() : juce::String();
+      MP_CHECK(!proc.emptyCombinationsClear(), "the setting is off by default");
+      proc.setEmptyCombinationsClear(true);
+      MP_CHECK(global.loadFileAsString().contains("emptycombinationsclear 1"), "and is kept with the program's settings");
+      proc.pressGeneral(3);
+      MP_CHECK(!proc.stopEngaged(901) && pc.litGeneral() == 3 && !pc.generalSet(3), "on, General 3 cancels the stop");
+      proc.setStopEngaged(901, true);
+      proc.pressDivisional(801, 2);
+      MP_CHECK(!proc.stopEngaged(901) && pc.litDivisional(801) == 2, "Divisional 2 cancels its division's stop");
+      proc.setStopEngaged(901, true);
+      MP_CHECK(proc.stepperNext() && !proc.stopEngaged(901), "and a sequencer step the organ's");
+      proc.setEmptyCombinationsClear(false);
+      MP_CHECK(!global.loadFileAsString().contains("emptycombinationsclear"), "off again, it leaves no line");
+      if (hadGlobal) global.replaceWithText(keptGlobal);
+      else global.deleteFile();
       proc.settingsFileFor(odf).deleteFile();
       proc.combinationFileFor(odf).deleteFile();
     }

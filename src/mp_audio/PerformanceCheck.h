@@ -4,7 +4,8 @@
 // again and again so the release tails pile up, the chord growing until a
 // block comes late; then the same with each option turned the other way:
 // the faster engine, real-time render threads, every logical processor,
-// bypass of all effects, quick sleep of the render threads. The most voices each setup sounded with every block
+// bypass of all effects, quick sleep of the render threads, and a series of
+// render thread counts (#1684). The most voices each setup sounded with every block
 // in time, the best combination of the options that helped, and the
 // player's own settings back at the end.
 //
@@ -28,10 +29,11 @@ struct PerfSetup {
   bool quickSleep = false;     // render threads sleep at once on an atomic wait
   int sharing = 0;             // 0 chunks of 16, 1 fixed shares, 2 chunks of 32
   int prefetch = 0;            // software prefetch, voices ahead; 0 off
+  int threads = 0;             // render threads chosen, the audio thread included; 0 automatic
   bool operator==(const PerfSetup& o) const {
     return faster == o.faster && realtime == o.realtime && everyProcessor == o.everyProcessor &&
            bypassEffects == o.bypassEffects && quickSleep == o.quickSleep && sharing == o.sharing &&
-           prefetch == o.prefetch;
+           prefetch == o.prefetch && threads == o.threads;
   }
   bool operator!=(const PerfSetup& o) const { return !(*this == o); }
 };
@@ -78,16 +80,27 @@ public:
     // What the system says of the processor's heat ("71 °C", "serious"),
     // empty when it says nothing.
     virtual std::string heat() { return {}; }
+    // The logical processors the program may use, 0 when unknown: the
+    // series of render thread counts goes up to it (#1684).
+    virtual int logicalProcessors() const { return 0; }
+    // The threads that render now, the audio thread included; 0 unknown.
+    virtual int threadsNow() const { return 0; }
   };
 
   // Again: the player's settings measured once more at the end, against
   // the first run: a gap between the two is the computer slowing down.
   // FixedShares and Chunks32 set the sharing, from the player's; Prefetch
-  // turns prefetch on (kPrefetchVoices ahead) or off.
+  // turns prefetch on (kPrefetchVoices ahead) or off. Threads stands for
+  // the series of render thread counts (threadSeries()), a run for each,
+  // in place of EveryProcessor when the rig knows its processors.
   enum class Option { None, Faster, Realtime, EveryProcessor, BypassEffects, QuickSleep, FixedShares, Chunks32,
-                      Prefetch, Best, Again };
+                      Prefetch, Threads, Best, Again };
   static constexpr int kPrefetchVoices = 4;
   static const char* optionName(Option o);
+  // The render thread counts to measure on `processors` logical
+  // processors, the count in use (`now`) left out: 2, 4, 8, 12, 16, 24
+  // and so on below the processors, and the processors themselves.
+  static std::vector<int> threadSeries(int processors, int now);
 
   // One setup measured.
   struct Run {
@@ -101,6 +114,7 @@ public:
     bool atLimit = false;     // stopped by the player's voice limit
     double speed = 0.0;       // processorSpeed() as the run began, 0 unknown
     std::string heat;         // Rig::heat() as the run began
+    int threadsUsed = 0;      // Rig::threadsNow() as the run began, 0 unknown
   };
 
   struct Timing {
@@ -132,8 +146,13 @@ public:
   bool cancelled() const { return cancelled_; }
   const std::vector<Run>& runs() const { return runs_; }
   // The setup measured best, and its run; the player's own when nothing
-  // did better.
+  // did better. Better means more than kGainPercent more voices, or more
+  // than the spread of the player's two runs when that is larger: a gain
+  // inside that spread is the computer's own variation.
   const Run* best() const;
+  // How far the player's two runs (the first and "Your settings again")
+  // lie apart, in percent of the lower; -1 before both ran.
+  int spreadPercent() const;
   const PerfSetup& playerSetup() const { return player_; }
   // How far: the run in hand and how many there will be.
   int runIndex() const { return static_cast<int>(runs_.size()); }
@@ -163,7 +182,12 @@ private:
   Phase phase_ = Phase::Idle;
   bool cancelled_ = false;
   PerfSetup player_;
-  std::vector<Option> plan_;  // the options still to measure
+  // A run to come: its option, and for Option::Threads its thread count.
+  struct Step {
+    Option option = Option::None;
+    int threads = 0;
+  };
+  std::vector<Step> plan_;  // the runs still to measure
   bool bestPlanned_ = false;
   bool againPlanned_ = false;
   PerfSetup combined_;        // the options that helped, together

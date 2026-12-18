@@ -13,6 +13,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "AccessibleToggle.h"
+#include "Mobile.h"
 #include "CombinationsWindow.h"
 #include "CouplersWindow.h"
 #include "LearnInTurnWindow.h"
@@ -20,6 +21,8 @@
 #include "SplitKeyboardWindow.h"
 #include "TunerWindow.h"
 #include "StatisticsWindow.h"
+#include "VirtualDisplaysWindow.h"
+#include "ControllersWindow.h"
 #include "PerformanceCheckWindow.h"
 #include "TuningPanel.h"
 #include "Console.h"
@@ -80,12 +83,16 @@ public:
     return createAccessibilityHandler();
   }
 
+  // Touch: a finger held still opens the MIDI menu, for a test to fire.
+  LongPress& longPress() { return longPress_; }
+
 protected:
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override;
 
 private:
   juce::String accessibleName_;
   bool draggedAcross_ = false;
+  LongPress longPress_;
 };
 
 // One division's stops, as a column of latching buttons. A stop whose ranks
@@ -331,6 +338,27 @@ int textButtonTextWidth(juce::TextButton& b);
 // 0, the menu is in the Mac's own menu bar and takes no room.
 TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile);
 
+// The crescendo's step as the tuning button shows it under the temperament
+// (#1724): the bare number, 0 at rest; empty on an organ with no crescendo
+// (step below 0).
+inline juce::String crescendoStepText(int step) { return step < 0 ? juce::String() : juce::String(step); }
+
+// The band's tuning button: what is in force, and the crescendo's step in
+// small figures under it when the organ has a crescendo.
+class TuningButton final : public juce::TextButton {
+ public:
+  void setStepText(const juce::String& t) {
+    if (t == step_) return;
+    step_ = t;
+    repaint();
+  }
+  const juce::String& stepText() const { return step_; }
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+
+ private:
+  juce::String step_;
+};
+
 // The width a page tab gives the icon that opens the page in a window of its
 // own. A finger needs a wider target than a mouse: on phones and tablets the
 // icon takes 44 pixels of the tab and is drawn at the same size as elsewhere.
@@ -433,6 +461,8 @@ public:
   static juce::ResizableWindow* menuTarget(const std::vector<juce::ResizableWindow*>& detached,
                                            const juce::Component* active);
   juce::ResizableWindow* frontDetachedWindow() const;
+  // Its panel, when that window is a panel's.
+  PanelView* frontPanelView() const;
   bool fullScreen() const { return fullScreen_; }
   // For tests: the band brought over the console, or taken away, as the
   // mouse at the top edge does; and where the menus and the console are.
@@ -584,6 +614,7 @@ private:
   // A learn that took, shown briefly over the console (#1508).
   LearnToast learnToast_;
   uint32_t shownLearned_ = 0;
+  bool askingKeepBoth_ = false;
   // The viewport shows this holder, the size of the scaled page; the console
   // sits at its top-left with the page's transform, as in a page window. A
   // viewport moves its viewed component itself, and with the console viewed
@@ -598,7 +629,7 @@ private:
   std::vector<std::unique_ptr<PageWindow>> pageWindows_;
   // `layout` is the console layout the window shows, -1 for the main window's.
   void openPageWindow(int page, juce::Rectangle<int> bounds = {}, int layout = -1,
-                        bool borderless = false);
+                        bool borderless = false, bool touch = false);
   // "main layout", "alternate layout 2 (portrait)": how a layout is offered.
   juce::String layoutName(int layout) const;
   void closePageWindow(PageWindow* window);
@@ -721,7 +752,11 @@ private:
   void toggleTuner();
   // Live statistics (#1421): the computer and the engine while playing.
   std::unique_ptr<juce::DocumentWindow> statisticsWindow_;
+  std::unique_ptr<juce::DocumentWindow> virtualDisplaysWindow_;
   void toggleStatistics();
+  void toggleVirtualDisplays();
+  std::unique_ptr<juce::DocumentWindow> controllersWindow_;
+  void toggleControllers();
   // The performance check (#1422): the best settings for this computer and
   // this organ, measured on it.
   std::unique_ptr<juce::DocumentWindow> perfCheckWindow_;
@@ -749,7 +784,7 @@ private:
   void toggleCombinations();
   // Temperament, pitch and transposer. Labelled with what is in force, so the
   // panel behind it only has to open to change something.
-  juce::TextButton tuningButton_;
+  TuningButton tuningButton_;
   // Releases every key. An organ pipe does not decay, so one stuck note goes
   // on sounding until something stops it -- and the usual causes (a coupler
   // changed mid-chord, a MIDI note-off lost on the cable) leave the player

@@ -41,8 +41,9 @@ public:
   }
   Sound sound() const { return static_cast<Sound>(sound_.load(std::memory_order_relaxed)); }
 
-  // Which beat of the bar is next, for a UI readout. 1-based; 0 when off.
-  int currentBeat() const { return enabled_ ? beat_ + 1 : 0; }
+  // The beat of the bar last struck, for a UI readout. 1-based; 0 when off
+  // and before the first click.
+  int currentBeat() const { return enabled_ ? struckBeat_.load(std::memory_order_relaxed) : 0; }
 
   // Mix clicks into the block. Additive, like every other voice: the organ is
   // already in the buffer.
@@ -54,7 +55,9 @@ private:
   double samplesPerBeat_ = 32000.0;
   double counter_ = 0.0;   // samples until the next click
   int beatsPerBar_ = 4;
-  int beat_ = 0;
+  int beat_ = 0;           // the beat the next click strikes
+  std::atomic<int> struckBeat_{0};
+  bool running_ = false;   // clicking in the last block: a start is a new bar
   bool enabled_ = false;
   float level_ = 0.5f;
 

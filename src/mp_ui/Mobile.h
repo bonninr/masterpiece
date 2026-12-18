@@ -26,9 +26,15 @@ inline bool automaticSetupOffered() {
 #endif
 }
 
-// Whether presses are worked as a finger's: on phones and tablets, and
-// elsewhere with MASTERPIECE_TOUCH=1, which tries it with a mouse.
+// Whether presses are worked as a finger's in every window: on phones and
+// tablets, and elsewhere with MASTERPIECE_TOUCH=1. Otherwise each window and
+// panel has its own Touch screen setting. A touch screen on Linux can send
+// the presses of a mouse, so the setting decides and the kind of press does not.
 bool touchInput();
+// The main window's Touch screen setting: the stop list and the Combinations
+// window follow it. True wherever touchInput() is.
+void setMainTouch(bool on);
+bool mainTouch();
 
 // A touch screen has no right button, and Android reports a mouse's as the
 // left one (#474): a finger held still for half a second opens what a
@@ -38,33 +44,90 @@ class LongPress : private juce::Timer {
 public:
   static constexpr int kMs = 500;
   std::function<void()> onHeld;
-  void begin(juce::Point<int> at) {
+  // `host`, when given, shows a ring under the finger for the second half of
+  // the wait: the menu is about to open.
+  void begin(juce::Point<int> at, juce::Component* host = nullptr) {
     at_ = at;
     held_ = false;
-    startTimer(kMs);
+    host_ = host;
+    ringShown_ = false;
+    startTimer(kMs / 2);
   }
   // A finger that moves is sliding or scrolling. True while it is still
   // where it pressed.
   bool moved(juce::Point<int> to) {
-    if (isTimerRunning() && to.getDistanceFrom(at_) > 8) stopTimer();
+    if (isTimerRunning() && to.getDistanceFrom(at_) > 8) end();
     return isTimerRunning();
   }
-  void end() { stopTimer(); }
+  void end() {
+    stopTimer();
+    hideRing();
+  }
   // The press became a long press: its release does nothing else.
   bool held() const { return held_; }
   bool waiting() const { return isTimerRunning(); }
+  // Whether the ring shows, for a test.
+  bool ringShown() const { return ring_ != nullptr && ring_->isVisible(); }
   juce::Point<int> where() const { return at_; }
   // What the timer does, for a test.
   void fire() {
     stopTimer();
+    hideRing();
     held_ = true;
     if (onHeld) onHeld();
   }
+  // The first half of the wait over, for a test.
+  void halfway() {
+    ringShown_ = true;
+    showRing();
+  }
 
 private:
-  void timerCallback() override { fire(); }
+  // A ring that closes in on the finger.
+  struct Ring : juce::Component, private juce::Timer {
+    Ring() {
+      setInterceptsMouseClicks(false, false);
+      startTimerHz(60);
+    }
+    void paint(juce::Graphics& g) override {
+      const float t = juce::jlimit(0.0f, 1.0f, static_cast<float>(juce::Time::getMillisecondCounter() - start) /
+                                                   static_cast<float>(kMs / 2));
+      auto r = getLocalBounds().toFloat().reduced(2.0f);
+      g.setColour(juce::Colours::white.withAlpha(0.35f));
+      g.drawEllipse(r, 3.0f);
+      juce::Path arc;
+      arc.addCentredArc(r.getCentreX(), r.getCentreY(), r.getWidth() / 2, r.getHeight() / 2, 0.0f, 0.0f,
+                        juce::MathConstants<float>::twoPi * t, true);
+      g.setColour(juce::Colour(0xff4aa8d8));
+      g.strokePath(arc, juce::PathStrokeType(3.0f));
+    }
+    void timerCallback() override { repaint(); }
+    uint32_t start = juce::Time::getMillisecondCounter();
+  };
+  void timerCallback() override {
+    if (!ringShown_) {
+      halfway();
+      startTimer(kMs - kMs / 2);
+      return;
+    }
+    fire();
+  }
+  void showRing() {
+    if (host_ == nullptr) return;
+    ring_ = std::make_unique<Ring>();
+    constexpr int kSize = 44;
+    ring_->setBounds(at_.x - kSize / 2, at_.y - kSize / 2, kSize, kSize);
+    host_->addAndMakeVisible(*ring_);
+  }
+  void hideRing() {
+    if (ring_ != nullptr && ring_->getParentComponent() != nullptr) ring_->getParentComponent()->removeChildComponent(ring_.get());
+    ring_.reset();
+  }
   juce::Point<int> at_;
   bool held_ = false;
+  bool ringShown_ = false;
+  juce::Component::SafePointer<juce::Component> host_;
+  std::unique_ptr<Ring> ring_;
 };
 
 // A component with a long press of its own, for a test to fire.
@@ -193,6 +256,14 @@ constexpr bool kLiveOnTop = true;
 // deleted when it closes (#1091). Phones and tablets show every dialog the
 // same way.
 juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, bool modal = true);
+// A window of the program opens where the player last left it, and at that
+// size when it is resizable; the place is written down as it hides or goes
+// (#1723). `kind` names the window, the same in every language.
+void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind);
+// The size a player added to a call-out panel, such as Rank routing, kept
+// between openings (#1723).
+juce::Point<int> savedCalloutExtra(const juce::String& kind);
+void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra);
 // Closes every dialog opened with `modal` false. They show the organ that is
 // loaded, so a load closes them first.
 void closeModelessDialogs();

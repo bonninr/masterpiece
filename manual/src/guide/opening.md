@@ -2,6 +2,8 @@
 
 This page covers every way an organ reaches the console: the file formats Masterpiece reads, organs installed in folders, organs played straight from their packages, sample sets that live in several places, demo sets, licences, the Open window, installing an organ package, and the load itself with its progress dialog. It tells you which file to pick, where Masterpiece looks for the rest of a set, and what the log says when something is missing.
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/RrPEh54Mvs4?rel=0" title="Tutorial 3: Organ installation and loading" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 Settings that decide how much memory an organ takes, and whether release tails stream from disk, are chosen at load time and are described in [Memory, loading and streaming](memory.md).
 
 ## Formats
@@ -85,6 +87,8 @@ The definition names its sample files relative to a package folder. The folder i
 
 When a set was reorganised with symbolic links, and the folder derived from the definition holds no `OrganInstallationPackages`, Masterpiece looks in the sample libraries it knows. A library is a folder that holds an `OrganInstallationPackages` folder. The library that holds the packages the definition names is used, and the log says `load: packages found in a known library`.
 
+A GrandOrgue `.organ` file names its packages by the folders in its sample paths, `OrganInstallationPackages/002512/...`. The search reads those folders too, so such a file finds its set from any folder once the set's root is a known library.
+
 Libraries come from two places:
 
 - `Hauptwerk/HauptwerkSampleSetsAndComponents` in the home folder, when it holds an `OrganInstallationPackages` folder.
@@ -93,6 +97,20 @@ Libraries come from two places:
 Libraries are collected automatically. Masterpiece has no setting that lists them by hand.
 
 For a layout that cannot be worked out from the path, the **Organ folder** row on the **Loading** tab of Organ settings, shown in the Advanced display mode, names the folder that holds `OrganInstallationPackages`. It is stored with the organ, takes effect at the next load, and has **Choose...** and **Default** buttons. By default it reads `From the definition (<folder>)`.
+
+### GrandOrgue definitions for Hauptwerk sets
+
+A GrandOrgue `.organ` file written for an unpacked Hauptwerk set names its samples by paths such as `OrganInstallationPackages\002512\Pipe\050-d.wav`, relative to the set's root. **File > Open organ...** opens such a file directly. **File > Install organ package...** takes packages only.
+
+Masterpiece takes the root as the folder of the `.organ` file, or its parent when that folder is `OrganDefinitions`:
+
+```
+<root>/<name>.organ
+<root>/OrganDefinitions/<name>.organ
+<root>/OrganInstallationPackages/002512/...
+```
+
+When the `.organ` file sits in another folder, the **Organ folder** row names the set's root.
 
 ## Installing an organ package
 

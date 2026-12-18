@@ -151,14 +151,30 @@ bool StopButton::keyPressed(const juce::KeyPress& key) {
 
 void StopButton::mouseDown(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) {
+    longPress_.end();
     if (onMidiMenu) onMidiMenu(*this);
     return;
+  }
+  // The main window's Touch screen setting: a finger held still opens the
+  // MIDI menu, and the stop moves as the finger lifts.
+  if (mainTouch() && onMidiMenu) {
+    longPress_.onHeld = [this] {
+      setState(juce::Button::buttonNormal);
+      if (onMidiMenu) onMidiMenu(*this);
+    };
+    longPress_.begin(e.getPosition(), this);
   }
   juce::TextButton::mouseDown(e);
 }
 
 void StopButton::mouseUp(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) return;
+  longPress_.end();
+  // Held for its menu: the stop stays as it was.
+  if (longPress_.held()) {
+    setState(juce::Button::buttonNormal);
+    return;
+  }
   // A drag that went across other stops has set them all; letting go is not
   // a click as well.
   if (std::exchange(draggedAcross_, false)) {
@@ -170,6 +186,7 @@ void StopButton::mouseUp(const juce::MouseEvent& e) {
 
 void StopButton::mouseDrag(const juce::MouseEvent& e) {
   if (e.mods.isPopupMenu()) return;
+  if (longPress_.waiting()) longPress_.moved(e.getPosition());
   if (onDragAcross && onDragAcross(*this, e)) {
     draggedAcross_ = true;
     return;
@@ -1214,6 +1231,28 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
   return out;
 }
 
+void TuningButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+  if (step_.isEmpty()) {
+    juce::TextButton::paintButton(g, highlighted, down);
+    return;
+  }
+  auto& lf = getLookAndFeel();
+  lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId), highlighted,
+                          down);
+  const auto colour = findColour(getToggleState() ? textColourOnId : textColourOffId)
+                          .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
+  g.setColour(colour);
+  // The name keeps the button's font, a little smaller to leave the step a
+  // line of its own below it.
+  auto area = getLocalBounds().reduced(4, 1);
+  const auto stepArea = area.removeFromBottom(juce::jmax(9, area.getHeight() * 3 / 10));
+  g.setFont(lf.getTextButtonFont(*this, area.getHeight()).withHeight(juce::jmin(14.0f, area.getHeight() * 0.75f)));
+  g.drawFittedText(getButtonText(), area, juce::Justification::centredBottom, 1);
+  g.setColour(colour.withMultipliedAlpha(0.8f));
+  g.setFont(juce::Font(juce::FontOptions(juce::jmin(11.0f, stepArea.getHeight() * 1.0f))));
+  g.drawFittedText(step_, stepArea, juce::Justification::centredTop, 1);
+}
+
 // ---------------------------------------------------------------- editor
 
 // The organ file dialog. Its own method rather than a lambda in the member
@@ -1399,6 +1438,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // Dialogs open in the middle of this window.
   setDialogCentre(this);
   setRememberWindowPlaces(proc_.rememberWindowPlaces());
+  console_.setTouchInput(proc_.touchScreen() || touchInput());
+  setMainTouch(proc_.touchScreen());
   juce::Desktop::getInstance().addGlobalMouseListener(&wheelFocus_);
 
   // The licence question, asked from the loading thread before a sample is
@@ -1455,6 +1496,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   addAndMakeVisible(top_);
   addChildComponent(learnToast_);
   shownLearned_ = proc_.learnedCount();
+  // A learn onto a message that already works another control asks (#1654).
+  proc_.setAskOnLearnConflict(true);
   // A thin line along the bottom, the whole width of the window, instead of
   // whatever the top bar's buttons left of it.
   auto& statusLine = top_.statusLabel();
@@ -1651,6 +1694,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   setSize(1280, 760);
   setResizable(true, true);
   top_.setStatus(TRANS("No organ loaded."));
+  // The controller profiles a learn from a pad looks in (#1652).
+  proc_.setDeviceProfiles(ControllersPanel::loadProfiles());
   startTimerHz(4);
 }
 
@@ -1665,6 +1710,8 @@ void MasterpieceEditor::WheelFocus::mouseWheelMove(const juce::MouseEvent& e, co
 }
 
 MasterpieceEditor::~MasterpieceEditor() {
+  proc_.setAskOnLearnConflict(false);
+  proc_.resolveLearnConflict(MasterpieceProcessor::LearnChoice::Cancel);
 #if JUCE_MAC
   if (macMenuBar_) juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -1732,6 +1779,13 @@ juce::ResizableWindow* MasterpieceEditor::frontDetachedWindow() const {
   for (const auto& w : pageWindows_) detached.push_back(w.get());
   for (const auto& w : panelWindows_) detached.push_back(w.get());
   return menuTarget(detached, juce::TopLevelWindow::getActiveTopLevelWindow());
+}
+
+PanelView* MasterpieceEditor::frontPanelView() const {
+  auto* front = frontDetachedWindow();
+  for (size_t i = 0; front != nullptr && i < panelWindows_.size(); ++i)
+    if (panelWindows_[i].get() == front) return panels_[i].get();
+  return nullptr;
 }
 
 void MasterpieceEditor::setFullScreen(bool on) {
@@ -2170,7 +2224,7 @@ juce::String MasterpieceEditor::layoutName(int layout) const {
 }
 
 void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, int layout,
-                                       bool borderless) {
+                                       bool borderless, bool touch) {
   if (auto* open = pageWindowFor(page)) {
     open->toFront(true);
     return;
@@ -2215,6 +2269,7 @@ void MasterpieceEditor::openPageWindow(int page, juce::Rectangle<int> bounds, in
     window->setBounds(area.getX() + offset, area.getY() + offset, w, h);
   }
   if (borderless) window->setBorderless(true);
+  window->setTouch(touch);
   window->onClosed = [this](PageWindow* w) {
     // Not from inside the window's own callback.
     juce::Component::SafePointer<MasterpieceEditor> self(this);
@@ -2250,7 +2305,7 @@ void MasterpieceEditor::rememberPageWindows() {
   for (const auto& w : pageWindows_) {
     const auto b = w->getBounds();
     places.push_back({w->page(), b.getX(), b.getY(), b.getWidth(), b.getHeight(), w->layout(),
-                       w->borderless()});
+                       w->borderless(), w->touch()});
   }
   proc_.setPageWindowPlaces(std::move(places));
 }
@@ -2278,7 +2333,7 @@ void MasterpieceEditor::restorePageWindows() {
   const auto places = proc_.pageWindowPlaces();
   for (const auto& p : places)
     if (p.page >= 0 && p.page < console_.pageCount())
-      openPageWindow(p.page, {p.x, p.y, p.w, p.h}, p.layout, p.borderless);
+      openPageWindow(p.page, {p.x, p.y, p.w, p.h}, p.layout, p.borderless, p.touch);
 }
 
 namespace {
@@ -2346,11 +2401,18 @@ void MasterpieceEditor::showMetronome(bool show) {
     const auto b = getScreenBounds();
     const auto& place = proc_.metronomeWindowPlace();
     if (!kMobile) {
-      // A place on a screen no longer there is forgotten.
-      const bool onScreen =
-          place.w > 0 && juce::Desktop::getInstance().getDisplays().getDisplayForPoint(juce::Point<int>(place.x + 40, place.y + 20)) != nullptr;
+      // A place on a screen no longer there is forgotten. JUCE gives the
+      // nearest display for any point, so the test is whether a display
+      // holds the window's title bar: one unplugged left the window there,
+      // out of reach (lecchu74, D#1648).
+      const juce::Point<int> grip(place.x + 40, place.y + 20);
+      const auto& displays = juce::Desktop::getInstance().getDisplays().displays;
+      const bool onScreen = place.w > 0 && std::any_of(displays.begin(), displays.end(), [grip](const auto& d) {
+                              return d.userArea.contains(grip);
+                            });
       if (onScreen) metronomeWindow_->setTopLeftPosition(place.x, place.y);
       else metronomeWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 140);
+      keepOnScreen(*metronomeWindow_);
     }
   }
   if (!show) proc_.rememberMetronome();
@@ -2369,11 +2431,32 @@ void MasterpieceEditor::toggleRecorder() {
                juce::Process::isForegroundProcess());
 }
 
+void MasterpieceEditor::toggleVirtualDisplays() {
+  if (virtualDisplaysWindow_ == nullptr) {
+    virtualDisplaysWindow_ = std::make_unique<VirtualDisplaysWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) virtualDisplaysWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+    keepWindowPlace(*virtualDisplaysWindow_, "virtual-displays");  // where the player last left it (#1723)
+  }
+  showFloating(*virtualDisplaysWindow_, !virtualDisplaysWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
+void MasterpieceEditor::toggleControllers() {
+  if (controllersWindow_ == nullptr) {
+    controllersWindow_ = std::make_unique<ControllersWindow>(proc_);
+    const auto b = getScreenBounds();
+    if (!kMobile) controllersWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
+    keepWindowPlace(*controllersWindow_, "controllers");  // where the player last left it (#1723)
+  }
+  showFloating(*controllersWindow_, !controllersWindow_->isVisible(), juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleStatistics() {
   if (statisticsWindow_ == nullptr) {
     statisticsWindow_ = std::make_unique<StatisticsWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) statisticsWindow_->setTopLeftPosition(b.getRight() - statisticsWindow_->getWidth() - 40, b.getY() + 80);
+    keepWindowPlace(*statisticsWindow_, "statistics");  // where the player last left it (#1723)
   }
   showFloating(*statisticsWindow_, !statisticsWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2384,6 +2467,7 @@ void MasterpieceEditor::toggleTuner() {
     // At the main window's top left, clear of the recorder at its top right.
     const auto b = getScreenBounds();
     if (!kMobile) tunerWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+    keepWindowPlace(*tunerWindow_, "tuner");  // where the player last left it (#1723)
   }
   showFloating(*tunerWindow_, !tunerWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2393,6 +2477,7 @@ void MasterpieceEditor::togglePerfCheck() {
     perfCheckWindow_ = std::make_unique<PerformanceCheckWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) perfCheckWindow_->setTopLeftPosition(b.getX() + 60, b.getY() + 100);
+    keepWindowPlace(*perfCheckWindow_, "performance-check");  // where the player last left it (#1723)
   }
   if (perfCheckWindow_->isVisible()) perfCheckWindow_->closeButtonPressed();
   else showFloating(*perfCheckWindow_, true, juce::Process::isForegroundProcess());
@@ -2419,6 +2504,7 @@ void MasterpieceEditor::toggleSplitKeyboard() {
     splitWindow_ = std::make_unique<SplitKeyboardWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) splitWindow_->setTopLeftPosition(b.getX() + 40, b.getY() + 80);
+    keepWindowPlace(*splitWindow_, "split-keyboard");  // where the player last left it (#1723)
   }
   showFloating(*splitWindow_, !splitWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2432,6 +2518,7 @@ void MasterpieceEditor::toggleCouplers() {
     const auto b = getScreenBounds();
     if (!kMobile)
       couplersWindow_->setTopLeftPosition(b.getRight() - couplersWindow_->getWidth() - 20, b.getY() + 80);
+    keepWindowPlace(*couplersWindow_, "couplers");  // where the player last left it (#1723)
   }
   showFloating(*couplersWindow_, !couplersWindow_->isVisible(), juce::Process::isForegroundProcess());
 }
@@ -2441,6 +2528,7 @@ void MasterpieceEditor::showLearnInTurn() {
     learnInTurn_ = std::make_unique<LearnInTurnWindow>(proc_);
     const auto b = getScreenBounds();
     if (!kMobile) learnInTurn_->setTopLeftPosition(b.getRight() - learnInTurn_->getWidth() - 20, b.getY() + 80);
+    keepWindowPlace(*learnInTurn_, "learn-in-turn");  // where the player last left it (#1723)
   }
   showFloating(*learnInTurn_, true, juce::Process::isForegroundProcess());
 }
@@ -2690,8 +2778,11 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
       juce::Logger::writeToLog("samples: and " +
                                juce::String(result.samples.missingFileCount - static_cast<int>(result.samples.missingFiles.size())) +
                                " more missing");
-    for (const auto& f : result.samples.failedFiles)
-      juce::Logger::writeToLog("samples: unreadable " + juce::String(f));
+    for (const auto& f : result.samples.failedFiles) {
+      const auto why = result.samples.failedWhy.find(f);
+      juce::Logger::writeToLog("samples: unreadable " + juce::String(f) +
+                               (why != result.samples.failedWhy.end() ? ": " + juce::String(why->second) : juce::String()));
+    }
     if (result.samples.standIns > 0)
       juce::Logger::writeToLog("samples: " + juce::String(result.samples.standIns) +
                                " standard noises played as generated ones");
@@ -3691,6 +3782,14 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
   const bool frontFull = front != nullptr ? front->isFullScreen() : fullScreen_;
   menu.addItem(18, TRANS("Fit window to page"), front != nullptr ? frontPage != nullptr && !frontFull : !fullScreen_);
   menu.addItem(21, TRANS("Remember window positions"), true, proc_.rememberWindowPlaces());
+  // The window in front again: a jamb on a touch screen beside a main window
+  // worked with a mouse.
+  auto* frontPanel = frontPanelView();
+  if (!touchInput())
+    menu.addItem(22, TRANS("Touch screen"), true,
+                 frontPage != nullptr    ? frontPage->touch()
+                 : frontPanel != nullptr ? frontPanel->layout().touch
+                                         : proc_.touchScreen());
   if (onFullScreen) {
     juce::PopupMenu::Item full(TRANS("Full screen"));
     full.setID(20).setTicked(frontFull);
@@ -3749,6 +3848,17 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          else
                            safe->setFullScreen(!safe->fullScreen_);
                        }
+                       if (c == 22) {
+                         if (auto* page = dynamic_cast<PageWindow*>(safe->frontDetachedWindow())) {
+                           page->setTouch(!page->touch());
+                         } else if (auto* panel = safe->frontPanelView()) {
+                           panel->setTouch(!panel->layout().touch);
+                         } else {
+                           safe->proc_.setTouchScreen(!safe->proc_.touchScreen());
+                           safe->console_.setTouchInput(safe->proc_.touchScreen() || touchInput());
+                           setMainTouch(safe->proc_.touchScreen());
+                         }
+                       }
                        if (c == 21) {
                          safe->proc_.setRememberWindowPlaces(!safe->proc_.rememberWindowPlaces());
                          setRememberWindowPlaces(safe->proc_.rememberWindowPlaces());
@@ -3773,6 +3883,9 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
   menu.addItem(14, TRANS("Split keyboard"), true, splitWindow_ != nullptr && splitWindow_->isVisible());
   menu.addItem(24, TRANS("Statistics"), true, statisticsWindow_ != nullptr && statisticsWindow_->isVisible());
   menu.addItem(25, TRANS("Performance check"), true, perfCheckWindow_ != nullptr && perfCheckWindow_->isVisible());
+  menu.addItem(26, TRANS("Virtual displays"), true,
+               virtualDisplaysWindow_ != nullptr && virtualDisplaysWindow_->isVisible());
+  menu.addItem(27, TRANS("Controllers"), true, controllersWindow_ != nullptr && controllersWindow_->isVisible());
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](int c) {
                        if (safe == nullptr || c == 0) return;
@@ -3785,6 +3898,8 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::windowMenu() {
                        if (c == 24) safe->toggleStatistics();
                        if (c == 14) safe->toggleSplitKeyboard();
                        if (c == 25) safe->togglePerfCheck();
+                       if (c == 26) safe->toggleVirtualDisplays();
+                       if (c == 27) safe->toggleControllers();
                      }};
 }
 
@@ -3931,6 +4046,19 @@ void MasterpieceEditor::timerCallback() {
                               juce::String::fromUTF8(" \xe2\x86\x90 ") + MidiEventDialog::describeIncoming(b);
     learnToast_.show(text, getLocalBounds());
     top_.setStatus(TRANS("Learned: %1").replace("%1", text));
+  }
+
+  // A learn onto a message that already works controls of other kinds
+  // (#1654): Keep both, Move here or Cancel.
+  if (const auto* conflict = proc_.learnConflict(); conflict != nullptr && !askingKeepBoth_) {
+    askingKeepBoth_ = true;
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    MidiEventDialog::askKeepBoth(proc_, conflict->learned, conflict->others,
+                                 [self](MasterpieceProcessor::LearnChoice choice) {
+                                   if (self == nullptr) return;
+                                   self->askingKeepBoth_ = false;
+                                   self->proc_.resolveLearnConflict(choice);
+                                 });
   }
 
   // A voicing step pressed on the console, for the rank chosen on the
@@ -4096,6 +4224,7 @@ void MasterpieceEditor::timerCallback() {
   {
     const auto tuning = TuningPanel::summary(proc_);
     if (tuningButton_.getButtonText() != tuning) tuningButton_.setButtonText(tuning);
+    tuningButton_.setStepText(crescendoStepText(proc_.crescendoStepShown()));
   }
 
   // Above the console while this program is in front, and not above anyone

@@ -59,6 +59,16 @@ public:
       const auto img = juce::ImageFileFormat::loadFrom(data, static_cast<size_t>(size));
       MP_CHECK(img.isValid() && img.getWidth() == 512 && img.getHeight() == 512, name + " is a 512 px tile");
       if (!img.isValid()) continue;
+      // Bright enough for a console's dark lettering (#1693): the default wood
+      // above all, and no tile near black.
+      double light = 0.0;
+      for (int y = 0; y < 512; y += 4)
+        for (int x = 0; x < 512; x += 4) {
+          const auto p = img.getPixelAt(x, y);
+          light += 0.2126 * p.getRed() + 0.7152 * p.getGreen() + 0.0722 * p.getBlue();
+        }
+      light /= 128.0 * 128.0;
+      MP_CHECK(light > (tone == 1 ? 150.0 : 65.0), name + " is bright: " + std::to_string(light));
       // Seamless: the last column meets the first, the last row the first,
       // about as closely as two neighbouring rows of the wood itself.
       for (const bool columns : {true, false}) {

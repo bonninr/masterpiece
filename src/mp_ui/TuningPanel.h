@@ -26,12 +26,15 @@ private:
   void refresh();
   void fillTemperaments();
   void showMidiMenu();
+  // A Scala file, a Hauptwerk temperament file, or a Hauptwerk package (#1718).
+  void loadTemperamentFile(const juce::File& f);
+  void chooseTemperament(const std::string& choice, const juce::String& shown);
 
   MasterpieceProcessor& proc_;
   juce::Label temperamentLabel_, pitchLabel_, transposeLabel_;
   juce::ComboBox temperament_;
   std::vector<std::string> choices_;  // by item id - 1
-  juce::TextButton scala_{TRANS("Scala file...")};
+  juce::TextButton scala_{TRANS("From file...")};
   juce::TextButton midi_{"MIDI"};
   std::unique_ptr<juce::FileChooser> chooser_;
 

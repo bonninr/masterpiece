@@ -311,7 +311,7 @@
 <section class="deep" id="platforms">
   <div class="wrap">
     <div class="section-head">
-      <h2>Download Masterpiece <span class="release-version">0.9.0</span> <span class="tone">for your computer, Raspberry Pi or tablet</span></h2>
+      <h2>Download Masterpiece <span class="release-version">0.11.0</span> <span class="tone">for your computer, Raspberry Pi or tablet</span></h2>
       <a class="more" href="https://github.com/bonninr/masterpiece/releases">All releases on GitHub</a>
     </div>
     <!-- One tile per system; a click opens its files, and opening one closes the
@@ -349,12 +349,13 @@
   </div>
 </section>
 
-<section class="deep dev-build" id="dev-build">
+<section class="deep dev-build" id="dev-build" style="display:none">
   <div class="wrap">
     <div class="section-head">
       <h2>Feeling adventurous? <span class="tone">Preview 0.11.0</span></h2>
       <a class="more" href="https://github.com/bonninr/masterpiece/releases/tag/0.11.0-dev">This build on GitHub</a>
     </div>
+    <p class="dev-stamp" id="dev-stamp" hidden></p>
     <p class="lead">The newest features as they arrive, built again after each series of changes toward 0.11.0. Some can still have rough edges: for services and concerts, the release above is the one to play. Reports from this build are welcome on <a href="https://github.com/bonninr/masterpiece/issues">GitHub</a>.</p>
     <!-- Fixed addresses: .github/workflows/dev-latest.yml replaces the files of
          the prerelease 0.11.0-dev under the same names after each build of dev.
@@ -865,6 +866,57 @@
     else timer = setTimeout(advance, STILL);
   });
   show(0);
+})();
+</script>
+<script>
+// The dev build on offer: its commit and when it was built, from the
+// prerelease itself, so a player whose organ computer stays offline can
+// tell whether the copy they have is the newest.
+fetch('https://api.github.com/repos/bonninr/masterpiece/releases/tags/0.11.0-dev')
+  .then(r => r.ok ? r.json() : null)
+  .then(rel => {
+    if (!rel) return;
+    const build = (rel.name.match(/build ([0-9a-f]{7})/) || [])[1];
+    // The release keeps the date it was first published on; its files carry
+    // the time of the build that replaced them.
+    const stamps = (rel.assets || []).map(a => a.updated_at).sort();
+    const when = new Date(stamps.length ? stamps[stamps.length - 1] : rel.published_at);
+    const el = document.getElementById('dev-stamp');
+    el.textContent = 'Released ' +
+      when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short'}) +
+      (build ? ' · build ' + build : '');
+    el.hidden = false;
+  })
+  .catch(() => {});
+</script>
+<!-- After a download from the release tiles: an offer to support the
+     project. The download goes on whatever the visitor chooses. -->
+<dialog class="support" id="support">
+  <p class="support-title">Download started</p>
+  <p>Masterpiece is free and open source. Donations help pay for server costs, build farm hardware, and future software and hardware development of the OpenPipes.org project.</p>
+  <p class="support-ask">Do you want to support the OpenPipes project?</p>
+  <div class="support-buttons">
+    <a class="btn primary" href="https://ko-fi.com/openpipesorg" target="_blank" rel="noopener">Support on Ko-fi</a>
+    <button class="btn" type="button" id="support-close">Close</button>
+  </div>
+</dialog>
+<script>
+(() => {
+  const d = document.getElementById('support');
+  if (!d || !d.showModal) return;
+  document.querySelectorAll('.platforms a[data-asset]').forEach(a =>
+    a.addEventListener('click', () => {
+      // Once per visitor in 90 days: a second file or the next version asks nothing.
+      const key = 'mp-support-shown', now = Date.now();
+      try {
+        if (now - Number(localStorage.getItem(key) || 0) < 90 * 864e5) return;
+        localStorage.setItem(key, String(now));
+      } catch (e) { /* no storage: ask each time */ }
+      setTimeout(() => d.showModal(), 300);
+    }));
+  document.getElementById('support-close').addEventListener('click', () => d.close());
+  d.querySelector('a').addEventListener('click', () => d.close());
+  d.addEventListener('click', e => { if (e.target === d) d.close(); });
 })();
 </script>
 </body>

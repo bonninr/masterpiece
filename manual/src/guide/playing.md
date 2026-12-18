@@ -141,6 +141,8 @@ Every organ has generals, divisionals, cancels and a sequencer of the player's
 own, whatever its file declares. They are the same on every organ, answer the
 same setter as the organ's pistons, and are saved per organ in the player's data.
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/mvzIxxqv4x4?rel=0" title="Tutorial 6: Combinations and crescendo" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 ![The Combinations window](../images/combinations.png)
 
 ### What a registration holds
@@ -181,6 +183,7 @@ shown, so they match the settings in force.
 |---|---|
 | View box | **Combinations and sequencer**, **Combinations only** or **Sequencer only**: which parts the window shows. Kept for every organ (`combinationsview`). |
 | **Pistons stay lit until another is pressed** | A piston stays lit until another piston or a cancel is pressed, whatever stops and couplers are moved by hand meanwhile. Off, any hand-drawn change unlights every piston. Off by default; kept for every organ (`pistonsstaylit`). |
+| **Empty combinations clear the stops** | A general, divisional or sequencer step with nothing stored cancels what it could set: a general and a step the whole organ, a divisional its own division. Off, the stops stay as they are. Off by default; kept for every organ (`emptycombinationsclear`). |
 | **Always on top** | Keeps the window above every other program's windows. Off, the window stays above the console while Masterpiece is in front. Off by default; kept for every organ. On Linux the stacking is fixed when the window opens. |
 | **Set turns off after storing** | After a piston has stored a combination, **Set** turns off, so the next press recalls it: the pistons of this window, the organ's own pistons on the console and in panels, and pistons pressed over MIDI. A sequencer step that stores a frame lets **Set** go as well. Off by default; kept for every organ. |
 | **Pistons leave the bass coupler** | The generals, divisionals and sequencer steps neither store nor recall the organ's bass and melody couplers, which stay as the player set them, as on consoles where they belong to the hands. The cancels still push them in. Off by default; kept for every organ. |
@@ -245,10 +248,11 @@ Names of targets read `General 3`, `Pedal divisional 2` (the division's name) an
 
 Pressing a general sets every element of the registration to its stored state.
 Pressing a divisional sets the elements of its division. A registration stored
-with nothing drawn recalls as a cancel. A piston or sequencer step that was
-never set cancels what it could set: a general and a step the whole organ, a
-divisional its own division. Pressing it also chooses it as the target for
-**Set**.
+with nothing drawn recalls as a cancel. A piston or sequencer step that was never
+set leaves the stops as they are and lights for a quarter of a second; pressing
+it also chooses it as the target for **Set**. With **Empty combinations clear the
+stops** (in the combinations window, off by default), it cancels what it could
+set: a general and a step the whole organ, a divisional its own division.
 
 ### Generals and cancels
 
@@ -333,8 +337,10 @@ chooses **Levels from 1** or **Levels from 0**; the
 - A level holds a number of generals, set with **-** and **+** beside the box
   (**10 a level** by default, 1 to 10).
 - **<** and **>** step through the generals (**The general before**, **The next
-  general**); the level buttons move a level (**The level before**, **The next
-  level**); the numbered buttons pick a general of the level.
+  general**); the numbered buttons pick a general of the level.
+- The level buttons (**The level before**, **The next level**) choose a level.
+  The stops stay as they are until a general is pressed, and the display shows a
+  dash for the general. **>** then recalls the first general of the level.
 - The main window shows two large numbers for level 2, general 3: the level
   in pale green and the general in pale orange.
 - A level button chooses the level. The stops stay as they are until you press
@@ -344,7 +350,12 @@ chooses **Levels from 1** or **Levels from 0**; the
   A two-line console display shows **L2** on its first line and **G3** on its
   second.
 - The divisionals are the same at every level of generals.
-- Kept for every organ: `stepperlevels`, `levelsize` and `levelsfromzero` in
+- **Own level** on the Divisionals row gives the divisionals levels of their
+  own, up to 40. Their **-** and **+** beside it move it, and the generals'
+  level buttons leave it alone. Right-click **-** or **+** to map a console
+  button to it. Each organ load starts at level 1, the set's own bank.
+- Kept for every organ: `stepperlevels`, `levelsize`, `levelsfromzero` and
+  `divisionallevels` in
   `settings.mpglobal`.
 
 ### Combination sets
@@ -586,6 +597,18 @@ Each step plays fewer voices under a full organ. The setting applies at once
 and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
 with no saved setting loads at **Fastest**.
 
+At **Most realistic**, each pipe follows the wind curve its definition gives
+for the upper harmonics: the level they lose when its air flow drops to a
+stated share of its reference.
+
+### Harmonics knobs
+
+Some Hauptwerk-format sets give each stop a **Harmonics** knob, such as the
+Caen demo with 16 of them. The knob raises or lowers the third and upper
+harmonics of the stop's pipes by about 0.19 dB a step, 6 dB for 32 steps. At
+its starting value the pipes sound as recorded. Pipes already sounding follow
+the knob as it moves.
+
 ### Pipe wind flow
 
 **Pipe wind flow** in the tuning panel scales the air every pipe draws from the
@@ -641,6 +664,8 @@ organ's own output, and only while the window shows. With no key held it reads
 **Window > Recorder** shows the Recorder window, a small window of its own that
 opens at the top right of the main window and leaves the console playable while
 it records. Its close button hides it.
+
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/SqGEKgvyHfk?rel=0" title="Tutorial 10: Recording and metronome" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
 
 ![The Recorder window](../images/recorder.png)
 
@@ -774,6 +799,8 @@ the panel and played through the organ, with a cursor that follows the playing.
 The panel is a **Score** tab after the console pages and the panels; the tab
 appears the first time **View > Score** is chosen. **File > Open score...**
 opens a score straight away.
+
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/rKx4DmuqXkM?rel=0" title="Tutorial 11: Score playback" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
 
 | Control | What it does |
 |---|---|

@@ -1282,9 +1282,9 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
   }
 
   // Touch: a finger held still opens the menu.
-  if (touch_) {
+  if (touch_ && holdMenus_) {
     if (!longPress_.onHeld) longPress_.onHeld = [this] { onLongPress(); };
-    longPress_.begin(where);
+    longPress_.begin(where, this);
   }
 
   // Topmost first: the controls are painted last, so they are hit first.
@@ -1358,6 +1358,12 @@ void ConsoleView::onLongPress() {
     heldButton_ = 0;
   }
   openMenuAt(longPress_.where(), false);
+}
+
+Id ConsoleView::switchAt(juce::Point<int> where) const {
+  for (auto it = items_.rbegin(); it != items_.rend(); ++it)
+    if (it->clickable && it->switchId != 0 && it->hitBounds.contains(where)) return it->switchId;
+  return 0;
 }
 
 void ConsoleView::openMenuAt(juce::Point<int> p, bool keys) {
@@ -1457,6 +1463,7 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
         case MidiTrigger::Momentary: what << "  " << TRANS("(while held)"); break;
         case MidiTrigger::EngageOnly: what << "  " << TRANS("(draw only)"); break;
         case MidiTrigger::DisengageOnly: what << "  " << TRANS("(cancel only)"); break;
+        case MidiTrigger::Relative: what << "  " << TRANS("(encoder)"); break;
         case MidiTrigger::Toggle:
         case MidiTrigger::ToggleBoth: what << "  " << TRANS("(toggle)"); break;
       }
@@ -1465,24 +1472,12 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
     for (const auto& line : sendsAndKeys) menu.addSectionHeader(line);
   }
   menu.addSeparator();
-  // The three ways to learn, in the order a player needs them (#1259): one
-  // message as the organ means it, a tab's two messages (on and off), and one
-  // message read another way. The organ says whether this switch latches (a
-  // drawstop, a coupler) or is held (a piston, a Set button), so the plain
-  // Learn follows it (#53).
+  // One Learn, as the organ means the switch: a drawstop or coupler latches,
+  // a piston or Set button is held (#53). A tab's two messages and the other
+  // behaviours live in the MIDI window's Listen and What it does (#1651).
   const auto sw = proc.organModel().switches.find(switchId);
   const bool latching = sw == proc.organModel().switches.end() || sw->second.latching;
   menu.addItem(6, latching ? TRANS("Learn") : TRANS("Learn (while held)"));
-  // On and off in one go, and the lamp sent back if the player wants it
-  // (#1245): a console's tab learned without the MIDI window.
-  menu.addItem(8, TRANS("Learn on and off (two messages)..."));
-  juce::PopupMenu other;
-  // A word or two each, the same as the MIDI window's "What it does".
-  other.addItem(1, TRANS("Toggle"));
-  other.addItem(2, TRANS("While held"));
-  other.addItem(3, TRANS("Draw only"));
-  other.addItem(4, TRANS("Cancel only"));
-  menu.addSubMenu(TRANS("Learn one message as"), other);
   menu.addSeparator();
   // Everything at once: several messages, what the console is sent, a key.
   menu.addItem(7, TRANS("MIDI window..."));
@@ -1500,10 +1495,6 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
           return;
         }
-        if (choice == 8) {
-          MidiEventDialog::showLearnOnOff(proc, switchId);
-          return;
-        }
         if (choice == 9) {
           StopVoicing::show(proc, switchId, MidiEventDialog::targetName(proc, MidiTargetKind::Switch, switchId), area);
           return;
@@ -1515,14 +1506,6 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
           case 2:
             proc.beginLearnAs(MidiTargetKind::Switch, switchId,
                               MidiTrigger::Momentary);
-            break;
-          case 3:
-            proc.beginLearnAs(MidiTargetKind::Switch, switchId,
-                              MidiTrigger::EngageOnly);
-            break;
-          case 4:
-            proc.beginLearnAs(MidiTargetKind::Switch, switchId,
-                              MidiTrigger::DisengageOnly);
             break;
           case 5:
             proc.clearObjectMapping(MidiTargetKind::Switch, switchId);
@@ -1658,6 +1641,11 @@ void ConsoleView::releaseAt(juce::Point<int> where) {
   sendKey(heldChannel_, heldKey_, false);
   heldKey_ = -1;
   repaint(keysBounds());
+}
+
+void ConsoleView::cancelPress() {
+  tappedStop_ = 0;
+  releaseAt({});
 }
 
 void ConsoleView::resized() {}

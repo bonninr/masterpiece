@@ -2,3 +2,4 @@
 "Divisional %1: %2" = "Teilkombination %1: %2"
 "Name of divisional %1 of %2" = "Name der Teilkombination %1 von %2"
 "A name shown on the piston, such as Cornet or Plein jeu. Empty shows its number." = "Ein Name auf dem Piston, etwa Cornet oder Plein jeu. Leer zeigt seine Nummer."
+"Level %1, divisional %2" = "Ebene %1, Teilkombination %2"

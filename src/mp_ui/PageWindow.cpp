@@ -92,6 +92,12 @@ void PageWindow::setBorderless(bool on) {
   }
 }
 
+void PageWindow::setTouch(bool on) {
+  touch_ = on;
+  view_->setTouch(on);
+  if (onPlaced) onPlaced();
+}
+
 void PageWindow::fitWindowToPage() {
   const auto art = view_->artworkBounds();
   if (art.getWidth() <= 0 || art.getHeight() <= 0) return;
@@ -118,6 +124,7 @@ void PageWindow::showMenu() {
   juce::PopupMenu menu;
   menu.addItem(1, TRANS("Fit window to page"));
   menu.addItem(2, TRANS("Borderless"), true, borderless_);
+  if (!touchInput()) menu.addItem(4, TRANS("Touch screen"), true, touch_);
   menu.addSeparator();
   menu.addItem(3, TRANS("Close"));
   mp::ui::showMenu(menu, juce::PopupMenu::Options().withTargetComponent(this),
@@ -125,6 +132,7 @@ void PageWindow::showMenu() {
                        if (safe == nullptr || c == 0) return;
                        if (c == 1) safe->fitWindowToPage();
                        if (c == 2) safe->setBorderless(!safe->borderless());
+                       if (c == 4) safe->setTouch(!safe->touch());
                        if (c == 3) safe->closeButtonPressed();
                      });
 }

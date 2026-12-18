@@ -443,3 +443,23 @@ pre code { font-size: 14px; }
 }
 
 .dev-build .platforms { margin-top: 32px; }
+
+/* The dev build on offer and when it was released (filled from GitHub). */
+.dev-stamp { margin: 14px 0 0; font: 500 15px/1.4 var(--sans); color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* ------------------------------------------------------------ support offer */
+/* After a download from the release tiles (index.html, #support). */
+
+dialog.support {
+  background: var(--surface); color: var(--ink);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 30px 34px; max-width: 420px; text-align: center;
+  font-family: var(--sans);
+}
+dialog.support::backdrop { background: rgba(0, 0, 0, .6); }
+.support-title { font-size: 22px; font-weight: 600; color: var(--accent-strong); margin: 0 0 8px; }
+.support p { margin: 0; color: var(--muted); }
+.support-buttons { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 24px; }
+.support-buttons .btn { cursor: pointer; font-family: inherit; }
+
+.support p.support-ask { margin-top: 14px; color: var(--ink); }

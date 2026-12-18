@@ -1,0 +1,6 @@
+"Reversible %1: %2" = "Piston przełączny %1: %2"
+"Scoped piston %1: %2" = "Piston z zakresem %1: %2"
+"Name of reversible %1" = "Nazwa pistonu przełącznego %1"
+"Name of scoped piston %1" = "Nazwa pistonu z zakresem %1"
+"A name shown on the button, such as Tirasse I / P. Empty shows its number." = "Nazwa widoczna na przycisku, na przykład Tirasse I / P. Puste pokazuje jego numer."
+"A name shown on the piston, such as Appel Anches. Empty shows its number." = "Nazwa widoczna na pistonie, na przykład Appel Anches. Puste pokazuje jego numer."

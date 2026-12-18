@@ -103,6 +103,40 @@ public:
     goTo(off, 9);
     MP_CHECK(off.generalLevel() == 1 && off.divisionalSet(3, 2), "levels off: one bank");
     MP_CHECK(off.toText() == "counts 10 5\ndivisional 3 2 s102\n", "levels off: one line");
+
+    // Their own level (#1640): the generals' level leaves it alone, and its
+    // own up and down move it.
+    levelSize = 8;
+    PC own;
+    make(own);
+    own.setOwnDivisionalLevels(true);
+    MP_CHECK(own.memoryLevel() == 1 && own.ownDivisionalLevel() == 1, "own levels start at 1");
+    drawn = {102};
+    MP_CHECK(own.captureDivisional(3, 2, read), "Great divisional 2 captures at own level 1");
+    MP_CHECK(goTo(own, 17) && own.generalLevel() == 3 && own.memoryLevel() == 1,
+             "the generals at level 3 leave the divisionals at level 1");
+    // A frame sets the whole console, so it puts every divisional lamp out.
+    MP_CHECK(own.litDivisional(3) == 0 && own.divisionalSet(3, 2), "the lamp is out, the piston still stored");
+    MP_CHECK(own.stepOwnDivisionalLevel(1) && own.memoryLevel() == 2, "up: level 2");
+    MP_CHECK(own.litDivisional(3) == 0 && !own.divisionalSet(3, 2), "level 2: no lamp, nothing stored");
+    drawn = {103};
+    MP_CHECK(own.captureDivisional(3, 2, read), "Great divisional 2 captures at own level 2");
+    MP_CHECK(goTo(own, 1) && own.memoryLevel() == 2, "the generals back at level 1: still level 2");
+    out.clear();
+    own.recallDivisional(3, 2, out);
+    MP_CHECK(engaged(103) && !engaged(102), "level 2 recalls its own stops");
+    MP_CHECK(own.stepOwnDivisionalLevel(-1) && own.memoryLevel() == 1, "down: level 1");
+    out.clear();
+    own.recallDivisional(3, 2, out);
+    MP_CHECK(engaged(102) && !engaged(103), "level 1 recalls its own stops");
+    MP_CHECK(!own.stepOwnDivisionalLevel(-1) && own.memoryLevel() == 1, "no level below 1");
+    for (int i = 1; i < PC::kMaxLevels; ++i) own.stepOwnDivisionalLevel(1);
+    MP_CHECK(!own.stepOwnDivisionalLevel(1) && own.memoryLevel() == PC::kMaxLevels, "none above the last");
+    own.setOwnDivisionalLevels(false);
+    MP_CHECK(own.memoryLevel() == 1, "off: the divisionals use the one bank again");
+    own.setOwnDivisionalLevels(true);
+    make(own);
+    MP_CHECK(own.ownDivisionalLevels() && own.memoryLevel() == 1, "a reset keeps the setting and starts at level 1");
   }
 };
 static DivisionalLevelsTest g_divisionalLevels;

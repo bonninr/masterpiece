@@ -26,6 +26,7 @@
 #include "../src/mp_audio/Favourites.h"
 #include "../src/mp_control/Control.h"
 #include "../src/mp_control/Registration.h"
+#include "../src/mp_control/DeviceProfile.h"
 #include "../src/mp_control/MidiMap.h"
 #include "../src/mp_control/GrandOrgueMidi.h"
 #include "../src/mp_control/LcdPanel.h"
@@ -577,6 +578,7 @@ public:
 
 #ifdef MP_TEST_HAS_AUDIO
 #include "../src/mp_core/JpegCheck.h"
+#include "../src/mp_ui/VirtualDisplaysWindow.h"
 #include "../src/mp_ui/BmpImage.h"
 #include "../src/mp_ui/UpdateCheck.h"
 #include "../src/mp_ui/Console.h"
@@ -1013,6 +1015,16 @@ public:
     mp::OrganModel bare;
     MP_CHECK(mp::findLibraryHolding({mine.string()}, bare).empty(),
              "a definition naming no package matches nothing");
+
+    // A GrandOrgue file written over the unpacked set names the package in
+    // its sample paths only, kept apart from the set (krasnit, D#1214).
+    mp::OrganModel go;
+    mp::SampleRef gs;
+    gs.sampleId = 1;
+    gs.fileName = "OrganInstallationPackages\\002213\\Pipe\\036-C.wav";
+    go.samples[1] = gs;
+    const std::string c = mp::findLibraryHolding({other.string(), mine.string()}, go);
+    MP_CHECK(!c.empty() && fs::equivalent(c, mine, ec), "a GrandOrgue file's package path finds its library");
   }
 };
 
@@ -3678,6 +3690,16 @@ public:
       mp::MasterpieceProcessor p;
       p.loadGlobalDefaults();
       MP_CHECK(p.reopenLastOrgan(), "the new key is honoured");
+      MP_CHECK(!p.startFullScreen(), "full screen at start is off by default (#1683)");
+      p.setStartFullScreen(true);
+      MP_CHECK(global.file.loadFileAsString().contains("startfullscreen 1"), "full screen at start is saved");
+    }
+    {
+      mp::MasterpieceProcessor p;
+      p.loadGlobalDefaults();
+      MP_CHECK(p.startFullScreen(), "full screen at start is read back");
+      p.setStartFullScreen(false);
+      MP_CHECK(!global.file.loadFileAsString().contains("startfullscreen"), "off writes no key");
     }
 
     global.file.deleteFile();
@@ -6459,16 +6481,95 @@ public:
     MP_CHECK(e.enoughVoicesToShare(), "128 voices are shared with no part of the block asked");
     MP_CHECK(shared < 10.0, "a shared block goes on when a thread is held: " + std::to_string(shared) + " ms");
     e.setShareFrom(0.15);
+    // The cost of a voice back at the slow computer's figure. A busy test
+    // machine times the blocks above slower, and that cost alone would have
+    // the 128 voices shared.
+    for (int i = 0; i < 400; ++i) e.noteVoiceCost(1.0e-12);
+    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
     e.setWorkerHook([] { std::this_thread::sleep_for(std::chrono::milliseconds(40)); });
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const double alone = timed();
-    MP_CHECK(!e.enoughVoicesToShare(), "128 voices are too little work to share");
     MP_CHECK(alone < 10.0, "the audio thread alone ends in time: " + std::to_string(alone) + " ms");
     e.setWorkerHook({});
   }
 };
 static VoiceEngineLateHelperTest g_voiceLateHelper;
 static VoiceEngineWorkerHookTest g_voiceWorkerHook;
+
+// A slow computer (#1704): what a voice costs here, timed, decides when the
+// threads share. And the voices of the whole block count, whatever bus they
+// sound on.
+class VoiceEngineShareSlowComputerTest final : public mp::test::Test {
+public:
+  VoiceEngineShareSlowComputerTest() : Test("functional.voice.share-slow-computer", Category::Functional) {}
+
+  void run() override {
+    constexpr int kFrames = 256;
+    voicetest::Fixture fx;
+    const auto fill = [&](mp::VoiceEngine& e, int n, int buses) {
+      for (int i = 0; i < n; ++i) {
+        mp::VoiceStart st;
+        st.pipe = &fx.pipe;
+        st.layer = &fx.pipe.layers[0];
+        st.gain = 0.01f;
+        st.busIndex = i % buses;
+        e.startVoice(st, static_cast<uint64_t>(i + 1));
+      }
+    };
+    std::vector<float> l(kFrames), r(kFrames);
+    float* out[2] = {l.data(), r.data()};
+
+    {
+      mp::VoiceEngine e;
+      e.prepare(48000.0, 256, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      fill(e, 128, 1);
+      e.render(out, 2, kFrames);
+      // Whatever this computer timed: a fast computer's cost.
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(!e.enoughVoicesToShare(), "128 voices of a fast computer stay on the audio thread");
+      // Four times the cost of a fast computer: a Raspberry Pi.
+      for (int k = 0; k < 2; ++k) e.noteVoiceCost(1.0e-7);
+      MP_CHECK(e.voiceFrameSeconds() > 5.0e-8, "a slow voice raises the cost at once: " +
+                                                     std::to_string(e.voiceFrameSeconds()));
+      MP_CHECK(e.enoughVoicesToShare(), "128 voices of a slow computer are shared");
+      e.noteVoiceCost(1.0e-9);
+      MP_CHECK(e.enoughVoicesToShare(), "one quick block leaves the sharing on");
+      for (int k = 0; k < 400; ++k) e.noteVoiceCost(1.0e-9);
+      MP_CHECK(std::fabs(e.voiceFrameSeconds() - 6.0e-9) < 1e-12, "the cost never falls below a fast computer's");
+      MP_CHECK(!e.enoughVoicesToShare(), "quick blocks bring the audio thread back alone");
+    }
+
+    // Four buses of 160 voices, fixed shares: no bus alone is worth sharing,
+    // the block is, and the render threads take part.
+    for (const bool chunks : {false, true}) {
+      mp::VoiceEngine e;
+      mp::VoiceEngine::ParallelTuning t;
+      t.dynamic = chunks;
+      e.setParallelTuning(t);
+      e.setBusCount(4);
+      e.prepare(48000.0, 640, 2, kFrames);
+      e.setSampleProvider(fx.provider());
+      e.setShareFrom(0.15);
+      e.setRenderThreads(4, 8);
+      e.setTiming(true);
+      fill(e, 640, 4);
+      std::vector<std::vector<float>> planes(8, std::vector<float>(kFrames));
+      float* p[4][2];
+      for (int b = 0; b < 4; ++b)
+        for (int c = 0; c < 2; ++c) p[b][c] = planes[static_cast<size_t>(2 * b + c)].data();
+      float* const* buses[4] = {p[0], p[1], p[2], p[3]};
+      for (int n = 0; n < 4; ++n) e.renderBuses(buses, 4, 2, kFrames);
+      int64_t busy = 0;
+      for (const int64_t ns : e.threadBusyNs()) busy += ns;
+      MP_CHECK(busy > 0, std::string(chunks ? "chunks" : "fixed shares") +
+                             ": the render threads share 640 voices on four buses");
+    }
+  }
+};
+static VoiceEngineShareSlowComputerTest g_voiceShareSlowComputer;
 
 class VoiceEngineThreadingTest final : public mp::test::Test {
 public:
@@ -7641,14 +7742,8 @@ public:
     std::vector<PC::Change> out;
 
     pc.recallGeneral(1, out);
-    {
-      std::vector<PC::Change> cancel;
-      pc.generalCancel(cancel);
-      bool allOff = !out.empty() && out.size() == cancel.size();
-      for (const auto& c : out) allOff = allOff && !c.engage;
-      MP_CHECK(allOff && !pc.generalSet(1), "a general nobody has set cancels the organ (#1536)");
-    }
-    out.clear();
+    MP_CHECK(out.empty() && !pc.generalSet(1),
+             "a general nobody has set does nothing, rather than clearing the organ");
 
     draw(K::Stop, 1);
     draw(K::Stop, 3);
@@ -7687,11 +7782,10 @@ public:
     MP_CHECK(out.size() == 6, "a general cancel, the whole registration -- never the blower");
 
     // The stepper: frames of its own, every one there from the start
-    // (#1245). An empty frame is stepped to and cancels the organ (#1536).
+    // (#1245). An empty frame is stepped to and recalls nothing.
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.size() == 6 &&
-                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
-             "an empty sequence steps to frame 1, which cancels the organ");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 1 && out.empty(),
+             "an empty sequence steps to frame 1, which changes nothing");
     MP_CHECK(pc.stepPrev(false, read, out) == false && pc.frame() == 1, "and is held at frame 1");
     drawn.clear();
     draw(K::Stop, 1);
@@ -7704,9 +7798,8 @@ public:
     MP_CHECK(pc.stepNext(false, read, out) && has(out, K::Stop, 3, true),
              "stepping forward recalls the next frame");
     out.clear();
-    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.size() == 6 &&
-                 std::none_of(out.begin(), out.end(), [](const auto& c) { return c.engage; }),
-             "past the last frame set, an empty frame: its place is there, and it cancels the organ");
+    MP_CHECK(pc.stepNext(false, read, out) && pc.frame() == 3 && out.empty(),
+             "past the last frame set, an empty frame: its place is there, and the stops stay");
     MP_CHECK(pc.gotoFrame(1, false, read, out) && pc.frame() == 1, "back to frame 1");
     MP_CHECK(pc.insertFrame() && pc.frame() == 1 && pc.frameSet(2) && pc.lastUsedFrame() == 3,
              "inserting copies the current frame into a new one after it, as GrandOrgue does");
@@ -15629,7 +15722,7 @@ public:
       ref.fileName = name;
       model.samples[i] = ref;
     }
-    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles); };
+    auto cacheFiles = [&cacheDir] { return cacheDir.getNumberOfChildFiles(juce::File::findFiles, "*.mpcache"); };
 
     {
       mp::SampleLibrary lib;
@@ -15694,7 +15787,7 @@ public:
     {
       // One flipped bit in a sample's audio, as a failing disk leaves it: the
       // cache is refused and the organ read from its samples, every one.
-      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false).getFirst();
+      const auto cache = cacheDir.findChildFiles(juce::File::findFiles, false, "*.mpcache").getFirst();
       juce::MemoryBlock bytes;
       cache.loadFileAsData(bytes);
       auto* raw = static_cast<unsigned char*>(bytes.getData());
@@ -19534,8 +19627,8 @@ public:
     MP_CHECK(!proc.stepperFirst(), "and stays there");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 11, "ten on from 1 is 11");
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 21, "and 21");
-    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && !proc.stopEngaged(901),
-             "ten on from 21 is 31, past the last frame set: empty, it cancels the stop");
+    MP_CHECK(proc.stepperJump(10) && pc.frame() == 31 && proc.stopEngaged(901),
+             "ten on from 21 is 31, past the last frame set: empty, the stop stays drawn");
     proc.stepperGoto(25);
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 15, "ten back from 25 is 15");
     MP_CHECK(proc.stepperJump(-10) && pc.frame() == 5, "and 5");
@@ -19614,6 +19707,8 @@ public:
     const auto& pc = proc.playerCombinations();
 
     MP_CHECK(proc.levelStep() == 10, "the sequencer reads ten frames to a level");
+    // An empty general clears the stops here, so its recall shows (#1692).
+    proc.setEmptyCombinationsClear(true);
     proc.setStepperLevels(true);
     proc.setLevelSize(8);
     MP_CHECK(proc.levelStep() == 8, "levels of eight generals");
@@ -19639,9 +19734,13 @@ public:
     // One line each: the level on one, the general on the other.
     MP_CHECK(proc.lcdState().combinationLevel == "L2" && proc.lcdState().combinationGeneral == "G8",
              "the level and the general apart, for a line each");
-    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "L2              " &&
-                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "G8              ",
+    // Written out on a line of their own (#1656).
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, ""}, proc.lcdState(), 16) == "Level 2         " &&
+                 mp::LcdPanels::renderLine({mp::LcdField::General, ""}, proc.lcdState(), 16) == "General 8       ",
              "an LCD panel line for the level and one for the general");
+    MP_CHECK(mp::LcdPanels::renderLine({mp::LcdField::Level, "Combination "}, proc.lcdState(), 16) ==
+                 "Combination L2  ",
+             "short again behind a label that leaves no room");
     MP_CHECK(proc.stepperDigit(0) && pc.frame() == 9, "its first general is frame 9");
     // A divisional leaves the general's place on the displays (#1655).
     MP_CHECK(proc.stepperJump(10) && pc.frame() == 17, "level 3");
@@ -19667,6 +19766,76 @@ public:
   }
 };
 static SequencerLevelsTest g_sequencerLevels;
+
+// The console's LCD panels (#1656): the place written out, notices over every
+// panel while the organ loads or a quit button is held, the backlight colour,
+// and blank text as the program's last message.
+class LcdNoticesTest final : public mp::test::Test {
+public:
+  LcdNoticesTest() : Test("functional.midi.lcd-notices", Category::Functional) {}
+  static std::string text(const mp::SysexMessage& m) {
+    // The Hauptwerk message: F0 7D 01 id id colour <32> F7.
+    return m.size() == 39 ? std::string(m.begin() + 6, m.end() - 1) : std::string();
+  }
+  void run() override {
+    MP_CHECK(mp::LcdPanels::longPlace("L3") == "Level 3" && mp::LcdPanels::longPlace("G12") == "General 12" &&
+                 mp::LcdPanels::longPlace("D4") == "Divisional 4" && mp::LcdPanels::longPlace("Frame 012") == "Frame 012" &&
+                 mp::LcdPanels::longPlace("-") == "-",
+             "the place written out, anything else as it is");
+
+    mp::LcdPanels lcd;
+    mp::LcdPanel panel;
+    panel.hardwareId = 2;
+    panel.lineWidth = 16;
+    panel.colour = 3;
+    panel.lines = {{mp::LcdField::OrganName, ""}, {mp::LcdField::Temperament, ""}};
+    lcd.addPanel(panel);
+    mp::LcdState st;
+    st.organName = "Friesach";
+    st.temperament = "Werckmeister III";
+    auto out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && out[0][5] == 3, "the colour byte goes out as set");
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Friesach        Werckmeister III", "the panel's own lines");
+    st.notice = "Loading 45%";
+    st.noticeDetail = "Sherborne";
+    out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Loading 45%     Sherborne       ",
+             "a notice takes the panel over: " + (out.empty() ? std::string() : text(out[0])));
+    MP_CHECK(lcd.update(st).empty(), "a steady notice sends nothing more");
+    st.notice.clear();
+    out = lcd.update(st);
+    MP_CHECK(out.size() == 1 && text(out[0]) == "Friesach        Werckmeister III", "the panel comes back after it");
+    out = lcd.blankAll();
+    MP_CHECK(out.size() == 1 && text(out[0]) == std::string(32, ' '), "blank text for the way out");
+
+    // The processor: the colour is kept, and the way out blanks the panels.
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    auto setup = proc.lcdSetup();
+    setup.on = true;
+    setup.colour = 4;
+    proc.setLcdSetup(setup);
+    const auto& lit = proc.lcdPanels().panels();
+    MP_CHECK(!lit.empty() && std::all_of(lit.begin(), lit.end(), [](const auto& p) { return p.colour == 4; }),
+             "every panel lights yellow");
+    std::vector<std::vector<uint8_t>> sent;
+    proc.outgoingProbe = [&sent](const juce::MidiBuffer& b) {
+      for (const auto m : b) sent.emplace_back(m.data, m.data + m.numBytes);
+    };
+    proc.clearLcdPanels();
+    proc.outgoingProbe = nullptr;
+    MP_CHECK(sent.size() == lit.size() &&
+                 std::all_of(sent.begin(), sent.end(),
+                             [&](const auto& m) { return text(m) == std::string(32, ' ') && m[5] == 4; }),
+             "the last messages blank every panel");
+    MP_CHECK(proc.saveGlobalDefaults(), "the global file is written");
+    mp::MasterpieceProcessor next;
+    next.loadGlobalDefaults();
+    MP_CHECK(next.lcdSetup().colour == 4 && next.lcdSetup().on, "the colour comes back");
+    MP_CHECK(next.lcdState().notice.empty(), "no notice on an idle program");
+  }
+};
+static LcdNoticesTest g_lcdNotices;
 
 // A frame is stored into after Insert (a player's report): with Set on, the
 // digit of the frame shown stores into it, and so does the top bar's Set. The
@@ -19935,6 +20104,404 @@ public:
 };
 static MidiParameterReceiveTest g_midiParameterReceive;
 
+// Virtual LCD panels (#1649): the window reads the Hauptwerk LCD messages
+// Masterpiece sends, with no console wired.
+class VirtualDisplaysTest final : public mp::test::Test {
+public:
+  VirtualDisplaysTest() : Test("functional.midi.virtual-displays", Category::Functional) {}
+  void run() override {
+    auto lcd = [](int id, int colour, const std::string& text, std::vector<uint8_t> prefix = {0x7D}) {
+      std::vector<uint8_t> m{0xF0};
+      m.insert(m.end(), prefix.begin(), prefix.end());
+      m.insert(m.end(), {0x01, static_cast<uint8_t>(id & 127), static_cast<uint8_t>(id >> 7), static_cast<uint8_t>(colour)});
+      std::string t = text;
+      t.resize(32, ' ');
+      for (char c : t) m.push_back(static_cast<uint8_t>(c));
+      m.push_back(0xF7);
+      return m;
+    };
+    mp::MasterpieceProcessor::DisplayLine line;
+    auto m = lcd(300, 3, "Organ name      L3 G2");
+    MP_CHECK(mp::MasterpieceProcessor::readLcdMessage(m.data(), static_cast<int>(m.size()), line), "an LCD message reads");
+    MP_CHECK(line.id == 300 && line.colour == 3 && line.text.substr(16, 5) == "L3 G2", "its id, colour and text");
+    auto other = lcd(5, 1, "x", {0x00, 0x21, 0x09});
+    MP_CHECK(mp::MasterpieceProcessor::readLcdMessage(other.data(), static_cast<int>(other.size()), line) && line.id == 5,
+             "a longer prefix reads");
+    std::vector<uint8_t> note{0x90, 60, 100};
+    MP_CHECK(!mp::MasterpieceProcessor::readLcdMessage(note.data(), 3, line), "a note is no display message");
+    auto bad = m;
+    bad[bad.size() - 37] = 0x02;
+    MP_CHECK(!mp::MasterpieceProcessor::readLcdMessage(bad.data(), static_cast<int>(bad.size()), line),
+             "another message of the same length is no LCD message");
+    const auto [top, bottom] = mp::ui::VirtualDisplaysPanel::lines("Organ name      L3 G2");
+    MP_CHECK(top.trimEnd() == "Organ name" && bottom.trimEnd() == "L3 G2", "two lines of 16");
+
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer none;
+    auto block = [&] {
+      buf.clear();
+      none.clear();
+      proc.processBlock(buf, none);
+    };
+    proc.sendSysexOut(m);
+    block();
+    MP_CHECK(proc.takeDisplayLines().empty(), "with the window closed nothing is caught");
+    proc.setVirtualDisplays(true);
+    block();
+    proc.takeDisplayLines();
+    proc.sendSysexOut(m);
+    block();
+    const auto caught = proc.takeDisplayLines();
+    MP_CHECK(caught.size() == 1 && caught[0].id == 300 && caught[0].colour == 3,
+             "with no output the window gets the message, got " + std::to_string(caught.size()));
+    MP_CHECK(proc.takeDisplayLines().empty(), "each message once");
+    proc.setVirtualDisplays(false);
+
+    proc.setVirtualPanels({300, 2, 99999});
+    MP_CHECK(proc.saveSettings(), "saved");
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "loads again");
+    const std::vector<int> want{300, 2, 16383};
+    MP_CHECK(proc.virtualPanels() == want, "the panels come back with the organ");
+  }
+};
+static VirtualDisplaysTest g_virtualDisplays;
+
+// Device profiles (#1652): the file form, the built-in grids, and a pad
+// assigned to a stop as a receive binding plus a lamp send.
+class DeviceProfileTest final : public mp::test::Test {
+public:
+  DeviceProfileTest() : Test("functional.midi.device-profiles", Category::Functional) {}
+  void run() override {
+    const auto& built = mp::DeviceProfile::builtIn();
+    MP_CHECK(built.size() == 1 && built[0].padAt(7, 0)->number == 0, "APC mini, note 0 bottom left");
+    MP_CHECK(mp::DeviceProfile::forPort(built, "APC MINI") == 0, "port names match in any case");
+
+    // The device files that come with the program (D#1653).
+    const auto all = mp::MasterpieceProcessor::standardDeviceProfiles();
+    MP_CHECK(all.size() == 11, "eight Launchpads, two APC minis and a nanoKEY2, each once");
+    auto named = [&](const std::string& n) -> const mp::DeviceProfile* {
+      for (const auto& d : all)
+        if (d.name == n) return &d;
+      return nullptr;
+    };
+    for (const auto& d : all)
+      MP_CHECK(d.pads.size() >= (d.ownDevice ? 25u : 64u), "every device file has its pads: " + d.name);
+    const int lp = mp::DeviceProfile::forPort(all, "MIDIIN2 (LPMiniMK3 MIDI) Launchpad Mini MK3 LPMiniMK3 MIDI");
+    MP_CHECK(lp >= 0 && all[static_cast<size_t>(lp)].name == "Launchpad Mini MK3",
+             "the longest matching piece names the model");
+    MP_CHECK(mp::DeviceProfile::forPort(all, "Roland A-49") == -1, "a keyboard matches none");
+    const auto* mini = named("Launchpad Mini MK3");
+    MP_CHECK(mini != nullptr && mini->padAt(1, 0)->number == 81 && mini->padAt(8, 0)->number == 11 && mini->padAt(8, 7)->number == 18,
+             "programmer layout, 81 top left under the round top row");
+    MP_CHECK(mini->padAt(0, 0)->shape == mp::PadShape::Round && mini->padAt(0, 8)->shape == mp::PadShape::Logo,
+             "round top buttons and the logo");
+    MP_CHECK(!mini->init.empty() && mini->init.front() == 0xF0 && !mini->release.empty(),
+             "programmer mode by system exclusive, and back");
+    MP_CHECK(mini->palette.size() == 128 && mini->paletteColour(5) == 0xff0a00, "the 128 colours, 5 red");
+    MP_CHECK(mini->faders.size() == 8 && mini->faders[0].number == 21 && mini->faders[0].channel == 5,
+             "eight faders, controller 21 up, channel 5");
+    const auto* mk1 = named("Launchpad");
+    MP_CHECK(mk1 != nullptr && mk1->palette.size() == 128 && mk1->faders.empty(), "the first Launchpad: red and green");
+    const auto* apc = named("APC mini");
+    MP_CHECK(apc != nullptr && apc->faders.size() == 9 && apc->faders[8].row == 9 && apc->faders[8].number == 56 &&
+                 apc->faders[0].shape == mp::ControlShape::Fader,
+             "the APC mini file, nine linear faders under the pads, in place of the built-in profile");
+    const auto* apc2 = named("APC mini mk2");
+    MP_CHECK(apc2 != nullptr && mp::DeviceProfile::forPort(all, "APC mini mk2 Control") ==
+                                    static_cast<int>(apc2 - all.data()) &&
+                 apc2->padAt(0, 0)->number == 56 && apc2->padAt(0, 0)->lampChannelOr() == 7 &&
+                 apc2->padAt(8, 0)->lampChannelOr() == 1 && !apc2->faders[0].feedback,
+             "APC mini mk2: pads lit on channel 7, buttons on their own, faders without lights");
+    mp::MidiMap am;
+    apc2->assign(am, *apc2->padAt(0, 0), 77, "APC mini mk2 Control", 5);
+    MP_CHECK(am.sendsFor(mp::MidiTargetKind::Switch, 77)[0].channel == 7 && apc2->switchOf(am, *apc2->padAt(0, 0)) == 77,
+             "its pad answers on its own channel and lights on channel 7");
+    apc2->assignFader(am, apc2->faders[0], 900, "APC mini mk2 Control");
+    MP_CHECK(am.sendsFor(mp::MidiTargetKind::ContinuousControl, 900).empty(), "nothing goes back to a plain fader");
+    MP_CHECK(mini->faders[0].row == 1 && mini->faders[0].length == 8 && named("Launchpad Pro MK3")->faders[0].column == 1,
+             "pad-grid faders run down the columns of square pads");
+
+    // A small keyboard (D#1726): 25 keys in two rows, no lamps, its keys
+    // working stops only from itself.
+    const auto* nano = named("nanoKEY2");
+    MP_CHECK(nano != nullptr && nano->ownDevice && !nano->lights && nano->pads.size() == 25 && nano->rows == 2 &&
+                 nano->cols == 15,
+             "nanoKEY2: a keyboard of 25 keys without lamps");
+    MP_CHECK(nano->padAt(1, 0)->number == 48 && nano->padAt(1, 0)->shape == mp::PadShape::WhiteKey &&
+                 nano->padAt(1, 14)->number == 72 && nano->padAt(0, 0)->number == 49 &&
+                 nano->padAt(0, 0)->shape == mp::PadShape::BlackKey && nano->padAt(0, 2) == nullptr &&
+                 nano->padAt(0, 12)->number == 70,
+             "white keys below from C 48 to C 72, black keys above between them");
+    MP_CHECK(mp::DeviceProfile::forPort(all, "nanoKEY2") == static_cast<int>(nano - all.data()) &&
+                 mp::DeviceProfile::forPort(all, "nanoKEY2 nanoKEY2 _ CTRL") == static_cast<int>(nano - all.data()),
+             "the nanoKEY2 by its port, on Windows and Linux");
+    mp::DeviceProfile keys = *nano;
+    keys.bindTo(3);
+    mp::MidiMap km;
+    const mp::DevicePad& c4 = *keys.padFor(mp::MidiSourceKind::Note, 1, 60);
+    keys.assign(km, c4, 1401, "nanoKEY2");
+    MP_CHECK(keys.switchOf(km, c4) == 1401 && km.sends().empty(), "a key works the stop and lights nothing");
+    MP_CHECK(km.actionFor({mp::MidiSourceKind::Note, 1, 60, 3}, 100).targetId == 1401,
+             "the key's note from the nanoKEY2 reaches the stop");
+    MP_CHECK(!km.actionFor({mp::MidiSourceKind::Note, 1, 60, 4}, 100).valid() &&
+                 !km.actionFor({mp::MidiSourceKind::Note, 1, 60, 0}, 100).valid(),
+             "the same note from a manual plays on");
+    MP_CHECK(!keys.addLamp(km, c4, 1401, "nanoKEY2") && km.sends().empty(), "a learned key gets no lamp");
+    keys.clear(km, c4);
+    MP_CHECK(km.bindings().empty(), "a cleared key is free");
+    const auto keyPlan = keys.autoLayout({{1, 2}, {3}});
+    MP_CHECK(keyPlan.size() == 3 && keys.pads[keyPlan[0].first].number == 49 &&
+                 keys.pads[keyPlan[1].first].number == 51 && keys.pads[keyPlan[2].first].number == 48,
+             "an automatic layout fills the black keys, then the white keys, left to right");
+    mp::DeviceProfile grid = *mini;
+    grid.bindTo(3);
+    MP_CHECK(grid.pads[0].deviceId == 0, "a pad grid keeps answering to any console");
+
+    // One device of two ports, and two of a model (the second unit "2-").
+    const auto units = mp::DeviceProfile::units(
+        all, {"LPMiniMK3 MIDI", "LPMiniMK3 DAW", "2- LPMiniMK3 MIDI", "2- LPMiniMK3 DAW", "Roland A-49",
+              "Launchpad Mini MK3 LPMiniMK3 DAW"});
+    MP_CHECK(units.size() == 2, "two Launchpads, each one device");
+    MP_CHECK(units[0].padPort == "LPMiniMK3 MIDI" && units[0].faderPort == "LPMiniMK3 DAW",
+             "the DAW port joins its pads");
+    MP_CHECK(units[1].padPort == "2- LPMiniMK3 MIDI" && units[1].faderPort == "2- LPMiniMK3 DAW",
+             "the second unit keeps its own ports");
+    const auto linuxNames = mp::DeviceProfile::units(
+        all, {"Launchpad Mini MK3 LPMiniMK3 MIDI", "Launchpad Mini MK3 LPMiniMK3 DAW"});
+    MP_CHECK(linuxNames.size() == 1 && linuxNames[0].faderPort == "Launchpad Mini MK3 LPMiniMK3 DAW",
+             "a DAW port that names the model is no second device");
+
+    // Automatic layout: one division per row.
+    const auto placed = mini->autoLayout({{1, 2, 3}, {4}});
+    MP_CHECK(placed.size() == 4 && mini->pads[placed[0].first].row == 1 && mini->pads[placed[3].first].row == 2 &&
+                 mini->pads[placed[3].first].col == 0,
+             "each division starts a row of square pads");
+
+    // A fader works a continuous control both ways.
+    mp::MidiMap fm;
+    mini->assignFader(fm, mini->faders[0], 900, "LPMiniMK3 DAW");
+    MP_CHECK(mini->controlOf(fm, mini->faders[0]) == 900, "the fader works the control");
+    const auto fs = fm.sendsFor(mp::MidiTargetKind::ContinuousControl, 900);
+    MP_CHECK(fs.size() == 1 && fs[0].number == 21 && fs[0].device == "LPMiniMK3 DAW", "the control moves the fader");
+
+    // An endless encoder turns its control by steps.
+    mp::DeviceFader enc;
+    enc.shape = mp::ControlShape::Encoder;
+    enc.number = 48;
+    mp::MidiMap em;
+    mini->assignFader(em, enc, 901, "x");
+    const auto up = em.actionFor({mp::MidiSourceKind::ControlChange, 1, 48, 0}, 3);
+    const auto down = em.actionFor({mp::MidiSourceKind::ControlChange, 1, 48, 0}, 126);
+    MP_CHECK(up.relative && up.delta == 3 && down.relative && down.delta == -2 && up.targetId == 901,
+             "an encoder turns up by 3 and down by 2");
+
+    MP_CHECK(mp::padFamily("Trompette 8") == mp::PadFamily::Reed &&
+                 mp::padFamily("Ped. Open Wood 16") == mp::PadFamily::Principal &&
+                 mp::padFamily("Rohrflöte 4") == mp::PadFamily::Flute &&
+                 mp::padFamily("Viola da Gamba 8") == mp::PadFamily::String &&
+                 mp::padFamily("Mixtur IV") == mp::PadFamily::Mixture &&
+                 mp::padFamily("Nachthorn 4") == mp::PadFamily::Flute &&
+                 mp::padFamily("Basson-hautbois 8") == mp::PadFamily::Woodwind &&
+                 mp::padFamily("Cor anglais 8") == mp::PadFamily::Woodwind &&
+                 mp::padFamily("Trompette en chamade 8") == mp::PadFamily::Reed &&
+                 mp::padFamily("Nasard 2 2/3") == mp::PadFamily::Mutation &&
+                 mp::padFamily("Quint 10 2/3") == mp::PadFamily::Mutation &&
+                 mp::padFamily("Quintade 8") == mp::PadFamily::Flute &&
+                 mp::padFamily("Sesquialtera II") == mp::PadFamily::Mixture &&
+                 std::string(mp::familyColourName(mp::PadFamily::Woodwind)) == "Orange",
+             "stop families by name");
+
+    mp::DeviceProfile p;
+    std::string why;
+    MP_CHECK(mp::DeviceProfile::parse("name Pads\nport my pads\ngrid 2 2\npads note 2 36 2 1\n"
+                                      "pad 2 0 cc 2 100\nlamp 64 1\ncolours red 5 green 64\n# a comment\n",
+                                      p, &why),
+             "a profile reads");
+    MP_CHECK(p.rows == 3 && p.cols == 2 && p.pads.size() == 5, "a pad outside the grid grows it");
+    MP_CHECK(p.padFor(mp::MidiSourceKind::Note, 2, 39) != nullptr, "row step and column step");
+    MP_CHECK(p.padFor(mp::MidiSourceKind::ControlChange, 2, 100) != nullptr, "a controller pad");
+    mp::DeviceProfile again;
+    MP_CHECK(mp::DeviceProfile::parse(p.toText(), again) && again.toText() == p.toText(), "text round trip");
+    MP_CHECK(!mp::DeviceProfile::parse("grid 2 2\npads note 1 120 10 1\n", again, &why) &&
+                 why.find("line 2") == 0,
+             "a pad beyond 127 names its line");
+    MP_CHECK(!mp::DeviceProfile::parse("name Empty\n", again, &why), "a profile without pads is refused");
+    MP_CHECK(!mp::DeviceProfile::parse("grid 2 2\nflash 3\n", again, &why), "an unknown setting is refused");
+
+    mp::MidiMap map;
+    const mp::DevicePad& pad = *p.padAt(0, 0);
+    p.assign(map, pad, 1101, "My pads", 5);
+    MP_CHECK(p.switchOf(map, pad) == 1101, "the pad works the stop");
+    auto act = map.actionFor({mp::MidiSourceKind::Note, 2, 36, 0}, 127);
+    MP_CHECK(act.kind == mp::MidiTargetKind::Switch && act.targetId == 1101, "the pad's note reaches the stop");
+    auto sends = map.sendsFor(mp::MidiTargetKind::Switch, 1101);
+    MP_CHECK(sends.size() == 1 && sends[0].number == 36 && sends[0].high == 5 && sends[0].low == 1 &&
+                 sends[0].device == "My pads",
+             "the stop lights the pad in red on its output");
+    p.assign(map, pad, 1202, "My pads");
+    MP_CHECK(map.sendsFor(mp::MidiTargetKind::Switch, 1101).empty() && map.bindingsFor(mp::MidiTargetKind::Switch, 1101).empty(),
+             "a pad given to another stop leaves the first");
+    MP_CHECK(map.sendsFor(mp::MidiTargetKind::Switch, 1202)[0].high == 64, "the profile's lamp value by default");
+    p.clear(map, pad);
+    MP_CHECK(p.switchOf(map, pad) == 0 && map.sends().empty() && map.bindings().empty(), "a cleared pad is free");
+
+    // A stop learned from a pad (D#1653): only the lamp joins, once, beside
+    // the stop's own sends.
+    mp::MidiSend own;
+    own.targetKind = mp::MidiTargetKind::Switch;
+    own.targetId = 1303;
+    own.kind = mp::MidiSourceKind::Note;
+    own.channel = 9;
+    own.number = 70;
+    map.setSendsFor(mp::MidiTargetKind::Switch, 1303, {own});
+    MP_CHECK(p.addLamp(map, pad, 1303, "My pads"), "the learned pad gets its lamp");
+    sends = map.sendsFor(mp::MidiTargetKind::Switch, 1303);
+    MP_CHECK(sends.size() == 2 && sends[0].number == 70 && sends[1].number == 36 && sends[1].high == 64 &&
+                 sends[1].device == "My pads",
+             "the lamp joins the stop's own send");
+    MP_CHECK(!p.addLamp(map, pad, 1303, "My pads") && map.sendsFor(mp::MidiTargetKind::Switch, 1303).size() == 2,
+             "a pad lit already gets no second lamp");
+    MP_CHECK(map.bindingsFor(mp::MidiTargetKind::Switch, 1303).empty(), "the lamp adds no receive event");
+  }
+};
+static DeviceProfileTest g_deviceProfiles;
+
+// Keep both (#1654): one console button works controls of different kinds,
+// a stop and a transposer button; Move here takes the message as before.
+class MidiKeepBothTest final : public mp::test::Test {
+public:
+  MidiKeepBothTest() : Test("functional.midi.keep-both", Category::Functional) {}
+  void run() override {
+    mp::MidiBinding stop;
+    stop.source.kind = mp::MidiSourceKind::Note;
+    stop.source.channel = 3;
+    stop.source.number = 60;
+    stop.targetKind = mp::MidiTargetKind::Switch;
+    stop.targetId = 1101;
+    stop.trigger = mp::MidiTrigger::Toggle;
+    mp::MidiBinding up = stop;
+    up.targetKind = mp::MidiTargetKind::TransposeUp;
+    up.targetId = 0;
+    mp::MidiBinding next = stop;
+    next.targetKind = mp::MidiTargetKind::StepperNext;
+    next.targetId = 0;
+
+    mp::MidiMap map;
+    map.bind(stop);
+    MP_CHECK(map.displacedBy(up).size() == 1, "a transposer button on the stop's note would take it");
+    map.bindAlongside(up);
+    map.bindAlongside(next);
+    mp::MidiAction cross[mp::MidiMap::kMaxCross];
+    auto first = map.actionFor(stop.source, 127);
+    int n = map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    MP_CHECK(first.kind == mp::MidiTargetKind::Switch && first.targetId == 1101, "the stop still answers");
+    MP_CHECK(n == 2 && cross[0].kind == mp::MidiTargetKind::TransposeUp && cross[1].kind == mp::MidiTargetKind::StepperNext,
+             "and the two buttons beside it, got " + std::to_string(n));
+    MP_CHECK(map.crossActions(stop.source, 0, cross, mp::MidiMap::kMaxCross) == 0,
+             "the release fires neither button");
+    MP_CHECK(map.bindings().size() == 3, "three bindings listed");
+    MP_CHECK(map.displacedBy(up).empty(), "a button already beside the stop is no conflict");
+
+    const std::string text = map.toText();
+    MP_CHECK(text.find(" also") != std::string::npos, "saved with the option also");
+    mp::MidiMap copy;
+    MP_CHECK(copy.fromText(text), "read back");
+    MP_CHECK(copy.actionFor(stop.source, 127).targetId == 1101 &&
+                 copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 2,
+             "all three after a restart");
+
+    // Clearing the stop leaves the buttons on the message.
+    copy.unbindTarget(mp::MidiTargetKind::Switch, 1101);
+    first = copy.actionFor(stop.source, 127);
+    n = copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross);
+    // Which button comes first after a restart follows the file's order.
+    const bool upFirst = first.kind == mp::MidiTargetKind::TransposeUp;
+    MP_CHECK((upFirst || first.kind == mp::MidiTargetKind::StepperNext) && n == 1 &&
+                 cross[0].kind == (upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp),
+             "a button takes the stop's place and the other rides beside it");
+    MP_CHECK(copy.toText().find((upFirst ? std::string("transpose-up") : std::string("stepper-next")) +
+                                " 0 1 0 toggle 0 127 any\n") != std::string::npos,
+             "the button in the stop's place is saved without also");
+    copy.unbindOne(stop.source, upFirst ? mp::MidiTargetKind::StepperNext : mp::MidiTargetKind::TransposeUp, 0);
+    MP_CHECK(copy.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && copy.bindings().size() == 1,
+             "clearing one button leaves the other");
+
+    // Move here: bind() takes the message from all of them.
+    mp::MidiBinding setter = stop;
+    setter.targetKind = mp::MidiTargetKind::Setter;
+    setter.targetId = 0;
+    MP_CHECK(map.displacedBy(setter).size() == 3, "the setter would take all three");
+    map.bind(setter);
+    MP_CHECK(map.actionFor(stop.source, 127).kind == mp::MidiTargetKind::Setter &&
+                 map.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 0 && map.bindings().size() == 1,
+             "moved here, the setter alone answers");
+
+    // The MIDI window asks for rows new to a message, and not for rows marked
+    // to keep the others.
+    mp::MidiMap win;
+    win.bind(stop);
+    mp::MidiBinding row = up;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).size() == 1, "the window sees the stop");
+    row.alongside = true;
+    MP_CHECK(win.conflictsFor(mp::MidiTargetKind::TransposeUp, 0, {row}).empty(), "a row kept beside it asks nothing");
+    win.setBindingsFor(mp::MidiTargetKind::TransposeUp, 0, {row});
+    MP_CHECK(win.actionFor(stop.source, 127).targetId == 1101 &&
+                 win.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the window's Keep both keeps the stop");
+
+    // Right-click Learn: the learn sees what it would take, and learns beside it.
+    mp::MidiMap learn;
+    learn.bind(stop);
+    learn.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    MP_CHECK(learn.learnDisplaces(stop.source).size() == 1, "the learn names the stop");
+    MP_CHECK(learn.learnFrom(stop.source, true), "learned with Keep both");
+    MP_CHECK(learn.actionFor(stop.source, 127).targetId == 1101 &&
+                 learn.crossActions(stop.source, 127, cross, mp::MidiMap::kMaxCross) == 1,
+             "the stop and the frame button both answer");
+
+    // In the engine: one press draws the stop and asks for the transposer.
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    PlayerPistonsProcessorTest::Keep keepSettings(proc.settingsFileFor(odf));
+    PlayerPistonsProcessorTest::Keep keepGlobal(proc.globalSettingsFile());
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+    proc.setLearnNoiseFilter(false);
+    proc.midiMap().bind(stop);
+    proc.midiMap().bindAlongside(up);
+    juce::AudioBuffer<float> buf(2, 256);
+    juce::MidiBuffer press;
+    press.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, press);
+    MP_CHECK(proc.switchEngaged(1101), "the press draws the stop");
+    MP_CHECK(proc.takeConsoleAction() == mp::MidiTargetKind::TransposeUp, "and works the transposer button");
+
+    // A learn onto the stop's note waits for the player while an editor asks.
+    proc.setAskOnLearnConflict(true);
+    proc.beginLearn(mp::MidiTargetKind::StepperNext, 0, false);
+    juce::MidiBuffer learnPress;
+    learnPress.addEvent(juce::MidiMessage::noteOn(3, 60, 0.8f), 0);
+    buf.clear();
+    proc.processBlock(buf, learnPress);
+    proc.serviceMidiRequests();
+    MP_CHECK(proc.learnConflict() != nullptr && proc.learnConflict()->others.size() == 2,
+             "the learn waits, naming the stop and the transposer button");
+    proc.resolveLearnConflict(mp::MasterpieceProcessor::LearnChoice::KeepBoth);
+    MP_CHECK(proc.learnConflict() == nullptr && proc.midiMap().bindings().size() == 3, "Keep both keeps all three");
+    proc.setAskOnLearnConflict(false);
+  }
+};
+static MidiKeepBothTest g_midiKeepBoth;
+
 // Learn on and off in the MIDI window (#927): a tab moved on and then off is
 // heard as two messages, and they become the rows that work the stop. One
 // controller at two values is one row that follows the tab; a note pressed
@@ -19998,6 +20565,24 @@ public:
              "and letting it go is the off");
     rows = mp::MidiMap::bindingsForOnOff(base, on, onValue, off, offValue);
     MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Momentary, "a key is one held row");
+
+    // The same key learned as a button (#1640): a lit tab that springs back.
+    // Each press flips the stop, the release does nothing, and the lamp
+    // follows on the press's note.
+    rows = mp::MidiMap::bindingsForButton(base, on);
+    MP_CHECK(rows.size() == 1 && rows[0].trigger == mp::MidiTrigger::Toggle && rows[0].latching &&
+                 rows[0].source == on,
+             "a button is one row that toggles on the press");
+    if (rows.size() == 1) {
+      mp::MidiMap button;
+      button.bind(rows[0]);
+      const auto press = button.actionFor(on, onValue);
+      MP_CHECK(press.valid() && press.toggled, "the press flips the stop");
+      MP_CHECK(!button.actionFor(on, 0).valid(), "letting it go leaves the stop as it is");
+      const auto lamp = mp::MidiMap::sendForOnOff(mp::MidiTargetKind::Switch, 1, on, onValue, on, 0);
+      MP_CHECK(lamp.kind == mp::MidiSourceKind::Note && lamp.number == 40 && lamp.high == onValue && lamp.low == 0,
+               "its lamp lights on the press's note and goes dark at 0");
+    }
 
     // Two notes: one draws, the other cancels.
     proc.setLearnNoiseFilter(false);
@@ -21054,6 +21639,57 @@ public:
   }
 };
 static ScalaTemperamentTest g_scalaTemperament;
+
+// #1718: a temperament from a Hauptwerk temperament file, the pitch of every
+// MIDI note of an 8' stop, read back to cents from C.
+class HauptwerkTemperamentTest final : public mp::test::Test {
+public:
+  HauptwerkTemperamentTest() : Test("functional.tuning.hauptwerk", Category::Functional) {}
+  void run() override {
+    const auto* werck = mp::findTemperament("Werckmeister III");
+    MP_CHECK(werck != nullptr, "the library has Werckmeister III");
+    if (werck == nullptr) return;
+    // Written at A = 415 Hz, as a file for a Baroque pitch is.
+    const double aCents = werck->centsOffset12[9];
+    std::string xml =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<Hauptwerk FileFormat=\"Temperament\" FileFormatVersion=\"2.00\">\n"
+        "<ObjectList ObjectType=\"_General\"><_General><Sys_ObjectID>1</Sys_ObjectID>"
+        "<Name>Werckmeister III (test)</Name></_General></ObjectList>\n"
+        "<ObjectList ObjectType=\"note\">\n";
+    for (int n = 0; n < 128; ++n) {
+      const double cents = 100.0 * (n - 69) + werck->centsOffset12[static_cast<size_t>(n % 12)] - aCents;
+      xml += "<note><MIDINoteNumberOnEightFootStop>" + std::to_string(n) +
+             "</MIDINoteNumberOnEightFootStop><PitchHz>" +
+             std::to_string(415.0 * std::pow(2.0, cents / 1200.0)) + "</PitchHz></note>\n";
+    }
+    xml += "</ObjectList>\n</Hauptwerk>\n";
+
+    mp::Temperament t;
+    std::string why;
+    MP_CHECK(mp::parseHauptwerkTemperament(xml, t, why), "a Hauptwerk temperament file reads: " + why);
+    MP_CHECK(t.name == "Werckmeister III (test)", "named by its _General Name");
+    MP_CHECK(t.centsOffset12.size() == 12 && t.centsOffset12[0] == 0.0, "C is the reference");
+    double worst = 0.0;
+    for (size_t i = 0; i < 12 && t.centsOffset12.size() == 12; ++i)
+      worst = std::max(worst, std::abs(t.centsOffset12[i] - werck->centsOffset12[i]));
+    MP_CHECK(worst < 0.01, "every note matches the library's Werckmeister III, worst " + std::to_string(worst) +
+                               " cents, whatever A the file was written at");
+
+    mp::Temperament bad;
+    MP_CHECK(!mp::parseHauptwerkTemperament("<Hauptwerk FileFormat=\"Organ\"/>", bad, why) &&
+                 why.find("temperament") != std::string::npos,
+             "an organ definition is refused, saying why");
+    MP_CHECK(!mp::parseHauptwerkTemperament(
+                 "<Hauptwerk FileFormat=\"Temperament\"><ObjectList ObjectType=\"note\"><note>"
+                 "<MIDINoteNumberOnEightFootStop>60</MIDINoteNumberOnEightFootStop><PitchHz>261.6</PitchHz>"
+                 "</note></ObjectList></Hauptwerk>",
+                 bad, why),
+             "and so is a file missing notes of the octave");
+    MP_CHECK(!mp::parseHauptwerkTemperament("not xml", bad, why), "and text that is not XML");
+  }
+};
+static HauptwerkTemperamentTest g_hauptwerkTemperament;
 #ifdef MP_TEST_HAS_AUDIO
 
 // #55: a battery speaker sleeps after a few seconds of silence and swallows
@@ -21515,6 +22151,31 @@ public:
     MP_CHECK(proc.temperamentChoice().empty() && proc.transpose() == 0 &&
                  std::abs(proc.masterPitchHz() - proc.nativePitchHz()) < 1e-9,
              "an organ starts on its own tuning");
+    MP_CHECK(proc.temperamentName() == "Original",
+             "a set that names no temperament shows Original, got " + proc.temperamentName());
+
+    // #1718: a Hauptwerk temperament file, chosen like a Scala one.
+    {
+      const juce::File hw = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                .getChildFile("mp-test-equal.Temperament_Hauptwerk_xml");
+      juce::String xml("<Hauptwerk FileFormat=\"Temperament\" FileFormatVersion=\"2.00\">"
+                       "<ObjectList ObjectType=\"_General\"><_General><Name>Test equal</Name></_General></ObjectList>"
+                       "<ObjectList ObjectType=\"note\">");
+      for (int n = 0; n < 128; ++n)
+        xml << "<note><MIDINoteNumberOnEightFootStop>" << n << "</MIDINoteNumberOnEightFootStop><PitchHz>"
+            << juce::String(440.0 * std::pow(2.0, (n - 69) / 12.0), 9) << "</PitchHz></note>";
+      xml << "</ObjectList></Hauptwerk>";
+      hw.replaceWithText(xml);
+      MP_CHECK(proc.setTemperament("hauptwerk:" + hw.getFullPathName().toStdString()) &&
+                   proc.temperamentName() == "Test equal",
+               "a Hauptwerk temperament file can be chosen, got " + proc.temperamentName());
+      hw.deleteFile();
+      std::string missing;
+      MP_CHECK(!proc.setTemperament("hauptwerk:" + hw.getFullPathName().toStdString(), &missing) &&
+                   !missing.empty(),
+               "a missing one is refused, saying why");
+      proc.setTemperament("");
+    }
 
     MP_CHECK(proc.setTemperament("Werckmeister III") && proc.temperamentName() == "Werckmeister III",
              "a temperament from the library can be chosen");

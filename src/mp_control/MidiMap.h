@@ -139,6 +139,10 @@ enum class MidiTargetKind {
   // A console display that shows the program's state as text, sent again
   // whenever the text changes: id = a ConsoleText.
   ConsoleDisplay,
+  // The divisionals' own level a step up or down (#1640), with Own level on
+  // in the Combinations window.
+  DivisionalLevelUp,
+  DivisionalLevelDown,
   // The sequencer's current frame recalled again, GrandOrgue's Current.
   StepperCurrent,
   // A mix's live level (LiveLevels.h), driven like a shoe: id = the mix's
@@ -155,6 +159,11 @@ enum class MidiTargetKind {
   // One general of a level on its own button (#1408): id = the frame, from
   // 1, called whatever level is shown.
   StepperFrame,
+  // A scoped piston (D#1653): id = its number from 1.
+  PlayerScoped,
+  // Show scope and Set scope, held or toggled as the setter is.
+  ScopeShow,
+  ScopeSet,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -330,6 +339,9 @@ enum class MidiTrigger {
   // on-off events, for a tab that sends one message going down and another
   // coming up, each a change.
   ToggleBoth,
+  // An endless encoder (D#1653): 1 to 63 turns a control up by that many
+  // steps, 65 to 127 down by 128 minus the value.
+  Relative,
 };
 
 struct MidiBinding {
@@ -363,6 +375,9 @@ struct MidiBinding {
   // bit 0 for the first tab. The switch follows its bit on every message.
   // -1 is not a bitfield.
   int bit = -1;
+  // Learned with Keep both (#1654): the message keeps the controls of other
+  // kinds it already works, on every load. Saved as the option `also`.
+  bool alongside = false;
 
   // A source value, normalised to 0..127 across this binding's own window.
   int scale(int raw) const {
@@ -396,6 +411,9 @@ struct MidiAction {
   // it since this button last did.
   bool toggled = false;
   int value = 0;        // for ContinuousControl, 0..127
+  // An encoder's turn: the control moves by `delta` from where it is.
+  bool relative = false;
+  int delta = 0;
   // Further continuous controls the same controller drives -- one pedal for
   // two swell boxes -- each with its own window; further manuals one control
   // steps a keyboard through; or further switches one button works (#551),
@@ -546,6 +564,8 @@ public:
   // numbering: each map numbers its devices itself, and a binding copied with
   // the other map's number names whichever device this map gave it (#217).
   void bindFrom(const MidiMap& other, MidiBinding binding);
+  // Whether the binding rides beside its message's first one (#1654).
+  bool isCross(const MidiBinding& binding) const;
   // Only this target's binding on this source: another switch the same
   // message works keeps it.
   void unbindOne(const MidiSource& source, MidiTargetKind kind, Id targetId);
@@ -568,6 +588,17 @@ public:
   bool replace(const MidiBinding& binding);
   // Drop every binding the predicate picks, the extra targets of a pedal too.
   void removeBindings(const std::function<bool(const MidiBinding&)>& pick);
+  // Keep both (#1654): a message learned for a control of another kind keeps
+  // what it already works, so one console button presses a general cancel, a
+  // crescendo step and a stepper frame together. bind() moves the message.
+  void bindAlongside(const MidiBinding& binding);
+  // What bind() would take from other controls: the bindings on this
+  // binding's message it does not join. Empty when nothing is lost.
+  std::vector<MidiBinding> displacedBy(const MidiBinding& binding) const;
+  // The controls of other kinds a message works beside the one actionFor()
+  // gives, as actions, at most `max` of them into `out`.
+  static constexpr int kMaxCross = 8;
+  int crossActions(const MidiSource& source, int value, MidiAction* out, int max) const;
   // Targets that belong to the program, not the organ: the stepper, the
   // player's generals, the setter, page and tuning buttons. They mean the same
   // on every organ, so they are kept for all of them, and a console can have
@@ -583,6 +614,8 @@ public:
       case MidiTargetKind::StepperDigit:
       case MidiTargetKind::StepperCurrent:
       case MidiTargetKind::StepperFrame:
+      case MidiTargetKind::DivisionalLevelUp:
+      case MidiTargetKind::DivisionalLevelDown:
       case MidiTargetKind::ConsoleNextPage:
       case MidiTargetKind::ConsolePrevPage:
       case MidiTargetKind::ConsoleNextLayout:
@@ -596,6 +629,9 @@ public:
       case MidiTargetKind::PlayerGeneral:
       case MidiTargetKind::PlayerGeneralCancel:
       case MidiTargetKind::PlayerReversible:
+      case MidiTargetKind::PlayerScoped:
+      case MidiTargetKind::ScopeShow:
+      case MidiTargetKind::ScopeSet:
       case MidiTargetKind::Setter:
       case MidiTargetKind::PedalCombinationsCoupled:
       case MidiTargetKind::VoicingEqPreset:
@@ -643,7 +679,7 @@ public:
   }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
-           k == MidiTargetKind::PlayerReversible ||
+           k == MidiTargetKind::PlayerReversible || k == MidiTargetKind::PlayerScoped ||
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
@@ -677,6 +713,10 @@ public:
   // cancels it. `base` carries the switch's own settings.
   static std::vector<MidiBinding> bindingsForOnOff(const MidiBinding& base, const MidiSource& on,
                                                    int onValue, const MidiSource& off, int offValue);
+  // A momentary button that works a latching switch (#1640): a lit tab that
+  // sends a message going down and another coming up, the program keeping
+  // its lamp. Each press flips the switch; the release does nothing.
+  static std::vector<MidiBinding> bindingsForButton(const MidiBinding& base, const MidiSource& press);
   // The send that gives a console back what it sent for that tab (#1245):
   // its lamp or magnet follows the switch with the same messages. One
   // message at two values is sent at those values; two messages go out as a
@@ -699,6 +739,10 @@ public:
   // when a row is edited. A row whose source is not set yet is skipped.
   void setBindingsFor(MidiTargetKind kind, Id targetId,
                       const std::vector<MidiBinding>& bindings);
+  // What setBindingsFor() would take from other controls of other kinds
+  // (#1654): rows new to their message, not marked to keep the others.
+  std::vector<MidiBinding> conflictsFor(MidiTargetKind kind, Id targetId,
+                                        const std::vector<MidiBinding>& bindings) const;
 
   // --- send ----------------------------------------------------------------
   const std::vector<MidiSend>& sends() const { return sends_; }
@@ -754,13 +798,17 @@ public:
   void cancelLearn();
   bool learning() const { return learnKind_ != MidiTargetKind::None; }
   MidiTargetKind learningKind() const { return learnKind_; }
+  MidiTrigger learningTrigger() const { return learnTrigger_; }
+  // The controls of other kinds that learning this message would take (#1654).
+  std::vector<MidiBinding> learnDisplaces(const MidiSource& source) const;
   Id learningTarget() const { return learnTarget_; }
   // Whether the learn waiting takes this message: a shoe or a level learns a
   // controller, anything else any press. Changes nothing, so the audio
   // thread can ask it.
   bool learnTakes(const MidiSource& source) const;
   // Returns true when the message completed a binding.
-  bool learnFrom(const MidiSource& source);
+  // `alongside` keeps what the message already works (#1654).
+  bool learnFrom(const MidiSource& source, bool alongside = false);
 
   // --- persistence -------------------------------------------------------
   // A flat text form, one binding per line. Deliberately not the organ file:
@@ -911,12 +959,22 @@ private:
   // The same for a stop's or a piston's binding, by the source it matched.
   mutable std::unordered_map<MidiSource, double, MidiSourceHash> pressLastMs_;
   std::unordered_map<MidiSource, MidiBinding, MidiSourceHash> bySource_;
+  using SourceIt = std::unordered_map<MidiSource, MidiBinding, MidiSourceHash>::const_iterator;
+  // The binding a message answers to, most specific first; bySource_.end()
+  // for none.
+  SourceIt findBinding(const MidiSource& source) const;
+  // What one binding does with a message that `key` matched. `primary`: the
+  // message's first binding, which carries the further ones of its kind.
+  MidiAction bindingAction(const MidiSource& key, const MidiBinding& b, const MidiSource& source, int value,
+                           double timeMs, bool primary) const;
   // Each binding that names a device, by its message with no device: what a
   // host's message finds in a plugin.
   std::unordered_map<MidiSource, MidiSource, MidiSourceHash> byAnyDevice_;
   // A controller learned for a second continuous control keeps the first: one
   // expression pedal commonly works two swell boxes (#90).
   std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> alsoDrives_;
+  // Controls of other kinds the same message works, kept by Keep both (#1654).
+  std::unordered_map<MidiSource, std::vector<MidiBinding>, MidiSourceHash> crossDrives_;
   // Per controller and value, the divisional pistons beyond the first that
   // answer it: what a value piston's action carries as alsoDrives.
   std::unordered_map<MidiSource, std::map<int, std::vector<MidiBinding>>, MidiSourceHash> valueShares_;
@@ -934,6 +992,13 @@ private:
   MidiTrigger learnTrigger_ = MidiTrigger::Toggle;
 
   void rebuildOrdered();
+  // The binding a message finds, most specific first; bySource_.end() for none.
+  std::unordered_map<MidiSource, MidiBinding, MidiSourceHash>::const_iterator lookup(const MidiSource& source) const;
+  // One binding's action for a message, with nothing it shares.
+  MidiAction bindingAction(const MidiBinding& b, const MidiSource& source, int value) const;
+  // A message's first binding gone: the first of its other kinds takes its place.
+  void promoteCross(const MidiSource& source);
+  static bool joinsKind(MidiTargetKind k);
 };
 
 // A stop drawn on two pages is two switches on a Hauptwerk console: the stop

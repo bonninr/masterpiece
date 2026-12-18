@@ -560,6 +560,7 @@ std::string PanelLayout::toText() const {
   o << "scheme " << scheme << "\n";
   o << "scale " << scale << "\n";
   o << "fit " << (fitToWindow ? 1 : 0) << "\n";
+  o << "touch " << (touch ? 1 : 0) << "\n";
   // A name runs to the end of its line; a line break in it would end it.
   auto oneLine = [](std::string v) {
     for (char& ch : v)
@@ -586,6 +587,7 @@ bool PanelLayout::fromText(const std::string& text) {
     else if (key == "scheme") { l >> scheme; scheme = std::clamp(scheme, 0, 3); }
     else if (key == "scale") { l >> scale; scale = std::clamp(scale, 50, 250); }
     else if (key == "fit") { int v = 0; l >> v; fitToWindow = v != 0; }
+    else if (key == "touch") { int v = 0; l >> v; touch = v != 0; }
     else if (key == "name") {
       std::string k, v;
       if (l >> k && std::getline(l >> std::ws, v) && !v.empty()) names[k] = v;
@@ -600,7 +602,7 @@ bool PanelLayout::fromText(const std::string& text) {
 bool PanelLayout::operator==(const PanelLayout& o) const {
   return sectionsOff == o.sectionsOff && hidden == o.hidden && detached == o.detached &&
          x == o.x && y == o.y && w == o.w && h == o.h && scheme == o.scheme &&
-         scale == o.scale && fitToWindow == o.fitToWindow && names == o.names &&
+         scale == o.scale && fitToWindow == o.fitToWindow && touch == o.touch && names == o.names &&
          title == o.title;
 }
 
@@ -817,7 +819,7 @@ public:
     // changes as the finger lifts, so a held one stays as it was.
     if (owner_.touch_) {
       if (!longPress_.onHeld) longPress_.onHeld = [this] { letGo(); openMapping(); };
-      longPress_.begin(ev.getPosition());
+      longPress_.begin(ev.getPosition(), this);
     }
     if (e_.kind == PanelElement::Kind::Piston) {
       // Fired on press, as on a console; let go with the finger.
@@ -942,7 +944,7 @@ public:
     // moves with the finger as before.
     if (owner_.touch_ && ev.position.y < 26.0f) {
       if (!longPress_.onHeld) longPress_.onHeld = [this] { openMapping(); };
-      longPress_.begin(ev.getPosition());
+      longPress_.begin(ev.getPosition(), this);
       return;
     }
     mouseDrag(ev);
@@ -1016,6 +1018,13 @@ PanelView::PanelView(MasterpieceProcessor& p, int index, PanelLayout layout)
     refreshSizeControls();
     layoutSections();
   };
+  // Where every press is a finger's already, there is nothing to choose.
+  addChildComponent(finger_);
+  finger_.setVisible(!touchInput());
+  finger_.setTooltip(TRANS("For a touch screen: press and hold opens the menu"));
+  finger_.onClick = [this] { setTouch(finger_.getToggleState()); };
+  finger_.setToggleState(layout_.touch, juce::dontSendNotification);
+  touch_ = touchInput() || layout_.touch;
   refreshSizeControls();
   setWantsKeyboardFocus(true);
   viewport_.setViewedComponent(&body_, false);
@@ -1153,6 +1162,13 @@ void PanelView::setEditing(bool editing) {
   refreshSizeControls();
 }
 
+void PanelView::setTouch(bool on) {
+  layout_.touch = on;
+  touch_ = touchInput() || on;
+  finger_.setToggleState(on, juce::dontSendNotification);
+  changed();
+}
+
 void PanelView::changed() {
   save_.setButtonText(hasUnsavedChanges() ? TRANS("Save *") : TRANS("Save"));
 }
@@ -1168,6 +1184,7 @@ void PanelView::resized() {
   scheme_.setBounds(bar.removeFromRight(130).reduced(2));
   // The size, before the section toggles: the smaller and the bigger, the
   // size between them, and the fit.
+  if (finger_.isVisible()) finger_.setBounds(bar.removeFromRight(78).reduced(2));
   fit_.setBounds(bar.removeFromRight(60).reduced(2));
   size_.setBounds(bar.removeFromRight(52).reduced(2));
   bigger_.setBounds(bar.removeFromRight(30).reduced(2));

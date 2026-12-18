@@ -34,6 +34,7 @@ add_library(mp_audio STATIC
   Convolver.h Convolver.cpp
   RoomCorrection.h RoomCorrection.cpp
   EqCorrections.h EqCorrectionsBundle.cpp
+  SpeakerCorrections.h SpeakerCorrections.cpp
   Translations.h Translations.cpp
   SettingsArchive.h SettingsArchive.cpp
   PerformanceCheck.h PerformanceCheck.cpp
@@ -77,6 +78,10 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TunerWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StatisticsWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/VirtualDisplaysWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/VirtualDisplaysWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ControllersWindow.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/ControllersWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PerformanceCheckWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PerformanceCheckWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/MixerStrip.h
@@ -155,8 +160,17 @@ juce_add_binary_data(mp_translations
   NAMESPACE MpTranslations
   SOURCES ${MP_TRANSLATIONS})
 
+# Matrix controllers (pad grids such as the Launchpad line), one XML file
+# each; a player's own files sit beside them in the settings folder.
+file(GLOB MP_CONTROLLER_FILES CONFIGURE_DEPENDS
+     ${CMAKE_CURRENT_SOURCE_DIR}/../../resources/controllers/*.xml)
+juce_add_binary_data(mp_controllers
+  HEADER_NAME MpControllers.h
+  NAMESPACE MpControllers
+  SOURCES ${MP_CONTROLLER_FILES})
+
 target_link_libraries(mp_audio PUBLIC
-  mp_assets mp_translations
+  mp_assets mp_translations mp_controllers
   mp_core mp_control mp_split mp_archive ${MP_WAVPACK_TARGET}
   juce::juce_audio_processors juce::juce_audio_utils juce::juce_audio_devices
   juce::juce_audio_formats juce::juce_data_structures

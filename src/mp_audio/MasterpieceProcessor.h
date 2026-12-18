@@ -8,6 +8,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
+#include "../mp_control/DeviceProfile.h"
 #include "../mp_control/MidiMap.h"
 #include "../mp_control/ConsolePedals.h"
 #include "../mp_control/Combinations.h"
@@ -720,9 +721,15 @@ public:
   // as it would on a real organ being retuned under the player's hands.
   //
   // The temperament: empty for the organ's own, a name from
-  // temperamentLibrary(), or "scala:<path>" for a Scala file.
+  // temperamentLibrary(), "scala:<path>" for a Scala file, or
+  // "hauptwerk:<path>" for a Hauptwerk temperament file, where the path may be
+  // "<package>|<stored path>" for one inside a Hauptwerk package (#1718).
   bool setTemperament(const std::string& choice, std::string* error = nullptr,
                       bool remember = true);
+  // The Hauptwerk temperaments a package holds, as stored paths.
+  static std::vector<std::string> hauptwerkTemperamentsIn(const std::string& package, std::string& error);
+  // The text of a Hauptwerk temperament: a file, or "<package>|<stored path>".
+  static bool readHauptwerkTemperament(const std::string& where, std::string& text, std::string& error);
   const std::string& temperamentChoice() const { return temperamentChoice_; }
   // The name of the temperament that sounds, for display.
   std::string temperamentName() const;
@@ -807,7 +814,7 @@ public:
   // drawn since: where a momentary Set stores (#276). Choose General 3, draw
   // the registration, press Set.
   struct StoreTarget {
-    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible };
+    enum class Kind { None, General, Divisional, Step, Crescendo, Reversible, Scoped };
     Kind kind = Kind::None;
     Id divisionId = 0;
     int n = 0;
@@ -839,6 +846,26 @@ public:
   bool sharedPistonCounts() const { return sharedCounts_[0] > 0; }
   void setSharedPistonCounts(bool on);
   void clearReversible(int n);
+  void setReversibleName(int n, const juce::String& name);
+  // Scoped pistons (D#1653, PlayerCombinations). A press, in this order:
+  // with Set scope armed, stores what is drawn as the scope; with Show scope
+  // on, draws the scope and puts every other control off; with Set, stores
+  // the registration of the scope's controls; otherwise recalls it.
+  void pressScoped(int n);
+  bool scopedLit(int n) const;
+  void setScopedCount(int n);
+  void clearScoped(int n);
+  void setScopedRowName(int row, const juce::String& name);
+  void setScopedName(int n, const juce::String& name);
+  // Show scope: on, keeps the registration drawn now; off, draws it again.
+  bool showScope() const { return showScope_; }
+  void setShowScope(bool on);
+  // The piston whose scope Show scope draws now, 0 for none.
+  int shownScope() const { return shownScope_; }
+  // Set scope: armed, the next scoped piston pressed takes what is drawn as
+  // its scope.
+  bool scopeArmed() const { return scopeArmed_; }
+  void setScopeArmed(bool on) { scopeArmed_ = on; }
   void pressDivisional(Id divisionId, int n);
   void pressDivisionalCancel(Id divisionId);
   // "Pedal combinations coupled" (PedalCoupling.h): while on, the coupled
@@ -863,6 +890,16 @@ public:
     pedalManual_.store(division);
     markSettingsDirty();
   }
+  // Linked divisions (D#1214): two divisions whose divisionals of the same
+  // number recall, store and cancel together, as the Pedal does with its
+  // manual. A set may put a manual's reeds or a floating division in a
+  // division of its own (St Edmundsbury's Great reeds), or the player plays
+  // two divisions from one keyboard (Nancy's Grand Orgue and Bombarde).
+  // Kept with the organ, at most kMaxDivisionLinks.
+  static constexpr int kMaxDivisionLinks = 8;
+  std::vector<std::pair<Id, Id>> divisionLinks() const;
+  bool divisionsLinked(Id a, Id b) const;
+  void setDivisionsLinked(Id a, Id b, bool on);
   // A change made on the audio thread (a MIDI button) raises a flag; the
   // window's save tick writes the global file.
   bool saveGlobalIfDirty() {
@@ -895,6 +932,14 @@ public:
   // It chooses the level only: no stop moves and Set stores nothing until a
   // general is pressed. False at either end.
   bool chooseGeneralLevel(int by);
+  // Divisionals with a level of their own (#1640): their up and down move it,
+  // and the generals' level leaves it alone. Kept in the general settings.
+  bool ownDivisionalLevels() const { return player_.ownDivisionalLevels(); }
+  void setOwnDivisionalLevels(bool on);
+  int divisionalLevel() const { return player_.memoryLevel(); }
+  // One level up (+1) or down (-1); false at either end or with the setting
+  // off.
+  bool stepDivisionalLevel(int by);
   // A digit button, 0 to 9, as on GrandOrgue's setter: the frame of the ten
   // the current one is among whose shown number (from 000) ends in it. Like
   // the frame prompt, it stops at the last frame that holds anything unless
@@ -961,6 +1006,19 @@ public:
   // and the last one's binding: the editor shows each as it lands.
   uint32_t learnedCount() const { return learnedCount_; }
   const MidiBinding& lastLearned() const { return lastLearned_; }
+  // A learn whose message already works controls of other kinds (#1654),
+  // held on the message thread until the player chooses. Only while an
+  // editor asks: without one, a learn moves the message as before.
+  struct LearnConflict {
+    MidiBinding learned;
+    std::vector<MidiBinding> others;
+  };
+  enum class LearnChoice { KeepBoth, MoveHere, Cancel };
+  void setAskOnLearnConflict(bool ask) { askOnLearnConflict_ = ask; }
+  const LearnConflict* learnConflict() const { return learnConflict_ ? &*learnConflict_ : nullptr; }
+  void resolveLearnConflict(LearnChoice choice);
+  // The controls of other kinds the rows would take their message from.
+  std::vector<MidiBinding> bindingConflicts(MidiTargetKind kind, Id id, const std::vector<MidiBinding>& rows) const;
 
   // Which of the player's keyboards is meant, found by playing it: the next
   // key pressed on a console (not on screen) is taken, not played, and its
@@ -1023,6 +1081,45 @@ public:
   // A row already sent stays sent; a changed row goes out with its object's
   // state. `quietNew` takes a new row's state without sending it: the
   // player has not set its message yet.
+  // A pad of a controller profile (#1652) works this switch and lights with
+  // it on the output named; switch 0 takes the pad off every switch. Saved
+  // with the organ's map, the lamp sent at once.
+  void assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, Id switchId,
+                       const std::string& output, int lamp = -1, int off = -1);
+  // Adds the profile's mode messages to the messages on organ load, when
+  // they are not there yet, and sends them now. False when there are none.
+  bool setUpDevice(const DeviceProfile& profile, const std::string& output);
+  // A device fader works a continuous control, its position shown back on
+  // the device; 0 clears it.
+  void assignDeviceFader(const DeviceProfile& profile, const DeviceFader& fader, Id controlId,
+                         const std::string& output);
+  // Every stop on the device's square pads, one division to a row, top row
+  // first, in the organ's order; earlier pads of the device are cleared.
+  // Returns how many stops found a pad.
+  // How an automatic layout colours its pads (D#1653).
+  enum class DeviceColouring { ByFamily, ByDivision, One };
+  // `perRow`: each division starts a row; otherwise the stops fill the pads
+  // in order. `off` is the value an off pad shows, the profile's when -1.
+  int autoAssignDevice(const DeviceProfile& profile, const std::string& output,
+                       DeviceColouring colouring = DeviceColouring::ByFamily, bool perRow = true, int off = -1);
+  // Shows the device's faders (its fader layout) or hands its lights back.
+  bool showDeviceFaders(const DeviceProfile& profile, const std::string& output);
+  bool releaseDevice(const DeviceProfile& profile, const std::string& output);
+  // The controller profiles a learn looks in: the built-in ones and the
+  // player's own, set by the UI from the settings folder. Message thread.
+  // The profiles that come with the program: the matrix controller files
+  // (resources/controllers), then the built-in text profiles.
+  static std::vector<DeviceProfile> standardDeviceProfiles();
+  // Runs an edit of the MIDI map under the audio lock; rows kept keep what
+  // they sent, new rows go out at the next block.
+  void editMidiMapKeepingSent(const std::function<void(MidiMap&)>& edit);
+  void setDeviceProfiles(std::vector<DeviceProfile> profiles) { deviceProfiles_ = std::move(profiles); }
+  const std::vector<DeviceProfile>& deviceProfiles() const { return deviceProfiles_; }
+  // A stop learned from a pad of a known grid lights that pad too, in the
+  // profile's lamp colour, on the output of the pad's device (D#1653). False
+  // when the message comes from no known pad or the pad lights already.
+  // Message thread.
+  bool lightLearnedPad(const MidiBinding& learned);
   void setObjectSends(MidiTargetKind kind, Id id, const std::vector<MidiSend>& rows,
                       bool quietNew = false);
   void setObjectShortcuts(MidiTargetKind kind, Id id, const std::vector<KeyShortcut>& rows);
@@ -1328,10 +1425,22 @@ public:
   // global defaults because it belongs to the program, not to any one organ.
   juce::File lastOrgan() const;
   bool reopenLastOrgan() const { return reopenLastOrgan_; }
+  // Whether the program window opens in full screen on a desktop (#1683):
+  // a console that boots straight into the organ. Off by default.
+  bool startFullScreen() const { return startFullScreen_; }
+  void setStartFullScreen(bool on);
   // Whether General Cancel also puts every keyboard back on the manual it
   // started on, after pistons moved it (#90). Off by default, as in Hauptwerk
   // and GrandOrgue, whose General Cancel leaves the master couplers alone.
   bool cancelResetsKeyboards() const { return cancelResetsKeyboards_.load(); }
+  // Whether a general, divisional or sequencer step never set cancels what it
+  // could set, as a new organ's blank pistons do (#1536). Off by default: the
+  // stops stay as they are (#1692).
+  bool emptyCombinationsClear() const { return emptyCombinationsClear_.load(); }
+  void setEmptyCombinationsClear(bool on) {
+    emptyCombinationsClear_.store(on);
+    writeGlobalFile();
+  }
   // Whether the combinations window stays above every other program's
   // windows, not only above the console (#130). The program's, not an organ's.
   bool combinationsOnTop() const { return combinationsOnTop_; }
@@ -1454,6 +1563,14 @@ public:
     smallPagesFill_.store(on, std::memory_order_relaxed);
     writeGlobalFile();
   }
+  // Whether the main window's console is worked with a finger (View > Touch
+  // screen): a press held still opens what a right-click opens, and a stop
+  // changes as the finger lifts. Each page window and panel has its own.
+  bool touchScreen() const { return touchScreen_.load(std::memory_order_relaxed); }
+  void setTouchScreen(bool on) {
+    touchScreen_.store(on, std::memory_order_relaxed);
+    writeGlobalFile();
+  }
   // Whether dialogs and the windows beside the console reopen where they
   // were left (View > Remember window positions). Off, they open centred at
   // their last size.
@@ -1524,6 +1641,11 @@ public:
   // Linux box (2026-12-08).
   int prefetchVoices() const { return prefetchVoices_.load(); }
   void setPrefetchVoices(int ahead);
+  // The automatic setup plays its generated organ through the sound card, at
+  // zero volume (#1685): the card and its driver are measured with the
+  // engine. On by default; saved.
+  bool benchThroughCard() const { return benchThroughCard_.load(); }
+  void setBenchThroughCard(bool on);
   // The last performance check's best setup and voices, for the
   // diagnostics report; empty before one.
   juce::String lastPerformanceCheck() const;
@@ -2017,6 +2139,8 @@ public:
     int layout = -1;
     // Whether the window was without a title bar.
     bool borderless = false;
+    // Whether the window is worked with a finger, as touchScreen().
+    bool touch = false;
     bool operator==(const PagePlace&) const = default;
   };
   const std::vector<PagePlace>& pageWindowPlaces() const { return pageWindows_; }
@@ -2249,6 +2373,10 @@ public:
   // among every port the system has, open or not: the device a new send to
   // its lamps names. Empty where none can be told. Message thread.
   juce::String outputLabelForInput(int deviceId) const;
+  // The input console a device's pads come from (a small keyboard, D#1726):
+  // among the consoles whose names the profile's ports match, the one whose
+  // output is `output`, else the only one. 0 when none can be told.
+  int inputIdForDevice(const DeviceProfile& profile, const std::string& output) const;
   // For tests, which have no MIDI port: output ports by label and name with
   // no port behind them. What each is sent goes to portProbe.
   void setMidiOutputPortsForTest(const std::vector<std::pair<std::string, std::string>>& labelsAndNames);
@@ -2386,6 +2514,9 @@ public:
     int width = 32;
     juce::String prefix = "7D";
     std::array<int, 4> lines{2, 3, 4, 7};  // organ, temperament, pitch, crescendo
+    // The Hauptwerk message's colour byte: 0 off, 1 white, 2 red, 3 green,
+    // 4 yellow, 5 blue, 6 magenta, 7 cyan (#1656).
+    int colour = 1;
   };
   const LcdSetup& lcdSetup() const { return lcdSetup_; }
   void setLcdSetup(const LcdSetup& setup);
@@ -2399,6 +2530,9 @@ public:
   // otherwise. A divisional leaves them as they are (#1655).
   std::pair<std::string, std::string> combinationParts() const;
   LcdState lcdState() const;
+  // Where the crescendo stands, 0 at rest: the organ's own, or the player's
+  // on an organ without one. -1 when there is none to show (#1724).
+  int crescendoStepShown() const;
 
   // --- the mixer -------------------------------------------------------
   // Whose configuration this is: the player's, not the organ's. No sample set
@@ -2743,6 +2877,30 @@ public:
   // Re-sends every line regardless, for a console plugged in mid-session and
   // for the settings page's test button.
   int refreshLcdPanels();
+  // Blanks every display at once, for the program's way out (#1656): a
+  // display keeps showing what it was sent after the program has gone.
+  void clearLcdPanels();
+
+  // Virtual LCD panels (#1649), for testing a console's displays without the
+  // hardware. While the window shows, the display messages go out as if a
+  // console were wired, and each Hauptwerk LCD message Masterpiece sends to
+  // its MIDI output lands here too: the audio thread writes, the window takes.
+  struct DisplayLine {
+    int id = 0;
+    int colour = 1;    // 0 off, 1 white, 2 red, 3 green, 4 yellow, 5 blue, 6 magenta, 7 cyan
+    std::string text;  // 32 characters, two lines of 16
+  };
+  // On: every display line goes out again, for the panels to start full.
+  void setVirtualDisplays(bool on);
+  bool virtualDisplays() const { return virtualDisplays_.load(std::memory_order_relaxed); }
+  // The LCD messages sent since the last call, oldest first. Message thread.
+  std::vector<DisplayLine> takeDisplayLines();
+  // The panels' display numbers, kept with the organ.
+  const std::vector<int>& virtualPanels() const { return virtualPanels_; }
+  void setVirtualPanels(std::vector<int> ids);
+  // One Hauptwerk LCD message read back: any prefix, then 01, the id's low
+  // and high 7 bits, the colour and 32 characters.
+  static bool readLcdMessage(const uint8_t* data, int size, DisplayLine& out);
 
   // --- memory / streaming ----------------------------------------------
   // How much of each sample is preloaded. The head is a MINIMUM: it is always
@@ -3220,32 +3378,40 @@ private:
   // — a coupler is nothing more than an edge of that graph.
   void startNote(int channel, int midiNote, int velocity);
   void stopNote(int channel, int midiNote, int velocity);
+  // One press of a key, as held until its release (noteKey, mappedNoteKey).
+  using PressId = int64_t;
   // The same, with the manual already decided. A mapped rig names it outright;
   // an unmapped one derives it from the channel.
   // `playedNote` is the key as played on that manual, before transposition;
   // -1 when it is `midiNote` itself. It is what the drawn manual lights.
-  void startNoteOnKeyboard(Id keyboard, int noteKeyId, int midiNote,
+  void startNoteOnKeyboard(Id keyboard, PressId noteKeyId, int midiNote,
                            int velocity, int playedNote = -1);
-  void stopNoteByKey(int noteKeyId, int velocity);
+  void stopNoteByKey(PressId noteKeyId, int velocity);
   // A key let go: held over while the sustain pedal is down, released
   // otherwise. Audio thread.
-  void keyUp(int noteKeyId, int velocity);
+  void keyUp(PressId noteKeyId, int velocity);
   // The pedal down or up; up releases every key it held over.
   void setSustainDown(bool down);
-  // Notes are held per (channel, key): two manuals playing the same key are
-  // two separate presses and one release must not silence both.
-  static int noteKey(int channel, int midiNote) {
-    return (channel << 8) | (midiNote & 0xff);
+  // Notes are held per (device, channel, key): two manuals playing the same
+  // key are two separate presses and one release must not silence both.
+  static PressId noteKey(int device, int channel, int midiNote) {
+    return onDevice(device, (channel << 8) | (midiNote & 0xff));
   }
-  // A press the player's mapping sent to a manual: held per (channel, manual,
-  // key), apart from the keys above. One channel can reach several manuals,
+  // A press the player's mapping sent to a manual: held per (device, channel,
+  // manual, key), apart from the keys above. One channel can reach several manuals,
   // and one manual can hear several channels; a release lets go only of what
   // its own channel pressed. Keyed on the manual alone, a Grand Orgue still
   // bound to the channel the Positif took let go of its held key when the
-  // same key was let go on the Positif (#1124).
-  static int mappedNoteKey(int channel, Id keyboard, int midiNote) {
-    return (1 << 29) | ((channel & 0x1f) << 24) |
-           ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff);
+  // same key was let go on the Positif (#1124). Keyed with no device, two
+  // MIDI keyboards on one channel that both reach a manual let go of each
+  // other's key there.
+  static PressId mappedNoteKey(int device, int channel, Id keyboard, int midiNote) {
+    return onDevice(device, (1 << 29) | ((channel & 0x1f) << 24) |
+                                ((static_cast<int>(keyboard) & 0xffff) << 8) | (midiNote & 0xff));
+  }
+  static PressId onDevice(int device, int key) {
+    return static_cast<PressId>((static_cast<uint64_t>(static_cast<uint32_t>(device)) << 32) |
+                                static_cast<uint32_t>(key));
   }
   // Recall or capture the combination this switch fires, if it fires one.
   // Returns true when the switch was a piston, so the caller knows it has
@@ -3279,6 +3445,8 @@ private:
   std::atomic<bool> midiMapDirty_{false};
   std::atomic<bool> masterGainDirty_{false};
   std::atomic<bool> holdSaves_{false};
+  // The console file's buttons are in midiMap_: an organ load puts them there.
+  std::atomic<bool> consoleMidiRead_{false};
   // Shoe positions that move switches: the crescendo, the blower, enclosure
   // noises. Needs the previous position, because each row is a crossing.
   PlayerCombinations player_;
@@ -3296,10 +3464,21 @@ private:
   // True while a piston applies its registration, so the switches it moves do
   // not count as the player moving them.
   bool applyingPistons_ = false;
+  // Show scope and Set scope (D#1653), and the registration Show scope
+  // keeps, one flag per player element.
+  std::atomic<bool> showScope_{false};
+  std::atomic<bool> scopeArmed_{false};
+  std::atomic<int> shownScope_{0};
+  std::vector<char> scopeKept_;
   std::atomic<bool> pedalCoupled_{false};
   // The general cancel's lamp: lit for this many samples more after a press,
   // so a console lamp or display can follow the button (#1058).
   std::atomic<int> cancelLampSamples_{0};
+  // An empty piston that leaves the stops in place lights for a quarter of a
+  // second, then the pistons lit before it light again (#1692).
+  int emptyLampSamples_ = 0;
+  PlayerCombinations::LitState litBeforeEmpty_;
+  void flashEmptyPiston();
   std::atomic<bool> globalDirty_{false};
   CoupledDivisions coupledDivisions_;
   std::atomic<Id> pedalManual_{0};
@@ -3308,6 +3487,14 @@ private:
     const CoupledDivisions cd = coupledDivisions();
     return pedalCoupled_.load() && cd.valid() && divisionId == cd.manual ? cd.pedal : 0;
   }
+  // Read and written under the callback lock: the audio thread reads them
+  // as a MIDI piston fires.
+  std::array<std::pair<Id, Id>, kMaxDivisionLinks> divisionLinks_{};
+  int divisionLinkCount_ = 0;
+  // The divisions whose divisionals go with this one's: the coupled Pedal
+  // and every linked division, each once. Fills `out`, returns the count.
+  using DivisionFollowers = std::array<Id, kMaxDivisionLinks + 1>;
+  int followersOf(Id divisionId, DivisionFollowers& out) const;
   void resetPlayerCombinations();
   void applyPlayerChanges();
   bool playerElementEngaged(const PlayerCombinations::Element& e) const;
@@ -3330,6 +3517,19 @@ private:
   // Which windchest each pipe stands on, resolved at load so a note-on does
   // not search for it.
   std::unordered_map<Id, int> pipeWindIndex_;
+  // What a note-on reads of a pipe's place, every table's answer together, by
+  // Pipe::startIndex; empty while a table is being rebuilt. See
+  // buildPipeStarts().
+  struct PipeStart {
+    int busIndex = 0;
+    int windIndex = -1;
+    int tremIndex = -1;
+    double tremAmpDepthDb = 0.0;
+    double tremPitchDepthPct = 0.0;
+  };
+  std::vector<PipeStart> pipeStarts_;
+  PipeStart findPipeStart(const Pipe& pipe) const;
+  void buildPipeStarts();
   // The pipes by id, resolved at load like the wind chests: a pipe that plays
   // a neighbour's samples has to find that neighbour when it sounds, and a
   // note-on must not search.
@@ -3405,6 +3605,12 @@ private:
   std::vector<Id> pitchControlIds_;
   std::vector<int> pitchControlValues_;
   void advancePitchControls();
+  // The harmonics knobs (#1626), the same way.
+  void advanceHarmonicControls();
+  void followHarmonicControl(const PipeLayer& layer, VoiceStart& vs) const;
+  std::unordered_map<Id, int> harmonicControlIndex_;
+  std::vector<Id> harmonicControlIds_;
+  std::vector<int> harmonicControlValues_;
   // Fills `vs` so the voice follows its layer's pitch control from here on.
   void followPitchControl(const Pipe& pipe, const PipeLayer& layer, VoiceStart& vs) const;
   void retargetVoicing(int numFrames);
@@ -3571,6 +3777,7 @@ private:
   struct NetworkSink final : NetworkListener {
     MasterpieceProcessor* owner = nullptr;
     void switchMoved(Id switchId, bool engaged, double time) override;
+    void pipeComing(const Pipe* pipe, int ahead) override;
     void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
     // A division's note played or let go: its key action noises, the
     // StopRank rows that sound on the key's edges (#998), as the legacy key
@@ -3582,7 +3789,7 @@ private:
   std::vector<std::pair<Id, bool>> networkMoves_;  // reserved at load, never grown
   size_t networkMovesDropped_ = 0;
   // Keys held in event mode, by press (noteKey / mappedNoteKey): keyboard, note.
-  std::unordered_map<int, std::pair<Id, int>> eventKeys_;
+  std::unordered_map<PressId, std::pair<Id, int>> eventKeys_;
   // "Stop changes leave the notes already held alone" in event mode. Pipe
   // moves the keys cause (keyMoves_) sound as the network says; a stop or
   // tremulant moved while keys are down leaves their keyed pipes as they
@@ -3664,11 +3871,25 @@ private:
   const bool hostOwnsOutput_ = wrapperType != juce::AudioProcessor::wrapperType_Undefined &&
                                wrapperType != juce::AudioProcessor::wrapperType_Standalone;
   MidiRecorder recorder_;
+  // The switches a take's registration follows (#1360): the registration's
+  // latching switches, in order, set at each load. Their states as last
+  // recorded (2: not yet), and whether the last block recorded.
+  std::vector<Id> takeSwitches_;
+  std::vector<uint8_t> takeSwitchState_;
+  bool takeWasRecording_ = false;
+  // Audio thread, before the recorder's block: the full registration when a
+  // recording begins, then each switch that moved since the block before.
+  void recordRegistration();
+  // A console message that works the registration (a stop, a coupler, a
+  // piston, a step): a take with registration of its own leaves it out.
+  bool worksRegistration(int deviceId, const juce::MidiMessage& msg) const;
   ScorePlayer scorePlayer_;
   // Clicks for pressKeyDirect(): written by the message thread, read by the audio one.
   juce::AbstractFifo directKeysFifo_{256};
   std::array<ScorePlayer::DirectNote, 256> directKeys_{};
   void playDirect(const ScorePlayer::DirectNote& d);
+  void wakeForBlockStarts();
+  uint64_t startsWokenAt_ = ~uint64_t{0};  // the block it last woke them in
   MidiArchive archive_;
   std::atomic<bool> archiveOn_{false};
   int archiveSilence_ = 30, archiveMegabytes_ = 500, archiveDays_ = 90;
@@ -3896,6 +4117,19 @@ private:
   // 10 ms late is invisible, and blocking for it would not be.
   std::mutex lcdQueueLock_;
   std::vector<SysexMessage> lcdQueue_;
+  // The virtual panels' messages, from the audio thread to the window: one
+  // writer at a time, as the output has one sender.
+  struct RawDisplayLine {
+    uint16_t id = 0;
+    uint8_t colour = 1;
+    char text[32] = {};
+  };
+  static constexpr int kDisplayRing = 256;
+  std::atomic<bool> virtualDisplays_{false};
+  juce::AbstractFifo displayFifo_{kDisplayRing};
+  std::array<RawDisplayLine, kDisplayRing> displayRing_{};
+  std::vector<int> virtualPanels_;
+  void catchDisplays(const juce::MidiBuffer& out);
   // Written only by the audio thread, read only by the meter. `held_` is the
   // audio thread's own running value and needs no synchronisation; the atomic
   // is the copy the UI is allowed to see.
@@ -3943,6 +4177,13 @@ private:
   std::atomic<int> pendingPower_{0};
   std::atomic<int64_t> pendingTemperament_{0};
   std::atomic<int> powerNotArmedSeconds_{0};
+  // What a held quit or power-off button shows on the displays (#1656), from
+  // the audio thread: 0 nothing, kind * 10 + seconds left while held (kind 1
+  // quit, 2 power off), 100 + kind once it fired.
+  std::atomic<int> powerShown_{0};
+  // The organ a load under way reads, for the displays.
+  mutable std::mutex loadingNameLock_;
+  std::string loadingName_;
   std::atomic<bool> powerTooShort_{false};
   juce::String powerNotice_;  // message thread only
   void powerButton(MidiTargetKind kind, bool pressed, bool hasRelease);
@@ -4006,6 +4247,7 @@ private:
   // Off unless asked for: reopening at start is what turns one crash into a
   // loop of them.
   bool reopenLastOrgan_ = false;
+  bool startFullScreen_ = false;
   bool updateCheck_ = true;
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check
@@ -4156,11 +4398,12 @@ private:
   // Keyboards moved by pistons, and where they were before (#90).
   std::atomic<bool> pistonRouted_{false};
   std::atomic<bool> cancelResetsKeyboards_{false};
+  std::atomic<bool> emptyCombinationsClear_{false};
   std::atomic<bool> stopsLeaveHeldNotes_{false};
   std::atomic<bool> sustainPedal_{false};
   // Audio thread: whether the pedal is down, and the keys let go under it.
   bool sustainDown_ = false;
-  std::vector<int> sustainedKeys_;
+  std::vector<PressId> sustainedKeys_;
   std::atomic<bool> learnNoiseFilter_{false};
   // Keys held while learning with the noise filter on, until one has been
   // held long enough. Audio thread only.
@@ -4209,7 +4452,11 @@ private:
   MidiCapture takenFor_ = MidiCapture::None;
   MidiSource takenSource_;
   uint32_t learnedCount_ = 0;
+  uint32_t litLearned_ = 0;
+  std::vector<DeviceProfile> deviceProfiles_ = standardDeviceProfiles();
   MidiBinding lastLearned_;
+  bool askOnLearnConflict_ = false;
+  std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
   int sharedCounts_[3] = {0, 0, 0};
@@ -4341,6 +4588,7 @@ private:
   std::atomic<uint32_t> unplayedCount_{0};
   std::atomic<bool> narrowStrips_{false};
   std::atomic<bool> smallPagesFill_{false};
+  std::atomic<bool> touchScreen_{false};
   std::atomic<bool> rememberWindowPlaces_{true};
   std::atomic<bool> simpleMode_{true};
   // See storeTarget(). Written where a piston or step is chosen, under the
@@ -4354,6 +4602,7 @@ private:
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
+  std::atomic<bool> benchThroughCard_{true};
   std::atomic<int> renderSharing_{0};
   std::atomic<int> prefetchVoices_{4};
   juce::String lastPerformanceCheck_;  // message thread
@@ -4395,7 +4644,7 @@ private:
   std::map<std::tuple<int, int, std::string>, std::string> displayLines_;
   // Keys played on a manual that sends them on, by key id, so the note-off
   // goes out on the note the note-on did.
-  std::unordered_map<int, std::pair<Id, int>> keySends_;
+  std::unordered_map<PressId, std::pair<Id, int>> keySends_;
   // sysExOnly: the system exclusive sends alone, which go first after a load:
   // a controller's mode message comes before the lamps it lights.
   void emitSends(bool sysExOnly = false);
@@ -4425,7 +4674,7 @@ private:
   void sendKey(Id keyboard, int midiNote, int velocity, bool on);
   // Where each held key switch came from, as (channel, device): a key can be
   // a switch with no note sounding, on an organ played through its pallets.
-  std::unordered_map<int, std::pair<int, int>> heldKeySwitchOrigin_;
+  std::unordered_map<PressId, std::pair<int, int>> heldKeySwitchOrigin_;
   // Release everything played from this channel of this device -- what All
   // Notes Off and its relatives mean, per the MIDI standard.
   void releaseChannel(int channel, int deviceId);
@@ -4519,7 +4768,7 @@ private:
   // Event mode's keys as pressed, channel and device included: All Notes Off
   // on one channel lets go of that channel's keys only (#33), and a manual
   // switch moves the keys held on its channel.
-  std::unordered_map<int, HeldNote> eventKeyOrigin_;
+  std::unordered_map<PressId, HeldNote> eventKeyOrigin_;
   // Which keys are down on which manual, by manual id (low six bits) and key.
   // Written on the audio thread where a note starts or stops on a manual,
   // read by the drawn manuals, so a key lights on the manual it reached
@@ -4534,7 +4783,7 @@ private:
   void setKeyDown(Id keyboard, int note, bool down);
   // The keys held on a channel whose manual a piston is switching, to strike
   // again on the new one. Reserved at prepare, so the switch does not allocate.
-  std::vector<std::pair<int, HeldNote>> rerouteScratch_;
+  std::vector<std::pair<PressId, HeldNote>> rerouteScratch_;
   // The registration the sounding notes were started with, owned by the audio
   // thread, so a change can be told from what is already playing.
   std::unordered_set<Id> appliedStops_;
@@ -4699,7 +4948,7 @@ private:
   std::unordered_set<Id> keySwitchIds_;
   // The key switches held down, by the same key id soundingNotes_ uses, so a
   // note-off finds the switch its note-on engaged.
-  std::unordered_map<int, Id> heldKeySwitches_;
+  std::unordered_map<PressId, Id> heldKeySwitches_;
   // Open pallets and the note id their voices sound under. Reserved at load
   // to the number of pallets, so opening one does not allocate.
   std::unordered_map<Id, uint64_t> palletNotes_;

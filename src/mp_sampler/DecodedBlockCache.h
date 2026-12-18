@@ -65,6 +65,9 @@ public:
   // cache is off, every block is pinned, or the decode failed. The caller
   // lets go with release().
   CachedBlock* acquire(const SplitRiceStream& s, int64_t block, DecodeScratch& sc);
+  // The same block only when it is here and decoded already, pinned; nullptr
+  // otherwise. Decodes nothing.
+  CachedBlock* acquireReady(const SplitRiceStream& s, int64_t block);
   static void release(CachedBlock* b) {
     if (b != nullptr) b->pins.fetch_sub(1, std::memory_order_acq_rel);
   }

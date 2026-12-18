@@ -48,14 +48,15 @@ def shade(c, f):
 
 
 # ---- drawstops: a round knob seen from the front; drawn out, it is lit ------
+# The names on them are black, so every face is a light one.
 KNOB_STYLES = [
     # rim, face, ring
     ((70, 40, 22), (236, 226, 200), (120, 82, 50)),     # 1 ivory on walnut
     ((24, 22, 20), (236, 226, 200), (60, 56, 50)),      # 2 ivory on ebony
-    ((70, 40, 22), (180, 40, 34), (120, 82, 50)),       # 3 red face
-    ((70, 40, 22), (60, 110, 60), (120, 82, 50)),       # 4 green face (read-only)
+    ((70, 40, 22), (232, 138, 124), (120, 82, 50)),     # 3 red face
+    ((70, 40, 22), (164, 204, 152), (120, 82, 50)),     # 4 green face (read-only)
     ((150, 118, 60), (236, 226, 200), (196, 164, 96)),  # 5 ivory on brass
-    ((24, 22, 20), (40, 70, 140), (60, 56, 50)),        # 6 blue face
+    ((62, 60, 58), (240, 234, 228), (172, 170, 168)),   # 6 pale face on steel
     ((70, 40, 22), (230, 190, 70), (120, 82, 50)),      # 7 gold face
 ]
 

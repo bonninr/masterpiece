@@ -437,6 +437,12 @@ bool touchInput() {
   return on;
 }
 
+static std::atomic<bool> mainTouchOn{false};
+
+void setMainTouch(bool on) { mainTouchOn.store(on, std::memory_order_relaxed); }
+
+bool mainTouch() { return touchInput() || mainTouchOn.load(std::memory_order_relaxed); }
+
 juce::Rectangle<int> screenArea() {
   // The whole display: on a phone or tablet the console runs in kiosk mode,
   // with the system's bars hidden (see the app's main window). Each panel is
@@ -615,6 +621,10 @@ void saveDialogBounds(const juce::String& kind, juce::Rectangle<int> b) {
 class SizeKeeper : public juce::ComponentListener {
 public:
   explicit SizeKeeper(juce::String kind) : kind_(std::move(kind)) {}
+  // A window that hides on close keeps its place as it hides (#1723).
+  void componentVisibilityChanged(juce::Component& c) override {
+    if (!c.isVisible() && c.getWidth() > 0 && c.getHeight() > 0) saveDialogBounds(kind_, c.getBounds());
+  }
   void componentBeingDeleted(juce::Component& c) override {
     if (c.getWidth() > 0 && c.getHeight() > 0) saveDialogBounds(kind_, c.getBounds());
     c.removeComponentListener(this);
@@ -837,6 +847,32 @@ juce::DialogWindow* launchDialog(juce::DialogWindow::LaunchOptions& options, boo
   if (kLiveOnTop && !kMobile && dialog->isAlwaysOnTop()) new FrontFollower(*dialog);
   if (auto* content = dialog->getContentComponent()) giveOwnTooltips(*content);
   return dialog;
+}
+
+void keepWindowPlace(juce::ResizableWindow& window, const juce::String& kind) {
+  if (kMobile) return;
+  bool placed = false;
+  const auto saved = savedDialogBounds("window:" + kind, placed);
+  if (!saved.isEmpty() && placed && rememberWindowPlaces()) {
+    juce::Array<juce::Rectangle<int>> screens;
+    for (const auto& d : juce::Desktop::getInstance().getDisplays().displays) screens.add(d.userArea);
+    // A window of a fixed size keeps its own size and takes the place only.
+    const auto own = window.getBounds();
+    const auto place = window.isResizable() ? saved.withSize(std::max(saved.getWidth(), 120), std::max(saved.getHeight(), 80))
+                                            : saved.withSize(own.getWidth(), own.getHeight());
+    if (dialogPlaceUsable(place, screens)) window.setBounds(keptOnScreen(place, screens));
+  }
+  window.addComponentListener(new SizeKeeper("window:" + kind));
+}
+
+juce::Point<int> savedCalloutExtra(const juce::String& kind) {
+  bool placed = false;
+  const auto b = savedDialogBounds("callout:" + kind, placed);
+  return {std::max(0, b.getWidth()), std::max(0, b.getHeight())};
+}
+
+void saveCalloutExtra(const juce::String& kind, juce::Point<int> extra) {
+  saveDialogBounds("callout:" + kind, {0, 0, std::max(0, extra.x), std::max(0, extra.y)});
 }
 
 void closeModelessDialogs() {

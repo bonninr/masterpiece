@@ -34,6 +34,7 @@ The window is titled **Settings**, opens at 960 x 560 pixels and can be resized.
 |---|---|---|---|---|---|
 | **Display mode** | How much the Settings and Organ settings windows show. | **Simple** | **Simple**, **Advanced** | At once | Both |
 | **Reopen the last organ when Masterpiece starts** | Loads, at start, the organ that last loaded completely, after an unexpected close too. | Off | On, off | At the next start | Both |
+| **Start Masterpiece in full screen** | Opens the window in full screen, so a console that starts with the computer comes up ready to play. F11 or Escape leaves full screen. Windows, macOS and Linux. | Off | On, off | At the next start | Both |
 | **Click at each 10% while loading** | Plays a short tap at each 10% of a load, so a large set can be followed by ear. | Off | On, off | At the next load | Advanced |
 | **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
 | **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
@@ -222,14 +223,23 @@ This tab drives the text displays on a console's jamb by system exclusive messag
 | **Drive a console display** | Switches the display on. | Off | On, off | At once |
 | **Display number** | The number of the display on the console. | 0 | 0 to 16383 with prefix 7D; 0 to 127 otherwise | At once |
 | **Characters per line** | The width of the display, for a prefix other than 7D. | 32 | 16, 20, 32, 40 | At once |
+| **Colour** | The colour of the display's light. Prefix 7D only. | **White** | **Off**, **White**, **Red**, **Green**, **Yellow**, **Blue**, **Magenta**, **Cyan** | At once |
 | **Sys-ex prefix (hex)** | The bytes that follow the opening system exclusive byte and introduce a message to this console. 7D is the identifier the MIDI specification reserves for non-commercial use. A prefix that cannot be read falls back to 7D. | 7D | One to eight bytes of 00 to 7F, in hexadecimal, separated by spaces; the field takes up to 23 characters | When the field loses focus or Return is pressed |
 | **Send to display** | Sends every line again, for a console connected after the organ loaded. | | | At once |
 | **Lines** (four boxes) | The content of line 1 to line 4. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch**, **Transpose**, **Stops drawn**, **Crescendo**, **Combination set**, **Combination**, **Level**, **General** | At once |
 | **Display text** | A preview of the lines as the hardware shows them, between bars that mark where the panel ends. A value longer than the width is cut and a shorter one is padded with spaces. | | | Twice a second |
 
-The fields show: the organ's name; the temperament's name; the pitch as `A=440.0 Hz`; the transposition as `+2`, `0` or `-3`; the number of stops drawn; the crescendo step (0 with the shoe closed); the name of the combination set (`(default)` for the default set); and the stepper's place: `Frame 012` with the sequencer, `L2 G3` with levels of generals (`L2 D3` after a divisional), `-` before any frame; and the level (`L2`) and the general (`G3`) alone. With prefix 7D a message is `F0 7D 01`, the display number as two 7-bit bytes (low byte first), the colour `01` (white), the 32 characters of the two lines, `F7`. With another prefix a message is `F0`, the prefix, the display number, the line number (0 to 3), the text as 7-bit ASCII, `F7`. Accented Latin letters lose their accents; other characters above 7F become `?`. Only lines whose text changed since the last send go out, checked four times a second.
+The fields show: the organ's name; the temperament's name; the pitch as `A=440.0 Hz`; the transposition as `+2`, `0` or `-3`; the number of stops drawn; the crescendo step (0 with the shoe closed); the name of the combination set (`(default)` for the default set); and the stepper's place: `Frame 012` with the sequencer, `L2 G3` with levels of generals (`L2 D3` after a divisional), `-` before any frame; and the level and the general on lines of their own, `Level 2` and `General 3`, or `L2` and `G3` where the label leaves no room. With prefix 7D a message is `F0 7D 01`, the display number as two 7-bit bytes (low byte first), the colour (`00` off, `01` white, `02` red, `03` green, `04` yellow, `05` blue, `06` magenta, `07` cyan), the 32 characters of the two lines, `F7`. With another prefix a message is `F0`, the prefix, the display number, the line number (0 to 3), the text as 7-bit ASCII, `F7`. Accented Latin letters lose their accents; other characters above 7F become `?`. Only lines whose text changed since the last send go out, checked four times a second.
 
-**Stored.** In the global file as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`: `<on>` is 1 or 0, `<display>` the display number, `<width>` the characters per line, each `<line>` the number of the choice in its box (1 for **(blank)** to 11 for **General**, in the order of the table above) and `<prefix>` the hexadecimal bytes, which run to the end of the line. The setup is read again at the next start. The main window sends the display four times a second whether or not this tab is open, so the display follows the organ with any window open or none.
+**Notices.** A notice takes the place of the lines on every display while it lasts:
+
+- **Loading**: `Loading 45%` and the name of the organ.
+- **Power button held**: `Power off: hold` or `Quit: hold` and the seconds left of the three.
+- **Closing**: `Shutting down` and `Please wait`, or `Closing` and `Goodbye`.
+
+Masterpiece clears the displays as it closes.
+
+**Stored.** In the global file as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`: `<on>` is 1 or 0, `<display>` the display number, `<width>` the characters per line, each `<line>` the number of the choice in its box (1 for **(blank)** to 11 for **General**, in the order of the table above) and `<prefix>` the hexadecimal bytes, which run to the end of the line. The colour has its own line, `lcdcolour`. The setup is read again at the next start. The main window sends the display four times a second whether or not this tab is open, so the display follows the organ with any window open or none.
 
 ## Remote control
 
@@ -266,7 +276,7 @@ Masterpiece always keeps a log of the session and the previous one beside it. Th
 | **Log every MIDI message and what became of it** | The same as `--log-midi`: which manual, stop or control each message reached and, when nothing sounded, why. For keys or pedals that do nothing, or the wrong thing. | Off | At once; lasts until Masterpiece closes |
 | **Log every key release: the release played, its length and start** | The same as `--log-releases`: the release chosen for each key release, its length and where it started. | Off | At once; lasts until Masterpiece closes |
 | **Log audio blocks: late ones and the slowest, once a second**, **Log render threads, once a second**, **Log voices: sounding, the most at once, the pool, once a second**, **Log compression, once a second**, **Log disk streaming: reads and underruns, once a second**, **Log memory: the samples resident, once a second** | Each writes one line a second to the log (`log: <type>: <figures>`), and its figures go into **Copy the report**. | Off | At once; lasts until Masterpiece closes |
-| **Export the diagnostics** | Saves a `.zip` with the report, the logs, the settings and these counters, to attach to a bug report: `masterpiece-diagnostics-<date>-<time>.zip`. | | At once |
+| **Export the diagnostics** | Saves a `.zip` with the report, the logs, the settings, these counters and `cache-history.txt`, the last 200 cache outcomes with their reasons, to attach to a bug report: `masterpiece-diagnostics-<date>-<time>.zip`. | | At once |
 | **Automatic setup** | The same as on the Audio tab. See [Automatic setup](#automatic-setup). | | At once |
 | **Check for updates daily** | Reads the newest version's number from GitHub, a few bytes, once a day, and offers the download page when it is newer. **Help > Check for updates...** checks at once. See [Files and folders](files.md#privacy). | On | At the next start; `updatecheck` in the global file |
 
@@ -286,6 +296,7 @@ Each line of the report starts with `ok` for a passed test, `FAILED` for a faile
 | **Cache files** | The number and total size of the `.mpcache` files in the cache folder. A fact. |
 | **Organs unpacked from their archives** | The number of folders in `Packaged`, where package archives are unpacked. A fact. |
 | **Log** | Passes when the log file exists; reports its path and size in KB. Fails when no log is being written. |
+| Keyboards | One line per keyboard of the organ loaded: its number and name, its stops, and the channels and devices that play it, such as `Keyboard 2 "Great": 24 stops; played by channel 2 of any device`. Facts only. |
 | **Audio** | Passes when the audio device runs; reports its rate and block size in frames. Fails with **Audio: not running**. |
 | **MIDI inputs** | The names of the MIDI inputs the system lists, or `none`. A fact. |
 | **Organ** | When an organ is loaded: passes when its definition file still exists. Without an organ the line reads **No organ is loaded**. |
@@ -335,6 +346,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | Key | Value | Written by |
 |---|---|---|
 | `reopenlastorgan` | `1` or `0`. Always written. | **Reopen the last organ when Masterpiece starts** on the General tab |
+| `startfullscreen` | `1` while the setting is on; absent while it is off. | **Start Masterpiece in full screen** on the General tab |
 | `updatecheck` | `0` when the update check is off; absent while it is on. | **Check for updates daily** on the Diagnostics tab |
 | `updatecheckedat` | Seconds since 1970 of the last update check. | The update check |
 | `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** tab |
@@ -353,6 +365,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `compressor` | `<on> <thresholdDb> <ratio> <attackMs> <releaseMs> <makeupDb> <Hz>`. | **Output compressor** on the **Audio** tab |
 | `loadticks` | `1` or `0`. Always written. | **Click at each 10% while loading** on the General tab |
 | `cancelresetskeyboards` | `1`. Written only while on. | **General Cancel also puts the keyboards back on their own manuals** |
+| `emptycombinationsclear` | `1`. Written only while on. | **Empty combinations clear the stops** in the combinations window |
 | `stopsleaveheldnotes` | `1`. Written only while on. | **Stop changes leave the notes already held alone** |
 | `sustainpedal` | `1`. Written only while on. | **Sustain pedal: controller 64 holds the notes let go** |
 | `pedalcombinationscoupled` | `1`. Written only while on. | **Pedal with** in the combinations window |
@@ -365,6 +378,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `pistonsleavebass` | `1`. Written only while on. | **Pistons leave the bass coupler** in the combinations window |
 | `pistonsstaylit` | `1`. Written only while on. | **Pistons stay lit until another is pressed** in the combinations window |
 | `stepperlevels`, `levelsize`, `levelsfromzero` | The sequencer as levels of generals, the generals in a level, and levels numbered from 0. Written only when not the default. | The sequencer's box in the combinations window |
+| `divisionallevels` | `1`: the divisionals have a level of their own. Written only while on. | **Own level** in the combinations window |
 | `showkeys` | `0`. Written only while off. | **View > Highlight played keys** |
 | `smallpagesfill` | `1`. Written only while on. | **View > Scale small pages to fit** |
 | `rememberwindows` | `0`. Written only while off. | **View > Remember window positions** |
@@ -384,6 +398,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `eqpreset`, `eqpresetnext` | The player's EQ presets. | **Save as preset...** on the **Organ EQ** tab of Organ settings |
 | `library` | A folder holding a sample library (an `OrganInstallationPackages` folder beside it). Added when an organ is loaded from such a folder, and for the standard library folder of a Hauptwerk-format installation when it exists. | Opening organs |
 | `lcd` | `<on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`. The prefix is the hexadecimal bytes, separated by spaces. | The **Console display** tab |
+| `lcdcolour` | `0` to `7`: off, white, red, green, yellow, blue, magenta, cyan. Written when not 1. | **Colour** on the **Console display** tab |
 | `cachedir` | The cache folder, which also holds `Packaged/`. Absent for the default. | **Cache folder** on the General tab |
 | `organsfolder`, `organsfolderconfirmed` | The folder organ packages are installed into, and whether the player has confirmed it. | **File > Install organ package...** |
 | `packagedir` | The package folder. Absent for none. | **Package folder** on the General tab |

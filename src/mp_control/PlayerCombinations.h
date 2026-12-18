@@ -168,22 +168,50 @@ public:
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
   bool anyDivisionalNamed() const;
-  // The memory level the divisionals work at: always 1, the one bank, whatever
-  // the level of the generals (#1655). The banks above hold what a file has
-  // for them and go back to it unchanged.
-  static constexpr int memoryLevel() { return 1; }
-  // The level of the frame the stepper is on, from 1, when the console shows
-  // levels of generals; 1 when it does not.
+  // The memory level the divisionals work at, from 1: their own level with
+  // Own level on, else 1, the one bank, whatever the level of the generals
+  // (#1655). Every divisional call here reads and writes the bank of this
+  // level.
+  int memoryLevel() const;
+  // The level of the frame the stepper is on, as above, whatever the
+  // divisionals use.
   int generalLevel() const;
+  // Divisionals with a level of their own (#1640): their own up and down
+  // move it, and the generals' level leaves it alone. Off, they work at the
+  // generals' level. The level starts at 1 at every reset.
+  void setOwnDivisionalLevels(bool on) { ownLevels_ = on; }
+  bool ownDivisionalLevels() const { return ownLevels_; }
+  int ownDivisionalLevel() const { return ownLevel_; }
+  // One level up or down, 1 to kMaxLevels; false at either end.
+  bool stepOwnDivisionalLevel(int by);
   // The level size now, in frames, or 0 with levels off. Read at every call,
   // so the setting is never out of step.
   void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
+  // Whether a piston or sequencer step never set cancels what it could set
+  // (#1536). Nothing given, or false: it leaves the stops as they are (#1692).
+  void setEmptyCancels(std::function<bool()> source) { emptyCancels_ = std::move(source); }
   // The divisional pressed last, while its lamp is lit at this level; 0 when
   // a general, a cancel or a level change has moved on.
   int lastDivisional() const;
   // The piston whose registration was recalled or captured last, which is the
   // one a console lights. 0 when the registration has since moved on.
   int litGeneral() const { return litGeneral_; }
+  // Which pistons are lit, kept while an empty piston flashes and put back
+  // after (#1692). `moves` counts the registration's moves that unlit them.
+  struct LitState {
+    int general = 0;
+    std::vector<int> divisional, level;
+    std::vector<char> scoped;
+    int lastDivisional = 0;
+    unsigned moves = 0;
+  };
+  void saveLit(LitState& to) const;
+  // Back to `from`, unless the registration moved since it was saved: then
+  // the pistons stay as that move left them.
+  void restoreLit(const LitState& from);
+  // After the empty piston's own lamp lights: that lighting is not a move
+  // that keeps `to` from coming back.
+  void markLit(LitState& to) const { to.moves = litMoves_; }
   int litDivisional(Id divisionId) const;
   // A hand-drawn change in one division: the general no longer describes the
   // console, and that division's divisional no longer describes the division.
@@ -260,12 +288,47 @@ public:
   void fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out);
   bool reversibleSet(int n) const;
   void clearReversible(int n);
+  // A player's name for the button (D#1725), such as Tirasse I / P. Empty
+  // shows its number. Empty clears it, as it clears a general's.
+  const std::string& reversibleName(int n) const;
+  void setReversibleName(int n, std::string name);
   // Lit while all of its scope is on, as a toggle shows it is in.
   bool reversibleLit(int n, const Reader& isEngaged) const;
   // How many the window and the console show: none until the player asks,
   // in tens as the generals.
   int reversibleCount() const { return reversibleCount_; }
   void setReversibleCount(int n);
+
+  // Scoped pistons (D#1653). Each has a scope, the controls it may move, and
+  // a registration of those controls. Set scope stores what is drawn as the
+  // scope; Set stores the drawn state of the scope's controls; a press moves
+  // the scope's controls to that and leaves every other control alone. One
+  // scope serves every memory level; the registration is the divisional
+  // level's, so the levels of the generals leave it alone.
+  static constexpr int kMaxScoped = 100;
+  static constexpr int kScopedPerRow = 10;
+  int scopedCount() const { return scopedCount_; }
+  void setScopedCount(int n);
+  bool setScope(int n, const Reader& isEngaged);
+  bool scopeSet(int n) const;
+  bool captureScoped(int n, const Reader& isEngaged);
+  bool scopedSet(int n) const;
+  void recallScoped(int n, std::vector<Change>& out) const;
+  // The changes that draw the scope and put every other control off: what
+  // Show scope draws. Nothing for a piston with no scope.
+  void drawScope(int n, std::vector<Change>& out) const;
+  // Whether an element is in a piston's scope.
+  bool inScope(int n, size_t element) const;
+  void clearScoped(int n);
+  void lightScoped(int n);
+  bool scopedLit(int n) const;
+  // A label for each row of ten, as a reminder of how the rows are used:
+  // "Swell", "Reeds off". Empty for none.
+  const std::string& scopedRowName(int row) const;
+  void setScopedRowName(int row, std::string name);
+  // A player's name for one scoped piston (D#1725), such as Appel Anches.
+  const std::string& scopedName(int n) const;
+  void setScopedName(int n, std::string name);
 
   // --- persistence ------------------------------------------------------
   std::string toText() const;
@@ -324,18 +387,31 @@ private:
   // By number, then element: drawn by that reversible. Sized at reset.
   std::vector<std::vector<char>> reversibleDrew_;
   int reversibleCount_ = 0;
+  // By number, index 0 unused: the scope (set and drawn flags) and the
+  // registration within it. Sized at reset.
+  std::vector<Registration> scopes_;
+  std::vector<Registration> scoped_;
+  std::vector<char> scopedLit_;
+  std::vector<std::string> scopedRowNames_;
+  std::vector<std::string> reversibleNames_;  // by number, index 0 unused
+  std::vector<std::string> scopedNames_;      // by number, index 0 unused
+  int scopedCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index
   std::vector<int> litLevel_;       // by division index: the level it was lit at
   int lastDivisional_ = 0;
+  bool ownLevels_ = false;
+  int ownLevel_ = 1;
   // Levels 2 to kMaxLevels: (divisionIndex * (kMaxLevels - 1) + level - 2) *
   // (kMaxDivisionals + 1) + piston
   std::vector<Registration> levelDivisionals_;
   std::function<int()> levelSource_;
+  std::function<bool()> emptyCancels_;
   int frame_ = 0;
   bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
+  unsigned litMoves_ = 0;  // the moves that unlit pistons (LitState)
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;
   void unlightDivisions(Id divisionId);
@@ -353,6 +429,7 @@ private:
   void setDivisionalNameAt(Id divisionId, int level, int n, std::string name);
   void captureInto(Registration& r, Id divisionScope, bool all,
                    const Reader& isEngaged) const;
+  bool emptyCancels() const { return emptyCancels_ && emptyCancels_(); }
   void recallInto(const Registration& r, Id divisionScope, bool all,
                   std::vector<Change>& out) const;
   bool fireFrame(int oneBased, bool capturing, const Reader& isEngaged,

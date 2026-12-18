@@ -125,11 +125,13 @@ std::string LcdPanels::renderLine(const LcdLine& line, const LcdState& state,
       value = state.combination;
       break;
     case LcdField::Level:
-      value = state.combinationLevel;
+    case LcdField::General: {
+      // In full on a line of its own, short when the label leaves no room.
+      const std::string& place = line.field == LcdField::Level ? state.combinationLevel : state.combinationGeneral;
+      const std::string full = longPlace(place);
+      value = toDisplayAscii(line.label).size() + full.size() <= static_cast<size_t>(width) ? full : place;
       break;
-    case LcdField::General:
-      value = state.combinationGeneral;
-      break;
+    }
     case LcdField::PitchHz:
       std::snprintf(buf, sizeof buf, "A=%.1f Hz", state.pitchHz);
       value = buf;
@@ -157,6 +159,19 @@ std::string LcdPanels::renderLine(const LcdLine& line, const LcdState& state,
     text.resize(static_cast<size_t>(width));
   text.append(static_cast<size_t>(width) - text.size(), ' ');
   return text;
+}
+
+std::string LcdPanels::longPlace(const std::string& shortPlace) {
+  if (shortPlace.size() < 2) return shortPlace;
+  const std::string number = shortPlace.substr(1);
+  for (char c : number)
+    if (c < '0' || c > '9') return shortPlace;
+  switch (shortPlace[0]) {
+    case 'L': return "Level " + number;
+    case 'G': return "General " + number;
+    case 'D': return "Divisional " + number;
+    default: return shortPlace;
+  }
 }
 
 bool LcdPanels::setHeader(const std::vector<uint8_t>& bytes) {
@@ -201,7 +216,14 @@ std::vector<SysexMessage> LcdPanels::update(const LcdState& state) {
   std::vector<SysexMessage> out;
   rendered_.resize(panels_.size());
   for (size_t p = 0; p < panels_.size(); ++p) {
-    const auto& panel = panels_[p];
+    LcdPanel noticed;
+    if (!state.notice.empty()) {
+      // A notice shows on every panel in place of its own lines.
+      noticed = panels_[p];
+      for (size_t l = 0; l < noticed.lines.size(); ++l)
+        noticed.lines[l] = LcdLine{LcdField::Literal, l == 0 ? state.notice : l == 1 ? state.noticeDetail : ""};
+    }
+    const auto& panel = state.notice.empty() ? panels_[p] : noticed;
     auto& cache = rendered_[p];
     if (hauptwerkFrame()) {
       // The whole panel in one message: the lines side by side, 32 characters.
@@ -222,6 +244,15 @@ std::vector<SysexMessage> LcdPanels::update(const LcdState& state) {
       out.push_back(encode(panel.hardwareId, static_cast<int>(l), text));
     }
   }
+  return out;
+}
+
+std::vector<SysexMessage> LcdPanels::blankAll() {
+  LcdState blank;
+  blank.notice = " ";
+  rendered_.clear();
+  auto out = update(blank);
+  rendered_.clear();
   return out;
 }
 

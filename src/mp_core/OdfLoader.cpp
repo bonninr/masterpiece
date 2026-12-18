@@ -902,6 +902,15 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     // The level of the third and upper harmonics (#809).
     layer.harmonicLevelDb =
         fieldDouble(row, "HarmonicShaping_ThirdAndUpperHarmonicsLevelAdjustDecibels", "c1", 0.0);
+    // Its knob, its wind curve and its modulation depths (#1626).
+    layer.harmonicControlId = fieldInt(row, "HarmonicShaping_IncrementingContinuousControlID", "h1", 0);
+    layer.harmonicFlowPct = fieldDouble(row, "HarmonicShaping_PercentageOfPipeReferenceAirMassFlowRate", nullptr, 96.8);
+    layer.harmonicFlowAttnDb =
+        fieldDouble(row, "HarmonicShaping_ThirdAndUpperHarmonicsAttnAtThisFlowRateDecibls", nullptr, 2.0);
+    layer.harmonicTremDepthDb =
+        fieldDouble(row, "HarmonicShaping_TremulantModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
+    layer.harmonicWindDepthDb =
+        fieldDouble(row, "HarmonicShaping_WindModelModDepthAdjustDecibelsAtThirdHarmonic", nullptr, 0.0);
     // Masterpiece's own, written by the GrandOrgue import.
     layer.percussive = fieldBool(row, "MasterpiecePercussive", nullptr, false);
     layer.independentRelease =
@@ -2958,12 +2967,30 @@ std::string restoreLogicalOdfPath(
 
 std::string findLibraryHolding(const std::vector<std::string>& roots,
                                const OrganModel& model) {
-  std::vector<Id> wanted;
+  // The package folders the samples name: a Hauptwerk definition by number,
+  // a GrandOrgue one written over an unpacked Hauptwerk set by the path
+  // itself, "OrganInstallationPackages\002512\Pipe\050-d.wav" (krasnit,
+  // D#1214). Such a file saved away from the set loaded silent.
+  std::vector<std::string> wanted;
+  const auto want = [&wanted](std::string digits) {
+    if (digits.size() < 6) digits.insert(0, 6 - digits.size(), '0');
+    if (std::find(wanted.begin(), wanted.end(), digits) == wanted.end()) wanted.push_back(digits);
+  };
+  static const std::string kPackages = "organinstallationpackages/";
   for (const auto& [id, ref] : model.samples) {
     (void)id;
-    if (ref.installationPackageId > 0 &&
-        std::find(wanted.begin(), wanted.end(), ref.installationPackageId) == wanted.end())
-      wanted.push_back(ref.installationPackageId);
+    if (ref.installationPackageId > 0) {
+      want(std::to_string(ref.installationPackageId));
+    } else {
+      std::string rel = lower(ref.fileName);
+      std::replace(rel.begin(), rel.end(), '\\', '/');
+      if (rel.rfind(kPackages, 0) == 0) {
+        const auto end = rel.find('/', kPackages.size());
+        const std::string digits = rel.substr(kPackages.size(), end == std::string::npos ? 0 : end - kPackages.size());
+        if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+          want(digits);
+      }
+    }
     if (wanted.size() >= 4) break; // four is plenty to tell libraries apart
   }
   if (wanted.empty()) return {};
@@ -2974,9 +3001,7 @@ std::string findLibraryHolding(const std::vector<std::string>& roots,
         pathOf(root) / "OrganInstallationPackages";
     if (!std::filesystem::is_directory(packages, ec)) continue;
     bool all = true;
-    for (Id id : wanted) {
-      std::string digits = std::to_string(id);
-      if (digits.size() < 6) digits.insert(0, 6 - digits.size(), '0');
+    for (const auto& digits : wanted) {
       if (!std::filesystem::is_directory(packages / digits, ec)) {
         all = false;
         break;

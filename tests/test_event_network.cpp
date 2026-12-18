@@ -474,6 +474,47 @@ public:
 };
 EventDivisionInputsTest g_eventDivisionInputs;
 
+// A division played from its keyboard's key switches by wires, and coupled
+// from another keyboard by a key action: either one letting go leaves the
+// division input to the other (Ermelo, Düren and seven more sets: the same
+// key played on the coupled manual and let go stopped the held note's pipes).
+class EventInputSharedHoldTest final : public mp::test::Test {
+public:
+  EventInputSharedHoldTest() : Test("functional.network.event-input-shared-hold", Category::Functional) {}
+  void run() override {
+    const auto m = load(organXml(
+        "input hold", list("Keyboard", keyboard(1, "Pos", 1) + keyboard(2, "GO", 2)) +
+                          list("Division", division(3, "GO") + division(4, "Pos")) +
+                          list("KeyboardKey", keyboardKey(2, 60, 5060)) +
+                          list("DivisionInput", divisionInput(3, 60, 33060)) +
+                          list("Switch", sw(1302, "Montre") + sw(5060, "key", false) + sw(33060, "input", false)) +
+                          list("SwitchLinkage", link(5060, 33060)) + list("KeyAction", keyAction(1, 3, false)) +
+                          list("Rank", rank(201, "Montre")) + list("Pipe_SoundEngine01", pipe(301, 201, 60)) +
+                          list("Stop", stop(901, "Montre", 3, 1302)) + list("StopRank", stopRank(901, 201))));
+    mp::EventNetwork n;
+    loadNetwork(n, m);
+    n.set(1302, true);
+    // The wired key held, the coupled one played and let go.
+    n.keyDown(2, 60, 100);
+    MP_CHECK(n.engaged(33060) && n.soundingPipes() == 1, "the wired key closes the input and plays the pipe");
+    n.keyDown(1, 60, 100);
+    n.keyUp(1, 60);
+    MP_CHECK(n.engaged(33060), "the coupled key letting go leaves the input to the wired key");
+    MP_CHECK(n.soundingPipes() == 1, "and the pipe sounds on");
+    n.keyUp(2, 60);
+    MP_CHECK(!n.engaged(33060) && n.soundingPipes() == 0, "the wired key letting go opens it");
+    // The coupled key held, the wired one played and let go.
+    n.keyDown(1, 60, 100);
+    n.keyDown(2, 60, 100);
+    n.keyUp(2, 60);
+    MP_CHECK(n.engaged(33060), "the wired key letting go leaves the input to the coupled key");
+    MP_CHECK(n.soundingPipes() == 1, "and the pipe sounds on");
+    n.keyUp(1, 60);
+    MP_CHECK(!n.engaged(33060) && n.soundingPipes() == 0, "the coupled key letting go opens it");
+  }
+};
+EventInputSharedHoldTest g_eventInputSharedHold;
+
 // ---- the legacy network, wrapped ----
 
 class LegacyAdapterTest final : public mp::test::Test {

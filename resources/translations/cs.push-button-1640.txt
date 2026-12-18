@@ -1,0 +1,4 @@
+"Push button" = "Tlačítko"
+"For a momentary button or a tab that springs back. One press draws the stop and the next press cancels it. Kept for the next stops learned." = "Pro tlačítko bez aretace nebo sklopku, která se vrací. Jedno stisknutí rejstřík zapne a další ho vypne. Platí i pro další naučené rejstříky."
+"Press the button on the console and let it go. Each press then switches this stop, in place of the messages it had." = "Stiskněte tlačítko na hracím stole a pusťte ho. Každé stisknutí pak přepne tento rejstřík místo zpráv, které měl."
+"Now let it go..." = "Teď pusťte..."

@@ -4,8 +4,10 @@
 // same stop recorded from the other positions.
 
 #include "OrganModel.h"
+#include "Perspectives.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 #include <string>
 #include <vector>
@@ -33,10 +35,51 @@ struct RankMatrix {
   std::vector<RankMatrixRow> rows;
 };
 
+// A position's column name. A set with a slider for each division's position
+// names the groups "close", "close (1201)", "close (1202)" (Alessandria): one
+// column for them all. Named by their sliders, the groups carry the division
+// too, "pedale close" and "grande organo close": the position word alone,
+// or the grid had a column for each division's position, too narrow to read
+// (JPIL04, D#1420).
+inline std::string matrixPosition(const std::string& perspective) {
+  std::string name = perspective;
+  const auto open = name.rfind(" (");
+  if (open != std::string::npos && open != 0 && name.back() == ')') {
+    const auto digits = name.substr(open + 2, name.size() - open - 3);
+    if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+      name = name.substr(0, open);
+  }
+  // A bracket left is the group's own ("level (a)"): kept whole, unless it
+  // names a position, "1. pedale (close)" (the full Alessandria set's
+  // windchest groups, JPIL04 #1722).
+  if (!name.empty() && name.back() == ')') {
+    const auto at = name.rfind('(');
+    const std::string inside = at == std::string::npos ? std::string() : name.substr(at + 1, name.size() - at - 2);
+    const std::string position = inside.empty() ? std::string() : perspectiveOf(inside);
+    return position.empty() ? name : position;
+  }
+  if (name.empty()) return name;
+  if (const std::string position = perspectiveOf(name); !position.empty()) return position;
+  // The position word inside a slider's name, "03. audiogroup close level"
+  // and "pedale close level" (Alessandria): the one word of the name that
+  // names a position.
+  std::string found, word;
+  for (const char c : name + " ") {
+    if (std::isalpha(static_cast<unsigned char>(c)) != 0) { word += c; continue; }
+    if (const std::string p = word.empty() ? std::string() : perspectiveOf(word); !p.empty()) {
+      if (!found.empty() && found != p) return name;
+      found = p;
+    }
+    word.clear();
+  }
+  return found.empty() ? name : found;
+}
+
 inline RankMatrix rankMatrix(std::vector<RankMatrixRow> rows) {
   RankMatrix m;
   std::set<int> divisions;
   std::set<std::string> perspectives;
+  for (auto& r : rows) r.perspective = matrixPosition(r.perspective);
   for (const auto& r : rows) {
     if (r.perspective.empty()) continue;
     divisions.insert(r.division);
