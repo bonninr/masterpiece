@@ -2461,6 +2461,21 @@ public:
   }
   // The sequencer's frame shown as its number alone, in large bright figures
   // (fabiomancini67, #1271).
+  // The optional toolbars (#1746), as ToolbarSetup writes them; kept in the
+  // general settings.
+  const std::string& toolbarSetup() const { return toolbarSetup_; }
+  void setToolbarSetup(const std::string& text) {
+    if (toolbarSetup_ == text) return;
+    toolbarSetup_ = text;
+    writeGlobalFile();
+  }
+  // MIDI messages in from every device, and out to every port, since the
+  // start: the MIDI lights blink when a count moves.
+  uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
+  uint32_t midiOutCount() const { return midiOutCount_.load(std::memory_order_relaxed); }
+  // The slowest audio block since the last call, in thousandths of its time:
+  // the toolbar's load meter. takeAudioLoad() keeps its own.
+  int takeMeterLoad() { return meterPermille_.exchange(0, std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3951,6 +3966,9 @@ private:
   int stopListSize_ = 0;
   int pistonSize_ = 0;
   bool bigFrameNumber_ = false;
+  std::string toolbarSetup_;
+  std::atomic<uint32_t> midiInCount_{0}, midiOutCount_{0};
+  std::atomic<int> meterPermille_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.

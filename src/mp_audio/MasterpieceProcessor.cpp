@@ -2673,6 +2673,8 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   }
   drainTaggedMidi(midiScratch_);
   midiOffsets_.resize(midiScratch_.size(), 0);
+  if (!midiScratch_.empty())
+    midiInCount_.fetch_add(static_cast<uint32_t>(midiScratch_.size()), std::memory_order_relaxed);
   // One keyboard playing the whole organ (#358): its notes become the split
   // keyboard's, which the mapping below sends to the manuals.
   split_.process(midiScratch_, midiOffsets_, blockTimeMs_);
@@ -4969,6 +4971,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (stopListSize_ != 0) text << "stoplistsize " << stopListSize_ << "\n";
   if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
   if (bigFrameNumber_) text << "bigframenumber 1\n";
+  if (!toolbarSetup_.empty()) text << "toolbars " << juce::String(toolbarSetup_) << "\n";
   if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)
     text << "midifeedbackvalues " << midiFeedbackOn_.load() << " " << midiFeedbackOff_.load() << "\n";
   if (consoleAsked_) text << "consoleasked 1\n";
@@ -5396,6 +5399,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       pistonSize_ = std::clamp(val.getIntValue(), 0, kMaxViewSize);
     } else if (key == "bigframenumber") {
       bigFrameNumber_ = val.getIntValue() != 0;
+    } else if (key == "toolbars") {
+      toolbarSetup_ = val.trim().toStdString();
     } else if (key == "divisionallevels") {
       player_.setOwnDivisionalLevels(val.getIntValue() != 0);
     } else if (key == "levelsize") {
@@ -5781,7 +5786,10 @@ void MasterpieceProcessor::sendPortBuffers() {
     auto& out = portOut_[i];
     if (out.isEmpty()) continue;
     if (virtualDisplays()) catchDisplays(out);
-    if (outPorts_[i] != nullptr) outPorts_[i]->sendBlockOfMessagesNow(out);
+    if (outPorts_[i] != nullptr) {
+      midiOutCount_.fetch_add(static_cast<uint32_t>(out.getNumEvents()), std::memory_order_relaxed);
+      outPorts_[i]->sendBlockOfMessagesNow(out);
+    }
     if (portProbe) portProbe(outPortLabels_[i], out);
     out.clear();
   }
@@ -12117,6 +12125,9 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
       const int permille = static_cast<int>(1000.0 * took / budget);
       p.audioBlocks_.fetch_add(1, std::memory_order_relaxed);
       p.blockPermille_.record(permille);
+      for (int seen = p.meterPermille_.load(std::memory_order_relaxed);
+           permille > seen && !p.meterPermille_.compare_exchange_weak(seen, permille, std::memory_order_relaxed);) {
+      }
       if (permille >= 1000) p.lateBlocks_.fetch_add(1, std::memory_order_relaxed);
       if (p.liveStats_.load(std::memory_order_relaxed)) {
         p.loadHist_[static_cast<size_t>(loadBucket(permille))].fetch_add(1, std::memory_order_relaxed);
@@ -12371,8 +12382,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // The virtual panels read the same stream the console gets.
   if (virtualDisplays() && !outgoing_.isEmpty()) catchDisplays(outgoing_);
   // Send anything the console should reflect (lit drawstops, moved shoes).
-  if (midiOut_ != nullptr && !outgoing_.isEmpty())
+  if (midiOut_ != nullptr && !outgoing_.isEmpty()) {
+    midiOutCount_.fetch_add(static_cast<uint32_t>(outgoing_.getNumEvents()), std::memory_order_relaxed);
     sendOut(outgoing_);
+  }
   if (outgoingProbe && !outgoing_.isEmpty()) outgoingProbe(outgoing_);
   outgoing_.clear();
   sendPortBuffers();

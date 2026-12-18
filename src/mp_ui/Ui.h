@@ -33,6 +33,7 @@
 #include "ScorePanel.h"
 #endif
 #include "Icons.h"
+#include "Toolbars.h"
 #include "Mobile.h"
 #include "UpdateCheck.h"
 
@@ -271,7 +272,7 @@ private:
   int darkTicks_ = 0;
 };
 
-class TopBar : public juce::Component {
+class TopBar : public juce::Component, private juce::Timer {
 public:
   using Callback = std::function<void()>;
   explicit TopBar(MasterpieceProcessor& p);
@@ -294,9 +295,19 @@ public:
   // effect is set once, in Organ settings > Loading, and has no place here.
   static constexpr int kMinWidth = 8 + 6 + kFaderMinWidth;
 
+  // A click on the MIDI lights (#1746).
+  std::function<void()> onMidiLights;
+  // The MIDI lights and the voices readout beside the meter, when the bar
+  // has the room for them.
+  static constexpr int kLightsWidth = 44;
+  static constexpr int kVoicesWidth = 84;
+
 private:
+  void timerCallback() override;
   MasterpieceProcessor& proc_;
   LevelMeter meter_;
+  MidiLights lights_;
+  juce::Label voices_;
   // In decibels, because that is the only scale a volume control feels linear
   // on: the useful part of a 0..16 gain range is all crowded below 1.
   juce::Slider volume_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
@@ -606,6 +617,16 @@ private:
 
   MasterpieceProcessor& proc_;
   TopBar top_;
+  // The optional toolbars (#1746): one per toolbar of the catalogue, shown
+  // as the setup says.
+  ToolbarActions toolbarActions_;
+  ToolbarSetup toolbarSetup_;
+  std::vector<std::unique_ptr<Toolbar>> toolbars_;
+  std::unique_ptr<juce::DocumentWindow> toolbarWindow_;
+  // Shows the toolbars as `setup` says and keeps it; `relayout` false while
+  // the window is still being built.
+  void applyToolbars(const ToolbarSetup& setup, bool relayout = true);
+  void showToolbarSetup();
   UpdateNotice updateNotice_{proc_};
   // At the left of the status line: the highest voice count and the late
   // blocks back to zero (#1370).

@@ -606,9 +606,19 @@ void LevelMeter::paint(juce::Graphics& g) {
 }
 
 TopBar::TopBar(MasterpieceProcessor& p)
-    : proc_(p), meter_(p) {
+    : proc_(p), meter_(p), lights_(p) {
   addAndMakeVisible(meter_);
   addAndMakeVisible(volume_);
+  // MIDI in and out, and the voices sounding (#1746).
+  addAndMakeVisible(lights_);
+  lights_.onClick = [this] {
+    if (onMidiLights) onMidiLights();
+  };
+  addAndMakeVisible(voices_);
+  voices_.setJustificationType(juce::Justification::centredRight);
+  voices_.setMinimumHorizontalScale(0.7f);
+  voices_.setTooltip(TRANS("Voices sounding. Red at the voice limit"));
+  startTimerHz(4);
   // The readout is given a fixed, modest width. Left to itself it takes a
   // proportion of the slider, which on a narrow bar leaves a track too short
   // to aim at.
@@ -1168,6 +1178,17 @@ void TopBar::resized() {
   // width a hand can still set a level on (#90: too small to use) up to a
   // generous one. The meter keeps its width until the fader is at its
   // narrowest, then gives way first.
+  // The MIDI lights and the voices readout at the right, while the fader
+  // and a whole meter still fit beside them; else they give way first.
+  const bool extras = r.getWidth() >= kFaderComfortWidth + 8 + 112 + 8 + kLightsWidth + 6 + kVoicesWidth;
+  lights_.setVisible(extras);
+  voices_.setVisible(extras);
+  if (extras) {
+    voices_.setBounds(r.removeFromRight(kVoicesWidth));
+    r.removeFromRight(6);
+    lights_.setBounds(r.removeFromRight(kLightsWidth).reduced(0, 2));
+    r.removeFromRight(8);
+  }
   const int room = r.getWidth();
   // The meter gives way first, from the fader's comfortable width; only then
   // does the fader shrink further, down to its narrowest.
@@ -1178,6 +1199,15 @@ void TopBar::resized() {
   // Beside the fader it answers for: the two are read together.
   meter_.setVisible(meterW >= 40);
   meter_.setBounds(r.removeFromLeft(meterW).reduced(0, 5));
+}
+
+void TopBar::timerCallback() {
+  if (!voices_.isVisible()) return;
+  const int n = proc_.voiceStats().activeVoices;
+  const int limit = proc_.polyphonyLimit();
+  voices_.setText(TRANS("%1 voices").replace("%1", juce::String(n)), juce::dontSendNotification);
+  voices_.setColour(juce::Label::textColourId,
+                    limit > 0 && n >= limit ? juce::Colour(0xffe05a4f) : juce::Colour(0xffb9c2d0));
 }
 
 // ---------------------------------------------------------------- top band
@@ -1646,6 +1676,24 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
   addAndMakeVisible(saveStateButton_);
   saveStateButton_.onClick = [this] { proc_.saveCurrentState(); };
+
+  // The optional toolbars (#1746) and what they ask of the window.
+  toolbarActions_.set = [this] { setter_.triggerClick(); };
+  toolbarActions_.openOrgan = [this] { showOpenMenu(); };
+  toolbarActions_.organSettings = [this](const juce::String& tab) {
+    if (onOrganSettingsTab) onOrganSettingsTab(tab);
+  };
+  toolbarActions_.settings = [this](const juce::String& tab) {
+    if (onSettingsTab) onSettingsTab(tab);
+  };
+  toolbarActions_.tuning = [this](juce::Component& from) {
+    juce::CallOutBox::launchAsynchronously(std::make_unique<TuningPanel>(proc_), from.getScreenBounds(), nullptr);
+  };
+  toolbarActions_.recorder = [this] { toggleRecorder(); };
+  top_.onMidiLights = [this] {
+    if (onSettingsTab) onSettingsTab(TRANS("MIDI"));
+  };
+  applyToolbars(readToolbarSetup(proc_.toolbarSetup()), false);
 
   combinations_ = std::make_unique<CombinationsWindow>(proc_);
   // Shortcuts work while the combinations window has the focus too (#1510).
@@ -2431,6 +2479,49 @@ void MasterpieceEditor::toggleRecorder() {
                juce::Process::isForegroundProcess());
 }
 
+namespace {
+class ToolbarSetupWindow final : public juce::DocumentWindow {
+public:
+  ToolbarSetupWindow(const ToolbarSetup& setup, std::function<void(const ToolbarSetup&)> apply)
+      : juce::DocumentWindow(TRANS("Toolbars"), juce::Colour(0xff15171c), juce::DocumentWindow::closeButton) {
+    setUsingNativeTitleBar(true);
+    setContentOwned(new ToolbarSetupPanel(setup, std::move(apply)), true);
+    setResizable(true, false);
+    fitToScreen(*this);
+  }
+  void closeButtonPressed() override { showFloating(*this, false, false); }
+};
+}  // namespace
+
+void MasterpieceEditor::applyToolbars(const ToolbarSetup& setup, bool relayout) {
+  toolbarSetup_ = setup;
+  // Read at the start, it is already kept.
+  if (relayout) proc_.setToolbarSetup(writeToolbarSetup(setup));
+  const auto& catalog = toolbarCatalog();
+  for (size_t i = toolbars_.size(); i < catalog.size(); ++i) {
+    toolbars_.push_back(std::make_unique<Toolbar>(proc_, toolbarActions_));
+    addChildComponent(*toolbars_.back());
+  }
+  for (size_t i = 0; i < catalog.size(); ++i) {
+    const auto* config = setup.find(catalog[i].key);
+    const auto c = config != nullptr ? *config : defaultToolbar(catalog[i].key);
+    toolbars_[i]->configure(c);
+    toolbars_[i]->setVisible(c.shown);
+  }
+  if (relayout) resized();
+}
+
+void MasterpieceEditor::showToolbarSetup() {
+  // A new window each time, so it opens on what is in force.
+  toolbarWindow_ = std::make_unique<ToolbarSetupWindow>(
+      toolbarSetup_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](const ToolbarSetup& s) {
+        if (safe != nullptr) safe->applyToolbars(s);
+      });
+  const auto b = getScreenBounds();
+  if (!kMobile) toolbarWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
+  showFloating(*toolbarWindow_, true, juce::Process::isForegroundProcess());
+}
+
 void MasterpieceEditor::toggleVirtualDisplays() {
   if (virtualDisplaysWindow_ == nullptr) {
     virtualDisplaysWindow_ = std::make_unique<VirtualDisplaysWindow>(proc_);
@@ -2965,6 +3056,23 @@ void MasterpieceEditor::resized() {
   stepPrev_.setBounds(band.stepPrev.reduced(2));
   setter_.setBounds(band.setter.reduced(2));
   top_.setBounds(band.bar);
+
+  // The optional toolbars (#1746), under the band or at the window's other
+  // edges. Full screen keeps the console alone.
+  {
+    std::vector<ToolbarEdge> edges;
+    std::vector<Toolbar*> shown;
+    for (auto& bar : toolbars_) {
+      if (bar->config().shown && !fullScreen_) {
+        edges.push_back(bar->config().edge);
+        shown.push_back(bar.get());
+      } else {
+        bar->setBounds({});
+      }
+    }
+    const auto places = layoutToolbars(r, edges);
+    for (size_t i = 0; i < shown.size(); ++i) shown[i]->setBounds(places[i]);
+  }
 
   fullScreenBack_.setVisible(fullScreen_ && fullScreenBand_);
   exitFullScreen_.setVisible(fullScreen_ && fullScreenBand_);
@@ -3796,6 +3904,18 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
     full.shortcutKeyDescription = "F11";
     menu.addItem(std::move(full));
   }
+  // The optional toolbars (#1746): each ticked while it shows.
+  {
+    juce::PopupMenu bars;
+    const auto& catalog = toolbarCatalog();
+    for (size_t i = 0; i < catalog.size(); ++i) {
+      const auto* bar = toolbarSetup_.find(catalog[i].key);
+      bars.addItem(120 + static_cast<int>(i), juce::translate(catalog[i].name), true, bar != nullptr && bar->shown);
+    }
+    bars.addSeparator();
+    bars.addItem(140, TRANS("Customize toolbars..."));
+    menu.addSubMenu(TRANS("Toolbars"), bars);
+  }
   // The console's layouts. The window picks one for its shape on its own;
   // this is for choosing by hand.
   if (console_.hasArtwork() && console_.layoutCount() > 1) {
@@ -3863,6 +3983,13 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          safe->proc_.setRememberWindowPlaces(!safe->proc_.rememberWindowPlaces());
                          setRememberWindowPlaces(safe->proc_.rememberWindowPlaces());
                        }
+                       if (c >= 120 && c < 120 + static_cast<int>(toolbarCatalog().size())) {
+                         auto setup = safe->toolbarSetup_;
+                         if (auto* bar = setup.find(toolbarCatalog()[static_cast<size_t>(c - 120)].key))
+                           bar->shown = !bar->shown;
+                         safe->applyToolbars(setup);
+                       }
+                       if (c == 140) safe->showToolbarSetup();
                        if (c >= 200 && c < 300) safe->chooseLayout(c - 200);
                        if (c >= 300 && c < 1000 && c - 300 < safe->console_.pageCount()) {
                          if (auto* w = safe->pageWindowFor(c - 300)) safe->closePageWindow(w);
