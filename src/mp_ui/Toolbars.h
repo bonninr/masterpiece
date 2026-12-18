@@ -66,12 +66,25 @@ const char* edgeKey(ToolbarEdge edge);
 // the left or right.
 constexpr int kToolbarRowHeight = 32;
 constexpr int kToolbarColumnWidth = 132;
+// The height of an item in a column.
+constexpr int kToolbarItemHeight = 26;
 
-// Takes each shown toolbar's room from `area`, in catalogue order: the top
-// and bottom ones first, across the whole width, then the left and right
-// ones between them. The result holds one rectangle per entry of `edges`.
-// A floating toolbar takes no room and gets an empty rectangle.
-std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, const std::vector<ToolbarEdge>& edges);
+// A docked toolbar's wish: its edge, its length along the edge (width in a
+// row, height in a column) and its depth across it (the column width).
+struct ToolbarFit {
+  ToolbarEdge edge = ToolbarEdge::Top;
+  int length = 0;
+  int depth = kToolbarRowHeight;
+};
+
+// Takes the shown toolbars' room from `area`, each at the size it asks for:
+// along the top and bottom they sit side by side in a row, a new row when
+// the next one no longer fits, across the whole width; at the left and right
+// they stack in a column as wide as its widest, a new column when the next
+// one no longer fits, between the rows. Catalogue order throughout. The
+// result holds one rectangle per entry of `fits`; a floating one gets an
+// empty rectangle.
+std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, const std::vector<ToolbarFit>& fits);
 
 // Where a toolbar dragged by its grip lands: on the window edge nearest the
 // pointer when the pointer is within `threshold` of it, else floating. All in
@@ -101,9 +114,9 @@ struct ToolbarActions {
 
 // One toolbar on screen: its items in a row, or in a column at the left or
 // right edge.
-// The widths of a row's items: each its share of `room` by the width it
-// asks for, `gap` between them, the last one ending at the row's end.
-std::vector<int> stretchToolbarItems(const std::vector<int>& wanted, int room, int gap);
+// The widths of a row's items: the widths they ask for when they fit in
+// `room` with `gap` between them, else each cut down by the same share.
+std::vector<int> fitToolbarItems(const std::vector<int>& wanted, int room, int gap);
 
 class Toolbar final : public juce::Component, private juce::Timer {
 public:
@@ -122,6 +135,8 @@ public:
   // The grip it is dragged by, and the widths its items ask for.
   juce::Rectangle<int> grip() const;
   std::vector<int> itemWidths() const;
+  // Its size docked: along a row, or in a column.
+  ToolbarFit fit() const;
 
   // A drag by the grip, with the pointer on the screen: moving, then let go.
   std::function<void(Toolbar&, juce::Point<int>)> onGripDrag;
@@ -146,6 +161,7 @@ private:
   std::vector<Item> items_;
   bool configured_ = false;
   bool dragging_ = false;
+  std::unique_ptr<juce::LookAndFeel> look_;
 };
 
 // A floating toolbar's own small window, on top of the others. It reports

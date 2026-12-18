@@ -60,40 +60,41 @@ public:
   void run() override {
     const juce::Rectangle<int> window(0, 36, 1200, 700);
     auto area = window;
-    const std::vector<ToolbarEdge> edges{ToolbarEdge::Top, ToolbarEdge::Left, ToolbarEdge::Bottom,
-                                         ToolbarEdge::Top, ToolbarEdge::Right};
-    const auto r = mp::ui::layoutToolbars(area, edges);
-    MP_CHECK(r.size() == edges.size(), "one place per toolbar");
-    using mp::ui::kToolbarColumnWidth;
     using mp::ui::kToolbarRowHeight;
-    MP_CHECK(r[0] == juce::Rectangle<int>(0, 36, 1200, kToolbarRowHeight), "the first top toolbar under the band");
-    MP_CHECK(r[3] == juce::Rectangle<int>(0, 36 + kToolbarRowHeight, 1200, kToolbarRowHeight),
-             "the second top toolbar under the first");
-    MP_CHECK(r[2] == juce::Rectangle<int>(0, 736 - kToolbarRowHeight, 1200, kToolbarRowHeight),
-             "the bottom toolbar along the bottom edge");
-    const int top = 36 + 2 * kToolbarRowHeight, height = 700 - 3 * kToolbarRowHeight;
-    MP_CHECK(r[1] == juce::Rectangle<int>(0, top, kToolbarColumnWidth, height), "the left column between the rows");
-    MP_CHECK(r[4] == juce::Rectangle<int>(1200 - kToolbarColumnWidth, top, kToolbarColumnWidth, height),
-             "the right column between the rows");
-    MP_CHECK(area == juce::Rectangle<int>(kToolbarColumnWidth, top, 1200 - 2 * kToolbarColumnWidth, height),
-             "the console keeps the rest");
+    using mp::ui::ToolbarFit;
+    const int R = kToolbarRowHeight;
+    // Two rows that fit side by side at the top, one that wraps, a bottom
+    // one, a left and a right column.
+    const std::vector<ToolbarFit> fits{{ToolbarEdge::Top, 500, R},   {ToolbarEdge::Left, 200, 100},
+                                       {ToolbarEdge::Bottom, 400, R}, {ToolbarEdge::Top, 600, R},
+                                       {ToolbarEdge::Right, 150, 80}, {ToolbarEdge::Top, 300, R},
+                                       {ToolbarEdge::Left, 120, 90}};
+    const auto r = mp::ui::layoutToolbars(area, fits);
+    MP_CHECK(r.size() == fits.size(), "one place per toolbar");
+    MP_CHECK(r[0] == juce::Rectangle<int>(0, 36, 500, R), "the first top toolbar at its own width");
+    MP_CHECK(r[3] == juce::Rectangle<int>(500, 36, 600, R), "the second beside it");
+    MP_CHECK(r[5] == juce::Rectangle<int>(0, 36 + R, 300, R), "the third, too wide for the room left, on a new row");
+    MP_CHECK(r[2] == juce::Rectangle<int>(0, 736 - R, 400, R), "the bottom toolbar along the bottom edge");
+    const int top = 36 + 2 * R, height = 700 - 3 * R;
+    MP_CHECK(r[1] == juce::Rectangle<int>(0, top, 100, 200), "the left column under the rows, as wide as its widest");
+    MP_CHECK(r[6] == juce::Rectangle<int>(0, top + 200, 100, 120), "the second left toolbar under the first");
+    MP_CHECK(r[4] == juce::Rectangle<int>(1200 - 80, top, 80, 150), "the right column at its own width");
+    MP_CHECK(area == juce::Rectangle<int>(100, top, 1200 - 180, height), "the console keeps the rest");
     for (size_t i = 0; i < r.size(); ++i)
       for (size_t j = i + 1; j < r.size(); ++j)
         MP_CHECK(!r[i].intersects(r[j]), "toolbars " + std::to_string(i) + " and " + std::to_string(j) + " apart");
 
-    // The items fill the row: they stretch on a wide one and shrink on a
-    // narrow one, in proportion, and the last ends at the row's end.
-    const auto wide = mp::ui::stretchToolbarItems({100, 50, 50}, 412, 6);
-    MP_CHECK(wide == std::vector<int>({200, 100, 100}), "items stretch by their widths");
-    const auto narrow = mp::ui::stretchToolbarItems({100, 50, 50}, 112, 6);
+    // The items keep their widths when they fit and shrink together when
+    // they do not.
+    const auto wide = mp::ui::fitToolbarItems({100, 50, 50}, 412, 6);
+    MP_CHECK(wide == std::vector<int>({100, 50, 50}), "items keep their widths");
+    const auto narrow = mp::ui::fitToolbarItems({100, 50, 50}, 112, 6);
     MP_CHECK(narrow == std::vector<int>({50, 25, 25}), "items shrink by their widths");
-    const auto odd = mp::ui::stretchToolbarItems({10, 10, 10}, 112, 6);
-    MP_CHECK(odd[0] + odd[1] + odd[2] + 12 == 112, "the row ends at its end");
-    MP_CHECK(mp::ui::stretchToolbarItems({}, 300, 6).empty(), "an empty row");
+    MP_CHECK(mp::ui::fitToolbarItems({}, 300, 6).empty(), "an empty row");
 
     // A window too small gives what it has and never a negative size.
     auto tiny = juce::Rectangle<int>(0, 0, 50, 40);
-    const auto t = mp::ui::layoutToolbars(tiny, edges);
+    const auto t = mp::ui::layoutToolbars(tiny, fits);
     for (const auto& b : t) MP_CHECK(b.getWidth() >= 0 && b.getHeight() >= 0, "no negative size");
   }
 };

@@ -154,35 +154,60 @@ ToolbarSetup readToolbarSetup(const std::string& text) {
   return setup;
 }
 
-std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, const std::vector<ToolbarEdge>& edges) {
-  std::vector<juce::Rectangle<int>> out(edges.size());
-  for (size_t i = 0; i < edges.size(); ++i) {
-    const int h = juce::jmin(kToolbarRowHeight, area.getHeight());
-    if (edges[i] == ToolbarEdge::Top) out[i] = area.removeFromTop(h);
-    else if (edges[i] == ToolbarEdge::Bottom) out[i] = area.removeFromBottom(h);
-  }
-  for (size_t i = 0; i < edges.size(); ++i) {
-    const int w = juce::jmin(kToolbarColumnWidth, area.getWidth());
-    if (edges[i] == ToolbarEdge::Left) out[i] = area.removeFromLeft(w);
-    else if (edges[i] == ToolbarEdge::Right) out[i] = area.removeFromRight(w);
-  }
+std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, const std::vector<ToolbarFit>& fits) {
+  std::vector<juce::Rectangle<int>> out(fits.size());
+  // One edge: the toolbars in lines along it, then the lines taken from the
+  // area, the first line at the edge.
+  const auto edge = [&](ToolbarEdge which) {
+    const bool row = which == ToolbarEdge::Top || which == ToolbarEdge::Bottom;
+    const int room = row ? area.getWidth() : area.getHeight();
+    std::vector<int> line(fits.size(), -1), at(fits.size(), 0), depth;
+    int cursor = 0;
+    for (size_t i = 0; i < fits.size(); ++i) {
+      if (fits[i].edge != which) continue;
+      const int len = juce::jlimit(0, juce::jmax(0, room), fits[i].length);
+      if (depth.empty() || (cursor > 0 && cursor + len > room)) {
+        depth.push_back(0);
+        cursor = 0;
+      }
+      line[i] = static_cast<int>(depth.size()) - 1;
+      at[i] = cursor;
+      cursor += len;
+      depth.back() = juce::jmax(depth.back(), row ? kToolbarRowHeight : fits[i].depth);
+    }
+    std::vector<juce::Rectangle<int>> strips;
+    for (const int d : depth) {
+      const int take = juce::jmin(d, row ? area.getHeight() : area.getWidth());
+      strips.push_back(which == ToolbarEdge::Top      ? area.removeFromTop(take)
+                       : which == ToolbarEdge::Bottom ? area.removeFromBottom(take)
+                       : which == ToolbarEdge::Left   ? area.removeFromLeft(take)
+                                                      : area.removeFromRight(take));
+    }
+    for (size_t i = 0; i < fits.size(); ++i) {
+      if (line[i] < 0) continue;
+      const auto s = strips[static_cast<size_t>(line[i])];
+      const int len = juce::jlimit(0, juce::jmax(0, room), fits[i].length);
+      out[i] = row ? juce::Rectangle<int>(s.getX() + at[i], s.getY(), juce::jmin(len, s.getWidth() - at[i]), s.getHeight())
+                   : juce::Rectangle<int>(s.getX(), s.getY() + at[i], s.getWidth(), juce::jmin(len, s.getHeight() - at[i]));
+      out[i] = out[i].withWidth(juce::jmax(0, out[i].getWidth())).withHeight(juce::jmax(0, out[i].getHeight()));
+    }
+  };
+  edge(ToolbarEdge::Top);
+  edge(ToolbarEdge::Bottom);
+  edge(ToolbarEdge::Left);
+  edge(ToolbarEdge::Right);
   return out;
 }
 
-std::vector<int> stretchToolbarItems(const std::vector<int>& wanted, int room, int gap) {
+std::vector<int> fitToolbarItems(const std::vector<int>& wanted, int room, int gap) {
   std::vector<int> out(wanted.size(), 0);
   if (wanted.empty()) return out;
   int total = 0;
   for (const int w : wanted) total += juce::jmax(0, w);
   const int free = juce::jmax(0, room - gap * static_cast<int>(wanted.size() - 1));
-  if (total <= 0) return out;
-  // Each takes its share, the last what is left, so the row ends at its edge.
-  int used = 0;
-  for (size_t i = 0; i + 1 < wanted.size(); ++i) {
-    out[i] = static_cast<int>(static_cast<int64_t>(juce::jmax(0, wanted[i])) * free / total);
-    used += out[i];
-  }
-  out.back() = free - used;
+  for (size_t i = 0; i < wanted.size(); ++i)
+    out[i] = total <= free ? juce::jmax(0, wanted[i])
+                           : static_cast<int>(static_cast<int64_t>(juce::jmax(0, wanted[i])) * free / juce::jmax(1, total));
   return out;
 }
 
@@ -317,6 +342,42 @@ public:
   std::vector<std::pair<std::unique_ptr<juce::Component>, int>> parts_;
 };
 
+// The toolbars' look: the band's buttons, and the generals as round
+// pistons, as on a console.
+class ToolbarLook final : public juce::LookAndFeel_V4 {
+public:
+  void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over,
+                            bool down) override {
+    const auto r = b.getLocalBounds().toFloat().reduced(1.5f);
+    if (!static_cast<bool>(b.getProperties()["piston"])) {
+      // Lit from above: lighter at the top, a fine highlight under the rim.
+      auto base = bg.interpolatedWith(juce::Colour(0xff3a3f48), 0.5f);
+      if (over) base = base.brighter(0.15f);
+      if (down) base = base.darker(0.3f);
+      g.setGradientFill(juce::ColourGradient(base.brighter(0.2f), 0.0f, r.getY(), base.darker(0.25f), 0.0f,
+                                             r.getBottom(), false));
+      g.fillRoundedRectangle(r, 4.0f);
+      g.setColour(juce::Colour(0xff0a0b0d));
+      g.drawRoundedRectangle(r, 4.0f, 1.0f);
+      g.setColour(juce::Colours::white.withAlpha(down ? 0.04f : 0.10f));
+      g.drawLine(r.getX() + 4.0f, r.getY() + 1.5f, r.getRight() - 4.0f, r.getY() + 1.5f, 1.0f);
+      return;
+    }
+    const float d = juce::jmin(r.getWidth(), r.getHeight());
+    const auto c = r.withSizeKeepingCentre(d, d);
+    auto base = juce::Colour(0xff3a3f48);
+    if (over) base = base.brighter(0.2f);
+    if (down) base = base.darker(0.3f);
+    g.setGradientFill(juce::ColourGradient(base.brighter(0.25f), c.getCentreX(), c.getY(), base.darker(0.35f),
+                                           c.getCentreX(), c.getBottom(), false));
+    g.fillEllipse(c);
+    g.setColour(juce::Colour(0xff0a0b0d));
+    g.drawEllipse(c, 1.0f);
+    g.setColour(juce::Colours::white.withAlpha(0.12f));
+    g.drawEllipse(c.reduced(1.5f), 1.0f);
+  }
+};
+
 std::unique_ptr<juce::TextButton> button(const juce::String& text, const juce::String& tip,
                                          std::function<void()> click) {
   auto b = std::make_unique<juce::TextButton>(text);
@@ -378,11 +439,16 @@ bool makeReleaseTail(P& proc, Toolbar::Item& item) {
 
 }  // namespace
 
-Toolbar::Toolbar(MasterpieceProcessor& p, ToolbarActions& actions) : proc_(p), actions_(actions) {
+Toolbar::Toolbar(MasterpieceProcessor& p, ToolbarActions& actions)
+    : proc_(p), actions_(actions), look_(std::make_unique<ToolbarLook>()) {
+  setLookAndFeel(look_.get());
   startTimerHz(4);
 }
 
-Toolbar::~Toolbar() { stopTimer(); }
+Toolbar::~Toolbar() {
+  stopTimer();
+  setLookAndFeel(nullptr);
+}
 
 void Toolbar::configure(const ToolbarConfig& config) {
   if (configured_ && config == config_) return;
@@ -405,7 +471,23 @@ void Toolbar::configure(const ToolbarConfig& config) {
 }
 
 void Toolbar::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff1b1e24));
+  // The band's colour, a short groove at the end of each like the band's
+  // own, and a line toward the console.
+  g.fillAll(juce::Colour(0xff15171c));
+  if (!floating()) {
+    const auto h = static_cast<float>(getHeight()), w = static_cast<float>(getWidth());
+    if (vertical()) {
+      g.setColour(juce::Colour(0xff0a0b0d));
+      g.fillRect(w * 0.2f, h - 2.0f, w * 0.6f, 1.0f);
+      g.setColour(juce::Colour(0xff4a4e56));
+      g.fillRect(w * 0.2f, h - 1.0f, w * 0.6f, 1.0f);
+    } else {
+      g.setColour(juce::Colour(0xff0a0b0d));
+      g.fillRect(w - 2.0f, h * 0.25f, 1.0f, h * 0.5f);
+      g.setColour(juce::Colour(0xff4a4e56));
+      g.fillRect(w - 1.0f, h * 0.25f, 1.0f, h * 0.5f);
+    }
+  }
   g.setColour(juce::Colour(0xff2c3038));
   switch (config_.edge) {
     case ToolbarEdge::Top: g.fillRect(getLocalBounds().removeFromBottom(1)); break;
@@ -435,6 +517,24 @@ std::vector<int> Toolbar::itemWidths() const {
   std::vector<int> out;
   for (const auto& i : items_) out.push_back(i.width);
   return out;
+}
+
+ToolbarFit Toolbar::fit() const {
+  ToolbarFit f;
+  f.edge = config_.edge;
+  const int n = static_cast<int>(items_.size());
+  if (vertical()) {
+    int widest = 0;
+    for (const auto& i : items_) widest = juce::jmax(widest, i.width);
+    f.depth = juce::jlimit(72, kToolbarColumnWidth, widest + 6);
+    f.length = 4 + 8 + n * (kToolbarItemHeight + 2) + 4;
+  } else {
+    int sum = 0;
+    for (const auto& i : items_) sum += i.width;
+    f.length = 3 + 10 + sum + 6 * juce::jmax(0, n - 1) + 3 + 8;
+    f.depth = kToolbarRowHeight;
+  }
+  return f;
 }
 
 void Toolbar::mouseDown(const juce::MouseEvent& e) {
@@ -475,17 +575,17 @@ void Toolbar::resized() {
   if (vertical()) {
     r.removeFromTop(8);
     for (auto& i : items_) {
-      i.component->setBounds(r.removeFromTop(kToolbarRowHeight - 4));
+      i.component->setBounds(r.removeFromTop(kToolbarItemHeight));
       r.removeFromTop(2);
     }
     return;
   }
   // The items share the row's whole width, each by its own width: they
-  // stretch on a wide window and shrink on a narrow one.
+  // keep their widths, and shrink together on a narrow window.
   std::vector<int> wanted;
   for (const auto& i : items_) wanted.push_back(i.width);
   r.removeFromLeft(10);
-  const auto widths = stretchToolbarItems(wanted, r.getWidth(), 6);
+  const auto widths = fitToolbarItems(wanted, r.getWidth(), 6);
   for (size_t n = 0; n < items_.size(); ++n) {
     items_[n].component->setBounds(r.removeFromLeft(widths[n]));
     r.removeFromLeft(6);
@@ -583,9 +683,10 @@ Toolbar::Item Toolbar::makeItem(const std::string& key) {
     auto row = std::make_unique<Row>();
     const int count = juce::jmin(10, proc.playerCombinations().generalCount());
     for (int n = 1; n <= count; ++n)
-      row->add(button(juce::String(n), TRANS("General %1").replace("%1", juce::String(n)),
-                      [&proc, n] { proc.pressGeneral(n); }),
-               28);
+      auto b = button(juce::String(n), TRANS("General %1").replace("%1", juce::String(n)),
+                      [&proc, n] { proc.pressGeneral(n); });
+      b->getProperties().set("piston", true);
+      row->add(std::move(b), 28);
     if (count == 0) return item;
     item.width = row->width();
     item.component = std::move(row);

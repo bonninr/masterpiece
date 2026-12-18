@@ -2583,11 +2583,23 @@ void MasterpieceEditor::toolbarGripDrag(Toolbar& bar, juce::Point<int> pointer) 
     dockHint_.setVisible(false);
     return;
   }
+  // Its own size, at the start of that edge.
+  auto f = bar.fit();
+  f.edge = edge;
+  if (bar.floating() || bar.vertical() != (edge == ToolbarEdge::Left || edge == ToolbarEdge::Right)) {
+    // Turned a quarter: a row's length becomes a column's, and back.
+    int sum = 0, widest = 0;
+    for (const int w : bar.itemWidths()) {
+      sum += w;
+      widest = juce::jmax(widest, w);
+    }
+    const int n = static_cast<int>(bar.itemWidths().size());
+    const bool column = edge == ToolbarEdge::Left || edge == ToolbarEdge::Right;
+    f.length = column ? 4 + 8 + n * (kToolbarItemHeight + 2) + 4 : 3 + 10 + sum + 6 * juce::jmax(0, n - 1) + 11;
+    f.depth = column ? juce::jlimit(72, kToolbarColumnWidth, widest + 6) : kToolbarRowHeight;
+  }
   auto area = toolbarArea_;
-  const auto place = edge == ToolbarEdge::Top      ? area.removeFromTop(kToolbarRowHeight)
-                     : edge == ToolbarEdge::Bottom ? area.removeFromBottom(kToolbarRowHeight)
-                     : edge == ToolbarEdge::Left   ? area.removeFromLeft(kToolbarColumnWidth)
-                                                   : area.removeFromRight(kToolbarColumnWidth);
+  const auto place = layoutToolbars(area, {f})[0];
   if (dockHint_.getParentComponent() != this) addChildComponent(dockHint_);
   dockHint_.setBounds(place);
   dockHint_.setVisible(true);
@@ -3169,19 +3181,19 @@ void MasterpieceEditor::resized() {
   // The optional toolbars (#1746), under the band or at the window's other
   // edges. Full screen keeps the console alone.
   {
-    std::vector<ToolbarEdge> edges;
+    std::vector<ToolbarFit> fits;
     std::vector<Toolbar*> shown;
     toolbarArea_ = r;
     for (auto& bar : toolbars_) {
       if (bar->config().edge == ToolbarEdge::Floating) continue;  // in its own window
       if (bar->config().shown && !fullScreen_) {
-        edges.push_back(bar->config().edge);
+        fits.push_back(bar->fit());
         shown.push_back(bar.get());
       } else {
         bar->setBounds({});
       }
     }
-    const auto places = layoutToolbars(r, edges);
+    const auto places = layoutToolbars(r, fits);
     for (size_t i = 0; i < shown.size(); ++i) shown[i]->setBounds(places[i]);
   }
 
