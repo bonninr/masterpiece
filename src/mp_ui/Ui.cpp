@@ -4225,6 +4225,9 @@ void MasterpieceEditor::timerCallback() {
     const auto tuning = TuningPanel::summary(proc_);
     if (tuningButton_.getButtonText() != tuning) tuningButton_.setButtonText(tuning);
     tuningButton_.setStepText(crescendoStepText(proc_.crescendoStepShown()));
+    // The small figure says nothing by itself (D#1754): the tip names it.
+    const juce::String tip = tuningTooltip(tuningButton_.stepText());
+    if (tuningButton_.getTooltip() != tip) tuningButton_.setTooltip(tip);
   }
 
   // Above the console while this program is in front, and not above anyone

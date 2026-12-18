@@ -1,0 +1,1 @@
+"Temperament, pitch and transposer for this organ. The small figure is the crescendo pedal's step, 0 when the pedal is closed." = "Strój, diapazon i transpozycja tych organów. Mała liczba to stopień pedału crescendo, 0 przy zamkniętym pedale."

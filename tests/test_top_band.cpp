@@ -127,6 +127,8 @@ public:
       const auto shot = b.createComponentSnapshot(b.getLocalBounds());
       MP_CHECK(shot.isValid(), "the button paints with step " + std::to_string(step));
     }
+    MP_CHECK(!mp::ui::tuningTooltip({}).contains("crescendo"), "no crescendo: the tip says nothing of it");
+    MP_CHECK(mp::ui::tuningTooltip("0").contains("crescendo"), "a crescendo: the tip names the figure");
   }
 };
 
