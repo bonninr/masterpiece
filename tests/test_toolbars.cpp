@@ -99,6 +99,60 @@ public:
 };
 static ToolbarLayoutTest g_toolbarLayout;
 
+class ToolbarDockingTest final : public mp::test::Test {
+public:
+  ToolbarDockingTest() : Test("functional.ui.toolbar-docking", Category::Functional) {}
+
+  void run() override {
+    using mp::ui::snapToolbar;
+    const juce::Rectangle<int> w(100, 100, 1000, 600);  // right 1100, bottom 700
+    MP_CHECK(snapToolbar({600, 120}, w, 40) == ToolbarEdge::Top, "near the top");
+    MP_CHECK(snapToolbar({600, 70}, w, 40) == ToolbarEdge::Top, "just above the top");
+    MP_CHECK(snapToolbar({600, 690}, w, 40) == ToolbarEdge::Bottom, "near the bottom");
+    MP_CHECK(snapToolbar({110, 400}, w, 40) == ToolbarEdge::Left, "near the left");
+    MP_CHECK(snapToolbar({1130, 400}, w, 40) == ToolbarEdge::Right, "just right of the right");
+    MP_CHECK(snapToolbar({600, 400}, w, 40) == ToolbarEdge::Floating, "the middle floats");
+    MP_CHECK(snapToolbar({600, 50}, w, 40) == ToolbarEdge::Floating, "far above floats");
+    MP_CHECK(snapToolbar({1200, 120}, w, 40) == ToolbarEdge::Floating, "beside the window floats");
+    MP_CHECK(snapToolbar({105, 105}, w, 40) == ToolbarEdge::Top, "a corner docks in a row");
+    MP_CHECK(snapToolbar({600, 141}, w, 40) == ToolbarEdge::Floating, "41 px in floats");
+    MP_CHECK(snapToolbar({600, 140}, w, 40) == ToolbarEdge::Top, "40 px in docks");
+
+    // The floating place reads back; a bad one is dropped, the rest kept.
+    auto setup = mp::ui::defaultToolbarSetup();
+    auto* midi = setup.find("midi");
+    MP_CHECK(midi != nullptr, "the catalogue holds midi");
+    if (midi == nullptr) return;
+    midi->shown = true;
+    midi->edge = ToolbarEdge::Floating;
+    midi->floatBounds = {-1800, 40, 220, 90};
+    const auto text = mp::ui::writeToolbarSetup(setup);
+    MP_CHECK(mp::ui::readToolbarSetup(text) == setup, "a floating toolbar reads back as written: " + text);
+    const auto bad = mp::ui::readToolbarSetup("midi:1:float:lights:1,2,x,4");
+    const auto* m = bad.find("midi");
+    MP_CHECK(m != nullptr && m->edge == ToolbarEdge::Floating && m->floatBounds.isEmpty() &&
+                 m->items == std::vector<std::string>{"lights"},
+             "a bad place is dropped, the rest kept");
+
+    // A window on an unplugged screen comes back on one still there.
+    const std::vector<juce::Rectangle<int>> screens{{0, 0, 1920, 1040}, {1920, 0, 1280, 984}};
+    MP_CHECK(mp::ui::keepOnScreen({100, 100, 200, 90}, screens) == juce::Rectangle<int>(100, 100, 200, 90),
+             "on a screen, it stays");
+    MP_CHECK(mp::ui::keepOnScreen({3000, 100, 400, 90}, screens) == juce::Rectangle<int>(2800, 100, 400, 90),
+             "half off the second screen, moved onto it");
+    MP_CHECK(mp::ui::keepOnScreen({-1800, 40, 220, 90}, screens) == juce::Rectangle<int>(0, 40, 220, 90),
+             "on a screen gone, moved onto the first");
+
+    // About square, and every item fits.
+    const auto s = mp::ui::floatingToolbarSize({84, 132, 72, 92, 120});
+    MP_CHECK(s.getWidth() >= 140 && s.getWidth() <= 520, "a sensible width");
+    const int contentH = s.getHeight() - mp::ui::kToolbarFloatTitle;
+    MP_CHECK(contentH > mp::ui::kToolbarRowHeight, "more than one row for five items");
+    MP_CHECK(s.getWidth() < 3 * contentH && contentH < 3 * s.getWidth(), "about square");
+  }
+};
+static ToolbarDockingTest g_toolbarDocking;
+
 }  // namespace
 
 #endif

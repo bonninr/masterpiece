@@ -18,7 +18,8 @@
 
 namespace mp::ui {
 
-enum class ToolbarEdge { Top, Bottom, Left, Right };
+// Docked along one of the window's edges, or floating in a window of its own.
+enum class ToolbarEdge { Top, Bottom, Left, Right, Floating };
 
 // One toolbar of the catalogue: its key in the settings, its name, and every
 // item it can hold, in their first order.
@@ -38,6 +39,8 @@ struct ToolbarConfig {
   bool shown = false;
   ToolbarEdge edge = ToolbarEdge::Top;
   std::vector<std::string> items;  // the items shown, in order
+  // The floating window's place on the desktop; empty until it first floats.
+  juce::Rectangle<int> floatBounds;
   bool operator==(const ToolbarConfig&) const = default;
 };
 
@@ -52,8 +55,9 @@ struct ToolbarSetup {
 // Every toolbar hidden, at the top, with all its items.
 ToolbarConfig defaultToolbar(const std::string& key);
 ToolbarSetup defaultToolbarSetup();
-// "perf:1:top:load,voices;midi:0:bottom:lights" -- the toolbars in catalogue
-// order. Reading drops what it does not know and fills in what is missing.
+// "perf:1:top:load,voices;midi:0:float:lights:40,60,220,90" -- the toolbars
+// in catalogue order, with the floating window's place last when it has one.
+// Reading drops what it does not know and fills in what is missing.
 std::string writeToolbarSetup(const ToolbarSetup& setup);
 ToolbarSetup readToolbarSetup(const std::string& text);
 const char* edgeKey(ToolbarEdge edge);
@@ -66,7 +70,24 @@ constexpr int kToolbarColumnWidth = 132;
 // Takes each shown toolbar's room from `area`, in catalogue order: the top
 // and bottom ones first, across the whole width, then the left and right
 // ones between them. The result holds one rectangle per entry of `edges`.
+// A floating toolbar takes no room and gets an empty rectangle.
 std::vector<juce::Rectangle<int>> layoutToolbars(juce::Rectangle<int>& area, const std::vector<ToolbarEdge>& edges);
+
+// Where a toolbar dragged by its grip lands: on the window edge nearest the
+// pointer when the pointer is within `threshold` of it, else floating. All in
+// screen coordinates.
+constexpr int kToolbarSnapDistance = 40;
+ToolbarEdge snapToolbar(juce::Point<int> pointer, juce::Rectangle<int> window, int threshold = kToolbarSnapDistance);
+
+// `bounds` moved onto the screen it overlaps most, or the first screen when
+// it overlaps none, and cut down to fit: a floating toolbar saved on a screen
+// since unplugged comes back on one still there.
+juce::Rectangle<int> keepOnScreen(juce::Rectangle<int> bounds, const std::vector<juce::Rectangle<int>>& screens);
+
+// A floating toolbar's first window size, title bar included, about square
+// for items of these widths.
+constexpr int kToolbarFloatTitle = 18;
+juce::Rectangle<int> floatingToolbarSize(const std::vector<int>& widths);
 
 // What the toolbars ask of the window around them.
 struct ToolbarActions {
@@ -92,8 +113,19 @@ public:
   void configure(const ToolbarConfig& config);
   const ToolbarConfig& config() const { return config_; }
   bool vertical() const { return config_.edge == ToolbarEdge::Left || config_.edge == ToolbarEdge::Right; }
+  bool floating() const { return config_.edge == ToolbarEdge::Floating; }
   void paint(juce::Graphics& g) override;
   void resized() override;
+  void mouseDown(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
+  // The grip it is dragged by, and the widths its items ask for.
+  juce::Rectangle<int> grip() const;
+  std::vector<int> itemWidths() const;
+
+  // A drag by the grip, with the pointer on the screen: moving, then let go.
+  std::function<void(Toolbar&, juce::Point<int>)> onGripDrag;
+  std::function<void(Toolbar&, juce::Point<int>)> onGripDrop;
 
   // An item on screen: its component, the width it asks for in a row, and
   // what refreshes it.
@@ -113,6 +145,30 @@ private:
   ToolbarConfig config_;
   std::vector<Item> items_;
   bool configured_ = false;
+  bool dragging_ = false;
+};
+
+// A floating toolbar's own small window, on top of the others. It reports
+// each move and resize, and its close button.
+class ToolbarFloatWindow final : public juce::DocumentWindow {
+public:
+  ToolbarFloatWindow(Toolbar& bar, const juce::String& name, std::function<void(juce::Rectangle<int>)> onMoved,
+                     std::function<void()> onClose);
+  ~ToolbarFloatWindow() override;
+  void closeButtonPressed() override;
+  void moved() override;
+  void resized() override;
+
+private:
+  std::function<void(juce::Rectangle<int>)> onMoved_;
+  std::function<void()> onClose_;
+};
+
+// The edge a dragged toolbar will dock on, lit while the pointer is near it.
+class ToolbarDockHint final : public juce::Component {
+public:
+  ToolbarDockHint() { setInterceptsMouseClicks(false, false); }
+  void paint(juce::Graphics& g) override;
 };
 
 // The MIDI lights: one blinks on each message in, the other on each message

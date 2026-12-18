@@ -4,6 +4,8 @@
 #include "../mp_audio/SystemMemory.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <set>
 
 namespace mp::ui {
@@ -80,6 +82,7 @@ const char* edgeKey(ToolbarEdge edge) {
     case ToolbarEdge::Bottom: return "bottom";
     case ToolbarEdge::Left: return "left";
     case ToolbarEdge::Right: return "right";
+    case ToolbarEdge::Floating: return "float";
     default: return "top";
   }
 }
@@ -90,6 +93,9 @@ std::string writeToolbarSetup(const ToolbarSetup& setup) {
     if (!out.empty()) out += ';';
     out += b.key + ':' + (b.shown ? "1" : "0") + ':' + edgeKey(b.edge) + ':';
     for (size_t i = 0; i < b.items.size(); ++i) out += (i > 0 ? "," : "") + b.items[i];
+    if (!b.floatBounds.isEmpty())
+      out += ':' + std::to_string(b.floatBounds.getX()) + ',' + std::to_string(b.floatBounds.getY()) + ',' +
+             std::to_string(b.floatBounds.getWidth()) + ',' + std::to_string(b.floatBounds.getHeight());
   }
   return out;
 }
@@ -113,7 +119,7 @@ ToolbarSetup readToolbarSetup(const std::string& text) {
   if (text.empty()) return setup;
   for (const auto& part : split(text, ';')) {
     const auto f = split(part, ':');
-    if (f.size() != 4) continue;
+    if (f.size() != 4 && f.size() != 5) continue;
     const auto* info = findToolbar(f[0]);
     auto* bar = setup.find(f[0]);
     if (info == nullptr || bar == nullptr) continue;
@@ -121,7 +127,23 @@ ToolbarSetup readToolbarSetup(const std::string& text) {
     bar->edge = f[2] == "bottom" ? ToolbarEdge::Bottom
               : f[2] == "left"   ? ToolbarEdge::Left
               : f[2] == "right"  ? ToolbarEdge::Right
+              : f[2] == "float"  ? ToolbarEdge::Floating
                                  : ToolbarEdge::Top;
+    bar->floatBounds = {};
+    if (f.size() == 5) {
+      const auto n = split(f[4], ',');
+      if (n.size() == 4) {
+        int v[4] = {};
+        bool ok = true;
+        for (size_t i = 0; i < 4 && ok; ++i) {
+          char* end = nullptr;
+          const long x = std::strtol(n[i].c_str(), &end, 10);
+          ok = !n[i].empty() && end != nullptr && *end == 0 && x > -100000 && x < 100000;
+          v[i] = static_cast<int>(x);
+        }
+        if (ok && v[2] > 0 && v[3] > 0) bar->floatBounds = {v[0], v[1], v[2], v[3]};
+      }
+    }
     bar->items.clear();
     std::set<std::string> seen;
     if (!f[3].empty())
@@ -162,6 +184,59 @@ std::vector<int> stretchToolbarItems(const std::vector<int>& wanted, int room, i
   }
   out.back() = free - used;
   return out;
+}
+
+ToolbarEdge snapToolbar(juce::Point<int> pointer, juce::Rectangle<int> window, int threshold) {
+  if (!window.expanded(threshold).contains(pointer)) return ToolbarEdge::Floating;
+  const int top = std::abs(pointer.y - window.getY());
+  const int bottom = std::abs(window.getBottom() - pointer.y);
+  const int left = std::abs(pointer.x - window.getX());
+  const int right = std::abs(window.getRight() - pointer.x);
+  const int nearest = std::min({top, bottom, left, right});
+  if (nearest > threshold) return ToolbarEdge::Floating;
+  // Ties go to the rows: a corner docks at the top or bottom.
+  if (nearest == top) return ToolbarEdge::Top;
+  if (nearest == bottom) return ToolbarEdge::Bottom;
+  return nearest == left ? ToolbarEdge::Left : ToolbarEdge::Right;
+}
+
+juce::Rectangle<int> keepOnScreen(juce::Rectangle<int> bounds, const std::vector<juce::Rectangle<int>>& screens) {
+  if (screens.empty()) return bounds;
+  const juce::Rectangle<int>* best = &screens.front();
+  int bestArea = 0;
+  for (const auto& s : screens) {
+    const auto overlap = s.getIntersection(bounds);
+    const int area = overlap.getWidth() * overlap.getHeight();
+    if (area > bestArea) {
+      bestArea = area;
+      best = &s;
+    }
+  }
+  const auto r = bounds.withSize(juce::jmin(bounds.getWidth(), best->getWidth()),
+                                 juce::jmin(bounds.getHeight(), best->getHeight()));
+  return r.constrainedWithin(*best);
+}
+
+juce::Rectangle<int> floatingToolbarSize(const std::vector<int>& widths) {
+  int total = 0;
+  for (const int w : widths) total += juce::jmax(0, w) + 4;
+  // About as wide as the rows are tall in all, so the grid comes out square;
+  // at least the widest item.
+  int widest = 0;
+  for (const int w : widths) widest = juce::jmax(widest, w + 4);
+  const int width = juce::jlimit(juce::jmax(140, widest + 8), 520,
+                                 static_cast<int>(std::sqrt(static_cast<double>(total) * kToolbarRowHeight) * 1.3) + 8);
+  // Rows as the grid fills them, item by item.
+  int rows = 1, x = 0;
+  for (const int w : widths) {
+    const int need = juce::jmax(0, w) + 4;
+    if (x > 0 && x + need > width - 8) {
+      ++rows;
+      x = 0;
+    }
+    x += need;
+  }
+  return {0, 0, width, kToolbarFloatTitle + 10 + rows * kToolbarRowHeight};
 }
 
 // ---------------------------------------------------------------- MIDI lights
@@ -337,12 +412,68 @@ void Toolbar::paint(juce::Graphics& g) {
     case ToolbarEdge::Bottom: g.fillRect(getLocalBounds().removeFromTop(1)); break;
     case ToolbarEdge::Left: g.fillRect(getLocalBounds().removeFromRight(1)); break;
     case ToolbarEdge::Right: g.fillRect(getLocalBounds().removeFromLeft(1)); break;
+    case ToolbarEdge::Floating: break;
   }
+  // The grip: rows of dots it is dragged by.
+  const auto gr = grip().toFloat();
+  g.setColour(juce::Colour(dragging_ ? 0xff9be89b : 0xff5a616d));
+  const bool across = vertical() || floating();
+  for (float a = 4.0f; a < (across ? gr.getWidth() : gr.getHeight()) - 3.0f; a += 4.0f)
+    for (float b = 2.0f; b <= 6.0f; b += 4.0f) {
+      const float x = across ? gr.getX() + a : gr.getX() + b;
+      const float y = across ? gr.getY() + b : gr.getY() + a;
+      g.fillEllipse(x - 1.0f, y - 1.0f, 2.0f, 2.0f);
+    }
+}
+
+juce::Rectangle<int> Toolbar::grip() const {
+  auto r = getLocalBounds();
+  return vertical() || floating() ? r.removeFromTop(8) : r.removeFromLeft(10);
+}
+
+std::vector<int> Toolbar::itemWidths() const {
+  std::vector<int> out;
+  for (const auto& i : items_) out.push_back(i.width);
+  return out;
+}
+
+void Toolbar::mouseDown(const juce::MouseEvent& e) {
+  dragging_ = grip().contains(e.getPosition());
+  if (dragging_) repaint();
+}
+
+void Toolbar::mouseDrag(const juce::MouseEvent& e) {
+  if (dragging_ && onGripDrag) onGripDrag(*this, e.getScreenPosition());
+}
+
+void Toolbar::mouseUp(const juce::MouseEvent& e) {
+  if (!dragging_) return;
+  dragging_ = false;
+  repaint();
+  // Only a real drag moves it; a click on the grip leaves it where it is.
+  if (e.mouseWasDraggedSinceMouseDown() && onGripDrop) onGripDrop(*this, e.getScreenPosition());
 }
 
 void Toolbar::resized() {
   auto r = getLocalBounds().reduced(3, 2);
+  if (floating()) {
+    // A grid: the items wrap into as many rows as the window needs.
+    r.removeFromTop(8);
+    juce::FlexBox box;
+    box.flexWrap = juce::FlexBox::Wrap::wrap;
+    box.flexDirection = juce::FlexBox::Direction::row;
+    box.justifyContent = juce::FlexBox::JustifyContent::flexStart;
+    box.alignContent = juce::FlexBox::AlignContent::flexStart;
+    for (auto& i : items_)
+      box.items.add(juce::FlexItem(*i.component)
+                        .withWidth(static_cast<float>(i.width))
+                        .withHeight(static_cast<float>(kToolbarRowHeight - 4))
+                        .withMargin(juce::FlexItem::Margin(2.0f)));
+    box.performLayout(r);
+    return;
+  }
   if (vertical()) {
+    r.removeFromTop(8);
     for (auto& i : items_) {
       i.component->setBounds(r.removeFromTop(kToolbarRowHeight - 4));
       r.removeFromTop(2);
@@ -353,6 +484,7 @@ void Toolbar::resized() {
   // stretch on a wide window and shrink on a narrow one.
   std::vector<int> wanted;
   for (const auto& i : items_) wanted.push_back(i.width);
+  r.removeFromLeft(10);
   const auto widths = stretchToolbarItems(wanted, r.getWidth(), 6);
   for (size_t n = 0; n < items_.size(); ++n) {
     items_[n].component->setBounds(r.removeFromLeft(widths[n]));
@@ -589,6 +721,45 @@ Toolbar::Item Toolbar::makeItem(const std::string& key) {
   return item;
 }
 
+// ---------------------------------------------------------------- floating
+
+ToolbarFloatWindow::ToolbarFloatWindow(Toolbar& bar, const juce::String& name,
+                                       std::function<void(juce::Rectangle<int>)> onMoved, std::function<void()> onClose)
+    : juce::DocumentWindow(name, juce::Colour(0xff1b1e24), juce::DocumentWindow::closeButton),
+      onClose_(std::move(onClose)) {
+  setUsingNativeTitleBar(false);
+  setTitleBarHeight(kToolbarFloatTitle);
+  setAlwaysOnTop(true);
+  setResizable(true, false);
+  setResizeLimits(80, kToolbarFloatTitle + kToolbarRowHeight, 1600, 1200);
+  setContentNonOwned(&bar, false);
+  // Reports from here on: building it is no move.
+  onMoved_ = std::move(onMoved);
+}
+
+ToolbarFloatWindow::~ToolbarFloatWindow() { clearContentComponent(); }
+
+void ToolbarFloatWindow::closeButtonPressed() {
+  if (onClose_) onClose_();
+}
+
+void ToolbarFloatWindow::moved() {
+  juce::DocumentWindow::moved();
+  if (onMoved_) onMoved_(getBounds());
+}
+
+void ToolbarFloatWindow::resized() {
+  juce::DocumentWindow::resized();
+  if (onMoved_) onMoved_(getBounds());
+}
+
+void ToolbarDockHint::paint(juce::Graphics& g) {
+  g.setColour(juce::Colour(0x559be89b));
+  g.fillRect(getLocalBounds());
+  g.setColour(juce::Colour(0xff9be89b));
+  g.drawRect(getLocalBounds(), 2);
+}
+
 // ---------------------------------------------------------------- setup window
 
 // The item list, which takes its own rows dropped on it.
@@ -628,6 +799,7 @@ ToolbarSetupPanel::ToolbarSetupPanel(ToolbarSetup setup, std::function<void(cons
   edge_.addItem(TRANS("Bottom"), 2);
   edge_.addItem(TRANS("Left"), 3);
   edge_.addItem(TRANS("Right"), 4);
+  edge_.addItem(TRANS("Floating"), 5);
   edge_.setTitle(TRANS("Place"));
   edge_.onChange = [this] {
     setup_.bars[static_cast<size_t>(bar_)].edge = static_cast<ToolbarEdge>(edge_.getSelectedId() - 1);
@@ -647,7 +819,8 @@ ToolbarSetupPanel::ToolbarSetupPanel(ToolbarSetup setup, std::function<void(cons
     list_->repaint();
   };
   addAndMakeVisible(hint_);
-  hint_.setText(TRANS("Click the box to show or hide an item. Drag an item to change the order."), juce::dontSendNotification);
+  hint_.setText(TRANS("Click the box to show or hide an item. Drag an item to change the order. "
+                 "Drag a toolbar by its grip to an edge of the window, or away to float it."), juce::dontSendNotification);
   hint_.setColour(juce::Label::textColourId, juce::Colour(0xff9aa3b0));
   barChoice_.setSelectedId(1, juce::sendNotificationSync);
   setSize(420, 420);
@@ -743,7 +916,7 @@ void ToolbarSetupPanel::resized() {
   auto bottom = r.removeFromBottom(28);
   reset_.setBounds(bottom.removeFromRight(90));
   r.removeFromBottom(6);
-  hint_.setBounds(r.removeFromBottom(22));
+  hint_.setBounds(r.removeFromBottom(40));
   list_->setBounds(r);
 }
 

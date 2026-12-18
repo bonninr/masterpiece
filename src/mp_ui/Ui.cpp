@@ -2495,27 +2495,134 @@ public:
 
 void MasterpieceEditor::applyToolbars(const ToolbarSetup& setup, bool relayout) {
   toolbarSetup_ = setup;
-  // Read at the start, it is already kept.
-  if (relayout) proc_.setToolbarSetup(writeToolbarSetup(setup));
   const auto& catalog = toolbarCatalog();
   for (size_t i = toolbars_.size(); i < catalog.size(); ++i) {
     toolbars_.push_back(std::make_unique<Toolbar>(proc_, toolbarActions_));
     addChildComponent(*toolbars_.back());
+    toolbars_.back()->onGripDrag = [this](Toolbar& b, juce::Point<int> p) { toolbarGripDrag(b, p); };
+    toolbars_.back()->onGripDrop = [this](Toolbar& b, juce::Point<int> p) { toolbarGripDrop(b, p); };
   }
+  toolbarFloats_.resize(catalog.size());
+  std::vector<juce::Rectangle<int>> screens;
+  for (const auto& d : juce::Desktop::getInstance().getDisplays().displays) screens.push_back(d.userArea);
   for (size_t i = 0; i < catalog.size(); ++i) {
     const auto* config = setup.find(catalog[i].key);
-    const auto c = config != nullptr ? *config : defaultToolbar(catalog[i].key);
-    toolbars_[i]->configure(c);
-    toolbars_[i]->setVisible(c.shown);
+    auto c = config != nullptr ? *config : defaultToolbar(catalog[i].key);
+    auto& bar = *toolbars_[i];
+    bar.configure(c);
+    if (c.shown && c.edge == ToolbarEdge::Floating) {
+      // Its own window, on a screen still connected, where it was last.
+      auto b = c.floatBounds.isEmpty()
+                   ? floatingToolbarSize(bar.itemWidths()).withPosition(getScreenX() + 60, getScreenY() + 120)
+                   : c.floatBounds;
+      b = keepOnScreen(b, screens);
+      if (auto* kept = toolbarSetup_.find(c.key)) kept->floatBounds = b;
+      if (toolbarFloats_[i] == nullptr) {
+        if (bar.getParentComponent() == this) removeChildComponent(&bar);
+        const auto key = c.key;
+        toolbarFloats_[i] = std::make_unique<ToolbarFloatWindow>(
+            bar, juce::translate(catalog[i].name),
+            [this, i](juce::Rectangle<int> moved) { floatingToolbarMoved(i, moved); },
+            [safe = juce::Component::SafePointer<MasterpieceEditor>(this), key] {
+              // Closed from its own button: gone once the click is over.
+              juce::MessageManager::callAsync([safe, key] {
+                if (safe == nullptr) return;
+                auto s = safe->toolbarSetup_;
+                if (auto* b = s.find(key)) b->shown = false;
+                safe->applyToolbars(s);
+              });
+            });
+      }
+      toolbarFloats_[i]->setBounds(b);
+      bar.setVisible(true);
+      toolbarFloats_[i]->setVisible(true);
+    } else {
+      if (toolbarFloats_[i] != nullptr) toolbarFloats_[i].reset();
+      if (bar.getParentComponent() != this) addChildComponent(bar);
+      bar.setVisible(c.shown);
+    }
   }
+  if (relayout) proc_.setToolbarSetup(writeToolbarSetup(toolbarSetup_));
   if (relayout) resized();
+}
+
+void MasterpieceEditor::floatingToolbarMoved(size_t index, juce::Rectangle<int> bounds) {
+  if (index >= toolbarCatalog().size()) return;
+  if (auto* b = toolbarSetup_.find(toolbarCatalog()[index].key)) {
+    if (b->floatBounds == bounds) return;
+    b->floatBounds = bounds;
+    saveToolbarsSoon();
+  }
+}
+
+// A moved window reports many times a second: the file is written once it
+// rests.
+void MasterpieceEditor::saveToolbarsSoon() {
+  if (toolbarSaveDue_) return;
+  toolbarSaveDue_ = true;
+  juce::Timer::callAfterDelay(800, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+    if (safe == nullptr) return;
+    safe->toolbarSaveDue_ = false;
+    safe->proc_.setToolbarSetup(writeToolbarSetup(safe->toolbarSetup_));
+  });
+}
+
+void MasterpieceEditor::toolbarGripDrag(Toolbar& bar, juce::Point<int> pointer) {
+  // A floating one moves with the pointer.
+  if (bar.floating()) {
+    if (auto* w = bar.findParentComponentOfClass<ToolbarFloatWindow>()) {
+      if (!gripOffset_) gripOffset_ = pointer - w->getScreenPosition();
+      w->setTopLeftPosition(pointer - *gripOffset_);
+    }
+  }
+  // The edge it would dock on lights up.
+  const auto edge = snapToolbar(pointer, getScreenBounds());
+  if (edge == ToolbarEdge::Floating) {
+    dockHint_.setVisible(false);
+    return;
+  }
+  auto area = toolbarArea_;
+  const auto place = edge == ToolbarEdge::Top      ? area.removeFromTop(kToolbarRowHeight)
+                     : edge == ToolbarEdge::Bottom ? area.removeFromBottom(kToolbarRowHeight)
+                     : edge == ToolbarEdge::Left   ? area.removeFromLeft(kToolbarColumnWidth)
+                                                   : area.removeFromRight(kToolbarColumnWidth);
+  if (dockHint_.getParentComponent() != this) addChildComponent(dockHint_);
+  dockHint_.setBounds(place);
+  dockHint_.setVisible(true);
+  dockHint_.toFront(false);
+}
+
+void MasterpieceEditor::toolbarGripDrop(Toolbar& bar, juce::Point<int> pointer) {
+  dockHint_.setVisible(false);
+  gripOffset_.reset();
+  auto setup = toolbarSetup_;
+  auto* c = setup.find(bar.config().key);
+  if (c == nullptr) return;
+  const auto edge = snapToolbar(pointer, getScreenBounds());
+  if (edge == ToolbarEdge::Floating && !bar.floating()) {
+    // Out of its row into a window of its own, under the pointer.
+    c->floatBounds = floatingToolbarSize(bar.itemWidths()).withPosition(pointer - juce::Point<int>(20, 10));
+  } else if (edge == ToolbarEdge::Floating) {
+    if (auto* w = bar.findParentComponentOfClass<ToolbarFloatWindow>()) c->floatBounds = w->getBounds();
+  }
+  c->edge = edge;
+  // After the mouse is done with it: the toolbar may change windows.
+  juce::MessageManager::callAsync([safe = juce::Component::SafePointer<MasterpieceEditor>(this), setup] {
+    if (safe != nullptr) safe->applyToolbars(setup);
+  });
 }
 
 void MasterpieceEditor::showToolbarSetup() {
   // A new window each time, so it opens on what is in force.
   toolbarWindow_ = std::make_unique<ToolbarSetupWindow>(
       toolbarSetup_, [safe = juce::Component::SafePointer<MasterpieceEditor>(this)](const ToolbarSetup& s) {
-        if (safe != nullptr) safe->applyToolbars(s);
+        if (safe == nullptr) return;
+        // The windows' places as they are now: the setup window's copy is
+        // older.
+        auto setup = s;
+        for (auto& b : setup.bars)
+          if (const auto* now = safe->toolbarSetup_.find(b.key)) b.floatBounds = now->floatBounds;
+        safe->applyToolbars(setup);
       });
   const auto b = getScreenBounds();
   if (!kMobile) toolbarWindow_->setTopLeftPosition(b.getX() + 80, b.getY() + 80);
@@ -3062,7 +3169,9 @@ void MasterpieceEditor::resized() {
   {
     std::vector<ToolbarEdge> edges;
     std::vector<Toolbar*> shown;
+    toolbarArea_ = r;
     for (auto& bar : toolbars_) {
+      if (bar->config().edge == ToolbarEdge::Floating) continue;  // in its own window
       if (bar->config().shown && !fullScreen_) {
         edges.push_back(bar->config().edge);
         shown.push_back(bar.get());

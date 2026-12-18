@@ -34,6 +34,8 @@
 #endif
 #include "Icons.h"
 #include "Toolbars.h"
+
+#include <optional>
 #include "Mobile.h"
 #include "UpdateCheck.h"
 
@@ -623,6 +625,17 @@ private:
   ToolbarSetup toolbarSetup_;
   std::vector<std::unique_ptr<Toolbar>> toolbars_;
   std::unique_ptr<juce::DocumentWindow> toolbarWindow_;
+  // The floating ones' windows, one slot per toolbar; after toolbars_, so
+  // they close first.
+  std::vector<std::unique_ptr<ToolbarFloatWindow>> toolbarFloats_;
+  ToolbarDockHint dockHint_;
+  juce::Rectangle<int> toolbarArea_;  // where docked toolbars go, last layout
+  std::optional<juce::Point<int>> gripOffset_;  // pointer to window, while a floating one is dragged
+  bool toolbarSaveDue_ = false;
+  void toolbarGripDrag(Toolbar& bar, juce::Point<int> pointer);
+  void toolbarGripDrop(Toolbar& bar, juce::Point<int> pointer);
+  void floatingToolbarMoved(size_t index, juce::Rectangle<int> bounds);
+  void saveToolbarsSoon();
   // Shows the toolbars as `setup` says and keeps it; `relayout` false while
   // the window is still being built.
   void applyToolbars(const ToolbarSetup& setup, bool relayout = true);
