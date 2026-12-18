@@ -117,7 +117,7 @@ jobs:
           # tell themselves apart (#1728); the site finds the current names.
           for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-$short-${b#masterpiece-}"; done
           ls -lh dist
-          notes="The newest build of dev, the work toward 0.12.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
+          notes="Build $short of dev, the work toward 0.12.0. The build ran profile-guided in $RUN. Each series of merges into dev replaces it. It is a test build, ahead of the latest release."
           # The changes since the latest release, newest first: the title of each
           # pull request merged into dev, so the list grows with every build.
           # One heading per day of merging, Buenos Aires time, so each day's
