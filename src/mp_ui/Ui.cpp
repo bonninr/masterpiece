@@ -2923,7 +2923,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
 }
 
 void MasterpieceEditor::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
 }
 
 void MasterpieceEditor::showUpdateNotice(const juce::String& latest) { updateNotice_.show(latest); }

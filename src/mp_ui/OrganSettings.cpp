@@ -1,4 +1,5 @@
 #include "Mobile.h"
+#include "Styles.h"
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
 #include "MixerStrip.h"
@@ -1114,7 +1115,7 @@ void VoicingEqPanel::resized() {
 }
 
 void VoicingEqPanel::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
   // 20 Hz to 20 kHz on a log scale, -96 dBFS at the bottom, 0 dBFS at the top.
   // In blue the organ's spectrum before the EQ, each column the loudest bin
   // under it; the light line the same spectrum after the EQ, the band's lift
@@ -1265,7 +1266,7 @@ void OrganSettingsWindow::reloadOnClose() {
   if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>()) dialog->closeButtonPressed();
 }
 
-void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
+void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(windowBackground()); }
 void OrganSettingsWindow::resized() {
   tabs_.setBounds(getLocalBounds());
   if (help_ != nullptr) help_->place();

@@ -87,8 +87,13 @@ bool WizardPanel::needsKeyboardStep(const MasterpieceProcessor& proc) {
 WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                          juce::AudioDeviceManager& devices, bool keyboardsOnly)
     : keyboardsOnly_(keyboardsOnly), proc_(proc), devices_(devices) {
-  auto style = [](juce::Label& l, float size, juce::Colour colour) {
-    l.setColour(juce::Label::textColourId, colour);
+  // Each label's shade, coloured again when the style changes.
+  auto style = [this](juce::Label& l, float size, juce::Colour colour) {
+    const TextShade shade = colour == juce::Colours::white       ? kBright
+                            : colour == juce::Colours::lightgrey ? kSoft
+                                                                 : kDim;
+    shaded_.push_back({&l, shade});
+    l.setColour(juce::Label::textColourId, windowText(shade));
     l.setFont(juce::Font(juce::FontOptions(size)));
     l.setJustificationType(juce::Justification::topLeft);
   };
@@ -240,6 +245,8 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       auto b = std::make_unique<juce::TextButton>(n.name);
       b->setRadioGroupId(group);
       b->setClickingTogglesState(true);
+      // The chosen one clear in every style.
+      b->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6f8f));
       b->setToggleState(chosen == n.key || (chosen.isEmpty() && juce::String(n.key) == "standard"),
                         juce::dontSendNotification);
       b->onClick = [this] { chooseStyle(); };
@@ -433,7 +440,12 @@ void WizardPanel::finish(bool testSound) {
 }
 
 void WizardPanel::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
+}
+
+void WizardPanel::lookAndFeelChanged() {
+  for (const auto& [label, shade] : shaded_) label->setColour(juce::Label::textColourId, windowText(shade));
+  repaint();
 }
 
 void WizardPanel::resized() {

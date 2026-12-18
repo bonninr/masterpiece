@@ -93,6 +93,29 @@ public:
             juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
         MP_CHECK(now == juce::Colours::black, "and shows it at once");
       }
+      // Pictures of the step in a few styles, for the pull request, when
+      // MP_SHOTS names a folder.
+      if (const char* dir = std::getenv("MP_SHOTS")) {
+        const std::pair<const char*, const char*> looks[] = {
+            {"standard", "standard"}, {"contrast", "contrast"}, {"light", "brass"}, {"midnight", "ivory"}};
+        for (const auto& [w, k] : looks) {
+          for (auto* b : [&] { std::vector<juce::TextButton*> all; collect(panel, all); return all; }()) {
+            const auto t = b->getButtonText();
+            const bool inWindows = b->getRadioGroupId() == 7101;
+            for (const auto& n : inWindows ? windows : buttons)
+              if (b->getRadioGroupId() != 0 && t == n.name)
+                b->setToggleState(juce::String(n.key) == (inWindows ? w : k), juce::dontSendNotification);
+          }
+          mp::ui::applyStyle(w, k, {});
+          proc.setStyleSettings(w, k);
+          panel.sendLookAndFeelChange();
+          const auto img = panel.createComponentSnapshot(panel.getLocalBounds(), true, 1.0f);
+          juce::File out(juce::String::fromUTF8(dir) + "/style-step-" + w + "-" + k + ".png");
+          out.deleteFile();
+          juce::FileOutputStream os(out);
+          juce::PNGImageFormat().writeImageToStream(img, os);
+        }
+      }
     }
     mp::ui::applyStyle({}, {}, {});
 

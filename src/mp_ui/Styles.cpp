@@ -105,6 +105,7 @@ public:
 };
 
 std::unique_ptr<juce::LookAndFeel> current;
+bool standardWindow = true;
 
 std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
   using V4 = juce::LookAndFeel_V4;
@@ -158,6 +159,7 @@ std::vector<StyleName> buttonStyles() {
 
 void applyStyle(const juce::String& window, const juce::String& buttons, const juce::String& font) {
   buttonSpec = &findButtons(buttons);
+  standardWindow = window.isEmpty() || window == "standard" || window == "v3" || window == "v2" || window == "v1";
   auto look = makeLook(window);
   if (font.isNotEmpty()) look->setDefaultSansSerifTypefaceName(font);
   juce::LookAndFeel::setDefaultLookAndFeel(look.get());
@@ -169,6 +171,18 @@ void applyStyle(const juce::String& window, const juce::String& buttons, const j
       c->sendLookAndFeelChange();
       c->repaint();
     }
+}
+
+juce::Colour windowBackground() {
+  if (standardWindow) return juce::Colour(0xff15171c);
+  return juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
+}
+
+juce::Colour windowText(TextShade shade) {
+  if (standardWindow)
+    return shade == kBright ? juce::Colours::white : shade == kSoft ? juce::Colours::lightgrey : juce::Colours::grey;
+  const auto text = juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::Label::textColourId);
+  return shade == kBright ? text : text.withAlpha(shade == kSoft ? 0.85f : 0.65f);
 }
 
 void releaseStyle() {
@@ -303,7 +317,11 @@ bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool) {
   const int own = b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
   if (b.isColourSpecified(own) && spec.fill != Fill::Contrast) text = b.findColour(own);
   if (spec.fill == Fill::Contrast && (b.getToggleState() || b.isDown())) text = juce::Colours::black;
-  else if (b.getToggleState() && (spec.fill == Fill::Ivory)) text = juce::Colour(0xff7a1010);
+  else if (b.getToggleState() && b.isColourSpecified(juce::TextButton::buttonOnColourId) &&
+           spec.fill != Fill::Contrast)
+    text = juce::Colours::white;  // on the button's own colour
+  else if (b.getToggleState() && spec.fill == Fill::Ivory)
+    text = juce::Colour(0xff7a1010);
   g.setColour(b.isEnabled() ? text : text.withMultipliedAlpha(0.5f));
   g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3, 1), juce::Justification::centred, 2);
   return true;

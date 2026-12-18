@@ -1,4 +1,5 @@
 #include "SplitKeyboardWindow.h"
+#include "Styles.h"
 
 #include <array>
 #include <functional>
@@ -626,7 +627,7 @@ public:
     r.removeFromTop(6);
   }
 
-  void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+  void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
 
 private:
   void timerCallback() override {

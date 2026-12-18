@@ -3604,7 +3604,7 @@ public:
 
   // The curve on +-24 dB, 20 Hz to 20 kHz on a log scale; grey while off.
   void paint(juce::Graphics& g) override {
-    g.fillAll(juce::Colour(0xff15171c));
+    g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
     g.setColour(juce::Colour(0xff1f232b));
     g.fillRoundedRectangle(a, 4.0f);
@@ -4933,7 +4933,7 @@ public:
   // output's crossover filters; grey while the EQ is off, the filters still
   // drawn.
   void paint(juce::Graphics& g) override {
-    g.fillAll(juce::Colour(0xff15171c));
+    g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
     g.setColour(juce::Colour(0xff1f232b));
     g.fillRoundedRectangle(a, 4.0f);
@@ -8224,7 +8224,7 @@ void SettingsWindow::showTab(const juce::String& name) {
   if (const int i = names.indexOf(name); i >= 0) tabs_.setCurrentTabIndex(i);
 }
 
-void SettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
+void SettingsWindow::paint(juce::Graphics& g) { g.fillAll(windowBackground()); }
 void SettingsWindow::resized() {
   tabs_.setBounds(getLocalBounds());
   if (help_ != nullptr) help_->place();

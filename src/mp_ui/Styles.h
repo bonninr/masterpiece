@@ -25,6 +25,13 @@ std::vector<StyleName> buttonStyles();
 // (empty for the default), and redraws every open window. Unknown keys mean
 // the standard style.
 void applyStyle(const juce::String& window, const juce::String& buttons, const juce::String& font);
+// The background of the program's own panels: the dark one under the
+// standard style, the style's window colour under the others.
+juce::Colour windowBackground();
+// Text on that background: kBright for titles, kSoft for text, kDim for
+// notes. White, light grey and grey under the standard style.
+enum TextShade { kBright, kSoft, kDim };
+juce::Colour windowText(TextShade shade);
 // Gives JUCE its own look back; before shutdown.
 void releaseStyle();
 
