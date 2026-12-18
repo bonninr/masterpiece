@@ -117,7 +117,7 @@ private:
 
 // The MIDI lights: one blinks on each message in, the other on each message
 // out. Shared by the top bar and the MIDI toolbar.
-class MidiLights final : public juce::Component, private juce::Timer {
+class MidiLights final : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
   explicit MidiLights(MasterpieceProcessor& p);
   ~MidiLights() override;
