@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstdint>
 #include <cstdlib>
 
 namespace mastersynth::organ {
@@ -62,15 +61,6 @@ bool writeSilentWav(const juce::File& file) {
   return file.replaceWithData(c.data(), c.size());
 }
 
-static long long idOf(const std::string& stem) {
-  uint64_t h = 1469598103934665603ull;
-  for (unsigned char c : "mastersynth/" + stem) {
-    h ^= c;
-    h *= 1099511628211ull;
-  }
-  return 1000000000ll + static_cast<long long>(h % 1000000000ull);
-}
-
 Expanded expand(const juce::String& source, const StopTypes& types, const std::string& stem) {
   Expanded out;
   juce::StringArray lines;
@@ -81,19 +71,14 @@ Expanded expand(const juce::String& source, const StopTypes& types, const std::s
     if (section.empty()) return;
     const std::string head = section.front();
     if (head == "[Organ]") {
-      bool ownId = false;
       for (const auto& l : section) {
         if (l.rfind("SynthStyle=", 0) == 0) {
           style = l.substr(11);
           if (!types.knownStyle(style)) out.unknownTypes.push_back("style " + style);
           continue;
         }
-        if (l.rfind("UniqueOrganID=", 0) == 0) ownId = true;
         out.odf += l + "\n";
       }
-      // An ID from the file's name: the organ's saved settings are keyed by
-      // it, and they must survive every edit of the source.
-      if (!ownId) out.odf += "UniqueOrganID=" + std::to_string(idOf(stem)) + "\n";
       section.clear();
       return;
     }

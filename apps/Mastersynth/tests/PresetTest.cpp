@@ -70,26 +70,6 @@ int main(int argc, char** argv) {
       failures += c.ok ? 0 : 1;
     }
   }
-  // The organ's ID comes from its file name, so its saved settings survive
-  // an edit; another file gets another ID, and a written ID wins.
-  {
-    const auto idIn = [&](const std::string& src, const std::string& stem) {
-      const auto odf = organ::expand(juce::String(src), types, stem).odf;
-      const auto at = odf.find("UniqueOrganID=");
-      return at == std::string::npos ? std::string() : odf.substr(at + 14, odf.find('\n', at) - at - 14);
-    };
-    const std::string a = "[Organ]\nName=t\nSynthStyle=german-romantic\n";
-    const std::string b = "[Organ]\nName=t2\nSynthStyle=french-symphonic\n";
-    const struct { const char* name; bool ok; } checks[] = {
-        {"stable ID", !idIn(a, "x").empty() && idIn(a, "x") == idIn(b, "x")},
-        {"own ID per file", idIn(a, "x") != idIn(a, "y")},
-        {"written ID", idIn(a + "UniqueOrganID=42\n", "x") == "42"},
-    };
-    for (const auto& c : checks) {
-      std::printf("%s %s\n", c.ok ? "ok  " : "FAIL", c.name);
-      failures += c.ok ? 0 : 1;
-    }
-  }
   std::printf(failures ? "%d failed\n" : "all passed\n", failures);
   return failures ? 1 : 0;
 }

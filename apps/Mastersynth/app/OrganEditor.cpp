@@ -9,6 +9,7 @@
 
 #include "MastersynthHooks.h"
 #include "StopTypes.h"
+#include "mp_audio/DataFolder.h"
 #include "mp_audio/MasterpieceProcessor.h"
 #include "mp_ui/Ui.h"
 
@@ -681,11 +682,23 @@ private:
       status_.setText(TRANS("Saved, loading the organ again"), juce::dontSendNotification);
       // The playable copy written again from the source, then loaded.
       const auto organ = gateOrgan(source_);
+      keepSettings(organ);
       if (auto* ed = dynamic_cast<mp::ui::MasterpieceEditor*>(&main_); ed != nullptr && organ != juce::File()) ed->loadOrgan(organ);
     } else {
       detail::revoice(proc_);
       status_.setText(TRANS("Saved"), juce::dontSendNotification);
     }
+  }
+
+  // An organ's settings are filed under an ID drawn from its definition, so
+  // an edited or copied organ gets a new one. The settings in use go with it:
+  // with none on file, the organ would open silent in Organ settings.
+  void keepSettings(const juce::File& organ) {
+    if (organ == juce::File()) return;
+    const auto from = proc_.settingsFileFor(proc_.loadedOrganFile());
+    const auto to = mp::dataFolder().getChildFile("organs").getChildFile(
+        juce::String(mp::MasterpieceProcessor::organKeyFor(organ)) + ".mporgan");
+    if (from.existsAsFile() && !to.existsAsFile()) from.copyFileTo(to);
   }
 
   void askNewName() {
@@ -728,13 +741,7 @@ private:
       return;
     }
     const auto organ = gateOrgan(file);
-    // The copy plays with its source's settings: a new organ would otherwise
-    // open silent, waiting in Organ settings.
-    if (organ != juce::File()) {
-      const auto from = proc_.settingsFileFor(proc_.loadedOrganFile());
-      const auto to = proc_.settingsFileFor(organ);
-      if (from.existsAsFile() && to != juce::File() && !to.existsAsFile()) from.copyFileTo(to);
-    }
+    keepSettings(organ);
     if (auto* ed = dynamic_cast<mp::ui::MasterpieceEditor*>(&main_); ed != nullptr && organ != juce::File()) {
       status_.setText(TRANS("Saved as %1").replace("%1", file.getFileName()), juce::dontSendNotification);
       ed->loadOrgan(organ);
