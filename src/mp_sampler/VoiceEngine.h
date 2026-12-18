@@ -149,10 +149,6 @@ struct SampleTail {
                         int channels)>
       read;
   int64_t totalFrames = 0; // the whole file, not just what is resident
-  // The pipe's shelves the resident head was filtered with (#1749), as
-  // layerShelfFigures gives them: the streamer filters what it reads the same
-  // way, so head and tail sound as one. Empty: the tail plays as recorded.
-  std::vector<std::array<float, 5>> shelves;
 };
 
 // Resident audio for one attack or release sample. Interleaved, frame-major,
@@ -1651,11 +1647,6 @@ private:
     // once however many frames and taps it lasts. Set from the const read
     // path, hence mutable.
     mutable std::atomic<bool> starved{false};
-    // The streamer's own: the shelves' state after the last frames it
-    // filtered into this slot, and the fill word it reached then. A fill
-    // that does not go on from there warms the state up again (#1749).
-    std::vector<float> shelfZ;
-    uint64_t shelfWord = ~uint64_t{0};
   };
   std::vector<std::unique_ptr<VoiceStream>> streams_;
   std::thread streamer_;
@@ -1668,8 +1659,6 @@ private:
   std::atomic<bool> waitForStreams_{false};
   // The streamer's own scratch for decoding ahead (DecodedBlockCache::want).
   DecodeScratch aheadScratch_;
-  // The frames read before a streamed tail's start to warm its shelves up.
-  std::vector<float> shelfWarm_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
   bool ringRunReads_ = true;

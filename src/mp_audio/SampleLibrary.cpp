@@ -589,9 +589,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                            ? bake->ratio(noted.fileMidiNote)
                            : -1.0;
   // The pipe's shelves go into a sample held whole (#1749).
-  // A head read short of the file is filtered too: the streamer filters its
-  // tail the same way (SampleTail::shelves).
-  const bool shelving = bake != nullptr && !bake->shelves.empty();
+  const bool shelving = bake != nullptr && !bake->shelves.empty() && !(maxFrames > 0 && want < total);
 
   // A WAV or AIFF file of 24 or 16 bits holds whole counts, and the float
   // path would return each one unchanged: the reader's count times 2^-31
@@ -1933,10 +1931,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
         const double toResident = (srcRate > 0.0) ? dstRate / srcRate : 1.0;
         const auto totalResident = static_cast<int64_t>(
             std::llround(static_cast<double>(reader->lengthInSamples) * toResident));
-        if (totalResident > buffer->numFrames) {
+        if (totalResident > buffer->numFrames)
           attachTail(*buffer, mp::utf8Of(path), totalResident, srcRate, dstRate);
-          if (buffer->shelfBaked) tailShelves(*buffer, bakeOne.shelves);
-        }
       }
 
       // Read whole: its file's cached pages go (see dropFromFileCache). A
@@ -2355,17 +2351,6 @@ bool readWavLayout(juce::InputStream& in, WavLayout& out) {
   return false;
 }
 }  // namespace
-
-void SampleLibrary::tailShelves(SampleBuffer& out, const std::vector<std::array<double, 3>>& shelves) const {
-  if (!out.tail) return;
-  auto tail = std::const_pointer_cast<SampleTail>(out.tail);
-  tail->shelves.clear();
-  for (const auto& sh : shelves) {
-    std::array<float, 5> q{};
-    layerShelfFigures(out.sampleRate, sh[0], sh[1], sh[2], q.data());
-    tail->shelves.push_back(q);
-  }
-}
 
 void SampleLibrary::attachTail(SampleBuffer& out, const std::string& path,
                                int64_t totalFrames, double srcRate,
@@ -3366,8 +3351,6 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       // Rebuilt rather than stored: the tail is a reader and a lambda, and
       // the only durable parts of it are the path and the two rates.
       attachTail(*buf, tp, total, sr, dr);
-      Bake one;
-      if (buf->shelfBaked && bakeFor(static_cast<Id>(id), one) != nullptr) tailShelves(*buf, one.shelves);
     }
     loaded.emplace(static_cast<Id>(id), std::move(buf));
   }

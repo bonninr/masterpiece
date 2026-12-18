@@ -561,32 +561,6 @@ void playerShelfFigures(double sampleRate, bool high, double hz, double db, floa
 }
 } // namespace
 
-namespace {
-// A run of interleaved frames through every shelf of a streamed tail, one
-// shelf after another as the head was filtered at load. `z` holds two values
-// per shelf and channel.
-void filterTail(const std::vector<std::array<float, 5>>& shelves, float* z, float* d, int64_t frames,
-                int channels) {
-  for (size_t s = 0; s < shelves.size(); ++s) {
-    const auto& q = shelves[s];
-    for (int c = 0; c < channels; ++c) {
-      float* zz = z + (s * static_cast<size_t>(channels) + static_cast<size_t>(c)) * 2;
-      float z1 = zz[0], z2 = zz[1];
-      float* x = d + c;
-      for (int64_t i = 0; i < frames; ++i) {
-        const float in = x[static_cast<size_t>(i) * static_cast<size_t>(channels)];
-        const float o = q[0] * in + z1;
-        z1 = q[1] * in - q[3] * o + z2;
-        z2 = q[2] * in - q[4] * o;
-        x[static_cast<size_t>(i) * static_cast<size_t>(channels)] = o;
-      }
-      zz[0] = std::fabs(z1) < 1.0e-20f ? 0.0f : z1;
-      zz[1] = std::fabs(z2) < 1.0e-20f ? 0.0f : z2;
-    }
-  }
-}
-}  // namespace
-
 void layerShelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]) {
   shelfFigures(sampleRate, kHz, widthPct, db, out);
 }
@@ -920,26 +894,6 @@ void VoiceEngine::streamerLoop() {
         const int64_t got = tail->read(base + filled, static_cast<int>(want), dest, channels);
         readMicros_.record(static_cast<int>((steadyMs() - readStart) * 1000.0));
         if (got <= 0) break;
-        // The pipe's shelves, on from where the last fill left them. A fill
-        // that does not follow on, the slot's first among them, starts the
-        // filters a few thousand frames earlier: the shelves forget their
-        // start within a few hundred, so the frames go on from the head as
-        // the whole file filtered at once would.
-        if (!tail->shelves.empty()) {
-          const size_t states = tail->shelves.size() * static_cast<size_t>(channels) * 2;
-          if (st.shelfWord != word || st.shelfZ.size() != states) {
-            st.shelfZ.assign(states, 0.0f);
-            const int64_t from = base + filled;
-            const int64_t warm = std::min<int64_t>(from, 8192);
-            if (warm > 0) {
-              shelfWarm_.resize(static_cast<size_t>(warm) * static_cast<size_t>(channels));
-              const int64_t had = tail->read(from - warm, static_cast<int>(warm), shelfWarm_.data(), channels);
-              if (had == warm) filterTail(tail->shelves, st.shelfZ.data(), shelfWarm_.data(), warm, channels);
-            }
-          }
-          filterTail(tail->shelves, st.shelfZ.data(), dest, got, channels);
-          st.shelfWord = word + static_cast<uint64_t>(got);
-        }
         streamReads_.fetch_add(1, std::memory_order_relaxed);
         streamSamples_.fetch_add(got * channels, std::memory_order_relaxed);
         worked = true;

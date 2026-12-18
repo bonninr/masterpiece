@@ -7,7 +7,6 @@
 #include "../src/mp_sampler/VoiceEngine.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -334,60 +333,3 @@ public:
   }
 };
 static RingRunReadsPerfTest g_ringRunReadsPerf;
-
-// A streamed release whose pipe has shelves (#1749): the head filtered at
-// load, the tail filtered by the streamer as it reads, against the whole
-// release filtered at once and held. One sound, within rounding.
-class StreamedShelvesTest final : public mp::test::Test {
-public:
-  StreamedShelvesTest() : Test("functional.voice.streamed-shelves", Category::Functional) {}
-  void run() override {
-    for (const int channels : {1, 2}) {
-      const std::string w = channels == 1 ? "mono" : "stereo";
-      const auto all = releaseFrames(14000, channels);
-      std::vector<std::array<float, 5>> shelves(2);
-      mp::layerShelfFigures(kRate, 2.0, 100.0, -6.0, shelves[0].data());
-      mp::layerShelfFigures(kRate, 0.539, 100.0, 4.0, shelves[1].data());
-      // The whole release filtered at once, as the load filters a held one.
-      auto filtered = all;
-      for (const auto& q : shelves)
-        for (int c = 0; c < channels; ++c) {
-          float z1 = 0.0f, z2 = 0.0f;
-          for (size_t i = static_cast<size_t>(c); i < filtered.size(); i += static_cast<size_t>(channels)) {
-            const float in = filtered[i];
-            const float o = q[0] * in + z1;
-            z1 = q[1] * in - q[3] * o + z2;
-            z2 = q[2] * in - q[4] * o;
-            filtered[i] = o;
-          }
-        }
-      // Its head from the filtered release, its tail read raw and filtered
-      // by the streamer.
-      auto head = streamed(all, channels, 1000);
-      head.frames.assign(filtered.begin(), filtered.begin() + 1000 * channels);
-      auto tail = std::const_pointer_cast<mp::SampleTail>(head.tail);
-      tail->shelves = shelves;
-      head.shelfBaked = true;
-      auto held = whole(filtered, channels);
-      held.shelfBaked = true;
-      Organ organ(attackTone(channels), std::move(head), 10.0);
-      Organ memory(attackTone(channels), std::move(held), 10.0);
-      Setup s;
-      s.block = 1024;
-      s.releaseBlocks = 15;
-      s.streamSeconds = 0.1;
-      s.settleEachBlock = true;
-      const auto a = play(organ, s);
-      const auto b = play(memory, s);
-      float worst = 0.0f;
-      for (size_t i = 0; i < a.out.size() && i < b.out.size(); ++i)
-        worst = std::max(worst, std::fabs(a.out[i] - b.out[i]));
-      MP_CHECK(energy(a.out, a.out.size() / 2) > 1e-4, w + ": the streamed tail sounds");
-      MP_CHECK(a.underruns == 0, w + ": the streamer kept ahead");
-      MP_CHECK(a.out.size() == b.out.size() && worst < 1e-6f,
-               w + ": the streamed release filtered in its head and tail renders what the whole one filtered does; at most " +
-                   std::to_string(worst));
-    }
-  }
-};
-static StreamedShelvesTest g_streamedShelves;
