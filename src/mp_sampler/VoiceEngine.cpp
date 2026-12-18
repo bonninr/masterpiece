@@ -1837,6 +1837,12 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
         }
       }
     }
+    // The live release tail (#1747): the release falls to silence over the
+    // set length, the steeper of this and a staccato fade winning.
+    if (const int tailMs = releaseTailMs_.load(std::memory_order_relaxed); tailMs > 0) {
+      const auto step = static_cast<float>(v.releaseLevel / (tailMs * sampleRate_ / 1000.0));
+      if (step > v.releaseLevelStep) v.releaseLevelStep = step;
+    }
     // A release is a one-shot: it must not inherit the attack's loop.
     v.loopStart = -1;
     v.loopEnd = -1;
