@@ -4,9 +4,6 @@
 #include "Mobile.h"
 
 #include <algorithm>
-#if JUCE_LINUX
-#include <dlfcn.h>
-#endif
 
 namespace mp::ui {
 
@@ -1551,37 +1548,6 @@ void CombinationsWindow::closeButtonPressed() { showOrHide(false); }
 
 #if JUCE_LINUX
 namespace {
-// Whether a window takes input on the X server (#1639). labwc keeps a
-// minimised X11 window mapped where it was, and that window went on taking
-// the touches and clicks meant for the console beneath it. An empty input
-// shape gives them up while the window stays open and can be restored; the
-// default shape takes them back. libX11 and libXext are loaded on first use:
-// without them nothing changes.
-void setTakesInput(juce::Component& c, bool takes) {
-  using OpenDisplay = void* (*)(const char*);
-  using Flush = int (*)(void*);
-  using CombineRects = void (*)(void*, unsigned long, int, int, int, void*, int, int, int);
-  using CombineMask = void (*)(void*, unsigned long, int, int, int, unsigned long, int);
-  static void* const x11 = dlopen("libX11.so.6", RTLD_NOW | RTLD_LOCAL);
-  static void* const xext = dlopen("libXext.so.6", RTLD_NOW | RTLD_LOCAL);
-  if (x11 == nullptr || xext == nullptr) return;
-  static const auto open = reinterpret_cast<OpenDisplay>(dlsym(x11, "XOpenDisplay"));
-  static const auto flush = reinterpret_cast<Flush>(dlsym(x11, "XFlush"));
-  static const auto rects = reinterpret_cast<CombineRects>(dlsym(xext, "XShapeCombineRectangles"));
-  static const auto mask = reinterpret_cast<CombineMask>(dlsym(xext, "XShapeCombineMask"));
-  if (open == nullptr || flush == nullptr || rects == nullptr || mask == nullptr) return;
-  static void* const display = open(nullptr);
-  auto* peer = c.getPeer();
-  if (display == nullptr || peer == nullptr) return;
-  const auto window = static_cast<unsigned long>(reinterpret_cast<juce::pointer_sized_uint>(peer->getNativeHandle()));
-  constexpr int kShapeInput = 2, kShapeSet = 0, kUnsorted = 0;
-  if (takes)
-    mask(display, window, kShapeInput, 0, 0, 0, kShapeSet);
-  else
-    rects(display, window, kShapeInput, 0, 0, nullptr, 0, kShapeSet, kUnsorted);
-  flush(display);
-}
-
 // MP_PLAIN_MINIMISE=1 leaves a minimised window as the compositor left it,
 // to show the fault on a test machine.
 bool plainMinimise() {
@@ -1598,23 +1564,34 @@ void CombinationsWindow::MinimiseWatch::timerCallback() {
     return;
   }
   const bool nowAway = window->isOnDesktop() && window->isMinimised();
-  if (nowAway == away) return;
+  if (nowAway == away || plainMinimise()) return;
   away = nowAway;
-  if (!plainMinimise()) setTakesInput(*window, !away);
+  if (away) {
+    home = window->getPosition();
+    window->placing_ = true;
+    window->setTopLeftPosition(kParked, kParked);
+  } else {
+    comeBack();
+  }
+}
+
+void CombinationsWindow::MinimiseWatch::comeBack() {
+  window->setTopLeftPosition(home);
+  window->placing_ = false;
+  away = false;
 }
 #endif
 
 void CombinationsWindow::showOrHide(bool show) {
+ #if JUCE_LINUX
+  minimiseWatch_.window = this;
+  if (minimiseWatch_.away) minimiseWatch_.comeBack();
+ #endif
   open_ = show;
   if (show) refreshToggles();
   showFloating(*this, show, onTopNow());
   remember();
  #if JUCE_LINUX
-  minimiseWatch_.window = this;
-  if (minimiseWatch_.away) {
-    minimiseWatch_.away = false;
-    setTakesInput(*this, true);
-  }
   if (show)
     minimiseWatch_.startTimer(250);
   else
