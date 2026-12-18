@@ -1,3 +1,4 @@
 "Release tail" = "Cola de liberación"
 "Max" = "Máx."
 "Max: every release plays to its end." = "Máx.: cada liberación suena hasta el final."
+"Each release fades to silence over this length while the organ plays. A change sounds on the next note, with no reload." = "Cada liberación se apaga en este tiempo mientras suena el órgano. Un cambio suena en la nota siguiente, sin recargar."

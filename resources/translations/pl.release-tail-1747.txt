@@ -1,3 +1,4 @@
 "Release tail" = "Wybrzmiewanie"
 "Max" = "Maks."
 "Max: every release plays to its end." = "Maks.: każde wybrzmienie gra do końca."
+"Each release fades to silence over this length while the organ plays. A change sounds on the next note, with no reload." = "Każde wybrzmienie cichnie w tym czasie podczas gry. Zmiana brzmi od następnej nuty, bez ponownego wczytania."
