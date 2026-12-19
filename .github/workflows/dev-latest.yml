@@ -1,9 +1,9 @@
 name: dev-latest
 
 # The newest build of dev, at addresses that never change: each successful
-# build of dev replaces the files of the prerelease "0.12.0-dev", under the
-# same names every time, e.g.
-#   https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-windows-setup.exe
+# build of dev replaces the files of the prerelease "0.12.0-dev"; each name
+# carries the build's short commit (#1728), e.g.
+#   https://github.com/bonninr/masterpiece/releases/download/0.12.0-dev/masterpiece-0.12.0-dev-1a2b3c4-windows-setup.exe
 # Testers download without signing in, and the links outlive the build's
 # three-day artifacts. A build of dev is profile-guided and waits for the
 # rest of a series of merges first (build.yml), so the release carries the
@@ -98,8 +98,6 @@ jobs:
                  tar -czf "dist/${name}.tar.gz" -C "$d" . ;;
             esac
           done
-          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-${b#masterpiece-}"; done
-          ls -lh dist
 
       - name: Publish
         if: steps.gate.outputs.ok == 'true'
@@ -115,18 +113,35 @@ jobs:
             RUN=$(gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN" --jq .html_url)
           fi
           short=${SHA:0:7}
-          notes="The newest build of dev, the work toward 0.12.0: commit $short, built profile-guided by $RUN. Replaced after each series of merges into dev. A test build, ahead of the latest release."
+          # Each build's files carry its commit, so copies kept side by side
+          # tell themselves apart (#1728); the site finds the current names.
+          for b in $(ls dist); do mv "dist/$b" "dist/masterpiece-$TAG-$short-${b#masterpiece-}"; done
+          ls -lh dist
+          notes="Build $short of dev, the work toward 0.12.0. The build ran profile-guided in $RUN. Each series of merges into dev replaces it. It is a test build, ahead of the latest release."
           # The changes since the latest release, newest first: the title of each
           # pull request merged into dev, so the list grows with every build.
-          # Housekeeping (README, manual, version, merges of main) left out.
+          # One heading per day of merging, Buenos Aires time, so each day's
+          # work reads apart. Housekeeping (README, manual, version, merges of
+          # main) left out.
           last=$(gh release view --json tagName --jq .tagName)
-          changes=$(gh api "repos/$GH_REPO/compare/$last...$SHA" --paginate --jq '.commits[].commit.message | split("\n")[0]' |
-            grep -E '\(#[0-9]+\)$' | grep -vE '^(README|Manual|Main into|Version |Release |Dev prerelease)' | tac | sed 's/^/- /') || true
+          changes=$(gh api "repos/$GH_REPO/compare/$last...$SHA" --paginate \
+              --jq '.commits[] | ((.commit.committer.date | fromdateiso8601) - 10800 | strftime("%Y-%m-%d")) + "\t" + (.commit.message | split("\n")[0])' |
+            grep -E '\(#[0-9]+\)$' | grep -vE $'\t(README|Manual|Main into|Version |Release |Dev prerelease)' | tac |
+            awk -F'\t' '$1 != day { day = $1; printf "%s### %s\n\n", (NR > 1 ? "\n" : ""), day } { print "- " $2 }') || true
           [ -n "$changes" ] && notes="$notes
 
           ## Changes since $last
 
           $changes"
+          # Notes written by hand, a dated section per dev build under "## Dev
+          # builds since", stay: only the first line, the build and its commit,
+          # follows the new build.
+          kept=$(gh release view "$TAG" --json body --jq .body 2>/dev/null || true)
+          if printf '%s\n' "$kept" | grep -q '^## Dev builds since'; then
+            notes="$(printf '%s\n' "$notes" | head -1)
+
+          $(printf '%s\n' "$kept" | sed '1,/^$/d' | grep -v '^Flatpak: ')"
+          fi
           # The tag follows dev; a tag outside v* starts no release.
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$SHA" -F force=true ||
             gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$SHA"
