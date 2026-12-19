@@ -7023,10 +7023,15 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
 
 void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
-  if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly) {
+  bakeShelves_.clear();
+  if (graph_.engineSwitch.simpleWavOnly) {
+    samples_.setBakeShelves({}, {});
     samples_.setBake(0.0, {}, {});
     return;
   }
+  // Retuning at load is the player's choice; the pipes' shelves go into the
+  // samples it retunes, the ones that play at their pipe's own pitch (#1749).
+  const bool retune = tuneAtLoad_.load();
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
   samples_.setBakeKeepsHalfRate(featureOn("native-rate", nativeRate_));
@@ -7039,6 +7044,32 @@ void MasterpieceProcessor::armBake() {
   const double base = model_.basePitchHz > 0.0 ? model_.basePitchHz : 440.0;
   uint64_t hash = 1469598103934665603ull;
   std::unordered_set<Id> asRecorded;
+  // The pipe's own shelves to filter into its samples (#1749): its voicing
+  // shelf and its harmonic level, as the voices would run them (armShelf).
+  // None for a layer whose harmonics a knob moves: the voices follow it. A
+  // sample two layers share with different shelves, or at different pitches,
+  // keeps them in the voices: a shelf in the frames moves with the pitch the
+  // frames are played at. So does a sample a pipe borrows from a neighbour.
+  std::unordered_set<Id> shelfClash;
+  const bool shelvesOn = retune && featureOn("bake-shelves", true) && sampleRate_ > 0.0;
+  for (Id rankId : rankIds)
+    for (const auto& pipe : model_.ranks.at(rankId).pipes) {
+      if (pipe.borrowedFromPipeId == 0) continue;
+      for (const auto& layer : pipe.layers) {
+        for (const auto& a : layer.attacks) shelfClash.insert(a.sample.sampleId);
+        for (const auto& rel : layer.releases) shelfClash.insert(rel.sample.sampleId);
+      }
+    }
+  const auto shelvesOf = [&](const PipeLayer& layer) {
+    std::vector<std::array<double, 3>> sh;
+    if (!shelvesOn || layer.harmonicControlId != 0) return sh;
+    if (layer.voicingShelfDb != 0.0)
+      sh.push_back({layer.voicingShelfKHz, layer.voicingShelfWidthPct, layer.voicingShelfDb});
+    // At the pitch the recording holds, as the voice places it: its
+    // frequency is found as the file loads (bakeShelvesFor).
+    if (std::fabs(layer.harmonicLevelDb) > 1.0e-3) sh.push_back({0.0, 100.0, layer.harmonicLevelDb});
+    return sh;
+  };
   const auto mix = [&hash](double v) {
     uint64_t bits = 0;
     std::memcpy(&bits, &v, sizeof(bits));
@@ -7062,10 +7093,18 @@ void MasterpieceProcessor::armBake() {
             asRecorded.insert(ref.sampleId);
             return;
           }
+          auto sh = shelvesOf(layer);
           if (bakeOwners_.emplace(ref.sampleId, BakeOwner{&pipe, &layer, &ref, pipeHz}).second) {
             mix(static_cast<double>(ref.sampleId));
             mix(target);
             mix(layer.percussive ? 0.0 : layer.loopCrossfadeMs);
+            if (!sh.empty()) bakeShelves_.emplace(ref.sampleId, std::move(sh));
+          } else {
+            const auto it = bakeShelves_.find(ref.sampleId);
+            const double ownerHz = bakeOwners_.at(ref.sampleId).pipeHz;
+            const bool same = (it == bakeShelves_.end() ? sh.empty() : it->second == sh) &&
+                              std::fabs(pipeHz - ownerHz) <= 0.01 * ownerHz;
+            if (!same) shelfClash.insert(ref.sampleId);
           }
         };
         for (const auto& a : layer.attacks) own(a.sample);
@@ -7075,6 +7114,37 @@ void MasterpieceProcessor::armBake() {
   // Whichever pipe came first: one layer counting the file's frames keeps
   // the sample as recorded for all.
   for (Id id : asRecorded) bakeOwners_.erase(id);
+  for (Id id : shelfClash) bakeShelves_.erase(id);
+  for (auto it = bakeShelves_.begin(); it != bakeShelves_.end();)
+    it = bakeOwners_.count(it->first) == 0 ? bakeShelves_.erase(it) : std::next(it);
+  // Filtered samples are filtered for their shelves and the device's rate:
+  // the stamp names them. Nothing to filter turns it off, and an organ with
+  // none keeps the cache it had.
+  if (bakeShelves_.empty()) {
+    samples_.setBakeShelves({}, {});
+  } else {
+    std::vector<Id> ids;
+    for (const auto& [id, sh] : bakeShelves_) ids.push_back(id);
+    std::sort(ids.begin(), ids.end());
+    uint64_t sh = 1469598103934665603ull;
+    const auto put = [&sh](double v) {
+      uint64_t bits = 0;
+      std::memcpy(&bits, &v, sizeof(bits));
+      sh = (sh ^ bits) * 1099511628211ull;
+    };
+    put(sampleRate_);
+    for (Id id : ids) {
+      put(static_cast<double>(id));
+      for (const auto& one : bakeShelves_.at(id))
+        for (double v : one) put(v);
+    }
+    samples_.setBakeShelves([this](Id id, double note) { return bakeShelvesFor(id, note); },
+        juce::String::toHexString(static_cast<juce::int64>(sh)).toStdString());
+  }
+  if (!retune) {
+    samples_.setBake(0.0, {}, {});
+    return;
+  }
   // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
   // struck, which plays through its file's loop.
   samples_.setBakeLoopFade([this](Id id) {
@@ -7086,12 +7156,44 @@ void MasterpieceProcessor::armBake() {
                    juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());
 }
 
+std::vector<std::array<double, 3>> MasterpieceProcessor::bakeShelvesFor(Id sampleId, double fileMidiNote) const {
+  const auto it = bakeShelves_.find(sampleId);
+  const auto owner = bakeOwners_.find(sampleId);
+  if (it == bakeShelves_.end() || owner == bakeOwners_.end()) return {};
+  std::vector<std::array<double, 3>> out;
+  for (auto sh : it->second) {
+    // The harmonic level's shelf sits where the voice puts it: between the
+    // second and third harmonic of the pitch the recording holds, else of
+    // the key at its rank's footage (VoiceEngine's harmonicHz).
+    if (sh[0] == 0.0) {
+      const Pipe& p = *owner->second.pipe;
+      double hz = bakeFileHz(owner->second, fileMidiNote);
+      if (!(hz > 0.0))
+        hz = 440.0 * std::pow(2.0, (p.midiNote - 69) / 12.0) *
+             (p.basePitch64ftHarmonicNum > 0 ? p.basePitch64ftHarmonicNum : 8) / 8.0;
+      if (!(hz > 0.0 && 3.0 * hz < 0.45 * sampleRate_)) continue;
+      sh[0] = hz * std::sqrt(6.0) / 1000.0;
+    }
+    out.push_back(sh);
+  }
+  return out;
+}
+
 double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) const {
   // No pipe to retune it for -- a noise, a sample whose layer counts the
   // file's frames: kept exactly as recorded, its rate too.
   const auto it = bakeOwners_.find(sampleId);
   if (it == bakeOwners_.end()) return -1.0;
   const BakeOwner& o = it->second;
+  const double hz = bakeFileHz(o, fileMidiNote);
+  if (!(hz > 0.0)) return 1.0;
+  const bool original =
+      graph_.engineSwitch.playAtOriginalOrganPitch && o.pipe->originalOrganPitchHz > 0.0;
+  const double target = pipeTargetHzFor(*o.pipe, *o.layer, original);
+  return target > 0.0 ? playbackRatio(target, hz) : 1.0;
+}
+
+double MasterpieceProcessor::bakeFileHz(const BakeOwner& o, double fileMidiNote) const {
   // The pitch the file holds, as resolveSamplePitches will decide it once
   // the samples are in: the shared answer first, and the pipe's own look
   // where that one took the declaration for a placeholder.
@@ -7106,13 +7208,9 @@ double MasterpieceProcessor::bakeRatioFor(Id sampleId, double fileMidiNote) cons
   if (r.route == PitchRoute::NoisePlaceholder) {
     in.pipeNominalHz = o.pipeHz;
     r = resolveSamplePitch(in, 440.0, model_.basePitchHz);
-    if (r.route == PitchRoute::NoisePlaceholder) return 1.0;
+    if (r.route == PitchRoute::NoisePlaceholder) return 0.0;
   }
-  if (!(r.hz > 0.0)) return 1.0;
-  const bool original =
-      graph_.engineSwitch.playAtOriginalOrganPitch && o.pipe->originalOrganPitchHz > 0.0;
-  const double target = pipeTargetHzFor(*o.pipe, *o.layer, original);
-  return target > 0.0 ? playbackRatio(target, r.hz) : 1.0;
+  return r.hz > 0.0 ? r.hz : 0.0;
 }
 
 const Pipe* MasterpieceProcessor::borrowedNeighbour(const Pipe& pipe) const {
@@ -13963,6 +14061,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (samples_.bakes())
       juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(samples_.bakedCount())) +
                                " samples retuned at load, played with no interpolation at their pitch");
+    if (const size_t shelved = samples_.shelvedCount(); shelved > 0)
+      juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(shelved)) +
+                               " samples hold their pipe's voicing shelf and harmonic level");
     loadTremulantShapes(opts.organRootDir);
   }
 

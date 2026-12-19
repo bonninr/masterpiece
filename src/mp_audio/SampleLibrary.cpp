@@ -588,6 +588,12 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
                            ? bake->ratio(noted.fileMidiNote)
                            : -1.0;
+  // The pipe's shelves go into a sample held whole and retuned to its pipe's
+  // pitch (#1749): a shelf in the frames moves with the pitch they play at.
+  const std::vector<std::array<double, 3>> shelves =
+      bake != nullptr && bake->shelves && asked > 0.5 && asked < 2.0 ? bake->shelves(noted.fileMidiNote)
+                                                                     : std::vector<std::array<double, 3>>{};
+  const bool shelving = !shelves.empty();
 
   // A WAV or AIFF file of 24 or 16 bits holds whole counts, and the float
   // path would return each one unchanged: the reader's count times 2^-31
@@ -656,6 +662,42 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // device's rate when no other was asked for: one resampling, with the long
   // filter, to exactly what a voice will play. Only a sample held whole: a
   // streamed tail is read from the file as it plays, at the file's pitch.
+  // The pipe's own shelves, in the frames (#1749): its voicing shelf and
+  // the level of its third and upper harmonics, the filters a voice would
+  // otherwise run on every block it sounds. Filtered at the rate the frames
+  // have when it runs. A boost that would take a frame past full scale leaves
+  // the sample to the voices.
+  const auto applyShelves = [&] {
+    if (want <= 0) return;
+    for (const auto& sh : shelves)
+      if (!(sh[0] > 0.0 && sh[0] * 1000.0 < 0.45 * out.sampleRate)) return;
+    {
+      bool boosts = false;
+      for (const auto& sh : shelves) boosts = boosts || sh[2] > 0.0;
+      juce::AudioBuffer<float> plain;
+      if (boosts) plain.makeCopyOf(scratch);
+      float peak = 0.0f;
+      for (const auto& sh : shelves) {
+        float q[5];
+        layerShelfFigures(out.sampleRate, sh[0], sh[1], sh[2], q);
+        for (int c = 0; c < channels; ++c) {
+          float* d = scratch.getWritePointer(c);
+          float z1 = 0.0f, z2 = 0.0f;
+          for (int64_t i = 0; i < want; ++i) {
+            const float in = d[i];
+            const float o = q[0] * in + z1;
+            z1 = q[1] * in - q[3] * o + z2;
+            z2 = q[2] * in - q[4] * o;
+            d[i] = o;
+          }
+        }
+      }
+      if (boosts)
+        for (int c = 0; c < channels; ++c) peak = std::max(peak, scratch.getMagnitude(c, 0, static_cast<int>(want)));
+      if (peak < 1.0f) out.shelfBaked = true;
+      else scratch = std::move(plain);
+    }
+  };
   double bakePitch = 1.0;
   double bakeTo = targetRate;
   if (asked > 0.0) {
@@ -706,6 +748,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         if (bakeRateMoves) out.sampleRate = bakeTo;
       }
     }
+    if (shelving) applyShelves();
     // The loop's fade, in the frames: each of the last frames before the
     // loop's end becomes the blend a voice makes there of itself and the
     // frame a loop earlier, on the same curve (VoiceEngine's loopFadeOwn),
@@ -733,7 +776,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     // so it is held in two bytes a sample as the file is (holdsSixteenBits);
     // between counts it took three. The rounding sits at the file's own
     // 16-bit floor.
-    if ((out.bakedRatio != 1.0 || out.loopFadeBaked > 0) && reader.bitsPerSample > 0 &&
+    if ((out.bakedRatio != 1.0 || out.loopFadeBaked > 0 || out.shelfBaked) && reader.bitsPerSample > 0 &&
         reader.bitsPerSample <= 16 && channels == static_cast<int>(reader.numChannels)) {
       for (int c = 0; c < channels; ++c) {
         float* d = scratch.getWritePointer(c);
@@ -2569,6 +2612,9 @@ constexpr char kCacheMagic[4] = {'M', 'P', 'S', 'C'};
 constexpr uint32_t kCacheVersion = 8; // 8 keeps every loop of a sample (#824); 7 writes a buffer shared by several samples once; 5 adds a checksum per sample; 4 fixes release cues; 3 added file pitch
 // 9 is 8 with the ratio each sample was retuned by at load (BakeResampler.h).
 constexpr uint32_t kCacheVersionBaked = 10;
+// 11 is 10 with whether each sample has its pipe's shelves filtered in
+// (SampleBuffer::shelfBaked), written only when some sample has.
+constexpr uint32_t kCacheVersionShelves = 11;
 
 // A checksum of one sample's audio in the cache, so audio damaged on the
 // disk is found as it is read back: a flipped bit there plays as a click or
@@ -2716,6 +2762,9 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // tuning, the pitch and the device's rate, as the stamp names them. A
   // library that retunes nothing keeps the fingerprint it had.
   if (bakes()) s += "|b" + std::to_string(static_cast<int64_t>(bakeRate_)) + (bakeHalfRate_ ? "h" : "") + ":" + bakeStamp_;
+  // Filtered samples are filtered for their pipes' shelves (#1749). A
+  // library that filters nothing keeps the fingerprint it had.
+  if (!shelfStamp_.empty()) s += "|sh" + shelfStamp_;
   s += "|h" + std::to_string(maxFramesPerSample);
   s += "|l" + std::to_string(static_cast<int>(loopSelection));
   // GrandOrgue's loop rules hold other loops (usableLoops).
@@ -2972,7 +3021,10 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     os.write(kCacheMagic, 4);
     // A library that retunes nothing writes the layout it always wrote, so
     // the caches there are stay good; one that does adds each sample's ratio.
-    putPod(os, bakes() ? kCacheVersionBaked : kCacheVersion);
+    bool shelves = false;
+    for (const auto& [id, buf] : store) shelves = shelves || (buf != nullptr && buf->shelfBaked);
+    const uint32_t version = shelves ? kCacheVersionShelves : bakes() ? kCacheVersionBaked : kCacheVersion;
+    putPod(os, version);
     putStr(os, fingerprint);
     putPod<uint64_t>(os, static_cast<uint64_t>(store.size()));
 
@@ -3006,9 +3058,10 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       }
       putPod<int64_t>(os, buf->releaseCue);
       putPod<double>(os, buf->fileMidiNote);
-      if (bakes()) {
+      if (version != kCacheVersion) {
         putPod<double>(os, buf->bakedRatio);
         putPod<int64_t>(os, buf->loopFadeBaked);
+        if (version == kCacheVersionShelves) putPod<uint8_t>(os, buf->shelfBaked ? 1 : 0);
       }
       putPod<float>(os, buf->pcmScale);
       putPod<uint8_t>(os, widthCode(*buf));
@@ -3100,7 +3153,8 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   if (!is || std::memcmp(magic, kCacheMagic, 4) != 0)
     return passedOver(path + " is not a sample cache");
   uint32_t version = 0;
-  if (!getPod(is, version) || (version != kCacheVersion && version != kCacheVersionBaked))
+  if (!getPod(is, version) || (version != kCacheVersion && version != kCacheVersionBaked &&
+                                     version != kCacheVersionShelves))
     return passedOver(path + " was written by another version of Masterpiece");
   std::string got;
   if (!getStr(is, got)) return passedOver(path + " is damaged");
@@ -3177,10 +3231,15 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
       buf->allLoops.push_back(loop);
     }
     if (!getPod(is, buf->releaseCue) || !getPod(is, buf->fileMidiNote)) return false;
-    if (version == kCacheVersionBaked &&
+    if ((version == kCacheVersionBaked || version == kCacheVersionShelves) &&
         (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0) ||
          !getPod(is, buf->loopFadeBaked) || buf->loopFadeBaked < 0 || buf->loopFadeBaked > buf->numFrames))
       return false;
+    if (version == kCacheVersionShelves) {
+      uint8_t shelf = 0;
+      if (!getPod(is, shelf) || shelf > 1) return false;
+      buf->shelfBaked = shelf != 0;
+    }
     if (!getPod(is, buf->pcmScale) || !getPod(is, width)) return false;
     buf->numChannels = channels;
     // A coded sample: its width and its block offsets come before its data.
@@ -3313,6 +3372,17 @@ size_t SampleLibrary::bakedCount() const {
   for (const auto& [id, buf] : *store) {
     (void)id;
     if (buf->bakedRatio != 1.0) ++n;
+  }
+  return n;
+}
+
+size_t SampleLibrary::shelvedCount() const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr) return 0;
+  size_t n = 0;
+  for (const auto& [id, buf] : *store) {
+    (void)id;
+    if (buf->shelfBaked) ++n;
   }
   return n;
 }

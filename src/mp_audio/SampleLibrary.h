@@ -34,6 +34,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <array>
 #include <vector>
 
 namespace mp {
@@ -230,6 +231,17 @@ public:
   // milliseconds, from its id: what its pipe's layer asks of a voice, so the
   // voice has none to render. 0 keeps the loop as recorded.
   void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  // The shelves each retuned sample's pipe layer runs, from its id and its
+  // file's note, to filter into its frames at load (SampleBuffer::shelfBaked).
+  // None keeps the frames unfiltered and leaves the shelves to the voices.
+  // Applied to a sample retuned to its pipe's pitch, at the rate the frames
+  // have.
+  // `stamp` names every sample's shelves, for the sample cache; an empty
+  // function turns it off.
+  void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id, double)> shelves, std::string stamp) {
+    bakeShelves_ = std::move(shelves);
+    shelfStamp_ = bakeShelves_ ? std::move(stamp) : std::string();
+  }
   bool bakes() const { return static_cast<bool>(bakeRatio_); }
   // A file recorded at half the device's rate keeps that rate when it is
   // retuned at load, so the voices can render at the samples' rate and the
@@ -240,12 +252,18 @@ public:
   bool uniformRate(double& hz) const;
   // How many samples the last load retuned.
   size_t bakedCount() const;
+  // How many samples hold their pipe's shelves in their frames (#1749).
+  size_t shelvedCount() const;
   // What readInto takes for one sample.
   struct Bake {
     double rate = 0.0;                     // the device's, 0 to keep the file's
     std::function<double(double)> ratio;   // from the file's note
     double loopFadeMs = 0.0;               // the loop's fade to write into the frames, 0 for none
     bool keepHalfRate = false;             // a file at half the device's rate keeps its rate
+    // The pipe's own shelves to filter into the frames, from the file's note:
+    // transition kHz, width in percent of it, and dB, each a high shelf
+    // (layerShelfFigures).
+    std::function<std::vector<std::array<double, 3>>(double)> shelves;
   };
   double loadSampleRate() const { return loadRate_; }
 
@@ -663,13 +681,18 @@ private:
   bool bakeHalfRate_ = false;
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
+  std::function<std::vector<std::array<double, 3>>(Id, double)> bakeShelves_;
+  std::string shelfStamp_;
   // One sample's request, in `one`; null while nothing is retuned.
   const Bake* bakeFor(Id id, Bake& one) const {
-    if (!bakeRatio_) return nullptr;
-    one.rate = bakeRate_;
+    if (!bakeRatio_ && !bakeShelves_) return nullptr;
+    one.rate = bakeRatio_ ? bakeRate_ : 0.0;
     one.keepHalfRate = bakeHalfRate_;
-    one.loopFadeMs = bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
-    one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
+    one.loopFadeMs = bakeRatio_ && bakeFadeMs_ ? bakeFadeMs_(id) : 0.0;
+    one.shelves = nullptr;
+    if (bakeShelves_) one.shelves = [this, id](double note) { return bakeShelves_(id, note); };
+    one.ratio = nullptr;
+    if (bakeRatio_) one.ratio = [this, id](double note) { return bakeRatio_(id, note); };
     return &one;
   }
   std::string bakeStamp_;

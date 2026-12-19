@@ -11,6 +11,7 @@
 #include "MpTest.h"
 #include "../src/mp_archive/OrganArchive.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include <juce_dsp/juce_dsp.h>
 #include "../src/mp_audio/DataFolder.h"
 
 #include <chrono>
@@ -212,6 +213,7 @@ public:
     pre.reset();
     r.proc.setExcludedRanks(excluded);
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
+    if (std::getenv("MP_POLY_STREAM") != nullptr) r.proc.setStreamReleases(true);
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
@@ -368,6 +370,175 @@ public:
   }
 };
 static RealSetPolyphonyProbe g_realSetPolyphony;
+
+// The pipes' voicing shelves and harmonic levels filtered into the samples at
+// load against run by the voices (#1749), on a real set: a few stops of each
+// division (MP_POLY_STOPS, 2 by default) and a chord on every manual, held
+// and let go, rendered twice with the filters in the voices, to show the
+// render repeats, and once with them in the samples.
+class RealSetShelvesProbe final : public mp::test::Test {
+public:
+  RealSetShelvesProbe() : Test("probe.real-set.shelves-at-load", Category::Functional) {}
+  static void setBake(const char* v) {
+#ifdef _WIN32
+    _putenv_s("MP_FEAT_BAKE_SHELVES", v);
+#else
+    setenv("MP_FEAT_BAKE_SHELVES", v, 1);
+#endif
+  }
+  void run() override {
+    const char* path = probeDefinition();
+    if (path == nullptr) return;
+    juce::MessageManager::getInstance();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-shelves-data");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    const int perDivision = mpEnvInt("MP_POLY_STOPS", 2);
+    std::set<std::string> chosenNames;
+    std::set<mp::Id> excluded;
+    {
+      auto pre = std::make_unique<mp::MasterpieceProcessor>();
+      pre->setRateAndBufferSizeDetails(mpRate(), mpBlock());
+      pre->prepareToPlay(mpRate(), mpBlock());
+      MP_CHECK(pre->loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, true).ok, "the definition reads");
+      std::set<mp::Id> keep;
+      std::map<mp::Id, int> taken;
+      for (const auto& s : pre->stopList()) {
+        if (!s.playable || s.control || taken[s.divisionId] >= perDivision) continue;
+        const auto it = pre->organModel().stops.find(s.stopId);
+        if (it == pre->organModel().stops.end()) continue;
+        std::set<mp::Id> ranks;
+        for (const auto& e : it->second.ranks) { ranks.insert(e.rankId); if (e.alternateRankId) ranks.insert(e.alternateRankId); }
+        // A tonal rank whose middle pipe's sample is on disk: a demo set
+        // defines stops it holds no samples for.
+        bool tonal = false;
+        for (mp::Id id : ranks) {
+          const auto rk = pre->organModel().ranks.find(id);
+          if (rk == pre->organModel().ranks.end() || rk->second.isNoise || rk->second.noiseEffect ||
+              rk->second.pipes.empty())
+            continue;
+          const auto& pipe = rk->second.pipes[rk->second.pipes.size() / 2];
+          if (pipe.layers.empty() || pipe.layers.front().attacks.empty()) continue;
+          const auto& ref = pipe.layers.front().attacks.front().sample;
+          std::string rel = ref.fileName, dir = std::to_string(ref.installationPackageId);
+          std::replace(rel.begin(), rel.end(), '\\', '/');
+          dir.insert(0, dir.size() < 6 ? 6 - dir.size() : 0, '0');
+          if (juce::File(juce::String::fromUTF8(pre->organRootDir().c_str()))
+                  .getChildFile(juce::String::fromUTF8(("OrganInstallationPackages/" + dir + "/" + rel).c_str()))
+                  .existsAsFile())
+            tonal = true;
+        }
+        if (!tonal) continue;
+        ++taken[s.divisionId];
+        chosenNames.insert(s.name);
+        keep.insert(ranks.begin(), ranks.end());
+      }
+      for (const auto& [id, rank] : pre->organModel().ranks)
+        if (keep.count(id) == 0) excluded.insert(id);
+    }
+    std::printf("    shelves: stops");
+    for (const auto& n : chosenNames) std::printf(" | %s", n.c_str());
+    std::printf("\n");
+    struct Pass {
+      std::vector<float> out;
+      size_t shelved = 0, retuned = 0;
+    };
+    const auto pass = [&](const char* bake) {
+      setBake(bake);
+      Pass p;
+      Rig r;
+      r.proc.setExcludedRanks(excluded);
+      r.proc.setTuneAtLoad(true);
+      r.proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+      MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+      p.shelved = r.proc.shelvedSamples();
+      p.retuned = r.proc.retunedSamples();
+      for (const auto& s : r.proc.stopList())
+        if (chosenNames.count(s.name) != 0) r.proc.setStopEngaged(s.stopId, true);
+      r.blocks(400);
+      std::vector<std::pair<int, int>> keys;
+      int ch = 0;
+      r.proc.clearChannelAssignments();
+      for (const auto& [id, kb] : r.proc.organModel().keyboards) {
+        if (!kb.accessibleForInput || ch >= 16) continue;
+        ++ch;
+        r.proc.setKeyboardForChannel(ch, id);
+        const int first = kb.numKeys > 0 ? kb.firstMidiNote : 36, n = kb.numKeys > 0 ? kb.numKeys : 54;
+        for (int k : {0, 4, 7, 12, 16, 19}) keys.push_back({ch, first + n / 2 - 12 + k});
+      }
+      const auto capture = [&](int n, const juce::MidiBuffer& first) {
+        for (int i = 0; i < n; ++i) {
+          r.block(i == 0 ? first : juce::MidiBuffer{});
+          for (int c = 0; c < 2; ++c)
+            p.out.insert(p.out.end(), r.buf.getReadPointer(c), r.buf.getReadPointer(c) + mpBlock());
+        }
+      };
+      juce::MidiBuffer on, off;
+      for (const auto& [c, k] : keys) {
+        on.addEvent(juce::MidiMessage::noteOn(c, k, (juce::uint8)100), 0);
+        off.addEvent(juce::MidiMessage::noteOff(c, k), 0);
+      }
+      const int second = static_cast<int>(mpRate() / mpBlock());
+      capture(4 * second, on);
+      capture(3 * second, off);
+      setBake("");
+      return p;
+    };
+    const Pass a = pass("0"), b = pass("0"), c = pass("1");
+    const auto rms = [](const std::vector<float>& x) {
+      double s = 0.0;
+      for (float v : x) s += static_cast<double>(v) * v;
+      return x.empty() ? 0.0 : std::sqrt(s / static_cast<double>(x.size()));
+    };
+    const auto apart = [&](const std::vector<float>& x, const std::vector<float>& y) {
+      std::vector<float> d(std::min(x.size(), y.size()));
+      for (size_t i = 0; i < d.size(); ++i) d[i] = x[i] - y[i];
+      return 20.0 * std::log10(std::max(rms(d), 1e-12) / std::max(rms(x), 1e-12));
+    };
+    // The level of each octave band from 63 Hz, over the whole render.
+    const auto bands = [&](const std::vector<float>& x) {
+      constexpr int order = 15, size = 1 << order;
+      juce::dsp::FFT fft(order);
+      std::vector<double> sum(9, 0.0);
+      std::vector<float> w(2 * size);
+      const size_t blocksPerHop = static_cast<size_t>(mpBlock()) * 2;
+      // Left channel only: frames interleaved block by block.
+      std::vector<float> left;
+      for (size_t i = 0; i + blocksPerHop <= x.size(); i += blocksPerHop)
+        left.insert(left.end(), x.begin() + static_cast<long>(i), x.begin() + static_cast<long>(i) + mpBlock());
+      for (size_t at = 0; at + size <= left.size(); at += size / 2) {
+        std::fill(w.begin(), w.end(), 0.0f);
+        for (int i = 0; i < size; ++i)
+          w[static_cast<size_t>(i)] = left[at + static_cast<size_t>(i)] *
+                                      static_cast<float>(0.5 - 0.5 * std::cos(2.0 * 3.141592653589793 * i / size));
+        fft.performFrequencyOnlyForwardTransform(w.data());
+        for (int k = 1; k < size / 2; ++k) {
+          const double hz = k * mpRate() / size;
+          const int band = static_cast<int>(std::floor(std::log2(hz / 62.5)));
+          if (band >= 0 && band < 9) sum[static_cast<size_t>(band)] += static_cast<double>(w[static_cast<size_t>(k)]) * w[static_cast<size_t>(k)];
+        }
+      }
+      return sum;
+    };
+    const auto la = bands(a.out), lc = bands(c.out);
+    std::printf("    shelves: %d of %d retuned samples hold their shelves; with the switch off %d\n", (int)c.shelved,
+                (int)c.retuned, (int)a.shelved);
+    std::printf("    shelves: level %.1f dBFS; live twice %.1f dB apart; live and in the samples %.1f dB apart\n",
+                20.0 * std::log10(std::max(rms(a.out), 1e-12)), apart(a.out, b.out), apart(a.out, c.out));
+    double worst = 0.0;
+    std::printf("    shelves: octave bands from 63 Hz, in the samples against live (dB):");
+    for (size_t i = 0; i < la.size(); ++i) {
+      const double d = la[i] > 0.0 && lc[i] > 0.0 ? 10.0 * std::log10(lc[i] / la[i]) : 0.0;
+      std::printf(" %+.2f", d);
+      worst = std::max(worst, std::fabs(d));
+    }
+    std::printf("\n");
+    MP_CHECK(rms(a.out) > 1e-4, "the chord sounds");
+    MP_CHECK(worst < 0.1, "every octave band within 0.1 dB of the voices' own filters");
+  }
+};
+static RealSetShelvesProbe g_realSetShelves;
 
 class RealSetDrawProbe final : public mp::test::Test {
 public:

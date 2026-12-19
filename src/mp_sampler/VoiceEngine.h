@@ -158,6 +158,10 @@ struct SampleTail {
 // sample(), which returns the true value either way; the voice engine's inner
 // loop bypasses it and folds `pcmScale` into the voice gain instead, which is
 // exact because interpolation is linear in its inputs.
+// A pipe layer's high shelf (#815), the cookbook's biquad as the voices run
+// it: b0, b1, b2, a1, a2 for `sampleRate`. Used to filter a sample at load.
+void layerShelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]);
+
 struct SampleBuffer {
   std::vector<float> frames;   // Float32 storage
   std::vector<int16_t> pcm16;  // Int16 storage
@@ -178,6 +182,9 @@ struct SampleBuffer {
   // that a voice makes while it plays. A voice on the buffer's own loop then
   // wraps with no fade to render. 0 for a loop left as recorded.
   int64_t loopFadeBaked = 0;
+  // The pipe's own voicing shelf and harmonic level, filtered into the frames
+  // at load: a voice on this buffer runs neither, only the player's shelves.
+  bool shelfBaked = false;
   int64_t numFrames = 0;
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the

@@ -560,13 +560,19 @@ void playerShelfFigures(double sampleRate, bool high, double hz, double db, floa
 }
 } // namespace
 
+void layerShelfFigures(double sampleRate, double kHz, double widthPct, double db, float out[5]) {
+  shelfFigures(sampleRate, kHz, widthPct, db, out);
+}
+
 void VoiceEngine::armShelf(Voice& v, size_t index, bool keepState) {
   const bool was = v.shelf;
   v.shelf = false;
   if (v.layer == nullptr || index >= shelfFigures_.size()) return;
   ShelfFigures fig;
   float f[5];
-  if (v.layer->voicingShelfDb != 0.0) {
+  // The pipe's own shelves are in the frames already (SampleBuffer::shelfBaked).
+  const bool baked = v.buffer != nullptr && v.buffer->shelfBaked;
+  if (!baked && v.layer->voicingShelfDb != 0.0) {
     shelfFigures(sampleRate_, v.layer->voicingShelfKHz, v.layer->voicingShelfWidthPct,
                  v.layer->voicingShelfDb, f);
     fig.section[fig.count++] = ShelfSection{f[0], f[1], f[2], f[3], f[4]};
@@ -580,7 +586,7 @@ void VoiceEngine::armShelf(Voice& v, size_t index, bool keepState) {
   const double harmonicDb =
       v.layer->harmonicLevelDb + (v.harmonicIndex >= 0 ? (v.harmonicNow - v.harmonicCentre) * PipeLayer::kHarmonicDbPerStep
                                                        : 0.0);
-  if (std::fabs(harmonicDb) > 1.0e-3 && pitch > 0.0 && 3.0 * pitch < 0.45 * sampleRate_) {
+  if (!baked && std::fabs(harmonicDb) > 1.0e-3 && pitch > 0.0 && 3.0 * pitch < 0.45 * sampleRate_) {
     shelfFigures(sampleRate_, pitch * std::sqrt(6.0) / 1000.0, 100.0, harmonicDb, f);
     fig.section[fig.count++] = ShelfSection{f[0], f[1], f[2], f[3], f[4]};
   }
@@ -1751,8 +1757,12 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
       v.ratio *= scale;
       v.xfadeRatioScale = 1.0 / scale;
     }
+    // A release filtered at load and an attack that was not, or the other
+    // way round: the voice's shelves follow the frames it now reads.
+    const bool shelfWas = oldBuf != nullptr && oldBuf->shelfBaked;
     v.buffer = relBuf;
     v.sampleId = relSampleId;
+    if (relBuf->shelfBaked != shelfWas) armShelf(v, static_cast<size_t>(&v - voices_.data()), true);
     // ...unless the set ships attack, loop and release as ONE recording and
     // points the release at a marker inside it. Starting at the head then
     // replays the attack and the whole sustain: the note goes on sounding

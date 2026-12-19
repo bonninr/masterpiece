@@ -17,14 +17,16 @@ constexpr double kRate = 48000.0;
 constexpr double kPi = 3.141592653589793;
 
 // A steady sine, looped over its second half.
-mp::SampleBuffer tone(double hz) {
+mp::SampleBuffer tone(double hz, int channels = 1) {
   mp::SampleBuffer b;
-  b.numChannels = 1;
+  b.numChannels = channels;
   b.sampleRate = kRate;
   b.numFrames = 48000;
-  b.frames.resize(static_cast<size_t>(b.numFrames));
+  b.frames.resize(static_cast<size_t>(b.numFrames) * static_cast<size_t>(channels));
   for (int i = 0; i < b.numFrames; ++i)
-    b.frames[static_cast<size_t>(i)] = static_cast<float>(0.5 * std::sin(2.0 * kPi * hz * i / kRate));
+    for (int c = 0; c < channels; ++c)
+      b.frames[static_cast<size_t>(i * channels + c)] =
+          static_cast<float>((0.5 - 0.1 * c) * std::sin(2.0 * kPi * hz * (1.0 + 0.01 * c) * i / kRate));
   b.loopStart = 24000;
   b.loopEnd = 48000;
   return b;
@@ -32,8 +34,23 @@ mp::SampleBuffer tone(double hz) {
 
 // One voice of the tone through a layer with the given shelf, rendered in
 // blocks of `block` frames.
-std::vector<float> play(double hz, double kHz, double widthPct, double db, int block) {
-  const mp::SampleBuffer buf = tone(hz);
+std::vector<float> play(double hz, double kHz, double widthPct, double db, int block, bool baked = false,
+                        int channels = 1, double harmonicDb = 0.0) {
+  mp::SampleBuffer buf = tone(hz, channels);
+  // Filtered at load (#1749), as SampleLibrary does for a retuned sample.
+  if (baked) {
+    float q[5];
+    mp::layerShelfFigures(kRate, kHz, widthPct, db, q);
+    float z1 = 0.0f, z2 = 0.0f;
+    for (float& x : buf.frames) {
+      const float in = x;
+      const float o = q[0] * in + z1;
+      z1 = q[1] * in - q[3] * o + z2;
+      z2 = q[2] * in - q[4] * o;
+      x = o;
+    }
+    buf.shelfBaked = true;
+  }
   mp::Pipe pipe;
   pipe.pipeId = 100;
   pipe.midiNote = 60;
@@ -42,6 +59,7 @@ std::vector<float> play(double hz, double kHz, double widthPct, double db, int b
   layer.voicingShelfKHz = kHz;
   layer.voicingShelfWidthPct = widthPct;
   layer.voicingShelfDb = db;
+  layer.harmonicLevelDb = harmonicDb;
   mp::AttackSample a;
   a.id = 11;
   a.sample.sampleId = 1;
@@ -49,7 +67,7 @@ std::vector<float> play(double hz, double kHz, double widthPct, double db, int b
   layer.attacks.push_back(a);
   pipe.layers.push_back(std::move(layer));
   mp::VoiceEngine eng;
-  eng.prepare(kRate, 4, 1);
+  eng.prepare(kRate, 4, channels);
   eng.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &buf : nullptr; });
   mp::VoiceStart start;
   start.pipe = &pipe;
@@ -57,14 +75,15 @@ std::vector<float> play(double hz, double kHz, double widthPct, double db, int b
   start.velocity = 127;
   start.ratio = 1.0;
   start.gain = 1.0f;
-  std::vector<float> y(24000, 0.0f);
+  std::vector<float> y(24000, 0.0f), r(channels > 1 ? 24000 : 0, 0.0f);
   if (eng.startVoice(start, 7) < 0) return {};
   for (size_t from = 0; from < y.size();) {
     const int n = static_cast<int>(std::min<size_t>(static_cast<size_t>(block), y.size() - from));
-    float* out[1] = {y.data() + from};
-    eng.render(out, 1, n);
+    float* out[2] = {y.data() + from, channels > 1 ? r.data() + from : nullptr};
+    eng.render(out, channels, n);
     from += static_cast<size_t>(n);
   }
+  y.insert(y.end(), r.begin(), r.end());
   return y;
 }
 
@@ -148,6 +167,17 @@ public:
       worst = std::max({worst, std::fabs(a256[i] - a100[i]), std::fabs(a256[i] - a1000[i])});
     MP_CHECK(!a256.empty() && worst < 1.0e-5f,
              "blocks of 100, 256 and 1000 frames give the same sound: " + std::to_string(worst));
+
+    // Filtered into the frames at load, the voice runs no shelf of its own
+    // and sounds the same: no shelf twice, none lost (#1749).
+    const std::vector<float> live = play(3000.0, 2.0, 100.0, 4.0, 256);
+    const std::vector<float> baked = play(3000.0, 2.0, 100.0, 4.0, 256, true);
+    float apart = 0.0f;
+    for (size_t i = 0; i < live.size() && i < baked.size(); ++i) apart = std::max(apart, std::fabs(live[i] - baked[i]));
+    MP_CHECK(!baked.empty() && baked.size() == live.size() && apart < 1.0e-5f,
+             "a sample filtered at load sounds as the voice's own shelf: " + std::to_string(apart));
+    const double bakedHigh = rmsDb(play(8000.0, 2.0, 100.0, 6.0, 256, true)) - rmsDb(play(8000.0, 2.0, 100.0, 0.0, 256));
+    MP_CHECK(bakedHigh > 5.5 && bakedHigh < 6.1, "filtered at load, the boost once: " + fmt(bakedHigh) + " dB");
   }
 };
 static VoicingShelfTest g_voicingShelf;
