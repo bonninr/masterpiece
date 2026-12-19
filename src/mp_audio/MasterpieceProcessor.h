@@ -1086,6 +1086,15 @@ public:
   // with the organ's map, the lamp sent at once.
   void assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, Id switchId,
                        const std::string& output, int lamp = -1, int off = -1);
+  // The same for a program button: a general, a divisional, Set, General
+  // cancel, a sequencer step (#1763).
+  void assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, PadTarget target,
+                       const std::string& output, int lamp = -1, int off = -1);
+  // The MIDI map as a window found it, put back whole (#1763).
+  void restoreMidiMap(const MidiMap& map);
+  // Whether what a pad works is lit now: a stop drawn as the console shows
+  // it, a general or divisional in use, Set on.
+  bool targetLit(PadTarget target) const;
   // Adds the profile's mode messages to the messages on organ load, when
   // they are not there yet, and sends them now. False when there are none.
   bool setUpDevice(const DeviceProfile& profile, const std::string& output);
