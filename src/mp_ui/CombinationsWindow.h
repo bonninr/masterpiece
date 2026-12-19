@@ -347,9 +347,19 @@ private:
   // without moving or resizing it, so JUCE never calls
   // minimisationStateChanged. While the window is open this looks at its
   // state four times a second instead.
+  //
+  // JUCE's Linux windows refuse a click wherever another of its windows that
+  // is still visible lies above them, and a minimised window is still
+  // visible: the console took no touch or click on the area the window had
+  // left (#1639). Minimised, the window waits far off the screen, its place
+  // unsaved; restored, it comes back where it was.
   struct MinimiseWatch : juce::Timer {
+    static constexpr int kParked = 30000;
     CombinationsWindow* window = nullptr;
+    bool away = false;  // minimised and parked off the screen
+    juce::Point<int> home;
     void timerCallback() override;
+    void comeBack();
   } minimiseWatch_;
  #endif
 };

@@ -1547,39 +1547,51 @@ void CombinationsWindow::moved() {
 void CombinationsWindow::closeButtonPressed() { showOrHide(false); }
 
 #if JUCE_LINUX
-// A minimised window kept taking the touches on the screen area it had left,
-// on a Raspberry Pi touchscreen (#1639). Off the desktop it takes none, so a
-// minimise puts it away as the close button does; Organ > Combinations
-// brings it back. After the peer's own callback, which this would delete.
-void CombinationsWindow::minimisationStateChanged(bool isNowMinimised) {
-  if (!isNowMinimised) return;
-  juce::MessageManager::callAsync([safe = juce::Component::SafePointer<CombinationsWindow>(this)] {
-    if (safe != nullptr) safe->showOrHide(false);
-  });
+namespace {
+// MP_PLAIN_MINIMISE=1 leaves a minimised window as the compositor left it,
+// to show the fault on a test machine.
+bool plainMinimise() {
+  static const bool plain = juce::SystemStats::getEnvironmentVariable("MP_PLAIN_MINIMISE", {}) == "1";
+  return plain;
 }
+}  // namespace
 
-// labwc minimises a window and sends no ConfigureNotify, which is where JUCE
-// looks for a change of state: the callback above never came, and the window
-// went on taking the clicks and touches on its old area (#1639, RC1).
+void CombinationsWindow::minimisationStateChanged(bool) { minimiseWatch_.timerCallback(); }
+
 void CombinationsWindow::MinimiseWatch::timerCallback() {
   if (window == nullptr || !window->open_) {
     stopTimer();
     return;
   }
-  if (window->isOnDesktop() && window->isMinimised()) {
-    stopTimer();
-    window->showOrHide(false);
+  const bool nowAway = window->isOnDesktop() && window->isMinimised();
+  if (nowAway == away || plainMinimise()) return;
+  away = nowAway;
+  if (away) {
+    home = window->getPosition();
+    window->placing_ = true;
+    window->setTopLeftPosition(kParked, kParked);
+  } else {
+    comeBack();
   }
+}
+
+void CombinationsWindow::MinimiseWatch::comeBack() {
+  window->setTopLeftPosition(home);
+  window->placing_ = false;
+  away = false;
 }
 #endif
 
 void CombinationsWindow::showOrHide(bool show) {
+ #if JUCE_LINUX
+  minimiseWatch_.window = this;
+  if (minimiseWatch_.away) minimiseWatch_.comeBack();
+ #endif
   open_ = show;
   if (show) refreshToggles();
   showFloating(*this, show, onTopNow());
   remember();
  #if JUCE_LINUX
-  minimiseWatch_.window = this;
   if (show)
     minimiseWatch_.startTimer(250);
   else
@@ -1606,6 +1618,10 @@ void CombinationsWindow::refreshToggles() {
 void CombinationsWindow::place(juce::Rectangle<int> besideThis, bool openFirstTime) {
   const auto& saved = proc_.combinationsWindowPlace();
   placing_ = true;
+ #if JUCE_LINUX
+  // Placed anew while minimised: the watch parks it again from here.
+  minimiseWatch_.away = false;
+ #endif
   if (saved.w > 0) {
     juce::Rectangle<int> r(saved.x, saved.y, saved.w, saved.h);
     // Only where a display still is: a window restored onto a monitor that
