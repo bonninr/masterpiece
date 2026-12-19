@@ -1200,6 +1200,11 @@ public:
   void setReleaseAlignTable(bool on) { alignTable_.store(on, std::memory_order_release); }
   void setReleaseShortNoteGain(bool on) { shortNoteGain_.store(on, std::memory_order_release); }
   void setReleaseStaccatoFade(bool on) { staccatoFade_.store(on, std::memory_order_release); }
+  // Each release fades out over this many milliseconds from its note-off,
+  // read at every note-off so a change sounds on the next release (#1747).
+  // 0 plays every release to its end.
+  void setReleaseTailMs(int ms) { releaseTailMs_.store(ms > 0 ? ms : 0, std::memory_order_release); }
+  int releaseTailMs() const { return releaseTailMs_.load(std::memory_order_relaxed); }
   // Moves the events recorded since the last call into `out`, and returns how
   // many were dropped meanwhile.
   int64_t takeReleaseEvents(std::vector<ReleaseEvent>& out);
@@ -1750,6 +1755,7 @@ private:
   std::atomic<bool> alignTable_{false};
   std::atomic<bool> shortNoteGain_{false};
   std::atomic<bool> staccatoFade_{false};
+  std::atomic<int> releaseTailMs_{0};
   std::atomic<int64_t> streaming_{0};
   std::atomic<int64_t> streamPasses_{0};
   std::atomic<int64_t> streamReads_{0};

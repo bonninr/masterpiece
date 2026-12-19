@@ -3883,6 +3883,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
   text << "releaselength " << samples_.releaseMaxMs() << "\n";
   text << "releasecutoff " << releaseCutoffDb_ << "\n";
   if (releaseShortGain_) text << "releaseshortgain 1\n";
+  if (releaseTailMs() > 0) text << "releasetail " << releaseTailMs() << "\n";
   if (releaseXfadeMinMs_ > 0) text << "releasexfademin " << releaseXfadeMinMs_ << "\n";
   if (releaseCurve_ > 0) text << "releasecurve " << releaseCurve_ << "\n";
   // The room this organ is played in: kept with the organ, the path last
@@ -4066,6 +4067,7 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
   else if (key == "releasexfademin") setReleaseCrossfade(val.getIntValue(), releaseCurve_);
   else if (key == "releasecurve") setReleaseCrossfade(releaseXfadeMinMs_, val.getIntValue());
   else if (key == "releaseshortgain") setReleaseShortNoteGain(val.getIntValue() != 0);
+  else if (key == "releasetail") setReleaseTailMs(val.getIntValue());
   else if (key == "reverb") {
     // "reverb <enabled> <mix> <path...>"
     auto rest = val.trim();

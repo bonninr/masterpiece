@@ -76,7 +76,9 @@ struct Take {
 enum Switch { None = 0, Table = 1, ShortGain = 2, Staccato = 4 };
 
 // The key let go at `at`, `after` frames rendered past it, in 256-frame blocks.
-Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true) {
+// `tailMs` sets the live release tail just before the key is let go, while
+// the note sounds.
+Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, int tailMs = 0) {
   auto provider = [&](mp::Id id) -> const mp::SampleBuffer* {
     return id == 1 ? &rig.attack : id == 2 ? &rig.tail : nullptr;
   };
@@ -106,6 +108,7 @@ Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true) 
     }
   };
   render(0, at);
+  eng.setReleaseTailMs(tailMs);
   mp::NoteRelease rel;
   rel.velocity = 64;
   eng.noteOff(7, rel);
@@ -189,5 +192,27 @@ public:
   }
 };
 static ReleaseStaccatoFadeTest g_releaseStaccatoFade;
+
+class ReleaseTailLiveTest final : public mp::test::Test {
+public:
+  ReleaseTailLiveTest() : Test("functional.voice.release-tail-live", Category::Functional) {}
+  void run() override {
+    Rig rig;
+    // Held 500 ms, past the attack; the release runs 1.5 s on its own.
+    const int64_t at = 24000;
+    const int64_t after = 28800;  // 600 ms
+    const Take on = play(rig, None, at, after, true, 500);
+    const Take off = play(rig, None, at, after);
+    MP_CHECK(on.voicesAtEnd == 0, "a 500 ms tail has ended by 600 ms");
+    MP_CHECK(off.voicesAtEnd == 1, "sanity: with Max the release still sounds at 600 ms");
+    const int64_t mid = at + 12000;  // 250 ms in: half its own level
+    const double ratio = rms(on.y, mid - 1200, mid + 1200) / std::max(1e-9, rms(off.y, mid - 1200, mid + 1200));
+    MP_CHECK(std::fabs(ratio - 0.5) < 0.03, "half way down at 250 ms: " + std::to_string(ratio));
+    // A longer tail lasts longer: 2000 ms still sounds at 600 ms.
+    const Take longer = play(rig, None, at, after, true, 2000);
+    MP_CHECK(longer.voicesAtEnd == 1, "a 2000 ms tail still sounds at 600 ms");
+  }
+};
+static ReleaseTailLiveTest g_releaseTailLive;
 
 }  // namespace

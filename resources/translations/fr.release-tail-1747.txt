@@ -1,0 +1,4 @@
+"Release tail" = "Queue de relâchement"
+"Max" = "Max"
+"Max: every release plays to its end." = "Max : chaque relâchement sonne jusqu'au bout."
+"Each release fades to silence over this length while the organ plays. A change sounds on the next note, with no reload." = "Chaque relâchement s'éteint sur cette durée pendant le jeu. Un changement s'entend à la note suivante, sans rechargement."

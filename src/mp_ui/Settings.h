@@ -213,6 +213,8 @@ private:
   juce::ComboBox releaseLength_;
   juce::Label releaseCutoffLabel_;
   juce::ComboBox releaseCutoff_;
+  juce::Label releaseTailLabel_;
+  juce::ComboBox releaseTail_;
   juce::Label releaseShortLabel_;
   juce::ComboBox releaseShort_;
   juce::Label releaseXfadeLabel_, releaseCurveLabel_;

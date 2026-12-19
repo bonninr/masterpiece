@@ -340,6 +340,28 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       proc_.markSettingsDirty();
     };
   }
+  // The live release tail (#1747): applied while the organ plays.
+  {
+    static const int kMs[] = {0, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000};
+    addAndMakeVisible(releaseTailLabel_);
+    styleLabel(releaseTailLabel_, TRANS("Release tail"));
+    addAndMakeVisible(releaseTail_);
+    releaseTail_.addItem(TRANS("Max"), 1);
+    for (int i = 1; i < static_cast<int>(std::size(kMs)); ++i)
+      releaseTail_.addItem(TRANS("%1 ms").replace("%1", juce::String(kMs[i])), i + 1);
+    int id = 1;
+    for (int i = 0; i < static_cast<int>(std::size(kMs)); ++i)
+      if (kMs[i] == proc_.releaseTailMs()) id = i + 1;
+    releaseTail_.setSelectedId(id, juce::dontSendNotification);
+    releaseTail_.setTooltip(TRANS("Each release fades to silence over this length while the organ "
+                                  "plays. A change sounds on the next note, with no reload.") +
+                            "\n\n" + TRANS("Max: every release plays to its end."));
+    releaseTail_.onChange = [this] {
+      const int i = releaseTail_.getSelectedId() - 1;
+      if (i >= 0 && i < static_cast<int>(std::size(kMs))) proc_.setReleaseTailMs(kMs[i]);
+      proc_.markSettingsDirty();
+    };
+  }
   addAndMakeVisible(releaseShortLabel_);
   styleLabel(releaseShortLabel_, TRANS("Short note release"));
   addAndMakeVisible(releaseShort_);
@@ -1467,7 +1489,7 @@ void EnginePanel::applyPart() {
   const List organ{&simpleWav_, &wind_, &bellows_, &tremulant_, &enclosure_, &voicing_, &originalPitch_,
                    &profileLabel_, &profile_, &preloadLabel_, &preload_, &storageLabel_, &storage_,
                    &rateLabel_, &rate_, &sparseLabel_, &sparse_, &releasesLabel_, &releases_,
-                   &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
+                   &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_, &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_, &releaseTailLabel_, &releaseTail_,
                    &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_, &mono_, &compress_,
                    &compressLevel_, &programCouplers_, &goTremulantPitch_, &goSwellFilter_, &portable_, &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_, &organRootChoose_,
                    &organRootDefault_, &memory_};
@@ -1595,6 +1617,7 @@ void EnginePanel::resized() {
   pair(sparseLabel_, sparse_, 300);
   pair(releaseLengthLabel_, releaseLength_, 300);
   pair(releaseCutoffLabel_, releaseCutoff_, 300);
+  pair(releaseTailLabel_, releaseTail_, 300);
   pair(releaseShortLabel_, releaseShort_, 300);
   pair(releaseXfadeLabel_, releaseXfade_, 300);
   pair(releaseCurveLabel_, releaseCurve_, 300);
