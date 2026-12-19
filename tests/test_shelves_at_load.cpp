@@ -180,16 +180,18 @@ double rmsOf(const std::vector<float>& x) {
   return x.empty() ? 0.0 : std::sqrt(s / static_cast<double>(x.size()));
 }
 
-// How far apart two renders are, in dB below the first one's level.
-double apartDb(const Heard& a, const Heard& b) {
+// How far apart two renders are, in dB below the first one's level, over
+// frames `from` to `to` (all of them by default).
+double apartDb(const Heard& a, const Heard& b, size_t from = 0, size_t to = 0) {
   if (a.left.size() != b.left.size() || a.left.empty()) return 0.0;
-  std::vector<float> d(a.left.size() * 2);
-  for (size_t i = 0; i < a.left.size(); ++i) {
-    d[i] = a.left[i] - b.left[i];
-    d[a.left.size() + i] = a.right[i] - b.right[i];
+  if (to == 0 || to > a.left.size()) to = a.left.size();
+  std::vector<float> d, both;
+  for (size_t i = from; i < to; ++i) {
+    d.push_back(a.left[i] - b.left[i]);
+    d.push_back(a.right[i] - b.right[i]);
+    both.push_back(a.left[i]);
+    both.push_back(a.right[i]);
   }
-  std::vector<float> both(a.left);
-  both.insert(both.end(), a.right.begin(), a.right.end());
   return 20.0 * std::log10(std::max(rmsOf(d), 1e-12) / std::max(rmsOf(both), 1e-12));
 }
 
@@ -220,7 +222,17 @@ public:
                label + ": every retuned sample holds its shelves (" + std::to_string(baked.shelved) + " of " +
                    std::to_string(baked.retuned) + ")");
       const double db = apartDb(live, baked);
-      std::printf("        %s: filtered at load against in the voices, %.1f dB apart\n", c.name, db);
+      std::printf("        %s: filtered at load against in the voices, %.1f dB apart (attack %.1f, held %.1f, "
+                  "let go %.1f)\n",
+                  c.name, db, apartDb(live, baked, 0, 4000), apartDb(live, baked, 4000, 96000),
+                  apartDb(live, baked, 96000, 0));
+      {
+        size_t at = 0;
+        float most = 0.0f;
+        for (size_t i = 0; i < live.left.size(); ++i)
+          if (std::fabs(live.left[i] - baked.left[i]) > most) most = std::fabs(live.left[i] - baked.left[i]), at = i;
+        std::printf("        %s: largest step %.6f at frame %d\n", c.name, most, static_cast<int>(at));
+      }
       MP_CHECK(rmsOf(live.left) > 0.01, label + ": the pipe sounds");
       MP_CHECK(db < -60.0, label + ": the same sound, held and let go (" + std::to_string(db) + " dB apart)");
       organ.root.deleteRecursively();
@@ -317,7 +329,7 @@ public:
       l.lib->setCacheIdentity("shelves", "stamp");
       l.lib->setBake(kRate, [](mp::Id, double) { return 1.005; }, "ratio");
       const std::vector<std::array<double, 3>> shelves{{2.0, 100.0, db}};
-      l.lib->setBakeShelves([shelves](mp::Id) { return shelves; }, "db" + std::to_string(db));
+      l.lib->setBakeShelves([shelves](mp::Id, double) { return shelves; }, "db" + std::to_string(db));
       mp::LoadProgress progress;
       progress.resetBudget(0);
       const auto report =

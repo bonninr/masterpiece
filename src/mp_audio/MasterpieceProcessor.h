@@ -4516,7 +4516,9 @@ private:
     double pipeHz = 0.0;
   };
   std::unordered_map<Id, BakeOwner> bakeOwners_;
-  // The shelves filtered into each retuned sample at load (#1749).
+  // The shelves filtered into each retuned sample at load (#1749): transition
+  // kHz, width in percent, dB. 0 kHz for the harmonic level's, placed at the
+  // recording's pitch once its file is read (bakeShelvesFor).
   std::unordered_map<Id, std::vector<std::array<double, 3>>> bakeShelves_;
   // Before the samples load: who each sample is retuned for, and the loader
   // told to ask bakeRatioFor. Nothing when the setting is off.
@@ -4534,6 +4536,12 @@ private:
   // pipe's note-on asks of it. 1 for a sample to leave as recorded. Read-only,
   // called on the loading threads while nothing else touches the model.
   double bakeRatioFor(Id sampleId, double fileMidiNote) const;
+  // The pitch a sample's file holds, its note in hand, as the voices will
+  // read it; 0 when it states none.
+  double bakeFileHz(const BakeOwner& owner, double fileMidiNote) const;
+  // The shelves to filter into a retuned sample, its file's note in hand
+  // (#1749); none to leave them to the voices.
+  std::vector<std::array<double, 3>> bakeShelvesFor(Id sampleId, double fileMidiNote) const;
   SampleLibrary::CacheMode cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   std::optional<SampleLibrary::CacheMode> cacheOverride_;
   int releaseCutoffDb_ = -90;

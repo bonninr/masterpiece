@@ -590,7 +590,10 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                            : -1.0;
   // The pipe's shelves go into a sample held whole and retuned to its pipe's
   // pitch (#1749): a shelf in the frames moves with the pitch they play at.
-  const bool shelving = bake != nullptr && !bake->shelves.empty() && asked > 0.5 && asked < 2.0;
+  const std::vector<std::array<double, 3>> shelves =
+      bake != nullptr && bake->shelves && asked > 0.5 && asked < 2.0 ? bake->shelves(noted.fileMidiNote)
+                                                                     : std::vector<std::array<double, 3>>{};
+  const bool shelving = !shelves.empty();
 
   // A WAV or AIFF file of 24 or 16 bits holds whole counts, and the float
   // path would return each one unchanged: the reader's count times 2^-31
@@ -666,15 +669,15 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // the sample to the voices.
   const auto applyShelves = [&] {
     if (want <= 0) return;
-    for (const auto& sh : bake->shelves)
+    for (const auto& sh : shelves)
       if (!(sh[0] > 0.0 && sh[0] * 1000.0 < 0.45 * out.sampleRate)) return;
     {
       bool boosts = false;
-      for (const auto& sh : bake->shelves) boosts = boosts || sh[2] > 0.0;
+      for (const auto& sh : shelves) boosts = boosts || sh[2] > 0.0;
       juce::AudioBuffer<float> plain;
       if (boosts) plain.makeCopyOf(scratch);
       float peak = 0.0f;
-      for (const auto& sh : bake->shelves) {
+      for (const auto& sh : shelves) {
         float q[5];
         layerShelfFigures(out.sampleRate, sh[0], sh[1], sh[2], q);
         for (int c = 0; c < channels; ++c) {
