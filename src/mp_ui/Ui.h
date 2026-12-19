@@ -342,6 +342,14 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
 // (#1724): the bare number, 0 at rest; empty on an organ with no crescendo
 // (step below 0).
 inline juce::String crescendoStepText(int step) { return step < 0 ? juce::String() : juce::String(step); }
+// The tuning button's tip, which names the small figure when it shows
+// (D#1754).
+inline juce::String tuningTooltip(const juce::String& stepText) {
+  return stepText.isEmpty()
+             ? TRANS("Temperament, pitch and transposer for this organ")
+             : TRANS("Temperament, pitch and transposer for this organ. The small figure is the crescendo "
+                     "pedal's step, 0 when the pedal is closed.");
+}
 
 // The band's tuning button: what is in force, and the crescendo's step in
 // small figures under it when the organ has a crescendo.
