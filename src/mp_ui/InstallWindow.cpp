@@ -2,6 +2,7 @@
 
 #include "../mp_audio/DataFolder.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 #include <algorithm>
 
@@ -116,8 +117,8 @@ InstallPanel::InstallPanel(MasterpieceProcessor& p, Mode mode, juce::File packag
   addAndMakeVisible(table_);
   table_.setModel(this);
   table_.setRowHeight(kMobile ? 40 : 30);
-  table_.setColour(juce::ListBox::backgroundColourId, kBg);
-  table_.setColour(juce::ListBox::outlineColourId, juce::Colour(0xff3a404c));
+  setStyledColour(table_, juce::ListBox::backgroundColourId, kBg);
+  setStyledColour(table_, juce::ListBox::outlineColourId, juce::Colour(0xff3a404c));
   table_.setOutlineThickness(1);
   auto& h = table_.getHeader();
   const int flags = juce::TableHeaderComponent::visible | juce::TableHeaderComponent::resizable;
@@ -678,7 +679,7 @@ void InstallPanel::timerCallback() {
 int InstallPanel::getNumRows() { return static_cast<int>(rows_.size()); }
 
 void InstallPanel::paintRowBackground(juce::Graphics& g, int row, int, int, bool selected) {
-  g.fillAll(selected ? juce::Colour(0xff2a2f3a) : (row % 2 == 0 ? kRowBg : kRowAlt));
+  g.fillAll(tone(selected ? juce::Colour(0xff2a2f3a) : (row % 2 == 0 ? kRowBg : kRowAlt)));
 }
 
 void InstallPanel::paintCell(juce::Graphics& g, int row, int column, int w, int h, bool) {
@@ -699,7 +700,7 @@ void InstallPanel::paintCell(juce::Graphics& g, int row, int column, int w, int 
     case kSize: text = sizeText(r.offered.bytes); colour = kDim; break;
     default: return;
   }
-  g.setColour(colour);
+  g.setColour(tone(colour));
   g.setFont(juce::Font(juce::FontOptions(14.0f)));
   g.drawText(text, 6, 0, w - 10, h, column == kSize ? juce::Justification::centredRight : juce::Justification::centredLeft,
              true);
@@ -729,7 +730,7 @@ juce::String InstallPanel::getCellTooltip(int row, int column) {
 
 // ---------------------------------------------------------------- layout
 
-void InstallPanel::paint(juce::Graphics& g) { g.fillAll(kBg); }
+void InstallPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBg)); }
 
 void InstallPanel::resized() {
   auto r = getLocalBounds().reduced(14);

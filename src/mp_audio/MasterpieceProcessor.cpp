@@ -4899,6 +4899,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (language_.isNotEmpty()) text << "language " << language_ << "\n";
   if (textSize_ != 100) text << "textsize " << textSize_ << "\n";
   if (textFont_.isNotEmpty()) text << "textfont " << textFont_ << "\n";
+  if (windowStyle_.isNotEmpty()) text << "windowstyle " << windowStyle_ << "\n";
+  if (buttonStyle_.isNotEmpty()) text << "buttonstyle " << buttonStyle_ << "\n";
   text << "metronome " << juce::String(metronome_.tempo(), 1) << " " << metronome_.beatsPerBar() << " "
        << juce::String(metronome_.level(), 2) << " " << static_cast<int>(metronome_.sound()) << "\n";
   if (metronomePair_.load() > 0) text << "metronomeoutput " << metronomePair_.load() << "\n";
@@ -5151,6 +5153,8 @@ void MasterpieceProcessor::applyChosenLanguage() {
       if (key == "language") language_ = val.toLowerCase();
       else if (key == "textsize") textSize_ = juce::jlimit(100, 200, val.getIntValue());
       else if (key == "textfont") textFont_ = val;
+      else if (key == "windowstyle") windowStyle_ = val;
+      else if (key == "buttonstyle") buttonStyle_ = val;
     }
   applyLanguage(language_);
 }
@@ -5276,6 +5280,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       textSize_ = juce::jlimit(100, 200, val.getIntValue());
     } else if (key == "textfont") {
       textFont_ = val;
+    } else if (key == "windowstyle") {
+      windowStyle_ = val;
+    } else if (key == "buttonstyle") {
+      buttonStyle_ = val;
     } else if (key == "loadticks") {
       loadTicks_.store(val.getIntValue() != 0, std::memory_order_release);
     } else if (key == "cancelresetskeyboards") {
@@ -6300,6 +6308,15 @@ void MasterpieceProcessor::setLoadTicks(bool on) {
 void MasterpieceProcessor::setTextSizeSetting(int percent) {
   if (textSize_ == percent) return;
   textSize_ = percent;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setStyleSettings(const juce::String& window, const juce::String& buttons) {
+  const auto w = window == "standard" ? juce::String() : window;
+  const auto b = buttons == "standard" ? juce::String() : buttons;
+  if (windowStyle_ == w && buttonStyle_ == b) return;
+  windowStyle_ = w;
+  buttonStyle_ = b;
   writeGlobalFile();
 }
 

@@ -23,6 +23,8 @@ public:
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 
 private:
+  Icon icon_;
+  juce::Colour colour_, drawn_;  // the standard colour, and the one drawn
   std::unique_ptr<juce::Drawable> normal_, dimmed_;
 };
 

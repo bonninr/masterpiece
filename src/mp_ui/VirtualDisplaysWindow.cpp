@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -154,11 +155,11 @@ void VirtualDisplaysPanel::resized() {
 }
 
 void VirtualDisplaysPanel::paint(juce::Graphics& g) {
-  g.fillAll(kBackground);
+  g.fillAll(tone(kBackground));
   const juce::Font mono(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain));
   for (size_t i = 0; i < ids_.size(); ++i) {
     auto r = panelBounds(i);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.setFont(juce::FontOptions(13.0f));
     g.drawText(TRANS("Display"), r.removeFromTop(20).withWidth(68), juce::Justification::centredLeft);
     const auto bezel = r.toFloat();

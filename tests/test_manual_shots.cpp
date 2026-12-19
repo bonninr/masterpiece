@@ -17,6 +17,7 @@
 #include "../src/mp_ui/OrganSettings.h"
 #include "../src/mp_ui/PerformanceCheckWindow.h"
 #include "../src/mp_ui/Settings.h"
+#include "../src/mp_ui/Styles.h"
 #include "../src/mp_ui/StatisticsWindow.h"
 #include "../src/mp_ui/TunerWindow.h"
 #include "../src/mp_ui/TuningPanel.h"
@@ -39,7 +40,7 @@ struct ManualShotsProbe final : mp::test::Test {
     juce::Image img(juce::Image::RGB, shot.getWidth(), shot.getHeight(), false);
     {
       juce::Graphics g(img);
-      g.fillAll(juce::Colour(0xff15171c));
+      g.fillAll(mp::ui::windowBackground());
       g.drawImageAt(shot, 0, 0);
     }
     juce::FileOutputStream s(out_.getChildFile(name));
@@ -69,6 +70,11 @@ struct ManualShotsProbe final : mp::test::Test {
     out_.createDirectory();
     mp::setDataFolder(out_.getChildFile("data"));
     juce::MessageManager::getInstance();
+    // MP_SHOTS_STYLE="<window>/<buttons>", such as light/brass: the pictures in that style.
+    if (const char* style = std::getenv("MP_SHOTS_STYLE")) {
+      const auto parts = juce::StringArray::fromTokens(juce::String::fromUTF8(style), "/", "");
+      mp::ui::applyStyle(parts[0], parts.size() > 1 ? parts[1] : juce::String("standard"), {});
+    }
     {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
@@ -83,7 +89,7 @@ struct ManualShotsProbe final : mp::test::Test {
         panel.setSize(571, 580);
         save(panel, "wizard-step-1.png");
         if (auto* next = button(panel, TRANS("Next")))
-          for (int i = 2; i <= 5 && next->isVisible() && next->isEnabled(); ++i) {
+          for (int i = 2; i <= 6 && next->isVisible() && next->isEnabled(); ++i) {
             next->onClick();
             save(panel, "wizard-step-" + juce::String(i) + ".png");
           }
@@ -190,6 +196,11 @@ struct ManualShotsProbe final : mp::test::Test {
         panel(c, 720, 560, "tuning-panel.jpg");
       }
       if (loaded) {
+        // The window applies the saved style: the one chosen for the pictures.
+        if (const char* style = std::getenv("MP_SHOTS_STYLE")) {
+          const auto parts = juce::StringArray::fromTokens(juce::String::fromUTF8(style), "/", "");
+          proc.setStyleSettings(parts[0], parts.size() > 1 ? parts[1] : juce::String("standard"));
+        }
         mp::ui::MasterpieceEditor editor(proc);
         editor.setSize(1600, 960);
         // The load's own result where finishLoad shows it in the status line and
@@ -230,6 +241,7 @@ struct ManualShotsProbe final : mp::test::Test {
       }
     }
     mp::setDataFolder({});
+    if (std::getenv("MP_SHOTS_STYLE") != nullptr) mp::ui::releaseStyle();
   }
 };
 ManualShotsProbe g_manualShots;

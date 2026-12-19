@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -98,7 +99,7 @@ int TunerPanel::lowestHeldKey() const {
 }
 
 void TunerPanel::paint(juce::Graphics& g) {
-  g.fillAll(kBackground);
+  g.fillAll(tone(kBackground));
   auto r = getLocalBounds().reduced(16, 12);
   auto head = r.removeFromTop(60);
   auto info = r.removeFromTop(22);
@@ -113,23 +114,23 @@ void TunerPanel::paint(juce::Graphics& g) {
   const juce::String dot = juce::String::fromUTF8("   \xc2\xb7   ");
   juce::String line = juce::String::fromUTF8(proc_.temperamentName().c_str()) + dot + "A " + juce::String(aHz, 1) + " Hz";
   if (showing_) line = juce::String(hz_, 2) + " Hz" + dot + line;
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   g.setFont(juce::FontOptions(14.0f));
   g.drawText(line, info, juce::Justification::centred);
 
   // The note and its distance from the temperament.
   if (showing_) {
     const auto colour = colourFor(note.cents);
-    g.setColour(kText);
+    g.setColour(tone(kText));
     g.setFont(juce::FontOptions(46.0f, juce::Font::bold));
     g.drawText(juce::MidiMessage::getMidiNoteName(note.midiNote, true, true, 4), head.removeFromLeft(head.getWidth() / 2),
                juce::Justification::centred);
-    g.setColour(colour);
+    g.setColour(tone(colour));
     g.setFont(juce::FontOptions(30.0f));
     g.drawText((note.cents >= 0.0 ? "+" : "") + juce::String(note.cents, 1) + " " + TRANS("cents"), head,
                juce::Justification::centred);
   } else {
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.setFont(juce::FontOptions(18.0f));
     g.drawText(TRANS("Hold a key to measure its pitch."), head, juce::Justification::centred);
   }
@@ -139,26 +140,26 @@ void TunerPanel::paint(juce::Graphics& g) {
   const auto xFor = [&track](double cents) {
     return track.getX() + track.getWidth() * static_cast<float>((cents + kScaleCents) / (2.0 * kScaleCents));
   };
-  g.setColour(kTrack);
+  g.setColour(tone(kTrack));
   g.fillRoundedRectangle(track.withSizeKeepingCentre(track.getWidth(), 6.0f), 3.0f);
-  g.setColour(kInTune.withAlpha(0.35f));
+  g.setColour(tone(kInTune.withAlpha(0.35f)));
   g.fillRect(juce::Rectangle<float>(xFor(-2.0), track.getY(), xFor(2.0) - xFor(-2.0), track.getHeight()));
   g.setFont(juce::FontOptions(11.0f));
   for (const double c : {-50.0, -25.0, -10.0, 0.0, 10.0, 25.0, 50.0}) {
     const float x = xFor(c);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.drawVerticalLine(juce::roundToInt(x), track.getY() + (c == 0.0 ? 0.0f : 6.0f), track.getBottom() - (c == 0.0 ? 0.0f : 6.0f));
     g.drawText((c > 0.0 ? "+" : "") + juce::String(static_cast<int>(c)),
                juce::Rectangle<float>(x - 20.0f, track.getBottom() + 2.0f, 40.0f, 14.0f), juce::Justification::centred);
   }
   if (showing_) {
     const float x = xFor(juce::jlimit(-kScaleCents, kScaleCents, note.cents));
-    g.setColour(colourFor(note.cents));
+    g.setColour(tone(colourFor(note.cents)));
     g.fillRoundedRectangle(x - 2.0f, track.getY() - 2.0f, 4.0f, track.getHeight() + 4.0f, 2.0f);
   }
 
   // The harmonics, each against the fundamental.
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   g.setFont(juce::FontOptions(13.0f));
   g.drawText(TRANS("Harmonics"), bars.removeFromTop(18), juce::Justification::centredLeft);
   auto labels = bars.removeFromBottom(16);
@@ -168,9 +169,9 @@ void TunerPanel::paint(juce::Graphics& g) {
     const auto col = juce::Rectangle<float>(bars.getX() + h * column, static_cast<float>(bars.getY()), column,
                                             static_cast<float>(bars.getHeight()))
                          .reduced(column * 0.2f, 0.0f);
-    g.setColour(kTrack);
+    g.setColour(tone(kTrack));
     g.fillRect(col.withTrimmedTop(14.0f));
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.setFont(juce::FontOptions(11.0f));
     g.drawText(juce::String(h + 1), juce::Rectangle<float>(col.getX(), static_cast<float>(labels.getY()), col.getWidth(), 16.0f),
                juce::Justification::centred);
@@ -178,10 +179,10 @@ void TunerPanel::paint(juce::Graphics& g) {
     const float db = harmonics_[static_cast<size_t>(h)];
     const float fill = juce::jlimit(0.0f, 1.0f, (db + kBarRangeDb) / kBarRangeDb);
     const auto area = col.withTrimmedTop(14.0f);
-    g.setColour(juce::Colour(0xff50a0e0));
+    g.setColour(tone(juce::Colour(0xff50a0e0)));
     g.fillRect(area.withTop(area.getBottom() - area.getHeight() * fill));
     if (db > -kBarRangeDb) {
-      g.setColour(kText);
+      g.setColour(tone(kText));
       g.drawText(juce::String(juce::roundToInt(db)), col.withHeight(14.0f).translated(0.0f, area.getHeight() * (1.0f - fill)),
                  juce::Justification::centred);
     }

@@ -4,6 +4,7 @@
 #include "Console.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 #include <algorithm>
 #include <cctype>

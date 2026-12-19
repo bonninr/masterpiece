@@ -5,6 +5,7 @@
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "Panels.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -28,7 +29,7 @@ LearnInTurnPanel::LearnInTurnPanel(MasterpieceProcessor& p) : proc_(p) {
 
   list_.setModel(this);
   list_.setRowHeight(kRowH);
-  list_.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff1d2027));
+  setStyledColour(list_, juce::ListBox::backgroundColourId, juce::Colour(0xff1d2027));
   list_.setOutlineThickness(0);
   addAndMakeVisible(list_);
 
@@ -308,15 +309,15 @@ void LearnInTurnPanel::paintListBoxItem(int row, juce::Graphics& g, int width, i
   if (row < 0 || row >= rowCount()) return;
   const Row& r = rows_[static_cast<size_t>(row)];
   if (row == current_)
-    g.fillAll(kArmed);
+    g.fillAll(tone(kArmed));
   else if (selected)
-    g.fillAll(kArmed.withAlpha(0.5f));
+    g.fillAll(tone(kArmed.withAlpha(0.5f)));
   const int sectionW = width / 4, nameW = width * 3 / 8;
   g.setFont(juce::FontOptions(14.0f));
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   g.drawText(juce::String::fromUTF8(r.section.c_str()), 8, 0, sectionW - 12, height,
              juce::Justification::centredLeft, true);
-  g.setColour(juce::Colours::white);
+  g.setColour(tone(juce::Colours::white));
   g.drawText(juce::String::fromUTF8(r.name.c_str()), sectionW, 0, nameW - 8, height,
              juce::Justification::centredLeft, true);
   const auto bindings = proc_.midiMap().bindingsFor(MidiTargetKind::Switch, r.switchId);
@@ -326,7 +327,7 @@ void LearnInTurnPanel::paintListBoxItem(int row, juce::Graphics& g, int width, i
     for (const MidiBinding* b : bindings) parts.add(MidiEventDialog::describeBinding(*b));
     what = parts.joinIntoString(", ");
   }
-  g.setColour(bindings.empty() ? kDim : kText);
+  g.setColour(tone(bindings.empty() ? kDim : kText));
   g.drawText(what, sectionW + nameW, 0, width - sectionW - nameW - 8, height, juce::Justification::centredLeft,
              true);
 }
@@ -336,7 +337,7 @@ void LearnInTurnPanel::listBoxItemClicked(int row, const juce::MouseEvent&) {
   if (current_ >= 0 && row >= 0 && row < rowCount() && row != current_) start(row);
 }
 
-void LearnInTurnPanel::paint(juce::Graphics& g) { g.fillAll(kBack); }
+void LearnInTurnPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBack)); }
 
 void LearnInTurnPanel::resized() {
   auto r = getLocalBounds().reduced(kMargin);

@@ -3,6 +3,7 @@
 #include "ObjectLabels.h"
 #include "Mobile.h"
 #include "../mp_audio/MidiPorts.h"
+#include "Styles.h"
 
 #include <optional>
 
@@ -527,7 +528,7 @@ public:
     if (listening_ >= 0 || pairListening_) proc_.cancelMidiListen();
   }
 
-  void paint(juce::Graphics& g) override { g.fillAll(kBg); }
+  void paint(juce::Graphics& g) override { g.fillAll(tone(kBg)); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
@@ -1266,7 +1267,7 @@ public:
     rows_ = p.midiMap().sendsFor(kind, id);
     list_.setModel(this);
     list_.setRowHeight(kRow);
-    list_.setColour(juce::ListBox::backgroundColourId, kBg.brighter(0.06f));
+    setStyledColour(list_, juce::ListBox::backgroundColourId, kBg.brighter(0.06f));
     addAndMakeVisible(list_);
     addAndMakeVisible(form_);
     form_.onChange = [this] {
@@ -1336,7 +1337,7 @@ public:
 
   ~SendPanel() override { list_.setModel(nullptr); }
 
-  void paint(juce::Graphics& g) override { g.fillAll(kBg); }
+  void paint(juce::Graphics& g) override { g.fillAll(tone(kBg)); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
@@ -1376,8 +1377,8 @@ private:
 
   void paintListBoxItem(int row, juce::Graphics& g, int w, int h, bool selected) override {
     if (row < 0 || row >= static_cast<int>(rows_.size())) return;
-    if (selected) g.fillAll(juce::Colour(0xff2f4f7a));
-    g.setColour(kText);
+    if (selected) g.fillAll(tone(juce::Colour(0xff2f4f7a)));
+    g.setColour(tone(kText));
     g.setFont(juce::FontOptions(13.0f));
     g.drawText(juce::String(row + 1) + ".  " + describeSend(kind_, rows_[static_cast<size_t>(row)]),
                8, 0, w - 12, h, juce::Justification::centredLeft, true);
@@ -1533,7 +1534,7 @@ public:
                            "organ."));
   }
 
-  void paint(juce::Graphics& g) override { g.fillAll(kBg); }
+  void paint(juce::Graphics& g) override { g.fillAll(tone(kBg)); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
@@ -1588,13 +1589,13 @@ public:
   MidiEventContent(MasterpieceProcessor& p, MidiTargetKind kind, Id id)
       : tabs_(juce::TabbedButtonBar::TabsAtTop) {
     addAndMakeVisible(tabs_);
-    tabs_.addTab(TRANS("Receive"), kBg, new ReceivePanel(p, kind, id), true);
+    addStyledTab(tabs_, TRANS("Receive"), kBg, new ReceivePanel(p, kind, id), true);
     // Everything with a state a console can show: a stop, a control, a manual,
     // and the program's buttons that light -- the generals, the divisionals,
     // the setter, the recorder. A page turn has nothing to show.
     if (MidiMap::hasSendState(kind))
-      tabs_.addTab(TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
-    tabs_.addTab(TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
+      addStyledTab(tabs_, TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
+    addStyledTab(tabs_, TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
   }
   void resized() override { tabs_.setBounds(getLocalBounds()); }
 

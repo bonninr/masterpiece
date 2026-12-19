@@ -3,6 +3,7 @@
 
 #include "InstallWindow.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 #include <algorithm>
 #include <map>
@@ -64,17 +65,17 @@ public:
 
   void paint(juce::Graphics& g) override {
     auto r = getLocalBounds().toFloat().reduced(0.0f, 2.0f);
-    g.setColour(isMouseOver(true) ? kRowHover : kRowBg);
+    g.setColour(tone(isMouseOver(true) ? kRowHover : kRowBg));
     g.fillRoundedRectangle(r, 6.0f);
     auto text = getLocalBounds().reduced(12, 4).withTrimmedRight(textRight_);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.setFont(juce::Font(juce::FontOptions(13.0f)));
     if (slot_ > 0) g.drawText(juce::String(slot_), text.removeFromLeft(26), juce::Justification::centredLeft);
     auto top = text.removeFromTop(text.getHeight() / 2 + 2);
-    g.setColour(kText);
+    g.setColour(tone(kText));
     g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
     g.drawText(name_, top, juce::Justification::bottomLeft, true);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.setFont(juce::Font(juce::FontOptions(12.0f)));
     g.drawText(detail_, text, juce::Justification::topLeft, true);
   }
@@ -134,7 +135,7 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
   addAndMakeVisible(search_);
   search_.setTextToShowWhenEmpty(TRANS("Search the favourites"), kDim);
   search_.setColour(juce::TextEditor::backgroundColourId, kRowBg);
-  search_.setColour(juce::TextEditor::textColourId, kText);
+  setStyledColour(search_, juce::TextEditor::textColourId, kText);
   search_.setColour(juce::TextEditor::outlineColourId, juce::Colour(0xff3a404c));
   search_.setFont(juce::Font(juce::FontOptions(15.0f)));
   search_.setIndents(10, 6);
@@ -395,7 +396,7 @@ void OpenPanel::visibilityChanged() {
   if (isShowing() && !kMobile) search_.grabKeyboardFocus();
 }
 
-void OpenPanel::paint(juce::Graphics& g) { g.fillAll(kBg); }
+void OpenPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBg)); }
 
 void OpenPanel::resized() {
   auto r = getLocalBounds().reduced(14);

@@ -336,10 +336,6 @@ inline juce::String macThermalState() { return {}; }
 bool closeFrontWindow(juce::Component* mainWindow);
 inline const juce::Identifier kStaysOpen{"mpStaysOpen"};
 
-// On a phone or tablet, the default look made for a finger: the same colours,
-// with menu rows tall enough to touch. Installed once at startup and removed
-// before shutdown; nothing happens elsewhere.
-void installTouchLook();
 // A menu that a click outside closes without the click doing anything else
 // (#1247). JUCE closes a menu at once on a click outside it and lets the
 // click through to what lies under it, unless the click lands on the
@@ -348,7 +344,6 @@ void installTouchLook();
 juce::PopupMenu::Options closingClickStays(juce::PopupMenu::Options o);
 // menu.showMenuAsync, with closingClickStays.
 void showMenu(juce::PopupMenu& menu, const juce::PopupMenu::Options& o, std::function<void(int)> done = nullptr);
-void removeTouchLook();
 
 // Whether a file name is something a phone or tablet opens: a .rar or .orgue
 // package. Always true on a desktop, which opens loose definitions too.
