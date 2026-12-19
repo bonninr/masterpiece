@@ -3071,6 +3071,8 @@ public:
   }
   // How many samples the organ loaded holds retuned.
   size_t retunedSamples() const { return samples_.bakedCount(); }
+  // How many hold their pipe's voicing shelf and harmonic level (#1749).
+  size_t shelvedSamples() const { return samples_.shelvedCount(); }
   // The player chose, in the load window, to open the organ without waiting
   // for its cache: the write is stopped and the next load reads the samples.
   void skipCacheSave() { skipCacheSave_.store(true); }

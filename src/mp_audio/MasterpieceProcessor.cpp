@@ -7030,7 +7030,7 @@ void MasterpieceProcessor::armBake() {
     return;
   }
   // Retuning at load is the player's choice; the pipes' shelves go into the
-  // samples either way (#1749).
+  // samples it retunes, the ones that play at their pipe's own pitch (#1749).
   const bool retune = tuneAtLoad_.load();
   // A file at half the device's rate keeps its rate, for the voices to
   // render at it (#1591).
@@ -7047,9 +7047,19 @@ void MasterpieceProcessor::armBake() {
   // The pipe's own shelves to filter into its samples (#1749): its voicing
   // shelf and its harmonic level, as the voices would run them (armShelf).
   // None for a layer whose harmonics a knob moves: the voices follow it. A
-  // sample two layers share with different shelves keeps them in the voices.
+  // sample two layers share with different shelves, or at different pitches,
+  // keeps them in the voices: a shelf in the frames moves with the pitch the
+  // frames are played at. So does a sample a pipe borrows from a neighbour.
   std::unordered_set<Id> shelfClash;
-  const bool shelvesOn = featureOn("bake-shelves", true) && sampleRate_ > 0.0;
+  const bool shelvesOn = retune && featureOn("bake-shelves", true) && sampleRate_ > 0.0;
+  for (Id rankId : rankIds)
+    for (const auto& pipe : model_.ranks.at(rankId).pipes) {
+      if (pipe.borrowedFromPipeId == 0) continue;
+      for (const auto& layer : pipe.layers) {
+        for (const auto& a : layer.attacks) shelfClash.insert(a.sample.sampleId);
+        for (const auto& rel : layer.releases) shelfClash.insert(rel.sample.sampleId);
+      }
+    }
   const auto shelvesOf = [&](const PipeLayer& layer, double pipeHz) {
     std::vector<std::array<double, 3>> sh;
     if (!shelvesOn || layer.harmonicControlId != 0) return sh;
@@ -7090,7 +7100,9 @@ void MasterpieceProcessor::armBake() {
             if (!sh.empty()) bakeShelves_.emplace(ref.sampleId, std::move(sh));
           } else {
             const auto it = bakeShelves_.find(ref.sampleId);
-            const bool same = it == bakeShelves_.end() ? sh.empty() : it->second == sh;
+            const double ownerHz = bakeOwners_.at(ref.sampleId).pipeHz;
+            const bool same = (it == bakeShelves_.end() ? sh.empty() : it->second == sh) &&
+                              std::fabs(pipeHz - ownerHz) <= 0.01 * ownerHz;
             if (!same) shelfClash.insert(ref.sampleId);
           }
         };
@@ -14024,6 +14036,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     if (samples_.bakes())
       juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(samples_.bakedCount())) +
                                " samples retuned at load, played with no interpolation at their pitch");
+    if (const size_t shelved = samples_.shelvedCount(); shelved > 0)
+      juce::Logger::writeToLog("load: " + juce::String(static_cast<int>(shelved)) +
+                               " samples hold their pipe's voicing shelf and harmonic level");
     loadTremulantShapes(opts.organRootDir);
   }
 

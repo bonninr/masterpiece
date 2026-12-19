@@ -234,7 +234,8 @@ public:
   // The shelves each retuned sample's pipe layer runs, from its id, to filter
   // into its frames at load (SampleBuffer::shelfBaked). None keeps the frames
   // unfiltered and leaves the shelves to the voices.
-  // Applied with the retuning or without it, at the rate the frames have.
+  // Applied to a sample retuned to its pipe's pitch, at the rate the frames
+  // have.
   // `stamp` names every sample's shelves, for the sample cache; an empty
   // function turns it off.
   void setBakeShelves(std::function<std::vector<std::array<double, 3>>(Id)> shelves, std::string stamp) {
@@ -251,6 +252,8 @@ public:
   bool uniformRate(double& hz) const;
   // How many samples the last load retuned.
   size_t bakedCount() const;
+  // How many samples hold their pipe's shelves in their frames (#1749).
+  size_t shelvedCount() const;
   // What readInto takes for one sample.
   struct Bake {
     double rate = 0.0;                     // the device's, 0 to keep the file's

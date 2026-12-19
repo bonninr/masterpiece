@@ -588,8 +588,9 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   const double asked = bake != nullptr && bake->ratio && !(maxFrames > 0 && want < total)
                            ? bake->ratio(noted.fileMidiNote)
                            : -1.0;
-  // The pipe's shelves go into a sample held whole (#1749).
-  const bool shelving = bake != nullptr && !bake->shelves.empty() && !(maxFrames > 0 && want < total);
+  // The pipe's shelves go into a sample held whole and retuned to its pipe's
+  // pitch (#1749): a shelf in the frames moves with the pitch they play at.
+  const bool shelving = bake != nullptr && !bake->shelves.empty() && asked > 0.5 && asked < 2.0;
 
   // A WAV or AIFF file of 24 or 16 bits holds whole counts, and the float
   // path would return each one unchanged: the reader's count times 2^-31
@@ -602,7 +603,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   const bool wholeCounts =
       (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
       (reader.bitsPerSample == 24 || reader.bitsPerSample == 16) && fileChannels <= 2 &&
-      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !shelving && !rateMoves &&
+      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
       (storage == SampleStorage::Int24 ||
        (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
 
@@ -665,6 +666,8 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // the sample to the voices.
   const auto applyShelves = [&] {
     if (want <= 0) return;
+    for (const auto& sh : bake->shelves)
+      if (!(sh[0] > 0.0 && sh[0] * 1000.0 < 0.45 * out.sampleRate)) return;
     {
       bool boosts = false;
       for (const auto& sh : bake->shelves) boosts = boosts || sh[2] > 0.0;
@@ -780,19 +783,6 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
         }
       }
     }
-  }
-  // Shelves with no retuning: the frames at the file's own rate.
-  if (asked <= 0.0 && shelving) {
-    applyShelves();
-    if (out.shelfBaked && reader.bitsPerSample > 0 && reader.bitsPerSample <= 16 &&
-        channels == static_cast<int>(reader.numChannels))
-      for (int c = 0; c < channels; ++c) {
-        float* d = scratch.getWritePointer(c);
-        for (int64_t i = 0; i < want; ++i) {
-          const float r = std::round(d[i] * 32768.0f);
-          d[i] = (std::isfinite(r) ? std::clamp(r, -32768.0f, 32767.0f) : 0.0f) / 32768.0f;
-        }
-      }
   }
   if (targetRate > 0.0 && std::abs(targetRate - out.sampleRate) > 1.0) {
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
@@ -3379,6 +3369,17 @@ size_t SampleLibrary::bakedCount() const {
   for (const auto& [id, buf] : *store) {
     (void)id;
     if (buf->bakedRatio != 1.0) ++n;
+  }
+  return n;
+}
+
+size_t SampleLibrary::shelvedCount() const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr) return 0;
+  size_t n = 0;
+  for (const auto& [id, buf] : *store) {
+    (void)id;
+    if (buf->shelfBaked) ++n;
   }
   return n;
 }

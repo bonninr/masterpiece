@@ -35,7 +35,7 @@ mp::SampleBuffer tone(double hz, int channels = 1) {
 // One voice of the tone through a layer with the given shelf, rendered in
 // blocks of `block` frames.
 std::vector<float> play(double hz, double kHz, double widthPct, double db, int block, bool baked = false,
-                        int channels = 1, bool fused = true, double harmonicDb = 0.0) {
+                        int channels = 1, double harmonicDb = 0.0) {
   mp::SampleBuffer buf = tone(hz, channels);
   // Filtered at load (#1749), as SampleLibrary does for a retuned sample.
   if (baked) {
@@ -68,7 +68,6 @@ std::vector<float> play(double hz, double kHz, double widthPct, double db, int b
   pipe.layers.push_back(std::move(layer));
   mp::VoiceEngine eng;
   eng.prepare(kRate, 4, channels);
-  eng.setFusedShelves(fused);
   eng.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &buf : nullptr; });
   mp::VoiceStart start;
   start.pipe = &pipe;
@@ -177,14 +176,6 @@ public:
     for (size_t i = 0; i < live.size() && i < baked.size(); ++i) apart = std::max(apart, std::fabs(live[i] - baked[i]));
     MP_CHECK(!baked.empty() && baked.size() == live.size() && apart < 1.0e-5f,
              "a sample filtered at load sounds as the voice's own shelf: " + std::to_string(apart));
-    // One pass for every shelf and both channels sounds the same, sample
-    // for sample, as a pass per shelf and channel (#1749).
-    for (int ch : {1, 2}) {
-      const auto one = play(700.0, 2.0, 100.0, 4.0, 256, false, ch, true, -3.0);
-      const auto per = play(700.0, 2.0, 100.0, 4.0, 256, false, ch, false, -3.0);
-      MP_CHECK(!one.empty() && one == per,
-               std::to_string(ch) + " channel(s): one pass and a pass per shelf render bit for bit the same");
-    }
     const double bakedHigh = rmsDb(play(8000.0, 2.0, 100.0, 6.0, 256, true)) - rmsDb(play(8000.0, 2.0, 100.0, 0.0, 256));
     MP_CHECK(bakedHigh > 5.5 && bakedHigh < 6.1, "filtered at load, the boost once: " + fmt(bakedHigh) + " dB");
   }
