@@ -335,7 +335,9 @@ public:
     };
     deviceWatch_.changed = [this] {
       juce::MessageManager::callAsync([this] { applyOutputChannels(); });
+      deviceSave_.startTimer(2000);
     };
+    deviceSave_.save = [this] { writeAudioState(); };
     devices_->addChangeListener(&deviceWatch_);
     applyOutputChannels();
 
@@ -1032,15 +1034,9 @@ public:
 #endif
     if (touchLog_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(touchLog_.get());
     if (heldFinger_ != nullptr) juce::Desktop::getInstance().removeGlobalMouseListener(heldFinger_.get());
-    // The device state is written on the way out rather than on every change:
-    // a player dragging a buffer-size slider would otherwise rewrite the file
-    // once per pixel.
-    if (devices_)
-      if (auto state = devices_->createStateXml()) {
-        const auto f = audioSettingsFile();
-        f.getParentDirectory().createDirectory();
-        mp::writeTextFile(f, state->toString());
-      }
+    // The device state, once more on the way out.
+    deviceSave_.stopTimer();
+    writeAudioState();
 
     // The main window's place, for the next start (#53): where it was before
     // full screen, if it is full screen now.
@@ -1066,6 +1062,7 @@ public:
     if (proc_) proc_->onOutputChannelsWanted = nullptr;
     if (devices_) devices_->removeChangeListener(&deviceWatch_);
     deviceWatch_.changed = nullptr;
+    deviceSave_.save = nullptr;
     if (devices_ && player_) {
       devices_->removeAudioCallback(player_.get());
       for (auto& r : routes_)
@@ -1536,6 +1533,25 @@ private:
       if (changed) changed();
     }
   } deviceWatch_;
+  // The device state is written two seconds after the last change, and at
+  // quit: a new device survives a crash, and a player dragging a buffer-size
+  // slider does not rewrite the file once per pixel. Only the player's own
+  // choice is written; a device the program fell back to is not.
+  struct DeviceSave : juce::Timer {
+    std::function<void()> save;
+    void timerCallback() override {
+      stopTimer();
+      if (save) save();
+    }
+  } deviceSave_;
+  void writeAudioState() {
+    if (devices_ == nullptr) return;
+    if (auto state = devices_->createStateXml()) {
+      const auto f = audioSettingsFile();
+      f.getParentDirectory().createDirectory();
+      mp::writeTextFile(f, state->toString());
+    }
+  }
 
   // The device channels the mixer's pairs need, up to what the device has:
   // the device opens them, and the engine is given that many outputs. The
