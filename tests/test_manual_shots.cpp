@@ -85,6 +85,8 @@ struct ManualShotsProbe final : mp::test::Test {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
       proc.setSimpleMode(false, false);
+      // Settings and the setup show the style of the pictures as chosen.
+      if (const char* style = std::getenv("MP_SHOTS_STYLE")) proc.setStyleSetting(shotsStyle(style).toString());
       // The standalone program's remote server: its tab shows only with a status.
       proc.remoteStatus = [] { return TRANS("Off"); };
       juce::AudioDeviceManager devices;

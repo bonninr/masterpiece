@@ -240,8 +240,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     auto b = std::make_unique<juce::TextButton>(name);
     b->setRadioGroupId(group);
     b->setClickingTogglesState(true);
-    // The chosen one clear in every style.
-    b->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6f8f));
+    // The chosen one clear in every style; lightStyleChoices sets its face.
     b->onClick = std::move(click);
     addChildComponent(*b);
     out.push_back(std::move(b));
@@ -310,6 +309,8 @@ void WizardPanel::useStyle(const StyleParts& parts) {
 
 void WizardPanel::lightStyleChoices(const StyleParts& parts) {
   const auto presets = stylePresets();
+  for (auto* list : {&presetChoices_, &shapeChoices_})
+    for (auto& b : *list) b->setColour(juce::TextButton::buttonOnColourId, chosenColour());
   for (size_t i = 0; i < presetChoices_.size() && i < presets.size(); ++i)
     presetChoices_[i]->setToggleState(presets[i].parts == parts, juce::dontSendNotification);
   const auto shapes = buttonShapeChoices();

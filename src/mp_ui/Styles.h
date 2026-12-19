@@ -223,5 +223,8 @@ public:
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down,
                       bool piston);
 bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston);
+// The face of a chosen choice: the button colours' drawn-stop colour, where
+// they have one (gold, amber), else a clear blue.
+juce::Colour chosenColour();
 
 }  // namespace mp::ui

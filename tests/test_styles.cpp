@@ -185,6 +185,8 @@ public:
                "the old style lines read as parts: " + again.styleSetting().toStdString());
     }
     proc.setStyleSetting({});
+    proc.deleteSavedStyle("My gold  pistons");
+    MP_CHECK(proc.savedStyles().empty(), "a saved style can go");
 
     {
       // Settings > General: a style sets every part, a part of one's own
@@ -202,9 +204,11 @@ public:
                  "a style sets its parts: " + proc.styleSetting().toStdString());
         snapshot(panel, "style-settings-gold");
         colourBox->setSelectedId(2, juce::sendNotificationSync);
-        MP_CHECK(StyleParts::fromString(proc.styleSetting()).colours == "midnight" && preset->getSelectedId() == 0 &&
-                     preset->getText() == TRANS("Custom"),
-                 "a part of one's own makes the style custom");
+        MP_CHECK(StyleParts::fromString(proc.styleSetting()).colours == "midnight",
+                 "a part of one's own changes the style: " + proc.styleSetting().toStdString());
+        MP_CHECK(preset->getSelectedId() == 0 && preset->getText() == TRANS("Custom"),
+                 "a part of one's own makes the style custom: " + juce::String(preset->getSelectedId()).toStdString() +
+                     " " + preset->getText().toStdString());
         proc.saveStyle("Mine", proc.styleSetting());
       }
     }

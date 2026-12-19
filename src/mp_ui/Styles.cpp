@@ -50,18 +50,25 @@ struct PaletteSpec {
   juce::uint32 rimColour;
   float rimWidth;
   bool bold;
+  // Stops and couplers drawn as drawstops: a dark face paints the stops that
+  // are in with it, and `stopOn`, when given, the ones drawn.
+  bool stopFaces;
+  juce::uint32 stopOn;
 };
 
+// The drawstop colours of the stop list and the couplers window.
+constexpr juce::uint32 kStopIn = 0xff2a2f3a, kStopDrawn = 0xffeee3c6;
+
 const PaletteSpec kPalettes[] = {
-    {"standard", 0, 0, 0, Rim::Shape, 0, 0.0f, false},
-    {"blue", 0xff34506e, 0xfff2f5fa, 0, Rim::Shape, 0, 0.0f, false},
-    {"silver", 0xffc4c8ce, 0xff1b1e24, 0, Rim::Plain, 0xff6c7179, 1.0f, false},
-    {"ivory", 0xffe9e2cf, 0xff1b1b1b, 0xff7a1010, Rim::Plain, 0xff8a8270, 1.0f, false},
-    {"ebony", 0xff141414, 0xffe8e0c8, 0, Rim::Plain, 0xff000000, 1.0f, false},
-    {"brass", 0xff2b2b2b, 0xfff0e2b6, 0, Rim::Gold, 0, 2.0f, false},
-    {"gold", 0xff0c0b09, 0xffe8c36a, 0, Rim::Gold, 0, 1.5f, false},
-    {"amber", 0xff0b0c0e, 0xffffb347, 0, Rim::Text, 0, 1.0f, true},
-    {"contrast", 0xff000000, 0xffffffff, 0xff000000, Rim::Contrast, 0, 2.0f, true},
+    {"standard", 0, 0, 0, Rim::Shape, 0, 0.0f, false, false, 0},
+    {"blue", 0xff34506e, 0xfff2f5fa, 0, Rim::Shape, 0, 0.0f, false, true, 0},
+    {"silver", 0xffc4c8ce, 0xff1b1e24, 0, Rim::Plain, 0xff6c7179, 1.0f, false, false, 0},
+    {"ivory", 0xffe9e2cf, 0xff1b1b1b, 0xff7a1010, Rim::Plain, 0xff8a8270, 1.0f, false, false, 0},
+    {"ebony", 0xff141414, 0xffe8e0c8, 0, Rim::Plain, 0xff000000, 1.0f, false, true, 0},
+    {"brass", 0xff2b2b2b, 0xfff0e2b6, 0, Rim::Gold, 0, 2.0f, false, true, 0},
+    {"gold", 0xff0c0b09, 0xffe8c36a, 0, Rim::Gold, 0, 1.5f, false, true, 0xffe8c36a},
+    {"amber", 0xff0b0c0e, 0xffffb347, 0, Rim::Text, 0, 1.0f, true, true, 0xffffb347},
+    {"contrast", 0xff000000, 0xffffffff, 0xff000000, Rim::Contrast, 0, 2.0f, true, false, 0},
 };
 
 // The window colours and the looks for lists, boxes and sliders, by key.
@@ -582,8 +589,12 @@ bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, b
   if (contrast) {
     base = down || on ? juce::Colour(0xffffff00) : juce::Colours::black;
   } else {
-    if (b.isColourSpecified(own)) base = b.findColour(own);
-    else if (on) base = base.brighter(0.35f);
+    if (b.isColourSpecified(own)) {
+      const auto mine = b.findColour(own);
+      if (palette.stopFaces && !on && mine.getARGB() == kStopIn) base = juce::Colour(palette.face);
+      else if (palette.stopOn != 0 && on && mine.getARGB() == kStopDrawn) base = juce::Colour(palette.stopOn);
+      else base = mine;
+    } else if (on) base = base.brighter(0.35f);
     if (over) base = base.brighter(0.15f);
     if (down) base = base.darker(0.25f);
   }
@@ -688,6 +699,8 @@ bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, b
   return true;
 }
 
+juce::Colour chosenColour() { return juce::Colour(paletteSpec->stopOn != 0 ? paletteSpec->stopOn : 0xff2f6f8fu); }
+
 bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston) {
   if (standardButtons(piston)) return false;
   const auto& palette = *paletteSpec;
@@ -700,6 +713,12 @@ bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston) {
   const int own = on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
   const bool ownText = b.isColourSpecified(own) && !contrast;
   if (ownText) text = b.findColour(own);
+  // A drawstop in the palette's colours reads in the palette's lettering.
+  const auto face = b.findColour(on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId);
+  if (ownText && palette.stopFaces && !on && face.getARGB() == kStopIn) text = juce::Colour(palette.text);
+  if (ownText && palette.stopOn != 0 && on && face.getARGB() == kStopDrawn)
+    text = juce::Colour(palette.stopOn).getPerceivedBrightness() > 0.6f ? juce::Colour(0xff1b1e24)
+                                                                        : juce::Colours::white;
   if (contrast && (on || b.isDown())) text = juce::Colour(palette.onText);
   else if (on && b.isColourSpecified(juce::TextButton::buttonOnColourId) && !ownText && !contrast)
     // On the button's own colour: dark on a light one, a drawn stop's cream.
