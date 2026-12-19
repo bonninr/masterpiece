@@ -1360,12 +1360,15 @@ void MasterpieceProcessor::setRankRoutes(const std::vector<std::pair<Id, std::va
     mixer_.rankRoutings[rankId] = r;
   }
   placeRanksInGroups();
+  // Saved on the next flush like every other change to the organ (#1756).
+  markSettingsDirty();
 }
 
 void MasterpieceProcessor::followDefault(const std::vector<Id>& ranks) {
   const AudioLock lock(*this);
   for (Id rankId : ranks) mixer_.rankRoutings.erase(rankId);
   placeRanksInGroups();
+  markSettingsDirty();
 }
 
 void MasterpieceProcessor::placeRanksInGroups() {
