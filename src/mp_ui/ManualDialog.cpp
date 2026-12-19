@@ -1,6 +1,7 @@
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 namespace {
@@ -37,8 +38,8 @@ public:
                         bool selected) override {
     const auto& list = rows();
     if (row < 0 || row >= static_cast<int>(list.size())) return;
-    if (selected) g.fillAll(juce::Colour(0xff2f3a4d));
-    g.setColour(juce::Colour(0xffdfe6f0));
+    if (selected) g.fillAll(tone(juce::Colour(0xff2f3a4d)));
+    g.setColour(tone(juce::Colour(0xffdfe6f0)));
     g.setFont(13.0f);
 
     g.drawText(ManualDialog::describeKeys(proc_, list[static_cast<size_t>(row)]), 6, 0, w - 12, h,
@@ -153,7 +154,7 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
   model_ = std::make_unique<BindingList>(proc_, keyboardId_);
   addAndMakeVisible(list_);
   list_.setModel(model_.get());
-  list_.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff141820));
+  setStyledColour(list_, juce::ListBox::backgroundColourId, juce::Colour(0xff141820));
   list_.setRowHeight(22);
   addChildComponent(empty_);
   empty_.setInterceptsMouseClicks(false, false);
@@ -379,7 +380,7 @@ void ManualDialog::timerCallback() {
   debounce_.setValue(b.debounceMs, juce::dontSendNotification);
 }
 
-void ManualDialog::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff1b1e24)); }
+void ManualDialog::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff1b1e24))); }
 
 void ManualDialog::resized() {
   auto r = getLocalBounds().reduced(12);
@@ -487,7 +488,7 @@ public:
   }
   ~ManualPistonsPanel() override { stop(); }
 
-  void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff1b1e24)); }
+  void paint(juce::Graphics& g) override { g.fillAll(tone(juce::Colour(0xff1b1e24))); }
 
   void resized() override {
     auto r = getLocalBounds().reduced(12);
@@ -637,9 +638,9 @@ public:
       : tabs_(juce::TabbedButtonBar::TabsAtTop) {
     addAndMakeVisible(tabs_);
     const auto bg = juce::Colour(0xff1b1e24);
-    tabs_.addTab(TRANS("Keys"), bg, new ManualDialog(p, keyboardId), true);
-    tabs_.addTab(TRANS("Controls"), bg, new ManualPistonsPanel(p, keyboardId), true);
-    tabs_.addTab(TRANS("Send"), bg,
+    addStyledTab(tabs_, TRANS("Keys"), bg, new ManualDialog(p, keyboardId), true);
+    addStyledTab(tabs_, TRANS("Controls"), bg, new ManualPistonsPanel(p, keyboardId), true);
+    addStyledTab(tabs_, TRANS("Send"), bg,
                  MidiEventDialog::makeSendPanel(p, MidiTargetKind::Keyboard, keyboardId).release(),
                  true);
     tabs_.setCurrentTabIndex(static_cast<int>(first));

@@ -91,7 +91,6 @@ private:
   PistonLook pistonLook_;
   std::array<juce::TextButton, 4> samplePistons_;
   void chooseStyle();
-  std::vector<std::pair<juce::Label*, TextShade>> shaded_;
   void lookAndFeelChanged() override;
   // Step 2 embeds JUCE's own device selector rather than reimplementing it:
   // the list of drivers, rates and buffer sizes is the operating system's

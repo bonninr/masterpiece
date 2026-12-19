@@ -87,13 +87,9 @@ bool WizardPanel::needsKeyboardStep(const MasterpieceProcessor& proc) {
 WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                          juce::AudioDeviceManager& devices, bool keyboardsOnly)
     : keyboardsOnly_(keyboardsOnly), proc_(proc), devices_(devices) {
-  // Each label's shade, coloured again when the style changes.
-  auto style = [this](juce::Label& l, float size, juce::Colour colour) {
-    const TextShade shade = colour == juce::Colours::white       ? kBright
-                            : colour == juce::Colours::lightgrey ? kSoft
-                                                                 : kDim;
-    shaded_.push_back({&l, shade});
-    l.setColour(juce::Label::textColourId, windowText(shade));
+  // Each label in the standard colours; the style moves them as it draws.
+  auto style = [](juce::Label& l, float size, juce::Colour colour) {
+    l.setColour(juce::Label::textColourId, colour);
     l.setFont(juce::Font(juce::FontOptions(size)));
     l.setJustificationType(juce::Justification::topLeft);
   };
@@ -443,10 +439,7 @@ void WizardPanel::paint(juce::Graphics& g) {
   g.fillAll(windowBackground());
 }
 
-void WizardPanel::lookAndFeelChanged() {
-  for (const auto& [label, shade] : shaded_) label->setColour(juce::Label::textColourId, windowText(shade));
-  repaint();
-}
+void WizardPanel::lookAndFeelChanged() { repaint(); }
 
 void WizardPanel::resized() {
   auto r = getLocalBounds().reduced(16);

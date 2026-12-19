@@ -1,5 +1,7 @@
 #include "LearnToast.h"
 
+#include "Styles.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -59,11 +61,11 @@ void LearnToast::timerCallback() { apply(); }
 
 void LearnToast::paint(juce::Graphics& g) {
   const auto r = getLocalBounds().toFloat().reduced(1.0f);
-  g.setColour(juce::Colour(0xe0202830));
+  g.setColour(tone(juce::Colour(0xe0202830)));
   g.fillRoundedRectangle(r, 8.0f);
-  g.setColour(juce::Colour(0xff6fcf8f));
+  g.setColour(tone(juce::Colour(0xff6fcf8f)));
   g.drawRoundedRectangle(r, 8.0f, 1.5f);
-  g.setColour(juce::Colours::white);
+  g.setColour(tone(juce::Colours::white));
   g.setFont(juce::FontOptions(16.0f, juce::Font::bold));
   g.drawFittedText(text_, getLocalBounds().reduced(14, 0), juce::Justification::centred, 1);
 }

@@ -1246,7 +1246,7 @@ void EnginePanel::timerCallback() {
   memory_.setText(text, juce::dontSendNotification);
 }
 
-void EnginePanel::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff1b1e24)); }
+void EnginePanel::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff1b1e24))); }
 
 // The memory settings as combinations worth having, rather than as four
 // independent questions. Measured on a 44-stop, 17 GB set these span 21.6 GB
@@ -3606,12 +3606,12 @@ public:
   void paint(juce::Graphics& g) override {
     g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
-    g.setColour(juce::Colour(0xff1f232b));
+    g.setColour(tone(juce::Colour(0xff1f232b)));
     g.fillRoundedRectangle(a, 4.0f);
     const auto yOf = [&](double db) {
       return a.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, (db + 24.0) / 48.0)) * a.getHeight();
     };
-    g.setColour(juce::Colour(0xff3a4150));
+    g.setColour(tone(juce::Colour(0xff3a4150)));
     g.drawHorizontalLine(juce::roundToInt(yOf(0.0)), a.getX(), a.getRight());
     VoicingEqSettings eq = shown();
     const bool on = eq.on;
@@ -3625,7 +3625,7 @@ public:
       if (c == 0) curve.startNewSubPath(x, y);
       else curve.lineTo(x, y);
     }
-    g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+    g.setColour(tone(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0)));
     g.strokePath(curve, juce::PathStrokeType(1.5f));
   }
 
@@ -3780,22 +3780,22 @@ public:
       const auto b = faders_[i]->getBounds();
       // The sharps a shade darker, as on the keyboard.
       if (juce::MidiMessage::isMidiNoteBlack(notes_[i])) {
-        g.setColour(juce::Colour(0xff111317));
+        g.setColour(tone(juce::Colour(0xff111317)));
         g.fillRect(b);
       }
       if (notes_[i] == chosen_) {
-        g.setColour(juce::Colour(0xff2e4a3a));
+        g.setColour(tone(juce::Colour(0xff2e4a3a)));
         g.fillRect(b);
-        g.setColour(juce::Colours::white);
+        g.setColour(tone(juce::Colours::white));
         g.drawRect(b, 1);
       }
       // Every pipe named under its fader (#1259): the C's and the chosen
       // pipe brighter, the sharps dimmer.
       const bool strong = notes_[i] % 12 == 0 || notes_[i] == chosen_;
-      g.setColour(notes_[i] == chosen_ ? juce::Colours::white
+      g.setColour(tone(notes_[i] == chosen_ ? juce::Colours::white
                   : strong           ? juce::Colours::lightgrey
                   : juce::MidiMessage::isMidiNoteBlack(notes_[i]) ? juce::Colour(0xff7d8594)
-                                                                  : juce::Colour(0xffa9b1bf));
+                                                                  : juce::Colour(0xffa9b1bf)));
       g.setFont(juce::FontOptions(strong ? 10.5f : 9.0f));
       g.drawText(noteName(notes_[i]), b.getX(), b.getBottom() + 1, kFaderW, kNameH - 2,
                  juce::Justification::centred);
@@ -4935,18 +4935,18 @@ public:
   void paint(juce::Graphics& g) override {
     g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
-    g.setColour(juce::Colour(0xff1f232b));
+    g.setColour(tone(juce::Colour(0xff1f232b)));
     g.fillRoundedRectangle(a, 4.0f);
     const auto xOfHz = [&](double hz) { return a.getX() + a.getWidth() * static_cast<float>(std::log10(hz / 20.0) / 3.0); };
     const auto yOf = [&](double db) {
       return a.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, (db + 18.0) / 36.0)) * a.getHeight();
     };
-    g.setColour(juce::Colour(0xff2c313b));
+    g.setColour(tone(juce::Colour(0xff2c313b)));
     for (double hz : {100.0, 1000.0, 10000.0}) g.drawVerticalLine(juce::roundToInt(xOfHz(hz)), a.getY(), a.getBottom());
     for (double db : {-12.0, 12.0}) g.drawHorizontalLine(juce::roundToInt(yOf(db)), a.getX(), a.getRight());
-    g.setColour(juce::Colour(0xff3a4150));
+    g.setColour(tone(juce::Colour(0xff3a4150)));
     g.drawHorizontalLine(juce::roundToInt(yOf(0.0)), a.getX(), a.getRight());
-    g.setColour(juce::Colour(0xff6a7180));
+    g.setColour(tone(juce::Colour(0xff6a7180)));
     g.setFont(juce::FontOptions(11.0f));
     static const std::pair<double, const char*> kMarks[] = {{100.0, "100"}, {1000.0, "1k"}, {10000.0, "10k"}};
     for (const auto& [hz, text] : kMarks)
@@ -4966,7 +4966,7 @@ public:
       if (c == 0) curve.startNewSubPath(x, yOf(db));
       else curve.lineTo(x, yOf(db));
     }
-    g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+    g.setColour(tone(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0)));
     g.strokePath(curve, juce::PathStrokeType(1.5f));
   }
 
@@ -8120,14 +8120,14 @@ int TabNamesLook::longestWordWidth(juce::TabBarButton& button, int tabDepth) {
 }
 
 int TabNamesLook::getTabButtonBestWidth(juce::TabBarButton& button, int tabDepth) {
-  const int own = juce::LookAndFeel_V4::getTabButtonBestWidth(button, tabDepth);
+  const int own = FollowingLook::getTabButtonBestWidth(button, tabDepth);
   auto& bar = button.getTabbedButtonBar();
   // As TabbedButtonBar::updateTabPositions counts the bar's length.
   const int overlap = getTabButtonOverlap(tabDepth) + getTabButtonSpaceAroundImage() * 2;
   int wanted = std::max(0, overlap), least = wanted, room = bar.isVertical() ? bar.getHeight() : bar.getWidth();
   for (int i = 0; i < bar.getNumTabs(); ++i)
     if (auto* tab = bar.getTabButton(i)) {
-      const int w = juce::LookAndFeel_V4::getTabButtonBestWidth(*tab, tabDepth);
+      const int w = FollowingLook::getTabButtonBestWidth(*tab, tabDepth);
       wanted += w - overlap;
       least += std::min(w, longestWordWidth(*tab, tabDepth)) - overlap;
     }
@@ -8169,7 +8169,7 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
   // General first: its display mode decides what every other tab shows. The
   // language, text size and font are part of it (they were Preferences).
-  tabs_.addTab(TRANS("General"), bg, &generalScroll_, false);
+  addStyledTab(tabs_, TRANS("General"), bg, &generalScroll_, false);
   // Then the sound: the device, and how the computer plays it. Without a
   // device manager -- a plugin, whose host owns the audio device and the
   // MIDI ports -- the Audio and MIDI tabs are left out.
@@ -8179,28 +8179,28 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
     audio_ = std::move(panel);
     // The compressor and the limiter make the tab taller than the window.
     audioScroll_ = std::make_unique<ScrollHost>(*audio_, 0, [audio] { return audio->contentHeight(); });
-    tabs_.addTab(TRANS("Audio"), bg, audioScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("Audio"), bg, audioScroll_.get(), false);
   }
-  tabs_.addTab(TRANS("Performance"), bg, &performanceScroll_, false);
+  addStyledTab(tabs_, TRANS("Performance"), bg, &performanceScroll_, false);
   // Then MIDI: the devices and channels, then the console's own messages and
   // its learning, then its text display. The metronome is a window of its own,
   // in the Window menu.
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Console);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    tabs_.addTab(TRANS("MIDI"), bg, midiScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("MIDI"), bg, midiScroll_.get(), false);
     events_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Events);
     eventsScroll_ = std::make_unique<ScrollHost>(*events_, 0, [this] { return events_->contentHeight(); });
-    tabs_.addTab(TRANS("Console MIDI"), bg, eventsScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("Console MIDI"), bg, eventsScroll_.get(), false);
   }
-  tabs_.addTab(TRANS("Console display"), bg, &display_, false);
+  addStyledTab(tabs_, TRANS("Console display"), bg, &display_, false);
   // Only where the program runs the server: the standalone program sets
   // remoteStatus; a plugin does not.
   if (p.remoteStatus) {
     remote_ = std::make_unique<RemotePanel>(p);
-    tabs_.addTab(TRANS("Remote control"), bg, remote_.get(), false);
+    addStyledTab(tabs_, TRANS("Remote control"), bg, remote_.get(), false);
   }
-  tabs_.addTab(TRANS("Diagnostics"), bg, &log_, false);
+  addStyledTab(tabs_, TRANS("Diagnostics"), bg, &log_, false);
   help_ = std::make_unique<TabHelpButton>(
       tabs_,
       std::map<juce::String, juce::String>{

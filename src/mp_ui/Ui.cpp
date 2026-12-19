@@ -431,7 +431,7 @@ void StopJamb::resized() {
   }
 }
 
-void StopJamb::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff20232a)); }
+void StopJamb::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff20232a))); }
 
 // ------------------------------------------------------------ expression
 
@@ -717,7 +717,7 @@ public:
 
   void paint(juce::Graphics& g) override {
     const auto area = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0xff15171c));
+    g.setColour(tone(juce::Colour(0xff15171c)));
     g.fillRect(area);
     const auto x = [&](float db) {
       return area.getX() + area.getWidth() * (db - kLowDb) / (kHighDb - kLowDb);
@@ -727,11 +727,11 @@ public:
     };
     // A line every 12 dB, and 0 dBFS a little brighter.
     for (float db = -48.0f; db <= 0.0f; db += 12.0f) {
-      g.setColour(db == 0.0f ? juce::Colour(0xff4a505c) : juce::Colour(0xff2a2e36));
+      g.setColour(tone(db == 0.0f ? juce::Colour(0xff4a505c) : juce::Colour(0xff2a2e36)));
       g.drawVerticalLine(juce::roundToInt(x(db)), area.getY(), area.getBottom());
       g.drawHorizontalLine(juce::roundToInt(y(db)), area.getX(), area.getRight());
     }
-    g.setColour(juce::Colour(0xff3a3f4a));
+    g.setColour(tone(juce::Colour(0xff3a3f4a)));
     g.drawLine(x(kLowDb), y(kLowDb), x(kHighDb), y(kHighDb), 1.0f);
 
     const bool on = c_.enabled();
@@ -742,7 +742,7 @@ public:
       if (i == 0) curve.startNewSubPath(px, py);
       else curve.lineTo(px, py);
     }
-    g.setColour(on ? juce::Colour(0xff7fb2ff) : juce::Colour(0xff5a606c));
+    g.setColour(tone(on ? juce::Colour(0xff7fb2ff) : juce::Colour(0xff5a606c)));
     g.strokePath(curve, juce::PathStrokeType(2.0f));
 
     const float level = c_.detectorLevelDb();
@@ -750,13 +750,13 @@ public:
       const float in = std::min(level, kHighDb);
       const float out = c_.outputDbFor(in);
       const float straight = in + c_.makeupDb();
-      g.setColour(juce::Colour(0xffe05050));
+      g.setColour(tone(juce::Colour(0xffe05050)));
       g.fillRect(juce::Rectangle<float>(x(in) - 2.0f, y(straight), 4.0f,
                                         std::max(0.0f, y(out) - y(straight))));
-      g.setColour(juce::Colours::white);
+      g.setColour(tone(juce::Colours::white));
       g.fillEllipse(x(in) - 4.0f, y(out) - 4.0f, 8.0f, 8.0f);
     }
-    g.setColour(juce::Colour(0xff3a3f4a));
+    g.setColour(tone(juce::Colour(0xff3a3f4a)));
     g.drawRect(area, 1.0f);
   }
 
@@ -1156,9 +1156,9 @@ void TopBar::paint(juce::Graphics& g) {
   if (!meter_.isVisible()) return;
   const float x = static_cast<float>(volume_.getRight() + meter_.getX()) / 2.0f;
   const auto h = static_cast<float>(getHeight());
-  g.setColour(juce::Colour(0xff0a0b0d));
+  g.setColour(tone(juce::Colour(0xff0a0b0d)));
   g.fillRect(x - 1.0f, h * 0.25f, 1.0f, h * 0.5f);
-  g.setColour(juce::Colour(0xff4a4e56));
+  g.setColour(tone(juce::Colour(0xff4a4e56)));
   g.fillRect(x, h * 0.25f, 1.0f, h * 0.5f);
 }
 
@@ -1240,7 +1240,7 @@ void TuningButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   auto& lf = getLookAndFeel();
   lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId), highlighted,
                           down);
-  const auto colour = findColour(getToggleState() ? textColourOnId : textColourOffId)
+  const auto colour = styledColour(*this, getToggleState() ? textColourOnId : textColourOffId)
                           .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
   g.setColour(colour);
   // The name keeps the button's font, a little smaller to leave the step a
@@ -1385,7 +1385,7 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
 // current, and its choice acted on as under the button.
 // The menu bar drawn in the font of the buttons it stands for, each name as
 // wide as the band measured it: its own font left Window and Help cut off.
-class MenuBarLook final : public juce::LookAndFeel_V4 {
+class MenuBarLook final : public FollowingLook {
 public:
   explicit MenuBarLook(juce::TextButton& like) : like_(like) {}
   juce::Font getMenuBarFont(juce::MenuBarComponent&, int, const juce::String&) override {
@@ -2168,7 +2168,7 @@ public:
     const auto r = getLocalBounds().toFloat().withSizeKeepingCentre(side, side).reduced(3.0f);
     const auto colour = out_ ? juce::Colour(0xffe6cf7a)
                              : (over ? juce::Colours::white : juce::Colour(0xff9aa3b2));
-    g.setColour(colour);
+    g.setColour(tone(colour));
     const auto box = r.withTrimmedTop(3.0f).withTrimmedRight(3.0f);
     if (out_) g.fillRoundedRectangle(box, 1.5f);
     else g.drawRoundedRectangle(box, 1.5f, 1.2f);
@@ -3149,19 +3149,18 @@ void MasterpieceEditor::rebuildPageTabs() {
   if (pageTabPages_.empty())
     for (int i = 0; i < console_.pageCount(); ++i) pageTabPages_.push_back(i);
   for (int page : pageTabPages_)
-    pageTabs_.addTab(console_.pageName(page), juce::Colour(0xff2a2f3a), pageTabs_.getNumTabs());
+    addStyledTab(pageTabs_, console_.pageName(page), juce::Colour(0xff2a2f3a));
   panelTabs_.clear();
   for (size_t i = 0; i < panels_.size(); ++i)
     if (panelWindows_[i] == nullptr) {
       panelTabs_.push_back(static_cast<int>(i));
-      pageTabs_.addTab(panels_[i]->title(),
-                       juce::Colour(0xff3a3326), pageTabs_.getNumTabs());
+      addStyledTab(pageTabs_, panels_[i]->title(), juce::Colour(0xff3a3326));
     }
 #if MP_HAS_SCORE
   scoreTab_ = -1;
   if (score_ != nullptr && scoreWindow_ == nullptr) {
     scoreTab_ = pageTabs_.getNumTabs();
-    pageTabs_.addTab(TRANS("Score"), juce::Colour(0xff26333a), scoreTab_);
+    addStyledTab(pageTabs_, TRANS("Score"), juce::Colour(0xff26333a));
   }
 #endif
   underList_ = showable(underList_);

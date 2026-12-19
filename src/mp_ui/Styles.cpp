@@ -3,6 +3,7 @@
 #include "CalloutGrip.h"
 #include "Mobile.h"
 
+#include <algorithm>
 #include <memory>
 
 namespace mp::ui {
@@ -54,10 +55,10 @@ const ButtonSpec& findButtons(const juce::String& key) {
 // The look: one of JUCE's, with the finger's sizes, the list that a click
 // outside closes (#1247), round radio marks, and the button style.
 template <class Base>
-class StyleLook final : public Base {
+class StyleLook final : public ToneLook<Base> {
 public:
   template <class... A>
-  explicit StyleLook(A&&... a) : Base(std::forward<A>(a)...) {}
+  explicit StyleLook(A&&... a) : ToneLook<Base>(std::forward<A>(a)...) {}
 
   // Every scroll bar as wide as the Outputs lists' ones, easy to grab and drag
   // (#1521); wider still where the system draws them wider.
@@ -97,15 +98,83 @@ public:
   }
   void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over,
                             bool down) override {
-    if (!drawStyledButton(g, b, bg, over, down, false)) Base::drawButtonBackground(g, b, bg, over, down);
+    if (!drawStyledButton(g, b, bg, over, down, false)) ToneLook<Base>::drawButtonBackground(g, b, bg, over, down);
   }
   void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool over, bool down) override {
-    if (!drawStyledButtonText(g, b, false)) Base::drawButtonText(g, b, over, down);
+    if (!drawStyledButtonText(g, b, false)) ToneLook<Base>::drawButtonText(g, b, over, down);
   }
 };
 
 std::unique_ptr<juce::LookAndFeel> current;
-bool standardWindow = true;
+
+// How tone() moves colours: off under the standard style.
+struct Toning {
+  bool on = false;
+  bool light = false;     // a light window: accents darker
+  bool contrast = false;  // greys black or white
+  bool narrow = false;    // little room between window and text: mid greys nearer the text
+  juce::Colour back, text, away;
+} toning;
+
+// The standard window colour's brightness, where a grey starts to move
+// towards the text.
+const float kStandardBack = juce::Colour(0xff15171c).getPerceivedBrightness();
+// Below this spread between the channels a colour is a grey.
+constexpr int kGreySpread = 40;
+
+// The JUCE property a colour set on a component lives in, and ours with the
+// standard colour behind a moved one.
+juce::Identifier colourProperty(int id) { return "jcclr_" + juce::String::toHexString(id); }
+juce::Identifier standardProperty(int id) { return "mpstd_" + juce::String::toHexString(id); }
+
+// The looks of window parts of their own, given the style's colours again
+// when it changes. Never freed: looks that live as long as the program go
+// after it.
+std::vector<FollowingLook*>& followingLooks() {
+  static auto* looks = new std::vector<FollowingLook*>();
+  return *looks;
+}
+
+// JUCE's colour scheme for a look of its own: the style's own scheme, or the
+// standard dark one moved by tone() for a look without a scheme.
+juce::LookAndFeel_V4::ColourScheme followingScheme() {
+  using V4 = juce::LookAndFeel_V4;
+  if (auto* v4 = dynamic_cast<V4*>(current.get()); v4 != nullptr && toning.on) return v4->getCurrentColourScheme();
+  auto scheme = V4::getDarkColourScheme();
+  if (!toning.on) return scheme;
+  for (int i = 0; i < V4::ColourScheme::numColours; ++i) {
+    const auto id = static_cast<V4::ColourScheme::UIColour>(i);
+    scheme.setUIColour(id, tone(scheme.getUIColour(id)));
+  }
+  return scheme;
+}
+
+// Moves the colours set with setStyledColour() and addStyledTab() to the
+// style, in `c` and everything in it.
+void restyleTree(juce::Component& c) {
+  auto& props = c.getProperties();
+  juce::Array<std::pair<int, juce::Colour>> moves;
+  for (int i = 0; i < props.size(); ++i) {
+    const auto name = props.getName(i).toString();
+    if (name.startsWith("mpstd_"))
+      moves.add({name.substring(6).getHexValue32(),
+                 juce::Colour(static_cast<juce::uint32>(static_cast<int>(props.getValueAt(i))))});
+  }
+  for (const auto& [id, standard] : moves) {
+    c.setColour(id, tone(standard));
+    if (id == juce::TextEditor::textColourId)
+      if (auto* editor = dynamic_cast<juce::TextEditor*>(&c)) editor->applyColourToAllText(tone(standard));
+  }
+  if (auto* tabs = dynamic_cast<juce::TabbedComponent*>(&c))
+    for (int i = 0; i < tabs->getNumTabs(); ++i)
+      if (const auto* v = props.getVarPointer("mptab_" + juce::String(i)))
+        tabs->setTabBackgroundColour(i, tone(juce::Colour(static_cast<juce::uint32>(static_cast<int>(*v)))));
+  if (auto* bar = dynamic_cast<juce::TabbedButtonBar*>(&c))
+    for (int i = 0; i < bar->getNumTabs(); ++i)
+      if (const auto* v = props.getVarPointer("mptab_" + juce::String(i)))
+        bar->setTabBackgroundColour(i, tone(juce::Colour(static_cast<juce::uint32>(static_cast<int>(*v)))));
+  for (auto* child : c.getChildren()) restyleTree(*child);
+}
 
 std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
   using V4 = juce::LookAndFeel_V4;
@@ -159,36 +228,184 @@ std::vector<StyleName> buttonStyles() {
 
 void applyStyle(const juce::String& window, const juce::String& buttons, const juce::String& font) {
   buttonSpec = &findButtons(buttons);
-  standardWindow = window.isEmpty() || window == "standard" || window == "v3" || window == "v2" || window == "v1";
   auto look = makeLook(window);
+  toning = {};
+  if (window == "midnight" || window == "grey" || window == "light" || window == "contrast" || window == "v3" ||
+      window == "v2" || window == "v1") {
+    toning.on = true;
+    toning.back = look->findColour(juce::ResizableWindow::backgroundColourId);
+    toning.text = toning.back.overlaidWith(look->findColour(juce::Label::textColourId));
+    toning.light = toning.back.getPerceivedBrightness() > 0.5f;
+    toning.away = toning.text.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white;
+    toning.contrast = window == "contrast";
+    toning.narrow = std::abs(toning.back.getPerceivedBrightness() - toning.text.getPerceivedBrightness()) < 0.55f;
+  }
   if (font.isNotEmpty()) look->setDefaultSansSerifTypefaceName(font);
   juce::LookAndFeel::setDefaultLookAndFeel(look.get());
   // The old look goes once nothing draws with it.
   current = std::move(look);
+  for (auto* following : followingLooks()) {
+    following->setColourScheme(followingScheme());
+    following->restyle();
+  }
   auto& desktop = juce::Desktop::getInstance();
   for (int i = 0; i < desktop.getNumComponents(); ++i)
     if (auto* c = desktop.getComponent(i)) {
+      restyleTree(*c);
       c->sendLookAndFeelChange();
       c->repaint();
     }
 }
 
-juce::Colour windowBackground() {
-  if (standardWindow) return juce::Colour(0xff15171c);
-  return juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::ResizableWindow::backgroundColourId);
-}
+juce::Colour windowBackground() { return tone(juce::Colour(0xff15171c)); }
 
 juce::Colour windowText(TextShade shade) {
-  if (standardWindow)
-    return shade == kBright ? juce::Colours::white : shade == kSoft ? juce::Colours::lightgrey : juce::Colours::grey;
-  const auto text = juce::LookAndFeel::getDefaultLookAndFeel().findColour(juce::Label::textColourId);
-  return shade == kBright ? text : text.withAlpha(shade == kSoft ? 0.85f : 0.65f);
+  if (shade == TextShade::Bright) return tone(juce::Colours::white);
+  return tone(shade == TextShade::Soft ? juce::Colours::lightgrey : juce::Colours::grey);
+}
+
+bool styleTones() { return toning.on; }
+
+juce::Colour tone(juce::Colour c) {
+  if (!toning.on) return c;
+  const int hi = std::max({c.getRed(), c.getGreen(), c.getBlue()});
+  const int lo = std::min({c.getRed(), c.getGreen(), c.getBlue()});
+  if (hi - lo >= kGreySpread) {
+    if (toning.light) return c.withMultipliedBrightness(0.72f);
+    if (toning.contrast) return c.withBrightness(juce::jmax(c.getBrightness(), 0.8f));
+    return c;
+  }
+  const float y = c.withAlpha(1.0f).getPerceivedBrightness();
+  juce::Colour out;
+  // High contrast: text white, the rest black or nearly, a selection or a
+  // button's face a dark grey.
+  if (toning.contrast)
+    out = y >= 0.3f ? juce::Colours::white
+                    : juce::Colours::black.interpolatedWith(
+                          juce::Colours::white, 0.35f * juce::jmax(0.0f, y - kStandardBack) / (0.3f - kStandardBack));
+  else if (y >= kStandardBack) {
+    float t = (y - kStandardBack) / (1.0f - kStandardBack);
+    // A dim text keeps its distance from a mid-grey window; boxes near it stay.
+    if (toning.narrow) t += t * t * (1.0f - t);
+    out = toning.back.interpolatedWith(toning.text, t);
+  }
+  else out = toning.back.interpolatedWith(toning.away, 0.6f * (kStandardBack - y) / kStandardBack);
+  return out.withAlpha(c.getAlpha());
+}
+
+juce::Colour styledColour(const juce::Component& c, int colourId) {
+  const auto colour = c.findColour(colourId);
+  return c.isColourSpecified(colourId) ? tone(colour) : colour;
+}
+
+void setStyledColour(juce::Component& c, int colourId, juce::Colour standard) {
+  c.getProperties().set(standardProperty(colourId), static_cast<int>(standard.getARGB()));
+  c.setColour(colourId, tone(standard));
+}
+
+void addStyledTab(juce::TabbedComponent& tabs, const juce::String& name, juce::Colour standard,
+                  juce::Component* content, bool deleteWhenRemoved) {
+  tabs.getProperties().set("mptab_" + juce::String(tabs.getNumTabs()), static_cast<int>(standard.getARGB()));
+  tabs.addTab(name, tone(standard), content, deleteWhenRemoved);
+}
+
+void addStyledTab(juce::TabbedButtonBar& bar, const juce::String& name, juce::Colour standard) {
+  bar.getProperties().set("mptab_" + juce::String(bar.getNumTabs()), static_cast<int>(standard.getARGB()));
+  bar.addTab(name, tone(standard), bar.getNumTabs());
+}
+
+namespace {
+// The colours moved now: a look's drawing that calls another's moves each once.
+std::vector<std::pair<const juce::Component*, int>>& movedNow() {
+  static std::vector<std::pair<const juce::Component*, int>> moved;
+  return moved;
+}
+}  // namespace
+
+ScopedTone::ScopedTone(juce::Component& c, const int* ids, size_t count) : c_(c) {
+  if (!toning.on) return;
+  auto& props = c.getProperties();
+  auto& moved = movedNow();
+  for (size_t i = 0; i < count; ++i) {
+    const int id = ids[i];
+    if (count_ == saved_.size()) break;
+    const auto name = colourProperty(id);
+    const auto* v = props.getVarPointer(name);
+    // A colour set with setStyledColour() is moved already, as is the look's
+    // own that JUCE copies onto a part (a list's text onto its tick boxes, a
+    // combo box's onto its label).
+    if (v == nullptr || props.contains(standardProperty(id))) continue;
+    const juce::Colour colour(static_cast<juce::uint32>(static_cast<int>(*v)));
+    if (colour == c.getLookAndFeel().findColour(id)) continue;
+    if (std::find(moved.begin(), moved.end(), std::make_pair(static_cast<const juce::Component*>(&c), id)) !=
+        moved.end())
+      continue;
+    saved_[count_++] = {name, *v, id};
+    moved.push_back({&c, id});
+    props.set(name, static_cast<int>(tone(colour).getARGB()));
+  }
+}
+
+ScopedTone::~ScopedTone() {
+  auto& moved = movedNow();
+  for (size_t i = 0; i < count_; ++i) {
+    c_.getProperties().set(saved_[i].name, saved_[i].value);
+    const auto at = std::find(moved.begin(), moved.end(),
+                              std::make_pair(static_cast<const juce::Component*>(&c_), saved_[i].id));
+    if (at != moved.end()) moved.erase(at);
+  }
+}
+
+bool drawContrastProgressBar(juce::Graphics& g, int w, int h, double progress, const juce::String& text) {
+  if (!toning.contrast) return false;
+  const auto r = juce::Rectangle<float>(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)).reduced(1.0f);
+  const float radius = r.getHeight() * 0.5f;
+  const bool known = progress >= 0.0 && progress <= 1.0;
+  const auto filled = r.withWidth(r.getWidth() * static_cast<float>(known ? progress : 0.0)).toNearestInt();
+  g.setColour(juce::Colours::black);
+  g.fillRoundedRectangle(r, radius);
+  {
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.reduceClipRegion(filled);
+    g.setColour(juce::Colour(0xffffff00));
+    g.fillRoundedRectangle(r, radius);
+  }
+  g.setColour(juce::Colours::white);
+  g.drawRoundedRectangle(r, radius, 1.5f);
+  if (text.isEmpty()) return true;
+  g.setFont(juce::FontOptions(static_cast<float>(h) * 0.6f));
+  {
+    const juce::Graphics::ScopedSaveState keep(g);
+    g.excludeClipRegion(filled);
+    g.drawText(text, 0, 0, w, h, juce::Justification::centred, false);
+  }
+  const juce::Graphics::ScopedSaveState keep(g);
+  g.reduceClipRegion(filled);
+  g.setColour(juce::Colours::black);
+  g.drawText(text, 0, 0, w, h, juce::Justification::centred, false);
+  return true;
+}
+
+FollowingLook::FollowingLook() {
+  followingLooks().push_back(this);
+  if (toning.on) setColourScheme(followingScheme());
+}
+
+FollowingLook::~FollowingLook() {
+  auto& looks = followingLooks();
+  looks.erase(std::remove(looks.begin(), looks.end(), this), looks.end());
 }
 
 void releaseStyle() {
   if (current == nullptr) return;
   juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
   current.reset();
+  // Back to the standard colours, for windows made after.
+  toning = {};
+  for (auto* following : followingLooks()) {
+    following->setColourScheme(followingScheme());
+    following->restyle();
+  }
 }
 
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down,
@@ -318,8 +535,10 @@ bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool) {
   if (b.isColourSpecified(own) && spec.fill != Fill::Contrast) text = b.findColour(own);
   if (spec.fill == Fill::Contrast && (b.getToggleState() || b.isDown())) text = juce::Colours::black;
   else if (b.getToggleState() && b.isColourSpecified(juce::TextButton::buttonOnColourId) &&
-           spec.fill != Fill::Contrast)
-    text = juce::Colours::white;  // on the button's own colour
+           !b.isColourSpecified(own) && spec.fill != Fill::Contrast)
+    // On the button's own colour: dark on a light one, a drawn stop's cream.
+    text = b.findColour(juce::TextButton::buttonOnColourId).getPerceivedBrightness() > 0.6f ? juce::Colour(0xff1b1e24)
+                                                                                           : juce::Colours::white;
   else if (b.getToggleState() && spec.fill == Fill::Ivory)
     text = juce::Colour(0xff7a1010);
   g.setColour(b.isEnabled() ? text : text.withMultipliedAlpha(0.5f));

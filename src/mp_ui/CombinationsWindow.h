@@ -48,7 +48,7 @@ public:
 
 // The generals' and divisionals' text, grown with View > Piston size: the
 // default look stops at 16 px however large the piston (mdehn38, #1221).
-class PistonLook : public juce::LookAndFeel_V4 {
+class PistonLook : public FollowingLook {
 public:
   int percent = 100;
   juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override {
@@ -58,10 +58,10 @@ public:
   // In the chosen button style, round in the round ones (#1751).
   void drawButtonBackground(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over,
                             bool down) override {
-    if (!drawStyledButton(g, b, bg, over, down, true)) juce::LookAndFeel_V4::drawButtonBackground(g, b, bg, over, down);
+    if (!drawStyledButton(g, b, bg, over, down, true)) FollowingLook::drawButtonBackground(g, b, bg, over, down);
   }
   void drawButtonText(juce::Graphics& g, juce::TextButton& b, bool over, bool down) override {
-    if (!drawStyledButtonText(g, b, true)) juce::LookAndFeel_V4::drawButtonText(g, b, over, down);
+    if (!drawStyledButtonText(g, b, true)) FollowingLook::drawButtonText(g, b, over, down);
   }
 };
 

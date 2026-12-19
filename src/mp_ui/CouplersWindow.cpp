@@ -3,6 +3,7 @@
 
 #include "Console.h"
 #include "Mobile.h"
+#include "Styles.h"
 #include "Ui.h"
 
 namespace mp::ui {
@@ -170,7 +171,7 @@ int CouplersPanel::preferredHeight(int width) const {
 
 void CouplersPanel::resized() { layOut(getWidth(), true); }
 
-void CouplersPanel::paint(juce::Graphics& g) { g.fillAll(kBack); }
+void CouplersPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBack)); }
 
 void CouplersPanel::timerCallback() { refresh(); }
 

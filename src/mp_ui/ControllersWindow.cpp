@@ -8,6 +8,7 @@
 #include "../mp_audio/DataFolder.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -157,10 +158,10 @@ void ColourSwatches::paint(juce::Graphics& g) {
     g.setColour(items[i].colour);
     g.fillRoundedRectangle(r, 4.0f);
     if (items[i].value == chosen) {
-      g.setColour(juce::Colours::white);
+      g.setColour(tone(juce::Colours::white));
       g.drawRoundedRectangle(r.expanded(0.5f), 4.0f, 2.0f);
     } else {
-      g.setColour(kGroupLine);
+      g.setColour(tone(kGroupLine));
       g.drawRoundedRectangle(r, 4.0f, 1.0f);
     }
   }
@@ -252,7 +253,7 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
   addAndMakeVisible(list_);
   list_.setModel(this);
   list_.setRowHeight(24);
-  list_.setColour(juce::ListBox::backgroundColourId, kBackground);
+  setStyledColour(list_, juce::ListBox::backgroundColourId, kBackground);
   refilter();
   snapshot();
   startTimerHz(8);
@@ -291,7 +292,7 @@ void ControlPicker::resized() {
   list_.setBounds(r);
 }
 
-void ControlPicker::paint(juce::Graphics& g) { g.fillAll(kGroup); }
+void ControlPicker::paint(juce::Graphics& g) { g.fillAll(tone(kGroup)); }
 
 bool ControlPicker::keyPressed(const juce::KeyPress& key) {
   if (key == juce::KeyPress::escapeKey) {
@@ -326,13 +327,13 @@ int ControlPicker::getNumRows() { return static_cast<int>(shown_.size()); }
 void ControlPicker::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) {
   if (row < 0 || row >= static_cast<int>(shown_.size())) return;
   const auto& it = items_[shown_[static_cast<size_t>(row)]];
-  if (selected) g.fillAll(juce::Colour(0xff2f3644));
-  g.setColour(it.dot);
+  if (selected) g.fillAll(tone(juce::Colour(0xff2f3644)));
+  g.setColour(tone(it.dot));
   g.fillEllipse(8.0f, static_cast<float>(height) / 2.0f - 4.0f, 8.0f, 8.0f);
-  g.setColour(kText);
+  g.setColour(tone(kText));
   g.setFont(juce::FontOptions(14.0f));
   g.drawText(it.name, 24, 0, width - 90, height, juce::Justification::centredLeft, true);
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   g.setFont(juce::FontOptions(12.0f));
   g.drawText(it.division, width - 70, 0, 62, height, juce::Justification::centredRight, true);
 }
@@ -832,11 +833,11 @@ int ControllersPanel::lampForName(const juce::String& name) const {
 }
 
 void ControllersPanel::paint(juce::Graphics& g) {
-  g.fillAll(kBackground);
+  g.fillAll(tone(kBackground));
   for (const auto& box : {selectionBox_, autoBox_}) {
-    g.setColour(kGroup);
+    g.setColour(tone(kGroup));
     g.fillRoundedRectangle(box.toFloat(), 8.0f);
-    g.setColour(kGroupLine);
+    g.setColour(tone(kGroupLine));
     g.drawRoundedRectangle(box.toFloat().reduced(0.5f), 8.0f, 1.0f);
   }
   const auto* pp = profile();
@@ -913,7 +914,7 @@ void ControllersPanel::paint(juce::Graphics& g) {
     }
   }
   g.setFont(juce::FontOptions(12.0f, juce::Font::bold));
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   for (size_t r = 0; r < rowDivisions.size(); ++r)
     if (rowDivisions[r].size() == 1 && rowDivisions[r].begin()->isNotEmpty())
       g.drawText(*rowDivisions[r].begin(), juce::Rectangle<float>(case_.getX() - 50.0f, rowY_[r], 44.0f, cell_),
