@@ -410,10 +410,24 @@ public:
         if (it == pre->organModel().stops.end()) continue;
         std::set<mp::Id> ranks;
         for (const auto& e : it->second.ranks) { ranks.insert(e.rankId); if (e.alternateRankId) ranks.insert(e.alternateRankId); }
+        // A tonal rank whose middle pipe's sample is on disk: a demo set
+        // defines stops it holds no samples for.
         bool tonal = false;
         for (mp::Id id : ranks) {
           const auto rk = pre->organModel().ranks.find(id);
-          if (rk != pre->organModel().ranks.end() && !rk->second.isNoise && !rk->second.noiseEffect) tonal = true;
+          if (rk == pre->organModel().ranks.end() || rk->second.isNoise || rk->second.noiseEffect ||
+              rk->second.pipes.empty())
+            continue;
+          const auto& pipe = rk->second.pipes[rk->second.pipes.size() / 2];
+          if (pipe.layers.empty() || pipe.layers.front().attacks.empty()) continue;
+          const auto& ref = pipe.layers.front().attacks.front().sample;
+          std::string rel = ref.fileName, dir = std::to_string(ref.installationPackageId);
+          std::replace(rel.begin(), rel.end(), '\\', '/');
+          dir.insert(0, dir.size() < 6 ? 6 - dir.size() : 0, '0');
+          if (juce::File(juce::String::fromUTF8(pre->organRootDir().c_str()))
+                  .getChildFile(juce::String::fromUTF8(("OrganInstallationPackages/" + dir + "/" + rel).c_str()))
+                  .existsAsFile())
+            tonal = true;
         }
         if (!tonal) continue;
         ++taken[s.divisionId];
@@ -423,6 +437,9 @@ public:
       for (const auto& [id, rank] : pre->organModel().ranks)
         if (keep.count(id) == 0) excluded.insert(id);
     }
+    std::printf("    shelves: stops");
+    for (const auto& n : chosenNames) std::printf(" | %s", n.c_str());
+    std::printf("\n");
     struct Pass {
       std::vector<float> out;
       size_t shelved = 0, retuned = 0;
