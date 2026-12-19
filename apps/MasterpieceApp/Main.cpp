@@ -387,7 +387,7 @@ public:
     proc_->applyChosenLanguage();
     juce::Desktop::getInstance().setGlobalScaleFactor(static_cast<float>(proc_->textSizeSetting()) / 100.0f);
     // The chosen styles and font on every window (#1751).
-    mp::ui::applyStyle(proc_->windowStyleSetting(), proc_->buttonStyleSetting(), proc_->textFontSetting());
+    mp::ui::applyStyle(mp::ui::StyleParts::fromString(proc_->styleSetting()), proc_->textFontSetting());
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);

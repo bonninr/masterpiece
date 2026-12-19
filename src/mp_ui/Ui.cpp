@@ -1434,7 +1434,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   // The sliders' track colour comes with the style (Styles.cpp, #486). The
   // app sets the style at startup; a plugin, with its first window.
   if (!juce::JUCEApplicationBase::isStandaloneApp())
-    applyStyle(p.windowStyleSetting(), p.buttonStyleSetting(), p.textFontSetting());
+    applyStyle(StyleParts::fromString(p.styleSetting()), p.textFontSetting());
   // Dialogs open in the middle of this window.
   setDialogCentre(this);
   setRememberWindowPlaces(proc_.rememberWindowPlaces());

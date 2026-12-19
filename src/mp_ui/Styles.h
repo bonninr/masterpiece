@@ -1,12 +1,16 @@
-// Window and button styles (#1751): the look every window draws with,
-// chosen in Settings > General and in the first-start setup.
+// Styles (#1751): the look every window draws with, chosen in Settings >
+// General and in the first-start setup.
 //
-// A window style is one of JUCE's own looks or colour schemes, or the high
-// contrast scheme. A button style draws the buttons on top of it. Both come
-// with the finger's sizes on a phone or a tablet, and with the list that a
-// click outside closes without doing anything else (#1247).
+// A style has parts (StyleParts.h): the window colours, one of JUCE's looks
+// for lists, boxes and sliders, the buttons' shape and colours, and round
+// pistons. A preset names a whole style; the player can change any part and
+// keep the result as a preset of their own. Every style comes with the
+// finger's sizes on a phone or a tablet, and with the list that a click
+// outside closes without doing anything else (#1247).
 #pragma once
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include "StyleParts.h"
 
 #include <array>
 #include <initializer_list>
@@ -19,13 +23,25 @@ struct StyleName {
   juce::String name;
 };
 
-// The choices, the current look first.
-std::vector<StyleName> windowStyles();
-std::vector<StyleName> buttonStyles();
+// The choices of each part, the standard one first.
+std::vector<StyleName> windowColourChoices();
+std::vector<StyleName> controlChoices();
+std::vector<StyleName> buttonShapeChoices();
+std::vector<StyleName> buttonColourChoices();
+
+// The built-in styles, the standard one first.
+struct StylePreset {
+  const char* key;
+  juce::String name;
+  StyleParts parts;
+};
+std::vector<StylePreset> stylePresets();
 
 // Makes the style the look of every window, with `font` as the text font
 // (empty for the default), and redraws every open window. Unknown keys mean
-// the standard style.
+// the standard part.
+void applyStyle(const StyleParts& parts, const juce::String& font);
+// The same by a window style and a button style (StyleParts::fromStyles()).
 void applyStyle(const juce::String& window, const juce::String& buttons, const juce::String& font);
 // The background of the program's own panels: the dark one under the
 // standard style, the style's window colour under the others.
@@ -202,8 +218,8 @@ public:
 
 // For looks of their own that draw buttons, such as the pistons': draws `b`
 // in the button style and returns true, or returns false for the standard
-// style, which the caller draws itself. `piston` gives the round styles a
-// round button.
+// buttons, which the caller draws itself. `piston` makes it round with round
+// pistons.
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down,
                       bool piston);
 bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston);

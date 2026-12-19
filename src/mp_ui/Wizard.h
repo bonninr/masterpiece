@@ -84,13 +84,17 @@ private:
   // Step 0: Simple or Advanced.
   juce::ToggleButton simple_{TRANS("Simple")};
   juce::ToggleButton advanced_{TRANS("Advanced")};
-  // Step 1: the window and button styles (#1751), with pistons to show
-  // the round ones.
-  juce::Label windowHeading_, buttonHeading_;
-  std::vector<std::unique_ptr<juce::TextButton>> windowChoices_, buttonChoices_;
+  // Step 1: the styles (#1751) and the buttons' shapes, with pistons to
+  // show the round ones. The other parts are in Settings > General.
+  juce::Label presetHeading_, shapeHeading_;
+  std::vector<std::unique_ptr<juce::TextButton>> presetChoices_, shapeChoices_;
   PistonLook pistonLook_;
   std::array<juce::TextButton, 4> samplePistons_;
-  void chooseStyle();
+  void choosePreset(size_t index);
+  void chooseShape(size_t index);
+  // Keeps and shows `parts`, with the choices that match them lit.
+  void useStyle(const StyleParts& parts);
+  void lightStyleChoices(const StyleParts& parts);
   void lookAndFeelChanged() override;
   // Step 2 embeds JUCE's own device selector rather than reimplementing it:
   // the list of drivers, rates and buffer sizes is the operating system's

@@ -7992,24 +7992,48 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   for (int i = 0; i < fonts.size(); ++i) font_.addItem(fonts[i], i + 2);
   font_.setSelectedId(fonts.indexOf(proc_.textFontSetting()) + 2, juce::dontSendNotification);
   font_.onChange = [this] { proc_.setTextFontSetting(font_.getSelectedId() == 1 ? juce::String() : font_.getText()); };
-  addAndMakeVisible(windowStyleLabel_);
-  styleLabel(windowStyleLabel_, TRANS("Style"));
-  addAndMakeVisible(windowStyle_);
-  addAndMakeVisible(buttonStyleLabel_);
-  styleLabel(buttonStyleLabel_, TRANS("Buttons"));
-  addAndMakeVisible(buttonStyle_);
-  const auto fill = [](juce::ComboBox& box, const std::vector<StyleName>& names, const juce::String& chosen) {
-    for (size_t i = 0; i < names.size(); ++i) box.addItem(names[i].name, static_cast<int>(i) + 1);
-    box.setSelectedId(1, juce::dontSendNotification);
-    for (size_t i = 0; i < names.size(); ++i)
-      if (chosen == names[i].key) box.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
+  addAndMakeVisible(presetLabel_);
+  styleLabel(presetLabel_, TRANS("Style"));
+  addAndMakeVisible(preset_);
+  preset_.setTooltip(TRANS("A whole style. Change any part below, and keep the result as a style of your own"));
+  preset_.onChange = [this] {
+    const int id = preset_.getSelectedId();
+    if (const auto parts = presetParts(id)) applyParts(*parts, id);
   };
-  fill(windowStyle_, windowStyles(), proc_.windowStyleSetting());
-  fill(buttonStyle_, buttonStyles(), proc_.buttonStyleSetting());
-  windowStyle_.setTooltip(TRANS("The look of every window. High contrast suits low vision"));
-  buttonStyle_.setTooltip(TRANS("The look of the buttons and pistons"));
-  windowStyle_.onChange = [this] { applyStyles(); };
-  buttonStyle_.onChange = [this] { applyStyles(); };
+  const auto part = [this](juce::Label& label, const juce::String& text, juce::ComboBox& box,
+                           const std::vector<StyleName>& names, const juce::String& tip) {
+    addAndMakeVisible(label);
+    styleLabel(label, text);
+    addAndMakeVisible(box);
+    for (size_t i = 0; i < names.size(); ++i) box.addItem(names[i].name, static_cast<int>(i) + 1);
+    box.setTooltip(tip);
+    box.onChange = [this] { applyParts(chosenParts()); };
+  };
+  part(coloursLabel_, TRANS("Colours"), colours_, windowColourChoices(),
+       TRANS("The colours of every window. High contrast suits low vision"));
+  part(controlsLabel_, TRANS("Lists and sliders"), controls_, controlChoices(),
+       TRANS("How lists, boxes, sliders and scroll bars draw"));
+  part(shapeLabel_, TRANS("Buttons"), shape_, buttonShapeChoices(), TRANS("The shape of the buttons and pistons"));
+  part(buttonColoursLabel_, TRANS("Button colours"), buttonColours_, buttonColourChoices(),
+       TRANS("The colours of the buttons and pistons"));
+  addAndMakeVisible(roundPistons_);
+  roundPistons_.setButtonText(TRANS("Round pistons"));
+  roundPistons_.setTooltip(TRANS("Generals and divisionals as round pistons"));
+  roundPistons_.onClick = [this] { applyParts(chosenParts()); };
+  addAndMakeVisible(saveStyle_);
+  saveStyle_.setButtonText(TRANS("Save style..."));
+  saveStyle_.setTooltip(TRANS("Keeps these parts as a style of your own, in the list of styles"));
+  saveStyle_.onClick = [this] { saveStyleAs(); };
+  addAndMakeVisible(deleteStyle_);
+  deleteStyle_.setButtonText(TRANS("Delete style"));
+  deleteStyle_.setTooltip(TRANS("Removes this style of your own from the list"));
+  deleteStyle_.onClick = [this] {
+    const auto& saved = proc_.savedStyles();
+    const auto at = static_cast<size_t>(preset_.getSelectedId() - kSavedStyle);
+    if (preset_.getSelectedId() >= kSavedStyle && at < saved.size()) proc_.deleteSavedStyle(saved[at].first);
+    showParts(chosenParts());
+  };
+  showParts(StyleParts::fromString(proc_.styleSetting()));
   language_.addItem(TRANS("System default"), 1);
   language_.addItem("English", 2);
   // Each language is named in itself, so a player who cannot read the current
@@ -8031,13 +8055,86 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   };
 }
 
-void LanguagePanel::applyStyles() {
-  const auto windows = windowStyles();
-  const auto buttons = buttonStyles();
-  const int w = juce::jlimit(0, static_cast<int>(windows.size()) - 1, windowStyle_.getSelectedId() - 1);
-  const int b = juce::jlimit(0, static_cast<int>(buttons.size()) - 1, buttonStyle_.getSelectedId() - 1);
-  proc_.setStyleSettings(windows[static_cast<size_t>(w)].key, buttons[static_cast<size_t>(b)].key);
-  applyStyle(proc_.windowStyleSetting(), proc_.buttonStyleSetting(), proc_.textFontSetting());
+StyleParts LanguagePanel::chosenParts() const {
+  const auto key = [](const juce::ComboBox& box, const std::vector<StyleName>& names) {
+    const int i = juce::jlimit(0, static_cast<int>(names.size()) - 1, box.getSelectedId() - 1);
+    return juce::String(names[static_cast<size_t>(i)].key);
+  };
+  StyleParts p;
+  p.colours = key(colours_, windowColourChoices());
+  p.controls = key(controls_, controlChoices());
+  p.buttons = key(shape_, buttonShapeChoices());
+  p.buttonColours = key(buttonColours_, buttonColourChoices());
+  p.roundPistons = roundPistons_.getToggleState();
+  return p;
+}
+
+std::optional<StyleParts> LanguagePanel::presetParts(int id) const {
+  const auto presets = stylePresets();
+  if (id >= 1 && id <= static_cast<int>(presets.size())) return presets[static_cast<size_t>(id - 1)].parts;
+  const auto& saved = proc_.savedStyles();
+  if (id >= kSavedStyle && static_cast<size_t>(id - kSavedStyle) < saved.size())
+    return StyleParts::fromString(saved[static_cast<size_t>(id - kSavedStyle)].second);
+  return std::nullopt;
+}
+
+void LanguagePanel::showParts(const StyleParts& parts, int prefer) {
+  const int before = preset_.getSelectedId();
+  preset_.clear(juce::dontSendNotification);
+  const auto presets = stylePresets();
+  for (size_t i = 0; i < presets.size(); ++i) preset_.addItem(presets[i].name, static_cast<int>(i) + 1);
+  const auto& saved = proc_.savedStyles();
+  if (!saved.empty()) preset_.addSeparator();
+  for (size_t i = 0; i < saved.size(); ++i) preset_.addItem(saved[i].first, kSavedStyle + static_cast<int>(i));
+  int shown = 0;
+  for (const int id : {prefer, before})
+    if (shown == 0 && presetParts(id) == parts) shown = id;
+  for (int i = 0; i < preset_.getNumItems() && shown == 0; ++i)
+    if (presetParts(preset_.getItemId(i)) == parts) shown = preset_.getItemId(i);
+  if (shown != 0) preset_.setSelectedId(shown, juce::dontSendNotification);
+  else preset_.setText(TRANS("Custom"), juce::dontSendNotification);
+  const auto select = [](juce::ComboBox& box, const std::vector<StyleName>& names, const juce::String& key) {
+    box.setSelectedId(1, juce::dontSendNotification);
+    for (size_t i = 0; i < names.size(); ++i)
+      if (key == names[i].key) box.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
+  };
+  select(colours_, windowColourChoices(), parts.colours);
+  select(controls_, controlChoices(), parts.controls);
+  select(shape_, buttonShapeChoices(), parts.buttons);
+  select(buttonColours_, buttonColourChoices(), parts.buttonColours);
+  roundPistons_.setToggleState(parts.roundPistons, juce::dontSendNotification);
+  deleteStyle_.setEnabled(shown >= kSavedStyle);
+}
+
+void LanguagePanel::applyParts(const StyleParts& parts, int prefer) {
+  proc_.setStyleSetting(parts.toString());
+  applyStyle(parts, proc_.textFontSetting());
+  showParts(parts, prefer);
+}
+
+void LanguagePanel::saveStyleAs() {
+  namePrompt_ = std::make_unique<juce::AlertWindow>(
+      TRANS("Save style"), TRANS("A name for these colours and buttons. A style of the same name gives way to them."),
+      juce::MessageBoxIconType::NoIcon);
+  namePrompt_->addTextEditor("name", preset_.getSelectedId() >= kSavedStyle ? preset_.getText() : juce::String(),
+                             TRANS("Name"));
+  namePrompt_->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+  namePrompt_->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this](int result) {
+    if (result == 1 && namePrompt_ != nullptr) {
+      const auto name = namePrompt_->getTextEditorContents("name").trim();
+      if (name.isNotEmpty()) {
+        const auto parts = chosenParts();
+        proc_.saveStyle(name, parts.fullString());
+        const auto& saved = proc_.savedStyles();
+        int id = 0;
+        for (size_t i = 0; i < saved.size(); ++i)
+          if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
+        showParts(parts, id);
+      }
+    }
+    namePrompt_.reset();
+  }));
 }
 
 void LanguagePanel::resized() {
@@ -8045,21 +8142,32 @@ void LanguagePanel::resized() {
   heading_.setBounds(r.removeFromTop(kRow));
   language_.setBounds(r.removeFromTop(kRow).removeFromLeft(260).reduced(0, 1));
   r.removeFromTop(kGap);
+  constexpr int labelW = 130;
   auto row = r.removeFromTop(kRow);
-  sizeLabel_.setBounds(row.removeFromLeft(100));
+  sizeLabel_.setBounds(row.removeFromLeft(labelW));
   size_.setBounds(row.removeFromLeft(160).reduced(0, 1));
   r.removeFromTop(4);
   row = r.removeFromTop(kRow);
-  fontLabel_.setBounds(row.removeFromLeft(100));
+  fontLabel_.setBounds(row.removeFromLeft(labelW));
   font_.setBounds(row.removeFromLeft(260).reduced(0, 1));
   r.removeFromTop(4);
   row = r.removeFromTop(kRow);
-  windowStyleLabel_.setBounds(row.removeFromLeft(100));
-  windowStyle_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  presetLabel_.setBounds(row.removeFromLeft(labelW));
+  preset_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  row.removeFromLeft(8);
+  saveStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  row.removeFromLeft(4);
+  deleteStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  // The parts, under the style they change.
+  for (auto [label, box] : {std::pair{&coloursLabel_, &colours_}, std::pair{&controlsLabel_, &controls_},
+                            std::pair{&shapeLabel_, &shape_}, std::pair{&buttonColoursLabel_, &buttonColours_}}) {
+    r.removeFromTop(4);
+    row = r.removeFromTop(kRow);
+    label->setBounds(row.removeFromLeft(labelW).withTrimmedLeft(16));
+    box->setBounds(row.removeFromLeft(260).reduced(0, 1));
+  }
   r.removeFromTop(4);
-  row = r.removeFromTop(kRow);
-  buttonStyleLabel_.setBounds(row.removeFromLeft(100));
-  buttonStyle_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  roundPistons_.setBounds(r.removeFromTop(kRow).withTrimmedLeft(labelW).withWidth(260));
   r.removeFromTop(kGap);
   note_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
@@ -8067,8 +8175,9 @@ void LanguagePanel::resized() {
 
 int LanguagePanel::contentHeight() {
   // As resized() lays the rows out: the margin, the heading, the list, text
-  // size, font, window and button styles, the note, and the margin again.
-  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + 4 + kRow + 4 + kRow + kGap + kRow + kGap + 16;
+  // size, font, the style, its four parts and round pistons, the note, and
+  // the margin again.
+  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + 4 + kRow + 4 * (4 + kRow) + 4 + kRow + kGap + kRow + kGap + 16;
 }
 
 // --------------------------------------------------------------- general

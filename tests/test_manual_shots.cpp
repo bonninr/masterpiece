@@ -29,6 +29,15 @@
 
 namespace {
 
+// MP_SHOTS_STYLE: "<window>/<buttons>", such as light/brass, or the five
+// words of a style's parts, such as "gold modern bevel gold 1".
+mp::ui::StyleParts shotsStyle(const char* env) {
+  const auto style = juce::String::fromUTF8(env);
+  if (style.containsChar(' ')) return mp::ui::StyleParts::fromString(style);
+  const auto parts = juce::StringArray::fromTokens(style, "/", "");
+  return mp::ui::StyleParts::fromStyles(parts[0], parts.size() > 1 ? parts[1] : juce::String());
+}
+
 struct ManualShotsProbe final : mp::test::Test {
   ManualShotsProbe() : Test("probe.shots.manual", mp::test::Category::Functional) {}
 
@@ -70,11 +79,8 @@ struct ManualShotsProbe final : mp::test::Test {
     out_.createDirectory();
     mp::setDataFolder(out_.getChildFile("data"));
     juce::MessageManager::getInstance();
-    // MP_SHOTS_STYLE="<window>/<buttons>", such as light/brass: the pictures in that style.
-    if (const char* style = std::getenv("MP_SHOTS_STYLE")) {
-      const auto parts = juce::StringArray::fromTokens(juce::String::fromUTF8(style), "/", "");
-      mp::ui::applyStyle(parts[0], parts.size() > 1 ? parts[1] : juce::String("standard"), {});
-    }
+    // MP_SHOTS_STYLE: the pictures in that style.
+    if (const char* style = std::getenv("MP_SHOTS_STYLE")) mp::ui::applyStyle(shotsStyle(style), {});
     {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
@@ -197,10 +203,7 @@ struct ManualShotsProbe final : mp::test::Test {
       }
       if (loaded) {
         // The window applies the saved style: the one chosen for the pictures.
-        if (const char* style = std::getenv("MP_SHOTS_STYLE")) {
-          const auto parts = juce::StringArray::fromTokens(juce::String::fromUTF8(style), "/", "");
-          proc.setStyleSettings(parts[0], parts.size() > 1 ? parts[1] : juce::String("standard"));
-        }
+        if (const char* style = std::getenv("MP_SHOTS_STYLE")) proc.setStyleSetting(shotsStyle(style).toString());
         mp::ui::MasterpieceEditor editor(proc);
         editor.setSize(1600, 960);
         // The load's own result where finishLoad shows it in the status line and

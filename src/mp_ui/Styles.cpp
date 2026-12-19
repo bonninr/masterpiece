@@ -14,42 +14,81 @@ namespace {
 // logical pixels, the size both platforms recommend for a touch target.
 constexpr int kTouchRow = 48;
 
-enum class Fill { Standard, Flat, Outline, Lit, Bevel, Glossy, Inset, Relief, Bar, Ivory, Ebony, Brass, Amber, Contrast };
+// The buttons' shapes, each with colours of its own.
+enum class Shape { Standard, Flat, Outline, Lit, Bevel, Glossy, Inset, Relief, Bar, Soft };
 
-struct ButtonSpec {
+struct ShapeSpec {
   const char* key;
-  Fill fill;
-  float radius;      // corners; below zero, a pill
-  bool roundPistons; // generals and divisionals as round pistons
+  Shape shape;
+  float radius;  // corners; below zero, a pill
   juce::uint32 base, text;
 };
 
-const ButtonSpec kButtons[] = {
-    {"standard", Fill::Standard, 4.0f, false, 0, 0},
-    {"flat", Fill::Flat, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
-    {"outline", Fill::Outline, 4.0f, false, 0xff5a616d, 0xffd6dae2},
-    {"lit", Fill::Lit, 4.0f, false, 0xff3a3f48, 0xffe6e9ef},
-    {"bevel", Fill::Bevel, 3.0f, false, 0xff474c56, 0xffeef0f4},
-    {"glossy", Fill::Glossy, 5.0f, false, 0xff34506e, 0xfff2f5fa},
-    {"pill", Fill::Lit, -1.0f, false, 0xff3a3f48, 0xffe6e9ef},
-    {"inset", Fill::Inset, 4.0f, false, 0xff22252b, 0xffc9ced8},
-    {"relief", Fill::Relief, 8.0f, false, 0xff1d2026, 0xffc9ced8},
-    {"bar", Fill::Bar, 3.0f, false, 0xff2a2e35, 0xffd6dae2},
-    {"round", Fill::Lit, 4.0f, true, 0xff3a3f48, 0xffe6e9ef},
-    {"ivory", Fill::Ivory, 4.0f, true, 0xffe9e2cf, 0xff1b1b1b},
-    {"ebony", Fill::Ebony, 4.0f, true, 0xff141414, 0xffe8e0c8},
-    {"brass", Fill::Brass, 4.0f, true, 0xff2b2b2b, 0xfff0e2b6},
-    {"amber", Fill::Amber, 2.0f, false, 0xff0b0c0e, 0xffffb347},
-    {"square", Fill::Flat, 0.0f, false, 0xff4a505b, 0xfff4f6f9},
-    {"contrast", Fill::Contrast, 3.0f, false, 0xff000000, 0xffffffff},
+const ShapeSpec kShapes[] = {
+    {"standard", Shape::Standard, 4.0f, 0xff3a3f48, 0xffe6e9ef},
+    {"flat", Shape::Flat, 3.0f, 0xff2a2e35, 0xffd6dae2},
+    {"outline", Shape::Outline, 4.0f, 0xff5a616d, 0xffd6dae2},
+    {"lit", Shape::Lit, 4.0f, 0xff3a3f48, 0xffe6e9ef},
+    {"bevel", Shape::Bevel, 3.0f, 0xff474c56, 0xffeef0f4},
+    {"glossy", Shape::Glossy, 5.0f, 0xff34506e, 0xfff2f5fa},
+    {"pill", Shape::Lit, -1.0f, 0xff3a3f48, 0xffe6e9ef},
+    {"inset", Shape::Inset, 4.0f, 0xff22252b, 0xffc9ced8},
+    {"relief", Shape::Relief, 8.0f, 0xff1d2026, 0xffc9ced8},
+    {"bar", Shape::Bar, 3.0f, 0xff2a2e35, 0xffd6dae2},
+    {"soft", Shape::Soft, 4.0f, 0xff3a3f48, 0xffe6e9ef},
+    {"square", Shape::Flat, 0.0f, 0xff4a505b, 0xfff4f6f9},
 };
 
-const ButtonSpec* buttonSpec = &kButtons[0];
+// The buttons' colours: a face, its text and a rim, or the shape's own.
+enum class Rim { Shape, Plain, Gold, Text, Contrast };
 
-const ButtonSpec& findButtons(const juce::String& key) {
-  for (const auto& b : kButtons)
-    if (key == b.key) return b;
-  return kButtons[0];
+struct PaletteSpec {
+  const char* key;
+  juce::uint32 face, text;  // zero: the shape's
+  juce::uint32 onText;      // a lit button's text, when it has no colour of its own; zero: as the text
+  Rim rim;
+  juce::uint32 rimColour;
+  float rimWidth;
+  bool bold;
+};
+
+const PaletteSpec kPalettes[] = {
+    {"standard", 0, 0, 0, Rim::Shape, 0, 0.0f, false},
+    {"blue", 0xff34506e, 0xfff2f5fa, 0, Rim::Shape, 0, 0.0f, false},
+    {"silver", 0xffc4c8ce, 0xff1b1e24, 0, Rim::Plain, 0xff6c7179, 1.0f, false},
+    {"ivory", 0xffe9e2cf, 0xff1b1b1b, 0xff7a1010, Rim::Plain, 0xff8a8270, 1.0f, false},
+    {"ebony", 0xff141414, 0xffe8e0c8, 0, Rim::Plain, 0xff000000, 1.0f, false},
+    {"brass", 0xff2b2b2b, 0xfff0e2b6, 0, Rim::Gold, 0, 2.0f, false},
+    {"gold", 0xff0c0b09, 0xffe8c36a, 0, Rim::Gold, 0, 1.5f, false},
+    {"amber", 0xff0b0c0e, 0xffffb347, 0, Rim::Text, 0, 1.0f, true},
+    {"contrast", 0xff000000, 0xffffffff, 0xff000000, Rim::Contrast, 0, 2.0f, true},
+};
+
+// The window colours and the looks for lists, boxes and sliders, by key.
+const char* const kColourKeys[] = {"standard", "midnight", "grey", "light", "contrast", "gold", "classic"};
+const char* const kControlKeys[] = {"modern", "v3", "v2", "v1"};
+
+const ShapeSpec* shapeSpec = &kShapes[0];
+const PaletteSpec* paletteSpec = &kPalettes[0];
+bool roundPistons = false;
+
+template <class T, size_t N>
+const T& findSpec(const T (&specs)[N], const juce::String& key) {
+  for (const auto& spec : specs)
+    if (key == spec.key) return spec;
+  return specs[0];
+}
+
+template <size_t N>
+juce::String knownKey(const char* const (&keys)[N], const juce::String& key) {
+  for (const auto* k : keys)
+    if (key == k) return key;
+  return keys[0];
+}
+
+// The standard buttons: JUCE draws them, round pistons aside.
+bool standardButtons(bool piston) {
+  return shapeSpec->shape == Shape::Standard && paletteSpec == &kPalettes[0] && !(roundPistons && piston);
 }
 
 // The look: one of JUCE's, with the finger's sizes, the list that a click
@@ -178,25 +217,35 @@ void restyleTree(juce::Component& c) {
   for (auto* child : c.getChildren()) restyleTree(*child);
 }
 
-std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
+// The window colours: JUCE's schemes, and ours.
+juce::LookAndFeel_V4::ColourScheme colourScheme(const juce::String& colours) {
   using V4 = juce::LookAndFeel_V4;
-  if (window == "v3") return std::make_unique<StyleLook<juce::LookAndFeel_V3>>();
-  if (window == "v2") return std::make_unique<StyleLook<juce::LookAndFeel_V2>>();
-  if (window == "v1") return std::make_unique<StyleLook<juce::LookAndFeel_V1>>();
-  auto scheme = V4::getDarkColourScheme();
-  if (window == "midnight") scheme = V4::getMidnightColourScheme();
-  else if (window == "grey") {
+  if (colours == "midnight") return V4::getMidnightColourScheme();
+  if (colours == "grey") {
     // Grey throughout: light grey where JUCE's grey scheme fills green.
-    scheme = V4::getGreyColourScheme();
+    auto scheme = V4::getGreyColourScheme();
     scheme.setUIColour(V4::ColourScheme::defaultFill, juce::Colour(kGreyFill));
+    return scheme;
   }
-  else if (window == "light") scheme = V4::getLightColourScheme();
-  else if (window == "contrast")
+  if (colours == "light") return V4::getLightColourScheme();
+  if (colours == "contrast")
     // Black, white text and rims, a yellow highlight.
-    scheme = V4::ColourScheme(0xff000000, 0xff000000, 0xff000000, 0xffffffff, 0xffffffff, 0xff000000, 0xff000000,
-                              0xffffff00, 0xffffffff);
-  auto look = std::make_unique<StyleLook<V4>>(scheme);
-  if (window == "contrast") {
+    return V4::ColourScheme(0xff000000, 0xff000000, 0xff000000, 0xffffffff, 0xffffffff, 0xff000000, 0xff000000,
+                            0xffffff00, 0xffffffff);
+  if (colours == "gold")
+    // Black, with gold text, fills and selection.
+    return V4::ColourScheme(0xff0c0b09, 0xff17150f, 0xff100f0b, 0xff6e5a2a, 0xffe8c36a, 0xffc9a040, 0xff0c0b09,
+                            0xffe8c36a, 0xffe8c36a);
+  if (colours == "classic")
+    // JUCE's older looks' grey window, white boxes and black text.
+    return V4::ColourScheme(0xff777777, 0xffffffff, 0xffeeeeee, 0xff4a4a4a, 0xff000000, 0xff8a8ad0, 0xffffffff,
+                            0xff6a6ab0, 0xff000000);
+  return V4::getDarkColourScheme();
+}
+
+std::unique_ptr<StyleLook<juce::LookAndFeel_V4>> modernLook(const juce::String& colours) {
+  auto look = std::make_unique<StyleLook<juce::LookAndFeel_V4>>(colourScheme(colours));
+  if (colours == "contrast") {
     look->setColour(juce::Slider::rotarySliderOutlineColourId, juce::Colour(0xff9a9a9a));
     look->setColour(juce::Slider::backgroundColourId, juce::Colour(0xff9a9a9a));
     look->setColour(juce::Slider::thumbColourId, juce::Colours::white);
@@ -204,47 +253,143 @@ std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
   } else {
     // A slider's value is drawn in its track colour, which JUCE's dark scheme
     // makes a near-black that vanishes into the track (#486). The thumb's
-    // blue, dimmed, shows how far each slider is set.
+    // colour, dimmed, shows how far each slider is set.
     look->setColour(juce::Slider::trackColourId,
-                    juce::Colour(window == "grey" ? kGreyFill : 0xff42a2c8).withAlpha(0.55f));
+                    juce::Colour(colours == "grey" ? kGreyFill : 0xff42a2c8).withAlpha(0.55f));
+  }
+  return look;
+}
+
+// The colours of JUCE's newer look that its older looks draw with as well:
+// copied onto an older look for window colours other than its own.
+const int kSharedColourIds[] = {
+    juce::ResizableWindow::backgroundColourId, juce::DocumentWindow::textColourId,
+    juce::TextButton::buttonColourId, juce::TextButton::buttonOnColourId, juce::TextButton::textColourOffId,
+    juce::TextButton::textColourOnId, juce::ToggleButton::textColourId, juce::ToggleButton::tickColourId,
+    juce::ToggleButton::tickDisabledColourId, juce::TextEditor::backgroundColourId, juce::TextEditor::textColourId,
+    juce::TextEditor::highlightColourId, juce::TextEditor::highlightedTextColourId,
+    juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId, juce::TextEditor::shadowColourId,
+    juce::CaretComponent::caretColourId, juce::Label::backgroundColourId, juce::Label::textColourId,
+    juce::Label::outlineColourId, juce::Label::textWhenEditingColourId, juce::ScrollBar::backgroundColourId,
+    juce::ScrollBar::thumbColourId, juce::ScrollBar::trackColourId, juce::TreeView::backgroundColourId,
+    juce::TreeView::linesColourId, juce::TreeView::selectedItemBackgroundColourId,
+    juce::PopupMenu::backgroundColourId, juce::PopupMenu::textColourId, juce::PopupMenu::headerTextColourId,
+    juce::PopupMenu::highlightedTextColourId, juce::PopupMenu::highlightedBackgroundColourId,
+    juce::ComboBox::buttonColourId, juce::ComboBox::outlineColourId, juce::ComboBox::textColourId,
+    juce::ComboBox::backgroundColourId, juce::ComboBox::arrowColourId, juce::ComboBox::focusedOutlineColourId,
+    juce::PropertyComponent::backgroundColourId, juce::PropertyComponent::labelTextColourId,
+    juce::ListBox::backgroundColourId, juce::ListBox::outlineColourId, juce::ListBox::textColourId,
+    juce::Slider::backgroundColourId, juce::Slider::thumbColourId, juce::Slider::trackColourId,
+    juce::Slider::rotarySliderFillColourId, juce::Slider::rotarySliderOutlineColourId,
+    juce::Slider::textBoxTextColourId, juce::Slider::textBoxBackgroundColourId,
+    juce::Slider::textBoxHighlightColourId, juce::Slider::textBoxOutlineColourId,
+    juce::AlertWindow::backgroundColourId, juce::AlertWindow::textColourId, juce::AlertWindow::outlineColourId,
+    juce::ProgressBar::backgroundColourId, juce::ProgressBar::foregroundColourId,
+    juce::TooltipWindow::backgroundColourId, juce::TooltipWindow::textColourId,
+    juce::TooltipWindow::outlineColourId, juce::TabbedComponent::backgroundColourId,
+    juce::TabbedComponent::outlineColourId, juce::TabbedButtonBar::tabOutlineColourId,
+    juce::TabbedButtonBar::frontOutlineColourId, juce::GroupComponent::outlineColourId,
+    juce::GroupComponent::textColourId, juce::HyperlinkButton::textColourId,
+    juce::DirectoryContentsDisplayComponent::highlightColourId,
+    juce::DirectoryContentsDisplayComponent::textColourId,
+    juce::DirectoryContentsDisplayComponent::highlightedTextColourId,
+    juce::BubbleComponent::backgroundColourId, juce::BubbleComponent::outlineColourId};
+
+std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& colours, const juce::String& controls) {
+  std::unique_ptr<juce::LookAndFeel> look;
+  if (controls == "v3") look = std::make_unique<StyleLook<juce::LookAndFeel_V3>>();
+  else if (controls == "v2") look = std::make_unique<StyleLook<juce::LookAndFeel_V2>>();
+  else if (controls == "v1") look = std::make_unique<StyleLook<juce::LookAndFeel_V1>>();
+  else return modernLook(colours);
+  // The classic colours are the older looks' own.
+  if (colours != "classic") {
+    const auto modern = modernLook(colours);
+    for (const int id : kSharedColourIds) look->setColour(id, modern->findColour(id));
   }
   return look;
 }
 
 }  // namespace
 
-std::vector<StyleName> windowStyles() {
-  return {{"standard", TRANS("Standard")}, {"midnight", TRANS("Midnight")}, {"grey", TRANS("Grey")},
-          {"light", TRANS("Light")},       {"contrast", TRANS("High contrast")}, {"v3", "V3"},
-          {"v2", "V2"},                    {"v1", "V1"}};
-}
-
-std::vector<StyleName> buttonStyles() {
-  // Each name written out, so the language files can list it; in kButtons'
-  // order.
-  const juce::String names[] = {TRANS("Standard"), TRANS("Flat"),    TRANS("Outline"),       TRANS("Lit"),
-                                TRANS("Bevel"),    TRANS("Glossy"),  TRANS("Pill"),          TRANS("Inset"),
-                                TRANS("Relief"),   TRANS("Lit bar"), TRANS("Round pistons"), TRANS("Ivory"),
-                                TRANS("Ebony"),    TRANS("Brass"),   TRANS("Amber"),         TRANS("Square"),
-                                TRANS("High contrast")};
-  static_assert(std::size(names) == std::size(kButtons), "a name for every button style");
+std::vector<StyleName> windowColourChoices() {
+  // Each name written out, so the language files can list it; in
+  // kColourKeys' order.
+  const juce::String names[] = {TRANS("Standard"), TRANS("Midnight"),       TRANS("Grey"),        TRANS("Light"),
+                                TRANS("High contrast"), TRANS("Black and gold"), TRANS("Classic grey")};
+  static_assert(std::size(names) == std::size(kColourKeys), "a name for every window colour");
   std::vector<StyleName> out;
-  for (size_t i = 0; i < std::size(kButtons); ++i) out.push_back({kButtons[i].key, names[i]});
+  for (size_t i = 0; i < std::size(kColourKeys); ++i) out.push_back({kColourKeys[i], names[i]});
   return out;
 }
 
+std::vector<StyleName> controlChoices() {
+  const juce::String names[] = {TRANS("Modern"), "V3", "V2", "V1"};
+  static_assert(std::size(names) == std::size(kControlKeys), "a name for every look of the controls");
+  std::vector<StyleName> out;
+  for (size_t i = 0; i < std::size(kControlKeys); ++i) out.push_back({kControlKeys[i], names[i]});
+  return out;
+}
+
+std::vector<StyleName> buttonShapeChoices() {
+  const juce::String names[] = {TRANS("Standard"), TRANS("Flat"),   TRANS("Outline"), TRANS("Lit"),
+                                TRANS("Bevel"),    TRANS("Glossy"), TRANS("Pill"),    TRANS("Inset"),
+                                TRANS("Relief"),   TRANS("Lit bar"), TRANS("Soft"),   TRANS("Square")};
+  static_assert(std::size(names) == std::size(kShapes), "a name for every button shape");
+  std::vector<StyleName> out;
+  for (size_t i = 0; i < std::size(kShapes); ++i) out.push_back({kShapes[i].key, names[i]});
+  return out;
+}
+
+std::vector<StyleName> buttonColourChoices() {
+  const juce::String names[] = {TRANS("Standard"), TRANS("Blue"),  TRANS("Silver"),        TRANS("Ivory"),
+                                TRANS("Ebony"),    TRANS("Brass"), TRANS("Gold on black"), TRANS("Amber"),
+                                TRANS("High contrast")};
+  static_assert(std::size(names) == std::size(kPalettes), "a name for every button colour");
+  std::vector<StyleName> out;
+  for (size_t i = 0; i < std::size(kPalettes); ++i) out.push_back({kPalettes[i].key, names[i]});
+  return out;
+}
+
+std::vector<StylePreset> stylePresets() {
+  const auto parts = [](const char* colours, const char* controls, const char* buttons, const char* buttonColours,
+                        bool round) {
+    StyleParts p;
+    p.colours = colours;
+    p.controls = controls;
+    p.buttons = buttons;
+    p.buttonColours = buttonColours;
+    p.roundPistons = round;
+    return p;
+  };
+  return {{"standard", TRANS("Standard"), {}},
+          {"midnight", TRANS("Midnight"), parts("midnight", "modern", "soft", "ivory", true)},
+          {"grey", TRANS("Grey"), parts("grey", "modern", "flat", "standard", false)},
+          {"light", TRANS("Light"), parts("light", "modern", "soft", "brass", true)},
+          {"contrast", TRANS("High contrast"), parts("contrast", "modern", "flat", "contrast", false)},
+          {"gold", TRANS("Black and gold"), parts("gold", "modern", "bevel", "gold", true)},
+          {"v3", "V3", parts("classic", "v3", "bevel", "standard", false)},
+          {"v2", "V2", parts("classic", "v2", "glossy", "standard", false)},
+          {"v1", "V1", parts("classic", "v1", "relief", "standard", false)}};
+}
+
 void applyStyle(const juce::String& window, const juce::String& buttons, const juce::String& font) {
-  buttonSpec = &findButtons(buttons);
-  auto look = makeLook(window);
+  applyStyle(StyleParts::fromStyles(window, buttons), font);
+}
+
+void applyStyle(const StyleParts& parts, const juce::String& font) {
+  shapeSpec = &findSpec(kShapes, parts.buttons);
+  paletteSpec = &findSpec(kPalettes, parts.buttonColours);
+  roundPistons = parts.roundPistons;
+  const auto colours = knownKey(kColourKeys, parts.colours);
+  auto look = makeLook(colours, knownKey(kControlKeys, parts.controls));
   toning = {};
-  if (window == "midnight" || window == "grey" || window == "light" || window == "contrast" || window == "v3" ||
-      window == "v2" || window == "v1") {
+  if (colours != "standard") {
     toning.on = true;
     toning.back = look->findColour(juce::ResizableWindow::backgroundColourId);
     toning.text = toning.back.overlaidWith(look->findColour(juce::Label::textColourId));
     toning.light = toning.back.getPerceivedBrightness() > 0.5f;
     toning.away = toning.text.getPerceivedBrightness() > 0.5f ? juce::Colours::black : juce::Colours::white;
-    toning.contrast = window == "contrast";
+    toning.contrast = colours == "contrast";
     toning.narrow = std::abs(toning.back.getPerceivedBrightness() - toning.text.getPerceivedBrightness()) < 0.55f;
   }
   if (font.isNotEmpty()) look->setDefaultSansSerifTypefaceName(font);
@@ -417,137 +562,151 @@ void releaseStyle() {
 
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down,
                       bool piston) {
-  const auto& spec = *buttonSpec;
-  if (spec.fill == Fill::Standard) return false;
+  if (standardButtons(piston)) return false;
+  const auto& shape = *shapeSpec;
+  const auto& palette = *paletteSpec;
   auto r = b.getLocalBounds().toFloat().reduced(1.5f);
-  const bool round = spec.roundPistons && piston;
+  const bool round = roundPistons && piston;
   if (round) {
     const float d = juce::jmin(r.getWidth(), r.getHeight());
     r = r.withSizeKeepingCentre(d, d);
   }
-  const float rad = round || spec.radius < 0.0f ? r.getHeight() * 0.5f : spec.radius;
-  juce::Path shape;
-  shape.addRoundedRectangle(r, rad);
-  auto base = juce::Colour(spec.base);
+  const float rad = round || shape.radius < 0.0f ? r.getHeight() * 0.5f : shape.radius;
+  juce::Path path;
+  path.addRoundedRectangle(r, rad);
+  const bool contrast = palette.rim == Rim::Contrast;
+  const bool on = b.getToggleState();
+  auto base = juce::Colour(palette.face != 0 ? palette.face : shape.base);
   // A button with a colour of its own (a red record, a lit stop) keeps it.
-  const int own = b.getToggleState() ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId;
-  const bool coloured = b.isColourSpecified(own) && spec.fill != Fill::Contrast;
-  if (coloured) base = b.findColour(own);
-  else if (b.getToggleState() && spec.fill != Fill::Contrast) base = base.brighter(0.35f);
-  if (over) base = base.brighter(0.15f);
-  if (down) base = base.darker(0.25f);
+  const int own = on ? juce::TextButton::buttonOnColourId : juce::TextButton::buttonColourId;
+  if (contrast) {
+    base = down || on ? juce::Colour(0xffffff00) : juce::Colours::black;
+  } else {
+    if (b.isColourSpecified(own)) base = b.findColour(own);
+    else if (on) base = base.brighter(0.35f);
+    if (over) base = base.brighter(0.15f);
+    if (down) base = base.darker(0.25f);
+  }
   if (!b.isEnabled()) base = base.withMultipliedAlpha(0.5f);
+  const auto fill = [&] {
+    g.setColour(base);
+    g.fillPath(path);
+  };
   const auto vertical = [&](juce::Colour top, juce::Colour bottom) {
     g.setGradientFill(juce::ColourGradient(top, 0.0f, r.getY(), bottom, 0.0f, r.getBottom(), false));
-    g.fillPath(shape);
+    g.fillPath(path);
   };
-  const auto rim = [&](juce::Colour c, float width) {
-    g.setColour(c);
-    g.strokePath(shape, juce::PathStrokeType(width));
+  // The rim of the colours, or the shape's own; none at zero width.
+  const auto edge = [&](juce::Colour shapeColour, float shapeWidth) {
+    switch (palette.rim) {
+      case Rim::Shape:
+        if (shapeWidth <= 0.0f) return;
+        g.setColour(shapeColour);
+        g.strokePath(path, juce::PathStrokeType(shapeWidth));
+        return;
+      case Rim::Plain:
+        g.setColour(juce::Colour(palette.rimColour));
+        break;
+      case Rim::Gold:
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff3d27a), 0.0f, r.getY(), juce::Colour(0xff8a6420),
+                                               0.0f, r.getBottom(), false));
+        break;
+      case Rim::Text:
+        g.setColour(juce::Colour(palette.text).withAlpha(over || on ? 0.9f : 0.45f));
+        break;
+      case Rim::Contrast:
+        g.setColour(over ? juce::Colour(0xffffff00) : juce::Colours::white);
+        break;
+    }
+    g.strokePath(path, juce::PathStrokeType(palette.rimWidth));
   };
-  switch (spec.fill) {
-    case Fill::Flat:
-      g.setColour(base);
-      g.fillPath(shape);
+  switch (shape.shape) {
+    case Shape::Standard:
+      fill();
+      edge(base.brighter(0.3f), 1.0f);
       break;
-    case Fill::Outline:
-      if (over || b.getToggleState()) {
+    case Shape::Flat:
+      fill();
+      edge({}, 0.0f);
+      break;
+    case Shape::Outline:
+      if (over || on) {
         g.setColour(base.withAlpha(0.3f));
-        g.fillPath(shape);
+        g.fillPath(path);
       }
-      rim(base.brighter(0.3f), 1.2f);
+      edge(base.brighter(0.3f), 1.2f);
       break;
-    case Fill::Lit:
+    case Shape::Lit:
       vertical(base.brighter(0.2f), base.darker(0.25f));
-      rim(juce::Colour(0xff0a0b0d), 1.0f);
+      edge(juce::Colour(0xff0a0b0d), 1.0f);
       g.setColour(juce::Colours::white.withAlpha(down ? 0.03f : 0.10f));
       g.drawLine(r.getX() + rad * 0.6f + 2.0f, r.getY() + 1.5f, r.getRight() - rad * 0.6f - 2.0f, r.getY() + 1.5f, 1.0f);
       break;
-    case Fill::Bevel: {
+    case Shape::Bevel: {
       vertical(base.brighter(0.35f), base.darker(0.45f));
-      rim(juce::Colour(0xff050506), 1.4f);
+      edge(juce::Colour(0xff050506), 1.4f);
       juce::Path inner;
       inner.addRoundedRectangle(r.reduced(1.5f), rad);
       g.setColour(juce::Colours::white.withAlpha(down ? 0.0f : 0.22f));
       g.strokePath(inner, juce::PathStrokeType(1.0f));
       break;
     }
-    case Fill::Glossy: {
+    case Shape::Glossy: {
       vertical(base.brighter(0.1f), base.darker(0.3f));
       juce::Path top;
       top.addRoundedRectangle(r.reduced(1.5f).withHeight(r.getHeight() * 0.48f), juce::jmax(0.0f, rad - 1.5f));
       g.setColour(juce::Colours::white.withAlpha(down ? 0.05f : 0.18f));
       g.fillPath(top);
-      rim(base.darker(0.6f), 1.0f);
+      edge(base.darker(0.6f), 1.0f);
       break;
     }
-    case Fill::Inset:
+    case Shape::Inset:
       vertical(base.darker(0.4f), base.brighter(0.1f));
-      rim(juce::Colour(0xff060708), 1.0f);
+      edge(juce::Colour(0xff060708), 1.0f);
       g.setColour(juce::Colours::white.withAlpha(0.07f));
       g.drawLine(r.getX() + rad, r.getBottom() - 0.5f, r.getRight() - rad, r.getBottom() - 0.5f, 1.0f);
       break;
-    case Fill::Relief:
+    case Shape::Relief:
       if (!down) {
-        juce::DropShadow(juce::Colours::black.withAlpha(0.7f), 6, {3, 3}).drawForPath(g, shape);
-        juce::DropShadow(juce::Colours::white.withAlpha(0.06f), 6, {-3, -3}).drawForPath(g, shape);
+        juce::DropShadow(juce::Colours::black.withAlpha(0.7f), 6, {3, 3}).drawForPath(g, path);
+        juce::DropShadow(juce::Colours::white.withAlpha(0.06f), 6, {-3, -3}).drawForPath(g, path);
       }
-      g.setColour(base);
-      g.fillPath(shape);
+      fill();
+      edge({}, 0.0f);
       break;
-    case Fill::Bar:
-      g.setColour(base);
-      g.fillPath(shape);
-      g.setColour(down || b.getToggleState() ? juce::Colour(0xff7ee07e) : juce::Colour(0xff3d6b8f));
+    case Shape::Bar:
+      fill();
+      edge({}, 0.0f);
+      g.setColour(down || on ? juce::Colour(0xff7ee07e) : juce::Colour(0xff3d6b8f));
       g.fillRoundedRectangle(r.removeFromBottom(3.0f).reduced(rad + 2.0f, 0.0f), 1.5f);
       break;
-    case Fill::Ivory:
-      vertical(base.brighter(0.08f), base.darker(0.18f));
-      rim(juce::Colour(0xff8a8270), 1.0f);
-      break;
-    case Fill::Ebony:
-      vertical(base.brighter(0.35f), base.darker(0.2f));
-      rim(juce::Colours::black, 1.0f);
-      break;
-    case Fill::Brass:
-      vertical(base.brighter(0.25f), base.darker(0.3f));
-      g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff3d27a), 0.0f, r.getY(), juce::Colour(0xff8a6420), 0.0f,
-                                             r.getBottom(), false));
-      g.strokePath(shape, juce::PathStrokeType(2.0f));
-      break;
-    case Fill::Amber:
-      g.setColour(base);
-      g.fillPath(shape);
-      rim(juce::Colour(spec.text).withAlpha(over || b.getToggleState() ? 0.9f : 0.45f), 1.0f);
-      break;
-    case Fill::Contrast:
-      g.setColour(down || b.getToggleState() ? juce::Colour(0xffffff00) : juce::Colours::black);
-      g.fillPath(shape);
-      rim(over ? juce::Colour(0xffffff00) : juce::Colours::white, 2.0f);
-      break;
-    case Fill::Standard:
+    case Shape::Soft:
+      vertical(base.brighter(0.15f), base.darker(0.22f));
+      edge(juce::Colour(0xff0a0b0d), 1.0f);
       break;
   }
   return true;
 }
 
-bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool) {
-  const auto& spec = *buttonSpec;
-  if (spec.fill == Fill::Standard) return false;
+bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston) {
+  if (standardButtons(piston)) return false;
+  const auto& palette = *paletteSpec;
+  const bool contrast = palette.rim == Rim::Contrast;
+  const bool on = b.getToggleState();
   auto font = b.getLookAndFeel().getTextButtonFont(b, b.getHeight());
-  if (spec.fill == Fill::Amber || spec.fill == Fill::Contrast) font = font.boldened();
+  if (palette.bold) font = font.boldened();
   g.setFont(font);
-  auto text = juce::Colour(spec.text);
-  const int own = b.getToggleState() ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
-  if (b.isColourSpecified(own) && spec.fill != Fill::Contrast) text = b.findColour(own);
-  if (spec.fill == Fill::Contrast && (b.getToggleState() || b.isDown())) text = juce::Colours::black;
-  else if (b.getToggleState() && b.isColourSpecified(juce::TextButton::buttonOnColourId) &&
-           !b.isColourSpecified(own) && spec.fill != Fill::Contrast)
+  auto text = juce::Colour(palette.text != 0 ? palette.text : shapeSpec->text);
+  const int own = on ? juce::TextButton::textColourOnId : juce::TextButton::textColourOffId;
+  const bool ownText = b.isColourSpecified(own) && !contrast;
+  if (ownText) text = b.findColour(own);
+  if (contrast && (on || b.isDown())) text = juce::Colour(palette.onText);
+  else if (on && b.isColourSpecified(juce::TextButton::buttonOnColourId) && !ownText && !contrast)
     // On the button's own colour: dark on a light one, a drawn stop's cream.
     text = b.findColour(juce::TextButton::buttonOnColourId).getPerceivedBrightness() > 0.6f ? juce::Colour(0xff1b1e24)
                                                                                            : juce::Colours::white;
-  else if (b.getToggleState() && spec.fill == Fill::Ivory)
-    text = juce::Colour(0xff7a1010);
+  else if (on && palette.onText != 0 && !ownText && !contrast)
+    text = juce::Colour(palette.onText);
   g.setColour(b.isEnabled() ? text : text.withMultipliedAlpha(0.5f));
   g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3, 1), juce::Justification::centred, 2);
   return true;

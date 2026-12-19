@@ -9,12 +9,14 @@
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
+#include "StyleParts.h"
 
 #include <array>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mp::ui {
@@ -969,10 +971,24 @@ private:
   juce::Label note_;
   juce::Label sizeLabel_, fontLabel_;
   juce::ComboBox size_, font_;
-  // The window and button styles (#1751), applied at once.
-  juce::Label windowStyleLabel_, buttonStyleLabel_;
-  juce::ComboBox windowStyle_, buttonStyle_;
-  void applyStyles();
+  // The style (#1751) and its parts, applied at once, and styles of the
+  // player's own, saved and deleted here. The list of styles holds the
+  // built-in ones by id from 1, the saved ones by id from kSavedStyle.
+  static constexpr int kSavedStyle = 1001;
+  juce::Label presetLabel_, coloursLabel_, controlsLabel_, shapeLabel_, buttonColoursLabel_;
+  juce::ComboBox preset_, colours_, controls_, shape_, buttonColours_;
+  juce::ToggleButton roundPistons_;
+  juce::TextButton saveStyle_, deleteStyle_;
+  std::unique_ptr<juce::AlertWindow> namePrompt_;
+  StyleParts chosenParts() const;
+  // The parts of the list's entry `id`, or nothing for an unknown id.
+  std::optional<StyleParts> presetParts(int id) const;
+  // Shows `parts` in the boxes, and in the list the entry `prefer` when it
+  // has them, else the one chosen before, else the first that has them, else
+  // "Custom".
+  void showParts(const StyleParts& parts, int prefer = 0);
+  void applyParts(const StyleParts& parts, int prefer = 0);
+  void saveStyleAs();
   // The codes behind the list, by item id minus 3. Ids 1 and 2 are the system
   // default and English.
   std::vector<juce::String> codes_;

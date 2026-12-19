@@ -231,27 +231,28 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   addAndMakeVisible(back_);
   // The style step (#1751): every choice applies at once, so the setup
   // window itself shows it.
-  addChildComponent(windowHeading_);
-  windowHeading_.setText(TRANS("Window style"), juce::dontSendNotification);
-  addChildComponent(buttonHeading_);
-  buttonHeading_.setText(TRANS("Buttons"), juce::dontSendNotification);
-  const auto choices = [this](std::vector<std::unique_ptr<juce::TextButton>>& out, const std::vector<StyleName>& names,
-                              const juce::String& chosen, int group) {
-    for (const auto& n : names) {
-      auto b = std::make_unique<juce::TextButton>(n.name);
-      b->setRadioGroupId(group);
-      b->setClickingTogglesState(true);
-      // The chosen one clear in every style.
-      b->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6f8f));
-      b->setToggleState(chosen == n.key || (chosen.isEmpty() && juce::String(n.key) == "standard"),
-                        juce::dontSendNotification);
-      b->onClick = [this] { chooseStyle(); };
-      addChildComponent(*b);
-      out.push_back(std::move(b));
-    }
+  addChildComponent(presetHeading_);
+  presetHeading_.setText(TRANS("Style"), juce::dontSendNotification);
+  addChildComponent(shapeHeading_);
+  shapeHeading_.setText(TRANS("Buttons"), juce::dontSendNotification);
+  const auto choice = [this](std::vector<std::unique_ptr<juce::TextButton>>& out, const juce::String& name,
+                             int group, std::function<void()> click) {
+    auto b = std::make_unique<juce::TextButton>(name);
+    b->setRadioGroupId(group);
+    b->setClickingTogglesState(true);
+    // The chosen one clear in every style.
+    b->setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff2f6f8f));
+    b->onClick = std::move(click);
+    addChildComponent(*b);
+    out.push_back(std::move(b));
   };
-  choices(windowChoices_, windowStyles(), proc_.windowStyleSetting(), 7101);
-  choices(buttonChoices_, buttonStyles(), proc_.buttonStyleSetting(), 7102);
+  const auto presets = stylePresets();
+  for (size_t i = 0; i < presets.size(); ++i)
+    choice(presetChoices_, presets[i].name, 7101, [this, i] { choosePreset(i); });
+  const auto shapes = buttonShapeChoices();
+  for (size_t i = 0; i < shapes.size(); ++i)
+    choice(shapeChoices_, shapes[i].name, 7102, [this, i] { chooseShape(i); });
+  lightStyleChoices(StyleParts::fromString(proc_.styleSetting()));
   for (size_t i = 0; i < samplePistons_.size(); ++i) {
     samplePistons_[i].setButtonText(juce::String(static_cast<int>(i) + 1));
     samplePistons_[i].setLookAndFeel(&pistonLook_);
@@ -288,15 +289,32 @@ void WizardPanel::keepChannels() {
   proc_.applyDefaultConsoleNow();
 }
 
-void WizardPanel::chooseStyle() {
-  const auto pick = [](const std::vector<std::unique_ptr<juce::TextButton>>& choices,
-                       const std::vector<StyleName>& names) {
-    for (size_t i = 0; i < choices.size() && i < names.size(); ++i)
-      if (choices[i]->getToggleState()) return juce::String(names[i].key);
-    return juce::String("standard");
-  };
-  proc_.setStyleSettings(pick(windowChoices_, windowStyles()), pick(buttonChoices_, buttonStyles()));
-  applyStyle(proc_.windowStyleSetting(), proc_.buttonStyleSetting(), proc_.textFontSetting());
+void WizardPanel::choosePreset(size_t index) {
+  const auto presets = stylePresets();
+  if (index < presets.size()) useStyle(presets[index].parts);
+}
+
+void WizardPanel::chooseShape(size_t index) {
+  const auto shapes = buttonShapeChoices();
+  if (index >= shapes.size()) return;
+  auto parts = StyleParts::fromString(proc_.styleSetting());
+  parts.buttons = shapes[index].key;
+  useStyle(parts);
+}
+
+void WizardPanel::useStyle(const StyleParts& parts) {
+  proc_.setStyleSetting(parts.toString());
+  applyStyle(parts, proc_.textFontSetting());
+  lightStyleChoices(parts);
+}
+
+void WizardPanel::lightStyleChoices(const StyleParts& parts) {
+  const auto presets = stylePresets();
+  for (size_t i = 0; i < presetChoices_.size() && i < presets.size(); ++i)
+    presetChoices_[i]->setToggleState(presets[i].parts == parts, juce::dontSendNotification);
+  const auto shapes = buttonShapeChoices();
+  for (size_t i = 0; i < shapeChoices_.size() && i < shapes.size(); ++i)
+    shapeChoices_[i]->setToggleState(parts.buttons == shapes[i].key, juce::dontSendNotification);
 }
 
 void WizardPanel::showStep(int step) {
@@ -312,10 +330,10 @@ void WizardPanel::showStep(int step) {
   for (auto& c : roleLabels_) c.setVisible(step_ == kMidiStep);
   for (auto& c : roleChannels_) c.setVisible(step_ == kMidiStep);
   for (auto& c : roleDevices_) c.setVisible(step_ == kMidiStep);
-  windowHeading_.setVisible(step_ == kStyleStep);
-  buttonHeading_.setVisible(step_ == kStyleStep);
-  for (auto& b : windowChoices_) b->setVisible(step_ == kStyleStep);
-  for (auto& b : buttonChoices_) b->setVisible(step_ == kStyleStep);
+  presetHeading_.setVisible(step_ == kStyleStep);
+  shapeHeading_.setVisible(step_ == kStyleStep);
+  for (auto& b : presetChoices_) b->setVisible(step_ == kStyleStep);
+  for (auto& b : shapeChoices_) b->setVisible(step_ == kStyleStep);
   for (auto& b : samplePistons_) b.setVisible(step_ == kStyleStep);
   for (auto& b : sounds_) b.setVisible(step_ == kSoundStep);
   for (auto& n : soundNotes_) n.setVisible(step_ == kSoundStep);
@@ -474,11 +492,11 @@ void WizardPanel::resized() {
     auto head = r.removeFromTop(kRow);
     for (auto it = samplePistons_.rbegin(); it != samplePistons_.rend(); ++it)
       it->setBounds(head.removeFromRight(kRow + 4).reduced(2));
-    windowHeading_.setBounds(head);
-    grid(windowChoices_, 4);
+    presetHeading_.setBounds(head);
+    grid(presetChoices_, 5);
     r.removeFromTop(6);
-    buttonHeading_.setBounds(r.removeFromTop(kRow));
-    grid(buttonChoices_, 5);
+    shapeHeading_.setBounds(r.removeFromTop(kRow));
+    grid(shapeChoices_, 4);
     return;
   }
   if (step_ == kAudioStep) {
