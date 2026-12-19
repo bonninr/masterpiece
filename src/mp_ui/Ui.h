@@ -852,7 +852,7 @@ private:
   // it took 120px of console width permanently, and on a set that draws its
   // own shoes it was showing the same control twice. Kept because a set whose
   // shoes are not drawn has no other way to work them with a mouse.
-  bool showingSwell_ = false;
+  bool showingSwell_ = false;  // from the setting, at the editor's start
   StopJamb jamb_;
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
