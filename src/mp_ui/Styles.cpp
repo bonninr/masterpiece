@@ -121,6 +121,8 @@ struct Toning {
 const float kStandardBack = juce::Colour(0xff15171c).getPerceivedBrightness();
 // Below this spread between the channels a colour is a grey.
 constexpr int kGreySpread = 40;
+// The grey style's thumbs, bars and scroll bars.
+constexpr juce::uint32 kGreyFill = 0xffc4c4c4;
 
 // The JUCE property a colour set on a component lives in, and ours with the
 // standard colour behind a moved one.
@@ -183,7 +185,11 @@ std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
   if (window == "v1") return std::make_unique<StyleLook<juce::LookAndFeel_V1>>();
   auto scheme = V4::getDarkColourScheme();
   if (window == "midnight") scheme = V4::getMidnightColourScheme();
-  else if (window == "grey") scheme = V4::getGreyColourScheme();
+  else if (window == "grey") {
+    // Grey throughout: light grey where JUCE's grey scheme fills green.
+    scheme = V4::getGreyColourScheme();
+    scheme.setUIColour(V4::ColourScheme::defaultFill, juce::Colour(kGreyFill));
+  }
   else if (window == "light") scheme = V4::getLightColourScheme();
   else if (window == "contrast")
     // Black, white text and rims, a yellow highlight.
@@ -199,7 +205,8 @@ std::unique_ptr<juce::LookAndFeel> makeLook(const juce::String& window) {
     // A slider's value is drawn in its track colour, which JUCE's dark scheme
     // makes a near-black that vanishes into the track (#486). The thumb's
     // blue, dimmed, shows how far each slider is set.
-    look->setColour(juce::Slider::trackColourId, juce::Colour(0xff42a2c8).withAlpha(0.55f));
+    look->setColour(juce::Slider::trackColourId,
+                    juce::Colour(window == "grey" ? kGreyFill : 0xff42a2c8).withAlpha(0.55f));
   }
   return look;
 }
