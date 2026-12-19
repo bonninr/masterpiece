@@ -49,6 +49,7 @@ target_sources(Mastersynth PRIVATE
   "${_mp_app}/JackMidi.cpp" "${_mp_app}/ProfileTraining.cpp" "${_mp_app}/UsableDevices.cpp"
   app/MastersynthHooks.cpp app/MastersynthHooks.h
   app/OrganEditor.cpp app/OrganEditor.h
+  app/SyntheticRoom.cpp app/SyntheticRoom.h
   src/organ/StopTypes.cpp src/organ/StopTypes.h src/organ/SynthOrgan.cpp src/organ/SynthOrgan.h)
 target_include_directories(Mastersynth PRIVATE "${_mp_app}" app src/organ "${MS_MASTERPIECE_DIR}/src")
 target_compile_features(Mastersynth PRIVATE cxx_std_20)

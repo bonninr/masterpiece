@@ -16,7 +16,7 @@ Mastersynth keeps its settings and expanded organs in its own folder: `%APPDATA%
 - **Pipe speech**: per-harmonic build-up, chiff, wind noise, onset overshoot, onset pitch glide (`data/speech.json`).
 - **Living tone**: slow level and pitch drift.
 - **Voicing rules**: by class, footage and stop type (`data/stop-types.json`, `data/styles.json`).
-- **Reverb**: a synthetic room (`data/room-synthetic.wav`), on by default, and impulse response files.
+- **Reverb**: a synthetic room, on by default, and impulse response files. The program writes the room (`room-synthetic.wav`) into its data folder on the first start; a `data/room-synthetic.wav` beside the program takes its place.
 
 ## Dispositions
 

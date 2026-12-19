@@ -5,6 +5,7 @@
 
 #include "LiveVoices.h"
 #include "OrganEditor.h"
+#include "SyntheticRoom.h"
 #include "StopTypes.h"
 #include "SynthOrgan.h"
 #include "mp_audio/DataFolder.h"
@@ -121,18 +122,37 @@ juce::File resolveOrgan(const juce::File& named) {
 
 namespace {
 
+constexpr const char* kRoomName = "room-synthetic.wav";
+
+// A room in data/ beside the program wins; otherwise the player's data folder
+// holds one, written on the first start.
+juce::File roomFile() {
+  const auto dir = dataDir();
+  if (dir != juce::File() && dir.getChildFile(kRoomName).existsAsFile()) return dir.getChildFile(kRoomName);
+  const auto own = mp::dataFolder().getChildFile(kRoomName);
+  if (!own.existsAsFile() && !writeSyntheticRoom(own))
+    juce::Logger::writeToLog("mastersynth: could not write the synthetic room " + own.getFullPathName());
+  return own;
+}
+
 void applyRoom(mp::MasterpieceProcessor& proc, bool reload) {
-  // The synthetic room (data/room-synthetic.wav) when the
-  // organ has no reverb of its own: a dry synthetic organ sounds like a box.
+  // The synthetic room when the organ has no reverb of its own: a dry
+  // synthetic organ sounds like a box.
   // A room the player chose stays; switching it off is kept as off.
-  const auto room = dataDir().getChildFile("room-synthetic.wav");
+  const auto room = roomFile();
   // On a data change only our own room is loaded again.
-  if (reload ? proc.convolver().impulseResponseFile() == room : !proc.convolver().hasImpulseResponse()) {
+  if (reload ? proc.convolver().impulseResponseFile().getFileName() == kRoomName
+             : !proc.convolver().hasImpulseResponse()) {
     if (room.existsAsFile() && proc.convolver().loadImpulseResponse(room)) {
       proc.convolver().setMix(0.50f);
       proc.convolver().setEnabled(true);
       juce::Logger::writeToLog("mastersynth: synthetic room " + room.getFullPathName());
+    } else {
+      juce::Logger::writeToLog("mastersynth: the synthetic room did not load: " + room.getFullPathName());
     }
+  } else if (!reload) {
+    juce::Logger::writeToLog("mastersynth: the organ keeps its room " +
+                             proc.convolver().impulseResponseFile().getFullPathName());
   }
 }
 
