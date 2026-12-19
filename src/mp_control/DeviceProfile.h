@@ -90,6 +90,15 @@ PadFamily padFamily(const std::string& name);
 // Violet, White, Orange (woodwinds), Violet (mutations, as mixtures).
 const char* familyColourName(PadFamily f);
 
+// What a pad works: an organ switch, or one of the program's buttons (a
+// general, a divisional, Set, General cancel, a sequencer step).
+struct PadTarget {
+  MidiTargetKind kind = MidiTargetKind::None;
+  Id id = 0;
+  bool valid() const { return kind != MidiTargetKind::None; }
+  bool operator==(const PadTarget& o) const { return kind == o.kind && id == o.id; }
+};
+
 struct DeviceProfile {
   std::string name;
   // Lower-case pieces of the port name; any one matches.
@@ -184,13 +193,21 @@ struct DeviceProfile {
   // `lampOff` when negative.
   void assign(MidiMap& map, const DevicePad& pad, Id switchId, const std::string& output, int lamp = -1,
               int off = -1) const;
+  // The same for any target: a program button (a general, Set, General
+  // cancel, a sequencer step) fires on the press and lights the pad while
+  // it is the one in use (#1763).
+  void assign(MidiMap& map, const DevicePad& pad, PadTarget target, const std::string& output, int lamp = -1,
+              int off = -1) const;
   // The value a pad shows while its switch is off, from its send, or -1.
   int offOf(const MidiMap& map, const DevicePad& pad) const;
-  // Takes the pad's message and its light off every switch.
+  // The value that lights the pad, from its target's send, or -1.
+  int lampOf(const MidiMap& map, const DevicePad& pad) const;
+  // Takes the pad's message and its light off every target.
   void clear(MidiMap& map, const DevicePad& pad) const;
-  // Adds only the lamp: the switch's send that lights the pad with it, kept
-  // beside the switch's other sends. False when one lights the pad already.
+  // Adds only the lamp: the target's send that lights the pad with it, kept
+  // beside the target's other sends. False when one lights the pad already.
   bool addLamp(MidiMap& map, const DevicePad& pad, Id switchId, const std::string& output, int lamp = -1) const;
+  bool addLamp(MidiMap& map, const DevicePad& pad, PadTarget target, const std::string& output, int lamp = -1) const;
   // A fader works a continuous control (a swell shoe, the crescendo), and
   // the control's position goes back to the fader on the given output so
   // the device shows it. 0 clears the fader.
@@ -199,6 +216,12 @@ struct DeviceProfile {
   Id controlOf(const MidiMap& map, const DeviceFader& fader) const;
   // The switch a pad works in the map, or 0.
   Id switchOf(const MidiMap& map, const DevicePad& pad) const;
+  // What a pad works in the map, whichever window bound it: a binding on
+  // the pad's message, on its channel or any, from this device's input or
+  // any (#1763). None when the pad is free.
+  PadTarget targetOf(const MidiMap& map, const DevicePad& pad) const;
+  // Whether a binding's message is the pad's.
+  bool answers(const MidiMap& map, const MidiSource& source, const DevicePad& pad) const;
 };
 
 // One device found on the computer's ports.

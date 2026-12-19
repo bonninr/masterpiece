@@ -20356,6 +20356,50 @@ public:
     p.clear(map, pad);
     MP_CHECK(p.switchOf(map, pad) == 0 && map.sends().empty() && map.bindings().empty(), "a cleared pad is free");
 
+    // #1763: a pad bound in another window shows what it works, a general
+    // takes a pad and lights it, a sequencer step takes one without a lamp,
+    // and a clear takes the other window's binding along.
+    {
+      using K = mp::MidiTargetKind;
+      mp::MidiMap m;
+      const int dev = m.devices().idFor("My Pads MIDI");
+      const int other = m.devices().idFor("Keyboard");
+      mp::MidiBinding learned;
+      learned.source = {mp::MidiSourceKind::Note, 2, 36, dev};
+      learned.targetKind = K::PlayerGeneral;
+      learned.targetId = 3;
+      learned.trigger = mp::MidiTrigger::Momentary;
+      learned.latching = false;
+      m.bind(learned);
+      mp::MidiBinding elsewhere = learned;
+      elsewhere.source = {mp::MidiSourceKind::Note, 2, 37, other};
+      elsewhere.targetKind = K::Switch;
+      elsewhere.targetId = 999;
+      m.bind(elsewhere);
+      const mp::DevicePad& next = *p.padAt(0, 1);
+      MP_CHECK(p.targetOf(m, pad) == (mp::PadTarget{K::PlayerGeneral, 3}),
+               "a pad learned in the combinations window shows its general");
+      MP_CHECK(!p.targetOf(m, next).valid(), "another device's note is not the pad's");
+      p.assign(m, pad, mp::PadTarget{K::PlayerGeneral, 5}, "My pads", 13);
+      MP_CHECK(p.targetOf(m, pad) == (mp::PadTarget{K::PlayerGeneral, 5}), "the pad now works general 5");
+      const auto fired = m.actionFor({mp::MidiSourceKind::Note, 2, 36, dev}, 127);
+      MP_CHECK(fired.kind == K::PlayerGeneral && fired.targetId == 5,
+               "the device's note fires general 5, the learned binding gone");
+      const auto lamps = m.sendsFor(K::PlayerGeneral, 5);
+      MP_CHECK(lamps.size() == 1 && lamps[0].number == 36 && lamps[0].high == 13 && lamps[0].low == 1 &&
+                   p.lampOf(m, pad) == 13,
+               "general 5 lights the pad");
+      p.assign(m, next, mp::PadTarget{K::StepperNext, 0}, "My pads");
+      MP_CHECK(p.targetOf(m, next).kind == K::StepperNext && m.sendsFor(K::StepperNext, 0).empty(),
+               "a sequencer step takes a pad without a lamp");
+      MP_CHECK(m.bindingsFor(K::Switch, 999).size() == 1, "the other device's binding stays");
+      p.assign(m, pad, mp::PadTarget{K::Setter, mp::kSetterTarget}, "My pads");
+      MP_CHECK(m.sendsFor(K::PlayerGeneral, 5).empty() && m.sendsFor(K::Setter, mp::kSetterTarget).size() == 1,
+               "Set takes the pad and its lamp from the general");
+      p.clear(m, pad);
+      MP_CHECK(!p.targetOf(m, pad).valid() && m.sendsFor(K::Setter, mp::kSetterTarget).empty(), "a cleared pad is free");
+    }
+
     // A stop learned from a pad (D#1653): only the lamp joins, once, beside
     // the stop's own sends.
     mp::MidiSend own;

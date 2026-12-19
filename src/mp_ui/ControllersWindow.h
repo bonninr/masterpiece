@@ -35,19 +35,22 @@ private:
   int indexAt(juce::Point<int> p) const;
 };
 
-// The organ's stops, couplers, tremulants and pistons, or its continuous
-// controls, with a filter, type tabs and division chips. Enter or a double
-// click picks; a stop clicked on the console while it is open picks it too.
+// The organ's stops, couplers, tremulants and pistons, the program's
+// combination buttons (#1763), or the organ's continuous controls, with a
+// filter, type tabs and division chips. Enter or a double click picks; a stop
+// clicked on the console while it is open picks it too.
 class ControlPicker : public juce::Component, private juce::ListBoxModel, private juce::Timer {
 public:
   struct Item {
+    MidiTargetKind kind = MidiTargetKind::Switch;
     Id id = 0;
     juce::String name, division;
     int group = 0;
     juce::Colour dot;
   };
   // onPick returns the header for the next pad, or an empty string to close.
-  ControlPicker(MasterpieceProcessor& p, bool controls, juce::String header, std::function<juce::String(Id)> onPick);
+  ControlPicker(MasterpieceProcessor& p, bool controls, juce::String header,
+                std::function<juce::String(MidiTargetKind, Id)> onPick);
   ~ControlPicker() override;
   void resized() override;
   void paint(juce::Graphics& g) override;
@@ -70,7 +73,7 @@ private:
 
   MasterpieceProcessor& proc_;
   bool controls_;
-  std::function<juce::String(Id)> onPick_;
+  std::function<juce::String(MidiTargetKind, Id)> onPick_;
   std::vector<Item> items_;
   std::vector<size_t> shown_;
   std::vector<juce::String> divisions_;
@@ -103,6 +106,11 @@ public:
   void selectPads(std::vector<size_t> pads);
   void selectFader(int index);
   std::unique_ptr<ControlPicker> makePicker();
+  // What the picker does with its choice: the selected pads work it.
+  void assignSelected(PadTarget target);
+  // Puts the MIDI map back as the window found it (#1763).
+  void undo();
+  bool canUndo() const { return undo_.isEnabled(); }
 
 private:
   void timerCallback() override;
@@ -115,7 +123,9 @@ private:
   void rightClickMenu();
   void showSelection();
   void layoutDevice();
-  void assignPad(size_t padIndex, Id switchId);
+  void assignPad(size_t padIndex, PadTarget target);
+  // A pad or fader changed here: Undo can take it back.
+  void edited();
   void colourSelection(bool on, int value);
   void advance();
   const DeviceProfile* profile() const;
@@ -129,15 +139,18 @@ private:
   bool overPads(const DeviceFader& f) const;
   std::string output() const;
   std::string faderOutput() const;
-  int lampOf(Id switchId, const DevicePad& pad) const;
   int lampForName(const juce::String& name) const;
+  int lampForColour(const char* name) const;
+  int lampForTarget(PadTarget target) const;
 
   MasterpieceProcessor& proc_;
   std::vector<DeviceProfile> profiles_;
   int chosen_ = 0;
   juce::Label deviceName_, outputName_, hint_;
   juce::ComboBox device_, output_;
-  juce::TextButton setUp_, faders_, open_;
+  juce::TextButton setUp_, faders_, open_, undo_;
+  // The map as the window found it, for Undo.
+  MidiMap opened_;
   std::vector<DeviceUnit> units_;
   std::string faderOutput_;
 
