@@ -362,19 +362,19 @@ public:
 
   void run() override {
     const auto plain = through({});
-    MP_CHECK(through({0.0f, 0.0f, 0.0f, 1.0f}) == plain, "pan in the middle and width 100%: the samples as they were");
+    MP_CHECK(through(mp::ShelfEq::tone(0.0f, 0.0f, 0.0f, 1.0f)) == plain, "pan in the middle and width 100%: the samples as they were");
     {
       mp::RankEq f;
       f.configure({-1}, 0, 1, 48000.0);
       f.setParams({mp::ShelfEq::tone(0.0f, 0.0f, 0.0f, 1.0f)}, {});
       MP_CHECK(!f.wanted() && f.busFor(0, 0) == 0, "and no group is made for them");
     }
-    const auto left = through({0.0f, 0.0f, -1.0f, 1.0f});
+    const auto left = through(mp::ShelfEq::tone(0.0f, 0.0f, -1.0f, 1.0f));
     MP_CHECK(left.first == plain.first, "pan full left: the left channel as it was");
     MP_CHECK(20.0 * std::log10(rms(left.second) / rms(plain.second) + 1e-12) < -60.0, "and the right below -60 dB");
-    const auto mono = through({0.0f, 0.0f, 0.0f, 0.0f});
+    const auto mono = through(mp::ShelfEq::tone(0.0f, 0.0f, 0.0f, 0.0f));
     MP_CHECK(mono.first == mono.second, "width 0: the two channels the same, sample for sample");
-    const auto wide = through({0.0f, 0.0f, 0.0f, 2.0f});
+    const auto wide = through(mp::ShelfEq::tone(0.0f, 0.0f, 0.0f, 2.0f));
     MP_CHECK(rms(wide.first) > rms(plain.first), "width 200%: the side doubled");
 
     // A rank's and its division's: pans add and are held, widths multiply.
