@@ -148,6 +148,13 @@ struct ManualShotsProbe final : mp::test::Test {
           save(organ, juce::String(name) + ".png");
         }
       }
+      // The Organ EQ tab with one of the program's presets, MP_SHOTS_EQ_PRESET=<id>.
+      if (const char* id = std::getenv("MP_SHOTS_EQ_PRESET"); loaded && id != nullptr && proc.recallVoicingEqPreset(std::atoi(id))) {
+        mp::ui::OrganSettingsWindow organ(proc, [] {}, &devices);
+        organ.setSize(788, 594);
+        organ.showTab(TRANS("Organ EQ"));
+        save(organ, "organ-equalizer-preset.png");
+      }
 
       const auto panel = [&](juce::Component& c, int w, int h, const char* name) {
         c.setSize(w, h);

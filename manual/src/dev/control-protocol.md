@@ -30,7 +30,7 @@ The window, the MIDI mapping and these transports all act through the same comma
 | 4 | `keyboard` | 0 to keyboards - 1 | none | no | Manuals and pedal; notes stay on MIDI |
 | 5 | `general` | 0 to generals - 1 | 1 while it is the last recalled | press | The player's general pistons |
 | 6 | `divisional` | 0 to divisionals - 1 | 1 while it is the last recalled in its division | press | The player's divisional pistons |
-| 7 | `eqpreset` | 0 to presets - 1 | 1 while the EQ is this preset | press | The program's ten, then the player's own |
+| 7 | `eqpreset` | 0 to presets - 1 | 1 while the EQ is this preset | press | The program's eleven, then the player's own |
 | 8 | `temperament` | 0 to temperaments - 1 | 1 while chosen | press | |
 | 9 | `command` | the list below | none | press | Buttons that are no object of the organ |
 | 10 | `rank` | 0 to ranks - 1 | voicing level in tenths of a dB, -240 to +120 | yes | Every rank of pipes; heard from the next note, as on the Voicing tab |

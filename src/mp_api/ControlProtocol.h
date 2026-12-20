@@ -62,7 +62,7 @@ constexpr TypeInfo kTypes[] = {
   {Type::Keyboard, "keyboard", "keyboards", Access::Read, Dump::None, false, 0, 0, false, "Manuals and pedal. Notes are played over MIDI."},
   {Type::General, "general", "generals", Access::Press, Dump::Bits, true, 0, 1, false, "The player's general pistons. Value 1 while it is the last recalled."},
   {Type::Divisional, "divisional", "divisionals", Access::Press, Dump::Bits, true, 0, 1, false, "The player's divisional pistons. Value 1 while it is the last recalled in its division."},
-  {Type::Eqpreset, "eqpreset", "eqpresets", Access::Press, Dump::Bits, true, 0, 1, false, "Voicing EQ presets - the program's ten, then the player's own. Value 1 while the EQ is this preset."},
+  {Type::Eqpreset, "eqpreset", "eqpresets", Access::Press, Dump::Bits, true, 0, 1, false, "Voicing EQ presets - the program's eleven, then the player's own. Value 1 while the EQ is this preset."},
   {Type::Temperament, "temperament", "temperaments", Access::Press, Dump::Bits, true, 0, 1, false, "The temperaments to choose from. Value 1 while chosen."},
   {Type::Command, "command", "commands", Access::Press, Dump::None, false, 0, 0, false, "Buttons that are no object of the organ."},
   {Type::Rank, "rank", "ranks", Access::Set, Dump::Values, true, -240, 120, false, "Every rank of pipes, with its voicing level in tenths of a dB, heard from the next note played. As the Voicing tab of Organ settings."},

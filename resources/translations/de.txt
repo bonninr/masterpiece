@@ -348,7 +348,6 @@ countries: de at ch li lu
 "Quiet listening" = "Leises Hören"
 "Headphones" = "Kopfhörer"
 "Preset" = "Preset"
-"The program's ten presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "Die zehn Presets des Programms, dann Ihre eigenen. Die Wahl eines Presets stellt den Equalizer sofort ein und schaltet ihn ein; Für diese Orgel speichern oder Als Standard speichern behält es."
 "Keep the EQ as it is now as a preset of your own, for every organ" = "Den Equalizer, wie er jetzt ist, als eigenes Preset für jede Orgel behalten"
 "Save as preset" = "Als Preset speichern"
 "Store the EQ as it is now in the preset of your own last chosen" = "Den Equalizer, wie er jetzt ist, im zuletzt gewählten eigenen Preset speichern"

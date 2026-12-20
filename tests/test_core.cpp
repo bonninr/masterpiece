@@ -22283,10 +22283,10 @@ public:
   VoicingEqPresetsTest() : Test("functional.settings.voicing-eq-presets", Category::Functional) {}
   void run() override {
     using mp::VoicingEqPresets;
-    MP_CHECK(VoicingEqPresets::factory().size() == 10, "ten presets come with the program");
+    MP_CHECK(VoicingEqPresets::factory().size() == 11, "eleven presets come with the program");
     for (size_t i = 0; i < VoicingEqPresets::factory().size(); ++i) {
       const auto& p = VoicingEqPresets::factory()[i];
-      MP_CHECK(p.id == static_cast<int>(i) + 1 && p.factory() && p.eq.on, "numbered 1 to 10, and they turn the EQ on");
+      MP_CHECK(p.id == static_cast<int>(i) + 1 && p.factory() && p.eq.on, "numbered 1 to 11, and they turn the EQ on");
       for (double b : p.eq.bandsDb) MP_CHECK(std::fabs(b) <= 6.0, "gentle: no band past 6 dB");
     }
 
@@ -22300,7 +22300,18 @@ public:
     MP_CHECK(bank.matching(VoicingEqPresets::factory()[1].eq) == 2, "Brighter is found by its curve");
     MP_CHECK(!bank.update(2, eq) && !bank.rename(2, "x") && !bank.remove(2), "the program's cannot be changed");
     MP_CHECK(bank.findNamed("Living room") != nullptr && bank.findNamed("Chiff")->id == 3, "found by name");
-    MP_CHECK(bank.step(10, 1) == mine && bank.step(mine, 1) == 1 && bank.step(1, -1) == mine,
+    // Bass reduction (D#1771): the pedal's lowest notes leave, the low middle stays.
+    {
+      const auto& cheap = VoicingEqPresets::factory()[10];
+      MP_CHECK(cheap.name == "Bass reduction" && cheap.eq.type[0] == mp::EqBandType::HighPass,
+               "Bass reduction is preset 11, with a cut-off as its lowest band");
+      const double at32 = mp::VoicingEq::responseDb(cheap.eq, 32.7), at65 = mp::VoicingEq::responseDb(cheap.eq, 65.4);
+      const double at130 = mp::VoicingEq::responseDb(cheap.eq, 130.8), at1k = mp::VoicingEq::responseDb(cheap.eq, 1000.0);
+      MP_CHECK(at32 < -10.0 && at65 < -1.0 && at65 > -6.0, "16-foot C falls by more than 10 dB, 8-foot C by a little");
+      MP_CHECK(at130 > 0.5 && at130 < 2.5 && std::fabs(at1k) < 0.5, "the low middle keeps its body, the rest is untouched");
+      MP_CHECK(bank.matching(cheap.eq) == 11, "found by its curve and its cut-off");
+    }
+    MP_CHECK(bank.step(11, 1) == mine && bank.step(mine, 1) == 1 && bank.step(1, -1) == mine,
              "next and previous go round the whole list");
     const int second = bank.add("Church", {});
     MP_CHECK(bank.remove(mine) && bank.add("Again", {}) == second + 1, "an id is not given twice");

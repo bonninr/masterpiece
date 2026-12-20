@@ -348,7 +348,6 @@ countries: it ch sm va
 "Quiet listening" = "Ascolto a basso volume"
 "Headphones" = "Cuffie"
 "Preset" = "Preset"
-"The program's ten presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "I dieci preset del programma, poi i tuoi. Sceglierne uno imposta subito l'equalizzatore e lo attiva; Salva per questo organo o Salva come predefinito lo conserva."
 "Keep the EQ as it is now as a preset of your own, for every organ" = "Tieni l'equalizzatore com'è ora come preset tuo, per ogni organo"
 "Save as preset" = "Salva come preset"
 "Store the EQ as it is now in the preset of your own last chosen" = "Salva l'equalizzatore com'è ora nell'ultimo preset tuo scelto"

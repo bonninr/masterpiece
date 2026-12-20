@@ -348,7 +348,6 @@ countries: pl
 "Quiet listening" = "Cichy odsłuch"
 "Headphones" = "Słuchawki"
 "Preset" = "Preset"
-"The program's ten presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "Dziesięć presetów programu, potem Twoje. Wybór jednego od razu ustawia korektor i go włącza; Zapisz dla tych organów lub Zapisz jako domyślne go zachowuje."
 "Keep the EQ as it is now as a preset of your own, for every organ" = "Zachowaj korektor w obecnym stanie jako własny preset, dla wszystkich organów"
 "Save as preset" = "Zapisz jako preset"
 "Store the EQ as it is now in the preset of your own last chosen" = "Zapisz korektor w obecnym stanie w ostatnio wybranym własnym presecie"
