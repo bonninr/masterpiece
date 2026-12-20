@@ -3584,6 +3584,13 @@ void MasterpieceProcessor::takeKeyboardKey(int deviceId, int channel, int note) 
     keyboardLearnLow_.store(note, std::memory_order_release);
     return;
   }
+  // The highest key is another key of the same keyboard (#1773). The lowest
+  // key arriving again, by a second port that carries the same keyboard or a
+  // key that bounced, used to end the learn at once with a one-key range;
+  // a key of another console made a range of two keyboards.
+  if (note == keyboardLearnLow_.load(std::memory_order_acquire) || deviceId != keyboardLearnDevice_ ||
+      channel != keyboardLearnChannel_)
+    return;
   keyboardLearnHigh_ = note;
   takenFor_ = MidiCapture::KeyboardLearn;
   takePending_.store(true, std::memory_order_release);
