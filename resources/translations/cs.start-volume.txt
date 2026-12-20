@@ -1,0 +1,2 @@
+"Starting volume" = "Hlasitost při spuštění"
+"The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that." = "Hlavní hlasitost při každém spuštění programu a nejvyšší hlasitost, se kterou začíná nové varhany. Varhany s vlastní hlasitostí se načtou s ní."

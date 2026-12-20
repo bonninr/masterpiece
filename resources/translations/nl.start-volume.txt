@@ -1,0 +1,2 @@
+"Starting volume" = "Startvolume"
+"The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that." = "Het hoofdvolume bij elke start van het programma, en het hoogste waarmee een nieuw orgel begint. Een orgel met een eigen volume laadt met dat volume."

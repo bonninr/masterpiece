@@ -214,6 +214,9 @@ private:
   std::unique_ptr<juce::DocumentWindow> autoWindow_;
   juce::ToggleButton keepAwake_{TRANS("Keep portable speakers awake")};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  // The master volume at each start (D#1774).
+  juce::Label startVolumeLabel_;
+  juce::Slider startVolume_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   // The peak limiter on the output: the switch, the ceiling it holds the
   // signal under and the rate the gain comes back at.
   juce::ToggleButton limiterOn_{TRANS("Output limiter")};

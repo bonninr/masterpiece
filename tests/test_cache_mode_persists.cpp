@@ -4,6 +4,8 @@
 // and that line was read at each load.
 #include "MpTest.h"
 
+#include <cmath>
+
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/DataFolder.h"
@@ -225,5 +227,71 @@ public:
   }
 };
 static SavedDefaultsReachOrgansTest g_savedDefaultsReachOrgans;
+
+// The master volume at each start, and the most a new organ starts at
+// (D#1774). An organ with a volume of its own loads at that.
+class StartVolumeTest final : public mp::test::Test {
+public:
+  StartVolumeTest() : Test("functional.settings.start-volume", Category::Functional) {}
+
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-start-volume");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 93);
+    const auto second = writeOrgan(dir, "Second", 94);
+    const auto third = writeOrgan(dir, "Third", 95);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    const auto gainOf = [](mp::MasterpieceProcessor& p) {
+      return juce::Decibels::gainToDecibels(p.apvts().getRawParameterValue("masterGain")->load());
+    };
+    const auto setGain = [](mp::MasterpieceProcessor& p, float db) {
+      auto* g = p.apvts().getParameter("masterGain");
+      g->setValueNotifyingHost(g->convertTo0to1(juce::Decibels::decibelsToGain(db)));
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.1f; };
+
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.startVolume() == 0.0f, "0 dB until the player sets one");
+      proc.setStartVolume(-20.0f);
+      const auto global = data.getChildFile("settings.mpglobal").loadFileAsString();
+      MP_CHECK(global.contains("startvolume -20.0"), "the starting volume is in the global file");
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      setGain(proc, -12.0f);
+      MP_CHECK(proc.saveSettings(), "the first organ keeps its volume");
+    }
+    {
+      mp::MasterpieceProcessor later;
+      later.prepareToPlay(48000.0, 256);
+      later.loadGlobalDefaults();
+      MP_CHECK(near(later.startVolume(), -20.0f), "the next session reads it");
+      later.applyStartVolume();
+      MP_CHECK(near(gainOf(later), -20.0f), "and starts at it");
+      MP_CHECK(later.loadOrgan(first, 0, false).ok, "the first organ");
+      MP_CHECK(near(gainOf(later), -12.0f), "loads at its own volume: " + std::to_string(gainOf(later)));
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "a new organ");
+      MP_CHECK(near(gainOf(later), -20.0f),
+               "starts no louder than the starting volume: " + std::to_string(gainOf(later)));
+      setGain(later, -30.0f);
+      MP_CHECK(later.loadOrgan(third, 0, false).ok, "another new organ");
+      MP_CHECK(near(gainOf(later), -30.0f), "below it, it keeps the volume in force: " + std::to_string(gainOf(later)));
+      later.setStartVolume(-40.0f);
+      later.applyStartVolume();
+      MP_CHECK(later.apvts().getRawParameterValue("masterGain")->load() == 0.0f, "-40 dB starts in silence");
+      later.setStartVolume(0.0f);
+      MP_CHECK(!data.getChildFile("settings.mpglobal").loadFileAsString().contains("startvolume"),
+               "0 dB leaves no line");
+    }
+
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static StartVolumeTest g_startVolume;
 
 #endif  // MP_TEST_HAS_AUDIO

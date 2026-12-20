@@ -98,7 +98,7 @@ The plugin offers two parameters of its own for automation, and a pool of parame
 | **Master Gain** | The master fader, after the organ's own output trim. | 1.0 (unity, 0 dB) | 0.0 to 16.0 as a linear gain; 16.0 is +24 dB | At once |
 | **Simple WAV (no DSP)** | Bypasses all DSP, including the Organ EQ and the rooms. Same switch as **Bypass all effects** in **Organ settings > Loading**. | Off | Off, on | At once |
 
-The volume slider in the console's top bar moves **Master Gain** and covers -40 dB to +24 dB; -40 dB is silence. Loading an organ applies the `gain` saved for that organ; an organ without one starts at the volume in force, at most 0 dB.
+The volume slider in the console's top bar moves **Master Gain** and covers -40 dB to +24 dB; -40 dB is silence. Loading an organ applies the `gain` saved for that organ; an organ without one starts at the volume in force, at most 0 dB or the starting volume set in the standalone program.
 
 The pool is the same on every organ, so a host project recalls each parameter by its slot. Each slot takes the name of what it reaches on the organ loaded; a slot with nothing behind it reads **unused** and does nothing. A stop drawn on the console or recalled by a piston moves its parameter in the host too.
 

@@ -1736,6 +1736,15 @@ public:
   // Program-wide, in the global file. 0 means off; otherwise dBFS, -80..-40.
   void setSpeakerKeepAlive(float levelDb);
   float speakerKeepAlive() const { return keepAliveDb_.load(std::memory_order_relaxed); }
+  // The master volume at each start of the program, and the most a new organ
+  // starts at (D#1774). An organ with a volume of its own loads at that.
+  // Program-wide, in the global file: dB, -40..0, 0 by default; -40 is
+  // silence, as at the bottom of the top bar's slider.
+  void setStartVolume(float db);
+  float startVolume() const { return startVolumeDb_; }
+  float startGain() const { return startVolumeDb_ <= -40.0f ? 0.0f : juce::Decibels::decibelsToGain(startVolumeDb_); }
+  // The application at its start: the master volume to the starting volume.
+  void applyStartVolume();
   void setReopenLastOrgan(bool on);
   // Whether a manual mapped from now on ignores velocity, for every organ
   // (#1426). Mappings already made keep theirs.
@@ -4280,6 +4289,8 @@ private:
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check
   std::atomic<float> keepAliveDb_{0.0f};
+  // setStartVolume(); message thread.
+  float startVolumeDb_ = 0.0f;
   double keepAlivePhase_ = 0.0;  // audio thread only
   void addKeepAlive(juce::AudioBuffer<float>& buffer);
   bool crashGuard_ = false;

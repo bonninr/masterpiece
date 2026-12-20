@@ -4892,6 +4892,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (remote_.oscPort != RemoteSettings{}.oscPort) text << "apioscport " << remote_.oscPort << "\n";
   if (const float db = keepAliveDb_.load(std::memory_order_relaxed); db < 0.0f)
     text << "speakerkeepalive " << juce::String(db, 1) << "\n";
+  if (startVolumeDb_ < 0.0f) text << "startvolume " << juce::String(startVolumeDb_, 1) << "\n";
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
   if (mp::memoryReserveMB() > 0) text << "memreserve " << mp::memoryReserveMB() << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
@@ -5184,6 +5185,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   sharedCounts_[3] = -1;
   defaultWindRealism_ = 1;
   defaultOrganCache_ = OrganCache::AsProgram;
+  startVolumeDb_ = 0.0f;
   cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
@@ -5264,6 +5266,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       remote_.oscPort = juce::jlimit(1, 65535, val.getIntValue());
     } else if (key == "updatecheckedat") {
       updateCheckedAt_ = val.getLargeIntValue();
+    } else if (key == "startvolume") {
+      startVolumeDb_ = juce::jlimit(-40.0f, 0.0f, val.getFloatValue());
     } else if (key == "speakerkeepalive") {
       const float db = val.getFloatValue();
       keepAliveDb_.store(db < 0.0f ? juce::jlimit(-80.0f, -40.0f, db) : 0.0f,
@@ -6089,6 +6093,18 @@ int64_t MasterpieceProcessor::memoryLimitBytes() const {
   const int mb = memoryLimitOverrideMB_ > 0 ? memoryLimitOverrideMB_
                  : memoryLimitMB_ > 0 ? memoryLimitMB_ : defaultMemoryLimitMB();
   return static_cast<int64_t>(mb) * 1024 * 1024;
+}
+
+void MasterpieceProcessor::setStartVolume(float db) {
+  db = juce::jlimit(-40.0f, 0.0f, db);
+  if (db == startVolumeDb_) return;
+  startVolumeDb_ = db;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::applyStartVolume() {
+  if (auto* p = apvts_.getParameter("masterGain"))
+    p->setValueNotifyingHost(p->convertTo0to1(startGain()));
 }
 
 void MasterpieceProcessor::setSpeakerKeepAlive(float levelDb) {
@@ -12946,18 +12962,19 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // used this one's, so nothing ever loaded back. Leaving it unset sends the
   // lookup through organKeyFor(), which parses the header only and is what
   // that function exists for.
+  loadGlobalDefaults();
   // The fader belongs to the organ about to load, not the one just left.
   // Neither file below is guaranteed to mention "gain" — an organ that was
   // never touched simply has no line for it. Such an organ starts at the
-  // volume in force, never above 0 dB (#1342): a player who turned down to
-  // -40 dB before opening an organ for the first time stays there, and one
-  // left boosted on the last organ does not start the next one louder.
+  // volume in force, never above the starting volume, 0 dB unless the player
+  // set one (#1342, D#1774): a player who turned down to -40 dB before
+  // opening an organ for the first time stays there, and one left boosted on
+  // the last organ does not start the next one louder. After the defaults,
+  // which hold the starting volume.
   if (auto* p = apvts_.getParameter("masterGain")) {
     const float now = *apvts_.getRawParameterValue("masterGain");
-    p->setValueNotifyingHost(p->convertTo0to1(std::min(now, 1.0f)));
+    p->setValueNotifyingHost(p->convertTo0to1(std::min(now, startGain())));
   }
-
-  loadGlobalDefaults();
   seedSampleLibraries();
 
   // After the defaults, which hold both: the ceiling a player set, and the
