@@ -14,12 +14,12 @@ using CacheMode = mp::SampleLibrary::CacheMode;
 
 namespace {
 
-juce::File writeOrgan(const juce::File& dir) {
-  const auto odf = dir.getChildFile("cache.Organ_Hauptwerk_xml");
+juce::File writeOrgan(const juce::File& dir, const juce::String& name = "Cache", int id = 83) {
+  const auto odf = dir.getChildFile(name.toLowerCase() + ".Organ_Hauptwerk_xml");
   odf.replaceWithText(R"(<?xml version="1.0"?><Hauptwerk FileFormat="Organ">)"
                       R"(<ObjectList ObjectType="_General"><_General>)"
-                      R"(<Identification_Name>Cache</Identification_Name>)"
-                      R"(<Identification_UniqueOrganID>83</Identification_UniqueOrganID>)"
+                      "<Identification_Name>" + name + "</Identification_Name>"
+                      "<Identification_UniqueOrganID>" + juce::String(id) + "</Identification_UniqueOrganID>"
                       R"(</_General></ObjectList></Hauptwerk>)");
   return odf;
 }
@@ -170,5 +170,60 @@ public:
   }
 };
 static OrganCacheChoiceTest g_organCacheChoice;
+
+// Save as default keeps an organ's cache choice and its sound realism for
+// every organ without its own; the wizard's sound realism goes the same way
+// (#1774). Both used to be written and then left unread: each new organ
+// came up at As in Settings and Fastest.
+class SavedDefaultsReachOrgansTest final : public mp::test::Test {
+public:
+  SavedDefaultsReachOrgansTest() : Test("functional.settings.saved-defaults-reach-organs", Category::Functional) {}
+
+  void run() override {
+    using OrganCache = mp::MasterpieceProcessor::OrganCache;
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-saved-defaults");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 91);
+    const auto second = writeOrgan(dir, "Second", 92);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      proc.setOrganCache(OrganCache::Own);
+      proc.setWindRealism(3);
+      MP_CHECK(proc.saveGlobalDefaults(), "Save as default");
+      const auto global = data.getChildFile("settings.mpglobal").loadFileAsString();
+      MP_CHECK(global.contains("organcache 1") && global.contains("windrealism 3"), "both are in the defaults");
+    }
+    {
+      mp::MasterpieceProcessor later;
+      later.prepareToPlay(48000.0, 256);
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "an organ never loaded, in the next session");
+      MP_CHECK(later.organCache() == OrganCache::Own, "takes the saved cache choice");
+      MP_CHECK(later.windRealism() == 3, "and the saved sound realism");
+
+      later.setOrganCache(OrganCache::AsProgram);
+      later.setWindRealism(1);
+      MP_CHECK(later.saveSettings(), "its own choices are saved");
+      const auto own = later.settingsFileFor(second).loadFileAsString();
+      MP_CHECK(own.contains("organcache 2") && own.contains("windrealism 1"),
+               "written where they differ from the defaults");
+      MP_CHECK(later.loadOrgan(first, 0, false).ok, "the first organ");
+      MP_CHECK(later.organCache() == OrganCache::Own && later.windRealism() == 3, "keeps the defaults");
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "the second organ again");
+      MP_CHECK(later.organCache() == OrganCache::AsProgram && later.windRealism() == 1, "keeps its own");
+    }
+
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static SavedDefaultsReachOrgansTest g_savedDefaultsReachOrgans;
 
 #endif  // MP_TEST_HAS_AUDIO

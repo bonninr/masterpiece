@@ -774,7 +774,8 @@ public:
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
-  // the three as the sound realism. A moving pitch reads every sample through
+  // the three as the sound realism, and its choice is the default for every
+  // organ without one of its own. A moving pitch reads every sample through
   // the resampler, and the harmonics take about twice the processor again
   // under a full organ.
   void setWindRealism(int tier);
@@ -3713,6 +3714,9 @@ private:
   std::atomic<float> pipeDriftCents_{0.0f};
   std::atomic<float> pipeFlow_{1.0f};
   std::atomic<int> windRealism_{1};
+  // The sound realism of an organ with no choice of its own: the one saved
+  // as the default (#1774).
+  int defaultWindRealism_ = 1;
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
@@ -4011,6 +4015,15 @@ private:
   std::set<Id> excludedRanks_;
   bool keepPortable_ = false;
   OrganCache organCache_ = OrganCache::AsProgram;
+  // An organ's cache choice when its own file has none: the default saved.
+  OrganCache defaultOrganCache_ = OrganCache::AsProgram;
+  // "organcache" lines: 1 its own, 0 none, 2 as the program's setting. The
+  // last is new with defaults (#1774); older files only held the first two.
+  static OrganCache organCacheFromLine(const juce::String& v) {
+    const int n = v.getIntValue();
+    return n == 1 ? OrganCache::Own : n == 2 ? OrganCache::AsProgram : OrganCache::None;
+  }
+  static int organCacheLine(OrganCache c) { return c == OrganCache::Own ? 1 : c == OrganCache::None ? 0 : 2; }
   std::string loadedStamp_;  // what the sample cache is keyed to, for the copy
   static juce::File portableRoot();
   void writePortableCopy(const juce::File& odf);
@@ -4474,7 +4487,9 @@ private:
   std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
-  int sharedCounts_[3] = {0, 0, 0};
+  // Generals, divisionals, reversibles and scoped pistons; the last is -1
+  // until a count of them is kept.
+  int sharedCounts_[4] = {0, 0, 0, -1};
   void applySharedPistonCounts();
   void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to

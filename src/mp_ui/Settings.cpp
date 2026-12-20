@@ -2383,8 +2383,8 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   showDefaultConsole();
   addAndMakeVisible(sharedPistonCounts_);
   sharedPistonCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
-  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals and reversibles in "
-                                       "Combinations stay as they are now, so a console's pistons are set up once. "
+  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals, reversibles and "
+                                       "scoped pistons in Combinations stay as they are now, so a console's pistons are set up once. "
                                        "A change on one organ is every organ's."));
   sharedPistonCounts_.onClick = [this] { proc_.setSharedPistonCounts(sharedPistonCounts_.getToggleState()); };
   addAndMakeVisible(newIgnoreVelocity_);
