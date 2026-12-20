@@ -260,6 +260,9 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
 
   list_.updateContent();
   if (model_->getNumRows() > 0) list_.selectRow(0);
+  // The row's values and the learn's prompt as the window opens, a learn
+  // already waiting included, rather than a quarter of a second later.
+  timerCallback();
   startTimerHz(4);
 }
 
