@@ -7,12 +7,32 @@
 #include "../src/mp_ui/ManualDialog.h"
 
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
 namespace {
 
 using mp::test::Category;
+
+// The window as a picture in MP_SHOTS, when it is set.
+void shot(juce::Component& c, const char* name) {
+  const char* dir = std::getenv("MP_SHOTS");
+  if (dir == nullptr) return;
+  const juce::File out(juce::String::fromUTF8(dir));
+  out.createDirectory();
+  const juce::Image snap = c.createComponentSnapshot(c.getLocalBounds(), true, 1.0f);
+  juce::Image img(juce::Image::RGB, snap.getWidth(), snap.getHeight(), false);
+  {
+    juce::Graphics g(img);
+    g.fillAll(juce::Colour(0xff15171c));
+    g.drawImageAt(snap, 0, 0);
+  }
+  juce::FileOutputStream s(out.getChildFile(name));
+  s.setPosition(0);
+  s.truncate();
+  juce::PNGImageFormat().writeImageToStream(img, s);
+}
 
 juce::TextButton* learnButton(juce::Component& c) {
   for (auto* child : c.getChildren()) {
@@ -114,7 +134,23 @@ public:
         press(device, channel, 36, twice);
         if (otherConsole) press(pedal ? keystation : pedalboard, pedal ? 16 : 1, 40, false);
         const bool waits = proc.keyboardLearning() == kb && proc.keyboardLearnHasLowKey();
+        // The pictures: a key that came twice, the window still waiting for
+        // the highest key; then the row learned. A second window shows the
+        // state as it opens, and stays open until the learn is over.
+        const bool pictures = !filter && twice && !otherConsole && kbs.size() > 1 && kb == kbs[1];
+        std::unique_ptr<mp::ui::ManualDialog> waiting;
+        if (pictures) {
+          waiting = std::make_unique<mp::ui::ManualDialog>(proc, kb);
+          waiting->setSize(700, 520);
+          shot(*waiting, "learn-waits.png");
+        }
         press(device, channel, high, twice);
+        if (pictures) {
+          waiting.reset();
+          mp::ui::ManualDialog done(proc, kb);
+          done.setSize(700, 520);
+          shot(done, "learn-done.png");
+        }
         const auto* row = proc.midiMap().keyboardBindingAt(kb, 0);
         const bool ok = waits && proc.keyboardLearning() == 0 && row != nullptr && row->lowKey == 36 &&
                         row->highKey == high && row->deviceId == device && row->channel == channel;
