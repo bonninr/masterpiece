@@ -3560,20 +3560,32 @@ constexpr int kVoicingFaderW = 72, kVoicingFaderH = 170;
 // A pipe's own parametric EQ (#1453): the bands of the pipes the Voicing tab
 // has chosen, the first one's shown, every one of them set. Heard at once on
 // the pipes sounding.
+// The parametric EQ of the pipes chosen (#1453), of the ranks chosen or of a
+// division (#1771), in a box beside the button that opened it. Each change is
+// heard at once; `changed` lets the window behind show it.
 class PipeEqPanel final : public juce::Component {
 public:
-  PipeEqPanel(MasterpieceProcessor& p, const VoicingTarget& t) : proc_(p) {
-    for (const auto& [rank, pipe] : pipesOf(proc_.organModel(), t)) pipes_.push_back(pipe);
+  enum class Of { Pipes, Ranks, Division };
+  // The pipes a target reaches.
+  PipeEqPanel(MasterpieceProcessor& p, const VoicingTarget& t) : PipeEqPanel(p, Of::Pipes, pipeIdsOf(p, t), {}) {}
+  // `ids` the pipes, the ranks or the one division.
+  PipeEqPanel(MasterpieceProcessor& p, Of of, std::vector<Id> ids, std::function<void()> changed)
+      : proc_(p), of_(of), ids_(std::move(ids)), changed_(std::move(changed)) {
     addAndMakeVisible(heading_);
-    heading_.setText(pipes_.size() == 1 ? TRANS("Pipe EQ") : TRANS("Pipe EQ") + " (" + juce::String(pipes_.size()) + ")",
+    const juce::String name = of_ == Of::Pipes ? TRANS("Pipe EQ") : of_ == Of::Ranks ? TRANS("Rank EQ") : TRANS("Division EQ");
+    heading_.setText(ids_.size() <= 1 ? name : name + " (" + juce::String(static_cast<int>(ids_.size())) + ")",
                      juce::dontSendNotification);
     addAndMakeVisible(on_);
-    on_.setTooltip(TRANS("The pipe's own EQ, on its attack, sustain and release"));
+    on_.setTooltip(of_ == Of::Pipes   ? TRANS("The pipe's own EQ, on its attack, sustain and release")
+                   : of_ == Of::Ranks ? TRANS("The rank's EQ, on every pipe of it. Its two shelves are the Bass and "
+                                              "the Brightness of the rank.")
+                                      : TRANS("The division's EQ, which each of its ranks hears before its own"));
     on_.onClick = [this] { apply(); };
     addAndMakeVisible(flat_);
-    flat_.setTooltip(TRANS("Two bands at 0 dB, as the pipe's EQ comes"));
+    flat_.setTooltip(of_ == Of::Pipes ? TRANS("Two bands at 0 dB, as the pipe's EQ comes")
+                                      : TRANS("A bass shelf and a brightness shelf at 0 dB, as the EQ comes"));
     flat_.onClick = [this] {
-      auto eq = VoicingSet::pipeEqAsComes();
+      auto eq = asComes();
       eq.on = on_.getToggleState();
       strip_.show(eq);
       apply();
@@ -3583,7 +3595,7 @@ public:
       apply();
     };
     addAndMakeVisible(strip_);
-    const auto eq = pipes_.empty() ? VoicingSet::pipeEqAsComes() : proc_.voicing().live().pipeEq(pipes_.front());
+    const auto eq = current();
     on_.setToggleState(eq.on, juce::dontSendNotification);
     strip_.show(eq);
     setSize(640, 420);
@@ -3635,18 +3647,39 @@ private:
     eq.on = on_.getToggleState();
     return eq;
   }
+  static std::vector<Id> pipeIdsOf(MasterpieceProcessor& p, const VoicingTarget& t) {
+    std::vector<Id> out;
+    for (const auto& [rank, pipe] : pipesOf(p.organModel(), t)) out.push_back(pipe);
+    return out;
+  }
+  VoicingEqSettings asComes() const {
+    return of_ == Of::Pipes ? VoicingSet::pipeEqAsComes() : VoicingSet::toneEqAsComes();
+  }
+  VoicingEqSettings current() const {
+    if (ids_.empty()) return asComes();
+    const VoicingSet& v = proc_.voicing().live();
+    return of_ == Of::Pipes ? v.pipeEq(ids_.front()) : of_ == Of::Ranks ? v.rankEq(ids_.front()) : v.divisionEq(ids_.front());
+  }
   void apply() {
     const auto eq = shown();
     {
       const MasterpieceProcessor::AudioLock audio(proc_);
-      for (const Id pipe : pipes_) proc_.voicing().live().setPipeEq(pipe, eq);
+      VoicingSet& v = proc_.voicing().live();
+      for (const Id id : ids_) {
+        if (of_ == Of::Pipes) v.setPipeEq(id, eq);
+        else if (of_ == Of::Ranks) v.setRankEq(id, eq);
+        else v.setDivisionEq(id, eq);
+      }
     }
     proc_.applyVoicingEq();
     repaint(curveArea_);
+    if (changed_) changed_();
   }
 
   MasterpieceProcessor& proc_;
-  std::vector<Id> pipes_;
+  Of of_ = Of::Pipes;
+  std::vector<Id> ids_;
+  std::function<void()> changed_;
   juce::Label heading_;
   juce::ToggleButton on_{TRANS("On")};
   juce::TextButton flat_{TRANS("Flat")};
@@ -3999,6 +4032,22 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   deskField_.addItem(TRANS("Brightness"), 3);
   deskField_.addItem(TRANS("Bass"), 4);
   deskField_.setSelectedId(1, juce::dontSendNotification);
+  addAndMakeVisible(rankEq_);
+  rankEq_.setTooltip(TRANS("The parametric EQ of each rank chosen. Its two shelves are the Bass and the Brightness "
+                           "beside the level."));
+  rankEq_.onClick = [this] {
+    const VoicingTarget t = target();
+    if (t.ranks.empty()) return;
+    juce::Component::SafePointer<VoicingPanel> self(this);
+    juce::CallOutBox::launchAsynchronously(
+        std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Ranks, t.ranks,
+                                      [self] {
+                                        if (self == nullptr) return;
+                                        self->loadCurrentIntoSliders();
+                                        self->updateStatus();
+                                      }),
+        rankEq_.getScreenBounds(), nullptr);
+  };
   addAndMakeVisible(pipeEq_);
   pipeEq_.setTooltip(TRANS("A parametric EQ of the chosen pipe's own"));
   pipeEq_.onClick = [this] {
@@ -4096,6 +4145,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   };
   addAndMakeVisible(resetOne_);
   resetOne_.onClick = [this] {
+    // A rank's whole EQ, beyond the two shelves on the faders.
+    if (const auto t = target(); t.scope == VoicingScope::Rank) {
+      const MasterpieceProcessor::AudioLock audio(proc_);
+      for (const Id id : t.ranks) proc_.voicing().live().setRankEq(id, VoicingSet::toneEqAsComes());
+    }
     for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_}) s->setValue(0.0, juce::dontSendNotification);
     width_.setValue(100.0, juce::dontSendNotification);
     pushCurrent(kVoicingLevel | kVoicingTuning | kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth);
@@ -4503,7 +4557,7 @@ void VoicingPanel::updateStatus() {
   }
   s << TRANS("Slot %1  -  %2 rank(s), %3 pipe(s) adjusted")
            .replace("%1", proc_.voicing().usingB ? "B" : "A")
-           .replace("%2", juce::String(static_cast<int>(v.ranks().size())))
+           .replace("%2", juce::String(static_cast<int>(v.ranksAdjusted())))
            .replace("%3", juce::String(static_cast<int>(v.pipes().size())));
   // Voicing is heard on the NEXT note, like a real pipe being touched while
   // another is sounding. Saying so stops it looking broken.
@@ -4569,6 +4623,8 @@ void VoicingPanel::resized() {
   deskFieldLabel_.setBounds(row.removeFromLeft(56));
   deskField_.setBounds(row.removeFromLeft(120).reduced(0, 1));
   row.removeFromLeft(kGap);
+  rankEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
+  row.removeFromLeft(kGap);
   pipeEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   status_.setBounds(r.removeFromBottom(kRow));
   auto pipes = r.removeFromTop(std::min(r.getHeight(), 190));
@@ -4623,9 +4679,10 @@ std::set<int> divisionsWithPipes(const MasterpieceProcessor& p) {
   return out;
 }
 
-// Each division's EQ, pan and width (#1188): a high shelf above 3 kHz and a
-// low shelf below 200 Hz that every rank of the division hears added to its
-// own, where the division stands and how wide. On the mixer, beside the
+// Each division's EQ, pan and width (#1188): the two shelves of its EQ, a
+// high shelf above 3 kHz and a low shelf below 200 Hz, and the whole EQ by
+// its button (#1771), which every rank of the division hears before its own;
+// where the division stands and how wide. On the mixer, beside the
 // division's strip, rather than among one rank's voicing. Heard at once,
 // kept with the organ's voicing.
 class DivisionEqPanel final : public juce::Component {
@@ -4647,7 +4704,8 @@ public:
       if (withPipes.count(proc_.liveDivisionIndexOf(id)) != 0) ids.push_back(id);
     std::sort(ids.begin(), ids.end());
     for (Id id : ids) addRow(id);
-    setSize(kName + 4 * (kSlider + kGap) + 24, 12 + 2 * kRow + kGap + static_cast<int>(rows_.size()) * (kRow + 4) + 12);
+    setSize(kName + 4 * (kSlider + kGap) + kEqButton + 24,
+            12 + 2 * kRow + kGap + static_cast<int>(rows_.size()) * (kRow + 4) + 12);
   }
 
   void resized() override {
@@ -4668,15 +4726,17 @@ public:
         s->setBounds(line.removeFromLeft(kSlider));
         line.removeFromLeft(kGap);
       }
+      row->eq.setBounds(line.removeFromLeft(kEqButton).reduced(0, 1));
     }
   }
 
 private:
-  static constexpr int kName = 130, kSlider = 150;
+  static constexpr int kName = 130, kSlider = 150, kEqButton = 60;
   struct Row {
     Id id = 0;
     juce::Label name;
     juce::Slider bright, bass, pan, width;
+    juce::TextButton eq{TRANS("EQ...")};
   };
 
   void addRow(Id id) {
@@ -4722,6 +4782,20 @@ private:
       s->onValueChange = apply;
       addAndMakeVisible(*s);
     }
+    r->eq.setTooltip(TRANS("The division's whole EQ. Its two shelves are the Brightness and the Bass of this row."));
+    r->eq.onClick = [this, r] {
+      juce::Component::SafePointer<DivisionEqPanel> self(this);
+      juce::CallOutBox::launchAsynchronously(
+          std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Division, std::vector<Id>{r->id},
+                                        [self, r] {
+                                          if (self == nullptr) return;
+                                          const PipeVoicing pv = self->proc_.voicing().live().division(r->id);
+                                          r->bright.setValue(pv.brightnessDb, juce::dontSendNotification);
+                                          r->bass.setValue(pv.bassDb, juce::dontSendNotification);
+                                        }),
+          r->eq.getScreenBounds(), nullptr);
+    };
+    addAndMakeVisible(r->eq);
     addAndMakeVisible(r->name);
     rows_.push_back(std::move(row));
   }

@@ -660,7 +660,8 @@ private:
   juce::Label gainLabel_, tuneLabel_;
   juce::Slider gain_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider tune_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
-  // The rank's EQ (RankEq.h): a high shelf and a low shelf, heard at once.
+  // The two shelves of the rank's EQ (RankEq.h), heard at once; a pipe's own
+  // shelves with One pipe.
   juce::Label brightLabel_, bassLabel_;
   juce::Slider bright_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider bass_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
@@ -674,6 +675,7 @@ private:
   // between octaves. A click on a pipe's fader chooses that pipe above.
   juce::Label pipesLabel_, deskFieldLabel_;
   juce::ComboBox deskField_;  // level or tuning
+  juce::TextButton rankEq_{TRANS("Rank EQ...")};  // the chosen ranks' EQ (#1771)
   juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};

@@ -13,6 +13,7 @@
 #endif
 
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -32,7 +33,7 @@ public:
     MP_CHECK(!eq.wanted() && eq.groupBuses() == 0 && eq.busCount() == 3, "nothing set: no group");
     MP_CHECK(eq.busFor(0, 1) == 1, "a rank with no EQ plays into its enclosure bus");
 
-    eq.setParams({ShelfEq{6.0f, 0.0f}}, {});
+    eq.setParams({ShelfEq::tone(6.0f, 0.0f)}, {});
     MP_CHECK(eq.wanted(), "a rank with an EQ");
     const int b = eq.busFor(0, 1);
     MP_CHECK(b == 3 && eq.parentOf(0) == 1 && eq.groupBuses() == 1, "its group's bus, after the enclosure buses");
@@ -40,12 +41,12 @@ public:
     MP_CHECK(eq.busFor(0, 2) == 4 && eq.parentOf(1) == 2, "a group of its own behind another enclosure");
     MP_CHECK(eq.busFor(1, 0) == 0 && eq.busFor(2, 0) == 0, "ranks with no EQ play as before");
 
-    eq.setParams({ShelfEq{6.0f, 0.0f}}, {ShelfEq{}, ShelfEq{0.0f, 3.0f}});
+    eq.setParams({ShelfEq::tone(6.0f, 0.0f)}, {ShelfEq{}, ShelfEq::tone(0.0f, 3.0f)});
     MP_CHECK(eq.busFor(1, 0) == 5, "a division's EQ makes a group for its ranks");
     MP_CHECK(eq.busFor(2, 0) == 0, "a rank in no division is left alone");
 
     // Taken away: the groups go once their pipes have stopped.
-    eq.setParams({}, {ShelfEq{}, ShelfEq{0.0f, 3.0f}});
+    eq.setParams({}, {ShelfEq{}, ShelfEq::tone(0.0f, 3.0f)});
     eq.beginBlock([](int) { return 1; });
     MP_CHECK(eq.groupBuses() == 3, "kept while a pipe still sounds through it");
     eq.beginBlock([](int) { return 0; });
@@ -71,10 +72,10 @@ public:
       return std::sqrt(s / 24000.0);
     };
     const double flatLow = level({}, 60.0);
-    MP_CHECK(level({12.0f, 0.0f}, 60.0) > flatLow * 3.0, "+12 dB of bass lifts 60 Hz");
-    MP_CHECK(std::fabs(level({12.0f, 0.0f}, 8000.0) - level({}, 8000.0)) < level({}, 8000.0) * 0.05,
+    MP_CHECK(level(ShelfEq::tone(12.0f, 0.0f), 60.0) > flatLow * 3.0, "+12 dB of bass lifts 60 Hz");
+    MP_CHECK(std::fabs(level(ShelfEq::tone(12.0f, 0.0f), 8000.0) - level({}, 8000.0)) < level({}, 8000.0) * 0.05,
              "and leaves 8 kHz alone");
-    MP_CHECK(level({0.0f, 12.0f}, 8000.0) > level({}, 8000.0) * 3.0, "+12 dB of brightness lifts 8 kHz");
+    MP_CHECK(level(ShelfEq::tone(0.0f, 12.0f), 8000.0) > level({}, 8000.0) * 3.0, "+12 dB of brightness lifts 8 kHz");
 
     // Each output pair keeps its own filter memory, up to the 24th (#1007):
     // the same tone through pairs 23 and 24, one after the other, comes out
@@ -83,7 +84,7 @@ public:
       RankEq f;
       f.configure({-1}, 0, 1, 48000.0);
       f.setPairs(24);
-      f.setParams({ShelfEq{12.0f, 0.0f}}, {});
+      f.setParams({ShelfEq::tone(12.0f, 0.0f)}, {});
       const int bus = f.busFor(0, 0);
       MP_CHECK(bus > 0, "the shelf makes a group");
       std::vector<float> a(4800);
@@ -365,7 +366,7 @@ public:
     {
       mp::RankEq f;
       f.configure({-1}, 0, 1, 48000.0);
-      f.setParams({mp::ShelfEq{0.0f, 0.0f, 0.0f, 1.0f}}, {});
+      f.setParams({mp::ShelfEq::tone(0.0f, 0.0f, 0.0f, 1.0f)}, {});
       MP_CHECK(!f.wanted() && f.busFor(0, 0) == 0, "and no group is made for them");
     }
     const auto left = through({0.0f, 0.0f, -1.0f, 1.0f});
@@ -380,7 +381,7 @@ public:
     {
       mp::RankEq f;
       f.configure({0}, 1, 1, 48000.0);
-      f.setParams({mp::ShelfEq{0.0f, 0.0f, -0.6f, 0.5f}}, {mp::ShelfEq{0.0f, 0.0f, -0.6f, 0.0f}});
+      f.setParams({mp::ShelfEq::tone(0.0f, 0.0f, -0.6f, 0.5f)}, {mp::ShelfEq::tone(0.0f, 0.0f, -0.6f, 0.0f)});
       std::vector<float> l(64, 0.5f), r(64, -0.25f);
       float* planes[2] = {l.data(), r.data()};
       const int bus = f.busFor(0, 0);
@@ -471,6 +472,209 @@ public:
   }
 };
 static RankPanWidthTest g_panWidth;
+
+// A rank's and a division's parametric EQ (#1771): the Bass and the
+// Brightness are its two shelves, to the coefficient those versions had; a
+// band of its own is heard on the rank, after the division's; the whole EQ
+// is saved, and a file of an earlier version reads as the two shelves.
+class RankParametricEqTest final : public mp::test::Test {
+public:
+  RankParametricEqTest() : Test("functional.rank-eq.parametric", Category::Functional) {}
+
+  // A shelf as the two-shelf EQ of earlier versions designed it.
+  struct Ref {
+    double b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+  };
+  static Ref oldShelf(bool high, double hz, float db) {
+    const double A = std::pow(10.0, db / 40.0);
+    const double w0 = 2.0 * 3.14159265358979323846 * std::min(hz, 48000.0 * 0.45) / 48000.0;
+    const double cw = std::cos(w0), sw = std::sin(w0);
+    const double k = 2.0 * std::sqrt(A) * (sw / 2.0 * std::sqrt(2.0));
+    double b0, b1, b2, a0, a1, a2;
+    if (high) {
+      b0 = A * ((A + 1) + (A - 1) * cw + k);
+      b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+      b2 = A * ((A + 1) + (A - 1) * cw - k);
+      a0 = (A + 1) - (A - 1) * cw + k;
+      a1 = 2 * ((A - 1) - (A + 1) * cw);
+      a2 = (A + 1) - (A - 1) * cw - k;
+    } else {
+      b0 = A * ((A + 1) - (A - 1) * cw + k);
+      b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+      b2 = A * ((A + 1) - (A - 1) * cw - k);
+      a0 = (A + 1) + (A - 1) * cw + k;
+      a1 = -2 * ((A - 1) + (A + 1) * cw);
+      a2 = (A + 1) + (A - 1) * cw - k;
+    }
+    return {b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
+  }
+  static std::vector<float> noise(size_t n) {
+    std::vector<float> x(n);
+    uint32_t r = 12345;
+    for (auto& v : x) {
+      r = r * 1664525u + 1013904223u;
+      v = static_cast<float>(static_cast<int32_t>(r) / 2147483648.0 * 0.25);
+    }
+    return x;
+  }
+  // `x` through a rank's group with these EQs.
+  static std::vector<float> through(const mp::ShelfEq& rank, const mp::ShelfEq& division, std::vector<float> x) {
+    mp::RankEq f;
+    f.configure({0}, 1, 1, 48000.0);
+    f.setParams({rank}, {division});
+    const int bus = f.busFor(0, 0);
+    float* planes[1] = {x.data()};
+    if (bus > 0) f.process(bus - 1, 0, planes, 1, static_cast<int>(x.size()));
+    return x;
+  }
+  static double levelAt(const mp::ShelfEq& rank, const mp::ShelfEq& division, double hz) {
+    std::vector<float> x(48000);
+    for (size_t i = 0; i < x.size(); ++i)
+      x[i] = static_cast<float>(0.25 * std::sin(2.0 * 3.141592653589793 * hz * static_cast<double>(i) / 48000.0));
+    x = through(rank, division, std::move(x));
+    double s = 0.0;
+    for (size_t i = 24000; i < x.size(); ++i) s += static_cast<double>(x[i]) * x[i];
+    return std::sqrt(s / 24000.0);
+  }
+  static mp::ShelfEq peak(double hz, double db) {
+    mp::ShelfEq e;
+    e.eq.on = true;
+    e.eq.addBand();
+    e.eq.hz[2] = hz;
+    e.eq.bandsDb[2] = db;
+    return e;
+  }
+
+  void run() override {
+    using mp::ShelfEq;
+    using mp::VoicingSet;
+
+    // The shelves of earlier versions, sample for sample: the same float
+    // coefficients, bass then brightness.
+    {
+      const auto x = noise(9600);
+      const auto got = through(ShelfEq::tone(6.0f, -4.5f), ShelfEq{}, x);
+      std::vector<float> want = x;
+      for (const Ref& f : {oldShelf(false, 200.0, 6.0f), oldShelf(true, 3000.0, -4.5f)}) {
+        const float b0 = static_cast<float>(f.b0), b1 = static_cast<float>(f.b1), b2 = static_cast<float>(f.b2),
+                    a1 = static_cast<float>(f.a1), a2 = static_cast<float>(f.a2);
+        float z1 = 0.0f, z2 = 0.0f;
+        for (float& v : want) {
+          const float in = v;
+          const float out = b0 * in + z1;
+          z1 = b1 * in - a1 * out + z2;
+          z2 = b2 * in - a2 * out;
+          v = out;
+        }
+      }
+      MP_CHECK(got == want, "Bass and Brightness sound to the last bit as the two shelves did");
+    }
+
+    // A band of its own: a peak of 12 dB at 1 kHz lifts 1 kHz and leaves
+    // 60 Hz; the division's peak and the rank's add.
+    {
+      const double flat1k = levelAt(ShelfEq{}, ShelfEq{}, 1000.0);
+      const double one = levelAt(peak(1000.0, 12.0), ShelfEq{}, 1000.0);
+      MP_CHECK(one > flat1k * 3.5 && one < flat1k * 4.5, "a rank's peak lifts 1 kHz by 12 dB");
+      MP_CHECK(std::fabs(levelAt(peak(1000.0, 12.0), ShelfEq{}, 60.0) - levelAt(ShelfEq{}, ShelfEq{}, 60.0)) <
+                   levelAt(ShelfEq{}, ShelfEq{}, 60.0) * 0.05,
+               "and leaves 60 Hz alone");
+      const double both = levelAt(peak(1000.0, 6.0), peak(1000.0, 6.0), 1000.0);
+      MP_CHECK(std::fabs(both - one) < one * 0.02, "6 dB of the division's and 6 of the rank's make 12");
+      ShelfEq off = peak(1000.0, 12.0);
+      off.eq.on = false;
+      MP_CHECK(std::fabs(levelAt(off, ShelfEq{}, 1000.0) - flat1k) < 1e-9, "an EQ off does nothing");
+    }
+
+    // One EQ kept: the Bass and the Brightness are its shelves both ways.
+    {
+      VoicingSet v;
+      mp::PipeVoicing pv;
+      pv.bassDb = 3.0f;
+      pv.gainDb = -2.0f;
+      v.setRank(5, pv);
+      auto eq = v.rankEq(5);
+      MP_CHECK(eq.on && eq.count == 2 && eq.bandsDb[0] == 3.0 && eq.bandsDb[1] == 0.0,
+               "the bass reaches the EQ's low shelf");
+      eq.addBand();
+      eq.hz[2] = 800.0;
+      eq.bandsDb[2] = -5.0;
+      eq.bandsDb[1] = 2.5;
+      v.setRankEq(5, eq);
+      MP_CHECK(v.rank(5).brightnessDb == 2.5f && v.rank(5).bassDb == 3.0f && v.rank(5).gainDb == -2.0f,
+               "the EQ's high shelf is the brightness; the level stays");
+      pv = v.rank(5);
+      pv.bassDb = 0.0f;
+      pv.brightnessDb = 0.0f;
+      v.setRank(5, pv);
+      MP_CHECK(v.rankEq(5).count == 3 && v.rankEq(5).bandsDb[2] == -5.0, "the shelves at 0 keep the band");
+      mp::copyRankVoicing(v, 5, {}, 7, {});
+      MP_CHECK(v.rankEq(7).count == 3 && v.rankEq(7).bandsDb[2] == -5.0, "a rank's voicing given to another takes its EQ");
+      v.setRankEq(5, VoicingSet::toneEqAsComes());
+      pv = v.rank(5);
+      pv.gainDb = 0.0f;
+      v.setRank(5, pv);
+      MP_CHECK(v.rankEqIds() == std::vector<mp::Id>{7} && v.rank(5).isNeutral(), "a rank back as it came keeps nothing");
+      mp::PipeVoicing d;
+      d.brightnessDb = -1.5f;
+      v.setDivision(9, d);
+      MP_CHECK(v.divisionEq(9).bandsDb[1] == -1.5 && v.divisionEqIds() == std::vector<mp::Id>{9},
+               "a division's brightness is its EQ's high shelf");
+      v.clear();
+      MP_CHECK(v.empty() && v.rankEqIds().empty() && v.divisionEqIds().empty(), "cleared");
+    }
+
+    // Saved whole; an earlier version's file reads as the two shelves.
+    {
+      const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-rank-peq");
+      const juce::File odf = writeOrgan(root);
+      Rig r(odf);
+      auto eq = r.proc.voicing().live().rankEq(202);
+      eq.on = true;
+      eq.bandsDb[0] = -3.0;
+      eq.bandsDb[1] = 4.5;
+      eq.addBand();
+      eq.hz[2] = 700.0;
+      eq.bandsDb[2] = 6.0;
+      r.proc.voicing().live().setRankEq(202, eq);
+      auto div = mp::VoicingSet::toneEqAsComes();
+      div.on = true;
+      div.addBand();
+      div.bandsDb[2] = -2.0;
+      r.proc.voicing().live().setDivisionEq(801, div);
+      r.proc.applyVoicingEq();
+      MP_CHECK(r.proc.saveSettings(), "saved");
+      const juce::File file = r.proc.settingsFileFor(odf);
+      const juce::String text = file.loadFileAsString();
+      MP_CHECK(text.contains("voicingadj a rank 202 0.000 0.000 4.500 0.000 -3.000"),
+               "the two shelves where earlier versions read them");
+      MP_CHECK(text.contains("voicingrankeq a 202 ") && text.contains("voicingdiveq a 801 "), "and the whole EQs");
+      {
+        Rig back(odf);
+        const auto got = back.proc.voicing().live().rankEq(202);
+        MP_CHECK(got.on && got.count == 3 && got.bandsDb[2] == 6.0 && got.hz[2] == 700.0 && got.bandsDb[0] == -3.0,
+                 "a rank's EQ read back whole");
+        MP_CHECK(back.proc.voicing().live().divisionEq(801).bandsDb[2] == -2.0, "a division's EQ read back whole");
+      }
+      juce::StringArray lines = juce::StringArray::fromLines(text);
+      juce::StringArray older;
+      for (const auto& l : lines)
+        if (!l.startsWith("voicingrankeq ") && !l.startsWith("voicingdiveq ")) older.add(l);
+      file.replaceWithText(older.joinIntoString("\n") + "\n");
+      {
+        Rig back(odf);
+        const auto got = back.proc.voicing().live().rankEq(202);
+        MP_CHECK(got.on && got.count == 2 && got.bandsDb[0] == -3.0 && got.bandsDb[1] == 4.5 &&
+                     got.type[0] == mp::EqBandType::LowShelf && got.hz[0] == 200.0 &&
+                     got.type[1] == mp::EqBandType::HighShelf && got.hz[1] == 3000.0,
+                 "an earlier version's Bass and Brightness read as the EQ's two shelves");
+      }
+      file.deleteFile();
+      root.deleteRecursively();
+    }
+  }
+};
+static RankParametricEqTest g_parametric;
 
 }  // namespace
 

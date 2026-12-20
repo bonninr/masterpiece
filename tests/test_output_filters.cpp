@@ -1136,7 +1136,7 @@ public:
       auto eq = std::make_shared<mp::RankEq>();
       eq->configure({-1}, 0, 1, kRate);
       eq->setPairs(1);
-      eq->setParams({mp::ShelfEq{bass, 4.0f, 0.0f, 1.0f}}, {});
+      eq->setParams({mp::ShelfEq::tone(bass, 4.0f, 0.0f, 1.0f)}, {});
       eq->busFor(0, 0);
       return runSequence(in, [eq](float* l, float* r, int n, int) {
         float* p[2] = {l, r};
@@ -1160,7 +1160,7 @@ public:
       auto eq = std::make_shared<mp::RankEq>();
       eq->configure({-1}, 0, 1, kRate);
       eq->setPairs(1);
-      eq->setParams({mp::ShelfEq{4.0f, -3.0f, 0.3f, 1.4f}}, {});
+      eq->setParams({mp::ShelfEq::tone(4.0f, -3.0f, 0.3f, 1.4f)}, {});
       eq->busFor(0, 0);
       return SkipRunner([eq](float* l, float* r, int n, int) {
         float* p[2] = {l, r};

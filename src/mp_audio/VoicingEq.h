@@ -222,6 +222,73 @@ private:
   }
 };
 
+// A rank's and a division's EQ (#1771): the same parametric EQ as a pipe's,
+// coming as two shelves, the bass below 200 Hz and the brightness above
+// 3 kHz. Those two shelves are the Bass and the Brightness of earlier
+// versions, to the coefficient: a shelf of Q 1.4 has the slope of 1 they had.
+namespace toneeq {
+inline constexpr double kBassHz = 200.0;
+inline constexpr double kBrightHz = 3000.0;
+
+inline VoicingEqSettings asComes() {
+  VoicingEqSettings eq;
+  eq.count = 2;
+  for (size_t i = 0; i < eq.bandsDb.size(); ++i) {
+    eq.type[i] = EqBandType::Peak;
+    eq.hz[i] = VoicingEqSettings::kNewBandHz;
+    eq.q[i] = VoicingEqSettings::kDefaultQ;
+    eq.bandsDb[i] = 0.0;
+  }
+  eq.type[0] = EqBandType::LowShelf;
+  eq.hz[0] = kBassHz;
+  eq.type[1] = EqBandType::HighShelf;
+  eq.hz[1] = kBrightHz;
+  return eq;
+}
+
+// The band the Bass and the Brightness of a rank stand for: its first low
+// shelf, its first high shelf; -1 when it has none.
+inline int shelfBand(const VoicingEqSettings& eq, bool bright) {
+  const EqBandType want = bright ? EqBandType::HighShelf : EqBandType::LowShelf;
+  for (int i = 0; i < eq.count; ++i)
+    if (eq.type[static_cast<size_t>(i)] == want) return i;
+  return -1;
+}
+inline float shelfDb(const VoicingEqSettings& eq, bool bright) {
+  const int b = shelfBand(eq, bright);
+  return b < 0 ? 0.0f : static_cast<float>(eq.bandsDb[static_cast<size_t>(b)]);
+}
+// That shelf at `db`, on, from now: an EQ without one has one added at
+// 200 Hz or 3 kHz, unless `db` is 0 or the list is full. False when nothing
+// changed.
+inline bool setShelfDb(VoicingEqSettings& eq, bool bright, float db) {
+  const double v = VoicingEqSettings::clampDb(db);
+  int b = shelfBand(eq, bright);
+  if (b < 0) {
+    if (v == 0.0 || eq.count >= VoicingEqSettings::kMaxBands) return false;
+    b = eq.count++;
+    const auto i = static_cast<size_t>(b);
+    eq.type[i] = bright ? EqBandType::HighShelf : EqBandType::LowShelf;
+    eq.hz[i] = bright ? kBrightHz : kBassHz;
+    eq.q[i] = VoicingEqSettings::kDefaultQ;
+  }
+  const auto i = static_cast<size_t>(b);
+  if (eq.bandsDb[i] == v) return false;
+  eq.bandsDb[i] = v;
+  eq.on = true;
+  return true;
+}
+// An EQ with these two shelves, as earlier versions kept a rank's tone.
+inline VoicingEqSettings fromShelves(float bassDb, float brightDb) {
+  VoicingEqSettings eq = asComes();
+  setShelfDb(eq, false, bassDb);
+  setShelfDb(eq, true, brightDb);
+  return eq;
+}
+// Heard: on, and some band doing something.
+inline bool heard(const VoicingEqSettings& eq) { return eq.on && !eq.flat(); }
+}  // namespace toneeq
+
 class VoicingEq {
 public:
   static constexpr int kMaxChannels = kMaxOutputChannels;  // each its own filter memory
