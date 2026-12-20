@@ -825,7 +825,6 @@ countries: fr be ca ch lu mc
 "View" = "Affichage"
 "Settings" = "Réglages"
 "Panic" = "Panique"
-"Panic: silence every note still sounding" = "Panique : faire taire toutes les notes qui sonnent encore"
 
 # src/mp_ui/Wizard.cpp
 "No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later." = "Aucune entrée MIDI trouvée. Vous pouvez quand même jouer à la souris sur le clavier à l'écran et brancher une console plus tard."

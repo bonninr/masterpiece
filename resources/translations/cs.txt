@@ -825,7 +825,6 @@ countries: cz
 "View" = "Zobrazení"
 "Settings" = "Nastavení"
 "Panic" = "Panika"
-"Panic: silence every note still sounding" = "Panika: umlčet všechny dosud znějící noty"
 
 # src/mp_ui/Wizard.cpp
 "No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later." = "Nebyly nalezeny žádné vstupy MIDI. Stále můžete hrát myší na klaviatuře na obrazovce a hrací stůl připojit později."

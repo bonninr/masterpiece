@@ -825,7 +825,6 @@ countries: pl
 "View" = "Widok"
 "Settings" = "Ustawienia"
 "Panic" = "Panika"
-"Panic: silence every note still sounding" = "Panika: wycisz każdą jeszcze brzmiącą nutę"
 
 # src/mp_ui/Wizard.cpp
 "No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later." = "Nie znaleziono wejść MIDI. Nadal możesz grać myszą na klawiaturze ekranowej i podłączyć kontuar później."
