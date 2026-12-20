@@ -60,6 +60,18 @@ bool isOtherCompressedWav(const void* data, size_t size);
 // Why a sample that is there did not read, for the log (#1487): the system's
 // reason when the file does not open, else what its header holds.
 std::string whyUnreadable(const std::filesystem::path& path);
+
+// The samples a load would read and how many of them are encrypted
+// (.hbw/.hbx), with the ranks that play one (#1775). Read from the
+// definition alone, before a file is opened; the ranks left out of the load
+// do not count. A set can mix them: free demo ranks beside paid ranks
+// encrypted for another program.
+struct EncryptedShare {
+  int wanted = 0;
+  int encrypted = 0;
+  std::vector<std::string> ranks;  // by rank number
+};
+EncryptedShare encryptedShare(const OrganModel& model, const std::unordered_set<Id>* onlyRanks);
 std::string whyUnreadable(const void* data, size_t size);
 
 struct SampleLoadReport {

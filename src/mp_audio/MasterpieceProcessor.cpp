@@ -4445,6 +4445,7 @@ bool MasterpieceProcessor::saveSettings() const {
     // coming back and finding the recital registrations instead of the service
     // ones is a nasty surprise to meet mid-piece.
     if (licenceConfirmed_) text << "licenceconfirmed 1\n";
+    if (encryptedAccepted_ > 0) text << "encryptedok " << juce::String(encryptedAccepted_) << "\n";
     // How many notes of a rank are loaded. Absent means every note.
     if (sparseEvery_ > 1) text << "sparse " << juce::String(sparseEvery_) << "\n";
     if (!combinationSet_.empty())
@@ -4528,6 +4529,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   // Tuning belongs to the organ it was chosen for.
   temperamentChoice_.clear();
   licenceConfirmed_ = false;
+  encryptedAccepted_ = 0;
   playerTuning_.store(nullptr, std::memory_order_release);
   masterPitchHz_.store(0.0, std::memory_order_relaxed);
   transpose_.store(0, std::memory_order_relaxed);
@@ -4582,6 +4584,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "licenceconfirmed") {
       licenceConfirmed_ = val.getIntValue() != 0;
+      continue;
+    }
+    if (key == "encryptedok") {
+      encryptedAccepted_ = std::max(0, val.getIntValue());
       continue;
     }
     if (key == "livelevel") {
@@ -14050,9 +14056,35 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     armLoadBudget(graphicsOnly);
     findOwnPitchBeforeLoad(opts.organRootDir);
     armBake();
-    result.samples = samples_.loadAll(model_, opts.organRootDir, head,
-                                      LoopSelection::Longest, &loadProgress_,
-                                      onlyRanks.empty() && !readsNothing ? nullptr : &onlyRanks);
+    // Part of the set encrypted (#1775): said before a sample is read, so a
+    // player who meant the full set, which plays only in the program it was
+    // encrypted for, can stop here. All of it encrypted is said after the
+    // load, as the organ makes no sound at all.
+    if (!graphicsOnly) {
+      const EncryptedShare share =
+          encryptedShare(model_, onlyRanks.empty() && !readsNothing ? nullptr : &onlyRanks);
+      if (share.encrypted > 0) {
+        juce::String names;
+        for (const auto& r : share.ranks) names << (names.isEmpty() ? "" : ", ") << juce::String(r);
+        juce::Logger::writeToLog("load: " + juce::String(share.encrypted) + " of " + juce::String(share.wanted) +
+                                 " samples are encrypted and do not play; ranks: " + names);
+      }
+      if (share.encrypted > encryptedAccepted_ && share.encrypted < share.wanted && encryptedAsker) {
+        result.encryptedAsked = true;
+        if (encryptedAsker(model_.organName, share.encrypted, share.wanted, share.ranks)) {
+          encryptedAccepted_ = share.encrypted;
+          markSettingsDirty();
+        } else {
+          juce::Logger::writeToLog("load: the player stopped the load at the encrypted samples");
+          result.encryptedRefused = true;
+          cancelLoad();
+        }
+      }
+    }
+    if (!result.encryptedRefused)
+      result.samples = samples_.loadAll(model_, opts.organRootDir, head,
+                                        LoopSelection::Longest, &loadProgress_,
+                                        onlyRanks.empty() && !readsNothing ? nullptr : &onlyRanks);
 
     // Now that the files have been opened, and only now, each sample can be
     // asked what pitch it holds. This has to happen after loading because one

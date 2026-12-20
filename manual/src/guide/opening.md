@@ -327,11 +327,13 @@ Files with the extensions `.hbw` and `.hbx` are encrypted for another program. M
 
 | Situation | Result |
 |---|---|
-| Some samples are encrypted | The other samples play. The status line shows **N encrypted**. |
+| Some samples are encrypted | Before a sample is read, a dialog titled **Part of this organ is encrypted** gives the count and names the ranks. **Load the rest** loads the other samples, and the status line shows **N encrypted**. **Stop the load** opens the console without sound, so the encrypted ranks can be left out in **Organ settings > Stops, ranks and perspectives**. With no answer in 10 seconds, the rest loads. |
 | Every sample is encrypted | A dialog titled **This organ's samples are encrypted** says that the console loads and the organ makes no sound. |
 | An archive entry is password-protected | Counted in the archive report, and not unpacked. A password-protected archive as a whole is refused. |
 
 A licence confirmation has no effect on encrypted files.
+
+Masterpiece saves **Load the rest** with the organ, as the key `encryptedok`, holding the number of encrypted samples in that load. The dialog comes back only when a load holds more encrypted samples, for example after an encrypted rank is put back.
 
 ## The Open window {#the-favourites-window}
 
