@@ -1,0 +1,8 @@
+"Rank EQ" = "Ecualizador de hilera"
+"Rank EQ..." = "Ecualizador de hilera..."
+"EQ..." = "EQ..."
+"The rank's EQ, on every pipe of it. Its two shelves are the Bass and the Brightness of the rank." = "El ecualizador de la hilera, en cada uno de sus tubos. Sus dos shelving son los Graves y el Brillo de la hilera."
+"The division's EQ, which each of its ranks hears before its own" = "El ecualizador de la división, que cada una de sus hileras oye antes del propio"
+"A bass shelf and a brightness shelf at 0 dB, as the EQ comes" = "Un shelving de graves y uno de agudos a 0 dB, como viene el ecualizador"
+"The parametric EQ of each rank chosen. Its two shelves are the Bass and the Brightness beside the level." = "El ecualizador paramétrico de cada hilera elegida. Sus dos shelving son los Graves y el Brillo junto al nivel."
+"The division's whole EQ. Its two shelves are the Brightness and the Bass of this row." = "El ecualizador completo de la división. Sus dos shelving son el Brillo y los Graves de esta fila."
