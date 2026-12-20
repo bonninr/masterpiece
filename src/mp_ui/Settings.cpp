@@ -6429,6 +6429,10 @@ std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int 
   return std::make_unique<OutputEqPanel>(p, busId);
 }
 
+std::unique_ptr<juce::Component> makeRankEqPanel(MasterpieceProcessor& p, std::vector<Id> ranks) {
+  return std::make_unique<PipeEqPanel>(p, PipeEqPanel::Of::Ranks, std::move(ranks), std::function<void()>{});
+}
+
 std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p) {
   return std::make_unique<RankRoutingPanel>(p, [] {});
 }

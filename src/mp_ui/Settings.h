@@ -1026,6 +1026,8 @@ private:
 std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
 // The Rank routing panel of the Outputs tab, for pictures.
 std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
+// The EQ of these ranks, as Rank EQ... on the Voicing tab opens it, for pictures.
+std::unique_ptr<juce::Component> makeRankEqPanel(MasterpieceProcessor& p, std::vector<Id> ranks);
 
 class SettingsWindow : public juce::Component {
 public:
