@@ -2137,7 +2137,7 @@ void MasterpieceEditor::askEncryptedQuestion(const juce::String& organName, int 
   if (ranks.size() > kNames)
     which << ", " << TRANS("and %1 more").replace("%1", juce::String(ranks.size() - kNames));
   auto* box = new LoadRestAlert(
-      TRANS("Part of this organ is encrypted"),
+      TRANS("Encrypted samples in this organ"),
       TRANS("%1 of the %2 samples of %3 are encrypted (.hbw/.hbx) for the program the set was made for. "
             "Masterpiece cannot play them, and their pipes stay silent. Ranks with encrypted samples: %4.\n\n"
             "The other samples load and play. To leave the encrypted ranks out, stop the load and clear "

@@ -1,4 +1,4 @@
-"Part of this organ is encrypted" = "Parte de este órgano está cifrada"
+"Encrypted samples in this organ" = "Muestras cifradas en este órgano"
 "Load the rest (%1 s)" = "Cargar el resto (%1 s)"
 "Stop the load" = "Detener la carga"
 "%1 of the %2 samples of %3 are encrypted (.hbw/.hbx) for the program the set was made for. Masterpiece cannot play them, and their pipes stay silent. Ranks with encrypted samples: %4.\n\nThe other samples load and play. To leave the encrypted ranks out, stop the load and clear them in Organ settings, Stops, ranks and perspectives. Loading the rest is saved for this organ; the question comes back when more encrypted samples join the load." = "%1 de las %2 muestras de %3 están cifradas (.hbw/.hbx) para el programa para el que se hizo el conjunto. Masterpiece no puede tocarlas y sus tubos quedan mudos. Hileras con muestras cifradas: %4.\n\nLas demás muestras se cargan y suenan. Para dejar fuera las hileras cifradas, detenga la carga y desmárquelas en Ajustes del órgano, Registros, hileras y perspectivas. Cargar el resto queda guardado para este órgano; la pregunta vuelve cuando entran más muestras cifradas en la carga."
