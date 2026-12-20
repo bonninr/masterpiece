@@ -797,7 +797,8 @@ private:
   // on sounding until something stops it -- and the usual causes (a coupler
   // changed mid-chord, a MIDI note-off lost on the cable) leave the player
   // with no key to lift.
-  IconButton panicButton_{Icon::Panic, TRANS("Panic"), TRANS("Panic: silence every note still sounding"),
+  IconButton panicButton_{Icon::Panic, TRANS("Panic"),
+                          TRANS("Panic: silence every note still sounding. Right-click to map it to a piston"),
                           juce::Colour(0xfff2c94c)};
   // Records the stops as they are now as the organ's starting state.
   IconButton saveStateButton_{Icon::Save, TRANS("Save state"),

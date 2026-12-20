@@ -77,6 +77,38 @@ IconButton::IconButton(Icon icon, const juce::String& name, const juce::String& 
   setTitle(name);
 }
 
+void IconButton::mouseDown(const juce::MouseEvent& e) {
+  if (onRightClick && e.mods.isPopupMenu()) {
+    longPress_.end();
+    onRightClick();
+    return;
+  }
+  if (mainTouch() && onRightClick) {
+    longPress_.onHeld = [this] {
+      setState(juce::Button::buttonNormal);
+      if (onRightClick) onRightClick();
+    };
+    longPress_.begin(e.getPosition(), this);
+  }
+  juce::TextButton::mouseDown(e);
+}
+
+void IconButton::mouseDrag(const juce::MouseEvent& e) {
+  if (longPress_.waiting()) longPress_.moved(e.getPosition());
+  juce::TextButton::mouseDrag(e);
+}
+
+void IconButton::mouseUp(const juce::MouseEvent& e) {
+  if (onRightClick && e.mods.isPopupMenu()) return;
+  longPress_.end();
+  // Held for its menu: the button is not pressed.
+  if (longPress_.held()) {
+    setState(juce::Button::buttonNormal);
+    return;
+  }
+  juce::TextButton::mouseUp(e);
+}
+
 void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   auto& lf = getLookAndFeel();
   const auto bg = findColour(getToggleState() ? buttonOnColourId : buttonColourId);

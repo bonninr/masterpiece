@@ -3,8 +3,11 @@
 // Icons.cpp for their licence.
 #pragma once
 
+#include "Mobile.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
 
 namespace mp::ui {
@@ -22,8 +25,17 @@ public:
              juce::Colour colour = juce::Colour(0xffd6dbe4));
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 
+  // A right-click, or a finger held still with the Touch screen setting on,
+  // opens the button's menu and does not press it (#1776). Unset, either
+  // presses the button, as before.
+  std::function<void()> onRightClick;
+  void mouseDown(const juce::MouseEvent& e) override;
+  void mouseDrag(const juce::MouseEvent& e) override;
+  void mouseUp(const juce::MouseEvent& e) override;
+
 private:
   std::unique_ptr<juce::Drawable> normal_, dimmed_;
+  LongPress longPress_;
 };
 
 }  // namespace mp::ui
