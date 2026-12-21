@@ -25064,6 +25064,152 @@ public:
 };
 static CompositeDefinitionTest g_compositeDefinition;
 
+// A package found away from the organ brings its console images as well as
+// its samples: out of an archive joined to the organ, unpacked once, and out
+// of a folder. An organ folder set by hand to a place without the packages
+// drew no console at all.
+class ConsoleImagesElsewhereTest final : public mp::test::Test {
+public:
+  ConsoleImagesElsewhereTest() : Test("functional.archive.console-images-elsewhere", Category::Functional) {}
+
+  static std::string png(juce::Colour colour) {
+    juce::Image img(juce::Image::RGB, 40, 60, true);
+    img.clear(img.getBounds(), colour);
+    juce::MemoryOutputStream out;
+    juce::PNGImageFormat().writeImageToStream(img, out);
+    return {static_cast<const char*>(out.getData()), out.getDataSize()};
+  }
+
+  void run() override {
+    namespace fs = std::filesystem;
+    juce::MessageManager::getInstance();
+    const fs::path base = fs::temp_directory_path() / "mp-console-elsewhere";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    const fs::path organ = base / "Library" / "Organ", empty = base / "Library" / "ByHand",
+                   store = base / "Library" / "Archives";
+    fs::create_directories(organ / "OrganDefinitions");
+    fs::create_directories(empty);
+    fs::create_directories(store);
+    const juce::File dataBefore = mp::dataFolder();
+    mp::setDataFolder(juce::File(juce::String(base.string())).getChildFile("data"));
+    struct Restore {
+      juce::File data;
+      ~Restore() { mp::setDataFolder(data); }
+    } restore{dataBefore};
+
+    juce::MemoryBlock wav;
+    {
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::AudioFormatWriter> w(
+          fmt.createWriterFor(new juce::MemoryOutputStream(wav, false), 48000.0, 1, 16, {}, 0));
+      juce::AudioBuffer<float> tone(1, 4800);
+      tone.clear();
+      tone.setSample(0, 10, 0.5f);
+      w->writeFromAudioSampleBuffer(tone, 0, 4800);
+    }
+    const std::string tone(static_cast<const char*>(wav.getData()), wav.getSize());
+    const fs::path archive = store / "01_Farorgan.CompPkg.Hauptwerk.rar";
+    std::ofstream(archive, std::ios::binary)
+        << SolidRar4Test::rar4({{"OrganInstallationPackages\\900301\\pipe\\036-C.wav", tone},
+                                {"OrganInstallationPackages\\900301\\Images\\Knob.png", png(juce::Colours::red)}},
+                               false);
+    const fs::path odf = organ / "OrganDefinitions" / "Elsewhere.Organ_Hauptwerk_xml";
+    std::ofstream(odf) <<
+        "<?xml version=\"1.0\"?><Hauptwerk FileFormat=\"Organ\">"
+        "<ObjectList ObjectType=\"_General\"><_General><Identification_Name>Elsewhere</Identification_Name>"
+        "<Identification_UniqueOrganID>301</Identification_UniqueOrganID></_General></ObjectList>"
+        "<ObjectList ObjectType=\"RequiredInstallationPackage\"><RequiredInstallationPackage>"
+        "<InstallationPackageID>900301</InstallationPackageID><Name>Core</Name></RequiredInstallationPackage></ObjectList>"
+        "<ObjectList ObjectType=\"Sample\"><Sample><SampleID>101</SampleID><InstallationPackageID>900301</InstallationPackageID>"
+        "<SampleFilename>pipe\\036-C.wav</SampleFilename></Sample></ObjectList>"
+        "<ObjectList ObjectType=\"Rank\"><Rank><RankID>201</RankID><Name>Principal</Name></Rank></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01\"><Pipe_SoundEngine01><PipeID>301</PipeID><RankID>201</RankID>"
+        "<NormalMIDINoteNumber>36</NormalMIDINoteNumber></Pipe_SoundEngine01></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01_Layer\"><Pipe_SoundEngine01_Layer><LayerID>401</LayerID>"
+        "<PipeID>301</PipeID></Pipe_SoundEngine01_Layer></ObjectList>"
+        "<ObjectList ObjectType=\"Pipe_SoundEngine01_AttackSample\"><Pipe_SoundEngine01_AttackSample><UniqueID>501</UniqueID>"
+        "<LayerID>401</LayerID><SampleID>101</SampleID></Pipe_SoundEngine01_AttackSample></ObjectList>"
+        "<ObjectList ObjectType=\"DisplayPage\"><DisplayPage><PageID>1</PageID><Name>Console</Name></DisplayPage></ObjectList>"
+        "<ObjectList ObjectType=\"ImageSet\"><ImageSet><ImageSetID>10</ImageSetID><Name>Knob</Name>"
+        "<InstallationPackageID>900301</InstallationPackageID></ImageSet></ObjectList>"
+        // The case differs from the file's, as sets made on Windows have it.
+        "<ObjectList ObjectType=\"ImageSetElement\"><ImageSetElement><ImageSetID>10</ImageSetID>"
+        "<ImageIndexWithinSet>1</ImageIndexWithinSet><BitmapFilename>\\images\\knob.png</BitmapFilename></ImageSetElement></ObjectList>"
+        "<ObjectList ObjectType=\"ImageSetInstance\"><ImageSetInstance><ImageSetInstanceID>20</ImageSetInstanceID>"
+        "<Name>Knob</Name><ImageSetID>10</ImageSetID><DefaultImageIndexWithinSet>1</DefaultImageIndexWithinSet>"
+        "<DisplayPageID>1</DisplayPageID><ScreenLayerNumber>1</ScreenLayerNumber>"
+        "<LeftXPosPixels>0</LeftXPosPixels><TopYPosPixels>0</TopYPosPixels></ImageSetInstance></ObjectList></Hauptwerk>";
+    const juce::File odfFile(juce::String(odf.string()));
+
+    // The colour drawn in the middle of the knob, after a load.
+    auto drawn = [&](const fs::path& byHand, bool graphicsOnly) {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odfFile);
+      settings.deleteFile();
+      if (!byHand.empty()) {
+        settings.getParentDirectory().createDirectory();
+        settings.replaceWithText("root " + juce::String(byHand.string()) + "\n");
+      }
+      const auto r = proc.loadOrgan(odfFile, 0, graphicsOnly);
+      MP_CHECK(r.ok, "the organ loads");
+      MP_CHECK(byHand.empty() || proc.organRootDir() == juce::File(juce::String(byHand.string())).getFullPathName().toStdString(),
+               "with the folder set by hand");
+      if (!graphicsOnly) MP_CHECK(r.samples.missing == 0, "its sample is found");
+      mp::ui::ConsoleView console(proc);
+      console.setSize(100, 100);
+      const auto shot = console.createComponentSnapshot(console.getLocalBounds(), true, 1.0f);
+      settings.deleteFile();
+      return shot.getPixelAt(20, 30).withAlpha(1.0f);
+    };
+    const fs::path artwork = base / "data" / "Artwork";
+    auto unpacked = [&] {
+      size_t n = 0;
+      for (fs::recursive_directory_iterator it(artwork, ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().filename() == "Knob.png") ++n;
+      return n;
+    };
+
+    MP_CHECK(drawn(empty, false) == juce::Colours::red, "a folder set by hand: the image comes out of the joined archive");
+    MP_CHECK(unpacked() == 1, "unpacked in the Artwork folder");
+    MP_CHECK(!fs::exists(empty / "OrganInstallationPackages"), "and the folder set by hand gets no images");
+    MP_CHECK(drawn(empty, true) == juce::Colours::red, "a load of the console alone finds it again");
+    MP_CHECK(drawn({}, false) == juce::Colours::red, "the same from the organ's own folder");
+    MP_CHECK(unpacked() == 1, "and it is unpacked once");
+
+    // Unpacked in part: done again.
+    for (fs::directory_iterator it(artwork, ec), end; !ec && it != end; it.increment(ec)) {
+      fs::remove(it->path() / "complete.txt");
+      fs::remove_all(it->path() / "OrganInstallationPackages");
+    }
+    MP_CHECK(drawn({}, false) == juce::Colours::red, "an unpack that did not finish is done again");
+
+    // The organ's own image wins over the one found elsewhere.
+    const fs::path own = organ / "OrganInstallationPackages" / "900301" / "Images";
+    fs::create_directories(own);
+    std::ofstream(own / "Knob.png", std::ios::binary) << png(juce::Colours::blue);
+    MP_CHECK(drawn({}, false) == juce::Colours::blue, "the organ's own image comes first");
+    MP_CHECK(drawn(empty, false) == juce::Colours::blue,
+             "and a folder set by hand without images falls back on the definition's own");
+    fs::remove_all(organ / "OrganInstallationPackages");
+
+    // A package in a folder of its own, no archive anywhere.
+    fs::remove(archive);
+    fs::remove_all(artwork);
+    for (const auto& dir : {organ, empty}) fs::remove(dir / "joined-packages.txt");
+    const fs::path package = base / "Library" / "Unpacked" / "OrganInstallationPackages" / "900301";
+    fs::create_directories(package / "pipe");
+    fs::create_directories(package / "Images");
+    std::ofstream(package / "pipe" / "036-C.wav", std::ios::binary) << tone;
+    std::ofstream(package / "Images" / "Knob.png", std::ios::binary) << png(juce::Colours::lime);
+    MP_CHECK(drawn(empty, false) == juce::Colours::lime, "the image comes from the folder the package was found in");
+    MP_CHECK(!fs::exists(artwork), "with nothing unpacked");
+    fs::remove_all(base, ec);
+  }
+};
+static ConsoleImagesElsewhereTest g_consoleImagesElsewhere;
+
 // A demo's definition names the whole organ's samples and ships a few stops'
 // worth. Whether its package was there was decided by one sample, whichever
 // the model listed first, so the Nancy demo was asked for its own package.
