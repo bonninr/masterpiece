@@ -71,8 +71,10 @@ public:
       MP_CHECK(proc.playerCombinations().frame() >= back, "+10 goes on, as far as the last frame");
 
       // The frame readout follows the top bar's.
-      editor.resized();
-      MP_CHECK(bar.frame().placeNumber.isNotEmpty() || bar.frame().getText().isNotEmpty(), "the frame is shown");
+      editor.tickForTest();
+      MP_CHECK(bar.frame().placeNumber.isNotEmpty() &&
+                   bar.frame().levelNumber + "|" + bar.frame().placeNumber == editor.stepFrameNumbersForTest(),
+               "the frame is the top bar's: " + bar.frame().placeNumber.toStdString());
 
       // Show scope and Set scope: there with scoped pistons, lit while on.
       bar.refresh();

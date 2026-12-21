@@ -3007,6 +3007,7 @@ void MasterpieceEditor::resized() {
   if (playerBar_.isVisible()) {
     playerBar_.setBounds(r.removeFromBottom(PlayerBar::kHeight));
     playerBar_.toFront(false);
+    playerBar_.showFrame(stepFrame_);
   }
 
   // The tabs keep a strip of their own, and only when there is more than one
