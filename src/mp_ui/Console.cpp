@@ -1006,9 +1006,18 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
     return nullptr;
   }
 
-  const auto path = standardComponent(
-      resolveIgnoringCase(resolveBitmap(organRoot_, element->bitmapFile, set.packageId)),
-      element->bitmapFile, set.packageId);
+  // The organ's root first, then the places its other packages were found in.
+  const auto locate = [&](const std::string& fileName) {
+    const auto own = resolveIgnoringCase(resolveBitmap(organRoot_, fileName, set.packageId));
+    std::error_code ec;
+    if (proc_.artworkRoots().empty() || std::filesystem::exists(own, ec)) return own;
+    for (const auto& root : proc_.artworkRoots()) {
+      const auto there = resolveIgnoringCase(resolveBitmap(root, fileName, set.packageId));
+      if (std::filesystem::exists(there, ec)) return there;
+    }
+    return own;
+  };
+  const auto path = standardComponent(locate(element->bitmapFile), element->bitmapFile, set.packageId);
   juce::Image img = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str())));
 
   // Hauptwerk predates transparent bitmaps: a set that ships BMPs carries a
@@ -1016,8 +1025,7 @@ const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
   // the console behind it must show through. Without this a round drawstop is
   // drawn as the square it is stored as.
   if (img.isValid() && !set.transparencyMaskFile.empty()) {
-    const auto maskPath = resolveIgnoringCase(
-        resolveBitmap(organRoot_, set.transparencyMaskFile, set.packageId));
+    const auto maskPath = locate(set.transparencyMaskFile);
     juce::Image mask = loadConsoleImage(juce::File(juce::String::fromUTF8(mp::utf8Of(maskPath).c_str())));
     if (mask.isValid()) {
       img = img.convertedToFormat(juce::Image::ARGB);

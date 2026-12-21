@@ -11660,7 +11660,8 @@ void MasterpieceProcessor::divisionInputMoved(Id switchId, bool engaged) {
 }
 
 std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
-    std::shared_ptr<OrganArchive>& archive, const std::string& root, const std::string& archivePath) {
+    std::shared_ptr<OrganArchive>& archive, const std::string& root, const std::string& archivePath,
+    std::vector<OrganArchive>& joinedSets) {
   samples_.setPackageRoots({});
   samples_.setPackagesFromElsewhere({});
   auto dirName = [](Id id) {
@@ -11840,6 +11841,7 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
     }
     if (archive == nullptr) archive = std::make_shared<OrganArchive>();
     archive->join(extra);
+    joinedSets.push_back(extra);
     juce::Logger::writeToLog("load: samples from " + juce::String((int)extra.archives().size()) +
                              " archive(s) of another organ, beginning " + juce::String(source) + ", in " +
                              juce::String((juce::Time::getMillisecondCounterHiRes() - openStart) / 1000.0, 1) +
@@ -11939,6 +11941,107 @@ std::set<std::string> MasterpieceProcessor::joinPackagesFromElsewhere(
   samples_.setPackageRoots(std::move(roots));
   samples_.setPackagesFromElsewhere(found);
   return found;
+}
+
+void MasterpieceProcessor::findConsoleImages(const std::string& root, const std::string& definitionRoot,
+                                             std::vector<OrganArchive> joinedSets) {
+  artworkRoots_.clear();
+  auto file = [](const std::string& path) { return juce::File(juce::String::fromUTF8(path.c_str())); };
+  auto text = [](const juce::File& f) { return f.getFullPathName().toStdString(); };
+  const juce::File folder = file(root);
+
+  std::vector<juce::File> folders;
+  if (file(definitionRoot) != folder) folders.push_back(file(definitionRoot));
+  for (const auto& line : juce::StringArray::fromLines(folder.getChildFile("package-folders.txt").loadFileAsString()))
+    if (const juce::File dir(line.fromFirstOccurrenceOf("\t", false, false)); dir.isDirectory()) folders.push_back(dir);
+  const bool mayUnpack = !joinedSets.empty();
+  if (!mayUnpack)
+    for (const auto& line : juce::StringArray::fromLines(folder.getChildFile("joined-packages.txt").loadFileAsString())) {
+      if (line.isEmpty() || !juce::File(line).existsAsFile()) continue;
+      OrganArchive set;
+      std::string error;
+      if (set.discover(line.toStdString(), error)) joinedSets.push_back(std::move(set));
+    }
+  if (folders.empty() && joinedSets.empty()) return;
+
+  // The images the console draws that the root does not hold. The packages up
+  // to 10 are the format's standard components, which have stand-ins.
+  auto holds = [](const std::string& dir, const std::string& rel) {
+    std::error_code ec;
+    const auto wanted = mp::pathOf(dir) / mp::pathOf(rel);
+    return std::filesystem::is_regular_file(wanted, ec) ||
+           std::filesystem::is_regular_file(mp::resolvePathIgnoringCase(wanted), ec);
+  };
+  std::set<std::string> wanted;
+  auto want = [&](Id package, std::string rel) {
+    std::replace(rel.begin(), rel.end(), '\\', '/');
+    rel.erase(0, rel.find_first_not_of('/'));
+    if (rel.empty()) return;
+    const std::string d = std::to_string(package);
+    wanted.insert("OrganInstallationPackages/" + std::string(d.size() < 6 ? 6 - d.size() : 0, '0') + d + "/" + rel);
+  };
+  for (const auto& [id, set] : model_.imageSets) {
+    if (set.packageId <= 10) continue;
+    want(set.packageId, set.transparencyMaskFile);
+    for (const auto& element : set.elements) want(set.packageId, element.bitmapFile);
+  }
+  auto found = [&](const juce::File& dir) {
+    const std::string at = text(dir);
+    const size_t before = wanted.size();
+    for (auto it = wanted.begin(); it != wanted.end();) it = holds(at, *it) ? wanted.erase(it) : std::next(it);
+    return before - wanted.size();
+  };
+  auto take = [&](const juce::File& dir) {
+    if (wanted.empty() || !dir.isDirectory()) return;
+    if (const size_t n = found(dir); n > 0) {
+      artworkRoots_.push_back(text(dir));
+      juce::Logger::writeToLog("load: " + juce::String((int)n) + " console image(s) from " + dir.getFullPathName());
+    }
+  };
+  found(folder);
+  for (const auto& dir : folders) take(dir);
+
+  for (const auto& set : joinedSets) {
+    if (wanted.empty()) break;
+    const juce::String identity(set.identity());
+    // The set was opened as an organ of its own: its images are unpacked.
+    if (const auto own = packagedFolderFor(identity); !readArchiveMarker(text(own)).empty()) {
+      take(own);
+      continue;
+    }
+    const juce::File dir = packagedRoot().getSiblingFile("Artwork").getChildFile(identity);
+    // Written last: a folder without it is an unpack that did not finish.
+    const juce::File complete = dir.getChildFile("complete.txt");
+    if (!complete.existsAsFile()) {
+      if (!mayUnpack || std::none_of(wanted.begin(), wanted.end(),
+                                     [&](const std::string& rel) { return set.find(rel) != nullptr; }))
+        continue;
+      dir.deleteRecursively();
+      dir.createDirectory();
+      loadProgress_.beginPhase(LoadProgress::Phase::ExtractingArchive);
+      std::string error;
+      std::vector<std::string> damaged;
+      const bool ok = set.unpackSmallFiles(text(dir), error, damaged, [this](double fraction) {
+        loadProgress_.archiveFraction.store(fraction, std::memory_order_relaxed);
+        loadProgress_.waitWhileHeld();
+        return !loadProgress_.isCancelled();
+      });
+      loadProgress_.beginPhase(LoadProgress::Phase::FindingSamples);
+      for (const auto& line : damaged) juce::Logger::writeToLog("load: " + juce::String::fromUTF8(line.c_str()));
+      if (!ok) {
+        dir.deleteRecursively();
+        juce::Logger::writeToLog("load: the console images in " + juce::String::fromUTF8(set.archiveName(0).c_str()) +
+                                 " were not unpacked: " + juce::String::fromUTF8(error.c_str()));
+        if (loadProgress_.isCancelled()) return;
+        continue;
+      }
+      if (damaged.empty()) complete.replaceWithText(juce::String::fromUTF8(set.archiveName(0).c_str()) + "\n");
+    }
+    take(dir);
+  }
+  if (!wanted.empty())
+    juce::Logger::writeToLog("load: " + juce::String((int)wanted.size()) + " console image(s) not found, the first " +
+                             juce::String::fromUTF8(wanted.begin()->c_str()));
 }
 
 void MasterpieceProcessor::palletMoved(Id switchId, bool engaged) {
@@ -13083,6 +13186,10 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   if (samples_.releaseMaxMs() > 0)
     juce::Logger::writeToLog("load: releases kept up to " + juce::String(samples_.releaseMaxMs()) + " ms");
   organRootDir_ = opts.organRootDir;
+  artworkRoots_.clear();
+  // A console-only load joins no packages: the images come from where the
+  // last whole load found them.
+  if (graphicsOnly) findConsoleImages(organRootDir_, root.getFullPathName().toStdString(), {});
   loadedOdf_ = effectiveOdf;
   favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
 
@@ -14003,7 +14110,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       // A search that fails is logged, and the organ loads without them.
       std::set<std::string> joined;
       try {
-        joined = joinPackagesFromElsewhere(packaged, opts.organRootDir, archivePath);
+        std::vector<OrganArchive> joinedSets;
+        joined = joinPackagesFromElsewhere(packaged, opts.organRootDir, archivePath, joinedSets);
+        findConsoleImages(opts.organRootDir, root.getFullPathName().toStdString(), std::move(joinedSets));
       } catch (const std::exception& e) {
         juce::Logger::writeToLog("load: the search for the packages the organ plays stopped: " +
                                  juce::String::fromUTF8(e.what()));

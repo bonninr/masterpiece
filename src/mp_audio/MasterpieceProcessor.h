@@ -3213,6 +3213,10 @@ public:
   // Where the organ was loaded from — the console needs it to resolve artwork
   // out of the same installation packages the audio comes from.
   const std::string& organRootDir() const { return organRootDir_; }
+  // More folders laid out as an organ's root is, for the console images the
+  // root does not hold: a package found away from the organ brings its images
+  // from there. In the order to look; empty for an organ kept in one place.
+  const std::vector<std::string>& artworkRoots() const { return artworkRoots_; }
 
   // Where this organ's OrganInstallationPackages lives, when the definition's
   // own path does not lead there -- a folder linked in from another tree, for
@@ -4894,7 +4898,16 @@ private:
   // and remembered beside its files. Returns the packages found this way.
   std::set<std::string> joinPackagesFromElsewhere(std::shared_ptr<OrganArchive>& archive,
                                                   const std::string& root,
-                                                  const std::string& archivePath);
+                                                  const std::string& archivePath,
+                                                  std::vector<OrganArchive>& joinedSets);
+  // Fills artworkRoots_ with the places that hold the console images `root`
+  // lacks: the definition's own root, the folders packages were found in, and
+  // the archives joined to the organ, whose images are unpacked once into
+  // Artwork/<identity> beside Packaged. `joinedSets` empty: the archives the
+  // last load kept in joined-packages.txt, with nothing unpacked.
+  void findConsoleImages(const std::string& root, const std::string& definitionRoot,
+                         std::vector<OrganArchive> joinedSets);
+  std::vector<std::string> artworkRoots_;
   // The stops whose switch leads, through the wiring, to the pallet of a
   // pipe the set ships (#304): Nowa Ruda names no rank under any stop, and
   // its stops reach their pipes only that way.
