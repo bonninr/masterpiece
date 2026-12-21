@@ -414,6 +414,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `organcache` | `1` its own cache, `0` no cache, `2` as in Settings; absent while it matches the default kept with **Save as default** | **Organ cache** |
 | `combset` | The combination set in use | **Set in use** in the Combinations window |
 | `licenceconfirmed` | `1` | **Organ > Licence accepted** |
+| `encryptedok` | number of encrypted samples | **Load the rest** in the dialog **Encrypted samples in this organ** |
 | `temperament`, `pitchhz`, `transpose` | The tuning chosen for this organ | The tuning controls |
 | `combwindow`, `pagewindow` | The place of the combinations window and of console pages in windows of their own | The windows themselves |
 | `control`, `switch`, `state`, `stopon` | Controls and switches the organ asks to remember, and the registration saved as the starting state | The console |

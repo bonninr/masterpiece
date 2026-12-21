@@ -577,6 +577,9 @@ public:
   juce::File consoleOdf_;
   void askLicenceQuestion(const juce::String& organ, const juce::String& who,
                           std::function<void(bool)> answered);
+  // Part of the set encrypted (#1775): load the rest, or stop.
+  void askEncryptedQuestion(const juce::String& organ, int encrypted, int wanted, const juce::StringArray& ranks,
+                            std::function<void(bool)> answered);
   // Several organs in one set of packages -- a perspective each, or full and
   // light: ask which, by name, the one opened last at the top.
   void chooseDefinition(const juce::Array<juce::File>& definitions, bool graphicsOnly);

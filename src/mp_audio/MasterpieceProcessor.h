@@ -301,6 +301,10 @@ public:
     // The licence was asked about during this load (licenceAsker), so the
     // caller need not ask again whatever the answer was.
     bool licenceAsked = false;
+    // The player was asked whether to load the rest of a set with some of
+    // its samples encrypted (encryptedAsker); and said no.
+    bool encryptedAsked = false;
+    bool encryptedRefused = false;
   };
   // Asked on the loading thread once the definition is read and before a
   // sample is, when the set needs a licence not yet confirmed: whether the
@@ -308,6 +312,14 @@ public:
   // -- the licensed samples are left out, as before (#164: asking after the
   // load and then loading again read the organ twice).
   std::function<bool(const std::string& organ, const std::string& publisher)> licenceAsker;
+  // Asked on the loading thread before a sample is read, when some of the
+  // samples this load would read are encrypted and the others are not
+  // (#1775): whether to load the others. No ends the load as Cancel does. A
+  // yes is saved with the organ, and the question comes back only when more
+  // encrypted samples join the load. Unset -- the renderer, the tests --
+  // the others load, as before.
+  std::function<bool(const std::string& organ, int encrypted, int wanted, const std::vector<std::string>& ranks)>
+      encryptedAsker;
   // Asked on the loading thread for a package a composite plays that is not
   // in the organ's folder, the folders in it or beside it (#289, #522): the
   // player may point to its archive, or the folder that holds it, and the
@@ -4432,6 +4444,9 @@ private:
   // pay for a write.
   bool hasRememberedState_ = false;
   bool licenceConfirmed_ = false;
+  // The encrypted samples the player chose to load the rest without, for
+  // this organ: asked again only when a load holds more (#1775).
+  int encryptedAccepted_ = 0;
   // When remembered state last moved, 0 for "nothing waiting".
   std::atomic<uint32_t> rememberedMovedAtMs_{0};
   // The defaults as they stand on disk, kept verbatim so that writing the

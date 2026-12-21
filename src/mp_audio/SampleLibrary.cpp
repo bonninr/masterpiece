@@ -198,6 +198,40 @@ bool isOtherCompressedWav(const void* data, size_t size) {
   return otherCompressed(readWavHeader(in));
 }
 
+EncryptedShare encryptedShare(const OrganModel& model, const std::unordered_set<Id>* onlyRanks) {
+  EncryptedShare out;
+  const auto encrypted = [&model](Id sampleId) {
+    const auto it = model.samples.find(sampleId);
+    return it != model.samples.end() && (it->second.encrypted || isEncrypted(it->second.fileName));
+  };
+  std::unordered_set<Id> seen;
+  std::vector<Id> locked;
+  for (const auto& [rankId, rank] : model.ranks) {
+    if (onlyRanks != nullptr && onlyRanks->count(rankId) == 0) continue;
+    bool any = false;
+    const auto count = [&](Id sampleId) {
+      if (sampleId == 0) return;
+      const bool e = encrypted(sampleId);
+      any = any || e;
+      if (!seen.insert(sampleId).second) return;
+      ++out.wanted;
+      if (e) ++out.encrypted;
+    };
+    for (const auto& pipe : rank.pipes)
+      for (const auto& layer : pipe.layers) {
+        for (const auto& a : layer.attacks) count(a.sample.sampleId);
+        for (const auto& r : layer.releases) count(r.sample.sampleId);
+      }
+    if (any) locked.push_back(rankId);
+  }
+  std::sort(locked.begin(), locked.end());
+  for (const Id id : locked) {
+    const std::string& name = model.ranks.at(id).name;
+    out.ranks.push_back(name.empty() ? "rank " + std::to_string(id) : name);
+  }
+  return out;
+}
+
 std::string whyUnreadable(const std::filesystem::path& path) {
   errno = 0;
   std::ifstream in(path, std::ios::binary);

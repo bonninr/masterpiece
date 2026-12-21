@@ -1544,6 +1544,32 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       return false;
     }
   };
+  // Part of the set encrypted (#1775), asked the same way. Unanswered, the
+  // box loads the rest after its countdown, as loads did before it asked.
+  proc_.encryptedAsker = [this](const std::string& organ, int encrypted, int wanted,
+                                const std::vector<std::string>& ranks) {
+    auto answer = std::make_shared<std::promise<bool>>();
+    auto future = answer->get_future();
+    const auto& progress = proc_.loadProgress();
+    juce::StringArray names;
+    for (const auto& r : ranks) names.add(juce::String::fromUTF8(r.c_str()));
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    juce::MessageManager::callAsync([self, answer, organ, encrypted, wanted, names] {
+      if (self == nullptr) {
+        answer->set_value(true);
+        return;
+      }
+      self->askEncryptedQuestion(juce::String::fromUTF8(organ.c_str()), encrypted, wanted, names,
+                                 [answer](bool yes) { answer->set_value(yes); });
+    });
+    while (future.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+      if (progress.isCancelled()) return false;
+    try {
+      return future.get();
+    } catch (const std::future_error&) {
+      return false;
+    }
+  };
   // The package question, asked the same way: a composite plays a package
   // that was not found beside it, and the player may point to it.
   proc_.packageAsker = [this](const std::string& package, const std::string& name,
@@ -1813,6 +1839,7 @@ MasterpieceEditor::~MasterpieceEditor() {
   stopTimer();
   if (dialogCentre() == this) setDialogCentre(nullptr);
   proc_.licenceAsker = nullptr;
+  proc_.encryptedAsker = nullptr;
   proc_.packageAsker = nullptr;
   if (keyWindow_ != nullptr) keyWindow_->removeKeyListener(this);
   if (combinations_ != nullptr) combinations_->removeKeyListener(this);
@@ -2205,7 +2232,68 @@ private:
   }
   int left_ = kSeconds;
 };
+
+// The encrypted-samples box: with no answer in ten seconds, the rest of the
+// organ loads, as on its first button.
+class LoadRestAlert final : public juce::AlertWindow, private juce::Timer {
+public:
+  using juce::AlertWindow::AlertWindow;
+  static constexpr int kSeconds = 10;
+  static juce::String loadRest(int seconds) {
+    return TRANS("Load the rest (%1 s)").replace("%1", juce::String(seconds));
+  }
+  void startCountdown() {
+    left_ = kSeconds;
+    showLeft();
+    startTimer(1000);
+  }
+
+private:
+  void timerCallback() override {
+    if (--left_ > 0) {
+      showLeft();
+      return;
+    }
+    stopTimer();
+    juce::Logger::writeToLog("load: no answer in " + juce::String(kSeconds) +
+                             " s; the samples that are not encrypted load");
+    exitModalState(1);
+  }
+  void showLeft() {
+    if (auto* b = getButton(0)) b->setButtonText(loadRest(left_));
+  }
+  int left_ = kSeconds;
+};
 }  // namespace
+
+void MasterpieceEditor::askEncryptedQuestion(const juce::String& organName, int encrypted, int wanted,
+                                             const juce::StringArray& ranks, std::function<void(bool)> answered) {
+  const juce::String organ = organName.isEmpty() ? TRANS("This organ") : organName;
+  // A few names say which part it is; a long list says nothing more.
+  constexpr int kNames = 8;
+  juce::StringArray shown;
+  for (int i = 0; i < ranks.size() && i < kNames; ++i) shown.add(ranks[i]);
+  juce::String which = shown.joinIntoString(", ");
+  if (ranks.size() > kNames)
+    which << ", " << TRANS("and %1 more").replace("%1", juce::String(ranks.size() - kNames));
+  auto* box = new LoadRestAlert(
+      TRANS("Encrypted samples in this organ"),
+      TRANS("%1 of the %2 samples of %3 are encrypted (.hbw/.hbx) for the program the set was made for. "
+            "Masterpiece cannot play them, and their pipes stay silent. Ranks with encrypted samples: %4.\n\n"
+            "The other samples load and play. To leave the encrypted ranks out, stop the load and clear "
+            "them in Organ settings, Stops, ranks and perspectives. Loading the rest is saved for this "
+            "organ; the question comes back when more encrypted samples join the load.")
+          .replace("%1", juce::String(encrypted))
+          .replace("%2", juce::String(wanted))
+          .replace("%3", organ)
+          .replace("%4", which),
+      juce::MessageBoxIconType::WarningIcon, this);
+  box->addButton(LoadRestAlert::loadRest(LoadRestAlert::kSeconds), 1, juce::KeyPress(juce::KeyPress::returnKey));
+  box->addButton(TRANS("Stop the load"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  box->startCountdown();
+  box->enterModalState(true, juce::ModalCallbackFunction::create([answered](int result) { answered(result == 1); }),
+                       true);  // deleted when dismissed
+}
 
 void MasterpieceEditor::askForPackage(const juce::String& package, const juce::String& name, const juce::File& start,
                                       std::function<void(const juce::String&)> answered) {
@@ -2798,7 +2886,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
   }
   // A licence confirmed during this load is the organ's from now on: saved
   // once the organ is in place, so the next load does not ask again.
-  if (result.licenceAsked) proc_.saveSettingsIfDirty();
+  if (result.licenceAsked || result.encryptedAsked) proc_.saveSettingsIfDirty();
 
   // Timed separately from the model: this is where the console artwork is
   // actually decoded, and on a set with a thousand bitmaps it can dominate a
