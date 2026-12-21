@@ -682,10 +682,12 @@ bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, b
     case Shape::Relief:
       if (!down) {
         juce::DropShadow(juce::Colours::black.withAlpha(0.7f), 6, {3, 3}).drawForPath(g, path);
-        juce::DropShadow(juce::Colours::white.withAlpha(0.06f), 6, {-3, -3}).drawForPath(g, path);
+        juce::DropShadow(juce::Colours::white.withAlpha(0.16f), 6, {-2, -2}).drawForPath(g, path);
       }
-      fill();
-      edge({}, 0.0f);
+      // Lit from above, and hollow while it is pressed.
+      if (down) vertical(base.darker(0.35f), base.brighter(0.05f));
+      else vertical(base.brighter(0.22f), base.darker(0.2f));
+      edge(juce::Colours::white.withAlpha(down ? 0.04f : 0.10f), 1.0f);
       break;
     case Shape::Bar:
       fill();
@@ -730,6 +732,9 @@ bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston) {
                                                                                            : juce::Colours::white;
   else if (on && palette.onText != 0 && !ownText && !contrast)
     text = juce::Colour(palette.onText);
+  // An outlined button shows its own colour faintly: the text takes it.
+  if (shapeSpec->shape == Shape::Outline && on && !contrast && b.isColourSpecified(juce::TextButton::buttonOnColourId))
+    text = b.findColour(juce::TextButton::buttonOnColourId).withMultipliedBrightness(1.15f);
   g.setColour(b.isEnabled() ? text : text.withMultipliedAlpha(0.5f));
   g.drawFittedText(b.getButtonText(), b.getLocalBounds().reduced(3, 1), juce::Justification::centred, 2);
   return true;
