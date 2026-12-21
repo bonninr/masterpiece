@@ -9921,6 +9921,16 @@ void MasterpieceProcessor::restoreRouting() {
 // player has asked for it, it puts every keyboard back where it started (#90).
 void MasterpieceProcessor::pressGeneralCancel() {
   const AudioLock audio(*this);
+  // General Cancel ends Set scope and Show scope too (#1779): left on by
+  // accident, the next scoped piston would take a new scope, or draw its
+  // scope over the registration. The stops Show scope kept are not drawn
+  // again: the cancel is what the player asked for.
+  scopeArmed_ = false;
+  if (showScope_) {
+    showScope_ = false;
+    shownScope_ = 0;
+    scopeKept_.clear();
+  }
   if (cancelResetsKeyboards_.load()) restoreRouting();
   playerScratch_.clear();
   player_.generalCancel(playerScratch_);
