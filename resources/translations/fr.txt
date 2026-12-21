@@ -348,7 +348,6 @@ countries: fr be ca ch lu mc
 "Quiet listening" = "Écoute à faible volume"
 "Headphones" = "Casque"
 "Preset" = "Préréglage"
-"The program's ten presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "Les dix préréglages du programme, puis les vôtres. En choisir un règle l'égaliseur aussitôt et l'active ; Enregistrer pour cet orgue ou Enregistrer par défaut le conserve."
 "Keep the EQ as it is now as a preset of your own, for every organ" = "Garder l'égaliseur tel qu'il est comme préréglage personnel, pour tous les orgues"
 "Save as preset" = "Enregistrer comme préréglage"
 "Store the EQ as it is now in the preset of your own last chosen" = "Enregistrer l'égaliseur tel qu'il est dans le dernier préréglage personnel choisi"

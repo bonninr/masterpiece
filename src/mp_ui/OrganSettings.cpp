@@ -697,6 +697,7 @@ juce::String voicingEqPresetName(const VoicingEqPreset& p) {
     case 8: return TRANS("Clarity");
     case 9: return TRANS("Quiet listening");
     case 10: return TRANS("Headphones");
+    case 11: return TRANS("Bass reduction");
     default: return juce::String::fromUTF8(p.name.c_str());
   }
 }
@@ -709,7 +710,7 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   presetLabel_.setText(TRANS("Preset"), juce::dontSendNotification);
   presetLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
   addAndMakeVisible(presets_);
-  presets_.setTooltip(TRANS("The program's ten presets, then your own. Choosing one sets the EQ at once "
+  presets_.setTooltip(TRANS("The program's presets, then your own. Choosing one sets the EQ at once "
                             "and turns it on; Save for this organ or Save as default keeps it."));
   presets_.onChange = [this] {
     const int id = presets_.getSelectedId();

@@ -348,7 +348,6 @@ countries: cz
 "Quiet listening" = "Tichý poslech"
 "Headphones" = "Sluchátka"
 "Preset" = "Předvolba"
-"The program's ten presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "Deset předvoleb programu, pak vaše vlastní. Výběr jedné ihned nastaví ekvalizér a zapne ho; Uložit pro tyto varhany nebo Uložit jako výchozí ho zachová."
 "Keep the EQ as it is now as a preset of your own, for every organ" = "Uložit ekvalizér tak, jak je teď, jako vlastní předvolbu pro všechny varhany"
 "Save as preset" = "Uložit jako předvolbu"
 "Store the EQ as it is now in the preset of your own last chosen" = "Uložit ekvalizér tak, jak je teď, do naposledy zvolené vlastní předvolby"

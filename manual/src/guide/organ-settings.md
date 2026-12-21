@@ -303,11 +303,11 @@ A correction for the room and the speakers, applied to the whole organ. The orga
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
 | **On** | Switches the equaliser on. A band moved turns it on too. | Off | On, off | At once |
-| **Preset** | Sets the EQ to a preset at once and turns it on: the program's ten under **Presets**, then the player's own under **Your presets**. Reads **Edited** when the sliders no longer match any preset, and **Off** while the equaliser is off. | | The ten below and the player's own | At once |
+| **Preset** | Sets the EQ to a preset at once and turns it on: the program's eleven under **Presets**, then the player's own under **Your presets**. Reads **Edited** when the sliders no longer match any preset, and **Off** while the equaliser is off. | | The eleven below and the player's own | At once |
 | Headphone search | **Search headphones**: type part of a name, in any order (`600 senn`), and the preset list holds the headphones and speakers found under **Headphone corrections**, each with the correction that makes it sound neutral. Return opens the list. Choosing one sets the bands and the gain and turns the EQ on. At most 200 are listed; case, accents, spaces and hyphens do not matter. | | | At once |
 | **Save as preset...** | Keeps the EQ as it is now as a preset of the player's own, under a name, for every organ. | | | At once |
 | **Duplicate** | A copy of the preset last chosen, as one of the player's own. | | | At once |
-| **Update** | Stores the EQ as it is now in the player's preset last chosen. The program's ten cannot be changed. | | | At once |
+| **Update** | Stores the EQ as it is now in the player's preset last chosen. The program's eleven cannot be changed. | | | At once |
 | **Rename...**, **Delete** | Rename or delete the player's preset last chosen. A deleted preset's MIDI mapping goes with it. | | | At once |
 | **MIDI...** | Maps a MIDI button to the preset chosen, or to **Voicing EQ: next preset** and **Voicing EQ: previous preset**, which go round the whole list. **Learn**, **MIDI window...** and **Clear mapping**, as on a piston. The mapping is the console's, the same on every organ. | | | At once |
 | **Reset** | Brings the default EQ back, the one kept with **Save as default** (off and flat when none is kept), and forgets the EQ saved for this organ. The organ then starts from the default at its next load. | | | At once |
@@ -323,7 +323,7 @@ Every organ starts from the default EQ, which is off and flat until **Save as de
 
 ### Presets
 
-The program's ten presets, in dB for the bands from 31.5 Hz to 16 kHz:
+The program's eleven presets, in dB for the bands from 31.5 Hz to 16 kHz:
 
 | Preset | 31.5 | 63 | 125 | 250 | 500 | 1k | 2k | 4k | 8k | 16k | Gain | For |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -337,12 +337,13 @@ The program's ten presets, in dB for the bands from 31.5 Hz to 16 kHz:
 | **Clarity** | 0 | 0 | -1 | -2 | -2 | 0 | +1 | +1 | 0 | 0 | 0 | Less of the low middle that makes a full registration muddy |
 | **Quiet listening** | +5 | +4 | +2 | 0 | 0 | 0 | 0 | +1 | +2 | +3 | -3 | Playing at a low level, where the ear hears less bass and treble |
 | **Headphones** | +1 | +1 | 0 | 0 | 0 | 0 | -1 | -1.5 | -1 | 0 | 0 | Headphones |
+| **Bass reduction** | cut | cut | +1.5 | +1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | Speakers that distort on the pedal's lowest notes. A cut-off at 70 Hz takes out what lies below, at 12 dB an octave. |
 
 A preset of the player's own can start from any of them: choose it, move the faders, then **Save as preset...**.
 
 **MIDI.** A button learned for a preset recalls it, and **next preset** and **previous preset** step through the list; the status line names the preset recalled. The mapping is kept with the console mapping (`eq-preset <id>`, `eq-preset-next`, `eq-preset-prev` in the `.mpmidi` files), so the same buttons work on every organ.
 
-**Stored.** The default is the key `defaulteq <on> <gain> <band 1> ... <band 10>` in the global file, written while the default is on or not flat. The organ's own EQ is the key `eq <on> <gain> <band 1> ... <band 10>` in the organ file, written whatever it is, off and flat included, once **Save for this organ** has been pressed. When a band's frequency or width has moved, both lines go on with the ten frequencies and the ten widths. **Reset** removes the `eq` line from the organ file. The attack is the key `attack <dB> <ms>` in the organ file, absent while it is off. The player's presets are the keys `eqpreset <id> <gain> <band 1> ... <band 10> <name>` in the global file, one per preset, numbered from 101, and `eqpresetnext <id>`, the number the next one gets; a number is never given twice. The program's ten are numbered 1 to 10 and are not written.
+**Stored.** The default is the key `defaulteq <on> <gain> <band 1> ... <band 10>` in the global file, written while the default is on or not flat. The organ's own EQ is the key `eq <on> <gain> <band 1> ... <band 10>` in the organ file, written whatever it is, off and flat included, once **Save for this organ** has been pressed. When a band's frequency or width has moved, both lines go on with the ten frequencies and the ten widths. **Reset** removes the `eq` line from the organ file. The attack is the key `attack <dB> <ms>` in the organ file, absent while it is off. The player's presets are the keys `eqpreset <id> <gain> <band 1> ... <band 10> <name>` in the global file, one per preset, numbered from 101, and `eqpresetnext <id>`, the number the next one gets; a number is never given twice. The program's eleven are numbered 1 to 11 and are not written.
 
 ## Reverb
 

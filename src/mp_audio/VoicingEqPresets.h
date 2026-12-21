@@ -1,10 +1,10 @@
-// Presets for the voicing EQ: ten that come with the program and cannot be
+// Presets for the voicing EQ: eleven that come with the program and cannot be
 // changed, and as many of the player's own as they save. Program-wide, as the
 // default EQ is: speakers, the room and the player's ear are the same whatever
 // organ is played.
 //
 // Each has an id that never changes, for a MIDI mapping and for anything that
-// controls the program from outside: 1 to 10 for the program's, 101 upward
+// controls the program from outside: 1 to 11 for the program's, 101 upward
 // for the player's, never given twice. A preset holds the bands and the gain;
 // recalled, it turns the EQ on.
 #pragma once
@@ -30,7 +30,7 @@ class VoicingEqPresets {
 public:
   static constexpr int kFirstOwn = 101;
 
-  // The ten that come with the program, by the bands from 31 Hz to 16 kHz.
+  // The eleven that come with the program, by the bands from 31 Hz to 16 kHz.
   static const std::vector<VoicingEqPreset>& factory() {
     static const std::vector<VoicingEqPreset> presets = [] {
       std::vector<VoicingEqPreset> v;
@@ -62,6 +62,12 @@ public:
       // The ear hears less bass and treble at a low level: both lifted.
       add("Quiet listening",{5,   4,   2,   0,   0,   0,   0,   1,   2,   3}, -3.0);
       add("Headphones",     {1,   1,   0,   0,   0,   0,  -1, -1.5,  -1,   0}, 0.0);
+      // Speakers that distort on the pedal's lowest notes: everything below
+      // 70 Hz leaves at 12 dB an octave, and the low middle keeps some body.
+      add("Bass reduction",    {0, 0,  1.5,  1,   0,   0,   0,   0,   0,   0}, 0.0);
+      v.back().eq.type[0] = EqBandType::HighPass;
+      v.back().eq.hz[0] = 70.0;
+      v.back().eq.q[0] = 0.71;
       return v;
     }();
     return presets;
