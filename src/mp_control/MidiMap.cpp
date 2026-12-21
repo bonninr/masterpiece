@@ -1754,6 +1754,7 @@ bool MidiMap::fromText(const std::string& text) {
   bool anyBad = false;
   unread_.clear();
   int lineNumber = 0;
+  std::vector<MidiBinding> beside;
   while (std::getline(in, line)) {
     ++lineNumber;
     if (line.empty() || line[0] == '#') continue;
@@ -1915,11 +1916,14 @@ bool MidiMap::fromText(const std::string& text) {
       unread_.push_back({lineNumber, line});
       continue;
     }
+    // The rows are in order of target: one beside another control can come
+    // before it, and the other, bound after it, would replace it.
     if (b.alongside)
-      bindAlongside(b);
+      beside.push_back(b);
     else
       bind(b);
   }
+  for (const auto& b : beside) bindAlongside(b);
   return !anyBad;
 }
 
