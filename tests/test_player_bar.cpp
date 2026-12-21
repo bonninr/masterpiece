@@ -135,6 +135,7 @@ public:
     MP_CHECK(global.loadFileAsString().contains("playerbar 1"), "the setting is written");
     {
       mp::MasterpieceProcessor again;
+      again.loadGlobalDefaults();
       MP_CHECK(again.showPlayerBar(), "and read back");
     }
     proc.setShowPlayerBar(false);
