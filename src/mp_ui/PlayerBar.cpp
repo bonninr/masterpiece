@@ -1,6 +1,7 @@
 #include "PlayerBar.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 #include <algorithm>
 #include <vector>
@@ -19,9 +20,15 @@ const juce::Colour kTextDim{0xff7d8594};
 void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour = kLit) {
   // The program's own button colour, so both bars match; dark for a frame
   // with nothing in it.
-  const auto plain = b.getLookAndFeel().findColour(juce::TextButton::buttonColourId);
-  const juce::Colour bg = lit ? litColour : (set ? plain : plain.darker(0.9f));
-  const juce::Colour fg = lit ? (litColour == kLit ? juce::Colours::black : kText) : (set ? kText : kTextDim);
+  const auto& look = b.getLookAndFeel();
+  const auto plain = look.findColour(juce::TextButton::buttonColourId);
+  // On a light style the empty ones fade into the bar instead.
+  const auto bar = tone(kBar);
+  const juce::Colour empty = styleTones() ? plain.interpolatedWith(bar, 0.6f) : plain.darker(0.9f);
+  const juce::Colour bg = lit ? litColour : (set ? plain : empty);
+  const auto text = styleTones() ? look.findColour(juce::TextButton::textColourOffId) : kText;
+  const juce::Colour fg = lit ? (litColour == kLit ? juce::Colours::black : kText)
+                              : (set ? text : (styleTones() ? empty.contrasting(0.55f) : kTextDim));
   b.setColour(juce::TextButton::buttonColourId, bg);
   b.setColour(juce::TextButton::buttonOnColourId, bg);
   b.setColour(juce::TextButton::textColourOffId, fg);
@@ -66,7 +73,7 @@ void BarArrow::paintButton(juce::Graphics& g, bool highlighted, bool) {
   arrow.startNewSubPath(r.getX(), up_ ? r.getBottom() : r.getY());
   arrow.lineTo(r.getCentreX(), up_ ? r.getY() : r.getBottom());
   arrow.lineTo(r.getRight(), up_ ? r.getBottom() : r.getY());
-  g.setColour(highlighted ? juce::Colours::white : juce::Colour(0xffb9c2d0));
+  g.setColour(tone(highlighted ? juce::Colours::white : juce::Colour(0xffb9c2d0)));
   g.strokePath(arrow, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 }
 
@@ -288,8 +295,8 @@ void PlayerBar::refresh() {
 }
 
 void PlayerBar::paint(juce::Graphics& g) {
-  g.fillAll(kBar);
-  g.setColour(juce::Colour(0xff2a2e37));
+  g.fillAll(tone(kBar));
+  g.setColour(tone(juce::Colour(0xff2a2e37)));
   g.fillRect(0, 0, getWidth(), 1);
   g.setColour(kReadout);
   g.fillRoundedRectangle(frame_.getBounds().toFloat(), 5.0f);

@@ -8,6 +8,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/Styles.h"
 #include "../src/mp_ui/Ui.h"
 
 #include <cstdlib>
@@ -147,6 +148,18 @@ public:
         s.setPosition(0);
         s.truncate();
         juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), s);
+        // The bar in every built-in style.
+        bar.digit(3).onClick();
+        for (const auto& style : mp::ui::stylePresets()) {
+          mp::ui::applyStyle(style.parts, {});
+          bar.refresh();
+          juce::FileOutputStream one(out.getChildFile(juce::String("player-bar-") + style.key + ".png"));
+          one.setPosition(0);
+          one.truncate();
+          juce::PNGImageFormat().writeImageToStream(
+              editor.createComponentSnapshot(editor.getLocalBounds().removeFromBottom(120), true, 1.0f), one);
+        }
+        mp::ui::applyStyle(mp::ui::StyleParts{}, {});
       }
 
       proc.setShowPlayerBar(false);
