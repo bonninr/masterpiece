@@ -1,3 +1,3 @@
-"Organs with loading settings of their own: %1. They can keep them, or start from the default from their next load. Their MIDI, combinations and voicing stay as they are." = "Varhany s vlastním nastavením načítání: %1. Mohou si je ponechat, nebo od příštího načtení vycházet z výchozího. MIDI, kombinace a intonace zůstanou beze změny."
-"Keep their own" = "Ponechat vlastní"
-"Use the default for every organ" = "Použít výchozí pro všechny varhany"
+"Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\nUse defaults: these organs load with the new defaults from now on.\n\nMIDI, combinations and voicing do not change." = "Varhany s vlastním nastavením načítání: %1.\n\nPonechat vlastní: tyto varhany se nezmění.\nPoužít výchozí: tyto varhany se odteď načítají s novým výchozím nastavením.\n\nMIDI, kombinace a intonace se nezmění."
+"Keep own settings" = "Ponechat vlastní"
+"Use defaults" = "Použít výchozí"

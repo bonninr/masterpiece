@@ -1,3 +1,3 @@
-"Organs with loading settings of their own: %1. They can keep them, or start from the default from their next load. Their MIDI, combinations and voicing stay as they are." = "Orgeln mit eigenen Ladeeinstellungen: %1. Sie können sie behalten oder ab dem nächsten Laden vom Standard ausgehen. MIDI, Kombinationen und Intonation bleiben unverändert."
-"Keep their own" = "Eigene behalten"
-"Use the default for every organ" = "Standard für alle Orgeln"
+"Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\nUse defaults: these organs load with the new defaults from now on.\n\nMIDI, combinations and voicing do not change." = "Orgeln mit eigenen Ladeeinstellungen: %1.\n\nEigene behalten: Diese Orgeln ändern sich nicht.\nStandard verwenden: Diese Orgeln laden ab jetzt mit dem neuen Standard.\n\nMIDI, Kombinationen und Intonation ändern sich nicht."
+"Keep own settings" = "Eigene behalten"
+"Use defaults" = "Standard verwenden"

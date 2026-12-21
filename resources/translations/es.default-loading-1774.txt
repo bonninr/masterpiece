@@ -1,3 +1,3 @@
-"Organs with loading settings of their own: %1. They can keep them, or start from the default from their next load. Their MIDI, combinations and voicing stay as they are." = "Órganos con ajustes de carga propios: %1. Pueden conservarlos o partir de los predeterminados desde su próxima carga. Su MIDI, sus combinaciones y su armonización no cambian."
-"Keep their own" = "Conservar los suyos"
-"Use the default for every organ" = "Usar los predeterminados en todos los órganos"
+"Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\nUse defaults: these organs load with the new defaults from now on.\n\nMIDI, combinations and voicing do not change." = "Órganos con ajustes de carga propios: %1.\n\nConservar los propios: estos órganos no cambian.\nUsar predeterminados: estos órganos se cargan desde ahora con los nuevos valores predeterminados.\n\nMIDI, combinaciones y armonización no cambian."
+"Keep own settings" = "Conservar los propios"
+"Use defaults" = "Usar predeterminados"

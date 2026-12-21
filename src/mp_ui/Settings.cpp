@@ -917,14 +917,15 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
         juce::MessageBoxOptions()
             .withIconType(juce::MessageBoxIconType::QuestionIcon)
             .withTitle(TRANS("Save as default"))
-            .withMessage(TRANS("Organs with loading settings of their own: %1. They can keep them, or start from the "
-                               "default from their next load. Their MIDI, combinations and voicing stay as they are.")
+            .withMessage(TRANS("Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\n"
+                               "Use defaults: these organs load with the new defaults from now on.\n\n"
+                               "MIDI, combinations and voicing do not change.")
                              .replace("%1", juce::String(own)))
-            .withButton(TRANS("Keep their own"), 0)
-            .withButton(TRANS("Use the default for every organ"), 1)
+            .withButton(TRANS("Keep own settings"), 0)
+            .withButton(TRANS("Use defaults"), 1)
             .withAssociatedComponent(this),
         [self](int button) {
-          // Escape answers 0, as Keep their own does.
+          // Escape answers 0, as Keep own settings does.
           if (self != nullptr && button == 1) self->proc_.useDefaultLoadingForEveryOrgan();
         });
   };

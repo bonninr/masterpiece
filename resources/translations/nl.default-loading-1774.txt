@@ -1,3 +1,3 @@
-"Organs with loading settings of their own: %1. They can keep them, or start from the default from their next load. Their MIDI, combinations and voicing stay as they are." = "Orgels met eigen laadinstellingen: %1. Ze kunnen die houden, of vanaf de volgende keer laden van de standaard uitgaan. MIDI, combinaties en intonatie blijven zoals ze zijn."
-"Keep their own" = "Eigen instellingen houden"
-"Use the default for every organ" = "Standaard voor alle orgels"
+"Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\nUse defaults: these organs load with the new defaults from now on.\n\nMIDI, combinations and voicing do not change." = "Orgels met eigen laadinstellingen: %1.\n\nEigen instellingen houden: deze orgels veranderen niet.\nStandaard gebruiken: deze orgels laden voortaan met de nieuwe standaard.\n\nMIDI, combinaties en intonatie veranderen niet."
+"Keep own settings" = "Eigen instellingen houden"
+"Use defaults" = "Standaard gebruiken"
