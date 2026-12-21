@@ -28,6 +28,28 @@ void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour
 
 } // namespace
 
+void RecordButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+  auto& lf = getLookAndFeel();
+  lf.drawButtonBackground(g, *this, findColour(buttonColourId), highlighted, down);
+  auto r = getLocalBounds().reduced(6, 0).toFloat();
+  const float d = juce::jmin(r.getHeight() * 0.42f, 18.0f);
+  const juce::String text = getButtonText();
+  const juce::Font font(juce::FontOptions(juce::jmin(15.0f, r.getHeight() * 0.42f)));
+  const float textW = juce::GlyphArrangement::getStringWidth(font, text);
+  const bool roomForText = r.getWidth() >= d + 6.0f + textW;
+  const float startX = roomForText ? r.getCentreX() - (d + 6.0f + textW) / 2.0f : r.getCentreX() - d / 2.0f;
+  const juce::Rectangle<float> dot(startX, r.getCentreY() - d / 2.0f, d, d);
+  g.setColour(recording ? juce::Colour(0xffff3b30) : juce::Colour(0xff9a2a24));
+  g.fillEllipse(dot);
+  g.setColour(juce::Colours::black.withAlpha(0.35f));
+  g.drawEllipse(dot, 1.0f);
+  if (!roomForText) return;
+  g.setColour(findColour(textColourOffId));
+  g.setFont(font);
+  g.drawText(text, juce::Rectangle<float>(dot.getRight() + 6.0f, r.getY(), textW + 2.0f, r.getHeight()),
+             juce::Justification::centredLeft, false);
+}
+
 PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(set_);
   set_.setTooltip(TRANS("While Set is on, pressing a digit or a piston stores what is drawn "
@@ -178,8 +200,13 @@ void PlayerBar::refresh() {
   paintButton(setScope_, true, proc_.scopeArmed(), kCapture);
 
   const bool recording = proc_.recorder().isRecording();
-  paintButton(record_, true, recording, kCapture);
+  // Lit dark red while a take is made: the dot stays the brightest thing.
+  paintButton(record_, true, recording, juce::Colour(0xff4a1c1a));
   record_.setButtonText(recording ? TRANS("Stop") : TRANS("Record"));
+  if (record_.recording != recording) {
+    record_.recording = recording;
+    record_.repaint();
+  }
 
   if (relayout) resized();
 }
@@ -212,7 +239,7 @@ void PlayerBar::resized() {
     parts.push_back({&showScope_, 104, true});
     parts.push_back({&setScope_, 96, false});
   }
-  parts.push_back({&record_, 88, true});
+  parts.push_back({&record_, 104, true});
 
   constexpr int kGroupGap = 12;
   auto r = getLocalBounds().reduced(6, 4);

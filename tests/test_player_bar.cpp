@@ -100,6 +100,7 @@ public:
       bar.recordButton().onClick();
       MP_CHECK(proc.recorder().isRecording(), "Record starts a take");
       MP_CHECK(bar.recordButton().getButtonText() == TRANS("Stop"), "and reads Stop");
+      MP_CHECK(bar.recordButton().recording, "its dot is lit");
       bar.recordButton().onClick();
       MP_CHECK(!proc.recorder().isRecording(), "a second press stops it");
 

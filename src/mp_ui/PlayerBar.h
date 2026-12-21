@@ -15,6 +15,15 @@ namespace mp::ui {
 // has scoped pistons or either is on, lit as they are (#1778). The buttons
 // are fixed; each answers a right-click or a long press with its MIDI menu,
 // as the combinations window's do.
+// Record with its red dot (klangpost, D#1721): the dot dark while idle,
+// bright red while a take is made; the word beside it, Record or Stop.
+class RecordButton : public PistonButton {
+public:
+  using PistonButton::PistonButton;
+  bool recording = false;
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+};
+
 class PlayerBar : public juce::Component, private juce::Timer {
 public:
   explicit PlayerBar(MasterpieceProcessor& p);
@@ -43,7 +52,7 @@ public:
   PistonButton& backButton() { return back_; }
   PistonButton& forwardButton() { return forward_; }
   PistonButton& cancelButton() { return cancel_; }
-  PistonButton& recordButton() { return record_; }
+  RecordButton& recordButton() { return record_; }
   PistonButton& showScopeButton() { return showScope_; }
   PistonButton& setScopeButton() { return setScope_; }
   FrameLabel& frame() { return frame_; }
@@ -63,7 +72,7 @@ private:
   FrameLabel frame_;
   PistonButton showScope_{TRANS("Show scope")};
   PistonButton setScope_{TRANS("Set scope")};
-  PistonButton record_{TRANS("Record")};
+  RecordButton record_{TRANS("Record")};
   bool levels_ = false;
   int perLevel_ = 10;
 };
