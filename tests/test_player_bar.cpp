@@ -39,9 +39,10 @@ public:
       proc.setShowPlayerBar(true);
       editor.resized();
       MP_CHECK(bar.isVisible(), "on, it is shown");
-      MP_CHECK(bar.getBottom() == editor.getHeight() && bar.getWidth() == editor.getWidth() &&
+      // Above the status line, which keeps the window's last 20 px.
+      MP_CHECK(bar.getBottom() == editor.getHeight() - 20 && bar.getWidth() == editor.getWidth() &&
                    bar.getHeight() == mp::ui::PlayerBar::kHeight,
-               "along the whole bottom of the window");
+               "along the whole bottom of the window, over the status line: " + bar.getBounds().toString().toStdString());
       for (auto* c : editor.getChildren())
         if (c != &bar && c->isVisible() && !c->getBounds().isEmpty() && c->getY() < bar.getY())
           MP_CHECK(c->getBottom() <= bar.getY(), "nothing above it reaches into it: " + c->getName().toStdString());
