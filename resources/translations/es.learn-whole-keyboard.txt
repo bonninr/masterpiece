@@ -1,0 +1,1 @@
+"Press the first and the last key of the keyboard. The same key pressed twice takes the whole keyboard." = "Pulsa la primera y la última tecla del teclado. La misma tecla pulsada dos veces toma todo el teclado."

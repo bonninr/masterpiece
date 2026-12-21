@@ -1149,6 +1149,12 @@ public:
   bool keyboardLearnHasLowKey() const {
     return keyboardLearning() != 0 && keyboardLearnLow_.load(std::memory_order_acquire) >= 0;
   }
+  // The first key pressed again ends the learn with the whole keyboard: its
+  // device and channel, over the manual's compass (D#1757). Inside this time
+  // after the first press the same note is that press arriving twice -- a
+  // second port that carries the keyboard, a contact that bounced -- and is
+  // left out (#1773).
+  static constexpr double kKeyboardLearnAgainMs = 150.0;
 
   Id keyboardForChannel(int channel, int deviceId = 0) const;
   // For the diagnostic report: each keyboard a player can reach, the stops of
@@ -4807,6 +4813,10 @@ private:
   int keyboardLearnRow_ = -1;
   int keyboardLearnDevice_ = 0;
   int keyboardLearnChannel_ = 0;
+  // When the first key came, on the audio clock, and whether the same key
+  // pressed again asked for the whole keyboard (D#1757).
+  double keyboardLearnLowAtMs_ = 0.0;
+  bool keyboardLearnWhole_ = false;
   // Reused every block: matching a key against the manual bindings must not
   // allocate on the audio thread.
   std::vector<MidiMap::KeyHit> keyHits_;
