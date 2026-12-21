@@ -37,7 +37,6 @@
 "A name for these colours and buttons. A style of the same name gives way to them." = "Název pro tyto barvy a tlačítka. Styl se stejným názvem bude nahrazen."
 "Black and gold" = "Černá a zlatá"
 "Classic grey" = "Klasická šedá"
-"Modern" = "Moderní"
 "Soft" = "Měkký"
 "Silver" = "Stříbrná"
 "Gold on black" = "Zlatá na černé"

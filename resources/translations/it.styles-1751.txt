@@ -37,7 +37,6 @@
 "A name for these colours and buttons. A style of the same name gives way to them." = "Un nome per questi colori e pulsanti. Uno stile con lo stesso nome viene sostituito."
 "Black and gold" = "Nero e oro"
 "Classic grey" = "Grigio classico"
-"Modern" = "Moderno"
 "Soft" = "Morbido"
 "Silver" = "Argento"
 "Gold on black" = "Oro su nero"

@@ -37,7 +37,6 @@
 "A name for these colours and buttons. A style of the same name gives way to them." = "Een naam voor deze kleuren en knoppen. Een stijl met dezelfde naam wordt vervangen."
 "Black and gold" = "Zwart en goud"
 "Classic grey" = "Klassiek grijs"
-"Modern" = "Modern"
 "Soft" = "Zacht"
 "Silver" = "Zilver"
 "Gold on black" = "Goud op zwart"

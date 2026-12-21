@@ -37,7 +37,6 @@
 "A name for these colours and buttons. A style of the same name gives way to them." = "Ein Name für diese Farben und Tasten. Ein Stil gleichen Namens wird ersetzt."
 "Black and gold" = "Schwarz und Gold"
 "Classic grey" = "Klassisches Grau"
-"Modern" = "Modern"
 "Soft" = "Weich"
 "Silver" = "Silber"
 "Gold on black" = "Gold auf Schwarz"

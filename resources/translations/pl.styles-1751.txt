@@ -37,7 +37,6 @@
 "A name for these colours and buttons. A style of the same name gives way to them." = "Nazwa dla tych kolorów i przycisków. Styl o tej samej nazwie zostanie zastąpiony."
 "Black and gold" = "Czarny i złoty"
 "Classic grey" = "Klasyczny szary"
-"Modern" = "Nowoczesny"
 "Soft" = "Miękki"
 "Silver" = "Srebrny"
 "Gold on black" = "Złoto na czerni"

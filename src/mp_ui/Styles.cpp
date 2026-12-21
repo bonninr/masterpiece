@@ -330,7 +330,7 @@ std::vector<StyleName> windowColourChoices() {
 }
 
 std::vector<StyleName> controlChoices() {
-  const juce::String names[] = {TRANS("Modern"), "V3", "V2", "V1"};
+  const juce::String names[] = {TRANS("Flat"), "V3", "V2", "V1"};
   static_assert(std::size(names) == std::size(kControlKeys), "a name for every look of the controls");
   std::vector<StyleName> out;
   for (size_t i = 0; i < std::size(kControlKeys); ++i) out.push_back({kControlKeys[i], names[i]});
