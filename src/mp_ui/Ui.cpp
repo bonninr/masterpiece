@@ -1761,6 +1761,35 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     proc_.releaseAllKeys();
     if (onPanic) onPanic();
   };
+  // Panic from a piston (#1776): what it is mapped to, Learn, Clear and the
+  // MIDI window, as a piston's own menu has. A right-click used to press it.
+  panicButton_.onRightClick = [this] {
+    const auto& map = std::as_const(proc_).midiMap();
+    // A right-click while a learn is armed backs out of it.
+    if (map.learning()) {
+      proc_.cancelLearn();
+      return;
+    }
+    juce::PopupMenu menu;
+    const auto existing = map.bindingsFor(MidiTargetKind::Panic, 0);
+    const auto sendsAndKeys = MidiEventDialog::sendAndKeyLines(map, MidiTargetKind::Panic, 0);
+    const bool mapped = !existing.empty() || !sendsAndKeys.isEmpty();
+    if (!mapped) menu.addSectionHeader(TRANS("Not mapped"));
+    for (const MidiBinding* binding : existing) menu.addSectionHeader(MidiEventDialog::describeBinding(*binding));
+    for (const auto& line : sendsAndKeys) menu.addSectionHeader(line);
+    menu.addSeparator();
+    menu.addItem(1, TRANS("Learn"));
+    menu.addSeparator();
+    menu.addItem(2, TRANS("MIDI window..."));
+    menu.addItem(3, TRANS("Clear mapping"), mapped);
+    juce::Component::SafePointer<MasterpieceEditor> self(this);
+    showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&panicButton_), [self](int choice) {
+      if (self == nullptr) return;
+      if (choice == 1) self->proc_.beginLearn(MidiTargetKind::Panic, 0, false);
+      else if (choice == 2) MidiEventDialog::show(self->proc_, MidiTargetKind::Panic, 0, TRANS("Panic"));
+      else if (choice == 3) self->proc_.clearObjectMapping(MidiTargetKind::Panic, 0);
+    });
+  };
   addAndMakeVisible(saveStateButton_);
   saveStateButton_.onClick = [this] { proc_.saveCurrentState(); };
 

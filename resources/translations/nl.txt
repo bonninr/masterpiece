@@ -820,7 +820,6 @@ countries: nl be sr
 "View" = "Weergave"
 "Settings" = "Instellingen"
 "Panic" = "Paniek"
-"Panic: silence every note still sounding" = "Paniek: alle nog klinkende noten het zwijgen opleggen"
 
 # src/mp_ui/Wizard.cpp
 "No MIDI inputs found. You can still play with the mouse on the on-screen keyboard, and plug a console in later." = "Geen MIDI-ingangen gevonden. Je kunt nog steeds met de muis op het schermtoetsenbord spelen en later een speeltafel aansluiten."

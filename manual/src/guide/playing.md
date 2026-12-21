@@ -105,6 +105,11 @@ that stopped sending plays again without a restart; this part is in the
 standalone program. **Organ > All notes off** releases every key in the same
 way and leaves the inputs open as they are.
 
+A right-click on **Panic** opens its MIDI menu: the mapping in force, **Learn**,
+**MIDI window...** and **Clear mapping**. After **Learn**, the next piston or key
+pressed on the console becomes Panic. With the **Touch screen** setting on, a
+finger held still on the button opens the same menu.
+
 ## The organ's own pistons
 
 An organ declares the pistons its builder put on the console, and the console
