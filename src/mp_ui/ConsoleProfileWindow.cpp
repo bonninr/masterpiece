@@ -5,6 +5,7 @@
 
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -67,7 +68,7 @@ ProfileMatchPanel::ProfileMatchPanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(note_);
   list_.setModel(this);
   list_.setRowHeight(kRowH);
-  list_.setColour(juce::ListBox::backgroundColourId, kList);
+  setStyledColour(list_, juce::ListBox::backgroundColourId, kList);
   list_.setOutlineThickness(0);
   addAndMakeVisible(list_);
   apply_.onClick = [this] {
@@ -154,26 +155,26 @@ void ProfileMatchPanel::showState() {
 
 void ProfileMatchPanel::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) {
   if (row < 0 || row >= matchCount()) return;
-  if (selected) g.fillAll(kArmed.withAlpha(0.5f));
+  if (selected) g.fillAll(tone(kArmed.withAlpha(0.5f)));
   const auto box = juce::Rectangle<float>(6.0f, (height - 14) / 2.0f, 14.0f, 14.0f);
-  g.setColour(kText);
+  g.setColour(tone(kText));
   g.drawRect(box, 1.0f);
   if (ticked(row)) g.fillRect(box.reduced(3.0f));
   const int w = width - 30 - 70;
   g.setFont(juce::FontOptions(14.0f));
-  g.setColour(juce::Colours::white);
+  g.setColour(tone(juce::Colours::white));
   g.drawText(tabText(row), 30, 0, w / 2 - 10, height, juce::Justification::centredLeft, true);
-  g.setColour(kText);
+  g.setColour(tone(kText));
   g.drawText(controlText(row), 30 + w / 2, 0, w / 2, height, juce::Justification::centredLeft, true);
   const auto& m = match(row);
-  g.setColour(m.strong ? kStrong : m.related ? kRelated : kWeak);
+  g.setColour(tone(m.strong ? kStrong : m.related ? kRelated : kWeak));
   g.drawText(m.strong ? TRANS("Strong") : m.related ? TRANS("Related") : TRANS("Weak"), width - 66, 0, 60,
              height, juce::Justification::centredRight);
 }
 
 void ProfileMatchPanel::listBoxItemClicked(int row, const juce::MouseEvent&) { setTicked(row, !ticked(row)); }
 
-void ProfileMatchPanel::paint(juce::Graphics& g) { g.fillAll(kBack); }
+void ProfileMatchPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBack)); }
 
 void ProfileMatchPanel::resized() {
   auto r = getLocalBounds().reduced(kMargin);
@@ -210,7 +211,7 @@ public:
       kind_.addItem(kindText(k), static_cast<int>(k) + 1);
     kind_.onChange = [this] { owner_.setKind(row_, static_cast<ConsoleTabKind>(kind_.getSelectedId() - 1)); };
     name_.setColour(juce::TextEditor::backgroundColourId, kList);
-    name_.setColour(juce::TextEditor::textColourId, juce::Colours::white);
+    setStyledColour(name_, juce::TextEditor::textColourId, juce::Colours::white);
     name_.onReturnKey = [this] { commit(); };
     name_.onFocusLost = [this] { commit(); };
     fillKeyboards(keyboard_);
@@ -243,9 +244,8 @@ public:
     learn_.setButtonText(owner_.learningTab() == row ? TRANS("Waiting...") : TRANS("Learn"));
     // Orange while it waits for the console, as every learn button is that
     // listens; the blue marks the row chosen, not a learn (#1012).
-    learn_.setColour(juce::TextButton::buttonColourId,
-                     owner_.learningTab() == row ? juce::Colours::darkorange
-                                                 : getLookAndFeel().findColour(juce::TextButton::buttonColourId));
+    if (owner_.learningTab() == row) learn_.setColour(juce::TextButton::buttonColourId, juce::Colours::darkorange);
+    else learn_.removeColour(juce::TextButton::buttonColourId);
   }
 
   void resized() override {
@@ -324,7 +324,7 @@ ConsoleProfilePanel::ConsoleProfilePanel(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(note_);
   list_.setModel(this);
   list_.setRowHeight(kRowH + 4);
-  list_.setColour(juce::ListBox::backgroundColourId, kList);
+  setStyledColour(list_, juce::ListBox::backgroundColourId, kList);
   list_.setOutlineThickness(0);
   addAndMakeVisible(list_);
   addTab_.onClick = [this] { addTab(); };
@@ -584,7 +584,7 @@ void ConsoleProfilePanel::askName(const juce::String& title, const juce::String&
                      true);
 }
 
-void ConsoleProfilePanel::paint(juce::Graphics& g) { g.fillAll(kBack); }
+void ConsoleProfilePanel::paint(juce::Graphics& g) { g.fillAll(tone(kBack)); }
 
 void ConsoleProfilePanel::resized() {
   auto r = getLocalBounds().reduced(kMargin);

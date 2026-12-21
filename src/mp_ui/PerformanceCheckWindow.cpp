@@ -12,6 +12,7 @@
 
 #include "Mobile.h"
 #include "Panels.h"
+#include "Styles.h"
 #include "UpdateCheck.h"
 
 namespace mp::ui {
@@ -499,7 +500,7 @@ PerformanceCheckPanel::PerformanceCheckPanel(MasterpieceProcessor& p) : proc_(p)
   table_.setReadOnly(true);
   table_.setFont(juce::Font(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 13.0f, juce::Font::plain)));
   table_.setColour(juce::TextEditor::backgroundColourId, juce::Colour(0xff1d2027));
-  table_.setColour(juce::TextEditor::textColourId, kText);
+  setStyledColour(table_, juce::TextEditor::textColourId, kText);
   addAndMakeVisible(table_);
   setSize(560, 440);
 }
@@ -576,7 +577,7 @@ void PerformanceCheckPanel::showResult() {
                   juce::dontSendNotification);
 }
 
-void PerformanceCheckPanel::paint(juce::Graphics& g) { g.fillAll(kBackground); }
+void PerformanceCheckPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 
 void PerformanceCheckPanel::resized() {
   auto r = getLocalBounds().reduced(12);
@@ -1037,7 +1038,7 @@ public:
     };
     setSize(500, 256);
   }
-  void paint(juce::Graphics& g) override { g.fillAll(kBackground); }
+  void paint(juce::Graphics& g) override { g.fillAll(tone(kBackground)); }
   void resized() override {
     auto r = getLocalBounds().reduced(12);
     intro.setBounds(r.removeFromTop(56));

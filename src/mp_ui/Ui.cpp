@@ -15,6 +15,7 @@
 #include "OpenWindow.h"
 #include "InstallWindow.h"
 #include "Mobile.h"
+#include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "Announce.h"
 
@@ -430,7 +431,7 @@ void StopJamb::resized() {
   }
 }
 
-void StopJamb::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff20232a)); }
+void StopJamb::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff20232a))); }
 
 // ------------------------------------------------------------ expression
 
@@ -716,7 +717,7 @@ public:
 
   void paint(juce::Graphics& g) override {
     const auto area = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0xff15171c));
+    g.setColour(tone(juce::Colour(0xff15171c)));
     g.fillRect(area);
     const auto x = [&](float db) {
       return area.getX() + area.getWidth() * (db - kLowDb) / (kHighDb - kLowDb);
@@ -726,11 +727,11 @@ public:
     };
     // A line every 12 dB, and 0 dBFS a little brighter.
     for (float db = -48.0f; db <= 0.0f; db += 12.0f) {
-      g.setColour(db == 0.0f ? juce::Colour(0xff4a505c) : juce::Colour(0xff2a2e36));
+      g.setColour(tone(db == 0.0f ? juce::Colour(0xff4a505c) : juce::Colour(0xff2a2e36)));
       g.drawVerticalLine(juce::roundToInt(x(db)), area.getY(), area.getBottom());
       g.drawHorizontalLine(juce::roundToInt(y(db)), area.getX(), area.getRight());
     }
-    g.setColour(juce::Colour(0xff3a3f4a));
+    g.setColour(tone(juce::Colour(0xff3a3f4a)));
     g.drawLine(x(kLowDb), y(kLowDb), x(kHighDb), y(kHighDb), 1.0f);
 
     const bool on = c_.enabled();
@@ -741,7 +742,7 @@ public:
       if (i == 0) curve.startNewSubPath(px, py);
       else curve.lineTo(px, py);
     }
-    g.setColour(on ? juce::Colour(0xff7fb2ff) : juce::Colour(0xff5a606c));
+    g.setColour(tone(on ? juce::Colour(0xff7fb2ff) : juce::Colour(0xff5a606c)));
     g.strokePath(curve, juce::PathStrokeType(2.0f));
 
     const float level = c_.detectorLevelDb();
@@ -749,13 +750,13 @@ public:
       const float in = std::min(level, kHighDb);
       const float out = c_.outputDbFor(in);
       const float straight = in + c_.makeupDb();
-      g.setColour(juce::Colour(0xffe05050));
+      g.setColour(tone(juce::Colour(0xffe05050)));
       g.fillRect(juce::Rectangle<float>(x(in) - 2.0f, y(straight), 4.0f,
                                         std::max(0.0f, y(out) - y(straight))));
-      g.setColour(juce::Colours::white);
+      g.setColour(tone(juce::Colours::white));
       g.fillEllipse(x(in) - 4.0f, y(out) - 4.0f, 8.0f, 8.0f);
     }
-    g.setColour(juce::Colour(0xff3a3f4a));
+    g.setColour(tone(juce::Colour(0xff3a3f4a)));
     g.drawRect(area, 1.0f);
   }
 
@@ -1155,9 +1156,9 @@ void TopBar::paint(juce::Graphics& g) {
   if (!meter_.isVisible()) return;
   const float x = static_cast<float>(volume_.getRight() + meter_.getX()) / 2.0f;
   const auto h = static_cast<float>(getHeight());
-  g.setColour(juce::Colour(0xff0a0b0d));
+  g.setColour(tone(juce::Colour(0xff0a0b0d)));
   g.fillRect(x - 1.0f, h * 0.25f, 1.0f, h * 0.5f);
-  g.setColour(juce::Colour(0xff4a4e56));
+  g.setColour(tone(juce::Colour(0xff4a4e56)));
   g.fillRect(x, h * 0.25f, 1.0f, h * 0.5f);
 }
 
@@ -1187,7 +1188,8 @@ int textButtonTextWidth(juce::TextButton& b) {
   return juce::GlyphArrangement::getStringWidthInt(b.getLookAndFeel().getTextButtonFont(b, 32), b.getButtonText());
 }
 
-TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile) {
+TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile,
+                            const std::vector<TopBarItem>* asked) {
   TopBandLayout out;
   // Each menu button as wide as its own name, in every language: a width
   // fitted to the longest English name left the short ones padded and the
@@ -1200,34 +1202,86 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
                                  menuText[i] + kMenuPadding);
     menus += menuWidths[i];
   }
-  const int stepW = mobile ? 44 : 30;
-  const int iconW = mobile ? 46 : 38;
-  const int setterW = mobile ? 64 : 56;
-  const int fixed = 2 * iconW + kTuningWidth + 2 * stepW + kFrameWidth + setterW;
+  std::vector<TopBarItem> items;
+  if (asked != nullptr) items = *asked;
+  else
+    for (const auto& key : standardTopBar()) items.push_back({key, 0});
+  // The volume stretches; every other control keeps its width.
+  int fixed = 0, others = 0, volumeAt = -1;
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (items[i].width <= 0) items[i].width = topBarItemWidth(items[i].key, mobile);
+    if (items[i].key == "volume") {
+      volumeAt = static_cast<int>(i);
+    } else {
+      fixed += items[i].width;
+      ++others;
+    }
+  }
+  out.items.resize(items.size());
 
   auto row = area.removeFromTop(kTopBandHeight);
-  const int spare = row.getWidth() - menus - fixed - TopBar::kMinWidth;
-  // From a 1024-pixel window up the band is one row: functional.ui.
+  const int spare = row.getWidth() - menus - fixed - (volumeAt >= 0 ? TopBar::kMinWidth : 0);
+  for (size_t i = 0; i < menuText.size(); ++i) out.menus[i] = row.removeFromLeft(menuWidths[i]);
+  // From a 1024-pixel window up the standard band is one row: functional.ui.
   // top-band-one-row holds every language to it. Narrower, the buttons on
   // the right left the fader too little room (#53): the menus and the
   // fader take a row of their own.
-  if (spare < 0) {
+  if (spare < 0 && others > 0) {
     out.stacked = true;
-    for (size_t i = 0; i < menuText.size(); ++i) out.menus[i] = row.removeFromLeft(menuWidths[i]);
-    out.bar = row;
+    if (volumeAt >= 0) out.items[static_cast<size_t>(volumeAt)] = row;
     row = area.removeFromTop(kTopBandHeight);
-  } else {
-    for (size_t i = 0; i < menuText.size(); ++i) out.menus[i] = row.removeFromLeft(menuWidths[i]);
   }
-  out.panic = row.removeFromRight(iconW);
-  out.save = row.removeFromRight(iconW);
-  out.tuning = row.removeFromRight(kTuningWidth);
-  // Sequencer, right to left: next, the frame it is on, previous, the setter.
-  out.stepNext = row.removeFromRight(stepW);
-  out.stepFrame = row.removeFromRight(kFrameWidth);
-  out.stepPrev = row.removeFromRight(stepW);
-  out.setter = row.removeFromRight(setterW);
-  if (!out.stacked) out.bar = row;
+  int spaces = 0;
+  for (const auto& item : items) spaces += item.key == kTopBarSpace ? 1 : 0;
+  const bool volumeHere = volumeAt >= 0 && !out.stacked;
+  int free = row.getWidth() - fixed;
+  int volume = 0;
+  if (volumeHere) {
+    volume = juce::jmax(0, spaces > 0 ? juce::jmin(free, TopBar::kFullWidth) : free);
+    free -= volume;
+  }
+  // More controls than two rows hold: all of them narrower alike.
+  const int room = row.getWidth();
+  const bool tight = free < 0 && fixed > 0;
+  // Under the menus the controls keep to the right, where they are on one row.
+  if (out.stacked && spaces == 0 && free > 0) row.removeFromLeft(free);
+  int spacesLeft = spaces;
+  int taken = 0;
+  for (size_t i = 0; i < items.size(); ++i) {
+    if (static_cast<int>(i) == volumeAt) {
+      if (volumeHere) out.items[i] = row.removeFromLeft(volume);
+      continue;
+    }
+    int w = items[i].width;
+    if (tight) {
+      // Shared out by where each ends, so the last one reaches the edge.
+      const int from = taken * room / fixed;
+      taken += w;
+      w = taken * room / fixed - from;
+    }
+    if (items[i].key == kTopBarSpace && free > 0) {
+      const int share = free / spacesLeft--;
+      free -= share;
+      w += share;
+    }
+    out.items[i] = row.removeFromLeft(w);
+  }
+  for (size_t i = 0; i < items.size(); ++i) {
+    auto at = out.items[i];
+    const auto& key = items[i].key;
+    if (key == "volume") out.bar = at;
+    else if (key == "set") out.setter = at;
+    else if (key == "tuning") out.tuning = at;
+    else if (key == "save") out.save = at;
+    else if (key == "panic") out.panic = at;
+    else if (key == "frame") {
+      // The sequencer: previous, the frame it is on, next.
+      const int stepW = juce::jmin(mobile ? 44 : 30, at.getWidth() / 3);
+      out.stepPrev = at.removeFromLeft(stepW);
+      out.stepNext = at.removeFromRight(stepW);
+      out.stepFrame = at;
+    }
+  }
   return out;
 }
 
@@ -1239,7 +1293,7 @@ void TuningButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   auto& lf = getLookAndFeel();
   lf.drawButtonBackground(g, *this, findColour(getToggleState() ? buttonOnColourId : buttonColourId), highlighted,
                           down);
-  const auto colour = findColour(getToggleState() ? textColourOnId : textColourOffId)
+  const auto colour = styledColour(*this, getToggleState() ? textColourOnId : textColourOffId)
                           .withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f);
   g.setColour(colour);
   // The name keeps the button's font, a little smaller to leave the step a
@@ -1384,7 +1438,7 @@ void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
 // current, and its choice acted on as under the button.
 // The menu bar drawn in the font of the buttons it stands for, each name as
 // wide as the band measured it: its own font left Window and Help cut off.
-class MenuBarLook final : public juce::LookAndFeel_V4 {
+class MenuBarLook final : public FollowingLook {
 public:
   explicit MenuBarLook(juce::TextButton& like) : like_(like) {}
   juce::Font getMenuBarFont(juce::MenuBarComponent&, int, const juce::String&) override {
@@ -1426,16 +1480,16 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       top_(p),
       console_(p),
       jamb_(p),
+      playerBar_(p),
+      topBarExtras_(p, *this),
       expression_(p),
       keyboard_(p.keyboardState(),
                 juce::MidiKeyboardComponent::horizontalKeyboard) {
   showingSwell_ = p.showExpressionPedals();
-  // A slider's value is drawn in its track colour, which JUCE's dark scheme
-  // makes a near-black that vanishes into the track (#486). The thumb's blue,
-  // dimmed, shows how far each slider is set. On the default look, so every
-  // window's sliders have it.
-  juce::LookAndFeel::getDefaultLookAndFeel().setColour(juce::Slider::trackColourId,
-                                                       juce::Colour(0xff42a2c8).withAlpha(0.55f));
+  // The sliders' track colour comes with the style (Styles.cpp, #486). The
+  // app sets the style at startup; a plugin, with its first window.
+  if (!juce::JUCEApplicationBase::isStandaloneApp())
+    applyStyle(StyleParts::fromString(p.styleSetting()), p.textFontSetting());
   // Dialogs open in the middle of this window.
   setDialogCentre(this);
   setRememberWindowPlaces(proc_.rememberWindowPlaces());
@@ -1628,6 +1682,21 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     top_.setStatus(TRANS("Stored in %1").replace("%1", juce::String(where)));
   };
 
+  addChildComponent(playerBar_);
+  const auto showBar = [this](bool on) {
+    proc_.setShowPlayerBar(on);
+    resized();
+  };
+  playerBar_.onClose = [showBar] { showBar(false); };
+  addChildComponent(openPlayerBar_);
+  openPlayerBar_.setTitle(TRANS("Open the player bar"));
+  openPlayerBar_.setTooltip(TRANS("Open the player bar"));
+  openPlayerBar_.onClick = [showBar] { showBar(true); };
+  playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  topBarExtras_.onFullScreenPressed = [this] { setFullScreen(!fullScreen_); };
+  topBarExtras_.onMetronomeWindow = [this] { showMetronome(true); };
+
   addAndMakeVisible(stepPrev_);
   stepPrev_.onClick = [this] { proc_.stepperPrev(); };
   addAndMakeVisible(stepNext_);
@@ -1655,8 +1724,10 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   addAndMakeVisible(tuningButton_);
   tuningButton_.setTooltip(TRANS("Temperament, pitch and transposer for this organ"));
   tuningButton_.onClick = [this] {
-    juce::CallOutBox::launchAsynchronously(std::make_unique<TuningPanel>(proc_),
-                                           tuningButton_.getScreenBounds(), nullptr);
+    // Opened from the Organ menu while the bar does not hold the button: by
+    // the menu itself.
+    const auto& from = tuningButton_.getBounds().isEmpty() ? organMenu_ : static_cast<juce::Button&>(tuningButton_);
+    juce::CallOutBox::launchAsynchronously(std::make_unique<TuningPanel>(proc_), from.getScreenBounds(), nullptr);
   };
 
 
@@ -1751,6 +1822,10 @@ bool MasterpieceEditor::keyPressed(const juce::KeyPress& key, juce::Component*) 
     setFullScreen(!fullScreen_);
     return true;
   }
+  if (topBarEditor_ != nullptr && key == juce::KeyPress(juce::KeyPress::escapeKey)) {
+    arrangeTopBar(false);
+    return true;
+  }
   if (fullScreen_ && key == juce::KeyPress(juce::KeyPress::escapeKey)) {
     setFullScreen(false);
     return true;
@@ -1791,6 +1866,7 @@ PanelView* MasterpieceEditor::frontPanelView() const {
 
 void MasterpieceEditor::setFullScreen(bool on) {
   if (on == fullScreen_) return;
+  arrangeTopBar(false);
   fullScreen_ = on;
   fullScreenBand_ = false;
   fullScreenAway_ = 0;
@@ -1799,6 +1875,49 @@ void MasterpieceEditor::setFullScreen(bool on) {
     fullScreenWatch_.startTimerHz(10);
   else
     fullScreenWatch_.stopTimer();
+  resized();
+}
+
+void MasterpieceEditor::readTopBarSetting() {
+  topBarSeen_ = proc_.topBar();
+  topBarKeys_.clear();
+  for (const auto& key : readTopBar(topBarSeen_))
+    // The player bar has Set and the frame: they show once. The arranging
+    // view shows the bar whole.
+    if (topBarOffers(key) &&
+        !(proc_.showPlayerBar() && topBarEditor_ == nullptr && (key == "set" || key == "frame")))
+      topBarKeys_.push_back(key);
+  topBarExtras_.show(topBarKeys_);
+  topBarExtras_.refresh(fullScreen_);
+}
+
+void MasterpieceEditor::arrangeTopBar(bool on) {
+  if (on == (topBarEditor_ != nullptr)) return;
+  if (!on) {
+    topBarEditor_.reset();
+    resized();
+    return;
+  }
+  // Full screen the bar comes and goes with the mouse: it is arranged in a
+  // window.
+  if (fullScreen_) return;
+  topBarEditor_ = std::make_unique<TopBarEditor>();
+  topBarEditor_->onChange = [this](const std::vector<std::string>& keys) {
+    // A control this window cannot offer stays in the setting, at the end.
+    auto all = keys;
+    for (const auto& key : readTopBar(proc_.topBar()))
+      if (!topBarOffers(key) && std::find(all.begin(), all.end(), key) == all.end()) all.push_back(key);
+    proc_.setTopBar(writeTopBar(all));
+    readTopBarSetting();
+    resized();
+  };
+  // After the press that ends it is over: the button goes with its view.
+  topBarEditor_->onDone = [safe = juce::Component::SafePointer<MasterpieceEditor>(this)] {
+    juce::MessageManager::callAsync([safe] {
+      if (safe != nullptr) safe->arrangeTopBar(false);
+    });
+  };
+  addAndMakeVisible(*topBarEditor_);
   resized();
 }
 
@@ -2169,7 +2288,7 @@ public:
     const auto r = getLocalBounds().toFloat().withSizeKeepingCentre(side, side).reduced(3.0f);
     const auto colour = out_ ? juce::Colour(0xffe6cf7a)
                              : (over ? juce::Colours::white : juce::Colour(0xff9aa3b2));
-    g.setColour(colour);
+    g.setColour(tone(colour));
     const auto box = r.withTrimmedTop(3.0f).withTrimmedRight(3.0f);
     if (out_) g.fillRoundedRectangle(box, 1.5f);
     else g.drawRoundedRectangle(box, 1.5f, 1.2f);
@@ -2924,7 +3043,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
 }
 
 void MasterpieceEditor::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
 }
 
 void MasterpieceEditor::showUpdateNotice(const juce::String& latest) { updateNotice_.show(latest); }
@@ -2944,6 +3063,12 @@ void MasterpieceEditor::resized() {
   }
   resetCounters_.setBounds(statusStrip.removeFromLeft(juce::jmin(statusStrip.getWidth(),
                                                                   textButtonTextWidth(resetCounters_) + 16)));
+  // The way back to a closed player bar, clear of the window's corner grip.
+  openPlayerBar_.setVisible(!proc_.showPlayerBar() && !fullScreen_);
+  if (openPlayerBar_.isVisible()) {
+    statusStrip.removeFromRight(20);
+    openPlayerBar_.setBounds(statusStrip.removeFromRight(juce::jmin(statusStrip.getWidth(), 40)));
+  }
   top_.statusLabel().setBounds(statusStrip);
 
   // One band for every control. These are the editor's own children rather
@@ -2955,7 +3080,12 @@ void MasterpieceEditor::resized() {
   std::array<int, kMenuCount> menuText{};
   for (size_t i = 0; i < menuText.size(); ++i)
     menuText[i] = macMenuBar_ ? -1 : textButtonTextWidth(*menuButtons[i]);
-  const auto band = layoutTopBand(r, menuText, kMobile);
+  readTopBarSetting();
+  std::vector<TopBarItem> barItems;
+  for (const auto& key : topBarKeys_) barItems.push_back({key, topBarExtras_.width(key, kMobile)});
+  const auto band = layoutTopBand(r, menuText, kMobile, &barItems);
+  for (size_t i = 0; i < topBarKeys_.size(); ++i)
+    if (auto* c = topBarExtras_.find(topBarKeys_[i])) c->setBounds(band.items[i].reduced(2));
   for (size_t i = 0; i < menuText.size(); ++i) menuButtons[i]->setBounds(band.menus[i].reduced(2));
   if (menuBar_ != nullptr) menuBar_->setBounds(band.menus.front().getUnion(band.menus.back()).reduced(0, 2));
   panicButton_.setBounds(band.panic.reduced(2));
@@ -2970,10 +3100,12 @@ void MasterpieceEditor::resized() {
   fullScreenBack_.setVisible(fullScreen_ && fullScreenBand_);
   exitFullScreen_.setVisible(fullScreen_ && fullScreenBand_);
   if (fullScreen_) {
-    juce::Component* const bandParts[] = {&top_,        &fileMenu_,     &organMenu_,      &viewMenu_,
-                                          &settingsButton_, &windowMenu_, &helpMenu_,     &panicButton_,
-                                          &saveStateButton_, &tuningButton_, &stepPrev_,  &stepFrame_,
-                                          &stepNext_,   &setter_};
+    std::vector<juce::Component*> bandParts = {&top_,        &fileMenu_,     &organMenu_,      &viewMenu_,
+                                               &settingsButton_, &windowMenu_, &helpMenu_,     &panicButton_,
+                                               &saveStateButton_, &tuningButton_, &stepPrev_,  &stepFrame_,
+                                               &stepNext_,   &setter_};
+    for (const auto& key : topBarKeys_)
+      if (auto* c = topBarExtras_.find(key)) bandParts.push_back(c);
     top_.statusLabel().setBounds({});
     resetCounters_.setBounds({});
     updateNotice_.setBounds({});
@@ -2995,6 +3127,27 @@ void MasterpieceEditor::resized() {
       fullScreenBandBottom_ = 0;
     }
     r = getLocalBounds();
+  }
+
+  // The arranging view lies over the bar and, for as long as it is open,
+  // over the top of the console.
+  if (topBarEditor_ != nullptr) {
+    std::vector<std::string> offered;
+    for (const auto& key : topBarCatalogue())
+      if (topBarOffers(key)) offered.push_back(key);
+    const int bandBottom = band.stacked ? 2 * kTopBandHeight : kTopBandHeight;
+    topBarEditor_->setBar(topBarKeys_, band.items, bandBottom, std::move(offered));
+    topBarEditor_->setBounds(0, 0, getWidth(), topBarEditor_->heightFor(getWidth()));
+    topBarEditor_->toFront(false);
+  }
+
+  // The player bar takes the bottom of the window, full screen too: the
+  // console and the keyboard share what is left.
+  playerBar_.setVisible(proc_.showPlayerBar());
+  if (playerBar_.isVisible()) {
+    playerBar_.setBounds(r.removeFromBottom(PlayerBar::kHeight));
+    playerBar_.toFront(false);
+    playerBar_.showFrame(stepFrame_);
   }
 
   // The tabs keep a strip of their own, and only when there is more than one
@@ -3150,19 +3303,18 @@ void MasterpieceEditor::rebuildPageTabs() {
   if (pageTabPages_.empty())
     for (int i = 0; i < console_.pageCount(); ++i) pageTabPages_.push_back(i);
   for (int page : pageTabPages_)
-    pageTabs_.addTab(console_.pageName(page), juce::Colour(0xff2a2f3a), pageTabs_.getNumTabs());
+    addStyledTab(pageTabs_, console_.pageName(page), juce::Colour(0xff2a2f3a));
   panelTabs_.clear();
   for (size_t i = 0; i < panels_.size(); ++i)
     if (panelWindows_[i] == nullptr) {
       panelTabs_.push_back(static_cast<int>(i));
-      pageTabs_.addTab(panels_[i]->title(),
-                       juce::Colour(0xff3a3326), pageTabs_.getNumTabs());
+      addStyledTab(pageTabs_, panels_[i]->title(), juce::Colour(0xff3a3326));
     }
 #if MP_HAS_SCORE
   scoreTab_ = -1;
   if (score_ != nullptr && scoreWindow_ == nullptr) {
     scoreTab_ = pageTabs_.getNumTabs();
-    pageTabs_.addTab(TRANS("Score"), juce::Colour(0xff26333a), scoreTab_);
+    addStyledTab(pageTabs_, TRANS("Score"), juce::Colour(0xff26333a));
   }
 #endif
   underList_ = showable(underList_);
@@ -3573,6 +3725,7 @@ void MasterpieceEditor::chooseViewItemForTest(int id) {
 #if MP_HAS_SCORE
   if (id == 16) showScore();
 #endif
+  if (id == 31) arrangeTopBar(topBarEditor_ == nullptr);
 }
 
 juce::String MasterpieceEditor::drawnForTest() const {
@@ -3775,6 +3928,8 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
     menu.addSubMenu(TRANS("Piston size"), pistons);
   }
   menu.addItem(27, TRANS("Large frame number"), true, proc_.bigFrameNumber());
+  menu.addItem(19, TRANS("Player bar"), true, proc_.showPlayerBar());
+  menu.addItem(31, TRANS("Arrange top bar..."), !fullScreen_, topBarEditor_ != nullptr);
   // Each item its own number: the handler below runs every branch that
   // matches, so a shared number does two things at once. 15 is the stop list.
   menu.addItem(17, TRANS("Scale small pages to fit"), true, proc_.smallPagesFill());
@@ -3840,6 +3995,11 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          safe->proc_.setPistonSize(c - 28);
                          if (safe->combinations_ != nullptr) safe->combinations_->panel().relayout();
                        }
+                       if (c == 19) {
+                         safe->proc_.setShowPlayerBar(!safe->proc_.showPlayerBar());
+                         safe->resized();
+                       }
+                       if (c == 31) safe->arrangeTopBar(safe->topBarEditor_ == nullptr);
                        if (c == 27) {
                          safe->proc_.setBigFrameNumber(!safe->proc_.bigFrameNumber());
                          safe->stepFrame_.repaint();
@@ -4213,6 +4373,11 @@ void MasterpieceEditor::timerCallback() {
   // Every frame is there (#1245): the next one too, set or not.
   stepNext_.setEnabled(seq.frame() < PlayerCombinations::kMaxFrames);
   setter_.setToggleState(capturing, juce::dontSendNotification);
+  if (playerBar_.isVisible()) playerBar_.showFrame(stepFrame_);
+  // The bar as the settings hold it: another window or a settings file put
+  // back may have changed it.
+  if (topBarSeen_ != proc_.topBar()) resized();
+  topBarExtras_.refresh(fullScreen_);
   {
     const auto where = proc_.storeTargetName();
     const juce::String tip =
@@ -4226,7 +4391,9 @@ void MasterpieceEditor::timerCallback() {
   {
     const auto tuning = TuningPanel::summary(proc_);
     if (tuningButton_.getButtonText() != tuning) tuningButton_.setButtonText(tuning);
-    tuningButton_.setStepText(crescendoStepText(proc_.crescendoStepShown()));
+    // The player bar shows the crescendo's step while it is on.
+    tuningButton_.setStepText(proc_.showPlayerBar() ? juce::String()
+                                                    : crescendoStepText(proc_.crescendoStepShown()));
     // The small figure says nothing by itself (D#1754): the tip names it.
     const juce::String tip = tuningTooltip(tuningButton_.stepText());
     if (tuningButton_.getTooltip() != tip) tuningButton_.setTooltip(tip);

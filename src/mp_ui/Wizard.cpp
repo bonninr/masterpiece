@@ -1,4 +1,5 @@
 #include "Wizard.h"
+#include "Styles.h"
 
 #include "ManualDialog.h"
 #include "Mobile.h"
@@ -8,8 +9,8 @@
 
 namespace mp::ui {
 namespace {
-constexpr int kSteps = 5;
-constexpr int kSoundStep = 3, kOrganStep = 4;
+constexpr int kSteps = 6;
+constexpr int kStyleStep = 1, kAudioStep = 2, kMidiStep = 3, kSoundStep = 4, kOrganStep = 5;
 constexpr int kRow = 28;
 
 // The room's share of the sound when the Test Sound organ first loads.
@@ -86,6 +87,7 @@ bool WizardPanel::needsKeyboardStep(const MasterpieceProcessor& proc) {
 WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                          juce::AudioDeviceManager& devices, bool keyboardsOnly)
     : keyboardsOnly_(keyboardsOnly), proc_(proc), devices_(devices) {
+  // Each label in the standard colours; the style moves them as it draws.
   auto style = [](juce::Label& l, float size, juce::Colour colour) {
     l.setColour(juce::Label::textColourId, colour);
     l.setFont(juce::Font(juce::FontOptions(size)));
@@ -227,6 +229,36 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                          juce::dontSendNotification);
 
   addAndMakeVisible(back_);
+  // The style step (#1751): every choice applies at once, so the setup
+  // window itself shows it.
+  addChildComponent(presetHeading_);
+  presetHeading_.setText(TRANS("Style"), juce::dontSendNotification);
+  addChildComponent(shapeHeading_);
+  shapeHeading_.setText(TRANS("Buttons"), juce::dontSendNotification);
+  const auto choice = [this](std::vector<std::unique_ptr<juce::TextButton>>& out, const juce::String& name,
+                             int group, std::function<void()> click) {
+    auto b = std::make_unique<juce::TextButton>(name);
+    b->setRadioGroupId(group);
+    b->setClickingTogglesState(true);
+    // The chosen one clear in every style; lightStyleChoices sets its face.
+    b->onClick = std::move(click);
+    addChildComponent(*b);
+    out.push_back(std::move(b));
+  };
+  const auto presets = stylePresets();
+  for (size_t i = 0; i < presets.size(); ++i)
+    choice(presetChoices_, presets[i].name, 7101, [this, i] { choosePreset(i); });
+  const auto shapes = buttonShapeChoices();
+  for (size_t i = 0; i < shapes.size(); ++i)
+    choice(shapeChoices_, shapes[i].name, 7102, [this, i] { chooseShape(i); });
+  lightStyleChoices(StyleParts::fromString(proc_.styleSetting()));
+  for (size_t i = 0; i < samplePistons_.size(); ++i) {
+    samplePistons_[i].setButtonText(juce::String(static_cast<int>(i) + 1));
+    samplePistons_[i].setLookAndFeel(&pistonLook_);
+    samplePistons_[i].setTooltip(TRANS("General pistons in this style"));
+    addChildComponent(samplePistons_[i]);
+  }
+
   back_.onClick = [this] { showStep(step_ - 1); };
   addAndMakeVisible(next_);
   next_.onClick = [this] {
@@ -245,7 +277,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     skip_.setButtonText(TRANS("Not now"));
   }
 
-  showStep(keyboardsOnly_ ? 2 : 0);
+  showStep(keyboardsOnly_ ? kMidiStep : 0);
 }
 
 void WizardPanel::keepChannels() {
@@ -256,19 +288,54 @@ void WizardPanel::keepChannels() {
   proc_.applyDefaultConsoleNow();
 }
 
+void WizardPanel::choosePreset(size_t index) {
+  const auto presets = stylePresets();
+  if (index < presets.size()) useStyle(presets[index].parts);
+}
+
+void WizardPanel::chooseShape(size_t index) {
+  const auto shapes = buttonShapeChoices();
+  if (index >= shapes.size()) return;
+  auto parts = StyleParts::fromString(proc_.styleSetting());
+  parts.buttons = shapes[index].key;
+  useStyle(parts);
+}
+
+void WizardPanel::useStyle(const StyleParts& parts) {
+  proc_.setStyleSetting(parts.toString());
+  applyStyle(parts, proc_.textFontSetting());
+  lightStyleChoices(parts);
+}
+
+void WizardPanel::lightStyleChoices(const StyleParts& parts) {
+  const auto presets = stylePresets();
+  for (auto* list : {&presetChoices_, &shapeChoices_})
+    for (auto& b : *list) b->setColour(juce::TextButton::buttonOnColourId, chosenColour());
+  for (size_t i = 0; i < presetChoices_.size() && i < presets.size(); ++i)
+    presetChoices_[i]->setToggleState(presets[i].parts == parts, juce::dontSendNotification);
+  const auto shapes = buttonShapeChoices();
+  for (size_t i = 0; i < shapeChoices_.size() && i < shapes.size(); ++i)
+    shapeChoices_[i]->setToggleState(parts.buttons == shapes[i].key, juce::dontSendNotification);
+}
+
 void WizardPanel::showStep(int step) {
   step_ = juce::jlimit(0, kSteps - 1, step);
 
   simple_.setVisible(step_ == 0);
   advanced_.setVisible(step_ == 0);
-  audio_->setVisible(step_ == 1);
-  midiHeading_.setVisible(step_ == 2 && !midiInputs_.empty());
-  midiNone_.setVisible(step_ == 2 && midiInputs_.empty());
-  for (auto& b : midiInputs_) b->setVisible(step_ == 2);
-  channelsHeading_.setVisible(step_ == 2);
-  for (auto& c : roleLabels_) c.setVisible(step_ == 2);
-  for (auto& c : roleChannels_) c.setVisible(step_ == 2);
-  for (auto& c : roleDevices_) c.setVisible(step_ == 2);
+  audio_->setVisible(step_ == kAudioStep);
+  midiHeading_.setVisible(step_ == kMidiStep && !midiInputs_.empty());
+  midiNone_.setVisible(step_ == kMidiStep && midiInputs_.empty());
+  for (auto& b : midiInputs_) b->setVisible(step_ == kMidiStep);
+  channelsHeading_.setVisible(step_ == kMidiStep);
+  for (auto& c : roleLabels_) c.setVisible(step_ == kMidiStep);
+  for (auto& c : roleChannels_) c.setVisible(step_ == kMidiStep);
+  for (auto& c : roleDevices_) c.setVisible(step_ == kMidiStep);
+  presetHeading_.setVisible(step_ == kStyleStep);
+  shapeHeading_.setVisible(step_ == kStyleStep);
+  for (auto& b : presetChoices_) b->setVisible(step_ == kStyleStep);
+  for (auto& b : shapeChoices_) b->setVisible(step_ == kStyleStep);
+  for (auto& b : samplePistons_) b.setVisible(step_ == kStyleStep);
   for (auto& b : sounds_) b.setVisible(step_ == kSoundStep);
   for (auto& n : soundNotes_) n.setVisible(step_ == kSoundStep);
   openOrgan_.setVisible(step_ == kOrganStep);
@@ -285,14 +352,20 @@ void WizardPanel::showStep(int step) {
                 "Also in Settings > General."),
           juce::dontSendNotification);
       break;
-    case 1:
+    case kStyleStep:
+      title_.setText(TRANS("Style"), juce::dontSendNotification);
+      body_.setText(TRANS("The look of every window and of the buttons. A click shows it at once. High contrast "
+                          "suits low vision.\n\nAlso in Settings > General."),
+                    juce::dontSendNotification);
+      break;
+    case kAudioStep:
       title_.setText(TRANS("Audio device"), juce::dontSendNotification);
       body_.setText(
           TRANS("Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\n"
                 "Also in Settings > Audio."),
           juce::dontSendNotification);
       break;
-    case 2:
+    case kMidiStep:
       // The devices there are now: one ticked a moment ago is listed too.
       showRoleDevices();
       if (keyboardsOnly_) {
@@ -382,8 +455,10 @@ void WizardPanel::finish(bool testSound) {
 }
 
 void WizardPanel::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
 }
+
+void WizardPanel::lookAndFeelChanged() { repaint(); }
 
 void WizardPanel::resized() {
   auto r = getLocalBounds().reduced(16);
@@ -404,11 +479,32 @@ void WizardPanel::resized() {
     advanced_.setBounds(r.removeFromTop(kRow).withTrimmedLeft(12).withWidth(300));
     return;
   }
-  if (step_ == 1) {
+  if (step_ == kStyleStep) {
+    // Two grids of choices, and pistons to show the round styles.
+    const auto grid = [&r](std::vector<std::unique_ptr<juce::TextButton>>& choices, int columns) {
+      const int w = r.getWidth() / columns;
+      for (size_t i = 0; i < choices.size(); i += static_cast<size_t>(columns)) {
+        auto row = r.removeFromTop(kRow);
+        for (size_t j = i; j < std::min(choices.size(), i + static_cast<size_t>(columns)); ++j)
+          choices[j]->setBounds(row.removeFromLeft(w).reduced(2, 1));
+        r.removeFromTop(2);
+      }
+    };
+    auto head = r.removeFromTop(kRow);
+    for (auto it = samplePistons_.rbegin(); it != samplePistons_.rend(); ++it)
+      it->setBounds(head.removeFromRight(kRow + 4).reduced(2));
+    presetHeading_.setBounds(head);
+    grid(presetChoices_, 5);
+    r.removeFromTop(6);
+    shapeHeading_.setBounds(r.removeFromTop(kRow));
+    grid(shapeChoices_, 4);
+    return;
+  }
+  if (step_ == kAudioStep) {
     audio_->setBounds(r);
     return;
   }
-  if (step_ == 2) {
+  if (step_ == kMidiStep) {
     // The channels first, two to a row with their devices, then the inputs,
     // which can be many.
     channelsHeading_.setBounds(r.removeFromTop(kRow));

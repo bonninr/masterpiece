@@ -43,6 +43,8 @@
 //   DEALINGS IN THE SOFTWARE.
 #include "Icons.h"
 
+#include "Styles.h"
+
 namespace mp::ui {
 
 namespace {
@@ -71,6 +73,9 @@ std::unique_ptr<juce::Drawable> makeIcon(Icon icon, juce::Colour colour) {
 IconButton::IconButton(Icon icon, const juce::String& name, const juce::String& tooltip,
                        juce::Colour colour)
     : juce::TextButton(name),
+      icon_(icon),
+      colour_(colour),
+      drawn_(colour),
       normal_(makeIcon(icon, colour)),
       dimmed_(makeIcon(icon, colour.withMultipliedAlpha(0.35f))) {
   setTooltip(tooltip);
@@ -81,6 +86,12 @@ void IconButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   auto& lf = getLookAndFeel();
   const auto bg = findColour(getToggleState() ? buttonOnColourId : buttonColourId);
   lf.drawButtonBackground(g, *this, bg, highlighted, down);
+  // In the style's colours, drawn again when the style changes.
+  if (const auto colour = tone(colour_); colour != drawn_) {
+    normal_ = makeIcon(icon_, colour);
+    dimmed_ = makeIcon(icon_, colour.withMultipliedAlpha(0.35f));
+    drawn_ = colour;
+  }
   auto* d = isEnabled() ? normal_.get() : dimmed_.get();
   if (d == nullptr) return;
   const float side = juce::jmin(static_cast<float>(getHeight()) - 12.0f, 22.0f);

@@ -62,6 +62,10 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/OrganSettings.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PlayerBar.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PlayerBar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TopBarItems.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/TopBarItems.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.h
@@ -96,6 +100,9 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnToast.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Mobile.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Mobile.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StyleParts.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Styles.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Styles.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/SettingsBackup.cpp
 )
 # An exported settings archive says which version wrote it.

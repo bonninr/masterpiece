@@ -17,6 +17,7 @@
 #include "../src/mp_ui/OrganSettings.h"
 #include "../src/mp_ui/PerformanceCheckWindow.h"
 #include "../src/mp_ui/Settings.h"
+#include "../src/mp_ui/Styles.h"
 #include "../src/mp_ui/StatisticsWindow.h"
 #include "../src/mp_ui/TunerWindow.h"
 #include "../src/mp_ui/TuningPanel.h"
@@ -27,6 +28,15 @@
 #include <cstdlib>
 
 namespace {
+
+// MP_SHOTS_STYLE: "<window>/<buttons>", such as light/brass, or the five
+// words of a style's parts, such as "gold modern bevel gold 1".
+mp::ui::StyleParts shotsStyle(const char* env) {
+  const auto style = juce::String::fromUTF8(env);
+  if (style.containsChar(' ')) return mp::ui::StyleParts::fromString(style);
+  const auto parts = juce::StringArray::fromTokens(style, "/", "");
+  return mp::ui::StyleParts::fromStyles(parts[0], parts.size() > 1 ? parts[1] : juce::String());
+}
 
 struct ManualShotsProbe final : mp::test::Test {
   ManualShotsProbe() : Test("probe.shots.manual", mp::test::Category::Functional) {}
@@ -39,7 +49,7 @@ struct ManualShotsProbe final : mp::test::Test {
     juce::Image img(juce::Image::RGB, shot.getWidth(), shot.getHeight(), false);
     {
       juce::Graphics g(img);
-      g.fillAll(juce::Colour(0xff15171c));
+      g.fillAll(mp::ui::windowBackground());
       g.drawImageAt(shot, 0, 0);
     }
     juce::FileOutputStream s(out_.getChildFile(name));
@@ -69,10 +79,14 @@ struct ManualShotsProbe final : mp::test::Test {
     out_.createDirectory();
     mp::setDataFolder(out_.getChildFile("data"));
     juce::MessageManager::getInstance();
+    // MP_SHOTS_STYLE: the pictures in that style.
+    if (const char* style = std::getenv("MP_SHOTS_STYLE")) mp::ui::applyStyle(shotsStyle(style), {});
     {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
       proc.setSimpleMode(false, false);
+      // Settings and the setup show the style of the pictures as chosen.
+      if (const char* style = std::getenv("MP_SHOTS_STYLE")) proc.setStyleSetting(shotsStyle(style).toString());
       // The standalone program's remote server: its tab shows only with a status.
       proc.remoteStatus = [] { return TRANS("Off"); };
       juce::AudioDeviceManager devices;
@@ -83,7 +97,7 @@ struct ManualShotsProbe final : mp::test::Test {
         panel.setSize(571, 580);
         save(panel, "wizard-step-1.png");
         if (auto* next = button(panel, TRANS("Next")))
-          for (int i = 2; i <= 5 && next->isVisible() && next->isEnabled(); ++i) {
+          for (int i = 2; i <= 6 && next->isVisible() && next->isEnabled(); ++i) {
             next->onClick();
             save(panel, "wizard-step-" + juce::String(i) + ".png");
           }
@@ -197,6 +211,8 @@ struct ManualShotsProbe final : mp::test::Test {
         panel(c, 720, 560, "tuning-panel.jpg");
       }
       if (loaded) {
+        // The window applies the saved style: the one chosen for the pictures.
+        if (const char* style = std::getenv("MP_SHOTS_STYLE")) proc.setStyleSetting(shotsStyle(style).toString());
         mp::ui::MasterpieceEditor editor(proc);
         editor.setSize(1600, 960);
         // The load's own result where finishLoad shows it in the status line and
@@ -237,6 +253,7 @@ struct ManualShotsProbe final : mp::test::Test {
       }
     }
     mp::setDataFolder({});
+    if (std::getenv("MP_SHOTS_STYLE") != nullptr) mp::ui::releaseStyle();
   }
 };
 ManualShotsProbe g_manualShots;

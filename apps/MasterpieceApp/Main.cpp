@@ -30,6 +30,7 @@
 #include "UsableDevices.h"
 #include "ProfileTraining.h"
 #include "../../src/mp_ui/Mobile.h"
+#include "../../src/mp_ui/Styles.h"
 #include "../../src/mp_control/Registration.h"
 #if MP_ENABLE_API
 #include "../../src/mp_api/ApiServer.h"
@@ -387,9 +388,8 @@ public:
     // language comes first.
     proc_->applyChosenLanguage();
     juce::Desktop::getInstance().setGlobalScaleFactor(static_cast<float>(proc_->textSizeSetting()) / 100.0f);
-    if (proc_->textFontSetting().isNotEmpty())
-      juce::LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName(proc_->textFontSetting());
-    mp::ui::installTouchLook();
+    // The chosen styles and font on every window (#1751).
+    mp::ui::applyStyle(mp::ui::StyleParts::fromString(proc_->styleSetting()), proc_->textFontSetting());
     mp::ui::keepFileDialogsWithProgram();
     mp::ui::restoreLinkedDocuments();
     win_ = std::make_unique<DocWindow>(*proc_, *devices_);
@@ -1093,7 +1093,7 @@ public:
     else
       proc_.reset();
     // Every window is gone by now, so nothing still points at the look.
-    mp::ui::removeTouchLook();
+    mp::ui::releaseStyle();
   }
 
   // The window's close button, File > Quit and the system's own quit. An organ

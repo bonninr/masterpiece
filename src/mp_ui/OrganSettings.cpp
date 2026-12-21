@@ -1,4 +1,5 @@
 #include "Mobile.h"
+#include "Styles.h"
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
 #include "MixerStrip.h"
@@ -620,7 +621,7 @@ void StopsLoadPanel::refreshFigures() {
                    limit > 0 && total > limit ? juce::Colour(0xffe06c5c) : kText);
 }
 
-void StopsLoadPanel::paint(juce::Graphics& g) { g.fillAll(kBackground); }
+void StopsLoadPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 
 void StopsLoadPanel::resized() {
   auto r = getLocalBounds().reduced(12);
@@ -1115,7 +1116,7 @@ void VoicingEqPanel::resized() {
 }
 
 void VoicingEqPanel::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
   // 20 Hz to 20 kHz on a log scale, -96 dBFS at the bottom, 0 dBFS at the top.
   // In blue the organ's spectrum before the EQ, each column the loudest bin
   // under it; the light line the same spectrum after the EQ, the band's lift
@@ -1123,7 +1124,7 @@ void VoicingEqPanel::paint(juce::Graphics& g) {
   // under -90 dBFS, from -90. With nothing sounding, the same around a flat
   // line through the middle, on a scale of +-18 dB to the box.
   const auto a = curveArea_.toFloat();
-  g.setColour(juce::Colour(0xff1f232b));
+  g.setColour(tone(juce::Colour(0xff1f232b)));
   g.fillRoundedRectangle(a, 4.0f);
   const int columns = juce::jmax(2, juce::roundToInt(a.getWidth()));
   std::vector<float> before(static_cast<size_t>(columns), -120.0f);
@@ -1151,12 +1152,12 @@ void VoicingEqPanel::paint(juce::Graphics& g) {
     for (int c = 0; c < columns; ++c) area.lineTo(xOf(c), yOf(before[static_cast<size_t>(c)]));
     area.lineTo(a.getRight(), a.getBottom());
     area.closeSubPath();
-    g.setColour(juce::Colour(0x5550a0e0));
+    g.setColour(tone(juce::Colour(0x5550a0e0)));
     g.fillPath(area);
     for (auto& b : before) b = juce::jmax(b, -90.0f);
   } else {
     std::fill(before.begin(), before.end(), 0.0f);
-    g.setColour(juce::Colour(0xff3a4150));
+    g.setColour(tone(juce::Colour(0xff3a4150)));
     g.drawHorizontalLine(juce::roundToInt(yOf(0.0f)), a.getX(), a.getRight());
   }
   // The EQ's lift or cut in each column, and the spectrum it makes.
@@ -1172,14 +1173,14 @@ void VoicingEqPanel::paint(juce::Graphics& g) {
     const float from = before[static_cast<size_t>(c)];
     const float yFrom = yOf(from), yTo = yOf(from + delta);
     if (std::abs(yTo - yFrom) >= 0.5f) {
-      g.setColour(delta > 0.0f ? lift : cut);
+      g.setColour(tone(delta > 0.0f ? lift : cut));
       g.fillRect(juce::Rectangle<float>(xOf(c), juce::jmin(yFrom, yTo), a.getWidth() / (columns - 1) + 0.5f,
                                         std::abs(yTo - yFrom)));
     }
     if (c == 0) after.startNewSubPath(xOf(c), yTo);
     else after.lineTo(xOf(c), yTo);
   }
-  g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+  g.setColour(tone(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0)));
   g.strokePath(after, juce::PathStrokeType(1.5f));
 }
 
@@ -1194,17 +1195,17 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
   engine_.onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
   stops_.alsoPending = [this] { return engine_.changesPending(); };
-  tabs_.addTab(TRANS("Loading"), kBackground, &engineTab_, false);
+  addStyledTab(tabs_, TRANS("Loading"), kBackground, &engineTab_, false);
   // Named for all three, so a first-time player finds the ranks here (#565).
-  tabs_.addTab(TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
-  tabs_.addTab(TRANS("Outputs"), kBackground, &outputs_, false);
-  tabs_.addTab(TRANS("Voicing"), kBackground, &voicing_, false);
-  tabs_.addTab(TRANS("Organ EQ"), kBackground, &eq_, false);
-  tabs_.addTab(TRANS("Reverb"), kBackground, &reverb_, false);
+  addStyledTab(tabs_, TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
+  addStyledTab(tabs_, TRANS("Outputs"), kBackground, &outputs_, false);
+  addStyledTab(tabs_, TRANS("Voicing"), kBackground, &voicing_, false);
+  addStyledTab(tabs_, TRANS("Organ EQ"), kBackground, &eq_, false);
+  addStyledTab(tabs_, TRANS("Reverb"), kBackground, &reverb_, false);
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Organ);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    tabs_.addTab(TRANS("MIDI"), kBackground, midiScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("MIDI"), kBackground, midiScroll_.get(), false);
   }
   help_ = std::make_unique<TabHelpButton>(
       tabs_,
@@ -1266,7 +1267,7 @@ void OrganSettingsWindow::reloadOnClose() {
   if (auto* dialog = findParentComponentOfClass<juce::DialogWindow>()) dialog->closeButtonPressed();
 }
 
-void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
+void OrganSettingsWindow::paint(juce::Graphics& g) { g.fillAll(windowBackground()); }
 void OrganSettingsWindow::resized() {
   tabs_.setBounds(getLocalBounds());
   if (help_ != nullptr) help_->place();

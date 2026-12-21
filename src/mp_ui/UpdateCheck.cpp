@@ -1,6 +1,7 @@
 #include "UpdateCheck.h"
 
 #include "../mp_audio/MasterpieceProcessor.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -172,6 +173,6 @@ void UpdateNotice::resized() {
   text_.setBounds(r);
 }
 
-void UpdateNotice::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff1f2329)); }
+void UpdateNotice::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff1f2329))); }
 
 } // namespace mp::ui

@@ -2002,6 +2002,15 @@ public:
   int textSizeSetting() const { return textSize_; }
   void setTextSizeSetting(int percent);
   juce::String textFontSetting() const { return textFont_; }
+  // The style (#1751) as the line of mp::ui::StyleParts; empty for the
+  // standard one.
+  juce::String styleSetting() const { return style_; }
+  void setStyleSetting(const juce::String& parts);
+  // The player's own styles, by name, each with its line of parts.
+  const std::vector<std::pair<juce::String, juce::String>>& savedStyles() const { return savedStyles_; }
+  // Keeps `parts` under `name`, in place of a style of that name.
+  void saveStyle(const juce::String& name, const juce::String& parts);
+  void deleteSavedStyle(const juce::String& name);
   void setTextFontSetting(const juce::String& name);
   // Session-only form of the above: flips the switch without writing the
   // global file. Headless tools use this so a measurement render never
@@ -2481,6 +2490,26 @@ public:
     showExpressionPedals_ = on;
     writeGlobalFile();
   }
+  // View > Player bar: Set, the digits, the steps, General Cancel, the
+  // frame and Record in a strip under the console. On by default, and kept
+  // as the player leaves it.
+  bool showPlayerBar() const { return showPlayerBar_; }
+  void setShowPlayerBar(bool on) {
+    if (showPlayerBar_ == on) return;
+    showPlayerBar_ = on;
+    writeGlobalFile();
+  }
+  // The top bar's controls in the player's order, as writeTopBar() has them;
+  // empty for the standard bar.
+  const std::string& topBar() const { return topBar_; }
+  void setTopBar(const std::string& text) {
+    if (topBar_ == text) return;
+    topBar_ = text;
+    writeGlobalFile();
+  }
+  // MIDI messages in from every device since the start: the MIDI light looks
+  // whether it moved.
+  uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3982,6 +4011,9 @@ private:
   int pistonSize_ = 0;
   bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
+  bool showPlayerBar_ = true;
+  std::string topBar_;
+  std::atomic<uint32_t> midiInCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.
@@ -4299,6 +4331,10 @@ private:
   juce::String language_;  // empty: the system's
   int textSize_ = 100;
   juce::String textFont_;
+  juce::String style_;
+  std::vector<std::pair<juce::String, juce::String>> savedStyles_;
+  // A line of the style in the global file: true when `key` is one.
+  bool readStyleLine(const juce::String& key, const juce::String& val);
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
   mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)

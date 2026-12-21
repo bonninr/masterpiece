@@ -117,6 +117,8 @@ What the main window shows.
 | **Stop list size** | A submenu: **Normal**, **Large**, **Larger**. The height of the stops in the plain stop list, for a touch screen or for reading from the bench. |
 | **Piston size** | A submenu: **Normal**, **Large**, **Larger**. The size of the pistons in the Combinations window. |
 | **Large frame number** | Shows the sequencer's number alone, in large figures, in the bar; the whole readout is in its tooltip. |
+| **Player bar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. On as the program comes; kept as you leave it. See [The player bar](#the-player-bar). |
+| **Arrange top bar...** | Opens the arranging view over the top bar: its controls are dragged to another place, off the bar, or onto it. Ticked while open; disabled in full screen. See [Arranging the top bar](#arranging-the-top-bar). |
 | **Scale small pages to fit** | Magnifies a page much smaller than the organ's first page until it fills the window. Off by default. See [Scaling](#scaling). |
 | **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. With a detached page in front, sizes that page's window. Disabled in full screen. |
 | **Remember window positions** | Opens each window where it was last closed. Ticked by default. |
@@ -129,7 +131,62 @@ The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
 [Highlight played keys](#highlight-played-keys). The sizes are kept in
 `settings.mpglobal` as `stoplistsize`, `pistonsize`, `bigframenumber`,
-`smallpagesfill` and `rememberwindows`.
+`smallpagesfill` and `rememberwindows`; the player bar as `playerbar` and the top bar's controls as `topbar`.
+
+### Arranging the top bar
+
+**View > Arrange top bar...** outlines each control of the top bar after the
+menus and lists the others under it. The menus keep their place.
+
+| Action | Result |
+|---|---|
+| Drag a control along the bar | It goes where the yellow line shows. |
+| Drag a control off the bar | It leaves the bar. |
+| Drag a control from the list onto the bar, or press it | It joins the bar where it is dropped, or at the end. |
+| **Standard bar** | The bar as the program comes. |
+| **Done** or Esc | Ends the arranging. |
+
+Besides the standard controls (**Volume and meter**, **Set**, **Frame and
+steps**, **Tuning**, **Save state** and **Panic**) the bar can hold:
+
+| Control | What it does |
+|---|---|
+| **General cancel** | Pushes in every stop, coupler and tremulant. Reads **GC** in the bar. |
+| **Record** | Starts and stops a take, as on [the player bar](#the-player-bar). |
+| **Show scope**, **Set scope** | As in the Combinations window. Lit while on, also when a console piston turned them on. |
+| **Metronome** | Starts and stops the metronome; lit while it runs. A right-click opens its window. |
+| **MIDI light** | Lights up on each MIDI message that arrives. |
+| **Full screen** | Goes in and out of full screen. Present where the system allows it. |
+| **Space** | Room between two controls. It takes the width left over, so what follows it moves to the end of the row. More than one can stand in the bar. |
+
+A right-click or a long press on **GC**, **Record**, **Show scope** or **Set
+scope** opens its MIDI menu. When the controls need more than one row, the menus
+and the volume keep the first and the others take a second.
+
+### The player bar
+
+**View > Player bar** keeps the combination controls in reach in every
+view, as round pistons sized for a finger on a touch screen. While it is on,
+**Set**, the frame number and the crescendo's step show here and leave the top
+bar.
+
+The arrow at its right end closes it, and the arrow at the right of the status
+line opens it again. Masterpiece remembers the choice.
+
+| Button | What it does |
+|---|---|
+| **Set** | Turns capture on or off, as the Combinations window's **Set**. Red while on: the next digit or piston stores what is drawn. |
+| **0** to **9** | The frame ending in that digit, among the ten shown. With levels of generals, the generals of the level, from **1**. A digit whose frame holds a registration is lighter; the one drawn now is lit. |
+| **<** **>** or **-** **+** | The frame or the general before and after. |
+| **-10** **+10** | Ten frames, or a level, back and on. |
+| **GC** | General cancel: pushes in every stop, coupler and tremulant. |
+| The frame number | The frame, or the level and the general, as in the top bar. A click asks for a frame by its number. |
+| **Cr** and a number | The step the crescendo pedal is on, 0 when it is closed. Shown on an organ with a crescendo. |
+| **Show scope**, **Set scope** | Shown while the organ has scoped pistons, or while either is on. Lit while on, also when a console piston turned them on. |
+| **Record** (a round red icon) | Starts a take. The button turns red and shows the stop square while recording; a press stops it. A take not yet saved goes into the recordings folder before a new one begins. |
+
+A right-click or a long press on a button opens its MIDI menu: **Learn**,
+**MIDI window...** and **Clear mapping**, as in the Combinations window.
 
 ### Settings
 

@@ -98,6 +98,8 @@ void PistonButton::mouseUp(const juce::MouseEvent& e) {
   juce::TextButton::mouseUp(e);
 }
 
+juce::String describeBinding(const MidiBinding& b) { return describe(b); }
+
 // ------------------------------------------------------- CombinationsPanel
 
 CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
@@ -879,7 +881,7 @@ void CombinationsPanel::resized() {
   note_.setBounds(r.removeFromTop(kNoteH));
 }
 
-void CombinationsPanel::paint(juce::Graphics& g) { g.fillAll(kBackground); }
+void CombinationsPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 
 void CombinationsPanel::headingText(juce::Label& l, const juce::String& text, Fold f) {
   // A triangle pointing right when folded, down when open.

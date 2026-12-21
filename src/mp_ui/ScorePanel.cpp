@@ -4,6 +4,7 @@
 #include "ScoreRegistration.h"
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "../mp_audio/DataFolder.h"
+#include "Styles.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1877,9 +1878,9 @@ void ScorePanel::drawSlot(juce::Graphics& g, int slot) {
 }
 
 void ScorePanel::paint(juce::Graphics& g) {
-  g.fillAll(kBackground);
+  g.fillAll(tone(kBackground));
   if (!loaded_ || shown_[0].drawable == nullptr) {
-    g.setColour(juce::Colours::lightgrey);
+    g.setColour(tone(juce::Colours::lightgrey));
     g.setFont(16.0f);
     g.drawFittedText(message_, pageArea(), juce::Justification::centred, 3);
     return;
@@ -1891,9 +1892,9 @@ void ScorePanel::paint(juce::Graphics& g) {
   if (const auto bar = currentBar(); bar.isNotEmpty()) {
     const auto text = TRANS("Bar %1").replace("%1", bar);
     const auto area = pageArea().removeFromTop(24).removeFromLeft(90).toFloat().translated(4.0f, 4.0f);
-    g.setColour(juce::Colour(0xcc1b1e24));
+    g.setColour(tone(juce::Colour(0xcc1b1e24)));
     g.fillRoundedRectangle(area, 4.0f);
-    g.setColour(juce::Colours::white);
+    g.setColour(tone(juce::Colours::white));
     g.setFont(juce::FontOptions(14.0f, juce::Font::bold));
     g.drawText(text, area, juce::Justification::centred, false);
   }

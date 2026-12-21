@@ -53,7 +53,8 @@ public:
     auto* next = findButton(panel, TRANS("Next"));
     MP_CHECK(next != nullptr, "the wizard has a Next button");
     if (next == nullptr) return;
-    // Simple or Advanced, sound, keyboards, speed or realism, then the organ.
+    // Simple or Advanced, style, sound, keyboards, speed or realism, then the organ.
+    next->onClick();
     next->onClick();
     next->onClick();
     next->onClick();
@@ -113,6 +114,7 @@ public:
       auto* next = findButton(panel, TRANS("Next"));
       MP_CHECK(next != nullptr, "the wizard has a Next button");
       if (next != nullptr) {
+        next->onClick();  // style
         next->onClick();
         next->onClick();
         // The keyboard step: the channel box sets the default as it changes.
