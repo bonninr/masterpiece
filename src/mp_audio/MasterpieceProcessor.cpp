@@ -10232,7 +10232,8 @@ void MasterpieceProcessor::logSysexOut(const std::vector<uint8_t>& bytes) const 
 }
 
 void MasterpieceProcessor::sendSysexOut(std::vector<uint8_t> bytes) {
-  if (midiOut_ == nullptr && !virtualDisplays()) return;
+  // A test's probe stands for an output (#1763).
+  if (midiOut_ == nullptr && !virtualDisplays() && !outgoingProbe) return;
   logSysexOut(bytes);
   std::lock_guard<std::mutex> lk(lcdQueueLock_);
   lcdQueue_.push_back(std::move(bytes));
@@ -12469,7 +12470,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // there is one sender to the port. try_lock rather than lock: a panel line
   // arriving a block late is invisible, and waiting on a message-thread lock
   // here would not be.
-  if (midiOut_ != nullptr || virtualDisplays()) {
+  if (midiOut_ != nullptr || virtualDisplays() || outgoingProbe) {
     std::unique_lock<std::mutex> lk(lcdQueueLock_, std::try_to_lock);
     if (lk.owns_lock() && !lcdQueue_.empty()) {
       for (const auto& m : lcdQueue_)
@@ -15908,8 +15909,24 @@ void MasterpieceProcessor::assignDevicePad(const DeviceProfile& profile, const D
   });
 }
 
+void MasterpieceProcessor::assignDevicePad(const DeviceProfile& profile, const DevicePad& pad, PadTarget target,
+                                           const std::string& output, int lamp, int off) {
+  editMidiMapKeepingSent([&](MidiMap& map) { profile.assign(map, pad, target, output, lamp, off); });
+}
+
+void MasterpieceProcessor::restoreMidiMap(const MidiMap& map) {
+  editMidiMapKeepingSent([&](MidiMap& m) { m = map; });
+}
+
+bool MasterpieceProcessor::targetLit(PadTarget target) const {
+  if (target.kind == MidiTargetKind::Switch) return shownSwitchEngaged(target.id);
+  return pistonLamp(target.kind, target.id) > 0;
+}
+
 bool MasterpieceProcessor::lightLearnedPad(const MidiBinding& learned) {
-  if (learned.targetKind != MidiTargetKind::Switch || learned.source.deviceId == 0) return false;
+  // A stop, or a program button that has a lamp to show (#1763).
+  if (learned.source.deviceId == 0) return false;
+  if (learned.targetKind != MidiTargetKind::Switch && !MidiMap::sendsOnOff(learned.targetKind)) return false;
   const std::string output = outputLabelForInput(learned.source.deviceId).toStdString();
   if (output.empty()) return false;
   const int found = DeviceProfile::forPort(deviceProfiles_, output);
@@ -15921,7 +15938,7 @@ bool MasterpieceProcessor::lightLearnedPad(const MidiBinding& learned) {
     const AudioLock lock(*this);
     const std::vector<MidiSend> before = midiMap_.sends();
     const std::vector<int> sentBefore = sentValues_;
-    if (!profile.addLamp(midiMap_, *pad, learned.targetId, output)) return false;
+    if (!profile.addLamp(midiMap_, *pad, PadTarget{learned.targetKind, learned.targetId}, output)) return false;
     // As assignDevicePad: rows kept keep what they sent; the lamp goes out
     // at the next block.
     const auto& after = midiMap_.sends();
