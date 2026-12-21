@@ -2055,11 +2055,11 @@ void MasterpieceProcessor::pushVoicingEq() {
     const VoicingSet& v = voicing_.live();
     for (size_t i = 0; i < rankEqRanks_.size(); ++i) {
       const PipeVoicing pv = v.rank(rankEqRanks_[i]);
-      ranks[i] = {pv.bassDb, pv.brightnessDb, pv.balance, pv.width};
+      ranks[i] = {v.rankEq(rankEqRanks_[i]), pv.balance, pv.width};
     }
     for (size_t i = 0; i < rankEqDivisions_.size(); ++i) {
       const PipeVoicing pv = v.division(rankEqDivisions_[i]);
-      divisions[i] = {pv.bassDb, pv.brightnessDb, pv.balance, pv.width};
+      divisions[i] = {v.divisionEq(rankEqDivisions_[i]), pv.balance, pv.width};
     }
   }
   rankEq_.setParams(ranks, divisions);
@@ -4509,6 +4509,14 @@ bool MasterpieceProcessor::saveSettings() const {
              << " " << juce::String(pv.bassDb, 3) << " " << juce::String(pv.balance, 3) << " "
              << juce::String(pv.width, 3) << "\n";
       }
+      // A rank's and a division's whole EQ (#1771), after the lines above:
+      // their brightness and bass are its two shelves, there for a version
+      // that knows only those, and this line puts back the rest.
+      // "voicingrankeq a|b <rankId> <eq line>", "voicingdiveq a|b <divisionId> <eq line>".
+      for (Id id : v.rankEqIds())
+        text << "voicingrankeq " << slot << " " << juce::String(id) << " " << v.rankEq(id).toLine() << "\n";
+      for (Id id : v.divisionEqIds())
+        text << "voicingdiveq " << slot << " " << juce::String(id) << " " << v.divisionEq(id).toLine() << "\n";
     };
     writeSet("a", voicing_.a);
     writeSet("b", voicing_.b);
@@ -4699,13 +4707,17 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       else set.setRank(id, pv);
       continue;
     }
-    if (key == "voicingpipeeq") {
+    if (key == "voicingpipeeq" || key == "voicingrankeq" || key == "voicingdiveq") {
       const auto slot = val.upToFirstOccurrenceOf(" ", false, false);
       const auto rest = val.fromFirstOccurrenceOf(" ", false, false).trim();
       const Id id = static_cast<Id>(rest.upToFirstOccurrenceOf(" ", false, false).getLargeIntValue());
       VoicingEqSettings eq;
-      if (id != 0 && eq.fromLine(rest.fromFirstOccurrenceOf(" ", false, false).trim().toStdString()))
-        (slot == "b" ? voicing_.b : voicing_.a).setPipeEq(id, eq);
+      if (id != 0 && eq.fromLine(rest.fromFirstOccurrenceOf(" ", false, false).trim().toStdString())) {
+        VoicingSet& set = slot == "b" ? voicing_.b : voicing_.a;
+        if (key == "voicingpipeeq") set.setPipeEq(id, eq);
+        else if (key == "voicingrankeq") set.setRankEq(id, eq);
+        else set.setDivisionEq(id, eq);
+      }
       continue;
     }
     if (key == "tremulantrate") {

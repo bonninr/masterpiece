@@ -1,0 +1,8 @@
+"Rank EQ" = "Pijpenrij-EQ"
+"Rank EQ..." = "Pijpenrij-EQ..."
+"EQ..." = "EQ..."
+"The rank's EQ, on every pipe of it. Its two shelves are the Bass and the Brightness of the rank." = "De EQ van de pijpenrij, op elke pijp ervan. Zijn twee shelving-filters zijn de Bas en de Helderheid van de pijpenrij."
+"The division's EQ, which each of its ranks hears before its own" = "De EQ van het werk, die elke pijpenrij ervan vóór de eigen EQ hoort"
+"A bass shelf and a brightness shelf at 0 dB, as the EQ comes" = "Een bas- en een hoge shelving-filter op 0 dB, zoals de EQ komt"
+"The parametric EQ of each rank chosen. Its two shelves are the Bass and the Brightness beside the level." = "De parametrische EQ van elke gekozen pijpenrij. Zijn twee shelving-filters zijn de Bas en de Helderheid naast het niveau."
+"The division's whole EQ. Its two shelves are the Brightness and the Bass of this row." = "De hele EQ van het werk. Zijn twee shelving-filters zijn de Helderheid en de Bas van deze rij."

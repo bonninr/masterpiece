@@ -199,7 +199,9 @@ bool backUp(const juce::File& root, const juce::StringArray& paths, Scope scope,
 juce::StringArray linesOf(const juce::String& text) { return juce::StringArray::fromLines(text); }
 
 bool isMixerOrVoicing(const juce::String& line) {
-  return line.startsWith("route ") || line.startsWith("voicingadj ") || line.startsWith("voicingslot ");
+  return line.startsWith("route ") || line.startsWith("voicingadj ") || line.startsWith("voicingslot ") ||
+         line.startsWith("voicingpipeeq ") || line.startsWith("voicingdiv ") || line.startsWith("voicingrankeq ") ||
+         line.startsWith("voicingdiveq ");
 }
 
 }  // namespace
