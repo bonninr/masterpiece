@@ -15,14 +15,13 @@ namespace mp::ui {
 // has scoped pistons or either is on, lit as they are (#1778). The buttons
 // are fixed; each answers a right-click or a long press with its MIDI menu,
 // as the combinations window's do.
-// Record (klangpost, D#1721): a red button with the record symbol, bright red
-// with the stop square while a take is made. Its text, Record or Stop, is
+// Record (klangpost, D#1721): a round red icon on a plain button; the button
+// red with the stop square while a take is made. Its text, Record or Stop, is
 // what a screen reader says.
 class RecordButton : public PistonButton {
 public:
   using PistonButton::PistonButton;
   bool recording = false;
-  bool round = false;  // as the player bar's other buttons
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 };
 
@@ -100,8 +99,8 @@ private:
   RoundButton cancel_{TRANS("GC")};
   FrameLabel frame_;
   StepReadout crescendo_;
-  RoundButton showScope_{TRANS("Show scope")};
-  RoundButton setScope_{TRANS("Set scope")};
+  PistonButton showScope_{TRANS("Show scope")};
+  PistonButton setScope_{TRANS("Set scope")};
   RecordButton record_{TRANS("Record")};
   bool levels_ = false;
   int perLevel_ = 10;

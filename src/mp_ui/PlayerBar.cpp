@@ -84,8 +84,7 @@ void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture) {
 }
 
 void showRecording(RecordButton& b, bool recording) {
-  // Lit dark red while a take is made: the dot stays the brightest thing.
-  paintButton(b, true, recording, juce::Colour(0xff4a1c1a));
+  paintButton(b, true, recording, juce::Colour(0xffd0312a));
   b.setButtonText(recording ? TRANS("Stop") : TRANS("Record"));
   if (b.recording == recording) return;
   b.recording = recording;
@@ -93,20 +92,17 @@ void showRecording(RecordButton& b, bool recording) {
 }
 
 void RecordButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
-  const juce::Colour red = recording ? juce::Colour(0xffff3b30) : juce::Colour(0xffa8231d);
-  if (round) drawRound(g, *this, red, highlighted, down);
-  else getLookAndFeel().drawButtonBackground(g, *this, red, highlighted, down);
+  getLookAndFeel().drawButtonBackground(g, *this, findColour(buttonColourId), highlighted, down);
   const auto r = getLocalBounds().toFloat();
   const float d = juce::jmin(r.getHeight() * 0.5f, r.getWidth() * 0.6f, 20.0f);
-  const auto mark = juce::Rectangle<float>(d, d).withCentre(r.getCentre());
-  g.setColour(juce::Colours::white);
+  const auto icon = juce::Rectangle<float>(d, d).withCentre(r.getCentre());
   if (recording) {
-    g.fillRoundedRectangle(mark.reduced(d * 0.12f), 1.5f);
+    g.setColour(juce::Colours::white);
+    g.fillRoundedRectangle(icon.reduced(d * 0.1f), 1.5f);
     return;
   }
-  const float ring = juce::jmax(1.5f, d * 0.1f);
-  g.drawEllipse(mark.reduced(ring / 2.0f), ring);
-  g.fillEllipse(mark.reduced(d * 0.25f));
+  g.setColour(juce::Colour(0xffe5342b));
+  g.fillEllipse(icon);
 }
 
 PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
@@ -173,7 +169,6 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   setScope_.onRightClick = [this] { midiMenu(setScope_, MidiTargetKind::ScopeSet, 0); };
 
   addAndMakeVisible(record_);
-  record_.round = true;
   record_.setTooltip(TRANS("Record a take of what is played; press again to stop. A take not yet saved is "
                            "saved in the recordings folder first"));
   record_.onClick = [this] {
