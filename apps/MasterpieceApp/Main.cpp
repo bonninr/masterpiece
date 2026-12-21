@@ -428,6 +428,9 @@ public:
     // Read the global file first in any case: it is also what says whether
     // the last session ended cleanly.
     proc_->loadGlobalDefaults();
+    // The master volume the player chose to start at (D#1774); an organ
+    // reopened below with a volume of its own loads at that.
+    proc_->applyStartVolume();
     // The console's output, as the player left it: its lamps and displays
     // follow the organ from the start.
     if (const auto outs = proc_->midiOutputNames(); !outs.isEmpty() && !proc_->openMidiOutputs(outs))

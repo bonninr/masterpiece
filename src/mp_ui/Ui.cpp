@@ -812,6 +812,23 @@ AudioSettingsPanel::AudioSettingsPanel(juce::AudioDeviceManager& devices,
     if (!level_.isMouseButtonDown()) apply();
   };
 
+  addAndMakeVisible(startVolumeLabel_);
+  startVolumeLabel_.setText(TRANS("Starting volume"), juce::dontSendNotification);
+  startVolumeLabel_.setColour(juce::Label::textColourId, juce::Colours::lightgrey);
+  addAndMakeVisible(startVolume_);
+  // -40 dB is silence, as at the bottom of the top bar's slider.
+  startVolume_.setRange(-40.0, 0.0, 1.0);
+  styleFader(startVolume_, {-40.0, -30.0, -20.0, -10.0, 0.0}, 0.0, fader::kMaster);
+  startVolume_.setTextValueSuffix(" dB");
+  startVolume_.setValue(proc_.startVolume(), juce::dontSendNotification);
+  startVolume_.setTooltip(TRANS("The master volume each time the program starts, and the most a new organ "
+                                "starts at. An organ with a volume of its own loads at that."));
+  const auto keepStart = [this] { proc_.setStartVolume(static_cast<float>(startVolume_.getValue())); };
+  startVolume_.onDragEnd = keepStart;
+  startVolume_.onValueChange = [this, keepStart] {
+    if (!startVolume_.isMouseButtonDown()) keepStart();
+  };
+
   // The peak limiter on the output, under the device.
   addAndMakeVisible(limiterOn_);
   limiterOn_.setToggleState(proc_.limiterEnabled(), juce::dontSendNotification);
@@ -1064,7 +1081,7 @@ void AudioSettingsPanel::apply() {
 }
 
 int AudioSettingsPanel::contentHeight() const {
-  return selector_.getHeight() + 32 + 40 + 34 + kCompressorHeight + 10 + 96 + 12;
+  return selector_.getHeight() + 32 + 40 + 34 + 34 + kCompressorHeight + 10 + 96 + 12;
 }
 
 void AudioSettingsPanel::updateLimiterControls() {
@@ -1090,6 +1107,10 @@ void AudioSettingsPanel::resized() {
   auto keep = r.removeFromTop(40).reduced(12, 6);
   keepAwake_.setBounds(keep.removeFromLeft(240));
   level_.setBounds(keep);
+  auto start = r.removeFromTop(34).reduced(12, 4);
+  startVolumeLabel_.setBounds(start.removeFromLeft(110));
+  start.removeFromLeft(6);
+  startVolume_.setBounds(start.removeFromLeft(240));
 
   // The preset, then the compressor: its switch with the reduction beside
   // it, a row per setting, and the detector's high-pass.

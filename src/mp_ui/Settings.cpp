@@ -909,6 +909,26 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   saveGlobal_.onClick = [this] {
     proc_.saveGlobalDefaults();
     showSaved(saveGlobal_);
+    // Organs with loading settings of their own keep them, unless the player
+    // says otherwise here (#1774).
+    const int own = proc_.organsWithOwnLoading();
+    if (own == 0) return;
+    juce::Component::SafePointer<EnginePanel> self(this);
+    juce::AlertWindow::showAsync(
+        juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle(TRANS("Save as default"))
+            .withMessage(TRANS("Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\n"
+                               "Use defaults: these organs load with the new defaults from now on.\n\n"
+                               "MIDI, combinations and voicing do not change.")
+                             .replace("%1", juce::String(own)))
+            .withButton(TRANS("Keep own settings"), 0)
+            .withButton(TRANS("Use defaults"), 1)
+            .withAssociatedComponent(this),
+        [self](int button) {
+          // Escape answers 0, as Keep own settings does.
+          if (self != nullptr && button == 1) self->proc_.useDefaultLoadingForEveryOrgan();
+        });
   };
 
   addAndMakeVisible(memory_);
@@ -2384,8 +2404,8 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   showDefaultConsole();
   addAndMakeVisible(sharedPistonCounts_);
   sharedPistonCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
-  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals and reversibles in "
-                                       "Combinations stay as they are now, so a console's pistons are set up once. "
+  sharedPistonCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals, reversibles and "
+                                       "scoped pistons in Combinations stay as they are now, so a console's pistons are set up once. "
                                        "A change on one organ is every organ's."));
   sharedPistonCounts_.onClick = [this] { proc_.setSharedPistonCounts(sharedPistonCounts_.getToggleState()); };
   addAndMakeVisible(newIgnoreVelocity_);

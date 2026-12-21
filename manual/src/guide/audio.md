@@ -251,7 +251,7 @@ The **Voicing** box among the switches of **Organ settings > Loading** is saved 
 
 | Control | Where | Range | Default | Stored |
 |---|---|---|---|---|
-| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | 0 dB; an organ opened for the first time starts at the volume in force, at most 0 dB | Per organ, as `gain`; written on its own, apart from the other settings |
+| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | The starting volume in Settings > Audio, 0 dB unless set; an organ opened for the first time starts at the volume in force, at most the starting volume | Per organ, as `gain`; written on its own, apart from the other settings |
 | Organ trim | Not adjustable | The organ definition's own output trim, limited to -24 dB to +24 dB | The definition's value | Not stored |
 | Level meter | Top bar | 14 lamps per channel, from -48 dB; lamps 10 to 12 amber, 13 and 14 red | | |
 

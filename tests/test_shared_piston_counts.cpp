@@ -27,7 +27,7 @@ public:
       const auto& pc = proc.playerCombinations();
       const auto counts = [&] {
         return std::to_string(pc.generalCount()) + "/" + std::to_string(pc.divisionalCount()) + "/" +
-               std::to_string(pc.reversibleCount());
+               std::to_string(pc.reversibleCount()) + "/" + std::to_string(pc.scopedCount());
       };
 
       MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ loads");
@@ -41,15 +41,17 @@ public:
       MP_CHECK(proc.loadOrgan(a, 0, true).ok, "the first organ again");
       proc.setPlayerPistonCounts(20, 5);
       proc.setReversibleCount(30);
+      proc.setScopedCount(40);
       proc.setSharedPistonCounts(true);
       MP_CHECK(proc.sharedPistonCounts(), "on");
-      MP_CHECK(data.getChildFile("settings.mpglobal").loadFileAsString().contains("sharedpistoncounts 20 5 30"),
+      MP_CHECK(data.getChildFile("settings.mpglobal").loadFileAsString().contains("sharedpistoncounts 20 5 30 40"),
                "the counts are kept with the settings for every organ");
       MP_CHECK(proc.loadOrgan(b, 0, true).ok, "the second organ");
-      MP_CHECK(counts() == "20/5/30", "has the first organ's counts");
+      MP_CHECK(counts() == "20/5/30/40", "has the first organ's counts, scoped pistons too (#1774)");
       proc.setPlayerPistonCounts(12, 3);
+      proc.setScopedCount(20);
       MP_CHECK(proc.loadOrgan(c, 0, true).ok, "a third organ, never loaded");
-      MP_CHECK(counts() == "12/3/30", "a change on one organ is every organ's");
+      MP_CHECK(counts() == "12/3/30/20", "a change on one organ is every organ's");
 
       {
         mp::MasterpieceProcessor later;
@@ -57,6 +59,7 @@ public:
         MP_CHECK(later.loadOrgan(a, 0, true).ok, "the first organ in the next session");
         MP_CHECK(later.sharedPistonCounts(), "still on in the next session");
         MP_CHECK(later.playerCombinations().generalCount() == 12, "with the counts kept");
+        MP_CHECK(later.playerCombinations().scopedCount() == 20, "the scoped pistons' too");
       }
 
       proc.setSharedPistonCounts(false);

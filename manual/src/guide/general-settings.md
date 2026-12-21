@@ -83,6 +83,7 @@ After the first-run wizard, the check runs on its own, silently, two seconds aft
 |---|---|---|---|---|
 | **Keep portable speakers awake** | Plays a 20 Hz tone, too low and too quiet to hear under the organ, so that a battery speaker does not switch itself off during silence and swallow the first notes. | Off | On, off | At once |
 | Level slider (beside the box) | The level of the tone. Raise it if the speaker still sleeps; lower it if the tone is audible. Active while the box is ticked. | -60 dB when first switched on | -80 to -40 dB in steps of 1 dB | At once |
+| **Starting volume** | The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that. -40 dB is silence. | 0 dB | -40 to 0 dB in steps of 1 dB | Next start; a new organ when it loads |
 
 Which device channels each output of the organ plays on is set in [Organ settings > Outputs](organ-settings.md#outputs).
 
@@ -116,7 +117,7 @@ The sliders and the boxes under the compressor are greyed while it is off. The p
 | **Laptop speakers** | On | -30 dBFS | 4:1 | 5 ms | 200 ms | 12 dB | Below 200 Hz | On | -1 dBFS | 80 ms |
 | **Headphones, quiet practice** | On | -30 dBFS | 2.5:1 | 10 ms | 300 ms | 10 dB | Below 80 Hz | On | -3 dBFS | 150 ms |
 
-**Stored.** The device, rate, buffer size and channel choices are written to `audio.xml` when Masterpiece quits. A saved setup that no longer matches the hardware, or that opens with no live output, is replaced by the defaults. A device that opens below 44.1 kHz is moved to 48 kHz, or to 44.1 kHz where 48 kHz is unavailable. The speaker setting is the key `speakerkeepalive` in the global file, written only while it is on. The limiter is the key `limiter <on> <ceiling> <release>` and the compressor the key `compressor <on> <threshold> <ratio> <attack> <release> <make-up> <Hz>`, both in the global file.
+**Stored.** The device, rate, buffer size and channel choices are written to `audio.xml` when Masterpiece quits. A saved setup that no longer matches the hardware, or that opens with no live output, is replaced by the defaults. A device that opens below 44.1 kHz is moved to 48 kHz, or to 44.1 kHz where 48 kHz is unavailable. The speaker setting is the key `speakerkeepalive` in the global file, written only while it is on. The starting volume is the key `startvolume`, written only below 0 dB. The limiter is the key `limiter <on> <ceiling> <release>` and the compressor the key `compressor <on> <threshold> <ratio> <attack> <release> <make-up> <Hz>`, both in the global file.
 
 [Audio, room and mixer](audio.md) explains choosing a buffer size and a driver.
 
@@ -168,7 +169,7 @@ The console's MIDI: the inputs and the outputs, the default channels and devices
 | **MIDI outputs** | A tick box per output port, beside the inputs (under them in a narrow window): the ports that light a console's drawstops and receive the console display and the messages of the Console MIDI tab. Ticked ports stay listed while disconnected. Reads **None** when the system has no output. | None ticked | Each output port of the system | At once. Global file key `midioutput <name>`, a line per ticked port. | Both |
 | **Default channels** | One box for the pedal and one for each of manuals 1 to 5: the channel each keyboard of an organ comes in on, for organs with no channels saved for them, each with a box for the device it comes from (**Any device**: every device sending on the channel plays it). An organ's own choice keeps it. | **-** (none), **Any device** | **-**, 1 to 16; **Any device** and each device known | At the next organ load; set in the first-run wizard, at once on the organ already loaded unless it has channels of its own. Global file key `consolechannel <role> <channel> [<device>]`, with role 0 for the pedal and 1 onward for the manuals. | Both |
 | **Ignore velocity on newly mapped manuals** | A manual mapped from now on plays every key at the same strength, on every organ. Turn it off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window. | On | On, off | At once, for manuals mapped afterwards. Global file key `newkeyboardsignorevelocity 0`, written only while off. | Both |
-| **Same combination buttons on every organ** | The numbers of generals, divisionals and reversibles in the Combinations window stay as they are now on every organ, so a console's pistons are set up once. A change on one organ is every organ's. | Off | On, off | At once. Global file key `sharedpistoncounts <generals> <divisionals> <reversibles>`, written only while on. | Both |
+| **Same combination buttons on every organ** | The numbers of generals, divisionals, reversibles and scoped pistons in the Combinations window stay as they are now on every organ, so a console's pistons are set up once. A change on one organ is every organ's. | Off | On, off | At once. Global file key `sharedpistoncounts <generals> <divisionals> <reversibles> <scoped>`, written only while on. | Both |
 
 > [!NOTE]
 > The processor holds the MIDI output ports, so lamps, key echo and the console display work with any window open or none. The ports open again at the next start. A port that is not plugged in keeps its name and its tick.
@@ -352,6 +353,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** tab |
 | `readylamp`, `readylamplit`, `readylampdark`, `loadmessage`, `unloadmessage` | The messages to the console. | The **Console MIDI** tab |
 | `speakerkeepalive` | The level in dB, -80 to -40. Written only while on. | **Keep portable speakers awake** |
+| `startvolume` | The starting volume in dB, -40 to 0. Written only below 0 dB. | **Starting volume** on the Audio tab |
 | `memlimit` | The sample memory limit in MB. Written only when set. | **Memory limit** on the Performance tab |
 | `defaulteq` | `<on> <gain> <band 1> ... <band 10>`, and the frequencies and widths when a band has moved. Written only while the default EQ is on or not flat. | **Save as default** on the **Organ EQ** tab of Organ settings |
 | `polyphony` | The voice limit. Written only when set. | **Polyphony limit** on the Performance tab |

@@ -4456,8 +4456,7 @@ bool MasterpieceProcessor::saveSettings() const {
     for (const auto& p : excludedPerspectives_) text << "skipperspective " << juce::String(p) << "\n";
     for (Id rank : excludedRanks_) text << "skiprank " << juce::String(rank) << "\n";
     if (keepPortable_) text << "portable 1\n";
-    if (organCache_ != OrganCache::AsProgram)
-      text << "organcache " << (organCache_ == OrganCache::Own ? 1 : 0) << "\n";
+    if (organCache_ != defaultOrganCache_) text << "organcache " << organCacheLine(organCache_) << "\n";
     if (combWindow_.w > 0)
       text << "combwindow " << combWindow_.x << " " << combWindow_.y << " "
            << combWindow_.w << " " << combWindow_.h << " "
@@ -4479,7 +4478,9 @@ bool MasterpieceProcessor::saveSettings() const {
       for (int id : virtualPanels_) text << " " << id;
       text << "\n";
     }
-    if (windRealism() != 1) text << "windrealism " << windRealism() << "\n";
+    // Both written against the defaults: an organ that differs keeps its
+    // own, and one that matches follows the defaults.
+    if (windRealism() != defaultWindRealism_) text << "windrealism " << windRealism() << "\n";
     if (goTremulantPitch_) text << "gotremulantpitch 1\n";
     if (goSwellFilter_) text << "goswellfilter 1\n";
     // Written whatever it is, off and flat too: an organ with a line keeps
@@ -4527,7 +4528,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   excludedPerspectives_.clear();
   excludedRanks_.clear();
   keepPortable_ = false;
-  organCache_ = OrganCache::AsProgram;
+  organCache_ = defaultOrganCache_;
   // Tuning belongs to the organ it was chosen for.
   temperamentChoice_.clear();
   licenceConfirmed_ = false;
@@ -4539,7 +4540,9 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   pipeFlow_.store(1.0f, std::memory_order_relaxed);
   virtualPanels_.clear();
-  applyWindRealism(1);
+  // An organ without a choice of its own plays at the one saved as the
+  // default, the wizard's among them (#1774).
+  applyWindRealism(defaultWindRealism_);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
   const auto f = settingsFileFor(odf);
@@ -4738,7 +4741,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       continue;
     }
     if (key == "organcache") {
-      organCache_ = val.getIntValue() != 0 ? OrganCache::Own : OrganCache::None;
+      organCache_ = organCacheFromLine(val);
       continue;
     }
     if (key == "skiprank") {
@@ -4869,7 +4872,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (startFullScreen_) text << "startfullscreen 1\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
   if (sharedPistonCounts())
-    text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << "\n";
+    text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << " "
+         << sharedCounts_[3] << "\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
   if (remote_.enabled) text << "api 1\n";
@@ -4891,6 +4895,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (remote_.oscPort != RemoteSettings{}.oscPort) text << "apioscport " << remote_.oscPort << "\n";
   if (const float db = keepAliveDb_.load(std::memory_order_relaxed); db < 0.0f)
     text << "speakerkeepalive " << juce::String(db, 1) << "\n";
+  if (startVolumeDb_ < 0.0f) text << "startvolume " << juce::String(startVolumeDb_, 1) << "\n";
   if (memoryLimitMB_ > 0) text << "memlimit " << memoryLimitMB_ << "\n";
   if (mp::memoryReserveMB() > 0) text << "memreserve " << mp::memoryReserveMB() << "\n";
   if (defaultEq_.on || !defaultEq_.flat()) text << "defaulteq " << juce::String(defaultEq_.toLine()) << "\n";
@@ -5143,11 +5148,70 @@ bool MasterpieceProcessor::saveGlobalDefaults() {
   // The one place the live state becomes everyone's starting point, and it
   // happens only because a player asked for it.
   // Every setting but the master volume, which stays the organ's (#1526).
+  // The sound realism and the organ cache are written as they are now: the
+  // organ's own file writes them only where they differ from the defaults.
   juce::String body;
-  for (const auto& line : juce::StringArray::fromLines(settingsBody()))
-    if (line.isNotEmpty() && line.upToFirstOccurrenceOf(" ", false, false).trim() != "gain") body << line << "\n";
+  for (const auto& line : juce::StringArray::fromLines(settingsBody())) {
+    const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+    if (line.isNotEmpty() && key != "gain" && key != "windrealism" && key != "organcache") body << line << "\n";
+  }
+  defaultWindRealism_ = windRealism();
+  defaultOrganCache_ = organCache_;
+  if (defaultWindRealism_ != 1) body << "windrealism " << defaultWindRealism_ << "\n";
+  if (defaultOrganCache_ != OrganCache::AsProgram) body << "organcache " << organCacheLine(defaultOrganCache_) << "\n";
   globalBody_ = body;
   return writeGlobalFile();
+}
+
+namespace {
+// What the Loading page keeps in an organ's file. The rest of settingsBody()
+// is set elsewhere: the couplers' ranges, the room, the samples' folder, the
+// volume.
+bool isLoadingKey(const juce::String& key) {
+  static const juce::StringArray keys{
+      "storage", "mono", "compress", "programcouplers", "releases", "releaselength", "releasecutoff",
+      "releaseshortgain", "releasetail", "releasexfademin", "releasecurve", "rate", "stream", "streamhead",
+      "streamheadpct", "releasebuffer", "preload", "simple", "wind", "bellows", "tremulant", "enclosure",
+      "voicing", "originalpitch", "organcache"};
+  return keys.contains(key);
+}
+
+juce::Array<juce::File> organSettingsFiles() {
+  return mp::dataFolder().getChildFile("organs").findChildFiles(juce::File::findFiles, false, "*.mporgan");
+}
+}  // namespace
+
+int MasterpieceProcessor::organsWithOwnLoading() const {
+  std::map<juce::String, juce::String> defaults;
+  for (const auto& line : juce::StringArray::fromLines(globalBody_))
+    defaults[line.upToFirstOccurrenceOf(" ", false, false).trim()] = line.fromFirstOccurrenceOf(" ", false, false).trim();
+  int count = 0;
+  for (const auto& f : organSettingsFiles())
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+      if (!isLoadingKey(key)) continue;
+      const auto is = defaults.find(key);
+      if (is != defaults.end() && is->second == line.fromFirstOccurrenceOf(" ", false, false).trim()) continue;
+      ++count;
+      break;
+    }
+  return count;
+}
+
+int MasterpieceProcessor::useDefaultLoadingForEveryOrgan() {
+  int count = 0;
+  for (const auto& f : organSettingsFiles()) {
+    juce::String kept;
+    bool any = false;
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      if (isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) any = true;
+      else if (line.isNotEmpty()) kept << line << "\n";
+    }
+    if (any && mp::writeTextFile(f, kept)) ++count;
+  }
+  // The choice of this session was made before.
+  sessionLoading_.reset();
+  return count;
 }
 
 void MasterpieceProcessor::applyChosenLanguage() {
@@ -5178,6 +5242,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   simpleMode_.store(false);
   // Off unless the file keeps them (#1509).
   sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
+  sharedCounts_[3] = -1;
+  defaultWindRealism_ = 1;
+  defaultOrganCache_ = OrganCache::AsProgram;
+  startVolumeDb_ = 0.0f;
   cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
@@ -5200,11 +5268,20 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       reopenLastOrgan_ = val.getIntValue() != 0;
     } else if (key == "startfullscreen") {
       startFullScreen_ = val.getIntValue() != 0;
+    } else if (key == "windrealism" || key == "organcache") {
+      // Defaults for an organ's own settings (#1774): read here, kept with
+      // the rest of the defaults, and given to each organ as it loads.
+      if (key == "windrealism") defaultWindRealism_ = juce::jlimit(1, 3, val.getIntValue());
+      else defaultOrganCache_ = organCacheFromLine(val);
+      body << line << "\n";
     } else if (key == "newkeyboardsignorevelocity") {
       mp::setNewKeyboardsIgnoreVelocity(val.getIntValue() != 0);
     } else if (key == "sharedpistoncounts") {
       const auto parts = juce::StringArray::fromTokens(val, " ", "");
       for (int i = 0; i < 3; ++i) sharedCounts_[i] = i < parts.size() ? std::max(0, parts[i].getIntValue()) : 0;
+      // The scoped pistons' count came later (#1774): a file without it
+      // leaves each organ its own until the next change.
+      sharedCounts_[3] = parts.size() > 3 ? std::max(0, parts[3].getIntValue()) : -1;
     } else if (key == "updatecheck") {
       updateCheck_ = val.getIntValue() != 0;
     } else if (key == "api") {
@@ -5249,6 +5326,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       remote_.oscPort = juce::jlimit(1, 65535, val.getIntValue());
     } else if (key == "updatecheckedat") {
       updateCheckedAt_ = val.getLargeIntValue();
+    } else if (key == "startvolume") {
+      startVolumeDb_ = juce::jlimit(-40.0f, 0.0f, val.getFloatValue());
     } else if (key == "speakerkeepalive") {
       const float db = val.getFloatValue();
       keepAliveDb_.store(db < 0.0f ? juce::jlimit(-80.0f, -40.0f, db) : 0.0f,
@@ -6079,6 +6158,18 @@ int64_t MasterpieceProcessor::memoryLimitBytes() const {
   const int mb = memoryLimitOverrideMB_ > 0 ? memoryLimitOverrideMB_
                  : memoryLimitMB_ > 0 ? memoryLimitMB_ : defaultMemoryLimitMB();
   return static_cast<int64_t>(mb) * 1024 * 1024;
+}
+
+void MasterpieceProcessor::setStartVolume(float db) {
+  db = juce::jlimit(-40.0f, 0.0f, db);
+  if (db == startVolumeDb_) return;
+  startVolumeDb_ = db;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::applyStartVolume() {
+  if (auto* p = apvts_.getParameter("masterGain"))
+    p->setValueNotifyingHost(p->convertTo0to1(startGain()));
 }
 
 void MasterpieceProcessor::setSpeakerKeepAlive(float levelDb) {
@@ -9373,6 +9464,7 @@ bool MasterpieceProcessor::scopedLit(int n) const {
 void MasterpieceProcessor::setScopedCount(int n) {
   player_.setScopedCount(n);
   combinationsDirty_.store(true, std::memory_order_release);
+  keepSharedPistonCounts();
 }
 
 void MasterpieceProcessor::clearScoped(int n) {
@@ -9415,15 +9507,18 @@ void MasterpieceProcessor::setSharedPistonCounts(bool on) {
     sharedCounts_[0] = std::max(1, player_.generalCount());
     sharedCounts_[1] = player_.divisionalCount();
     sharedCounts_[2] = player_.reversibleCount();
+    sharedCounts_[3] = player_.scopedCount();
   } else {
     sharedCounts_[0] = sharedCounts_[1] = sharedCounts_[2] = 0;
+    sharedCounts_[3] = -1;
   }
   writeGlobalFile();
 }
 
 void MasterpieceProcessor::keepSharedPistonCounts() {
   if (!sharedPistonCounts()) return;
-  const int now[3] = {std::max(1, player_.generalCount()), player_.divisionalCount(), player_.reversibleCount()};
+  const int now[4] = {std::max(1, player_.generalCount()), player_.divisionalCount(), player_.reversibleCount(),
+                      player_.scopedCount()};
   if (std::equal(std::begin(now), std::end(now), std::begin(sharedCounts_))) return;
   std::copy(std::begin(now), std::end(now), std::begin(sharedCounts_));
   writeGlobalFile();
@@ -9431,12 +9526,14 @@ void MasterpieceProcessor::keepSharedPistonCounts() {
 
 void MasterpieceProcessor::applySharedPistonCounts() {
   if (!sharedPistonCounts()) return;
+  const bool scoped = sharedCounts_[3] >= 0;
   if (player_.generalCount() == sharedCounts_[0] && player_.divisionalCount() == sharedCounts_[1] &&
-      player_.reversibleCount() == sharedCounts_[2])
+      player_.reversibleCount() == sharedCounts_[2] && (!scoped || player_.scopedCount() == sharedCounts_[3]))
     return;
   player_.setGeneralCount(sharedCounts_[0]);
   player_.setDivisionalCount(sharedCounts_[1]);
   player_.setReversibleCount(sharedCounts_[2]);
+  if (scoped) player_.setScopedCount(sharedCounts_[3]);
   combinationsDirty_.store(true, std::memory_order_release);
 }
 
@@ -13098,18 +13195,19 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // used this one's, so nothing ever loaded back. Leaving it unset sends the
   // lookup through organKeyFor(), which parses the header only and is what
   // that function exists for.
+  loadGlobalDefaults();
   // The fader belongs to the organ about to load, not the one just left.
   // Neither file below is guaranteed to mention "gain" — an organ that was
   // never touched simply has no line for it. Such an organ starts at the
-  // volume in force, never above 0 dB (#1342): a player who turned down to
-  // -40 dB before opening an organ for the first time stays there, and one
-  // left boosted on the last organ does not start the next one louder.
+  // volume in force, never above the starting volume, 0 dB unless the player
+  // set one (#1342, D#1774): a player who turned down to -40 dB before
+  // opening an organ for the first time stays there, and one left boosted on
+  // the last organ does not start the next one louder. After the defaults,
+  // which hold the starting volume.
   if (auto* p = apvts_.getParameter("masterGain")) {
     const float now = *apvts_.getRawParameterValue("masterGain");
-    p->setValueNotifyingHost(p->convertTo0to1(std::min(now, 1.0f)));
+    p->setValueNotifyingHost(p->convertTo0to1(std::min(now, startGain())));
   }
-
-  loadGlobalDefaults();
   seedSampleLibraries();
 
   // After the defaults, which hold both: the ceiling a player set, and the

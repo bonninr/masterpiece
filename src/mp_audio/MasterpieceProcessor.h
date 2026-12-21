@@ -774,7 +774,8 @@ public:
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
-  // the three as the sound realism. A moving pitch reads every sample through
+  // the three as the sound realism, and its choice is the default for every
+  // organ without one of its own. A moving pitch reads every sample through
   // the resampler, and the harmonics take about twice the processor again
   // under a full organ.
   void setWindRealism(int tier);
@@ -1425,6 +1426,12 @@ public:
   // it was given.
   juce::File globalSettingsFile() const;
   bool saveGlobalDefaults();
+  // The organs whose own file loads them otherwise than the default (#1774),
+  // and the Loading lines taken out of every organ's file, so that each
+  // follows the default from its next load. All else in the files stays.
+  // Returns the files changed.
+  int organsWithOwnLoading() const;
+  int useDefaultLoadingForEveryOrgan();
   bool loadGlobalDefaults();
   // The player's language, from the global file, before any window exists:
   // the labels a window is built with are translated when it is built.
@@ -1744,6 +1751,15 @@ public:
   // Program-wide, in the global file. 0 means off; otherwise dBFS, -80..-40.
   void setSpeakerKeepAlive(float levelDb);
   float speakerKeepAlive() const { return keepAliveDb_.load(std::memory_order_relaxed); }
+  // The master volume at each start of the program, and the most a new organ
+  // starts at (D#1774). An organ with a volume of its own loads at that.
+  // Program-wide, in the global file: dB, -40..0, 0 by default; -40 is
+  // silence, as at the bottom of the top bar's slider.
+  void setStartVolume(float db);
+  float startVolume() const { return startVolumeDb_; }
+  float startGain() const { return startVolumeDb_ <= -40.0f ? 0.0f : juce::Decibels::decibelsToGain(startVolumeDb_); }
+  // The application at its start: the master volume to the starting volume.
+  void applyStartVolume();
   void setReopenLastOrgan(bool on);
   // Whether a manual mapped from now on ignores velocity, for every organ
   // (#1426). Mappings already made keep theirs.
@@ -3758,6 +3774,9 @@ private:
   std::atomic<float> pipeDriftCents_{0.0f};
   std::atomic<float> pipeFlow_{1.0f};
   std::atomic<int> windRealism_{1};
+  // The sound realism of an organ with no choice of its own: the one saved
+  // as the default (#1774).
+  int defaultWindRealism_ = 1;
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
@@ -4059,6 +4078,15 @@ private:
   std::set<Id> excludedRanks_;
   bool keepPortable_ = false;
   OrganCache organCache_ = OrganCache::AsProgram;
+  // An organ's cache choice when its own file has none: the default saved.
+  OrganCache defaultOrganCache_ = OrganCache::AsProgram;
+  // "organcache" lines: 1 its own, 0 none, 2 as the program's setting. The
+  // last is new with defaults (#1774); older files only held the first two.
+  static OrganCache organCacheFromLine(const juce::String& v) {
+    const int n = v.getIntValue();
+    return n == 1 ? OrganCache::Own : n == 2 ? OrganCache::AsProgram : OrganCache::None;
+  }
+  static int organCacheLine(OrganCache c) { return c == OrganCache::Own ? 1 : c == OrganCache::None ? 0 : 2; }
   std::string loadedStamp_;  // what the sample cache is keyed to, for the copy
   static juce::File portableRoot();
   void writePortableCopy(const juce::File& odf);
@@ -4315,6 +4343,8 @@ private:
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check
   std::atomic<float> keepAliveDb_{0.0f};
+  // setStartVolume(); message thread.
+  float startVolumeDb_ = 0.0f;
   double keepAlivePhase_ = 0.0;  // audio thread only
   void addKeepAlive(juce::AudioBuffer<float>& buffer);
   bool crashGuard_ = false;
@@ -4526,7 +4556,9 @@ private:
   std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
-  int sharedCounts_[3] = {0, 0, 0};
+  // Generals, divisionals, reversibles and scoped pistons; the last is -1
+  // until a count of them is kept.
+  int sharedCounts_[4] = {0, 0, 0, -1};
   void applySharedPistonCounts();
   void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to
