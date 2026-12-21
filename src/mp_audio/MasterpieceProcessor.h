@@ -2944,6 +2944,17 @@ public:
     if (sessionLoading_) sessionLoading_->goTremulantPitch = on;
   }
   bool grandOrgueTremulantPitch() const { return goTremulantPitch_; }
+  // The rate of a modelled tremulant (D#1780), one that Masterpiece makes
+  // itself, set by the player and saved with the organ: heard at once, on
+  // the notes sounding too. Message thread.
+  static constexpr double kMinTremulantHz = 1.0, kMaxTremulantHz = 10.0;
+  // Those that reach a pipe, in the order of their names.
+  std::vector<Id> modelledTremulants() const;
+  double tremulantRate(Id id) const;          // as it plays while drawn
+  double originalTremulantRate(Id id) const;  // as the definition states it
+  bool tremulantRateSet(Id id) const { return tremulantRates_.count(id) != 0; }
+  void setTremulantRate(Id id, double hz);
+  void resetTremulantRate(Id id);
   void setGrandOrgueSwellFilter(bool on) {
     goSwellFilter_ = on;
     if (sessionLoading_) sessionLoading_->goSwellFilter = on;
@@ -5159,6 +5170,7 @@ private:
   // switched off. Under the audio lock, or while no block renders.
   void pushVoicingEq();
   std::unordered_map<Id, dsp::TremulantLfo> tremulantLfos_;
+  std::map<Id, double> tremulantRates_;  // the player's own (D#1780)
 
 #endif
   double sampleRate_ = 48000.0;

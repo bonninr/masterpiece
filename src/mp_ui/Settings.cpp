@@ -3654,6 +3654,83 @@ private:
   juce::Rectangle<int> curveArea_;
 };
 
+// The rate of each modelled tremulant (D#1780): one chosen, its rate on a
+// slider and as a number, and the definition's own a button away.
+class TremulantRatePanel final : public juce::Component {
+public:
+  explicit TremulantRatePanel(MasterpieceProcessor& p) : proc_(p), ids_(p.modelledTremulants()) {
+    addAndMakeVisible(which_);
+    which_.setTitle(TRANS("Tremulants"));
+    for (size_t i = 0; i < ids_.size(); ++i) {
+      const auto it = proc_.organModel().tremulants.find(ids_[i]);
+      const juce::String name = it != proc_.organModel().tremulants.end() ? juce::String::fromUTF8(it->second.name.c_str()) : juce::String();
+      which_.addItem(name.isNotEmpty() ? name : TRANS("Tremulant") + " " + juce::String(static_cast<int>(i) + 1), static_cast<int>(i) + 1);
+      // The one heard now comes first to hand.
+      if (it != proc_.organModel().tremulants.end() && !found_ && it->second.controllingSwitchId != 0 &&
+          proc_.switchEngaged(it->second.controllingSwitchId))
+        found_ = true, chosen_ = i;
+    }
+    which_.setSelectedId(static_cast<int>(chosen_) + 1, juce::dontSendNotification);
+    which_.onChange = [this] {
+      chosen_ = static_cast<size_t>(std::max(0, which_.getSelectedId() - 1));
+      show();
+    };
+    addAndMakeVisible(rate_);
+    rate_.setTitle(TRANS("Tremulant rate"));
+    rate_.setRange(MasterpieceProcessor::kMinTremulantHz, MasterpieceProcessor::kMaxTremulantHz, 0.1);
+    rate_.setNumDecimalPlacesToDisplay(1);
+    rate_.setTextValueSuffix(" Hz");
+    rate_.setTooltip(TRANS("How fast the tremulant beats while it is drawn: heard at once, on the notes sounding too"));
+    rate_.onValueChange = [this] {
+      if (chosen_ >= ids_.size()) return;
+      proc_.setTremulantRate(ids_[chosen_], rate_.getValue());
+      reset_.setEnabled(true);
+    };
+    addAndMakeVisible(original_);
+    original_.setColour(juce::Label::textColourId, juce::Colour(0xff9aa0ac));
+    addAndMakeVisible(reset_);
+    reset_.setTooltip(TRANS("Back to the rate the organ's definition states"));
+    reset_.onClick = [this] {
+      if (chosen_ < ids_.size()) proc_.resetTremulantRate(ids_[chosen_]);
+      show();
+    };
+    show();
+    setSize(420, 3 * kRow + 2 * kGap + 24);
+  }
+
+  void resized() override {
+    auto r = getLocalBounds().reduced(12);
+    which_.setBounds(r.removeFromTop(kRow).reduced(0, 1));
+    r.removeFromTop(kGap);
+    rate_.setBounds(r.removeFromTop(kRow));
+    r.removeFromTop(kGap);
+    auto row = r.removeFromTop(kRow);
+    reset_.setBounds(row.removeFromRight(110).reduced(0, 1));
+    original_.setBounds(row);
+  }
+  void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+
+private:
+  void show() {
+    const bool any = chosen_ < ids_.size();
+    rate_.setEnabled(any);
+    reset_.setEnabled(any && proc_.tremulantRateSet(ids_[chosen_]));
+    if (!any) return;
+    rate_.setValue(proc_.tremulantRate(ids_[chosen_]), juce::dontSendNotification);
+    original_.setText(TRANS("Original rate: %1 Hz").replace("%1", juce::String(proc_.originalTremulantRate(ids_[chosen_]), 1)),
+                      juce::dontSendNotification);
+  }
+
+  MasterpieceProcessor& proc_;
+  std::vector<Id> ids_;
+  size_t chosen_ = 0;
+  bool found_ = false;
+  juce::ComboBox which_;
+  juce::Slider rate_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::Label original_;
+  juce::TextButton reset_{TRANS("Reset")};
+};
+
 class VoicingPipeDesk final : public juce::Component, public juce::SettableTooltipClient {
 public:
   // kNameH matches the value box under the rank's fader beside the desk.
@@ -3864,6 +3941,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addAndMakeVisible(midi_);
   midi_.setTooltip(TRANS("Buttons on the console for level and tuning, acting on the rank or pipe chosen here"));
   midi_.onClick = [this] { midiMenu(); };
+  addChildComponent(tremulants_);
+  tremulants_.setTooltip(TRANS("The rate of each tremulant Masterpiece makes itself, saved with the organ"));
+  tremulants_.onClick = [this] {
+    juce::CallOutBox::launchAsynchronously(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds(), nullptr);
+  };
 
   addAndMakeVisible(scopeLabel_);
   styleLabel(scopeLabel_, TRANS("Applies to"));
@@ -4143,6 +4225,7 @@ void VoicingPanel::refresh() {
   chooseBy_.addItem(TRANS("By division"), 3);
   if (!windchestRanks(proc_.organModel()).empty()) chooseBy_.addItem(TRANS("By windchest"), 4);
   chooseBy_.setSelectedId(by >= 1 && by <= chooseBy_.getNumItems() ? by : 1, juce::dontSendNotification);
+  tremulants_.setVisible(!proc_.modelledTremulants().empty());
   fillChoices();
   loadCurrentIntoSliders();
   updateStatus();
@@ -4533,6 +4616,7 @@ void VoicingPanel::resized() {
   note_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   row.removeFromLeft(kGap);
   keysChoose_.setBounds(row.removeFromLeft(190));
+  tremulants_.setBounds(row.removeFromRight(150).reduced(2, 1));
   r.removeFromTop(kGap);
 
   // The desk: the faders for what is chosen above, then the division's, then

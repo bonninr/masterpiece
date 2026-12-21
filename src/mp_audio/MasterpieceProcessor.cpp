@@ -749,7 +749,9 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
   tremIndexOf_.clear();
   for (const auto& [id, t] : model_.tremulants) {
     (void)t;
-    tremulantLfos_[id].reset(sampleRate_);
+    auto& lfo = tremulantLfos_[id];
+    lfo.reset(sampleRate_);
+    if (const auto own = tremulantRates_.find(id); own != tremulantRates_.end()) lfo.setPlayerRate(own->second);
     tremOrder_.push_back(id);
   }
   std::sort(tremOrder_.begin(), tremOrder_.end());
@@ -1788,6 +1790,48 @@ void MasterpieceProcessor::advanceEnclosureLevels() {
 #else
   voices_.setEnclosureLevels(nullptr, 0);
 #endif
+}
+
+std::vector<Id> MasterpieceProcessor::modelledTremulants() const {
+  std::set<Id> reached;
+  for (const auto& [pipeId, mod] : model_.tremulantPipes)
+    if (model_.tremulants.count(mod.tremulantId) != 0) reached.insert(mod.tremulantId);
+  std::vector<Id> out(reached.begin(), reached.end());
+  std::stable_sort(out.begin(), out.end(), [this](Id a, Id b) {
+    return juce::String::fromUTF8(model_.tremulants.at(a).name.c_str())
+               .compareNatural(juce::String::fromUTF8(model_.tremulants.at(b).name.c_str())) < 0;
+  });
+  return out;
+}
+
+double MasterpieceProcessor::originalTremulantRate(Id id) const {
+  const auto it = model_.tremulants.find(id);
+  return it != model_.tremulants.end() ? it->second.engagedHz : 0.0;
+}
+
+double MasterpieceProcessor::tremulantRate(Id id) const {
+  const auto own = tremulantRates_.find(id);
+  return own != tremulantRates_.end() ? own->second : originalTremulantRate(id);
+}
+
+void MasterpieceProcessor::setTremulantRate(Id id, double hz) {
+  if (model_.tremulants.count(id) == 0) return;
+  const double to = juce::jlimit(kMinTremulantHz, kMaxTremulantHz, hz);
+  {
+    const AudioLock audio(*this);
+    tremulantRates_[id] = to;
+    if (const auto lfo = tremulantLfos_.find(id); lfo != tremulantLfos_.end()) lfo->second.setPlayerRate(to);
+  }
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::resetTremulantRate(Id id) {
+  {
+    const AudioLock audio(*this);
+    if (tremulantRates_.erase(id) == 0) return;
+    if (const auto lfo = tremulantLfos_.find(id); lfo != tremulantLfos_.end()) lfo->second.setPlayerRate(0.0);
+  }
+  markSettingsDirty();
 }
 
 void MasterpieceProcessor::advanceTremulants(int numFrames) {
@@ -4441,6 +4485,8 @@ bool MasterpieceProcessor::saveSettings() const {
     writeSet("a", voicing_.a);
     writeSet("b", voicing_.b);
     if (voicing_.usingB) text << "voicingslot b\n";
+    for (const auto& [id, hz] : tremulantRates_)
+      text << "tremulantrate " << juce::String(id) << " " << juce::String(hz, 2) << "\n";
     // Which named set this organ was last using. Stored rather than assumed:
     // coming back and finding the recital registrations instead of the service
     // ones is a nasty surprise to meet mid-piece.
@@ -4505,6 +4551,8 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   voicing_.a.clear();
   voicing_.b.clear();
   voicing_.usingB = false;
+  tremulantRates_.clear();
+  for (auto& [id, lfo] : tremulantLfos_) lfo.setPlayerRate(0.0);
   pageWindows_.clear();
   pedalManual_.store(0);
   divisionLinkCount_ = 0;
@@ -4627,6 +4675,16 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       VoicingEqSettings eq;
       if (id != 0 && eq.fromLine(rest.fromFirstOccurrenceOf(" ", false, false).trim().toStdString()))
         (slot == "b" ? voicing_.b : voicing_.a).setPipeEq(id, eq);
+      continue;
+    }
+    if (key == "tremulantrate") {
+      // "tremulantrate <tremulantId> <Hz>"
+      const Id id = static_cast<Id>(val.upToFirstOccurrenceOf(" ", false, false).getLargeIntValue());
+      const double hz = val.fromFirstOccurrenceOf(" ", false, false).trim().getDoubleValue();
+      if (id == 0 || !(hz > 0.0)) continue;
+      const double to = juce::jlimit(kMinTremulantHz, kMaxTremulantHz, hz);
+      tremulantRates_[id] = to;
+      if (const auto lfo = tremulantLfos_.find(id); lfo != tremulantLfos_.end()) lfo->second.setPlayerRate(to);
       continue;
     }
     if (key == "voicingdiv") {

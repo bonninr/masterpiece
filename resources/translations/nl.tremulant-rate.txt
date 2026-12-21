@@ -1,0 +1,6 @@
+"Tremulant rate..." = "Snelheid tremulant..."
+"Tremulant rate" = "Snelheid tremulant"
+"How fast the tremulant beats while it is drawn: heard at once, on the notes sounding too" = "Hoe snel de tremulant slaat als hij aan staat: meteen hoorbaar, ook op klinkende noten"
+"Back to the rate the organ's definition states" = "Terug naar de snelheid uit de orgeldefinitie"
+"Original rate: %1 Hz" = "Oorspronkelijke snelheid: %1 Hz"
+"The rate of each tremulant Masterpiece makes itself, saved with the organ" = "De snelheid van elke tremulant die Masterpiece zelf maakt, bewaard bij het orgel"

@@ -1,0 +1,6 @@
+"Tremulant rate..." = "Rychlost tremola..."
+"Tremulant rate" = "Rychlost tremola"
+"How fast the tremulant beats while it is drawn: heard at once, on the notes sounding too" = "Jak rychle tremolo kmitá, když je zapnuté: slyšet ihned, i na znějících tónech"
+"Back to the rate the organ's definition states" = "Zpět na rychlost, kterou uvádí definice varhan"
+"Original rate: %1 Hz" = "Původní rychlost: %1 Hz"
+"The rate of each tremulant Masterpiece makes itself, saved with the organ" = "Rychlost každého tremola, které vytváří sám Masterpiece, uložená s varhanami"

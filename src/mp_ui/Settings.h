@@ -648,6 +648,7 @@ private:
   // A key plays this rank alone, the next key stops it.
   juce::ToggleButton testNote_{TRANS("Test note")};
   juce::TextButton midi_{TRANS("MIDI")};
+  juce::TextButton tremulants_{TRANS("Tremulant rate...")};  // D#1780
   uint32_t shownSteps_ = 0;
   uint32_t shownKeys_ = 0;  // the processor's key count, as last followed
   juce::Label scopeLabel_;

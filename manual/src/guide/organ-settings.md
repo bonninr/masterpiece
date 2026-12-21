@@ -280,6 +280,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Reset everything** | Clears every adjustment in the live slot. | | | On the next note |
 | **Copy to ranks...** | Gives the rank shown, with each of its pipes, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
 | **Pipe EQ...** | A parametric EQ of the chosen pipe's own, on its attack, sustain and release: **On**, the bands, and **Flat** (two bands at 0 dB, as the pipe's EQ comes). Heard at once on the pipe sounding. On a rank it opens for the pipe at the note in **MIDI note**. | Off | | At once |
+| **Tremulant rate...** | The rate of each tremulant that Masterpiece makes itself: the tremulant, its rate on a slider or as a number, the original rate of the definition, and **Reset** to return to it. The rate is the same in both slots, and is saved with the organ. Shown on an organ with such a tremulant; a tremulant recorded in the samples keeps its own rate. | The definition's | 1.0 to 10.0 Hz in steps of 0.1 | At once, on the pipes sounding too |
 | **Save for this organ** | Writes the organ's settings file. | | | At once |
 | Status line | **Slot A  -  N rank(s), N pipe(s) adjusted  -  takes effect on the next note**, after **Changes N ranks** or **Changes N pipes** when a change reaches more than one, and **Plays FILE** for one pipe: the file it plays, which names the sound of a noise rank's pipe. | | | |
 
@@ -400,6 +401,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `routing`, `route <rank> bus <n>`, `route <rank> group <n>` | Where a rank plays | **Rank routing...** on the **Outputs** tab |
 | `mix` | A mix: its number, its ranks and its name | **Add selected ranks to mix...** |
 | `livelevel` | A fader not at 0 dB: `rank`, `division`, `group` or `mix`, its number and its value | The mixer's strips |
+| `tremulantrate` | A tremulant's number and its rate in Hz, for each one changed | **Tremulant rate...** on the **Voicing** tab |
 | `voicingadj`, `voicingdiv`, `voicingslot` | The voicing sets A and B, the divisions and the live slot | The **Voicing** tab, **Division EQ...** |
 | `pipedetune`, `windsway`, `pipedrift` | The unevenness of the pipes' tuning and of the wind, in cents with one decimal; written only when above zero | **Unevenness** in the tuning panel |
 | `windrealism` | `2` or `3`; written only when not **Fastest** | **Sound realism** in the tuning panel |
