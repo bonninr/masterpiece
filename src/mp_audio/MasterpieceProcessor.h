@@ -2477,6 +2477,17 @@ public:
     showPlayerBar_ = on;
     writeGlobalFile();
   }
+  // The top bar's controls in the player's order, as writeTopBar() has them;
+  // empty for the standard bar.
+  const std::string& topBar() const { return topBar_; }
+  void setTopBar(const std::string& text) {
+    if (topBar_ == text) return;
+    topBar_ = text;
+    writeGlobalFile();
+  }
+  // MIDI messages in from every device since the start: the MIDI light looks
+  // whether it moved.
+  uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3975,6 +3986,8 @@ private:
   bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
   bool showPlayerBar_ = false;
+  std::string topBar_;
+  std::atomic<uint32_t> midiInCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.

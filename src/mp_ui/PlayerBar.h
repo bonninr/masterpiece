@@ -24,6 +24,14 @@ public:
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 };
 
+// A bar button's colours: `set` for one that can be pressed to effect, `lit`
+// while what it stands for is on, red rather than amber when that captures.
+void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture = false);
+// Record while idle and while a take is made: its colours, word and dot.
+void showRecording(RecordButton& b, bool recording);
+// The MIDI menu of a bar button: learn, the MIDI window, clear.
+void showBarMidiMenu(MasterpieceProcessor& proc, PistonButton& b, MidiTargetKind kind, Id id);
+
 class PlayerBar : public juce::Component, private juce::Timer {
 public:
   explicit PlayerBar(MasterpieceProcessor& p);
@@ -59,7 +67,7 @@ public:
 
 private:
   void timerCallback() override { refresh(); }
-  void midiMenu(PistonButton& b, MidiTargetKind kind, Id id);
+  void midiMenu(PistonButton& b, MidiTargetKind kind, Id id) { showBarMidiMenu(proc_, b, kind, id); }
 
   MasterpieceProcessor& proc_;
   PistonButton set_{TRANS("Set")};

@@ -28,6 +28,19 @@ void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour
 
 } // namespace
 
+void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture) {
+  paintButton(b, set, lit, capture ? kCapture : kLit);
+}
+
+void showRecording(RecordButton& b, bool recording) {
+  // Lit dark red while a take is made: the dot stays the brightest thing.
+  paintButton(b, true, recording, juce::Colour(0xff4a1c1a));
+  b.setButtonText(recording ? TRANS("Stop") : TRANS("Record"));
+  if (b.recording == recording) return;
+  b.recording = recording;
+  b.repaint();
+}
+
 void RecordButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   auto& lf = getLookAndFeel();
   lf.drawButtonBackground(g, *this, findColour(buttonColourId), highlighted, down);
@@ -199,14 +212,7 @@ void PlayerBar::refresh() {
   paintButton(showScope_, true, proc_.showScope());
   paintButton(setScope_, true, proc_.scopeArmed(), kCapture);
 
-  const bool recording = proc_.recorder().isRecording();
-  // Lit dark red while a take is made: the dot stays the brightest thing.
-  paintButton(record_, true, recording, juce::Colour(0xff4a1c1a));
-  record_.setButtonText(recording ? TRANS("Stop") : TRANS("Record"));
-  if (record_.recording != recording) {
-    record_.recording = recording;
-    record_.repaint();
-  }
+  showRecording(record_, proc_.recorder().isRecording());
 
   if (relayout) resized();
 }
@@ -258,11 +264,11 @@ void PlayerBar::resized() {
   }
 }
 
-void PlayerBar::midiMenu(PistonButton& b, MidiTargetKind kind, Id id) {
-  const auto& map = std::as_const(proc_).midiMap();
+void showBarMidiMenu(MasterpieceProcessor& proc, PistonButton& b, MidiTargetKind kind, Id id) {
+  const auto& map = std::as_const(proc).midiMap();
   // A right-click while a learn is armed backs out of it.
   if (map.learning()) {
-    proc_.cancelLearn();
+    proc.cancelLearn();
     return;
   }
   const bool hold = kind == MidiTargetKind::Setter || kind == MidiTargetKind::ScopeShow ||
@@ -285,10 +291,10 @@ void PlayerBar::midiMenu(PistonButton& b, MidiTargetKind kind, Id id) {
   menu.addItem(4, TRANS("MIDI window..."));
   menu.addItem(3, TRANS("Clear mapping"), mapped);
   const juce::String name = b.getButtonText();
-  juce::Component::SafePointer<PlayerBar> safe(this);
-  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&b), [safe, kind, id, name](int choice) {
+  // The editor, and with it the processor, is there as long as its button.
+  juce::Component::SafePointer<PistonButton> safe(&b);
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&b), [safe, &p = proc, kind, id, name](int choice) {
     if (safe == nullptr) return;
-    auto& p = safe->proc_;
     switch (choice) {
       case 1:
         p.beginLearnAs(kind, id, MidiTrigger::Momentary);

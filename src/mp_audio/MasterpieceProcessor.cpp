@@ -2676,6 +2676,8 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
   }
   drainTaggedMidi(midiScratch_);
   midiOffsets_.resize(midiScratch_.size(), 0);
+  if (!midiScratch_.empty())
+    midiInCount_.fetch_add(static_cast<uint32_t>(midiScratch_.size()), std::memory_order_relaxed);
   // One keyboard playing the whole organ (#358): its notes become the split
   // keyboard's, which the mapping below sends to the manuals.
   split_.process(midiScratch_, midiOffsets_, blockTimeMs_);
@@ -4975,6 +4977,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
   if (bigFrameNumber_) text << "bigframenumber 1\n";
   if (showPlayerBar_) text << "playerbar 1\n";
+  if (!topBar_.empty()) text << "topbar " << juce::String(topBar_) << "\n";
   if (showExpressionPedals_) text << "expressionpedals 1\n";
   if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)
     text << "midifeedbackvalues " << midiFeedbackOn_.load() << " " << midiFeedbackOff_.load() << "\n";
@@ -5407,6 +5410,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       bigFrameNumber_ = val.getIntValue() != 0;
     } else if (key == "playerbar") {
       showPlayerBar_ = val.getIntValue() != 0;
+    } else if (key == "topbar") {
+      topBar_ = val.trim().toStdString();
     } else if (key == "divisionallevels") {
       player_.setOwnDivisionalLevels(val.getIntValue() != 0);
     } else if (key == "levelsize") {
