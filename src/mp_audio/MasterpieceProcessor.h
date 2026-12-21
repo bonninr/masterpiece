@@ -2230,6 +2230,9 @@ public:
   // The metronome's tempo, beats and level, kept in the general settings when
   // its tab closes. Whether it ticks is not kept: it starts silent.
   void rememberMetronome() { writeGlobalFile(); }
+  // A tempo set from a remote or the API while the tab is closed raises the
+  // flag; the window's save tick then writes the general settings.
+  void noteMetronomeChanged() { globalDirty_.store(true, std::memory_order_release); }
   // The output pair the click goes to (#1415), 0 the main pair: a click only
   // the player hears, in headphones on another pair. A pair the device does
   // not have plays on the main pair. Kept in the general settings.

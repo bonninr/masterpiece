@@ -173,6 +173,11 @@ public:
     MP_CHECK(m.setProgram(ProgramProp::RoomWet, 40) == Error::None, "the room's wet share");
     int wet = 0;
     MP_CHECK(m.get(Type::Program, static_cast<int>(ProgramProp::RoomWet), wet, e) && wet == 40, "read back");
+    // A tempo from the API is kept with the general settings: the save tick
+    // writes it, with the metronome's tab closed.
+    proc.saveGlobalIfDirty();
+    MP_CHECK(m.setProgram(ProgramProp::MetronomeTempo, 96) == Error::None, "the metronome's tempo");
+    MP_CHECK(proc.saveGlobalIfDirty(), "the save tick writes the tempo");
 
     // What a general holds: the tremulant drawn, stored in general 1.
     if (m.count(Type::General) > 0) {

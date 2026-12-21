@@ -972,7 +972,10 @@ Error ControlModel::setProgram(ProgramProp prop, int value) {
       else if (proc_.startAudioRecording() == juce::File()) return Error::Busy;
       break;
     case ProgramProp::Metronome: proc_.metronome().setEnabled(value == 1); break;
-    case ProgramProp::MetronomeTempo: proc_.metronome().setTempo(value); break;
+    case ProgramProp::MetronomeTempo:
+      proc_.metronome().setTempo(value);
+      proc_.noteMetronomeChanged();
+      break;
     case ProgramProp::RoomOn: proc_.convolver().setEnabled(value == 1); break;
     case ProgramProp::RoomWet: proc_.convolver().setMix(static_cast<float>(value) / 100.0f); break;
     case ProgramProp::PipeDetune: proc_.setPipeDetuneCents(static_cast<float>(value) / 10.0f); break;
