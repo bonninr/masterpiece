@@ -49,6 +49,10 @@ public:
   // Jump straight to the steady state for `engaged` (registration recall, or
   // starting a render with the tremulant already drawn).
   void snapTo(const Tremulant& t, bool engaged);
+  // The player's own rate while drawn (D#1780), 0 for the file's. The rate
+  // glides there, and the slower one of a tremulant dying away keeps its
+  // proportion to it.
+  void setPlayerRate(double hz) { playerHz_ = hz > 0.0 ? hz : 0.0; }
 
   float currentDepth() const { return depthEnv_.getCurrentValue() * depthMul_; }
   // The slow drift of the rate and the depth the set states (#806), moved on
@@ -64,6 +68,10 @@ private:
   static float depthRampSeconds(double percent);
   // The ramps re-armed when the request or the file's ramp settings change.
   void rearm(const Tremulant& t, bool engaged);
+  double targetHz(const Tremulant& t, bool engaged) const {
+    if (playerHz_ <= 0.0) return engaged ? t.engagedHz : t.disengagedHz;
+    return engaged || t.engagedHz <= 0.0 ? playerHz_ : playerHz_ * t.disengagedHz / t.engagedHz;
+  }
   // The phase moved on a frame at `hz`.
   void step(double hz) {
     phase_ += kTwoPi * hz / sampleRate_;
@@ -77,6 +85,7 @@ private:
   juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> depthEnv_{0.0f};
   double lastStartPercent_ = -1.0, lastStopPercent_ = -1.0;
   bool lastEngaged_ = false;
+  double playerHz_ = 0.0, lastPlayerHz_ = 0.0;
   RandomWalkState rateWalk_, depthWalk_;
   bool walksStarted_ = false;
   double rateMul_ = 1.0;

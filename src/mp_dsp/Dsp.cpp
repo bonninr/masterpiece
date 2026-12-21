@@ -59,7 +59,8 @@ void TremulantLfo::reset(double sampleRate) {
 }
 
 void TremulantLfo::snapTo(const Tremulant& t, bool engaged) {
-  rateHz_.setCurrentAndTargetValue(engaged ? t.engagedHz : t.disengagedHz);
+  rateHz_.setCurrentAndTargetValue(targetHz(t, engaged));
+  lastPlayerHz_ = playerHz_;
   depthEnv_.setCurrentAndTargetValue(engaged ? 1.0f : 0.0f);
   lastEngaged_ = engaged;
 }
@@ -81,13 +82,17 @@ void TremulantLfo::rearm(const Tremulant& t, bool engaged) {
   // SmoothedValue does the per-sample work.
   if (engaged != lastEngaged_ || t.startPercent != lastStartPercent_ ||
       t.stopPercent != lastStopPercent_) {
-    rateHz_.setTargetValue(engaged ? t.engagedHz : t.disengagedHz);
+    rateHz_.setTargetValue(targetHz(t, engaged));
+    lastPlayerHz_ = playerHz_;
     depthEnv_.reset(sampleRate_,
                     depthRampSeconds(engaged ? t.startPercent : t.stopPercent));
     depthEnv_.setTargetValue(engaged ? 1.0f : 0.0f);
     lastEngaged_ = engaged;
     lastStartPercent_ = t.startPercent;
     lastStopPercent_ = t.stopPercent;
+  } else if (playerHz_ != lastPlayerHz_) {
+    rateHz_.setTargetValue(targetHz(t, engaged));
+    lastPlayerHz_ = playerHz_;
   }
 }
 

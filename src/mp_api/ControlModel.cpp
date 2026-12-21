@@ -245,7 +245,7 @@ void ControlModel::rebuild() {
   for (int64_t id : sortedIds(m.tremulants)) {
     const Tremulant& t = m.tremulants.at(static_cast<Id>(id));
     const int64_t sw = t.controllingSwitchId != 0 ? static_cast<int64_t>(proc_.playerSwitchFor(t.controllingSwitchId)) : 0;
-    tremulants_.push_back({id, sw, readable(t.name), juce::roundToInt(t.engagedHz * 100.0),
+    tremulants_.push_back({id, sw, readable(t.name), juce::roundToInt(proc_.tremulantRate(static_cast<Id>(id)) * 100.0),
                            juce::roundToInt(t.depthPercent * 10.0)});
   }
   for (int64_t id : sortedIds(m.wind)) windchests_.push_back({id, readable(m.wind.at(static_cast<Id>(id)).name), -1});
