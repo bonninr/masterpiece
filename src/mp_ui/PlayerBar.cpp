@@ -18,6 +18,17 @@ const juce::Colour kText{0xffe6e9ef};
 const juce::Colour kTextDim{0xff7d8594};
 
 void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour = kLit) {
+  b.setToggleState(lit, juce::dontSendNotification);
+  // A style with buttons of its own paints them, and only a lit one has a
+  // colour of its own; a frame with nothing in it is fainter.
+  const bool styled = buttonsStyled();
+  b.setAlpha(styled && !set && !lit ? 0.6f : 1.0f);
+  if (styled && !lit) {
+    for (const int id : {juce::TextButton::buttonColourId, juce::TextButton::buttonOnColourId,
+                         juce::TextButton::textColourOffId, juce::TextButton::textColourOnId})
+      b.removeColour(id);
+    return;
+  }
   // The program's own button colour, so both bars match; dark for a frame
   // with nothing in it.
   const auto& look = b.getLookAndFeel();
@@ -60,6 +71,10 @@ juce::Font roundFont(float height) { return juce::Font(juce::FontOptions(juce::j
 } // namespace
 
 void RoundButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+  if (drawStyledButton(g, *this, findColour(buttonColourId), highlighted, down, false, true)) {
+    drawStyledButtonText(g, *this, false);
+    return;
+  }
   drawRound(g, *this, findColour(buttonColourId), highlighted, down);
   const auto shape = roundShape(*this);
   g.setColour(findColour(textColourOffId).withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));

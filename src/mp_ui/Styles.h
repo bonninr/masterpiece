@@ -216,12 +216,16 @@ public:
   virtual void restyle() {}
 };
 
+// Whether the style draws the buttons, its shape or colours not the standard
+// ones. With `alwaysRound` below, a button is a circle in any style, or a pill
+// when it is wide.
+bool buttonsStyled();
 // For looks of their own that draw buttons, such as the pistons': draws `b`
 // in the button style and returns true, or returns false for the standard
 // buttons, which the caller draws itself. `piston` makes it round with round
 // pistons.
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour& bg, bool over, bool down,
-                      bool piston);
+                      bool piston, bool alwaysRound = false);
 bool drawStyledButtonText(juce::Graphics& g, juce::TextButton& b, bool piston);
 // The face of a chosen choice: the button colours' drawn-stop colour, where
 // they have one (gold, amber), else a clear blue.

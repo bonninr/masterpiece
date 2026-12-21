@@ -74,6 +74,32 @@ public:
       bar.forwardButton().onClick();
       MP_CHECK(proc.playerCombinations().frame() >= back, "+10 goes on, as far as the last frame");
 
+      // A style's buttons paint the round pistons too, and only the lit one
+      // keeps a colour of its own.
+      {
+        mp::ui::StyleParts relief;
+        relief.buttons = "relief";
+        mp::ui::applyStyle(relief, {});
+        bar.refresh();
+        MP_CHECK(!bar.nextButton().isColourSpecified(juce::TextButton::buttonColourId), "a piston takes the style's face");
+        const auto picture = [&bar] {
+          juce::Image image(juce::Image::RGB, 44, 40, true);
+          juce::Graphics g(image);
+          bar.nextButton().paintEntireComponent(g, false);
+          return image;
+        };
+        const auto raised = picture();
+        relief.buttons = "flat";
+        mp::ui::applyStyle(relief, {});
+        const auto flat = picture();
+        bool same = true;
+        for (int y = 0; y < 40 && same; ++y)
+          for (int x = 0; x < 44 && same; ++x) same = raised.getPixelAt(x, y) == flat.getPixelAt(x, y);
+        MP_CHECK(!same, "the relief is drawn otherwise than the flat one");
+        mp::ui::applyStyle(mp::ui::StyleParts{}, {});
+        bar.refresh();
+      }
+
       // Shown once: Set and the frame leave the top bar while this bar is on.
       MP_CHECK(editor.stepFrameBoundsForTest().isEmpty(), "the top bar's frame is away");
       proc.setShowPlayerBar(false);
@@ -150,10 +176,17 @@ public:
         juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), s);
         // The bar in every built-in style.
         bar.digit(3).onClick();
-        for (const auto& style : mp::ui::stylePresets()) {
-          mp::ui::applyStyle(style.parts, {});
+        std::vector<std::pair<juce::String, mp::ui::StyleParts>> looks;
+        for (const auto& style : mp::ui::stylePresets()) looks.push_back({style.key, style.parts});
+        for (const auto& shape : mp::ui::buttonShapeChoices()) {
+          mp::ui::StyleParts parts;
+          parts.buttons = shape.key;
+          looks.push_back({juce::String("shape-") + shape.key, parts});
+        }
+        for (const auto& [name, parts] : looks) {
+          mp::ui::applyStyle(parts, {});
           bar.refresh();
-          juce::FileOutputStream one(out.getChildFile(juce::String("player-bar-") + style.key + ".png"));
+          juce::FileOutputStream one(out.getChildFile("player-bar-" + name + ".png"));
           one.setPosition(0);
           one.truncate();
           juce::PNGImageFormat().writeImageToStream(

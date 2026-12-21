@@ -568,13 +568,15 @@ void releaseStyle() {
 }
 
 bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down,
-                      bool piston) {
+                      bool piston, bool alwaysRound) {
   if (standardButtons(piston)) return false;
   const auto& shape = *shapeSpec;
   const auto& palette = *paletteSpec;
   auto r = b.getLocalBounds().toFloat().reduced(1.5f);
-  const bool round = roundPistons && piston;
-  if (round) {
+  const bool round = alwaysRound || (roundPistons && piston);
+  // Room for the relief's shadow around a circle.
+  if (alwaysRound && shape.shape == Shape::Relief) r = r.reduced(2.5f);
+  if (round && !(alwaysRound && r.getWidth() > r.getHeight() * 1.25f)) {
     const float d = juce::jmin(r.getWidth(), r.getHeight());
     r = r.withSizeKeepingCentre(d, d);
   }
@@ -698,6 +700,8 @@ bool drawStyledButton(juce::Graphics& g, juce::Button& b, const juce::Colour&, b
   }
   return true;
 }
+
+bool buttonsStyled() { return !standardButtons(false); }
 
 juce::Colour chosenColour() { return juce::Colour(paletteSpec->stopOn != 0 ? paletteSpec->stopOn : 0xff2f6f8fu); }
 
