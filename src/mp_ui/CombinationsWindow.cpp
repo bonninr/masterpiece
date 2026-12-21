@@ -98,6 +98,8 @@ void PistonButton::mouseUp(const juce::MouseEvent& e) {
   juce::TextButton::mouseUp(e);
 }
 
+juce::String describeBinding(const MidiBinding& b) { return describe(b); }
+
 // ------------------------------------------------------- CombinationsPanel
 
 CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {

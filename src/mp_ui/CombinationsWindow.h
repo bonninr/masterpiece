@@ -112,6 +112,9 @@ public:
 // frame holding anything goes to that last frame, unless the setter is on.
 void askForFrame(MasterpieceProcessor& p);
 
+// A MIDI binding in a menu's words: "Note 36 ch 2", "CC 20 (while held)".
+juce::String describeBinding(const MidiBinding& b);
+
 class CombinationsPanel : public juce::Component, private juce::Timer {
 public:
   explicit CombinationsPanel(MasterpieceProcessor& p);

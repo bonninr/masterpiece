@@ -2469,6 +2469,14 @@ public:
     showExpressionPedals_ = on;
     writeGlobalFile();
   }
+  // View > Lower toolbar: Set, the digits, the steps, General Cancel, the
+  // frame and Record in a strip under the console. Off by default.
+  bool lowerToolbar() const { return lowerToolbar_; }
+  void setLowerToolbar(bool on) {
+    if (lowerToolbar_ == on) return;
+    lowerToolbar_ = on;
+    writeGlobalFile();
+  }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -3966,6 +3974,7 @@ private:
   int pistonSize_ = 0;
   bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
+  bool lowerToolbar_ = false;
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.

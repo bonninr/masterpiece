@@ -117,6 +117,7 @@ What the main window shows.
 | **Stop list size** | A submenu: **Normal**, **Large**, **Larger**. The height of the stops in the plain stop list, for a touch screen or for reading from the bench. |
 | **Piston size** | A submenu: **Normal**, **Large**, **Larger**. The size of the pistons in the Combinations window. |
 | **Large frame number** | Shows the sequencer's number alone, in large figures, in the bar; the whole readout is in its tooltip. |
+| **Lower toolbar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. Off by default. See [The lower toolbar](#the-lower-toolbar). |
 | **Scale small pages to fit** | Magnifies a page much smaller than the organ's first page until it fills the window. Off by default. See [Scaling](#scaling). |
 | **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. With a detached page in front, sizes that page's window. Disabled in full screen. |
 | **Remember window positions** | Opens each window where it was last closed. Ticked by default. |
@@ -129,7 +130,26 @@ The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
 [Highlight played keys](#highlight-played-keys). The sizes are kept in
 `settings.mpglobal` as `stoplistsize`, `pistonsize`, `bigframenumber`,
-`smallpagesfill` and `rememberwindows`.
+`smallpagesfill` and `rememberwindows`; the lower toolbar as `lowertoolbar`.
+
+### The lower toolbar
+
+**View > Lower toolbar** keeps the combination controls in reach in every
+view, sized for a finger on a touch screen.
+
+| Button | What it does |
+|---|---|
+| **Set** | Turns capture on or off, as the Combinations window's **Set**. Red while on: the next digit or piston stores what is drawn. |
+| **0** to **9** | The frame ending in that digit, among the ten shown. With levels of generals, the generals of the level, from **1**. A digit whose frame holds a registration is lighter; the one drawn now is lit. |
+| **<** **>** or **-** **+** | The frame or the general before and after. |
+| **-10** **+10** | Ten frames, or a level, back and on. |
+| **GC** | General cancel: pushes in every stop, coupler and tremulant. |
+| The frame number | The frame, or the level and the general, as in the top bar. A click asks for a frame by its number. |
+| **Show scope**, **Set scope** | Shown while the organ has scoped pistons, or while either is on. Lit while on, also when a console piston turned them on. |
+| **Record** | Starts a take; reads **Stop** while recording, and a press stops it. A take not yet saved goes into the recordings folder before a new one begins. |
+
+A right-click or a long press on a button opens its MIDI menu: **Learn**,
+**MIDI window...** and **Clear mapping**, as in the Combinations window.
 
 ### Settings
 

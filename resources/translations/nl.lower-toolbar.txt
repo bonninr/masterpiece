@@ -1,0 +1,5 @@
+"Lower toolbar" = "Onderste werkbalk"
+"While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Met Set aan slaat een cijfer of een piston op wat getrokken is, in plaats van het op te roepen"
+"The frame before" = "De vorige stap"
+"The next frame" = "De volgende stap"
+"Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Neemt op wat gespeeld wordt; nogmaals drukken om te stoppen. Een nog niet bewaarde opname wordt eerst in de opnamemap bewaard"

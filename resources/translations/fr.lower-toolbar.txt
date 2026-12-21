@@ -1,0 +1,5 @@
+"Lower toolbar" = "Barre d'outils inférieure"
+"While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Set activé, un chiffre ou un piston enregistre la registration tirée au lieu de la rappeler"
+"The frame before" = "Le pas précédent"
+"The next frame" = "Le pas suivant"
+"Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Enregistre ce qui est joué ; appuyer de nouveau pour arrêter. Une prise pas encore sauvegardée est d'abord sauvegardée dans le dossier des enregistrements"

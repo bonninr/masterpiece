@@ -383,6 +383,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `smallpagesfill` | `1`. Written only while on. | **View > Scale small pages to fit** |
 | `rememberwindows` | `0`. Written only while off. | **View > Remember window positions** |
 | `stoplistsize`, `pistonsize`, `bigframenumber` | The sizes of the stop list and the pistons, `1` Large or `2` Larger, and the large frame number. Written only when not the default. | **View > Stop list size**, **Piston size**, **Large frame number** |
+| `lowertoolbar` | `1`. Written only while on. | **View > Lower toolbar** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
 | `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |
 | `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |

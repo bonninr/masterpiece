@@ -1,0 +1,143 @@
+// The lower toolbar (D#1721): off as the program comes; on, a strip along the
+// bottom of the window that the console gives room to. Its Set, digits,
+// steps, General Cancel and Record do what the combinations window's do;
+// Show scope and Set scope join it with scoped pistons and are lit as they are
+// (#1778). The setting is kept. With MP_SHOTS set, a picture of it.
+#include "MpTest.h"
+
+#ifdef MP_TEST_HAS_AUDIO
+
+#include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/Ui.h"
+
+#include <cstdlib>
+
+using mp::test::Category;
+
+class LowerToolbarTest final : public mp::test::Test {
+public:
+  LowerToolbarTest() : Test("functional.ui.lower-toolbar", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+    mp::MasterpieceProcessor proc;
+    const juce::File global = proc.globalSettingsFile();
+    const bool had = global.existsAsFile();
+    const juce::String before = had ? global.loadFileAsString() : juce::String();
+    proc.setLowerToolbar(false);
+    MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
+    proc.setSimpleMode(false, false);
+    proc.setStepperLevels(false);
+
+    {
+      mp::ui::MasterpieceEditor editor(proc);
+      editor.setSize(1200, 700);
+      auto& bar = editor.lowerBar();
+      MP_CHECK(!bar.isVisible(), "off as the program comes");
+
+      proc.setLowerToolbar(true);
+      editor.resized();
+      MP_CHECK(bar.isVisible(), "on, it is shown");
+      MP_CHECK(bar.getBottom() == editor.getHeight() && bar.getWidth() == editor.getWidth() &&
+                   bar.getHeight() == mp::ui::LowerBar::kHeight,
+               "along the whole bottom of the window");
+      for (auto* c : editor.getChildren())
+        if (c != &bar && c->isVisible() && !c->getBounds().isEmpty() && c->getY() < bar.getY())
+          MP_CHECK(c->getBottom() <= bar.getY(), "nothing above it reaches into it: " + c->getName().toStdString());
+
+      // Set, then a digit: the frame ending in 3 stores what is drawn.
+      const mp::Id stop = proc.organModel().stops.begin()->first;
+      proc.setStopEngaged(stop, true);
+      bar.setButton().onClick();
+      MP_CHECK(proc.captureMode(), "Set turns capture on");
+      bar.digit(3).onClick();
+      proc.setCaptureMode(false);
+      MP_CHECK(proc.playerCombinations().frameSet(4), "Set and 3 store frame 003");
+      bar.cancelButton().onClick();
+      MP_CHECK(!proc.stopEngaged(stop), "General Cancel pushes the stop in");
+      bar.digit(3).onClick();
+      MP_CHECK(proc.stopEngaged(stop), "3 recalls frame 003");
+      bar.refresh();
+      MP_CHECK(bar.digit(3).findColour(juce::TextButton::buttonColourId) != bar.digit(4).findColour(juce::TextButton::buttonColourId),
+               "the frame drawn is lit");
+      bar.nextButton().onClick();
+      MP_CHECK(proc.playerCombinations().frame() == 5, "> steps on a frame");
+      bar.backButton().onClick();
+      const int back = proc.playerCombinations().frame();
+      MP_CHECK(back >= 1 && back < 5, "-10 goes back, as far as the first frame");
+      bar.forwardButton().onClick();
+      MP_CHECK(proc.playerCombinations().frame() >= back, "+10 goes on, as far as the last frame");
+
+      // The frame readout follows the top bar's.
+      editor.resized();
+      MP_CHECK(bar.frame().placeNumber.isNotEmpty() || bar.frame().getText().isNotEmpty(), "the frame is shown");
+
+      // Show scope and Set scope: there with scoped pistons, lit while on.
+      bar.refresh();
+      MP_CHECK(!bar.showScopeButton().isVisible() && !bar.setScopeButton().isVisible(),
+               "no scope buttons without scoped pistons");
+      proc.setScopedCount(10);
+      bar.refresh();
+      MP_CHECK(bar.showScopeButton().isVisible() && bar.setScopeButton().isVisible(),
+               "both shown with scoped pistons");
+      const auto unlit = bar.showScopeButton().findColour(juce::TextButton::buttonColourId);
+      bar.showScopeButton().onClick();
+      bar.refresh();
+      MP_CHECK(proc.showScope(), "Show scope turns on");
+      MP_CHECK(bar.showScopeButton().findColour(juce::TextButton::buttonColourId) != unlit, "and is lit");
+      proc.setShowScope(false);
+      proc.setScopeArmed(true);
+      bar.refresh();
+      MP_CHECK(bar.setScopeButton().findColour(juce::TextButton::buttonColourId) != unlit,
+               "Set scope armed from MIDI is lit");
+      MP_CHECK(bar.showScopeButton().findColour(juce::TextButton::buttonColourId) == unlit,
+               "Show scope off is not");
+      bar.setScopeButton().onClick();
+      MP_CHECK(!proc.scopeArmed(), "a press lets Set scope go");
+
+      // Record starts a take and stops it.
+      bar.recordButton().onClick();
+      MP_CHECK(proc.recorder().isRecording(), "Record starts a take");
+      MP_CHECK(bar.recordButton().getButtonText() == TRANS("Stop"), "and reads Stop");
+      bar.recordButton().onClick();
+      MP_CHECK(!proc.recorder().isRecording(), "a second press stops it");
+
+      // A narrow window: every control inside the strip.
+      editor.setSize(640, 500);
+      for (auto* c : bar.getChildren())
+        if (c->isVisible())
+          MP_CHECK(c->getRight() <= bar.getWidth() && c->getX() >= 0 && c->getWidth() > 0,
+                   "each control fits a narrow window");
+
+      if (const char* dir = std::getenv("MP_SHOTS")) {
+        const juce::File out(juce::String::fromUTF8(dir));
+        out.createDirectory();
+        editor.setSize(1280, 760);
+        bar.refresh();
+        juce::FileOutputStream s(out.getChildFile("lower-toolbar.png"));
+        s.setPosition(0);
+        s.truncate();
+        juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), s);
+      }
+
+      proc.setLowerToolbar(false);
+      editor.resized();
+      MP_CHECK(!bar.isVisible(), "off again, it is gone");
+    }
+
+    // Kept in the general settings.
+    proc.setLowerToolbar(true);
+    MP_CHECK(global.loadFileAsString().contains("lowertoolbar 1"), "the setting is written");
+    {
+      mp::MasterpieceProcessor again;
+      MP_CHECK(again.lowerToolbar(), "and read back");
+    }
+    proc.setLowerToolbar(false);
+    if (had) global.replaceWithText(before);
+    else global.deleteFile();
+  }
+};
+static LowerToolbarTest g_lowerToolbar;
+
+#endif  // MP_TEST_HAS_AUDIO

@@ -1,0 +1,71 @@
+#pragma once
+
+#include "CombinationsWindow.h"
+
+#include <array>
+#include <functional>
+#include <memory>
+
+namespace mp::ui {
+
+// The strip under the console (View > Lower toolbar): the setter, the
+// combination digits, the steps, General Cancel, the frame and Record, large
+// enough for a finger, so a touch console keeps them in reach in every view
+// (klangpost, D#1721). Show scope and Set scope join them while the player
+// has scoped pistons or either is on, lit as they are (#1778). The buttons
+// are fixed; each answers a right-click or a long press with its MIDI menu,
+// as the combinations window's do.
+class LowerBar : public juce::Component, private juce::Timer {
+public:
+  explicit LowerBar(MasterpieceProcessor& p);
+  ~LowerBar() override;
+
+  static constexpr int kHeight = 48;
+
+  // A line for the status bar: the file a take was saved to.
+  std::function<void(const juce::String&)> onStatus;
+
+  // The frame readout as the top bar has it; the editor copies it here.
+  void showFrame(const FrameLabel& from);
+
+  // Labels, lit states and what is enabled, from the processor now.
+  void refresh();
+
+  void paint(juce::Graphics& g) override;
+  void resized() override;
+  void visibilityChanged() override;
+
+  // For a test.
+  PistonButton& setButton() { return set_; }
+  PistonButton& digit(int i) { return *digits_[static_cast<size_t>(i)]; }
+  PistonButton& prevButton() { return prev_; }
+  PistonButton& nextButton() { return next_; }
+  PistonButton& backButton() { return back_; }
+  PistonButton& forwardButton() { return forward_; }
+  PistonButton& cancelButton() { return cancel_; }
+  PistonButton& recordButton() { return record_; }
+  PistonButton& showScopeButton() { return showScope_; }
+  PistonButton& setScopeButton() { return setScope_; }
+  FrameLabel& frame() { return frame_; }
+
+private:
+  void timerCallback() override { refresh(); }
+  void midiMenu(PistonButton& b, MidiTargetKind kind, Id id);
+
+  MasterpieceProcessor& proc_;
+  PistonButton set_{TRANS("Set")};
+  std::array<std::unique_ptr<PistonButton>, 10> digits_;
+  PistonButton prev_{"-"};
+  PistonButton next_{"+"};
+  PistonButton back_{"-10"};
+  PistonButton forward_{"+10"};
+  PistonButton cancel_{TRANS("GC")};
+  FrameLabel frame_;
+  PistonButton showScope_{TRANS("Show scope")};
+  PistonButton setScope_{TRANS("Set scope")};
+  PistonButton record_{TRANS("Record")};
+  bool levels_ = false;
+  int perLevel_ = 10;
+};
+
+} // namespace mp::ui

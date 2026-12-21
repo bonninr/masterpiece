@@ -1,0 +1,5 @@
+"Lower toolbar" = "Barra inferior"
+"While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Con Set activado, pulsar un dígito o un pistón guarda lo registrado en lugar de recuperarlo"
+"The frame before" = "El paso anterior"
+"The next frame" = "El paso siguiente"
+"Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Graba lo que se toca; pulsa otra vez para detener. Una toma aún sin guardar se guarda antes en la carpeta de grabaciones"
