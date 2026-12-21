@@ -444,6 +444,9 @@ void ManualDialog::resized() {
   shortOctave_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(8);
   note_.setBounds(r);
+  // The balloon points at Learn wherever the layout puts it: a window that
+  // opens during a learn shows it before it has its size.
+  if (learnHint_.isVisible()) learnHint_.setPosition(&learn_);
 }
 
 namespace {
