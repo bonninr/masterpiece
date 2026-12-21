@@ -294,4 +294,49 @@ public:
 };
 static StartVolumeTest g_startVolume;
 
+// Save as default can reach the organs that hold loading settings of their
+// own (#1774): only the Loading lines leave their files.
+class DefaultLoadingForAllTest final : public mp::test::Test {
+public:
+  DefaultLoadingForAllTest() : Test("functional.settings.default-loading-for-all", Category::Functional) {}
+
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-default-loading");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 85), second = writeOrgan(dir, "Second", 86);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      proc.setSampleStorage(mp::SampleStorage::Int16);
+      proc.setLoadMono(true);
+      proc.setTranspose(3);
+      MP_CHECK(proc.saveSettings(), "it keeps settings of its own");
+      const auto file = proc.settingsFileFor(first);
+      MP_CHECK(proc.loadOrgan(second, 0, false).ok, "the second organ loads");
+      proc.setSampleStorage(mp::SampleStorage::Int20);
+      proc.setLoadMono(false);
+      MP_CHECK(proc.saveGlobalDefaults(), "the default is saved");
+      MP_CHECK(proc.organsWithOwnLoading() == 1, "one organ differs from it: " + std::to_string(proc.organsWithOwnLoading()));
+      MP_CHECK(file.loadFileAsString().contains("storage 16"), "and keeps its own until the player says otherwise");
+      MP_CHECK(proc.useDefaultLoadingForEveryOrgan() == 1, "its file changes");
+      const auto text = file.loadFileAsString();
+      MP_CHECK(!text.contains("storage ") && !text.contains("mono "), "the loading lines are gone");
+      MP_CHECK(text.contains("transpose 3") && text.contains("gain "), "the others stay");
+      MP_CHECK(proc.organsWithOwnLoading() == 0, "none differs any more");
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads again");
+      MP_CHECK(proc.sampleStorage() == mp::SampleStorage::Int20 && !proc.loadMono(), "with the default");
+      MP_CHECK(proc.transpose() == 3, "and its own transposition");
+    }
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static DefaultLoadingForAllTest g_defaultLoadingForAll;
+
 #endif  // MP_TEST_HAS_AUDIO

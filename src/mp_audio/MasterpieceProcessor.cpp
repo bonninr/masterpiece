@@ -5155,6 +5155,57 @@ bool MasterpieceProcessor::saveGlobalDefaults() {
   return writeGlobalFile();
 }
 
+namespace {
+// What the Loading page keeps in an organ's file. The rest of settingsBody()
+// is set elsewhere: the couplers' ranges, the room, the samples' folder, the
+// volume.
+bool isLoadingKey(const juce::String& key) {
+  static const juce::StringArray keys{
+      "storage", "mono", "compress", "programcouplers", "releases", "releaselength", "releasecutoff",
+      "releaseshortgain", "releasetail", "releasexfademin", "releasecurve", "rate", "stream", "streamhead",
+      "streamheadpct", "releasebuffer", "preload", "simple", "wind", "bellows", "tremulant", "enclosure",
+      "voicing", "originalpitch", "organcache"};
+  return keys.contains(key);
+}
+
+juce::Array<juce::File> organSettingsFiles() {
+  return mp::dataFolder().getChildFile("organs").findChildFiles(juce::File::findFiles, false, "*.mporgan");
+}
+}  // namespace
+
+int MasterpieceProcessor::organsWithOwnLoading() const {
+  std::map<juce::String, juce::String> defaults;
+  for (const auto& line : juce::StringArray::fromLines(globalBody_))
+    defaults[line.upToFirstOccurrenceOf(" ", false, false).trim()] = line.fromFirstOccurrenceOf(" ", false, false).trim();
+  int count = 0;
+  for (const auto& f : organSettingsFiles())
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+      if (!isLoadingKey(key)) continue;
+      const auto is = defaults.find(key);
+      if (is != defaults.end() && is->second == line.fromFirstOccurrenceOf(" ", false, false).trim()) continue;
+      ++count;
+      break;
+    }
+  return count;
+}
+
+int MasterpieceProcessor::useDefaultLoadingForEveryOrgan() {
+  int count = 0;
+  for (const auto& f : organSettingsFiles()) {
+    juce::String kept;
+    bool any = false;
+    for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      if (isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) any = true;
+      else if (line.isNotEmpty()) kept << line << "\n";
+    }
+    if (any && mp::writeTextFile(f, kept)) ++count;
+  }
+  // The choice of this session was made before.
+  sessionLoading_.reset();
+  return count;
+}
+
 void MasterpieceProcessor::applyChosenLanguage() {
   const auto f = globalSettingsFile();
   if (f.existsAsFile())

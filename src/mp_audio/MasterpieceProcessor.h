@@ -1417,6 +1417,12 @@ public:
   // it was given.
   juce::File globalSettingsFile() const;
   bool saveGlobalDefaults();
+  // The organs whose own file loads them otherwise than the default (#1774),
+  // and the Loading lines taken out of every organ's file, so that each
+  // follows the default from its next load. All else in the files stays.
+  // Returns the files changed.
+  int organsWithOwnLoading() const;
+  int useDefaultLoadingForEveryOrgan();
   bool loadGlobalDefaults();
   // The player's language, from the global file, before any window exists:
   // the labels a window is built with are translated when it is built.

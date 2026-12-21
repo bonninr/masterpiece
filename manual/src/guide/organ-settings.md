@@ -132,7 +132,7 @@ A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mon
 | **Keep changes** | Closes the window and keeps the choices for this session. | At once |
 | **Load the organ** | Appears while an organ is loaded. Reads **Load the organ to apply** and is highlighted when a loading choice has changed since the tab opened. Closes the window and loads the organ again with the choices. | At once |
 | **Save for this organ** | Writes the organ's settings file. The button reads **Saved** for two seconds. | At once |
-| **Save as default** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. | At once |
+| **Save as default** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. When other organs hold different loading settings, it asks: **Keep their own**, or **Use the default for every organ**, which removes the Loading lines from their files and leaves the rest of each file as it is. | At once |
 
 Closing the window by any route keeps the loading and engine-switch choices for the loads of this organ in this session; another organ's load drops them. If the window closes with a change that rebuilds the cache and the organ has not been loaded again, a question **Rebuild the sample cache?** offers **Rebuild and load again** and **Back to settings**.
 

@@ -1,0 +1,3 @@
+"Organs with loading settings of their own: %1. They can keep them, or start from the default from their next load. Their MIDI, combinations and voicing stay as they are." = "Organy z własnymi ustawieniami ładowania: %1. Mogą je zachować albo od następnego załadowania korzystać z domyślnych. MIDI, kombinacje i intonacja pozostają bez zmian."
+"Keep their own" = "Zachowaj własne"
+"Use the default for every organ" = "Użyj domyślnych dla wszystkich organów"

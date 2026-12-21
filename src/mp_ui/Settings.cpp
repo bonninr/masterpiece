@@ -908,6 +908,25 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   saveGlobal_.onClick = [this] {
     proc_.saveGlobalDefaults();
     showSaved(saveGlobal_);
+    // Organs with loading settings of their own keep them, unless the player
+    // says otherwise here (#1774).
+    const int own = proc_.organsWithOwnLoading();
+    if (own == 0) return;
+    juce::Component::SafePointer<EnginePanel> self(this);
+    juce::AlertWindow::showAsync(
+        juce::MessageBoxOptions()
+            .withIconType(juce::MessageBoxIconType::QuestionIcon)
+            .withTitle(TRANS("Save as default"))
+            .withMessage(TRANS("Organs with loading settings of their own: %1. They can keep them, or start from the "
+                               "default from their next load. Their MIDI, combinations and voicing stay as they are.")
+                             .replace("%1", juce::String(own)))
+            .withButton(TRANS("Keep their own"), 0)
+            .withButton(TRANS("Use the default for every organ"), 1)
+            .withAssociatedComponent(this),
+        [self](int button) {
+          // Escape answers 0, as Keep their own does.
+          if (self != nullptr && button == 1) self->proc_.useDefaultLoadingForEveryOrgan();
+        });
   };
 
   addAndMakeVisible(memory_);
