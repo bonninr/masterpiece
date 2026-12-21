@@ -40,7 +40,7 @@ public:
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 };
 
-// The crescendo pedal's step under its name, in a dark box as the frame's.
+// The crescendo pedal's step beside a hairpin, in a dark box as the frame's.
 class StepReadout : public juce::Component, public juce::SettableTooltipClient {
 public:
   void setStep(int step);

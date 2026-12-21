@@ -70,12 +70,19 @@ void StepReadout::paint(juce::Graphics& g) {
   auto r = getLocalBounds().toFloat();
   g.setColour(kReadout);
   g.fillRoundedRectangle(r, 5.0f);
-  const auto name = r.removeFromTop(r.getHeight() * 0.36f).reduced(3.0f, 0.0f);
+  // The hairpin of a score, then the step as large as the frame's number.
+  const juce::Font font(juce::FontOptions(r.getHeight() * 0.64f, juce::Font::bold));
+  const auto pin = r.removeFromLeft(r.getWidth() * 0.46f)
+                       .withTrimmedLeft(8.0f)
+                       .withSizeKeepingCentre(r.getWidth() * 0.6f, r.getHeight() * 0.3f);
+  juce::Path hairpin;
+  hairpin.startNewSubPath(pin.getTopRight());
+  hairpin.lineTo(pin.getX(), pin.getCentreY());
+  hairpin.lineTo(pin.getBottomRight());
   g.setColour(juce::Colour(0xffb9c2d0));
-  g.setFont(juce::Font(juce::FontOptions(juce::jmin(11.0f, name.getHeight() * 0.85f))));
-  g.drawFittedText(TRANS("Crescendo"), name.toNearestInt(), juce::Justification::centredBottom, 1, 0.6f);
+  g.strokePath(hairpin, juce::PathStrokeType(1.8f, juce::PathStrokeType::mitered, juce::PathStrokeType::rounded));
   g.setColour(juce::Colour(0xffffe8cf));
-  g.setFont(juce::Font(juce::FontOptions(r.getHeight() * 0.92f, juce::Font::bold)));
+  g.setFont(font);
   g.drawText(juce::String(step_), r, juce::Justification::centred, false);
 }
 
@@ -302,7 +309,7 @@ void PlayerBar::resized() {
   parts.push_back({&forward_, kPiston, false});
   parts.push_back({&cancel_, wide(cancel_), true});
   parts.push_back({&frame_, 100, true});
-  if (crescendo_.isVisible()) parts.push_back({&crescendo_, 76, false});
+  if (crescendo_.isVisible()) parts.push_back({&crescendo_, 84, false});
   if (showScope_.isVisible()) {
     parts.push_back({&showScope_, wide(showScope_), true});
     parts.push_back({&setScope_, wide(setScope_), false});
