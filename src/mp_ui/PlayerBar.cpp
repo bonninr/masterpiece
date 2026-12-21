@@ -212,7 +212,7 @@ void PlayerBar::refresh() {
   levels_ = levels;
   perLevel_ = perLevel;
 
-  paintButton(set_, false, proc_.captureMode(), kCapture);
+  paintButton(set_, true, proc_.captureMode(), kCapture);
 
   // The ten of the level shown: set when the frame holds a registration, lit
   // for the one drawn now. Levels number their generals from 1.
