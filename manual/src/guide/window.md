@@ -166,7 +166,9 @@ and the volume keep the first and the others take a second.
 ### The player bar
 
 **View > Player bar** keeps the combination controls in reach in every
-view, sized for a finger on a touch screen.
+view, as round pistons sized for a finger on a touch screen. While it is on,
+**Set**, the frame number and the crescendo's step show here and leave the top
+bar.
 
 | Button | What it does |
 |---|---|
@@ -176,6 +178,7 @@ view, sized for a finger on a touch screen.
 | **-10** **+10** | Ten frames, or a level, back and on. |
 | **GC** | General cancel: pushes in every stop, coupler and tremulant. |
 | The frame number | The frame, or the level and the general, as in the top bar. A click asks for a frame by its number. |
+| **Crescendo** | The step the crescendo pedal is on, 0 when it is closed. Shown on an organ with a crescendo. |
 | **Show scope**, **Set scope** | Shown while the organ has scoped pistons, or while either is on. Lit while on, also when a console piston turned them on. |
 | **Record** (red, with the record symbol) | Starts a take. The button turns bright red and shows the stop square while recording; a press stops it. A take not yet saved goes into the recordings folder before a new one begins. |
 

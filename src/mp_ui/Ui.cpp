@@ -1874,7 +1874,11 @@ void MasterpieceEditor::readTopBarSetting() {
   topBarSeen_ = proc_.topBar();
   topBarKeys_.clear();
   for (const auto& key : readTopBar(topBarSeen_))
-    if (topBarOffers(key)) topBarKeys_.push_back(key);
+    // The player bar has Set and the frame: they show once. The arranging
+    // view shows the bar whole.
+    if (topBarOffers(key) &&
+        !(proc_.showPlayerBar() && topBarEditor_ == nullptr && (key == "set" || key == "frame")))
+      topBarKeys_.push_back(key);
   topBarExtras_.show(topBarKeys_);
   topBarExtras_.refresh(fullScreen_);
 }
@@ -1883,6 +1887,7 @@ void MasterpieceEditor::arrangeTopBar(bool on) {
   if (on == (topBarEditor_ != nullptr)) return;
   if (!on) {
     topBarEditor_.reset();
+    resized();
     return;
   }
   // Full screen the bar comes and goes with the mouse: it is arranged in a
@@ -4373,7 +4378,9 @@ void MasterpieceEditor::timerCallback() {
   {
     const auto tuning = TuningPanel::summary(proc_);
     if (tuningButton_.getButtonText() != tuning) tuningButton_.setButtonText(tuning);
-    tuningButton_.setStepText(crescendoStepText(proc_.crescendoStepShown()));
+    // The player bar shows the crescendo's step while it is on.
+    tuningButton_.setStepText(proc_.showPlayerBar() ? juce::String()
+                                                    : crescendoStepText(proc_.crescendoStepShown()));
     // The small figure says nothing by itself (D#1754): the tip names it.
     const juce::String tip = tuningTooltip(tuningButton_.stepText());
     if (tuningButton_.getTooltip() != tip) tuningButton_.setTooltip(tip);

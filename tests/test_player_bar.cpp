@@ -70,6 +70,27 @@ public:
       bar.forwardButton().onClick();
       MP_CHECK(proc.playerCombinations().frame() >= back, "+10 goes on, as far as the last frame");
 
+      // Shown once: Set and the frame leave the top bar while this bar is on.
+      MP_CHECK(editor.stepFrameBoundsForTest().isEmpty(), "the top bar's frame is away");
+      proc.setShowPlayerBar(false);
+      editor.resized();
+      MP_CHECK(!editor.stepFrameBoundsForTest().isEmpty(), "and back with the bar off");
+      proc.setShowPlayerBar(true);
+      editor.resized();
+
+      // The crescendo's step too, on an organ with a crescendo.
+      bar.refresh();
+      MP_CHECK(bar.crescendo().isVisible() == (proc.crescendoStepShown() >= 0), "the crescendo shows when there is one");
+      if (proc.playerCrescendoControl() != 0) {
+        proc.gotoCrescendoStep(5);
+        bar.refresh();
+        editor.tickForTest();
+        MP_CHECK(bar.crescendo().step() == 5 && proc.crescendoStepShown() == 5, "at the step the pedal is on");
+        MP_CHECK(editor.tuningStepForTest().isEmpty(), "and the tuning button leaves it to the bar");
+        proc.gotoCrescendoStep(0);
+        bar.refresh();
+      }
+
       // The frame readout follows the top bar's.
       editor.tickForTest();
       MP_CHECK(bar.frame().placeNumber.isNotEmpty() &&

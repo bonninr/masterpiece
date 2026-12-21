@@ -3,3 +3,4 @@
 "The frame before" = "Der vorige Schritt"
 "The next frame" = "Der nächste Schritt"
 "Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Das Gespielte aufnehmen; erneut drücken zum Anhalten. Eine noch nicht gespeicherte Aufnahme wird zuerst im Aufnahmeordner gespeichert"
+"The crescendo pedal's step, 0 when the pedal is closed" = "Die Stufe des Crescendotritts, 0 bei geschlossenem Tritt"

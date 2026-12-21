@@ -22,6 +22,7 @@ class RecordButton : public PistonButton {
 public:
   using PistonButton::PistonButton;
   bool recording = false;
+  bool round = false;  // as the player bar's other buttons
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
 };
 
@@ -32,6 +33,24 @@ void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture = fals
 void showRecording(RecordButton& b, bool recording);
 // The MIDI menu of a bar button: learn, the MIDI window, clear.
 void showBarMidiMenu(MasterpieceProcessor& proc, PistonButton& b, MidiTargetKind kind, Id id);
+
+// A round piston; a long name makes it a pill.
+class RoundButton : public PistonButton {
+public:
+  using PistonButton::PistonButton;
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+};
+
+// The crescendo pedal's step under its name, in a dark box as the frame's.
+class StepReadout : public juce::Component, public juce::SettableTooltipClient {
+public:
+  void setStep(int step);
+  int step() const { return step_; }
+  void paint(juce::Graphics& g) override;
+
+private:
+  int step_ = -1;
+};
 
 class PlayerBar : public juce::Component, private juce::Timer {
 public:
@@ -65,22 +84,24 @@ public:
   PistonButton& showScopeButton() { return showScope_; }
   PistonButton& setScopeButton() { return setScope_; }
   FrameLabel& frame() { return frame_; }
+  StepReadout& crescendo() { return crescendo_; }
 
 private:
   void timerCallback() override { refresh(); }
   void midiMenu(PistonButton& b, MidiTargetKind kind, Id id) { showBarMidiMenu(proc_, b, kind, id); }
 
   MasterpieceProcessor& proc_;
-  PistonButton set_{TRANS("Set")};
+  RoundButton set_{TRANS("Set")};
   std::array<std::unique_ptr<PistonButton>, 10> digits_;
-  PistonButton prev_{"-"};
-  PistonButton next_{"+"};
-  PistonButton back_{"-10"};
-  PistonButton forward_{"+10"};
-  PistonButton cancel_{TRANS("GC")};
+  RoundButton prev_{"-"};
+  RoundButton next_{"+"};
+  RoundButton back_{"-10"};
+  RoundButton forward_{"+10"};
+  RoundButton cancel_{TRANS("GC")};
   FrameLabel frame_;
-  PistonButton showScope_{TRANS("Show scope")};
-  PistonButton setScope_{TRANS("Set scope")};
+  StepReadout crescendo_;
+  RoundButton showScope_{TRANS("Show scope")};
+  RoundButton setScope_{TRANS("Set scope")};
   RecordButton record_{TRANS("Record")};
   bool levels_ = false;
   int perLevel_ = 10;

@@ -530,6 +530,7 @@ public:
   void tickForTest() { timerCallback(); }
   juce::Rectangle<int> stepFrameBoundsForTest() const { return stepFrame_.getBoundsInParent(); }
   // The readout's two numbers as drawn, "level|place".
+  juce::String tuningStepForTest() const { return tuningButton_.stepText(); }
   juce::String stepFrameNumbersForTest() const { return stepFrame_.levelNumber + "|" + stepFrame_.placeNumber; }
   void organLoadedForTest() {
     MasterpieceProcessor::LoadResult loaded;

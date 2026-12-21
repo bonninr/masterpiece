@@ -10,15 +10,17 @@ namespace mp::ui {
 namespace {
 
 const juce::Colour kBar{0xff15171c};
-const juce::Colour kUnset{0xff262a33};
-const juce::Colour kSet{0xff3a4150};
+const juce::Colour kReadout{0xff0b0c0e};
 const juce::Colour kLit{0xffd9a441};
 const juce::Colour kCapture{0xffb03a32};
 const juce::Colour kText{0xffe6e9ef};
 const juce::Colour kTextDim{0xff7d8594};
 
 void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour = kLit) {
-  const juce::Colour bg = lit ? litColour : (set ? kSet : kUnset);
+  // The program's own button colour, so both bars match; dark for a frame
+  // with nothing in it.
+  const auto plain = b.getLookAndFeel().findColour(juce::TextButton::buttonColourId);
+  const juce::Colour bg = lit ? litColour : (set ? plain : plain.darker(0.9f));
   const juce::Colour fg = lit ? (litColour == kLit ? juce::Colours::black : kText) : (set ? kText : kTextDim);
   b.setColour(juce::TextButton::buttonColourId, bg);
   b.setColour(juce::TextButton::buttonOnColourId, bg);
@@ -26,7 +28,56 @@ void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour
   b.setColour(juce::TextButton::textColourOnId, fg);
 }
 
+// A circle, or a pill where the button is wide.
+juce::Rectangle<float> roundShape(const juce::Component& b) {
+  const auto r = b.getLocalBounds().toFloat().reduced(0.75f);
+  if (r.getWidth() > r.getHeight() * 1.25f) return r;
+  const float d = juce::jmin(r.getWidth(), r.getHeight());
+  return r.withSizeKeepingCentre(d, d);
+}
+
+void drawRound(juce::Graphics& g, const juce::TextButton& b, juce::Colour colour, bool highlighted, bool down) {
+  const auto shape = roundShape(b);
+  const float corner = shape.getHeight() / 2.0f;
+  if (down) colour = colour.brighter(0.35f);
+  else if (highlighted) colour = colour.brighter(0.15f);
+  const float alpha = b.isEnabled() ? 1.0f : 0.5f;
+  g.setColour(colour.withMultipliedAlpha(alpha));
+  g.fillRoundedRectangle(shape, corner);
+  g.setColour(b.getLookAndFeel().findColour(juce::ComboBox::outlineColourId).withMultipliedAlpha(alpha));
+  g.drawRoundedRectangle(shape, corner, 1.0f);
+}
+
+juce::Font roundFont(float height) { return juce::Font(juce::FontOptions(juce::jmin(15.0f, height * 0.4f))); }
+
 } // namespace
+
+void RoundButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
+  drawRound(g, *this, findColour(buttonColourId), highlighted, down);
+  const auto shape = roundShape(*this);
+  g.setColour(findColour(textColourOffId).withMultipliedAlpha(isEnabled() ? 1.0f : 0.5f));
+  g.setFont(roundFont(shape.getHeight()));
+  g.drawFittedText(getButtonText(), shape.reduced(3.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
+}
+
+void StepReadout::setStep(int step) {
+  if (step == step_) return;
+  step_ = step;
+  repaint();
+}
+
+void StepReadout::paint(juce::Graphics& g) {
+  auto r = getLocalBounds().toFloat();
+  g.setColour(kReadout);
+  g.fillRoundedRectangle(r, 5.0f);
+  const auto name = r.removeFromTop(r.getHeight() * 0.36f).reduced(3.0f, 0.0f);
+  g.setColour(juce::Colour(0xffb9c2d0));
+  g.setFont(juce::Font(juce::FontOptions(juce::jmin(11.0f, name.getHeight() * 0.85f))));
+  g.drawFittedText(TRANS("Crescendo"), name.toNearestInt(), juce::Justification::centredBottom, 1, 0.6f);
+  g.setColour(juce::Colour(0xffffe8cf));
+  g.setFont(juce::Font(juce::FontOptions(r.getHeight() * 0.92f, juce::Font::bold)));
+  g.drawText(juce::String(step_), r, juce::Justification::centred, false);
+}
 
 void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture) {
   paintButton(b, set, lit, capture ? kCapture : kLit);
@@ -42,8 +93,9 @@ void showRecording(RecordButton& b, bool recording) {
 }
 
 void RecordButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
-  getLookAndFeel().drawButtonBackground(g, *this, recording ? juce::Colour(0xffff3b30) : juce::Colour(0xffa8231d),
-                                        highlighted, down);
+  const juce::Colour red = recording ? juce::Colour(0xffff3b30) : juce::Colour(0xffa8231d);
+  if (round) drawRound(g, *this, red, highlighted, down);
+  else getLookAndFeel().drawButtonBackground(g, *this, red, highlighted, down);
   const auto r = getLocalBounds().toFloat();
   const float d = juce::jmin(r.getHeight() * 0.5f, r.getWidth() * 0.6f, 20.0f);
   const auto mark = juce::Rectangle<float>(d, d).withCentre(r.getCentre());
@@ -69,7 +121,7 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
 
   for (int i = 0; i < 10; ++i) {
     const int d = i;
-    digits_[static_cast<size_t>(i)] = std::make_unique<PistonButton>(juce::String(d));
+    digits_[static_cast<size_t>(i)] = std::make_unique<RoundButton>(juce::String(d));
     auto& b = *digits_[static_cast<size_t>(i)];
     addAndMakeVisible(b);
     b.onClick = [this, d] {
@@ -107,6 +159,9 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   frame_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
   frame_.onClick = [this] { askForFrame(proc_); };
 
+  addChildComponent(crescendo_);
+  crescendo_.setTooltip(TRANS("The crescendo pedal's step, 0 when the pedal is closed"));
+
   addChildComponent(showScope_);
   showScope_.setTooltip(TRANS("While on, a scoped piston draws its scope on the organ and puts every other "
                               "control off. Turned off, the registration comes back"));
@@ -118,6 +173,7 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   setScope_.onRightClick = [this] { midiMenu(setScope_, MidiTargetKind::ScopeSet, 0); };
 
   addAndMakeVisible(record_);
+  record_.round = true;
   record_.setTooltip(TRANS("Record a take of what is played; press again to stop. A take not yet saved is "
                            "saved in the recordings folder first"));
   record_.onClick = [this] {
@@ -206,6 +262,13 @@ void PlayerBar::refresh() {
   paintButton(showScope_, true, proc_.showScope());
   paintButton(setScope_, true, proc_.scopeArmed(), kCapture);
 
+  const int step = proc_.crescendoStepShown();
+  if (crescendo_.isVisible() != (step >= 0)) {
+    crescendo_.setVisible(step >= 0);
+    relayout = true;
+  }
+  if (step >= 0) crescendo_.setStep(step);
+
   showRecording(record_, proc_.recorder().isRecording());
 
   if (relayout) resized();
@@ -215,31 +278,41 @@ void PlayerBar::paint(juce::Graphics& g) {
   g.fillAll(kBar);
   g.setColour(juce::Colour(0xff2a2e37));
   g.fillRect(0, 0, getWidth(), 1);
+  g.setColour(kReadout);
+  g.fillRoundedRectangle(frame_.getBounds().toFloat(), 5.0f);
 }
 
 void PlayerBar::resized() {
   // Each control's width at full size, in groups with a gap between them;
-  // a narrow window shrinks them all alike.
+  // a narrow window shrinks them all alike. The pistons are round and of one
+  // size; a long name takes the width it needs.
   struct Part {
     juce::Component* c;
     int width;
     bool gapBefore;
   };
   std::vector<Part> parts;
-  parts.push_back({&set_, 60, false});
+  constexpr int kPiston = 44;
+  const auto wide = [](const juce::TextButton& b) {
+    const int text = juce::roundToInt(
+        juce::GlyphArrangement::getStringWidth(roundFont(static_cast<float>(kHeight - 9)), b.getButtonText()));
+    return text <= kPiston - 12 ? kPiston : text + 32;
+  };
+  parts.push_back({&set_, wide(set_), false});
   for (int i = 0; i < 10; ++i)
-    if (digits_[static_cast<size_t>(i)]->isVisible()) parts.push_back({digits_[static_cast<size_t>(i)].get(), 44, i == 0});
-  parts.push_back({&prev_, 44, true});
-  parts.push_back({&next_, 44, false});
-  parts.push_back({&back_, 52, true});
-  parts.push_back({&forward_, 52, false});
-  parts.push_back({&cancel_, 52, true});
-  parts.push_back({&frame_, 120, true});
+    if (digits_[static_cast<size_t>(i)]->isVisible()) parts.push_back({digits_[static_cast<size_t>(i)].get(), kPiston, i == 0});
+  parts.push_back({&prev_, kPiston, true});
+  parts.push_back({&next_, kPiston, false});
+  parts.push_back({&back_, kPiston, true});
+  parts.push_back({&forward_, kPiston, false});
+  parts.push_back({&cancel_, wide(cancel_), true});
+  parts.push_back({&frame_, 100, true});
+  if (crescendo_.isVisible()) parts.push_back({&crescendo_, 76, false});
   if (showScope_.isVisible()) {
-    parts.push_back({&showScope_, 104, true});
-    parts.push_back({&setScope_, 96, false});
+    parts.push_back({&showScope_, wide(showScope_), true});
+    parts.push_back({&setScope_, wide(setScope_), false});
   }
-  parts.push_back({&record_, 60, true});
+  parts.push_back({&record_, kPiston, true});
 
   constexpr int kGroupGap = 12;
   auto r = getLocalBounds().reduced(6, 4);
@@ -247,6 +320,9 @@ void PlayerBar::resized() {
   int natural = 0;
   for (const auto& p : parts) natural += p.width + (p.gapBefore ? kGroupGap : 0);
   const float scale = natural > r.getWidth() ? static_cast<float>(r.getWidth()) / static_cast<float>(natural) : 1.0f;
+  // In the middle of the window, as far as Record at the right end allows.
+  const int rest = natural - kPiston - kGroupGap;
+  r.removeFromLeft(juce::jlimit(0, std::max(0, r.getWidth() - natural), (r.getWidth() - rest) / 2));
   for (const auto& p : parts) {
     if (p.gapBefore) r.removeFromLeft(juce::roundToInt(kGroupGap * scale));
     // Record keeps the far end, as on a console's own strip.
