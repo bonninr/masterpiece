@@ -6406,6 +6406,14 @@ static juce::String consoleFileText(const MidiMap& console, const MidiMap& previ
   return text;
 }
 
+// True when a console button works one of the player's own pistons there.
+static bool worksConsoleTarget(const MidiMap& map, const MidiSource& source) {
+  const auto& rows = map.bindings();
+  return std::any_of(rows.begin(), rows.end(), [&](const MidiBinding& b) {
+    return b.source == source && MidiMap::isConsoleTarget(b.targetKind);
+  });
+}
+
 bool MasterpieceProcessor::saveMidiMap() const {
   if (savesHeld()) return false;
   // Two files: what belongs to this organ -- its stops, shoes, manuals,
@@ -6450,11 +6458,19 @@ bool MasterpieceProcessor::saveMidiMap() const {
           if (c.source.deviceId != MidiDeviceMap::kAnyDevice)
             c.source.deviceId = console.devices().idFor(previous.devices().nameFor(b.source.deviceId),
                                                         previous.devices().identifierFor(b.source.deviceId));
+          // Its button now works a scoped piston, a reversible or another of
+          // the player's own: bound again here, it took the button back at
+          // the next load (#1214).
+          if (!c.alongside && worksConsoleTarget(console, c.source)) continue;
           kept[{b.targetKind, b.targetId}].push_back(c);
         }
       for (auto& [key, list] : kept) byManual.emplace(key, std::move(list));
     }
-    for (const auto& [key, list] : byManual) console.setBindingsFor(key.first, key.second, list);
+    // A button kept for both works both: the divisional beside the other.
+    for (auto& [key, list] : byManual) {
+      for (auto& c : list) c.alongside = worksConsoleTarget(console, c.source);
+      console.setBindingsFor(key.first, key.second, list);
+    }
     // The expression pedals (#1389): set in Settings, kept as they are.
     for (const auto& b : previous.bindings())
       if (consolePedalOf(b) > 0) console.bindFrom(previous, b);
@@ -6496,7 +6512,17 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (const auto& b : routingBeforePistons_) organ.addKeyboardBinding(b);
     }
   }
+  std::vector<MidiSource> shared;
+  for (const auto& b : organ.bindings())
+    if (MidiMap::isConsoleTarget(b.targetKind)) shared.push_back(b.source);
   organ.removeBindings([](const MidiBinding& b) { return MidiMap::isConsoleTarget(b.targetKind); });
+  // What a button works here beside one of the console's own says so: the
+  // console's would replace it at the next load (#1214).
+  for (MidiBinding b : std::vector<MidiBinding>(organ.bindings()))
+    if (!b.alongside && !b.exactValues && std::find(shared.begin(), shared.end(), b.source) != shared.end()) {
+      b.alongside = true;
+      organ.replace(b);
+    }
   // The console's pedals stay the console's: an organ that kept them would
   // count them as its own and not follow a pedal set again (#1389).
   organ.removeBindings([this](const MidiBinding& b) {
@@ -6531,21 +6557,43 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& b : midiMap_.bindings())
     if (MidiMap::isConsoleTarget(b.targetKind)) own.bindFrom(midiMap_, b);
   midiMap_.removeBindings([](const MidiBinding& b) { return MidiMap::isConsoleTarget(b.targetKind); });
+  std::vector<MidiBinding> beside;
+  for (const auto& b : midiMap_.bindings())
+    if (b.alongside) beside.push_back(b);
   std::unordered_set<MidiSource, MidiSourceHash> taken;
   for (const auto& b : console.bindings())
     if (MidiMap::isConsoleTarget(b.targetKind)) {
       midiMap_.bindFrom(console, b);
       taken.insert(b.source);
     }
+  // What this organ keeps on the same buttons beside them (#1214).
+  for (const auto& b : beside) {
+    const auto here = midiMap_.bindingsFor(b.targetKind, b.targetId);
+    if (std::none_of(here.begin(), here.end(), [&](const MidiBinding* h) { return h->source == b.source; }))
+      midiMap_.bindAlongside(b);
+  }
   for (const auto& b : own.bindings())
     if (taken.count(b.source) == 0) midiMap_.bindFrom(own, b);
   // The console's divisional pistons by manual (#1259), on the division that
   // manual plays here, unless this organ maps that piston itself.
   for (const auto& b : console.bindings()) {
     const Id id = divisionalFromManual(b.targetKind, b.targetId);
-    if (id == 0 || taken.count(b.source) != 0 || !midiMap_.bindingsFor(b.targetKind, id).empty()) continue;
+    if (id == 0 || (taken.count(b.source) != 0 && !b.alongside) || !midiMap_.bindingsFor(b.targetKind, id).empty())
+      continue;
     MidiBinding here = b;
     here.targetId = id;
+    // A button this organ gives a stop of its own stays the stop's.
+    if (!b.alongside) {
+      MidiSource source = b.source;
+      if (source.deviceId != MidiDeviceMap::kAnyDevice)
+        source.deviceId = midiMap_.devices().idFor(console.devices().nameFor(b.source.deviceId),
+                                                   console.devices().identifierFor(b.source.deviceId));
+      const auto& rows = midiMap_.bindings();
+      if (std::any_of(rows.begin(), rows.end(), [&](const MidiBinding& r) {
+            return r.source == source && r.targetKind != b.targetKind;
+          }))
+        continue;
+    }
     midiMap_.bindFrom(console, here);
   }
   applyConsolePedals(console);

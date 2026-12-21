@@ -255,6 +255,30 @@ public:
       MP_CHECK(proc.saveMidiMap(), "both are saved again");
     }
 
+    // A stop of organ A learned on the divisional's button: the stop's there,
+    // the divisional's on organ B.
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads");
+      proc.midiMap().setBindingsFor(Kind::PlayerScoped, 4, {});
+      map(proc, Kind::PlayerDivisional, divisional, false);
+      MP_CHECK(proc.saveMidiMap(), "the divisional is saved");
+      map(proc, Kind::Switch, 1302, false);
+      MP_CHECK(pressed(proc).kind == Kind::Switch, "the button draws the stop");
+      MP_CHECK(proc.saveMidiMap(), "the stop's button is saved");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads once more");
+      MP_CHECK(pressed(proc).kind == Kind::Switch, "the button still draws the stop");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfB, 0, false).ok, "organ B loads");
+      MP_CHECK(pressed(proc).kind == Kind::PlayerDivisional, "organ B's divisional answers the button");
+    }
+
     mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
     for (const auto& odf : {odfA, odfB}) {
       mp::MasterpieceProcessor p;
