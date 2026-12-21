@@ -117,7 +117,7 @@ What the main window shows.
 | **Stop list size** | A submenu: **Normal**, **Large**, **Larger**. The height of the stops in the plain stop list, for a touch screen or for reading from the bench. |
 | **Piston size** | A submenu: **Normal**, **Large**, **Larger**. The size of the pistons in the Combinations window. |
 | **Large frame number** | Shows the sequencer's number alone, in large figures, in the bar; the whole readout is in its tooltip. |
-| **Player bar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. Off by default. See [The player bar](#the-player-bar). |
+| **Player bar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. On as the program comes; kept as you leave it. See [The player bar](#the-player-bar). |
 | **Arrange top bar...** | Opens the arranging view over the top bar: its controls are dragged to another place, off the bar, or onto it. Ticked while open; disabled in full screen. See [Arranging the top bar](#arranging-the-top-bar). |
 | **Scale small pages to fit** | Magnifies a page much smaller than the organ's first page until it fills the window. Off by default. See [Scaling](#scaling). |
 | **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. With a detached page in front, sizes that page's window. Disabled in full screen. |
@@ -169,6 +169,9 @@ and the volume keep the first and the others take a second.
 view, as round pistons sized for a finger on a touch screen. While it is on,
 **Set**, the frame number and the crescendo's step show here and leave the top
 bar.
+
+The arrow at its right end closes it, and the arrow at the right of the status
+line opens it again. Masterpiece remembers the choice.
 
 | Button | What it does |
 |---|---|

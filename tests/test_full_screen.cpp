@@ -79,6 +79,7 @@ struct LevelGeneralShotsProbe final : mp::test::Test {
       mp::MasterpieceProcessor proc;
       proc.prepareToPlay(48000.0, 256);
       MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+      proc.setShowPlayerBar(false);  // open, it takes the frame off the top bar
       mp::ui::MasterpieceEditor editor(proc);
       editor.setSize(1400, 760);
       editor.organLoadedForTest();

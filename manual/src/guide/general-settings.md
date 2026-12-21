@@ -383,7 +383,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `smallpagesfill` | `1`. Written only while on. | **View > Scale small pages to fit** |
 | `rememberwindows` | `0`. Written only while off. | **View > Remember window positions** |
 | `stoplistsize`, `pistonsize`, `bigframenumber` | The sizes of the stop list and the pistons, `1` Large or `2` Larger, and the large frame number. Written only when not the default. | **View > Stop list size**, **Piston size**, **Large frame number** |
-| `playerbar` | `1`. Written only while on. | **View > Player bar** |
+| `playerbar` | `0`. Written only while the bar is closed. | **View > Player bar** |
 | `topbar` | The controls of the top bar in their order, with commas between them: `volume`, `set`, `frame`, `tuning`, `save`, `panic`, `cancel`, `record`, `showscope`, `setscope`, `metronome`, `midi`, `fullscreen`, `space`; `none` for no control. Written only when not the standard bar. | **View > Arrange top bar...** |
 | `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
 | `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |

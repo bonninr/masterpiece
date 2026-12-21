@@ -4,3 +4,5 @@
 "The next frame" = "El paso siguiente"
 "Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Graba lo que se toca; pulsa otra vez para detener. Una toma aún sin guardar se guarda antes en la carpeta de grabaciones"
 "The crescendo pedal's step, 0 when the pedal is closed" = "El paso del pedal de crescendo, 0 con el pedal cerrado"
+"Close the player bar" = "Cerrar la barra del organista"
+"Open the player bar" = "Abrir la barra del organista"

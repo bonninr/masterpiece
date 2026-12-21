@@ -25,7 +25,7 @@ public:
     const juce::File global = proc.globalSettingsFile();
     const bool had = global.existsAsFile();
     const juce::String before = had ? global.loadFileAsString() : juce::String();
-    proc.setShowPlayerBar(false);
+    MP_CHECK(proc.showPlayerBar(), "on as the program comes");
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
     proc.setSimpleMode(false, false);
     proc.setStepperLevels(false);
@@ -34,11 +34,14 @@ public:
       mp::ui::MasterpieceEditor editor(proc);
       editor.setSize(1200, 700);
       auto& bar = editor.playerBar();
-      MP_CHECK(!bar.isVisible(), "off as the program comes");
-
-      proc.setShowPlayerBar(true);
-      editor.resized();
-      MP_CHECK(bar.isVisible(), "on, it is shown");
+      MP_CHECK(bar.isVisible() && !editor.openPlayerBarButton().isVisible(), "shown as the program comes");
+      bar.closeButton().onClick();
+      MP_CHECK(!bar.isVisible() && !proc.showPlayerBar(), "its arrow closes it");
+      MP_CHECK(global.loadFileAsString().contains("playerbar 0"), "and that is remembered");
+      MP_CHECK(editor.openPlayerBarButton().isVisible() && !editor.openPlayerBarButton().getBounds().isEmpty(),
+               "an arrow in the status line opens it");
+      editor.openPlayerBarButton().onClick();
+      MP_CHECK(bar.isVisible() && proc.showPlayerBar(), "it is open again");
       // Above the status line, which keeps the window's last 20 px.
       MP_CHECK(bar.getBottom() == editor.getHeight() - 20 && bar.getWidth() == editor.getWidth() &&
                    bar.getHeight() == mp::ui::PlayerBar::kHeight,
@@ -152,14 +155,14 @@ public:
     }
 
     // Kept in the general settings.
-    proc.setShowPlayerBar(true);
-    MP_CHECK(global.loadFileAsString().contains("playerbar 1"), "the setting is written");
+    proc.setShowPlayerBar(false);
+    MP_CHECK(global.loadFileAsString().contains("playerbar 0"), "closed is written");
     {
       mp::MasterpieceProcessor again;
       again.loadGlobalDefaults();
-      MP_CHECK(again.showPlayerBar(), "and read back");
+      MP_CHECK(!again.showPlayerBar(), "and read back");
     }
-    proc.setShowPlayerBar(false);
+    proc.setShowPlayerBar(true);
     if (had) global.replaceWithText(before);
     else global.deleteFile();
   }

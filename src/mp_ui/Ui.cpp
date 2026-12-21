@@ -1684,6 +1684,15 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
   };
 
   addChildComponent(playerBar_);
+  const auto showBar = [this](bool on) {
+    proc_.setShowPlayerBar(on);
+    resized();
+  };
+  playerBar_.onClose = [showBar] { showBar(false); };
+  addChildComponent(openPlayerBar_);
+  openPlayerBar_.setTitle(TRANS("Open the player bar"));
+  openPlayerBar_.setTooltip(TRANS("Open the player bar"));
+  openPlayerBar_.onClick = [showBar] { showBar(true); };
   playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
   topBarExtras_.onFullScreenPressed = [this] { setFullScreen(!fullScreen_); };
@@ -3055,6 +3064,12 @@ void MasterpieceEditor::resized() {
   }
   resetCounters_.setBounds(statusStrip.removeFromLeft(juce::jmin(statusStrip.getWidth(),
                                                                   textButtonTextWidth(resetCounters_) + 16)));
+  // The way back to a closed player bar, clear of the window's corner grip.
+  openPlayerBar_.setVisible(!proc_.showPlayerBar() && !fullScreen_);
+  if (openPlayerBar_.isVisible()) {
+    statusStrip.removeFromRight(20);
+    openPlayerBar_.setBounds(statusStrip.removeFromRight(juce::jmin(statusStrip.getWidth(), 40)));
+  }
   top_.statusLabel().setBounds(statusStrip);
 
   // One band for every control. These are the editor's own children rather

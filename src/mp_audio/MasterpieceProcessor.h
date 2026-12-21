@@ -2470,7 +2470,8 @@ public:
     writeGlobalFile();
   }
   // View > Player bar: Set, the digits, the steps, General Cancel, the
-  // frame and Record in a strip under the console. Off by default.
+  // frame and Record in a strip under the console. On by default, and kept
+  // as the player leaves it.
   bool showPlayerBar() const { return showPlayerBar_; }
   void setShowPlayerBar(bool on) {
     if (showPlayerBar_ == on) return;
@@ -3985,7 +3986,7 @@ private:
   int pistonSize_ = 0;
   bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
-  bool showPlayerBar_ = false;
+  bool showPlayerBar_ = true;
   std::string topBar_;
   std::atomic<uint32_t> midiInCount_{0};
   int levelSize_ = 10;

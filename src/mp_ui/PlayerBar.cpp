@@ -60,6 +60,16 @@ void RoundButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   g.drawFittedText(getButtonText(), shape.reduced(3.0f, 0.0f).toNearestInt(), juce::Justification::centred, 1, 0.7f);
 }
 
+void BarArrow::paintButton(juce::Graphics& g, bool highlighted, bool) {
+  const auto r = getLocalBounds().toFloat().withSizeKeepingCentre(12.0f, 6.0f);
+  juce::Path arrow;
+  arrow.startNewSubPath(r.getX(), up_ ? r.getBottom() : r.getY());
+  arrow.lineTo(r.getCentreX(), up_ ? r.getY() : r.getBottom());
+  arrow.lineTo(r.getRight(), up_ ? r.getBottom() : r.getY());
+  g.setColour(highlighted ? juce::Colours::white : juce::Colour(0xffb9c2d0));
+  g.strokePath(arrow, juce::PathStrokeType(2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+}
+
 void StepReadout::setStep(int step) {
   if (step == step_) return;
   step_ = step;
@@ -179,6 +189,13 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
     refresh();
   };
   record_.onRightClick = [this] { midiMenu(record_, MidiTargetKind::RecorderRecord, 0); };
+
+  addAndMakeVisible(close_);
+  close_.setTitle(TRANS("Close the player bar"));
+  close_.setTooltip(TRANS("Close the player bar"));
+  close_.onClick = [this] {
+    if (onClose) onClose();
+  };
 
   refresh();
 }
@@ -312,6 +329,7 @@ void PlayerBar::resized() {
 
   constexpr int kGroupGap = 12;
   auto r = getLocalBounds().reduced(6, 4);
+  close_.setBounds(r.removeFromRight(24));
   r.removeFromTop(1);
   int natural = 0;
   for (const auto& p : parts) natural += p.width + (p.gapBefore ? kGroupGap : 0);

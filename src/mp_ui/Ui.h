@@ -760,6 +760,7 @@ public:
   void addPanelItems(juce::PopupMenu& menu);
   // For a test: the player bar.
   PlayerBar& playerBar() { return playerBar_; }
+  juce::Button& openPlayerBarButton() { return openPlayerBar_; }
   // View > Arrange top bar: on, the bar's controls are dragged about; the
   // bar is kept in the general settings as it changes.
   void arrangeTopBar(bool on);
@@ -884,6 +885,7 @@ private:
   // View > Player bar: the setter, the digits, the steps, General Cancel,
   // the frame and Record under the console, off by default (D#1721).
   PlayerBar playerBar_;
+  BarArrow openPlayerBar_{true};  // in the status line while the bar is closed
   // The top bar's controls after the menus: the setting's text they were
   // read from, those this window can show, and the ones beyond the standard
   // bar's.

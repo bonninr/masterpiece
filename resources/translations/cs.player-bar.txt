@@ -4,3 +4,5 @@
 "The next frame" = "Další krok"
 "Record a take of what is played; press again to stop. A take not yet saved is saved in the recordings folder first" = "Nahrát, co se hraje; dalším stiskem zastavit. Neuložená nahrávka se nejprve uloží do složky nahrávek"
 "The crescendo pedal's step, 0 when the pedal is closed" = "Stupeň crescendového pedálu, 0 při zavřeném pedálu"
+"Close the player bar" = "Zavřít lištu varhaníka"
+"Open the player bar" = "Otevřít lištu varhaníka"

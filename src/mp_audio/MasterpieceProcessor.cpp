@@ -4976,7 +4976,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (stopListSize_ != 0) text << "stoplistsize " << stopListSize_ << "\n";
   if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
   if (bigFrameNumber_) text << "bigframenumber 1\n";
-  if (showPlayerBar_) text << "playerbar 1\n";
+  if (!showPlayerBar_) text << "playerbar 0\n";
   if (!topBar_.empty()) text << "topbar " << juce::String(topBar_) << "\n";
   if (showExpressionPedals_) text << "expressionpedals 1\n";
   if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)

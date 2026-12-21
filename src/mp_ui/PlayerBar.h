@@ -51,6 +51,16 @@ private:
   int step_ = -1;
 };
 
+// A small arrow that closes the player bar, or opens it from the status line.
+class BarArrow : public juce::Button {
+public:
+  explicit BarArrow(bool up) : juce::Button({}), up_(up) {}
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+
+private:
+  bool up_;
+};
+
 class PlayerBar : public juce::Component, private juce::Timer {
 public:
   explicit PlayerBar(MasterpieceProcessor& p);
@@ -60,6 +70,9 @@ public:
 
   // A line for the status bar: the file a take was saved to.
   std::function<void(const juce::String&)> onStatus;
+
+  // The arrow at its right end was pressed.
+  std::function<void()> onClose;
 
   // The frame readout as the top bar has it; the editor copies it here.
   void showFrame(const FrameLabel& from);
@@ -84,6 +97,7 @@ public:
   PistonButton& setScopeButton() { return setScope_; }
   FrameLabel& frame() { return frame_; }
   StepReadout& crescendo() { return crescendo_; }
+  juce::Button& closeButton() { return close_; }
 
 private:
   void timerCallback() override { refresh(); }
@@ -99,6 +113,7 @@ private:
   RoundButton cancel_{TRANS("GC")};
   FrameLabel frame_;
   StepReadout crescendo_;
+  BarArrow close_{false};
   PistonButton showScope_{TRANS("Show scope")};
   PistonButton setScope_{TRANS("Set scope")};
   RecordButton record_{TRANS("Record")};

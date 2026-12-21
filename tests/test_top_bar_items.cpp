@@ -122,6 +122,7 @@ public:
     const bool had = global.existsAsFile();
     const juce::String before = had ? global.loadFileAsString() : juce::String();
     proc.setTopBar({});
+    proc.setShowPlayerBar(false);  // open, it takes Set and the frame off this bar
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
     {
       mp::ui::MasterpieceEditor editor(proc);
