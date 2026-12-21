@@ -8,17 +8,17 @@
 
 namespace mp::ui {
 
-// The strip under the console (View > Lower toolbar): the setter, the
+// The strip under the console (View > Player bar): the setter, the
 // combination digits, the steps, General Cancel, the frame and Record, large
 // enough for a finger, so a touch console keeps them in reach in every view
 // (klangpost, D#1721). Show scope and Set scope join them while the player
 // has scoped pistons or either is on, lit as they are (#1778). The buttons
 // are fixed; each answers a right-click or a long press with its MIDI menu,
 // as the combinations window's do.
-class LowerBar : public juce::Component, private juce::Timer {
+class PlayerBar : public juce::Component, private juce::Timer {
 public:
-  explicit LowerBar(MasterpieceProcessor& p);
-  ~LowerBar() override;
+  explicit PlayerBar(MasterpieceProcessor& p);
+  ~PlayerBar() override;
 
   static constexpr int kHeight = 48;
 

@@ -4974,7 +4974,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (stopListSize_ != 0) text << "stoplistsize " << stopListSize_ << "\n";
   if (pistonSize_ != 0) text << "pistonsize " << pistonSize_ << "\n";
   if (bigFrameNumber_) text << "bigframenumber 1\n";
-  if (lowerToolbar_) text << "lowertoolbar 1\n";
+  if (showPlayerBar_) text << "playerbar 1\n";
   if (showExpressionPedals_) text << "expressionpedals 1\n";
   if (midiFeedbackOn_.load() != 127 || midiFeedbackOff_.load() != -1)
     text << "midifeedbackvalues " << midiFeedbackOn_.load() << " " << midiFeedbackOff_.load() << "\n";
@@ -5405,8 +5405,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       showExpressionPedals_ = val.getIntValue() != 0;
     } else if (key == "bigframenumber") {
       bigFrameNumber_ = val.getIntValue() != 0;
-    } else if (key == "lowertoolbar") {
-      lowerToolbar_ = val.getIntValue() != 0;
+    } else if (key == "playerbar") {
+      showPlayerBar_ = val.getIntValue() != 0;
     } else if (key == "divisionallevels") {
       player_.setOwnDivisionalLevels(val.getIntValue() != 0);
     } else if (key == "levelsize") {

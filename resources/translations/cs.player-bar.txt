@@ -1,4 +1,4 @@
-"Lower toolbar" = "Spodní panel nástrojů"
+"Player bar" = "Lišta varhaníka"
 "While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Když je Set zapnutý, stisk číslice nebo pistonu uloží vytažené rejstříky místo jejich vyvolání"
 "The frame before" = "Předchozí krok"
 "The next frame" = "Další krok"

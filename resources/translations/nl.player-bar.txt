@@ -1,4 +1,4 @@
-"Lower toolbar" = "Onderste werkbalk"
+"Player bar" = "Organistenbalk"
 "While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Met Set aan slaat een cijfer of een piston op wat getrokken is, in plaats van het op te roepen"
 "The frame before" = "De vorige stap"
 "The next frame" = "De volgende stap"

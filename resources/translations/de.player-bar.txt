@@ -1,4 +1,4 @@
-"Lower toolbar" = "Untere Werkzeugleiste"
+"Player bar" = "Organistenleiste"
 "While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Bei eingeschaltetem Set speichert ein Druck auf eine Ziffer oder einen Setzerknopf die gezogenen Register, statt sie abzurufen"
 "The frame before" = "Der vorige Schritt"
 "The next frame" = "Der nächste Schritt"

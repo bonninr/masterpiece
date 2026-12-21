@@ -1,4 +1,4 @@
-#include "LowerBar.h"
+#include "PlayerBar.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 
@@ -28,7 +28,7 @@ void paintButton(juce::TextButton& b, bool set, bool lit, juce::Colour litColour
 
 } // namespace
 
-LowerBar::LowerBar(MasterpieceProcessor& p) : proc_(p) {
+PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   addAndMakeVisible(set_);
   set_.setTooltip(TRANS("While Set is on, pressing a digit or a piston stores what is drawn "
                         "instead of recalling it"));
@@ -102,9 +102,9 @@ LowerBar::LowerBar(MasterpieceProcessor& p) : proc_(p) {
   refresh();
 }
 
-LowerBar::~LowerBar() = default;
+PlayerBar::~PlayerBar() = default;
 
-void LowerBar::visibilityChanged() {
+void PlayerBar::visibilityChanged() {
   if (isVisible()) {
     refresh();
     startTimerHz(10);
@@ -113,7 +113,7 @@ void LowerBar::visibilityChanged() {
   }
 }
 
-void LowerBar::showFrame(const FrameLabel& from) {
+void PlayerBar::showFrame(const FrameLabel& from) {
   if (frame_.levelNumber == from.levelNumber && frame_.placeNumber == from.placeNumber &&
       frame_.big == from.big && frame_.getText() == from.getText())
     return;
@@ -124,7 +124,7 @@ void LowerBar::showFrame(const FrameLabel& from) {
   frame_.repaint();
 }
 
-void LowerBar::refresh() {
+void PlayerBar::refresh() {
   const auto& pc = proc_.playerCombinations();
   const bool levels = proc_.simpleMode() || proc_.stepperLevels();
   const int perLevel = proc_.levelStep();
@@ -184,13 +184,13 @@ void LowerBar::refresh() {
   if (relayout) resized();
 }
 
-void LowerBar::paint(juce::Graphics& g) {
+void PlayerBar::paint(juce::Graphics& g) {
   g.fillAll(kBar);
   g.setColour(juce::Colour(0xff2a2e37));
   g.fillRect(0, 0, getWidth(), 1);
 }
 
-void LowerBar::resized() {
+void PlayerBar::resized() {
   // Each control's width at full size, in groups with a gap between them;
   // a narrow window shrinks them all alike.
   struct Part {
@@ -231,7 +231,7 @@ void LowerBar::resized() {
   }
 }
 
-void LowerBar::midiMenu(PistonButton& b, MidiTargetKind kind, Id id) {
+void PlayerBar::midiMenu(PistonButton& b, MidiTargetKind kind, Id id) {
   const auto& map = std::as_const(proc_).midiMap();
   // A right-click while a learn is armed backs out of it.
   if (map.learning()) {
@@ -258,7 +258,7 @@ void LowerBar::midiMenu(PistonButton& b, MidiTargetKind kind, Id id) {
   menu.addItem(4, TRANS("MIDI window..."));
   menu.addItem(3, TRANS("Clear mapping"), mapped);
   const juce::String name = b.getButtonText();
-  juce::Component::SafePointer<LowerBar> safe(this);
+  juce::Component::SafePointer<PlayerBar> safe(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&b), [safe, kind, id, name](int choice) {
     if (safe == nullptr) return;
     auto& p = safe->proc_;

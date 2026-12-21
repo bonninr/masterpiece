@@ -1,4 +1,4 @@
-// The lower toolbar (D#1721): off as the program comes; on, a strip along the
+// The player bar (D#1721): off as the program comes; on, a strip along the
 // bottom of the window that the console gives room to. Its Set, digits,
 // steps, General Cancel and Record do what the combinations window's do;
 // Show scope and Set scope join it with scoped pistons and are lit as they are
@@ -14,9 +14,9 @@
 
 using mp::test::Category;
 
-class LowerToolbarTest final : public mp::test::Test {
+class PlayerBarTest final : public mp::test::Test {
 public:
-  LowerToolbarTest() : Test("functional.ui.lower-toolbar", Category::Functional) {}
+  PlayerBarTest() : Test("functional.ui.player-bar", Category::Functional) {}
 
   void run() override {
     juce::MessageManager::getInstance();
@@ -25,7 +25,7 @@ public:
     const juce::File global = proc.globalSettingsFile();
     const bool had = global.existsAsFile();
     const juce::String before = had ? global.loadFileAsString() : juce::String();
-    proc.setLowerToolbar(false);
+    proc.setShowPlayerBar(false);
     MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the organ loads");
     proc.setSimpleMode(false, false);
     proc.setStepperLevels(false);
@@ -33,14 +33,14 @@ public:
     {
       mp::ui::MasterpieceEditor editor(proc);
       editor.setSize(1200, 700);
-      auto& bar = editor.lowerBar();
+      auto& bar = editor.playerBar();
       MP_CHECK(!bar.isVisible(), "off as the program comes");
 
-      proc.setLowerToolbar(true);
+      proc.setShowPlayerBar(true);
       editor.resized();
       MP_CHECK(bar.isVisible(), "on, it is shown");
       MP_CHECK(bar.getBottom() == editor.getHeight() && bar.getWidth() == editor.getWidth() &&
-                   bar.getHeight() == mp::ui::LowerBar::kHeight,
+                   bar.getHeight() == mp::ui::PlayerBar::kHeight,
                "along the whole bottom of the window");
       for (auto* c : editor.getChildren())
         if (c != &bar && c->isVisible() && !c->getBounds().isEmpty() && c->getY() < bar.getY())
@@ -115,29 +115,29 @@ public:
         out.createDirectory();
         editor.setSize(1280, 760);
         bar.refresh();
-        juce::FileOutputStream s(out.getChildFile("lower-toolbar.png"));
+        juce::FileOutputStream s(out.getChildFile("player-bar.png"));
         s.setPosition(0);
         s.truncate();
         juce::PNGImageFormat().writeImageToStream(editor.createComponentSnapshot(editor.getLocalBounds(), true, 1.0f), s);
       }
 
-      proc.setLowerToolbar(false);
+      proc.setShowPlayerBar(false);
       editor.resized();
       MP_CHECK(!bar.isVisible(), "off again, it is gone");
     }
 
     // Kept in the general settings.
-    proc.setLowerToolbar(true);
-    MP_CHECK(global.loadFileAsString().contains("lowertoolbar 1"), "the setting is written");
+    proc.setShowPlayerBar(true);
+    MP_CHECK(global.loadFileAsString().contains("playerbar 1"), "the setting is written");
     {
       mp::MasterpieceProcessor again;
-      MP_CHECK(again.lowerToolbar(), "and read back");
+      MP_CHECK(again.showPlayerBar(), "and read back");
     }
-    proc.setLowerToolbar(false);
+    proc.setShowPlayerBar(false);
     if (had) global.replaceWithText(before);
     else global.deleteFile();
   }
 };
-static LowerToolbarTest g_lowerToolbar;
+static PlayerBarTest g_playerBar;
 
 #endif  // MP_TEST_HAS_AUDIO

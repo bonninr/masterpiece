@@ -62,8 +62,8 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/OrganSettings.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CombinationsWindow.cpp
-  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LowerBar.h
-  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LowerBar.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PlayerBar.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/PlayerBar.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/CouplersWindow.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnInTurnWindow.h

@@ -27,7 +27,7 @@
 #include "TuningPanel.h"
 #include "Console.h"
 #include "LearnToast.h"
-#include "LowerBar.h"
+#include "PlayerBar.h"
 #include "PageWindow.h"
 #include "Panels.h"
 #if MP_HAS_SCORE
@@ -747,8 +747,8 @@ public:
   // The panels part of the View menu: each panel, the console, and new,
   // rename and delete. Item ids from 1000. Public for its test.
   void addPanelItems(juce::PopupMenu& menu);
-  // For a test: the lower toolbar.
-  LowerBar& lowerBar() { return lowerBar_; }
+  // For a test: the player bar.
+  PlayerBar& playerBar() { return playerBar_; }
 
 private:
   // A panel on screen: its tab, or its window brought to the front.
@@ -865,9 +865,9 @@ private:
   // shoes are not drawn has no other way to work them with a mouse.
   bool showingSwell_ = false;  // from the setting, at the editor's start
   StopJamb jamb_;
-  // View > Lower toolbar: the setter, the digits, the steps, General Cancel,
+  // View > Player bar: the setter, the digits, the steps, General Cancel,
   // the frame and Record under the console, off by default (D#1721).
-  LowerBar lowerBar_;
+  PlayerBar playerBar_;
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
   juce::Viewport jambView_;

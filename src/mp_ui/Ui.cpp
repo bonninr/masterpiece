@@ -1426,7 +1426,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
       top_(p),
       console_(p),
       jamb_(p),
-      lowerBar_(p),
+      playerBar_(p),
       expression_(p),
       keyboard_(p.keyboardState(),
                 juce::MidiKeyboardComponent::horizontalKeyboard) {
@@ -1629,8 +1629,8 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     top_.setStatus(TRANS("Stored in %1").replace("%1", juce::String(where)));
   };
 
-  addChildComponent(lowerBar_);
-  lowerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
+  addChildComponent(playerBar_);
+  playerBar_.onStatus = [this](const juce::String& line) { top_.setStatus(line); };
 
   addAndMakeVisible(stepPrev_);
   stepPrev_.onClick = [this] { proc_.stepperPrev(); };
@@ -3001,12 +3001,12 @@ void MasterpieceEditor::resized() {
     r = getLocalBounds();
   }
 
-  // The lower toolbar takes the bottom of the window, full screen too: the
+  // The player bar takes the bottom of the window, full screen too: the
   // console and the keyboard share what is left.
-  lowerBar_.setVisible(proc_.lowerToolbar());
-  if (lowerBar_.isVisible()) {
-    lowerBar_.setBounds(r.removeFromBottom(LowerBar::kHeight));
-    lowerBar_.toFront(false);
+  playerBar_.setVisible(proc_.showPlayerBar());
+  if (playerBar_.isVisible()) {
+    playerBar_.setBounds(r.removeFromBottom(PlayerBar::kHeight));
+    playerBar_.toFront(false);
   }
 
   // The tabs keep a strip of their own, and only when there is more than one
@@ -3787,7 +3787,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
     menu.addSubMenu(TRANS("Piston size"), pistons);
   }
   menu.addItem(27, TRANS("Large frame number"), true, proc_.bigFrameNumber());
-  menu.addItem(19, TRANS("Lower toolbar"), true, proc_.lowerToolbar());
+  menu.addItem(19, TRANS("Player bar"), true, proc_.showPlayerBar());
   // Each item its own number: the handler below runs every branch that
   // matches, so a shared number does two things at once. 15 is the stop list.
   menu.addItem(17, TRANS("Scale small pages to fit"), true, proc_.smallPagesFill());
@@ -3854,7 +3854,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::viewMenu() {
                          if (safe->combinations_ != nullptr) safe->combinations_->panel().relayout();
                        }
                        if (c == 19) {
-                         safe->proc_.setLowerToolbar(!safe->proc_.lowerToolbar());
+                         safe->proc_.setShowPlayerBar(!safe->proc_.showPlayerBar());
                          safe->resized();
                        }
                        if (c == 27) {
@@ -4230,7 +4230,7 @@ void MasterpieceEditor::timerCallback() {
   // Every frame is there (#1245): the next one too, set or not.
   stepNext_.setEnabled(seq.frame() < PlayerCombinations::kMaxFrames);
   setter_.setToggleState(capturing, juce::dontSendNotification);
-  if (lowerBar_.isVisible()) lowerBar_.showFrame(stepFrame_);
+  if (playerBar_.isVisible()) playerBar_.showFrame(stepFrame_);
   {
     const auto where = proc_.storeTargetName();
     const juce::String tip =

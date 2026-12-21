@@ -117,7 +117,7 @@ What the main window shows.
 | **Stop list size** | A submenu: **Normal**, **Large**, **Larger**. The height of the stops in the plain stop list, for a touch screen or for reading from the bench. |
 | **Piston size** | A submenu: **Normal**, **Large**, **Larger**. The size of the pistons in the Combinations window. |
 | **Large frame number** | Shows the sequencer's number alone, in large figures, in the bar; the whole readout is in its tooltip. |
-| **Lower toolbar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. Off by default. See [The lower toolbar](#the-lower-toolbar). |
+| **Player bar** | Shows a strip of large buttons along the bottom of the window, in full screen too: **Set**, the digits **0** to **9**, the steps, **GC**, the frame number and **Record**. **Show scope** and **Set scope** join them while the organ has scoped pistons. The console takes the room left above it. Off by default. See [The player bar](#the-player-bar). |
 | **Scale small pages to fit** | Magnifies a page much smaller than the organ's first page until it fills the window. Off by default. See [Scaling](#scaling). |
 | **Fit window to page** | Sizes the window to the page shown, at 100 % or at the largest size that fits the screen, and centres it on its screen. With a detached page in front, sizes that page's window. Disabled in full screen. |
 | **Remember window positions** | Opens each window where it was last closed. Ticked by default. |
@@ -130,11 +130,11 @@ The expression pedals, the keyboard and the page windows are described in the
 sections below. **Highlight played keys** is described under
 [Highlight played keys](#highlight-played-keys). The sizes are kept in
 `settings.mpglobal` as `stoplistsize`, `pistonsize`, `bigframenumber`,
-`smallpagesfill` and `rememberwindows`; the lower toolbar as `lowertoolbar`.
+`smallpagesfill` and `rememberwindows`; the player bar as `playerbar`.
 
-### The lower toolbar
+### The player bar
 
-**View > Lower toolbar** keeps the combination controls in reach in every
+**View > Player bar** keeps the combination controls in reach in every
 view, sized for a finger on a touch screen.
 
 | Button | What it does |

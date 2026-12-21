@@ -1,4 +1,4 @@
-"Lower toolbar" = "Dolny pasek narzędzi"
+"Player bar" = "Pasek organisty"
 "While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Gdy Set jest włączony, naciśnięcie cyfry lub pistonu zapisuje wyciągnięte głosy zamiast je przywołać"
 "The frame before" = "Poprzedni krok"
 "The next frame" = "Następny krok"

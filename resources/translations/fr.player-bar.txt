@@ -1,4 +1,4 @@
-"Lower toolbar" = "Barre d'outils inférieure"
+"Player bar" = "Barre de l'organiste"
 "While Set is on, pressing a digit or a piston stores what is drawn instead of recalling it" = "Set activé, un chiffre ou un piston enregistre la registration tirée au lieu de la rappeler"
 "The frame before" = "Le pas précédent"
 "The next frame" = "Le pas suivant"
