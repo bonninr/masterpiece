@@ -3520,6 +3520,7 @@ void MasterpieceProcessor::beginKeyboardLearn(Id keyboardId, int row) {
   endCaptureLocked();
   if (keyboardId == 0) return;
   keyboardLearnRow_ = row;
+  keyboardLearnWhole_ = false;
   keyboardLearn_.store(keyboardId, std::memory_order_release);
   capture_.store(MidiCapture::KeyboardLearn, std::memory_order_release);
 }
@@ -3581,17 +3582,25 @@ void MasterpieceProcessor::takeKeyboardKey(int deviceId, int channel, int note) 
     // can press the right one after the second.
     keyboardLearnDevice_ = deviceId;
     keyboardLearnChannel_ = channel;
+    keyboardLearnLowAtMs_ = blockTimeMs_;
+    keyboardLearnWhole_ = false;
     keyboardLearnLow_.store(note, std::memory_order_release);
     return;
   }
-  // The highest key is another key of the same keyboard (#1773). The lowest
-  // key arriving again, by a second port that carries the same keyboard or a
-  // key that bounced, used to end the learn at once with a one-key range;
-  // a key of another console made a range of two keyboards.
-  if (note == keyboardLearnLow_.load(std::memory_order_acquire) || deviceId != keyboardLearnDevice_ ||
-      channel != keyboardLearnChannel_)
-    return;
-  keyboardLearnHigh_ = note;
+  // The second key is a key of the same keyboard (#1773): a key of another
+  // console made a range of two keyboards.
+  if (deviceId != keyboardLearnDevice_ || channel != keyboardLearnChannel_) return;
+  if (note == keyboardLearnLow_.load(std::memory_order_acquire)) {
+    // The first key again. At once, it is the same press arriving twice, by
+    // a second port that carries the keyboard or a key that bounced, which
+    // used to end the learn with a one-key range. Pressed again after that,
+    // it is the player's answer: the whole keyboard (D#1757).
+    if (blockTimeMs_ - keyboardLearnLowAtMs_ < kKeyboardLearnAgainMs) return;
+    keyboardLearnWhole_ = true;
+  } else {
+    keyboardLearnHigh_ = note;
+    keyboardLearnWhole_ = false;
+  }
   takenFor_ = MidiCapture::KeyboardLearn;
   takePending_.store(true, std::memory_order_release);
 }
@@ -3628,8 +3637,17 @@ void MasterpieceProcessor::applyTakenCapture() {
     // the top two octaves of one keyboard for a short manual wants those keys
     // to play that manual's bottom notes, not to fall off the end of it.
     const auto it = model_.keyboards.find(keyboard);
-    if (it != model_.keyboards.end() && it->second.numKeys > 0)
+    const bool compass = it != model_.keyboards.end() && it->second.numKeys > 0;
+    if (keyboardLearnWhole_) {
+      // The whole keyboard: the manual's own compass, each key its own note,
+      // or every key of the channel when the organ states no compass.
+      b.lowKey = compass ? it->second.firstMidiNote : 0;
+      b.highKey = compass ? it->second.firstMidiNote + it->second.numKeys - 1 : 127;
+      b.transpose = 0;
+    } else if (compass) {
       b.transpose = it->second.firstMidiNote - b.lowKey;
+    }
+    keyboardLearnWhole_ = false;
 
     // The row the player selected is filled, and keeps its velocity, debounce
     // and short octave (#565); with none, the learned row is the manual's only.

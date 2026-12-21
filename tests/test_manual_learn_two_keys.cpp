@@ -168,6 +168,58 @@ public:
       for (const bool twice : {false, true})
         for (const bool otherConsole : {false, true}) runCase(filter, twice, otherConsole);
     MP_CHECK(report.empty(), "each keyboard learns its lowest and highest key:" + report);
+
+    // The same key pressed twice takes the whole keyboard (D#1757): that
+    // key's device and channel, over the manual's compass.
+    for (const bool filter : {false, true}) {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(file, 0, false).ok, "the organ loads");
+      proc.setRateAndBufferSizeDetails(48000.0, 256);
+      proc.prepareToPlay(48000.0, 256);
+      proc.setLearnNoiseFilter(filter);
+      const int keystation = proc.registerMidiDevice("Keystation 61", "usb-keystation");
+      const int mirror = proc.registerMidiDevice("Merged port", "virtual-merge");
+      juce::AudioBuffer<float> buf(2, 256);
+      const auto blocks = [&](double ms) {
+        for (int i = 0; i < static_cast<int>(ms / (256.0 / 48.0)) + 1; ++i) {
+          buf.clear();
+          juce::MidiBuffer none;
+          proc.processBlock(buf, none);
+        }
+        proc.serviceMidiRequests();
+      };
+      // One press of middle C on channel 7, arriving by both ports at once.
+      const auto pressC = [&] {
+        proc.pushMidi(keystation, juce::MidiMessage::noteOn(7, 60, 0.8f));
+        proc.pushMidi(mirror, juce::MidiMessage::noteOn(7, 60, 0.8f));
+        blocks(filter ? 400.0 : 160.0);
+        proc.pushMidi(keystation, juce::MidiMessage::noteOff(7, 60));
+        proc.pushMidi(mirror, juce::MidiMessage::noteOff(7, 60));
+        blocks(200.0);
+      };
+      const auto kbs = proc.playableKeyboards();
+      if (kbs.size() < 2) {
+        MP_CHECK(false, "the organ has a manual");
+        return;
+      }
+      const mp::Id kb = kbs[1];
+      const auto& model = proc.organModel().keyboards.at(kb);
+      const std::string with = filter ? ", noise filter" : "";
+      proc.beginKeyboardLearn(kb, -1);
+      pressC();
+      MP_CHECK(proc.keyboardLearning() == kb && proc.keyboardLearnHasLowKey(),
+               "after one press, arriving by two ports, the learn waits" + with);
+      pressC();
+      const auto* row = proc.midiMap().keyboardBindingAt(kb, 0);
+      MP_CHECK(proc.keyboardLearning() == 0 && row != nullptr, "the same key again ends the learn with a row" + with);
+      if (row != nullptr)
+        MP_CHECK(row->channel == 7 && row->lowKey == model.firstMidiNote &&
+                     row->highKey == model.firstMidiNote + model.numKeys - 1 && row->transpose == 0,
+                 "the row: the key's channel, the manual's whole compass, no transposition: " +
+                     std::to_string(row->lowKey) + ".." + std::to_string(row->highKey) + " ch " +
+                     std::to_string(row->channel) + " transpose " + std::to_string(row->transpose) + with);
+      proc.releaseResources();
+    }
     dir.deleteRecursively();
   }
 };

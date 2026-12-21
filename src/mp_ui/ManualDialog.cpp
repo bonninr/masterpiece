@@ -181,6 +181,10 @@ ManualDialog::ManualDialog(MasterpieceProcessor& p, Id keyboardId)
   };
 
   addAndMakeVisible(learn_);
+  addChildComponent(learnHint_);
+  learnHint_.setAlwaysOnTop(true);
+  learnHint_.setColour(juce::BubbleComponent::backgroundColourId, juce::Colour(0xfff3efe2));
+  learnHint_.setColour(juce::BubbleComponent::outlineColourId, juce::Colour(0xff6b6f78));
   learn_.setTooltip(TRANS("Press the lowest key you want, then the highest"));
   learn_.onClick = [this] {
     // Learning a manual is two presses: the ends of the range. Anything in
@@ -339,6 +343,17 @@ void ManualDialog::timerCallback() {
     list_.repaint();
   }
   learning_ = learning;
+  // The balloon says what the two presses are for as long as the learn waits.
+  if (learning && !learnHint_.isVisible()) {
+    juce::AttributedString text;
+    text.setJustification(juce::Justification::centredLeft);
+    text.append(TRANS("Press the first and the last key of the keyboard. The same key pressed twice takes "
+                      "the whole keyboard."),
+                juce::FontOptions(14.0f), juce::Colour(0xff1b1d22));
+    learnHint_.showAt(&learn_, text, 0, false, false);
+  } else if (!learning && learnHint_.isVisible()) {
+    learnHint_.setVisible(false);
+  }
 
   auto* bl = static_cast<BindingList*>(model_.get());
   const auto mine = bl->rows();

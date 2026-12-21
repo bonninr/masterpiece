@@ -77,6 +77,8 @@ private:
   // as Organ settings says it.
   juce::Label empty_;
   juce::TextButton add_{TRANS("Add")}, remove_{TRANS("Remove")}, learn_{TRANS("Learn from a key")};
+  // While a learn waits: what to press, in a balloon at the button (D#1757).
+  juce::BubbleMessageComponent learnHint_;
 
   juce::Label deviceLabel_, channelLabel_, rangeLabel_, transposeLabel_,
       velocityLabel_, debounceLabel_;
