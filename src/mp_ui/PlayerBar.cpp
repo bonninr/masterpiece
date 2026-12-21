@@ -42,25 +42,19 @@ void showRecording(RecordButton& b, bool recording) {
 }
 
 void RecordButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
-  auto& lf = getLookAndFeel();
-  lf.drawButtonBackground(g, *this, findColour(buttonColourId), highlighted, down);
-  auto r = getLocalBounds().reduced(6, 0).toFloat();
-  const float d = juce::jmin(r.getHeight() * 0.42f, 18.0f);
-  const juce::String text = getButtonText();
-  const juce::Font font(juce::FontOptions(juce::jmin(15.0f, r.getHeight() * 0.42f)));
-  const float textW = juce::GlyphArrangement::getStringWidth(font, text);
-  const bool roomForText = r.getWidth() >= d + 6.0f + textW;
-  const float startX = roomForText ? r.getCentreX() - (d + 6.0f + textW) / 2.0f : r.getCentreX() - d / 2.0f;
-  const juce::Rectangle<float> dot(startX, r.getCentreY() - d / 2.0f, d, d);
-  g.setColour(recording ? juce::Colour(0xffff3b30) : juce::Colour(0xff9a2a24));
-  g.fillEllipse(dot);
-  g.setColour(juce::Colours::black.withAlpha(0.35f));
-  g.drawEllipse(dot, 1.0f);
-  if (!roomForText) return;
-  g.setColour(findColour(textColourOffId));
-  g.setFont(font);
-  g.drawText(text, juce::Rectangle<float>(dot.getRight() + 6.0f, r.getY(), textW + 2.0f, r.getHeight()),
-             juce::Justification::centredLeft, false);
+  getLookAndFeel().drawButtonBackground(g, *this, recording ? juce::Colour(0xffff3b30) : juce::Colour(0xffa8231d),
+                                        highlighted, down);
+  const auto r = getLocalBounds().toFloat();
+  const float d = juce::jmin(r.getHeight() * 0.5f, r.getWidth() * 0.6f, 20.0f);
+  const auto mark = juce::Rectangle<float>(d, d).withCentre(r.getCentre());
+  g.setColour(juce::Colours::white);
+  if (recording) {
+    g.fillRoundedRectangle(mark.reduced(d * 0.12f), 1.5f);
+    return;
+  }
+  const float ring = juce::jmax(1.5f, d * 0.1f);
+  g.drawEllipse(mark.reduced(ring / 2.0f), ring);
+  g.fillEllipse(mark.reduced(d * 0.25f));
 }
 
 PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
@@ -245,7 +239,7 @@ void PlayerBar::resized() {
     parts.push_back({&showScope_, 104, true});
     parts.push_back({&setScope_, 96, false});
   }
-  parts.push_back({&record_, 104, true});
+  parts.push_back({&record_, 60, true});
 
   constexpr int kGroupGap = 12;
   auto r = getLocalBounds().reduced(6, 4);

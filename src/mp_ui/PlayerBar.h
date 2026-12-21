@@ -15,8 +15,9 @@ namespace mp::ui {
 // has scoped pistons or either is on, lit as they are (#1778). The buttons
 // are fixed; each answers a right-click or a long press with its MIDI menu,
 // as the combinations window's do.
-// Record with its red dot (klangpost, D#1721): the dot dark while idle,
-// bright red while a take is made; the word beside it, Record or Stop.
+// Record (klangpost, D#1721): a red button with the record symbol, bright red
+// with the stop square while a take is made. Its text, Record or Stop, is
+// what a screen reader says.
 class RecordButton : public PistonButton {
 public:
   using PistonButton::PistonButton;
@@ -27,7 +28,7 @@ public:
 // A bar button's colours: `set` for one that can be pressed to effect, `lit`
 // while what it stands for is on, red rather than amber when that captures.
 void paintBarButton(juce::TextButton& b, bool set, bool lit, bool capture = false);
-// Record while idle and while a take is made: its colours, word and dot.
+// Record while idle and while a take is made: its colours, word and symbol.
 void showRecording(RecordButton& b, bool recording);
 // The MIDI menu of a bar button: learn, the MIDI window, clear.
 void showBarMidiMenu(MasterpieceProcessor& proc, PistonButton& b, MidiTargetKind kind, Id id);

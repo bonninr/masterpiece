@@ -177,7 +177,7 @@ view, sized for a finger on a touch screen.
 | **GC** | General cancel: pushes in every stop, coupler and tremulant. |
 | The frame number | The frame, or the level and the general, as in the top bar. A click asks for a frame by its number. |
 | **Show scope**, **Set scope** | Shown while the organ has scoped pistons, or while either is on. Lit while on, also when a console piston turned them on. |
-| **Record** | Starts a take. Its red dot lights up and the button reads **Stop** while recording; a press stops it. A take not yet saved goes into the recordings folder before a new one begins. |
+| **Record** (red, with the record symbol) | Starts a take. The button turns bright red and shows the stop square while recording; a press stops it. A take not yet saved goes into the recordings folder before a new one begins. |
 
 A right-click or a long press on a button opens its MIDI menu: **Learn**,
 **MIDI window...** and **Clear mapping**, as in the Combinations window.

@@ -25,7 +25,7 @@ const Known kKnown[] = {
     {"save", [] { return TRANS("Save state"); }, 38, 46},
     {"panic", [] { return TRANS("Panic"); }, 38, 46},
     {"cancel", [] { return TRANS("General cancel"); }, 48, 56},
-    {"record", [] { return TRANS("Record"); }, 88, 96},
+    {"record", [] { return TRANS("Record"); }, 44, 52},
     {"showscope", [] { return TRANS("Show scope"); }, 84, 92},
     {"setscope", [] { return TRANS("Set scope"); }, 76, 84},
     {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
@@ -220,12 +220,10 @@ int TopBarExtras::width(const std::string& key, bool mobile) const {
   const int usual = topBarItemWidth(key, mobile);
   const auto it = parts_.find(key);
   auto* b = it != parts_.end() ? dynamic_cast<juce::TextButton*>(it->second.get()) : nullptr;
-  if (b == nullptr || key == "cancel") return usual;
-  // As wide as its name in this language, within reason; Record shows its
-  // dot beside the longer of its two words.
+  if (b == nullptr || key == "cancel" || key == "record") return usual;
+  // As wide as its name in this language, within reason.
   const auto font = b->getLookAndFeel().getTextButtonFont(*b, 32);
-  float text = juce::GlyphArrangement::getStringWidth(font, topBarItemName(key));
-  if (key == "record") text = std::max(text, juce::GlyphArrangement::getStringWidth(font, TRANS("Stop"))) + 20.0f;
+  const float text = juce::GlyphArrangement::getStringWidth(font, topBarItemName(key));
   return juce::jlimit(usual, 150, juce::roundToInt(text) + 24);
 }
 
