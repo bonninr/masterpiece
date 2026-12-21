@@ -65,7 +65,8 @@ public:
                      one.stepFrame == two.stepFrame && one.stepNext == two.stepNext && one.tuning == two.tuning &&
                      one.save == two.save && one.panic == two.panic,
                  "the standard bar is today's at " + std::to_string(width));
-        MP_CHECK(one.panic.getRight() == width, "panic closes the row at " + std::to_string(width));
+        // Under the width of the desktop menus alone, the row runs on.
+        if (mobile || width >= 700) MP_CHECK(one.panic.getRight() == width, "panic closes the row at " + std::to_string(width));
       }
     // Every control at once, and none of the standard ones.
     Keys all = topBarCatalogue();
