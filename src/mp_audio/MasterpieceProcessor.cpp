@@ -7691,6 +7691,11 @@ void MasterpieceProcessor::stopNoteByKey(PressId key, int velocity) {
     const auto pressed = eventKeys_.find(key);
     if (pressed == eventKeys_.end()) return;
     const auto [keyboard, note] = pressed->second;
+    // The drawn key is the one the hand played, marked down under it: the
+    // note sounds elsewhere when the organ is transposed or the device's
+    // key map moves it (#1761).
+    const auto origin = eventKeyOrigin_.find(key);
+    const int played = origin != eventKeyOrigin_.end() ? origin->second.playedNote : note;
     eventKeys_.erase(pressed);
     eventKeyOrigin_.erase(key);
     const bool stillHeld = std::any_of(eventKeys_.begin(), eventKeys_.end(), [&](const auto& k) {
@@ -7699,7 +7704,7 @@ void MasterpieceProcessor::stopNoteByKey(PressId key, int velocity) {
     if (stillHeld) return;
     palletVelocity_ = velocity;
     keyMoved(keyboard, note, false);
-    setKeyDown(keyboard, note, false);
+    setKeyDown(keyboard, played, false);
     drainNetworkMoves();
     return;
   }
