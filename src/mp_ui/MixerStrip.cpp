@@ -68,11 +68,13 @@ int FaderLook::capLength(const juce::Slider& s) {
 int FaderLook::getSliderThumbRadius(juce::Slider& s) { return capLength(s) / 2; }
 
 juce::PopupMenu::Options FaderLook::getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) {
-  return mp::ui::closingClickStays(juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label));
+  return mp::ui::closingClickStays(ui::FollowingLook::getOptionsForComboBoxPopupMenu(box, label));
 }
 
 void FaderLook::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float startAngle,
                                  float endAngle, juce::Slider& s) {
+  const ui::ScopedTone toned(s, {juce::Slider::thumbColourId, juce::Slider::rotarySliderFillColourId,
+                                juce::Slider::rotarySliderOutlineColourId});
   const float alpha = s.isEnabled() ? 1.0f : 0.45f;
   const auto box = juce::Rectangle<float>(static_cast<float>(x), static_cast<float>(y), static_cast<float>(w),
                                           static_cast<float>(h));
@@ -114,6 +116,8 @@ void FaderLook::drawRotarySlider(juce::Graphics& g, int x, int y, int w, int h, 
 juce::Font FaderLook::getComboBoxFont(juce::ComboBox&) { return juce::Font(juce::FontOptions(12.0f)); }
 
 void FaderLook::drawComboBox(juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box) {
+  const ui::ScopedTone toned(box, {juce::ComboBox::backgroundColourId, juce::ComboBox::outlineColourId,
+                                  juce::ComboBox::arrowColourId});
   const auto bounds = juce::Rectangle<int>(0, 0, w, h).toFloat().reduced(0.5f);
   g.setColour(box.findColour(juce::ComboBox::backgroundColourId));
   g.fillRoundedRectangle(bounds, 3.0f);
@@ -140,21 +144,22 @@ void FaderLook::positionComboBoxText(juce::ComboBox& box, juce::Label& label) {
 }
 
 juce::Label* FaderLook::createSliderTextBox(juce::Slider& s) {
-  auto* l = LookAndFeel_V4::createSliderTextBox(s);
+  auto* l = ui::FollowingLook::createSliderTextBox(s);
   l->setColour(juce::Label::textColourId, juce::Colour(0xff9fe0ff));
   l->setColour(juce::Label::backgroundColourId, juce::Colour(0xff0d0e10));
   l->setColour(juce::Label::outlineColourId, juce::Colour(0xff2c2e33));
   l->setColour(juce::Label::textWhenEditingColourId, juce::Colours::white);
   l->setColour(juce::Label::backgroundWhenEditingColourId, juce::Colour(0xff0d0e10));
-  l->setColour(juce::TextEditor::highlightColourId, juce::Colour(0xff2f5d7a));
+  ui::setStyledColour(*l, juce::TextEditor::highlightColourId, juce::Colour(0xff2f5d7a));
   l->setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
   return l;
 }
 
 void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float sliderPos, float minPos,
                                  float maxPos, juce::Slider::SliderStyle style, juce::Slider& s) {
+  const ui::ScopedTone toned(s, {juce::Slider::thumbColourId});
   if (style != juce::Slider::LinearVertical && style != juce::Slider::LinearHorizontal) {
-    LookAndFeel_V4::drawLinearSlider(g, x, y, w, h, sliderPos, minPos, maxPos, style, s);
+    ui::FollowingLook::drawLinearSlider(g, x, y, w, h, sliderPos, minPos, maxPos, style, s);
     return;
   }
   const bool vertical = style == juce::Slider::LinearVertical;
@@ -213,7 +218,7 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         const bool isUnity = std::abs(v - unity) < 1.0e-6;
         const float len = isUnity ? 6.0f : 4.0f;
         const float thick = isUnity ? 1.5f : 1.0f;
-        g.setColour((isUnity ? kUnityTick : kTick).withMultipliedAlpha(alpha));
+        g.setColour(ui::tone((isUnity ? kUnityTick : kTick).withMultipliedAlpha(alpha)));
         g.fillRect(capLeft - 2.0f - len, py - thick / 2.0f, len, thick);
         g.fillRect(capRight + 2.0f, py - thick / 2.0f, len, thick);
         if (!numbers) continue;
@@ -221,7 +226,7 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         for (float wy : written) clear = clear && std::abs(wy - py) >= 10.0f;
         if (!clear) continue;
         written.push_back(py);
-        g.setColour((isUnity ? kUnityTick : kTickText).withMultipliedAlpha(alpha));
+        g.setColour(ui::tone((isUnity ? kUnityTick : kTickText).withMultipliedAlpha(alpha)));
         g.drawText(tickText(v), juce::Rectangle<float>(area.getX(), py - 5.5f, textRight - area.getX(), 11.0f),
                    juce::Justification::centredRight, false);
       }
@@ -241,8 +246,8 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         // 0 dB reaches past the cap, so it shows with the cap on it.
         const float len = isUnity ? (bright ? 10.0f : 5.0f) : (bright ? 5.0f : 3.0f);
         const float thick = isUnity ? (bright ? 2.0f : 1.5f) : (bright ? 1.5f : 1.0f);
-        g.setColour((isUnity ? (bright ? kFullVolumeTick : kUnityTick) : bright ? kBrightTick : kTick)
-                        .withMultipliedAlpha(alpha));
+        g.setColour(ui::tone((isUnity ? (bright ? kFullVolumeTick : kUnityTick) : bright ? kBrightTick : kTick)
+                        .withMultipliedAlpha(alpha)));
         g.fillRect(px - thick / 2.0f, slot.getY() - len - 1.0f, thick, len);
         g.fillRect(px - thick / 2.0f, slot.getBottom() + 1.0f, thick, len);
         // 100 %, 0 dB on the top bar's volume: one light orange line through the slot
@@ -257,7 +262,7 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
         for (const auto& w : written) clear = clear && !w.expanded(2.0f, 0.0f).intersects(box);
         if (!clear) continue;
         written.push_back(box);
-        g.setColour((isUnity ? kUnityTick : kTickText).withMultipliedAlpha(alpha));
+        g.setColour(ui::tone((isUnity ? kUnityTick : kTickText).withMultipliedAlpha(alpha)));
         g.drawText(text, box, juce::Justification::centred, false);
       }
     }
@@ -569,7 +574,7 @@ void ChannelStrip::setTopControl(juce::Component* c) {
     // The strip's own look, keeping the colours the dialog gives a box.
     for (int id : {juce::ComboBox::backgroundColourId, juce::ComboBox::outlineColourId,
                    juce::ComboBox::arrowColourId, juce::ComboBox::textColourId})
-      box->setColour(id, box->findColour(id));
+      if (!ui::styleTones()) box->setColour(id, box->findColour(id));
     box->setLookAndFeel(&FaderLook::shared());
   }
   if (c != nullptr) addAndMakeVisible(c);
@@ -620,13 +625,13 @@ void ChannelStrip::resized() {
 
 void ChannelStrip::paint(juce::Graphics& g) {
   const auto r = getLocalBounds().toFloat().reduced(1.0f, 0.0f);
-  juce::ColourGradient panel(juce::Colour(0xff2d2f34), r.getX(), r.getY(), juce::Colour(0xff1d1e22), r.getX(),
+  juce::ColourGradient panel(ui::tone(juce::Colour(0xff2d2f34)), r.getX(), r.getY(), ui::tone(juce::Colour(0xff1d1e22)), r.getX(),
                              r.getBottom(), false);
   g.setGradientFill(panel);
   g.fillRoundedRectangle(r, 4.0f);
-  g.setColour(juce::Colour(0xff3c3e44));
+  g.setColour(ui::tone(juce::Colour(0xff3c3e44)));
   g.drawRoundedRectangle(r.reduced(0.5f), 4.0f, 1.0f);
-  g.setColour(kindColour(kind_).withAlpha(0.85f));
+  g.setColour(ui::tone(kindColour(kind_).withAlpha(0.85f)));
   g.fillRoundedRectangle(r.getX() + 3.0f, r.getY() + 1.0f, r.getWidth() - 6.0f, 3.0f, 1.5f);
 
   // The scale: every 2 dB a short tick, the marks labelled; 0 dB, the level
@@ -638,7 +643,7 @@ void ChannelStrip::paint(juce::Graphics& g) {
     return static_cast<float>(fader.getY()) + static_cast<float>(fader.getPositionOfValue(value));
   };
   // The minor ticks where at least 4 px apart.
-  g.setColour(juce::Colour(0xff5c5f66));
+  g.setColour(ui::tone(juce::Colour(0xff5c5f66)));
   float lastY = 1.0e9f;
   for (int db = -38; db <= 24; db += 2) {
     const float y = yOf(LiveLevels::valueOf(static_cast<float>(db)));
@@ -653,7 +658,7 @@ void ChannelStrip::paint(juce::Graphics& g) {
   const auto mark = [&](double value, const juce::String& text) {
     const float y = yOf(value);
     const bool unity = juce::roundToInt(value) == LiveLevels::kFull;
-    g.setColour(unity ? kUnityTick : kTickText);
+    g.setColour(ui::tone(unity ? kUnityTick : kTickText));
     g.fillRect(tickRight - (unity ? 8.0f : 5.0f), y - (unity ? 1.0f : 0.5f), unity ? 8.0f : 5.0f, unity ? 2.0f : 1.0f);
     if (narrow_) return;
     for (float wy : written)

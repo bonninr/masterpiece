@@ -100,6 +100,9 @@ add_library(mp_audio STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/LearnToast.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Mobile.h
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Mobile.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/StyleParts.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Styles.h
+  ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/Styles.cpp
   ${CMAKE_CURRENT_SOURCE_DIR}/../mp_ui/SettingsBackup.cpp
 )
 # An exported settings archive says which version wrote it.

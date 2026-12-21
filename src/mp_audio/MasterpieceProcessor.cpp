@@ -1,5 +1,6 @@
 #include "MasterpieceProcessor.h"
 #include "EqText.h"
+#include "../mp_ui/StyleParts.h"
 #include "../mp_control/ConsoleProfile.h"
 #include "MpControllers.h"
 #include "../mp_core/Prefetch.h"
@@ -4901,6 +4902,9 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (language_.isNotEmpty()) text << "language " << language_ << "\n";
   if (textSize_ != 100) text << "textsize " << textSize_ << "\n";
   if (textFont_.isNotEmpty()) text << "textfont " << textFont_ << "\n";
+  if (style_.isNotEmpty()) text << "style " << style_ << "\n";
+  for (const auto& [name, parts] : savedStyles_)
+    text << "styleuser " << mp::ui::StyleParts::fromString(parts).fullString() << " " << name << "\n";
   text << "metronome " << juce::String(metronome_.tempo(), 1) << " " << metronome_.beatsPerBar() << " "
        << juce::String(metronome_.level(), 2) << " " << static_cast<int>(metronome_.sound()) << "\n";
   if (metronomePair_.load() > 0) text << "metronomeoutput " << metronomePair_.load() << "\n";
@@ -5155,6 +5159,7 @@ void MasterpieceProcessor::applyChosenLanguage() {
       if (key == "language") language_ = val.toLowerCase();
       else if (key == "textsize") textSize_ = juce::jlimit(100, 200, val.getIntValue());
       else if (key == "textfont") textFont_ = val;
+      else readStyleLine(key, val);
     }
   applyLanguage(language_);
 }
@@ -5280,6 +5285,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       textSize_ = juce::jlimit(100, 200, val.getIntValue());
     } else if (key == "textfont") {
       textFont_ = val;
+    } else if (readStyleLine(key, val)) {
     } else if (key == "loadticks") {
       loadTicks_.store(val.getIntValue() != 0, std::memory_order_release);
     } else if (key == "cancelresetskeyboards") {
@@ -6309,6 +6315,65 @@ void MasterpieceProcessor::setTextSizeSetting(int percent) {
   if (textSize_ == percent) return;
   textSize_ = percent;
   writeGlobalFile();
+}
+
+void MasterpieceProcessor::setStyleSetting(const juce::String& parts) {
+  const auto line = mp::ui::StyleParts::fromString(parts).toString();
+  if (style_ == line) return;
+  style_ = line;
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::saveStyle(const juce::String& name, const juce::String& parts) {
+  const auto n = name.trim();
+  if (n.isEmpty()) return;
+  const auto line = mp::ui::StyleParts::fromString(parts).fullString();
+  auto at = std::find_if(savedStyles_.begin(), savedStyles_.end(), [&](const auto& s) { return s.first == n; });
+  if (at != savedStyles_.end()) at->second = line;
+  else savedStyles_.emplace_back(n, line);
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::deleteSavedStyle(const juce::String& name) {
+  const auto before = savedStyles_.size();
+  savedStyles_.erase(std::remove_if(savedStyles_.begin(), savedStyles_.end(),
+                                    [&](const auto& s) { return s.first == name; }),
+                     savedStyles_.end());
+  if (savedStyles_.size() != before) writeGlobalFile();
+}
+
+bool MasterpieceProcessor::readStyleLine(const juce::String& key, const juce::String& val) {
+  using mp::ui::StyleParts;
+  if (key == "style") {
+    style_ = StyleParts::fromString(val).toString();
+  } else if (key == "styleuser") {
+    // Five words of parts, then the name.
+    auto name = val;
+    for (int i = 0; i < 5; ++i) name = name.fromFirstOccurrenceOf(" ", false, false).trimStart();
+    name = name.trim();
+    if (name.isEmpty()) return true;
+    const auto parts = StyleParts::fromString(val).fullString();
+    auto at = std::find_if(savedStyles_.begin(), savedStyles_.end(), [&](const auto& s) { return s.first == name; });
+    if (at != savedStyles_.end()) at->second = parts;
+    else savedStyles_.emplace_back(name, parts);
+  } else if (key == "windowstyle" || key == "buttonstyle") {
+    // The two styles of the first 0.12 dev builds, as parts.
+    auto parts = StyleParts::fromString(style_);
+    if (key == "windowstyle") {
+      const auto from = StyleParts::fromStyles(val, {});
+      parts.colours = from.colours;
+      parts.controls = from.controls;
+    } else {
+      const auto from = StyleParts::fromStyles({}, val);
+      parts.buttons = from.buttons;
+      parts.buttonColours = from.buttonColours;
+      parts.roundPistons = from.roundPistons;
+    }
+    style_ = parts.toString();
+  } else {
+    return false;
+  }
+  return true;
 }
 
 void MasterpieceProcessor::setTextFontSetting(const juce::String& name) {

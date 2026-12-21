@@ -1993,6 +1993,15 @@ public:
   int textSizeSetting() const { return textSize_; }
   void setTextSizeSetting(int percent);
   juce::String textFontSetting() const { return textFont_; }
+  // The style (#1751) as the line of mp::ui::StyleParts; empty for the
+  // standard one.
+  juce::String styleSetting() const { return style_; }
+  void setStyleSetting(const juce::String& parts);
+  // The player's own styles, by name, each with its line of parts.
+  const std::vector<std::pair<juce::String, juce::String>>& savedStyles() const { return savedStyles_; }
+  // Keeps `parts` under `name`, in place of a style of that name.
+  void saveStyle(const juce::String& name, const juce::String& parts);
+  void deleteSavedStyle(const juce::String& name);
   void setTextFontSetting(const juce::String& name);
   // Session-only form of the above: flips the switch without writing the
   // global file. Headless tools use this so a measurement render never
@@ -4306,6 +4315,10 @@ private:
   juce::String language_;  // empty: the system's
   int textSize_ = 100;
   juce::String textFont_;
+  juce::String style_;
+  std::vector<std::pair<juce::String, juce::String>> savedStyles_;
+  // A line of the style in the global file: true when `key` is one.
+  bool readStyleLine(const juce::String& key, const juce::String& val);
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
   mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)

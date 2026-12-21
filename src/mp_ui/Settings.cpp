@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "CalloutGrip.h"
 #include "../mp_audio/DataFolder.h"
@@ -1245,7 +1246,7 @@ void EnginePanel::timerCallback() {
   memory_.setText(text, juce::dontSendNotification);
 }
 
-void EnginePanel::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff1b1e24)); }
+void EnginePanel::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff1b1e24))); }
 
 // The memory settings as combinations worth having, rather than as four
 // independent questions. Measured on a 44-stop, 17 GB set these span 21.6 GB
@@ -3603,14 +3604,14 @@ public:
 
   // The curve on +-24 dB, 20 Hz to 20 kHz on a log scale; grey while off.
   void paint(juce::Graphics& g) override {
-    g.fillAll(juce::Colour(0xff15171c));
+    g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
-    g.setColour(juce::Colour(0xff1f232b));
+    g.setColour(tone(juce::Colour(0xff1f232b)));
     g.fillRoundedRectangle(a, 4.0f);
     const auto yOf = [&](double db) {
       return a.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, (db + 24.0) / 48.0)) * a.getHeight();
     };
-    g.setColour(juce::Colour(0xff3a4150));
+    g.setColour(tone(juce::Colour(0xff3a4150)));
     g.drawHorizontalLine(juce::roundToInt(yOf(0.0)), a.getX(), a.getRight());
     VoicingEqSettings eq = shown();
     const bool on = eq.on;
@@ -3624,7 +3625,7 @@ public:
       if (c == 0) curve.startNewSubPath(x, y);
       else curve.lineTo(x, y);
     }
-    g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+    g.setColour(tone(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0)));
     g.strokePath(curve, juce::PathStrokeType(1.5f));
   }
 
@@ -3779,22 +3780,22 @@ public:
       const auto b = faders_[i]->getBounds();
       // The sharps a shade darker, as on the keyboard.
       if (juce::MidiMessage::isMidiNoteBlack(notes_[i])) {
-        g.setColour(juce::Colour(0xff111317));
+        g.setColour(tone(juce::Colour(0xff111317)));
         g.fillRect(b);
       }
       if (notes_[i] == chosen_) {
-        g.setColour(juce::Colour(0xff2e4a3a));
+        g.setColour(tone(juce::Colour(0xff2e4a3a)));
         g.fillRect(b);
-        g.setColour(juce::Colours::white);
+        g.setColour(tone(juce::Colours::white));
         g.drawRect(b, 1);
       }
       // Every pipe named under its fader (#1259): the C's and the chosen
       // pipe brighter, the sharps dimmer.
       const bool strong = notes_[i] % 12 == 0 || notes_[i] == chosen_;
-      g.setColour(notes_[i] == chosen_ ? juce::Colours::white
+      g.setColour(tone(notes_[i] == chosen_ ? juce::Colours::white
                   : strong           ? juce::Colours::lightgrey
                   : juce::MidiMessage::isMidiNoteBlack(notes_[i]) ? juce::Colour(0xff7d8594)
-                                                                  : juce::Colour(0xffa9b1bf));
+                                                                  : juce::Colour(0xffa9b1bf)));
       g.setFont(juce::FontOptions(strong ? 10.5f : 9.0f));
       g.drawText(noteName(notes_[i]), b.getX(), b.getBottom() + 1, kFaderW, kNameH - 2,
                  juce::Justification::centred);
@@ -4932,20 +4933,20 @@ public:
   // output's crossover filters; grey while the EQ is off, the filters still
   // drawn.
   void paint(juce::Graphics& g) override {
-    g.fillAll(juce::Colour(0xff15171c));
+    g.fillAll(windowBackground());
     const auto a = curveArea_.toFloat();
-    g.setColour(juce::Colour(0xff1f232b));
+    g.setColour(tone(juce::Colour(0xff1f232b)));
     g.fillRoundedRectangle(a, 4.0f);
     const auto xOfHz = [&](double hz) { return a.getX() + a.getWidth() * static_cast<float>(std::log10(hz / 20.0) / 3.0); };
     const auto yOf = [&](double db) {
       return a.getBottom() - static_cast<float>(juce::jlimit(0.0, 1.0, (db + 18.0) / 36.0)) * a.getHeight();
     };
-    g.setColour(juce::Colour(0xff2c313b));
+    g.setColour(tone(juce::Colour(0xff2c313b)));
     for (double hz : {100.0, 1000.0, 10000.0}) g.drawVerticalLine(juce::roundToInt(xOfHz(hz)), a.getY(), a.getBottom());
     for (double db : {-12.0, 12.0}) g.drawHorizontalLine(juce::roundToInt(yOf(db)), a.getX(), a.getRight());
-    g.setColour(juce::Colour(0xff3a4150));
+    g.setColour(tone(juce::Colour(0xff3a4150)));
     g.drawHorizontalLine(juce::roundToInt(yOf(0.0)), a.getX(), a.getRight());
-    g.setColour(juce::Colour(0xff6a7180));
+    g.setColour(tone(juce::Colour(0xff6a7180)));
     g.setFont(juce::FontOptions(11.0f));
     static const std::pair<double, const char*> kMarks[] = {{100.0, "100"}, {1000.0, "1k"}, {10000.0, "10k"}};
     for (const auto& [hz, text] : kMarks)
@@ -4965,7 +4966,7 @@ public:
       if (c == 0) curve.startNewSubPath(x, yOf(db));
       else curve.lineTo(x, yOf(db));
     }
-    g.setColour(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0));
+    g.setColour(tone(on ? juce::Colour(0xffe8eaee) : juce::Colour(0xff8a91a0)));
     g.strokePath(curve, juce::PathStrokeType(1.5f));
   }
 
@@ -7991,6 +7992,48 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   for (int i = 0; i < fonts.size(); ++i) font_.addItem(fonts[i], i + 2);
   font_.setSelectedId(fonts.indexOf(proc_.textFontSetting()) + 2, juce::dontSendNotification);
   font_.onChange = [this] { proc_.setTextFontSetting(font_.getSelectedId() == 1 ? juce::String() : font_.getText()); };
+  addAndMakeVisible(presetLabel_);
+  styleLabel(presetLabel_, TRANS("Style"));
+  addAndMakeVisible(preset_);
+  preset_.setTooltip(TRANS("A whole style. Change any part below, and keep the result as a style of your own"));
+  preset_.onChange = [this] {
+    const int id = preset_.getSelectedId();
+    if (const auto parts = presetParts(id)) applyParts(*parts, id);
+  };
+  const auto part = [this](juce::Label& label, const juce::String& text, juce::ComboBox& box,
+                           const std::vector<StyleName>& names, const juce::String& tip) {
+    addAndMakeVisible(label);
+    styleLabel(label, text);
+    addAndMakeVisible(box);
+    for (size_t i = 0; i < names.size(); ++i) box.addItem(names[i].name, static_cast<int>(i) + 1);
+    box.setTooltip(tip);
+    box.onChange = [this] { applyParts(chosenParts()); };
+  };
+  part(coloursLabel_, TRANS("Colours"), colours_, windowColourChoices(),
+       TRANS("The colours of every window. High contrast suits low vision"));
+  part(controlsLabel_, TRANS("Lists and sliders"), controls_, controlChoices(),
+       TRANS("How lists, boxes, sliders and scroll bars draw"));
+  part(shapeLabel_, TRANS("Buttons"), shape_, buttonShapeChoices(), TRANS("The shape of the buttons and pistons"));
+  part(buttonColoursLabel_, TRANS("Button colours"), buttonColours_, buttonColourChoices(),
+       TRANS("The colours of the buttons and pistons"));
+  addAndMakeVisible(roundPistons_);
+  roundPistons_.setButtonText(TRANS("Round pistons"));
+  roundPistons_.setTooltip(TRANS("Generals and divisionals as round pistons"));
+  roundPistons_.onClick = [this] { applyParts(chosenParts()); };
+  addAndMakeVisible(saveStyle_);
+  saveStyle_.setButtonText(TRANS("Save style..."));
+  saveStyle_.setTooltip(TRANS("Keeps these parts as a style of your own, in the list of styles"));
+  saveStyle_.onClick = [this] { saveStyleAs(); };
+  addAndMakeVisible(deleteStyle_);
+  deleteStyle_.setButtonText(TRANS("Delete style"));
+  deleteStyle_.setTooltip(TRANS("Removes this style of your own from the list"));
+  deleteStyle_.onClick = [this] {
+    const auto& saved = proc_.savedStyles();
+    const auto at = static_cast<size_t>(preset_.getSelectedId() - kSavedStyle);
+    if (preset_.getSelectedId() >= kSavedStyle && at < saved.size()) proc_.deleteSavedStyle(saved[at].first);
+    showParts(chosenParts());
+  };
+  showParts(StyleParts::fromString(proc_.styleSetting()));
   language_.addItem(TRANS("System default"), 1);
   language_.addItem("English", 2);
   // Each language is named in itself, so a player who cannot read the current
@@ -8012,18 +8055,119 @@ LanguagePanel::LanguagePanel(MasterpieceProcessor& p) : proc_(p) {
   };
 }
 
+StyleParts LanguagePanel::chosenParts() const {
+  const auto key = [](const juce::ComboBox& box, const std::vector<StyleName>& names) {
+    const int i = juce::jlimit(0, static_cast<int>(names.size()) - 1, box.getSelectedId() - 1);
+    return juce::String(names[static_cast<size_t>(i)].key);
+  };
+  StyleParts p;
+  p.colours = key(colours_, windowColourChoices());
+  p.controls = key(controls_, controlChoices());
+  p.buttons = key(shape_, buttonShapeChoices());
+  p.buttonColours = key(buttonColours_, buttonColourChoices());
+  p.roundPistons = roundPistons_.getToggleState();
+  return p;
+}
+
+std::optional<StyleParts> LanguagePanel::presetParts(int id) const {
+  const auto presets = stylePresets();
+  if (id >= 1 && id <= static_cast<int>(presets.size())) return presets[static_cast<size_t>(id - 1)].parts;
+  const auto& saved = proc_.savedStyles();
+  if (id >= kSavedStyle && static_cast<size_t>(id - kSavedStyle) < saved.size())
+    return StyleParts::fromString(saved[static_cast<size_t>(id - kSavedStyle)].second);
+  return std::nullopt;
+}
+
+void LanguagePanel::showParts(const StyleParts& parts, int prefer) {
+  const int before = preset_.getSelectedId();
+  preset_.clear(juce::dontSendNotification);
+  const auto presets = stylePresets();
+  for (size_t i = 0; i < presets.size(); ++i) preset_.addItem(presets[i].name, static_cast<int>(i) + 1);
+  const auto& saved = proc_.savedStyles();
+  if (!saved.empty()) preset_.addSeparator();
+  for (size_t i = 0; i < saved.size(); ++i) preset_.addItem(saved[i].first, kSavedStyle + static_cast<int>(i));
+  int shown = 0;
+  for (const int id : {prefer, before})
+    if (shown == 0 && presetParts(id) == parts) shown = id;
+  for (int i = 0; i < preset_.getNumItems() && shown == 0; ++i)
+    if (presetParts(preset_.getItemId(i)) == parts) shown = preset_.getItemId(i);
+  if (shown != 0) preset_.setSelectedId(shown, juce::dontSendNotification);
+  else preset_.setText(TRANS("Custom"), juce::dontSendNotification);
+  const auto select = [](juce::ComboBox& box, const std::vector<StyleName>& names, const juce::String& key) {
+    box.setSelectedId(1, juce::dontSendNotification);
+    for (size_t i = 0; i < names.size(); ++i)
+      if (key == names[i].key) box.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
+  };
+  select(colours_, windowColourChoices(), parts.colours);
+  select(controls_, controlChoices(), parts.controls);
+  select(shape_, buttonShapeChoices(), parts.buttons);
+  select(buttonColours_, buttonColourChoices(), parts.buttonColours);
+  roundPistons_.setToggleState(parts.roundPistons, juce::dontSendNotification);
+  deleteStyle_.setEnabled(shown >= kSavedStyle);
+}
+
+void LanguagePanel::applyParts(const StyleParts& parts, int prefer) {
+  proc_.setStyleSetting(parts.toString());
+  applyStyle(parts, proc_.textFontSetting());
+  showParts(parts, prefer);
+}
+
+void LanguagePanel::saveStyleAs() {
+  namePrompt_ = std::make_unique<juce::AlertWindow>(
+      TRANS("Save style"), TRANS("A name for these colours and buttons. A style of the same name gives way to them."),
+      juce::MessageBoxIconType::NoIcon);
+  namePrompt_->addTextEditor("name", preset_.getSelectedId() >= kSavedStyle ? preset_.getText() : juce::String(),
+                             TRANS("Name"));
+  namePrompt_->addButton(TRANS("Save"), 1, juce::KeyPress(juce::KeyPress::returnKey));
+  namePrompt_->addButton(TRANS("Cancel"), 0, juce::KeyPress(juce::KeyPress::escapeKey));
+  namePrompt_->enterModalState(true, juce::ModalCallbackFunction::create([this](int result) {
+    if (result == 1 && namePrompt_ != nullptr) {
+      const auto name = namePrompt_->getTextEditorContents("name").trim();
+      if (name.isNotEmpty()) {
+        const auto parts = chosenParts();
+        proc_.saveStyle(name, parts.fullString());
+        const auto& saved = proc_.savedStyles();
+        int id = 0;
+        for (size_t i = 0; i < saved.size(); ++i)
+          if (saved[i].first == name) id = kSavedStyle + static_cast<int>(i);
+        showParts(parts, id);
+      }
+    }
+    namePrompt_.reset();
+  }));
+}
+
 void LanguagePanel::resized() {
   auto r = getLocalBounds().reduced(16);
   heading_.setBounds(r.removeFromTop(kRow));
   language_.setBounds(r.removeFromTop(kRow).removeFromLeft(260).reduced(0, 1));
   r.removeFromTop(kGap);
+  constexpr int labelW = 130;
   auto row = r.removeFromTop(kRow);
-  sizeLabel_.setBounds(row.removeFromLeft(100));
+  sizeLabel_.setBounds(row.removeFromLeft(labelW));
   size_.setBounds(row.removeFromLeft(160).reduced(0, 1));
   r.removeFromTop(4);
   row = r.removeFromTop(kRow);
-  fontLabel_.setBounds(row.removeFromLeft(100));
+  fontLabel_.setBounds(row.removeFromLeft(labelW));
   font_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  presetLabel_.setBounds(row.removeFromLeft(labelW));
+  preset_.setBounds(row.removeFromLeft(260).reduced(0, 1));
+  row.removeFromLeft(8);
+  saveStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  row.removeFromLeft(4);
+  deleteStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  // The parts, under the style they change.
+  for (auto [label, box] : {std::pair{&coloursLabel_, &colours_}, std::pair{&controlsLabel_, &controls_},
+                            std::pair{&shapeLabel_, &shape_}, std::pair{&buttonColoursLabel_, &buttonColours_}}) {
+    r.removeFromTop(4);
+    row = r.removeFromTop(kRow);
+    label->setBounds(row.removeFromLeft(labelW).withTrimmedLeft(16));
+    box->setBounds(row.removeFromLeft(260).reduced(0, 1));
+  }
+  r.removeFromTop(4);
+  roundPistons_.setBounds(r.removeFromTop(kRow).withTrimmedLeft(labelW).withWidth(260));
   r.removeFromTop(kGap);
   note_.setBounds(r.removeFromTop(kRow));
   r.removeFromTop(kGap);
@@ -8031,8 +8175,9 @@ void LanguagePanel::resized() {
 
 int LanguagePanel::contentHeight() {
   // As resized() lays the rows out: the margin, the heading, the list, text
-  // size and font, the note, and the margin again.
-  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + kGap + kRow + kGap + 16;
+  // size, font, the style, its four parts and round pistons, the note, and
+  // the margin again.
+  return 16 + kRow + kRow + kGap + kRow + 4 + kRow + 4 + kRow + 4 * (4 + kRow) + 4 + kRow + kGap + kRow + kGap + 16;
 }
 
 // --------------------------------------------------------------- general
@@ -8084,14 +8229,14 @@ int TabNamesLook::longestWordWidth(juce::TabBarButton& button, int tabDepth) {
 }
 
 int TabNamesLook::getTabButtonBestWidth(juce::TabBarButton& button, int tabDepth) {
-  const int own = juce::LookAndFeel_V4::getTabButtonBestWidth(button, tabDepth);
+  const int own = FollowingLook::getTabButtonBestWidth(button, tabDepth);
   auto& bar = button.getTabbedButtonBar();
   // As TabbedButtonBar::updateTabPositions counts the bar's length.
   const int overlap = getTabButtonOverlap(tabDepth) + getTabButtonSpaceAroundImage() * 2;
   int wanted = std::max(0, overlap), least = wanted, room = bar.isVertical() ? bar.getHeight() : bar.getWidth();
   for (int i = 0; i < bar.getNumTabs(); ++i)
     if (auto* tab = bar.getTabButton(i)) {
-      const int w = juce::LookAndFeel_V4::getTabButtonBestWidth(*tab, tabDepth);
+      const int w = FollowingLook::getTabButtonBestWidth(*tab, tabDepth);
       wanted += w - overlap;
       least += std::min(w, longestWordWidth(*tab, tabDepth)) - overlap;
     }
@@ -8133,7 +8278,7 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
   // General first: its display mode decides what every other tab shows. The
   // language, text size and font are part of it (they were Preferences).
-  tabs_.addTab(TRANS("General"), bg, &generalScroll_, false);
+  addStyledTab(tabs_, TRANS("General"), bg, &generalScroll_, false);
   // Then the sound: the device, and how the computer plays it. Without a
   // device manager -- a plugin, whose host owns the audio device and the
   // MIDI ports -- the Audio and MIDI tabs are left out.
@@ -8143,28 +8288,28 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
     audio_ = std::move(panel);
     // The compressor and the limiter make the tab taller than the window.
     audioScroll_ = std::make_unique<ScrollHost>(*audio_, 0, [audio] { return audio->contentHeight(); });
-    tabs_.addTab(TRANS("Audio"), bg, audioScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("Audio"), bg, audioScroll_.get(), false);
   }
-  tabs_.addTab(TRANS("Performance"), bg, &performanceScroll_, false);
+  addStyledTab(tabs_, TRANS("Performance"), bg, &performanceScroll_, false);
   // Then MIDI: the devices and channels, then the console's own messages and
   // its learning, then its text display. The metronome is a window of its own,
   // in the Window menu.
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Console);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    tabs_.addTab(TRANS("MIDI"), bg, midiScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("MIDI"), bg, midiScroll_.get(), false);
     events_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Events);
     eventsScroll_ = std::make_unique<ScrollHost>(*events_, 0, [this] { return events_->contentHeight(); });
-    tabs_.addTab(TRANS("Console MIDI"), bg, eventsScroll_.get(), false);
+    addStyledTab(tabs_, TRANS("Console MIDI"), bg, eventsScroll_.get(), false);
   }
-  tabs_.addTab(TRANS("Console display"), bg, &display_, false);
+  addStyledTab(tabs_, TRANS("Console display"), bg, &display_, false);
   // Only where the program runs the server: the standalone program sets
   // remoteStatus; a plugin does not.
   if (p.remoteStatus) {
     remote_ = std::make_unique<RemotePanel>(p);
-    tabs_.addTab(TRANS("Remote control"), bg, remote_.get(), false);
+    addStyledTab(tabs_, TRANS("Remote control"), bg, remote_.get(), false);
   }
-  tabs_.addTab(TRANS("Diagnostics"), bg, &log_, false);
+  addStyledTab(tabs_, TRANS("Diagnostics"), bg, &log_, false);
   help_ = std::make_unique<TabHelpButton>(
       tabs_,
       std::map<juce::String, juce::String>{
@@ -8188,7 +8333,7 @@ void SettingsWindow::showTab(const juce::String& name) {
   if (const int i = names.indexOf(name); i >= 0) tabs_.setCurrentTabIndex(i);
 }
 
-void SettingsWindow::paint(juce::Graphics& g) { g.fillAll(juce::Colour(0xff15171c)); }
+void SettingsWindow::paint(juce::Graphics& g) { g.fillAll(windowBackground()); }
 void SettingsWindow::resized() {
   tabs_.setBounds(getLocalBounds());
   if (help_ != nullptr) help_->place();

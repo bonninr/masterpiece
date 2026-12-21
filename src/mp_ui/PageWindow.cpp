@@ -1,5 +1,6 @@
 #include "PageWindow.h"
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 

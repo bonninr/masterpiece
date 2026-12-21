@@ -5,6 +5,7 @@
 #include <cmath>
 
 #include "Mobile.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -34,20 +35,20 @@ juce::String megabytes(uint64_t bytes) {
 // A labelled bar across the row: the label, the bar, the figure.
 void bar(juce::Graphics& g, juce::Rectangle<int> row, const juce::String& label, float share,
          const juce::String& figure) {
-  g.setColour(kDim);
+  g.setColour(tone(kDim));
   g.drawText(label, row.removeFromLeft(130), juce::Justification::centredLeft);
-  g.setColour(kText);
+  g.setColour(tone(kText));
   g.drawText(figure, row.removeFromRight(110), juce::Justification::centredRight);
   const auto track = row.reduced(4, 5).toFloat();
-  g.setColour(kTrack);
+  g.setColour(tone(kTrack));
   g.fillRoundedRectangle(track, 2.0f);
-  g.setColour(colourFor(share));
+  g.setColour(tone(colourFor(share)));
   g.fillRoundedRectangle(track.withWidth(track.getWidth() * juce::jlimit(0.0f, 1.0f, share)), 2.0f);
 }
 
 void heading(juce::Graphics& g, juce::Rectangle<int>& area, const juce::String& text) {
   area.removeFromTop(6);
-  g.setColour(kText);
+  g.setColour(tone(kText));
   g.setFont(juce::FontOptions(15.0f, juce::Font::bold));
   g.drawText(text, area.removeFromTop(kRow + 2), juce::Justification::centredLeft);
   g.setFont(juce::FontOptions(13.0f));
@@ -114,7 +115,7 @@ void StatisticsPanel::timerCallback() {
 }
 
 void StatisticsPanel::paint(juce::Graphics& g) {
-  g.fillAll(kBackground);
+  g.fillAll(tone(kBackground));
   auto area = getLocalBounds().reduced(kPad);
   g.setFont(juce::FontOptions(13.0f));
 
@@ -150,9 +151,9 @@ void StatisticsPanel::paint(juce::Graphics& g) {
     int64_t blocks = 0;
     for (const auto n : sinceOpen_) blocks += n;
     auto row = area.removeFromTop(kRow);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.drawText(TRANS("Late since opened"), row.removeFromLeft(130), juce::Justification::centredLeft);
-    g.setColour(sinceOpen_.back() > 0 ? kHigh : kText);
+    g.setColour(tone(sinceOpen_.back() > 0 ? kHigh : kText));
     g.drawText(TRANS("%1 of %2 blocks (%3 ms each)")
                    .replace("%1", juce::String(sinceOpen_.back()))
                    .replace("%2", juce::String(blocks))
@@ -168,7 +169,7 @@ void StatisticsPanel::paint(juce::Graphics& g) {
         workers_[w], percent(100.0 * workers_[w]));
   {
     auto row = area.removeFromTop(kRow);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.drawText(workers_.empty() ? TRANS("The audio thread renders alone")
                                 : TRANS("Thread 1 is the audio thread: its share is the blocks above"),
                row, juce::Justification::centredLeft);
@@ -179,9 +180,9 @@ void StatisticsPanel::paint(juce::Graphics& g) {
   const int sounding = shown_.phases.attack + shown_.phases.loop + shown_.phases.release;
   auto line = [&](const juce::String& label, const juce::String& value) {
     auto row = area.removeFromTop(kRow);
-    g.setColour(kDim);
+    g.setColour(tone(kDim));
     g.drawText(label, row.removeFromLeft(130), juce::Justification::centredLeft);
-    g.setColour(kText);
+    g.setColour(tone(kText));
     g.drawText(value, row, juce::Justification::centredLeft);
   };
   line(TRANS("Sounding"), juce::String(sounding));

@@ -615,7 +615,7 @@ private:
   juce::TextButton exitFullScreen_{TRANS("Exit full screen")};
   // Behind the band over the console, so the menus do not sit on the artwork.
   struct BandBack final : juce::Component {
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+    void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
   } fullScreenBack_;
   // Ten times a second while full screen: the mouse looked for at the top edge.
   struct FullScreenWatch final : juce::Timer {
