@@ -3707,6 +3707,7 @@ void MasterpieceEditor::chooseViewItemForTest(int id) {
 #if MP_HAS_SCORE
   if (id == 16) showScore();
 #endif
+  if (id == 31) arrangeTopBar(topBarEditor_ == nullptr);
 }
 
 juce::String MasterpieceEditor::drawnForTest() const {
