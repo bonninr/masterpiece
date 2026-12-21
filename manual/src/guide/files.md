@@ -38,6 +38,7 @@ Masterpiece/
   split/                       <organ>.mpsplit
   cache/                       samples.mpcache, samples-<organ>.mpcache
   Packaged/<id>/               organs unpacked from their archives
+  Artwork/<id>/                console images from archives joined to an organ
   Portable/                    copies that keep an organ playable without its files
   Standard noises/             generated stand-ins for a set's standard noises
   jOrgan/<name>-<hash>/        jOrgan organs: samples as WAV files, skin pictures, unpacked sfArk files
@@ -131,6 +132,10 @@ When a `.rar` or `.orgue` package opens, Masterpiece unpacks the definition and 
 
 Deleting a folder under `Packaged` is safe while the original archives exist: the next open indexes and unpacks them again, which can take several minutes for a large set. The organ's settings are in `organs/` and stay. A folder without `masterpiece-archive.txt` counts as an unpack that did not finish and is rebuilt. The count of these folders is one line in **Run the checks**.
 
+### `Artwork/<id>/`
+
+The console images of an archive that supplies packages to an organ kept elsewhere (see [Packages found elsewhere](opening.md#packages-found-elsewhere)), beside `Packaged`. `complete.txt` names the archive and exists only after an unpack finished without damage. Deleting a folder is safe while the archive exists: the next load unpacks it again.
+
 ### `Portable/`
 
 Created for organs with **Keep a portable copy of this organ**. `Portable/<organ>/` holds a copy of everything under the organ's root except the audio files (the definition, the console pictures and masks) and a `stamp.txt`; `Portable/index.txt` maps each original definition to its copy, one `original<TAB>copy` per line. When the original is missing, the program opens the copy and plays from the organ's cache. Deleting the folder removes the option until the next complete load.
@@ -216,6 +221,7 @@ The privacy policy is at [masterpieceorgan.com/privacy.html](https://masterpiece
 | `backups/` | The settings saved before imports and copies are gone. |
 | `Standard noises/` | Regenerated when needed. |
 | `Packaged/<id>/` | Unpacked again at the next open; needs the original archives. |
+| `Artwork/<id>/` | Unpacked again at the next load; needs the archives. |
 | `Portable/` | An organ kept playable without its files needs a complete load again. |
 | `window.txt`, `dialogs.txt` | Window and dialog sizes reset. |
 | `audio.xml` | The audio device resets to the defaults. |

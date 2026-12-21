@@ -205,6 +205,8 @@ For each package that is missing, Masterpiece searches in this order:
 
 The log records the search: `load: N package(s) not with the organ; looking in <folder> and the K folders in it, and in the package folder <folder>`. Each package then gets a line: `load: package 002374 (<name>) from <folder>`, `... from another organ's archives`, or `... is not in <folder>, a folder in it, nor the package folder: its pipes are silent`.
 
+The console images of these packages come from the same places. For a package in a folder, the console reads them there. For a joined archive, Masterpiece unpacks its images once into `Artwork/<identity>`, beside `Packaged`, and reads them there at every later load. An image in the organ's root folder comes first, and with **Organ folder** set by hand the definition's own folder comes second. The log gives the count for each place: `load: N console image(s) from <folder>`, and `load: N console image(s) not found, the first <path>` for the rest.
+
 ### The package folder setting
 
 **Package folder** is on **Settings > General...**, shown in the Advanced display mode. It names a folder where you keep packages. The folder and the folders directly in it are searched. The default is **None**; **Choose...** sets it and **Clear** removes it. The setting is stored at once in `settings.mpglobal` (key `packagedir`) and applies to every organ at its next load.
