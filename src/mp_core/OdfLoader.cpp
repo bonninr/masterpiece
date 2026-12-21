@@ -458,6 +458,16 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
                                   OdfDiagnostics& outDiag) {
   outModel = OrganModel{};
 
+  // A definition encrypted for another program starts with its own marker,
+  // not XML. Said plainly: a parse error at offset 53 reads as a broken file.
+  if (xml.rfind("\xff\xff\xff\xffHPWF", 0) == 0 || (isEncryptedFile(fileNameHint) && xml.find('<') != 0 &&
+                                                      xml.rfind("<?xml", 0) != 0 && xml.rfind("\xef\xbb\xbf", 0) != 0)) {
+    outDiag.errors.emplace_back(
+        "This organ definition is encrypted (.hbx). Encrypted definitions can only be opened by the "
+        "program they were encrypted for.");
+    return false;
+  }
+
   pugi::xml_document doc;
   const auto parseResult = doc.load_string(xml.c_str());
   if (!parseResult) {
@@ -1273,6 +1283,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
     sw.defaultEngaged = fieldBool(row, "DefaultToEngaged", "e", false);
     sw.asgnCode = fieldInt(row, "DefaultInputOutputSwitchAsgnCode", "c", 0);
     sw.rememberState = fieldBool(row, "RememberStateFromLastLoad", "f", false);
+    sw.computed = fieldBool(row, "MasterpieceComputed", nullptr, false);
     sw.clickable = fieldBool(row, "Clickable", "i", !isCompact(row));
     sw.accessibleForInput = fieldBool(row, "AccessibleForInput", "g", true);
     // [verified against the Nancy ODF] the console binding.
@@ -1440,6 +1451,10 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         fieldBool(row, "ConditionSwitchLinkIfEngaged", "e", !isCompact(row));
     l.engageAction = fieldInt(row, "EngageLinkActionCode", "f", 1);
     l.disengageAction = fieldInt(row, "DisengageLinkActionCode", "g", 2);
+    // Read by the event network only: whether a move of the condition switch
+    // re-judges the wire, or only a move of its source does. Compact files
+    // carry no letter for it that we know of; absent reads as yes.
+    l.reevaluateOnCondition = fieldBool(row, "ReevaluateIfCondSwitchChangesState", nullptr, true);
 
     // Codes 1 and 4 engage the destination, 2 and 7 disengage it, 3 flips it
     // (a reversible piston). Anything
@@ -1733,6 +1748,7 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
         fieldBool(row, "ClickingHigherIncreasesValue", "i", !compactRow);
     c.rememberState =
         fieldBool(row, "RememberStateFromLastLoad", "g", false);
+    c.accessibleForInput = fieldBool(row, "AccessibleForInput", "d", false);
     if (c.controlId == 0) return;
     if (c.minValue > c.maxValue) {
       outDiag.warnings.emplace_back(
@@ -2942,12 +2958,30 @@ std::string restoreLogicalOdfPath(
 
 std::string findLibraryHolding(const std::vector<std::string>& roots,
                                const OrganModel& model) {
-  std::vector<Id> wanted;
+  // The package folders the samples name: a Hauptwerk definition by number,
+  // a GrandOrgue one written over an unpacked Hauptwerk set by the path
+  // itself, "OrganInstallationPackages\002512\Pipe\050-d.wav" (krasnit,
+  // D#1214). Such a file saved away from the set loaded silent.
+  std::vector<std::string> wanted;
+  const auto want = [&wanted](std::string digits) {
+    if (digits.size() < 6) digits.insert(0, 6 - digits.size(), '0');
+    if (std::find(wanted.begin(), wanted.end(), digits) == wanted.end()) wanted.push_back(digits);
+  };
+  static const std::string kPackages = "organinstallationpackages/";
   for (const auto& [id, ref] : model.samples) {
     (void)id;
-    if (ref.installationPackageId > 0 &&
-        std::find(wanted.begin(), wanted.end(), ref.installationPackageId) == wanted.end())
-      wanted.push_back(ref.installationPackageId);
+    if (ref.installationPackageId > 0) {
+      want(std::to_string(ref.installationPackageId));
+    } else {
+      std::string rel = lower(ref.fileName);
+      std::replace(rel.begin(), rel.end(), '\\', '/');
+      if (rel.rfind(kPackages, 0) == 0) {
+        const auto end = rel.find('/', kPackages.size());
+        const std::string digits = rel.substr(kPackages.size(), end == std::string::npos ? 0 : end - kPackages.size());
+        if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return c >= '0' && c <= '9'; }))
+          want(digits);
+      }
+    }
     if (wanted.size() >= 4) break; // four is plenty to tell libraries apart
   }
   if (wanted.empty()) return {};
@@ -2958,9 +2992,7 @@ std::string findLibraryHolding(const std::vector<std::string>& roots,
         pathOf(root) / "OrganInstallationPackages";
     if (!std::filesystem::is_directory(packages, ec)) continue;
     bool all = true;
-    for (Id id : wanted) {
-      std::string digits = std::to_string(id);
-      if (digits.size() < 6) digits.insert(0, 6 - digits.size(), '0');
+    for (const auto& digits : wanted) {
       if (!std::filesystem::is_directory(packages / digits, ec)) {
         all = false;
         break;

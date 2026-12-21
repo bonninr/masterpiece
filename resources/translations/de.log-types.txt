@@ -1,0 +1,7 @@
+"Log audio blocks: late ones and the slowest, once a second" = "Audioblöcke protokollieren: verspätete und den langsamsten, einmal pro Sekunde"
+"Log render threads, once a second" = "Render-Threads protokollieren, einmal pro Sekunde"
+"Log voices: sounding, the most at once, the pool, once a second" = "Stimmen protokollieren: klingende, die meisten zugleich, den Vorrat, einmal pro Sekunde"
+"Log compression, once a second" = "Kompression protokollieren, einmal pro Sekunde"
+"Log disk streaming: reads and underruns, once a second" = "Streaming von der Festplatte protokollieren: Lesevorgänge und Aussetzer, einmal pro Sekunde"
+"Log memory: the samples resident, once a second" = "Speicher protokollieren: die geladenen Samples, einmal pro Sekunde"
+"Off by default. Until Masterpiece is closed; in Copy the report too." = "Standardmäßig aus. Bis Masterpiece geschlossen wird; auch in Bericht kopieren."

@@ -1,0 +1,5 @@
+"Bind render threads to processors" = "Przypisz wątki renderowania do procesorów"
+"Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Can help an older computer. Off: the system places the threads, on any core, efficiency cores included." = "Trzyma każdy wątek renderowania na własnym procesorze: najpierw po jednym na każdym rdzeniu, najszybsze rdzenie najpierw. Może pomóc starszemu komputerowi. Wyłączone: system rozmieszcza wątki na dowolnych rdzeniach, także energooszczędnych."
+"Render threads" = "Wątki renderowania"
+"How many threads render the organ, the audio thread included. Automatic follows Render on every logical processor." = "Ile wątków oblicza organy, łącznie z wątkiem audio. Automatycznie oznacza ustawienie Obliczaj na wszystkich procesorach logicznych."
+"Automatic: %1" = "Automatycznie: %1"

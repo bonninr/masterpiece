@@ -713,6 +713,10 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
                             "and turns it on; Save for this organ or Save as default keeps it."));
   presets_.onChange = [this] {
     const int id = presets_.getSelectedId();
+    if (id >= kCorrectionId) {
+      chooseCorrection(id - kCorrectionId);
+      return;
+    }
     if (id <= 0 || id == proc_.currentVoicingEqPreset()) return;
     proc_.recallVoicingEqPreset(id);
     showValues();
@@ -720,6 +724,14 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     saveDefault_.setButtonText(TRANS("Save as default"));
     repaint(curveArea_);
   };
+  addAndMakeVisible(search_);
+  search_.setTextToShowWhenEmpty(TRANS("Search headphones"), juce::Colour(0xff7f8896));
+  search_.setTooltip(TRANS("Type part of a name, in any order (\"600 senn\"): the preset list then holds "
+                           "the headphones it finds, each with the correction that makes it sound neutral. "
+                           "Return opens the list."));
+  search_.setEnabled(!bundledEqCorrections().empty());
+  search_.onTextChange = [this] { fillPresets(); };
+  search_.onReturnKey = [this] { presets_.showPopup(); };
   addAndMakeVisible(savePreset_);
   savePreset_.setTooltip(TRANS("Keep the EQ as it is now as a preset of your own, for every organ"));
   savePreset_.onClick = [this] {
@@ -732,6 +744,12 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   updatePreset_.setTooltip(TRANS("Store the EQ as it is now in the preset of your own last chosen"));
   updatePreset_.onClick = [this] {
     proc_.updateVoicingEqPreset(proc_.lastVoicingEqPreset());
+    fillPresets();
+  };
+  addAndMakeVisible(duplicatePreset_);
+  duplicatePreset_.setTooltip(TRANS("A copy of the preset last chosen, as one of your own"));
+  duplicatePreset_.onClick = [this] {
+    proc_.duplicateVoicingEqPreset(proc_.lastVoicingEqPreset());
     fillPresets();
   };
   addAndMakeVisible(renamePreset_);
@@ -821,30 +839,12 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     };
     addAndMakeVisible(k);
   };
-  for (size_t i = 0; i < static_cast<size_t>(VoicingEqSettings::kBands); ++i) {
-    style(bands_[i], nullptr, {});
-    auto& f = hz_[i];
-    knob(f, VoicingEqSettings::kMinHz, VoicingEqSettings::kMaxHz, 632.0, VoicingEqSettings::kFrequencies[i],
-         TRANS("The band's frequency. Double-click for the frequency it came with."));
-    f.textFromValueFunction = [](double v) {
-      if (v >= 1000.0) return juce::String(v / 1000.0, v >= 10000.0 ? 1 : 2).trimCharactersAtEnd("0").trimCharactersAtEnd(".") + "k";
-      return juce::String(v, v < 100.0 ? 1 : 0).upToFirstOccurrenceOf(".0", false, false);
-    };
-    f.valueFromTextFunction = [](const juce::String& t) {
-      const auto s = t.trim().toLowerCase().removeCharacters(" hz");
-      return s.endsWithChar('k') ? s.dropLastCharacters(1).getDoubleValue() * 1000.0 : s.getDoubleValue();
-    };
-    auto& w = q_[i];
-    knob(w, VoicingEqSettings::kMinQ, VoicingEqSettings::kMaxQ, VoicingEqSettings::kDefaultQ,
-         VoicingEqSettings::kDefaultQ,
-         i == 0 || i + 1 == static_cast<size_t>(VoicingEqSettings::kBands)
-             ? TRANS("The shelf's slope as a Q: 1.4 the steepest, less a gentler slope. Double-click for 1.4.")
-             : TRANS("The band's width as a Q: more is narrower. Double-click for 1.4."));
-    w.textFromValueFunction = [](double v) { return "Q " + juce::String(v, 1); };
-    w.valueFromTextFunction = [](const juce::String& t) {
-      return t.trim().toLowerCase().removeCharacters("q ").getDoubleValue();
-    };
-  }
+  // A band moved is heard: it turns the EQ on (#1069).
+  strip_.onEdit = [this] {
+    on_.setToggleState(true, juce::dontSendNotification);
+    apply();
+  };
+  addAndMakeVisible(strip_);
   style(gain_, &gainName_, TRANS("Gain"));
   for (auto* l : {&attackName_, &attackOver_}) {
     l->setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
@@ -898,11 +898,7 @@ void VoicingEqPanel::followSpectrum() {
 void VoicingEqPanel::showValues() {
   const auto& eq = proc_.voicingEq();
   on_.setToggleState(eq.on, juce::dontSendNotification);
-  for (size_t i = 0; i < bands_.size(); ++i) {
-    bands_[i].setValue(eq.bandsDb[i], juce::dontSendNotification);
-    hz_[i].setValue(eq.hz[i], juce::dontSendNotification);
-    q_[i].setValue(eq.q[i], juce::dontSendNotification);
-  }
+  strip_.show(eq);
   gain_.setValue(eq.gainDb, juce::dontSendNotification);
   attack_.setValue(proc_.attackDb(), juce::dontSendNotification);
   attackMs_.setValue(proc_.attackMs(), juce::dontSendNotification);
@@ -913,11 +909,7 @@ void VoicingEqPanel::showValues() {
 VoicingEqSettings VoicingEqPanel::shown() const {
   VoicingEqSettings eq;
   eq.on = on_.getToggleState();
-  for (size_t i = 0; i < bands_.size(); ++i) {
-    eq.bandsDb[i] = bands_[i].getValue();
-    eq.hz[i] = hz_[i].getValue();
-    eq.q[i] = q_[i].getValue();
-  }
+  strip_.read(eq);
   eq.gainDb = gain_.getValue();
   return eq;
 }
@@ -927,6 +919,31 @@ void VoicingEqPanel::apply() {
   proc_.voicingEqEdited();
   seenChanges_ = proc_.voicingEqChanges();
   fillPresets();
+  save_.setButtonText(TRANS("Save for this organ"));
+  saveDefault_.setButtonText(TRANS("Save as default"));
+  repaint(curveArea_);
+}
+
+// "Headphones · Sennheiser · HD 600".
+juce::String VoicingEqPanel::correctionName(int index) const {
+  const auto& all = bundledEqCorrections().entries();
+  if (index < 0 || static_cast<size_t>(index) >= all.size()) return {};
+  const auto& c = all[static_cast<size_t>(index)];
+  const juce::String dot = juce::String::fromUTF8(" \xc2\xb7 ");
+  return (c.kind == EqCorrection::Speakers ? TRANS("Speakers") : TRANS("Headphones")) + dot +
+         juce::String::fromUTF8(c.brand.c_str()) + dot + juce::String::fromUTF8(c.model.c_str());
+}
+
+// A correction from the search: its filters as the EQ's bands and its preamp
+// as the gain, on at once, to adjust from there.
+void VoicingEqPanel::chooseCorrection(int index) {
+  const auto& all = bundledEqCorrections().entries();
+  if (index < 0 || static_cast<size_t>(index) >= all.size()) return;
+  proc_.setVoicingEq(all[static_cast<size_t>(index)].eq());
+  juce::Logger::writeToLog("voicing EQ: headphone correction " + correctionName(index));
+  correction_ = index;
+  correctionChanges_ = proc_.voicingEqChanges();
+  showValues();
   save_.setButtonText(TRANS("Save for this organ"));
   saveDefault_.setButtonText(TRANS("Save as default"));
   repaint(curveArea_);
@@ -945,9 +962,31 @@ void VoicingEqPanel::fillPresets() {
     presets_.addSectionHeading(TRANS("Your presets"));
     for (const auto& p : bank.own()) presets_.addItem(voicingEqPresetName(p), p.id);
   }
+  // The headphones the search finds, after the presets.
+  const auto& corrections = bundledEqCorrections();
+  const auto query = search_.getText().trim();
+  // A line that only tells: greyed out, one id for all of them.
+  const auto addNote = [this](const juce::String& text) {
+    presets_.addItem(text, kCorrectionNote);
+    presets_.setItemEnabled(kCorrectionNote, false);
+  };
+  if (!corrections.empty() && query.isNotEmpty()) {
+    size_t total = 0;
+    const auto found = corrections.search(query.toStdString(), kShownCorrections, &total,
+                                          TRANS("Headphones").toStdString(), TRANS("Speakers").toStdString());
+    presets_.addSeparator();
+    presets_.addSectionHeading(TRANS("Headphone corrections"));
+    for (const int i : found) presets_.addItem(correctionName(i), kCorrectionId + i);
+    if (found.empty())
+      addNote(TRANS("No headphones match %1").replace("%1", query));
+    else if (total > found.size())
+      addNote(TRANS("%1 more: type more of the name").replace("%1", juce::String(total - found.size())));
+  }
   const int now = proc_.currentVoicingEqPreset();
   if (now != 0)
     presets_.setSelectedId(now, juce::dontSendNotification);
+  else if (correction_ >= 0 && proc_.voicingEqChanges() == correctionChanges_)
+    presets_.setText(correctionName(correction_), juce::dontSendNotification);
   else
     presets_.setText(proc_.voicingEq().on ? TRANS("Edited") : TRANS("Off"), juce::dontSendNotification);
 
@@ -956,6 +995,7 @@ void VoicingEqPanel::fillPresets() {
   updatePreset_.setEnabled(own && now != last->id);
   renamePreset_.setEnabled(own);
   deletePreset_.setEnabled(own);
+  duplicatePreset_.setEnabled(last != nullptr);
   updatePreset_.setTooltip(own ? TRANS("Store the EQ as it is now in %1").replace("%1", voicingEqPresetName(*last))
                                : TRANS("Store the EQ as it is now in the preset of your own last chosen"));
 }
@@ -1051,8 +1091,10 @@ void VoicingEqPanel::resized() {
   midiPreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
   deletePreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
   renamePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
+  duplicatePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
   updatePreset_.setBounds(row.removeFromRight(80).reduced(2, 0));
   savePreset_.setBounds(row.removeFromRight(130).reduced(2, 0));
+  search_.setBounds(row.removeFromLeft(juce::jmin(180, row.getWidth() / 2)).reduced(2, 0));
   presets_.setBounds(row.reduced(2, 0));
   curveArea_ = r.removeFromTop(130).reduced(0, 4);
   r.removeFromTop(6);
@@ -1064,24 +1106,11 @@ void VoicingEqPanel::resized() {
     attackOver_.setBounds(attackRow.removeFromLeft(44));
     attackMs_.setBounds(attackRow.reduced(2, 2));
   }
-  // Each band's column: its frequency knob, its width knob, then its fader.
-  const int columns = VoicingEqSettings::kBands + 1;
-  const int w = r.getWidth() / columns;
-  constexpr int kKnob = 40;  // a 24 px knob and its 16 px box
-  auto knobs = r.removeFromTop(2 * kKnob + 4);
-  for (int i = 0; i < columns; ++i) {
-    auto col = r.withX(r.getX() + i * w).withWidth(w);
-    auto top = knobs.withX(knobs.getX() + i * w).withWidth(w);
-    if (i < VoicingEqSettings::kBands) {
-      hz_[static_cast<size_t>(i)].setBounds(top.removeFromTop(kKnob).reduced(2, 0));
-      top.removeFromTop(4);
-      q_[static_cast<size_t>(i)].setBounds(top.removeFromTop(kKnob).reduced(2, 0));
-      bands_[static_cast<size_t>(i)].setBounds(col.reduced(2, 0));
-    } else {
-      gainName_.setBounds(top.removeFromBottom(20));
-      gain_.setBounds(col.reduced(2, 0));
-    }
-  }
+  // The bands' columns, then the gain's.
+  auto gainCol = r.removeFromRight(juce::jmax(48, r.getWidth() / (VoicingEqSettings::kBands + 1)));
+  gainName_.setBounds(gainCol.removeFromTop(EqBandStrip::kHeadHeight).removeFromBottom(20));
+  gain_.setBounds(gainCol.reduced(2, 0));
+  strip_.setBounds(r);
 }
 
 void VoicingEqPanel::paint(juce::Graphics& g) {
@@ -1164,7 +1193,7 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
   engine_.onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
   stops_.alsoPending = [this] { return engine_.changesPending(); };
-  tabs_.addTab(TRANS("Loading"), kBackground, &engineScroll_, false);
+  tabs_.addTab(TRANS("Loading"), kBackground, &engineTab_, false);
   // Named for all three, so a first-time player finds the ranks here (#565).
   tabs_.addTab(TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
   tabs_.addTab(TRANS("Outputs"), kBackground, &outputs_, false);

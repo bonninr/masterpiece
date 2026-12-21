@@ -2,6 +2,8 @@
 
 The split keyboard plays a whole organ from one keyboard. It divides the keyboard into up to four zones, sends each zone to a manual or the pedal, transposes each zone, can take a pedal bass from the lowest key the left hand holds and a solo melody from the highest key the right hand holds, and can move the dividing point to follow the hands. This page covers the window, every field in it, the presets, the MIDI controls that switch the split and its presets, and the files that hold the settings.
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/EmgtkiKv3hM?rel=0" title="Tutorial 7: Couplers and keyboards" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 Open the window with **Window > Split keyboard**. The window can stay open or be closed; closing it hides it and the split carries on.
 
 ![The Split keyboard window](../images/split-keyboard.png)
@@ -77,6 +79,7 @@ An organ with no saved layout starts from preset 2.
 |---|---|
 | Buttons **1** to **9** | Recall the preset: its layout is copied into the organ's layout. A button is dimmed when its slot is empty, and highlighted when the layout is the preset last recalled and unchanged. The tooltip shows the preset's name. |
 | **Save as...** | Opens a dialog titled **Save as a preset**: **Name** (default `My layout`) and **Slot** (4 to 9, with the name of any preset already there). The first free slot is offered, otherwise the preset recalled, otherwise slot 4. **Save** replaces the preset in the slot with the organ's current layout and marks it as the preset in use. **Cancel** leaves everything as it was. |
+| **Duplicate** | Copies the preset chosen into the first free slot of the player's own. |
 | **Delete** | Empties the slot of the preset in use. Enabled only when that preset is in slot 4 to 9. |
 
 A preset holds the layout: split points, zones, **Transpose all**, the follow option, the bass and the melody settings. It leaves out the on/off state, the keyboard, the manual assignments and the MIDI controls. Recalling a preset copies it, so a later edit of the organ's layout leaves the preset as saved, and the preset highlight goes out. The presets are saved in `split-keyboard.txt`.
@@ -99,7 +102,7 @@ The picture shows 88 keys, A0 to C8, whatever the real keyboard has. Each zone h
 | Split point sliders | The first key of the next zone, shown as a note name (C4 is note 60). One slider per point. A point cannot pass its neighbour. | C4 (60) for the first | Notes 1 to 127 (C#-1 to G9) |
 | **Press a key** | Sets the split point from the next key pressed on the keyboard. The button reads **Press a key now...** while it waits; press it again to cancel. The split has to be on. A key that falls outside the neighbouring points is ignored. | | |
 | **Transpose all** | Moves every zone and the bass. | 0 | -12 to 12 semitones |
-| **The first split follows the hands** | See [Following the hands](#following-the-hands). Dimmed with 0 split points. | Off | On, off |
+| **Follow hands** | See [Following the hands](#following-the-hands). Dimmed with 0 split points. | Off | On, off |
 
 Each zone has a row, headed `Zone N: <lowest note> to <highest note>`, with these fields:
 
@@ -116,7 +119,7 @@ A zone whose role is **Nothing** and whose second role is **Nothing** plays noth
 
 ### Following the hands
 
-With **The first split follows the hands** on, the split point between zone 1 and zone 2 moves to the gap between the hands. Masterpiece looks for the widest gap of more than an octave between two keys held next to each other; the split point moves to the middle of that gap, and never above the second split point minus 1. With keys in one hand only, the split point stays where it is. The moved point stays for 3 seconds after the last key is released and then returns to the set point. A key already down keeps its zone when the point moves; a key pressed in the gap goes to the zone the moved point gives it. Changing the layout puts the point back. Only the first split point follows.
+With **Follow hands** on, the split point between zone 1 and zone 2 moves to the gap between the hands. Masterpiece looks for the widest gap of more than an octave between two keys held next to each other; the split point moves to the middle of that gap, and never above the second split point minus 1. With keys in one hand only, the split point stays where it is. The moved point stays for 3 seconds after the last key is released and then returns to the set point. A key already down keeps its zone when the point moves; a key pressed in the gap goes to the zone the moved point gives it. Changing the layout puts the point back. Only the first split point follows.
 
 ### Bass from the hands
 
@@ -124,11 +127,11 @@ The lowest key held in the bass range plays the pedal as well, one pedal note at
 
 | Name | What it does | Default | Range or options |
 |---|---|---|---|
-| **The lowest key held plays the pedal** | Switches the bass on. | Off (on in preset 2) | On, off |
-| **From the bottom up to** | The bass range runs from note 0 up to this key. | B3 (59) | 0 to 127, shown as a note name |
-| **The bass key also plays its manual** | On: the bass key sounds on its manual and the pedal. Off: the bass key sounds on the pedal only. When the bass key is no longer the lowest and is still held, it plays its manual from then on. | On | On, off |
-| **After the hand lifts** | What the pedal note does when no key in the range is held. | **The pedal note ends** | **The pedal note ends**; **It holds until the next bass note**; **It holds for a time** |
-| Time box (ms) | The hold time for **It holds for a time**. Enabled with that choice only. | 1500 ms | 50 to 10000 ms in steps of 50 |
+| **Bass coupler** | Switches the bass on. | Off (on in preset 2) | On, off |
+| **Highest key** | The bass range runs from note 0 up to this key. | B3 (59) | 0 to 127, shown as a note name |
+| **Also on manual** | On: the bass key sounds on its manual and the pedal. Off: the bass key sounds on the pedal only. When the bass key is no longer the lowest and is still held, it plays its manual from then on. | On | On, off |
+| **On release** | What the pedal note does when no key in the range is held. | **Ends** | **Ends**; **Until next bass**; **Timed** |
+| Time box (ms) | The hold time for **Timed**. Enabled with that choice only. | 1500 ms | 50 to 10000 ms in steps of 50 |
 
 When the lowest key changes, the previous pedal note ends and the new one starts. When the lowest key is released while another key in the range is held, the pedal passes to the lowest key still held and is struck again. A bass held after the hand lifts ends with the next bass note.
 
@@ -140,9 +143,9 @@ The highest key held in the melody range plays the solo as well, one solo note a
 
 | Name | What it does | Default | Range or options |
 |---|---|---|---|
-| **The highest key held plays the solo** | Switches the melody on. | Off | On, off |
-| **From this key to the top** | The melody range runs from this key up to note 127. With the bass on too, the range starts above the bass range. | C4 (60) | 0 to 127, shown as a note name |
-| **The melody key also plays its manual** | On: the melody key sounds on its manual and the solo. Off: the melody key sounds on the solo only. When the melody key is no longer the highest and is still held, it plays its manual from then on. | On | On, off |
+| **Melody coupler** | Switches the melody on. | Off | On, off |
+| **Lowest key** | The melody range runs from this key up to note 127. With the bass on too, the range starts above the bass range. | C4 (60) | 0 to 127, shown as a note name |
+| **Also on manual** | On: the melody key sounds on its manual and the solo. Off: the melody key sounds on the solo only. When the melody key is no longer the highest and is still held, it plays its manual from then on. | On | On, off |
 
 When the highest key changes, the previous solo note ends and the new one starts. When the highest key is released while another key in the range is held, the solo passes to the highest key still held and is struck again. The solo note ends when no key in the range is held.
 

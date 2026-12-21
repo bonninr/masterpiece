@@ -20,6 +20,8 @@
 #pragma once
 #include "../mp_core/OrganModel.h"
 
+#include <atomic>
+#include <cmath>
 #include <vector>
 
 #include <juce_dsp/juce_dsp.h>
@@ -41,6 +43,9 @@ public:
   // engaged<->disengaged; depth envelopes in and out over the start/stop %
   // ramps.
   float nextSample(const Tremulant& t, bool engaged, const EngineSwitch& sw);
+  // `frames` calls of nextSample at once, answering what the last would
+  // have: the same phase and ramps frame by frame, the sine only at the end.
+  float advance(const Tremulant& t, bool engaged, const EngineSwitch& sw, int frames);
   // Jump straight to the steady state for `engaged` (registration recall, or
   // starting a render with the tremulant already drawn).
   void snapTo(const Tremulant& t, bool engaged);
@@ -57,6 +62,14 @@ public:
 
 private:
   static float depthRampSeconds(double percent);
+  // The ramps re-armed when the request or the file's ramp settings change.
+  void rearm(const Tremulant& t, bool engaged);
+  // The phase moved on a frame at `hz`.
+  void step(double hz) {
+    phase_ += kTwoPi * hz / sampleRate_;
+    if (phase_ >= kTwoPi) phase_ -= kTwoPi * std::floor(phase_ / kTwoPi);
+  }
+  static constexpr double kTwoPi = juce::MathConstants<double>::twoPi;
 
   double sampleRate_ = 48000.0;
   double phase_ = 0.0; // radians, wrapped to [0, 2pi)
@@ -87,11 +100,24 @@ public:
   // place; honours the same runtime switches as process().
   void processBlock(juce::dsp::AudioBlock<float> block, const Enclosure& e,
                     double shutter01, const EngineSwitch& sw);
+  // One block of a box that several outputs play through: lead() moves the
+  // shutter, the shelf and the level once, on the first output's filter, and
+  // follow() applies them to each output's own signal. An output that was
+  // silent while the shoe moved is right at its next note.
+  void lead(const Enclosure& e, double shutter01, int numSamples);
+  void follow(const EnclosureFilter& leader, juce::dsp::AudioBlock<float> block);
   // Jump the smoother without a ramp (used when recalling a registration).
   void snapTo(double shutter01);
 
+  // Tests only: the skip of settings that did not change off, to compare the
+  // output with and without it.
+  static void setSkipsForTest(bool on) { skipSwitch().store(on, std::memory_order_relaxed); }
+
   // The shelf's corner, in hertz, at the shutter's current position.
   double cutoffHz() const { return cutoffHz_; }
+  // The level the shades let through now, as a gain: where the last block
+  // left it.
+  float level() const { return gain_.getCurrentValue(); }
 
 private:
   // Where one end of the shoe's travel puts the shelf, and which way round
@@ -107,6 +133,10 @@ private:
   // block.
   void updateFor(const Enclosure& e);
 
+  static std::atomic<bool>& skipSwitch() {
+    static std::atomic<bool> on{true};
+    return on;
+  }
   std::vector<juce::dsp::IIR::Filter<float>> shelf_;
   juce::SmoothedValue<double, juce::ValueSmoothingTypes::Linear> smoothShutter_{1.0};
   juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear> gain_{1.0f};
@@ -115,6 +145,30 @@ private:
   double shelfHz_ = 0.0;
   double shelfDb_ = -1.0;
   bool shelfLowPass_ = false;
+  // What updateFor() last worked from: with the same figures again it would
+  // set the same corner, the same gain target and no new shelf.
+  struct Key {
+    double s = 0.0, sampleRate = 0.0;
+    double closedMaxHz = 0.0, closedMinHz = 0.0, closedShelfDb = 0.0;
+    double openMaxHz = 0.0, openMinHz = 0.0, closedAttnDb = 0.0, openAttnDb = 0.0;
+    bool linearAmplitude = false;
+    bool operator==(const Key& o) const {
+      return s == o.s && sampleRate == o.sampleRate && closedMaxHz == o.closedMaxHz &&
+             closedMinHz == o.closedMinHz && closedShelfDb == o.closedShelfDb && openMaxHz == o.openMaxHz &&
+             openMinHz == o.openMinHz && closedAttnDb == o.closedAttnDb && openAttnDb == o.openAttnDb &&
+             linearAmplitude == o.linearAmplitude;
+    }
+  };
+  Key lastKey_;
+  bool lastKeyValid_ = false;
+  // lead(): this block's level, sample by sample while it moves, and how
+  // many shelves were made, so a follower copies only a new one.
+  std::vector<float> ramp_;
+  bool ramping_ = false;
+  float still_ = 1.0f;
+  // kOwnShelf: processBlock() made its own, so the next follow() copies.
+  static constexpr unsigned kOwnShelf = ~0u;
+  unsigned shelfMade_ = 0, shelfTaken_ = 0;
 };
 
 } // namespace mp::dsp

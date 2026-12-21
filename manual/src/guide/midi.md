@@ -2,6 +2,8 @@
 
 This page covers connecting a keyboard, a pedalboard or a full console to Masterpiece: which MIDI inputs are open, which MIDI channel plays which manual, the window that sets the range, transposition and velocity of one manual, MIDI learn for stops, couplers, pistons and swell shoes, learning a whole console in one pass, console profiles, bringing an organ's settings over from GrandOrgue, what Masterpiece sends back to a console (lamps, motorised faders, key echo, text displays), and where the mapping is stored. Playing a whole organ from one keyboard is covered on [Split keyboard](split-keyboard.md).
 
+<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/DJ7WWqzj_gE?rel=0" title="Tutorial 5: MIDI consoles" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
+
 ## How a message reaches the organ
 
 Every MIDI input that Masterpiece opens delivers its messages tagged with the input's name. A mapping can match a message on four things: the input (**Any device** or one named device), the channel (any, or 1 to 16), the message type and its number.
@@ -96,6 +98,7 @@ The processor holds the output ports, so lamps, motorised faders, key echo and c
 | **Send events leave out a console's own message** | For a console that lights its own lamps: a stop moved from the console leaves out the Send event that repeats the same message. | Off | On, off | At once; `midisendsholdecho 1`. |
 | **Sustain pedal: controller 64 holds the notes let go** | While a sustain pedal (controller 64, on any channel) is down, the keys let go keep sounding until it is lifted: for directing a choir from the bench. A controller 64 learned for something else keeps doing that. | Off | On, off | At once; saved in `settings.mpglobal` (`sustainpedal 1`). |
 | **General Cancel also puts the keyboards back on their own manuals** | After manual buttons have moved a keyboard to another manual (see [Controls tab](#controls-tab)), General Cancel restores the keyboards to the assignment the player set by hand. | Off | On, off | At once; saved in `settings.mpglobal` (`cancelresetskeyboards 1`). |
+| **Empty combinations clear the stops** | A general, divisional or sequencer step with nothing stored cancels what it could set: a general and a step the whole organ, a divisional its own division. Off, the stops stay as they are. | Off | On, off | At once; saved in `settings.mpglobal` (`emptycombinationsclear 1`). |
 | **Stop changes leave the notes already held alone** | A stop or coupler moved while keys are held leaves those notes as they are; only keys pressed afterwards play the new registration. Off, held notes gain and lose pipes at once, as on a console with electric action. | Off | On, off | At once; saved in `settings.mpglobal` (`stopsleaveheldnotes 1`). |
 | **Debounce: when learning, a key counts once held a quarter second** | While learning, a note counts only after it has been held 250 ms; a shorter note is dropped. Controllers, program changes and system exclusive messages have no length and count at once. | Off | On, off | At once; saved in `settings.mpglobal` (`learnnoisefilter 1`). Switch it on for a console whose contacts send stray short notes. Leave it off for pistons that send only a brief note. |
 
@@ -123,7 +126,7 @@ A change takes effect at once and is saved with the organ.
 - Manuals may share a channel. A line under the rows lists them (`Shared -- Channel 2: Great, Swell`). One keyboard that plays two divisions is a coupler a player can build in this way.
 - A manual left on its default channel after another manual was put on that channel is named in the same line: `Channel 2 plays Swell; choose Channel 2 for Great to play both.`
 
-Channels decide which division sounds, and the couplers work from that. A wrong channel makes a manual sound like another one. With the pointer at rest on a drawn manual, a tooltip names the keyboard, its MIDI device and its channel.
+Channels decide which division sounds, and the couplers work from that. A wrong channel makes a manual sound like another one. With the pointer at rest on a drawn manual, a tooltip names the keyboard, its MIDI device and its channel, or reads **NAME: no channel set, set it in Settings > MIDI** when channels are set and this keyboard has none. A drawn manual that no channel reaches still plays when its keys are clicked on screen.
 
 ### Default console
 
@@ -159,7 +162,7 @@ Every edit takes effect at once and is saved with the organ. A new entry listens
 | **Transpose** | Moves every accepted note before it reaches the manual. A note moved outside 0 to 127 is dropped. Use it to bring the upper part of a keyboard that serves a short manual back into range, or to match a compass that starts somewhere other than the keyboard's. | 0 | -48 to 48 semitones |
 | **Velocity** | The lowest and highest note velocity the entry accepts. When low is below high, the velocities between them scale to 0 to 127, so a keyboard that tops out at 100 reaches full velocity. When low is above high, the sense reverses: the entry accepts every velocity outside the window, which is how a normally-closed key contact is read. When both are equal, only that velocity is accepted, and it passes unchanged. | 1 to 127 | 0 to 127 each |
 | **Debounce** | Ignores a repeat of the same key within this time. Old contacts chatter and retrigger the pipe. | 0 ms (off) | 0 to 200 ms |
-| **Ignore velocity (tracker action)** | Reports every key as velocity 127 when down. A velocity-switched sample set would pick the wrong layer from a velocity the keyboard never sent. | Off | On, off |
+| **Ignore velocity (tracker action)** | Reports every key as velocity 127 when down. A velocity-switched sample set would pick the wrong layer from a velocity the keyboard never sent. A manual mapped while **Ignore velocity on newly mapped manuals** is on in **Settings > MIDI** starts with it on. | Off | On, off |
 | **Short octave** | Applies a short-octave layout to the range: the lowest four keys of the range are silent, and the keys at positions 5, 7 and 9 (counting from the low key) sound 4 semitones lower. The transposition is applied afterwards. | Off | On, off |
 
 ### Controls tab
@@ -216,14 +219,14 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 | Item | What it does |
 |---|---|
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
-| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Also light the console's lamp with the same messages**. |
+| **Learn on and off (two messages)...** | For a tab that sends one message going on and another going off: move the tab on, then off (**Move it on...**, **Now move it off...**), and the rows are filled from the two messages. A tick box offers **Light lamp**. |
 | **Learn one message as** | **Toggle**, **While held**, **Draw only**, **Cancel only** (see [What a stop does with each message](#what-a-stop-does-with-each-message)). |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
 
 Right-click a swell shoe, wheel or slider to see **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. The two position items set the ends of the pedal's travel from the pedal's last position, so move the pedal to the position first. A box reading **Move the pedal first** appears when Masterpiece has no position yet or both ends would be equal.
 
-Right-click a piston in the Combinations window (generals, divisionals, cancels, **Pedal with**, the setter and every sequencer button, the digits **0** to **9** among them) to map it: **Learn**, **MIDI window...** and **Clear mapping**. The setter and **Pedal with** offer **Learn: while held** and **Learn: toggle** in place of **Learn**. A general and a divisional also have **Name...** and **Empty**; see [Names for generals and divisionals](playing.md#names-for-generals-and-divisionals). Right-clicking again while a learn is armed cancels it.
+Right-click a piston in the Combinations window (generals, divisionals, cancels, **Pedal with**, the setter and every sequencer button, the digits **0** to **9** among them) to map it: **Learn**, **MIDI window...** and **Clear mapping**. The setter and **Pedal with** offer **Learn: while held** and **Learn: toggle** in place of **Learn**. A general and a divisional also have **Name...** and **Empty**; see [Names for generals and divisionals](playing.md#names-for-generals-and-divisionals). On a general, the menu adds **Learn level N** and **Clear level N**: a console button of its own for that general of the level shown, for a console with more buttons than a level; its bindings are listed above them. The player's reversibles, **Again** and the crescendo's **<** and **>** are mapped the same way. Right-clicking again while a learn is armed cancels it.
 
 The program's own buttons have no object on the console to right-click. Their learn buttons are in three places. A click on one opens the same kind of menu: its mappings (or **Not mapped**), **Learn**, **Clear** and **MIDI window...**. A button is orange while it learns and green once it is mapped, and its tooltip names each message it is mapped to.
 
@@ -232,6 +235,7 @@ The program's own buttons have no object on the console to right-click. Their le
 | **Console MIDI** tab, **Console** | **Learn page -**, **Learn page +** | The previous and next console page |
 | | **Learn console size** | The next console layout |
 | | **Learn panel**, **Learn keyboard**, **Learn combinations** | The stop-list panel, the on-screen keyboard and the Combinations window, on and off |
+| **Console MIDI** tab, **Expression pedals** | **Learn** and **Clear** for each of four pedals, each with a name (**Expression pedal 1** to **Expression pedal 4**); the status reads **Not mapped**, the message, or **Move the pedal now** while it learns | On every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself |
 | **Console MIDI** tab, **Power** | **Learn quit**, **Learn power off** | Quits Masterpiece, or shuts the computer down; see [A console with no screen](#a-console-with-no-screen) |
 | **Console MIDI** tab, **Score app** | **Learn score page -**, **Learn score page +** | A page back or forward in a score app, sent on the MIDI outputs as the message chosen under **Sends** (see below), and in the program's own score panel |
 | The tuning panel's **MIDI** button | **Temperament: \<name\>**, **Temperament -**, **Temperament +**, **Transpose -**, **Transpose +** | The temperament chosen in the panel, directly; the previous and next temperament; the transposer, one semitone down or up. See [Temperament](playing.md#temperament). |
@@ -286,7 +290,7 @@ The profiles are files in the `consoles` folder of the data folder, one per prof
 | Controller, one value | 0 to 127, with the value for on and the value for off | The **On at** value, and no other | The **Off at** value; every other value is for another object |
 | Controller, one bit | 0 to 127, with the bit, 0 for the lowest | The switch follows its bit on every message | |
 | RPN, NRPN | A parameter number, 0 to 16383 | As a controller, on the data entry value | As a controller |
-| Program change | Shown from 1; a shoe or the crescendo also takes **Range of programs**: the first program closed, the last fully open, one program a step. A program outside the range leaves the shoe where it is. | Every time it arrives | None |
+| Program change | Shown from 1, with its bank when one is given (`21 bank 1024`); a shoe or the crescendo also takes **Range of programs**: the first program closed, the last fully open, one program a step. A program outside the range leaves the shoe where it is. | Every time it arrives | None |
 | System exclusive | Identified by all of its bytes; shown as **Learned message** | Every time it arrives | None |
 
 The press threshold is the middle of the binding's value window (above 63 for the default window of 0 to 127). A console that sends 64 for a press registers. Each distinct system exclusive message is one button; a console that sends its pistons this way maps each piston by learning it.
@@ -308,7 +312,7 @@ The MIDI window's **What it does** and the right-click **Learn one message as** 
 | Label | What happens |
 |---|---|
 | **Toggle** | A press flips the switch from its state at that moment. The release is ignored. After a cancel or a click has moved the stop, the next press flips it from its actual state. A piston toggled this way is pressed and released on each press. |
-| **Press and release toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. Offered in the MIDI window. |
+| **On/Off toggle** | The on value flips the switch, and so does the off value: for a tab that sends one message going down and another coming up, each a change. Offered in the MIDI window. |
 | **While held** | The switch is on while the button is down and off on the release. This is a piston's behaviour. On a latching stop, a program change or system exclusive message (which have no release) leaves the stop drawn. |
 | **Draw only** | The press draws the switch; the release is ignored. |
 | **Cancel only** | The press cancels the switch; the release is ignored. |
@@ -346,9 +350,9 @@ One row per message that operates the object. **New event** adds a row and start
 | **Device** | The input the message must come from. | **Any console** | **Any console** and every input known to the mapping |
 | **Channel** | The channel of the message. | **Any** | **Any**, 1 to 16 |
 | **Event** | The message type. Shows **Listen...** until a message is set. **Controller, one value** is offered for stops and switches, and for the generals, divisionals, cancels and sequencer buttons; **Controller, one bit** for stops and switches. See [Message types](#message-types). | | **Note**, **Controller**, **Controller, one value**, **Controller, one bit**, **Program change**, **System exclusive**, **RPN**, **NRPN** |
-| **Number** | The note (shown as a name with its number), controller number (0 to 127), program number (1 to 128) or parameter number. For **System exclusive** it shows **Learned message**, which only **Listen** can set. For a shoe with **Note** it offers **Any note**, which takes the velocity of every note on the channel, and with **Program change** a **Range of programs**. | | |
+| **Number** | The note (shown as a name with its number), controller number (0 to 127), program number (1 to 128, or a program and bank typed as `21 bank 1024`, the bank from 0 to 16383) or parameter number. A program box whose text names no program keeps the previous program and is outlined in red. For **System exclusive** it shows **Learned message**, which only **Listen** can set. For a shoe with **Note** it offers **Any note**, which takes the velocity of every note on the channel, and with **Program change** a **Range of programs**. | | |
 | **On at**, **Off at** | **Controller, one value**: the value your console sends for on, and for off. | | 0 to 127 |
-| **What it does** | The behaviour (see the table above). For a stop, coupler, tremulant or switch: **Toggle**, **Press and release toggle**, **While held**, **Draw only**, **Cancel only**. For the program's pistons and cancels: **Fires when pressed**. For the setter: **Fires when pressed** and **Toggle**. | Follows the switch, see above | |
+| **What it does** | The behaviour (see the table above). For a stop, coupler, tremulant or switch: **Toggle**, **On/Off toggle**, **While held**, **Draw only**, **Cancel only**. For the program's pistons and cancels: **Fires when pressed**. For the setter: **Fires when pressed** and **Toggle**. | Follows the switch, see above | |
 | **Debounce ms** | A press within this time of the last one this row took is contact chatter, and is dropped. A release is never dropped. | 0 (off) | |
 | **Closed at**, **Open at**, **Invert** | Shoes only; see above. These replace **What it does**. | | |
 | **Listen** | Takes the next press from a console and fills the row with it. The button reads **Listening...** until a message arrives; press it again to cancel. The press is taken, not acted on, and its release is swallowed. | | |
@@ -369,19 +373,19 @@ The events are listed on the left: **New event** adds one, **Duplicate** copies 
 | Field | What it does | Default | Options |
 |---|---|---|---|
 | **Device** | The MIDI output this event goes to: one console, or every MIDI output. | **Every MIDI output** | **Every MIDI output** and each output port |
-| **Event** | The message type. | The type of the receive row, else **Note** | **Note**, **Note, off as a Note Off (8n)**, **Controller**, **Program change**, **RPN (registered parameter)**, **NRPN (non-registered parameter)**, **Hex messages, SysEx or any other**; for a stop or a shoe also **Display, 32 characters** and **Display, 16 characters** |
+| **Event** | The message type. | The type of the receive row, else **Note** | **Note**, **Note Off**, **Controller**, **Program change**, **RPN (registered parameter)**, **NRPN (non-registered parameter)**, **Hex or SysEx**; for a stop, a shoe or a sequencer button also **Display, 32 characters** and **Display, 16 characters**; on a sequencer button the display shows the frame number each time the sequencer moves, with **Send frame 001** to test it |
 | **Channel** | The channel it goes out on. | The receive row's channel, else 1 | 1 to 16 |
 | **Note**, **Controller**, **Parameter** | The note, controller or parameter number. | The receive row's number, else 0 | 0 to 127; a parameter 0 to 16383 |
 | **When on** (stop, piston) | The velocity (note) or value (controller, parameter) sent when it comes on. On a pad grid, the velocity is the colour. | 127 | 0 to 127 |
 | **When off** (stop, piston) | The velocity or value sent when it goes off. Note on at velocity 0 is the usual lamp off. | 0 | **none**, 0 to 127 |
-| **Program when on**, **When off** (program change) | The program sent when it comes on, and the one sent when it goes off. | 1 and **none** | 1 to 128; **none** |
+| **Program when on**, **When off** (program change) | The program sent when it comes on, and the one sent when it goes off. | 1 and **none** | 1 to 128, each with a bank if wanted (`21 bank 1024`); **none** |
 | **Closed**, **Open** (shoe) | The values sent at the two ends of the shoe's travel. A shoe is sent across them, so a fader that wants 0 to 100 gets 0 to 100. | 0 and 127 | 0 to 127 |
 | **When on**, **When off** (hex) | Whole MIDI messages in hex, one or several separated by commas: `F0 7D 01 F7, B0 14 7F`. A message that does not read is outlined in red, and the one before it is kept. | Empty: nothing | Any messages |
 | **Sends** | The bytes the event sends in each state, as they will go out. | | |
-| **Copy the received event** | Takes the type, channel and number of the object's first receive row. | | |
+| **Copy received** | Takes the type, channel and number of the object's first receive row. | | |
 | **Send on**, **Send off** (**Send open**, **Send closed** for a shoe) | Send the bytes now, to check a lamp's colour or a fader. | | |
 
-With **none** in **When off**, nothing goes out when the stop goes off. **Note, off as a Note Off (8n)** sends the off state as a note-off message at the **When off** velocity, for a console whose lamps go out only on a note off. An RPN or NRPN event sends three controllers: the parameter number on 101 and 100 (RPN) or 99 and 98 (NRPN), then the value on data entry, controller 6. For a shoe, **Program change** sends the scaled value as the program number. Hex messages go out again after each load, so a controller's mode message (a pad grid's programmer layout) reaches it every time. The display events send the object's name, or a control's value, to a console's text display, in the format GrandOrgue uses for its displays.
+With **none** in **When off**, nothing goes out when the stop goes off. **Note Off** sends the off state as a note-off message at the **When off** velocity, for a console whose lamps go out only on a note off. An RPN or NRPN event sends three controllers: the parameter number on 101 and 100 (RPN) or 99 and 98 (NRPN), then the value on data entry, controller 6. For a shoe, **Program change** sends the scaled value as the program number. Hex messages go out again after each load, so a controller's mode message (a pad grid's programmer layout) reaches it every time. The display events send the object's name, or a control's value, to a console's text display, in the format GrandOrgue uses for its displays.
 
 ### Shortcut tab
 
@@ -389,7 +393,7 @@ A key of the computer keyboard that operates the object.
 
 ![The Shortcut tab](../images/midi-shortcut.png)
 
-Click the key button (it reads **None** or the current key), then press the key, with Ctrl, Alt or Shift if wanted. The button reads **Press a key...** while it waits; Escape leaves the setting as it was. **Clear** removes the key. The key works while the console window is in front. One key can operate several objects at once. Saved with the organ.
+Click the key button (it reads **None** or the current key), then press the key, with Ctrl, Alt or Shift if wanted. The button reads **Press a key...** while it waits; Escape leaves the setting as it was. **Clear** removes the key. The key works while the console window or the Combinations window is in front. One key can operate several objects at once. Saved with the organ.
 
 | Name | What it does | Default | Range |
 |---|---|---|---|
@@ -410,19 +414,19 @@ Many consoles have text displays on the jamb that a system exclusive message dri
 
 ![The Console display tab](../images/general-display.png)
 
-Each message is `F0 <prefix> <display number> <line number> <text> F7`: the prefix bytes, one byte for the display, one byte for the line (counting from 0), and the line's text as ASCII padded with spaces to the line width. The prefix, display number and line width belong to the console hardware, so the tab asks for them.
+With the default prefix `7D` each message is the Hauptwerk LCD message, `F0 7D 01 <id low> <id high> <colour> <32 characters> F7`: the display number in two 7-bit bytes, low byte first, the colour `01` (white), and two lines of 16 characters. Lines 1 and 2 go to the display number, lines 3 and 4 to the next display. With another prefix each message is `F0 <prefix> <display number> <line number> <text> F7`, one per line, padded with spaces to the line width.
 
 | Name | What it does | Default | Range or options |
 |---|---|---|---|
 | **Drive a console display** | Switches the display on. | Off | On, off |
-| **Display number** | The display's number on the console, sent as one byte. | 0 | 0 to 15 |
-| **Characters per line** | The line width. Longer text is cut, and shorter text is padded so it overwrites the previous tail. | 32 | 16, 20, 32, 40 |
+| **Display number** | The display's number on the console. | 0 | 0 to 16383 with prefix `7D`; 0 to 127 otherwise |
+| **Characters per line** | The line width for a prefix other than `7D`. Longer text is cut, and shorter text is padded so it overwrites the previous tail. | 32 | 16, 20, 32, 40 |
 | **Sys-ex prefix (hex)** | The bytes after `F0`, in hexadecimal, separated by spaces. | `7D` | 1 to 8 bytes, each 00 to 7F. An invalid entry falls back to `7D`. |
-| **Lines** | Four boxes, one per line, choosing what the line shows. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch** (`A=440.0 Hz`), **Transpose** (`+2`, `0`, `-3`), **Stops drawn** (a count), **Crescendo** (the step; 0 when the shoe is closed), **Combination set** |
+| **Lines** | Four boxes, one per line, choosing what the line shows. | **Organ**, **Temperament**, **Pitch**, **Crescendo** | **(blank)**, **Organ**, **Temperament**, **Pitch** (`A=440.0 Hz`), **Transpose** (`+2`, `0`, `-3`), **Stops drawn** (a count), **Crescendo** (the step; 0 when the shoe is closed), **Combination set**, **Combination** (the sequencer's place: `Level N, gen. M` in the levels of generals, `Frame 012` in the sequencer, `-` before any frame) |
 | **Send to display** | Sends all four lines again, changed or not. Use it after connecting a console during a session. | | |
-| **What the display reads** | A preview of the four lines, with bars at the line width so a cut is visible. | | |
+| **Display text** | A preview of the four lines, with bars at the line width so a cut is visible. | | |
 
-`7D` is the manufacturer id that the MIDI specification reserves for non-commercial use; it is the default because a console's own prefix is not known. Only lines whose text changed are sent, checked four times a second. Letters with accents are written with the accent removed (`ä` as `ae`, `ß` as `ss`, `Kraków` as `Krakow`), because system exclusive carries seven bits per byte and a byte above 7F would end the message. Characters with no Latin equivalent become `?`.
+Only lines whose text changed are sent, checked four times a second. Letters with accents are written with the accent removed (`ä` as `ae`, `ß` as `ss`, `Kraków` as `Krakow`), because system exclusive carries seven bits per byte and a byte above 7F would end the message. Characters with no Latin equivalent become `?`.
 
 Changes in this tab take effect at once. The setup is kept in `settings.mpglobal` as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>` and is read again at the next start. The main window sends the display four times a second whether or not the tab is open, so the display follows the organ with any window open or none; a port must be ticked under **MIDI outputs**. The **Transpose** line shows the transposition as `+2`, `0` or `-3`, and the **Combination set** line shows the name of the combination set in use (`(default)` for the default set).
 
@@ -432,7 +436,7 @@ The **Console MIDI** tab of the Settings window has these rows for a console tha
 
 - **Ready lamp**: **Off**, **Note** or **Controller**, a channel and a number, sent to the ports ticked under **MIDI outputs**. The lamp is lit (note on at velocity 127, or the controller at 127) once an organ is loaded and playable, blinks once a second while an organ loads, blinks four times a second while a quit or power-off button is held, and is dark with no organ (note off, or the controller at 0). Kept in `settings.mpglobal` as `readylamp <note|cc> <channel> <number>`.
 - **Lit: hex messages** and **Dark: hex messages**, beside the ready lamp: further MIDI messages in hexadecimal, sent as the lamp lights and as it goes dark, several separated by commas (`90 3C 7F, B0 14 7F`). Kept as `readylamplit` and `readylampdark` lines.
-- **Learn quit** and **Learn power off**, under **Power**: buttons that save and quit Masterpiece, or save, quit and shut the computer down. So that a noisy input learned for one cannot turn a console off at every start, a button is obeyed only once Masterpiece has run two minutes, and only when it is held three seconds; letting go sooner does nothing. A button whose message has no release (a program change or a system exclusive message) is pressed twice within two seconds. A press before the two minutes is written to the log with the time left. The power-off button also needs **Allow quitting Masterpiece and shutting the computer down** on the **Remote control** tab, as the control API's power-off does; without it the hold is written to the log and nothing happens. Quitting needs no permission.
+- **Learn quit** and **Learn power off**, under **Power**: buttons that save and quit Masterpiece, or save, quit and shut the computer down. So that a noisy input learned for one cannot turn a console off at every start, a button is obeyed only once Masterpiece has run two minutes, and only when it is held three seconds; letting go sooner does nothing. The status line says so for 8 seconds: **Quit and power-off buttons work once Masterpiece has run two minutes: N s left** or **Hold the quit or power-off button three seconds**. A button whose message has no release (a program change or a system exclusive message) is pressed twice within two seconds. A press before the two minutes is written to the log with the time left. The power-off button also needs **Allow quitting Masterpiece and shutting the computer down** on the **Remote control** tab, as the control API's power-off does; without it the hold is written to the log and nothing happens. Quitting needs no permission.
 - A button for one temperament: **Temperament: \<name\>** under the **MIDI** button of the tuning panel.
 
 ### Messages on organ load and unload
@@ -498,15 +502,15 @@ Two files in the `midi` folder of the data folder hold it:
 | File | Holds |
 |---|---|
 | `midi/<organ>.mpmidi` | What belongs to this organ: the mappings of its stops, couplers, tremulants and shoes, the entries of its manuals, the manual buttons, the divisionals, and the sends and shortcuts of those objects. |
-| `midi/console.mpmidi` | What belongs to the player's console on every organ: the sequencer and its digits, the generals and general cancel, the setter, **Pedal with**, the page, layout, panel, keyboard, combinations, transpose and temperament buttons, the voicing EQ preset buttons, the recorder's Record and Play, quit and power off, the score page turns and the level faders, and their sends and shortcuts. |
+| `midi/console.mpmidi` | What belongs to the player's console on every organ: the sequencer and its digits, the generals and general cancel, the setter, **Pedal with**, the page, layout, panel, keyboard, combinations, transpose and temperament buttons, the voicing EQ preset buttons, the recorder's Record and Play, quit and power off, the score page turns and the level faders, the crescendo's **<** and **>**, **Again**, the reversibles and the four expression pedals, and their sends and shortcuts. |
 
 `<organ>` is the organ's name followed by its unique organ id, for example `Nancy-12345`. An organ that declares no id uses its name and a hash of its path. Renaming or moving the sample set keeps the file.
 
 Every change in a MIDI dialog is saved at once, and a learn is saved within a moment of the message arriving. **Save mappings** on the MIDI tab writes both files. **Clear all mappings** removes every binding, send and shortcut from memory and keeps the manual entries; the files change at the next save. Both buttons are shown in the **Advanced** display mode.
 
-When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file starts from the default console and the organ's own channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name.
+When an organ loads, its `.mpmidi` file is read, then `console.mpmidi`. An organ with no file starts from the default console and the organ's own channels. A mapping carries over to another organ or computer by copying the file to the `midi` folder under the other organ's file name; devices travel by name, a divisional's binding included.
 
-When an organ loads, Masterpiece repairs a file that names a manual the organ lacks, or lists an identical manual entry twice. It logs `midi: repaired the saved mapping` and keeps the original beside the new file as `<organ>.mpmidi.before-repair`.
+When an organ loads, Masterpiece leaves the mapping file as it is. An assignment to a manual the organ does not have does nothing; a window says how many there are, once per organ while the program runs. A manual entry listed twice word for word plays once.
 
 The files are plain text, one record per line, with `#` for comments. A binding line has these fields:
 

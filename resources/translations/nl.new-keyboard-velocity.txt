@@ -1,0 +1,2 @@
+"Ignore velocity on newly mapped manuals" = "Aanslagsnelheid negeren bij nieuw toegewezen klavieren"
+"For every organ: a manual mapped from now on plays every key at the same strength. Off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window." = "Voor elk orgel: een klavier dat vanaf nu wordt toegewezen speelt elke toets even sterk. Uit voor aanslaggevoelige klavieren. Al toegewezen klavieren houden hun eigen instelling, in hun MIDI-venster."

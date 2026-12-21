@@ -1,0 +1,5 @@
+"Pipe EQ" = "Pfeifen-EQ"
+"Pipe EQ..." = "Pfeifen-EQ..."
+"The pipe's own EQ, on its attack, sustain and release" = "Der eigene EQ der Pfeife, auf Ansprache, Ton und Ausklang"
+"Two bands at 0 dB, as the pipe's EQ comes" = "Zwei Bänder auf 0 dB, wie der Pfeifen-EQ kommt"
+"A parametric EQ of the chosen pipe's own" = "Ein parametrischer EQ der gewählten Pfeife"

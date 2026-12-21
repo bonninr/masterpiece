@@ -165,6 +165,44 @@ inline std::vector<Id> ranksOfStop(const OrganModel& model, Id stopId) {
   return out;
 }
 
+// The ranks a stop's switch sounds (#1391): those of every stop it controls,
+// each once, as a right-click on the stop voices them. A knob that works its
+// stop through the organ's wiring -- a Hauptwerk drawstop whose own switch
+// follows into the stop's (St. Davids, #1442) -- reaches it through plain
+// follow links, a few steps at most; an inverting link is not followed.
+inline std::vector<Id> ranksOfSwitch(const OrganModel& model, Id switchId) {
+  std::vector<Id> out;
+  if (switchId == 0) return out;
+  auto addStopsOf = [&](Id sw) {
+    for (const auto& [stopId, stop] : model.stops)
+      if (stop.controllingSwitchId == sw)
+        for (const Id rankId : ranksOfStop(model, stopId))
+          if (std::find(out.begin(), out.end(), rankId) == out.end()) out.push_back(rankId);
+  };
+  addStopsOf(switchId);
+  if (!out.empty()) return out;
+  std::unordered_set<Id> seen{switchId};
+  std::vector<Id> level{switchId};
+  const auto inLevel = [&](Id id) { return std::find(level.begin(), level.end(), id) != level.end(); };
+  for (int depth = 0; depth < 4 && out.empty() && !level.empty(); ++depth) {
+    std::vector<Id> next;
+    for (const auto& l : model.switchLinkages)
+      if (l.sourceWhenEngaged && l.engageAction == 1 && l.disengageAction == 2 && inLevel(l.sourceSwitchId) &&
+          seen.insert(l.destSwitchId).second)
+        next.push_back(l.destSwitchId);
+    // A stop worked through a delay (Friesach): the knob conditions a ramp,
+    // and the ramp's stages engage the stop's switch (#1503).
+    for (const auto& cl : model.controlLinkages)
+      if (cl.conditionSwitchId != 0 && inLevel(cl.conditionSwitchId))
+        for (const auto& st : model.controlStageSwitches)
+          if (st.controlId == cl.destControlId && seen.insert(st.controlledSwitchId).second)
+            next.push_back(st.controlledSwitchId);
+    for (const Id sw : next) addStopsOf(sw);
+    level = std::move(next);
+  }
+  return out;
+}
+
 // A division's ranks: those of every stop it holds, by id.
 inline std::vector<Id> ranksOfDivision(const OrganModel& model, Id divisionId) {
   std::vector<Id> out;

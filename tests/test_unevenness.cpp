@@ -1,4 +1,4 @@
-// Unevenness: pipe detune and wind sway (MasterpieceProcessor). Off, the
+// Unevenness: pipe detune, wind sway and pipe drift (MasterpieceProcessor). Off, the
 // output is bit-identical to an organ never touched; pipe detune puts a
 // pipe off true by its own amount; wind sway moves the pitch of a note
 // while it sounds, within its depth.
@@ -131,12 +131,14 @@ public:
     MP_CHECK(plain.loaded && touched.loaded, "the organ loads");
     touched.proc->setPipeDetuneCents(8.0f);
     touched.proc->setWindSwayCents(8.0f);
+    touched.proc->setPipeDriftCents(8.0f);
     plain.play(40, false);
     touched.play(40, false);
     touched.proc->setPipeDetuneCents(0.0f);
     touched.proc->setWindSwayCents(0.0f);
+    touched.proc->setPipeDriftCents(0.0f);
     MP_CHECK(plain.play(160, true) == touched.play(160, true),
-             "both off: the output is bit-identical to an organ never touched");
+             "all off: the output is bit-identical to an organ never touched");
 
     // Pipe detune: this pipe's own amount, every time.
     Rig straight(odf), detuned(odf);
@@ -166,15 +168,50 @@ public:
     MP_CHECK(hi - lo > 0.3, "the pitch moves while the note sounds: " + std::to_string(hi - lo) + " cents");
     MP_CHECK(lo > -10.5 && hi < 10.5, "within the depth: " + std::to_string(lo) + " to " + std::to_string(hi));
 
+    // Pipe drift: a held note's pitch wanders within its depth, and the
+    // same pipe struck again starts from another place.
+    Rig drifting(odf);
+    drifting.proc->setPipeDriftCents(10.0f);
+    const auto e = drifting.play(360, true);
+    double dlo = 1.0e9, dhi = -1.0e9;
+    for (size_t at = 4800; at + 9600 < 90000; at += 9600) {
+      const double d = cents(frequency(e, at, at + 9600), fa);
+      dlo = std::min(dlo, d);
+      dhi = std::max(dhi, d);
+    }
+    MP_CHECK(dhi - dlo > 0.3, "pipe drift moves a held note: " + std::to_string(dhi - dlo) + " cents");
+    MP_CHECK(dlo > -10.5 && dhi < 10.5, "pipe drift stays within its depth: " + std::to_string(dlo) + " to " +
+                                            std::to_string(dhi));
+    Rig twice(odf);
+    twice.proc->setPipeDriftCents(10.0f);
+    const auto first = twice.play(40, true);
+    {
+      juce::AudioBuffer<float> buf(2, 256);
+      juce::MidiBuffer off;
+      off.addEvent(juce::MidiMessage::noteOff(1, 36), 0);
+      twice.proc->processBlock(buf, off);
+      for (int b = 0; b < 200; ++b) {
+        juce::MidiBuffer none;
+        buf.clear();
+        twice.proc->processBlock(buf, none);
+      }
+    }
+    const auto second = twice.play(40, true);
+    const double f1 = frequency(first, 2400, 9600), f2 = frequency(second, 2400, 9600);
+    MP_CHECK(std::fabs(cents(f2, f1)) > 0.05, "struck again, the pipe starts elsewhere: " +
+                                                  std::to_string(cents(f2, f1)) + " cents apart");
+
     // Saved with the organ.
+    swaying.proc->setPipeDriftCents(4.5f);
     swaying.proc->setPipeDetuneCents(3.5f);
     MP_CHECK(swaying.proc->saveSettings(), "saved");
     auto again = std::make_unique<mp::MasterpieceProcessor>();
     again->prepareToPlay(48000.0, 256);
     MP_CHECK(again->loadOrgan(odf, 0, false).ok, "loads again");
     MP_CHECK(std::fabs(again->pipeDetuneCents() - 3.5f) < 0.01f &&
-                  std::fabs(again->windSwayCents() - 10.0f) < 0.01f,
-             "both read back from the organ's settings");
+                  std::fabs(again->windSwayCents() - 10.0f) < 0.01f &&
+                  std::fabs(again->pipeDriftCents() - 4.5f) < 0.01f,
+             "all three read back from the organ's settings");
 
     plain.proc->settingsFileFor(odf).deleteFile();
     root.deleteRecursively();

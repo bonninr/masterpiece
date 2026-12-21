@@ -19,6 +19,10 @@
 #include <sstream>
 #include <unordered_map>
 
+#if MP_CORE_GZIP
+#include <juce_core/juce_core.h>
+#endif
+
 namespace mp {
 namespace {
 
@@ -108,11 +112,20 @@ public:
   int num(const std::string& section, const std::string& key, int fallback) const {
     const std::string v = str(section, key);
     if (v.empty()) return fallback;
+    int n = 0;
     try {
-      return std::stoi(v);
+      n = std::stoi(v);
     } catch (...) {
       return fallback;
     }
+    // GrandOrgue numbers its items with three digits, so no count goes past
+    // 999. A damaged count of two billion would otherwise loop for hours.
+    return isCount(key) ? std::clamp(n, 0, 999) : n;
+  }
+  static bool isCount(const std::string& key) {
+    static const std::string tail = "Count";
+    return key.rfind("NumberOf", 0) == 0 || key == "DisplayKeys" ||
+           (key.size() >= tail.size() && key.compare(key.size() - tail.size(), tail.size(), tail) == 0);
   }
   double real(const std::string& section, const std::string& key, double fallback) const {
     const std::string v = str(section, key);
@@ -294,6 +307,22 @@ struct PipeRef {
 
 }  // namespace
 
+// The text of a definition saved gzip-compressed; any other as it is.
+static std::string gunzipped(const std::string& bytes) {
+  if (bytes.size() < 2 || static_cast<unsigned char>(bytes[0]) != 0x1f ||
+      static_cast<unsigned char>(bytes[1]) != 0x8b)
+    return bytes;
+#if MP_CORE_GZIP
+  // GrandOrgue reads and writes its definitions gzip-compressed as well.
+  juce::MemoryInputStream packed(bytes.data(), bytes.size(), false);
+  juce::GZIPDecompressorInputStream unpacked(&packed, false, juce::GZIPDecompressorInputStream::gzipFormat);
+  juce::MemoryBlock plain;
+  unpacked.readIntoMemoryBlock(plain);
+  if (plain.getSize() > 0) return std::string(static_cast<const char*>(plain.getData()), plain.getSize());
+#endif
+  return bytes;
+}
+
 bool isGrandOrgueDefinition(const std::string& path) {
   const auto dot = path.find_last_of('.');
   return dot != std::string::npos && lower(path.substr(dot)) == ".organ";
@@ -302,7 +331,10 @@ bool isGrandOrgueDefinition(const std::string& path) {
 GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const std::string& organRoot,
                                              bool headerOnly) {
   GrandOrgueImportReport rep;
-  std::string text = rawText;
+  // The file's bytes, unpacked when gzip-compressed: the organ's id comes
+  // from them, so one organ keeps one id, packed or plain.
+  const std::string fileBytes = gunzipped(rawText);
+  std::string text = fileBytes;
   if (text.size() >= 3 && static_cast<unsigned char>(text[0]) == 0xEF &&
       static_cast<unsigned char>(text[1]) == 0xBB && static_cast<unsigned char>(text[2]) == 0xBF)
     text.erase(0, 3);
@@ -324,7 +356,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
   {
     auto g = out.row("_General");
     Emitter::set(g, "Identification_Name", church);
-    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(rawText));
+    Emitter::set(g, "Identification_UniqueOrganID", idFromBytes(fileBytes));
     Emitter::set(g, "OrganInfo_Location", ini.str("Organ", "ChurchAddress"));
     Emitter::set(g, "OrganInfo_Builder", ini.str("Organ", "OrganBuilder"));
     Emitter::set(g, "OrganInfo_BuildDate", ini.str("Organ", "OrganBuildDate"));
@@ -731,12 +763,19 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto fresh = [&] {
       const int id = kGateBase + ++gates;
       emitSwitch(id, "logic " + key, false);
+      Emitter::yn(switchRows[id], "MasterpieceComputed", true);
       return id;
     };
+    // Built from wires the event network plays exactly: a wire fires while
+    // its source and its condition hold, is re-judged when either moves, and
+    // the last wire to act on a switch wins. Parallel wires into one switch
+    // are no Or, and an And made of them opened every stop at load whose
+    // Blower wire acted last (#1491).
     int g = 0;
     if ((fn == "and" || fn == "or") && in.size() == 1) {
       g = in[0];
     } else if (fn == "and") {
+      // A chain: each link passes the one before while its input holds.
       g = in[0];
       for (size_t i = 1; i < in.size(); ++i) {
         const int next = fresh();
@@ -749,8 +788,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       link(inner, g, 0, false);
     } else {
       if (fn != "or") note("switch function '" + fn + "' is treated as Or");
+      // Not (every input off): the And of the inputs' Nots, inverted.
+      std::vector<int> offs;
+      for (int i : in) offs.push_back(gate("not", {i}));
+      const int allOff = gate("and", offs);
       g = fresh();
-      for (int i : in) link(i, g, 0, true);
+      link(allOff, g, 0, false);
     }
     gateMemo[key] = g;
     return g;
@@ -1453,6 +1496,12 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         const bool on = src != switchRows.end() &&
                         std::string(src->second.child("DefaultToEngaged").text().get()) == "Y";
         emitSwitch(id, "__mirror of " + std::to_string(switchId), on);
+        Emitter::yn(switchRows[id], "MasterpieceComputed", true);
+        // A piston's second drawing springs back as the piston does: latched,
+        // Begard's "Appel d'anches" on a jamb stayed in after one press and
+        // held the console's piston in with it, so it recalled no more.
+        if (src != switchRows.end() && std::string(src->second.child("Latching").text().get()) == "N")
+          Emitter::yn(switchRows[id], "Latching", false);
         link(switchId, id, 0, true);
         link(id, switchId, 0, true);
         if (const auto rev = reversibleTarget.find(switchId); rev != reversibleTarget.end()) {
@@ -2109,7 +2158,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           std::vector<Key> keys;
           int x = 0;
           for (int k = 0; k < count; ++k) {
-            std::string base = names[shown[k] % 12];
+            std::string base = names[((shown[k] % 12) + 12) % 12];
             if (k == 0) base = "First" + base;
             else if (k + 1 == count) base = "Last" + base;
             const bool prevSharp = k > 0 && sharp[k - 1];

@@ -128,6 +128,74 @@ size_t numberAfter(const std::string& text, const char* key, size_t from, size_t
   return stop == start ? std::string::npos : k;
 }
 
+// Verovio divides whole numbers by a time signature's beat type, so an empty,
+// zero, negative or unreadable <beat-type> stops the program. Such a beat
+// type becomes 4. Returns true when the text changed.
+bool repairBeatTypes(std::string& xml) {
+  bool changed = false;
+  for (size_t at = xml.find("<beat-type"); at != std::string::npos; at = xml.find("<beat-type", at + 1)) {
+    const size_t close = xml.find('>', at);
+    if (close == std::string::npos) break;
+    const char after = xml[at + 10];
+    if (after != '>' && after != '/' && after != ' ' && after != '\t' && after != '\n' && after != '\r') continue;
+    if (xml[close - 1] == '/') {
+      xml.replace(at, close + 1 - at, "<beat-type>4</beat-type>");
+      changed = true;
+      continue;
+    }
+    const size_t end = xml.find('<', close + 1);
+    if (end == std::string::npos) break;
+    const std::string text = xml.substr(close + 1, end - close - 1);
+    char* stop = nullptr;
+    const long value = std::strtol(text.c_str(), &stop, 10);
+    if (stop == text.c_str() || value <= 0 || value > 1024) {
+      xml.replace(close + 1, end - close - 1, "4");
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// The most staves one part can hold. An organ part has two or three; at
+// 1,000 the engraving kept the program busy for minutes.
+constexpr long kMostStaves = 32;
+
+// The largest <staves> count in the score, 0 when it names none.
+long mostStaves(const std::string& xml) {
+  long most = 0;
+  for (size_t at = xml.find("<staves>"); at != std::string::npos; at = xml.find("<staves>", at + 1)) {
+    const long n = std::strtol(xml.c_str() + at + 8, nullptr, 10);
+    most = std::max(most, n);
+  }
+  return most;
+}
+
+// The most measures a part may hold. Long organ works stay within a few
+// thousand; 50,000 took 3 GB to engrave.
+constexpr long kMostMeasures = 5000;
+
+// The most measures of any one part.
+long mostMeasures(const std::string& xml) {
+  long most = 0;
+  for (size_t at = 0; (at = xml.find("<part", at)) != std::string::npos;) {
+    const char after = at + 5 < xml.size() ? xml[at + 5] : '\0';
+    if (after != ' ' && after != '>') {
+      at += 5;
+      continue;
+    }
+    const size_t end = xml.find("</part>", at);
+    long n = 0;
+    for (size_t m = xml.find("<measure", at); m != std::string::npos && m < end; m = xml.find("<measure", m + 8)) {
+      const char c = m + 8 < xml.size() ? xml[m + 8] : '\0';
+      if (c == ' ' || c == '>' || c == '/') ++n;
+    }
+    most = std::max(most, n);
+    if (end == std::string::npos) break;
+    at = end;
+  }
+  return most;
+}
+
 // Measures in the time map too, for stepping a measure back or on.
 constexpr const char* kTimemapOptions = "{\"includeMeasures\":true}";
 
@@ -265,9 +333,19 @@ bool ScoreEngraver::load(const std::string& musicXml, const std::string& playedX
     error_ = "This is not a MusicXML score";
     return false;
   }
+  if (mostStaves(musicXml) > kMostStaves) {
+    error_ = "A part of this score has more than " + std::to_string(kMostStaves) + " staves";
+    return false;
+  }
+  if (mostMeasures(musicXml) > kMostMeasures) {
+    error_ = "A part of this score has more than " + std::to_string(kMostMeasures) + " measures";
+    return false;
+  }
+  std::string written = musicXml;
+  repairBeatTypes(written);
   vrv::Toolkit& tk = impl_->tk;
   tk.SetOptions("{\"inputFrom\":\"musicxml\"}");
-  if (!tk.LoadData(musicXml) || tk.GetPageCount() < 1) {
+  if (!tk.LoadData(written) || tk.GetPageCount() < 1) {
     error_ = "This MusicXML score could not be read";
     return false;
   }
@@ -277,7 +355,9 @@ bool ScoreEngraver::load(const std::string& musicXml, const std::string& playedX
     auto play = std::make_unique<vrv::Toolkit>(false);
     if (play->SetResourcePath(impl_->resources)) {
       play->SetOptions("{\"inputFrom\":\"musicxml\",\"breaks\":\"none\",\"header\":\"none\",\"footer\":\"none\"}");
-      if (play->LoadData(playedXml) && play->GetPageCount() >= 1) impl_->play = std::move(play);
+      std::string played = playedXml;
+      repairBeatTypes(played);
+      if (play->LoadData(played) && play->GetPageCount() >= 1) impl_->play = std::move(play);
     }
   }
   loaded_ = true;

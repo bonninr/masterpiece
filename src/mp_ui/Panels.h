@@ -140,6 +140,9 @@ public:
   std::function<void()> onRenamed;
   // Ask for a new name for the panel.
   void askForTitle();
+  // The panel's new name, saved at once (#1430): a reload kept the old one
+  // unless Save was pressed after.
+  void rename(const juce::String& name);
   // Set by the editor: write every panel's layout now.
   std::function<void()> onSave;
   // Set by the editor: detach into a window, or come back to the tab strip.

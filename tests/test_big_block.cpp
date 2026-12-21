@@ -149,6 +149,78 @@ public:
 };
 static BigBlockSwellTest g_bigBlockSwell;
 
+// The swell organ with a released tail: a 2-second recorded release whose
+// level holds, so a change of level in it is the engine's.
+juce::File writeSwellOrganWithTail(const juce::File& root) {
+  const juce::File odf = writeSwellOrgan(root);
+  const auto pkg = root.getChildFile("OrganInstallationPackages").getChildFile("000001");
+  {
+    juce::WavAudioFormat fmt;
+    std::unique_ptr<juce::FileOutputStream> os(pkg.getChildFile("tail.wav").createOutputStream());
+    std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 16, {}, 0));
+    juce::AudioBuffer<float> tail(1, 96000);
+    for (int i = 0; i < 96000; ++i)
+      tail.setSample(0, i, static_cast<float>(0.3 * std::sin(2.0 * 3.14159265 * 523.25 * i / 48000.0)));
+    w->writeFromAudioSampleBuffer(tail, 0, 96000);
+  }
+  juce::String text = odf.loadFileAsString();
+  text = text.replace("</Sample></ObjectList>",
+                      "</Sample><Sample><SampleID>102</SampleID><InstallationPackageID>1</InstallationPackageID>"
+                      "<SampleFilename>tail.wav</SampleFilename><Pitch_SpecificationMethodCode>1</Pitch_SpecificationMethodCode>"
+                      "<Pitch_ExactSamplePitch>523.25</Pitch_ExactSamplePitch></Sample></ObjectList>");
+  text = text.replace("</Pipe_SoundEngine01_AttackSample></ObjectList>",
+                      "</Pipe_SoundEngine01_AttackSample></ObjectList>"
+                      "<ObjectList ObjectType=\"Pipe_SoundEngine01_ReleaseSample\">"
+                      "<Pipe_SoundEngine01_ReleaseSample><UniqueID>601</UniqueID><LayerID>401</LayerID>"
+                      "<SampleID>102</SampleID></Pipe_SoundEngine01_ReleaseSample></ObjectList>");
+  odf.replaceWithText(text);
+  return odf;
+}
+
+// The tail's level 0.3 to 0.6 s after the key is let go, the shoe closed
+// while the key was down and moved to `after` at the release.
+double tailLevel(const juce::File& odf, int after) {
+  mp::MasterpieceProcessor proc;
+  proc.prepareToPlay(48000.0, 256);
+  if (!proc.loadOrgan(odf, 0, false).ok) return -1.0;
+  proc.setStopEngaged(901, true);
+  proc.setContinuousControl(9, 0);
+  juce::AudioBuffer<float> buf(2, 256);
+  double sum = 0.0;
+  int n = 0;
+  for (int block = 0; block < 300; ++block) {
+    juce::MidiBuffer m;
+    if (block == 0) m.addEvent(juce::MidiMessage::noteOn(1, 72, 0.8f), 0);
+    if (block == 100) m.addEvent(juce::MidiMessage::noteOff(1, 72), 0);
+    if (block == 101) proc.setContinuousControl(9, after);
+    buf.clear();
+    proc.processBlock(buf, m);
+    if (block >= 156 && block < 212)
+      for (int s = 0; s < 256; ++s, ++n) sum += static_cast<double>(buf.getSample(0, s)) * buf.getSample(0, s);
+  }
+  return n > 0 ? std::sqrt(sum / n) : -1.0;
+}
+
+// A report on the 0.10.0 release: with the swell closed, a chord let go and
+// the swell opened at once, the tail grew louder. The tail is the room's, out
+// of the box already; the shades opening after the key is up leave it alone.
+class SwellTailTest final : public mp::test::Test {
+public:
+  SwellTailTest() : Test("functional.swell.tail-keeps-release-level", Category::Functional) {}
+  void run() override {
+    const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-swell-tail");
+    const juce::File odf = writeSwellOrganWithTail(root);
+    const double closed = tailLevel(odf, 0);
+    const double opened = tailLevel(odf, 127);
+    MP_CHECK(closed > 0.001, "the tail sounds: " + std::to_string(closed));
+    const double db = 20.0 * std::log10(std::max(opened, 1e-9) / std::max(closed, 1e-9));
+    MP_CHECK(std::fabs(db) < 1.0,
+             "opening the shades after the release leaves the tail's level: " + std::to_string(db) + " dB");
+    root.deleteRecursively();
+  }
+};
+static SwellTailTest g_swellTail;
+
 // The shaped organ through a processor with `outputs` channels and `buses`
 // mixer buses, bus i on device pair i, the rank on bus `rankBus`, the shoe
 // at `shoe` and a key held: every channel, block after block.

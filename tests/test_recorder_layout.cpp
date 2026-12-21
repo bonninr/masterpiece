@@ -13,6 +13,7 @@
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
 #include "../src/mp_audio/Translations.h"
+#include "../src/mp_ui/Mobile.h"
 #include "../src/mp_ui/Settings.h"
 
 #include <cstdio>
@@ -74,8 +75,11 @@ public:
         std::printf("        %s  %-24s %4d px of text, %4d px of button\n", code,
                     plain(button->getButtonText()).c_str(), letters, button->getWidth());
       }
-      // Eight for MIDI; Record audio, Stop and Folder... for audio.
-      MP_CHECK(buttons == 11, std::string(code) + ": the recorder has eleven buttons");
+      // Eight for MIDI; Record audio, Stop and Folder... for audio, and Show
+      // recordings on a computer (#1392).
+      const int expected = mp::ui::kMobile ? 11 : 12;
+      MP_CHECK(buttons == expected, std::string(code) + ": the recorder has " + std::to_string(expected) +
+                                        " buttons, got " + std::to_string(buttons));
       if (std::string(code) == "en") english = needed;
       if (std::string(code) == "fr") french = needed;
 

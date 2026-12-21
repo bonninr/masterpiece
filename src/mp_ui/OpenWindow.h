@@ -17,7 +17,7 @@
 
 namespace mp::ui {
 
-class OpenPanel : public juce::Component {
+class OpenPanel : public juce::Component, private juce::Timer {
 public:
   // `open` loads an organ as Open does; `browse` asks for one in the file
   // dialog. Either closes the window.
@@ -35,6 +35,7 @@ public:
 
 private:
   class Row;
+  void timerCallback() override;
   void refresh();
   void openSlot(int slot);
   void move(int slot, int by);

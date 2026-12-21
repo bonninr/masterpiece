@@ -1,0 +1,5 @@
+"Bind render threads to processors" = "Renderthreads aan processors binden"
+"Keeps each render thread on a processor of its own: one on each core first, the fastest cores first. Can help an older computer. Off: the system places the threads, on any core, efficiency cores included." = "Houdt elke renderthread op een eigen processor: eerst één op elke kern, de snelste kernen eerst. Kan een oudere computer helpen. Uit: het systeem plaatst de threads op elke kern, efficiëntiekernen inbegrepen."
+"Render threads" = "Renderthreads"
+"How many threads render the organ, the audio thread included. Automatic follows Render on every logical processor." = "Hoeveel threads het orgel berekenen, de audiothread inbegrepen. Automatisch volgt Op alle logische processors berekenen."
+"Automatic: %1" = "Automatisch: %1"

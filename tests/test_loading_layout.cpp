@@ -89,12 +89,12 @@ public:
                "\"" + text + "\" starts at x " + std::to_string(box->getX()) + ", the checkboxes at " +
                    std::to_string(left) + " or one step in");
       if (text == "Extra couplers") couplers = true;
-      if (text == "Lossless compression in memory") compressed = true;
+      if (text == "Compression in memory") compressed = true;
     }
     MP_CHECK(indented > 0 && indented < boxes, "some checkboxes sit under the preset, the rest at the edge");
     MP_CHECK(boxes >= 10, "the Loading tab has its checkboxes");
     MP_CHECK(couplers, "Extra couplers is on the tab");
-    MP_CHECK(compressed, "Lossless compression in memory is on the tab");
+    MP_CHECK(compressed, "Compression in memory is on the tab");
 
     // Rows were added: nothing runs into its neighbour or under the buttons.
     for (size_t i = 0; i < shown.size(); ++i)
@@ -106,6 +106,35 @@ public:
                                        shown[j]->getName().toStdString() + "\" at " +
                                        b.toString().toStdString());
       }
+
+    // A wide window: the choices of streaming and of compression sit just
+    // past their box's text, in sight, and Load in mono under both (#1580).
+    panel.setSize(1600, 1350);
+    {
+      int monoY = -1, lastChoicesY = -1;
+      for (auto* child : panel.getChildren()) {
+        auto* box = dynamic_cast<juce::ToggleButton*>(child);
+        if (box == nullptr || !box->isVisible()) continue;
+        const std::string text = box->getButtonText().toStdString();
+        if (text.rfind("Load in mono", 0) == 0) monoY = box->getY();
+        if (text != "Stream releases from disk" && text != "Compression in memory") continue;
+        juce::Component* choices = nullptr;
+        for (auto* other : panel.getChildren())
+          if (dynamic_cast<juce::ComboBox*>(other) != nullptr && other->isVisible() &&
+              std::abs(other->getBounds().getCentreY() - box->getBounds().getCentreY()) < 4)
+            choices = other;
+        MP_CHECK(choices != nullptr, "\"" + text + "\" has its choices on its row");
+        if (choices == nullptr) continue;
+        lastChoicesY = std::max(lastChoicesY, choices->getY());
+        MP_CHECK(choices->getX() >= box->getRight() && choices->getX() - box->getRight() <= 8,
+                 "\"" + text + "\": its choices start at x " + std::to_string(choices->getX()) +
+                     ", just past the box ending at " + std::to_string(box->getRight()));
+        MP_CHECK(choices->getRight() < 700, "\"" + text + "\": its choices sit in the window's left half, at " +
+                                                std::to_string(choices->getRight()));
+      }
+      MP_CHECK(monoY > lastChoicesY, "Load in mono sits under the streaming and compression rows");
+    }
+    panel.setSize(770, 1350);
 
     // Shorter than its rows, as on a small screen: every row keeps its
     // height, and the panel asks for the room they need, so the tab scrolls
@@ -119,6 +148,26 @@ public:
     for (auto* child : panel.getChildren())
       if (child->isVisible() && dynamic_cast<juce::ComboBox*>(child) != nullptr)
         MP_CHECK(child->getHeight() > 0, "\"" + child->getName().toStdString() + "\" keeps its height in a short panel");
+
+    // Revert, Keep and Load stay in sight under the scrolling rows, whatever
+    // the scroll (#1394): they were at the end of the page.
+    mp::ui::ScrollHost scroll(panel, 0, [&panel] { return panel.contentHeight(); });
+    mp::ui::FooterHost tab(scroll, panel.footer(), mp::ui::EnginePanel::kFooterHeight);
+    tab.setSize(770, 400);
+    int buttons = 0;
+    for (const int y : {0, 100000}) {
+      scroll.setViewPosition(0, y);
+      for (auto* b : panel.footer().getChildren()) {
+        if (!b->isVisible()) continue;
+        ++buttons;
+        const auto at = tab.getLocalArea(b, b->getLocalBounds());
+        MP_CHECK(tab.getLocalBounds().contains(at) && !scroll.getBounds().intersects(at),
+                 "\"" + dynamic_cast<juce::Button*>(b)->getButtonText().toStdString() + "\" in sight at " +
+                     at.toString().toStdString());
+      }
+    }
+    MP_CHECK(buttons >= 8, "the four buttons, at the top and at the end of the scroll");
+    MP_CHECK(scroll.getViewedComponent()->getHeight() > scroll.getHeight(), "the rows still scroll");
   }
 };
 static LoadingLayoutTest g_loadingLayout;

@@ -4,6 +4,7 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_ui/CombinationsWindow.h"
 
 #include <string>
@@ -35,14 +36,14 @@ public:
     auto* plus = buttonCalled(panel, "+");
     MP_CHECK(insert != nullptr && !insert->isVisible(), "Simple: no Insert");
     MP_CHECK(plus != nullptr && plus->isVisible(), "Simple: + steps through the generals");
-    // The player's generals 1 to n are a second row of generals: hidden.
+    // The player's generals in their own row, as in 0.9: beside the stepper's 1.
     auto* one = buttonCalled(panel, "1");
     int onesShown = 0;
     for (auto* c : panel.getChildren())
       if (auto* b = dynamic_cast<juce::Button*>(c); b != nullptr && b->getButtonText() == "1" && b->isVisible())
         ++onesShown;
     MP_CHECK(one != nullptr, "the general 1 is there");
-    MP_CHECK(onesShown == 1, "Simple: one row of generals, got " + std::to_string(onesShown) + " buttons \"1\"");
+    MP_CHECK(onesShown == 2, "Simple: the generals' row and the stepper's, got " + std::to_string(onesShown) + " buttons \"1\"");
 
     proc.setSimpleMode(false, false);
     panel.refresh();
@@ -114,6 +115,43 @@ public:
   }
 };
 static CombinationsSimpleViewTest g_combinationsSimpleView;
+
+// Again (#1324): the sequencer's current frame recalled, its registration
+// back after a change by hand, as for a passage on another stop and back.
+class SequencerAgainTest final : public mp::test::Test {
+public:
+  SequencerAgainTest() : Test("functional.ui.sequencer-again", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    const juce::File before = mp::dataFolder();
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-sequencer-again");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    {
+      const juce::File odf(juce::String(MP_TEST_FIXTURES_DIR) + "/minimal.Organ_Hauptwerk_xml");
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(odf, 0, true).ok, "the fixture loads");
+      proc.setSimpleMode(false, false);
+      proc.setStopEngaged(901, true);
+      proc.setCaptureMode(true);
+      MP_CHECK(proc.stepperDigit(0), "frame 000 stores the stop");
+      proc.setCaptureMode(false);
+      proc.setStopEngaged(901, false);
+      mp::ui::CombinationsPanel panel(proc);
+      panel.setSize(620, panel.preferredHeight(620));
+      panel.refresh();
+      auto* again = dynamic_cast<juce::Button*>(buttonCalled(panel, "Again"));
+      MP_CHECK(again != nullptr && again->isVisible() && again->isEnabled(), "Again is there, with a frame current");
+      if (again != nullptr && again->onClick) again->onClick();
+      MP_CHECK(proc.stopEngaged(901), "Again brings the frame's stop back");
+    }
+    mp::setDataFolder(before);
+    data.deleteRecursively();
+  }
+};
+static SequencerAgainTest g_sequencerAgain;
 
 }  // namespace
 

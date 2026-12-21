@@ -1,0 +1,3 @@
+"Select or deselect the %1 ranks of this division and position" = "Sélectionner ou désélectionner les %1 rangs de cette division et position"
+"Select whole stop" = "Sélectionner tout le jeu"
+"Deselect whole stop" = "Désélectionner tout le jeu"

@@ -1,0 +1,7 @@
+"Search headphones" = "Kopfhörer suchen"
+"Type part of a name, in any order (\"600 senn\"): the preset list then holds the headphones it finds, each with the correction that makes it sound neutral. Return opens the list." = "Einen Teil eines Namens eingeben, in beliebiger Reihenfolge (\"600 senn\"): Die Preset-Liste enthält dann die gefundenen Kopfhörer, jeden mit der Korrektur, die ihn neutral klingen lässt. Eingabe öffnet die Liste."
+"Speakers" = "Lautsprecher"
+"Headphone corrections" = "Kopfhörer-Korrekturen"
+"No headphones match %1" = "Keine Kopfhörer passen zu %1"
+"%1 more: type more of the name" = "%1 weitere: mehr vom Namen eingeben"
+"Headphone corrections: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, MIT licence" = "Kopfhörer-Korrekturen: AutoEq, github.com/jaakkopasanen/AutoEq, Copyright (c) 2018-2022 Jaakko Pasanen, MIT-Lizenz"

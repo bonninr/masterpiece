@@ -62,8 +62,10 @@ public:
   // An open event stream holds a server thread for its whole life, so the pool
   // is larger than the request load needs and the number of streams is capped
   // below it. Normal requests then always have threads to run on, however many
-  // streams are open.
-  static constexpr int kThreadPoolSize = 32;
+  // streams are open. A connection that sends nothing holds a thread too, for
+  // kIdleSeconds; 100 of them then delay a request by about 2 s.
+  static constexpr int kThreadPoolSize = 64;
+  static constexpr int kIdleSeconds = 1;
   static constexpr int kMaxEventStreams = 16;
 
   // Hands `fn` to `post`, which queues it for another thread, and waits up to

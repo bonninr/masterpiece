@@ -189,6 +189,21 @@ void SplitKeyboardHost::deletePreset(int slot) {
   saveShared();
 }
 
+int SplitKeyboardHost::duplicatePreset(int slot) {
+  if (slot < 0 || slot >= split::kPresetCount) return -1;
+  if (slot >= split::kFactoryPresets && !shared_.presets.used[slot]) return -1;
+  int to = -1;
+  for (int i = split::kFactoryPresets; i < split::kPresetCount && to < 0; ++i)
+    if (!shared_.presets.used[i]) to = i;
+  if (to < 0) return -1;
+  shared_.presets.layouts[to] = shared_.presets.layouts[slot];
+  shared_.presets.used[to] = true;
+  shared_.names[to] = presetName(slot) + " copy";
+  engine_.setPresets(shared_.presets);
+  saveShared();
+  return to;
+}
+
 std::string SplitKeyboardHost::presetName(int slot) const {
   if (slot < 0 || slot >= split::kPresetCount) return {};
   if (slot < split::kFactoryPresets) return split::factoryName(slot);

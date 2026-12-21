@@ -1,0 +1,2 @@
+"Learn level %1" = "Niveau %1 leren"
+"Clear level %1" = "Niveau %1 wissen"

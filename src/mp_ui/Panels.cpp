@@ -1132,11 +1132,15 @@ void PanelView::askForTitle() {
   juce::Component::SafePointer<PanelView> self(this);
   askText(TRANS("Panel name"), TRANS("The name on this panel's tab and window."), title(), {},
           [self](juce::String name) {
-            if (self == nullptr) return;
-            self->layout_.title = name.toStdString();
-            self->changed();
-            if (self->onRenamed) self->onRenamed();
+            if (self != nullptr) self->rename(name);
           });
+}
+
+void PanelView::rename(const juce::String& name) {
+  layout_.title = name.toStdString();
+  changed();
+  if (onRenamed) onRenamed();
+  if (onSave) onSave();
 }
 
 void PanelView::setEditing(bool editing) {

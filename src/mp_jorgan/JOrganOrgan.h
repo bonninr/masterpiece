@@ -62,6 +62,9 @@ struct JOrganOrgan {
     int manual = 0, dest = 0;
     int shift = 0;
     bool unisonOff = false;
+    // The source keys it couples (jOrgan's from/to), as MIDI notes of the
+    // keyboard; keys < 0: the whole keyboard.
+    int firstKey = 0, keys = -1;
   };
   std::vector<Coupler> couplers;
 

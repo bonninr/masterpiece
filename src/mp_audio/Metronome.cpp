@@ -45,6 +45,7 @@ void Metronome::prepare(double sampleRate) {
 void Metronome::reset() {
   counter_ = 0.0; // click on the very next sample, so starting feels immediate
   beat_ = 0;
+  struckBeat_.store(0, std::memory_order_relaxed);
   clickEnv_ = 0.0f;
   clickPhase_ = 0.0;
   for (auto& p : partials_) p = Partial{};
@@ -76,7 +77,15 @@ void Metronome::setTempo(double bpm) {
 }
 
 void Metronome::process(juce::AudioBuffer<float>& buffer) {
-  if (!enabled_) return;
+  if (!enabled_) {
+    running_ = false;
+    return;
+  }
+  // Started again: from the first beat, wherever the last run stopped.
+  if (!running_) {
+    running_ = true;
+    reset();
+  }
 
   const int numSamples = buffer.getNumSamples();
   const int numCh = buffer.getNumChannels();
@@ -100,6 +109,7 @@ void Metronome::process(juce::AudioBuffer<float>& buffer) {
         clickEnv_ = 0.0f;
         startStruck(accent);
       }
+      struckBeat_.store(beat_ + 1, std::memory_order_relaxed);
       counter_ += samplesPerBeat_;
       if (beatsPerBar_ > 0) beat_ = (beat_ + 1) % beatsPerBar_;
     }

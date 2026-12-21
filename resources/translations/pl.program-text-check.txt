@@ -1,0 +1,1 @@
+"A program from 1 to 128, or a program and bank: \"21 bank 1024\", the bank from 0 to 16383" = "Program od 1 do 128 albo program i bank: \"21 bank 1024\", bank od 0 do 16383"

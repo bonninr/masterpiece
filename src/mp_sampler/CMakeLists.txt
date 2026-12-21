@@ -6,7 +6,9 @@ add_library(mp_sampler STATIC
   SampleCodec.h SampleCodec.cpp
   SampleCodecBuiltins.h SampleCodecBuiltins.cpp
   SplitRice.h SplitRice.cpp
+  NoiseFloor.h NoiseFloor.cpp
   DecodedWindow.h DecodedWindow.cpp
+  DecodedBlockCache.h DecodedBlockCache.cpp
 )
 # The per-frame reader and the vector runs must compute the same numbers.
 # Clang (Apple's, by default on arm64) and GCC may fuse a multiply and an add

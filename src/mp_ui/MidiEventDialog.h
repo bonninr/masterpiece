@@ -35,6 +35,12 @@ public:
   // "Learn on and off...".
   static void showLearnOnOff(MasterpieceProcessor& p, Id switchId);
 
+  // The number a MIDI event's box gives (#1428): its item, or for a program
+  // the text typed into it, "21" or "21 bank 1024". Text that names no
+  // program gives `previous`, and `valid` says so.
+  static int numberFrom(MidiSourceKind kind, int selectedId, const juce::String& text, int previous,
+                        bool* valid = nullptr);
+
   // What a player calls the object (#346, #591): for a switch, the name the
   // set gives it, and where that is only a number, the stop or tremulant it
   // works, followed through the organ's switch linkages. mp::switchLabel holds
@@ -44,6 +50,8 @@ public:
   static juce::String switchName(const OrganModel& m, Id switchId);
   // A mapping's message, for a MIDI menu's header: "CC 7 ch 1".
   static juce::String describeBinding(const MidiBinding& b);
+  // The same, with a note named as a player reads it: "Note C2 (36) ch 2".
+  static juce::String describeIncoming(const MidiBinding& b);
   // The rest of an object's mapping, for the same headers: each message it
   // sends ("Sends Note 36 ch 2") and each key ("Key ctrl + Q").
   static juce::StringArray sendAndKeyLines(const MidiMap& map, MidiTargetKind kind, Id id);

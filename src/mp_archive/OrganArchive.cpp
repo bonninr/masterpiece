@@ -900,9 +900,15 @@ public:
       error_ = "its data does not decompress (damaged, or not all downloaded)";
       return false;
     }
+    inStep_ = true;
     return true;
   }
-  void skip() override {}
+  void skip() override {
+    // unarr decompresses a solid archive from its first file whenever a read
+    // follows a file left undecompressed. Once the stream is in step, passing
+    // a file decompresses it: each file costs its size once.
+    if (solid_ && inStep_ && !discard()) inStep_ = false;
+  }
   bool discard() override {
     // Each file of a non-solid archive starts afresh: the next header is
     // found without decompressing this one.
@@ -916,6 +922,7 @@ public:
       }
       left -= n;
     }
+    inStep_ = true;
     return true;
   }
   bool failed() const override { return ar_ == nullptr || !end_; }
@@ -926,6 +933,7 @@ private:
   ar_stream* stream_ = nullptr;
   ar_archive* ar_ = nullptr;
   bool solid_ = true;
+  bool inStep_ = false;  // solid stream decompressed up to the current file
   size_t size_ = 0;
   bool end_ = false;
   std::string error_;
@@ -1277,9 +1285,22 @@ static int partNumber(const std::string& fileName) {
 
 // The organ's own word in a part's file name: "01_Ada(wet)demo..." and
 // "03_Ada(sur)demo..." are both "ada", "02_Rieger_szhely_dry_demo" is
-// "rieger". A part's number in front is not part of it.
+// "rieger". A part's number in front is not part of it, and neither is a
+// patch's word: "Patch01_AVO-Vorosbereny" is "avo", as its demo is.
+static size_t patchWordEnd(const std::string& lowered) {
+  for (const char* w : {"patch", "update"}) {
+    const size_t len = std::strlen(w);
+    if (lowered.compare(0, len, w) != 0) continue;
+    size_t i = len;
+    while (i < lowered.size() && std::isdigit(static_cast<unsigned char>(lowered[i]))) ++i;
+    if (i < lowered.size() && (lowered[i] == '_' || lowered[i] == '-' || lowered[i] == ' ')) return i + 1;
+  }
+  return 0;
+}
+static bool isPatchName(const std::string& fileName) { return patchWordEnd(lower(fileName)) > 0; }
 static std::string organWord(const std::string& fileName) {
   std::string n = lower(fileName);
+  n.erase(0, patchWordEnd(n));
   size_t i = 0;
   while (i < n.size() && std::isdigit(static_cast<unsigned char>(n[i]))) ++i;
   if (i > 0 && i < n.size() && (n[i] == '_' || n[i] == '-' || n[i] == ' ')) n.erase(0, i + 1);
@@ -1451,7 +1472,18 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       fs::is_regular_file(chosen, ec))
     archives_.push_back({path});
   if (archives_.empty()) {
-    error = "no archive found at " + path;
+    // The package chooser lists 7-Zip and ZIP files beside RAR: jOrgan sets
+    // and some GrandOrgue ones come so. Their codecs are not built in, so
+    // name the format and the way in, rather than "no archive found".
+    const std::string picked = lower(mp::utf8Of(chosen.filename()));
+    const bool sevenZip = endsWith(picked, ".7z"), zip = endsWith(picked, ".zip");
+    if ((sevenZip || zip) && fs::is_regular_file(chosen, ec))
+      error = "\"" + mp::utf8Of(chosen.filename()) + "\" is a " + (sevenZip ? "7-Zip" : "ZIP") +
+              " archive, which Masterpiece cannot read directly yet. Extract it and open the organ "
+              "definition file inside with File > Open organ... (.organ, .disposition or "
+              ".Organ_Hauptwerk_xml).";
+    else
+      error = "no archive found at " + path;
     return false;
   }
 
@@ -1478,7 +1510,7 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       for (const auto& group : archives_)
         for (const auto& file : group)
           if (fs::equivalent(mp::pathOf(file), e.path(), ec)) already = true;
-      if (!already) candidates.push_back(mp::utf8Of(e.path()));
+      if (!already && !isPatchName(name)) candidates.push_back(mp::utf8Of(e.path()));  // a patch: below
     }
     // Numbered parts, "01_", "02_", "03_", each number once among them and
     // the chosen archive: one set, whatever packages its parts carry (Eule
@@ -1558,6 +1590,47 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
                         (f == definition ? ": the definition that needs this package"
                                          : ": holds a package the definition needs"));
     }
+  }
+
+  // A patch beside the set: Patch01_AVO-Vorosbereny holds three corrected
+  // samples of the demo's package 002546 and no definition, beside the two
+  // demo parts. Opened from either, the set and its patch come together. A
+  // patch belongs with the set when its organ word is the set's and it
+  // carries one of the set's packages; it goes first, so its copy of a file
+  // wins.
+  if (!dir.empty() && isOrganArchive(mp::utf8Of(chosen.filename()))) {
+    std::set<std::string> words;
+    for (const auto& group : archives_) words.insert(organWord(mp::utf8Of(mp::pathOf(group.front()).filename())));
+    std::vector<std::string> candidates;
+    for (const auto& e : fs::directory_iterator(dir, ec)) {
+      if (!e.is_regular_file(ec)) continue;
+      const std::string name = mp::utf8Of(e.path().filename());
+      if (!isOrganArchive(name) || !isPatchName(name) || !originalOf(name).empty()) continue;
+      std::string setName;
+      if (volumeNumber(name, setName) >= 0) continue;
+      const std::string word = organWord(name);
+      if (word.size() < 3 || words.count(word) == 0) continue;
+      bool already = false;
+      for (const auto& group : archives_)
+        for (const auto& file : group)
+          if (fs::equivalent(mp::pathOf(file), e.path(), ec)) already = true;
+      if (!already) candidates.push_back(mp::utf8Of(e.path()));
+    }
+    if (!candidates.empty()) {
+      std::set<std::string> setPackages;
+      for (const auto& group : archives_)
+        if (!isPatchName(mp::utf8Of(mp::pathOf(group.front()).filename())))
+          if (const auto id = firstPackageId(group); !id.empty()) setPackages.insert(id);
+      std::sort(candidates.begin(), candidates.end());
+      for (const auto& p : candidates)
+        if (setPackages.count(firstPackageId({p})) != 0) {
+          archives_.push_back({p});
+          report_.push_back("with " + mp::utf8Of(mp::pathOf(p).filename()) + ": a patch to the set");
+        }
+    }
+    std::stable_partition(archives_.begin(), archives_.end(), [](const std::vector<std::string>& group) {
+      return isPatchName(mp::utf8Of(mp::pathOf(group.front()).filename()));
+    });
   }
 
   // A download still in progress has the downloader's own file beside it.

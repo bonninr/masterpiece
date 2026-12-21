@@ -4,6 +4,7 @@
  #define JUCE_CORE_INCLUDE_JNI_HELPERS 1
 #endif
 #include "Mobile.h"
+#include "CalloutGrip.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,11 @@ juce::Component::SafePointer<juce::Component>& hostPointer() {
 // closes without doing anything else (#1247).
 class TouchLook : public juce::LookAndFeel_V4 {
 public:
+  // Every scroll bar as wide as the Outputs lists' ones, easy to grab and drag
+  // (#1521); wider still where the system draws them wider.
+  int getDefaultScrollbarWidth() override {
+    return juce::jmax(CalloutGrip::kScrollBar, juce::LookAndFeel_V4::getDefaultScrollbarWidth());
+  }
   juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label& label) override {
     return closingClickStays(juce::LookAndFeel_V4::getOptionsForComboBoxPopupMenu(box, label));
   }
@@ -359,6 +365,17 @@ static juce::File openInPlaceAndRemember(const juce::URL& document) {
 }
 #endif
 
+juce::String movedPath(const juce::String& path,
+                       const std::vector<std::pair<juce::String, juce::String>>& moves) {
+  for (const auto& [from, to] : moves) {
+    if (from.isEmpty()) continue;
+    if (path == from) return to;
+    const juce::String folder = from.endsWithChar('/') ? from : from + "/";
+    if (path.startsWith(folder)) return (to.endsWithChar('/') ? to : to + "/") + path.substring(folder.length());
+  }
+  return path;
+}
+
 juce::File pickedFile(const juce::FileChooser& chooser) {
  #if JUCE_IOS
   const auto picked = chooser.getURLResult();
@@ -523,6 +540,7 @@ void showFloating(juce::DocumentWindow& window, bool show, bool onTop) {
   window.toFront(true);
   return;
  #endif
+  window.getProperties().set(kFollowsFront, true);
   if (!kLiveOnTop) {
     window.setVisible(false);
     window.removeFromDesktop();
@@ -536,6 +554,15 @@ void showFloating(juce::DocumentWindow& window, bool show, bool onTop) {
   }
   window.setVisible(show);
   if (show) window.toFront(true);
+}
+
+void followFront(bool front, const juce::Component* except) {
+  if (!kLiveOnTop) return;
+  for (int i = juce::TopLevelWindow::getNumTopLevelWindows(); --i >= 0;) {
+    auto* w = juce::TopLevelWindow::getTopLevelWindow(i);
+    if (w == nullptr || w == except || !w->isVisible() || !w->getProperties().contains(kFollowsFront)) continue;
+    if (w->isAlwaysOnTop() != front) w->setAlwaysOnTop(front);
+  }
 }
 
 namespace {
@@ -673,7 +700,13 @@ bool inOwnTooltips(const juce::Component& component) {
 }
 
 juce::String DesktopTooltips::getTipFor(juce::Component& component) {
+  window_ = component.getTopLevelComponent();
   return inOwnTooltips(component) ? juce::String() : juce::TooltipWindow::getTipFor(component);
+}
+
+float DesktopTooltips::getDesktopScaleFactor() const {
+  if (auto* w = window_.getComponent()) return juce::Component::getApproximateScaleFactorForComponent(w);
+  return juce::Component::getDesktopScaleFactor();
 }
 
 void giveOwnTooltips(juce::Component& content) {

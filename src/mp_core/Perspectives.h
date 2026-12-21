@@ -31,6 +31,10 @@ std::string perspectiveOf(const std::string& rankName);
 // them, the grouping its own stop tree uses (#136).
 std::map<std::string, std::vector<Id>> perspectivesOf(const OrganModel& model);
 
+// Each rank's perspective, as perspectivesOf() groups them; a rank in none
+// is left out (#1341).
+std::map<Id, std::string> perspectiveByRank(const OrganModel& model);
+
 // A GrandOrgue set's windchest groups and their ranks; empty with fewer than
 // two, or for a set from anywhere else.
 std::map<std::string, std::vector<Id>> windchestsOf(const OrganModel& model);

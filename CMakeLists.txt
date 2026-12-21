@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(Masterpiece VERSION 0.10.0 LANGUAGES C CXX)
+project(Masterpiece VERSION 0.11.0 LANGUAGES C CXX)
 
 # A release build linked to the DLL C runtime needs the Visual C++
 # Redistributable installed on the machine it runs on; a plain download of
@@ -138,7 +138,7 @@ endfunction()
 
 # 9.0.5 hardened the JSON, XML, OSC, ZIP, WAV, AIFF and PNG readers: the
 # control API parses network JSON and takes OSC.
-mp_pin(MP_JUCE_TAG "9.0.6" "JUCE git tag for FetchContent")
+mp_pin(MP_JUCE_TAG "9.0.7" "JUCE git tag for FetchContent")
 set(MP_JUCE_REPO_URL "https://github.com/juce-framework/JUCE.git" CACHE STRING "JUCE repo URL")
 set(MP_JUCE_SOURCE_DIR "" CACHE PATH "Use local JUCE checkout instead of fetching (empty = fetch)")
 
@@ -189,7 +189,7 @@ endif()
 option(MP_ENABLE_API "The control API and web console (HTTP)" ${MP_ENABLE_API_DEFAULT})
 # v0.44.0 stopped percent-decoding header values, which refused a cookie holding
 # %0A (#1278); later releases closed more advisories on the server side.
-mp_pin(MP_HTTPLIB_TAG "v0.67.0" "cpp-httplib git tag for FetchContent")
+mp_pin(MP_HTTPLIB_TAG "v0.70.0" "cpp-httplib git tag for FetchContent")
 if(MP_ENABLE_API)
   include(FetchContent)
   # Only the header: its own CMake project would look for OpenSSL, zlib and
@@ -503,6 +503,17 @@ if(TARGET mp_audio AND NOT MP_MOBILE AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/app
   add_subdirectory(apps/mp-render)
 endif()
 
+if(MP_BUILD_PLUGHOST AND TARGET juce::juce_audio_processors
+   AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/plughost")
+  add_subdirectory(tools/plughost)
+endif()
+
+# The network trace simulator, beside the test suite: mp_core and mp_control
+# only, no JUCE.
+if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/mp-trace")
+  add_subdirectory(tools/mp-trace)
+endif()
+
 if(MP_BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
   include(CTest)
   enable_testing()
@@ -511,7 +522,7 @@ endif()
 
 include(cmake/MpPgo.cmake)
 mp_pgo(mp_core mp_sampler mp_control mp_dsp mp_audio mp_archive mp_split mp_score
-       MasterpieceApp mp_tests)
+       MasterpieceApp mp_tests mp-trace mp_plughost)
 
 # Installers (NSIS on Windows, .deb on Linux). See cmake/Packaging.cmake.
 if(NOT MP_MOBILE)

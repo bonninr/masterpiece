@@ -297,6 +297,44 @@ public:
 };
 static ApiHttpTest g_apiHttp;
 
+// Connections that open and send nothing, as a crowd of phones or a hostile
+// client leaves them: the server still answers a request at once.
+class ApiIdleConnectionsTest final : public mp::test::Test {
+public:
+  ApiIdleConnectionsTest() : Test("functional.api.idle-connections", Category::Functional) {}
+  void run() override {
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    MP_CHECK(proc.loadOrgan(fixture(), 0, true).ok, "the organ loads");
+    ApiServer server(proc);
+    server.setExecutor([](std::function<void()> fn) { fn(); });
+    ServerSettings s;
+    s.enabled = true;
+    s.port = 0;
+    s.loopbackOnly = true;
+    juce::String error;
+    MP_CHECK(server.apply(s, error) && server.running(), "the server starts");
+
+    std::vector<std::unique_ptr<juce::StreamingSocket>> idle;
+    for (int i = 0; i < 100; ++i) {
+      auto socket = std::make_unique<juce::StreamingSocket>();
+      if (socket->connect("127.0.0.1", server.port(), 1000)) idle.push_back(std::move(socket));
+    }
+    MP_CHECK(idle.size() == 100, "100 connections open and send nothing");
+
+    httplib::Client cli("127.0.0.1", server.port());
+    cli.set_read_timeout(30, 0);
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto r = cli.Get("/api/v1");
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    MP_CHECK(r && r->status == 200, "a request beside them is answered");
+    MP_CHECK(ms < 4000, "within 4 s; it took " + std::to_string(ms) + " ms");
+    idle.clear();
+    server.stop();
+  }
+};
+static ApiIdleConnectionsTest g_apiIdleConnections;
+
 // The favourite organs, listed and loaded from a client (#1097): there with no
 // organ loaded, names only over the network, a press asks the program to open it.
 class ApiOrgansTest final : public mp::test::Test {
@@ -440,6 +478,183 @@ public:
 };
 static ApiLateAnswerTest g_apiLateAnswer;
 
+// A GrandOrgue stop worked through an "And" of a switch already on (the
+// blower) and its drawstop: one click on the drawstop draws it, and the stop
+// follows the blower both ways (#1438).
+class GoAndSwitchFollowsInputsTest final : public mp::test::Test {
+public:
+  GoAndSwitchFollowsInputsTest() : Test("functional.go.and-switch-follows-inputs", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=AndGate\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=2\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch002]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=002\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=1\r\nSwitch001=002\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-and-switch");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("andgate.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const mp::Id stop = 2001;
+      MP_CHECK(!proc.stopEngaged(stop), "the stop starts off");
+      proc.setSwitchEngaged(8002, true);
+      MP_CHECK(proc.stopEngaged(stop), "one click on the drawstop draws it, the blower on");
+      proc.setSwitchEngaged(8001, false);
+      MP_CHECK(!proc.stopEngaged(stop), "the blower off takes it back");
+      proc.setSwitchEngaged(8001, true);
+      MP_CHECK(proc.stopEngaged(stop), "and on again draws it, the drawstop still out");
+      proc.setSwitchEngaged(8002, false);
+      MP_CHECK(!proc.stopEngaged(stop), "the drawstop in puts it off");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoAndSwitchFollowsInputsTest g_goAndSwitchFollowsInputs;
+
+// GrandOrgue "And" and "Or" switches whatever the order of their inputs:
+// Alessandria names the drawstop first and the Blower second, and every stop
+// opened at load, its drawstop in (#1491). An Or of two switches off stays
+// off, and follows either input.
+class GoLogicSwitchOrderTest final : public mp::test::Test {
+public:
+  GoLogicSwitchOrderTest() : Test("functional.go.logic-switch-order", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=LogicOrder\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=4\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Switch002]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch003]\r\nName=Not Tremulant\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch004]\r\nName=Flute\r\nDisplayed=Y\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=2\r\nStop001=1\r\nStop002=2\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=3\r\nSwitch001=001\r\nSwitch002=002\r\nSwitch003=003\r\n"
+        "[Stop002]\r\nName=Either\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=Or\r\nSwitchCount=2\r\nSwitch001=001\r\nSwitch002=004\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=2\r\nSwitch001=001\r\nSwitch002=004\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-logic-order");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("logicorder.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const mp::Id principal = 2001, either = 2002;
+      MP_CHECK(!proc.stopEngaged(principal), "the And starts off, its drawstop in and the Blower on");
+      MP_CHECK(!proc.stopEngaged(either), "the Or starts off, both inputs off");
+      proc.setSwitchEngaged(8001, true);
+      MP_CHECK(proc.stopEngaged(principal), "the drawstop out draws the And");
+      MP_CHECK(proc.stopEngaged(either), "and the Or");
+      proc.setSwitchEngaged(8003, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the third input off takes the And back");
+      proc.setSwitchEngaged(8003, true);
+      MP_CHECK(proc.stopEngaged(principal), "and on again draws it");
+      proc.setSwitchEngaged(8002, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the Blower off takes it back");
+      proc.setSwitchEngaged(8002, true);
+      proc.setSwitchEngaged(8004, true);
+      proc.setSwitchEngaged(8001, false);
+      MP_CHECK(!proc.stopEngaged(principal), "the drawstop in puts the And off");
+      MP_CHECK(proc.stopEngaged(either), "the Or holds on its other input");
+      proc.setSwitchEngaged(8004, false);
+      MP_CHECK(!proc.stopEngaged(either), "both inputs off put the Or off");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoLogicSwitchOrderTest g_goLogicSwitchOrder;
+
+// A saved state on a GrandOrgue set holds the switches the player draws: a
+// Function gate follows them. An earlier save that recorded the gates on
+// held Alessandria's Recitativo and Tuba drawn at every start (#1573).
+class GoSavedStateGatesTest final : public mp::test::Test {
+public:
+  GoSavedStateGatesTest() : Test("functional.go.saved-state-gates", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=SavedGates\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfSwitches=3\r\nNumberOfWindchestGroups=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Switch001]\r\nName=Principal\r\nDisplayed=Y\r\n"
+        "[Switch002]\r\nName=Blower\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Switch003]\r\nName=Not Tremulant\r\nDefaultToEngaged=Y\r\nDisplayed=N\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Function=And\r\nSwitchCount=3\r\nSwitch001=001\r\nSwitch002=002\r\nSwitch003=003\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\n"
+        "NumberOfSwitches=1\r\nSwitch001=001\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-saved-gates");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("savedgates.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    const mp::Id principal = 2001, drawstop = 8001;
+    mp::MasterpieceProcessor probe;
+    const juce::File settings = probe.settingsFileFor(file);
+    settings.deleteFile();
+    std::vector<mp::Id> gates;
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      for (const auto& [id, sw] : proc.organModel().switches)
+        if (sw.computed) gates.push_back(id);
+      MP_CHECK(!gates.empty(), "the And's gates are marked computed");
+      proc.setSwitchEngaged(drawstop, true);
+      MP_CHECK(proc.stopEngaged(principal), "the drawstop draws the stop");
+      MP_CHECK(proc.saveCurrentState(), "the state saves");
+      const juce::String text = settings.loadFileAsString();
+      for (mp::Id g : gates)
+        MP_CHECK(!text.contains("state " + juce::String(g) + " "), "a gate is left out of the saved state");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads again");
+      MP_CHECK(proc.stopEngaged(principal), "the saved drawstop draws the stop again");
+      proc.setSwitchEngaged(drawstop, false);
+      MP_CHECK(proc.saveCurrentState(), "the state saves with the drawstop in");
+    }
+    // A file an earlier version wrote: the gates recorded on.
+    juce::String text = settings.loadFileAsString();
+    for (mp::Id g : gates) text << "state " << juce::String(g) << " 1\n";
+    settings.replaceWithText(text);
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads with the old file");
+      MP_CHECK(!proc.switchEngaged(drawstop), "the drawstop stays in");
+      MP_CHECK(!proc.stopEngaged(principal), "the stop stays off, its gates recorded on");
+      for (mp::Id g : gates) MP_CHECK(!proc.switchEngaged(g), "each gate follows its inputs");
+    }
+    settings.deleteFile();
+    dir.deleteRecursively();
+  }
+};
+static GoSavedStateGatesTest g_goSavedStateGates;
+
 // The console's switches on a GrandOrgue set: a stop drawn on two panels is
 // listed once, and a stop worked through an "And" lists its drawstop, with
 // the undrawn switch named first (#570).
@@ -499,6 +714,52 @@ public:
   }
 };
 static ApiHelperSwitchesTest g_apiHelperSwitches;
+
+// A general drawn on the console and again on a panel: the second drawing
+// springs back as the piston does. Latched, Begard's "Appel d'anches" on its
+// jamb stayed in after one press, and the console's piston with it.
+class GoPistonMirrorTest final : public mp::test::Test {
+public:
+  GoPistonMirrorTest() : Test("functional.grandorgue.piston-mirror-springs-back", Category::Functional) {}
+  void run() override {
+    const std::string organ =
+        "[Organ]\r\nChurchName=Mirrors\r\nHasPedals=N\r\nNumberOfManuals=1\r\nNumberOfRanks=1\r\n"
+        "NumberOfWindchestGroups=1\r\nNumberOfGenerals=1\r\nNumberOfPanels=1\r\n"
+        "[WindchestGroup001]\r\nName=W\r\n"
+        "[Rank001]\r\nName=P\r\nFirstMidiNoteNumber=36\r\nNumberOfLogicalPipes=1\r\nPipe001=p.wav\r\n"
+        "[Manual001]\r\nName=Great\r\nNumberOfLogicalKeys=1\r\nNumberOfAccessibleKeys=1\r\n"
+        "FirstAccessibleKeyMIDINoteNumber=36\r\nNumberOfStops=1\r\nStop001=1\r\n"
+        "[Stop001]\r\nName=Principal\r\nNumberOfRanks=1\r\nRank001=1\r\nNumberOfAccessiblePipes=1\r\n"
+        "Displayed=Y\r\n"
+        "[General001]\r\nName=Appel\r\nDisplayed=Y\r\nProtected=Y\r\nNumberOfStops=1\r\nStopManual001=1\r\n"
+        "StopNumber001=1\r\n"
+        "[Panel001]\r\nName=Jamb\r\nHasPedals=N\r\nNumberOfManuals=0\r\nNumberOfGenerals=1\r\nGeneral001=001\r\n"
+        "[Panel001General001]\r\nPositionX=10\r\nPositionY=10\r\n";
+    const juce::File dir =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-go-piston-mirror");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const juce::File file = dir.getChildFile("mirrors.organ");
+    file.replaceWithText(juce::String::fromUTF8(organ.c_str()));
+    {
+      mp::MasterpieceProcessor proc;
+      const juce::File settings = proc.settingsFileFor(file);
+      MP_CHECK(proc.loadOrgan(file, 0, true).ok, "the organ loads");
+      const auto& model = proc.organModel();
+      int pistons = 0, latched = 0;
+      for (const auto& [id, sw] : model.switches)
+        if (id == 10001 || sw.name == "__mirror of 10001") {
+          ++pistons;
+          if (sw.latching) ++latched;
+        }
+      MP_CHECK(pistons == 2, "the piston is drawn twice, got " + std::to_string(pistons));
+      MP_CHECK(latched == 0, "neither drawing latches, " + std::to_string(latched) + " did");
+      settings.deleteFile();
+    }
+    dir.deleteRecursively();
+  }
+};
+static GoPistonMirrorTest g_goPistonMirror;
 
 // A switch every stop waits on is nobody's knob. Alessandria gates each stop
 // on its drawstop and the Blower, which is drawn on the simple jambs, and its

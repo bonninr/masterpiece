@@ -42,11 +42,19 @@ private:
   juce::TextButton down_{"-"}, up_{"+"}, zero_{"0"};
   juce::Label transposeValue_;
 
-  // Unevenness: pipe detune and wind sway, in cents.
-  juce::Label unevennessLabel_, detuneLabel_, swayLabel_;
+  // Unevenness: pipe detune, wind sway and pipe drift, in cents.
+  juce::Label unevennessLabel_, detuneLabel_, swayLabel_, driftLabel_;
   juce::Slider detune_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::Slider sway_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::Slider drift_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
 
+  juce::Label windLabel_;
+  juce::ComboBox wind_;
+
+  // Pipe wind flow: the air every pipe draws, 0 to 500% (D#1616).
+  juce::Label flowLabel_;
+  juce::Slider flow_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::TextButton flowReset_;
   juce::Label note_;
 };
 

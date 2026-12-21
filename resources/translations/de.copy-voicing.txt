@@ -1,0 +1,6 @@
+"Copy to ranks..." = "In Reihen kopieren..."
+"Copy to ranks" = "In Reihen kopieren"
+"Copy to" = "Kopieren nach"
+"Every other rank" = "Alle anderen Reihen"
+"Choose one rank to copy from." = "Wählen Sie eine Reihe als Quelle."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Überträgt die angezeigte Reihe mit jeder ihrer Pfeifen auf die gewählten Reihen"

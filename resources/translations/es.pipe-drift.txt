@@ -1,0 +1,2 @@
+"Pipe drift" = "Deriva de tubos"
+"Each pipe's pitch wanders slowly while it sounds, by up to this much, every pipe on its own. Heard on the notes started while it is on; off, it costs nothing." = "La afinación de cada tubo se desplaza lentamente mientras suena, hasta este valor, cada tubo por su cuenta. Se oye en las notas tocadas con la opción activa; apagada, no cuesta nada."

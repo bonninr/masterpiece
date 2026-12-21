@@ -44,7 +44,33 @@ public:
   // The number alone, as large as the readout is high, amber on black, to
   // read from the bench (fabiomancini67, #1271).
   bool big = false;
+  // The level and the general as two numbers in their own colours: the
+  // level pale green, the general pale orange (#1553).
+  // The sequencer's frame alone in pale orange, dashes before the first (#1640).
+  bool large = false;
+  juce::String levelNumber, placeNumber;
   void paint(juce::Graphics& g) override {
+    if (large) {
+      const auto area = getLocalBounds().toFloat();
+      if (big) {
+        g.setColour(juce::Colour(0xff0b0c0e));
+        g.fillRoundedRectangle(area, 4.0f);
+      }
+      const juce::Font font(
+          juce::FontOptions(static_cast<float>(getHeight()) * (big ? 0.69f : 0.64f), juce::Font::bold));
+      juce::AttributedString text;
+      // Pale tints, so the numbers stay calm on the dark bar, and the width
+      // of four spaces between them, so each reads as its own number.
+      // The sequencer has no level: its frame stands alone.
+      if (levelNumber.isNotEmpty()) {
+        text.append(levelNumber, font, juce::Colour(0xffd8f4da));
+        text.append("    ", font, juce::Colours::transparentBlack);
+      }
+      text.append(placeNumber, font, juce::Colour(0xffffe8cf));
+      text.setJustification(juce::Justification::centred);
+      text.draw(g, area.reduced(3.0f, 0.0f));
+      return;
+    }
     if (!big) {
       juce::Label::paint(g);
       return;
@@ -92,8 +118,17 @@ public:
 
   void paint(juce::Graphics& g) override;
   void resized() override;
+  // A click on a section's heading folds it away or opens it again.
+  void mouseUp(const juce::MouseEvent& e) override;
+
+  // The sections a heading folds, one bit each, kept in the global file.
+  enum Fold { kFoldGenerals = 1, kFoldDivisionals = 2, kFoldReversibles = 4 };
 
 private:
+  bool folded(Fold f) const { return (proc_.combinationsFolded() & f) != 0; }
+  void toggleFold(Fold f);
+  // The heading's text with its arrow: open or folded.
+  void headingText(juce::Label& l, const juce::String& text, Fold f);
   void timerCallback() override;
   void refreshSets();
   void refreshState();
@@ -118,6 +153,7 @@ private:
   PistonButton stepNext_{">"};
   PistonButton stepFirst_{"|<"};
   PistonButton stepLast_{">|"};
+  PistonButton stepAgain_{TRANS("Again")};
   PistonButton stepBack10_{"-10"};
   // Frames 1 to 9 and 10 (the 0 key), in a row under the sequencer's own.
   std::array<std::unique_ptr<PistonButton>, 10> digits_;
@@ -143,6 +179,15 @@ private:
   juce::TextButton readyMade_{TRANS("Ready-made...")};
   std::vector<std::unique_ptr<PistonButton>> generals_;
 
+  // Reversible pistons (#1329): each draws its stops, and pushes them in at
+  // the next press. Shown ten to a line, none until the player asks.
+  juce::Label reversiblesLabel_;
+  juce::TextButton fewerReversibles_{"-"};
+  juce::TextButton moreReversibles_{"+"};
+  std::vector<std::unique_ptr<PistonButton>> reversibles_;
+  int reversibleRows() const { return (static_cast<int>(reversibles_.size()) + kReversiblesPerRow - 1) / kReversiblesPerRow; }
+  static constexpr int kReversiblesPerRow = 10;
+
   juce::Label divisionalsLabel_;
   juce::TextButton fewerDivisionals_{"-"};
   juce::TextButton moreDivisionals_{"+"};
@@ -161,7 +206,7 @@ private:
 
   // The player's crescendo (#1221), on an organ with none of its own.
   juce::Label crescendoLabel_;
-  juce::TextButton crescendoDown_{"<"}, crescendoUp_{">"};
+  PistonButton crescendoDown_{"<"}, crescendoUp_{">"};
   juce::Label crescendoStep_;
   juce::TextButton crescendoClear_{TRANS("Clear step")};
   juce::TextButton crescendoFill_{TRANS("Ready-made...")};
@@ -202,6 +247,9 @@ class CombinationsWindow : public juce::DocumentWindow {
 public:
   explicit CombinationsWindow(MasterpieceProcessor& p);
   void closeButtonPressed() override;
+ #if JUCE_LINUX
+  void minimisationStateChanged(bool isNowMinimised) override;
+ #endif
   void moved() override;
   void resized() override;
 
@@ -246,6 +294,16 @@ private:
   // it is visible: shutting the app down hides it, and reading that back as
   // "closed" meant a window left open never came back.
   bool open_ = false;
+ #if JUCE_LINUX
+  // Some compositors (labwc, the Raspberry Pi OS desktop) minimise a window
+  // without moving or resizing it, so JUCE never calls
+  // minimisationStateChanged. While the window is open this looks at its
+  // state four times a second instead.
+  struct MinimiseWatch : juce::Timer {
+    CombinationsWindow* window = nullptr;
+    void timerCallback() override;
+  } minimiseWatch_;
+ #endif
 };
 
 } // namespace mp::ui

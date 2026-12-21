@@ -74,19 +74,32 @@ juce::File writeOrgan(const juce::File& root) {
       "<ObjectList ObjectType=\"KeyAction\">"
       "<KeyAction><SourceKeyboardID>701</SourceKeyboardID><DestIsKeyboardNotDivision>N</DestIsKeyboardNotDivision><DestDivisionID>801</DestDivisionID>"
       "<ActionTypeCode>1</ActionTypeCode><ActionEffectCode>1</ActionEffectCode><MIDINoteNumOfFirstSourceKey>36</MIDINoteNumOfFirstSourceKey><NumberOfKeys>61</NumberOfKeys></KeyAction>"
+      "<KeyAction><SourceKeyboardID>701</SourceKeyboardID><DestIsKeyboardNotDivision>N</DestIsKeyboardNotDivision><DestDivisionID>801</DestDivisionID>"
+      "<ConditionSwitchID>1225</ConditionSwitchID><ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+      "<ActionTypeCode>1</ActionTypeCode><ActionEffectCode>1</ActionEffectCode><MIDINoteNumOfFirstSourceKey>36</MIDINoteNumOfFirstSourceKey><NumberOfKeys>61</NumberOfKeys></KeyAction>"
       "</ObjectList><ObjectList ObjectType=\"Stop\">"
       "<Stop><StopID>901</StopID><Name>Montre</Name><DivisionID>801</DivisionID><ControllingSwitchID>1101</ControllingSwitchID></Stop>"
       "<Stop><StopID>902</StopID><Name>Clairon</Name><DivisionID>801</DivisionID><ControllingSwitchID>1216</ControllingSwitchID></Stop>"
       "<Stop><StopID>903</StopID><Name>Bourdon</Name><DivisionID>801</DivisionID><ControllingSwitchID>1303</ControllingSwitchID></Stop>"
+      // Alessandria's Tuba division (#1240, #1218): a stop of no rank on a
+      // hidden switch on from load, named as the console's knob for the
+      // coupler into it.
+      "<Stop><StopID>925</StopID><Name>GO  Tuba 8'</Name><DivisionID>801</DivisionID><ControllingSwitchID>10001</ControllingSwitchID></Stop>"
       "</ObjectList><ObjectList ObjectType=\"StopRank\">" +
       stopRank(901) + stopRank(902) + stopRank(903) +
       "</ObjectList><ObjectList ObjectType=\"Switch\">" +
       knob(1101, "01. Montre") + knob(1116, "16. Clairon") + knob(1131, "Appel d'anches: GO") +
       knob(1103, "03. Bourdon") + hidden(1216, "Anches: 8") + hidden(1303, "DelayedStop: 3") +
+      knob(1125, "25. GO  Tuba 8'") + hidden(1225, "Wykonawcze 25") +
+      "<Switch><SwitchID>10001</SwitchID><Name>NoiseSwitch</Name><Latching>Y</Latching><DefaultToEngaged>Y</DefaultToEngaged>"
+      "<Clickable>N</Clickable><AccessibleForInput>N</AccessibleForInput></Switch>" +
       "</ObjectList><ObjectList ObjectType=\"SwitchLinkage\">"
       "<SwitchLinkage><SourceSwitchID>1116</SourceSwitchID><DestSwitchID>1216</DestSwitchID>"
       "<ConditionSwitchID>1131</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
       "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged><ReevaluateIfCondSwitchChangesState>Y</ReevaluateIfCondSwitchChangesState>"
+      "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
+      "<SwitchLinkage><SourceSwitchID>1125</SourceSwitchID><DestSwitchID>1225</DestSwitchID>"
+      "<SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
       "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode></SwitchLinkage>"
       "</ObjectList></Hauptwerk>";
   const auto odf = defs.getChildFile("appel.Organ_Hauptwerk_xml");
@@ -106,6 +119,12 @@ public:
       proc.prepareToPlay(48000.0, 256);
       const juce::File settings = proc.settingsFileFor(odf);
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      MP_CHECK(proc.switchEngaged(10001), "the hidden switch on from load");
+      {
+        bool listed = false;
+        for (const auto& e : proc.stopList()) listed = listed || e.stopId == 925;
+        MP_CHECK(!listed, "the stop on the hidden switch kept out of the stop list");
+      }
 
       proc.setSwitchEngaged(1116, true);
       MP_CHECK(!proc.switchEngaged(1216), "the call in: the wiring leaves the reeds' switch off");
@@ -136,12 +155,54 @@ public:
       proc.pressGeneralCancel();
       MP_CHECK(!proc.stopEngaged(903) && !proc.switchEngaged(1103),
                "a general cancel puts in a stop known by its drawstop's name");
+
+      // The organ's own setting stays, the knob named like it is the
+      // registration (#1240, #1218).
+      MP_CHECK(proc.switchEngaged(10001), "the Tuba division open through the general cancel above");
+      proc.setSwitchEngaged(1125, true);
+      proc.pressGeneralCancel();
+      MP_CHECK(proc.switchEngaged(10001), "a general cancel leaves the hidden switch on from load, named as a knob");
+      MP_CHECK(!proc.switchEngaged(1125), "and puts the Tuba knob in, as registration");
       settings.deleteFile();
     }
     root.deleteRecursively();
   }
 };
 static ConditionalStopTest g_conditionalStop;
+
+// Set stores the knobs the hands drew: a reed drawn while its division's
+// Appel d'anches is in is silent, and still part of the registration. Caen,
+// St. Etienne: the reeds of a division without its call fell out of the step
+// (#1366).
+class SetBehindCallTest final : public mp::test::Test {
+public:
+  SetBehindCallTest() : Test("functional.combinations.set-behind-call", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-set-behind-call");
+    const juce::File odf = writeOrgan(root);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      proc.setSwitchEngaged(1131, false);
+      proc.setSwitchEngaged(1116, true);
+      MP_CHECK(!proc.stopEngaged(902), "the Clairon drawn, its call in: silent");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      proc.setSwitchEngaged(1116, false);
+      proc.pressGeneral(1);
+      MP_CHECK(proc.switchEngaged(1116), "General 1 draws the Clairon's knob again");
+      proc.setSwitchEngaged(1131, true);
+      MP_CHECK(proc.stopEngaged(902), "and with the call drawn, the Clairon speaks");
+      settings.deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static SetBehindCallTest g_setBehindCall;
 
 }  // namespace
 

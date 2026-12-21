@@ -1,0 +1,2 @@
+"Same combination buttons on every organ" = "Stessi pulsanti di combinazione per ogni organo"
+"For every organ: the numbers of generals, divisionals and reversibles in Combinations stay as they are now, so a console's pistons are set up once. A change on one organ is every organ's." = "Per ogni organo: il numero di combinazioni generali, divisionali e reversibili in Combinazioni resta quello attuale, così i pistoncini di una consolle si impostano una volta sola. Una modifica su un organo vale per tutti."

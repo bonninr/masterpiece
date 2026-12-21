@@ -13,7 +13,8 @@ on:
       - '.github/pages-downloads.py'
   # The download links follow the latest release. release.yml runs this
   # workflow after it publishes, since a release its own token creates
-  # starts no other workflow; this covers one published by hand.
+  # starts no other workflow; this covers one published by hand, through
+  # the from-release job.
   release:
     types: [published]
   workflow_dispatch:
@@ -30,7 +31,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # A release runs on its tag, and the github-pages environment deploys from
+  # main only, so the release event starts this workflow again on main. A
+  # pre-release or a Mastersynth release leaves the latest release, and the
+  # download links, as they are.
+  from-release:
+    if: >-
+      github.event_name == 'release' && !github.event.release.prerelease &&
+      !startsWith(github.event.release.tag_name, 'mastersynth-')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Run the deployment on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --ref main -R "$GITHUB_REPOSITORY"
+
   deploy:
+    if: github.event_name != 'release'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -96,8 +115,26 @@ jobs:
               "https://github.com/rust-lang/mdBook/releases/download/$MDBOOK/$archive"
           echo "$MDBOOK_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          # The manual names the release it describes: the version the step
+          # above wrote, in the book's title, its page titles and the PDF.
+          v=$(tr -d '[:space:]' < site/version.txt)
+          sed -i "s/^title = .*/title = \"Masterpiece $v manual\"/" manual/book.toml
+          grep '^title' manual/book.toml
+          # The next version's manual from dev, beside the released one, with
+          # the same look and a tab for each (theme/masterpiece.js).
+          git fetch --depth 1 origin dev
+          next=$(git show FETCH_HEAD:CMakeLists.txt | sed -n 's/^project(Masterpiece VERSION \([0-9.]*\).*/\1/p')
+          rm -rf "$RUNNER_TEMP/next" && mkdir -p "$RUNNER_TEMP/next"
+          git archive FETCH_HEAD manual | tar -x -C "$RUNNER_TEMP/next"
+          cp manual/theme/* "$RUNNER_TEMP/next/manual/theme/"
+          sed -i "s/^title = .*/title = \"Masterpiece $next dev manual\"/; s#^site-url = .*#site-url = \"/docs/0.12/\"#; s#/edit/main/#/edit/dev/#" "$RUNNER_TEMP/next/manual/book.toml"
+          for js in manual/theme/masterpiece.js "$RUNNER_TEMP/next/manual/theme/masterpiece.js"; do
+            sed -i "s/@MP_STABLE@/$v/; s/@MP_NEXT@/$next dev/" "$js"
+          done
           "$RUNNER_TEMP/mdbook" build manual --dest-dir site/docs
           test -f site/docs/index.html
+          "$RUNNER_TEMP/mdbook" build "$RUNNER_TEMP/next/manual" --dest-dir "$PWD/site/docs/0.12"
+          test -f site/docs/0.12/index.html
 
       # The whole manual as one PDF, printed from mdBook's print page by a
       # headless browser: a browser's own Save as PDF of that page left some
@@ -106,7 +143,7 @@ jobs:
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.65.2 >/dev/null
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium >/dev/null
-          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .github/manual-pdf.js site/docs/print.html site/docs/masterpiece-manual.pdf
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node .github/manual-pdf.js site/docs/print.html site/docs/masterpiece-manual.pdf "$(tr -d '[:space:]' < site/version.txt)"
           test "$(head -c 5 site/docs/masterpiece-manual.pdf)" = "%PDF-"
           ls -la site/docs/masterpiece-manual.pdf
 

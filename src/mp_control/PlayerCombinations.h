@@ -28,6 +28,11 @@
 
 namespace mp {
 
+// The division a player plays a division from: the one the Combinations
+// window shows a row for. A set may split one manual's pipework over several
+// divisions, and its divisionals belong to the first of them (#1523).
+Id playedDivision(const OrganModel& model, Id div);
+
 class PlayerCombinations {
 public:
   // One thing a registration can hold. A stop is recalled as a stop, so it
@@ -42,6 +47,9 @@ public:
     // A bass or a melody coupler: a key action that carries the lowest or
     // the highest key held.
     bool bassOrMelody = false;
+    // A unison off: drawn, it silences its division's own keys (#1515). No
+    // ready-made Tutti or crescendo step draws one.
+    bool unisonOff = false;
     // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
     int cancelState = 0;
   };
@@ -72,7 +80,13 @@ public:
   static constexpr int kDefaultDivisionals = 5;
   static constexpr int kMaxGenerals = 100;
   static constexpr int kMaxDivisionals = 20;
+  // Memory levels of the divisionals: level 1 is the bank every file holds,
+  // levels 2 to kMaxLevels are banks of their own, all sized at reset.
+  static constexpr int kMaxLevels = 40;
   static constexpr int kMaxFrames = 999;
+  // Reversible pistons (#1329): enough for a Launchpad's 80 pads and a
+  // console's toe studs.
+  static constexpr int kMaxReversibles = 100;
 
   // What the organ offers to register. `playerSwitch` maps an internal switch
   // to the one a player moves (identity when there is none).
@@ -90,6 +104,13 @@ public:
   // in the organ's order (pedal first, then by manual number).
   static std::vector<Division> divisionsOf(const OrganModel& model,
                                            const std::vector<Element>& elements);
+  // A row's place on a console, by manual and not by division number (#1558):
+  // the manual, plus 1000 for each row of the same manual before it, lowest
+  // division number first. The first row of a manual keeps the manual's own
+  // number. -1 for a division with no manual or no row.
+  static int manualSlot(const OrganModel& model, const std::vector<Division>& rows, Id division);
+  // The row at a slot, 0 when the organ has none there.
+  static Id divisionAtSlot(const OrganModel& model, const std::vector<Division>& rows, int slot);
 
   // Sized from the start, so the window can ask about pistons before any
   // organ has loaded.
@@ -146,11 +167,23 @@ public:
   // A divisional back to unused, as clearGeneral.
   void clearDivisional(Id divisionId, int n);
   // Whether any divisional shown has a name, which widens all their pistons.
-  bool anyDivisionalNamed() const {
-    for (const auto& named : divisionalNames_)
-      if (named.first.second <= divisionalCount_) return true;
-    return false;
-  }
+  bool anyDivisionalNamed() const;
+  // The memory level the divisionals work at: always 1, the one bank, whatever
+  // the level of the generals (#1655). The banks above hold what a file has
+  // for them and go back to it unchanged.
+  static constexpr int memoryLevel() { return 1; }
+  // The level of the frame the stepper is on, from 1, when the console shows
+  // levels of generals; 1 when it does not.
+  int generalLevel() const;
+  // The level size now, in frames, or 0 with levels off. Read at every call,
+  // so the setting is never out of step.
+  void setLevelSource(std::function<int()> source) { levelSource_ = std::move(source); }
+  // Whether a piston or sequencer step never set cancels what it could set
+  // (#1536). Nothing given, or false: it leaves the stops as they are (#1692).
+  void setEmptyCancels(std::function<bool()> source) { emptyCancels_ = std::move(source); }
+  // The divisional pressed last, while its lamp is lit at this level; 0 when
+  // a general, a cancel or a level change has moved on.
+  int lastDivisional() const;
   // The piston whose registration was recalled or captured last, which is the
   // one a console lights. 0 when the registration has since moved on.
   int litGeneral() const { return litGeneral_; }
@@ -179,6 +212,11 @@ public:
   // as they are. Its place is kept: storing into frame 010 with 000 to 004
   // set needs no frames inserted, and moves none.
   int frame() const { return frame_; }
+  // A level chosen by its button moves no stop (#1655): the place waits at
+  // the level's first frame until a general or a step recalls one.
+  bool chooseLevel(int firstFrame);
+  // The frame was recalled or stored, and not only reached by its level.
+  bool frameRecalled() const { return frame_ >= 1 && !levelOnly_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
   bool stepNext(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
@@ -215,6 +253,22 @@ public:
   // The pedal's value (0 to 127) as a step: 0 closed, and 1 to 32 in equal
   // parts of the travel above it.
   static int crescendoStepOf(int value);
+
+  // Reversible pistons (#1329). One is set as a general is, to what is drawn:
+  // that is its scope. Pressed, it draws what of its scope is off; once all
+  // of its scope is on, it pushes in what it drew itself and leaves what the
+  // player drew. A scope of one element is a plain toggle. Nothing outside
+  // its scope ever moves.
+  bool captureReversible(int n, const Reader& isEngaged);
+  void fireReversible(int n, const Reader& isEngaged, std::vector<Change>& out);
+  bool reversibleSet(int n) const;
+  void clearReversible(int n);
+  // Lit while all of its scope is on, as a toggle shows it is in.
+  bool reversibleLit(int n, const Reader& isEngaged) const;
+  // How many the window and the console show: none until the player asks,
+  // in tens as the generals.
+  int reversibleCount() const { return reversibleCount_; }
+  void setReversibleCount(int n);
 
   // --- persistence ------------------------------------------------------
   std::string toText() const;
@@ -269,10 +323,22 @@ private:
   std::vector<Registration> crescendo_;  // by step, index 0 unused
   std::vector<char> crescendoDrew_;      // by element: drawn by the crescendo
   int crescendoStep_ = 0;
+  std::vector<Registration> reversibles_;  // by number, index 0 unused
+  // By number, then element: drawn by that reversible. Sized at reset.
+  std::vector<std::vector<char>> reversibleDrew_;
+  int reversibleCount_ = 0;
   // divisionIndex * (kMaxDivisionals + 1) + piston
   std::vector<Registration> divisionals_;
   std::vector<int> litDivisional_;  // by division index
+  std::vector<int> litLevel_;       // by division index: the level it was lit at
+  int lastDivisional_ = 0;
+  // Levels 2 to kMaxLevels: (divisionIndex * (kMaxLevels - 1) + level - 2) *
+  // (kMaxDivisionals + 1) + piston
+  std::vector<Registration> levelDivisionals_;
+  std::function<int()> levelSource_;
+  std::function<bool()> emptyCancels_;
   int frame_ = 0;
+  bool levelOnly_ = false;  // frame_ is a level's first place, recalled by nothing yet
   int litGeneral_ = 0;
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;
@@ -282,8 +348,16 @@ private:
   int divisionIndex(Id divisionId) const;
   Registration* divisional(Id divisionId, int n);
   const Registration* divisional(Id divisionId, int n) const;
+  // The slot of a piston at a level, whatever the count shown.
+  Registration* slotOf(int divisionIndex, int level, int n);
+  Registration* divisionalAt(Id divisionId, int level, int n);
+  // A name's key within divisionalNames_: the piston's number at level 1, the
+  // number plus a bank of kMaxDivisionals + 1 for each level above.
+  static int nameKey(int level, int n) { return (level - 1) * (kMaxDivisionals + 1) + n; }
+  void setDivisionalNameAt(Id divisionId, int level, int n, std::string name);
   void captureInto(Registration& r, Id divisionScope, bool all,
                    const Reader& isEngaged) const;
+  bool emptyCancels() const { return emptyCancels_ && emptyCancels_(); }
   void recallInto(const Registration& r, Id divisionScope, bool all,
                   std::vector<Change>& out) const;
   bool fireFrame(int oneBased, bool capturing, const Reader& isEngaged,

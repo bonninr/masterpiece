@@ -47,6 +47,12 @@ struct ScoreMark {
   std::string states;
 };
 
+// The keyboard a manual change's words name: "Gt.", "Sw.", "Pos.", "Ch.",
+// "Solo", "Ped.", "Man. II", in English, French and German, matched to the
+// keyboards' names. The keyboards come with their assignment codes; -1 when
+// the words name none of them (#1327).
+int manualWordCode(const std::string& words, const std::vector<std::pair<int, std::string>>& keyboards);
+
 class ScoreMarks {
 public:
   ScoreMarks();
@@ -67,6 +73,16 @@ public:
   bool hasNote(const std::string& id) const;
 
   std::vector<ScoreMark> marks;
+
+  // The score's own staff texts, as Dorico writes a manual change ("Gt.",
+  // "Sw.") above a staff (#1327): the note it stands before, its staff
+  // counted from 1 across the parts, and the words.
+  struct StaffText {
+    std::string note;
+    int staff = 1;
+    std::string words;
+  };
+  std::vector<StaffText> staffTexts;
 
   // The player's settings for this score (#1012): the tempo, the manual and
   // the muting of each staff, the view. Kept as text in the file's

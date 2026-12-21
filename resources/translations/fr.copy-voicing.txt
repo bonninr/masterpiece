@@ -1,0 +1,6 @@
+"Copy to ranks..." = "Copier vers des rangs..."
+"Copy to ranks" = "Copier vers des rangs"
+"Copy to" = "Copier vers"
+"Every other rank" = "Tous les autres rangs"
+"Choose one rank to copy from." = "Choisissez un rang à copier."
+"Gives the rank shown, with each of its pipes, to the ranks you choose" = "Donne le rang affiché, avec chacun de ses tuyaux, aux rangs choisis"
