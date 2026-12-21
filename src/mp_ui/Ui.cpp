@@ -1245,12 +1245,19 @@ TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kM
   // Under the menus the controls keep to the right, where they are on one row.
   if (out.stacked && spaces == 0 && free > 0) row.removeFromLeft(free);
   int spacesLeft = spaces;
+  int taken = 0;
   for (size_t i = 0; i < items.size(); ++i) {
     if (static_cast<int>(i) == volumeAt) {
       if (volumeHere) out.items[i] = row.removeFromLeft(volume);
       continue;
     }
-    int w = tight ? items[i].width * room / fixed : items[i].width;
+    int w = items[i].width;
+    if (tight) {
+      // Shared out by where each ends, so the last one reaches the edge.
+      const int from = taken * room / fixed;
+      taken += w;
+      w = taken * room / fixed - from;
+    }
     if (items[i].key == kTopBarSpace && free > 0) {
       const int share = free / spacesLeft--;
       free -= share;

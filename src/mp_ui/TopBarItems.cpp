@@ -12,26 +12,26 @@ namespace {
 
 struct Known {
   const char* key;
-  const char* name;  // in English; shown translated
+  juce::String (*name)();  // in the player's language
   int width, mobileWidth;
 };
 
 // The volume's width is what its fader and meter need at the least.
 const Known kKnown[] = {
-    {"volume", "Volume and meter", 144, 144},
-    {"set", "Set", 56, 64},
-    {"frame", "Frame and steps", 156, 184},
-    {"tuning", "Tuning", 110, 110},
-    {"save", "Save state", 38, 46},
-    {"panic", "Panic", 38, 46},
-    {"cancel", "General cancel", 48, 56},
-    {"record", "Record", 88, 96},
-    {"showscope", "Show scope", 84, 92},
-    {"setscope", "Set scope", 76, 84},
-    {"metronome", "Metronome", 84, 92},
-    {"midi", "MIDI light", 52, 60},
-    {"fullscreen", "Full screen", 84, 92},
-    {kTopBarSpace, "Space", 12, 12},
+    {"volume", [] { return TRANS("Volume and meter"); }, 144, 144},
+    {"set", [] { return TRANS("Set"); }, 56, 64},
+    {"frame", [] { return TRANS("Frame and steps"); }, 156, 184},
+    {"tuning", [] { return TRANS("Tuning"); }, 110, 110},
+    {"save", [] { return TRANS("Save state"); }, 38, 46},
+    {"panic", [] { return TRANS("Panic"); }, 38, 46},
+    {"cancel", [] { return TRANS("General cancel"); }, 48, 56},
+    {"record", [] { return TRANS("Record"); }, 88, 96},
+    {"showscope", [] { return TRANS("Show scope"); }, 84, 92},
+    {"setscope", [] { return TRANS("Set scope"); }, 76, 84},
+    {"metronome", [] { return TRANS("Metronome"); }, 84, 92},
+    {"midi", [] { return TRANS("MIDI light"); }, 52, 60},
+    {"fullscreen", [] { return TRANS("Full screen"); }, 84, 92},
+    {kTopBarSpace, [] { return TRANS("Space"); }, 12, 12},
 };
 constexpr size_t kStandardCount = 6;
 
@@ -61,7 +61,7 @@ std::vector<std::string> standardTopBar() {
 
 juce::String topBarItemName(const std::string& key) {
   const auto* k = known(key);
-  return k != nullptr ? juce::translate(k->name) : juce::String(key);
+  return k != nullptr ? k->name() : juce::String(key);
 }
 
 int topBarItemWidth(const std::string& key, bool mobile) {
