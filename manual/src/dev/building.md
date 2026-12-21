@@ -18,9 +18,9 @@ CMake fetches these libraries; nothing else needs installing for them:
 | JUCE | tag `9.0.7` | audio, GUI, plugin wrappers | `MP_FETCH_JUCE`, `MP_JUCE_TAG` |
 | pugixml | tag `v1.16` | the definition loader (`mp_core`) and Verovio | `MP_FETCH_PUGIXML`, `MP_PUGIXML_TAG` |
 | cpp-httplib | tag `v0.70.0` | the control API's HTTP server (`mp_api`); the header only | `MP_ENABLE_API`, `MP_HTTPLIB_TAG` |
-| libarchive | tag `v3.8.10` | RAR 5, non-solid RAR 4 and `.orgue` packages (`mp_archive`) | `MP_FETCH_LIBARCHIVE`, `MP_LIBARCHIVE_TAG` |
+| libarchive | tag `v3.8.11` | RAR 5, non-solid RAR 4 and `.orgue` packages (`mp_archive`) | `MP_FETCH_LIBARCHIVE`, `MP_LIBARCHIVE_TAG` |
 | unarr | commit `9c8e898b...` | solid RAR 4 packages (`mp_archive`); only its RAR 4 reader is compiled | `MP_FETCH_UNARR`, `MP_UNARR_COMMIT` |
-| WavPack | tag `5.8.1` | WavPack-compressed samples | `MP_FETCH_WAVPACK`, `MP_WAVPACK_TAG` |
+| WavPack | commit `ee9afe66...` | WavPack-compressed samples | `MP_FETCH_WAVPACK`, `MP_WAVPACK_TAG` |
 | Verovio | tag `version-6.4.1` | the score panel's MusicXML engraving (`mp_score`) | `MP_ENABLE_SCORE`, `MP_VEROVIO_TAG` |
 
 libarchive is configured with every optional codec, crypto backend and command-line tool switched off; its own RAR decoders are the only ones used. WavPack is built as the decoder library only, with support for WavPack 1 to 3 files enabled. cpp-httplib is used as its single header, with no TLS and no compression. `cmake/MpVerovio.cmake` compiles Verovio's sources into the static library `mp_verovio`: the MusicXML reader alone, the editor code left out, compiled for size (`-Os`, `/O1`) and without link-time optimisation, and linked against the project's own pugixml, which is why the pugixml tag is `v1.16`.
