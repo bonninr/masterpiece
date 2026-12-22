@@ -8,6 +8,7 @@
 "German choir pitch" = "Německé chórové ladění"
 "Meantone" = "Středotónová"
 "Circulating" = "Cirkulující"
+"Modified meantone" = "Upravené středotónové"
 "Type the twelve notes of a temperament, in cents from equal temperament" = "Zadejte dvanáct tónů ladění, v centech od rovnoměrného ladění"
 "Cents from equal temperament" = "Centy od rovnoměrného ladění"
 "My temperament" = "Moje ladění"

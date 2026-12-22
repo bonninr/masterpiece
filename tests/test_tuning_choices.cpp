@@ -46,6 +46,36 @@ public:
     for (int root : {3, 10, 5, 0, 7, 2, 9, 4, 11, 6, 1})
       MP_CHECK(near(fifth(*fifthComma, root), pure - sc / 5.0), "fifth-comma meantone");
     MP_CHECK(mp::temperamentLibrary()[7].name == "Silbermann 1/6 comma", "the first eight keep their places");
+    MP_CHECK(mp::temperamentLibrary()[11].name == "Young I", "and so do the next four");
+    // The tables of D#1787, by what their own headings say of them.
+    const auto lib = [](const char* n) {
+      const auto* t = mp::findTemperament(n);
+      MP_CHECK(t != nullptr, std::string("in the library: ") + n);
+      return *t;
+    };
+    const auto third = [](const mp::Temperament& t, int root) {
+      return 400.0 + t.centsOffset12[static_cast<size_t>((root + 4) % 12)] - t.centsOffset12[static_cast<size_t>(root)];
+    };
+    const auto tenth = [](double a, double b) { return std::abs(a - b) < 0.35; };
+    const double justThird = 1200.0 * std::log2(1.25);
+    for (const auto& t : mp::temperamentLibrary()) {
+      double round = 0.0;
+      for (int root = 0; root < 12; ++root) round += fifth(t, root);
+      MP_CHECK(near(round, 8400.0), t.name + ": twelve fifths close");
+    }
+    for (const char* n : {"Rameau", "D'Alembert 1/5 comma", "D'Alembert 1/3 comma", "Rousseau"})
+      MP_CHECK(tenth(third(lib(n), 0), justThird), std::string(n) + ": C-E is pure");
+    MP_CHECK(tenth(third(lib("D'Alembert 1/5 comma"), 4), justThird + sc / 5.0), "D'Alembert: E-G# a fifth of a comma wide");
+    MP_CHECK(tenth(third(lib("D'Alembert 1/3 comma"), 4), justThird + sc / 3.0), "D'Alembert: E-G# a third of a comma wide");
+    for (const char* n : {"Schlick 1/5 comma", "Schlick 1/6 comma"})
+      MP_CHECK(fifth(lib(n), 8) > pure + 3.0, std::string(n) + ": one fifth unusable");
+    // Neidhardt: no fifth wide, each a whole number of twelfths of the comma narrow.
+    for (const char* n : {"Neidhardt 1724 Village", "Neidhardt 1724 Small City", "Neidhardt 1724 Big City", "Neidhardt 1732 Village"})
+      for (int root = 0; root < 12; ++root) {
+        const double twelfths = (pure - fifth(lib(n), root)) / (pc / 12.0);
+        MP_CHECK(twelfths > -0.02 && twelfths < 3.02 && std::abs(twelfths - std::round(twelfths)) < 0.02,
+                 std::string(n) + ": narrow by twelfths, " + std::to_string(root));
+      }
 
     // A list of cents, as a line and back.
     std::string name;

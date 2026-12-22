@@ -8,6 +8,7 @@
 "German choir pitch" = "Deutscher Chorton"
 "Meantone" = "Mitteltönig"
 "Circulating" = "Wohltemperiert"
+"Modified meantone" = "Modifiziert mitteltönig"
 "Type the twelve notes of a temperament, in cents from equal temperament" = "Die zwölf Töne einer Temperatur eingeben, in Cent gegenüber der gleichstufigen Stimmung"
 "Cents from equal temperament" = "Cent gegenüber der gleichstufigen Stimmung"
 "My temperament" = "Meine Temperatur"

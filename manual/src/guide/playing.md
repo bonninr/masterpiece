@@ -504,7 +504,7 @@ pitch it started with. The three settings are saved with the organ.
 ### Temperament
 
 The **Temperament** selector lists **Original temperament** (followed by the name of
-that temperament, or `Equal` when the organ declares none), the twelve
+that temperament, or `Equal` when the organ declares none), the 27
 temperaments below by kind, the lists of cents saved, and a loaded Scala file as **Scala: \<name\>**. The offsets
 are cents against equal temperament, for the pitch classes C to B; the offset
 applies to the sounding pitch class, which is the key played plus the
@@ -524,6 +524,21 @@ transposition.
 | Werckmeister IV | Werckmeister, 1691. C-G, D-A, E-B, F#-C# and Bb-F are each narrowed by a third of a Pythagorean comma; G#-Eb and Eb-Bb are widened by as much. |
 | Werckmeister V | Werckmeister, 1691. D-A, A-E, F#-C#, C#-G# and F-C are each narrowed by a quarter of a Pythagorean comma; G#-Eb is widened by as much. |
 | Young I | Young, 1799, first temperament. C-G, G-D, D-A and A-E are each narrowed by three sixteenths of a syntonic comma; F#-C#-G#-Eb-Bb are pure and the other four fifths share the rest. |
+| Schlick 1/5 comma | Schlick, 1511, read with C-G-D-A-E-B and F-C each narrowed by a fifth of a syntonic comma. G#-Eb and C#-G# are wide. |
+| Schlick 1/6 comma | Schlick, 1511, read with the same fifths each narrowed by about a sixth of a syntonic comma. |
+| Werckmeister Continuo 1/5 comma | Werckmeister, 1698, for continuo. The fifths C-G through F#-C# are each narrowed by about a fifth of a syntonic comma; G#-Eb-Bb-F are wide. |
+| Werckmeister Continuo 1/6 comma | The same instructions, read with about a sixth of a syntonic comma and F-C narrowed as well. |
+| Werckmeister Continuo 1/7 comma | The same instructions, read with about a seventh of a syntonic comma. |
+| Rameau | Rameau, 1726. Bb-F-C-G-D-A-E-B are each narrowed by a quarter of a syntonic comma; G#-Eb and Eb-Bb are wide. |
+| D'Alembert 1/5 comma | D'Alembert, 1752, the ordinary temperament. C-G-D-A-E are each narrowed by a quarter of a syntonic comma, and the third E-G# is a fifth of a comma wider than pure. |
+| D'Alembert 1/3 comma | The same instructions, with the third E-G# a third of a comma wider than pure. |
+| Rousseau | Rousseau, 1768. C-G-D-A-E-B are each narrowed by a quarter of a syntonic comma; G#-Eb-Bb-F are wide. |
+| Cavallo 1 | Cavallo, 1788, the common tuning of London, first reading. F-C-G-D-A-E are each narrowed by about a sixth of a syntonic comma. |
+| Cavallo 2 | The same tuning, second reading. Bb-F-C-G-D-A-E-B are each narrowed by about a sixth of a syntonic comma. |
+| Neidhardt 1724 Village | Neidhardt, 1724, for a village; in 1732 for a small city. C-G-D-A-E are each narrowed by a sixth of a Pythagorean comma, and E-B-F#, G#-Eb-Bb by a twelfth. |
+| Neidhardt 1724 Small City | Neidhardt, 1724, for a small city; in 1732 for a big city. C-G-D-A are each narrowed by a sixth of a Pythagorean comma, and six more fifths by a twelfth. |
+| Neidhardt 1724 Big City | Neidhardt, 1724, for a big city. C-G-D-A are each narrowed by a sixth of a Pythagorean comma, and A-E, B-F#-C#-G#, Eb-Bb-F by a twelfth. |
+| Neidhardt 1732 Village | Neidhardt, 1732, for a village. D-A-E are each narrowed by a quarter of a Pythagorean comma, G-D by a sixth, and C-G, B-F#, C#-G#, Bb-F by a twelfth. |
 
 | Name | C | C# | D | D# | E | F | F# | G | G# | A | A# | B |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -539,6 +554,25 @@ transposition.
 | Werckmeister IV | 0.000 | -17.595 | -3.910 | -5.865 | -7.820 | -1.955 | -11.730 | -5.865 | -15.640 | -9.775 | 3.910 | -13.685 |
 | Werckmeister V | 0.000 | -3.910 | 3.910 | 0.000 | -3.910 | 3.910 | 0.000 | 1.955 | -7.820 | 0.000 | 1.955 | -1.955 |
 | Young I | 0.000 | -6.110 | -4.155 | -2.200 | -8.310 | -0.122 | -8.065 | -2.077 | -4.155 | -6.232 | -0.245 | -8.187 |
+| Schlick 1/5 comma | 0.000 | -12.700 | -4.800 | 3.100 | -9.600 | 2.400 | -12.300 | -2.400 | -2.700 | -7.200 | 2.700 | -12.000 |
+| Schlick 1/6 comma | 0.000 | -8.600 | -3.400 | 1.700 | -6.800 | 1.700 | -8.600 | -1.700 | -3.400 | -5.100 | 1.700 | -8.600 |
+| Werckmeister Continuo 1/5 comma | 0.000 | -16.800 | -4.800 | -11.300 | -9.600 | 0.300 | -14.400 | -2.400 | -17.100 | -7.200 | -5.500 | -12.000 |
+| Werckmeister Continuo 1/6 comma | 0.000 | -12.000 | -3.400 | -6.800 | -6.800 | 1.700 | -10.300 | -1.700 | -12.000 | -5.100 | -1.700 | -8.600 |
+| Werckmeister Continuo 1/7 comma | 0.000 | -8.600 | -2.400 | -5.100 | -4.900 | 1.200 | -7.300 | -1.200 | -8.300 | -3.700 | -2.000 | -6.100 |
+| Rameau | 0.000 | -18.800 | -6.800 | -5.100 | -13.700 | 3.400 | -18.800 | -3.400 | -17.100 | -10.300 | 6.800 | -17.100 |
+| D'Alembert 1/5 comma | 0.000 | -20.900 | -6.800 | -17.500 | -13.700 | -5.800 | -18.500 | -3.400 | -23.300 | -10.300 | -11.600 | -16.100 |
+| D'Alembert 1/3 comma | 0.000 | -18.800 | -6.800 | -15.400 | -13.700 | -5.100 | -17.100 | -3.400 | -20.500 | -10.300 | -10.300 | -15.400 |
+| Rousseau | 0.000 | -20.500 | -6.800 | -13.700 | -13.700 | 1.700 | -18.800 | -3.400 | -22.200 | -10.300 | -5.100 | -17.100 |
+| Cavallo 1 | 0.000 | -5.100 | -3.400 | 1.700 | -6.800 | 1.700 | -6.800 | -1.700 | -3.400 | -5.100 | 1.700 | -6.800 |
+| Cavallo 2 | 0.000 | -6.800 | -3.400 | 1.700 | -6.800 | 1.700 | -8.600 | -1.700 | -3.400 | -5.100 | 3.400 | -8.600 |
+| Neidhardt 1724 Village | 0.000 | -5.865 | -3.910 | -3.910 | -7.820 | -1.955 | -7.820 | -1.955 | -3.910 | -5.865 | -3.910 | -7.820 |
+| Neidhardt 1724 Small City | 0.000 | -3.910 | -3.910 | -1.955 | -5.865 | 0.000 | -3.910 | -1.955 | -3.910 | -5.865 | 0.000 | -3.910 |
+| Neidhardt 1724 Big City | 0.000 | -3.910 | -3.910 | -1.955 | -5.865 | -1.955 | -3.910 | -1.955 | -3.910 | -5.865 | -1.955 | -3.910 |
+| Neidhardt 1732 Village | 0.000 | -5.865 | -1.955 | -3.910 | -9.775 | -1.955 | -7.820 | 0.000 | -5.865 | -5.865 | -1.955 | -7.820 |
+
+The instructions of Schlick, Werckmeister (1698), D'Alembert and Cavallo leave
+room for more than one reading. The values here are those of a professional
+tuner, from the [proposal on temperaments](https://github.com/bonninr/masterpiece/discussions/1787).
 
 **Edit...** opens the twelve notes of the temperament in force, C to B, in cents
 from equal temperament. Any of them can be changed, from -100 to 100; **Save**
@@ -557,7 +591,7 @@ read the note; the scale does not repeat at the octave; the Scala file is
 missing. The dialog opens in the folder last used for Scala files.
 
 A temperament piston on a console steps through **Original temperament** and the
-twelve temperaments in this order, then the saved lists, and wraps round. A loaded Scala file is not a
+27 temperaments in this order, then the saved lists, and wraps round. A loaded Scala file is not a
 step of the cycle. The **MIDI** button of the tuning panel learns the console buttons: a submenu each
 for **Temperament -**, **Temperament +**, **Transpose -**, **Transpose +** and
 **Temperament: \<name\>**, the temperament now chosen, which a button then brings

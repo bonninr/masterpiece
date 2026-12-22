@@ -8,6 +8,7 @@
 "German choir pitch" = "Diapason di coro tedesco"
 "Meantone" = "Mesotonici"
 "Circulating" = "Circolari"
+"Modified meantone" = "Mesotonico modificato"
 "Type the twelve notes of a temperament, in cents from equal temperament" = "Scrivi le dodici note di un temperamento, in cent rispetto al temperamento equabile"
 "Cents from equal temperament" = "Cent rispetto al temperamento equabile"
 "My temperament" = "Il mio temperamento"

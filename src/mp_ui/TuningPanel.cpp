@@ -268,11 +268,14 @@ void TuningPanel::fillTemperaments() {
   // The library by kind; its own order is the one buttons step through.
   const auto kindOf = [](const std::string& name) {
     if (name.find("Meantone") != std::string::npos || name.find("Silbermann") != std::string::npos) return 1;
-    return name == "Equal" || name == "Pythagorean" ? 0 : 2;
+    for (const char* modified : {"Schlick", "Continuo", "Rameau", "D'Alembert", "Rousseau", "Cavallo", "Young I"})
+      if (name.find(modified) != std::string::npos && name != "Young II") return 2;
+    return name == "Equal" || name == "Pythagorean" ? 0 : 3;
   };
-  for (const int kind : {0, 1, 2}) {
+  for (const int kind : {0, 1, 2, 3}) {
     if (kind == 1) temperament_.addSectionHeading(TRANS("Meantone"));
-    if (kind == 2) temperament_.addSectionHeading(TRANS("Circulating"));
+    if (kind == 2) temperament_.addSectionHeading(TRANS("Modified meantone"));
+    if (kind == 3) temperament_.addSectionHeading(TRANS("Circulating"));
     for (const auto& t : temperamentLibrary())
       if (kindOf(t.name) == kind) add(t.name, juce::String(t.name));
   }

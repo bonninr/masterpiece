@@ -8,6 +8,7 @@
 "German choir pitch" = "Duitse koortoon"
 "Meantone" = "Middentoon"
 "Circulating" = "Circulerend"
+"Modified meantone" = "Aangepast middentoon"
 "Type the twelve notes of a temperament, in cents from equal temperament" = "Typ de twaalf noten van een stemming, in cent ten opzichte van de gelijkzwevende stemming"
 "Cents from equal temperament" = "Cent ten opzichte van de gelijkzwevende stemming"
 "My temperament" = "Mijn stemming"
