@@ -1,8 +1,9 @@
-// EQ per rank and per division: a bass shelf and a brightness shelf, set on
-// the Voicing tab and saved with the voicing; and where the rank stands, its
-// pan and its stereo width, applied to the same groups after the shelves.
-// A rank's and its division's add: the shelves and the pans add (the pan
-// held to -1..+1), the widths multiply.
+// EQ per rank and per division: a parametric EQ each, as a pipe has (#1771),
+// coming as a bass shelf and a brightness shelf, set on the Voicing tab and
+// saved with the voicing; and where the rank stands, its pan and its stereo
+// width, applied to the same groups after the EQ. A rank hears its
+// division's EQ, then its own; the pans add (held to -1..+1), the widths
+// multiply.
 //
 // A filter per voice would cost a full organ thousands of filters. Instead,
 // the ranks that have an EQ play into buses of their own, one per EQ group
@@ -24,7 +25,7 @@
 // has stopped, and then goes.
 //
 // A pipe with a parametric EQ of its own (#1453) plays into a group of its
-// own the same way: its rank's shelves and pan, then the pipe's bands. While
+// own the same way: its rank's EQs and pan, then the pipe's bands. While
 // no pipe has one, nothing of it runs.
 //
 // JUCE-free: the tests drive it without audio.
@@ -43,16 +44,17 @@
 
 namespace mp {
 
+// A rank's or a division's EQ and where it stands.
 struct ShelfEq {
-  float bassDb = 0.0f;    // a low shelf at kBassHz
-  float brightDb = 0.0f;  // a high shelf at kBrightHz
-  float pan = 0.0f;       // -1 left, +1 right
-  float width = 1.0f;     // 0 mono, 1 as recorded, 2 twice as wide
-  bool flat() const { return bassDb == 0.0f && brightDb == 0.0f && pan == 0.0f && width == 1.0f; }
-  bool operator==(const ShelfEq& o) const {
-    return bassDb == o.bassDb && brightDb == o.brightDb && pan == o.pan && width == o.width;
+  VoicingEqSettings eq = toneeq::asComes();  // heard while on
+  float pan = 0.0f;    // -1 left, +1 right
+  float width = 1.0f;  // 0 mono, 1 as recorded, 2 twice as wide
+  bool flat() const { return !toneeq::heard(eq) && pan == 0.0f && width == 1.0f; }
+  // The two shelves of earlier versions, a bass below 200 Hz and a
+  // brightness above 3 kHz, with a pan and a width.
+  static ShelfEq tone(float bassDb, float brightDb, float pan = 0.0f, float width = 1.0f) {
+    return {toneeq::fromShelves(bassDb, brightDb), pan, width};
   }
-  bool operator!=(const ShelfEq& o) const { return !(*this == o); }
 };
 
 class RankEq {
@@ -60,9 +62,9 @@ public:
   static constexpr int kMaxGroups = 32;    // buses at once: EQ'd ranks and sounding EQ'd pipes
   static constexpr int kMaxPairs = kMaxOutputs;  // mixer outputs, each its own filter memory
   static constexpr int kMaxChannels = 8;   // channels of a bus filtered
-  static constexpr double kBassHz = 200.0;
-  static constexpr double kBrightHz = 3000.0;
-  static constexpr float kMaxDb = 12.0f;
+  static constexpr double kBassHz = toneeq::kBassHz;
+  static constexpr double kBrightHz = toneeq::kBrightHz;
+  static constexpr float kMaxDb = 12.0f;  // a pipe's own shelves, on its voice
   static constexpr float kMaxWidth = 2.0f;
 
   // The organ's ranks, each with its division's index or -1, how many
@@ -114,7 +116,7 @@ public:
     for (auto& g : groups_)
       if (g.used) {
         if (g.pipe >= 0) designPipe(g);
-        else design(g, paramsOf(g.owner));
+        else design(g, g.owner);
       }
   }
 
@@ -170,7 +172,7 @@ public:
     g.pipe = pipe;
     g.rank = rank;
     if (pipe >= 0) designPipe(g);
-    else design(g, paramsOf(owner));
+    else design(g, owner);
     highWater_ = std::max(highWater_, free + 1);
     return baseBuses_ + free;
   }
@@ -261,8 +263,10 @@ private:
     return on;
   }
   static bool skipsOn() { return skipSwitch().load(std::memory_order_relaxed); }
-  // A group's filters: the two shelves, then a pipe's bands and its gain.
-  static constexpr size_t kFilters = 3 + VoicingEqSettings::kMaxBands;
+  // A group's filters: its division's bands and gain, its rank's, then a
+  // pipe's. Each band keeps its place while its gain moves, so a held note
+  // keeps the memory of each filter.
+  static constexpr size_t kFilters = 3 * (VoicingEqSettings::kMaxBands + 1);
   struct Group {
     bool used = false;
     int owner = -1;   // a rank's index, or rankCount() + a division's; -1 for a pipe's
@@ -270,7 +274,7 @@ private:
     int rank = -1;    // that pipe's rank
     int parent = 0;   // the enclosure bus it adds into
     bool bypass = true;
-    int filters = 2;  // in use, from the first
+    int filters = 0;  // in use, from the first
     std::array<Biquad, kFilters> filter{};
     float pan = 0.0f, width = 1.0f;
     float gainLeft = 1.0f, gainRight = 1.0f;
@@ -294,8 +298,6 @@ private:
   }
 
   static ShelfEq clamp(ShelfEq e) {
-    e.bassDb = std::clamp(e.bassDb, -kMaxDb, kMaxDb);
-    e.brightDb = std::clamp(e.brightDb, -kMaxDb, kMaxDb);
     e.pan = std::clamp(e.pan, -1.0f, 1.0f);
     e.width = std::clamp(e.width, 0.0f, kMaxWidth);
     return e;
@@ -312,104 +314,75 @@ private:
     const int d = owner - rankCount();
     return d < divisionCount() && !divisions_[static_cast<size_t>(d)].flat();
   }
-  // What a group sounds like: a rank's own EQ plus its division's, or the
-  // division's alone.
-  ShelfEq paramsOf(int owner) const {
-    ShelfEq e;
-    if (owner < 0) return e;
-    if (owner < rankCount()) {
-      e = ranks_[static_cast<size_t>(owner)];
-      const int d = rankDivision_[static_cast<size_t>(owner)];
-      if (d >= 0) {
-        const ShelfEq& div = divisions_[static_cast<size_t>(d)];
-        e.bassDb += div.bassDb;
-        e.brightDb += div.brightDb;
-        e.pan = std::clamp(e.pan + div.pan, -1.0f, 1.0f);
-        e.width = std::clamp(e.width * div.width, 0.0f, kMaxWidth);
-      }
-      return e;
-    }
-    const int d = owner - rankCount();
-    return d < divisionCount() ? divisions_[static_cast<size_t>(d)] : e;
-  }
 
   bool pipeWanted(int pipe) const {
-    return pipe >= 0 && pipe < pipeEqCount() && pipeEqs_[static_cast<size_t>(pipe)].on &&
-           !pipeEqs_[static_cast<size_t>(pipe)].flat();
+    return pipe >= 0 && pipe < pipeEqCount() && toneeq::heard(pipeEqs_[static_cast<size_t>(pipe)]);
   }
-  // A pipe's group: its rank's shelves, pan and width, then its own bands; a
-  // band at 0 dB is passed over.
+  // A pipe's group: its rank's EQs, pan and width, then its own bands.
   void designPipe(Group& g) const {
-    design(g, g.rank >= 0 ? paramsOf(ownerOfRank_[static_cast<size_t>(g.rank)]) : ShelfEq{});
-    g.filters = 2;
-    if (g.pipe < 0 || g.pipe >= pipeEqCount()) return;
-    const VoicingEqSettings& eq = pipeEqs_[static_cast<size_t>(g.pipe)];
-    if (eq.on) {
-      const auto c = VoicingEq::designAll(eq, sampleRate_);
-      for (int b = 0; b < c.count; ++b) {
-        Biquad& f = g.filter[static_cast<size_t>(g.filters++)];
-        f = Biquad{};
-        if (!c.active[static_cast<size_t>(b)]) continue;
-        const auto& q = c.bands[static_cast<size_t>(b)];
-        f = {static_cast<float>(q.b0), static_cast<float>(q.b1), static_cast<float>(q.b2), static_cast<float>(q.a1),
-             static_cast<float>(q.a2), false};
-        g.bypass = false;
-      }
-      // The EQ's own gain, as a band that only scales.
-      if (c.gain != 1.0f) {
-        g.filter[static_cast<size_t>(g.filters++)] = {c.gain, 0.0f, 0.0f, 0.0f, 0.0f, false};
-        g.bypass = false;
-      }
-    }
+    design(g, g.rank >= 0 ? ownerOfRank_[static_cast<size_t>(g.rank)] : -1);
+    if (g.pipe >= 0 && g.pipe < pipeEqCount()) addBands(g, pipeEqs_[static_cast<size_t>(g.pipe)]);
   }
-  // The two shelves, as the Audio EQ Cookbook gives them, with a slope of 1.
-  void design(Group& g, const ShelfEq& e) const {
-    g.filters = 2;
-    g.filter[0] = shelf(false, kBassHz, e.bassDb);
-    g.filter[1] = shelf(true, kBrightHz, e.brightDb);
-    g.pan = e.pan;
-    g.width = e.width;
+  // A group's sound: a rank's division's EQ and its own, or a division's
+  // alone; where it stands, a rank's pan added to its division's and its
+  // width by the division's.
+  void design(Group& g, int owner) const {
+    g.filters = 0;
+    g.bypass = true;
+    float pan = 0.0f, width = 1.0f;
+    if (owner >= 0 && owner < rankCount()) {
+      const ShelfEq& r = ranks_[static_cast<size_t>(owner)];
+      const int d = rankDivision_[static_cast<size_t>(owner)];
+      pan = r.pan;
+      width = r.width;
+      if (d >= 0) {
+        const ShelfEq& div = divisions_[static_cast<size_t>(d)];
+        addBands(g, div.eq);
+        pan = std::clamp(pan + div.pan, -1.0f, 1.0f);
+        width = std::clamp(width * div.width, 0.0f, kMaxWidth);
+      }
+      addBands(g, r.eq);
+    } else if (owner >= rankCount() && owner - rankCount() < divisionCount()) {
+      const ShelfEq& div = divisions_[static_cast<size_t>(owner - rankCount())];
+      addBands(g, div.eq);
+      pan = div.pan;
+      width = div.width;
+    }
+    g.pan = pan;
+    g.width = width;
     // A constant-power law, cos and sin of (pan + 1) pi/4, scaled so the
     // middle is unity and neither side is lifted: hard left is the left
     // channel as it was and the right one silent.
-    const double theta = (static_cast<double>(e.pan) + 1.0) * 3.14159265358979323846 / 4.0;
+    const double theta = (static_cast<double>(pan) + 1.0) * 3.14159265358979323846 / 4.0;
     g.gainLeft = static_cast<float>(std::min(1.0, std::sqrt(2.0) * std::cos(theta)));
     g.gainRight = static_cast<float>(std::min(1.0, std::sqrt(2.0) * std::sin(theta)));
-    if (e.pan <= -1.0f) g.gainRight = 0.0f;
-    if (e.pan >= 1.0f) g.gainLeft = 0.0f;
-    g.bypass = g.filter[0].unity && g.filter[1].unity && g.pan == 0.0f && g.width == 1.0f;
+    if (pan <= -1.0f) g.gainRight = 0.0f;
+    if (pan >= 1.0f) g.gainLeft = 0.0f;
+    if (pan != 0.0f || width != 1.0f) g.bypass = false;
   }
-  Biquad shelf(bool high, double hz, float db) const {
-    Biquad f;
-    if (db == 0.0f) return f;
-    const double A = std::pow(10.0, db / 40.0);
-    const double w0 = 2.0 * 3.14159265358979323846 * std::min(hz, sampleRate_ * 0.45) / sampleRate_;
-    const double cw = std::cos(w0), sw = std::sin(w0);
-    const double alpha = sw / 2.0 * std::sqrt(2.0);  // S = 1
-    const double k = 2.0 * std::sqrt(A) * alpha;
-    double b0, b1, b2, a0, a1, a2;
-    if (high) {
-      b0 = A * ((A + 1) + (A - 1) * cw + k);
-      b1 = -2 * A * ((A - 1) + (A + 1) * cw);
-      b2 = A * ((A + 1) + (A - 1) * cw - k);
-      a0 = (A + 1) - (A - 1) * cw + k;
-      a1 = 2 * ((A - 1) - (A + 1) * cw);
-      a2 = (A + 1) - (A - 1) * cw - k;
-    } else {
-      b0 = A * ((A + 1) - (A - 1) * cw + k);
-      b1 = 2 * A * ((A - 1) - (A + 1) * cw);
-      b2 = A * ((A + 1) - (A - 1) * cw - k);
-      a0 = (A + 1) + (A - 1) * cw + k;
-      a1 = -2 * ((A - 1) + (A + 1) * cw);
-      a2 = (A + 1) + (A - 1) * cw - k;
+  // An EQ's bands after the filters already there, one place each and one
+  // for its gain; a band that does nothing, or an EQ that is off, passes
+  // the sound through.
+  void addBands(Group& g, const VoicingEqSettings& eq) const {
+    const int count = std::clamp(eq.count, 0, VoicingEqSettings::kMaxBands);
+    if (static_cast<size_t>(g.filters + count + 1) > kFilters) return;
+    const auto c = VoicingEq::designAll(eq, sampleRate_);
+    for (int b = 0; b < count; ++b) {
+      Biquad& f = g.filter[static_cast<size_t>(g.filters++)];
+      f = Biquad{};
+      if (!eq.on || !c.active[static_cast<size_t>(b)]) continue;
+      const auto& q = c.bands[static_cast<size_t>(b)];
+      f = {static_cast<float>(q.b0), static_cast<float>(q.b1), static_cast<float>(q.b2), static_cast<float>(q.a1),
+           static_cast<float>(q.a2), false};
+      g.bypass = false;
     }
-    f.b0 = static_cast<float>(b0 / a0);
-    f.b1 = static_cast<float>(b1 / a0);
-    f.b2 = static_cast<float>(b2 / a0);
-    f.a1 = static_cast<float>(a1 / a0);
-    f.a2 = static_cast<float>(a2 / a0);
-    f.unity = false;
-    return f;
+    // The EQ's own gain, as a band that only scales.
+    Biquad& gain = g.filter[static_cast<size_t>(g.filters++)];
+    gain = Biquad{};
+    if (eq.on && c.gain != 1.0f) {
+      gain = {c.gain, 0.0f, 0.0f, 0.0f, 0.0f, false};
+      g.bypass = false;
+    }
   }
 
   std::vector<int> rankDivision_;

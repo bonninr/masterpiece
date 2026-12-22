@@ -176,6 +176,119 @@ public:
 };
 static DivisionalsKeptDeviceTest g_divisionalsKeptDevice;
 
+// A console button moved from a divisional piston to a scoped piston or a
+// reversible stays moved (D#1214): the console file kept the divisional by
+// its manual, and each save bound it over the player's new choice.
+class ConsoleButtonMovedTest final : public mp::test::Test {
+public:
+  ConsoleButtonMovedTest() : Test("functional.midi.console-button-moved", Category::Functional) {}
+  void run() override {
+    using Kind = mp::MidiTargetKind;
+    const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+    const juce::File odfA = writeOrgan(tmp.getChildFile("mp-button-moved-a"), 3, 12596);
+    const juce::File odfB = writeOrgan(tmp.getChildFile("mp-button-moved-b"), 7, 12597);
+
+    mp::MidiBinding button;
+    button.source.kind = mp::MidiSourceKind::ControlChange;
+    button.source.channel = 1;
+    button.source.number = 30;
+    button.trigger = mp::MidiTrigger::Momentary;
+    const auto pressed = [&](mp::MasterpieceProcessor& proc) { return proc.midiMap().actionFor(button.source, 127); };
+    const auto map = [&](mp::MasterpieceProcessor& proc, Kind kind, mp::Id id, bool beside) {
+      mp::MidiBinding b = button;
+      b.alongside = beside;
+      proc.midiMap().setBindingsFor(kind, id, {b});
+    };
+
+    for (const Kind kind : {Kind::PlayerScoped, Kind::PlayerReversible}) {
+      const std::string what = kind == Kind::PlayerScoped ? "scoped piston" : "reversible";
+      mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+      {
+        mp::MasterpieceProcessor proc;
+        MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads");
+        map(proc, Kind::PlayerDivisional, mp::playerDivisionalTarget(3, 2), false);
+        MP_CHECK(proc.saveMidiMap(), "the divisional is saved");
+        map(proc, kind, 4, false);
+        MP_CHECK(pressed(proc).kind == kind, "the button works the " + what + " as soon as it is learned");
+        MP_CHECK(proc.saveMidiMap(), "the " + what + " is saved");
+      }
+      for (const auto& odf : {odfA, odfB, odfA}) {
+        mp::MasterpieceProcessor proc;
+        MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads again");
+        MP_CHECK(proc.midiMap().bindingsFor(kind, 4).size() == 1, "the " + what + " shows its mapping");
+        const auto action = pressed(proc);
+        MP_CHECK(action.kind == kind && action.targetId == 4,
+                 "and the button works it, kind " + std::to_string(static_cast<int>(action.kind)));
+        MP_CHECK(proc.saveMidiMap(), "saved once more");
+      }
+    }
+
+    // Kept both: the button works the divisional and the scoped piston, now
+    // and after the organ is loaded again.
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+    const mp::Id divisional = mp::playerDivisionalTarget(3, 2);
+    const auto both = [&](mp::MasterpieceProcessor& proc, const std::string& when) {
+      bool scoped = false, division = false;
+      const auto look = [&](const mp::MidiAction& a) {
+        scoped = scoped || (a.kind == Kind::PlayerScoped && a.targetId == 4);
+        division = division || (a.kind == Kind::PlayerDivisional && a.targetId == divisional);
+      };
+      look(pressed(proc));
+      mp::MidiAction more[mp::MidiMap::kMaxCross];
+      const int n = proc.midiMap().crossActions(button.source, 127, more, mp::MidiMap::kMaxCross);
+      for (int i = 0; i < n; ++i) look(more[i]);
+      MP_CHECK(scoped, "the scoped piston answers " + when);
+      MP_CHECK(division, "the divisional answers " + when);
+    };
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads");
+      map(proc, Kind::PlayerDivisional, divisional, false);
+      map(proc, Kind::PlayerScoped, 4, true);
+      both(proc, "when learned");
+      MP_CHECK(proc.saveMidiMap(), "both are saved");
+    }
+    for (int again = 0; again < 2; ++again) {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads again");
+      both(proc, "after load " + std::to_string(again + 1));
+      MP_CHECK(proc.saveMidiMap(), "both are saved again");
+    }
+
+    // A stop of organ A learned on the divisional's button: the stop's there,
+    // the divisional's on organ B.
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads");
+      proc.midiMap().setBindingsFor(Kind::PlayerScoped, 4, {});
+      map(proc, Kind::PlayerDivisional, divisional, false);
+      MP_CHECK(proc.saveMidiMap(), "the divisional is saved");
+      map(proc, Kind::Switch, 1302, false);
+      MP_CHECK(pressed(proc).kind == Kind::Switch, "the button draws the stop");
+      MP_CHECK(proc.saveMidiMap(), "the stop's button is saved");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfA, 0, false).ok, "organ A loads once more");
+      MP_CHECK(pressed(proc).kind == Kind::Switch, "the button still draws the stop");
+    }
+    {
+      mp::MasterpieceProcessor proc;
+      MP_CHECK(proc.loadOrgan(odfB, 0, false).ok, "organ B loads");
+      MP_CHECK(pressed(proc).kind == Kind::PlayerDivisional, "organ B's divisional answers the button");
+    }
+
+    mp::MasterpieceProcessor::consoleMidiFile().deleteFile();
+    for (const auto& odf : {odfA, odfB}) {
+      mp::MasterpieceProcessor p;
+      p.settingsFileFor(odf).deleteFile();
+      odf.getParentDirectory().getParentDirectory().deleteRecursively();
+    }
+  }
+};
+static ConsoleButtonMovedTest g_consoleButtonMoved;
+
 }  // namespace
 
 #endif

@@ -9,12 +9,14 @@
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
+#include "StyleParts.h"
 
 #include <array>
 #include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace mp::ui {
@@ -648,6 +650,7 @@ private:
   // A key plays this rank alone, the next key stops it.
   juce::ToggleButton testNote_{TRANS("Test note")};
   juce::TextButton midi_{TRANS("MIDI")};
+  juce::TextButton tremulants_{TRANS("Tremulant rate...")};  // D#1780
   uint32_t shownSteps_ = 0;
   uint32_t shownKeys_ = 0;  // the processor's key count, as last followed
   juce::Label scopeLabel_;
@@ -660,7 +663,8 @@ private:
   juce::Label gainLabel_, tuneLabel_;
   juce::Slider gain_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider tune_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
-  // The rank's EQ (RankEq.h): a high shelf and a low shelf, heard at once.
+  // The two shelves of the rank's EQ (RankEq.h), heard at once; a pipe's own
+  // shelves with One pipe.
   juce::Label brightLabel_, bassLabel_;
   juce::Slider bright_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider bass_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
@@ -674,6 +678,7 @@ private:
   // between octaves. A click on a pipe's fader chooses that pipe above.
   juce::Label pipesLabel_, deskFieldLabel_;
   juce::ComboBox deskField_;  // level or tuning
+  juce::TextButton rankEq_{TRANS("Rank EQ...")};  // the chosen ranks' EQ (#1771)
   juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
@@ -969,6 +974,24 @@ private:
   juce::Label note_;
   juce::Label sizeLabel_, fontLabel_;
   juce::ComboBox size_, font_;
+  // The style (#1751) and its parts, applied at once, and styles of the
+  // player's own, saved and deleted here. The list of styles holds the
+  // built-in ones by id from 1, the saved ones by id from kSavedStyle.
+  static constexpr int kSavedStyle = 1001;
+  juce::Label presetLabel_, coloursLabel_, controlsLabel_, shapeLabel_, buttonColoursLabel_;
+  juce::ComboBox preset_, colours_, controls_, shape_, buttonColours_;
+  juce::ToggleButton roundPistons_;
+  juce::TextButton saveStyle_, deleteStyle_;
+  std::unique_ptr<juce::AlertWindow> namePrompt_;
+  StyleParts chosenParts() const;
+  // The parts of the list's entry `id`, or nothing for an unknown id.
+  std::optional<StyleParts> presetParts(int id) const;
+  // Shows `parts` in the boxes, and in the list the entry `prefer` when it
+  // has them, else the one chosen before, else the first that has them, else
+  // "Custom".
+  void showParts(const StyleParts& parts, int prefer = 0);
+  void applyParts(const StyleParts& parts, int prefer = 0);
+  void saveStyleAs();
   // The codes behind the list, by item id minus 3. Ids 1 and 2 are the system
   // default and English.
   std::vector<juce::String> codes_;
@@ -979,7 +1002,7 @@ private:
 // ("Performanc"). While the tabs do not fit, each gets its longest word, with
 // a name of two words on two lines, and the rest of the bar is shared out as
 // the names would like it.
-class TabNamesLook : public juce::LookAndFeel_V4 {
+class TabNamesLook : public FollowingLook {
 public:
   int getTabButtonBestWidth(juce::TabBarButton& button, int tabDepth) override;
   // The narrowest the tab can be with every word of its name whole.
@@ -1024,6 +1047,8 @@ private:
 std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
 // The Rank routing panel of the Outputs tab, for pictures.
 std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
+// The EQ of these ranks, as Rank EQ... on the Voicing tab opens it, for pictures.
+std::unique_ptr<juce::Component> makeRankEqPanel(MasterpieceProcessor& p, std::vector<Id> ranks);
 
 class SettingsWindow : public juce::Component {
 public:

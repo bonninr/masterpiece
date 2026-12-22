@@ -28,9 +28,9 @@ namespace mp {
 struct PipeVoicing {
   float gainDb = 0.0f;
   float tuningCents = 0.0f;
-  // The EQ: a high shelf and a low shelf (RankEq.h). A rank's and a
-  // division's are filtered once per group of ranks; a single pipe's by its
-  // own voice, from its next note, and only on a pipe that has them (#1188).
+  // A pipe's own treble and bass shelves, heard by its own voice from its
+  // next note (#1188). A rank's and a division's stand for the two shelves of
+  // their EQ (rankEq(), divisionEq()), which is what is kept (#1771).
   float brightnessDb = 0.0f;
   float bassDb = 0.0f;
   // Where it stands, heard for a rank and a division as the EQ is: the pan,
@@ -54,11 +54,13 @@ struct PipeVoicing {
 
 class VoicingSet {
  public:
-  void setRank(Id rankId, const PipeVoicing& v) { store(ranks_, rankId, v); }
+  // A rank's level, tuning, pan and width; its brightness and bass go to the
+  // two shelves of its EQ.
+  void setRank(Id rankId, const PipeVoicing& v) { storeWithEq(ranks_, rankEqs_, rankId, v); }
   void setPipe(Id pipeId, const PipeVoicing& v) { store(pipes_, pipeId, v); }
-  // A division's EQ, which its ranks hear added to their own. Only the
-  // brightness and the bass of it are used.
-  void setDivision(Id divisionId, const PipeVoicing& v) { store(divisions_, divisionId, v); }
+  // A division's EQ, pan and width, which its ranks hear before their own.
+  // Its brightness and bass go to the two shelves of its EQ.
+  void setDivision(Id divisionId, const PipeVoicing& v) { storeWithEq(divisions_, divisionEqs_, divisionId, v); }
   PipeVoicing division(Id divisionId) const { return get(divisions_, divisionId); }
   std::vector<Id> divisionIds() const { return sortedKeys(divisions_); }
   const std::unordered_map<Id, PipeVoicing>& divisions() const { return divisions_; }
@@ -75,7 +77,25 @@ class VoicingSet {
 
   // Cheap enough to ask per note-on, which is the point: an organ nobody has
   // voiced must not pay two hash lookups for every pipe of every chord.
-  bool empty() const { return ranks_.empty() && pipes_.empty() && pipeEqs_.empty(); }
+  bool empty() const { return ranks_.empty() && pipes_.empty() && pipeEqs_.empty() && rankEqs_.empty(); }
+
+  // A rank's and a division's parametric EQ (#1771): two shelves as it comes,
+  // as many bands as a pipe's. Kept while it does something or has another
+  // shape; the brightness and the bass of rank() and division() follow it.
+  static VoicingEqSettings toneEqAsComes() { return toneeq::asComes(); }
+  void setRankEq(Id rankId, const VoicingEqSettings& eq) { storeEq(ranks_, rankEqs_, rankId, eq); }
+  VoicingEqSettings rankEq(Id rankId) const { return getEq(rankEqs_, rankId); }
+  const std::unordered_map<Id, VoicingEqSettings>& rankEqs() const { return rankEqs_; }
+  std::vector<Id> rankEqIds() const { return sortedKeys(rankEqs_); }
+  // Ranks with any adjustment: a value, or an EQ kept.
+  size_t ranksAdjusted() const {
+    size_t n = ranks_.size();
+    for (const auto& [id, eq] : rankEqs_) n += ranks_.count(id) == 0 ? 1 : 0;
+    return n;
+  }
+  void setDivisionEq(Id divisionId, const VoicingEqSettings& eq) { storeEq(divisions_, divisionEqs_, divisionId, eq); }
+  VoicingEqSettings divisionEq(Id divisionId) const { return getEq(divisionEqs_, divisionId); }
+  std::vector<Id> divisionEqIds() const { return sortedKeys(divisionEqs_); }
 
   // A pipe's own parametric EQ (#1453): two bands as it comes, more as the
   // organ EQ has (#1439). Kept while it is on or shaped; an EQ off and flat
@@ -117,6 +137,8 @@ class VoicingSet {
     pipes_.clear();
     divisions_.clear();
     pipeEqs_.clear();
+    rankEqs_.clear();
+    divisionEqs_.clear();
   }
 
   const std::unordered_map<Id, PipeVoicing>& ranks() const { return ranks_; }
@@ -142,7 +164,38 @@ class VoicingSet {
     const auto it = m.find(id);
     return it == m.end() ? PipeVoicing{} : it->second;
   }
-  static std::vector<Id> sortedKeys(const Map& m) {
+
+  // A rank's or a division's EQ and the values beside it, kept as one: the
+  // entry's brightness and bass are always the EQ's two shelves, so the
+  // sliders, the console's buttons and the file read the EQ's own values.
+  using EqMap = std::unordered_map<Id, VoicingEqSettings>;
+  static VoicingEqSettings getEq(const EqMap& m, Id id) {
+    const auto it = m.find(id);
+    return it == m.end() ? toneeq::asComes() : it->second;
+  }
+  // Not kept: an EQ that does nothing, off or in its shape as it comes.
+  static bool keptEq(const VoicingEqSettings& eq) {
+    return !eq.flat() || (eq.on && !eq.sameShape(toneeq::asComes()));
+  }
+  static void storeEq(Map& m, EqMap& eqs, Id id, const VoicingEqSettings& eq) {
+    if (id == 0) return;
+    if (keptEq(eq)) eqs[id] = eq;
+    else eqs.erase(id);
+    PipeVoicing v = get(m, id);
+    v.bassDb = toneeq::shelfDb(eq, false);
+    v.brightnessDb = toneeq::shelfDb(eq, true);
+    store(m, id, v);
+  }
+  static void storeWithEq(Map& m, EqMap& eqs, Id id, const PipeVoicing& v) {
+    if (id == 0) return;
+    VoicingEqSettings eq = getEq(eqs, id);
+    toneeq::setShelfDb(eq, false, v.bassDb);
+    toneeq::setShelfDb(eq, true, v.brightnessDb);
+    store(m, id, v);
+    storeEq(m, eqs, id, eq);
+  }
+  template <class M>
+  static std::vector<Id> sortedKeys(const M& m) {
     std::vector<Id> out;
     out.reserve(m.size());
     for (const auto& [id, v] : m) out.push_back(id);
@@ -154,6 +207,8 @@ class VoicingSet {
   Map pipes_;
   Map divisions_;
   std::unordered_map<Id, VoicingEqSettings> pipeEqs_;
+  EqMap rankEqs_;
+  EqMap divisionEqs_;
 };
 
 // The adjustments a pipe of its own has, as the desk of every pipe of a rank
@@ -226,6 +281,7 @@ inline void copyRankVoicing(VoicingSet& set, Id from, const std::vector<std::pai
                             const std::vector<std::pair<int, Id>>& toPipes) {
   if (from == to) return;
   set.setRank(to, set.rank(from));
+  set.setRankEq(to, set.rankEq(from));
   for (const auto& [key, pipe] : toPipes) {
     PipeVoicing v;
     for (const auto& [k, p] : fromPipes)

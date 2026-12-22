@@ -1,0 +1,3 @@
+"Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\nUse defaults: these organs load with the new defaults from now on.\n\nMIDI, combinations and voicing do not change." = "Organi con impostazioni di caricamento proprie: %1.\n\nMantieni le proprie: questi organi non cambiano.\nUsa predefinite: questi organi si caricano d'ora in poi con le nuove impostazioni predefinite.\n\nMIDI, combinazioni e intonazione non cambiano."
+"Keep own settings" = "Mantieni le proprie"
+"Use defaults" = "Usa predefinite"

@@ -116,7 +116,7 @@ Shown in **Advanced**.
 |---|---|---|---|---|
 | **Extra couplers** | Adds the program's own couplers to this organ. The same switch is in **Window > Couplers**. See [Extra couplers](playing.md#extra-couplers). | Off | On, off | Next load, as **Load the organ** does it; organ file |
 | **Keep a portable copy of this organ** | Keeps this organ's own sample cache, whatever the **Sample cache** setting says, and a copy of its definition and console pictures in the `Portable` folder, so the organ opens with the drive that holds its installation files unplugged. Made at the next complete load; costs the cache's size on this disk. Streamed release tails still come from the installation files: turn streaming off for an organ that must play without them. | Off | On, off | At the next complete load; organ file |
-| **Organ cache** | Whether this organ keeps a sample cache. **Own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Own cache**, **No cache** | Next load; organ file `organcache 1` or `organcache 0`, absent for **As in Settings** |
+| **Organ cache** | Whether this organ keeps a sample cache. **Own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Own cache**, **No cache** | Next load; organ file `organcache 1`, `0` or `2` (**As in Settings**), absent while it matches the default kept with **Save as default** |
 | **Delete this organ's cache** | Deletes this organ's sample cache. The organ reads its samples again at its next load. The tooltip gives the cache's size, or **No sample cache for this organ**. | | | At once |
 | **Organ folder** | The folder that holds this organ's `OrganInstallationPackages`. Normally derived from the definition's path. A set whose folders are linked in from another tree can leave that path pointing away from the audio, and then the folder is named here. | **From the definition (PATH)** | **Choose...** opens a folder chooser (the display then reads **PATH  -- loads next time**); **Default** returns to the derived folder | Next load; organ file |
 
@@ -132,7 +132,7 @@ A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mon
 | **Keep changes** | Closes the window and keeps the choices for this session. | At once |
 | **Load the organ** | Appears while an organ is loaded. Reads **Load the organ to apply** and is highlighted when a loading choice has changed since the tab opened. Closes the window and loads the organ again with the choices. | At once |
 | **Save for this organ** | Writes the organ's settings file. The button reads **Saved** for two seconds. | At once |
-| **Save as default** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. | At once |
+| **Save as default** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. When other organs hold different loading settings, it asks: **Keep own settings** changes nothing in them; **Use defaults** removes the Loading lines from their files, so they load with the new defaults, and leaves the rest of each file as it is. | At once |
 
 Closing the window by any route keeps the loading and engine-switch choices for the loads of this organ in this session; another organ's load drops them. If the window closes with a change that rebuilds the cache and the organ has not been loaded again, a question **Rebuild the sample cache?** offers **Rebuild and load again** and **Back to settings**.
 
@@ -187,7 +187,7 @@ The outputs of the machine, where the ranks of this organ play, and a mixer with
 | **Rank routing...** | The ranks in a list, each to an output or a speaker group, and the mixes. See [Rank routing...](#rank-routing). | | | At once |
 | **Output EQ...** | Each output's own EQ, for the speaker on it, with its room correction and EQ profiles. | Off | | At once |
 | **Crossover...** | Each output's high-pass, low-pass, delay and polarity. | Off | | At once |
-| **Division EQ...** | Each division's treble, bass, pan and width, which every rank of it hears. | 0 dB, centre, 100% | | At once |
+| **Division EQ...** | Each division's EQ, pan and width, which every rank of it hears. | 0 dB, centre, 100% | | At once |
 | **Speaker groups...** | Outputs that share the pipes sent to them, note by note, each group with a name. | None | | At once |
 | **All to the default** | Every rank loses its own route and plays through the default destination. | | | At once |
 | **Narrow strips** | More strips in view: the scales keep their ticks, without numbers. | Off | On, off | At once; global file `narrowstrips 1` |
@@ -221,7 +221,7 @@ One row per output: **High-pass** and **Low-pass**, each **Off** or 20 Hz to 20 
 
 ### Division EQ...
 
-One row per division with pipes: **Brightness** (a shelf above 3 kHz), **Bass** (a shelf below 200 Hz), each -12 to +12 dB, **Pan** and **Width**. Every rank in the division hears the shelves added to its own; the pans add, held to full left and full right, and the widths multiply. A division of noises alone (a blower, stop and key-action noises) has no row; its noises are voiced on the [Voicing](#voicing) tab. Heard at once and kept with the organ's voicing.
+One row per division with pipes: **Brightness** (a shelf above 3 kHz), **Bass** (a shelf below 200 Hz), each -12 to +12 dB, **Pan**, **Width** and **EQ...**. **Brightness** and **Bass** are the two shelves of the division's EQ; **EQ...** opens the whole EQ, as the [Rank EQ](#eq-pan-and-width) has it. Every rank in the division hears the division's EQ before its own; the pans add, held to full left and full right, and the widths multiply. A division of noises alone (a blower, stop and key-action noises) has no row; its noises are voiced on the [Voicing](#voicing) tab. Heard at once and kept with the organ's voicing.
 
 ### Speaker groups...
 
@@ -270,16 +270,18 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **MIDI note** | The pipe, chosen by its note, shown with its name. Active when **One pipe** is selected. A rank without a pipe at that note reports **This rank has no pipe at that note**. | 60 | 0 to 127 | At once |
 | **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [All pipes](#all-pipes) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
 | **Tuning** | The pitch change. | 0 cents | -50 to +50 cents in steps of 0.1 | On the next note |
-| **Brightness** | The treble shelf, above 3 kHz, of the rank or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
+| **Brightness** | The treble shelf, above 3 kHz, of the rank's EQ or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
 | **Pan** | Where the rank stands, from full left to full right. A rank's only. | 0 | -100 to +100 | At once |
 | **Width** | The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide. A rank's only. | 100% | 0 to 200% | At once |
 | **A / B** | Swaps between the two complete voicing sets A and B, so a change can be compared with what was there before. | Slot A | A, B | At once |
 | **Copy to other** | Copies the live slot to the other, so that B starts as a variation of A. | | | At once |
-| **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents. | | | On the next note |
+| **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents, and a rank's EQ to its two shelves at 0 dB. | | | On the next note |
 | **Reset everything** | Clears every adjustment in the live slot. | | | On the next note |
 | **Copy to ranks...** | Gives the rank shown, with each of its pipes, to the ranks chosen: **Every other rank** or one rank by name. Each pipe goes to the pipe on the same key; a key the target lacks is skipped, and a target pipe on a key the source lacks returns to neutral. With more than one rank chosen above, it asks for one. | | | At once |
+| **Rank EQ...** | The parametric EQ of each rank chosen: **On**, the bands, and **Flat** (a bass shelf and a brightness shelf at 0 dB, as the EQ comes). Its two shelves are **Bass** and **Brightness**. Heard at once, on the pipes sounding too. | Two shelves at 0 dB | | At once |
 | **Pipe EQ...** | A parametric EQ of the chosen pipe's own, on its attack, sustain and release: **On**, the bands, and **Flat** (two bands at 0 dB, as the pipe's EQ comes). Heard at once on the pipe sounding. On a rank it opens for the pipe at the note in **MIDI note**. | Off | | At once |
+| **Tremulant rate...** | The rate of each tremulant that Masterpiece makes itself: the tremulant, its rate on a slider or as a number, the original rate of the definition, and **Reset** to return to it. The rate is the same in both slots, and is saved with the organ. Shown on an organ with such a tremulant; a tremulant recorded in the samples keeps its own rate. | The definition's | 1.0 to 10.0 Hz in steps of 0.1 | At once, on the pipes sounding too |
 | **Save for this organ** | Writes the organ's settings file. | | | At once |
 | Status line | **Slot A  -  N rank(s), N pipe(s) adjusted  -  takes effect on the next note**, after **Changes N ranks** or **Changes N pipes** when a change reaches more than one, and **Plays FILE** for one pipe: the file it plays, which names the sound of a noise rank's pipe. | | | |
 
@@ -288,9 +290,9 @@ Under the sliders, a desk of upright faders: the rank's own value at the left (*
 
 ### EQ, pan and width
 
-A shelf for the treble and one for the bass, for each rank, each division and each pipe. The treble acts above 3 kHz, the bass below 200 Hz, each from -12 to +12 dB on the sliders and from -24 to +24 dB on the pipe faders. A rank's shelves are added to those of its division, and a pipe's own to its rank's, so a division can shape every rank in it, a rank can be shaped on its own, and a pipe that stands out from its neighbours can be brought back in line. While no shelf is set anywhere, the organ sounds as recorded and the filters cost nothing; a pipe without shelves of its own is never filtered on its own. The same holds for pan and width: in the middle and at 100% nothing is processed. These need the effects: **Bypass all effects** switches them off. A division's shelves, pan and width are set in **Division EQ...** on the [Outputs](#division-eq) tab.
+Each rank and each division has a parametric EQ, the same as a pipe's: up to 32 bands, each a **Peak**, **Low shelf**, **High shelf**, **Low pass**, **High pass** or **Notch** with its frequency, width and gain, -24 to +24 dB. It comes as two shelves, the bass below 200 Hz and the treble above 3 kHz: these are **Bass** and **Brightness**, on the sliders, on the faders of [All pipes](#all-pipes), on the console's buttons and through the control API. Bass and Brightness kept by an earlier version open as those two shelves and sound the same. A rank hears its division's EQ, then its own; a pipe hears its rank's, then its own shelves and its own EQ. So a division can shape every rank in it, a rank can be shaped on its own, and a pipe that stands out from its neighbours can be brought back in line. While no EQ does anything, the organ sounds as recorded and the filters cost nothing; a pipe without shelves of its own is never filtered on its own. The same holds for pan and width: in the middle and at 100% nothing is processed. These need the effects: **Bypass all effects** switches them off. A division's EQ, pan and width are set in **Division EQ...** on the [Outputs](#division-eq) tab.
 
-**Stored.** In the organ file, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions, `voicingpipeeq` lines for the pipes' own EQ and `voicingslot b` when slot B is live. The voicing is saved with the organ a moment after each change, and by **Save for this organ**. A rank number has no meaning in another instrument, so adjustments never carry across organs, except between versions of the same organ through **Organ > Copy settings from another organ...**.
+**Stored.** In the organ file, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions, `voicingpipeeq` lines for the pipes' own EQ, `voicingrankeq` and `voicingdiveq` lines for the ranks' and the divisions' EQ, and `voicingslot b` when slot B is live. The `voicingadj` and `voicingdiv` lines keep the two shelves too, for an earlier version. The voicing is saved with the organ a moment after each change, and by **Save for this organ**. A rank number has no meaning in another instrument, so adjustments never carry across organs, except between versions of the same organ through **Organ > Copy settings from another organ...**.
 
 ## Equalizer
 
@@ -401,16 +403,18 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `routing`, `route <rank> bus <n>`, `route <rank> group <n>` | Where a rank plays | **Rank routing...** on the **Outputs** tab |
 | `mix` | A mix: its number, its ranks and its name | **Add selected ranks to mix...** |
 | `livelevel` | A fader not at 0 dB: `rank`, `division`, `group` or `mix`, its number and its value | The mixer's strips |
-| `voicingadj`, `voicingdiv`, `voicingslot` | The voicing sets A and B, the divisions and the live slot | The **Voicing** tab, **Division EQ...** |
+| `tremulantrate` | A tremulant's number and its rate in Hz, for each one changed | **Tremulant rate...** on the **Voicing** tab |
+| `voicingadj`, `voicingdiv`, `voicingpipeeq`, `voicingrankeq`, `voicingdiveq`, `voicingslot` | The voicing sets A and B, the divisions and the live slot | The **Voicing** tab, **Division EQ...** |
 | `pipedetune`, `windsway`, `pipedrift` | The unevenness of the pipes' tuning and of the wind, in cents with one decimal; written only when above zero | **Unevenness** in the tuning panel |
-| `windrealism` | `2` or `3`; written only when not **Fastest** | **Sound realism** in the tuning panel |
+| `windrealism` | `1` to `3`, **Fastest** to **Most realistic**; absent while it matches the default kept with **Save as default** or by the wizard | **Sound realism** in the tuning panel |
 | `attack` | The attack's emphasis in dB and its length in ms, as `attack 4.0 60`; absent while it is off | The **Organ EQ** tab |
 | `eq` | The organ's own equaliser, written whatever it is, off and flat included; absent while the organ plays the default EQ (`defaulteq` in the [global file](general-settings.md#the-global-file)) | **Save for this organ** on the **Organ EQ** tab |
 | `skipstop`, `skipperspective`, `skiprank` | One item left out | The **Stops, ranks and perspectives** tab |
 | `portable` | `1` | **Keep a portable copy of this organ** |
-| `organcache` | `1` its own cache, `0` no cache; absent for **As in Settings** | **Organ cache** |
+| `organcache` | `1` its own cache, `0` no cache, `2` as in Settings; absent while it matches the default kept with **Save as default** | **Organ cache** |
 | `combset` | The combination set in use | **Set in use** in the Combinations window |
 | `licenceconfirmed` | `1` | **Organ > Licence accepted** |
+| `encryptedok` | number of encrypted samples | **Load the rest** in the dialog **Encrypted samples in this organ** |
 | `temperament`, `pitchhz`, `transpose` | The tuning chosen for this organ | The tuning controls |
 | `combwindow`, `pagewindow` | The place of the combinations window and of console pages in windows of their own | The windows themselves |
 | `control`, `switch`, `state`, `stopon` | Controls and switches the organ asks to remember, and the registration saved as the starting state | The console |

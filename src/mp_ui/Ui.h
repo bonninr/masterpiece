@@ -27,6 +27,8 @@
 #include "TuningPanel.h"
 #include "Console.h"
 #include "LearnToast.h"
+#include "PlayerBar.h"
+#include "TopBarItems.h"
 #include "PageWindow.h"
 #include "Panels.h"
 #if MP_HAS_SCORE
@@ -214,6 +216,9 @@ private:
   std::unique_ptr<juce::DocumentWindow> autoWindow_;
   juce::ToggleButton keepAwake_{TRANS("Keep portable speakers awake")};
   juce::Slider level_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  // The master volume at each start (D#1774).
+  juce::Label startVolumeLabel_;
+  juce::Slider startVolume_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   // The peak limiter on the output: the switch, the ceiling it holds the
   // signal under and the rate the gain comes back at.
   juce::ToggleButton limiterOn_{TRANS("Output limiter")};
@@ -293,6 +298,8 @@ public:
   // The fader at its narrowest, with the bar's margins. Bypassing every
   // effect is set once, in Organ settings > Loading, and has no place here.
   static constexpr int kMinWidth = 8 + 6 + kFaderMinWidth;
+  // The fader and the meter at their largest.
+  static constexpr int kFullWidth = 8 + 6 + 320 + 8 + 112;
 
 private:
   MasterpieceProcessor& proc_;
@@ -326,6 +333,9 @@ struct TopBandLayout {
   std::array<juce::Rectangle<int>, kMenuCount> menus;  // File, Organ, View, Settings, Window, Help
   juce::Rectangle<int> bar;                   // the volume and the meter
   juce::Rectangle<int> setter, stepPrev, stepFrame, stepNext, tuning, save, panic;
+  // Where each control asked for is, in the order asked; `bar`, `setter`
+  // and the rest above are the same places by name, empty for one not asked.
+  std::vector<juce::Rectangle<int>> items;
   bool stacked = false;  // the menus and the bar took a row of their own
 };
 
@@ -336,7 +346,11 @@ int textButtonTextWidth(juce::TextButton& b);
 // Takes the band's row, or two rows on a narrow window, from the top of
 // `area`. `menuText`: the menu names' widths, in the order of `menus`; below
 // 0, the menu is in the Mac's own menu bar and takes no room.
-TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile);
+// `items`: the controls after the menus, the standard bar's unless given.
+// The volume takes the room left over; with a space in the bar it grows to
+// its full size only, and the spaces share the rest.
+TopBandLayout layoutTopBand(juce::Rectangle<int>& area, const std::array<int, kMenuCount>& menuText, bool mobile,
+                            const std::vector<TopBarItem>* items = nullptr);
 
 // The crescendo's step as the tuning button shows it under the temperament
 // (#1724): the bare number, 0 at rest; empty on an organ with no crescendo
@@ -519,6 +533,7 @@ public:
   void tickForTest() { timerCallback(); }
   juce::Rectangle<int> stepFrameBoundsForTest() const { return stepFrame_.getBoundsInParent(); }
   // The readout's two numbers as drawn, "level|place".
+  juce::String tuningStepForTest() const { return tuningButton_.stepText(); }
   juce::String stepFrameNumbersForTest() const { return stepFrame_.levelNumber + "|" + stepFrame_.placeNumber; }
   void organLoadedForTest() {
     MasterpieceProcessor::LoadResult loaded;
@@ -562,6 +577,9 @@ public:
   juce::File consoleOdf_;
   void askLicenceQuestion(const juce::String& organ, const juce::String& who,
                           std::function<void(bool)> answered);
+  // Part of the set encrypted (#1775): load the rest, or stop.
+  void askEncryptedQuestion(const juce::String& organ, int encrypted, int wanted, const juce::StringArray& ranks,
+                            std::function<void(bool)> answered);
   // Several organs in one set of packages -- a perspective each, or full and
   // light: ask which, by name, the one opened last at the top.
   void chooseDefinition(const juce::Array<juce::File>& definitions, bool graphicsOnly);
@@ -603,7 +621,7 @@ private:
   juce::TextButton exitFullScreen_{TRANS("Exit full screen")};
   // Behind the band over the console, so the menus do not sit on the artwork.
   struct BandBack final : juce::Component {
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff15171c)); }
+    void paint(juce::Graphics& g) override { g.fillAll(windowBackground()); }
   } fullScreenBack_;
   // Ten times a second while full screen: the mouse looked for at the top edge.
   struct FullScreenWatch final : juce::Timer {
@@ -746,6 +764,14 @@ public:
   // The panels part of the View menu: each panel, the console, and new,
   // rename and delete. Item ids from 1000. Public for its test.
   void addPanelItems(juce::PopupMenu& menu);
+  // For a test: the player bar.
+  PlayerBar& playerBar() { return playerBar_; }
+  juce::Button& openPlayerBarButton() { return openPlayerBar_; }
+  // View > Arrange top bar: on, the bar's controls are dragged about; the
+  // bar is kept in the general settings as it changes.
+  void arrangeTopBar(bool on);
+  TopBarEditor* topBarEditor() { return topBarEditor_.get(); }
+  TopBarExtras& topBarExtras() { return topBarExtras_; }
 
 private:
   // A panel on screen: its tab, or its window brought to the front.
@@ -797,7 +823,8 @@ private:
   // on sounding until something stops it -- and the usual causes (a coupler
   // changed mid-chord, a MIDI note-off lost on the cable) leave the player
   // with no key to lift.
-  IconButton panicButton_{Icon::Panic, TRANS("Panic"), TRANS("Panic: silence every note still sounding"),
+  IconButton panicButton_{Icon::Panic, TRANS("Panic"),
+                          TRANS("Panic: silence every note still sounding. Right-click to map it to a piston"),
                           juce::Colour(0xfff2c94c)};
   // Records the stops as they are now as the organ's starting state.
   IconButton saveStateButton_{Icon::Save, TRANS("Save state"),
@@ -862,6 +889,19 @@ private:
   // shoes are not drawn has no other way to work them with a mouse.
   bool showingSwell_ = false;  // from the setting, at the editor's start
   StopJamb jamb_;
+  // View > Player bar: the setter, the digits, the steps, General Cancel,
+  // the frame and Record under the console, off by default (D#1721).
+  PlayerBar playerBar_;
+  BarArrow openPlayerBar_{true};  // in the status line while the bar is closed
+  // The top bar's controls after the menus: the setting's text they were
+  // read from, those this window can show, and the ones beyond the standard
+  // bar's.
+  std::string topBarSeen_;
+  std::vector<std::string> topBarKeys_;
+  TopBarExtras topBarExtras_;
+  std::unique_ptr<TopBarEditor> topBarEditor_;
+  void readTopBarSetting();
+  bool topBarOffers(const std::string& key) const { return key != "fullscreen" || onFullScreen != nullptr; }
   ExpressionBar expression_;
   juce::MidiKeyboardComponent keyboard_;
   juce::Viewport jambView_;

@@ -4,6 +4,7 @@
 #include "MixerStrip.h"
 
 #include "../mp_core/Temperament.h"
+#include "Styles.h"
 
 #include <cmath>
 
@@ -299,7 +300,7 @@ void TuningPanel::timerCallback() {
   refresh();
 }
 
-void TuningPanel::paint(juce::Graphics& g) { g.fillAll(kBackground); }
+void TuningPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 
 // The temperament chosen above, the two that step through the list, and the
 // transposer: each with what it is mapped to, Learn, Clear and the MIDI window.

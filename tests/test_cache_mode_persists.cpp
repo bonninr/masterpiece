@@ -4,6 +4,8 @@
 // and that line was read at each load.
 #include "MpTest.h"
 
+#include <cmath>
+
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/DataFolder.h"
@@ -14,12 +16,12 @@ using CacheMode = mp::SampleLibrary::CacheMode;
 
 namespace {
 
-juce::File writeOrgan(const juce::File& dir) {
-  const auto odf = dir.getChildFile("cache.Organ_Hauptwerk_xml");
+juce::File writeOrgan(const juce::File& dir, const juce::String& name = "Cache", int id = 83) {
+  const auto odf = dir.getChildFile(name.toLowerCase() + ".Organ_Hauptwerk_xml");
   odf.replaceWithText(R"(<?xml version="1.0"?><Hauptwerk FileFormat="Organ">)"
                       R"(<ObjectList ObjectType="_General"><_General>)"
-                      R"(<Identification_Name>Cache</Identification_Name>)"
-                      R"(<Identification_UniqueOrganID>83</Identification_UniqueOrganID>)"
+                      "<Identification_Name>" + name + "</Identification_Name>"
+                      "<Identification_UniqueOrganID>" + juce::String(id) + "</Identification_UniqueOrganID>"
                       R"(</_General></ObjectList></Hauptwerk>)");
   return odf;
 }
@@ -170,5 +172,171 @@ public:
   }
 };
 static OrganCacheChoiceTest g_organCacheChoice;
+
+// Save as default keeps an organ's cache choice and its sound realism for
+// every organ without its own; the wizard's sound realism goes the same way
+// (#1774). Both used to be written and then left unread: each new organ
+// came up at As in Settings and Fastest.
+class SavedDefaultsReachOrgansTest final : public mp::test::Test {
+public:
+  SavedDefaultsReachOrgansTest() : Test("functional.settings.saved-defaults-reach-organs", Category::Functional) {}
+
+  void run() override {
+    using OrganCache = mp::MasterpieceProcessor::OrganCache;
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-saved-defaults");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 91);
+    const auto second = writeOrgan(dir, "Second", 92);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      proc.setOrganCache(OrganCache::Own);
+      proc.setWindRealism(3);
+      MP_CHECK(proc.saveGlobalDefaults(), "Save as default");
+      const auto global = data.getChildFile("settings.mpglobal").loadFileAsString();
+      MP_CHECK(global.contains("organcache 1") && global.contains("windrealism 3"), "both are in the defaults");
+    }
+    {
+      mp::MasterpieceProcessor later;
+      later.prepareToPlay(48000.0, 256);
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "an organ never loaded, in the next session");
+      MP_CHECK(later.organCache() == OrganCache::Own, "takes the saved cache choice");
+      MP_CHECK(later.windRealism() == 3, "and the saved sound realism");
+
+      later.setOrganCache(OrganCache::AsProgram);
+      later.setWindRealism(1);
+      MP_CHECK(later.saveSettings(), "its own choices are saved");
+      const auto own = later.settingsFileFor(second).loadFileAsString();
+      MP_CHECK(own.contains("organcache 2") && own.contains("windrealism 1"),
+               "written where they differ from the defaults");
+      MP_CHECK(later.loadOrgan(first, 0, false).ok, "the first organ");
+      MP_CHECK(later.organCache() == OrganCache::Own && later.windRealism() == 3, "keeps the defaults");
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "the second organ again");
+      MP_CHECK(later.organCache() == OrganCache::AsProgram && later.windRealism() == 1, "keeps its own");
+    }
+
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static SavedDefaultsReachOrgansTest g_savedDefaultsReachOrgans;
+
+// The master volume at each start, and the most a new organ starts at
+// (D#1774). An organ with a volume of its own loads at that.
+class StartVolumeTest final : public mp::test::Test {
+public:
+  StartVolumeTest() : Test("functional.settings.start-volume", Category::Functional) {}
+
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-start-volume");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 93);
+    const auto second = writeOrgan(dir, "Second", 94);
+    const auto third = writeOrgan(dir, "Third", 95);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    const auto gainOf = [](mp::MasterpieceProcessor& p) {
+      return juce::Decibels::gainToDecibels(p.apvts().getRawParameterValue("masterGain")->load());
+    };
+    const auto setGain = [](mp::MasterpieceProcessor& p, float db) {
+      auto* g = p.apvts().getParameter("masterGain");
+      g->setValueNotifyingHost(g->convertTo0to1(juce::Decibels::decibelsToGain(db)));
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.1f; };
+
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.startVolume() == 0.0f, "0 dB until the player sets one");
+      proc.setStartVolume(-20.0f);
+      const auto global = data.getChildFile("settings.mpglobal").loadFileAsString();
+      MP_CHECK(global.contains("startvolume -20.0"), "the starting volume is in the global file");
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      setGain(proc, -12.0f);
+      MP_CHECK(proc.saveSettings(), "the first organ keeps its volume");
+    }
+    {
+      mp::MasterpieceProcessor later;
+      later.prepareToPlay(48000.0, 256);
+      later.loadGlobalDefaults();
+      MP_CHECK(near(later.startVolume(), -20.0f), "the next session reads it");
+      later.applyStartVolume();
+      MP_CHECK(near(gainOf(later), -20.0f), "and starts at it");
+      MP_CHECK(later.loadOrgan(first, 0, false).ok, "the first organ");
+      MP_CHECK(near(gainOf(later), -12.0f), "loads at its own volume: " + std::to_string(gainOf(later)));
+      MP_CHECK(later.loadOrgan(second, 0, false).ok, "a new organ");
+      MP_CHECK(near(gainOf(later), -20.0f),
+               "starts no louder than the starting volume: " + std::to_string(gainOf(later)));
+      setGain(later, -30.0f);
+      MP_CHECK(later.loadOrgan(third, 0, false).ok, "another new organ");
+      MP_CHECK(near(gainOf(later), -30.0f), "below it, it keeps the volume in force: " + std::to_string(gainOf(later)));
+      later.setStartVolume(-40.0f);
+      later.applyStartVolume();
+      MP_CHECK(later.apvts().getRawParameterValue("masterGain")->load() == 0.0f, "-40 dB starts in silence");
+      later.setStartVolume(0.0f);
+      MP_CHECK(!data.getChildFile("settings.mpglobal").loadFileAsString().contains("startvolume"),
+               "0 dB leaves no line");
+    }
+
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static StartVolumeTest g_startVolume;
+
+// Save as default can reach the organs that hold loading settings of their
+// own (#1774): only the Loading lines leave their files.
+class DefaultLoadingForAllTest final : public mp::test::Test {
+public:
+  DefaultLoadingForAllTest() : Test("functional.settings.default-loading-for-all", Category::Functional) {}
+
+  void run() override {
+    const auto dir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-default-loading");
+    dir.deleteRecursively();
+    dir.createDirectory();
+    const auto first = writeOrgan(dir, "First", 85), second = writeOrgan(dir, "Second", 86);
+    const auto data = dir.getChildFile("data");
+    data.createDirectory();
+    const auto previous = mp::dataFolder();
+    mp::setDataFolder(data);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads");
+      proc.setSampleStorage(mp::SampleStorage::Int16);
+      proc.setLoadMono(true);
+      proc.setTranspose(3);
+      MP_CHECK(proc.saveSettings(), "it keeps settings of its own");
+      const auto file = proc.settingsFileFor(first);
+      MP_CHECK(proc.loadOrgan(second, 0, false).ok, "the second organ loads");
+      proc.setSampleStorage(mp::SampleStorage::Int20);
+      proc.setLoadMono(false);
+      MP_CHECK(proc.saveGlobalDefaults(), "the default is saved");
+      MP_CHECK(proc.organsWithOwnLoading() == 1, "one organ differs from it: " + std::to_string(proc.organsWithOwnLoading()));
+      MP_CHECK(file.loadFileAsString().contains("storage 16"), "and keeps its own until the player says otherwise");
+      MP_CHECK(proc.useDefaultLoadingForEveryOrgan() == 1, "its file changes");
+      const auto text = file.loadFileAsString();
+      MP_CHECK(!text.contains("storage ") && !text.contains("mono "), "the loading lines are gone");
+      MP_CHECK(text.contains("transpose 3") && text.contains("gain "), "the others stay");
+      MP_CHECK(proc.organsWithOwnLoading() == 0, "none differs any more");
+      MP_CHECK(proc.loadOrgan(first, 0, false).ok, "the first organ loads again");
+      MP_CHECK(proc.sampleStorage() == mp::SampleStorage::Int20 && !proc.loadMono(), "with the default");
+      MP_CHECK(proc.transpose() == 3, "and its own transposition");
+    }
+    mp::setDataFolder(previous);
+    dir.deleteRecursively();
+  }
+};
+static DefaultLoadingForAllTest g_defaultLoadingForAll;
 
 #endif  // MP_TEST_HAS_AUDIO

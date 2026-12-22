@@ -124,13 +124,15 @@ endif()
 
 # A FetchContent pin as a cache variable. A build folder keeps the tag of its
 # first configure, so a cached release older than the default is raised to it:
-# an existing build gets the fixes too. A branch or commit is kept.
+# an existing build gets the fixes too. So is any release when the default is
+# a commit after the latest one. A branch or commit is kept.
 function(mp_pin var default doc)
   set(doc "${doc} (an older release is raised to the default)")
   set(${var} "${default}" CACHE STRING "${doc}")
   string(REGEX REPLACE "^v" "" have "${${var}}")
   string(REGEX REPLACE "^v" "" want "${default}")
-  if(have MATCHES "^[0-9]+(\\.[0-9]+)*$" AND have VERSION_LESS want)
+  set(release "^[0-9]+(\\.[0-9]+)*$")
+  if(have MATCHES "${release}" AND (NOT want MATCHES "${release}" OR have VERSION_LESS want))
     message(STATUS "${var} ${${var}} is older than ${default}: using ${default}")
     set(${var} "${default}" CACHE STRING "${doc}" FORCE)
   endif()
@@ -340,8 +342,12 @@ endif()
 # ---- WavPack (GrandOrgue sets ship their samples compressed with it) ----
 # The decoder library only: no programs, plugins or hand-written assembly.
 # BSD-licensed.
+#
+# A commit after 5.9.0, the latest release: it limits the size of the chunks
+# read after the audio (GHSA-vhv9-59v4-pcp5), which WavPackFormat.cpp reads,
+# and refuses a seek to a negative sample.
 option(MP_FETCH_WAVPACK "Fetch WavPack via FetchContent" ON)
-mp_pin(MP_WAVPACK_TAG "5.9.0" "WavPack git tag for FetchContent")
+mp_pin(MP_WAVPACK_TAG "ee9afe66b5e51421f0c4efe55c0934a5b81b873f" "WavPack git tag or commit for FetchContent")
 if(MP_FETCH_WAVPACK)
   include(FetchContent)
   foreach(opt WAVPACK_BUILD_PROGRAMS WAVPACK_BUILD_COOLEDIT_PLUGIN
@@ -357,7 +363,8 @@ if(MP_FETCH_WAVPACK)
     wavpack
     GIT_REPOSITORY https://github.com/dbry/WavPack.git
     GIT_TAG ${MP_WAVPACK_TAG}
-    GIT_SHALLOW TRUE
+    # A shallow clone holds only the tip of a branch or a tag.
+    GIT_SHALLOW FALSE
     GIT_PROGRESS TRUE
   )
   FetchContent_MakeAvailable(wavpack)

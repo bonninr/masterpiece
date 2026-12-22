@@ -1,4 +1,5 @@
 #include "LoadingDialog.h"
+#include "Styles.h"
 
 namespace mp::ui {
 
@@ -230,7 +231,7 @@ void LoadingDialog::refreshNow() {
 }
 
 void LoadingDialog::paint(juce::Graphics& g) {
-  g.fillAll(juce::Colour(0xff15171c));
+  g.fillAll(windowBackground());
 }
 
 void LoadingDialog::resized() {

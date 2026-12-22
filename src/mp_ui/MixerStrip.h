@@ -6,6 +6,8 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include "Styles.h"
+
 #include <functional>
 #include <vector>
 
@@ -16,7 +18,7 @@ namespace mp {
 // property, its "unity" tick longer and brighter, with their numbers where
 // there is room. The value box at the fader's end shows the exact value, light
 // on black, and takes a typed one.
-class FaderLook : public juce::LookAndFeel_V4 {
+class FaderLook : public ui::FollowingLook {
 public:
   FaderLook();
   void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float sliderPos, float minPos,

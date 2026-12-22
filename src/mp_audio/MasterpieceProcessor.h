@@ -301,6 +301,10 @@ public:
     // The licence was asked about during this load (licenceAsker), so the
     // caller need not ask again whatever the answer was.
     bool licenceAsked = false;
+    // The player was asked whether to load the rest of a set with some of
+    // its samples encrypted (encryptedAsker); and said no.
+    bool encryptedAsked = false;
+    bool encryptedRefused = false;
   };
   // Asked on the loading thread once the definition is read and before a
   // sample is, when the set needs a licence not yet confirmed: whether the
@@ -308,6 +312,14 @@ public:
   // -- the licensed samples are left out, as before (#164: asking after the
   // load and then loading again read the organ twice).
   std::function<bool(const std::string& organ, const std::string& publisher)> licenceAsker;
+  // Asked on the loading thread before a sample is read, when some of the
+  // samples this load would read are encrypted and the others are not
+  // (#1775): whether to load the others. No ends the load as Cancel does. A
+  // yes is saved with the organ, and the question comes back only when more
+  // encrypted samples join the load. Unset -- the renderer, the tests --
+  // the others load, as before.
+  std::function<bool(const std::string& organ, int encrypted, int wanted, const std::vector<std::string>& ranks)>
+      encryptedAsker;
   // Asked on the loading thread for a package a composite plays that is not
   // in the organ's folder, the folders in it or beside it (#289, #522): the
   // player may point to its archive, or the folder that holds it, and the
@@ -774,7 +786,8 @@ public:
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
-  // the three as the sound realism. A moving pitch reads every sample through
+  // the three as the sound realism, and its choice is the default for every
+  // organ without one of its own. A moving pitch reads every sample through
   // the resampler, and the harmonics take about twice the processor again
   // under a full organ.
   void setWindRealism(int tier);
@@ -1148,6 +1161,12 @@ public:
   bool keyboardLearnHasLowKey() const {
     return keyboardLearning() != 0 && keyboardLearnLow_.load(std::memory_order_acquire) >= 0;
   }
+  // The first key pressed again ends the learn with the whole keyboard: its
+  // device and channel, over the manual's compass (D#1757). Inside this time
+  // after the first press the same note is that press arriving twice -- a
+  // second port that carries the keyboard, a contact that bounced -- and is
+  // left out (#1773).
+  static constexpr double kKeyboardLearnAgainMs = 150.0;
 
   Id keyboardForChannel(int channel, int deviceId = 0) const;
   // For the diagnostic report: each keyboard a player can reach, the stops of
@@ -1425,6 +1444,12 @@ public:
   // it was given.
   juce::File globalSettingsFile() const;
   bool saveGlobalDefaults();
+  // The organs whose own file loads them otherwise than the default (#1774),
+  // and the Loading lines taken out of every organ's file, so that each
+  // follows the default from its next load. All else in the files stays.
+  // Returns the files changed.
+  int organsWithOwnLoading() const;
+  int useDefaultLoadingForEveryOrgan();
   bool loadGlobalDefaults();
   // The player's language, from the global file, before any window exists:
   // the labels a window is built with are translated when it is built.
@@ -1744,6 +1769,15 @@ public:
   // Program-wide, in the global file. 0 means off; otherwise dBFS, -80..-40.
   void setSpeakerKeepAlive(float levelDb);
   float speakerKeepAlive() const { return keepAliveDb_.load(std::memory_order_relaxed); }
+  // The master volume at each start of the program, and the most a new organ
+  // starts at (D#1774). An organ with a volume of its own loads at that.
+  // Program-wide, in the global file: dB, -40..0, 0 by default; -40 is
+  // silence, as at the bottom of the top bar's slider.
+  void setStartVolume(float db);
+  float startVolume() const { return startVolumeDb_; }
+  float startGain() const { return startVolumeDb_ <= -40.0f ? 0.0f : juce::Decibels::decibelsToGain(startVolumeDb_); }
+  // The application at its start: the master volume to the starting volume.
+  void applyStartVolume();
   void setReopenLastOrgan(bool on);
   // Whether a manual mapped from now on ignores velocity, for every organ
   // (#1426). Mappings already made keep theirs.
@@ -2002,6 +2036,15 @@ public:
   int textSizeSetting() const { return textSize_; }
   void setTextSizeSetting(int percent);
   juce::String textFontSetting() const { return textFont_; }
+  // The style (#1751) as the line of mp::ui::StyleParts; empty for the
+  // standard one.
+  juce::String styleSetting() const { return style_; }
+  void setStyleSetting(const juce::String& parts);
+  // The player's own styles, by name, each with its line of parts.
+  const std::vector<std::pair<juce::String, juce::String>>& savedStyles() const { return savedStyles_; }
+  // Keeps `parts` under `name`, in place of a style of that name.
+  void saveStyle(const juce::String& name, const juce::String& parts);
+  void deleteSavedStyle(const juce::String& name);
   void setTextFontSetting(const juce::String& name);
   // Session-only form of the above: flips the switch without writing the
   // global file. Headless tools use this so a measurement render never
@@ -2481,6 +2524,26 @@ public:
     showExpressionPedals_ = on;
     writeGlobalFile();
   }
+  // View > Player bar: Set, the digits, the steps, General Cancel, the
+  // frame and Record in a strip under the console. On by default, and kept
+  // as the player leaves it.
+  bool showPlayerBar() const { return showPlayerBar_; }
+  void setShowPlayerBar(bool on) {
+    if (showPlayerBar_ == on) return;
+    showPlayerBar_ = on;
+    writeGlobalFile();
+  }
+  // The top bar's controls in the player's order, as writeTopBar() has them;
+  // empty for the standard bar.
+  const std::string& topBar() const { return topBar_; }
+  void setTopBar(const std::string& text) {
+    if (topBar_ == text) return;
+    topBar_ = text;
+    writeGlobalFile();
+  }
+  // MIDI messages in from every device since the start: the MIDI light looks
+  // whether it moved.
+  uint32_t midiInCount() const { return midiInCount_.load(std::memory_order_relaxed); }
   bool bigFrameNumber() const { return bigFrameNumber_; }
   void setBigFrameNumber(bool on) {
     if (bigFrameNumber_ == on) return;
@@ -2956,6 +3019,17 @@ public:
     if (sessionLoading_) sessionLoading_->goTremulantPitch = on;
   }
   bool grandOrgueTremulantPitch() const { return goTremulantPitch_; }
+  // The rate of a modelled tremulant (D#1780), one that Masterpiece makes
+  // itself, set by the player and saved with the organ: heard at once, on
+  // the notes sounding too. Message thread.
+  static constexpr double kMinTremulantHz = 1.0, kMaxTremulantHz = 10.0;
+  // Those that reach a pipe, in the order of their names.
+  std::vector<Id> modelledTremulants() const;
+  double tremulantRate(Id id) const;          // as it plays while drawn
+  double originalTremulantRate(Id id) const;  // as the definition states it
+  bool tremulantRateSet(Id id) const { return tremulantRates_.count(id) != 0; }
+  void setTremulantRate(Id id, double hz);
+  void resetTremulantRate(Id id);
   void setGrandOrgueSwellFilter(bool on) {
     goSwellFilter_ = on;
     if (sessionLoading_) sessionLoading_->goSwellFilter = on;
@@ -3729,6 +3803,9 @@ private:
   std::atomic<float> pipeDriftCents_{0.0f};
   std::atomic<float> pipeFlow_{1.0f};
   std::atomic<int> windRealism_{1};
+  // The sound realism of an organ with no choice of its own: the one saved
+  // as the default (#1774).
+  int defaultWindRealism_ = 1;
   void applyWindRealism(int tier);
   uint64_t driftSeedCount_ = 0;
   const Temperament& activeTuning() const {
@@ -3982,6 +4059,9 @@ private:
   int pistonSize_ = 0;
   bool showExpressionPedals_ = false;
   bool bigFrameNumber_ = false;
+  bool showPlayerBar_ = true;
+  std::string topBar_;
+  std::atomic<uint32_t> midiInCount_{0};
   int levelSize_ = 10;
   // The echo's values for a lit and a dark button (#1185): 1..127, and
   // 0..127 or -1 for a Note Off.
@@ -4027,6 +4107,15 @@ private:
   std::set<Id> excludedRanks_;
   bool keepPortable_ = false;
   OrganCache organCache_ = OrganCache::AsProgram;
+  // An organ's cache choice when its own file has none: the default saved.
+  OrganCache defaultOrganCache_ = OrganCache::AsProgram;
+  // "organcache" lines: 1 its own, 0 none, 2 as the program's setting. The
+  // last is new with defaults (#1774); older files only held the first two.
+  static OrganCache organCacheFromLine(const juce::String& v) {
+    const int n = v.getIntValue();
+    return n == 1 ? OrganCache::Own : n == 2 ? OrganCache::AsProgram : OrganCache::None;
+  }
+  static int organCacheLine(OrganCache c) { return c == OrganCache::Own ? 1 : c == OrganCache::None ? 0 : 2; }
   std::string loadedStamp_;  // what the sample cache is keyed to, for the copy
   static juce::File portableRoot();
   void writePortableCopy(const juce::File& odf);
@@ -4283,6 +4372,8 @@ private:
   RemoteSettings remote_;
   juce::int64 updateCheckedAt_ = 0;  // seconds since 1970, of the last check
   std::atomic<float> keepAliveDb_{0.0f};
+  // setStartVolume(); message thread.
+  float startVolumeDb_ = 0.0f;
   double keepAlivePhase_ = 0.0;  // audio thread only
   void addKeepAlive(juce::AudioBuffer<float>& buffer);
   bool crashGuard_ = false;
@@ -4299,6 +4390,10 @@ private:
   juce::String language_;  // empty: the system's
   int textSize_ = 100;
   juce::String textFont_;
+  juce::String style_;
+  std::vector<std::pair<juce::String, juce::String>> savedStyles_;
+  // A line of the style in the global file: true when `key` is one.
+  bool readStyleLine(const juce::String& key, const juce::String& val);
   FavouriteSort favouriteSort_ = FavouriteSort::Slot;
   mutable std::set<std::string> favouriteOffered_;  // organs offered on Quit (#1286)
   std::map<std::string, std::string> lastTabs_;  // organ path -> tab name (#1271)
@@ -4349,6 +4444,9 @@ private:
   // pay for a write.
   bool hasRememberedState_ = false;
   bool licenceConfirmed_ = false;
+  // The encrypted samples the player chose to load the rest without, for
+  // this organ: asked again only when a load holds more (#1775).
+  int encryptedAccepted_ = 0;
   // When remembered state last moved, 0 for "nothing waiting".
   std::atomic<uint32_t> rememberedMovedAtMs_{0};
   // The defaults as they stand on disk, kept verbatim so that writing the
@@ -4490,7 +4588,9 @@ private:
   std::optional<LearnConflict> learnConflict_;
   // Generals, divisionals and reversibles for every organ; 0 generals: each
   // organ keeps its own (#1509).
-  int sharedCounts_[3] = {0, 0, 0};
+  // Generals, divisionals, reversibles and scoped pistons; the last is -1
+  // until a count of them is kept.
+  int sharedCounts_[4] = {0, 0, 0, -1};
   void applySharedPistonCounts();
   void keepSharedPistonCounts();
   // The capture the MIDI handling acts on: none while a taken learn waits to
@@ -4728,6 +4828,10 @@ private:
   int keyboardLearnRow_ = -1;
   int keyboardLearnDevice_ = 0;
   int keyboardLearnChannel_ = 0;
+  // When the first key came, on the audio clock, and whether the same key
+  // pressed again asked for the whole keyboard (D#1757).
+  double keyboardLearnLowAtMs_ = 0.0;
+  bool keyboardLearnWhole_ = false;
   // Reused every block: matching a key against the manual bindings must not
   // allocate on the audio thread.
   std::vector<MidiMap::KeyHit> keyHits_;
@@ -5184,6 +5288,7 @@ private:
   // switched off. Under the audio lock, or while no block renders.
   void pushVoicingEq();
   std::unordered_map<Id, dsp::TremulantLfo> tremulantLfos_;
+  std::map<Id, double> tremulantRates_;  // the player's own (D#1780)
 
 #endif
   double sampleRate_ = 48000.0;
