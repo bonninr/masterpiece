@@ -298,6 +298,7 @@ void ManualDialog::addBinding() {
     b.lowKey = it->second.firstMidiNote;
     b.highKey = it->second.firstMidiNote + it->second.numKeys - 1;
   }
+  b.channel = proc_.midiMap().channelForAddedKeyboard(it != kbs.end() ? it->second.assignmentCode : 0);
   proc_.keepRouting();
   proc_.editMidiMap([&](MidiMap& map) { map.addKeyboardBinding(b); });
   proc_.saveMidiMap();

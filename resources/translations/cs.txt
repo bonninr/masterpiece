@@ -1163,7 +1163,6 @@ countries: cz
 "The program that closes it" = "Program, který jej zavře"
 "The program that opens it fully" = "Program, který jej plně otevře"
 "Choose by" = "Vybrat podle"
-"Choose one rank, or every rank of a stop, a division or a windchest at once" = "Vyberte jednu řadu, nebo všechny řady rejstříku, oddílu či vzdušnice najednou"
 "A key plays what is chosen here alone; another key moves it there, and the same key again stops it. Changes are heard at once." = "Klávesa zahraje samotné to, co je zde vybráno; jiná klávesa jej přesune tam a tatáž klávesa znovu jej zastaví. Změny jsou slyšet hned."
 "C side" = "Strana C"
 "C# side" = "Strana Cis"

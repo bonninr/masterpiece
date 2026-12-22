@@ -863,7 +863,6 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:
     case MidiTargetKind::StepperCurrent:
-    case MidiTargetKind::StepperFrame:
     case MidiTargetKind::CrescendoUp:
     case MidiTargetKind::CrescendoDown:
     case MidiTargetKind::ConsoleNextPage:
@@ -903,6 +902,15 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
       // frames, or turn a page and turn it straight back -- exactly the
       // failure an organist would notice mid-piece and could not explain.
       if (value <= 0) action.kind = MidiTargetKind::None;
+      break;
+    case MidiTargetKind::StepperFrame:
+      if (value <= 0) action.kind = MidiTargetKind::None;
+      // The program's number is the frame's as shown, from 000; the ones past
+      // the last frame are nothing to it.
+      if (isFrameByProgram(b.targetKind, b.targetId)) {
+        if (source.number < 0 || source.number > kLastShownFrame) return {};
+        action.targetId = source.number + 1;
+      }
       break;
     case MidiTargetKind::PlayerDivisional:
     case MidiTargetKind::PlayerDivisionalCancel:
@@ -1050,6 +1058,8 @@ void MidiMap::cancelLearn() {
 bool MidiMap::learnTakes(const MidiSource& source) const {
   if (learnKind_ == MidiTargetKind::None) return false;
   if (source.kind == MidiSourceKind::None) return false;
+  // Program changes that name their frame: only one of those teaches it.
+  if (isFrameByProgram(learnKind_, learnTarget_)) return source.kind == MidiSourceKind::ProgramChange;
   // A shoe or a level is moved by a controller. A key pressed while one is
   // armed is the player playing, not teaching: it plays, and the learn waits
   // for the pedal.
@@ -1093,6 +1103,7 @@ bool MidiMap::learnFrom(const MidiSource& source, bool alongside) {
   b.targetId = learnTarget_;
   b.trigger = learnTrigger_;
   b.latching = learnTrigger_ == MidiTrigger::Toggle;
+  takeEveryProgram(b);
   if (alongside)
     bindAlongside(b);
   else
@@ -1108,6 +1119,7 @@ std::vector<MidiBinding> MidiMap::learnDisplaces(const MidiSource& source) const
   b.targetKind = learnKind_;
   b.targetId = learnTarget_;
   b.trigger = learnTrigger_;
+  takeEveryProgram(b);
   auto out = displacedBy(b);
   out.erase(std::remove_if(out.begin(), out.end(),
                            [&](const MidiBinding& o) { return o.targetKind == learnKind_ && o.targetId == learnTarget_; }),
@@ -1610,6 +1622,18 @@ bool MidiMap::replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBindi
   if (at == nullptr || b.keyboardId != keyboardId) return false;
   keyboardBindings_[static_cast<size_t>(at - keyboardBindings_.data())] = b;
   return true;
+}
+
+int MidiMap::channelForAddedKeyboard(int preferred) const {
+  if (keyboardBindings_.empty()) return 0;
+  const auto free = [this](int channel) {
+    return std::none_of(keyboardBindings_.begin(), keyboardBindings_.end(),
+                        [channel](const KeyboardBinding& b) { return b.channel == channel; });
+  };
+  if (preferred >= 1 && preferred <= 16 && free(preferred)) return preferred;
+  for (int channel = 1; channel <= 16; ++channel)
+    if (free(channel)) return channel;
+  return 0;
 }
 
 bool MidiMap::hasChannelBinding(int deviceId, int channel) const {

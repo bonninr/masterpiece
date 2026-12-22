@@ -675,12 +675,13 @@ void ScorePanel::setKeptOnTop(bool top) {
 // --- opening -----------------------------------------------------------
 
 void ScorePanel::chooseFile() {
-  chooser_ = std::make_unique<juce::FileChooser>(TRANS("Open score..."), juce::File(), "*.musicxml;*.xml;*.mxl");
+  chooser_ = std::make_unique<juce::FileChooser>(TRANS("Open score..."), juce::File(),
+                                                 openFilter("*.musicxml;*.xml;*.mxl"));
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                         [safe = juce::Component::SafePointer<ScorePanel>(this)](const juce::FileChooser& fc) {
                           if (safe == nullptr) return;
-                          const auto file = fc.getResult();
-                          if (file != juce::File()) safe->openFile(file);
+                          if (fc.getURLResults().isEmpty()) return;
+                          safe->openFile(pickedFile(fc));
                         });
 }
 

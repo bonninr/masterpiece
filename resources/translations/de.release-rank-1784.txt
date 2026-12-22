@@ -1,0 +1,3 @@
+"Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once" = "Eine Pfeifenreihe wählen oder alle Reihen eines Registers, eines Werks, einer Windlade oder einer Perspektive zugleich"
+"By perspective" = "Nach Perspektive"
+"The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "Wie lange diese Reihen nach dem Loslassen der Taste höchstens klingen. Es gilt der kürzere Wert aus diesem und dem Ausklang der Orgel. Max lässt den der Orgel."

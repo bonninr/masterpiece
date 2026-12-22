@@ -2,3 +2,4 @@
 "Max" = "Max"
 "Max: every release plays to its end." = "Max: ogni rilascio suona fino alla fine."
 "Each release fades to silence over this length while the organ plays. A change sounds on the next note, with no reload." = "Ogni rilascio si spegne in questo tempo mentre l'organo suona. Una modifica si sente dalla nota successiva, senza ricaricare."
+"Any length from 50 ms to 5 s can be typed, such as 800 ms or 2.5 s." = "Si può scrivere qualsiasi durata da 50 ms a 5 s, ad esempio 800 ms o 2.5 s."
