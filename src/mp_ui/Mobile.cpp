@@ -320,9 +320,71 @@ juce::File pickedFile(const juce::FileChooser& chooser) {
   const auto picked = chooser.getURLResult();
   if (picked.isEmpty()) return {};
   return holdPickedAccess(picked);
+ #elif JUCE_ANDROID
+  // Some pickers give a plain path, which may still refuse to be read (#966).
+  if (const auto f = chooser.getResult(); f.isDirectory() || juce::FileInputStream(f).openedOk()) return f;
+  const auto document = chooser.getURLResult();
+  if (document.isEmpty()) return {};
+  const auto info = juce::AndroidDocument::fromDocument(document).getInfo();
+  if (!info.isFile()) return {};
+  return copyOfDocument(document, info.getName(), mp::dataFolder().getChildFile("Picked"));
  #else
   return chooser.getResult();
  #endif
+}
+
+bool savePicked(const juce::FileChooser& chooser, const juce::String& extension,
+                const std::function<bool(const juce::File&)>& write, juce::File* saved) {
+ #if JUCE_ANDROID
+  const auto document = chooser.getURLResult();
+  if (document.isEmpty()) return true;
+  if (!document.isLocalFile()) return writeToDocument(document, extension, write);
+ #endif
+  auto f = pickedFile(chooser);
+ #if JUCE_ANDROID
+  if (f == juce::File()) f = chooser.getResult();  // a new file, not there to be read yet
+ #endif
+  if (f == juce::File()) return true;
+  if (!f.hasFileExtension(extension)) f = f.withFileExtension(extension);
+  if (saved != nullptr) *saved = f;
+  return write(f);
+}
+
+juce::File copyOfDocument(const juce::URL& document, const juce::String& name, const juce::File& folder) {
+  const auto legal = juce::File::createLegalFileName(name);
+  if (legal.isEmpty()) return {};
+  const auto in = document.createInputStream(juce::URL::InputStreamOptions(juce::URL::ParameterHandling::inAddress));
+  if (in == nullptr || !folder.createDirectory()) return {};
+  // Whole before it takes its name, so a copy cut short is never read.
+  const juce::TemporaryFile partial(folder.getChildFile(legal));
+  {
+    juce::FileOutputStream out(partial.getFile());
+    if (!out.openedOk()) return {};
+    juce::HeapBlock<char> buffer(1 << 16);
+    for (int n; (n = in->read(buffer, 1 << 16)) > 0;)
+      if (!out.write(buffer, static_cast<size_t>(n))) return {};
+    out.flush();
+    if (out.getStatus().failed()) return {};
+  }
+  auto target = folder.getChildFile(legal);
+  if (target.existsAsFile()) {
+    if (target.hasIdenticalContentTo(partial.getFile())) return target;
+    target = target.getNonexistentSibling();
+  }
+  return partial.getFile().moveFileTo(target) ? target : juce::File();
+}
+
+bool writeToDocument(const juce::URL& document, const juce::String& extension,
+                     const std::function<bool(const juce::File&)>& write) {
+  const juce::TemporaryFile whole(extension);
+  if (!write(whole.getFile())) return false;
+  juce::FileInputStream in(whole.getFile());
+  if (!in.openedOk()) return false;
+  const auto out = document.createOutputStream();
+  if (out == nullptr) return false;
+  const bool sent = out->writeFromInputStream(in, -1) == in.getTotalLength();
+  out->flush();
+  return sent;
 }
 
 void restoreLinkedDocuments() {

@@ -2085,6 +2085,11 @@ void MetronomePanel::resized() {
 
 // -------------------------------------------------------------- recorder
 
+static void sayFileFailed(const juce::String& title, const juce::String& what) {
+  juce::Logger::writeToLog("recorder: " + title + ": " + what);
+  juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, title, what);
+}
+
 RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   for (auto* b : {&record_, &play_, &stop_, &save_, &load_, &clear_, &midi_})
     addAndMakeVisible(*b);
@@ -2095,16 +2100,27 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   markers_.setToggleState(true, juce::dontSendNotification);
   saveForSequencer_.setTooltip(TRANS("A file for other programs: a track per keyboard, the notes in pairs, the console's "
                                      "own buttons left out. Save MIDI keeps what Masterpiece plays back."));
-  saveForSequencer_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save for a sequencer"), proc_.dialogFolder("midi"), "*.mid");
+  // The name a save starts from. Android adds no ending to the name typed, and
+  // a file without one is not offered again by its chooser.
+  const auto newTake = [this] {
+    const auto& name = proc_.organModel().organName;
+    auto folder = proc_.dialogFolder("midi");
+    if (folder == juce::File()) folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    return folder.getChildFile(
+        juce::File::createLegalFileName(name.empty() ? juce::String("Masterpiece") : juce::String::fromUTF8(name.c_str())) +
+        juce::Time::getCurrentTime().formatted(" %Y-%m-%d %H-%M-%S") + ".mid");
+  };
+  saveForSequencer_.onClick = [this, newTake] {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save for a sequencer"), newTake(), "*.mid");
     chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                               juce::FileBrowserComponent::warnAboutOverwriting,
                           [this](const juce::FileChooser& fc) {
-                            const auto f = fc.getResult();
+                            juce::File f;
+                            const bool ok = savePicked(fc, ".mid", [this](const juce::File& to) {
+                              return proc_.saveTakeForSequencer(to, markers_.getToggleState());
+                            }, &f);
                             proc_.rememberDialogFolder("midi", f);
-                            if (f.getFullPathName().isNotEmpty() &&
-                                !proc_.saveTakeForSequencer(f.withFileExtension(".mid"), markers_.getToggleState()))
-                              status_.setText(TRANS("Could not write that file"), juce::dontSendNotification);
+                            if (!ok) sayFileFailed(TRANS("Save for a sequencer"), TRANS("Could not write that file"));
                           });
   };
 
@@ -2116,28 +2132,30 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   clear_.onClick = [this] { proc_.recorder().clear(); };
 
-  save_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Save the performance"), proc_.dialogFolder("midi"), "*.mid");
+  save_.onClick = [this, newTake] {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save the performance"), newTake(), "*.mid");
     chooser_->launchAsync(juce::FileBrowserComponent::saveMode |
                               juce::FileBrowserComponent::canSelectFiles |
                               juce::FileBrowserComponent::warnAboutOverwriting,
                           [this](const juce::FileChooser& fc) {
-                            const auto f = fc.getResult();
+                            juce::File f;
+                            const bool ok = savePicked(
+                                fc, ".mid", [this](const juce::File& to) { return proc_.saveTake(to); }, &f);
                             proc_.rememberDialogFolder("midi", f);
-                            if (f.getFullPathName().isNotEmpty())
-                              proc_.saveTake(f.withFileExtension(".mid"));
+                            if (!ok) sayFileFailed(TRANS("Save the performance"), TRANS("Could not write that file"));
                           });
   };
   load_.onClick = [this] {
     chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Load a performance"), proc_.dialogFolder("midi"), "*.mid;*.midi");
+        TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
     chooser_->launchAsync(juce::FileBrowserComponent::openMode |
                               juce::FileBrowserComponent::canSelectFiles,
                           [this](const juce::FileChooser& fc) {
+                            if (fc.getURLResults().isEmpty()) return;  // cancelled
                             const auto f = pickedFile(fc);
                             proc_.rememberDialogFolder("midi", f);
-                            if (f.existsAsFile()) proc_.loadTake(f);
+                            if (!f.existsAsFile() || !proc_.loadTake(f))
+                              sayFileFailed(TRANS("Load a performance"), TRANS("The file could not be read."));
                           });
   };
 
@@ -2988,7 +3006,7 @@ void MidiPanel::importFromGrandOrgue() {
       juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
       [self](const juce::FileChooser& fc) {
         if (self == nullptr) return;
-        const juce::File f = fc.getResult();
+        const juce::File f = pickedFile(fc);
         if (!f.existsAsFile()) return;
         self->proc_.rememberDialogFolder("grandorgue", f);
         juce::MemoryBlock bytes;
@@ -5369,8 +5387,6 @@ private:
                               juce::FileBrowserComponent::warnAboutOverwriting,
                           [self](const juce::FileChooser& fc) {
                             if (self == nullptr || fc.getURLResults().isEmpty()) return;
-                            const auto f = pickedFile(fc);
-                            self->proc_.rememberDialogFolder("roomcorrection", f);
                             // A Spinorama correction keeps its credit and licence (share-alike).
                             std::string text = EqText::fromEq(self->shown());
                             const auto speaker = SpeakerCorrections::speakerOf(self->proc_.busEqProfile(self->busId()));
@@ -5378,7 +5394,12 @@ private:
                               text = SpeakerCorrections::exportHeader(
                                          speaker, SpeakerCorrections::sourceOf(self->speakers().file(speaker, false))) +
                                      text;
-                            if (!f.replaceWithText(juce::String::fromUTF8(text.c_str())))
+                            juce::File f;
+                            const bool ok = savePicked(fc, ".txt", [&text](const juce::File& to) {
+                              return to.replaceWithText(juce::String::fromUTF8(text.c_str()));
+                            }, &f);
+                            self->proc_.rememberDialogFolder("roomcorrection", f);
+                            if (!ok)
                               juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                                      TRANS("The EQ was not saved"),
                                                                      TRANS("The file could not be written."));
@@ -7809,8 +7830,7 @@ void LogPanel::exportDiagnostics() {
   chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                             juce::FileBrowserComponent::warnAboutOverwriting,
                         [this](const juce::FileChooser& fc) {
-                          const auto zip = fc.getResult();
-                          if (zip == juce::File()) return;
+                          if (fc.getURLResults().isEmpty()) return;
                           // Only Masterpiece's own files: the logs, and the
                           // settings at the top of its folder.
                           juce::Array<juce::File> files;
@@ -7824,9 +7844,12 @@ void LogPanel::exportDiagnostics() {
                               history.existsAsFile())
                             files.add(history);
                           const auto report = reportWithLog() + "\n\n" + streamLatency() + "\n";
-                          if (MasterpieceProcessor::writeDiagnosticsZip(zip, report, files))
-                            zip.revealToUser();
-                          else
+                          juce::File zip;
+                          if (savePicked(fc, ".zip", [&](const juce::File& to) {
+                                return MasterpieceProcessor::writeDiagnosticsZip(to, report, files);
+                              }, &zip)) {
+                            if (zip != juce::File()) zip.revealToUser();
+                          } else
                             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,
                                                                    TRANS("Export the diagnostics"),
                                                                    TRANS("The file could not be written."));

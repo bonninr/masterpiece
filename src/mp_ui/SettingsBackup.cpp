@@ -51,17 +51,20 @@ void MasterpieceEditor::exportSettings(bool all) {
           juce::FileBrowserComponent::warnAboutOverwriting,
       [self, all, key, name](const juce::FileChooser& fc) {
         if (self == nullptr) return;
-        juce::File zip = fc.getResult();
-        if (zip == juce::File()) return;
-        if (!zip.hasFileExtension("zip")) zip = zip.withFileExtension("zip");
-        self->proc_.setSettingsBackupDirectory(zip.getParentDirectory());
+        if (fc.getURLResults().isEmpty()) return;
+        juce::File saved;
         juce::String error;
         const auto root = MasterpieceProcessor::settingsRoot();
-        const bool ok = all ? sa::exportAll(root, sa::programVersion(), zip, error)
-                            : sa::exportOrgan(root, key, name.isNotEmpty() ? name : key, sa::programVersion(), zip,
-                                              error);
+        const bool ok = savePicked(fc, ".zip", [&](const juce::File& zip) {
+          return all ? sa::exportAll(root, sa::programVersion(), zip, error)
+                     : sa::exportOrgan(root, key, name.isNotEmpty() ? name : key, sa::programVersion(), zip, error);
+        }, &saved);
+        if (saved != juce::File()) self->proc_.setSettingsBackupDirectory(saved.getParentDirectory());
+        if (!ok && error.isEmpty()) error = TRANS("The file could not be written.");
         if (ok)
-          tell(TRANS("Settings exported"), TRANS("Saved to %1.").replace("%1", zip.getFullPathName()));
+          tell(TRANS("Settings exported"),
+               TRANS("Saved to %1.")
+                   .replace("%1", saved != juce::File() ? saved.getFullPathName() : fc.getURLResult().getFileName()));
         else
           tell(TRANS("Settings not exported"), error, true);
       });
@@ -74,8 +77,12 @@ void MasterpieceEditor::importSettings() {
       juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
       [self](const juce::FileChooser& fc) {
         if (self == nullptr) return;
-        const juce::File zip = fc.getResult();
-        if (zip == juce::File()) return;
+        if (fc.getURLResults().isEmpty()) return;
+        const juce::File zip = pickedFile(fc);
+        if (zip == juce::File()) {
+          tell(TRANS("Settings not imported"), TRANS("The file could not be read."), true);
+          return;
+        }
         self->proc_.setSettingsBackupDirectory(zip.getParentDirectory());
         sa::Contents c;
         juce::String error;
