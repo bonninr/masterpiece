@@ -75,12 +75,15 @@ public:
     proc.setMasterPitchHz(440.0);
     proc.setTemperament("Werckmeister III");
     MP_CHECK(near(sounds(proc, 60), 261.626) && std::abs(sounds(proc, 69) - 437.03) < 0.01, "C fixed: A comes down");
-    const auto& pipes = proc.organModel().ranks.begin()->second.pipes;
-    MP_CHECK(!pipes.empty(), "the organ has a pipe");
-    const double before = proc.pipeTargetHzForTest(pipes.front());
+    // Any rank with a pipe: the ranks have no order, and one may be empty.
+    const mp::Pipe* pipe = nullptr;
+    for (const auto& [id, rank] : proc.organModel().ranks)
+      if (pipe == nullptr && !rank.pipes.empty()) pipe = &rank.pipes.front();
+    MP_CHECK(pipe != nullptr, "the organ has a pipe");
+    const double before = proc.pipeTargetHzForTest(*pipe);
     proc.setPitchFromA(true);
     MP_CHECK(std::abs(sounds(proc, 69) - 440.0) < 0.001, "A fixed: A sounds the pitch set");
-    MP_CHECK(near(1200.0 * std::log2(proc.pipeTargetHzForTest(pipes.front()) / before), 11.730), "and the pipes move with it");
+    MP_CHECK(near(1200.0 * std::log2(proc.pipeTargetHzForTest(*pipe) / before), 11.730), "and the pipes move with it");
 
     const std::string mine = "cents:" + mp::formatCents("Mine", {5, 0, 0, 0, 0, 0, 0, 0, 0, -5, 0, 0});
     MP_CHECK(proc.setTemperament(mine), "a typed list is taken");
