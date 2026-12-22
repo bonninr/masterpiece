@@ -1,0 +1,3 @@
+"Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once" = "Choisir un rang, ou à la fois tous les rangs d'un jeu, d'une division, d'un sommier ou d'une perspective"
+"By perspective" = "Par perspective"
+"The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "La durée maximale de ces rangs après le relâchement de la touche. La plus courte entre celle-ci et la durée de relâchement de l'orgue s'applique. Max laisse celle de l'orgue."

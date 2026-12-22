@@ -10,6 +10,7 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
 #include "Scopes.h"
+#include "ReleaseTailSlider.h"
 #include "StyleParts.h"
 
 #include <array>
@@ -217,7 +218,7 @@ private:
   juce::Label releaseCutoffLabel_;
   juce::ComboBox releaseCutoff_;
   juce::Label releaseTailLabel_;
-  juce::ComboBox releaseTail_;
+  ReleaseTailSlider releaseTail_;
   juce::Label releaseShortLabel_;
   juce::ComboBox releaseShort_;
   juce::Label releaseXfadeLabel_, releaseCurveLabel_;
@@ -645,7 +646,7 @@ private:
 
   MasterpieceProcessor& proc_;
   juce::Label heading_;
-  juce::ComboBox chooseBy_;  // rank, stop, division, windchest
+  juce::ComboBox chooseBy_;  // rank, stop, division, windchest, perspective
   juce::ComboBox rank_;      // the rank, stop, division or windchest
   std::vector<std::vector<Id>> choiceRanks_;  // the ranks of each item in rank_
   // Off, the keys played with the test note leave the pipe chosen where it
@@ -674,7 +675,8 @@ private:
   juce::Slider bass_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   // Where the rank stands: pan and stereo width, heard at once. A division's
   // EQ, pan and width are on the mixer (#1188).
-  juce::Label panLabel_, widthLabel_;
+  juce::Label panLabel_, widthLabel_, releaseLabel_;
+  ReleaseTailSlider release_;  // the longest release of the ranks chosen (#1784)
   juce::Slider pan_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider width_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   // Every pipe of the rank on the page (#1188): the rank's own level or

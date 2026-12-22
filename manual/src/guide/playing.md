@@ -317,6 +317,8 @@ for the pistons of a piece: one press, no looking.
 - A click on the readout, in either place, asks for a frame number of up to 3
   digits (**Go to a frame**, **A frame number, 000 to 012:**). A number past the
   last frame goes to the last frame, unless **Set** is on.
+- A program change can choose the frame: see
+  [Frame numbers from an app](midi.md#frame-numbers-from-an-app).
 - **Insert** copies the current frame into a new one just after it, and the
   frames after it move up one; the current frame stays where it is. It does
   nothing with no frame current, at frame 998, or when frame 998 holds a

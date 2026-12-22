@@ -148,7 +148,7 @@ The tab is headed `What plays <manual>` and lists the entries that feed the manu
 
 ![The Keys tab of a manual's MIDI window](../images/manual-keys.png)
 
-Every edit takes effect at once and is saved with the organ. A new entry listens on every device and every channel until narrowed, so set **Console** and **Channel** at once.
+Every edit takes effect at once and is saved with the organ. A new entry listens on every device. Its channel is one that no other manual uses, or every channel when it is the first entry of the organ. Set **Console** and **Channel** to those of your keyboard.
 
 | Name | What it does | Default | Range or options |
 |---|---|---|---|
@@ -156,7 +156,7 @@ Every edit takes effect at once and is saved with the organ. A new entry listens
 | **Remove** | Removes the selected entry. | | |
 | **Learn from a key** | Press the lowest key and then the highest key of the range. The first press supplies the device and the channel; the two presses supply the range, in either order; the transposition is set so that the lowest key plays the first note of the manual's compass. The pressed keys do not sound. The button reads `Press the lowest key...` and then `Now press the highest key...`, and a balloon at the button says what to press. The same key pressed twice takes the whole keyboard: the key's device and channel, over the manual's compass, with no transposition. The same note arriving again within 150 ms, by a second MIDI input that carries the keyboard, counts as one press. Learning replaces every other entry of the manual with the one it creates. | | |
 | **Console** | The input the entry listens to. | **Any device** | **Any device** and every input known to the mapping |
-| **Channel** | The channel the entry listens to. | **Any channel** | **Any channel**, 1 to 16 |
+| **Channel** | The channel the entry listens to. | A free channel; **Any channel** for the first entry | **Any channel**, 1 to 16 |
 | **Keys** | The lowest and highest incoming note the entry accepts, shown as a name with the note number, for example `C4 (60)`. | 0 to 127 | 0 to 127 each |
 | **Transpose** | Moves every accepted note before it reaches the manual. A note moved outside 0 to 127 is dropped. Use it to bring the upper part of a keyboard that serves a short manual back into range, or to match a compass that starts somewhere other than the keyboard's. | 0 | -48 to 48 semitones |
 | **Velocity** | The lowest and highest note velocity the entry accepts. When low is below high, the velocities between them scale to 0 to 127, so a keyboard that tops out at 100 reaches full velocity. When low is above high, the sense reverses: the entry accepts every velocity outside the window, which is how a normally-closed key contact is read. When both are equal, only that velocity is accepted, and it passes unchanged. | 1 to 127 | 0 to 127 each |
@@ -236,6 +236,22 @@ The MIDI window asks the same when a row takes such a message. A message works u
 Right-click a swell shoe, wheel or slider to see **MIDI window...**, **Learn: move a pedal, knob or fader**, **Closed position: where the pedal is now**, **Open position: where the pedal is now**, **Use the pedal's whole travel** and **Clear mapping**. The two position items set the ends of the pedal's travel from the pedal's last position, so move the pedal to the position first. A box reading **Move the pedal first** appears when Masterpiece has no position yet or both ends would be equal.
 
 Right-click a piston in the Combinations window (generals, divisionals, cancels, **Pedal with**, the setter and every sequencer button, the digits **0** to **9** among them) to map it: **Learn**, **MIDI window...** and **Clear mapping**. The setter and **Pedal with** offer **Learn: while held** and **Learn: toggle** in place of **Learn**. A general and a divisional also have **Name...** and **Empty**; see [Names for generals and divisionals](playing.md#names-for-generals-and-divisionals). On a general, the menu adds **Learn level N** and **Clear level N**: a console button of its own for that general of the level shown, for a console with more buttons than a level; its bindings are listed above them. The player's reversibles, **Again** and the crescendo's **<** and **>** are mapped the same way. Right-clicking again while a learn is armed cancels it.
+
+#### Frame numbers from an app {#frame-numbers-from-an-app}
+
+An app or a console can go straight to a frame of the sequencer with one program change.
+
+1. Right-click the frame number in the Combinations window, the player bar or the top bar, and choose **Learn frame numbers**.
+2. Send any program change from the app. Masterpiece keeps its device and channel.
+
+Each program change on that device and channel then goes to the frame of the same number, on every organ. Frames 0 to 127 take a program change alone. For frames 128 to 998, send Bank Select first (controller 0 with 0, controller 32 with the bank), then the program change: the frame is the bank times 128 plus the program.
+
+| Frame | Messages on channel 1 |
+|---|---|
+| 12 | `C0 0C` |
+| 200 | `B0 00 00`, `B0 20 01`, `C0 48` |
+
+The number is the one sent, from 0. An app that shows its programs from 1 to 128 sends one less, so its program 13 goes to frame 12. A program mapped to a stop or a piston of its own works that stop or piston. After frames in a higher bank, send Bank Select 0 to return to the first 128. **Clear mapping** in the same menu ends it.
 
 The program's own buttons have no object on the console to right-click. Their learn buttons are in three places. A click on one opens the same kind of menu: its mappings (or **Not mapped**), **Learn**, **Clear** and **MIDI window...**. A button is orange while it learns and green once it is mapped, and its tooltip names each message it is mapped to.
 

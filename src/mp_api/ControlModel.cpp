@@ -106,16 +106,31 @@ void ControlModel::rebuild() {
   // tremulants it reaches through the organ's wiring.
   std::unordered_map<int64_t, Role> roles;
   std::unordered_map<int64_t, int64_t> stopOf;  // player switch -> a stop it draws
+  // The knob drawn for an undrawn switch no wiring joins to it. Friesach works
+  // each stop from a "DelayedStop: N" switch, paired with its knob by name:
+  // moved alone, that switch left the knob on the console as it was, and a
+  // knob pulled there never showed here (#1786).
+  std::unordered_map<Id, Id> knobOf;
   for (const auto& [stopId, stop] : m.stops) {
     if (stop.controllingSwitchId == 0) continue;
-    const auto top = static_cast<int64_t>(proc_.playerSwitchFor(stop.controllingSwitchId));
+    const Id wired = proc_.playerSwitchFor(stop.controllingSwitchId);
+    if (const Id knob = proc_.stopKnobFor(stopId); knob != 0 && knob != wired) knobOf.emplace(wired, knob);
+  }
+  const auto playerKnob = [&](Id sw) {
+    const Id wired = proc_.playerSwitchFor(sw);
+    const auto it = knobOf.find(wired);
+    return static_cast<int64_t>(it == knobOf.end() ? wired : it->second);
+  };
+  for (const auto& [stopId, stop] : m.stops) {
+    if (stop.controllingSwitchId == 0) continue;
+    const auto top = static_cast<int64_t>(proc_.stopKnobFor(stopId));
     roles[top] = Role::Stop;
     stopOf.emplace(top, static_cast<int64_t>(stopId));
   }
   for (const auto& [tid, trem] : m.tremulants) {
     (void)tid;
     if (trem.controllingSwitchId == 0) continue;
-    const auto top = static_cast<int64_t>(proc_.playerSwitchFor(trem.controllingSwitchId));
+    const auto top = playerKnob(trem.controllingSwitchId);
     if (!roles.count(top)) roles[top] = Role::Tremulant;
   }
   // A coupler is no object of its own in the organ file: it is the switch a
@@ -130,7 +145,7 @@ void ControlModel::rebuild() {
   };
   auto noteCoupler = [&](const KeyAction& a) {
     if (a.conditionSwitchId == 0) return;
-    const auto top = static_cast<int64_t>(proc_.playerSwitchFor(a.conditionSwitchId));
+    const auto top = playerKnob(a.conditionSwitchId);
     if (roles.count(top)) return;
     roles[top] = Role::Coupler;
     couplerInto.emplace(top, a.sourceKeyboard != 0 ? divisionOfKeyboard(static_cast<Id>(a.sourceKeyboard))
@@ -244,7 +259,7 @@ void ControlModel::rebuild() {
   }
   for (int64_t id : sortedIds(m.tremulants)) {
     const Tremulant& t = m.tremulants.at(static_cast<Id>(id));
-    const int64_t sw = t.controllingSwitchId != 0 ? static_cast<int64_t>(proc_.playerSwitchFor(t.controllingSwitchId)) : 0;
+    const int64_t sw = t.controllingSwitchId != 0 ? playerKnob(t.controllingSwitchId) : 0;
     tremulants_.push_back({id, sw, readable(t.name), juce::roundToInt(proc_.tremulantRate(static_cast<Id>(id)) * 100.0),
                            juce::roundToInt(t.depthPercent * 10.0)});
   }
@@ -626,14 +641,12 @@ juce::var ControlModel::object(Type type, int index) {
 // player moves for it, a coupler or tremulant by its own switch.
 juce::var ControlModel::holds(const std::vector<PlayerCombinations::Change>& changes) const {
   juce::Array<juce::var> out;
-  const OrganModel& m = proc_.organModel();
   for (const auto& c : changes) {
     if (!c.engage) continue;
     Id sid = c.id;
     if (c.kind == PlayerCombinations::ElementKind::Stop) {
-      const auto it = m.stops.find(c.id);
-      if (it == m.stops.end() || it->second.controllingSwitchId == 0) continue;
-      sid = proc_.playerSwitchFor(it->second.controllingSwitchId);
+      sid = proc_.stopKnobFor(c.id);
+      if (sid == 0) continue;
     }
     if (const auto at = switchIndex_.find(static_cast<int64_t>(sid)); at != switchIndex_.end()) out.add(at->second);
   }

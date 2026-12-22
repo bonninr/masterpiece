@@ -1341,6 +1341,14 @@ public:
     routeEchoes();
     return id;
   }
+  // The lasting identifiers of the inputs the system lists now, before a new
+  // one is registered. Message thread.
+  void setConnectedMidiInputs(const juce::StringArray& identifiers) {
+    std::vector<std::string> ids;
+    for (const auto& i : identifiers)
+      if (i.isNotEmpty()) ids.push_back(i.toStdString());
+    midiMap_.devices().setConnected(ids);
+  }
   const MidiDeviceMap& midiDevices() const { return midiMap_.devices(); }
   // Inside a host: its MIDI comes with no device, and plays by the organ's
   // own channels until the player sets others.
@@ -3256,8 +3264,11 @@ public:
   bool releaseShortNoteGain() const { return releaseShortGain_; }
   void setReleaseStaccatoFade(bool on) { voices_.setReleaseStaccatoFade(on); }
   // Release tail length (#1747): each release fades out over this many
-  // milliseconds while the organ plays, 50 to 3000; 0 plays it to its end.
-  void setReleaseTailMs(int ms) { voices_.setReleaseTailMs(ms > 0 ? std::clamp(ms, 50, 3000) : 0); }
+  // milliseconds while the organ plays, 50 to 5000 (#1783); 0 plays it to its end.
+  static constexpr int kReleaseTailMinMs = 50, kReleaseTailMaxMs = 5000;
+  void setReleaseTailMs(int ms) {
+    voices_.setReleaseTailMs(ms > 0 ? std::clamp(ms, kReleaseTailMinMs, kReleaseTailMaxMs) : 0);
+  }
   int releaseTailMs() const { return voices_.releaseTailMs(); }
 
   // A learned pedal's ends, from where it is now: a console whose swell shoe

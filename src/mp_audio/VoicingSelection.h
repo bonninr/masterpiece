@@ -81,6 +81,7 @@ enum VoicingValues : unsigned {
   kVoicingBass = 8,
   kVoicingPan = 16,
   kVoicingWidth = 32,
+  kVoicingRelease = 64,
 };
 
 // The value of `which` that a field is.
@@ -96,7 +97,7 @@ inline unsigned voicingValuesOf(VoicingField f) {
 
 // The values named in `which`, taken from `v`, for every rank or pipe
 // reached. A pipe of its own takes a level, a tuning and its two shelves
-// (#1188); the pan and the width are a rank's.
+// (#1188); the pan, the width and the release are a rank's.
 inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTarget& t, const PipeVoicing& v,
                        unsigned which) {
   const auto give = [&](PipeVoicing& pv, bool rank) {
@@ -107,6 +108,7 @@ inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTa
     if (!rank) return;
     if (which & kVoicingPan) pv.balance = v.balance;
     if (which & kVoicingWidth) pv.width = v.width;
+    if (which & kVoicingRelease) pv.releaseMs = v.releaseMs;
   };
   if (t.scope == VoicingScope::Rank) {
     for (const Id rankId : t.ranks) {

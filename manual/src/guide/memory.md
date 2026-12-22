@@ -190,6 +190,10 @@ A release is the sound of a pipe after its key is let go. Many sets record sever
 
 **Default:** **Whole**. The settings file stores the length in milliseconds in `releaselength`; a length in the file that is none of the choices is shown as itself. **Takes effect:** at the next load. A release shortened this way is always held in memory. A **Release length** other than **Whole** therefore turns off release streaming for the releases it shortens, and the memory estimate follows the shortened length.
 
+**Release tail** fades each release to silence over a set length while the organ plays. The slider goes from 50 ms to 5 s, with equal travel for each doubling, and ends at **Max**. A drag lands on round lengths; any length in the range can be typed in the box, as `800`, `800 ms` or `2.5 s`. A number up to 5 without a unit is read as seconds.
+
+**Default:** **Max**, which plays every release to its end. **Takes effect:** on the next note, with no reload. The settings file stores the length in milliseconds in `releasetail`.
+
 **Tail cutoff** stops a release tail once it has stayed below a level for a twentieth of a second.
 
 | Option | Level |

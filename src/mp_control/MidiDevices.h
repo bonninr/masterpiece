@@ -52,14 +52,14 @@ public:
     }
     if (found != 0) {
       auto& d = devices_[static_cast<size_t>(found) - 1];
-      d.present = true;
+      d.present = d.claimed = true;
       if (!identifier.empty()) d.identifier = identifier;
       return found;
     }
     std::string unique = name;
     for (int n = 1; find([&](const Device& d) { return d.name == unique; }, true) != 0; ++n)
       unique = name + "-" + std::to_string(n);
-    devices_.push_back({unique, identifier, true});
+    devices_.push_back({unique, identifier, true, true});
     names_.push_back(unique);
     return idOf(devices_.size() - 1);
   }
@@ -83,10 +83,27 @@ public:
       if (found == 0)
         found = find([&](const Device& d) { return d.present && sameConsole(d.name, name); }, true);
     }
+    // Two files saved with the console in different sockets, read before it is
+    // switched on: one console, or only one file's mappings would answer it.
+    // Two consoles of a model never share a name in one map: claim() numbers
+    // the second.
+    if (found == 0) found = find([&](const Device& d) { return d.name == name; }, false);
     if (found != 0) return found;
     devices_.push_back({name, identifier, false});
     names_.push_back(name);
     return idOf(devices_.size() - 1);
+  }
+
+  // The identifiers of the devices the system lists now. One that is no longer
+  // there leaves its place: plugged into another socket while the program
+  // runs, it takes its mappings again, where it was a second console before
+  // and its mappings answered nothing (D#1214).
+  void setConnected(const std::vector<std::string>& identifiers) {
+    for (auto& d : devices_) {
+      if (!d.claimed || d.identifier.empty()) continue;
+      d.present = false;
+      for (const auto& i : identifiers) d.present = d.present || i == d.identifier;
+    }
   }
 
   // The id for a device already known by this name, or 0. Does not assign.
@@ -159,7 +176,8 @@ private:
   struct Device {
     std::string name;
     std::string identifier;
-    bool present = false;  // opened in this run
+    bool present = false;  // open now
+    bool claimed = false;  // opened in this run
   };
 
   // A name may stand in for an identifier only where the two do not
