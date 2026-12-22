@@ -1507,10 +1507,18 @@ bool SampleLibrary::samplePresent(Id sampleId, const OrganModel& model,
 
 std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vector<Id>& sampleIds,
                                                                const OrganModel& model,
-                                                               const std::string& organRootDir) const {
+                                                               const std::string& organRootDir, size_t packed,
+                                                               const OrganArchive::Stopped& stopped) const {
   std::unordered_map<Id, double> out;
   juce::AudioFormatManager formats;
   registerSampleFormats(formats);
+  const auto take = [&](Id id, const juce::AudioFormatReader* reader) {
+    if (reader == nullptr) return;
+    SampleBuffer note;
+    readFileMidiNote(*reader, note);
+    if (note.fileMidiNote >= 0.0) out.emplace(id, note.fileMidiNote);
+  };
+  std::vector<std::pair<std::string, Id>> inPackage;
   for (const Id id : sampleIds) {
     const auto it = model.samples.find(id);
     if (it == model.samples.end()) continue;
@@ -1519,13 +1527,42 @@ std::unordered_map<Id, double> SampleLibrary::readFileMidiNotes(const std::vecto
     const auto path = resolveIgnoringCase(
         resolvePath(rootFor(organRootDir, ref.installationPackageId), ref.fileName, ref.installationPackageId));
     std::error_code ec;
-    if (!std::filesystem::exists(path, ec)) continue;
-    std::unique_ptr<juce::AudioFormatReader> reader(
+    if (!std::filesystem::exists(path, ec)) {
+      if (packed == 0 || archive_ == nullptr) continue;
+      const auto rel = archiveKey(ref.fileName, ref.installationPackageId);
+      if (archive_->find(rel) != nullptr) inPackage.emplace_back(OrganArchive::key(rel), id);
+      continue;
+    }
+    const std::unique_ptr<juce::AudioFormatReader> reader(
         formats.createReaderFor(juce::File(juce::String::fromUTF8(mp::utf8Of(path).c_str()))));
-    if (reader == nullptr) continue;
-    SampleBuffer note;
-    readFileMidiNote(*reader, note);
-    if (note.fileMidiNote >= 0.0) out.emplace(id, note.fileMidiNote);
+    take(id, reader.get());
+  }
+  if (inPackage.empty()) return out;
+
+  // In one order on every system, and spread over the whole organ.
+  std::sort(inPackage.begin(), inPackage.end());
+  std::unordered_map<std::string, Id> chosen;
+  const size_t count = std::min(packed, inPackage.size());
+  for (size_t i = 0; i < count; ++i) chosen.insert(inPackage[i * inPackage.size() / count]);
+  std::vector<std::unordered_set<std::string>> perArchive(archive_->archives().size());
+  for (const auto& [key, id] : chosen)
+    if (const auto* e = archive_->find(key)) perArchive[e->archive].insert(key);
+  for (size_t a = 0; a < perArchive.size(); ++a) {
+    if (perArchive[a].empty()) continue;
+    if (stopped && stopped()) break;
+    std::string error;
+    try {
+      archive_->read(a, perArchive[a], [&](const std::string& key, std::vector<char>&& bytes) {
+        const auto it = chosen.find(key);
+        if (it == chosen.end()) return true;
+        const juce::MemoryBlock block(bytes.data(), bytes.size());
+        const std::unique_ptr<juce::AudioFormatReader> reader(
+            formats.createReaderFor(std::make_unique<juce::MemoryInputStream>(block, false)));
+        take(it->second, reader.get());
+        return true;
+      }, error, stopped);
+    } catch (const std::bad_alloc&) {
+    }
   }
   return out;
 }

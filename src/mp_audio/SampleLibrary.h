@@ -522,8 +522,11 @@ public:
   // minute or more, and a cancelled load does not wait for it (#1139).
   // The note each of these samples' files states (readFileMidiNote), read
   // from the header alone. Files on disk; a sample with no note is left out.
+  // `packed` adds up to that many of the files inside the organ's package,
+  // spread over the list: each has to be unpacked whole.
   std::unordered_map<Id, double> readFileMidiNotes(const std::vector<Id>& sampleIds, const OrganModel& model,
-                                                   const std::string& organRootDir) const;
+                                                   const std::string& organRootDir, size_t packed = 0,
+                                                   const OrganArchive::Stopped& stopped = {}) const;
   std::unordered_map<Id, WaveformFile> readWaveformFiles(const std::vector<Id>& sampleIds,
                                                          const OrganModel& model,
                                                          const std::string& organRootDir,

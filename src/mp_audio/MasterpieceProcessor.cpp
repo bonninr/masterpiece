@@ -7180,6 +7180,9 @@ void MasterpieceProcessor::resolveSamplePitches() {
 
 bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleRef&, double)>& hzOf) {
   std::vector<double> cents;
+  // A GrandOrgue organ at 392 Hz is 200 cents down. Files that all say note 60,
+  // an editor's default, stay out: that is 300 cents from any A.
+  const double widest = grandOrgueSet_ ? 250.0 : 150.0;
   for (const auto& [rankId, rank] : model_.ranks) {
     (void)rankId;
     if (rank.isNoise || rank.noiseEffect) continue;
@@ -7192,8 +7195,9 @@ bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleR
         for (const auto& a : layer.attacks) {
           const double hz = hzOf(a.sample, nominal);
           if (!(hz > 0.0)) continue;
-          const double c = 1200.0 * std::log2(hz / nominal);
-          if (std::abs(c) < 150.0) cents.push_back(c);
+          // A GrandOrgue set plays each sample moved by the pipe's own tuning.
+          const double c = 1200.0 * std::log2(hz / nominal) + (grandOrgueSet_ ? pipe.baseTuningDeviationCents : 0.0);
+          if (std::abs(c) < widest) cents.push_back(c);
         }
     }
   }
@@ -7211,7 +7215,7 @@ bool MasterpieceProcessor::findOwnPitch(const std::function<double(const SampleR
 
 void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDir) {
   ownPitchFromFiles_ = false;
-  if (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly || model_.basePitchDeclared) return;
+  if (!grandOrgueSet_ && (!tuneAtLoad_.load() || graph_.engineSwitch.simpleWavOnly || model_.basePitchDeclared)) return;
   // The attack samples of the A pipes findOwnPitch reads, each file once.
   std::vector<Id> ids;
   std::unordered_set<Id> seen;
@@ -7225,9 +7229,36 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
           if (seen.insert(a.sample.sampleId).second) ids.push_back(a.sample.sampleId);
     }
   }
-  const auto notes = samples_.readFileMidiNotes(ids, model_, organRootDir);
+  // A GrandOrgue organ in a package needs some of them unpacked: nothing after
+  // the load looks again.
+  const auto notes = samples_.readFileMidiNotes(ids, model_, organRootDir, grandOrgueSet_ ? 32 : 0,
+                                                [this] { return loadProgress_.isCancelled(); });
   if (notes.empty()) return;
   const double stated = model_.basePitchHz;
+  // A GrandOrgue definition has no pitch of its own to state: the import puts
+  // 440 there and declares every sample to be in tune with it, so that each
+  // plays as recorded. The organ's A is in the files (#1801). The samples move
+  // with it, so the organ still plays as recorded at its own pitch.
+  if (grandOrgueSet_) {
+    ownPitchFromFiles_ = findOwnPitch([&](const SampleRef& ref, double) {
+      const auto it = notes.find(ref.sampleId);
+      return it == notes.end() || it->second <= 0.0 ? 0.0 : 440.0 * std::pow(2.0, (it->second - 69.0) / 12.0);
+    });
+    if (!ownPitchFromFiles_ || !(stated > 0.0)) return;
+    const double moved = model_.basePitchHz / stated;
+    const auto move = [moved](SampleRef& ref) {
+      // 100 Hz is the mark of a noise, not a pitch.
+      if (ref.pitchMethodCode == 4 && std::abs(ref.pitchHz - 100.0) > 1e-9) ref.pitchHz *= moved;
+    };
+    for (auto& [id, ref] : model_.samples) move(ref);
+    for (auto& [id, rank] : model_.ranks)
+      for (auto& pipe : rank.pipes)
+        for (auto& layer : pipe.layers) {
+          for (auto& a : layer.attacks) move(a.sample);
+          for (auto& r : layer.releases) move(r.sample);
+        }
+    return;
+  }
   ownPitchFromFiles_ = findOwnPitch([&](const SampleRef& ref, double nominal) {
     const auto it = notes.find(ref.sampleId);
     if (it == notes.end()) return 0.0;
