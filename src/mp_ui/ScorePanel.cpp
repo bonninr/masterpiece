@@ -679,8 +679,8 @@ void ScorePanel::chooseFile() {
   chooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                         [safe = juce::Component::SafePointer<ScorePanel>(this)](const juce::FileChooser& fc) {
                           if (safe == nullptr) return;
-                          const auto file = fc.getResult();
-                          if (file != juce::File()) safe->openFile(file);
+                          if (fc.getURLResults().isEmpty()) return;
+                          safe->openFile(pickedFile(fc));
                         });
 }
 

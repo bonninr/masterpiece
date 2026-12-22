@@ -1383,8 +1383,8 @@ void ControllersPanel::openProfile() {
   auto chooser = std::make_shared<juce::FileChooser>(TRANS("Add a device file..."), juce::File(), "*.xml;*.txt");
   chooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                        [safe = juce::Component::SafePointer(this), chooser](const juce::FileChooser& fc) {
-                         if (safe == nullptr || fc.getResult() == juce::File()) return;
-                         const auto file = fc.getResult();
+                         if (safe == nullptr || fc.getURLResults().isEmpty()) return;
+                         const auto file = pickedFile(fc);
                          std::string why;
                          auto read = readProfile(file, &why);
                          if (!read) {

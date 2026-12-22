@@ -373,7 +373,25 @@ void restoreLinkedDocuments();
 // through a security-scoped URL, and the loan is started and held as for an
 // organ: read by its plain path after the chooser closed, a picked impulse
 // response was refused and nothing was said (#197).
+//
+// Android gives a document, not a path: it is copied into the "Picked" folder
+// of Masterpiece's own data, and the copy is what comes back. A folder comes
+// back as nothing there.
 juce::File pickedFile(const juce::FileChooser& chooser);
+
+// Writes to the place a save chooser gave back. `write` is handed a path with
+// `extension` (".mid"). On Android that path is a file of Masterpiece's own,
+// sent to the document afterwards. False when nothing was written; true for a
+// cancelled chooser, which has nothing to say. `saved`: the path written, or
+// nothing on Android.
+bool savePicked(const juce::FileChooser& chooser, const juce::String& extension,
+                const std::function<bool(const juce::File&)>& write, juce::File* saved = nullptr);
+
+// What the two above do with a document. `name`: what the copy is called.
+// Another file of that name in the folder is left alone.
+juce::File copyOfDocument(const juce::URL& document, const juce::String& name, const juce::File& folder);
+bool writeToDocument(const juce::URL& document, const juce::String& extension,
+                     const std::function<bool(const juce::File&)>& write);
 
 #if JUCE_IOS
 // iPhone and iPad lend a picked document or folder through a security-scoped
