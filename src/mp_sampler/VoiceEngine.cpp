@@ -1111,6 +1111,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.windFlow = start.windFlowKgPerSec;
   v.windAmpDepth = start.windAmpDepth;
   v.windPitchDepth = start.windPitchDepth;
+  v.releaseTailMs = start.releaseTailMs;
   {
     // A release started as a voice of its own begins from the chest as it
     // is now, and keeps that; a sustaining one follows it from here on.
@@ -1848,8 +1849,11 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
       }
     }
     // The live release tail (#1747): the release falls to silence over the
-    // set length, the steeper of this and a staccato fade winning.
-    if (const int tailMs = releaseTailMs_.load(std::memory_order_relaxed); tailMs > 0) {
+    // set length, the steeper of this and a staccato fade winning. A rank's
+    // own length counts where it is the shorter (#1784).
+    int tailMs = releaseTailMs_.load(std::memory_order_relaxed);
+    if (v.releaseTailMs > 0 && (tailMs <= 0 || v.releaseTailMs < tailMs)) tailMs = v.releaseTailMs;
+    if (tailMs > 0) {
       const auto step = static_cast<float>(v.releaseLevel / (tailMs * sampleRate_ / 1000.0));
       if (step > v.releaseLevelStep) v.releaseLevelStep = step;
     }

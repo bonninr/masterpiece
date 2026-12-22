@@ -4494,7 +4494,9 @@ bool MasterpieceProcessor::saveSettings() const {
              << juce::String(pv.brightnessDb, 3) << " "
              << juce::String(pv.balance, 3) << " "
              << juce::String(pv.bassDb, 3) << " "
-             << juce::String(pv.width, 3) << "\n";
+             << juce::String(pv.width, 3);
+        if (pv.releaseMs > 0) text << " " << pv.releaseMs;
+        text << "\n";
       };
       for (Id id : v.rankIds()) line("rank", id, v.rank(id));
       for (Id id : v.pipeIds()) line("pipe", id, v.pipe(id));
@@ -4709,6 +4711,8 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       pv.balance = tok[6].getFloatValue();
       if (tok.size() >= 8) pv.bassDb = tok[7].getFloatValue();
       if (tok.size() >= 9) pv.width = tok[8].getFloatValue();
+      if (tok.size() >= 10 && tok[9].getIntValue() > 0)
+        pv.releaseMs = juce::jlimit(kReleaseTailMinMs, kReleaseTailMaxMs, tok[9].getIntValue());
       VoicingSet& set = tok[0] == "b" ? voicing_.b : voicing_.a;
       const Id id = static_cast<Id>(tok[2].getLargeIntValue());
       if (tok[1] == "pipe") set.setPipe(id, pv);
@@ -6840,11 +6844,14 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& b : midiMap_.bindings())
     if (b.alongside) beside.push_back(b);
   std::unordered_set<MidiSource, MidiSourceHash> taken;
-  for (const auto& b : console.bindings())
-    if (MidiMap::isConsoleTarget(b.targetKind)) {
-      midiMap_.bindFrom(console, b);
-      taken.insert(b.source);
-    }
+  // The rows are in order of target: one kept beside another can come before
+  // it, and the other, bound after it, would replace it (#1214).
+  for (const bool alongside : {false, true})
+    for (const auto& b : console.bindings())
+      if (MidiMap::isConsoleTarget(b.targetKind) && b.alongside == alongside) {
+        midiMap_.bindFrom(console, b);
+        taken.insert(b.source);
+      }
   // What this organ keeps on the same buttons beside them (#1214).
   for (const auto& b : beside) {
     const auto here = midiMap_.bindingsFor(b.targetKind, b.targetId);
@@ -8329,6 +8336,7 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
         vs.voicingGain = juce::Decibels::decibelsToGain(pv.gainDb, -100.0f);
       if (pv.tuningCents != 0.0f)
         vs.ratio *= centsRatio(pv.tuningCents);
+      vs.releaseTailMs = pv.releaseMs;
       // The pipe's own shelves only: the rank's are on its group's bus.
       if (!graph_.engineSwitch.simpleWavOnly) {
         vs.pipeBassDb = juce::jlimit(-RankEq::kMaxDb, RankEq::kMaxDb, own.bassDb);

@@ -677,6 +677,19 @@ public:
   static bool isDivisionalPiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel;
   }
+  // The sequencer's frame with no number of its own: each program change goes
+  // to the frame of its number (D#1214).
+  static constexpr int kLastShownFrame = 998;
+  static bool isFrameByProgram(MidiTargetKind k, Id targetId) {
+    return k == MidiTargetKind::StepperFrame && targetId == 0;
+  }
+  // Learned from one program, it answers every one on that channel and device.
+  static void takeEveryProgram(MidiBinding& b) {
+    if (!isFrameByProgram(b.targetKind, b.targetId)) return;
+    b.source.number = kProgramRange;
+    b.lowValue = 0;
+    b.highValue = kLastShownFrame;
+  }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
            k == MidiTargetKind::PlayerReversible || k == MidiTargetKind::PlayerScoped ||
@@ -896,6 +909,11 @@ public:
   bool hasChannelBinding(int deviceId, int channel) const;
 
   void addKeyboardBinding(const KeyboardBinding& b);
+  // The channel a keyboard added by hand starts on: any while no manual has a
+  // keyboard, else one no manual has, `preferred` when it is free. A row on
+  // any channel beside others played its manual from their keys too: the
+  // pedal from the low keys of every manual (D#1757). Any when all 16 are had.
+  int channelForAddedKeyboard(int preferred) const;
   // A keyboard's `row`th binding, counted in the order keyboardBindings()
   // lists that keyboard's, or null. Replaced in place, so nothing allocates.
   const KeyboardBinding* keyboardBindingAt(Id keyboardId, int row) const;

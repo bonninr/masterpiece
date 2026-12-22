@@ -261,8 +261,8 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division or a windchest at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest** | At once |
-| Rank box | The rank, stop, division or windchest, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
+| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest or a perspective at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest** | At once |
+| Rank box | The rank, stop, division, windchest or perspective, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
 | **Test note** | A key plays what is chosen here alone; another key moves it there, and the same key again stops it. | Off | On, off | At once |
 | **Keys choose the note** | A key played chooses its pipe, with the test note or without it. Off, the pipe chosen stays, and the test note plays its neighbours beside it. Cleared when **Applies to** leaves **One pipe**. | Off | On, off | At once |
 | **MIDI** | Buttons on the console for level and tuning, acting on the rank or pipe chosen here: **Voicing: level -**, **Voicing: level +**, **Voicing: tuning -**, **Voicing: tuning +**, each with **Learn**, **MIDI window...** and **Clear mapping**. The mapping is the console's, the same on every organ. | | | At once |
@@ -274,6 +274,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
 | **Pan** | Where the rank stands, from full left to full right. A rank's only. | 0 | -100 to +100 | At once |
 | **Width** | The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide. A rank's only. | 100% | 0 to 200% | At once |
+| **Release** | The longest the rank sounds after the key is let go. The shorter of this and **Release tail** on the Loading tab counts. A rank's only. | Max | 50 ms to 5 s, Max | On the next note |
 | **A / B** | Swaps between the two complete voicing sets A and B, so a change can be compared with what was there before. | Slot A | A, B | At once |
 | **Copy to other** | Copies the live slot to the other, so that B starts as a variation of A. | | | At once |
 | **Reset this** | Returns the selected rank or pipe to 0 dB and 0 cents, and a rank's EQ to its two shelves at 0 dB. | | | On the next note |

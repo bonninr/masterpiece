@@ -1,0 +1,3 @@
+"Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once" = "Scegli una fila, o insieme tutte le file di un registro, una divisione, un somiere o una prospettiva"
+"By perspective" = "Per prospettiva"
+"The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "La durata massima di queste file dopo il rilascio del tasto. Vale la più corta tra questa e la coda di rilascio dell'organo. Max lascia quella dell'organo."

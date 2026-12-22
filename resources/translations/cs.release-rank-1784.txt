@@ -1,0 +1,3 @@
+"Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once" = "Vyberte jednu řadu, nebo najednou všechny řady rejstříku, stroje, vzdušnice či perspektivy"
+"By perspective" = "Podle perspektivy"
+"The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "Nejdelší doba znění těchto řad po uvolnění klávesy. Platí kratší z této a dozvuku varhan. Max ponechá dobu varhan."

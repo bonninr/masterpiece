@@ -2,3 +2,4 @@
 "Max" = "Max"
 "Max: every release plays to its end." = "Max: elke naklank klinkt tot het einde."
 "Each release fades to silence over this length while the organ plays. A change sounds on the next note, with no reload." = "Elke naklank sterft tijdens het spelen in deze tijd uit. Een wijziging klinkt bij de volgende noot, zonder herladen."
+"Any length from 50 ms to 5 s can be typed, such as 800 ms or 2.5 s." = "Elke lengte van 50 ms tot 5 s kan worden getypt, zoals 800 ms of 2.5 s."

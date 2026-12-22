@@ -90,7 +90,8 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
       if (hw.isDirectory()) start = hw;
     }
     chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("A temperament"), start, "*.scl;*.Temperament_Hauptwerk_xml;*.xml;*.rar;*_Hauptwerk_rar");
+        TRANS("A temperament"), start,
+        openFilter("*.scl;*.Temperament_Hauptwerk_xml;*.xml;*.rar;*_Hauptwerk_rar"));
     chooser_->launchAsync(juce::FileBrowserComponent::openMode |
                               juce::FileBrowserComponent::canSelectFiles,
                           [this](const juce::FileChooser& fc) {

@@ -337,6 +337,8 @@ struct Voice {
   // note. Applied a block at a time; 1 and no fall unless switched on.
   float releaseLevel = 1.0f;
   float releaseLevelStep = 0.0f;  // fall per frame
+  // The longest release its rank allows, in milliseconds; 0 is any (#1784).
+  int releaseTailMs = 0;
   // True once note-off has swapped in a real release sample. The 120 ms fade
   // below then does not apply: it exists to fade the attack itself when the
   // rank ships no release, and applying it to a real tail murders seconds of
@@ -579,6 +581,8 @@ struct VoiceStart {
   // Crossfade length at the loop's end, in milliseconds of the file. 0 = hard
   // wrap.
   double loopCrossfadeMs = 0.0;
+  // See Voice::releaseTailMs.
+  int releaseTailMs = 0;
   // Windchest index and air draw; see Voice::windIndex and Voice::windFlow.
   int windIndex = -1;
   float windFlowKgPerSec = 0.0f;
