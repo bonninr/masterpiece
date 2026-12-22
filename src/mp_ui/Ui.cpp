@@ -1755,6 +1755,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
                               "Click to go to a frame by its number"));
   stepFrame_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
   stepFrame_.onClick = [this] { askForFrame(proc_); };
+  stepFrame_.onRightClick = [this] { showFrameMenu(proc_, stepFrame_); };
 
   addAndMakeVisible(panicButton_);
   panicButton_.onClick = [this] {

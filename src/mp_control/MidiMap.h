@@ -677,6 +677,19 @@ public:
   static bool isDivisionalPiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel;
   }
+  // The sequencer's frame with no number of its own: each program change goes
+  // to the frame of its number (D#1214).
+  static constexpr int kLastShownFrame = 998;
+  static bool isFrameByProgram(MidiTargetKind k, Id targetId) {
+    return k == MidiTargetKind::StepperFrame && targetId == 0;
+  }
+  // Learned from one program, it answers every one on that channel and device.
+  static void takeEveryProgram(MidiBinding& b) {
+    if (!isFrameByProgram(b.targetKind, b.targetId)) return;
+    b.source.number = kProgramRange;
+    b.lowValue = 0;
+    b.highValue = kLastShownFrame;
+  }
   static bool isValuePiston(MidiTargetKind k) {
     return k == MidiTargetKind::PlayerGeneral || k == MidiTargetKind::PlayerGeneralCancel ||
            k == MidiTargetKind::PlayerReversible || k == MidiTargetKind::PlayerScoped ||
