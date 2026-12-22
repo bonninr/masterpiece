@@ -1163,7 +1163,6 @@ countries: pl
 "The program that closes it" = "Program, który go zamyka"
 "The program that opens it fully" = "Program, który go w pełni otwiera"
 "Choose by" = "Wybierz według"
-"Choose one rank, or every rank of a stop, a division or a windchest at once" = "Wybierz jeden szereg albo wszystkie szeregi głosu, sekcji lub wiatrownicy naraz"
 "A key plays what is chosen here alone; another key moves it there, and the same key again stops it. Changes are heard at once." = "Klawisz gra samo to, co tu wybrano; inny klawisz przenosi to na siebie, a ten sam klawisz ponownie zatrzymuje. Zmiany słychać od razu."
 "C side" = "Strona C"
 "C# side" = "Strona Cis"

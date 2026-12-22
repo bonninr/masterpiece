@@ -78,7 +78,8 @@ enum Switch { None = 0, Table = 1, ShortGain = 2, Staccato = 4 };
 // The key let go at `at`, `after` frames rendered past it, in 256-frame blocks.
 // `tailMs` sets the live release tail just before the key is let go, while
 // the note sounds.
-Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, int tailMs = 0) {
+Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, int tailMs = 0,
+          int rankTailMs = 0) {
   auto provider = [&](mp::Id id) -> const mp::SampleBuffer* {
     return id == 1 ? &rig.attack : id == 2 ? &rig.tail : nullptr;
   };
@@ -96,6 +97,7 @@ Take play(Rig& rig, int switches, int64_t at, int64_t after, bool align = true, 
   start.velocity = 90;
   start.ratio = 1.0;
   start.gain = 1.0f;
+  start.releaseTailMs = rankTailMs;
   Take take;
   take.y.assign(static_cast<size_t>(at + after), 0.0f);
   if (eng.startVoice(start, 7) < 0) return take;
@@ -211,6 +213,10 @@ public:
     // A longer tail lasts longer: 2000 ms still sounds at 600 ms.
     const Take longer = play(rig, None, at, after, true, 2000);
     MP_CHECK(longer.voicesAtEnd == 1, "a 2000 ms tail still sounds at 600 ms");
+    // A rank's own length (#1784): alone, and with the organ's, the shorter.
+    MP_CHECK(play(rig, None, at, after, true, 0, 500).y == on.y, "a rank's 500 ms sounds as the organ's");
+    MP_CHECK(play(rig, None, at, after, true, 2000, 500).y == on.y, "the rank's counts where it is shorter");
+    MP_CHECK(play(rig, None, at, after, true, 500, 2000).y == on.y, "the organ's counts where that is shorter");
   }
 };
 static ReleaseTailLiveTest g_releaseTailLive;
