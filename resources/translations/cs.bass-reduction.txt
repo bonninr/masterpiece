@@ -1,2 +1,2 @@
 "Bass reduction" = "Omezení basů"
-"The program's presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save as default keeps it." = "Předvolby programu, pak vaše vlastní. Výběr jedné ihned nastaví ekvalizér a zapne ho; Uložit pro tyto varhany nebo Uložit jako výchozí ho zachová."
+"The program's presets, then your own. Choosing one sets the EQ at once and turns it on; Save for this organ or Save for all organs keeps it." = "Předvolby programu, pak vaše vlastní. Výběr jedné ihned nastaví ekvalizér a zapne ho; Uložit pro tyto varhany nebo Uložit pro všechny varhany ho zachová."

@@ -917,7 +917,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     juce::AlertWindow::showAsync(
         juce::MessageBoxOptions()
             .withIconType(juce::MessageBoxIconType::QuestionIcon)
-            .withTitle(TRANS("Save as default"))
+            .withTitle(TRANS("Save for new organs"))
             .withMessage(TRANS("Organs with their own loading settings: %1.\n\nKeep own settings: these organs do not change.\n"
                                "Use defaults: these organs load with the new defaults from now on.\n\n"
                                "MIDI, combinations and voicing do not change.")
@@ -1201,7 +1201,7 @@ bool EnginePanel::loadingChanged() const {
 
 void EnginePanel::showSaved(juce::TextButton& button) {
   saveOrgan_.setButtonText(TRANS("Save for this organ"));
-  saveGlobal_.setButtonText(TRANS("Save as default"));
+  saveGlobal_.setButtonText(TRANS("Save for new organs"));
   button.setButtonText(TRANS("Saved"));
   savedUntilMs_ = juce::Time::getMillisecondCounter() + 2000;
 }
@@ -1210,7 +1210,7 @@ void EnginePanel::timerCallback() {
   if (savedUntilMs_ != 0 && juce::Time::getMillisecondCounter() >= savedUntilMs_) {
     savedUntilMs_ = 0;
     saveOrgan_.setButtonText(TRANS("Save for this organ"));
-    saveGlobal_.setButtonText(TRANS("Save as default"));
+    saveGlobal_.setButtonText(TRANS("Save for new organs"));
   }
   // Always there while an organ is loaded (#134), and marked when a change
   // here is waiting for it.
@@ -1761,6 +1761,7 @@ ReverbPanel::ReverbPanel(MasterpieceProcessor& p) : proc_(p) {
   midi_.onClick = [this] { midiMenu(); };
 
   addChildComponent(pairsHeading_);
+  addChildComponent(pairsScope_);
   styleLabel(pairsHeading_, TRANS("Other output pairs"));
   buildPairRooms();
   startTimerHz(10);
@@ -1819,6 +1820,7 @@ void ReverbPanel::buildPairRooms() {
   }
   pairsShown_ = static_cast<int>(proc_.mixer().buses.size());
   pairsHeading_.setVisible(!pairRooms_.empty());
+  pairsScope_.setVisible(!pairRooms_.empty());
 }
 
 void ReverbPanel::showPairRoom(PairRoom& row) {
@@ -1922,7 +1924,9 @@ void ReverbPanel::resized() {
 
   if (pairRooms_.empty()) return;
   r.removeFromTop(kGap);
-  pairsHeading_.setBounds(r.removeFromTop(kRow));
+  row = r.removeFromTop(kRow);
+  pairsScope_.place(row);
+  pairsHeading_.setBounds(row);
   r.removeFromTop(4);
   const int loadW = juce::jmax(110, pairRooms_.front().load->getBestWidthForHeight(kRow));
   for (auto& p : pairRooms_) {
@@ -2418,6 +2422,8 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   };
   addAndMakeVisible(defaultChannelsLabel_);
   styleLabel(defaultChannelsLabel_, TRANS("Default channels"));
+  addChildComponent(newScope_);
+  addChildComponent(pedalsScope_);
   defaultChannelsLabel_.setTooltip(TRANS("The channel each keyboard of an organ comes in on, for organs with "
                                          "no channels saved for them. An organ's own choice keeps it."));
   for (int role = 0; role < kDefaultRoles; ++role) {
@@ -2770,6 +2776,7 @@ void MidiPanel::applyPart() {
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
   console.push_back(&pedalsLabel_);
+  console.push_back(&pedalsScope_);
   for (int i = 0; i < kConsolePedals; ++i)
     for (juce::Component* c : std::initializer_list<juce::Component*>{
              &pedalNames_[static_cast<size_t>(i)], &pedalSources_[static_cast<size_t>(i)],
@@ -2797,6 +2804,8 @@ void MidiPanel::applyPart() {
   // The pistons' lines go with their heading, and "none yet" only when none.
   for (auto& v : pistonLines_) v->setVisible(part_ == Part::Organ && !shownSimple_);
   noPistons_.setVisible(part_ == Part::Organ && !shownSimple_ && pistonLines_.empty());
+  // One tag, over the default channels here and beside their save button there.
+  newScope_.setVisible(part_ == Part::Console || (part_ == Part::Organ && !shownSimple_));
   powerOffNeeds_.setVisible(part_ == Part::Events && !powerOffAllowed());
   saveMap_.setVisible(!shownSimple_ && part_ != Part::Events);
   clearMap_.setVisible(!shownSimple_ && part_ != Part::Events);
@@ -3373,9 +3382,12 @@ void MidiPanel::resized() {
     r.setTop(juce::jmax(ins.getY(), outs.getY()));
     // The default channels, each with its device, as many to a row as fit.
     r.removeFromTop(4);
-    defaultChannelsLabel_.setBounds(r.removeFromTop(kRow));
-    newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     sharedPistonCounts_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
+    r.removeFromTop(4);
+    row = r.removeFromTop(kRow);
+    newScope_.place(row);
+    defaultChannelsLabel_.setBounds(row);
+    newIgnoreVelocity_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     const int lineWidth = r.getWidth() - 24;
     const int perRow = juce::jlimit(1, 3, lineWidth / 420);
     const int deviceWidth = juce::jlimit(120, 260, lineWidth / perRow - 90 - 6 - 70 - 6 - 24);
@@ -3393,7 +3405,9 @@ void MidiPanel::resized() {
     }
     // The expression pedals, a row each: what it sends, Learn, Clear.
     r.removeFromTop(4);
-    pedalsLabel_.setBounds(r.removeFromTop(kRow));
+    row = r.removeFromTop(kRow);
+    pedalsScope_.place(row);
+    pedalsLabel_.setBounds(row);
     for (size_t i = 0; i < pedalNames_.size(); ++i) {
       auto line = r.removeFromTop(kRow).reduced(12, 0);
       // As wide as the longest name, so a language's longer word is not squeezed.
@@ -3424,7 +3438,8 @@ void MidiPanel::resized() {
     sharedNote_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     if (!shownSimple_) {
       auto defRow = r.removeFromTop(kRow).reduced(12, 0);
-      useAsDefault_.setBounds(defRow.removeFromLeft(220).reduced(0, 1));
+      newScope_.place(defRow);
+      useAsDefault_.setBounds(defRow.removeFromLeft(juce::jmax(170, useAsDefault_.getBestWidthForHeight(kRow))).reduced(0, 1));
       defRow.removeFromLeft(6);
       clearDefault_.setBounds(defRow.removeFromLeft(110).reduced(0, 1));
       defRow.removeFromLeft(10);
@@ -6680,7 +6695,9 @@ void MixerPanel::layOutAll() {
     auto& faders = sourceFaders(s);
     const int w = static_cast<int>(faders.size()) * stripW;
     auto& title = sectionTitles_[static_cast<size_t>(s)];
-    title.setText(sourceName(s), juce::dontSendNotification);
+    // The outputs' faders are every organ's; the others are this organ's.
+    title.setText(s == Source::Outputs ? sourceName(s) + " (" + scopeName(SettingScope::AllOrgans) + ")" : sourceName(s),
+                  juce::dontSendNotification);
     title.setBounds(x, 0, w, kSectionTitle);
     title.setVisible(true);
     int at = x;
@@ -6707,8 +6724,9 @@ void MixerPanel::layOutStrips(Source s, juce::Viewport& view, juce::Component& h
 }
 
 MixerPanel::MixerPanel(MasterpieceProcessor& p) : proc_(p) {
-  addAndMakeVisible(heading_);
-  styleLabel(heading_, TRANS("Outputs"));
+  addAndMakeVisible(allScope_);
+  addChildComponent(stripsScope_);
+  addAndMakeVisible(organScope_);
   addAndMakeVisible(busesLabel_);
   styleLabel(busesLabel_, TRANS("Outputs"));
   addAndMakeVisible(busCount_);
@@ -6927,7 +6945,9 @@ int MixerPanel::faderLevel(const Fader& f) const {
 }
 
 void MixerPanel::addMasterFader() {
-  addFader(pairFaders_, MidiTargetKind::MasterVolume, 0, 0, TRANS("Master"),
+  addFader(pairFaders_, MidiTargetKind::MasterVolume, 0, 0,
+           // Kept with each organ, beside outputs that every organ shares.
+           TRANS("Master") + " (" + scopeName(SettingScope::ThisOrgan) + ")",
            TRANS("The master volume, the same as the top bar's"));
 }
 
@@ -7416,10 +7436,19 @@ void MixerPanel::fillSourceTabs() {
 
 void MixerPanel::resized() {
   auto r = getLocalBounds().reduced(12);
-  heading_.setBounds(r.removeFromTop(kRow));
-  // Two rows. One row of five controls overflowed the dialog and squeezed the
-  // last button until its label wrapped inside it.
+  // What every organ shares, the outputs, then what this organ keeps, where
+  // its ranks play: each with its tag (D#1214).
+  const auto buttons = [](juce::Rectangle<int> line, std::initializer_list<std::pair<juce::Button*, int>> list) {
+    for (auto [b, w] : list) {
+      b->setBounds(line.removeFromLeft(w).reduced(0, 1));
+      line.removeFromLeft(6);
+    }
+  };
   auto row = r.removeFromTop(kRow);
+  allScope_.place(row);
+  buttons(row, {{&channels_, 100}, {&speakerGroups_, 135}, {&outputEq_, 100}, {&crossover_, 100}});
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
   busesLabel_.setBounds(row.removeFromLeft(110));
   busCount_.setBounds(row.removeFromLeft(130).reduced(0, 1));
   row.removeFromLeft(kGap);
@@ -7430,15 +7459,11 @@ void MixerPanel::resized() {
   status_.setBounds(row);
   r.removeFromTop(4);
 
-  row = r.removeFromTop(kRow);
-  for (auto [b, w] : std::initializer_list<std::pair<juce::Button*, int>>{
-           {&channels_, 100}, {&speakerGroups_, 135}, {&routing_, 120}, {&divisionEq_, 105}, {&outputEq_, 100},
-           {&crossover_, 100}, {&reset_, 140}, {&save_, 150}}) {
-    b->setBounds(row.removeFromLeft(w).reduced(0, 1));
-    row.removeFromLeft(6);
-  }
-  r.removeFromTop(4);
   outputs_.setBounds(r.removeFromTop(kRow));
+  r.removeFromTop(4);
+  row = r.removeFromTop(kRow);
+  organScope_.place(row);
+  buttons(row, {{&routing_, 120}, {&divisionEq_, 105}, {&reset_, 140}, {&save_, 150}});
   r.removeFromTop(kGap);
 
   // The strips of the open tab, the full width.
@@ -7449,6 +7474,8 @@ void MixerPanel::resized() {
   tabRow.removeFromRight(6);
   if (!kMobile) detach_.setBounds(tabRow.removeFromRight(110).reduced(0, 2));
   tabRow.removeFromRight(kGap);
+  stripsScope_.setScope(shownSource_ == Source::Outputs ? SettingScope::AllOrgans : SettingScope::ThisOrgan);
+  stripsScope_.place(tabRow);
   sources_.setBounds(tabRow);
   busViewport_.setBounds(r);
 
@@ -7458,6 +7485,7 @@ void MixerPanel::resized() {
     const auto sections = sectionsWithStrips();
     allInView_ = sections.size() > 1 && stripsWidth(sections) <= r.getWidth();
     sources_.setVisible(!allInView_);
+    stripsScope_.setVisible(!allInView_ && !sourceOfTab_.empty());
   }
 
   // The open tab's strips, or all of them, and each tab's in its own window;
@@ -8458,9 +8486,14 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
   const auto bg = juce::Colour(0xff1b1e24);
   addAndMakeVisible(tabs_);
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
+  // Every tab here reaches all organs, and says so (D#1214).
+  const auto add = [&](const juce::String& name, juce::Component& content) {
+    scoped_.push_back(std::make_unique<ScopedTab>(content, SettingScope::AllOrgans));
+    addStyledTab(tabs_, name, bg, scoped_.back().get(), false);
+  };
   // General first: its display mode decides what every other tab shows. The
   // language, text size and font are part of it (they were Preferences).
-  addStyledTab(tabs_, TRANS("General"), bg, &generalScroll_, false);
+  add(TRANS("General"), generalScroll_);
   // Then the sound: the device, and how the computer plays it. Without a
   // device manager -- a plugin, whose host owns the audio device and the
   // MIDI ports -- the Audio and MIDI tabs are left out.
@@ -8470,28 +8503,28 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p,
     audio_ = std::move(panel);
     // The compressor and the limiter make the tab taller than the window.
     audioScroll_ = std::make_unique<ScrollHost>(*audio_, 0, [audio] { return audio->contentHeight(); });
-    addStyledTab(tabs_, TRANS("Audio"), bg, audioScroll_.get(), false);
+    add(TRANS("Audio"), *audioScroll_);
   }
-  addStyledTab(tabs_, TRANS("Performance"), bg, &performanceScroll_, false);
+  add(TRANS("Performance"), performanceScroll_);
   // Then MIDI: the devices and channels, then the console's own messages and
   // its learning, then its text display. The metronome is a window of its own,
   // in the Window menu.
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Console);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    addStyledTab(tabs_, TRANS("MIDI"), bg, midiScroll_.get(), false);
+    add(TRANS("MIDI"), *midiScroll_);
     events_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Events);
     eventsScroll_ = std::make_unique<ScrollHost>(*events_, 0, [this] { return events_->contentHeight(); });
-    addStyledTab(tabs_, TRANS("Console MIDI"), bg, eventsScroll_.get(), false);
+    add(TRANS("Console MIDI"), *eventsScroll_);
   }
-  addStyledTab(tabs_, TRANS("Console display"), bg, &display_, false);
+  add(TRANS("Console display"), display_);
   // Only where the program runs the server: the standalone program sets
   // remoteStatus; a plugin does not.
   if (p.remoteStatus) {
     remote_ = std::make_unique<RemotePanel>(p);
-    addStyledTab(tabs_, TRANS("Remote control"), bg, remote_.get(), false);
+    add(TRANS("Remote control"), *remote_);
   }
-  addStyledTab(tabs_, TRANS("Diagnostics"), bg, &log_, false);
+  add(TRANS("Diagnostics"), log_);
   help_ = std::make_unique<TabHelpButton>(
       tabs_,
       std::map<juce::String, juce::String>{

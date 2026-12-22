@@ -712,7 +712,7 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
   presetLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffb9c2d0));
   addAndMakeVisible(presets_);
   presets_.setTooltip(TRANS("The program's presets, then your own. Choosing one sets the EQ at once "
-                            "and turns it on; Save for this organ or Save as default keeps it."));
+                            "and turns it on; Save for this organ or Save for all organs keeps it."));
   presets_.onChange = [this] {
     const int id = presets_.getSelectedId();
     if (id >= kCorrectionId) {
@@ -723,7 +723,7 @@ VoicingEqPanel::VoicingEqPanel(MasterpieceProcessor& p) : proc_(p) {
     proc_.recallVoicingEqPreset(id);
     showValues();
     save_.setButtonText(TRANS("Save for this organ"));
-    saveDefault_.setButtonText(TRANS("Save as default"));
+    saveDefault_.setButtonText(TRANS("Save for all organs"));
     repaint(curveArea_);
   };
   addAndMakeVisible(search_);
@@ -922,7 +922,7 @@ void VoicingEqPanel::apply() {
   seenChanges_ = proc_.voicingEqChanges();
   fillPresets();
   save_.setButtonText(TRANS("Save for this organ"));
-  saveDefault_.setButtonText(TRANS("Save as default"));
+  saveDefault_.setButtonText(TRANS("Save for all organs"));
   repaint(curveArea_);
 }
 
@@ -947,7 +947,7 @@ void VoicingEqPanel::chooseCorrection(int index) {
   correctionChanges_ = proc_.voicingEqChanges();
   showValues();
   save_.setButtonText(TRANS("Save for this organ"));
-  saveDefault_.setButtonText(TRANS("Save as default"));
+  saveDefault_.setButtonText(TRANS("Save for all organs"));
   repaint(curveArea_);
 }
 
@@ -1085,7 +1085,7 @@ void VoicingEqPanel::resized() {
   auto top = r.removeFromTop(28);
   on_.setBounds(top.removeFromLeft(70));
   save_.setBounds(top.removeFromRight(150).reduced(2, 0));
-  saveDefault_.setBounds(top.removeFromRight(120).reduced(2, 0));
+  saveDefault_.setBounds(top.removeFromRight(150).reduced(2, 0));
   reset_.setBounds(top.removeFromRight(70).reduced(2, 0));
   r.removeFromTop(4);
   auto row = r.removeFromTop(28);
@@ -1192,20 +1192,26 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
       eq_(p), reverb_(p) {
   addAndMakeVisible(tabs_);
   tabs_.getTabbedButtonBar().setLookAndFeel(&tabNamesLook_);
+  // Every tab says which organs it reaches (D#1214); Outputs holds both kinds
+  // and tags each itself.
+  const auto add = [&](const juce::String& name, juce::Component& content) {
+    scoped_.push_back(std::make_unique<ScopedTab>(content, SettingScope::ThisOrgan));
+    addStyledTab(tabs_, name, kBackground, scoped_.back().get(), false);
+  };
   engine_.onReload = [this] { reloadOnClose(); };
   engine_.alsoPending = [this] { return stops_.choicePending(); };
   stops_.alsoPending = [this] { return engine_.changesPending(); };
-  addStyledTab(tabs_, TRANS("Loading"), kBackground, &engineTab_, false);
+  add(TRANS("Loading"), engineTab_);
   // Named for all three, so a first-time player finds the ranks here (#565).
-  addStyledTab(tabs_, TRANS("Stops, ranks and perspectives"), kBackground, &stops_, false);
+  add(TRANS("Stops, ranks and perspectives"), stops_);
   addStyledTab(tabs_, TRANS("Outputs"), kBackground, &outputs_, false);
-  addStyledTab(tabs_, TRANS("Voicing"), kBackground, &voicing_, false);
-  addStyledTab(tabs_, TRANS("Organ EQ"), kBackground, &eq_, false);
-  addStyledTab(tabs_, TRANS("Reverb"), kBackground, &reverb_, false);
+  add(TRANS("Voicing"), voicing_);
+  add(TRANS("Organ EQ"), eq_);
+  add(TRANS("Reverb"), reverb_);
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Organ);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });
-    addStyledTab(tabs_, TRANS("MIDI"), kBackground, midiScroll_.get(), false);
+    add(TRANS("MIDI"), *midiScroll_);
   }
   help_ = std::make_unique<TabHelpButton>(
       tabs_,

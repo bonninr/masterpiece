@@ -1,0 +1,8 @@
+"All organs" = "Tous les orgues"
+"New organs" = "Nouveaux orgues"
+"The same on every organ" = "Identique sur tous les orgues"
+"The starting point for an organ with no settings of its own" = "Le point de départ d'un orgue sans réglages propres"
+"Saved for the organ loaded" = "Enregistré pour l'orgue chargé"
+"Save for new organs" = "Enregistrer pour les nouveaux orgues"
+"Save for all organs" = "Enregistrer pour tous les orgues"
+"Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Enregistré pour l'orgue chargé ; un orgue sans affectation propre ici l'utilise aussi"

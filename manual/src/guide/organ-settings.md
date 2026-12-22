@@ -38,6 +38,20 @@ Inside one definition, a set recorded from several microphone positions carries 
 
 The settings file of an organ is named by the organ key: the organ's name reduced to letters and digits, a hyphen, and the unique organ identifier of the definition (`p` and a path hash when the definition has none). Two definitions with the same name and identifier share one file; renaming or moving a sample set keeps its file. [Settings](general-settings.md#where-settings-are-kept) gives the exact rules.
 
+## What a setting reaches {#what-a-setting-reaches}
+
+Each tab of **Organ settings** and of [Settings](general-settings.md), and each MIDI window, has a label that says which organs its settings reach.
+
+| Label | What it means |
+|---|---|
+| **All organs** | One value for the whole program: a change here is heard on every organ. |
+| **This organ** | Saved for the organ loaded. Every other organ keeps its own. |
+| **New organs** | The starting point for an organ with no settings of its own. An organ that has its own keeps them. |
+
+The label is at the top of the tab. Where part of a tab has another reach, that part has a label of its own: on the **Outputs** tab the outputs and the speaker groups are for **All organs**, and the routes of the ranks and the master volume are for **This organ**.
+
+The save buttons use the same words. **Save for this organ** keeps the settings of the organ loaded. **Save for new organs** makes them the starting point of organs with no settings of their own. **Save for all organs**, on the **Organ EQ** tab, keeps the equaliser for every organ except those with an equaliser of their own.
+
 ## Loading
 
 ![The Loading tab](../images/organ-loading.png)
@@ -116,7 +130,7 @@ Shown in **Advanced**.
 |---|---|---|---|---|
 | **Extra couplers** | Adds the program's own couplers to this organ. The same switch is in **Window > Couplers**. See [Extra couplers](playing.md#extra-couplers). | Off | On, off | Next load, as **Load the organ** does it; organ file |
 | **Keep a portable copy of this organ** | Keeps this organ's own sample cache, whatever the **Sample cache** setting says, and a copy of its definition and console pictures in the `Portable` folder, so the organ opens with the drive that holds its installation files unplugged. Made at the next complete load; costs the cache's size on this disk. Streamed release tails still come from the installation files: turn streaming off for an organ that must play without them. | Off | On, off | At the next complete load; organ file |
-| **Organ cache** | Whether this organ keeps a sample cache. **Own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Own cache**, **No cache** | Next load; organ file `organcache 1`, `0` or `2` (**As in Settings**), absent while it matches the default kept with **Save as default** |
+| **Organ cache** | Whether this organ keeps a sample cache. **Own cache** keeps one whatever the **Sample cache** setting of [Settings](general-settings.md#general) says, so its next load is quick. **No cache** loads the organ from its files every time and uses no disk for a cache. | **As in Settings** | **As in Settings**, **Own cache**, **No cache** | Next load; organ file `organcache 1`, `0` or `2` (**As in Settings**), absent while it matches the default kept with **Save for new organs** |
 | **Delete this organ's cache** | Deletes this organ's sample cache. The organ reads its samples again at its next load. The tooltip gives the cache's size, or **No sample cache for this organ**. | | | At once |
 | **Organ folder** | The folder that holds this organ's `OrganInstallationPackages`. Normally derived from the definition's path. A set whose folders are linked in from another tree can leave that path pointing away from the audio, and then the folder is named here. | **From the definition (PATH)** | **Choose...** opens a folder chooser (the display then reads **PATH  -- loads next time**); **Default** returns to the derived folder | Next load; organ file |
 
@@ -132,7 +146,7 @@ A line under the controls reads **Resident samples: N MB (N samples, FORMAT, mon
 | **Keep changes** | Closes the window and keeps the choices for this session. | At once |
 | **Load the organ** | Appears while an organ is loaded. Reads **Load the organ to apply** and is highlighted when a loading choice has changed since the tab opened. Closes the window and loads the organ again with the choices. | At once |
 | **Save for this organ** | Writes the organ's settings file. The button reads **Saved** for two seconds. | At once |
-| **Save as default** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. When other organs hold different loading settings, it asks: **Keep own settings** changes nothing in them; **Use defaults** removes the Loading lines from their files, so they load with the new defaults, and leaves the rest of each file as it is. | At once |
+| **Save for new organs** | Writes the current choices into the global file, as the starting point of every organ that has no file of its own. When other organs hold different loading settings, it asks: **Keep own settings** changes nothing in them; **Use defaults** removes the Loading lines from their files, so they load with the new defaults, and leaves the rest of each file as it is. | At once |
 
 Closing the window by any route keeps the loading and engine-switch choices for the loads of this organ in this session; another organ's load drops them. If the window closes with a change that rebuilds the cache and the organ has not been loaded again, a question **Rebuild the sample cache?** offers **Rebuild and load again** and **Back to settings**.
 
@@ -312,8 +326,8 @@ A correction for the room and the speakers, applied to the whole organ. The orga
 | **Update** | Stores the EQ as it is now in the player's preset last chosen. The program's eleven cannot be changed. | | | At once |
 | **Rename...**, **Delete** | Rename or delete the player's preset last chosen. A deleted preset's MIDI mapping goes with it. | | | At once |
 | **MIDI...** | Maps a MIDI button to the preset chosen, or to **Voicing EQ: next preset** and **Voicing EQ: previous preset**, which go round the whole list. **Learn**, **MIDI window...** and **Clear mapping**, as on a piston. The mapping is the console's, the same on every organ. | | | At once |
-| **Reset** | Brings the default EQ back, the one kept with **Save as default** (off and flat when none is kept), and forgets the EQ saved for this organ. The organ then starts from the default at its next load. | | | At once |
-| **Save as default** | Keeps the EQ as it is now for every organ that has none of its own: a correction for the speakers and the room. Reads **Saved** or **Could not save** afterwards, and returns to its label at the next change. | | | At once |
+| **Reset** | Brings the default EQ back, the one kept with **Save for all organs** (off and flat when none is kept), and forgets the EQ saved for this organ. The organ then starts from the default at its next load. | | | At once |
+| **Save for all organs** | Keeps the EQ as it is now for every organ that has none of its own: a correction for the speakers and the room. Reads **Saved** or **Could not save** afterwards, and returns to its label at the next change. | | | At once |
 | **Save for this organ** | Keeps the EQ as it is now with this organ, the **On** box included, for its next load. Reads **Saved** or **Could not save** afterwards. | | | At once |
 | Ten band faders | One fader for each band, at 31.5, 63, 125, 250, 500 Hz, 1, 2, 4, 8 and 16 kHz as they come. The lowest and highest bands are shelves; the other eight are peaks. A double-click returns a fader to 0. | 0 dB | -12 to +12 dB in steps of 0.5 | At once |
 | Frequency knob (under each band) | The band's frequency. A double-click returns it to the frequency it came with. A value can be typed, in Hz or with `k`. | As above | 20 Hz to 20 kHz | At once |
@@ -321,7 +335,7 @@ A correction for the room and the speakers, applied to the whole organ. The orga
 | **Gain** | The output gain, to make up for what the bands add or take. | 0 dB | -12 to +12 dB in steps of 0.5 | At once |
 | **Attack** and **over** | The attack's emphasis: each pipe begins this much louder, or softer when negative, and comes to its own level over the time given. More or less chiff, on the pipes' own speech; noises and releases start as recorded. Applies whether the EQ is on or off. A double-click returns the level to 0. | 0 dB (off), 40 ms | -12 to +12 dB in steps of 0.5; 5 to 300 ms | From the next note |
 
-Every organ starts from the default EQ, which is off and flat until **Save as default** keeps another. An organ gets an EQ of its own only from **Save for this organ**; other saves of the organ file leave it on the default. Changes on the tab are live and are kept only by these buttons. A preset changes the live EQ the same way: **Save for this organ** or **Save as default** keeps it.
+Every organ starts from the default EQ, which is off and flat until **Save for all organs** keeps another. An organ gets an EQ of its own only from **Save for this organ**; other saves of the organ file leave it on the default. Changes on the tab are live and are kept only by these buttons. A preset changes the live EQ the same way: **Save for this organ** or **Save for all organs** keeps it.
 
 ### Presets
 
@@ -363,7 +377,7 @@ The keyboards of the loaded organ. The console's inputs, outputs and learned act
 |---|---|---|---|
 | **Keyboards** heading, then one row for each playable keyboard of the loaded organ | The keyboard's name, what plays it, one line per entry (`Any device  ch 2  keys C2 (36) to C7 (96)`), or **No MIDI device plays it**, and **MIDI window...**, which opens the [dialog for the manual](midi.md#the-dialog-for-one-manual). In a plugin a keyboard with no entry reads **Default (channel N)**. | | Both |
 | Shared line | When two keyboards answer one channel, a line **Shared -- Channel N: name, name** names them. One keyboard can play two divisions this way. When a keyboard's channel already plays another, a line says which channel to choose to play both. | | Both |
-| **Use as default for all organs** | Keeps the channel of each keyboard as the starting channels of every organ that has none saved. | At once. Written to the global file as `consolechannel <role> <channel>`. | Advanced |
+| **Save for new organs** | Keeps the channel of each keyboard as the starting channels of every organ that has none saved. | At once. Written to the global file as `consolechannel <role> <channel>`. | Advanced |
 | **Clear default** | Removes that default. The line beside the buttons returns to **No default: each organ starts from its own channels**. | At once | Advanced |
 | **Manual buttons** | The controls that bring a manual to another keyboard, one line each, or **No controls yet.** **Learn manual buttons...** lists the manuals; choosing one opens its dialog at the **Controls** tab. | At once. Saved with the organ's MIDI mapping. | Advanced |
 | **Save mappings**, **Clear all mappings** | **Save mappings** writes the organ's mapping to disk. **Clear all mappings** removes every binding of the mapping in use. | At once | Advanced |
@@ -406,12 +420,12 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `tremulantrate` | A tremulant's number and its rate in Hz, for each one changed | **Tremulant rate...** on the **Voicing** tab |
 | `voicingadj`, `voicingdiv`, `voicingpipeeq`, `voicingrankeq`, `voicingdiveq`, `voicingslot` | The voicing sets A and B, the divisions and the live slot | The **Voicing** tab, **Division EQ...** |
 | `pipedetune`, `windsway`, `pipedrift` | The unevenness of the pipes' tuning and of the wind, in cents with one decimal; written only when above zero | **Unevenness** in the tuning panel |
-| `windrealism` | `1` to `3`, **Fastest** to **Most realistic**; absent while it matches the default kept with **Save as default** or by the wizard | **Sound realism** in the tuning panel |
+| `windrealism` | `1` to `3`, **Fastest** to **Most realistic**; absent while it matches the default kept with **Save for new organs** or by the wizard | **Sound realism** in the tuning panel |
 | `attack` | The attack's emphasis in dB and its length in ms, as `attack 4.0 60`; absent while it is off | The **Organ EQ** tab |
 | `eq` | The organ's own equaliser, written whatever it is, off and flat included; absent while the organ plays the default EQ (`defaulteq` in the [global file](general-settings.md#the-global-file)) | **Save for this organ** on the **Organ EQ** tab |
 | `skipstop`, `skipperspective`, `skiprank` | One item left out | The **Stops, ranks and perspectives** tab |
 | `portable` | `1` | **Keep a portable copy of this organ** |
-| `organcache` | `1` its own cache, `0` no cache, `2` as in Settings; absent while it matches the default kept with **Save as default** | **Organ cache** |
+| `organcache` | `1` its own cache, `0` no cache, `2` as in Settings; absent while it matches the default kept with **Save for new organs** | **Organ cache** |
 | `combset` | The combination set in use | **Set in use** in the Combinations window |
 | `licenceconfirmed` | `1` | **Organ > Licence accepted** |
 | `encryptedok` | number of encrypted samples | **Load the rest** in the dialog **Encrypted samples in this organ** |

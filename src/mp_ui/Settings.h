@@ -9,6 +9,7 @@
 
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
+#include "Scopes.h"
 #include "StyleParts.h"
 
 #include <array>
@@ -191,7 +192,7 @@ private:
   juce::TextButton revert_{TRANS("Revert changes")};
   juce::TextButton keep_{TRANS("Keep changes")};
   juce::TextButton saveOrgan_{TRANS("Save for this organ")};
-  juce::TextButton saveGlobal_{TRANS("Save as default")};
+  juce::TextButton saveGlobal_{TRANS("Save for new organs")};
   // A save leaves the panel open, so the organ can be loaded again with what
   // was saved (#120). The button says it was saved, for a moment.
   void showSaved(juce::TextButton& button);
@@ -353,6 +354,7 @@ private:
   // Chooses a file for a pair and turns its room on.
   void choosePairRoom(int busId);
   juce::Label pairsHeading_;
+  ScopeTag pairsScope_{SettingScope::AllOrgans};
   std::vector<PairRoom> pairRooms_;
   int pairsShown_ = -1;
 };
@@ -488,7 +490,9 @@ private:
   void showSharedChannels();
   // The player's own console: these channels for every organ that has none
   // saved for it.
-  juce::TextButton useAsDefault_{TRANS("Use as default for all organs")};
+  juce::TextButton useAsDefault_{TRANS("Save for new organs")};
+  ScopeTag newScope_{SettingScope::NewOrgans};      // the default channels
+  ScopeTag pedalsScope_{SettingScope::AllOrgans};
   juce::TextButton clearDefault_{TRANS("Clear default")};
   juce::Label defaultNote_;
   void showDefaultConsole();
@@ -812,7 +816,8 @@ private:
   void routesChanged();
 
   MasterpieceProcessor& proc_;
-  juce::Label heading_;
+  ScopeTag allScope_{SettingScope::AllOrgans}, organScope_{SettingScope::ThisOrgan};
+  ScopeTag stripsScope_{SettingScope::ThisOrgan};  // the open strips tab
   juce::Label busesLabel_;
   juce::ComboBox busCount_;
   // Where every rank without a route of its own plays, on every organ.
@@ -1092,6 +1097,7 @@ private:
   DisplayPanel display_;
   LogPanel log_;
   std::unique_ptr<RemotePanel> remote_;
+  std::vector<std::unique_ptr<ScopedTab>> scoped_;  // after the tabs' contents: they go first
   std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 

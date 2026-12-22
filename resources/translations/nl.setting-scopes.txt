@@ -1,0 +1,8 @@
+"All organs" = "Alle orgels"
+"New organs" = "Nieuwe orgels"
+"The same on every organ" = "Op elk orgel hetzelfde"
+"The starting point for an organ with no settings of its own" = "Het uitgangspunt voor een orgel zonder eigen instellingen"
+"Saved for the organ loaded" = "Opgeslagen voor het geladen orgel"
+"Save for new organs" = "Voor nieuwe orgels opslaan"
+"Save for all organs" = "Voor alle orgels opslaan"
+"Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Opgeslagen voor het geladen orgel; een orgel zonder eigen toewijzing hier gebruikt het ook"

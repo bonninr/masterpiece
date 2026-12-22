@@ -2725,8 +2725,8 @@ public:
 
   // The EQ's presets, program-wide: ten of the program's and the player's own
   // (VoicingEqPresets.h). Recalling one sets the EQ at once and turns it on,
-  // as moving the sliders does; Save for this organ and Save as default keep
-  // it as before. Each has an id that never changes, for MIDI and for any
+  // as moving the sliders does; Save for this organ and Save for all organs
+  // keep it as before. Each has an id that never changes, for MIDI and for any
   // control from outside.
   const VoicingEqPresets& voicingEqPresets() const { return eqPresets_; }
 
