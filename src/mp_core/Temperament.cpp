@@ -3,6 +3,9 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <iomanip>
+#include <locale>
+#include <sstream>
 #include <pugixml.hpp>
 
 namespace mp {
@@ -12,7 +15,7 @@ namespace mp {
 // much each fifth along Eb-Bb-F-C-G-D-A-E-B-F#-C#-G# is narrowed, in
 // fractions of the Pythagorean or syntonic comma) rather than transcribed
 // from a printed table, so the numbers follow from the tuning rule itself.
-// Regenerate with build-scripts/gen-temperaments.py.
+// New ones go at the end: MIDI controllers and the control API count them.
 static const std::vector<Temperament> kTemperamentLib{
     // The 12-TET reference: every offset is zero by definition.
     {"Equal",
@@ -60,10 +63,66 @@ static const std::vector<Temperament> kTemperamentLib{
     {"Silbermann 1/6 comma",
      {0.000, -11.406, -3.259, 4.888, -6.518, 1.629, -9.776, -1.629,
       -13.035, -4.888, 3.259, -8.147}},
+
+    // Fifth-comma meantone: every fifth in the chain narrowed by a fifth of a
+    // syntonic comma, the wolf on G#-Eb.
+    {"Meantone 1/5 comma",
+     {0.000, -16.424, -4.693, 7.039, -9.385, 2.346, -14.078,
+      -2.346, -18.770, -7.039, 4.693, -11.731}},
+
+    // Werckmeister 1691 "correct temperament no. 2": C-G, D-A, E-B, F#-C# and
+    // Bb-F narrowed by a third of a Pythagorean comma, G#-Eb and Eb-Bb widened by
+    // as much.
+    {"Werckmeister IV",
+     {0.000, -17.595, -3.910, -5.865, -7.820, -1.955, -11.730,
+      -5.865, -15.640, -9.775, 3.910, -13.685}},
+
+    // Werckmeister 1691 "correct temperament no. 3": D-A, A-E, F#-C#, C#-G# and
+    // F-C narrowed by a quarter of a Pythagorean comma, G#-Eb widened by as much.
+    {"Werckmeister V",
+     {0.000, -3.910, 3.910, 0.000, -3.910, 3.910, 0.000,
+      1.955, -7.820, 0.000, 1.955, -1.955}},
+
+    // Young 1799 first temperament: C-G-D-A-E each narrowed by three sixteenths of
+    // a syntonic comma, F#-C#-G#-Eb-Bb pure, and the four fifths left share the rest.
+    {"Young I",
+     {0.000, -6.110, -4.155, -2.200, -8.310, -0.122, -8.065,
+      -2.077, -4.155, -6.232, -0.245, -8.187}},
 };
 
 const std::vector<Temperament>& temperamentLibrary() {
   return kTemperamentLib;
+}
+
+std::string formatCents(const std::string& name, const std::array<double, 12>& cents) {
+  std::string out;
+  for (const char c : name) out += c == '|' || static_cast<unsigned char>(c) < 32 ? ' ' : c;
+  out += '|';
+  std::ostringstream numbers;
+  numbers.imbue(std::locale::classic());
+  numbers << std::fixed << std::setprecision(2);
+  for (size_t i = 0; i < cents.size(); ++i) numbers << (i > 0 ? "," : "") << cents[i];
+  out += numbers.str();
+  return out;
+}
+
+bool parseCents(const std::string& text, std::string& name, std::array<double, 12>& cents) {
+  const auto bar = text.find('|');
+  if (bar == std::string::npos) return false;
+  size_t at = bar + 1;
+  for (size_t i = 0; i < cents.size(); ++i) {
+    size_t end = text.find(',', at);
+    if ((end == std::string::npos) != (i + 1 == cents.size())) return false;
+    if (end == std::string::npos) end = text.size();
+    std::istringstream in(text.substr(at, end - at));
+    in.imbue(std::locale::classic());
+    double v = 0.0;
+    if (!(in >> v) || !std::isfinite(v) || std::fabs(v) > 100.0) return false;
+    cents[i] = v;
+    at = end + 1;
+  }
+  name = text.substr(0, bar);
+  return true;
 }
 
 const Temperament* findTemperament(const std::string& name) {

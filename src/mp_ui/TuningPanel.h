@@ -5,6 +5,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../mp_audio/MasterpieceProcessor.h"
 
+#include <array>
 #include <memory>
 #include <string>
 #include <vector>
@@ -29,6 +30,14 @@ private:
   // A Scala file, a Hauptwerk temperament file, or a Hauptwerk package (#1718).
   void loadTemperamentFile(const juce::File& f);
   void chooseTemperament(const std::string& choice, const juce::String& shown);
+  // The twelve values under the temperament, in place of the rows below.
+  void showCents(bool on);
+  void saveCents();
+  void showRows();
+  // The fader's middle: the pitch a button set, or the nearest of them.
+  void centrePitchOn(double hz);
+  void setPitch(double hz);
+  void typePitch(const juce::String& text);
 
   MasterpieceProcessor& proc_;
   juce::Label temperamentLabel_, pitchLabel_, transposeLabel_;
@@ -38,9 +47,20 @@ private:
   juce::TextButton midi_{"MIDI"};
   std::unique_ptr<juce::FileChooser> chooser_;
 
-  juce::Slider pitch_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
-  juce::Label pitchNote_;
-  juce::TextButton native_, a415_{"415"}, a440_{"440"}, a442_{"442"};
+  // A list of cents of the player's own.
+  juce::TextButton edit_{TRANS("Edit...")}, save_{TRANS("Save")}, delete_{TRANS("Delete")}, cancel_{TRANS("Cancel")};
+  juce::TextEditor name_;
+  juce::Label nameLabel_, centsHint_;
+  std::array<juce::Label, 12> centsNames_;
+  std::array<juce::TextEditor, 12> cents_;
+  bool editing_ = false;
+
+  // Cents from pitchCentre_, the pitch in the box; which note keeps it.
+  juce::Slider pitch_{juce::Slider::LinearHorizontal, juce::Slider::NoTextBox};
+  double pitchCentre_ = 440.0;
+  juce::ComboBox fixedNote_;
+  juce::Label pitchHz_, pitchNote_;
+  juce::TextButton native_, a392_{"392"}, a415_{"415"}, a440_{"440"}, a442_{"442"}, a466_{"466"};
 
   juce::TextButton down_{"-"}, up_{"+"}, zero_{"0"};
   juce::Label transposeValue_;

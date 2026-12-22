@@ -236,9 +236,9 @@ inline void setVoicingValue(PipeVoicing& v, VoicingField f, float value) {
   v.gainDb = value;
 }
 
-// How far a field goes either way: 50 cents of tuning, 24 dB of the others
+// How far a field goes either way: 100 cents of tuning, 24 dB of the others
 // (12 was not enough for a rank voiced far from the rest, #1259).
-inline float voicingRange(VoicingField f) { return f == VoicingField::Tuning ? 50.0f : 24.0f; }
+inline float voicingRange(VoicingField f) { return f == VoicingField::Tuning ? 100.0f : 24.0f; }
 
 // The ranks of a choice that were loaded (#1259): a partial load's left-out
 // ranks have nothing to voice.

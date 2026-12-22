@@ -504,8 +504,8 @@ pitch it started with. The three settings are saved with the organ.
 ### Temperament
 
 The **Temperament** selector lists **Original temperament** (followed by the name of
-that temperament, or `Equal` when the organ declares none), the eight
-temperaments below, and a loaded Scala file as **Scala: \<name\>**. The offsets
+that temperament, or `Equal` when the organ declares none), the twelve
+temperaments below by kind, the lists of cents saved, and a loaded Scala file as **Scala: \<name\>**. The offsets
 are cents against equal temperament, for the pitch classes C to B; the offset
 applies to the sounding pitch class, which is the key played plus the
 transposition.
@@ -520,6 +520,10 @@ transposition.
 | Meantone 1/4 comma | Every fifth narrowed by a quarter syntonic comma: pure major thirds and the wolf on G#-Eb. |
 | Pythagorean | Pure fifths throughout; the Pythagorean comma lies on G#-Eb. |
 | Silbermann 1/6 comma | Every fifth narrowed by a sixth of a syntonic comma. |
+| Meantone 1/5 comma | Every fifth narrowed by a fifth of a syntonic comma. |
+| Werckmeister IV | Werckmeister, 1691. C-G, D-A, E-B, F#-C# and Bb-F are each narrowed by a third of a Pythagorean comma; G#-Eb and Eb-Bb are widened by as much. |
+| Werckmeister V | Werckmeister, 1691. D-A, A-E, F#-C#, C#-G# and F-C are each narrowed by a quarter of a Pythagorean comma; G#-Eb is widened by as much. |
+| Young I | Young, 1799, first temperament. C-G, G-D, D-A and A-E are each narrowed by three sixteenths of a syntonic comma; F#-C#-G#-Eb-Bb are pure and the other four fifths share the rest. |
 
 | Name | C | C# | D | D# | E | F | F# | G | G# | A | A# | B |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -531,6 +535,15 @@ transposition.
 | Meantone 1/4 comma | 0.000 | -23.951 | -6.843 | 10.265 | -13.686 | 3.422 | -20.529 | -3.422 | -27.373 | -10.265 | 6.843 | -17.108 |
 | Pythagorean | 0.000 | 13.685 | 3.910 | -5.865 | 7.820 | -1.955 | 11.730 | 1.955 | 15.640 | 5.865 | -3.910 | 9.775 |
 | Silbermann 1/6 comma | 0.000 | -11.406 | -3.259 | 4.888 | -6.518 | 1.629 | -9.776 | -1.629 | -13.035 | -4.888 | 3.259 | -8.147 |
+| Meantone 1/5 comma | 0.000 | -16.424 | -4.693 | 7.039 | -9.385 | 2.346 | -14.078 | -2.346 | -18.770 | -7.039 | 4.693 | -11.731 |
+| Werckmeister IV | 0.000 | -17.595 | -3.910 | -5.865 | -7.820 | -1.955 | -11.730 | -5.865 | -15.640 | -9.775 | 3.910 | -13.685 |
+| Werckmeister V | 0.000 | -3.910 | 3.910 | 0.000 | -3.910 | 3.910 | 0.000 | 1.955 | -7.820 | 0.000 | 1.955 | -1.955 |
+| Young I | 0.000 | -6.110 | -4.155 | -2.200 | -8.310 | -0.122 | -8.065 | -2.077 | -4.155 | -6.232 | -0.245 | -8.187 |
+
+**Edit...** opens the twelve notes of the temperament in force, C to B, in cents
+from equal temperament. Any of them can be changed, from -100 to 100; **Save**
+keeps the list under its name for every organ and plays it. The saved lists come
+last in the selector. **Delete** removes the one in force.
 
 **Scala file...** opens a file dialog for a `.scl` file. The scale must have
 twelve notes after the description and note count, and its last note must be
@@ -544,25 +557,34 @@ read the note; the scale does not repeat at the octave; the Scala file is
 missing. The dialog opens in the folder last used for Scala files.
 
 A temperament piston on a console steps through **Original temperament** and the
-eight temperaments in this order and wraps round. A loaded Scala file is not a
+twelve temperaments in this order, then the saved lists, and wraps round. A loaded Scala file is not a
 step of the cycle. The **MIDI** button of the tuning panel learns the console buttons: a submenu each
 for **Temperament -**, **Temperament +**, **Transpose -**, **Transpose +** and
 **Temperament: \<name\>**, the temperament now chosen, which a button then brings
 in. Each submenu has the mapping or **Not mapped**, **Learn**, **Clear** and
 **MIDI window...**.
 
-### Pitch (A)
+### Pitch
 
 | Control | What it does |
 |---|---|
-| **Pitch (A)** slider | Sets the pitch of A in Hz, from 0.75 to 1.34 times the organ's own pitch, in steps of 0.1 Hz. A double-click returns to the organ's own pitch. |
-| **Organ's own (440.0)** | Returns to the pitch the organ declares; the figure is that pitch. An organ that declares none is taken as 440 Hz. |
-| **415**, **440**, **442** | Set A to that frequency, clamped to the slider's range. |
+| **C** / **A** | The note that keeps its pitch in every temperament. **C**, the default, is where historical tuning instructions start: the other notes move around it, and with Werckmeister III at 440 the A sounds 437.0 Hz. **A** keeps A at the pitch set, for an ensemble that tunes to it. Saved for the organ. |
+| Slider | Tunes around the pitch chosen with a button. 25 cents either way take four fifths of the travel; the ends reach 100 cents. A double-click returns to the button's pitch. |
+| Pitch box | The fixed note's pitch in Hz, from 0.75 to 1.34 times the organ's own. A typed A is understood while C is fixed, and a C while A is. |
+| **Original (440.0)** | Returns to the pitch the organ declares; the figure is that pitch. An organ that declares none is taken as 440 Hz. |
 
-A pitch within 0.05 Hz of the organ's own is stored as "the organ's own", so a
-later organ with another pitch does not inherit a number. The line under the
-buttons reads **The organ's own pitch**, or the distance in cents (`-31.8 cents
-from the organ's own`).
+| Button | Pitch | C | A |
+|---|---|---|---|
+| **392** | French opera | 233.1 | 392.0 |
+| **415** | German chamber pitch (Cammerton) | 246.9 | 415.3 |
+| **440** | Modern pitch | 261.6 | 440.0 |
+| **442** | Modern orchestra pitch | 262.8 | 442.0 |
+| **466** | German choir pitch (Chorton) | 277.2 | 466.2 |
+
+The line under the buttons gives the C and the A that sound in the temperament
+chosen, then **The organ's own pitch** or the distance from it in cents. The
+organ's own pitch is stored as "the organ's own", so a later organ with another
+pitch does not inherit a number.
 
 ### Transpose
 

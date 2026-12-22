@@ -3,6 +3,7 @@
 // BaseTuningDeviation, random detune) vs original-organ (SpecificationMethodCode,
 // PitchHz) vs sample metadata/filename. Global temperament modes + transposer.
 #pragma once
+#include <array>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,11 @@ struct Temperament {
 // Built-in temperament library; case-insensitive lookup.
 const std::vector<Temperament>& temperamentLibrary();
 const Temperament* findTemperament(const std::string& name);
+
+// A player's own temperament as one line, "<name>|<C>,<C#>,...,<B>": cents from
+// equal temperament, up to 100 either way, as tuning devices list them.
+std::string formatCents(const std::string& name, const std::array<double, 12>& cents);
+bool parseCents(const std::string& text, std::string& name, std::array<double, 12>& cents);
 
 // A temperament from a Scala file (.scl), the format tuning libraries are
 // published in. Only twelve-note scales that repeat at the octave describe a
