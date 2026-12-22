@@ -735,7 +735,8 @@ public:
   // The temperament: empty for the organ's own, a name from
   // temperamentLibrary(), "scala:<path>" for a Scala file, or
   // "hauptwerk:<path>" for a Hauptwerk temperament file, where the path may be
-  // "<package>|<stored path>" for one inside a Hauptwerk package (#1718).
+  // "<package>|<stored path>" for one inside a Hauptwerk package (#1718), or
+  // "cents:<name>|<12 values>" for a list the player typed (see formatCents).
   bool setTemperament(const std::string& choice, std::string* error = nullptr,
                       bool remember = true);
   // The Hauptwerk temperaments a package holds, as stored paths.
@@ -745,9 +746,27 @@ public:
   const std::string& temperamentChoice() const { return temperamentChoice_; }
   // The name of the temperament that sounds, for display.
   std::string temperamentName() const;
-  // The temperament that sounds, for the tuner. Message thread.
-  Temperament soundingTemperament() const { return activeTuning(); }
-  // The next or previous in the list: the organ's own, then the library.
+  // The temperament that sounds, for the tuner: offsets from equal temperament
+  // at masterPitchHz(), so with A as the fixed note A's is 0. Message thread.
+  Temperament soundingTemperament() const;
+  // The lists of cents the player saved, for every organ: as
+  // setTemperament() takes them. Saving one of a name already there replaces it.
+  const std::vector<std::string>& savedTemperaments() const { return savedTemperaments_; }
+  void saveTemperament(const std::string& choice);
+  void deleteTemperament(const std::string& choice);
+  // What a MIDI button is learned on: a list of cents by its name alone, so
+  // that editing its values keeps the button.
+  static std::string temperamentKey(const std::string& choice);
+  // The note that keeps its pitch in every temperament: C, as historical
+  // instructions start from it, or A, as an ensemble tunes to it. With A the
+  // pitch set is what A sounds at; with C it is what A would be in equal
+  // temperament, a major sixth above that C. Saved for the organ.
+  // What a pipe sounds at with no detune of its own, for the tests.
+  double pipeTargetHzForTest(const Pipe& pipe) const { return pipeTargetHzFor(pipe, PipeLayer{}, false); }
+  void setPitchFromA(bool on);
+  bool pitchFromA() const { return pitchFromA_.load(std::memory_order_relaxed); }
+  // The next or previous in the list: the organ's own, the library, then the
+  // player's.
   void stepTemperament(int direction);
   // A in Hz; 0 is the organ's own pitch.
   void setMasterPitchHz(double hz);
@@ -3808,6 +3827,8 @@ private:
   std::deque<Temperament> scalaTunings_;
   std::string temperamentChoice_;
   std::atomic<double> masterPitchHz_{0.0};
+  std::atomic<bool> pitchFromA_{false};
+  std::vector<std::string> savedTemperaments_;
   std::atomic<int> transpose_{0};
   std::atomic<float> pipeDetuneCents_{0.0f};
   std::atomic<float> windSwayCents_{0.0f};
@@ -3822,6 +3843,10 @@ private:
   const Temperament& activeTuning() const {
     const Temperament* t = playerTuning_.load(std::memory_order_acquire);
     return t != nullptr ? *t : organTuning_;
+  }
+  // What moves every note so that A keeps the pitch set; 0 with C fixed.
+  double fixedNoteCents(const Temperament& t) const {
+    return pitchFromA() && t.centsOffset12.size() == 12 ? -t.centsOffset12[9] : 0.0;
   }
   double pitchFactor() const {
     const double hz = masterPitchHz_.load(std::memory_order_relaxed);

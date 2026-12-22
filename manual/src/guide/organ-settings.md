@@ -269,7 +269,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 | **Applies to** | Whether the sliders adjust the whole rank, one pipe of it, or the pipes on one side of the chest. | **Whole rank** | **Whole rank**, **One pipe**, **C side**, **C# side** | At once |
 | **MIDI note** | The pipe, chosen by its note, shown with its name. Active when **One pipe** is selected. A rank without a pipe at that note reports **This rank has no pipe at that note**. | 60 | 0 to 127 | At once |
 | **Level** | The level change of the rank or of the pipes chosen. | 0 dB | -12 to +12 dB in steps of 0.1 on the slider; -24 to +24 dB on the faders of [All pipes](#all-pipes) and with the console's voicing buttons; -24 to +12 dB through the control API | On the next note |
-| **Tuning** | The pitch change. | 0 cents | -50 to +50 cents in steps of 0.1 | On the next note |
+| **Tuning** | The pitch change. | 0 cents | -100 to +100 cents in steps of 0.1; the first 25 either way take four fifths of the travel | On the next note |
 | **Brightness** | The treble shelf, above 3 kHz, of the rank's EQ or of the pipes chosen. A pipe's own shelf is on top of its rank's. | 0 dB | -12 to +12 dB in steps of 0.5 on the slider; -24 to +24 dB on the pipe faders and with the console's buttons; -12 to +12 dB through the control API | At once for a rank, on the pipes sounding too; from the next note for a pipe |
 | **Bass** | The bass shelf, below 200 Hz, as **Brightness**. | 0 dB | As **Brightness** | As **Brightness** |
 | **Pan** | Where the rank stands, from full left to full right. A rank's only. | 0 | -100 to +100 | At once |
@@ -416,7 +416,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `combset` | The combination set in use | **Set in use** in the Combinations window |
 | `licenceconfirmed` | `1` | **Organ > Licence accepted** |
 | `encryptedok` | number of encrypted samples | **Load the rest** in the dialog **Encrypted samples in this organ** |
-| `temperament`, `pitchhz`, `transpose` | The tuning chosen for this organ | The tuning controls |
+| `temperament`, `pitchhz`, `pitchnote`, `transpose` | The tuning chosen for this organ | The tuning controls |
 | `combwindow`, `pagewindow` | The place of the combinations window and of console pages in windows of their own | The windows themselves |
 | `control`, `switch`, `state`, `stopon` | Controls and switches the organ asks to remember, and the registration saved as the starting state | The console |
 | `organname`, `definition` | The organ's name and its definition file, for the player reading the file | Every write |

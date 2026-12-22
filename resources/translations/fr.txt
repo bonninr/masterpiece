@@ -689,7 +689,6 @@ countries: fr be ca ch lu mc
 "Settings copied" = "Réglages copiés"
 
 # src/mp_ui/TuningPanel.cpp
-"Pitch (A)" = "Diapason (la)"
 "%1 was not loaded: %2" = "%1 n'a pas été chargé : %2"
 "Original (%1)" = "D'origine (%1)"
 "Original temperament" = "Tempérament d'origine"
@@ -997,7 +996,6 @@ countries: fr be ca ch lu mc
 "Load impulse response..." = "Charger une réponse impulsionnelle..."
 "Archive everything played" = "Archiver tout ce qui est joué"
 "Check for updates daily" = "Rechercher des mises à jour chaque jour"
-"Saved for this organ. Notes played from now on take the change; held notes keep their pitch." = "Enregistré pour cet orgue. Les notes jouées désormais prennent le changement ; les notes tenues gardent leur hauteur."
 "Open organ..." = "Ouvrir un orgue..."
 "Export settings..." = "Exporter les réglages..."
 "Export organ settings..." = "Exporter les réglages de l'orgue..."

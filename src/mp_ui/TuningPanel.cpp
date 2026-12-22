@@ -1,4 +1,5 @@
 #include "TuningPanel.h"
+#include "FineCents.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "MixerStrip.h"
@@ -6,7 +7,9 @@
 #include "../mp_core/Temperament.h"
 #include "Styles.h"
 
+#include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace mp::ui {
 
@@ -22,7 +25,7 @@ void styleHeading(juce::Label& l, const juce::String& text) {
   l.setColour(juce::Label::textColourId, juce::Colours::orange);
 }
 
-constexpr int kWideWidth = 520, kPanelHeight = 424, kRowHeight = 28;
+constexpr int kWideWidth = 580, kPanelHeight = 424, kRowHeight = 28;
 
 // The panel's width: a phone held upright is narrower than the wide layout,
 // and the call-out draws its border, 20 a side, around the panel.
@@ -31,6 +34,13 @@ int widthForScreen() {
   const auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
   return d == nullptr ? kWideWidth : juce::jlimit(300, kWideWidth, d->userArea.getWidth() - 40);
 }
+
+// The pitches organs were built to, a semitone apart, as A in Hz.
+constexpr double kFrench = 391.995, kChamber = 415.305, kModern = 440.0, kConcert = 442.0, kChoir = 466.164;
+// The C below, in equal temperament: a major sixth.
+double cOf(double a) { return a * std::pow(2.0, -9.0 / 12.0); }
+
+constexpr const char* kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
 juce::String signedSemitones(int n) {
   return n > 0 ? "+" + juce::String(n) : juce::String(n);
@@ -53,7 +63,7 @@ juce::String TuningPanel::summary(const MasterpieceProcessor& p) {
 
 TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   styleHeading(temperamentLabel_, TRANS("Temperament"));
-  styleHeading(pitchLabel_, TRANS("Pitch (A)"));
+  styleHeading(pitchLabel_, TRANS("Pitch"));
   styleHeading(transposeLabel_, TRANS("Transpose"));
   for (auto* l : {&temperamentLabel_, &pitchLabel_, &transposeLabel_}) addAndMakeVisible(*l);
 
@@ -92,37 +102,85 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
                           });
   };
 
-  addAndMakeVisible(pitch_);
-  pitch_.setTooltip(TRANS("Saved for this organ. Notes played from now on take the change; held notes keep "
-                          "their pitch."));
-  const double native = proc_.nativePitchHz();
-  pitch_.setRange(native * 0.75, native * 1.34, 0.1);
-  pitch_.setTextValueSuffix(" Hz");
-  pitch_.setNumDecimalPlacesToDisplay(1);
-  pitch_.setDoubleClickReturnValue(true, native);
-  {
-    // The organ's own pitch, and the pitches ensembles tune to, where the
-    // range reaches them.
-    std::vector<double> marks{native};
-    for (double hz : {392.0, 415.0, 430.0, 440.0, 466.0})
-      if (hz >= native * 0.75 && hz <= native * 1.34 && std::abs(hz - native) > 1.0) marks.push_back(hz);
-    styleFader(pitch_, marks, native);
+  addAndMakeVisible(edit_);
+  edit_.setTooltip(TRANS("Type the twelve notes of a temperament, in cents from equal temperament"));
+  edit_.onClick = [this] { showCents(true); };
+  addChildComponent(nameLabel_);
+  nameLabel_.setText(TRANS("Name"), juce::dontSendNotification);
+  nameLabel_.setColour(juce::Label::textColourId, kText);
+  addChildComponent(name_);
+  name_.setTitle(TRANS("Name"));
+  name_.setInputRestrictions(40);
+  for (size_t i = 0; i < cents_.size(); ++i) {
+    addChildComponent(centsNames_[i]);
+    centsNames_[i].setText(kNoteNames[i], juce::dontSendNotification);
+    centsNames_[i].setJustificationType(juce::Justification::centred);
+    centsNames_[i].setColour(juce::Label::textColourId, kText);
+    addChildComponent(cents_[i]);
+    cents_[i].setTitle(kNoteNames[i]);
+    cents_[i].setInputRestrictions(8, "+-0123456789.,");
+    cents_[i].setSelectAllWhenFocused(true);
+    cents_[i].onReturnKey = [this] { saveCents(); };
   }
-  pitch_.setValue(proc_.masterPitchHz(), juce::dontSendNotification);
-  pitch_.onValueChange = [this] {
-    const double v = pitch_.getValue();
-    // The organ's own pitch is "no change", not a setting that happens to
-    // equal it: a later organ with another pitch must not inherit a number.
-    proc_.setMasterPitchHz(std::abs(v - proc_.nativePitchHz()) < 0.05 ? 0.0 : v);
+  addChildComponent(centsHint_);
+  centsHint_.setColour(juce::Label::textColourId, kTextDim);
+  centsHint_.setText(TRANS("Cents from equal temperament"), juce::dontSendNotification);
+  addChildComponent(save_);
+  addChildComponent(delete_);
+  addChildComponent(cancel_);
+  save_.onClick = [this] { saveCents(); };
+  cancel_.onClick = [this] { showCents(false); };
+  delete_.onClick = [this] {
+    const std::string gone = proc_.temperamentChoice();
+    proc_.deleteTemperament(gone);
+    showCents(false);
+    chooseTemperament("", {});
   };
+
+  addAndMakeVisible(fixedNote_);
+  fixedNote_.addItem("C", 1);
+  fixedNote_.addItem("A", 2);
+  fixedNote_.setTitle(TRANS("Fixed note"));
+  fixedNote_.setTooltip(TRANS("The note that keeps its pitch in every temperament. C is the historical starting "
+                              "note; A suits an ensemble that tunes to A."));
+  fixedNote_.onChange = [this] {
+    proc_.setPitchFromA(fixedNote_.getSelectedId() == 2);
+    refresh();
+  };
+  addAndMakeVisible(pitch_);
+  pitch_.setTitle(TRANS("Pitch"));
+  pitch_.setTooltip(TRANS("Fine around the pitch chosen below: 25 cents either way take most of the travel. Any "
+                          "pitch can be typed in the box. Saved for this organ; heard from the next note."));
+  setFineCents(pitch_, 100.0);
+  pitch_.setDoubleClickReturnValue(true, 0.0);
+  styleFader(pitch_, {-100.0, -25.0, -10.0, 0.0, 10.0, 25.0, 100.0}, 0.0);
+  pitch_.onValueChange = [this] { setPitch(pitchCentre_ * std::pow(2.0, pitch_.getValue() / 1200.0)); };
+  addAndMakeVisible(pitchHz_);
+  pitchHz_.setEditable(true);
+  pitchHz_.setTitle(TRANS("Pitch"));
+  pitchHz_.setJustificationType(juce::Justification::centred);
+  pitchHz_.setColour(juce::Label::textColourId, kText);
+  pitchHz_.setColour(juce::Label::outlineColourId, kTextDim);
+  pitchHz_.onTextChange = [this] { typePitch(pitchHz_.getText()); };
   addAndMakeVisible(pitchNote_);
   pitchNote_.setColour(juce::Label::textColourId, kTextDim);
+  const double native = proc_.nativePitchHz();
   native_.setButtonText(TRANS("Original (%1)").replace("%1", juce::String(native, 1)));
-  native_.onClick = [this] { proc_.setMasterPitchHz(0.0); };
-  a415_.onClick = [this] { proc_.setMasterPitchHz(415.0); };
-  a440_.onClick = [this] { proc_.setMasterPitchHz(440.0); };
-  a442_.onClick = [this] { proc_.setMasterPitchHz(442.0); };
-  for (auto* b : {&native_, &a415_, &a440_, &a442_}) addAndMakeVisible(*b);
+  const std::pair<juce::TextButton*, double> levels[] = {{&native_, native},    {&a392_, kFrench},  {&a415_, kChamber},
+                                                         {&a440_, kModern},     {&a442_, kConcert}, {&a466_, kChoir}};
+  const juce::String names[] = {TRANS("The organ's own pitch"), TRANS("French opera pitch"),
+                                TRANS("German chamber pitch"),  TRANS("Modern pitch"),
+                                TRANS("Modern orchestra pitch"), TRANS("German choir pitch")};
+  for (size_t i = 0; i < 6; ++i) {
+    auto [button, hz] = levels[i];
+    addAndMakeVisible(*button);
+    button->setTooltip(names[i] + ": C " + juce::String(cOf(hz), 1) + ", A " + juce::String(hz, 1));
+    button->onClick = [this, hz = hz] {
+      pitchCentre_ = hz;
+      setPitch(hz);
+    };
+  }
+  centrePitchOn(proc_.masterPitchHz());
 
   down_.onClick = [this] { proc_.setTranspose(proc_.transpose() - 1); };
   up_.onClick = [this] { proc_.setTranspose(proc_.transpose() + 1); };
@@ -204,10 +262,31 @@ void TuningPanel::fillTemperaments() {
   temperament_.clear(juce::dontSendNotification);
   choices_.push_back("");
   temperament_.addItem(TRANS("Original temperament"), 1);
-  for (const auto& t : temperamentLibrary()) {
-    choices_.push_back(t.name);
-    temperament_.addItem(juce::String(t.name), static_cast<int>(choices_.size()));
+  const auto add = [this](const std::string& choice, const juce::String& shown) {
+    choices_.push_back(choice);
+    temperament_.addItem(shown, static_cast<int>(choices_.size()));
+  };
+  // The library by kind; its own order is the one buttons step through.
+  const auto kindOf = [](const std::string& name) {
+    if (name.find("Meantone") != std::string::npos || name.find("Silbermann") != std::string::npos) return 1;
+    for (const char* modified : {"Schlick", "Continuo", "Rameau", "D'Alembert", "Rousseau", "Cavallo", "Young I"})
+      if (name.find(modified) != std::string::npos && name != "Young II") return 2;
+    return name == "Equal" || name == "Pythagorean" ? 0 : 3;
+  };
+  for (const int kind : {0, 1, 2, 3}) {
+    if (kind == 1) temperament_.addSectionHeading(TRANS("Meantone"));
+    if (kind == 2) temperament_.addSectionHeading(TRANS("Modified meantone"));
+    if (kind == 3) temperament_.addSectionHeading(TRANS("Circulating"));
+    for (const auto& t : temperamentLibrary())
+      if (kindOf(t.name) == kind) add(t.name, juce::String(t.name));
   }
+  // The player's own, and the one in force when only this organ's settings
+  // hold it: an organ brought from another computer.
+  auto own = proc_.savedTemperaments();
+  if (const auto& c = proc_.temperamentChoice(); c.rfind("cents:", 0) == 0 && std::find(own.begin(), own.end(), c) == own.end())
+    own.push_back(c);
+  if (!own.empty()) temperament_.addSectionHeading(TRANS("Saved"));
+  for (const auto& c : own) add(c, juce::String::fromUTF8(c.substr(6, c.find('|') - 6).c_str()));
   const std::string& now = proc_.temperamentChoice();
   if (now.rfind("scala:", 0) == 0 || now.rfind("hauptwerk:", 0) == 0) {
     choices_.push_back(now);
@@ -224,11 +303,25 @@ void TuningPanel::refresh() {
     if (choices_[i] == now) temperament_.setSelectedId(static_cast<int>(i) + 1, juce::dontSendNotification);
   temperament_.changeItemText(1, now.empty() ? TRANS("The organ's own (%1)").replace("%1", juce::String(proc_.temperamentName()))
                                              : TRANS("Original temperament"));
-  if (!pitch_.isMouseButtonDown())
-    pitch_.setValue(proc_.masterPitchHz(), juce::dontSendNotification);
-  const double cents = 1200.0 * std::log2(proc_.masterPitchHz() / proc_.nativePitchHz());
-  pitchNote_.setText(std::abs(cents) < 0.05 ? TRANS("The organ's own pitch")
-                                            : TRANS("%1 cents from the organ's own").replace("%1", juce::String(cents, 1)),
+  // A console button or the remote may have moved the pitch.
+  const double hz = proc_.masterPitchHz();
+  if (!pitch_.isMouseButtonDown()) {
+    if (std::abs(1200.0 * std::log2(hz / pitchCentre_)) > 100.0) centrePitchOn(hz);
+    pitch_.setValue(1200.0 * std::log2(hz / pitchCentre_), juce::dontSendNotification);
+  }
+  const bool fromA = proc_.pitchFromA();
+  fixedNote_.setSelectedId(fromA ? 2 : 1, juce::dontSendNotification);
+  if (!pitchHz_.isBeingEdited())
+    pitchHz_.setText(juce::String(fromA ? hz : cOf(hz), 1) + " Hz", juce::dontSendNotification);
+  // Both notes as they sound: the one not fixed moves with the temperament.
+  const auto sounding = proc_.soundingTemperament().centsOffset12;
+  const double cMoved = sounding.size() == 12 ? sounding[0] : 0.0, aMoved = sounding.size() == 12 ? sounding[9] : 0.0;
+  const double cents = 1200.0 * std::log2(hz / proc_.nativePitchHz());
+  pitchNote_.setText("C " + juce::String(cOf(hz) * std::pow(2.0, cMoved / 1200.0), 1) + "   A " +
+                         juce::String(hz * std::pow(2.0, aMoved / 1200.0), 1) + "   " +
+                         (std::abs(cents) < 0.05
+                              ? TRANS("The organ's own pitch")
+                              : TRANS("%1 cents from the organ's own").replace("%1", juce::String(cents, 1))),
                      juce::dontSendNotification);
   transposeValue_.setText(signedSemitones(proc_.transpose()), juce::dontSendNotification);
   if (!detune_.isMouseButtonDown())
@@ -243,6 +336,96 @@ void TuningPanel::refresh() {
   flowReset_.setEnabled(proc_.pipeFlow() != 1.0f);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
+}
+
+void TuningPanel::centrePitchOn(double hz) {
+  pitchCentre_ = hz;
+  double nearest = 100.0;
+  for (const double level : {proc_.nativePitchHz(), kFrench, kChamber, kModern, kChoir})
+    if (const double away = std::abs(1200.0 * std::log2(hz / level)); away < nearest) {
+      nearest = away;
+      pitchCentre_ = level;
+    }
+}
+
+void TuningPanel::setPitch(double hz) {
+  // The organ's own pitch is "no change", not a setting that happens to
+  // equal it: a later organ with another pitch must not inherit a number.
+  proc_.setMasterPitchHz(std::abs(hz - proc_.nativePitchHz()) < 0.01 ? 0.0 : hz);
+  refresh();
+}
+
+void TuningPanel::typePitch(const juce::String& text) {
+  const double typed = text.replaceCharacter(',', '.').retainCharacters("0123456789.").getDoubleValue();
+  const double native = proc_.nativePitchHz();
+  // The fixed note's pitch; an A typed while C is fixed, or a C while A is,
+  // is taken for what it is: the two are far apart.
+  double a = proc_.pitchFromA() ? typed : typed / cOf(1.0);
+  if (a > native * 1.34) a = typed;
+  if (a < native * 0.75) a = typed / cOf(1.0);
+  if (typed > 0.0 && a >= native * 0.75 && a <= native * 1.34) {
+    centrePitchOn(a);
+    setPitch(a);
+  }
+  refresh();
+}
+
+void TuningPanel::showCents(bool on) {
+  editing_ = on;
+  if (on) {
+    std::string name;
+    std::array<double, 12> cents{};
+    const std::string& now = proc_.temperamentChoice();
+    const bool own = now.rfind("cents:", 0) == 0 && parseCents(now.substr(6), name, cents);
+    if (!own) {
+      name = TRANS("My temperament").toStdString();
+      // From C, as the lists are printed, whichever note is fixed.
+      if (const auto t = proc_.soundingTemperament(); t.centsOffset12.size() == 12)
+        for (size_t i = 0; i < 12; ++i) cents[i] = t.centsOffset12[i] - t.centsOffset12[0];
+    }
+    name_.setText(juce::String::fromUTF8(name.c_str()), false);
+    for (size_t i = 0; i < 12; ++i) cents_[i].setText(juce::String(cents[i], 2), false);
+    const auto& saved = proc_.savedTemperaments();
+    delete_.setEnabled(own && std::find(saved.begin(), saved.end(), now) != saved.end());
+  }
+  showRows();
+}
+
+void TuningPanel::showRows() {
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&nameLabel_, &name_, &centsHint_, &save_, &delete_, &cancel_})
+    c->setVisible(editing_);
+  for (size_t i = 0; i < 12; ++i) {
+    centsNames_[i].setVisible(editing_);
+    cents_[i].setVisible(editing_);
+  }
+  for (juce::Component* c : std::initializer_list<juce::Component*>{
+           &unevennessLabel_, &detuneLabel_, &detune_, &swayLabel_, &sway_, &driftLabel_, &drift_, &windLabel_, &wind_,
+           &flowLabel_, &flow_, &flowReset_})
+    c->setVisible(!editing_);
+  resized();
+}
+
+void TuningPanel::saveCents() {
+  const auto name = name_.getText().trim();
+  std::array<double, 12> cents{};
+  for (size_t i = 0; i < 12; ++i) {
+    const auto text = cents_[i].getText().trim().replaceCharacter(',', '.');
+    cents[i] = text.getDoubleValue();
+    if (text.isEmpty() || std::abs(cents[i]) > 100.0) {
+      cents_[i].grabKeyboardFocus();
+      note_.setText(TRANS("%1 needs a value from -100 to 100").replace("%1", kNoteNames[i]), juce::dontSendNotification);
+      return;
+    }
+  }
+  if (name.isEmpty()) {
+    name_.grabKeyboardFocus();
+    return;
+  }
+  const std::string choice = "cents:" + formatCents(name.toStdString(), cents);
+  note_.setText({}, juce::dontSendNotification);
+  proc_.saveTemperament(choice);
+  showCents(false);
+  chooseTemperament(choice, name);
 }
 
 void TuningPanel::chooseTemperament(const std::string& choice, const juce::String& shown) {
@@ -295,9 +478,7 @@ void TuningPanel::timerCallback() {
   if (!isShowing()) return;
   // A MIDI piston may have moved any of these while the panel is open.
   const std::string& choice = proc_.temperamentChoice();
-  if ((choice.rfind("scala:", 0) == 0 || choice.rfind("hauptwerk:", 0) == 0) &&
-      temperament_.getNumItems() == static_cast<int>(temperamentLibrary().size()) + 1)
-    fillTemperaments();
+  if (std::find(choices_.begin(), choices_.end(), choice) == choices_.end()) fillTemperaments();
   refresh();
 }
 
@@ -317,7 +498,7 @@ void TuningPanel::showMidiMenu() {
     juce::String name;
   };
   std::vector<Target> targets{
-      {MidiTargetKind::Temperament, temperamentTarget(proc_.temperamentChoice()),
+      {MidiTargetKind::Temperament, temperamentTarget(MasterpieceProcessor::temperamentKey(proc_.temperamentChoice())),
        TRANS("Temperament") + ": " + temperament_.getText()},
       {MidiTargetKind::TemperamentPrev, 0, TRANS("Temperament -")},
       {MidiTargetKind::TemperamentNext, 0, TRANS("Temperament +")},
@@ -365,18 +546,25 @@ void TuningPanel::resized() {
   row.removeFromRight(6);
   scala_.setBounds(row.removeFromRight(100).reduced(0, 2));
   row.removeFromRight(6);
+  edit_.setBounds(row.removeFromRight(64).reduced(0, 2));
+  row.removeFromRight(6);
   if (!narrow) temperament_.setBounds(row.reduced(0, 2));
   r.removeFromTop(kGap);
 
   row = r.removeFromTop(kRow);
   pitchLabel_.setBounds(row.removeFromLeft(kLabel));
+  fixedNote_.setBounds(row.removeFromLeft(56).reduced(0, 2));
+  row.removeFromLeft(6);
+  pitchHz_.setBounds(row.removeFromRight(80).reduced(0, 2));
+  row.removeFromRight(6);
   pitch_.setBounds(row);
   row = r.removeFromTop(kRow);
   if (!narrow) row.removeFromLeft(kLabel);
-  native_.setBounds(row.removeFromLeft(140).reduced(0, 2));
+  const int each = narrow ? juce::jmin(48, (row.getWidth() - 20) / 7) : 52;
+  native_.setBounds(row.removeFromLeft(narrow ? row.getWidth() - 5 * (each + 4) - 4 : 140).reduced(0, 2));
   row.removeFromLeft(4);
-  for (auto* b : {&a415_, &a440_, &a442_}) {
-    b->setBounds(row.removeFromLeft(48).reduced(0, 2));
+  for (auto* b : {&a392_, &a415_, &a440_, &a442_, &a466_}) {
+    b->setBounds(row.removeFromLeft(each).reduced(0, 2));
     row.removeFromLeft(4);
   }
   row = r.removeFromTop(22);
@@ -393,6 +581,29 @@ void TuningPanel::resized() {
   zero_.setBounds(row.removeFromLeft(32).reduced(0, 2));
   r.removeFromTop(kGap);
 
+  if (editing_) {
+    row = r.removeFromTop(kRow);
+    nameLabel_.setBounds(row.removeFromLeft(kLabel));
+    name_.setBounds(row.reduced(0, 2));
+    centsHint_.setBounds(r.removeFromTop(22));
+    for (size_t line = 0; line < 2; ++line) {
+      auto names = r.removeFromTop(18);
+      auto values = r.removeFromTop(kRow);
+      const int w = names.getWidth() / 6;
+      for (size_t i = line * 6; i < line * 6 + 6; ++i) {
+        centsNames_[i].setBounds(names.removeFromLeft(w));
+        cents_[i].setBounds(values.removeFromLeft(w).reduced(2));
+      }
+    }
+    r.removeFromTop(4);
+    row = r.removeFromTop(kRow);
+    save_.setBounds(row.removeFromLeft(90).reduced(0, 2));
+    row.removeFromLeft(6);
+    cancel_.setBounds(row.removeFromLeft(90).reduced(0, 2));
+    delete_.setBounds(row.removeFromRight(90).reduced(0, 2));
+    note_.setBounds(r);
+    return;
+  }
   unevennessLabel_.setBounds(r.removeFromTop(kRow));
   for (auto [label, slider] : {std::pair{&detuneLabel_, &detune_}, std::pair{&swayLabel_, &sway_},
                                     std::pair{&driftLabel_, &drift_}}) {

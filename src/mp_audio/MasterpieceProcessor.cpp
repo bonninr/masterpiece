@@ -4550,6 +4550,7 @@ bool MasterpieceProcessor::saveSettings() const {
       text << "temperament " << juce::String(temperamentChoice_) << "\n";
     if (masterPitchSetting() > 0.0)
       text << "pitchhz " << juce::String(masterPitchSetting(), 2) << "\n";
+    if (pitchFromA()) text << "pitchnote A\n";
     if (transpose() != 0) text << "transpose " << transpose() << "\n";
     if (pipeDetuneCents() > 0.0f) text << "pipedetune " << juce::String(pipeDetuneCents(), 1) << "\n";
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
@@ -4619,6 +4620,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   encryptedAccepted_ = 0;
   playerTuning_.store(nullptr, std::memory_order_release);
   masterPitchHz_.store(0.0, std::memory_order_relaxed);
+  pitchFromA_.store(false, std::memory_order_relaxed);
   transpose_.store(0, std::memory_order_relaxed);
   pipeDetuneCents_.store(0.0f, std::memory_order_relaxed);
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
@@ -4767,6 +4769,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     if (key == "pitchhz") {
       // Read back as written; the setter's limits applied when it was set.
       masterPitchHz_.store(juce::jmax(0.0, val.getDoubleValue()), std::memory_order_relaxed);
+      continue;
+    }
+    if (key == "pitchnote") {
+      pitchFromA_.store(val.trim().equalsIgnoreCase("A"), std::memory_order_relaxed);
       continue;
     }
     if (key == "pagewindow") {
@@ -4979,6 +4985,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (sharedPistonCounts())
     text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << " "
          << sharedCounts_[3] << "\n";
+  for (const auto& t : savedTemperaments_) text << "savedtemperament " << juce::String::fromUTF8(t.c_str()) << "\n";
   if (!updateCheck_) text << "updatecheck 0\n";
   if (updateCheckedAt_ > 0) text << "updatecheckedat " << updateCheckedAt_ << "\n";
   if (remote_.enabled) text << "api 1\n";
@@ -5354,6 +5361,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
   cacheMode_ = SampleLibrary::CacheMode::PerOrgan;
   // The file holds them all, so a second read must not add them twice.
   eqPresets_.clearOwn();
+  savedTemperaments_.clear();
   midiOutputNames_.clear();
   // The favourites, shared with every instance (#1486): read when the file
   // changed since this instance last read or wrote it.
@@ -5387,6 +5395,12 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // The scoped pistons' count came later (#1774): a file without it
       // leaves each organ its own until the next change.
       sharedCounts_[3] = parts.size() > 3 ? std::max(0, parts[3].getIntValue()) : -1;
+    } else if (key == "savedtemperament") {
+      const std::string choice = val.trim().toStdString();
+      std::string name;
+      std::array<double, 12> cents{};
+      if (choice.rfind("cents:", 0) == 0 && parseCents(choice.substr(6), name, cents))
+        savedTemperaments_.push_back(choice);
     } else if (key == "updatecheck") {
       updateCheck_ = val.getIntValue() != 0;
     } else if (key == "api") {
@@ -7315,9 +7329,10 @@ double MasterpieceProcessor::pipeTargetHzFor(const Pipe& pipe, const PipeLayer& 
   if (originalPitch && pipe.originalOrganPitchHz > 0.0) {
     targetHz = pipe.originalOrganPitchHz;
   } else {
+    const Temperament& tuning = activeTuning();
     targetHz = pipeTargetHz(pipe.midiNote, pipe.basePitch64ftHarmonicNum,
-                            model_.basePitchHz, pipe.baseTuningDeviationCents,
-                            activeTuning(), 0);
+                            model_.basePitchHz, pipe.baseTuningDeviationCents + fixedNoteCents(tuning),
+                            tuning, 0);
     // The pipe's own tuning error, as the set states it (#808): a pipe tuned
     // to a temperament lands near its note, never exactly on it.
     if (pipe.tuningErrorUnit != 0.0)
@@ -9069,6 +9084,22 @@ bool MasterpieceProcessor::setTemperament(const std::string& choice,
         t = &scalaTunings_.back();
       }
     }
+  } else if (choice.rfind("cents:", 0) == 0) {
+    std::array<double, 12> cents{};
+    Temperament own;
+    if (!parseCents(choice.substr(6), own.name, cents)) {
+      why = "the list of cents cannot be read";
+    } else {
+      // Measured from C, as every other: which note keeps its pitch is the
+      // player's choice, not the list's.
+      for (const double c : cents) own.centsOffset12.push_back(c - cents[0]);
+      for (const auto& held : scalaTunings_)
+        if (held.name == own.name && held.centsOffset12 == own.centsOffset12) t = &held;
+      if (t == nullptr) {
+        scalaTunings_.push_back(std::move(own));
+        t = &scalaTunings_.back();
+      }
+    }
   } else if (!choice.empty()) {
     t = findTemperament(choice);
     if (t == nullptr) why = "no temperament called " + choice;
@@ -9082,6 +9113,39 @@ bool MasterpieceProcessor::setTemperament(const std::string& choice,
   playerTuning_.store(t, std::memory_order_release);
   if (remember) markSettingsDirty();
   return true;
+}
+
+std::string MasterpieceProcessor::temperamentKey(const std::string& choice) {
+  return choice.rfind("cents:", 0) == 0 ? choice.substr(0, choice.find('|')) : choice;
+}
+
+void MasterpieceProcessor::saveTemperament(const std::string& choice) {
+  const std::string key = temperamentKey(choice);
+  const auto same = std::find_if(savedTemperaments_.begin(), savedTemperaments_.end(),
+                                 [&](const std::string& s) { return temperamentKey(s) == key; });
+  if (same != savedTemperaments_.end()) *same = choice;
+  else savedTemperaments_.push_back(choice);
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::deleteTemperament(const std::string& choice) {
+  const std::string key = temperamentKey(choice);
+  savedTemperaments_.erase(std::remove_if(savedTemperaments_.begin(), savedTemperaments_.end(),
+                                          [&](const std::string& s) { return temperamentKey(s) == key; }),
+                           savedTemperaments_.end());
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setPitchFromA(bool on) {
+  pitchFromA_.store(on, std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+Temperament MasterpieceProcessor::soundingTemperament() const {
+  Temperament t = activeTuning();
+  const double moved = fixedNoteCents(t);
+  for (double& c : t.centsOffset12) c += moved;
+  return t;
 }
 
 const char* MasterpieceProcessor::logTypeName(LogType t) {
@@ -9367,6 +9431,7 @@ void MasterpieceProcessor::stepTemperament(int direction) {
   // piston cycling temperaments has no end to stop at.
   std::vector<std::string> order{""};
   for (const auto& t : temperamentLibrary()) order.push_back(t.name);
+  order.insert(order.end(), savedTemperaments_.begin(), savedTemperaments_.end());
   int at = 0;
   for (size_t i = 0; i < order.size(); ++i)
     if (order[i] == temperamentChoice_) at = static_cast<int>(i);
@@ -15534,6 +15599,11 @@ void MasterpieceProcessor::serviceMidiRequests() {
       for (const auto& lib : temperamentLibrary())
         if (temperamentTarget(lib.name) == target) {
           setTemperament(lib.name);
+          break;
+        }
+      for (const auto& saved : savedTemperaments_)
+        if (temperamentTarget(temperamentKey(saved)) == target) {
+          setTemperament(saved);
           break;
         }
     }

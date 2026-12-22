@@ -73,10 +73,10 @@ public:
   void run() override {
     juce::MessageManager::getInstance();
 
-    // Voicing: 24 dB either way, 50 cents of tuning; only loaded ranks.
+    // Voicing: 24 dB either way, 100 cents of tuning; only loaded ranks.
     MP_CHECK(mp::voicingRange(mp::VoicingField::Level) == 24.0f, "level: 24 dB either way");
     MP_CHECK(mp::voicingRange(mp::VoicingField::Brightness) == 24.0f, "brightness: 24 dB too");
-    MP_CHECK(mp::voicingRange(mp::VoicingField::Tuning) == 50.0f, "tuning: still 50 cents");
+    MP_CHECK(mp::voicingRange(mp::VoicingField::Tuning) == 100.0f, "tuning: a semitone (D#1787)");
     const auto loaded = mp::loadedRanks({201, 202, 203}, std::set<mp::Id>{202});
     MP_CHECK(loaded == std::vector<mp::Id>({201, 203}), "a rank the partial load left out is not offered");
     MP_CHECK(mp::loadedRanks({202}, std::set<mp::Id>{202}).empty(), "a stop of left-out ranks offers nothing");

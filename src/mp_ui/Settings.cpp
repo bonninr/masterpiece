@@ -1,4 +1,5 @@
 #include "Settings.h"
+#include "FineCents.h"
 #include "Styles.h"
 #include "PerformanceCheckWindow.h"
 #include "CalloutGrip.h"
@@ -3947,9 +3948,12 @@ public:
 private:
   void applyRange() {
     const double r = voicingRange(field_);
+    const bool tuning = field_ == VoicingField::Tuning;
     for (auto& s : faders_) {
-      s->setRange(-r, r, 0.1);
-      styleFader(*s, {-r, -r / 2, 0.0, r / 2, r}, 0.0);
+      if (tuning) setFineCents(*s, r);
+      else s->setRange(-r, r, 0.1);
+      styleFader(*s, tuning ? std::vector<double>{-r, -25.0, 0.0, 25.0, r} : std::vector<double>{-r, -r / 2, 0.0, r / 2, r},
+                 0.0);
     }
   }
   // The pipe whose column holds x: its fader, or the gap before it. Off the
@@ -3967,8 +3971,8 @@ private:
     const double top = s.getY() + s.getPositionOfValue(s.getMaximum());
     const double bottom = s.getY() + s.getPositionOfValue(s.getMinimum());
     const double p = bottom > top ? juce::jlimit(0.0, 1.0, (bottom - y) / (bottom - top)) : 0.5;
-    float v = static_cast<float>(s.getMinimum() + p * (s.getMaximum() - s.getMinimum()));
-    if (std::abs(v) < voicingRange(field_) * 0.03f) v = 0.0f;
+    float v = static_cast<float>(faders_[static_cast<size_t>(i)]->proportionOfLengthToValue(p));
+    if (std::abs(v) < (field_ == VoicingField::Tuning ? 0.5f : voicingRange(field_) * 0.03f)) v = 0.0f;
     return std::round(v * 10.0f) / 10.0f;
   }
   void stroke(int from, float fromValue, int to, float toValue) {
@@ -4073,12 +4077,12 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
 
   addAndMakeVisible(tuneLabel_);
   styleLabel(tuneLabel_, TRANS("Tuning"));
-  // +/-50 cents is half a semitone: past that you are playing a different
-  // note, not tuning this one.
-  tune_.setRange(-50.0, 50.0, 0.1);
+  // Fine around the middle, where a pipe is tuned, and a semitone at the ends.
+  const double tuneLimit = voicingRange(VoicingField::Tuning);
+  setFineCents(tune_, tuneLimit);
   tune_.setTextValueSuffix(" cents");
   tune_.setValue(0.0, juce::dontSendNotification);
-  styleFader(tune_, fader::evenTicks(-50.0, 50.0), 0.0);
+  styleFader(tune_, {-tuneLimit, -25.0, -10.0, 0.0, 10.0, 25.0, tuneLimit}, 0.0);
   tune_.onValueChange = [this] { pushCurrent(kVoicingTuning); };
   addAndMakeVisible(tune_);
   // A test note is struck again when a drag ends; during it, it would stutter.
@@ -4528,9 +4532,12 @@ VoicingField VoicingPanel::deskField() const {
 
 void VoicingPanel::setDeskRange() {
   const double r = voicingRange(deskField());
-  rankFader_.setRange(-r, r, 0.1);
-  rankFader_.setTextValueSuffix(deskField() == VoicingField::Tuning ? " cents" : " dB");
-  styleFader(rankFader_, {-r, -r / 2, 0.0, r / 2, r}, 0.0, fader::kDivision);
+  const bool tuning = deskField() == VoicingField::Tuning;
+  if (tuning) setFineCents(rankFader_, r);
+  else rankFader_.setRange(-r, r, 0.1);
+  rankFader_.setTextValueSuffix(tuning ? " cents" : " dB");
+  styleFader(rankFader_, tuning ? std::vector<double>{-r, -25.0, 0.0, 25.0, r} : std::vector<double>{-r, -r / 2, 0.0, r / 2, r},
+             0.0, fader::kDivision);
   desk_->setField(deskField());
 }
 
