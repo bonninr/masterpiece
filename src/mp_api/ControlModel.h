@@ -82,6 +82,12 @@ private:
     bool latching = true;
     bool available = true;
     bool console = true;
+    // The stop this switch draws, if any (0 otherwise). A stop's own knob can
+    // be a switch separate from the one its wiring reads (#1786): moving only
+    // the wired switch leaves the knob's picture, and a console-wide remote
+    // reading it, behind. Set and read go through the stop instead, which
+    // moves both.
+    int64_t stopId = 0;
   };
   struct NamedEntry {
     int64_t id = 0;

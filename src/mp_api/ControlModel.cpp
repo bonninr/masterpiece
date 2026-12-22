@@ -212,6 +212,10 @@ void ControlModel::rebuild() {
       // switch's own name can be an internal one, as Friesach's
       // "DelayedStop: 12" for its Principal 8'.
       if (!stop.name.empty()) e.name = readable(stop.name);
+      // Read and set this entry through the stop (#1786): on an organ whose
+      // knob is a switch of its own, separate from the one the wiring reads,
+      // only the stop's own setter moves both.
+      e.stopId = it->second;
     }
     switchIndex_[id] = static_cast<int>(switches_.size());
     switches_.push_back(std::move(e));
@@ -309,7 +313,14 @@ int ControlModel::valueOf(Type type, int index) {
   const auto& player = proc_.playerCombinations();
   switch (type) {
     case Type::Program: return programValue(static_cast<ProgramProp>(index));
-    case Type::Switch: return proc_.switchEngaged(static_cast<Id>(switches_[static_cast<size_t>(index)].id)) ? 1 : 0;
+    case Type::Switch: {
+      const SwitchEntry& s = switches_[static_cast<size_t>(index)];
+      // A stop reads as drawn or not (#1786), not as the one switch this
+      // entry happens to be listed under: a knob wired apart from the stop's
+      // own switch can be the one left stale otherwise.
+      if (s.stopId != 0) return proc_.stopEngaged(static_cast<Id>(s.stopId)) ? 1 : 0;
+      return proc_.switchEngaged(static_cast<Id>(s.id)) ? 1 : 0;
+    }
     case Type::Control: return proc_.continuousControlValue(static_cast<Id>(controls_[static_cast<size_t>(index)].id));
     case Type::General: return player.litGeneral() == index + 1 ? 1 : 0;
     case Type::Divisional: {
@@ -728,10 +739,17 @@ Error ControlModel::set(Type type, int index, int& value) {
   }
   if (info->access != Access::Set) return Error::ReadOnly;
   if (type == Type::Switch) {
-    const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
-    if (value == 2) value = proc_.switchEngaged(id) ? 0 : 1;
+    const SwitchEntry& s = switches_[static_cast<size_t>(index)];
+    const auto id = static_cast<Id>(s.id);
+    const bool now = s.stopId != 0 ? proc_.stopEngaged(static_cast<Id>(s.stopId)) : proc_.switchEngaged(id);
+    if (value == 2) value = now ? 0 : 1;
     if (value < 0 || value > 1) return Error::BadValue;
-    proc_.setSwitchEngaged(id, value == 1);
+    // A stop is drawn through its own setter (#1786): it moves the knob too,
+    // where the knob is a switch of its own apart from the one its wiring
+    // reads. Setting the wired switch directly would leave the knob, and a
+    // remote client watching the stop through this entry, behind.
+    if (s.stopId != 0) proc_.setStopEngaged(static_cast<Id>(s.stopId), value == 1);
+    else proc_.setSwitchEngaged(id, value == 1);
   } else if (type == Type::Control) {
     if (value < info->min || value > info->max) return Error::BadValue;
     proc_.setControlValue(static_cast<Id>(controls_[static_cast<size_t>(index)].id), value);
@@ -840,8 +858,18 @@ Error ControlModel::press(Type type, int index) {
       // A drawstop toggled, or a momentary switch pressed and let go at once,
       // as the console's buttons do: a piston left engaged would hold its
       // noise pallet open (#776).
-      const auto id = static_cast<Id>(switches_[static_cast<size_t>(index)].id);
-      if (switches_[static_cast<size_t>(index)].latching) {
+      const SwitchEntry& s = switches_[static_cast<size_t>(index)];
+      const auto id = static_cast<Id>(s.id);
+      // A stop moves through its own setter (#1786), its knob included, where
+      // the knob is a switch of its own apart from the one the wiring reads.
+      if (s.stopId != 0) {
+        const auto stopId = static_cast<Id>(s.stopId);
+        if (s.latching) proc_.setStopEngaged(stopId, !proc_.stopEngaged(stopId));
+        else {
+          proc_.setStopEngaged(stopId, true);
+          proc_.setStopEngaged(stopId, false);
+        }
+      } else if (s.latching) {
         proc_.setSwitchEngaged(id, !proc_.switchEngaged(id));
       } else {
         proc_.setSwitchEngaged(id, true);
