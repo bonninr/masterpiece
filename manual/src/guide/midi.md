@@ -237,6 +237,22 @@ Right-click a swell shoe, wheel or slider to see **MIDI window...**, **Learn: mo
 
 Right-click a piston in the Combinations window (generals, divisionals, cancels, **Pedal with**, the setter and every sequencer button, the digits **0** to **9** among them) to map it: **Learn**, **MIDI window...** and **Clear mapping**. The setter and **Pedal with** offer **Learn: while held** and **Learn: toggle** in place of **Learn**. A general and a divisional also have **Name...** and **Empty**; see [Names for generals and divisionals](playing.md#names-for-generals-and-divisionals). On a general, the menu adds **Learn level N** and **Clear level N**: a console button of its own for that general of the level shown, for a console with more buttons than a level; its bindings are listed above them. The player's reversibles, **Again** and the crescendo's **<** and **>** are mapped the same way. Right-clicking again while a learn is armed cancels it.
 
+#### Frame numbers from an app {#frame-numbers-from-an-app}
+
+An app or a console can go straight to a frame of the sequencer with one program change.
+
+1. Right-click the frame number in the Combinations window, the player bar or the top bar, and choose **Learn frame numbers**.
+2. Send any program change from the app. Masterpiece keeps its device and channel.
+
+Each program change on that device and channel then goes to the frame of the same number, on every organ. Frames 0 to 127 take a program change alone. For frames 128 to 998, send Bank Select first (controller 0 with 0, controller 32 with the bank), then the program change: the frame is the bank times 128 plus the program.
+
+| Frame | Messages on channel 1 |
+|---|---|
+| 12 | `C0 0C` |
+| 200 | `B0 00 00`, `B0 20 01`, `C0 48` |
+
+The number is the one sent, from 0. An app that shows its programs from 1 to 128 sends one less, so its program 13 goes to frame 12. A program mapped to a stop or a piston of its own works that stop or piston. After frames in a higher bank, send Bank Select 0 to return to the first 128. **Clear mapping** in the same menu ends it.
+
 The program's own buttons have no object on the console to right-click. Their learn buttons are in three places. A click on one opens the same kind of menu: its mappings (or **Not mapped**), **Learn**, **Clear** and **MIDI window...**. A button is orange while it learns and green once it is mapped, and its tooltip names each message it is mapped to.
 
 | Place | Buttons | What they work |

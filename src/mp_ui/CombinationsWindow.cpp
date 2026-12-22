@@ -214,6 +214,7 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   frame_.setTooltip(TRANS("Click to go to a frame by its number"));
   frame_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
   frame_.onClick = [this] { askForFrame(proc_); };
+  frame_.onRightClick = [this] { showFrameMenu(proc_, frame_); };
   addChildComponent(level_);
   level_.setJustificationType(juce::Justification::centred);
   level_.setColour(juce::Label::textColourId, kText);
@@ -1105,6 +1106,31 @@ void askForFrame(MasterpieceProcessor& p) {
     // With Set on, the frame shown is stored into, as its digit does.
     if (to >= 1 && (p.captureMode() || to != p.playerCombinations().frame())) p.stepperGoto(to);
   }));
+}
+
+void showFrameMenu(MasterpieceProcessor& p, juce::Component& readout) {
+  constexpr auto kind = MidiTargetKind::StepperFrame;
+  const auto& map = std::as_const(p).midiMap();
+  // A right-click while a learn is armed backs out of it.
+  if (map.learning()) {
+    p.cancelLearn();
+    return;
+  }
+  juce::PopupMenu menu;
+  const auto existing = map.bindingsFor(kind, 0);
+  if (existing.empty()) menu.addSectionHeader(TRANS("Not mapped"));
+  for (const MidiBinding* b : existing) {
+    juce::String line = TRANS("Programs choose the frame");
+    if (b->source.channel > 0) line << " " << TRANS("ch %1").replace("%1", juce::String(b->source.channel));
+    menu.addSectionHeader(line);
+  }
+  menu.addSeparator();
+  menu.addItem(1, TRANS("Learn frame numbers"));
+  menu.addItem(2, TRANS("Clear mapping"), !existing.empty());
+  showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&readout), [&p](int choice) {
+    if (choice == 1) p.beginLearnAs(kind, 0, MidiTrigger::Momentary);
+    if (choice == 2) p.clearObjectMapping(kind, 0);
+  });
 }
 
 void CombinationsPanel::showMidiMenu(PistonButton& b, MidiTargetKind kind,

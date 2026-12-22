@@ -110,16 +110,42 @@ public:
     g.setFont(juce::Font(juce::FontOptions(area.getHeight() * 0.86f, juce::Font::bold)));
     g.drawFittedText(getText(), getLocalBounds().reduced(3, 0), juce::Justification::centred, 1, 0.6f);
   }
+  std::function<void()> onRightClick;
+  // Touch: a finger held still opens the menu, as on a piston.
+  void mouseDown(const juce::MouseEvent& e) override {
+    longPress_.end();
+    if (e.mods.isPopupMenu() || !mainTouch() || !onRightClick) return;
+    longPress_.onHeld = [this] {
+      if (onRightClick) onRightClick();
+    };
+    longPress_.begin(e.getPosition(), this);
+  }
+  void mouseDrag(const juce::MouseEvent& e) override {
+    if (longPress_.waiting()) longPress_.moved(e.getPosition());
+  }
   void mouseUp(const juce::MouseEvent& e) override {
+    longPress_.end();
+    if (longPress_.held()) return;
     // Released on the readout is a click (#1047), held a moment or with the
     // pointer moved a few pixels, as a touchpad click moves it.
-    if (onClick && getLocalBounds().contains(e.getPosition())) onClick();
+    if (!getLocalBounds().contains(e.getPosition())) return;
+    if (e.mods.isPopupMenu()) {
+      if (onRightClick) onRightClick();
+    } else if (onClick) {
+      onClick();
+    }
   }
+
+private:
+  LongPress longPress_;
 };
 
 // Asks for a frame number and goes there (#298). A number past the last
 // frame holding anything goes to that last frame, unless the setter is on.
 void askForFrame(MasterpieceProcessor& p);
+// The frame readout's menu: Learn frame numbers takes a program change, and
+// from then on each program goes to the frame of its number (D#1214).
+void showFrameMenu(MasterpieceProcessor& p, juce::Component& readout);
 
 // A MIDI binding in a menu's words: "Note 36 ch 2", "CC 20 (while held)".
 juce::String describeBinding(const MidiBinding& b);

@@ -187,6 +187,7 @@ PlayerBar::PlayerBar(MasterpieceProcessor& p) : proc_(p) {
   frame_.setTooltip(TRANS("Click to go to a frame by its number"));
   frame_.setMouseCursor(juce::MouseCursor::PointingHandCursor);
   frame_.onClick = [this] { askForFrame(proc_); };
+  frame_.onRightClick = [this] { showFrameMenu(proc_, frame_); };
 
   addChildComponent(crescendo_);
   crescendo_.setTooltip(TRANS("The crescendo pedal's step, 0 when the pedal is closed"));
