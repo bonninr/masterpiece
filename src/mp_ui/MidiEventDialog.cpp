@@ -3,6 +3,7 @@
 #include "ObjectLabels.h"
 #include "Mobile.h"
 #include "../mp_audio/MidiPorts.h"
+#include "Scopes.h"
 #include "Styles.h"
 
 #include <optional>
@@ -1587,8 +1588,12 @@ private:
 class MidiEventContent : public juce::Component {
 public:
   MidiEventContent(MasterpieceProcessor& p, MidiTargetKind kind, Id id)
-      : tabs_(juce::TabbedButtonBar::TabsAtTop) {
-    addAndMakeVisible(tabs_);
+      : tabs_(juce::TabbedButtonBar::TabsAtTop),
+        scoped_(tabs_, MidiMap::isConsoleTarget(kind) ? SettingScope::AllOrgans : SettingScope::ThisOrgan,
+                kind == MidiTargetKind::PlayerDivisional || kind == MidiTargetKind::PlayerDivisionalCancel
+                    ? TRANS("Saved for the organ loaded; an organ with no mapping of its own here uses it too")
+                    : juce::String()) {
+    addAndMakeVisible(scoped_);
     addStyledTab(tabs_, TRANS("Receive"), kBg, new ReceivePanel(p, kind, id), true);
     // Everything with a state a console can show: a stop, a control, a manual,
     // and the program's buttons that light -- the generals, the divisionals,
@@ -1597,10 +1602,12 @@ public:
       addStyledTab(tabs_, TRANS("Send"), kBg, new SendPanel(p, kind, id), true);
     addStyledTab(tabs_, TRANS("Shortcut"), kBg, new ShortcutPanel(p, kind, id), true);
   }
-  void resized() override { tabs_.setBounds(getLocalBounds()); }
+  void resized() override { scoped_.setBounds(getLocalBounds()); }
 
 private:
   juce::TabbedComponent tabs_;
+  // Whether the mapping works on every organ or on this one (D#1214).
+  ScopedTab scoped_;
 };
 
 } // namespace
@@ -1708,7 +1715,7 @@ void MidiEventDialog::show(MasterpieceProcessor& p, MidiTargetKind kind, Id id,
   auto content = std::make_unique<MidiEventContent>(p, kind, id);
   // Wide enough for a switch's or a piston's row with its off and on values
   // and its debounce time, and for a shoe's range of programs.
-  content->setSize(MidiMap::hasSendState(kind) || pressable(kind) ? 1040 : 960, 500);
+  content->setSize(MidiMap::hasSendState(kind) || pressable(kind) ? 1040 : 960, 500 + ScopedTab::kBar);
   juce::DialogWindow::LaunchOptions o;
   o.content.setOwned(content.release());
   o.dialogTitle = (name.isNotEmpty() ? name : objectName(p, kind, id)) + " - MIDI";

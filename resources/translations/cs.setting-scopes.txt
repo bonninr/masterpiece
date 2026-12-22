@@ -1,0 +1,8 @@
+"All organs" = "Všechny varhany"
+"New organs" = "Nové varhany"
+"The same on every organ" = "Stejné u všech varhan"
+"The starting point for an organ with no settings of its own" = "Výchozí bod pro varhany bez vlastního nastavení"
+"Saved for the organ loaded" = "Uloženo pro načtené varhany"
+"Save for new organs" = "Uložit pro nové varhany"
+"Save for all organs" = "Uložit pro všechny varhany"
+"Saved for the organ loaded; an organ with no mapping of its own here uses it too" = "Uloženo pro načtené varhany; použijí ho i varhany, které zde nemají vlastní přiřazení"

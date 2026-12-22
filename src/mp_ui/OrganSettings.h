@@ -165,7 +165,7 @@ private:
   MasterpieceProcessor& proc_;
   int seenChanges_ = -1;
   juce::ToggleButton on_{TRANS("On")};
-  juce::TextButton reset_{TRANS("Reset")}, saveDefault_{TRANS("Save as default")},
+  juce::TextButton reset_{TRANS("Reset")}, saveDefault_{TRANS("Save for all organs")},
       save_{TRANS("Save for this organ")};
   juce::Label presetLabel_;
   juce::ComboBox presets_;
@@ -248,6 +248,7 @@ private:
   // The room: saved with this organ, so it is here with the rest of it
   // (#637). Its combination sets are in the Combinations window (#853).
   ReverbPanel reverb_;
+  std::vector<std::unique_ptr<ScopedTab>> scoped_;  // after the tabs' contents: they go first
   std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 

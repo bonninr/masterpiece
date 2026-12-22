@@ -105,7 +105,7 @@ The processor holds the output ports, so lamps, motorised faders, key echo and c
 
 ### Default channels
 
-**Default channels** sets the channel each keyboard comes in on for an organ that has no channels saved for it, and while no organ is loaded. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ's own saved choice keeps it. The boxes and **Use as default for all organs** on the organ's MIDI tab (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
+**Default channels** sets the channel each keyboard comes in on for an organ that has no channels saved for it, and while no organ is loaded. It has six rows: **Pedal** and **Manual 1** to **Manual 5**, each with a channel box, **-** (none) or 1 to 16, and a device box, **Any device** or one device. An organ's own saved choice keeps it. The boxes and **Save for new organs** on the organ's MIDI tab (see [Default console](#default-console)) edit the same default, kept in `settings.mpglobal` as `consolechannel <role> <channel> [<device>]` lines, role 0 for the pedal and 1 to 5 for the manuals.
 
 ## One MIDI channel per manual
 
@@ -131,7 +131,7 @@ Channels decide which division sounds, and the couplers work from that. A wrong 
 
 | Name | What it does | Default | Takes effect |
 |---|---|---|---|
-| **Use as default for all organs** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels saved starts from them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
+| **Save for new organs** | Stores the loaded organ's channels and devices by role (pedal, first manual, second manual and so on) as the player's console. An organ with no channels saved starts from them. | No default: each organ starts from its own channels | At once; saved in `settings.mpglobal` (`consolechannel` lines) |
 | **Clear default** | Removes the stored console. | | At once |
 
 A line beside the buttons reads `Default for organs with no channels saved: Pedal 1; Manual 1 2; ...` or `No default: each organ starts from its own channels`.
