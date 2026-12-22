@@ -1612,6 +1612,18 @@ bool MidiMap::replaceKeyboardBinding(Id keyboardId, int row, const KeyboardBindi
   return true;
 }
 
+int MidiMap::channelForAddedKeyboard(int preferred) const {
+  if (keyboardBindings_.empty()) return 0;
+  const auto free = [this](int channel) {
+    return std::none_of(keyboardBindings_.begin(), keyboardBindings_.end(),
+                        [channel](const KeyboardBinding& b) { return b.channel == channel; });
+  };
+  if (preferred >= 1 && preferred <= 16 && free(preferred)) return preferred;
+  for (int channel = 1; channel <= 16; ++channel)
+    if (free(channel)) return channel;
+  return 0;
+}
+
 bool MidiMap::hasChannelBinding(int deviceId, int channel) const {
   const bool exclusive = exclusiveDevice_ != 0 && deviceId == exclusiveDevice_;
   for (const auto& b : keyboardBindings_) {

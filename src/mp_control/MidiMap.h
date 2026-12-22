@@ -896,6 +896,11 @@ public:
   bool hasChannelBinding(int deviceId, int channel) const;
 
   void addKeyboardBinding(const KeyboardBinding& b);
+  // The channel a keyboard added by hand starts on: any while no manual has a
+  // keyboard, else one no manual has, `preferred` when it is free. A row on
+  // any channel beside others played its manual from their keys too: the
+  // pedal from the low keys of every manual (D#1757). Any when all 16 are had.
+  int channelForAddedKeyboard(int preferred) const;
   // A keyboard's `row`th binding, counted in the order keyboardBindings()
   // lists that keyboard's, or null. Replaced in place, so nothing allocates.
   const KeyboardBinding* keyboardBindingAt(Id keyboardId, int row) const;
