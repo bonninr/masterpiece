@@ -2100,8 +2100,18 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   markers_.setToggleState(true, juce::dontSendNotification);
   saveForSequencer_.setTooltip(TRANS("A file for other programs: a track per keyboard, the notes in pairs, the console's "
                                      "own buttons left out. Save MIDI keeps what Masterpiece plays back."));
-  saveForSequencer_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save for a sequencer"), proc_.dialogFolder("midi"), "*.mid");
+  // The name a save starts from. Android adds no ending to the name typed, and
+  // a file without one is not offered again by its chooser.
+  const auto newTake = [this] {
+    const auto& name = proc_.organModel().organName;
+    auto folder = proc_.dialogFolder("midi");
+    if (folder == juce::File()) folder = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+    return folder.getChildFile(
+        juce::File::createLegalFileName(name.empty() ? juce::String("Masterpiece") : juce::String::fromUTF8(name.c_str())) +
+        juce::Time::getCurrentTime().formatted(" %Y-%m-%d %H-%M-%S") + ".mid");
+  };
+  saveForSequencer_.onClick = [this, newTake] {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save for a sequencer"), newTake(), "*.mid");
     chooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
                               juce::FileBrowserComponent::warnAboutOverwriting,
                           [this](const juce::FileChooser& fc) {
@@ -2122,9 +2132,8 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   clear_.onClick = [this] { proc_.recorder().clear(); };
 
-  save_.onClick = [this] {
-    chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Save the performance"), proc_.dialogFolder("midi"), "*.mid");
+  save_.onClick = [this, newTake] {
+    chooser_ = std::make_unique<juce::FileChooser>(TRANS("Save the performance"), newTake(), "*.mid");
     chooser_->launchAsync(juce::FileBrowserComponent::saveMode |
                               juce::FileBrowserComponent::canSelectFiles |
                               juce::FileBrowserComponent::warnAboutOverwriting,
@@ -2138,7 +2147,7 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
   };
   load_.onClick = [this] {
     chooser_ = std::make_unique<juce::FileChooser>(
-        TRANS("Load a performance"), proc_.dialogFolder("midi"), "*.mid;*.midi");
+        TRANS("Load a performance"), proc_.dialogFolder("midi"), openFilter("*.mid;*.midi"));
     chooser_->launchAsync(juce::FileBrowserComponent::openMode |
                               juce::FileBrowserComponent::canSelectFiles,
                           [this](const juce::FileChooser& fc) {

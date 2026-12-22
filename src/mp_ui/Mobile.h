@@ -369,6 +369,19 @@ void importDocument(const juce::URL& document, std::function<void(juce::File)> d
 // loaded; does nothing on the desktop.
 void restoreLinkedDocuments();
 
+// The filter for a chooser that opens a file whose type Android may not know.
+// Android's chooser goes by type, and refuses a .musicxml or a .scl beside an
+// .xml, and a .mid saved with no ending. There it offers every file; what is
+// picked is read before it is used.
+inline juce::String openFilter(const char* wildcards) {
+ #if JUCE_ANDROID
+  juce::ignoreUnused(wildcards);
+  return "*";
+ #else
+  return wildcards;
+ #endif
+}
+
 // The file or folder a chooser gave back. On iPhone and iPad it is lent
 // through a security-scoped URL, and the loan is started and held as for an
 // organ: read by its plain path after the chooser closed, a picked impulse
