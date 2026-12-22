@@ -149,12 +149,16 @@ if(MP_FETCH_JUCE)
   if(MP_JUCE_SOURCE_DIR AND NOT MP_JUCE_SOURCE_DIR STREQUAL "")
     add_subdirectory(${MP_JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_juce)
   else()
+    # The desktop's window order decides a click on Linux, applied as the
+    # source is fetched (#1639).
     FetchContent_Declare(
       juce
       GIT_REPOSITORY ${MP_JUCE_REPO_URL}
       GIT_TAG ${MP_JUCE_TAG}
       GIT_SHALLOW TRUE
       GIT_PROGRESS TRUE
+      PATCH_COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxWindowOrder.cmake"
     )
     FetchContent_MakeAvailable(juce)
   endif()
