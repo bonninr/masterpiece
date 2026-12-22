@@ -1341,6 +1341,14 @@ public:
     routeEchoes();
     return id;
   }
+  // The lasting identifiers of the inputs the system lists now, before a new
+  // one is registered. Message thread.
+  void setConnectedMidiInputs(const juce::StringArray& identifiers) {
+    std::vector<std::string> ids;
+    for (const auto& i : identifiers)
+      if (i.isNotEmpty()) ids.push_back(i.toStdString());
+    midiMap_.devices().setConnected(ids);
+  }
   const MidiDeviceMap& midiDevices() const { return midiMap_.devices(); }
   // Inside a host: its MIDI comes with no device, and plays by the organ's
   // own channels until the player sets others.

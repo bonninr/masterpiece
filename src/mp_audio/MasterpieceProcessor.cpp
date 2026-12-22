@@ -6826,11 +6826,14 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& b : midiMap_.bindings())
     if (b.alongside) beside.push_back(b);
   std::unordered_set<MidiSource, MidiSourceHash> taken;
-  for (const auto& b : console.bindings())
-    if (MidiMap::isConsoleTarget(b.targetKind)) {
-      midiMap_.bindFrom(console, b);
-      taken.insert(b.source);
-    }
+  // The rows are in order of target: one kept beside another can come before
+  // it, and the other, bound after it, would replace it (#1214).
+  for (const bool alongside : {false, true})
+    for (const auto& b : console.bindings())
+      if (MidiMap::isConsoleTarget(b.targetKind) && b.alongside == alongside) {
+        midiMap_.bindFrom(console, b);
+        taken.insert(b.source);
+      }
   // What this organ keeps on the same buttons beside them (#1214).
   for (const auto& b : beside) {
     const auto here = midiMap_.bindingsFor(b.targetKind, b.targetId);

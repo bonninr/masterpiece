@@ -1171,7 +1171,12 @@ private:
       startTimer(3000);
     }
     void timerCallback() override {
-      for (const auto& in : juce::MidiInput::getAvailableDevices()) {
+      const auto inputs = juce::MidiInput::getAvailableDevices();
+      // A console moved to another socket is the same console (D#1214).
+      juce::StringArray connected;
+      for (const auto& in : inputs) connected.add(mp::lastingMidiIdentifier(in));
+      proc.setConnectedMidiInputs(connected);
+      for (const auto& in : inputs) {
         if (routeNew) routeNew(in);
         if (!proc.midiInputEnabled(in.name) || devices.isMidiInputDeviceEnabled(in.identifier)) continue;
         devices.setMidiInputDeviceEnabled(in.identifier, true);
