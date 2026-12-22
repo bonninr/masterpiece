@@ -341,28 +341,22 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       proc_.markSettingsDirty();
     };
   }
-  // The live release tail (#1747): applied while the organ plays.
-  {
-    static const int kMs[] = {0, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000};
-    addAndMakeVisible(releaseTailLabel_);
-    styleLabel(releaseTailLabel_, TRANS("Release tail"));
-    addAndMakeVisible(releaseTail_);
-    releaseTail_.addItem(TRANS("Max"), 1);
-    for (int i = 1; i < static_cast<int>(std::size(kMs)); ++i)
-      releaseTail_.addItem(TRANS("%1 ms").replace("%1", juce::String(kMs[i])), i + 1);
-    int id = 1;
-    for (int i = 0; i < static_cast<int>(std::size(kMs)); ++i)
-      if (kMs[i] == proc_.releaseTailMs()) id = i + 1;
-    releaseTail_.setSelectedId(id, juce::dontSendNotification);
-    releaseTail_.setTooltip(TRANS("Each release fades to silence over this length while the organ "
-                                  "plays. A change sounds on the next note, with no reload.") +
-                            "\n\n" + TRANS("Max: every release plays to its end."));
-    releaseTail_.onChange = [this] {
-      const int i = releaseTail_.getSelectedId() - 1;
-      if (i >= 0 && i < static_cast<int>(std::size(kMs))) proc_.setReleaseTailMs(kMs[i]);
-      proc_.markSettingsDirty();
-    };
-  }
+  // The live release tail (#1747): applied while the organ plays, any length
+  // from 50 ms to 5 s (#1783).
+  addAndMakeVisible(releaseTailLabel_);
+  styleLabel(releaseTailLabel_, TRANS("Release tail"));
+  addAndMakeVisible(releaseTail_);
+  styleFader(releaseTail_, {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, ReleaseTailSlider::kWhole},
+             fader::kNoUnity);
+  releaseTail_.setMs(proc_.releaseTailMs());
+  releaseTail_.setTooltip(TRANS("Each release fades to silence over this length while the organ "
+                                "plays. A change sounds on the next note, with no reload.") +
+                          "\n\n" + TRANS("Max: every release plays to its end.") + "\n\n" +
+                          TRANS("Any length from 50 ms to 5 s can be typed, such as 800 ms or 2.5 s."));
+  releaseTail_.onValueChange = [this] {
+    proc_.setReleaseTailMs(releaseTail_.ms());
+    proc_.markSettingsDirty();
+  };
   addAndMakeVisible(releaseShortLabel_);
   styleLabel(releaseShortLabel_, TRANS("Short note release"));
   addAndMakeVisible(releaseShort_);
@@ -1638,7 +1632,7 @@ void EnginePanel::resized() {
   pair(sparseLabel_, sparse_, 300);
   pair(releaseLengthLabel_, releaseLength_, 300);
   pair(releaseCutoffLabel_, releaseCutoff_, 300);
-  pair(releaseTailLabel_, releaseTail_, 300);
+  pair(releaseTailLabel_, releaseTail_, 380);
   pair(releaseShortLabel_, releaseShort_, 300);
   pair(releaseXfadeLabel_, releaseXfade_, 300);
   pair(releaseCurveLabel_, releaseCurve_, 300);
