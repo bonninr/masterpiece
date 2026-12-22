@@ -139,6 +139,9 @@ std::vector<float> play(const juce::File& odf, const char* feature, int& started
   proc.prepareToPlay(48000.0, 256);
   const auto loaded = proc.loadOrgan(odf, 0, false);
   MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
+  // One render thread: with more, two plays of one take can differ in the last
+  // digit of a sample.
+  proc.setRenderThreadsChosen(1);
   std::vector<float> out;
   juce::AudioBuffer<float> buffer(proc.getTotalNumOutputChannels(), 256);
   started = 0;
