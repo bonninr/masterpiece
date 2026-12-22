@@ -689,7 +689,6 @@ countries: pl
 "Settings copied" = "Ustawienia zostały skopiowane"
 
 # src/mp_ui/TuningPanel.cpp
-"Pitch (A)" = "Stroj (a')"
 "%1 was not loaded: %2" = "Nie wczytano %1: %2"
 "Original (%1)" = "Oryginalny (%1)"
 "Original temperament" = "Strój oryginalny"
@@ -997,7 +996,6 @@ countries: pl
 "Load impulse response..." = "Wczytaj odpowiedź impulsową..."
 "Archive everything played" = "Archiwizuj wszystko, co zagrane"
 "Check for updates daily" = "Sprawdzaj aktualizacje codziennie"
-"Saved for this organ. Notes played from now on take the change; held notes keep their pitch." = "Zapisane dla tych organów. Nuty grane od teraz przyjmują zmianę; trzymane zachowują swoją wysokość."
 "Open organ..." = "Otwórz organy..."
 "Export settings..." = "Eksportuj ustawienia..."
 "Export organ settings..." = "Eksportuj ustawienia organów..."

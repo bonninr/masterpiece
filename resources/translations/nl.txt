@@ -685,7 +685,6 @@ countries: nl be sr
 "Settings copied" = "Instellingen gekopieerd"
 
 # src/mp_ui/TuningPanel.cpp
-"Pitch (A)" = "Stemtoon (a')"
 "%1 was not loaded: %2" = "%1 is niet geladen: %2"
 "Original (%1)" = "Origineel (%1)"
 "Original temperament" = "Oorspronkelijke stemming"
@@ -987,7 +986,6 @@ countries: nl be sr
 "Load impulse response..." = "Impulsrespons laden..."
 "Archive everything played" = "Alles wat gespeeld wordt archiveren"
 "Check for updates daily" = "Dagelijks op updates controleren"
-"Saved for this organ. Notes played from now on take the change; held notes keep their pitch." = "Bewaard voor dit orgel. Noten die vanaf nu gespeeld worden nemen de wijziging over; aangehouden noten houden hun toonhoogte."
 "Open organ..." = "Orgel openen..."
 "Export settings..." = "Instellingen exporteren..."
 "Export organ settings..." = "Orgelinstellingen exporteren..."

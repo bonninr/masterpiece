@@ -689,7 +689,6 @@ countries: cz
 "Settings copied" = "Nastavení byla zkopírována"
 
 # src/mp_ui/TuningPanel.cpp
-"Pitch (A)" = "Ladění (a')"
 "%1 was not loaded: %2" = "%1 nebylo načteno: %2"
 "Original (%1)" = "Původní (%1)"
 "Original temperament" = "Původní ladění"
@@ -997,7 +996,6 @@ countries: cz
 "Load impulse response..." = "Načíst impulsní odezvu..."
 "Archive everything played" = "Archivovat vše zahrané"
 "Check for updates daily" = "Denně hledat aktualizace"
-"Saved for this organ. Notes played from now on take the change; held notes keep their pitch." = "Uloženo pro tyto varhany. Tóny hrané od teď převezmou změnu; držené si ponechají svou výšku."
 "Open organ..." = "Otevřít varhany..."
 "Export settings..." = "Exportovat nastavení..."
 "Export organ settings..." = "Exportovat nastavení varhan..."
