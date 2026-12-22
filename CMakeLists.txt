@@ -149,8 +149,8 @@ if(MP_FETCH_JUCE)
   if(MP_JUCE_SOURCE_DIR AND NOT MP_JUCE_SOURCE_DIR STREQUAL "")
     add_subdirectory(${MP_JUCE_SOURCE_DIR} ${CMAKE_BINARY_DIR}/_juce)
   else()
-    # The desktop's window order decides a click on Linux, applied as the
-    # source is fetched (#1639).
+    # The desktop's window order decides a click on Linux, and a touch presses
+    # once, applied as the source is fetched (#1639).
     FetchContent_Declare(
       juce
       GIT_REPOSITORY ${MP_JUCE_REPO_URL}
@@ -159,6 +159,8 @@ if(MP_FETCH_JUCE)
       GIT_PROGRESS TRUE
       PATCH_COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxWindowOrder.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DSOURCE_DIR=<SOURCE_DIR>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/JuceLinuxTouch.cmake"
     )
     FetchContent_MakeAvailable(juce)
   endif()
