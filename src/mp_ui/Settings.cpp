@@ -341,28 +341,22 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       proc_.markSettingsDirty();
     };
   }
-  // The live release tail (#1747): applied while the organ plays.
-  {
-    static const int kMs[] = {0, 50, 100, 200, 300, 500, 750, 1000, 1500, 2000, 3000};
-    addAndMakeVisible(releaseTailLabel_);
-    styleLabel(releaseTailLabel_, TRANS("Release tail"));
-    addAndMakeVisible(releaseTail_);
-    releaseTail_.addItem(TRANS("Max"), 1);
-    for (int i = 1; i < static_cast<int>(std::size(kMs)); ++i)
-      releaseTail_.addItem(TRANS("%1 ms").replace("%1", juce::String(kMs[i])), i + 1);
-    int id = 1;
-    for (int i = 0; i < static_cast<int>(std::size(kMs)); ++i)
-      if (kMs[i] == proc_.releaseTailMs()) id = i + 1;
-    releaseTail_.setSelectedId(id, juce::dontSendNotification);
-    releaseTail_.setTooltip(TRANS("Each release fades to silence over this length while the organ "
-                                  "plays. A change sounds on the next note, with no reload.") +
-                            "\n\n" + TRANS("Max: every release plays to its end."));
-    releaseTail_.onChange = [this] {
-      const int i = releaseTail_.getSelectedId() - 1;
-      if (i >= 0 && i < static_cast<int>(std::size(kMs))) proc_.setReleaseTailMs(kMs[i]);
-      proc_.markSettingsDirty();
-    };
-  }
+  // The live release tail (#1747): applied while the organ plays, any length
+  // from 50 ms to 5 s (#1783).
+  addAndMakeVisible(releaseTailLabel_);
+  styleLabel(releaseTailLabel_, TRANS("Release tail"));
+  addAndMakeVisible(releaseTail_);
+  styleFader(releaseTail_, {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, ReleaseTailSlider::kWhole},
+             fader::kNoUnity);
+  releaseTail_.setMs(proc_.releaseTailMs());
+  releaseTail_.setTooltip(TRANS("Each release fades to silence over this length while the organ "
+                                "plays. A change sounds on the next note, with no reload.") +
+                          "\n\n" + TRANS("Max: every release plays to its end.") + "\n\n" +
+                          TRANS("Any length from 50 ms to 5 s can be typed, such as 800 ms or 2.5 s."));
+  releaseTail_.onValueChange = [this] {
+    proc_.setReleaseTailMs(releaseTail_.ms());
+    proc_.markSettingsDirty();
+  };
   addAndMakeVisible(releaseShortLabel_);
   styleLabel(releaseShortLabel_, TRANS("Short note release"));
   addAndMakeVisible(releaseShort_);
@@ -1638,7 +1632,7 @@ void EnginePanel::resized() {
   pair(sparseLabel_, sparse_, 300);
   pair(releaseLengthLabel_, releaseLength_, 300);
   pair(releaseCutoffLabel_, releaseCutoff_, 300);
-  pair(releaseTailLabel_, releaseTail_, 300);
+  pair(releaseTailLabel_, releaseTail_, 380);
   pair(releaseShortLabel_, releaseShort_, 300);
   pair(releaseXfadeLabel_, releaseXfade_, 300);
   pair(releaseCurveLabel_, releaseCurve_, 300);
@@ -3997,7 +3991,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addAndMakeVisible(chooseBy_);
   chooseBy_.setTitle(TRANS("Choose by"));
   // What a group does, said plainly (#1055).
-  chooseBy_.setTooltip(TRANS("Choose one rank, or every rank of a stop, a division or a windchest at once") + ". " +
+  chooseBy_.setTooltip(TRANS("Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once") + ". " +
                        TRANS("A change reaches each rank chosen. With One pipe it reaches the pipe at that note in "
                              "each, so the perspectives of a stop are voiced together."));
   chooseBy_.onChange = [this] {
@@ -4129,10 +4123,21 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   width_.setTooltip(TRANS("The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide"));
   pan_.onValueChange = [this] { pushCurrent(kVoicingPan); };
   width_.onValueChange = [this] { pushCurrent(kVoicingWidth); };
+  addAndMakeVisible(release_);
+  release_.setSliderStyle(juce::Slider::LinearVertical);
+  release_.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 60, 20);
+  release_.setMs(0);
+  styleFader(release_, {50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, ReleaseTailSlider::kWhole}, fader::kNoUnity);
+  addAndMakeVisible(releaseLabel_);
+  styleLabel(releaseLabel_, TRANS("Release"));
+  release_.setTooltip(TRANS("The longest these ranks sound after the key is let go. The shorter of this and the "
+                            "organ's own Release tail counts. Max leaves the organ's."));
+  release_.onValueChange = [this] { pushCurrent(kVoicingRelease); };
   // Upright, the value under each fader and the name over it.
-  for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_, &width_, &rankFader_})
+  for (juce::Slider* s : std::initializer_list<juce::Slider*>{&gain_, &tune_, &bright_, &bass_, &pan_, &width_, &release_,
+                                                           &rankFader_})
     s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, kVoicingFaderW - 4, 20);
-  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &widthLabel_, &rankFaderLabel_})
+  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &widthLabel_, &releaseLabel_, &rankFaderLabel_})
     l->setJustificationType(juce::Justification::centred);
   // A screen reader names each fader as its label does.
   gain_.setTitle(gainLabel_.getText());
@@ -4141,6 +4146,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   bass_.setTitle(bassLabel_.getText());
   pan_.setTitle(panLabel_.getText());
   width_.setTitle(widthLabel_.getText());
+  release_.setTitle(releaseLabel_.getText());
 
   // Every pipe of the rank, on the page (#1188).
   addAndMakeVisible(pipesLabel_);
@@ -4273,7 +4279,9 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     }
     for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_}) s->setValue(0.0, juce::dontSendNotification);
     width_.setValue(100.0, juce::dontSendNotification);
-    pushCurrent(kVoicingLevel | kVoicingTuning | kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth);
+    release_.setMs(0);
+    pushCurrent(kVoicingLevel | kVoicingTuning | kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth |
+                kVoicingRelease);
   };
   addAndMakeVisible(resetAll_);
   resetAll_.onClick = [this] {
@@ -4317,7 +4325,10 @@ void VoicingPanel::refresh() {
   chooseBy_.addItem(TRANS("By stop"), 2);
   chooseBy_.addItem(TRANS("By division"), 3);
   if (!windchestRanks(proc_.organModel()).empty()) chooseBy_.addItem(TRANS("By windchest"), 4);
-  chooseBy_.setSelectedId(by >= 1 && by <= chooseBy_.getNumItems() ? by : 1, juce::dontSendNotification);
+  // The microphone positions, on a set recorded from several.
+  const bool perspectives = !perspectivesOf(proc_.organModel()).empty() && !groupedByWindchest(proc_.organModel());
+  if (perspectives) chooseBy_.addItem(TRANS("By perspective"), 5);
+  chooseBy_.setSelectedId(chooseBy_.indexOfItemId(by) >= 0 ? by : 1, juce::dontSendNotification);
   tremulants_.setVisible(!proc_.modelledTremulants().empty());
   fillChoices();
   loadCurrentIntoSliders();
@@ -4365,6 +4376,9 @@ void VoicingPanel::fillChoices() {
     }
     case 4:
       for (auto& [name, ranks] : windchestRanks(m)) add(juce::String(name), ranks);
+      break;
+    case 5:
+      for (auto& [name, ranks] : perspectivesOf(m)) add(juce::String(name), ranks);
       break;
     default:
       for (const Id id : rankIds_) add(rankTitle(m, id), {id});
@@ -4458,7 +4472,8 @@ void VoicingPanel::loadCurrentIntoSliders() {
                              : TRANS("The pipe's own bass, below 200 Hz, on top of its rank's: heard from its next note"));
   pan_.setValue(rankScope ? pv.balance * 100.0 : 0.0, juce::dontSendNotification);
   width_.setValue(rankScope ? pv.width * 100.0 : 100.0, juce::dontSendNotification);
-  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &width_, &panLabel_, &widthLabel_})
+  release_.setMs(rankScope ? pv.releaseMs : 0);
+  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &width_, &release_, &panLabel_, &widthLabel_, &releaseLabel_})
     c->setEnabled(rankScope);
   refreshDesk();
   updateStatus();
@@ -4481,6 +4496,7 @@ void VoicingPanel::pushCurrent(unsigned which) {
   v.bassDb = static_cast<float>(bass_.getValue());
   v.balance = static_cast<float>(pan_.getValue() / 100.0);
   v.width = static_cast<float>(width_.getValue() / 100.0);
+  v.releaseMs = release_.ms();
   {
     const MasterpieceProcessor::AudioLock audio(proc_);
     setVoicing(proc_.voicing().live(), model, t, v, which);
@@ -4722,11 +4738,12 @@ void VoicingPanel::resized() {
     s.setBounds(col.reduced(4, 0));
   };
   {
-    auto group = desk.removeFromLeft(fw * 6);
+    auto group = desk.removeFromLeft(fw * 7);
     group.removeFromTop(kRow);
     for (auto [label, s] : std::initializer_list<std::pair<juce::Label*, juce::Slider*>>{
              {&gainLabel_, &gain_}, {&tuneLabel_, &tune_}, {&brightLabel_, &bright_},
-             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&widthLabel_, &width_}})
+             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&widthLabel_, &width_},
+             {&releaseLabel_, &release_}})
       place(group, *label, *s);
   }
   desk.removeFromLeft(kGap * 4);

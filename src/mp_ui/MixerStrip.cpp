@@ -163,6 +163,11 @@ void FaderLook::drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, 
     return;
   }
   const bool vertical = style == juce::Slider::LinearVertical;
+  // The ends of the travel. JUCE hands over the places of a two-handle
+  // slider's values, which a fader has not: on one from 50 to 5000 both fell
+  // on its low end, and it had no slot.
+  minPos = s.getPositionOfValue(s.getMinimum());
+  maxPos = s.getPositionOfValue(s.getMaximum());
   // A fader that does not jump to a click is dragged by how far the pointer
   // moves, over a distance of its own: that distance is the travel drawn
   // here, so the cap stays under the pointer or the finger (#1012). JUCE's

@@ -3256,8 +3256,11 @@ public:
   bool releaseShortNoteGain() const { return releaseShortGain_; }
   void setReleaseStaccatoFade(bool on) { voices_.setReleaseStaccatoFade(on); }
   // Release tail length (#1747): each release fades out over this many
-  // milliseconds while the organ plays, 50 to 3000; 0 plays it to its end.
-  void setReleaseTailMs(int ms) { voices_.setReleaseTailMs(ms > 0 ? std::clamp(ms, 50, 3000) : 0); }
+  // milliseconds while the organ plays, 50 to 5000 (#1783); 0 plays it to its end.
+  static constexpr int kReleaseTailMinMs = 50, kReleaseTailMaxMs = 5000;
+  void setReleaseTailMs(int ms) {
+    voices_.setReleaseTailMs(ms > 0 ? std::clamp(ms, kReleaseTailMinMs, kReleaseTailMaxMs) : 0);
+  }
   int releaseTailMs() const { return voices_.releaseTailMs(); }
 
   // A learned pedal's ends, from where it is now: a console whose swell shoe
