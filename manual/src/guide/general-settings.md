@@ -1,34 +1,41 @@
 # Settings
 
-The **Settings** window holds the program and the player's console: the display mode, the folders, the sample cache and the language, the audio device and the output dynamics, the performance of the audio engine, MIDI, the console's own messages and buttons, the console display, remote control and diagnostics. This page lists every control on every tab in the order the window shows them: what it does, its default, its range or options, when it takes effect and where it is stored. The topics behind the controls have pages of their own ([Audio, room and mixer](audio.md), [MIDI and consoles](midi.md), [Memory, loading and streaming](memory.md), [Playing](playing.md), [Remote control](remote.md)); this page links to them for depth. The settings that belong to one organ (how it is read from disk, which stops load, its outputs, voicing, equaliser and room) are in [Organ settings](organ-settings.md).
+The **Settings** window holds the program and the player's console: the display mode, the folders, the sample cache and the language, the audio device, the outputs and the speakers, the performance of the audio engine, MIDI, how samples are loaded, remote control and diagnostics. This page lists every control on every page in the order the window shows them: what it does, its default, its range or options, when it takes effect and where it is stored. The topics behind the controls have pages of their own ([Audio, room and mixer](audio.md), [MIDI and consoles](midi.md), [Memory, loading and streaming](memory.md), [Playing](playing.md), [Remote control](remote.md)); this page links to them for depth. The settings that belong to one organ (which stops load, its levels, routing, voicing, equaliser, MIDI, temperament and room) are in [Organ settings](organ-settings.md).
 
 ## Opening the window
 
-The **Settings** button in the top bar opens a menu with one entry for each tab of the window. Each entry opens the window on that tab.
+The **Settings** button in the top bar opens a menu with the sections of the window: **General...**, **Performance...**, **Sample loading...**, **Remote control...** and **Diagnostics...**, and the submenus **Audio** and **MIDI** with their pages. Each entry opens the window on that page. No organ needs to be loaded.
 
 ![The Settings menu](../images/menu-settings.png)
 
-| Application | Entries |
+| Section | Pages |
 |---|---|
-| Standalone | **General...**, **Audio...**, **Performance...**, **MIDI...**, **Console MIDI...**, **Console display...**, **Remote control...** |
-| VST3, LV2 and AU plugins | **General...**, **Performance...**, **Console display...** |
+| **General** | |
+| **Audio** | **Device**, **Outputs**, **Speaker channels**, **Speaker groups**, **Output EQ**, **Crossovers**, **EQ for all organs** |
+| **Performance** | |
+| **MIDI** | **Keyboards**, **Pedals**, **Program buttons**, **Combination buttons**, **Console MIDI**, **Console display**, **Controllers** |
+| **Sample loading** | |
+| **Remote control** | |
+| **Diagnostics** | |
 
-The **Diagnostics** tab opens from **Help > Diagnostics...**. The organ's own settings are in the **Organ** menu; the metronome, the tuner, the recorder, the couplers and the split keyboard are in the **Window** menu; the combination sets are in the Combinations window. See [A tour of the window](window.md#the-top-bar).
+The **Diagnostics** page also opens from **Help > Diagnostics...**. The organ's own settings are in the **Organ** menu; the metronome, the tuner, the recorder, the couplers and the split keyboard are in the **Window** menu; the combination sets are in the Combinations window. See [A tour of the window](window.md#the-top-bar).
 
-The window is titled **Settings**, opens at 960 x 560 pixels and can be resized. Its tabs, in order: **General**, **Audio**, **Performance**, **MIDI**, **Console MIDI**, **Console display**, **Remote control**, **Diagnostics**. Opened from the top bar's button with no tab named, it shows the tab it was last closed on. In a narrow window each tab name keeps its words whole and a two-word name takes two lines. The **?** button at the right end of the tab bar opens this manual at the section of the tab in front. The Esc key closes the window. A label at the top of each tab reads **All organs**: what is set here is the same on every organ. A part of a tab with another reach has its own label, such as **New organs** beside **Default channels**. See [What a setting reaches](organ-settings.md#what-a-setting-reaches). The window has no OK or Cancel button: each control acts when it is changed, and the **Takes effect** column below says whether that is at once or later.
+The window is titled **Settings**, opens at 960 x 600 pixels and can be resized. The sections are the first row of tabs, and the pages of a section the second. Opened with no page named, it shows the page it was last closed on. The **?** button at the right end of the first row opens this manual at the page in front. The Esc key closes the window.
+
+Each page has a **Save** button at its top. Most settings act and are saved as they are changed, and the **Takes effect** column below says when; **Save** writes them at once and says **Saved**. A label beside it reads **All organs**: what is set here is the same on every organ. Two pages, **Sample loading** and **Combination buttons**, can also hold a copy for one organ, and have three buttons in place of the one; see [What a setting reaches](organ-settings.md#what-a-setting-reaches).
 
 ![The ? button at the end of the tab bar](../images/settings-help-button.png)
 
 > [!NOTE]
-> In the VST3, LV2 and AU plugins the window has no **Audio**, **MIDI**, **Console MIDI** or **Remote control** tab: the host owns the audio device and the MIDI ports. The output limiter and compressor of the **Audio** tab are a standalone feature; in a plugin the host's own effects shape the output.
+> In the VST3, LV2 and AU plugins the window has no **Device**, **Keyboards**, **Pedals**, **Console MIDI** or **Remote control** page: the host owns the audio device and the MIDI ports. The output limiter and compressor of the **Device** page are a standalone feature; in a plugin the host's own effects shape the output.
 
 ### Display mode
 
-**Display mode** on the **General** tab chooses how much the window shows. **Simple** shows the main settings, with the **Quality** and **Performance** presets; **Advanced** shows every setting. The tables below mark the rows that only **Advanced** shows. In **Simple**, **Custom** is greyed in both preset boxes: a preset is chosen whole, and the settings under it are set one by one in **Advanced**.
+**Display mode** on the **General** page chooses how much the window shows. **Simple** shows the main settings, with the **Quality** and **Performance** presets; **Advanced** shows every setting. The tables below mark the rows that only **Advanced** shows. In **Simple**, **Custom** is greyed in both preset boxes: a preset is chosen whole, and the settings under it are set one by one in **Advanced**.
 
 ## General
 
-![The General tab](../images/general-general.png)
+![The General page](../images/general-general.png)
 
 | Control | What it does | Default | Range or options | Takes effect | Shown in |
 |---|---|---|---|---|---|
@@ -39,7 +46,7 @@ The window is titled **Settings**, opens at 960 x 560 pixels and can be resized.
 | **Cache folder** | Where the sample cache is written, and where organs unpacked from their archives are kept (`Packaged/`). A folder that cannot be created is replaced by the default for that load. | **Default**, the `cache` folder in the data folder | **Choose...** opens a folder chooser; **Default** returns to the default folder | At the next load | Advanced |
 | **Delete all caches** | Deletes the sample cache in the folder shown. Each organ then reads its samples again at its next load. The tooltip gives the size, or **No sample cache in this folder**. | | | At once | Advanced |
 | **Package folder** | Where the player keeps packages. A composite organ looks here, and in the folders directly in it, for the organs it plays. | **None** | **Choose...** opens a folder chooser; **Clear** removes it | At the next load | Advanced |
-| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#organ), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
+| **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#loading), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
 | **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | Both |
 
 Under them, the language and the look of the text:
@@ -56,9 +63,11 @@ The note under them reads **Language and font apply at the next start.** A strin
 
 ## Audio
 
-![The Audio tab](../images/general-audio.png)
+### Device {#device}
 
-The upper part of the tab is the device selector of the audio library. It chooses where Masterpiece sends sound. Its controls are described here generically; their labels and the choices offered depend on the system and the driver. The MIDI inputs and outputs are on the [MIDI](#midi) tab.
+![The Device page](../images/general-audio.png)
+
+The upper part of the page is the device selector of the audio library. It chooses where Masterpiece sends sound. Its controls are described here generically; their labels and the choices offered depend on the system and the driver. The MIDI inputs and outputs are on the [Keyboards](#keyboards) page.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -71,13 +80,13 @@ The upper part of the tab is the device selector of the audio library. It choose
 
 Below the selector, a line reads **Note delay: N ms (buffer N ms, output N ms)**, with **room correction N ms** added while a room correction filter adds delay. It shows the whole delay from a key to the speaker for the open device.
 
-### Automatic setup
+#### Automatic setup
 
 **Automatic setup**, at the right end of the note delay line, measures this computer on a generated organ (two manuals of 61 keys with 12 stops each), silently, and sets the engine settings that give the most voices: the settings of the [Performance](#performance) tab and the polyphony limit. The device, rate and buffer size stay as they are. Close web browsers and other heavy programs first.
 
 The window **Automatic setup** has **Start**, **Stop**, **Apply the best settings**, **Restore previous settings**, **Copy report** and **Close**. It measures the player's settings and each engine option turned the other way, as the [Performance check](window.md#performance-check) does on the loaded organ, and applies a setup only when it plays at least 5 % more voices. **Restore previous settings** puts back the settings in force before the last apply.
 
-After the first-run wizard, the check runs on its own, silently, two seconds after the next organ loads. The button is also on the **Diagnostics** tab. It is offered on Windows, macOS, Linux, Raspberry Pi and iPad, and missing on Android and on iPhone.
+After the first-run wizard, the check runs on its own, silently, two seconds after the next organ loads. The button is also on the **Diagnostics** page. It is offered on Windows, macOS, Linux, Raspberry Pi and iPad, and missing on Android and on iPhone.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -85,9 +94,9 @@ After the first-run wizard, the check runs on its own, silently, two seconds aft
 | Level slider (beside the box) | The level of the tone. Raise it if the speaker still sleeps; lower it if the tone is audible. Active while the box is ticked. | -60 dB when first switched on | -80 to -40 dB in steps of 1 dB | At once |
 | **Starting volume** | The master volume each time the program starts, and the most a new organ starts at. An organ with a volume of its own loads at that. -40 dB is silence. | 0 dB | -40 to 0 dB in steps of 1 dB | Next start; a new organ when it loads |
 
-Which device channels each output of the organ plays on is set in [Organ settings > Outputs](organ-settings.md#outputs).
+Which device channels each output of the organ plays on is set in [Organ settings > Outputs](#outputs).
 
-### Output dynamics
+#### Output dynamics
 
 Under them, the compressor and the peak limiter on the output, after the master fader. Both are off until they are switched on, and while off the engine does not call them. A graph beside the compressor draws its transfer curve: input level across, output level up, in dBFS. [Audio, room and mixer](audio.md#output-compressor-and-limiter) describes how they work.
 
@@ -121,11 +130,76 @@ The sliders and the boxes under the compressor are greyed while it is off. The p
 
 [Audio, room and mixer](audio.md) explains choosing a buffer size and a driver.
 
+### Outputs {#outputs}
+
+![The Outputs page](../images/general-outputs.png)
+
+The outputs of the machine, with a strip for each. Up to 1,024 outputs can be set up, each stereo or mono, each on device channels of its own; an output can also play into other outputs through sends. The outputs belong to the machine and are the same for every organ; where the ranks play belongs to the organ, on [Rank routing](organ-settings.md#rank-routing). [Audio, room and mixer](audio.md#output-routing-and-the-mixer) explains how the parts fit together.
+
+
+| Control | What it does | Default | Range or options | Takes effect |
+|---|---|---|---|---|
+| **Outputs** | The number of outputs. Lowering the count sends the ranks that played on a removed output to the default destination. | **1 output** | **1 output** to **1024 outputs** | At once |
+| **Ranks play through** | The default destination: where every rank with no route of its own plays, on every organ. | Output 1 | Each output, each speaker group | At once |
+| **Narrow strips** | More strips in view: the scales keep their ticks, without numbers. | Off | On, off | At once; global file `narrowstrips 1` |
+| Status line | **N ranks, N routed by hand**, with **N stale** when a rank points at an output that no longer exists. | | | |
+| Outputs line | Each output's device channels, such as **Output 2: 3-4**; a run of stereo outputs on consecutive channels as one entry, such as **Outputs 1-24: 1-48**; a mono, named or copied output by its name, with **(mono)** for a mono one. **the device gives N channels: the outputs past them play on 1-2** follows when the device has fewer channels than the outputs name. | | | |
+
+Each output has a strip with a fader, a meter, **Mute**, **Solo** and a **MIDI** button, as on [Levels](organ-settings.md#levels). The faders are kept for every organ.
+
+**Stored.** In the global file: `buses` (each output's number, `m` for mono, its device channels counted from 0, and its sends with their levels), `busname`, `defaultroute`, `busir` (the rooms), `buseq`, `busfilt`, `livepair` (the output faders not at 0 dB) and `groups` (the speaker groups). An organ file from an earlier version that still holds outputs gives them to the global file once, when the global file has none.
+
+### Speaker channels {#speaker-channels}
+
+![The Speaker channels page](../images/general-speaker-channels.png)
+
+One row per output: a button **Output N** that picks it, a name (placeholder **Name, for example: Gallery left**; the name shows on its strip and in every list), and **Stereo** or **Mono**. The output picked shows its device channels and the other outputs as boxes to tick, under the list: **NAME plays on the device channels** and **NAME also plays into**. Stereo takes the channels two at a time: the first two are the output, the rest copies. Each send has its own level, from -60 to +12 dB in steps of 0.5; a double-click sets 0 dB. An output that already plays into the one picked, itself or through others, takes no send back, so no loop can be made: its box is greyed, with the tooltip **NAME already plays into NAME: a send back would make a loop**.
+
+**All stereo, in order** and **All mono, in order** give every output its channels in turn from channel 1, two in stereo and one in mono, without copies.
+
+### Speaker groups {#speaker-groups}
+
+![The Speaker groups page](../images/general-speaker-groups.png)
+
+A rank sent to a speaker group sounds on the group's outputs, note by note. **Add a speaker group** adds one; each group has a name (placeholder **Name, for example: Swell box**; it replaces the group's number in every list of where ranks play), a box per output to tick, a way to spread the notes, and **Remove**. A group without a name is **Speaker group N**. A rank sent to a group with no output ticked is silent.
+
+| Spread | What it does |
+|---|---|
+| **Across the octave** (default) | Each note of an octave on the next output; each octave and each stop starts one further on. |
+| **Chromatic** | Each note on the next output. |
+| **By stop** | Each stop whole on one output, the stops taking the outputs in turn. |
+
+A stop's perspectives, tremulant ranks and mixture ranks sound together on one output.
+
+### Output EQ {#output-eq}
+
+![The Output EQ page](../images/general-output-eq.png)
+
+One output's EQ at a time, chosen in the box at the top: ten bands to start with, up to 32, each a **Peak**, **Low shelf**, **High shelf**, **Low pass**, **High pass** or **Notch** with its frequency, width and gain; **Add** adds a peak at 1 kHz and **Remove band** takes one away. It is a correction for the speaker on that output. It acts after what the output sends to the other outputs, which have their own, and before its meter. The curve shows the output's crossover filters too. A fader moved turns the EQ on; **Flat** puts every band back to 0 dB at the frequency and width it came with. Off or flat, the output is not filtered.
+
+- **Room correction**: a correction filter from a room measurement, per output pair. **Load...** reads the file, **On** switches it, **Clear** takes it away, and a level slider (-24 to +12 dB, 0 dB by default) sets its level on top of the file's own. It acts after the output's EQ and before the crossover filters. See [Room correction](room-correction.md).
+- **Profile**: **No profile** or a named EQ. **Save as profile...** keeps the output's EQ under a name, such as the speaker's; **Delete profile** removes it. A profile is the same on every organ, and a change to it reaches every output that follows it.
+- **Import...** and **Export...** read and write the EQ as Equalizer APO text. Lines the program cannot use are listed after an import.
+
+### Crossovers {#crossovers}
+
+![The Crossovers page](../images/general-crossovers.png)
+
+One row per output: **High-pass** and **Low-pass**, each **Off** or 20 Hz to 20 kHz, picked from its list or typed in Hz or kHz (`80`, `1.2k`), with its kind: **Butterworth 12 dB**, **Butterworth 24 dB**, **Linkwitz-Riley 12 dB** or **Linkwitz-Riley 24 dB**; a **Delay** of 0 to 100 ms; and **Invert** under **Polarity**. Butterworth is 3 dB down at its frequency, for keeping the lowest or highest notes from a speaker; Linkwitz-Riley is 6 dB down, so a low-pass and a high-pass at the same frequency add up flat. The delay sets drivers at different depths in time: 1 ms is 34 cm. The filters act after the output's EQ and before its meter. All off, the output is not touched. Nothing decides the bands: [A subwoofer, or a speaker of several ways](audio.md#a-subwoofer-or-a-speaker-of-several-ways) gives the steps.
+
+### EQ for all organs {#eq-for-all-organs}
+
+![The EQ for all organs page](../images/general-eq.png)
+
+An equaliser for the speakers and the room, heard on every organ with none of its own. The controls are those of [Organ EQ](organ-settings.md#equalizer): the bands, the presets to choose from and the headphone search. **Reset** sets it off and flat. An organ keeps an EQ of its own with **Save** on its Organ EQ page.
+
+**Stored.** The global file key `defaulteq`.
+
 ## Performance
 
-![The Performance tab](../images/general-performance.png)
+![The Performance page](../images/general-performance.png)
 
-How the audio engine uses the processor, and how many pipes sound at once. Every setting on this tab holds for every organ.
+How the audio engine uses the processor, and how many pipes sound at once. Every setting here holds for every organ.
 
 | Control | What it does | Default | Range or options | Takes effect | Shown in |
 |---|---|---|---|---|---|
@@ -156,25 +230,28 @@ Each preset sets **Render threads** to **Automatic** and leaves **Bind render th
 
 ## MIDI
 
-![The MIDI tab](../images/general-midi.png)
+The console: its keyboards, its pedals, its buttons, its messages and displays. What plays the loaded organ in particular is in the **MIDI** section of [Organ settings](organ-settings.md#midi). [MIDI and consoles](midi.md) explains the channel assignment and learning in depth.
 
-The console's MIDI: the inputs and the outputs, the default channels and devices, and how stops and keys answer and echo. The keyboards of the loaded organ are on the **MIDI** tab of [Organ settings](organ-settings.md#midi); the console's own buttons and messages are on the [Console MIDI](#messages-to-the-console) tab. [MIDI and consoles](midi.md) explains the channel assignment and learning in depth.
+### Keyboards {#keyboards}
 
-### Inputs, channels and outputs
+![The Keyboards page](../images/general-midi.png)
+
+#### Inputs, channels and outputs
 
 | Control | What it does | Default | Range or options | Takes effect and storage | Shown in |
 |---|---|---|---|---|---|
 | **MIDI inputs** | One tick box per MIDI input device, plus inputs Masterpiece opens itself (the JACK MIDI port on Linux, the port made by `--virtual-midi`). A device another program holds is shown as **NAME  -  in use by another program; opened when it is free** and stays ticked; Masterpiece opens it when it is released. | All inputs ticked | Each input on or off | At once. Unticked inputs are kept in the global file as `midiinputoff <name>`. | Both |
 | **Bluetooth MIDI...** | Opens the system's pairing dialog for a Bluetooth MIDI device. Shown where the system offers it. | | | At once | Both |
-| **MIDI outputs** | A tick box per output port, beside the inputs (under them in a narrow window): the ports that light a console's drawstops and receive the console display and the messages of the Console MIDI tab. Ticked ports stay listed while disconnected. Reads **None** when the system has no output. | None ticked | Each output port of the system | At once. Global file key `midioutput <name>`, a line per ticked port. | Both |
+| **MIDI outputs** | A tick box per output port, beside the inputs (under them in a narrow window): the ports that light a console's drawstops and receive the console display and the messages of the Console MIDI page. Ticked ports stay listed while disconnected. Reads **None** when the system has no output. | None ticked | Each output port of the system | At once. Global file key `midioutput <name>`, a line per ticked port. | Both |
 | **Default channels** | One box for the pedal and one for each of manuals 1 to 5: the channel each keyboard of an organ comes in on, for organs with no channels saved for them, each with a box for the device it comes from (**Any device**: every device sending on the channel plays it). An organ's own choice keeps it. | **-** (none), **Any device** | **-**, 1 to 16; **Any device** and each device known | At the next organ load; set in the first-run wizard, at once on the organ already loaded unless it has channels of its own. Global file key `consolechannel <role> <channel> [<device>]`, with role 0 for the pedal and 1 onward for the manuals. | Both |
+| **Copy from this organ** | Takes the channels of the organ loaded as the default channels. The line beside it names the defaults, such as **Default for organs with no channels saved: Pedal 1; Manual 1 2**. | | | At once. | Advanced |
+| **Clear default** | Removes the default channels. | | | At once. | Advanced |
 | **Ignore velocity on newly mapped manuals** | A manual mapped from now on plays every key at the same strength, on every organ. Turn it off for velocity-sensitive keyboards. Manuals already mapped keep their own setting, in their MIDI window. | On | On, off | At once, for manuals mapped afterwards. Global file key `newkeyboardsignorevelocity 0`, written only while off. | Both |
-| **Same combination buttons on every organ** | The numbers of generals, divisionals, reversibles and scoped pistons in the Combinations window stay as they are now on every organ, so a console's pistons are set up once. A change on one organ is every organ's. | Off | On, off | At once. Global file key `sharedpistoncounts <generals> <divisionals> <reversibles> <scoped>`, written only while on. | Both |
 
 > [!NOTE]
 > The processor holds the MIDI output ports, so lamps, key echo and the console display work with any window open or none. The ports open again at the next start. A port that is not plugged in keeps its name and its tick.
 
-### Answering and echoing
+#### Answering and echoing
 
 | Control | What it does | Default | Range or options | Takes effect and storage | Shown in |
 |---|---|---|---|---|---|
@@ -187,15 +264,41 @@ The console's MIDI: the inputs and the outputs, the default channels and devices
 | **Debounce: when learning, a key counts once held a quarter second** | For a console whose contacts send stray notes: a shorter note is not learned. Controllers and program changes are learned at once. Leave it off for pistons that send only a short note. | Off | On, off | At once. Global file key `learnnoisefilter`, written only while on. | Advanced |
 | **Archive everything played** | Records every MIDI message played into files of their own, one for each stretch of playing. Three boxes beside it: **ends after 10 s of silence**, **30 s**, **1 min**, **2 min**, **5 min** or **10 min** (default 30 s); **up to 100 MB**, **250 MB**, **500 MB**, **1 GB**, **2 GB** or **5 GB** (default 500 MB); **kept 7 days**, **30**, **90** or **365 days** (default 90). Each stretch is a standard MIDI file in `Documents/Masterpiece/Recordings/Archive`, by date. The oldest files go first when the folder passes its size or age. | Off | On, off | At once. Global file keys `archive`, `archivesilence`, `archivemb`, `archivedays`. | Advanced |
 
-Under them, **Save mappings** writes the mapping to disk and **Clear all mappings** removes every binding of the mapping in use; the empty mapping reaches disk with **Save mappings**, or with the next learned binding or channel change. The status reads **MIDI mappings: N**, and adds **LEARNING: move a control now** while a learn waits. Both buttons are shown in **Advanced**.
+Under them, **Clear all mappings** removes every binding of the console and of the organ loaded, at once. The status reads **MIDI mappings: N**, and adds **LEARNING: move a control now** while a learn waits. The button is shown in **Advanced**.
 
 **Stored.** The mapping is written to the user's data folder, and the sample set stays untouched. Bindings for one organ's stops, shoes, manuals and divisionals go to that organ's `.mpmidi` file. Bindings for the console's own actions (the sequencer, generals, page, layout, transpose, temperament, recorder and power buttons) go to `midi/console.mpmidi` and apply to every organ. The files are rewritten after each learned binding.
 
-## Console MIDI {#messages-to-the-console}
+### Pedals {#pedals}
 
-![The Console MIDI tab](../images/general-console-midi.png)
+![The Pedals page](../images/general-pedals.png)
 
-The console's own buttons, which the organ file never mentions, and the messages Masterpiece sends to the console. Each message goes out on the ports ticked under **MIDI outputs**. Each learn button opens a menu: the mapping it has (or **Not mapped**), **Learn**, **Clear** and **MIDI window...**. After **Learn**, press or move the control on the console. The button is orange while it waits and green once it is mapped. [MIDI and consoles](midi.md) covers right-click learning on the console itself; the sequencer and the pistons are learned in the [Combinations window](playing.md#mapping-the-pistons-to-a-console), the temperament and transposer buttons in the [tuning panel](playing.md#temperament), and the recorder's buttons in the [Recorder](playing.md#record-and-play-on-the-console).
+The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next, unless the organ maps that box itself. The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
+
+**Learn** waits for a pedal: the row reads **Move the pedal now** and the button **Cancel**. **Clear** removes it.
+
+### Program buttons {#program-buttons}
+
+![The Program buttons page](../images/general-program-buttons.png)
+
+What the console's buttons do in the program, the same on every organ: panic, the pages and the layouts, the windows, the transposer, the temperaments, the recorder, the volume and more, in a list with what works each. The list has a filter, **Learn**, **Learn in turn**, **Clear** and **MIDI window...**, described under [Stops and controls](organ-settings.md#stops-and-controls).
+
+### Combination buttons {#combination-buttons}
+
+![The Combination buttons page](../images/general-combination-buttons.png)
+
+The buttons of the combinations: Set, the generals, the divisionals, the reversibles, the scoped pistons and the sequencer, in a list of the same kind. **Learn in turn** teaches a row of pistons in one go: press them one after another.
+
+The buttons are the same on every organ. An organ on which a button does something else can keep a copy of its own: learn it with that organ loaded, then **Save for this organ**. The buttons as they were stay for the other organs. **Delete this organ's copy** goes back to them.
+
+| Control | What it does | Default | Range or options | Takes effect and storage |
+|---|---|---|---|---|
+| **Same combination buttons on every organ** | The numbers of generals, divisionals, reversibles and scoped pistons in the Combinations window stay as they are now on every organ, so a console's pistons are set up once. A change on one organ is every organ's. | Off | On, off | At once. Global file key `sharedpistoncounts <generals> <divisionals> <reversibles> <scoped>`, written only while on. |
+
+### Console MIDI {#messages-to-the-console}
+
+![The Console MIDI page](../images/general-console-midi.png)
+
+The console's power buttons, and the messages Masterpiece sends to the console. Each message goes out on the ports ticked under **MIDI outputs**. Each learn button opens a menu: the mapping it has (or **Not mapped**), **Learn**, **Clear** and **MIDI window...**. After **Learn**, press or move the control on the console. The button is orange while it waits and green once it is mapped. [MIDI and consoles](midi.md) covers right-click learning on the console itself; the sequencer and the pistons are learned in the [Combinations window](playing.md#mapping-the-pistons-to-a-console), the temperament and transposer buttons in the [tuning panel](playing.md#temperament), and the recorder's buttons in the [Recorder](playing.md#record-and-play-on-the-console).
 
 | Row | Controls | What each does | Shown in |
 |---|---|---|---|
@@ -204,20 +307,17 @@ The console's own buttons, which the organ file never mentions, and the messages
 | | **Lit: hex messages**, **Dark: hex messages** | MIDI messages in hex sent when the lamp lights and when it goes dark, as well as the one above; several are separated by commas (`90 3C 7F, B0 14 7F`). | Both |
 | **On organ load** | Hex messages, **Send now** | Sent each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Empty sends nothing. **Send now** sends them at once, to try them. | Both |
 | **On organ unload** | Hex messages, **Send now** | Sent when an organ unloads: before the next organ loads, and when the program quits. For a relay that turns the speakers off. | Both |
-| **Console** | **Learn page -**, **Learn page +**, **Learn console size** | Previous console page, next console page, next console layout. | Advanced |
-| | **Learn panel**, **Learn keyboard**, **Learn combinations** | Show the stop-list panel, the on-screen keyboard and the combinations window. | Advanced |
-| **Expression pedals** | Four rows, each a name (**Expression pedal 1** to **Expression pedal 4**), its mapping or **Not mapped**, **Learn** and **Clear** | Each pedal of the console, learned once: on every organ the first pedal works the first swell box, the second the next, unless the organ maps that box itself. After **Learn** the row reads **Move the pedal now** and the button reads **Cancel**. | Both |
 | **Score app** | **Learn score page -**, **Learn score page +**, then **Sends**: message, channel and two numbers | A piston learned here turns the page in a score app on a tablet or another program: it sends the message chosen (**Note**, **Controller** or **Program change**) on the MIDI outputs, the first number for the next page and the second for the page before. Default: notes 127 and 126 on channel 16. Teach the same message to the score app. The same buttons turn the page of the program's own score panel. | Both |
 
 A message field that does not read is outlined in red and keeps its last good value.
 
 **Stored.** In the global file: `readylamp note|cc <channel> <number>`, `readylamplit`, `readylampdark`, `loadmessage`, `unloadmessage` and `scorepage <kind> <channel> <next> <before>`. The learned buttons go to `midi/console.mpmidi`.
 
-## Console display
+### Console display
 
-![The Console display tab](../images/general-display.png)
+![The Console display page](../images/general-display.png)
 
-This tab drives the text displays on a console's jamb by system exclusive messages through the MIDI outputs. It drives external hardware only. The default prefix 7D sends the Hauptwerk LCD message, which console display units read: two lines of 16 characters per display. Lines 1 and 2 go to the display number and lines 3 and 4 to the next display; with lines 3 and 4 blank, one display is enough. Another prefix sends one message per line for other hardware. Tick a port under **MIDI outputs** on the **MIDI** tab first: the messages leave through the ports that light the drawstops.
+This page drives the text displays on a console's jamb by system exclusive messages through the MIDI outputs. It drives external hardware only. The default prefix 7D sends the Hauptwerk LCD message, which console display units read: two lines of 16 characters per display. Lines 1 and 2 go to the display number and lines 3 and 4 to the next display; with lines 3 and 4 blank, one display is enough. Another prefix sends one message per line for other hardware. Tick a port under **MIDI outputs** on the **MIDI** tab first: the messages leave through the ports that light the drawstops.
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
@@ -242,9 +342,84 @@ Masterpiece clears the displays as it closes.
 
 **Stored.** In the global file as `lcd <on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`: `<on>` is 1 or 0, `<display>` the display number, `<width>` the characters per line, each `<line>` the number of the choice in its box (1 for **(blank)** to 11 for **General**, in the order of the table above) and `<prefix>` the hexadecimal bytes, which run to the end of the line. The colour has its own line, `lcdcolour`. The setup is read again at the next start. The main window sends the display four times a second whether or not this tab is open, so the display follows the organ with any window open or none.
 
+### Controllers {#controllers}
+
+![The Controllers page](../images/general-controllers.png)
+
+The pad controllers, such as a Launchpad: the device, and what each pad does. The same as **Window > Controllers**; see [MIDI and consoles](midi.md). The device is the same on every organ, and the stops on its pads are saved for the organ loaded.
+
+## Sample loading {#sample-loading}
+
+![The Sample loading page](../images/general-sample-loading.png)
+
+How samples are held in memory and what they play through. The settings are every organ's, or a copy of the organ loaded: the label at the top says which are shown, and the three buttons choose who keeps them (see [What a setting reaches](organ-settings.md#what-a-setting-reaches)). When other organs have copies of their own, **Save for all organs** asks: **Keep copies** changes nothing in them; **Delete copies** makes them follow the settings for all organs, and leaves the rest of each organ's settings as it is.
+
+The engine switches act at once. The others take effect the next time an organ is loaded; **Load the organ** is on the organ's [Loading](organ-settings.md#loading) page. In **Simple** the page shows **Quality** alone. **Revert changes** returns every control to its state when the page opened. Changes left without a **Save** are kept as the copy of the organ loaded, or for all organs with none loaded.
+
+### Engine switches
+
+Shown in **Advanced**.
+
+| Control | What it does | Default | Range or options | Takes effect |
+|---|---|---|---|---|
+| **Bypass all effects** | Plays the samples with no wind model, tremulants, enclosures or voicing, for a slow computer. While it is on, the switches below it are greyed out. | Off | On, off | At once |
+| **Wind model** | Simulates the wind supply. Off uses the constant-volume fast path. | On | On, off | At once |
+| **Moving reservoir boards** | Treats the reservoir boards as moving bodies: the wind overshoots and wobbles when a chord lands. | Off | On, off | At the next load |
+| **Tremulants** | Applies the organ's tremulants. | On | On, off | At once |
+| **Enclosures (swell shades)** | Applies the organ's enclosures. | On | On, off | At once |
+| **Voicing** | Applies the level and tuning of the [Voicing](organ-settings.md#voicing) page. With the box off the organ plays as recorded; the adjustments stay in the voicing sets and apply again when the box is ticked. | On | On, off | At once, for the notes that start afterwards |
+| **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. | Off | On, off | At once, for the notes that start afterwards |
+
+### Quality
+
+**Quality** moves the settings indented under it together: **Bits per sample**, **Load in mono**, **Stream releases from disk**, **Compression in memory** and **Releases**. Each preset also sets **Preload** to whole samples. The box shows **Custom** whenever the settings match no preset. Shown in both modes; in **Simple**, **Custom** is greyed. It takes effect at the next organ load.
+
+| Preset | Bits per sample | Mono | Streaming | Compression | Releases |
+|---|---|---|---|---|---|
+| **Best** (default) | As recorded | Off | Off | Off | Organ default |
+| **High** | As recorded | Off | On | On | Organ default |
+| **Recommended** | 16-bit | Off | On | Off | Organ default |
+| **Compact** | 16-bit | Off | On | On | Organ default |
+| **Small** | 16-bit | On | On | On | Organ default |
+| **Smallest** | 16-bit | On | On | On | The shortest only |
+| **Custom** | As set | As set | As set | As set | As set |
+
+### Memory
+
+Shown in **Advanced**.
+
+| Control | What it does | Default | Range or options | Takes effect |
+|---|---|---|---|---|
+| **Preload** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples** | **Whole samples**, **First loop**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. | Next load |
+| **Bits per sample** | What a held frame costs in memory. **As recorded** keeps each file's 16 or 24 bits. **20-bit** holds a 16-bit file at its own sixteen bits. **16-bit** scales each sample by its own peak first, so a quiet stop keeps the full sixteen bits. | **As recorded** | **As recorded**, **20-bit**, **16-bit**, **32-bit float** | Next load |
+| **Releases** | Which of each pipe's releases are loaded. Many organs record a short and a long release per pipe; keeping one uses less memory and loads faster. | **Organ default** | **Organ default**, **Longest only**, **Shortest only**, **None** | Next load |
+| **Stream releases from disk** | Holds only the start of each release in memory and reads the rest from disk while it plays. Releases are the only samples worth streaming: they run several seconds and play once from the start, straight through. Needs a disk that keeps up. | Off | On, off | Next load |
+| Stream box (beside the tick) | How much of each release stays in memory when streaming is on. A larger share gives a slow disk longer to catch up. Greyed out while streaming is off. | **First second** | **First second**, **First 25%**, **First 50%**, **First 75%** | Next load |
+| **Load in mono (halves memory, gives up the stereo image)** | Folds each stereo sample to one channel. | Off | On, off | Next load |
+| **Compression in memory** | Holds 16- and 24-bit samples in a lossless compressed form and decodes them as they play. The sound is identical; memory use is lower. Greyed for **20-bit** and **32-bit float**. | Off | On, off | Next load |
+| Compression box (beside the tick) | How hard the samples are compressed. **Light compression**: about two thirds of their memory at 24 bits and three quarters at 16 bits, at almost no processor cost. **Medium compression**: about half. **Maximum compression**: about a third, for more processor time per voice. **Lossy light** and **Lossy max** (experimental): the low bits under each sample's own noise floor rounded away, then coded as **Maximum compression**; see [Lossy levels](memory.md#lossy-levels). | **Maximum compression** | **Light compression**, **Medium compression**, **Maximum compression**, **Lossy light**, **Lossy max** | Next load |
+| **Sample rate** | Converts samples to this rate while loading. A 96 kHz set on a 48 kHz device is held at twice the size it needs otherwise. Only the two lower rates are offered. | **As recorded** | **As recorded**, **48 kHz**, **44.1 kHz** | Next load |
+
+A change to a setting that decides what the sample cache holds (resident format, mono, compression, streaming, preload, sample rate, releases, release length) rebuilds the cache at the next load. While such a change is pending the page shows **The cache is rebuilt when this window closes. It can take several minutes.** The cache itself is set on the [General](#general) page.
+
+### Releases
+
+Shown in **Advanced**.
+
+| Control | What it does | Default | Range or options | Takes effect |
+|---|---|---|---|---|
+| **Release length** | Each release is kept up to this length and fades out over its whole length. A shortened release is always held in memory. Useful for an organ played in a room with its own reverberation or under an impulse response. The two shortest end a note quickly, as a tracker action does: for fast repeated notes. **Releases** set to **None** loads no release at all, for a player with an external reverb. | **Whole** | **Whole**, **Up to 0.15 s**, **Up to 0.3 s**, **Up to 0.5 s**, **Up to 1 s**, **Up to 1.5 s**, **Up to 2 s**, **Up to 3 s**, **Up to 4 s**; another length set in the file shows as itself | Next load |
+| **Tail cutoff** | A release tail stops once it has stayed below this level for a twentieth of a second. A fast passage on many stops leaves hundreds of tails sounding far below hearing, each costing as much as a note. Each tail is judged alone, so with many stops drawn -80 dB can end the last decay of a full chord audibly early. | **-90 dB** | **Never**, **-80 dB**, **-90 dB**, **-100 dB** | At once; saved with the organ |
+| **Short note release** | A note let go during its attack has not reached the level its release was recorded from. **Scaled** starts the release lower, up to the recorded level at the end of the attack. | **Recorded** | **Recorded**, **Scaled** | At once; organ file `releaseshortgain 1` while scaled |
+| **Release crossfade** | How long the held sound and its release overlap when a key is let go. A definition that gives no overlap, or a very short one, can click or cut the sound off abruptly; a longer crossfade smooths it. **Organ default** keeps the definition's own. | **Organ default** | **Organ default**, **10 ms**, **25 ms**, **50 ms**, **100 ms**, **200 ms** | At once; organ file `releasexfademin <ms>` |
+| **Crossfade curve** | How the two levels move through the overlap. **Straight**: each side's level moves evenly. **Equal power**: the loudness stays even through the overlap. **Exponential**: the held sound dies away as a pipe does, and the release takes over. | **Straight** | **Straight**, **Equal power**, **Exponential** | At once; organ file `releasecurve <0-2>` |
+| **Release buffer** | How much of each streamed release a voice reads ahead of where it plays. **Automatic** times reads of the organ's own files at each load: a quarter of a second on an SSD, up to 2 s on a hard disk; with an organ loaded it reads **Automatic (N s)**. A longer buffer gives a busy disk more time and uses more memory per voice. Greyed while streaming is off. | **Automatic** | **Automatic**, **0.25 s**, **0.5 s**, **1 s**, **2 s** | Next load |
+
+Each release starts where it joins the sustain, aligned by phase, and crosses over from the sustain at a length set by the pipe's pitch. This needs no setting.
+
 ## Remote control
 
-![The Remote control tab](../images/general-remote.png)
+![The Remote control page](../images/general-remote.png)
 
 The web console and the control API, for a tablet or another program on the same network. Present in the standalone application. [Remote control](remote.md) describes the web console, the API, SysEx and OSC in depth.
 
@@ -254,7 +429,7 @@ The web console and the control API, for a tablet or another program on the same
 | **Port** | The HTTP port of the web console and the API. | 8080 | A port number | At once |
 | **Token** | A word every request that changes something must carry. | Empty | Text | At once |
 | **Allow changes from the network** | Lets the network draw stops and move controls. Off, the network can only read: the stops drawn, the levels, the organ loaded. | On | On, off | At once |
-| **Allow quitting Masterpiece and shutting the computer down** | Lets the API quit the program and power the computer off, and the power-off button of the Console MIDI tab work. Shown in the **Simple** display mode too. | Off | On, off | At once |
+| **Allow quitting Masterpiece and shutting the computer down** | Lets the API quit the program and power the computer off, and the power-off button of the Console MIDI page work. Shown in the **Simple** display mode too. | Off | On, off | At once |
 | **This computer only** | Serves the page, the API and OSC on 127.0.0.1 only. | Off | On, off | At once |
 | **Answer the same requests over MIDI (System Exclusive)** | The same protocol over system exclusive messages, on the MIDI inputs and the MIDI outputs, under a unit number. | Off, unit 0 | On, off; unit 0 to 126 | At once |
 | **Answer the same requests over OSC** | The same protocol over OSC, on a UDP port. | Off, port 9000 | On, off; a port number | At once |
@@ -264,7 +439,7 @@ The web console and the control API, for a tablet or another program on the same
 
 ## Diagnostics
 
-![The Diagnostics tab](../images/general-diagnostics.png)
+![The Diagnostics page](../images/general-diagnostics.png)
 
 Masterpiece always keeps a log of the session and the previous one beside it. The log and the report on this tab are what a bug report needs. The tab opens from **Help > Diagnostics...**. The text at the top of the tab gives the log's path, or **No log is being written.**
 
@@ -278,7 +453,7 @@ Masterpiece always keeps a log of the session and the previous one beside it. Th
 | **Log every key release: the release played, its length and start** | The same as `--log-releases`: the release chosen for each key release, its length and where it started. | Off | At once; lasts until Masterpiece closes |
 | **Log audio blocks: late ones and the slowest, once a second**, **Log render threads, once a second**, **Log voices: sounding, the most at once, the pool, once a second**, **Log compression, once a second**, **Log disk streaming: reads and underruns, once a second**, **Log memory: the samples resident, once a second** | Each writes one line a second to the log (`log: <type>: <figures>`), and its figures go into **Copy the report**. | Off | At once; lasts until Masterpiece closes |
 | **Export the diagnostics** | Saves a `.zip` with the report, the logs, the settings, these counters and `cache-history.txt`, the last 200 cache outcomes with their reasons, to attach to a bug report: `masterpiece-diagnostics-<date>-<time>.zip`. | | At once |
-| **Automatic setup** | The same as on the Audio tab. See [Automatic setup](#automatic-setup). | | At once |
+| **Automatic setup** | The same as on the Device page. See [Automatic setup](#automatic-setup). | | At once |
 | **Check for updates daily** | Reads the newest version's number from GitHub, a few bytes, once a day, and offers the download page when it is newer. **Help > Check for updates...** checks at once. See [Files and folders](files.md#privacy). | On | At the next start; `updatecheck` in the global file |
 
 The report box is read-only and shows **Run the checks to see what Masterpiece finds on this device.** until the checks have run. See [Command line](command-line.md) for the log and its options.
@@ -346,26 +521,26 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 
 | Key | Value | Written by |
 |---|---|---|
-| `reopenlastorgan` | `1` or `0`. Always written. | **Reopen the last organ when Masterpiece starts** on the General tab |
-| `startfullscreen` | `1` while the setting is on; absent while it is off. | **Start Masterpiece in full screen** on the General tab |
-| `updatecheck` | `0` when the update check is off; absent while it is on. | **Check for updates daily** on the Diagnostics tab |
+| `reopenlastorgan` | `1` or `0`. Always written. | **Reopen the last organ when Masterpiece starts** on the General page |
+| `startfullscreen` | `1` while the setting is on; absent while it is off. | **Start Masterpiece in full screen** on the General page |
+| `updatecheck` | `0` when the update check is off; absent while it is on. | **Check for updates daily** on the Diagnostics page |
 | `updatecheckedat` | Seconds since 1970 of the last update check. | The update check |
-| `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** tab |
-| `readylamp`, `readylamplit`, `readylampdark`, `loadmessage`, `unloadmessage` | The messages to the console. | The **Console MIDI** tab |
+| `api`, `apiport`, `apiwrite`, `apitoken`, `apipoweroff`, `apilocal`, `apisysex`, `apisysexunit`, `apiosc`, `apioscport` | The remote control settings. | The **Remote control** page |
+| `readylamp`, `readylamplit`, `readylampdark`, `loadmessage`, `unloadmessage` | The messages to the console. | The **Console MIDI** page |
 | `speakerkeepalive` | The level in dB, -80 to -40. Written only while on. | **Keep portable speakers awake** |
-| `startvolume` | The starting volume in dB, -40 to 0. Written only below 0 dB. | **Starting volume** on the Audio tab |
-| `memlimit` | The sample memory limit in MB. Written only when set. | **Memory limit** on the Performance tab |
-| `defaulteq` | `<on> <gain> <band 1> ... <band 10>`, and the frequencies and widths when a band has moved. Written only while the default EQ is on or not flat. | **Save for all organs** on the **Organ EQ** tab of Organ settings |
-| `polyphony` | The voice limit. Written only when set. | **Polyphony limit** on the Performance tab |
-| `autovoicelimit` | `1` while the automatic limit is on. Written only while on. | **Automatic limit** on the Performance tab |
-| `quicksleep` | `1` or `0`. Always written. | **Quick sleep** on the Performance tab |
+| `startvolume` | The starting volume in dB, -40 to 0. Written only below 0 dB. | **Starting volume** on the Device page |
+| `memlimit` | The sample memory limit in MB. Written only when set. | **Memory limit** on the Performance page |
+| `defaulteq` | `<on> <gain> <band 1> ... <band 10>`, and the frequencies and widths when a band has moved. Written only while the default EQ is on or not flat. | **EQ for all organs** in the Audio section |
+| `polyphony` | The voice limit. Written only when set. | **Polyphony limit** on the Performance page |
+| `autovoicelimit` | `1` while the automatic limit is on. Written only while on. | **Automatic limit** on the Performance page |
+| `quicksleep` | `1` or `0`. Always written. | **Quick sleep** on the Performance page |
 | `running` | The path of the organ being loaded or played. Removed at a clean exit; one still present at the next start means the last session ended unexpectedly, which the log records. | The crash guard |
-| `language`, `textsize`, `textfont` | The language code, the text size in percent and the font. Written only when not the default. | The General tab |
+| `language`, `textsize`, `textfont` | The language code, the text size in percent and the font. Written only when not the default. | The General page |
 | `metronome` | `<bpm> <beats> <level>`, then the sound: the tempo, the beats per bar, the level. | The **Metronome** window |
 | `metronomeoutput`, `metronomewindow` | The output pair of the click (written when not **Main**), and the window's place. | The **Metronome** window |
-| `limiter` | `<on> <ceilingDb> <releaseMs>`. | **Output limiter** on the **Audio** tab |
-| `compressor` | `<on> <thresholdDb> <ratio> <attackMs> <releaseMs> <makeupDb> <Hz>`. | **Output compressor** on the **Audio** tab |
-| `loadticks` | `1` or `0`. Always written. | **Click at each 10% while loading** on the General tab |
+| `limiter` | `<on> <ceilingDb> <releaseMs>`. | **Output limiter** on the **Device** page |
+| `compressor` | `<on> <thresholdDb> <ratio> <attackMs> <releaseMs> <makeupDb> <Hz>`. | **Output compressor** on the **Device** page |
+| `loadticks` | `1` or `0`. Always written. | **Click at each 10% while loading** on the General page |
 | `cancelresetskeyboards` | `1`. Written only while on. | **General Cancel also puts the keyboards back on their own manuals** |
 | `emptycombinationsclear` | `1`. Written only while on. | **Empty combinations clear the stops** in the combinations window |
 | `stopsleaveheldnotes` | `1`. Written only while on. | **Stop changes leave the notes already held alone** |
@@ -375,7 +550,7 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `archive`, `archivesilence`, `archivemb`, `archivedays` | The archive switch, and its silence in seconds, size in MB and age in days, each written when it differs from the default. | **Archive everything played** |
 | `combinationsontop`, `combinationsview` | `1` while on top; the view, `1` combinations only, `2` sequencer only. Written only when not the default. | **Always on top** and the view box in the combinations window |
 | `cachewhileplaying` | `1`. Written only while on. | **Cache saving** set to **During silences** |
-| `samplecache` | `0` off; on otherwise. Always written. | **Sample cache** on the General tab |
+| `samplecache` | `0` off; on otherwise. Always written. | **Sample cache** on the General page |
 | `setoffafterstore` | `1`. Written only while on. | **Set turns off after storing** in the combinations window |
 | `pistonsleavebass` | `1`. Written only while on. | **Pistons leave the bass coupler** in the combinations window |
 | `pistonsstaylit` | `1`. Written only while on. | **Pistons stay lit until another is pressed** in the combinations window |
@@ -387,25 +562,25 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `stoplistsize`, `pistonsize`, `bigframenumber` | The sizes of the stop list and the pistons, `1` Large or `2` Larger, and the large frame number. Written only when not the default. | **View > Stop list size**, **Piston size**, **Large frame number** |
 | `playerbar` | `0`. Written only while the bar is closed. | **View > Player bar** |
 | `topbar` | The controls of the top bar in their order, with commas between them: `volume`, `set`, `frame`, `tuning`, `save`, `panic`, `cancel`, `record`, `showscope`, `setscope`, `metronome`, `midi`, `fullscreen`, `space`; `none` for no control. Written only when not the standard bar. | **View > Arrange top bar...** |
-| `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs tab of Organ settings |
-| `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General tab (`professional` is **Advanced**) |
-| `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance tab |
-| `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance tab |
+| `narrowstrips` | `1`. Written only while on. | **Narrow strips** on the Outputs and the Levels pages |
+| `displaymode` | `simple` or `professional`. Always written. | **Display mode** on the General page (`professional` is **Advanced**) |
+| `fasterengine`, `realtimethreads`, `everyprocessor`, `bindthreads` | `1` or `0`. Always written. | The Performance page |
+| `renderthreads` | The number of render threads, `0` for automatic. Always written. | **Render threads** on the Performance page |
 | `midiinputoff` | A device name. One line per unticked input. | **MIDI inputs** |
 | `midioutput` | The name of a ticked MIDI output port, a line each. A port that is not plugged in keeps its name. | **MIDI outputs** |
-| `scorepage` | `<kind> <channel> <next> <before>`. | **Score app** on the Console MIDI tab |
-| `midifeedback`, `midifeedbackvalues`, `midisendsholdecho` | The echo switch, its lit and unlit values, and the leave-out switch. | The MIDI tab |
-| `newkeyboardsignorevelocity`, `sharedpistoncounts` | Velocity for manuals mapped from now on (written only while off); the shared numbers of generals, divisionals and reversibles (written only while on). | The MIDI tab |
+| `scorepage` | `<kind> <channel> <next> <before>`. | **Score app** on the Console MIDI page |
+| `midifeedback`, `midifeedbackvalues`, `midisendsholdecho` | The echo switch, its lit and unlit values, and the leave-out switch. | The **Keyboards** and **Combination buttons** pages |
+| `newkeyboardsignorevelocity`, `sharedpistoncounts` | Velocity for manuals mapped from now on (written only while off); the shared numbers of generals, divisionals and reversibles (written only while on). | The **Keyboards** and **Combination buttons** pages |
 | `combinationsfolded` | The folded sections of the Combinations window: 1 the generals, 2 the divisionals, 4 the reversibles, added together. Written when not 0. | The headings of the Combinations window |
 | `learnalsosends` | `1`. Written only while on. | The learn option of an object's MIDI window |
-| `consolechannel` | A role (0 for the pedal, 1 onward for the manuals), a channel 1 to 16 and, when one is chosen, a device. | **Default channels** on the MIDI tab, and **Save for new organs** in Organ settings |
-| `eqpreset`, `eqpresetnext` | The player's EQ presets. | **Save as preset...** on the **Organ EQ** tab of Organ settings |
+| `consolechannel` | A role (0 for the pedal, 1 onward for the manuals), a channel 1 to 16 and, when one is chosen, a device. | **Default channels** and **Copy from this organ** on the Keyboards page |
+| `eqpreset`, `eqpresetnext` | The player's EQ presets. | **Save as preset...** on the **Organ EQ** page of Organ settings |
 | `library` | A folder holding a sample library (an `OrganInstallationPackages` folder beside it). Added when an organ is loaded from such a folder, and for the standard library folder of a Hauptwerk-format installation when it exists. | Opening organs |
-| `lcd` | `<on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`. The prefix is the hexadecimal bytes, separated by spaces. | The **Console display** tab |
-| `lcdcolour` | `0` to `7`: off, white, red, green, yellow, blue, magenta, cyan. Written when not 1. | **Colour** on the **Console display** tab |
-| `cachedir` | The cache folder, which also holds `Packaged/`. Absent for the default. | **Cache folder** on the General tab |
+| `lcd` | `<on> <display> <width> <line1> <line2> <line3> <line4> <prefix>`. The prefix is the hexadecimal bytes, separated by spaces. | The **Console display** page |
+| `lcdcolour` | `0` to `7`: off, white, red, green, yellow, blue, magenta, cyan. Written when not 1. | **Colour** on the **Console display** page |
+| `cachedir` | The cache folder, which also holds `Packaged/`. Absent for the default. | **Cache folder** on the General page |
 | `organsfolder`, `organsfolderconfirmed` | The folder organ packages are installed into, and whether the player has confirmed it. | **File > Install organ package...** |
-| `packagedir` | The package folder. Absent for none. | **Package folder** on the General tab |
+| `packagedir` | The package folder. Absent for none. | **Package folder** on the General page |
 | `backupdir` | The folder the settings exports and imports last used. | **Export settings...**, **Import settings...** |
 | `lastorgan` | The definition of the organ opened last. | Opening an organ |
 | `openfolder` | The folder the last organ was chosen from. | The **Open** window |
@@ -414,9 +589,9 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `favouriteoffered` | An organ's definition, offered once as a favourite on Quit. | The question **Add to the favourites?** |
 | `lasttab` | `<tab> \| <definition>`: the page, panel or score tab last chosen on that organ. | The page tabs |
 | `hiddentab` | `<page> \| <definition>`: a page tab hidden on that organ, one line a page. | **Hide this tab** on a page tab |
-| `buses`, `busname`, `defaultroute`, `busir`, `buseq`, `busfilt`, `livepair`, `groups`, `groupname` | The outputs, the same for every organ: their device channels and sends, names, the default destination, rooms, EQ, crossovers, faders, speaker groups and their names. | [Organ settings > Outputs](organ-settings.md#outputs), at once |
+| `buses`, `busname`, `defaultroute`, `busir`, `buseq`, `busfilt`, `livepair`, `groups`, `groupname` | The outputs, the same for every organ: their device channels and sends, names, the default destination, rooms, EQ, crossovers, faders, speaker groups and their names. | The pages of the **Audio** section, at once |
 
-**Save for new organs** on the Loading tab of Organ settings adds the organ-level keys to the global file as well, so that an organ without a file of its own starts from them: `storage`, `mono`, `compress`, `programcouplers`, `releases`, `releaselength`, `releasecutoff`, `reverb`, `rate`, `stream`, `streamhead`, `streamheadpct`, `releasebuffer`, `preload`, `root`, the engine switches (`simple`, `wind`, `bellows`, `tremulant`, `enclosure`, `voicing`, `originalpitch`). The master volume stays out of the defaults: an organ opened for the first time starts at the volume in force, at most 0 dB. These are described under [Where the organ's settings are kept](organ-settings.md#where-the-organs-settings-are-kept). The outputs are always in the global file and need no **Save for new organs**. An organ that has a file of its own takes the values from that file. The obsolete keys `reopenlast`, and `cache` in an organ file, are ignored when read.
+**Save for all organs** on **Sample loading** writes the settings every organ shares to the global file: `storage`, `mono`, `compress`, `releases`, `releaselength`, `releasecutoff`, `rate`, `stream`, `streamhead`, `streamheadpct`, `releasebuffer`, `preload`, the engine switches (`simple`, `wind`, `bellows`, `tremulant`, `enclosure`, `voicing`, `originalpitch`). The master volume stays out of the defaults: an organ opened for the first time starts at the volume in force, at most 0 dB. These are described under [Where the organ's settings are kept](organ-settings.md#where-the-organs-settings-are-kept). The outputs are always in the global file and need no **Save for new organs**. An organ that has a file of its own takes the values from that file. The obsolete keys `reopenlast`, and `cache` in an organ file, are ignored when read.
 
 ### Other files
 

@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The parts the Settings and Organ windows are made of (D#1214): sections
+// with pages inside them, a page rebuilt when what it shows changed elsewhere,
+// and the lists of buttons and controls with what works each on the console.
+#pragma once
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include "../mp_audio/MasterpieceProcessor.h"
+#include "Scopes.h"
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace mp::ui {
+
+// Tabs in two rows: sections, and in a section the pages it holds. A section
+// can be a page itself. Pages are named once in a window, so a page is found
+// by its name alone.
+class SectionTabs : public juce::TabbedComponent {
+public:
+  explicit SectionTabs(juce::Colour background);
+  ~SectionTabs() override;
+  // The look of both rows' names; set before the first section.
+  void setNamesLook(juce::LookAndFeel* look);
+  // A page with a tab of its own in the first row.
+  void addPage(const juce::String& name, juce::Component& content);
+  // A page inside a section, made with its first page.
+  void addPage(const juce::String& section, const juce::String& name, juce::Component& content);
+  // Opens the page or the section of this name; false when there is none.
+  bool showTab(const juce::String& name);
+  // The page in front, a section's own name when it is a page itself.
+  juce::String currentTab() const;
+  juce::StringArray pages() const;
+
+private:
+  juce::TabbedComponent* sectionAt(int index) const { return dynamic_cast<juce::TabbedComponent*>(getTabContentComponent(index)); }
+  juce::Colour background_;
+  juce::LookAndFeel* names_ = nullptr;
+  std::vector<std::unique_ptr<juce::TabbedComponent>> sections_;
+};
+
+// A page made when it is first seen, and made again when `signature` reads
+// otherwise than when it was made: an output added on another page, another
+// organ loaded. It scrolls when the window is shorter than it.
+class RebuiltPage : public juce::Component, private juce::Timer {
+public:
+  // `least`, for contents with a list that scrolls by itself: they take the
+  // page's height down to this one, in place of the height they come with.
+  RebuiltPage(std::function<std::unique_ptr<juce::Component>()> make, std::function<juce::String()> signature,
+              int least = 0);
+  ~RebuiltPage() override;
+  void resized() override;
+  void parentHierarchyChanged() override { check(); }
+  void visibilityChanged() override { check(); }
+  // Makes the page now, for tests and pictures.
+  juce::Component* content();
+
+private:
+  void timerCallback() override { check(); }
+  void check();
+  void build();
+  std::function<std::unique_ptr<juce::Component>()> make_;
+  std::function<juce::String()> signature_;
+  juce::String made_;
+  int least_ = 0;
+  int natural_ = 0;
+  std::unique_ptr<juce::Component> content_;
+  juce::Viewport view_;
+};
+
+// What a page of the mixer's settings follows: the organ, the outputs with
+// their names, and the speaker groups.
+juce::String organSignature(const MasterpieceProcessor& p);
+juce::String outputsSignature(const MasterpieceProcessor& p);
+
+// A program or combination button's name, as its window titles it.
+juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kind, Id id);
+
+// Buttons and controls in a list, each with what works it, learned from one
+// place: one, or a run of them in turn.
+class MidiListPanel : public juce::Component, private juce::ListBoxModel, private juce::Timer {
+public:
+  enum class Of {
+    ProgramButtons,      // Settings: what the program does, on every organ
+    CombinationButtons,  // Settings: the generals, divisionals and sequencer
+    OrganControls,       // Organ: its stops, couplers, pistons and controls
+    OrganPedals,         // Organ: its expression shoes and its own crescendo
+  };
+  struct Row {
+    juce::String section, name;
+    MidiTargetKind kind = MidiTargetKind::Switch;
+    Id id = 0;
+    bool latching = false;
+    bool moved = false;  // a pedal or a level, learned by moving it
+  };
+  MidiListPanel(MasterpieceProcessor& p, Of of);
+  ~MidiListPanel() override;
+
+  void resized() override;
+  void paint(juce::Graphics& g) override;
+
+  // For tests: the rows the filter shows, and what their buttons do.
+  const std::vector<Row>& rows() const { return shown_; }
+  juce::String mapping(const Row& r) const;
+  void setFilter(const juce::String& text);
+  void learn(int row, bool inTurn);
+  void skip();
+  void stopLearning();
+  void clear(int row);
+  void clearAll();
+  int learningRow() const { return armed_; }
+  void poll();
+
+private:
+  void timerCallback() override;
+  int getNumRows() override { return static_cast<int>(shown_.size()); }
+  void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override;
+  void listBoxItemDoubleClicked(int row, const juce::MouseEvent&) override { learn(row, false); }
+  void selectedRowsChanged(int) override { showState(); }
+  juce::String signature() const;
+  void fill();
+  void refilter();
+  void showState();
+
+  MasterpieceProcessor& proc_;
+  const Of of_;
+  std::vector<Row> all_, shown_;
+  juce::String filled_;
+  int armed_ = -1;
+  bool inTurn_ = false;
+  juce::String before_;  // the armed row's mapping when it was armed
+
+  juce::TextEditor filter_;
+  juce::ToggleButton mappedOnly_{TRANS("Mapped only")};
+  // The numbers of combination buttons kept from organ to organ.
+  juce::ToggleButton sameCounts_{TRANS("Same combination buttons on every organ")};
+  juce::ListBox list_;
+  juce::Label state_;
+  juce::TextButton learn_{TRANS("Learn")}, turn_{TRANS("Learn in turn")}, skip_{TRANS("Skip")},
+      clear_{TRANS("Clear")}, window_{TRANS("MIDI window...")}, clearAll_{TRANS("Clear all")};
+};
+
+}  // namespace mp::ui

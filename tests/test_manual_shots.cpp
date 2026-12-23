@@ -140,10 +140,25 @@ struct ManualShotsProbe final : mp::test::Test {
         mp::ui::SettingsWindow settings(proc, &devices);
         settings.setSize(968, 595);
         const std::pair<const char*, const char*> tabs[] = {
-            {"General", "general-general"},       {"Audio", "general-audio"},
-            {"Performance", "general-performance"}, {"MIDI", "general-midi"},
-            {"Console MIDI", "general-console-midi"}, {"Console display", "general-display"},
-            {"Remote control", "general-remote"},   {"Diagnostics", "general-diagnostics"}};
+            {"General", "general-general"},
+            {"Device", "general-audio"},
+            {"Outputs", "general-outputs"},
+            {"Speaker channels", "general-speaker-channels"},
+            {"Speaker groups", "general-speaker-groups"},
+            {"Output EQ", "general-output-eq"},
+            {"Crossovers", "general-crossovers"},
+            {"EQ for all organs", "general-eq"},
+            {"Performance", "general-performance"},
+            {"Keyboards", "general-midi"},
+            {"Pedals", "general-pedals"},
+            {"Program buttons", "general-program-buttons"},
+            {"Combination buttons", "general-combination-buttons"},
+            {"Console MIDI", "general-console-midi"},
+            {"Console display", "general-display"},
+            {"Controllers", "general-controllers"},
+            {"Sample loading", "general-sample-loading"},
+            {"Remote control", "general-remote"},
+            {"Diagnostics", "general-diagnostics"}};
         for (const auto& [tab, name] : tabs) {
           settings.showTab(TRANS(tab));
           save(settings, juce::String(name) + ".png");
@@ -151,12 +166,20 @@ struct ManualShotsProbe final : mp::test::Test {
       }
       if (loaded) {
         mp::ui::OrganSettingsWindow organ(proc, [] {}, &devices);
-        organ.setSize(788, 594);
+        organ.setSize(908, 594);
         const std::pair<const char*, const char*> tabs[] = {
-            {"Loading", "organ-loading"}, {"Stops, ranks and perspectives", "organ-stops"},
-            {"Outputs", "organ-outputs"}, {"Voicing", "organ-voicing"},
-            {"Organ EQ", "organ-equalizer"}, {"Reverb", "organ-reverb"},
-            {"MIDI", "organ-midi"}};
+            {"Load", "organ-loading"},
+            {"Stops, ranks and perspectives", "organ-stops"},
+            {"Levels", "organ-outputs"},
+            {"Rank routing", "organ-rank-routing"},
+            {"Organ EQ", "organ-equalizer"},
+            {"Division EQ", "organ-division-eq"},
+            {"Voicing", "organ-voicing"},
+            {"Keyboards", "organ-midi"},
+            {"Expression pedals", "organ-pedals"},
+            {"Stops and controls", "organ-controls"},
+            {"Realism", "organ-realism"},
+            {"Reverb", "organ-reverb"}};
         for (const auto& [tab, name] : tabs) {
           organ.showTab(TRANS(tab));
           save(organ, juce::String(name) + ".png");
@@ -165,7 +188,7 @@ struct ManualShotsProbe final : mp::test::Test {
       // The Organ EQ tab with one of the program's presets, MP_SHOTS_EQ_PRESET=<id>.
       if (const char* id = std::getenv("MP_SHOTS_EQ_PRESET"); loaded && id != nullptr && proc.recallVoicingEqPreset(std::atoi(id))) {
         mp::ui::OrganSettingsWindow organ(proc, [] {}, &devices);
-        organ.setSize(788, 594);
+        organ.setSize(908, 594);
         organ.showTab(TRANS("Organ EQ"));
         save(organ, "organ-equalizer-preset.png");
       }

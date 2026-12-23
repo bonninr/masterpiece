@@ -41,7 +41,7 @@ coupler drawn or pushed in while keys are held reaches, or stops reaching, the
 divisions it couples at once. A coupler reaches every division the coupled keyboard's keys play through the wiring: a tirasse to a manual whose keys also open a division of reeds, behind an appel d'anches, plays those reeds too while the appel is drawn. A tremulant switch that swaps a stop's rank for
 its alternate recording sounds the held notes again on the other rank. With
 **Stop changes leave the notes already held alone** ticked in
-**Settings > MIDI...**, held notes keep what they started with and only the
+**Settings > MIDI > Keyboards...**, held notes keep what they started with and only the
 keys pressed afterwards play the new registration. Off by default.
 
 **Sustain pedal: controller 64 holds the notes let go**, on the same tab, keeps
@@ -49,7 +49,7 @@ released keys sounding while a sustain pedal is down, for directing a choir from
 the bench. Off by default. See [MIDI and consoles](midi.md#echo-playing-and-learn-options).
 
 A tremulant shakes the pipes only when the engine runs its detailed path. The
-**Tremulants** box on the **Loading** tab of Organ settings, is on by
+**Tremulants** box in **Settings > Sample loading...** is on by
 default, and the **Bypass all effects** box on the same tab bypasses tremulants together with
 the wind model, enclosure shading and voicing. Both boxes are shown in the
 **Advanced** display mode.
@@ -69,8 +69,8 @@ division, and two boxes for couplers of the program's own.
 source division at the key's note an octave down, at the same note, or an
 octave up. They do not chain, as a console's couplers do not. Turning them on
 or off saves the setting for the organ and loads the organ again with it. It is
-the same setting as the **Extra couplers** box on the **Loading** tab of
-Organ settings. Off by default; while it is off, nothing is added.
+the same setting as the **Extra couplers** box in
+**Organ > Loading > Load...**. Off by default; while it is off, nothing is added.
 
 **Bass and melody couplers** adds those alone: the lowest key held on a manual
 plays the pedal, and the highest key held plays another manual. They are part
@@ -134,7 +134,7 @@ draws the ones the set draws. They work as follows.
   work from the drawn picture.
 - The General cancel of GrandOrgue organs is the player's own general cancel.
 - Option **General Cancel also puts the keyboards back on their own manuals**
-  (**Settings > MIDI...**, off by default): the cancel then also returns every
+  (**Settings > MIDI > Keyboards...**, off by default): the cancel then also returns every
   keyboard moved by a manual button to the manual it started on.
 - **Set turns off after storing** (see [The Combinations window](#the-combinations-window))
   applies to the organ's own pistons too, pressed on the console, in a panel or
@@ -220,7 +220,7 @@ shows whether it is open (▾) or folded (▸). The folding is kept for every or
 in `settings.mpglobal` (`combinationsfolded`).
 
 The counts are saved with the combination set. **Same combination buttons on
-every organ** (**Settings > MIDI**, off by default) keeps the numbers of
+every organ** (**Settings > MIDI > Combination buttons...**, off by default) keeps the numbers of
 generals, divisionals and reversibles the same on every organ, so a console's
 pistons are set up once; a change on one organ is every organ's. It is kept in
 `settings.mpglobal` as `sharedpistoncounts`. A piston button is dim when it
@@ -433,7 +433,7 @@ A swell box is an enclosure. Its shoe is a continuous control with values from
 
 Every shoe starts open, at 127, when an organ loads, and is forgotten at the next load. The
 effect of the box on the sound is the **Enclosures (swell shades)** box in
-the **Loading** tab of Organ settings, shown in Advanced mode; it is on
+**Settings > Sample loading...**, shown in Advanced mode; it is on
 by default, and the **Bypass all effects** box bypasses it.
 
 When a pedal does not send the whole of 0 to 127, put the pedal in the closed
@@ -658,8 +658,7 @@ pipes while it sags and rises under a full chord.
 
 Each step plays fewer voices under a full organ. The setting applies at once
 and is saved per organ (`windrealism` in `organs/<organ>.mporgan`); an organ
-with no saved setting loads at the default: the wizard's choice, or the one kept
-with **Save for new organs** in the organ settings. **Fastest** until either sets one.
+with no saved setting loads at the wizard's choice, **Fastest** until the wizard sets one.
 
 At **Most realistic**, each pipe follows the wind curve its definition gives
 for the upper harmonics: the level they lose when its air flow drops to a
@@ -815,7 +814,7 @@ recorded into a take, and a take played back never presses them.
 
 ### Everything played
 
-**Archive everything played** in **Settings > MIDI...** records all the time, in
+**Archive everything played** in **Settings > MIDI > Keyboards...** records all the time, in
 the background, apart from the Recorder window. Off by default.
 
 | Setting | Choices | Default |
@@ -948,7 +947,7 @@ With the score panel in front:
 **Buttons...** learns a console button for **Play / Stop**, **A measure back**,
 **A measure on**, **The jump mark before**, **The next jump mark**, **Page back**
 and **Page forward**, each with **Learn** and **Clear**. The two page buttons are
-the score-page buttons of the **Console MIDI** tab, so the same button turns the
+the score-page buttons of the **Console MIDI** page, so the same button turns the
 panel's page and a score app's page.
 
 ### Kept with the score
@@ -978,7 +977,7 @@ identity, so a set moved to another drive or renamed keeps its settings.
 
 | What | Remembered | Kept in | Written |
 |---|---|---|---|
-| Stops, couplers and tremulants drawn | Only through **Save state** (below) | `organs/<organ>.mporgan` | When **Save state** is pressed |
+| Stops, couplers and tremulants drawn | Only through **Save starting stops** (below) | `organs/<organ>.mporgan` | When it is chosen |
 | Levels, noise and audio-group balance, and switches such as a blower that starts on load, which the organ marks to be remembered | Yes, each organ's own marked ones, and only where they differ from the organ's default | `organs/<organ>.mporgan`, `control` and `switch` lines | One second after the last change, and at once on closing or before another organ loads |
 | Swell shoes and the crescendo | No; shoes start open | | |
 | Master volume | Yes, per organ; an organ opened for the first time starts at the volume in force, at most 0 dB | `organs/<organ>.mporgan` | While the fader is dragged |
@@ -991,15 +990,19 @@ identity, so a set moved to another drive or renamed keeps its settings.
 | Metronome tempo, beats per bar and level | Yes, for every organ | The global settings file, `metronome` line | When the Metronome tab closes |
 | Metronome running, recorded take | No; the metronome starts silent | | |
 
-### Save state
+### Save starting stops {#save-state}
 
-**Save state** in the top bar (the disk icon, between the tuning button and the
-Panic button) saves
-the organ's starting state. It records every latching switch that is not at its
+**Organ > Save starting stops** saves the organ's starting state. It records every latching switch that is not at its
 default, and the stops drawn, and writes them to the organ's settings file. The
 next time the organ loads, it comes up with those stops and switches drawn.
-Each press replaces the state saved before. The press also writes the organ's
-other per-organ settings as they stand, so the loading choices in force are saved
-with it.
+Each time replaces the state saved before.
 
-A locked stop of a demo set is pushed in again after the state is applied.
+### Save everything {#save-everything}
+
+**Save** in the top bar (the disk icon, between the tuning button and the Panic
+button) writes every setting at once: the program's, and this organ's settings,
+combinations, MIDI mapping and master volume. The status line reads **All
+settings saved**. The stops drawn are not part of it: they have **Save starting
+stops**.
+
+A locked stop of a demo set is pushed in again after the starting state is applied.

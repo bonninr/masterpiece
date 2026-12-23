@@ -39,8 +39,8 @@ The window, the MIDI mapping and these transports all act through the same comma
 | 13 | `enclosure` | 0 to enclosures - 1 | how open its shades are, 0 to 127 | no | Moved by its control |
 | 14 | `tremulant` | 0 to tremulants - 1 | 1 while it runs | yes | Moves the switch the player would |
 | 15 | `windchest` | 0 to compartments - 1 | pressure now, in tenths of a percent of nominal | no | Reservoirs and chests of the wind model |
-| 16 | `route` | 0 to ranks - 1, one per rank | an output as the mixer lists them, from 1; after the last output, a speaker group in the order of the groups | yes | Where the rank plays, as **Rank routing...** on the Outputs tab of Organ settings; heard from the next note. A rank with no route of its own reads where the default destination sends it. Property `to`: the output's or group's name |
-| 17 | `pair` | 0 to outputs - 1 | its live level, 0 to 203, as `division` | yes | The mixer's outputs, in the order of the Outputs tab, each by its name; heard at once, back at 127 at each load |
+| 16 | `route` | 0 to ranks - 1, one per rank | an output as the mixer lists them, from 1; after the last output, a speaker group in the order of the groups | yes | Where the rank plays, as **Organ > Audio > Rank routing...**; heard from the next note. A rank with no route of its own reads where the default destination sends it. Property `to`: the output's or group's name |
+| 17 | `pair` | 0 to outputs - 1 | its live level, 0 to 203, as `division` | yes | The mixer's outputs, in the order of **Settings > Audio > Outputs...**, each by its name; heard at once, back at 127 at each load |
 | 18 | `ranklevel` | 0 to ranks - 1 | the rank's live level, 0 to 203, as `division` | yes | A fader on top of the rank's voicing, heard at once, back at 127 at each load |
 | 19 | `brightness` | 0 to ranks + divisions - 1 | tenths of a dB, -120 to +120 | yes | The treble shelf of the voicing EQ, above 3 kHz: one per rank, then one per division; a rank hears its division's added to its own. Heard at once |
 | 20 | `bass` | 0 to ranks + divisions - 1 | tenths of a dB, -120 to +120 | yes | The bass shelf of the voicing EQ, below 200 Hz: one per rank, then one per division, as the brightnesses. Heard at once |
@@ -123,7 +123,7 @@ Asked for with **Describe**, one object at a time.
 | `rank`, `key` | pipe | Its rank (an index into `rank`) and the MIDI note it sounds for |
 | `control` | enclosure | The control that moves it, an index into `control`, or -1 |
 | `rate`, `depth` | tremulant | Its rate in hundredths of a hertz, its depth in tenths of a percent |
-| `bus` | rank | The mixer bus its main perspective plays through; routing is changed on the Outputs tab of Organ settings |
+| `bus` | rank | The mixer bus its main perspective plays through; routing is changed in **Organ > Audio > Rank routing...** |
 | `console` | switch, control | 1 for what the organ's console shows: its stops, couplers and tremulants, and what else is drawn and can be clicked. A list gives only these unless asked for all (`?all=1`); every object keeps its index either way |
 
 ## Operations

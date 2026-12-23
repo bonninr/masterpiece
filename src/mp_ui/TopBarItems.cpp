@@ -22,7 +22,7 @@ const Known kKnown[] = {
     {"set", [] { return TRANS("Set"); }, 56, 64},
     {"frame", [] { return TRANS("Frame and steps"); }, 156, 184},
     {"tuning", [] { return TRANS("Tuning"); }, 110, 110},
-    {"save", [] { return TRANS("Save state"); }, 38, 46},
+    {"save", [] { return TRANS("Save"); }, 38, 46},
     {"panic", [] { return TRANS("Panic"); }, 38, 46},
     {"cancel", [] { return TRANS("General cancel"); }, 48, 56},
     {"record", [] { return TRANS("Record"); }, 44, 52},

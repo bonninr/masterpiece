@@ -47,8 +47,6 @@ countries: pl
 "(default)" = "(domyślnie)"
 "Go to a frame" = "Przejdź do kroku"
 "The frame ending in %1, among the ten shown" = "Krok kończący się cyfrą %1 spośród dziesięciu pokazanych"
-"Save state" = "Zapisz stan"
-"Save the stops as they are now: the organ starts with them" = "Zapisz rejestry tak, jak są teraz: organy zaczną z nimi"
 "A frame number, 000 to %1:" = "Numer kroku, od 000 do %1:"
 "Frame" = "Krok"
 "Go" = "Idź"
@@ -330,9 +328,6 @@ countries: pl
 "About %1 for this choice" = "Około %1 przy tym wyborze"
 "The ranks left out would leave nothing to play, so they load" = "Pominięte szeregi nie zostawiłyby nic do grania, więc zostają wczytane"
 "(the limit is %1)" = "(limit wynosi %1)"
-"Keep this EQ with this organ for the next time it is loaded" = "Zachowaj ten korektor z tymi organami na następne wczytanie"
-"Start every organ with this EQ, unless one is saved for it: a correction for your speakers and room" = "Uruchamiaj każde organy z tym korektorem, chyba że mają zapisany własny: korekta dla głośników i pomieszczenia"
-"Back to the default EQ, and forget the one saved for this organ" = "Powrót do domyślnego korektora; zapisany dla tych organów zostaje zapomniany"
 "Reset" = "Resetuj"
 "Saved" = "Zapisano"
 "Could not save" = "Nie udało się zapisać"
@@ -572,7 +567,6 @@ countries: pl
 
 # src/mp_ui/Settings.h
 "Revert changes" = "Cofnij zmiany"
-"Keep changes" = "Zachowaj zmiany"
 "Wind model" = "Model wiatru"
 "Tremulants" = "Tremola"
 "Enclosures (swell shades)" = "Szafy ekspresyjne (żaluzje)"
@@ -699,7 +693,6 @@ countries: pl
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Brakuje pakietu, z którego grają te organy"
-"This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept for this organ. A package folder for every organ is set in Organ settings, Loading." = "Te organy grają z pakietu %1, \"%2\", którego nie ma w ich folderze, w folderze w nim ani w folderze pakietów.\n\nWybierz archiwum tego pakietu albo folder, który go zawiera. Wybór zostanie zapamiętany dla tych organów. Folder pakietów dla wszystkich organów ustawisz w Ustawieniach organów, Wczytywanie."
 "no name given" = "bez nazwy"
 "Choose an archive..." = "Wybierz archiwum..."
 "Choose a folder..." = "Wybierz folder..."
@@ -760,7 +753,6 @@ countries: pl
 "Load cancelled - no organ is loaded" = "Wczytywanie anulowane - nie wczytano organów"
 "Failed to load %1: %2" = "Nie udało się wczytać %1: %2"
 "Not enough memory for this organ" = "Za mało pamięci dla tych organów"
-"%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\nIts console is shown without sound, so Organ settings can be opened from the Settings menu: leave out perspectives or stops, or on the Loading tab load 16-bit samples, stream the release tails, load in mono or preload less of each sample -- or raise the memory limit on the same tab, if this computer has the memory to spare." = "Nie wczytano %1: próbki wymagają więcej, niż wynosi limit pamięci (%2 GB).\n\nKontuar jest pokazany bez dźwięku, więc Ustawienia organów można otworzyć z menu Ustawienia: pomiń perspektywy lub głosy albo na karcie Wczytywanie wczytaj próbki 16-bitowe, strumieniuj ogony wybrzmiewania, wczytaj w mono lub wstępnie wczytuj mniej z każdej próbki - albo zwiększ limit pamięci na tej samej karcie, jeśli komputer ma zapas pamięci."
 "Console: main" = "Kontuar: główny"
 "Console layout" = "Układ kontuaru"
 "Console: alt %1" = "Kontuar: alt. %1"
@@ -773,12 +765,9 @@ countries: pl
 "%1 encrypted" = "Zaszyfrowane: %1"
 "%1 awaiting a licence" = "Czeka na licencję: %1"
 "INCOMPLETE (memory limit)" = "NIEKOMPLETNE (limit pamięci)"
-"%1 was not loaded: this computer had too little memory free for its samples.\n\nIts console is shown without sound. Close other programs, or open Organ settings from the Settings menu and leave out perspectives or stops, or on the Loading tab load 16-bit samples, hold samples compressed or stream the release tails." = "%1 nie zostały wczytane: ten komputer miał za mało wolnej pamięci na ich sample.\n\nKontuar jest pokazany bez dźwięku. Zamknij inne programy albo otwórz Ustawienia organów w menu Ustawienia i pomiń perspektywy lub głosy, albo na karcie Wczytywanie wczytaj sample 16-bitowe, trzymaj sample skompresowane lub strumieniuj wybrzmienia z dysku."
 "INCOMPLETE (load cancelled)" = "NIEKOMPLETNE (wczytywanie anulowane)"
 "INCOMPLETE (memory low)" = "NIEKOMPLETNE (mało pamięci)"
-"%1 of %2 samples (%3%) were loaded before the memory free on this computer ran low. Loading stopped there, with %4 GB kept free for the program and the system. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: close other programs, leave out perspectives or stops in Organ settings, or load 16-bit samples, hold samples compressed or stream the release tails on its Loading tab." = "Wczytano %1 z %2 sampli (%3%), zanim skończyła się wolna pamięć tego komputera. Wczytywanie zatrzymało się tam, zostawiając %4 GB wolne dla programu i systemu. Organy grają, ale niektóre głosy lub nuty będą milczeć.\n\nAby wczytać całość: zamknij inne programy, pomiń perspektywy lub głosy w Ustawieniach organów albo na ich karcie Wczytywanie wczytaj sample 16-bitowe, trzymaj sample skompresowane lub strumieniuj wybrzmienia z dysku."
 "Only part of this organ fits" = "Mieści się tylko część tych organów"
-"%1 of %2 samples (%3%) were loaded before the memory limit (%4 GB) was reached. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: leave out perspectives or stops in Organ settings, load 16-bit samples or stream the release tails on its Loading tab, or raise the limit on the same tab if this computer has the memory to spare." = "Przed osiągnięciem limitu pamięci (%4 GB) wczytano próbki: %1 z %2 (%3%). Organy grają, ale niektóre głosy lub nuty będą ciche.\n\nAby wczytać wszystko: pomiń perspektywy lub głosy w Ustawieniach organów, na karcie Wczytywanie wczytaj próbki 16-bitowe lub strumieniuj ogony wybrzmiewania albo zwiększ limit na tej samej karcie, jeśli komputer ma zapas pamięci."
 "This organ's samples are encrypted" = "Próbki tych organów są zaszyfrowane"
 "All %1 of its samples are encrypted (.hbw/.hbx) for the program they were made for, and Masterpiece cannot play them. The console loads, but the organ makes no sound." = "Wszystkie próbki (%1) są zaszyfrowane (.hbw/.hbx) dla programu, dla którego je wykonano, i Masterpiece nie może ich odtworzyć. Kontuar się wczytuje, ale organy nie wydają dźwięku."
 "The archive they come from is damaged, usually by a download that was cut short or corrupted. Test it in 7-Zip or WinRAR, and download it again." = "Archiwum, z którego pochodzą, jest uszkodzone, zwykle przez przerwane lub uszkodzone pobieranie. Sprawdź je w 7-Zip lub WinRAR i pobierz ponownie."
@@ -789,7 +778,6 @@ countries: pl
 "Check the MIDI mapping" = "Sprawdź przypisania MIDI"
 "The saved MIDI mapping for this organ has 1 assignment to a manual this organ does not have." = "Zapisane przypisania MIDI tych organów zawierają 1 przypisanie do manuału, którego te organy nie mają."
 "The saved MIDI mapping for this organ has %1 assignments to manuals this organ does not have." = "Zapisane przypisania MIDI tych organów zawierają %1 przypisań do manuałów, których te organy nie mają."
-"These assignments do nothing, and the file is left as it is. You can change the assignments in Settings > MIDI." = "Te przypisania nic nie robią, a plik pozostaje bez zmian. Przypisania można zmienić w Ustawienia > MIDI."
 "Stop list" = "Lista głosów"
 "Panel of the whole organ" = "Panel całych organów"
 "New panel" = "Nowy panel"
@@ -962,7 +950,6 @@ countries: pl
 "Checking the releases" = "Sprawdzanie wybrzmień"
 "Checking which stops have samples" = "Sprawdzanie, które głosy mają sample"
 "Restoring the combinations" = "Przywracanie kombinacji"
-"Estimated from the sample files, at the settings on the Loading tab. The choices here are saved for this organ and take effect when it is loaded again." = "Oszacowane na podstawie plików sampli, przy ustawieniach z karty Wczytywanie. Wybory tutaj są zapisywane dla tych organów i działają po ponownym wczytaniu."
 "A correction for the room and the speakers, on the whole organ" = "Korekcja dla pomieszczenia i głośników, dla całych organów"
 "Outputs" = "Wyjścia"
 "Quality" = "Jakość"
@@ -1032,9 +1019,7 @@ countries: pl
 "MIDI messages in hex sent when the ready lamp goes dark. Several are separated by commas: 80 3C 00, B0 14 00" = "Komunikaty MIDI w zapisie szesnastkowym wysyłane, gdy gaśnie lampka gotowości. Kilka rozdziela się przecinkami: 80 3C 00, B0 14 00"
 "Hex messages, F0 ... F7, B0 07 7F" = "Komunikaty hex, F0 ... F7, B0 07 7F"
 "MIDI messages in hex, sent on the MIDI output each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Several are separated by commas. Empty sends nothing." = "Komunikaty MIDI w zapisie szesnastkowym, wysyłane na wyjście MIDI przy każdym wczytaniu organów, zanim poruszy się głos lub zaświeci lampka: dla kontrolera, który najpierw potrzebuje ustawienia trybu, np. trybu programisty siatki padów. Kilka rozdziela się przecinkami. Puste pole nic nie wysyła."
-"The memory these ranks take once loaded, at the settings on the Loading tab. A compressed or 16-bit sample file takes more room in memory than on disk." = "Pamięć, jaką te szeregi zajmują po wczytaniu, przy ustawieniach z karty Wczytywanie. Skompresowany lub 16-bitowy plik sampla zajmuje w pamięci więcej miejsca niż na dysku."
 "The memory this stop's ranks take once loaded, at the settings on the Loading tab. A rank that several stops play counts in each of them, and once in the total." = "Pamięć, jaką szeregi tego głosu zajmują po wczytaniu, przy ustawieniach z karty Wczytywanie. Szereg grany przez kilka głosów liczy się w każdym z nich i raz w sumie."
-"The memory this rank takes once loaded, at the settings on the Loading tab. A sample file that several pipes play counts once." = "Pamięć, jaką ten szereg zajmuje po wczytaniu, przy ustawieniach z karty Wczytywanie. Plik sampla grany przez kilka piszczałek liczy się raz."
 
 # src/mp_ui/Settings.cpp (MIDI page)
 "Pairs a Bluetooth MIDI device" = "Paruje urządzenie Bluetooth MIDI"
@@ -1053,7 +1038,6 @@ countries: pl
 "Turns the page of a score app: sends the message below on the MIDI output" = "Przewraca stronę w aplikacji z nutami: wysyła komunikat poniżej na wyjście MIDI"
 "Mapped: %1" = "Przypisane: %1"
 "MIDI mappings: %1" = "Przypisania MIDI: %1"
-"Save mappings" = "Zapisz przypisania"
 "Clear all mappings" = "Usuń wszystkie przypisania"
 "Bluetooth MIDI..." = "Bluetooth MIDI..."
 
@@ -1064,7 +1048,6 @@ countries: pl
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Opóźnienie dźwięku: %1 ms (bufor %2 ms, wyjście %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Prosty: główne ustawienia, z presetami.\nZaawansowany: wszystkie ustawienia.\n\nTakże w Ustawienia > Ogólne."
 "Audio device" = "Urządzenie audio"
-"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Urządzenie wyjściowe i rozmiar bufora. 128 próbek pasuje do większości komputerów; 256, jeśli dźwięk trzeszczy.\n\nTakże w Ustawienia > Audio."
 "MIDI configuration" = "Konfiguracja MIDI"
 "Definition file or package. The first load of a large set takes longer." = "Plik definicji lub pakiet. Pierwsze wczytanie dużego zestawu trwa dłużej."
 

@@ -3860,7 +3860,7 @@ public:
       MP_CHECK(after.count == before.count + 1 && after.deviceId == keystation && after.channel == 2,
                "the note that played no manual is kept with its device and channel");
       MP_CHECK(proc.unplayedNoteText(after) ==
-                   "Keystation 61 plays no manual on channel 2: set its channel in Settings > MIDI",
+                   "Keystation 61 plays no manual on channel 2: set its channel in Settings > MIDI > Keyboards",
                "and said with the device's name: " + proc.unplayedNoteText(after).toStdString());
       // A note with no device, the on-screen keys, is not the console's.
       juce::MidiBuffer screenOn, screenOff;

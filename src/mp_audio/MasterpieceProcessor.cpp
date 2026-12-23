@@ -111,6 +111,9 @@ static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
   return { p.begin(), p.end() };
 }
 
+// The loading lines of a settings text, by key (below).
+static void readLoading(const juce::String& text, std::map<juce::String, juce::String>& into);
+
 MasterpieceProcessor::MasterpieceProcessor()
   : juce::AudioProcessor(juce::AudioProcessor::BusesProperties()
       .withOutput("Out", juce::AudioChannelSet::stereo(), true)),
@@ -145,6 +148,7 @@ MasterpieceProcessor::MasterpieceProcessor()
     for (int k = 1; k < kPluginPairBuses; ++k) addBus(false);
     addingPairBuses_ = false;
   }
+  readLoading(settingsBody(), factoryLoading_);
 }
 
 bool MasterpieceProcessor::canApplyBusCountChange(bool isInput, bool isAdding, BusProperties& props) {
@@ -4393,6 +4397,118 @@ bool MasterpieceProcessor::saveRememberedStateIfPending() {
   return saveRememberedState();
 }
 
+namespace {
+// What Settings > Sample loading sets: an organ follows the values for every
+// organ, or keeps a copy of its own. The rest of settingsBody() is set
+// elsewhere and is always the organ's: the couplers, the room, the samples'
+// folder, the volume.
+bool isLoadingKey(const juce::String& key) {
+  static const juce::StringArray keys{
+      "storage", "mono", "compress", "releases", "releaselength", "releasecutoff",
+      "releaseshortgain", "releasetail", "releasexfademin", "releasecurve", "rate", "stream", "streamhead",
+      "streamheadpct", "releasebuffer", "preload", "simple", "wind", "bellows", "tremulant", "enclosure",
+      "voicing", "originalpitch"};
+  return keys.contains(key);
+}
+
+}  // namespace
+
+// The loading lines of a settings text, by key. The keys written only when
+// they are not 0 are there as 0, so that two texts compare whole.
+static void readLoading(const juce::String& text, std::map<juce::String, juce::String>& into) {
+  for (const auto& line : juce::StringArray::fromLines(text)) {
+    const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+    if (isLoadingKey(key)) into[key] = line.fromFirstOccurrenceOf(" ", false, false).trim();
+  }
+  for (const char* key : {"releaseshortgain", "releasetail", "releasexfademin", "releasecurve"})
+    into.emplace(key, "0");
+}
+
+std::map<juce::String, juce::String> MasterpieceProcessor::sharedLoading() const {
+  auto out = factoryLoading_;
+  std::map<juce::String, juce::String> saved;
+  readLoading(globalBody_, saved);
+  if (globalBody_.isNotEmpty())
+    for (const auto& [key, value] : saved) out[key] = value;
+  return out;
+}
+
+bool MasterpieceProcessor::loadingDiffersFromShared() const {
+  std::map<juce::String, juce::String> live;
+  readLoading(settingsBody(), live);
+  const auto shared = sharedLoading();
+  for (const auto& [key, value] : live) {
+    // A value given on the command line is this run's alone.
+    if (isOverridden(key)) continue;
+    const auto is = shared.find(key);
+    if (is == shared.end() || is->second != value) return true;
+  }
+  return false;
+}
+
+void MasterpieceProcessor::applySharedLoading() {
+  auto sw = graph_.engineSwitch;
+  for (const auto& [key, value] : sharedLoading()) applySettingsLine(key, value, sw);
+  setEngineSwitch(sw);
+}
+
+bool MasterpieceProcessor::saveLoadingForOrgan() {
+  if (loadedOdf_ == juce::File()) return false;
+  organOwnsLoading_ = true;
+  return saveSettings();
+}
+
+bool MasterpieceProcessor::deleteOwnLoading() {
+  if (loadedOdf_ == juce::File()) return false;
+  organOwnsLoading_ = false;
+  sessionLoading_.reset();
+  applySharedLoading();
+  return saveSettings();
+}
+
+bool MasterpieceProcessor::saveLoadingForAll() {
+  // Only the loading lines: what else the file gives every organ stays.
+  juce::String body;
+  for (const auto& line : juce::StringArray::fromLines(globalBody_))
+    if (line.isNotEmpty() && !isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) body << line << "\n";
+  for (const auto& line : juce::StringArray::fromLines(settingsBody()))
+    if (isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) body << line << "\n";
+  globalBody_ = body;
+  const bool saved = writeGlobalFile();
+  // This organ's file follows: a copy it keeps takes the same values, and
+  // one it had only from changes not yet saved goes.
+  if (loadedOdf_ != juce::File()) saveSettings();
+  return saved;
+}
+
+bool MasterpieceProcessor::saveEverything() {
+  if (savesHeld()) return false;
+  saveEverythingPending();
+  bool ok = writeGlobalFile();
+  if (loadedOdf_ != juce::File()) {
+    ok = saveSettings() && ok;
+    ok = saveCombinations() && ok;
+    ok = saveMasterGain() && ok;
+    saveRememberedState();
+  }
+  saveMidiMap();
+  return ok;
+}
+
+bool MasterpieceProcessor::saveProgramSettings() {
+  if (savesHeld()) return false;
+  saveMidiMap();
+  return writeGlobalFile();
+}
+
+bool MasterpieceProcessor::saveOrganSettings() {
+  if (savesHeld() || loadedOdf_ == juce::File()) return false;
+  const bool ok = saveSettings();
+  saveMasterGain();
+  saveMidiMap();
+  return ok;
+}
+
 bool MasterpieceProcessor::saveCurrentState() {
   // Every latching switch that is not where the organ starts is recorded, so
   // the organ comes up with the registration the player left it in. A switch
@@ -4423,7 +4539,16 @@ bool MasterpieceProcessor::saveSettings() const {
   // definition file (Copy settings from another organ). Read by nothing else.
   text << "organname " << juce::String::fromUTF8(model_.organName.c_str()) << "\n";
   text << "definition " << loadedOdf_.getFullPathName() << "\n";
-  text << settingsBody();
+  // The loading lines only when this organ has a copy of its own: without
+  // them it follows Settings > Sample loading. "ownloading" says the copy was
+  // asked for, so it stays one when both read the same.
+  if (organOwnsCombinationButtons_) text << "owncombinationbuttons 1\n";
+  if (organHasOwnLoading()) {
+    text << "ownloading 1\n" << settingsBody();
+  } else {
+    for (const auto& line : juce::StringArray::fromLines(settingsBody()))
+      if (line.isNotEmpty() && !isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) text << line << "\n";
+  }
   text << rememberedStateLines();
   for (const auto& [id, on] : snapshotStates_)
     text << "state " << juce::String(id) << " " << (on ? 1 : 0) << "\n";
@@ -4632,6 +4757,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   applyWindRealism(defaultWindRealism_);
   goTremulantPitch_ = false;
   goSwellFilter_ = false;
+  // The copy of the organ being left stays with it.
+  if (organOwnsLoading_) applySharedLoading();
+  organOwnsLoading_ = false;
+  organOwnsCombinationButtons_ = false;
   const auto f = settingsFileFor(odf);
   if (f.getFullPathName().isEmpty() || !f.existsAsFile()) return false;
 
@@ -4671,6 +4800,14 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "stopon") {
       snapshotStops_.push_back(static_cast<Id>(val.getLargeIntValue()));
+      continue;
+    }
+    if (key == "owncombinationbuttons") {
+      organOwnsCombinationButtons_ = val.getIntValue() != 0;
+      continue;
+    }
+    if (key == "ownloading") {
+      organOwnsLoading_ = val.getIntValue() != 0;
       continue;
     }
     if (key == "licenceconfirmed") {
@@ -4934,6 +5071,9 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   placeRanksInGroups();
   keepRankMixes(std::move(rankMixes_));
   graph_.engineSwitch = sw;
+  // A file from before "ownloading" held every loading line: one that differs
+  // from the shared values is this organ's copy, and one that agrees follows them.
+  if (loadingDiffersFromShared()) organOwnsLoading_ = true;
   return true;
 }
 
@@ -5276,31 +5416,23 @@ bool MasterpieceProcessor::saveGlobalDefaults() {
 }
 
 namespace {
-// What the Loading page keeps in an organ's file. The rest of settingsBody()
-// is set elsewhere: the couplers' ranges, the room, the samples' folder, the
-// volume.
-bool isLoadingKey(const juce::String& key) {
-  static const juce::StringArray keys{
-      "storage", "mono", "compress", "programcouplers", "releases", "releaselength", "releasecutoff",
-      "releaseshortgain", "releasetail", "releasexfademin", "releasecurve", "rate", "stream", "streamhead",
-      "streamheadpct", "releasebuffer", "preload", "simple", "wind", "bellows", "tremulant", "enclosure",
-      "voicing", "originalpitch", "organcache"};
-  return keys.contains(key);
-}
-
 juce::Array<juce::File> organSettingsFiles() {
   return mp::dataFolder().getChildFile("organs").findChildFiles(juce::File::findFiles, false, "*.mporgan");
 }
 }  // namespace
 
 int MasterpieceProcessor::organsWithOwnLoading() const {
-  std::map<juce::String, juce::String> defaults;
-  for (const auto& line : juce::StringArray::fromLines(globalBody_))
-    defaults[line.upToFirstOccurrenceOf(" ", false, false).trim()] = line.fromFirstOccurrenceOf(" ", false, false).trim();
+  const auto defaults = sharedLoading();
   int count = 0;
+  const auto open = loadedOdf_ == juce::File() ? juce::File() : settingsFileFor(loadedOdf_);
   for (const auto& f : organSettingsFiles())
     for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
+      if (f == open) break;  // the organ open now has its own buttons
       const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+      if (key == "ownloading" && line.getTrailingIntValue() != 0) {
+        ++count;
+        break;
+      }
       if (!isLoadingKey(key)) continue;
       const auto is = defaults.find(key);
       if (is != defaults.end() && is->second == line.fromFirstOccurrenceOf(" ", false, false).trim()) continue;
@@ -5312,17 +5444,18 @@ int MasterpieceProcessor::organsWithOwnLoading() const {
 
 int MasterpieceProcessor::useDefaultLoadingForEveryOrgan() {
   int count = 0;
+  const auto open = loadedOdf_ == juce::File() ? juce::File() : settingsFileFor(loadedOdf_);
   for (const auto& f : organSettingsFiles()) {
+    if (f == open) continue;
     juce::String kept;
     bool any = false;
     for (const auto& line : juce::StringArray::fromLines(f.loadFileAsString())) {
-      if (isLoadingKey(line.upToFirstOccurrenceOf(" ", false, false).trim())) any = true;
+      const auto key = line.upToFirstOccurrenceOf(" ", false, false).trim();
+      if (isLoadingKey(key) || key == "ownloading") any = true;
       else if (line.isNotEmpty()) kept << line << "\n";
     }
     if (any && mp::writeTextFile(f, kept)) ++count;
   }
-  // The choice of this session was made before.
-  sessionLoading_.reset();
   return count;
 }
 
@@ -6697,6 +6830,77 @@ static bool worksConsoleTarget(const MidiMap& map, const MidiSource& source) {
   });
 }
 
+// The combination buttons of `map` (Settings > MIDI > Combination buttons):
+// their messages, lamps and computer keys.
+static void dropCombinationButtons(MidiMap& map) {
+  map.removeBindings([](const MidiBinding& b) { return MidiMap::isCombinationTarget(b.targetKind); });
+  for (const auto& s : std::vector<MidiSend>(map.sends()))
+    if (MidiMap::isCombinationTarget(s.targetKind)) map.setSendsFor(s.targetKind, s.targetId, {});
+  for (const auto& k : std::vector<KeyShortcut>(map.shortcuts()))
+    if (MidiMap::isCombinationTarget(k.targetKind)) map.setShortcutsFor(k.targetKind, k.targetId, {});
+}
+static void takeCombinationButtons(MidiMap& into, const MidiMap& from) {
+  // One kept beside another after the other, which would replace it (#1214).
+  for (const bool alongside : {false, true})
+    for (const auto& b : from.bindings())
+      if (MidiMap::isCombinationTarget(b.targetKind) && b.alongside == alongside) into.bindFrom(from, b);
+  for (const auto& s : from.sends())
+    if (MidiMap::isCombinationTarget(s.targetKind))
+      into.setSendsFor(s.targetKind, s.targetId, from.sendsFor(s.targetKind, s.targetId));
+  for (const auto& k : from.shortcuts())
+    if (MidiMap::isCombinationTarget(k.targetKind))
+      into.setShortcutsFor(k.targetKind, k.targetId, from.shortcutsFor(k.targetKind, k.targetId));
+}
+
+juce::String MasterpieceProcessor::sharedCombinationButtons() const {
+  const auto f = consoleMidiFile();
+  return f.existsAsFile() ? f.loadFileAsString() : juce::String();
+}
+
+bool MasterpieceProcessor::saveCombinationButtonsForOrgan(const juce::String& shared) {
+  if (loadedOdf_ == juce::File() || savesHeld()) return false;
+  if (!organOwnsCombinationButtons_) {
+    // The buttons learned since the page opened went to every organ at once:
+    // they are this organ's now, and the others get theirs back.
+    saveMidiMap();
+    MidiMap now, before;
+    now.fromText(sharedCombinationButtons().toStdString());
+    before.fromText(shared.toStdString());
+    const MidiMap previous = now;
+    dropCombinationButtons(now);
+    takeCombinationButtons(now, before);
+    const auto f = consoleMidiFile();
+    f.getParentDirectory().createDirectory();
+    mp::writeTextFile(f, consoleFileText(now, previous));
+    organOwnsCombinationButtons_ = true;
+  }
+  const bool settings = saveSettings();
+  return saveMidiMap() && settings;
+}
+
+bool MasterpieceProcessor::saveCombinationButtonsForAll() {
+  if (savesHeld()) return false;
+  const bool own = organOwnsCombinationButtons_;
+  organOwnsCombinationButtons_ = false;
+  bool ok = saveMidiMap() || loadedOdf_ == juce::File();
+  organOwnsCombinationButtons_ = own;
+  if (own) ok = saveMidiMap() && ok;
+  return ok;
+}
+
+bool MasterpieceProcessor::deleteOwnCombinationButtons() {
+  if (!organOwnsCombinationButtons_ || savesHeld()) return false;
+  saveMidiMap();
+  {
+    const AudioLock audio(*this);
+    organOwnsCombinationButtons_ = false;
+    dropCombinationButtons(midiMap_);
+    applyConsoleMidi();
+  }
+  const bool settings = saveSettings();
+  return saveMidiMap() && settings;
+}
+
 bool MasterpieceProcessor::saveMidiMap() const {
   if (savesHeld()) return false;
   // Two files: what belongs to this organ -- its stops, shoes, manuals,
@@ -6712,11 +6916,18 @@ bool MasterpieceProcessor::saveMidiMap() const {
   const auto cf = consoleMidiFile();
   MidiMap previous;
   if (cf.existsAsFile()) previous.fromText(cf.loadFileAsString().toStdString());
+  // This organ's own combination buttons stay in its file, and the console's
+  // file keeps the ones of every organ.
+  const bool ownButtons = organOwnsCombinationButtons_;
+  if (ownButtons) {
+    dropCombinationButtons(console);
+    takeCombinationButtons(console, previous);
+  }
   {
     using Key = std::pair<MidiTargetKind, Id>;
     std::map<Key, std::vector<MidiBinding>> byManual;
     for (const auto& b : midiMap_.bindings()) {
-      const Id m = divisionalByManual(b.targetKind, b.targetId);
+      const Id m = ownButtons ? 0 : divisionalByManual(b.targetKind, b.targetId);
       if (m == 0) continue;
       MidiBinding c = b;
       c.targetId = m;
@@ -6732,7 +6943,8 @@ bool MasterpieceProcessor::saveMidiMap() const {
     {
       std::map<Key, std::vector<MidiBinding>> kept;
       for (const auto& b : previous.bindings())
-        if ((b.targetKind == MidiTargetKind::PlayerDivisional ||
+        if (!ownButtons &&
+            (b.targetKind == MidiTargetKind::PlayerDivisional ||
              b.targetKind == MidiTargetKind::PlayerDivisionalCancel) &&
             b.targetId < 0 && byManual.count({b.targetKind, b.targetId}) == 0) {
           // Its device by name: the old file numbers its devices in its own
@@ -6795,10 +7007,13 @@ bool MasterpieceProcessor::saveMidiMap() const {
       for (const auto& b : routingBeforePistons_) organ.addKeyboardBinding(b);
     }
   }
+  const auto fromConsole = [ownButtons](MidiTargetKind k) {
+    return MidiMap::isConsoleTarget(k) && !(ownButtons && MidiMap::isCombinationTarget(k));
+  };
   std::vector<MidiSource> shared;
   for (const auto& b : organ.bindings())
-    if (MidiMap::isConsoleTarget(b.targetKind)) shared.push_back(b.source);
-  organ.removeBindings([](const MidiBinding& b) { return MidiMap::isConsoleTarget(b.targetKind); });
+    if (fromConsole(b.targetKind)) shared.push_back(b.source);
+  organ.removeBindings([&](const MidiBinding& b) { return fromConsole(b.targetKind); });
   // What a button works here beside one of the console's own says so: the
   // console's would replace it at the next load (#1214).
   for (MidiBinding b : std::vector<MidiBinding>(organ.bindings()))
@@ -6830,6 +7045,13 @@ void MasterpieceProcessor::applyConsoleMidi() {
   for (const auto& u : console.unreadLines())
     juce::Logger::writeToLog("midi: line " + juce::String(u.number) + " of " + cf.getFileName() +
                              " not read, kept in the file: " + juce::String::fromUTF8(u.text.c_str()));
+  // An organ with combination buttons of its own takes none of the console's.
+  const bool ownButtons = organOwnsCombinationButtons_;
+  MidiMap ownCombinations;
+  if (ownButtons) {
+    dropCombinationButtons(console);
+    takeCombinationButtons(ownCombinations, midiMap_);
+  }
   // An organ's own file can still hold the player's generals and the like,
   // saved before they had a file of their own (#103). They stay beside the
   // console's wherever the console does not use the same button: dropped,
@@ -6838,7 +7060,8 @@ void MasterpieceProcessor::applyConsoleMidi() {
   // moves them to the console file.
   MidiMap own;
   for (const auto& b : midiMap_.bindings())
-    if (MidiMap::isConsoleTarget(b.targetKind)) own.bindFrom(midiMap_, b);
+    if (MidiMap::isConsoleTarget(b.targetKind) && !(ownButtons && MidiMap::isCombinationTarget(b.targetKind)))
+      own.bindFrom(midiMap_, b);
   midiMap_.removeBindings([](const MidiBinding& b) { return MidiMap::isConsoleTarget(b.targetKind); });
   std::vector<MidiBinding> beside;
   for (const auto& b : midiMap_.bindings())
@@ -6882,6 +7105,9 @@ void MasterpieceProcessor::applyConsoleMidi() {
     }
     midiMap_.bindFrom(console, here);
   }
+  // This organ's own buttons last: one that works a button of the console's
+  // here takes it.
+  if (ownButtons) takeCombinationButtons(midiMap_, ownCombinations);
   applyConsolePedals(console);
   // The console's lamps and computer keys come with it too. Only its buttons
   // came before: on an organ with no file of its own, or one saved before the
@@ -6973,7 +7199,7 @@ void MasterpieceProcessor::applyConsolePedals(const MidiMap& console) {
   };
   midiMap_.removeBindings(fromConsole);
   pedalsFromConsole_.clear();
-  for (const auto& b : consolePedalsOnOrgan(console, expressionShoes(model_), midiMap_)) {
+  for (const auto& b : consolePedalsOnOrgan(console, expressionShoes(model_), midiMap_, crescendoPedalControl())) {
     midiMap_.bindFrom(console, b);
     for (const auto* here : midiMap_.bindingsFor(MidiTargetKind::ContinuousControl, b.targetId))
       pedalsFromConsole_.emplace_back(here->targetId, here->source);
@@ -6994,7 +7220,7 @@ std::optional<MidiBinding> MasterpieceProcessor::consolePedal(int n) const {
 }
 
 void MasterpieceProcessor::setConsolePedal(int n, std::optional<MidiSource> source) {
-  if (n < 1 || n > kConsolePedals) return;
+  if ((n < 1 || n > kConsolePedals) && n != kConsoleCrescendo) return;
   MidiMap console;
   const auto cf = consoleMidiFile();
   if (cf.existsAsFile()) console.fromText(cf.loadFileAsString().toStdString());
@@ -7031,6 +7257,14 @@ void MasterpieceProcessor::clearDefaultConsole() {
   defaultConsole_.clear();
   defaultConsoleDevice_.clear();
   writeGlobalFile();
+}
+
+void MasterpieceProcessor::readConsoleMidi() {
+  const AudioLock audio(*this);
+  if (loadedOdf_ != juce::File() || consoleMidiRead_.load(std::memory_order_acquire)) return;
+  const bool dirty = midiMapDirty_.load(std::memory_order_acquire);
+  applyConsoleMidi();
+  midiMapDirty_.store(dirty, std::memory_order_release);
 }
 
 bool MasterpieceProcessor::loadMidiMap() {
@@ -7736,7 +7970,7 @@ juce::String MasterpieceProcessor::keyboardSourceText(Id keyboardId) const {
     for (const auto& b : midiMap_.keyboardBindings())
       set |= (b.keyboardId == played || b.keyboardId == keyboardId) && b.channel > 0;
     if (!set)
-      return TRANS("%1: no channel set, set it in Settings > MIDI")
+      return TRANS("%1: no channel set, set it in Settings > MIDI > Keyboards")
           .replace("%1", juce::String::fromUTF8(it->second.name.c_str()));
   }
   const int channel = channelForKeyboard(played);
@@ -7758,7 +7992,7 @@ juce::String MasterpieceProcessor::unplayedNoteText(const UnplayedNote& note) co
   if (note.count == 0) return {};
   const auto dev = midiMap_.devices().displayName(note.deviceId);
   const auto who = dev.empty() ? TRANS("A MIDI device") : juce::String::fromUTF8(dev.c_str());
-  return TRANS("%1 plays no manual on channel %2: set its channel in Settings > MIDI")
+  return TRANS("%1 plays no manual on channel %2: set its channel in Settings > MIDI > Keyboards")
       .replace("%1", who)
       .replace("%2", juce::String(note.channel));
 }
@@ -7843,8 +8077,8 @@ void MasterpieceProcessor::startNote(int channel, int midiNote, int velocity) {
       juce::Logger::writeToLog("midi:     channel " + juce::String(channel) +
                                (noteDeviceId_ != MidiDeviceMap::kAnyDevice
                                     ? " plays no manual: no keyboard is set for this device and channel"
-                                      " in Settings > MIDI or Organ settings > MIDI"
-                                    : " plays no manual: not set in Settings > MIDI, nor by the organ"));
+                                      " in Settings > MIDI > Keyboards or Organ > MIDI > Keyboards"
+                                    : " plays no manual: not set in Settings > MIDI > Keyboards, nor by the organ"));
     // Said on the status line too: a console that played by the organ's own
     // channels up to 0.9 is silent until its channels are set, and nothing
     // on screen moved to say why.
@@ -10539,6 +10773,10 @@ void MasterpieceProcessor::fireMovedStages() {
     for (const auto& change : stageScratch_)
       setSwitchEngaged(change.switchId, change.engage);
   }
+}
+
+Id MasterpieceProcessor::crescendoPedalControl() const {
+  return playerCrescendo_ != 0 ? playerCrescendo_ : stages_.crescendoControl();
 }
 
 int MasterpieceProcessor::crescendoStepShown() const {

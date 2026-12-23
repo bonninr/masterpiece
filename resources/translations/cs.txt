@@ -47,8 +47,6 @@ countries: cz
 "(default)" = "(výchozí)"
 "Go to a frame" = "Přejít na krok"
 "The frame ending in %1, among the ten shown" = "Krok končící číslicí %1 mezi deseti zobrazenými"
-"Save state" = "Uložit stav"
-"Save the stops as they are now: the organ starts with them" = "Uložit rejstříky tak, jak jsou: varhany začnou s nimi"
 "A frame number, 000 to %1:" = "Číslo kroku, 000 až %1:"
 "Frame" = "Krok"
 "Go" = "Přejít"
@@ -330,9 +328,6 @@ countries: cz
 "About %1 for this choice" = "Asi %1 při této volbě"
 "The ranks left out would leave nothing to play, so they load" = "Vynechané řady by nenechaly nic ke hraní, proto se načtou"
 "(the limit is %1)" = "(limit je %1)"
-"Keep this EQ with this organ for the next time it is loaded" = "Uložit tento ekvalizér k těmto varhanám pro příští načtení"
-"Start every organ with this EQ, unless one is saved for it: a correction for your speakers and room" = "Spouštět všechny varhany s tímto ekvalizérem, pokud pro ně není uložen jiný: korekce pro vaše reproduktory a místnost"
-"Back to the default EQ, and forget the one saved for this organ" = "Zpět na výchozí ekvalizér; ten uložený pro tyto varhany se zapomene"
 "Reset" = "Obnovit"
 "Saved" = "Uloženo"
 "Could not save" = "Uložení se nezdařilo"
@@ -572,7 +567,6 @@ countries: cz
 
 # src/mp_ui/Settings.h
 "Revert changes" = "Vrátit změny"
-"Keep changes" = "Ponechat změny"
 "Wind model" = "Model větru"
 "Tremulants" = "Tremola"
 "Enclosures (swell shades)" = "Žaluzie (expresivní skříně)"
@@ -699,7 +693,6 @@ countries: cz
 
 # src/mp_ui/Ui.cpp
 "A package this organ plays is missing" = "Chybí balíček, který tyto varhany hrají"
-"This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept for this organ. A package folder for every organ is set in Organ settings, Loading." = "Tyto varhany hrají balíček %1, \"%2\", který není v jejich složce, ve složce v ní ani ve složce balíčků.\n\nVyberte archiv tohoto balíčku, nebo složku, která ho obsahuje. Volba se uloží pro tyto varhany. Složku balíčků pro všechny varhany nastavíte v Nastavení varhan, Načítání."
 "no name given" = "bez názvu"
 "Choose an archive..." = "Vybrat archiv..."
 "Choose a folder..." = "Vybrat složku..."
@@ -760,7 +753,6 @@ countries: cz
 "Load cancelled - no organ is loaded" = "Načítání zrušeno - nejsou načteny žádné varhany"
 "Failed to load %1: %2" = "Nepodařilo se načíst %1: %2"
 "Not enough memory for this organ" = "Nedostatek paměti pro tyto varhany"
-"%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\nIts console is shown without sound, so Organ settings can be opened from the Settings menu: leave out perspectives or stops, or on the Loading tab load 16-bit samples, stream the release tails, load in mono or preload less of each sample -- or raise the memory limit on the same tab, if this computer has the memory to spare." = "%1 nebylo načteno: jeho vzorky potřebují více než limit paměti (%2 GB).\n\nHrací stůl se zobrazí bez zvuku, takže Nastavení varhan lze otevřít z nabídky Nastavení: vynechte perspektivy nebo rejstříky, nebo na kartě Načítání načtěte 16bitové vzorky, streamujte dozvuky, načtěte v mono či předčítejte z každého vzorku méně - nebo zvyšte limit paměti na téže kartě, pokud má tento počítač paměti nazbyt."
 "Console: main" = "Hrací stůl: hlavní"
 "Console layout" = "Rozvržení hracího stolu"
 "Console: alt %1" = "Hrací stůl: alt. %1"
@@ -773,12 +765,9 @@ countries: cz
 "%1 encrypted" = "Zašifrované: %1"
 "%1 awaiting a licence" = "Čeká na licenci: %1"
 "INCOMPLETE (memory limit)" = "NEÚPLNÉ (limit paměti)"
-"%1 was not loaded: this computer had too little memory free for its samples.\n\nIts console is shown without sound. Close other programs, or open Organ settings from the Settings menu and leave out perspectives or stops, or on the Loading tab load 16-bit samples, hold samples compressed or stream the release tails." = "%1 nebyly načteny: tento počítač měl pro jejich samply příliš málo volné paměti.\n\nHrací stůl se zobrazí bez zvuku. Zavřete jiné programy, nebo otevřete Nastavení varhan z nabídky Nastavení a vynechte perspektivy nebo rejstříky, nebo na kartě Načítání načtěte 16bitové samply, držte samply komprimované nebo streamujte doznívání z disku."
 "INCOMPLETE (load cancelled)" = "NEÚPLNÉ (načítání zrušeno)"
 "INCOMPLETE (memory low)" = "NEÚPLNÉ (málo paměti)"
-"%1 of %2 samples (%3%) were loaded before the memory free on this computer ran low. Loading stopped there, with %4 GB kept free for the program and the system. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: close other programs, leave out perspectives or stops in Organ settings, or load 16-bit samples, hold samples compressed or stream the release tails on its Loading tab." = "Načteno %1 z %2 samplů (%3 %), než volná paměť tohoto počítače došla. Načítání se tam zastavilo a ponechalo %4 GB volných pro program a systém. Varhany hrají, ale některé rejstříky nebo tóny budou němé.\n\nChcete-li načíst vše: zavřete jiné programy, vynechte perspektivy nebo rejstříky v Nastavení varhan, nebo na jejich kartě Načítání načtěte 16bitové samply, držte samply komprimované nebo streamujte doznívání z disku."
 "Only part of this organ fits" = "Vejde se jen část těchto varhan"
-"%1 of %2 samples (%3%) were loaded before the memory limit (%4 GB) was reached. The organ plays, but some stops or notes will be silent.\n\nTo load all of it: leave out perspectives or stops in Organ settings, load 16-bit samples or stream the release tails on its Loading tab, or raise the limit on the same tab if this computer has the memory to spare." = "Před dosažením limitu paměti (%4 GB) byly načteny vzorky: %1 z %2 (%3%). Varhany hrají, ale některé rejstříky nebo noty budou tiché.\n\nChcete-li načíst vše: vynechte perspektivy nebo rejstříky v Nastavení varhan, na kartě Načítání načtěte 16bitové vzorky nebo streamujte dozvuky, anebo zvyšte limit na téže kartě, pokud má tento počítač paměti nazbyt."
 "This organ's samples are encrypted" = "Vzorky těchto varhan jsou zašifrovány"
 "All %1 of its samples are encrypted (.hbw/.hbx) for the program they were made for, and Masterpiece cannot play them. The console loads, but the organ makes no sound." = "Všechny vzorky (%1) jsou zašifrovány (.hbw/.hbx) pro program, pro který byly vytvořeny, a Masterpiece je nemůže přehrát. Hrací stůl se načte, ale varhany nevydají žádný zvuk."
 "The archive they come from is damaged, usually by a download that was cut short or corrupted. Test it in 7-Zip or WinRAR, and download it again." = "Archiv, z něhož pocházejí, je poškozen, obvykle přerušeným nebo vadným stažením. Otestujte jej v 7-Zip nebo WinRAR a stáhněte jej znovu."
@@ -789,7 +778,6 @@ countries: cz
 "Check the MIDI mapping" = "Zkontrolujte přiřazení MIDI"
 "The saved MIDI mapping for this organ has 1 assignment to a manual this organ does not have." = "Uložené přiřazení MIDI pro tyto varhany obsahuje 1 přiřazení k manuálu, který tyto varhany nemají."
 "The saved MIDI mapping for this organ has %1 assignments to manuals this organ does not have." = "Uložené přiřazení MIDI pro tyto varhany obsahuje %1 přiřazení k manuálům, které tyto varhany nemají."
-"These assignments do nothing, and the file is left as it is. You can change the assignments in Settings > MIDI." = "Tato přiřazení nic nedělají a soubor zůstává beze změny. Přiřazení můžete změnit v Nastavení > MIDI."
 "Stop list" = "Seznam rejstříků"
 "Panel of the whole organ" = "Panel celých varhan"
 "New panel" = "Nový panel"
@@ -962,7 +950,6 @@ countries: cz
 "Checking the releases" = "Kontrola doznívání"
 "Checking which stops have samples" = "Kontrola, které rejstříky mají samply"
 "Restoring the combinations" = "Obnovení kombinací"
-"Estimated from the sample files, at the settings on the Loading tab. The choices here are saved for this organ and take effect when it is loaded again." = "Odhadnuto ze souborů vzorků při nastavení na kartě Načítání. Volby zde se ukládají pro tyto varhany a projeví se při dalším načtení."
 "A correction for the room and the speakers, on the whole organ" = "Korekce pro místnost a reproduktory, pro celé varhany"
 "Outputs" = "Výstupy"
 "Quality" = "Kvalita"
@@ -1032,9 +1019,7 @@ countries: cz
 "MIDI messages in hex sent when the ready lamp goes dark. Several are separated by commas: 80 3C 00, B0 14 00" = "Zprávy MIDI v šestnáctkovém zápisu odeslané, když kontrolka připravenosti zhasne. Více zpráv se odděluje čárkami: 80 3C 00, B0 14 00"
 "Hex messages, F0 ... F7, B0 07 7F" = "Zprávy hex, F0 ... F7, B0 07 7F"
 "MIDI messages in hex, sent on the MIDI output each time an organ loads, before any stop moves or lamp lights: for a controller that needs a mode set first, such as a pad grid's programmer layout. Several are separated by commas. Empty sends nothing." = "Zprávy MIDI v šestnáctkovém zápisu, odeslané na výstup MIDI při každém načtení varhan, dříve než se pohne rejstřík nebo rozsvítí kontrolka: pro ovladač, který nejprve potřebuje nastavit režim, například programátorský režim mřížky padů. Více zpráv se odděluje čárkami. Prázdné pole nic neodešle."
-"The memory these ranks take once loaded, at the settings on the Loading tab. A compressed or 16-bit sample file takes more room in memory than on disk." = "Paměť, kterou tyto řady zaberou po načtení, při nastavení na kartě Načítání. Komprimovaný nebo 16bitový soubor vzorku zabere v paměti více místa než na disku."
 "The memory this stop's ranks take once loaded, at the settings on the Loading tab. A rank that several stops play counts in each of them, and once in the total." = "Paměť, kterou řady tohoto rejstříku zaberou po načtení, při nastavení na kartě Načítání. Řada, kterou hraje více rejstříků, se počítá u každého z nich a v součtu jednou."
-"The memory this rank takes once loaded, at the settings on the Loading tab. A sample file that several pipes play counts once." = "Paměť, kterou tato řada zabere po načtení, při nastavení na kartě Načítání. Soubor vzorku, který hraje více píšťal, se počítá jednou."
 
 # src/mp_ui/Settings.cpp (MIDI page)
 "Pairs a Bluetooth MIDI device" = "Spáruje zařízení Bluetooth MIDI"
@@ -1053,7 +1038,6 @@ countries: cz
 "Turns the page of a score app: sends the message below on the MIDI output" = "Otočí stránku v aplikaci s notami: pošle zprávu níže na výstup MIDI"
 "Mapped: %1" = "Přiřazeno: %1"
 "MIDI mappings: %1" = "Přiřazení MIDI: %1"
-"Save mappings" = "Uložit přiřazení"
 "Clear all mappings" = "Smazat všechna přiřazení"
 "Bluetooth MIDI..." = "Bluetooth MIDI..."
 
@@ -1064,7 +1048,6 @@ countries: cz
 "Note delay: %1 ms (buffer %2 ms, output %3 ms)" = "Zpoždění tónu: %1 ms (vyrovnávací paměť %2 ms, výstup %3 ms)"
 "Simple: the main settings, with presets.\nAdvanced: every setting.\n\nAlso in Settings > General." = "Jednoduchý: hlavní nastavení s předvolbami.\nPokročilý: všechna nastavení.\n\nTaké v Nastavení > Obecné."
 "Audio device" = "Zvukové zařízení"
-"Output device and buffer size. 128 samples suit most computers; 256 if the sound crackles.\n\nAlso in Settings > Audio." = "Výstupní zařízení a velikost vyrovnávací paměti. 128 vzorků vyhovuje většině počítačů; 256, pokud zvuk praská.\n\nTaké v Nastavení > Zvuk."
 "MIDI configuration" = "Konfigurace MIDI"
 "Definition file or package. The first load of a large set takes longer." = "Definiční soubor nebo balíček. První načtení velké sady trvá déle."
 

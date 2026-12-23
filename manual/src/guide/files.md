@@ -87,7 +87,7 @@ All files below are in the settings folder, named `<organ>` as described above.
 
 | File | Holds | Written |
 |---|---|---|
-| `organs/<organ>.mporgan` | The organ's settings: loading choices, engine switches, master gain, reverb impulse response, voicing and the organ's own voicing EQ (the `eq` line, present once **Save for this organ** has been pressed on the **Organ EQ** tab), mixer routes, stops, ranks and perspectives left out, the notes loaded, tuning, window places, the registration saved with **Save state**, and the controls and switches the organ marks to be remembered. | **Save for this organ**, **Save state**, the volume slider, and when controls move |
+| `organs/<organ>.mporgan` | The organ's settings: loading choices, engine switches, master gain, reverb impulse response, voicing and the organ's own voicing EQ (the `eq` line, present once **Save** has been pressed on the **Organ EQ** page), mixer routes, stops, ranks and perspectives left out, the notes loaded, tuning, window places, the registration saved with **Organ > Save starting stops**, and the controls and switches the organ marks to be remembered. | **Save** in the top bar or on a page of Organ settings, **Save starting stops**, the volume slider, and when controls move |
 | `organs/<organ>.mppanels` | The organ's panels (**View** menu panels). | When a panel changes |
 | `midi/<organ>.mpmidi` | The organ's MIDI mapping: manuals, stops, shoes, divisionals. | When the mapping changes |
 | `midi/console.mpmidi` | The player's console on every organ: stepper, generals, setter, **Again**, the crescendo's **<** and **>**, the reversibles and the expression pedals. | With the organ's MIDI mapping |
@@ -182,7 +182,7 @@ Two outputs go to a fixed folder, `Documents/Masterpiece/Recordings` in the user
 | Folder | Holds |
 |---|---|
 | `Recordings/` | The takes saved by the console's Record button, one MIDI file each, named `<organ> <date> <time>.mid`. |
-| `Recordings/Archive/<date>/` | With **Archive everything played** on (**MIDI** tab), every take, one MIDI file each, named by its time and organ. A take begins with the first note and ends after the silence chosen. The oldest files go first when the folder passes its size or age. |
+| `Recordings/Archive/<date>/` | With **Archive everything played** on (**Settings > MIDI > Keyboards...**), every take, one MIDI file each, named by its time and organ. A take begins with the first note and ends after the silence chosen. The oldest files go first when the folder passes its size or age. |
 
 ## Settings exported to a file
 

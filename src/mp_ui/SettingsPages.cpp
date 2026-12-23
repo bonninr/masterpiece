@@ -1,0 +1,626 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "SettingsPages.h"
+
+#include "CalloutGrip.h"
+#include "MidiEventDialog.h"
+#include "OrganSettings.h"
+#include "Panels.h"
+#include "Styles.h"
+
+#include "../mp_control/ConsolePedals.h"
+#include "../mp_core/Temperament.h"
+
+#include <algorithm>
+#include <set>
+
+namespace mp::ui {
+
+namespace {
+const juce::Colour kPageBack{0xff1b1e24};
+const juce::Colour kListBack{0xff15171c};
+const juce::Colour kText{0xffe6e9ef};
+const juce::Colour kDim{0xff8a93a3};
+const juce::Colour kMapped{0xff8fd19e};
+const juce::Colour kArmedRow{0xff8a5a12};
+constexpr int kInnerTabs = 26;
+constexpr int kRow = 26;
+}  // namespace
+
+// ------------------------------------------------------------- SectionTabs
+
+SectionTabs::SectionTabs(juce::Colour background)
+    : juce::TabbedComponent(juce::TabbedButtonBar::TabsAtTop), background_(background) {}
+
+SectionTabs::~SectionTabs() {
+  for (auto& s : sections_) s->getTabbedButtonBar().setLookAndFeel(nullptr);
+  getTabbedButtonBar().setLookAndFeel(nullptr);
+  clearTabs();
+}
+
+void SectionTabs::setNamesLook(juce::LookAndFeel* look) {
+  names_ = look;
+  getTabbedButtonBar().setLookAndFeel(look);
+}
+
+void SectionTabs::addPage(const juce::String& name, juce::Component& content) {
+  addStyledTab(*this, name, background_, &content, false);
+}
+
+void SectionTabs::addPage(const juce::String& section, const juce::String& name, juce::Component& content) {
+  auto* tabs = sectionAt(getTabNames().indexOf(section));
+  if (tabs == nullptr) {
+    sections_.push_back(std::make_unique<juce::TabbedComponent>(juce::TabbedButtonBar::TabsAtTop));
+    tabs = sections_.back().get();
+    tabs->setTabBarDepth(kInnerTabs);
+    tabs->setOutline(0);
+    if (names_ != nullptr) tabs->getTabbedButtonBar().setLookAndFeel(names_);
+    addStyledTab(*this, section, background_, tabs, false);
+  }
+  addStyledTab(*tabs, name, background_, &content, false);
+}
+
+bool SectionTabs::showTab(const juce::String& name) {
+  if (const int i = getTabNames().indexOf(name); i >= 0) {
+    setCurrentTabIndex(i);
+    return true;
+  }
+  for (int i = 0; i < getNumTabs(); ++i) {
+    auto* section = sectionAt(i);
+    const int page = section != nullptr ? section->getTabNames().indexOf(name) : -1;
+    if (page < 0) continue;
+    setCurrentTabIndex(i);
+    section->setCurrentTabIndex(page);
+    return true;
+  }
+  return false;
+}
+
+juce::String SectionTabs::currentTab() const {
+  const auto* section = sectionAt(getCurrentTabIndex());
+  return section != nullptr ? section->getCurrentTabName() : getCurrentTabName();
+}
+
+juce::StringArray SectionTabs::pages() const {
+  juce::StringArray out;
+  for (int i = 0; i < getNumTabs(); ++i) {
+    if (const auto* section = sectionAt(i)) out.addArray(section->getTabNames());
+    else out.add(getTabNames()[i]);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------- RebuiltPage
+
+RebuiltPage::RebuiltPage(std::function<std::unique_ptr<juce::Component>()> make,
+                         std::function<juce::String()> signature, int least)
+    : make_(std::move(make)), signature_(std::move(signature)), least_(least) {
+  addAndMakeVisible(view_);
+  view_.setScrollBarsShown(true, true);
+  startTimerHz(2);
+}
+
+RebuiltPage::~RebuiltPage() { stopTimer(); }
+
+juce::Component* RebuiltPage::content() {
+  if (content_ == nullptr) build();
+  return content_.get();
+}
+
+void RebuiltPage::check() {
+  if (getParentComponent() == nullptr || !isVisible()) return;
+  if (content_ != nullptr && (!isShowing() || signature_() == made_)) return;
+  if (content_ == nullptr || signature_() != made_) build();
+}
+
+void RebuiltPage::build() {
+  made_ = signature_();
+  view_.setViewedComponent(nullptr, false);
+  content_ = make_();
+  natural_ = least_ > 0 ? least_ : content_->getHeight();
+  content_->getProperties().set(CalloutGrip::kPage, true);
+  view_.setViewedComponent(content_.get(), false);
+  resized();
+  content_->resized();  // at the size it came with too: its grip goes
+}
+
+void RebuiltPage::resized() {
+  view_.setBounds(getLocalBounds());
+  if (content_ == nullptr) return;
+  const bool scrolls = natural_ > getHeight();
+  content_->setSize(getWidth() - (scrolls ? view_.getScrollBarThickness() : 0), juce::jmax(natural_, getHeight()));
+}
+
+juce::String organSignature(const MasterpieceProcessor& p) {
+  return p.loadedOrganFile().getFullPathName() + "|" + juce::String(static_cast<int>(p.organModel().ranks.size()));
+}
+
+juce::String outputsSignature(const MasterpieceProcessor& p) {
+  juce::String s;
+  for (const auto& b : p.mixer().buses) s << b.id.value << "=" << juce::String(b.name) << (b.mono ? "m" : "") << ";";
+  for (const auto& g : p.mixer().groups) {
+    s << "g" << g.groupId << "=" << juce::String(g.name);
+    for (const auto& b : g.members) s << "," << b.value;
+    s << ";";
+  }
+  return s;
+}
+
+// ------------------------------------------------------------- the names
+
+juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kind, Id id) {
+  using K = MidiTargetKind;
+  const juce::String n(static_cast<int>(id));
+  const auto step = [&](const juce::String& what) { return what + " " + (id > 0 ? "+" : "") + n; };
+  const auto division = [&p](Id d) {
+    for (const auto& v : p.playerCombinations().divisions())
+      if (v.divisionId == d) return juce::String::fromUTF8(v.name.c_str());
+    return TRANS("Division %1").replace("%1", juce::String(static_cast<int>(d)));
+  };
+  switch (kind) {
+    case K::ConsoleNextPage: return TRANS("Page +");
+    case K::ConsolePrevPage: return TRANS("Page -");
+    case K::ConsoleNextLayout: return TRANS("Console size");
+    case K::ConsoleToggleStopList: return TRANS("Panel");
+    case K::ConsoleToggleKeyboard: return TRANS("Keyboard");
+    case K::ConsoleToggleCombinations: return TRANS("Combinations");
+    case K::TransposeUp: return TRANS("Transpose +");
+    case K::TransposeDown: return TRANS("Transpose -");
+    case K::TemperamentNext: return TRANS("Temperament +");
+    case K::TemperamentPrev: return TRANS("Temperament -");
+    case K::Temperament:
+      for (const auto& t : temperamentLibrary())
+        if (temperamentTarget(MasterpieceProcessor::temperamentKey(t.name)) == id)
+          return TRANS("Temperament") + ": " + juce::String::fromUTF8(t.name.c_str());
+      return TRANS("Temperament");
+    case K::PitchStep: return step(TRANS("Pitch"));
+    case K::PlayerGeneral: return TRANS("General %1").replace("%1", n);
+    case K::PlayerGeneralCancel: return TRANS("General cancel");
+    case K::PlayerDivisional:
+      return division(playerDivisionalDivision(id)) + ": " +
+             TRANS("Divisional %1").replace("%1", juce::String(playerDivisionalPiston(id)));
+    case K::PlayerDivisionalCancel: return division(id) + ": " + TRANS("Divisional cancel");
+    case K::PlayerReversible: return TRANS("Reversible %1").replace("%1", n);
+    case K::PlayerScoped: return TRANS("Scoped piston %1").replace("%1", n);
+    case K::ScopeShow: return TRANS("Show scope");
+    case K::ScopeSet: return TRANS("Set scope");
+    case K::Setter: return TRANS("Set");
+    case K::PedalCombinationsCoupled: return TRANS("Pedal combinations coupled");
+    case K::StepperPrev: return TRANS("Previous frame");
+    case K::StepperNext: return TRANS("Next frame");
+    case K::StepperFirst: return TRANS("First frame");
+    case K::StepperLast: return TRANS("Last frame");
+    case K::StepperBack10: return TRANS("Ten frames back");
+    case K::StepperForward10: return TRANS("Ten frames on");
+    case K::StepperCurrent: return TRANS("Current frame");
+    case K::StepperDigit: return TRANS("Digit %1").replace("%1", n);
+    case K::StepperFrame: return TRANS("Frame %1").replace("%1", n);
+    case K::DivisionalLevelUp: return TRANS("Divisional level +");
+    case K::DivisionalLevelDown: return TRANS("Divisional level -");
+    case K::VoicingEqPresetNext: return TRANS("EQ preset +");
+    case K::VoicingEqPresetPrev: return TRANS("EQ preset -");
+    case K::VoicingEqPreset:
+      if (const auto* e = p.voicingEqPresets().find(static_cast<int>(id)))
+        return TRANS("EQ preset") + ": " + voicingEqPresetName(*e);
+      return TRANS("EQ preset");
+    case K::QuitProgram: return TRANS("Quit");
+    case K::PowerOffComputer: return TRANS("Power off");
+    case K::ScorePageBack: return TRANS("Score app page -");
+    case K::ScorePageForward: return TRANS("Score app page +");
+    case K::ScoreCommand:
+      switch (static_cast<ScoreCommandId>(id)) {
+        case ScoreCommandId::PlayStop: return TRANS("Score play and stop");
+        case ScoreCommandId::Back: return TRANS("Score measure -");
+        case ScoreCommandId::Forward: return TRANS("Score measure +");
+        case ScoreCommandId::JumpPrevious: return TRANS("Score mark -");
+        case ScoreCommandId::JumpNext: return TRANS("Score mark +");
+        case ScoreCommandId::PageBack: return TRANS("Score page -");
+        case ScoreCommandId::PageForward: return TRANS("Score page +");
+      }
+      return TRANS("Score");
+    case K::RecorderRecord: return TRANS("Record");
+    case K::RecorderPlay: return TRANS("Play");
+    case K::PairLevel: return TRANS("Output %1").replace("%1", n) + ": " + TRANS("Level");
+    case K::MasterVolume: return TRANS("Master volume");
+    case K::ReverbWet: return TRANS("Reverb wet level");
+    case K::VoicingLevelDown: return TRANS("Voicing level -");
+    case K::VoicingLevelUp: return TRANS("Voicing level +");
+    case K::VoicingTuneDown: return TRANS("Voicing tuning -");
+    case K::VoicingTuneUp: return TRANS("Voicing tuning +");
+    case K::MetronomeOn: return TRANS("Metronome");
+    case K::MetronomeTempo: return step(TRANS("Metronome tempo"));
+    case K::MetronomeBeats: return step(TRANS("Metronome beats"));
+    case K::Panic: return TRANS("All notes off");
+    default: return MidiEventDialog::targetName(p, kind, id);
+  }
+}
+
+// ------------------------------------------------------------- MidiListPanel
+
+MidiListPanel::MidiListPanel(MasterpieceProcessor& p, Of of) : proc_(p), of_(of) {
+  addAndMakeVisible(filter_);
+  filter_.setTextToShowWhenEmpty(TRANS("Filter"), juce::Colours::grey);
+  filter_.onTextChange = [this] { refilter(); };
+  filter_.onEscapeKey = [this] { filter_.clear(); refilter(); };
+  addAndMakeVisible(mappedOnly_);
+  mappedOnly_.onClick = [this] { refilter(); };
+  addChildComponent(sameCounts_);
+  sameCounts_.setVisible(of_ == Of::CombinationButtons);
+  sameCounts_.setToggleState(proc_.sharedPistonCounts(), juce::dontSendNotification);
+  sameCounts_.setTooltip(TRANS("For every organ: the numbers of generals, divisionals, reversibles and "
+                               "scoped pistons in Combinations stay as they are now, so a console's pistons are set up once. "
+                               "A change on one organ is every organ's."));
+  sameCounts_.onClick = [this] { proc_.setSharedPistonCounts(sameCounts_.getToggleState()); };
+  addAndMakeVisible(list_);
+  list_.setModel(this);
+  list_.setRowHeight(24);
+  setStyledColour(list_, juce::ListBox::backgroundColourId, kListBack);
+  addAndMakeVisible(state_);
+  state_.setColour(juce::Label::textColourId, kText);
+  state_.setMinimumHorizontalScale(0.7f);
+  for (auto* b : {&learn_, &turn_, &skip_, &clear_, &window_, &clearAll_}) addAndMakeVisible(*b);
+  learn_.setTooltip(TRANS("Learn the row chosen: press its button, or move its pedal, on the console"));
+  turn_.setTooltip(TRANS("Learn the rows one after another from the one chosen: the list moves on after each press"));
+  skip_.setTooltip(TRANS("Leave this row as it is and go on with the next"));
+  window_.setTooltip(TRANS("Everything that works the row chosen, with its lamp and its computer key"));
+  clearAll_.setTooltip(TRANS("Clear the mapping of every row in this list"));
+  learn_.onClick = [this] {
+    if (armed_ >= 0) stopLearning();
+    else learn(list_.getSelectedRow(), false);
+  };
+  turn_.onClick = [this] {
+    if (armed_ >= 0) stopLearning();
+    else learn(juce::jmax(0, list_.getSelectedRow()), true);
+  };
+  skip_.onClick = [this] { skip(); };
+  clear_.onClick = [this] { clear(list_.getSelectedRow()); };
+  window_.onClick = [this] {
+    const int r = list_.getSelectedRow();
+    if (r < 0 || r >= getNumRows()) return;
+    stopLearning();
+    const auto& row = shown_[static_cast<size_t>(r)];
+    MidiEventDialog::show(proc_, row.kind, row.id, row.name);
+  };
+  clearAll_.onClick = [this] {
+    juce::Component::SafePointer<MidiListPanel> self(this);
+    juce::AlertWindow::showOkCancelBox(juce::MessageBoxIconType::QuestionIcon, TRANS("Clear all"),
+                                       TRANS("Clear the mapping of every row in this list?"), TRANS("Clear all"),
+                                       TRANS("Cancel"), this, juce::ModalCallbackFunction::create([self](int result) {
+                                         if (result == 1 && self != nullptr) self->clearAll();
+                                       }));
+  };
+  fill();
+  startTimerHz(8);
+}
+
+MidiListPanel::~MidiListPanel() {
+  stopTimer();
+  stopLearning();
+}
+
+juce::String MidiListPanel::signature() const {
+  juce::String s = organSignature(proc_);
+  if (of_ == Of::CombinationButtons) {
+    const auto& pc = proc_.playerCombinations();
+    s << "|" << pc.generalCount() << "," << pc.divisionalCount() << "," << pc.reversibleCount() << ","
+      << pc.scopedCount();
+  } else if (of_ == Of::ProgramButtons) {
+    s << "|" << static_cast<int>(proc_.mixer().buses.size());
+  }
+  return s;
+}
+
+void MidiListPanel::fill() {
+  filled_ = signature();
+  all_.clear();
+  using K = MidiTargetKind;
+  std::set<std::pair<int, Id>> listed;
+  juce::String section;
+  const auto put = [&](K kind, Id id, juce::String name, bool latching = false, bool moved = false) {
+    if (!listed.insert({static_cast<int>(kind), id}).second) return;
+    all_.push_back({section, std::move(name), kind, id, latching, moved});
+  };
+  const auto add = [&](K kind, Id id = 0, bool latching = false, bool moved = false) {
+    put(kind, id, programButtonName(proc_, kind, id), latching, moved);
+  };
+  if (of_ == Of::ProgramButtons) {
+    section = TRANS("Console");
+    for (K k : {K::ConsolePrevPage, K::ConsoleNextPage, K::ConsoleNextLayout, K::ConsoleToggleStopList,
+                K::ConsoleToggleKeyboard, K::ConsoleToggleCombinations, K::Panic})
+      add(k);
+    section = TRANS("Tuning");
+    for (K k : {K::TransposeDown, K::TransposeUp, K::TemperamentPrev, K::TemperamentNext}) add(k);
+    section = TRANS("Recorder");
+    for (K k : {K::RecorderRecord, K::RecorderPlay}) add(k);
+    section = TRANS("Metronome");
+    add(K::MetronomeOn, kMetronomeTarget, true);
+    for (Id by : {-10, -1, 1, 10}) add(K::MetronomeTempo, by);
+    for (Id by : {-1, 1}) add(K::MetronomeBeats, by);
+    section = TRANS("Score");
+    for (int c = 1; c <= kScoreCommandCount; ++c) add(K::ScoreCommand, c);
+    add(K::ScorePageBack);
+    add(K::ScorePageForward);
+    section = TRANS("Levels");
+    add(K::MasterVolume, 0, false, true);
+    add(K::ReverbWet, 0, false, true);
+    for (const auto& b : proc_.mixer().buses) add(K::PairLevel, b.id.value, false, true);
+    section = TRANS("EQ");
+    add(K::VoicingEqPresetPrev);
+    add(K::VoicingEqPresetNext);
+    for (const auto& e : VoicingEqPresets::factory()) add(K::VoicingEqPreset, e.id);
+    for (const auto& e : proc_.voicingEqPresets().own()) add(K::VoicingEqPreset, e.id);
+    section = TRANS("Voicing");
+    for (K k : {K::VoicingLevelDown, K::VoicingLevelUp, K::VoicingTuneDown, K::VoicingTuneUp}) add(k);
+    section = TRANS("Power");
+    add(K::QuitProgram);
+    add(K::PowerOffComputer);
+  } else if (of_ == Of::CombinationButtons) {
+    const auto& pc = proc_.playerCombinations();
+    section = TRANS("Generals");
+    for (int n = 1; n <= pc.generalCount(); ++n) add(K::PlayerGeneral, n);
+    add(K::PlayerGeneralCancel);
+    add(K::Setter, kSetterTarget, true);
+    section = TRANS("Sequencer");
+    for (K k : {K::StepperPrev, K::StepperNext, K::StepperFirst, K::StepperLast, K::StepperBack10,
+                K::StepperForward10, K::StepperCurrent})
+      add(k);
+    for (Id d = 0; d <= 9; ++d) add(K::StepperDigit, d);
+    section = TRANS("Divisionals");
+    for (const auto& d : pc.divisions()) {
+      for (int n = 1; n <= pc.divisionalCount(); ++n) add(K::PlayerDivisional, playerDivisionalTarget(d.divisionId, n));
+      add(K::PlayerDivisionalCancel, d.divisionId);
+    }
+    add(K::DivisionalLevelDown);
+    add(K::DivisionalLevelUp);
+    add(K::PedalCombinationsCoupled, kPedalCouplerTarget, true);
+    section = TRANS("Reversibles");
+    for (int n = 1; n <= pc.reversibleCount(); ++n) add(K::PlayerReversible, n);
+    section = TRANS("Scoped pistons");
+    for (int n = 1; n <= pc.scopedCount(); ++n) add(K::PlayerScoped, n);
+    add(K::ScopeShow, 0, true);
+    add(K::ScopeSet, 0, true);
+  } else if (of_ == Of::OrganPedals) {
+    section = TRANS("Expression pedals");
+    for (Id id : expressionShoes(proc_.organModel()))
+      put(K::ContinuousControl, id, MidiEventDialog::targetName(proc_, K::ContinuousControl, id), false, true);
+    // The organ's own crescendo, when it has one: the player's is the
+    // console's (Settings > MIDI > Pedals).
+    if (const Id own = proc_.crescendoPedalControl(); own != 0 && proc_.playerCrescendoControl() == 0) {
+      section = TRANS("Crescendo");
+      put(K::ContinuousControl, own, MidiEventDialog::targetName(proc_, K::ContinuousControl, own), false, true);
+    }
+  } else {
+    // In the stop list's order, as Learn MIDI in turn has them.
+    const auto& m = proc_.organModel();
+    const auto addSwitch = [&](const PanelElement& e, Id sw) {
+      if (sw == 0) return;
+      sw = proc_.midiSwitchFor(sw);
+      const auto it = m.switches.find(sw);
+      juce::String name = juce::String::fromUTF8(e.name.c_str());
+      if (!e.footage.empty()) name << " " << juce::String::fromUTF8(e.footage.c_str());
+      put(K::Switch, sw, name, it == m.switches.end() || it->second.latching);
+    };
+    const auto sections = panelSections(proc_);
+    for (const auto& s : sections) {
+      if (s.kind == PanelSection::Kind::Controls || s.kind == PanelSection::Kind::Presets) continue;
+      section = juce::String::fromUTF8(s.title.c_str());
+      for (const auto& e : s.elements) {
+        if (e.kind == PanelElement::Kind::Stop) addSwitch(e, proc_.stopKnobFor(e.id));
+        else if (e.kind == PanelElement::Kind::Switch) addSwitch(e, proc_.playerSwitchFor(e.id));
+      }
+    }
+    for (const auto& s : sections)
+      for (const auto& e : s.elements)
+        if (e.kind == PanelElement::Kind::Piston) {
+          section = juce::String::fromUTF8(s.title.c_str());
+          addSwitch(e, e.id);
+        }
+    // The controls that are no pedal of the page beside this one.
+    section = TRANS("Controls");
+    const auto shoes = expressionShoes(m);
+    for (const auto& [id, c] : m.continuousControls) {
+      if (!c.accessibleForInput && c.imageSetInstanceId == 0) continue;
+      if (std::find(shoes.begin(), shoes.end(), id) != shoes.end() || id == proc_.crescendoPedalControl()) continue;
+      put(K::ContinuousControl, id, MidiEventDialog::targetName(proc_, K::ContinuousControl, id), false, true);
+    }
+  }
+  // A mapping with no row above, made elsewhere: listed too, or a list with
+  // every row clear would still answer the console.
+  if (of_ == Of::ProgramButtons || of_ == Of::CombinationButtons) {
+    section = TRANS("Other");
+    for (const auto& b : std::as_const(proc_).midiMap().bindings())
+      if (MidiMap::isConsoleTarget(b.targetKind) &&
+          MidiMap::isCombinationTarget(b.targetKind) == (of_ == Of::CombinationButtons))
+        add(b.targetKind, b.targetId);
+  }
+  refilter();
+}
+
+juce::String MidiListPanel::mapping(const Row& r) const {
+  juce::StringArray out;
+  const auto& map = std::as_const(proc_).midiMap();
+  for (const MidiBinding* b : map.bindingsFor(r.kind, r.id)) out.add(MidiEventDialog::describeBinding(*b));
+  out.addArray(MidiEventDialog::sendAndKeyLines(map, r.kind, r.id));
+  return out.joinIntoString(", ");
+}
+
+void MidiListPanel::setFilter(const juce::String& text) {
+  filter_.setText(text, false);
+  refilter();
+}
+
+void MidiListPanel::refilter() {
+  stopLearning();
+  const int was = list_.getSelectedRow();
+  const Row kept = was >= 0 && was < getNumRows() ? shown_[static_cast<size_t>(was)] : Row{};
+  const auto words = juce::StringArray::fromTokens(filter_.getText().trim(), " ", "");
+  shown_.clear();
+  for (const auto& r : all_) {
+    const auto text = r.section + " " + r.name;
+    bool match = !mappedOnly_.getToggleState() || mapping(r).isNotEmpty();
+    for (const auto& w : words) match = match && text.containsIgnoreCase(w);
+    if (match) shown_.push_back(r);
+  }
+  list_.updateContent();
+  list_.deselectAllRows();
+  for (int i = 0; was >= 0 && i < getNumRows(); ++i)
+    if (shown_[static_cast<size_t>(i)].kind == kept.kind && shown_[static_cast<size_t>(i)].id == kept.id)
+      list_.selectRow(i);
+  list_.repaint();
+  showState();
+}
+
+void MidiListPanel::learn(int row, bool inTurn) {
+  if (row < 0 || row >= getNumRows()) return;
+  stopLearning();
+  const auto& r = shown_[static_cast<size_t>(row)];
+  armed_ = row;
+  inTurn_ = inTurn;
+  before_ = mapping(r);
+  proc_.beginLearn(r.kind, r.id, r.latching);
+  list_.selectRow(row);
+  list_.scrollToEnsureRowIsOnscreen(row);
+  showState();
+}
+
+void MidiListPanel::skip() {
+  if (armed_ < 0 || !inTurn_) return;
+  const int next = armed_ + 1;
+  stopLearning();
+  learn(next, true);
+}
+
+void MidiListPanel::stopLearning() {
+  if (armed_ < 0) return;
+  const auto& r = shown_[static_cast<size_t>(armed_)];
+  armed_ = -1;
+  inTurn_ = false;
+  const auto& map = std::as_const(proc_).midiMap();
+  if (map.learning() && map.learningKind() == r.kind && map.learningTarget() == r.id) proc_.cancelLearn();
+  showState();
+}
+
+void MidiListPanel::clear(int row) {
+  if (row < 0 || row >= getNumRows()) return;
+  stopLearning();
+  const auto& r = shown_[static_cast<size_t>(row)];
+  proc_.setObjectBindings(r.kind, r.id, {});
+  list_.repaint();
+  showState();
+}
+
+void MidiListPanel::clearAll() {
+  stopLearning();
+  proc_.editMidiMap([this](MidiMap& map) {
+    for (const auto& r : all_) map.unbindTarget(r.kind, r.id);
+  });
+  refilter();
+}
+
+void MidiListPanel::poll() {
+  if (armed_ < 0) return;
+  const auto& map = std::as_const(proc_).midiMap();
+  // The question about a button already in use is open: the answer decides.
+  if (proc_.learnConflict() != nullptr) return;
+  const auto r = shown_[static_cast<size_t>(armed_)];
+  if (map.learning()) {
+    // Another learn, started on the console: that one is the player's now.
+    if (map.learningKind() != r.kind || map.learningTarget() != r.id) {
+      armed_ = -1;
+      inTurn_ = false;
+      showState();
+    }
+    return;
+  }
+  // The learn ended. A row that reads as before was cancelled, unless its own
+  // button was pressed again: in turn, both go on.
+  const bool learned = mapping(r) != before_ || before_.isNotEmpty();
+  const int next = armed_ + 1;
+  const bool goOn = inTurn_ && learned && next < getNumRows();
+  armed_ = -1;
+  inTurn_ = false;
+  if (goOn) learn(next, true);
+  else showState();
+}
+
+void MidiListPanel::timerCallback() {
+  if (!isShowing()) {
+    stopLearning();
+    return;
+  }
+  poll();
+  if (armed_ < 0 && signature() != filled_) fill();
+  list_.repaint();
+}
+
+void MidiListPanel::showState() {
+  const int row = list_.getSelectedRow();
+  const bool one = row >= 0 && row < getNumRows();
+  const bool learning = armed_ >= 0;
+  learn_.setButtonText(learning && !inTurn_ ? TRANS("Stop") : TRANS("Learn"));
+  turn_.setButtonText(learning && inTurn_ ? TRANS("Stop") : TRANS("Learn in turn"));
+  learn_.setEnabled(learning ? !inTurn_ : one);
+  turn_.setEnabled(learning ? inTurn_ : getNumRows() > 0);
+  skip_.setEnabled(learning && inTurn_ && armed_ + 1 < getNumRows());
+  clear_.setEnabled(one && !learning && mapping(shown_[static_cast<size_t>(row)]).isNotEmpty());
+  window_.setEnabled(one && !learning);
+  clearAll_.setEnabled(!learning && !all_.empty());
+  juce::String text;
+  if (learning) {
+    const auto& r = shown_[static_cast<size_t>(armed_)];
+    text = (r.moved ? TRANS("Move the pedal or knob for %1") : TRANS("Press the button for %1")).replace("%1", r.name);
+  } else if (all_.empty()) {
+    text = of_ == Of::OrganPedals ? TRANS("This organ has no expression pedal") : TRANS("No controls yet.");
+  }
+  state_.setText(text, juce::dontSendNotification);
+  list_.repaint();
+}
+
+void MidiListPanel::paint(juce::Graphics& g) { g.fillAll(tone(kPageBack)); }
+
+void MidiListPanel::paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) {
+  if (row < 0 || row >= getNumRows()) return;
+  const auto& r = shown_[static_cast<size_t>(row)];
+  if (row == armed_) g.fillAll(tone(kArmedRow));
+  else if (selected) g.fillAll(tone(juce::Colour(0xff2d4f7c)));
+  const int sectionW = width / 5, nameW = width * 2 / 5;
+  g.setFont(juce::FontOptions(14.0f));
+  // A section's name once, over its rows.
+  if (row == 0 || shown_[static_cast<size_t>(row - 1)].section != r.section) {
+    g.setColour(tone(kDim));
+    g.drawText(r.section, 8, 0, sectionW - 12, height, juce::Justification::centredLeft, true);
+  }
+  g.setColour(tone(kText));
+  g.drawText(r.name, sectionW, 0, nameW - 8, height, juce::Justification::centredLeft, true);
+  const auto what = mapping(r);
+  g.setColour(tone(row == armed_ ? juce::Colours::white : what.isEmpty() ? kDim : kMapped));
+  g.drawText(row == armed_ ? TRANS("Waiting...") : what.isEmpty() ? TRANS("Not mapped") : what, sectionW + nameW, 0,
+             width - sectionW - nameW - 8, height, juce::Justification::centredLeft, true);
+}
+
+void MidiListPanel::resized() {
+  auto r = getLocalBounds().reduced(12, 8);
+  auto top = r.removeFromTop(kRow);
+  filter_.setBounds(top.removeFromLeft(juce::jmin(240, top.getWidth() / 2)).reduced(0, 1));
+  top.removeFromLeft(8);
+  mappedOnly_.setBounds(top.removeFromLeft(140));
+  if (sameCounts_.isVisible()) sameCounts_.setBounds(top);
+  r.removeFromTop(6);
+  // The buttons on one row, or two in a narrow window.
+  const std::pair<juce::TextButton*, int> buttons[] = {{&learn_, 90}, {&turn_, 130}, {&skip_, 80},
+                                                       {&clear_, 90}, {&window_, 140}, {&clearAll_, 100}};
+  int wanted = 0;
+  for (const auto& b : buttons) wanted += b.second + 6;
+  const bool two = wanted > r.getWidth();
+  auto foot = r.removeFromBottom(two ? 2 * kRow + 4 : kRow);
+  auto line = foot.removeFromTop(kRow);
+  for (int i = 0; i < 6; ++i) {
+    if (two && i == 3) line = foot.removeFromBottom(kRow);
+    buttons[i].first->setBounds(line.removeFromLeft(buttons[i].second).reduced(0, 1));
+    line.removeFromLeft(6);
+  }
+  r.removeFromBottom(4);
+  state_.setBounds(r.removeFromBottom(kRow));
+  list_.setBounds(r);
+}
+
+}  // namespace mp::ui

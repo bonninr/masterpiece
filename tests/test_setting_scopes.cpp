@@ -59,29 +59,25 @@ public:
     };
     {
       mp::ui::SettingsWindow settings(proc, &devices);
-      settings.setSize(960, 560);
-      for (const char* tab : {"General", "Audio", "Performance", "MIDI", "Console MIDI", "Console display",
-                              "Diagnostics"}) {
+      settings.setSize(960, 600);
+      for (const auto& tab : settings.pages()) {
         settings.showTab(tab);
-        MP_CHECK(settings.currentTab() == tab, std::string("Settings shows ") + tab);
+        MP_CHECK(settings.currentTab() == tab, "Settings shows " + tab.toStdString());
+        // With no organ loaded, no page is one organ's.
         const auto tags = check(settings, tab, SettingScope::AllOrgans);
-        MP_CHECK(has(tags, SettingScope::NewOrgans) == (juce::String(tab) == "MIDI"),
-                 std::string("only the default channels are for new organs: ") + tab);
+        MP_CHECK(tags.size() == 1, "one label says it for the page: " + tab.toStdString());
       }
     }
     {
       mp::ui::OrganSettingsWindow organ(proc, {}, &devices);
-      organ.setSize(780, 560);
-      for (const char* tab : {"Loading", "Stops, ranks and perspectives", "Voicing", "Organ EQ", "Reverb", "MIDI"}) {
+      organ.setSize(900, 600);
+      for (const auto& tab : organ.pages()) {
         organ.showTab(tab);
-        MP_CHECK(organ.currentTab() == tab, std::string("Organ settings shows ") + tab);
+        MP_CHECK(organ.currentTab() == tab, "Organ settings shows " + tab.toStdString());
         const auto tags = check(organ, tab, SettingScope::ThisOrgan);
-        MP_CHECK(has(tags, SettingScope::NewOrgans) == (juce::String(tab) == "MIDI"),
-                 std::string("only the channels can start new organs: ") + tab);
+        MP_CHECK(!has(tags, SettingScope::AllOrgans) && !has(tags, SettingScope::OrganCopy),
+                 "everything here is this organ's: " + tab.toStdString());
       }
-      organ.showTab("Outputs");
-      const auto tags = check(organ, "Outputs", SettingScope::AllOrgans);
-      MP_CHECK(has(tags, SettingScope::ThisOrgan), "the ranks' routes are this organ's");
     }
     // A general is the console's on every organ; a stop belongs to its organ.
     for (const auto& [kind, scope] : {std::pair{mp::MidiTargetKind::PlayerGeneral, SettingScope::AllOrgans},
