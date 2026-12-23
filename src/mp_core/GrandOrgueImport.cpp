@@ -2042,7 +2042,10 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
         wood(page, m.keyHorizBg, lay.centerX(), lay.jambTopY(), lay.centerW,
              lay.jambTopHeight() + lay.pistonTopHeight());
 
-      int nextKeySwitch = 20000 + page * 1000;
+      // Clear of the mirror switches from 30000 (attach): counted from 20000,
+      // the tenth page's keys took their ids, and stops drawn on the other
+      // pages were taken for keys.
+      int nextKeySwitch = 100000 + page * 1000;
       for (size_t i = 0; i < els.size(); ++i) {
         const Element& e = els[i];
         const std::string& sec = e.sec;
