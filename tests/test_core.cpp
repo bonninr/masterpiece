@@ -17870,6 +17870,44 @@ public:
     MP_CHECK(why("Lone.rar").find("other volumes are not beside it") != std::string::npos,
              "a volume without its set says so: " + why("Lone.rar"));
 
+    // --- volumes known by their headers, under other names (D#1811) ---
+    const auto volumes = [&](const std::string& name) {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(a.discover((dir / name).string(), error) && a.inspect(error), name + ": " + error);
+      MP_CHECK(a.archives().size() == 1, name + ": one archive");
+      return a.archives().empty() ? std::vector<std::string>() : a.archives().front();
+    };
+    const std::pair<const char*, const char*> forms[] = {
+        {"Hall.part", ".CompPkg_Hauptwerk_rar"},
+        {"Dome.part", ".Organ.CompPkg.Hauptwerk.rar"},
+        {"Nave_part", ".rar"},
+        {"Apse-0", ".rar"},
+        {"", "_Crypt.CompPkg.Hauptwerk.rar"}};
+    for (const auto& [before, after] : forms) {
+      const auto name = [&, b = std::string(before), a = std::string(after)](int n) {
+        return b + (n < 10 ? "0" : "") + std::to_string(n) + a;
+      };
+      for (int n = 1; n <= 21; ++n) put(name(n).c_str(), rar5(1, n == 1 ? 0x1 : 0x3));
+      for (int chosen : {1, 12}) {
+        const auto v = volumes(name(chosen));
+        MP_CHECK(v.size() == 21, name(chosen) + ": 21 volumes, found " + std::to_string(v.size()));
+        MP_CHECK(v.size() == 21 && fs::path(v[0]).filename() == name(1) && fs::path(v[20]).filename() == name(21),
+                 name(chosen) + ": in order");
+      }
+      fs::remove(dir / name(7), ec);
+      MP_CHECK(why(name(1).c_str()).find("part 7") != std::string::npos,
+               "the missing one is named: " + why(name(1).c_str()));
+    }
+    put("01_Whole.rar", rar4(0, 0));
+    put("02_Whole.rar", rar4(0, 0));
+    {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(a.discover((dir / "01_Whole.rar").string(), error) && a.archives().size() == 2,
+               "numbered packages that are no volumes stay packages of their own");
+    }
+
     // --- second downloads ---
     put("Twice.rar", rar4(0, 0));
     put("Twice (1).rar", rar4(0, 0));

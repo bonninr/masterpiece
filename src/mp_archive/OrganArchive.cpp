@@ -167,6 +167,23 @@ int volumeNumber(const std::string& fileName, std::string& setName) {
   return -1;
 }
 
+// The number in a package's name where volumeNumber finds none, or -1:
+// "Name.part03.CompPkg_Hauptwerk_rar", "Name_part03.rar", "03_Name.rar",
+// "Name-003.rar". Whole packages are numbered this way too, so it says a
+// volume only for a file whose header says it is one.
+int numberInName(const std::string& fileName, std::string& setName) {
+  static const std::regex part(R"(^(.*[._ -])part(\d{1,6})([._ -].*)$)", std::regex::icase);
+  static const std::regex lead(R"(^()(\d{1,3})([_ -].*)$)");
+  static const std::regex tail(R"(^(.*[_ -])(\d{1,3})(\.rar)$)", std::regex::icase);
+  std::smatch m;
+  for (const auto* pattern : {&part, &tail, &lead})
+    if (std::regex_match(fileName, m, *pattern)) {
+      setName = lower(m[1].str() + "*" + m[3].str());
+      return std::stoi(m[2].str());
+    }
+  return -1;
+}
+
 uint32_t crc32Of(const unsigned char* p, size_t n) {
   uint32_t c = 0xFFFFFFFFu;
   for (size_t i = 0; i < n; ++i) {
@@ -1425,6 +1442,20 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       ++it;
     }
   }
+  // Volumes under names of another form, such as Hauptwerk's own ending after
+  // the part number: their headers tell them from numbered packages (D#1811).
+  std::set<std::string> byHeader;
+  for (auto it = singles.begin(); it != singles.end();) {
+    std::string setName;
+    const int n = numberInName(mp::utf8Of(mp::pathOf(*it).filename()), setName);
+    if (n >= 0 && inspectArchive(*it).multiVolume) {
+      volumeSets[setName][n] = *it;
+      byHeader.insert(setName);
+      it = singles.erase(it);
+    } else {
+      ++it;
+    }
+  }
   std::sort(singles.begin(), singles.end());
   for (const auto& s : singles) archives_.push_back({s});
   for (const auto& [name, vols] : volumeSets) {
@@ -1432,9 +1463,9 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
     // name what is missing rather than letting the reader stop in the middle
     // with "truncated data". The part scheme counts from 1, the old one from
     // the plain .rar (0).
-    const bool partScheme =
+    const bool partScheme = byHeader.count(name) != 0 ||
         lower(mp::utf8Of(mp::pathOf(vols.rbegin()->second).filename())).find(".part") != std::string::npos;
-    const int first = partScheme ? 1 : 0;
+    const int first = partScheme && vols.begin()->first > 0 ? 1 : 0;
     std::vector<int> missing;
     for (int n = first; n <= vols.rbegin()->first; ++n)
       if (vols.count(n) == 0) missing.push_back(n);
