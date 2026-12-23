@@ -2675,6 +2675,11 @@ public:
   // The control the crescendo pedal moves: the organ's own, or the player's;
   // 0 with neither.
   Id crescendoPedalControl() const;
+  // The organ's own crescendo, or 0; and the player's on organs that have
+  // one too, from the next load (D#1812).
+  Id organCrescendoControl() const { return organCrescendo_; }
+  bool playersCrescendoAlways() const { return playersCrescendoAlways_; }
+  void setPlayersCrescendoAlways(bool on);
 
   // --- the mixer -------------------------------------------------------
   // Whose configuration this is: the player's, not the organ's. No sample set
@@ -3624,6 +3629,8 @@ private:
   PlayerCombinations player_;
   mutable std::vector<PlayerCombinations::Division> playedRows_;
   mutable bool playedRowsValid_ = false;
+  Id organCrescendo_ = 0;
+  bool playersCrescendoAlways_ = false;
   Id playerCrescendo_ = 0;  // kPlayerCrescendoId when the organ has no crescendo
   // Sized at load, like recallScratch_: a piston pressed on the audio thread
   // must not allocate.

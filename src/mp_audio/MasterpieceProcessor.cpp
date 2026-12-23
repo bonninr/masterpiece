@@ -5121,6 +5121,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   // chose it, so it cannot tell a choice from a default. Only this one counts.
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
   if (startFullScreen_) text << "startfullscreen 1\n";
+  if (playersCrescendoAlways_) text << "playerscrescendo 1\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
   if (sharedPistonCounts())
     text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << " "
@@ -5512,6 +5513,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // reopen off and turns it on only by choosing to.
     } else if (key == "reopenlastorgan") {
       reopenLastOrgan_ = val.getIntValue() != 0;
+    } else if (key == "playerscrescendo") {
+      playersCrescendoAlways_ = val.getIntValue() != 0;
     } else if (key == "startfullscreen") {
       startFullScreen_ = val.getIntValue() != 0;
     } else if (key == "windrealism" || key == "organcache") {
@@ -10775,6 +10778,12 @@ void MasterpieceProcessor::fireMovedStages() {
   }
 }
 
+void MasterpieceProcessor::setPlayersCrescendoAlways(bool on) {
+  if (playersCrescendoAlways_ == on) return;
+  playersCrescendoAlways_ = on;
+  writeGlobalFile();
+}
+
 Id MasterpieceProcessor::crescendoPedalControl() const {
   return playerCrescendo_ != 0 ? playerCrescendo_ : stages_.crescendoControl();
 }
@@ -13975,6 +13984,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   const std::unordered_set<Id> windStart = WindSolver::relayStartControls(model_);
   // The player's crescendo pedal, on an organ with no crescendo of its own
   // (#1221): a GrandOrgue set leaves it to GrandOrgue's, and declares none.
+  // On every organ when the player asks for it (D#1812).
   // An organ's own has three steps or more behind one control, as the
   // panel's Expression section reads it.
   {
@@ -13983,7 +13993,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     size_t steps = 0;
     for (Id id : own.stagedControls()) steps = std::max(steps, own.stepCount(id));
     playerCrescendo_ = 0;
-    if (steps < 3 && model_.continuousControls.count(kPlayerCrescendoId) == 0) {
+    organCrescendo_ = steps >= 3 ? own.crescendoControl() : 0;
+    if ((steps < 3 || playersCrescendoAlways_) && model_.continuousControls.count(kPlayerCrescendoId) == 0) {
       ContinuousControl c;
       c.controlId = kPlayerCrescendoId;
       c.name = "Crescendo";

@@ -55,6 +55,10 @@ public:
   void visibilityChanged() override { check(); }
   // Makes the page now, for tests and pictures.
   juce::Component* content();
+  // The height the contents came with, 0 before they are made; told of each
+  // making, for a page this one is a part of.
+  int naturalHeight() const { return natural_; }
+  std::function<void()> onBuilt;
 
 private:
   void timerCallback() override { check(); }

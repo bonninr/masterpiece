@@ -121,6 +121,7 @@ void RebuiltPage::build() {
   view_.setViewedComponent(content_.get(), false);
   resized();
   content_->resized();  // at the size it came with too: its grip goes
+  if (onBuilt) onBuilt();
 }
 
 void RebuiltPage::resized() {
@@ -384,7 +385,7 @@ void MidiListPanel::fill() {
       put(K::ContinuousControl, id, MidiEventDialog::targetName(proc_, K::ContinuousControl, id), false, true);
     // The organ's own crescendo, when it has one: the player's is the
     // console's (Settings > MIDI > Pedals).
-    if (const Id own = proc_.crescendoPedalControl(); own != 0 && proc_.playerCrescendoControl() == 0) {
+    if (const Id own = proc_.organCrescendoControl(); own != 0) {
       section = TRANS("Crescendo");
       put(K::ContinuousControl, own, MidiEventDialog::targetName(proc_, K::ContinuousControl, own), false, true);
     }
@@ -419,7 +420,9 @@ void MidiListPanel::fill() {
     const auto shoes = expressionShoes(m);
     for (const auto& [id, c] : m.continuousControls) {
       if (!c.accessibleForInput && c.imageSetInstanceId == 0) continue;
-      if (std::find(shoes.begin(), shoes.end(), id) != shoes.end() || id == proc_.crescendoPedalControl()) continue;
+      if (std::find(shoes.begin(), shoes.end(), id) != shoes.end() || id == proc_.crescendoPedalControl() ||
+          id == proc_.organCrescendoControl())
+        continue;
       put(K::ContinuousControl, id, MidiEventDialog::targetName(proc_, K::ContinuousControl, id), false, true);
     }
   }

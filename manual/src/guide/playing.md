@@ -472,6 +472,11 @@ An organ with no crescendo of its own, as every GrandOrgue set, gets the
 player's: a **Crescendo** fader in a panel's **Expression** section, mapped to a
 pedal like a shoe, with 32 steps.
 
+An organ with a crescendo of its own can have the player's too: tick **Player's
+crescendo on every organ** in **Settings > MIDI > Pedals** and load the organ.
+The panel then shows both faders, the player's as **Player's crescendo**, and
+the console's crescendo pedal moves the player's.
+
 ![The Combinations window with its Crescendo row](../images/combinations.png)
 
 - **What a step does:** it adds its stops to what the hands drew. Going back

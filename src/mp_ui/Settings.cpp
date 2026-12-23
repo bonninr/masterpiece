@@ -2405,6 +2405,11 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
   styleLabel(pedalsLabel_, TRANS("Expression pedals"));
   pedalsLabel_.setTooltip(TRANS("Each pedal of your console, learned once: on every organ the first pedal works "
                                 "the first swell box, the second the next, unless the organ maps that box itself."));
+  addAndMakeVisible(playersCrescendo_);
+  playersCrescendo_.setToggleState(proc_.playersCrescendoAlways(), juce::dontSendNotification);
+  playersCrescendo_.setTooltip(TRANS("The player's 32 steps, set in Combinations, also on an organ with a crescendo of "
+                                     "its own. An organ already open takes it at its next load."));
+  playersCrescendo_.onClick = [this] { proc_.setPlayersCrescendoAlways(playersCrescendo_.getToggleState()); };
   for (int i = 0; i < kPedalRows; ++i) {
     const int n = pedalNumber(i);
     auto& name = pedalNames_[static_cast<size_t>(i)];
@@ -2412,7 +2417,8 @@ MidiPanel::MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices,
                                         : TRANS("Expression pedal %1").replace("%1", juce::String(n)),
                  juce::dontSendNotification);
     if (n == kConsoleCrescendo)
-      name.setTooltip(TRANS("The organ's own crescendo, or the player's on an organ without one"));
+      name.setTooltip(TRANS("The organ's own crescendo, or the player's: on an organ without one, or on every "
+                            "organ with the box below ticked"));
     name.setJustificationType(juce::Justification::centredRight);
     addAndMakeVisible(name);
     auto& source = pedalSources_[static_cast<size_t>(i)];
@@ -2740,7 +2746,7 @@ void MidiPanel::applyPart() {
   for (auto& c : defaultRoleLabels_) console.push_back(&c);
   for (auto& c : defaultRoleChannels_) console.push_back(&c);
   for (auto& c : defaultRoleDevices_) console.push_back(&c);
-  std::vector<juce::Component*> pedals{&pedalsLabel_};
+  std::vector<juce::Component*> pedals{&pedalsLabel_, &playersCrescendo_};
   for (int i = 0; i < kPedalRows; ++i)
     for (juce::Component* c : std::initializer_list<juce::Component*>{
              &pedalNames_[static_cast<size_t>(i)], &pedalSources_[static_cast<size_t>(i)],
@@ -3388,6 +3394,8 @@ void MidiPanel::resized() {
       pedalSources_[i].setBounds(line);
       r.removeFromTop(2);
     }
+    r.removeFromTop(kGap);
+    playersCrescendo_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
   } else if (part_ == Part::Organ) {
     keyboardsLabel_.setBounds(r.removeFromTop(kRow));
     // Name, what plays it (a line per row of its window), and the window.
@@ -5831,8 +5839,6 @@ class OutputsPanel final : public juce::Component {
 public:
   OutputsPanel(MasterpieceProcessor& p, std::function<void()> changed)
       : onChanged(std::move(changed)), proc_(p) {
-    addAndMakeVisible(heading_);
-    styleLabel(heading_, TRANS("Outputs"));
     addAndMakeVisible(note_);
     styleLabel(note_, TRANS("Pick an output, then tick its device channels and the outputs it also plays into. "
                             "Stereo takes the channels two at a time: the first two are the output, the rest copies."));
@@ -5931,7 +5937,7 @@ public:
     }
 
     const int list = juce::jmin(kListMax, static_cast<int>(rows_.size()) * (kRow + 4));
-    grip_.setNaturalSize(kWidth, 12 + 3 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
+    grip_.setNaturalSize(kWidth, 12 + 2 * kRow + 4 + list + kGap + kRow + kGap + kRow + linesOf(channelCount_, kChannelsPerLine) * kRow +
                         kGap + kRow + linesOf(static_cast<int>(sends_.size()), kSendsPerLine) * kRow + 12);
     pick(rows_.empty() ? 0 : rows_.front().busId);
   }
@@ -5939,7 +5945,6 @@ public:
   void resized() override {
     grip_.placed();
     auto r = getLocalBounds().reduced(12, 6);
-    heading_.setBounds(r.removeFromTop(kRow));
     note_.setBounds(r.removeFromTop(2 * kRow));
     r.removeFromTop(4);
     // From the bottom: the sends, the channels, the buttons.
@@ -6108,7 +6113,7 @@ private:
     std::unique_ptr<juce::Label> summary;
   };
   MasterpieceProcessor& proc_;
-  juce::Label heading_, note_, channelsHeading_, sendsHeading_;
+  juce::Label note_, channelsHeading_, sendsHeading_;
   juce::TextButton allStereo_{TRANS("All stereo, in order")};
   juce::TextButton allMono_{TRANS("All mono, in order")};
   juce::Viewport viewport_;
@@ -7399,6 +7404,17 @@ void MixerPanel::fillSourceTabs() {
   sources_.setCurrentTabIndex(index, false);
 }
 
+void MixerPanel::setMiddle(juce::Component& c, std::function<int()> height) {
+  middle_ = &c;
+  middleHeight_ = std::move(height);
+  addAndMakeVisible(c);
+}
+
+int MixerPanel::contentHeight() const {
+  return 24 + 2 * kRow + 4 + kGap + (middle_ != nullptr ? middleHeight_() + kGap : 0) + kTabRow +
+         ChannelStrip::kMinHeight + busViewport_.getScrollBarThickness();
+}
+
 void MixerPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   if (part_ == Part::Outputs) {
@@ -7414,12 +7430,15 @@ void MixerPanel::resized() {
     r.removeFromTop(4);
     outputs_.setBounds(r.removeFromTop(kRow));
     r.removeFromTop(kGap);
+    if (middle_ != nullptr) {
+      // The full width: the page inside has margins of its own.
+      middle_->setBounds(r.removeFromTop(middleHeight_()).expanded(12, 0));
+      r.removeFromTop(kGap);
+    }
   }
 
   // The strips of the open tab, the full width.
-  constexpr int band = 22;  // the tabs
-
-  auto tabRow = r.removeFromTop(band + 4);
+  auto tabRow = r.removeFromTop(kTabRow);
   narrow_.setBounds(tabRow.removeFromRight(130));
   tabRow.removeFromRight(6);
   if (!kMobile) detach_.setBounds(tabRow.removeFromRight(110).reduced(0, 2));
@@ -8522,7 +8541,7 @@ std::vector<std::pair<juce::String, juce::StringArray>> SettingsWindow::sections
   out.push_back({TRANS("General"), {}});
   juce::StringArray audio;
   if (standalone) audio.add(TRANS("Device"));
-  audio.addArray({TRANS("Outputs"), TRANS("Speaker channels"), TRANS("Speaker groups"), TRANS("Output EQ"),
+  audio.addArray({TRANS("Outputs"), TRANS("Speaker groups"), TRANS("Output EQ"),
                   TRANS("Crossovers"), TRANS("EQ for all organs")});
   out.push_back({TRANS("Audio"), audio});
   out.push_back({TRANS("Performance"), {}});
@@ -8540,9 +8559,9 @@ std::vector<std::pair<juce::String, juce::StringArray>> SettingsWindow::sections
 
 SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager* devices)
     : proc_(p),
-      outputs_(p, MixerPanel::Part::Outputs),
       speakerChannels_([&p] { return makeSpeakerChannelsPanel(p); },
                        [&p] { return juce::String(static_cast<int>(p.mixer().buses.size())); }),
+      outputs_(p, MixerPanel::Part::Outputs),
       speakerGroups_([&p] { return makeSpeakerGroupsPanel(p); },
                      [&p] {
                        juce::String s;
@@ -8589,8 +8608,10 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
     audioScroll_ = std::make_unique<ScrollHost>(*audio_, 0, [device] { return device->contentHeight(); });
     tabs_.addPage(audio, TRANS("Device"), saved(*audioScroll_));
   }
-  tabs_.addPage(audio, TRANS("Outputs"), saved(outputs_));
-  tabs_.addPage(audio, TRANS("Speaker channels"), saved(speakerChannels_));
+  // One page: how many outputs, each one's channels, and their faders.
+  outputs_.setMiddle(speakerChannels_, [this] { return speakerChannels_.naturalHeight(); });
+  speakerChannels_.onBuilt = [this] { outputsScroll_.fit(); };
+  tabs_.addPage(audio, TRANS("Outputs"), saved(outputsScroll_));
   tabs_.addPage(audio, TRANS("Speaker groups"), saved(speakerGroups_));
   tabs_.addPage(audio, TRANS("Output EQ"), saved(outputEq_));
   tabs_.addPage(audio, TRANS("Crossovers"), saved(crossover_));
@@ -8661,7 +8682,6 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
       std::map<juce::String, juce::String>{{TRANS("General"), page + "general"},
                                            {TRANS("Device"), page + "audio"},
                                            {TRANS("Outputs"), page + "outputs"},
-                                           {TRANS("Speaker channels"), page + "speaker-channels"},
                                            {TRANS("Speaker groups"), page + "speaker-groups"},
                                            {TRANS("Output EQ"), page + "output-eq"},
                                            {TRANS("Crossovers"), page + "crossovers"},

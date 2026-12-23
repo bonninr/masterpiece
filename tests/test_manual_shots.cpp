@@ -143,7 +143,6 @@ struct ManualShotsProbe final : mp::test::Test {
             {"General", "general-general"},
             {"Device", "general-audio"},
             {"Outputs", "general-outputs"},
-            {"Speaker channels", "general-speaker-channels"},
             {"Speaker groups", "general-speaker-groups"},
             {"Output EQ", "general-output-eq"},
             {"Crossovers", "general-crossovers"},

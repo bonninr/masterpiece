@@ -503,6 +503,7 @@ private:
   // The console's expression pedals, learned once for every organ (#1389):
   // each organ's swell shoes take them in order.
   juce::Label pedalsLabel_;
+  juce::ToggleButton playersCrescendo_{TRANS("Player's crescendo on every organ")};
   // The last row is the crescendo pedal.
   static constexpr int kPedalRows = kConsolePedals + 1;
   static int pedalNumber(int row) { return row < kConsolePedals ? row + 1 : kConsoleCrescendo; }
@@ -711,6 +712,10 @@ public:
   explicit MixerPanel(MasterpieceProcessor& p, Part part = Part::Organ);
   ~MixerPanel() override;
   void resized() override;
+  // The Outputs page shows each output's channels between the count and the
+  // strips; it scrolls when the window is shorter than all of them.
+  void setMiddle(juce::Component& c, std::function<int()> height);
+  int contentHeight() const;
   // Rebuild the strips. The organ's lists only exist once it is loaded, so
   // this cannot happen in the constructor.
   void refresh();
@@ -753,6 +758,10 @@ private:
       if (onPopup) onPopup(index);
     }
   };
+  // Between the output count and the strips: each output's channels.
+  juce::Component* middle_ = nullptr;
+  std::function<int()> middleHeight_;
+  static constexpr int kTabRow = 26;
   SourceTabs sources_;
   std::vector<Source> sourceOfTab_;
   Source shownSource_ = Source::Divisions;
@@ -1109,8 +1118,10 @@ private:
   // set up once and seldom visited again (#276).
   std::unique_ptr<juce::Component> audio_;
   std::unique_ptr<ScrollHost> audioScroll_;  // after audio_: it goes first
-  MixerPanel outputs_;
-  RebuiltPage speakerChannels_, speakerGroups_, outputEq_, crossover_;
+  RebuiltPage speakerChannels_;
+  MixerPanel outputs_;  // after speakerChannels_, which it shows
+  ScrollHost outputsScroll_{outputs_, 0, [this] { return outputs_.contentHeight(); }};
+  RebuiltPage speakerGroups_, outputEq_, crossover_;
   std::unique_ptr<juce::Component> defaultEq_;
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first

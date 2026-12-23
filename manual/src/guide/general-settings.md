@@ -11,7 +11,7 @@ The **Settings** button in the top bar opens a menu with the sections of the win
 | Section | Pages |
 |---|---|
 | **General** | |
-| **Audio** | **Device**, **Outputs**, **Speaker channels**, **Speaker groups**, **Output EQ**, **Crossovers**, **EQ for all organs** |
+| **Audio** | **Device**, **Outputs**, **Speaker groups**, **Output EQ**, **Crossovers**, **EQ for all organs** |
 | **Performance** | |
 | **MIDI** | **Keyboards**, **Pedals**, **Program buttons**, **Combination buttons**, **Console MIDI**, **Console display**, **Controllers** |
 | **Sample loading** | |
@@ -149,11 +149,9 @@ Each output has a strip with a fader, a meter, **Mute**, **Solo** and a **MIDI**
 
 **Stored.** In the global file: `buses` (each output's number, `m` for mono, its device channels counted from 0, and its sends with their levels), `busname`, `defaultroute`, `busir` (the rooms), `buseq`, `busfilt`, `livepair` (the output faders not at 0 dB) and `groups` (the speaker groups). An organ file from an earlier version that still holds outputs gives them to the global file once, when the global file has none.
 
-### Speaker channels {#speaker-channels}
+#### Channels of each output {#speaker-channels}
 
-![The Speaker channels page](../images/general-speaker-channels.png)
-
-One row per output: a button **Output N** that picks it, a name (placeholder **Name, for example: Gallery left**; the name shows on its strip and in every list), and **Stereo** or **Mono**. The output picked shows its device channels and the other outputs as boxes to tick, under the list: **NAME plays on the device channels** and **NAME also plays into**. Stereo takes the channels two at a time: the first two are the output, the rest copies. Each send has its own level, from -60 to +12 dB in steps of 0.5; a double-click sets 0 dB. An output that already plays into the one picked, itself or through others, takes no send back, so no loop can be made: its box is greyed, with the tooltip **NAME already plays into NAME: a send back would make a loop**.
+Between the count and the faders, one row per output: a button **Output N** that picks it, a name (placeholder **Name, for example: Gallery left**; the name shows on its strip and in every list), and **Stereo** or **Mono**. The output picked shows its device channels and the other outputs as boxes to tick, under the list: **NAME plays on the device channels** and **NAME also plays into**. Stereo takes the channels two at a time: the first two are the output, the rest copies. Each send has its own level, from -60 to +12 dB in steps of 0.5; a double-click sets 0 dB. An output that already plays into the one picked, itself or through others, takes no send back, so no loop can be made: its box is greyed, with the tooltip **NAME already plays into NAME: a send back would make a loop**.
 
 **All stereo, in order** and **All mono, in order** give every output its channels in turn from channel 1, two in stereo and one in mono, without copies.
 
@@ -273,6 +271,8 @@ Under them, **Clear all mappings** removes every binding of the console and of t
 ![The Pedals page](../images/general-pedals.png)
 
 The console's pedals, learned once for every organ: **Expression pedal 1** to **Expression pedal 4**, and the **Crescendo pedal**. The first pedal works the organ's first swell box, the second the next, unless the organ maps that box itself. The crescendo pedal moves the organ's own crescendo, or the player's on an organ without one.
+
+**Player's crescendo on every organ** gives [the player's crescendo](playing.md#the-players-crescendo) to organs with one of their own too, and the crescendo pedal then moves the player's. It is off by default, and an organ already open takes it at its next load. Global file key `playerscrescendo`, written only while on.
 
 **Learn** waits for a pedal: the row reads **Move the pedal now** and the button **Cancel**. **Clear** removes it.
 
