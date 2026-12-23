@@ -1,4 +1,3 @@
-"Speaker groups..." = "Grupy głośników..."
 "Speaker groups" = "Grupy głośników"
 "Speaker group %1" = "Grupa głośników %1"
 "Across the octave" = "W obrębie oktawy"

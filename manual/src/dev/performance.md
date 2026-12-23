@@ -27,7 +27,7 @@ The figures are the project's own measurements, made with Masterpiece 0.3.3. The
 
 ## Techniques
 
-The settings are on the **Loading** tab of **Organ settings**, and each takes effect at the next load of the organ.
+The settings are in **Settings > Sample loading...**, and each takes effect at the next load of the organ.
 
 | Technique | Setting | What it does |
 |---|---|---|

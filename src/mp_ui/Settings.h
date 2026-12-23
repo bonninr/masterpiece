@@ -10,6 +10,7 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
 #include "Scopes.h"
+#include "SettingsPages.h"
 #include "ReleaseTailSlider.h"
 #include "StyleParts.h"
 
@@ -83,17 +84,19 @@ private:
 
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
-  // Which rows the panel shows. Organ: how this organ is loaded and what it
-  // plays through, with the buttons that save it (Organ settings > Loading).
-  // Performance: the audio engine, the same for every organ. General: start,
-  // folders and the sample cache, the same for every organ.
-  enum class Part { Organ, Performance, General };
-  explicit EnginePanel(MasterpieceProcessor& p, Part part = Part::Organ);
+  // Which rows the panel shows. Loading: how samples are held and what they
+  // play through, for every organ or as the organ's own copy (Settings >
+  // Sample loading). Organ: loading this organ, and what is its alone (Organ
+  // settings > Loading). Performance: the audio engine, the same for every
+  // organ. General: start, folders and the sample cache, the same for every
+  // organ.
+  enum class Part { Loading, Organ, Performance, General };
+  explicit EnginePanel(MasterpieceProcessor& p, Part part = Part::Loading);
   // The height its rows need, for the scrolling tab around it.
   int contentHeight() const;
-  // Revert, Keep, Load and the two saves, in a row of their own that the
-  // Loading tab pins under its scrolling rows (#1394). Shown only on the
-  // organ's part; the window around the panel places it.
+  // Revert, or Load the organ, in a row of its own that the tab pins under
+  // its scrolling rows (#1394). On the Loading and the Organ parts; the
+  // window around the panel places it.
   juce::Component& footer() { return footer_; }
   static constexpr int kFooterHeight = 40;
   ~EnginePanel() override;
@@ -104,6 +107,11 @@ public:
   // for it too, so every tab shows one answer (#637).
   std::function<bool()> alsoPending;
   bool changesPending() const { return loadingChanged(); }
+  // The controls read again from the settings in force, which Revert then
+  // goes back to: after the organ's own copy is deleted.
+  void showCurrent();
+  // Opens Settings > Sample loading, from the Organ part.
+  std::function<void()> onSampleLoading;
   void resized() override;
   void paint(juce::Graphics& g) override;
 
@@ -122,7 +130,7 @@ private:
   // Put the engine, and the controls, back to the state captured when this
   // panel was built.
   void revert();
-  void closeDialog();
+  void capture();
   void showFasterUnit();
   void showRealtimeUnit();
   void layoutFooter(juce::Rectangle<int> footer);
@@ -165,21 +173,8 @@ private:
   SampleLibrary::ReleaseChoice openReleases_ = SampleLibrary::ReleaseChoice::All;
   int openReleaseMs_ = 0;
   int openSparse_ = 1;
-  SampleLibrary::CacheMode openCache_ = SampleLibrary::CacheMode::PerOrgan;
-  // General config rather than per-organ state, but shown here because this
-  // is the panel about loading. Reverted like the rest; each change writes
-  // the global file at once.
-  bool openLoadTicks_ = false;
-  bool openReopen_ = false;
-  bool openFullScreenStart_ = false;
-  bool openFaster_ = true;
-  bool openRealtime_ = false;
-  bool openEveryProcessor_ = false;
-  bool openBindThreads_ = false;
-  bool openQuickSleep_ = false;
-  int openRenderThreads_ = 0;
-  int openMemLimit_ = 0;
-  int openMemReserve_ = 0;
+  int openCutoff_ = 0, openTail_ = 0, openXfade_ = 0, openCurve_ = 0;
+  bool openShort_ = false;
   int openPolyphony_ = 0;
   // Set while a profile is writing the individual controls, so their
   // onChange handlers do not bounce the profile straight back to Custom.
@@ -191,13 +186,12 @@ private:
   bool loadingChanged() const;
   juce::TextButton reload_{TRANS("Load the organ to apply")};
   juce::TextButton revert_{TRANS("Revert changes")};
-  juce::TextButton keep_{TRANS("Keep changes")};
-  juce::TextButton saveOrgan_{TRANS("Save for this organ")};
-  juce::TextButton saveGlobal_{TRANS("Save for new organs")};
-  // A save leaves the panel open, so the organ can be loaded again with what
-  // was saved (#120). The button says it was saved, for a moment.
-  void showSaved(juce::TextButton& button);
-  juce::uint32 savedUntilMs_ = 0;
+  // The way from the organ's Loading page to how its samples are held, and
+  // which settings those are.
+  juce::TextButton sampleLoading_{TRANS("Sample loading...")};
+  juce::Label sampleLoadingNow_;
+  // The changes take effect at the next load: said where they are made.
+  juce::Label appliesNote_;
   juce::ToggleButton simpleWav_{TRANS("Bypass all effects")};
   juce::ToggleButton wind_{TRANS("Wind model")};
   juce::ToggleButton bellows_{TRANS("Moving reservoir boards")};
@@ -443,11 +437,11 @@ private:
 // MIDI: what the console sends and what comes back, plus the learned mapping.
 class MidiPanel : public juce::Component, private juce::Timer {
 public:
-  // Console: the devices, and what the console does on every organ, for
-  // Settings. Organ: this organ's keyboards, for Organ settings. Events: what
-  // the console does around playing, its power, lamp, messages and page
-  // turns, for a tab of its own in Settings.
-  enum class Part { Console, Organ, Events };
+  // Console: the devices, the keyboards' channels and what the console does on
+  // every organ, for Settings. Pedals: the console's expression pedals and its
+  // crescendo. Organ: this organ's keyboards, for Organ settings. Events: what
+  // the console does around playing, its power, lamp, messages and page turns.
+  enum class Part { Console, Pedals, Organ, Events };
   MidiPanel(MasterpieceProcessor& p, juce::AudioDeviceManager& devices, Part part);
   ~MidiPanel() override;
   void resized() override;
@@ -491,9 +485,7 @@ private:
   void showSharedChannels();
   // The player's own console: these channels for every organ that has none
   // saved for it.
-  juce::TextButton useAsDefault_{TRANS("Save for new organs")};
-  ScopeTag newScope_{SettingScope::NewOrgans};      // the default channels
-  ScopeTag pedalsScope_{SettingScope::AllOrgans};
+  juce::TextButton useAsDefault_{TRANS("Copy from this organ")};
   juce::TextButton clearDefault_{TRANS("Clear default")};
   juce::Label defaultNote_;
   void showDefaultConsole();
@@ -503,7 +495,6 @@ private:
   juce::Label defaultChannelsLabel_;
   // Whether a manual mapped from now on ignores velocity (#1426).
   juce::ToggleButton newIgnoreVelocity_{TRANS("Ignore velocity on newly mapped manuals")};
-  juce::ToggleButton sharedPistonCounts_{TRANS("Same combination buttons on every organ")};
   std::array<juce::Label, kDefaultRoles> defaultRoleLabels_;
   std::array<juce::ComboBox, kDefaultRoles> defaultRoleChannels_;
   // The device each one comes from, or any device (#942).
@@ -512,9 +503,13 @@ private:
   // The console's expression pedals, learned once for every organ (#1389):
   // each organ's swell shoes take them in order.
   juce::Label pedalsLabel_;
-  std::array<juce::Label, kConsolePedals> pedalNames_, pedalSources_;
-  std::array<juce::TextButton, kConsolePedals> pedalLearn_, pedalClear_;
-  int pedalLearning_ = 0;  // the pedal a learn waits for, 1-based; 0 none
+  juce::ToggleButton playersCrescendo_{TRANS("Player's crescendo on every organ")};
+  // The last row is the crescendo pedal.
+  static constexpr int kPedalRows = kConsolePedals + 1;
+  static int pedalNumber(int row) { return row < kConsolePedals ? row + 1 : kConsoleCrescendo; }
+  std::array<juce::Label, kPedalRows> pedalNames_, pedalSources_;
+  std::array<juce::TextButton, kPedalRows> pedalLearn_, pedalClear_;
+  int pedalLearning_ = 0;  // the pedal a learn waits for, its number; 0 none
   void showPedals();
   int pedalNameWidth() const;
   void followPedalLearn();
@@ -542,7 +537,6 @@ private:
   void applyArchive();
   // A learned mapping saves itself; these are for the console builder, and
   // Simple mode leaves them out.
-  juce::TextButton saveMap_{TRANS("Save mappings")};
   juce::TextButton clearMap_{TRANS("Clear all mappings")};
   // A GrandOrgue set's MIDI settings, read from GrandOrgue's own settings file
   // for it (#865).
@@ -700,7 +694,6 @@ private:
   void copyToMenu();
   juce::TextButton resetOne_{TRANS("Reset this")};
   juce::TextButton resetAll_{TRANS("Reset everything")};
-  juce::TextButton save_{TRANS("Save for this organ")};
   juce::Label status_;
   juce::Label note2_;
   std::vector<Id> rankIds_;
@@ -711,9 +704,18 @@ private:
 // in the Rank routing window and levelled on the Voicing tab (#1023).
 class MixerPanel : public juce::Component, private juce::Timer {
 public:
-  explicit MixerPanel(MasterpieceProcessor& p);
+  // Outputs: the outputs every organ plays through, their count, levels and
+  // the one ranks play through by default (Settings > Audio). Organ: the
+  // strips of this organ's divisions, perspectives and mixes, and the master
+  // volume (Organ settings > Audio).
+  enum class Part { Outputs, Organ };
+  explicit MixerPanel(MasterpieceProcessor& p, Part part = Part::Organ);
   ~MixerPanel() override;
   void resized() override;
+  // The Outputs page shows each output's channels between the count and the
+  // strips; it scrolls when the window is shorter than all of them.
+  void setMiddle(juce::Component& c, std::function<int()> height);
+  int contentHeight() const;
   // Rebuild the strips. The organ's lists only exist once it is loaded, so
   // this cannot happen in the constructor.
   void refresh();
@@ -756,6 +758,10 @@ private:
       if (onPopup) onPopup(index);
     }
   };
+  // Between the output count and the strips: each output's channels.
+  juce::Component* middle_ = nullptr;
+  std::function<int()> middleHeight_;
+  static constexpr int kTabRow = 26;
   SourceTabs sources_;
   std::vector<Source> sourceOfTab_;
   Source shownSource_ = Source::Divisions;
@@ -818,8 +824,11 @@ private:
   void routesChanged();
 
   MasterpieceProcessor& proc_;
-  ScopeTag allScope_{SettingScope::AllOrgans}, organScope_{SettingScope::ThisOrgan};
-  ScopeTag stripsScope_{SettingScope::ThisOrgan};  // the open strips tab
+  const Part part_;
+  // What the strips were made from: another page can add an output, a speaker
+  // group or a mix while this one is out of sight.
+  juce::String made_;
+  juce::String signature() const;
   juce::Label busesLabel_;
   juce::ComboBox busCount_;
   // Where every rank without a route of its own plays, on every organ.
@@ -830,19 +839,7 @@ private:
   juce::Label outputs_;
   void showOutputs();
   juce::ToggleButton narrow_{TRANS("Narrow strips")};
-  juce::TextButton save_{TRANS("Save for this organ")};
   juce::TextButton reset_{TRANS("All to the default")};
-  // Each output's EQ, and its crossover filters, delay and polarity (#1188).
-  juce::TextButton outputEq_{TRANS("Output EQ...")};
-  juce::TextButton crossover_{TRANS("Crossover...")};
-  // Each division's EQ, pan and width, moved here from the Voicing tab (#1188).
-  juce::TextButton divisionEq_{TRANS("Division EQ...")};
-  // Speaker groups: outputs that share the pipes sent to them, note by note.
-  juce::TextButton speakerGroups_{TRANS("Speaker groups...")};
-  // Each output's name, stereo or mono, its channels and its sends.
-  juce::TextButton channels_{TRANS("Outputs...")};
-  // The ranks in a list, each to an output or a speaker group.
-  juce::TextButton routing_{TRANS("Rank routing...")};
   // The open tab's strips, scrolling when they outgrow the window.
   juce::Viewport busViewport_;
   juce::Component busHolder_;
@@ -1050,56 +1047,103 @@ private:
   LanguagePanel& language_;
 };
 
-// One output's EQ panel, as its button opens it, for the manual's pictures.
+// The pages of the two windows' Audio sections, and for pictures.
 std::unique_ptr<juce::Component> makeOutputEqPanel(MasterpieceProcessor& p, int busId);
-// The Rank routing panel of the Outputs tab, for pictures.
 std::unique_ptr<juce::Component> makeRankRoutingPanel(MasterpieceProcessor& p);
+std::unique_ptr<juce::Component> makeDivisionEqPanel(MasterpieceProcessor& p);
+std::unique_ptr<juce::Component> makeCrossoverPanel(MasterpieceProcessor& p);
+std::unique_ptr<juce::Component> makeSpeakerGroupsPanel(MasterpieceProcessor& p);
+std::unique_ptr<juce::Component> makeSpeakerChannelsPanel(MasterpieceProcessor& p);
 // The EQ of these ranks, as Rank EQ... on the Voicing tab opens it, for pictures.
 std::unique_ptr<juce::Component> makeRankEqPanel(MasterpieceProcessor& p, std::vector<Id> ranks);
 
+// Settings > Sample loading: how samples are held, for every organ or as this
+// organ's own copy, with the three buttons that say which (D#1214).
+class SampleLoadingPage : public juce::Component {
+public:
+  explicit SampleLoadingPage(MasterpieceProcessor& p);
+  ~SampleLoadingPage() override;
+  void resized() override { frame_.setBounds(getLocalBounds()); }
+  EnginePanel& panel() { return panel_; }
+  ScopedTab& frame() { return frame_; }
+  // In a window of its own, from the organ's Loading page.
+  static void show(MasterpieceProcessor& p);
+
+private:
+  void saveForAll();
+  MasterpieceProcessor& proc_;
+  EnginePanel panel_;
+  ScrollHost scroll_{panel_, 0, [this] { return panel_.contentHeight(); }};
+  FooterHost body_{scroll_, panel_.footer(), EnginePanel::kFooterHeight};
+  ScopedTab frame_;
+};
+
+// Asks to load the organ again when a change made rebuilds its cache; not
+// accepted, `reopen` brings the settings back, where it can be undone.
+void askCacheRebuild(std::function<void()> reload, std::function<void()> reopen);
+
 class SettingsWindow : public juce::Component {
 public:
-  // Without a device manager (a plugin) there are no Audio and MIDI tabs.
+  // Without a device manager (a plugin) there are no pages for the audio
+  // device and the MIDI ports: the host owns them.
   SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager* devices);
   ~SettingsWindow() override;
-  // Open on the tab of this name ("Audio"), when there is one. Without one
-  // the window opens on the tab it was last closed on (#591).
+  // Open on the page or the section of this name ("Audio"), when there is
+  // one. Without one the window opens on the page it was last closed on
+  // (#591).
   void showTab(const juce::String& name);
-  juce::String currentTab() const { return tabs_.getCurrentTabName(); }
+  juce::String currentTab() const { return tabs_.currentTab(); }
+  juce::StringArray pages() const { return tabs_.pages(); }
   void resized() override;
 
   // Run once the window has closed, on the message thread: an organ's first
   // load waits here for its engine settings.
   std::function<void()> onClosed;
+  // Loads the organ again, and opens this window again: asked for when it
+  // closes with a change that rebuilds the cache.
+  std::function<void()> onReload, onReopen;
   void paint(juce::Graphics& g) override;
+
+  // The sections with their pages, for the Settings menu.
+  static std::vector<std::pair<juce::String, juce::StringArray>> sections(bool standalone);
 
 private:
   // Settings: the program, the computer and the player's console, the same
-  // for every organ. What belongs to one organ -- how it is loaded, its
-  // stops, outputs, voicing, reverb and combination sets -- is
-  // OrganSettingsWindow (#637).
+  // for every organ, and the two groups of settings an organ can keep a copy
+  // of its own of: Sample loading and the combination buttons. What belongs
+  // to one organ alone is OrganSettingsWindow (#637, D#1214).
+  MasterpieceProcessor& proc_;
   TabNamesLook tabNamesLook_;
-  juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
   // The output device and MIDI inputs: the toolbar's Audio window, which is
   // set up once and seldom visited again (#276).
   std::unique_ptr<juce::Component> audio_;
   std::unique_ptr<ScrollHost> audioScroll_;  // after audio_: it goes first
-  // The metronome has its own window, in the Window menu, with the same
-  // panel the tab had (#1180).
+  RebuiltPage speakerChannels_;
+  MixerPanel outputs_;  // after speakerChannels_, which it shows
+  ScrollHost outputsScroll_{outputs_, 0, [this] { return outputs_.contentHeight(); }};
+  RebuiltPage speakerGroups_, outputEq_, crossover_;
+  std::unique_ptr<juce::Component> defaultEq_;
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first
+  std::unique_ptr<MidiPanel> pedals_;
+  std::unique_ptr<ScrollHost> pedalsScroll_;
   std::unique_ptr<MidiPanel> events_;
   std::unique_ptr<ScrollHost> eventsScroll_;  // after events_: it goes first
+  MidiListPanel programButtons_, combinationButtons_;
+  juce::String sharedButtons_;  // the console's combination buttons as the window opened
+  RebuiltPage controllers_;
   EnginePanel performance_;
   ScrollHost performanceScroll_{performance_, 0, [this] { return performance_.contentHeight(); }};
   EnginePanel general_;
   LanguagePanel language_;
   GeneralTab generalTab_{general_, language_};  // after both: it holds them
   ScrollHost generalScroll_{generalTab_, 0, [this] { return generalTab_.contentHeight(); }};
+  SampleLoadingPage loading_;
   DisplayPanel display_;
   LogPanel log_;
   std::unique_ptr<RemotePanel> remote_;
-  std::vector<std::unique_ptr<ScopedTab>> scoped_;  // after the tabs' contents: they go first
+  std::vector<std::unique_ptr<ScopedTab>> scoped_;
+  SectionTabs tabs_{juce::Colour(0xff1b1e24)};  // after its pages: it goes first
   std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_
 };
 

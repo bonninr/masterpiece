@@ -4,7 +4,7 @@ This page covers everything between the organ and the loudspeakers: the audio de
 
 <div class="video"><iframe src="https://www.youtube-nocookie.com/embed/AWNcSe_ND7s?rel=0" title="Tutorial 9: Outputs, mixer and room" loading="lazy" allow="accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe></div>
 
-The controls described here are on the **Audio** and **Performance** tabs of **Settings**, on the **Outputs**, **Voicing**, **Organ EQ** and **Reverb** tabs of Organ settings (each opened from the **Organ** menu), and in **Window > Metronome**. The memory and loading choices that decide how many voices a machine can render are in **Organ settings > Loading**; see [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md).
+The controls described here are on the **Audio** and **Performance** tabs of **Settings**, on the **Outputs**, **Voicing**, **Organ EQ** and **Reverb** tabs of Organ settings (each opened from the **Organ** menu), and in **Window > Metronome**. The memory and loading choices that decide how many voices a machine can render are in **Settings > Sample loading...**; see [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md).
 
 ## The signal chain
 
@@ -25,15 +25,15 @@ Each audio block passes through these stages, in this order.
 | Metronome, load-progress clicks, speaker keep-alive tone | Added after the fader | No |
 | Level meter | Reads the finished block | No |
 
-The **Bypass all effects** box in **Organ settings > Loading** switches off wind model, tremulants, enclosures, the Organ EQ, the rooms and detuning; the output EQ and crossover stay, because they correct the speakers. The per-rank and per-pipe level and tuning of the **Voicing** tab, the organ trim and the master level stay active, because each is a single multiplication or ratio taken when a note starts. The shelves, pan and width of the **Voicing** tab are filters, so they need the effects. The per-rank and per-pipe voicing follows the **Voicing** box of **Organ settings > Loading**; see [Relation to the Equalizer](#relation-to-the-organ-eq).
+The **Bypass all effects** box in **Settings > Sample loading...** switches off wind model, tremulants, enclosures, the Organ EQ, the rooms and detuning; the output EQ and crossover stay, because they correct the speakers. The per-rank and per-pipe level and tuning of the **Voicing** tab, the organ trim and the master level stay active, because each is a single multiplication or ratio taken when a note starts. The shelves, pan and width of the **Voicing** tab are filters, so they need the effects. The per-rank and per-pipe voicing follows the **Voicing** box of **Settings > Sample loading...**; see [Relation to the Equalizer](#relation-to-the-organ-eq).
 
-The output compressor and limiter follow their own switches on **Settings > Audio...** and keep working with **Bypass all effects** on.
+The output compressor and limiter follow their own switches on **Settings > Audio > Device...** and keep working with **Bypass all effects** on.
 
 ## The audio device
 
-Open **Settings > Audio...**. The tab is the device selector with two additions below it, a latency line and the **Keep portable speakers awake** control, and under them the output preset, compressor and limiter ([Output compressor and limiter](#output-compressor-and-limiter)).
+Open **Settings > Audio > Device...**. The page is the device selector with two additions below it, a latency line and the **Keep portable speakers awake** control, and under them the output preset, compressor and limiter ([Output compressor and limiter](#output-compressor-and-limiter)).
 
-![The Audio tab](../images/general-audio.png)
+![The Device page](../images/general-audio.png)
 
 ### Driver types
 
@@ -59,7 +59,7 @@ The **Audio device type** box lists the driver types the system offers. It appea
 | **Test** | Plays a test tone on the output | At once |
 | **Control Panel**, **Reset Device** | Shown for drivers that have their own control panel (ASIO) | |
 
-The selector offers one to 1,024 output channels and no input channels. On Linux the **Output** list shows only the ALSA devices that open: each is tried once, the device in use and the `default` and `pulse` entries always stay, and the full list returns when every test fails. A device plugged in or out refreshes the list. The advanced options are visible. The MIDI inputs and the MIDI outputs are on the **MIDI** tab; see [MIDI and consoles](midi.md). A change to device, rate or buffer size stops the device and starts it again; sounding notes stop while the engine rebuilds its voice pool.
+The selector offers one to 1,024 output channels and no input channels. On Linux the **Output** list shows only the ALSA devices that open: each is tried once, the device in use and the `default` and `pulse` entries always stay, and the full list returns when every test fails. A device plugged in or out refreshes the list. The advanced options are visible. The MIDI inputs and the MIDI outputs are on the **Keyboards** page; see [MIDI and consoles](midi.md). A change to device, rate or buffer size stops the device and starts it again; sounding notes stop while the engine rebuilds its voice pool.
 
 ### Latency
 
@@ -83,7 +83,7 @@ A first start, and any start where the saved setup failed, sets the buffer to th
 - A MIDI input that another program holds is retried every three seconds.
 - The latency line follows every change the device manager reports and is empty while no device is open.
 
-The program renders at the device's sample rate. A sample set recorded at another rate is converted as it loads when **Sample rate** in **Organ settings > Loading** is set to 48 kHz or 44.1 kHz; with **As recorded** each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays without interpolation while its pitch holds still; a pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is resampled during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once, which adds a few frames of latency.
+The program renders at the device's sample rate. A sample set recorded at another rate is converted as it loads when **Sample rate** in **Settings > Sample loading...** is set to 48 kHz or 44.1 kHz; with **As recorded** each sample is retuned once at load to its pipe's pitch and the device rate, so a voice plays without interpolation while its pitch holds still; a pitch that moves while sounding, and every pipe after a temperament or pitch change until the organ is loaded again, is resampled during play. On a device at exactly twice the rate of every sample held, the voices render at the samples' rate and each output is raised to the device rate once, which adds a few frames of latency.
 
 ### Keep portable speakers awake
 
@@ -170,9 +170,9 @@ On Debian and Ubuntu the jackd2 package writes this file as `audio.conf.disabled
 
 ## Output routing and the mixer
 
-The outputs are where the organ leaves the program. **Organ settings > Outputs** sets them up, routes the ranks to them and holds the mixer; [Organ settings: Outputs](organ-settings.md#outputs) describes every control. No sample set declares an audio routing, so the layout is the player's, in the way a MIDI mapping is.
+The outputs are where the organ leaves the program. **Settings > Audio > Outputs...** sets them up, **Organ > Audio > Rank routing...** sends the ranks to them, and **Organ > Audio > Levels...** is the mixer of the organ; [Settings: Outputs](general-settings.md#outputs) describes every control. No sample set declares an audio routing, so the layout is the player's, in the way a MIDI mapping is.
 
-![The Outputs tab](../images/organ-outputs.png)
+![The Outputs page](../images/general-outputs.png)
 
 | Part | What it is | Kept |
 |---|---|---|
@@ -187,7 +187,7 @@ The outputs are where the organ leaves the program. **Organ settings > Outputs**
 
 Each output is rendered on its own, with the enclosure processing of its ranks, then in this order: what the other outputs send into it, its room, the copy it sends on to other outputs, its EQ, its room correction, its crossover, its meter. On a device with the channels an output names, the output plays on them; on a device with fewer channels the outputs past them are mixed into the first two channels. A plugin has a stereo bus for each output pair, up to 16: **Out** for the first pair and **Pair 2** to **Pair 16** for the rest, off until the host turns them on; a pair whose bus is off plays on **Out**. While an output is soloed, an output that sends into it keeps playing its sends. An output with no channels of its own that plays into others is heard through them only.
 
-A rank is routed when a note starts, so notes already sounding keep the output they began on. A rank with no route of its own plays through the default destination, so an organ is audible before the Outputs tab is opened. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it. The sum of the outputs is the whole organ, so splitting the ranks over more outputs leaves the total unchanged.
+A rank is routed when a note starts, so notes already sounding keep the output they began on. A rank with no route of its own plays through the default destination, so an organ is audible before any of these pages is opened. The output of a rank is independent of its enclosure: a Swell rank stays behind the Swell shades whichever output carries it. The sum of the outputs is the whole organ, so splitting the ranks over more outputs leaves the total unchanged.
 
 An organ file from an earlier version that still holds outputs gives them to the global file once, when the global file has none; after that the organ file's outputs are left alone.
 
@@ -227,7 +227,7 @@ How the IR is used:
 - **Sample rate.** When the chosen file is named `<room>-48000Hz.wav` (a rate in hertz before the extension) and a sibling for the device's rate exists, that sibling is loaded. The file's own sample rate is passed to the convolution engine with its samples.
 - **Position.** The organ's room plays on the first output, after the Organ EQ and before the master fader; the room of another output plays on that output, after what the other outputs send into it. **Bypass all effects** bypasses it. Convolution is the most expensive stage of the audio callback; the engine uses partitioned convolution with a 256-sample head.
 
-The chosen file, the wet fraction and the on/off state belong to the loaded organ: they are written to its `.mporgan` file as the `reverb` line, saved automatically, and restored when that organ opens. **Save for new organs** in **Organ settings > Loading** copies them to the defaults that organs without settings start from. The file is stored as a path, so the IR must stay where it was chosen. The rooms of the other outputs belong to the machine: they are kept with the outputs in the global file as `busir` lines, for every organ.
+The chosen file, the wet fraction and the on/off state belong to the loaded organ: they are written to its `.mporgan` file as the `reverb` line, saved automatically, and restored when that organ opens. The file is stored as a path, so the IR must stay where it was chosen. The rooms of the other outputs belong to the machine: they are kept with the outputs in the global file as `busir` lines, for every organ.
 
 If a file cannot be read, a warning titled **The impulse response was not loaded** gives the reason, either *The file could not be read where it is.* or *&lt;name&gt; is not an impulse response Masterpiece can read (WAV, AIFF or FLAC).* The same reason goes to the log (`impulse response not loaded: <path>: <reason>`). The previous IR and the state of the box stay as they were. When an organ's saved IR is missing at load time, the log records `reverb: the impulse response saved with this organ was not found: <path>` and an IR loaded earlier stays in use, with the wet fraction and the on/off state saved with the organ.
 
@@ -237,21 +237,21 @@ If a file cannot be read, a warning titled **The impulse response was not loaded
 
 - A rank adjustment and a pipe adjustment add.
 - Level is a gain and tuning a pitch ratio, both taken once when a note starts. Notes already sounding keep what they began with. Both work with **Bypass all effects** on and cost nothing while a note sounds.
-- Voicing is stored per organ, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions and the live slot (`voicingslot`), because a rank number has no meaning in another instrument. The tab changes the live set at once; **Save for this organ** writes it.
+- Voicing is stored per organ, as `voicingadj` lines for both slots, `voicingdiv` lines for the divisions and the live slot (`voicingslot`), because a rank number has no meaning in another instrument. The tab changes the live set at once; **Save** writes it.
 - The tab sets where each rank and each division stands: **Pan**, a constant-power law with the middle at unity, and **Width**, by mid and side. They are heard at once with the EQ, need the DSP, and are stored with the voicing. In the middle and at 100% nothing is processed.
 - The tab holds an equaliser for each rank and each division: a shelf for the treble and one for the bass. It is heard at once, it needs the effects, and it is stored with the voicing. See [EQ, pan and width](organ-settings.md#eq-pan-and-width).
 
 ### Relation to the Organ EQ
 
-The **Organ EQ** tab of Organ settings is a different tool. It is a ten-band equaliser for the whole organ (31.5 Hz to 16 kHz, plus an output gain, up to 12 dB per band), with eleven presets and the player's own, off by default, applied before the room. It can be kept for every organ (**Save for all organs**) or for one organ (**Save for this organ**). The same tab holds the attack's emphasis, which makes each pipe begin louder or softer. The **Voicing** tab changes single ranks and pipes in level and pitch, and holds an equaliser for each rank and each division. What it changes is stored per organ. See [Organ settings](organ-settings.md#equalizer) for the equaliser.
+The **Organ EQ** tab of Organ settings is a different tool. It is a ten-band equaliser for the whole organ (31.5 Hz to 16 kHz, plus an output gain, up to 12 dB per band), with eleven presets and the player's own, off by default, applied before the room. The EQ for all organs is in **Settings > Audio > EQ for all organs...**, and an organ can have one of its own. The same tab holds the attack's emphasis, which makes each pipe begin louder or softer. The **Voicing** tab changes single ranks and pipes in level and pitch, and holds an equaliser for each rank and each division. What it changes is stored per organ. See [Organ settings](organ-settings.md#equalizer) for the equaliser.
 
-The **Voicing** box among the switches of **Organ settings > Loading** is saved with the organ. With the box off, the organ plays as recorded: the per-rank and per-pipe level and tuning of the **Voicing** tab are not applied. The adjustments stay in the voicing sets and apply again when the box is ticked. A change reaches the notes that start afterwards.
+The **Voicing** box among the switches of **Settings > Sample loading...** is saved with the organ. With the box off, the organ plays as recorded: the per-rank and per-pipe level and tuning of the **Voicing** tab are not applied. The adjustments stay in the voicing sets and apply again when the box is ticked. A change reaches the notes that start afterwards.
 
 ## Level
 
 | Control | Where | Range | Default | Stored |
 |---|---|---|---|---|
-| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | The starting volume in Settings > Audio, 0 dB unless set; an organ opened for the first time starts at the volume in force, at most the starting volume | Per organ, as `gain`; written on its own, apart from the other settings |
+| Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | The starting volume in **Settings > Audio > Device...**, 0 dB unless set; an organ opened for the first time starts at the volume in force, at most the starting volume | Per organ, as `gain`; written on its own, apart from the other settings |
 | Organ trim | Not adjustable | The organ definition's own output trim, limited to -24 dB to +24 dB | The definition's value | Not stored |
 | Level meter | Top bar | 14 lamps per channel, from -48 dB; lamps 10 to 12 amber, 13 and 14 red | | |
 
@@ -261,7 +261,7 @@ The wind model's depth has no control in the program; the engine uses the physic
 
 ## Output compressor and limiter
 
-**Settings > Audio** holds a compressor and a peak limiter for the output, in the standalone application. Both are off until they are switched on, and while off the engine does not touch the signal at all. **Output preset** sets them together: **Both off**, **Limiter only**, **Gentle**, **Small speakers**, **Laptop speakers** and **Headphones, quiet practice**. [Settings](general-settings.md#output-dynamics) lists every control and the values of each preset.
+**Settings > Audio > Device...** holds a compressor and a peak limiter for the output, in the standalone application. Both are off until they are switched on, and while off the engine does not touch the signal at all. **Output preset** sets them together: **Both off**, **Limiter only**, **Gentle**, **Small speakers**, **Laptop speakers** and **Headphones, quiet practice**. [Settings](general-settings.md#output-dynamics) lists every control and the values of each preset.
 
 In the VST3, LV2 and AU plugins neither runs, whatever the program's settings hold: the host's own effects shape the output there.
 
@@ -315,7 +315,7 @@ A late block is an audio block that took longer to compute than the audio in it 
 | `late blocks N` | Status line | Blocks that took longer than their audio since the program started, the organ loaded, or **Reset** |
 | `limit N, N held in time` | Status line | **Automatic limit** has lowered the polyphony limit to N |
 | `streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings` | Status line | The disk did not deliver a streamed release in time; the release went quiet partway |
-| `Resident samples: ...` | **Organ settings > Loading**, under the controls | Memory held, with `N streamed, M MB left on disk` and `DISK TOO SLOW: N underrun(s)` when the disk fell behind |
+| `Resident samples: ...` | **Organ > Loading > Load...**, under the controls | Memory held, with `N streamed, M MB left on disk` and `DISK TOO SLOW: N underrun(s)` when the disk fell behind |
 | `Voice pool: N voices, M MB` | Same readout | The size of the voice pool and its memory |
 | `audio: N late block(s) of M; the slowest took P% of its time` | The log, at most once every five seconds; once a second with **Log audio blocks: late ones and the slowest, once a second** on the **Diagnostics** tab | A figure of 100% or more is a late block |
 | **Statistics** window | **Window > Statistics** | Processor load per core, the time of each audio block (median, slowest 1 in 100, late ones), each render thread's share, voices by phase, and memory; see [Statistics](window.md#statistics) |
@@ -328,12 +328,12 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 
 | Cause | Sign | What to change |
 |---|---|---|
-| Buffer too small | Late blocks with few voices | Raise the buffer size on the **Audio** tab, one step at a time |
+| Buffer too small | Late blocks with few voices | Raise the buffer size on the **Device** page, one step at a time |
 | Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, **Polyphony limit** there, or **Automatic limit**, which lowers the limit while blocks run late and raises it again as they recover. The default is 725 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 16,384; the box offers 256 to 10,240 voices, and a number from 64 to 16,384 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
 | Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Tail cutoff** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
 | Convolution | Dropouts after the room is switched on | A shorter IR, or **Clear**; the room is the costliest stage |
 | Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
-| Memory | Dropouts together with heavy disk use | A smaller **Quality** preset in **Organ settings > Loading**, such as **Compact** or **Small**, or a smaller set of ranks; see [Small, medium and large organs](sizing.md) |
+| Memory | Dropouts together with heavy disk use | A smaller **Quality** preset in **Settings > Sample loading...**, such as **Compact** or **Small**, or a smaller set of ranks; see [Small, medium and large organs](sizing.md) |
 | Other work on the computer | Late blocks while other programs run | The **Steady** preset in **Settings > Performance**, which leaves one processor free |
 | Other programs | Irregular late blocks | A native low-latency driver, and the larger buffer |
 
@@ -343,6 +343,6 @@ The sample cache writing "during silences" waits for silence and takes no voices
 
 ## Platform notes
 
-- **Plug-ins.** The host owns the audio device and the MIDI ports. The plug-in's **Settings** window has no **Audio** or **MIDI** tab, so the device selector, the compressor and the limiter of this page are not there: the host's own effects shape the output. See [Plugins in a DAW](plugins.md).
+- **Plug-ins.** The host owns the audio device and the MIDI ports. The plug-in's **Settings** window has no **Device** or **Keyboards** page, so the device selector, the compressor and the limiter of this page are not there: the host's own effects shape the output. See [Plugins in a DAW](plugins.md).
 - **Phones and tablets.** The same selector is used with the driver types above; see [Phones and tablets](mobile.md).
 - **Raspberry Pi.** The faster audio engine uses the NEON unit.

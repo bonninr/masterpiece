@@ -1796,7 +1796,9 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     });
   };
   addAndMakeVisible(saveStateButton_);
-  saveStateButton_.onClick = [this] { proc_.saveCurrentState(); };
+  saveStateButton_.onClick = [this] {
+    top_.setStatus(proc_.saveEverything() ? TRANS("All settings saved") : TRANS("Could not save"));
+  };
 
   combinations_ = std::make_unique<CombinationsWindow>(proc_);
   // Shortcuts work while the combinations window has the focus too (#1510).
@@ -2336,7 +2338,7 @@ void MasterpieceEditor::askForPackage(const juce::String& package, const juce::S
       TRANS("A package this organ plays is missing"),
       (TRANS("This organ plays package %1, \"%2\", which is not in its folder, a folder in it, nor the package "
              "folder.\n\nChoose the archive of that package, or the folder that holds it. The choice is kept "
-             "for this organ. A package folder for every organ is set in Organ settings, Loading.") +
+             "for this organ. A package folder for every organ is set in Settings > General.") +
        "\n\n" + TRANS("To install a package from its archive, open File, Install organ."))
           .replace("%1", package)
           .replace("%2", name.isEmpty() ? TRANS("no name given") : name),
@@ -2887,20 +2889,20 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
           juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
           TRANS("%1 was not loaded: this computer had too little memory free for its "
                 "samples.\n\nIts console is shown without sound. Close other programs, or "
-                "open Organ settings from the Settings menu and leave out perspectives or "
-                "stops, or on the Loading tab load 16-bit samples, hold samples compressed or "
-                "stream the release tails.")
+                "leave out perspectives or stops in the Organ menu, Loading, or in Settings > "
+                "Sample loading load 16-bit samples, hold samples compressed or stream the "
+                "release tails.")
                   .replace("%1", odf.getFileNameWithoutExtension()) +
               memoryStopFigures(result));
     else if (result.outOfMemory)
       juce::AlertWindow::showMessageBoxAsync(
           juce::MessageBoxIconType::WarningIcon, TRANS("Not enough memory for this organ"),
           TRANS("%1 was not loaded: its samples need more than the memory limit (%2 GB).\n\n"
-                "Its console is shown without sound, so Organ settings can be opened "
-                "from the Settings menu: leave out perspectives or stops, or on the Loading tab "
-                "load 16-bit samples, stream the release tails, load in mono or preload less of "
-                "each sample -- or raise the memory limit on the same tab, if this computer has "
-                "the memory to spare.")
+                "Its console is shown without sound. Leave out perspectives or stops in the "
+                "Organ menu, Loading, or in Settings > Sample loading load 16-bit samples, "
+                "stream the release tails, load in mono or preload less of each sample -- or "
+                "raise the memory limit in Settings > Performance, if this computer has the "
+                "memory to spare.")
               .replace("%1", odf.getFileNameWithoutExtension())
               .replace("%2", juce::String(proc_.memoryLimitBytes() / (1024.0 * 1024.0 * 1024.0), 1)) +
               memoryStopFigures(result));
@@ -3078,7 +3080,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
               "system. The organ plays, but some stops or notes will be silent.\n\n"
               "To load all of it: close other programs, leave out perspectives or stops in "
               "Organ settings, or load 16-bit samples, hold samples compressed or stream the "
-              "release tails on its Loading tab.")
+              "release tails in Settings > Sample loading.")
             .replace("%1", juce::String(result.samples.loaded))
             .replace("%2", juce::String(result.samples.wanted))
             .replace("%3", juce::String(percent))
@@ -3090,8 +3092,8 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
         TRANS("%1 of %2 samples (%3%) were loaded before the memory limit (%4 GB) was "
               "reached. The organ plays, but some stops or notes will be silent.\n\n"
               "To load all of it: leave out perspectives or stops in Organ settings, load "
-              "16-bit samples or stream the release tails on its Loading tab, or raise the "
-              "limit on the same tab if this computer has the memory to spare.")
+              "16-bit samples or stream the release tails in Settings > Sample loading, or "
+              "raise the limit in Settings > Performance if this computer has the memory to spare.")
             .replace("%1", juce::String(result.samples.loaded))
             .replace("%2", juce::String(result.samples.wanted))
             .replace("%3", juce::String(percent))
@@ -3170,7 +3172,7 @@ void MasterpieceEditor::finishLoad(const juce::File& odf, bool graphicsOnly,
                               .replace("%1", juce::String(unknown))) +
               "\n\n" +
               TRANS("These assignments do nothing, and the file is left as it is. You can change the "
-                    "assignments in Settings > MIDI."));
+                    "assignments in the Organ menu, MIDI."));
   }
   top_.setStatus(status_);
 
@@ -3971,16 +3973,36 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::fileMenu() {
                      }};
 }
 
+// One entry for a section with one page, a submenu for the others, as the
+// window has them. Entry `first` + i opens the i-th page returned.
+static juce::StringArray addSections(juce::PopupMenu& menu,
+                                     const std::vector<std::pair<juce::String, juce::StringArray>>& sections,
+                                     int first, bool enabled) {
+  juce::StringArray pages;
+  for (const auto& [section, names] : sections) {
+    if (names.isEmpty()) {
+      menu.addItem(first + pages.size(), section + "...", enabled);
+      pages.add(section);
+      continue;
+    }
+    juce::PopupMenu sub;
+    for (const auto& name : names) {
+      sub.addItem(first + pages.size(), name + "...", enabled);
+      pages.add(name);
+    }
+    menu.addSubMenu(section, sub, enabled);
+  }
+  return pages;
+}
+
 MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   // The organ that is loaded: its settings, its tuning, its combinations.
   const bool loaded = proc_.loadedOrganFile().existsAsFile();
   juce::PopupMenu menu;
   // Every tab of Organ settings, each opening it there (#844); no entry for
   // the window as such, as in the Settings menu (#1271).
-  const juce::StringArray organTabs{TRANS("Loading"), TRANS("Stops, ranks and perspectives"), TRANS("Outputs"),
-                                    TRANS("Voicing"), TRANS("Organ EQ"), TRANS("Reverb"),
-                                    TRANS("MIDI")};
-  for (int i = 0; i < organTabs.size(); ++i) menu.addItem(20 + i, organTabs[i] + "...", loaded);
+  const juce::StringArray organTabs =
+      addSections(menu, OrganSettingsWindow::sections(juce::JUCEApplicationBase::isStandaloneApp()), 40, loaded);
   menu.addSeparator();
   menu.addItem(2, TRANS("Temperament and tuning..."), loaded);
   menu.addItem(3, TRANS("Combinations"), loaded && combinations_ != nullptr,
@@ -3989,6 +4011,7 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
   // Couplers window (#842).
   menu.addSeparator();
   menu.addItem(5, TRANS("Reload organ"), loaded);
+  menu.addItem(12, TRANS("Save starting stops"), loaded);
   menu.addItem(6, TRANS("Copy settings from another organ..."), loaded && !kMobile);
   // The console's tabs mapped one after another (#866).
   menu.addItem(9, TRANS("Learn MIDI in turn..."), loaded);
@@ -4005,8 +4028,11 @@ MasterpieceEditor::MenuChoice MasterpieceEditor::organMenu() {
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), organTabs](int c) {
                        if (safe == nullptr || c == 0) return;
                        if (c == 1 && safe->onOrganSettings) safe->onOrganSettings();
-                       if (c >= 20 && c - 20 < organTabs.size() && safe->onOrganSettingsTab)
-                         safe->onOrganSettingsTab(organTabs[c - 20]);
+                       if (c >= 40 && c - 40 < organTabs.size() && safe->onOrganSettingsTab)
+                         safe->onOrganSettingsTab(organTabs[c - 40]);
+                       if (c == 12)
+                         safe->top_.setStatus(safe->proc_.saveCurrentState() ? TRANS("Starting stops saved")
+                                                                             : TRANS("Could not save"));
                        if (c == 2) safe->tuningButton_.triggerClick();
                        if (c == 3) safe->toggleCombinations();
                        if (c == 5) safe->reloadOrgan();
@@ -4216,22 +4242,17 @@ void MasterpieceEditor::chooseLayout(int index) {
 }
 
 MasterpieceEditor::MenuChoice MasterpieceEditor::settingsMenu() {
-  // The program and the player's console, the same for every organ: one
-  // item per section of the settings window. A plug-in's host owns the
-  // devices, and its window has no Audio and MIDI sections.
+  // The program and the player's console: the sections of the settings window
+  // with their pages. A plug-in's host owns the devices, and its window has no
+  // pages for them. The metronome is a window of its own, in the Window menu
+  // (#1180), and Preferences is part of General.
   juce::PopupMenu menu;
-  const bool standalone = juce::JUCEApplicationBase::isStandaloneApp();
-  // In the order of the window's tabs. The metronome is a window of its own,
-  // in the Window menu (#1180), and Preferences is part of General.
   const juce::StringArray tabs =
-      standalone ? juce::StringArray{"General", "Audio", "Performance", "MIDI", "Console MIDI",
-                                     "Console display", "Remote control"}
-                 : juce::StringArray{"General", "Performance", "Console display"};
-  for (int i = 0; i < tabs.size(); ++i) menu.addItem(40 + i, TRANS(tabs[i]) + "...");
+      addSections(menu, SettingsWindow::sections(juce::JUCEApplicationBase::isStandaloneApp()), 40, true);
   return {menu,
                      [safe = juce::Component::SafePointer<MasterpieceEditor>(this), tabs](int c) {
                        if (safe == nullptr || c < 40 || c - 40 >= tabs.size()) return;
-                       if (safe->onSettingsTab) safe->onSettingsTab(TRANS(tabs[c - 40]));
+                       if (safe->onSettingsTab) safe->onSettingsTab(tabs[c - 40]);
                        else if (safe->onSettings) safe->onSettings();
                      }};
 }
@@ -4699,6 +4720,12 @@ juce::AudioProcessorEditor* MasterpieceProcessor::createEditor() {
   ed->onSettingsTab = [this, safe, launch](const juce::String& tab) {
     auto panel = std::make_unique<ui::SettingsWindow>(*this, nullptr);
     if (tab.isNotEmpty()) panel->showTab(tab);
+    panel->onReload = [safe] {
+      if (auto* e = safe.getComponent()) e->reloadOrgan();
+    };
+    panel->onReopen = [safe] {
+      if (auto* e = safe.getComponent()) e->onSettingsTab(TRANS("Sample loading"));
+    };
     launch(std::move(panel), TRANS("Settings"));
   };
   ed->onSettings = [ed] { ed->onSettingsTab({}); };

@@ -123,7 +123,7 @@ public:
 
     std::vector<juce::Component*> shown;
     int left = -1, boxes = 0, indented = 0;
-    bool couplers = false, compressed = false;
+    bool compressed = false;
     for (auto* child : panel.getChildren())
       if (child->isVisible() && dynamic_cast<juce::ToggleButton*>(child) != nullptr)
         left = left < 0 ? child->getX() : std::min(left, child->getX());
@@ -143,12 +143,10 @@ public:
       MP_CHECK(secondColumn || box->getX() == left || box->getX() == left + kIndent,
                "\"" + text + "\" starts at x " + std::to_string(box->getX()) + ", the checkboxes at " +
                    std::to_string(left) + " or one step in");
-      if (text == "Extra couplers") couplers = true;
       if (text == "Compression in memory") compressed = true;
     }
     MP_CHECK(indented > 0 && indented < boxes, "some checkboxes sit under the preset, the rest at the edge");
     MP_CHECK(boxes >= 10, "the Loading tab has its checkboxes");
-    MP_CHECK(couplers, "Extra couplers is on the tab");
     MP_CHECK(compressed, "Compression in memory is on the tab");
 
     // Rows were added: nothing runs into its neighbour or under the buttons.
@@ -204,7 +202,20 @@ public:
       if (child->isVisible() && dynamic_cast<juce::ComboBox*>(child) != nullptr)
         MP_CHECK(child->getHeight() > 0, "\"" + child->getName().toStdString() + "\" keeps its height in a short panel");
 
-    // Revert, Keep and Load stay in sight under the scrolling rows, whatever
+    // Extra couplers is this organ's own: on Organ settings > Loading.
+    {
+      mp::ui::EnginePanel organ(proc, mp::ui::EnginePanel::Part::Organ);
+      organ.setSize(770, 600);
+      bool couplers = false;
+      for (auto* child : organ.getChildren())
+        if (auto* box = dynamic_cast<juce::ToggleButton*>(child); box != nullptr && box->isVisible()) {
+          couplers = couplers || box->getButtonText() == "Extra couplers";
+          MP_CHECK(box->getX() == left, "\"" + box->getButtonText().toStdString() + "\" starts at the left edge");
+        }
+      MP_CHECK(couplers, "Extra couplers is on the organ's Loading page");
+    }
+
+    // Revert changes stays in sight under the scrolling rows, whatever
     // the scroll (#1394): they were at the end of the page.
     mp::ui::ScrollHost scroll(panel, 0, [&panel] { return panel.contentHeight(); });
     mp::ui::FooterHost tab(scroll, panel.footer(), mp::ui::EnginePanel::kFooterHeight);
@@ -221,7 +232,7 @@ public:
                      at.toString().toStdString());
       }
     }
-    MP_CHECK(buttons >= 8, "the four buttons, at the top and at the end of the scroll");
+    MP_CHECK(buttons == 2, "Revert changes, at the top and at the end of the scroll");
     MP_CHECK(scroll.getViewedComponent()->getHeight() > scroll.getHeight(), "the rows still scroll");
   }
 };

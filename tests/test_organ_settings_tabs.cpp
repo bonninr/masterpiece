@@ -23,10 +23,10 @@ public:
       organ.showTab("Reverb");
       MP_CHECK(organ.currentTab() == "Reverb", "Organ settings has Reverb; it showed " +
                                                    organ.currentTab().toStdString());
-      organ.showTab("Loading");
-      MP_CHECK(organ.currentTab() == "Loading", "the first tab is still there");
+      organ.showTab("Load");
+      MP_CHECK(organ.currentTab() == "Load", "the first tab is still there");
       organ.showTab("Combination sets");
-      MP_CHECK(organ.currentTab() == "Loading", "Organ settings no longer has Combination sets");
+      MP_CHECK(organ.currentTab() == "Load", "Organ settings no longer has Combination sets");
     }
     {
       mp::ui::SettingsWindow settings(proc, nullptr);
