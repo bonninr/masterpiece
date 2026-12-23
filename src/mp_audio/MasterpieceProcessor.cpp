@@ -13745,11 +13745,14 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     size_t steps = 0;
     for (Id id : own.stagedControls()) steps = std::max(steps, own.stepCount(id));
     playerCrescendo_ = 0;
-    if (steps < 3 && model_.continuousControls.count(kPlayerCrescendoId) == 0) {
-      ContinuousControl c;
+    // Already in the model when a GrandOrgue panel draws it.
+    if (steps < 3 || model_.continuousControls.count(kPlayerCrescendoId) != 0) {
+      auto& c = model_.continuousControls[kPlayerCrescendoId];
       c.controlId = kPlayerCrescendoId;
-      c.name = "Crescendo";
-      model_.continuousControls[c.controlId] = std::move(c);
+      if (c.name.empty()) c.name = "Crescendo";
+      // Closed at every load, as the combinations take it to be.
+      c.defaultValue = 0;
+      c.rememberState = false;
       playerCrescendo_ = kPlayerCrescendoId;
     }
   }

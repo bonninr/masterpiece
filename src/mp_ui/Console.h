@@ -20,6 +20,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -212,6 +213,8 @@ private:
     // exclusive with switchId in every set seen so far, but not assumed to be.
     Id controlId = 0;
     bool controlHigherIsMore = true;
+    // How the control is drawn here, when the organ says more than its picture.
+    std::optional<ContinuousControlDisplay> display;
     int defaultIndex = 1;
     int engagedIndex = 0;
     int disengagedIndex = 0;
@@ -313,6 +316,11 @@ private:
   // Image sets drawn with generated wood because their pictures are missing.
   std::set<Id> generatedWood_;
   int frameIndexFor(const Item& item) const;
+  // What the timer watches: the frame, or the position itself where every
+  // step of it shows.
+  int shownStateFor(const Item& item) const;
+  void paintLevelColumn(juce::Graphics& g, const Item& item) const;
+  void paintPercent(juce::Graphics& g, const Item& item) const;
   // Lay out every drawn manual on the current page.
   void buildKeyboards(const OrganModel& model, Id pageId);
   // Which key is under this point, or -1. Sharps win, being on top.

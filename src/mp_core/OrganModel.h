@@ -712,6 +712,28 @@ struct Enclosure {
 // M2.4: a console input that sweeps rather than switches — swell shoes,
 // crescendo wheels, generic assignable controls. Pipework and enclosures
 // reference these by id; the runtime feeds them 0..127 from MIDI or the UI.
+// The player's crescendo pedal: added at load to an organ with no crescendo of
+// its own (#1221), and drawn where a GrandOrgue panel places GrandOrgue's.
+inline constexpr Id kPlayerCrescendoControlId = 2140000001;
+
+// One place a control is drawn. A GrandOrgue set draws a shoe on each of its
+// consoles, every one with its own artwork; a Hauptwerk set draws a control
+// once and names that instance in the control itself.
+struct ContinuousControlDisplay {
+  Id instanceId = 0;
+  // Drawn by the program as an upright level column, its place this size,
+  // when the definition gives the control no picture.
+  bool levelColumn = false;
+  int widthPx = 0, heightPx = 0;
+  // The position written as a percentage, after the label if it has one, in a
+  // box placed from the top left of the instance. No box, no percentage.
+  std::string label;
+  int textLeft = 0, textTop = 0, textWidth = 0, textHeight = 0;
+  std::string textFace;
+  int textSizePx = 9;
+  int textRed = 255, textGreen = 255, textBlue = 255;
+};
+
 struct ContinuousControl {
   Id controlId = 0;
   std::string name;
@@ -727,6 +749,9 @@ struct ContinuousControl {
   // one — an organ declares a control for every audio-group level and every
   // detuning parameter, and draws the handful it means you to touch.
   Id imageSetInstanceId = 0;
+  // Every place it is drawn, the one above included, when there may be more
+  // than one or it is drawn in a way of the program's own. Empty otherwise.
+  std::vector<ContinuousControlDisplay> displays;
   bool clickable = true;
   // Which way along the image is "more". Stated by the organ rather than
   // inferred, because a swell shoe and a level slider do not agree about it.

@@ -173,10 +173,16 @@ void ConsoleView::rebuild() {
   // And which continuous control owns which. An organ declares a control for
   // every level and every detuning parameter and draws only the handful it
   // means you to touch: Nancy has 1420 and draws 55.
-  std::unordered_map<Id, const ContinuousControl*> controlByInstance;
+  // A GrandOrgue set draws the same shoe on several consoles.
+  struct DrawnControl {
+    const ContinuousControl* control = nullptr;
+    const ContinuousControlDisplay* display = nullptr;
+  };
+  std::unordered_map<Id, DrawnControl> controlByInstance;
   for (const auto& [id, c] : model.continuousControls) {
     (void)id;
-    if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = &c;
+    if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = {&c, nullptr};
+    for (const auto& d : c.displays) controlByInstance[d.instanceId] = {&c, &d};
   }
 
   for (const auto& [pageId, page] : model.displayPages) {
@@ -269,9 +275,11 @@ void ConsoleView::rebuild() {
 
     if (const auto cit = controlByInstance.find(inst.instanceId);
         cit != controlByInstance.end()) {
-      item.controlId = cit->second->controlId;
-      item.clickable = cit->second->clickable;
-      item.controlHigherIsMore = cit->second->clickingHigherIncreasesValue;
+      const auto& [control, display] = cit->second;
+      item.controlId = control->controlId;
+      item.clickable = control->clickable;
+      item.controlHigherIsMore = control->clickingHigherIncreasesValue;
+      if (display != nullptr) item.display = *display;
     }
 
     // The set knows the frame size; the instance knows where it goes, and
@@ -314,6 +322,11 @@ void ConsoleView::rebuild() {
           left + set.clickLeftPx, top + set.clickTopPx,
           set.clickRightPx - set.clickLeftPx,
           set.clickBottomPx - set.clickTopPx);
+    }
+
+    if (item.display && item.display->levelColumn) {
+      item.bounds.setSize(item.display->widthPx, item.display->heightPx);
+      item.hitBounds = item.bounds;
     }
 
     extent_ = extent_.getUnion(item.bounds);
@@ -871,7 +884,7 @@ bool ConsoleView::lookForChanges() {
   // the player last set by hand rather than the one that is actually drawn.
   for (auto& item : items_) {
     if (item.switchId == 0 && item.controlId == 0) continue;
-    const int frame = frameIndexFor(item);
+    const int frame = shownStateFor(item);
     if (frame == item.shownIndex) continue;
     item.shownIndex = frame;
     mark(item.bounds);
@@ -978,6 +991,49 @@ int ConsoleView::frameIndexFor(const Item& item) const {
   // A set that names no frame for a state falls back to what the instance
   // declares, rather than drawing nothing.
   return chosen > 0 ? chosen : item.defaultIndex;
+}
+
+int ConsoleView::shownStateFor(const Item& item) const {
+  if (item.controlId != 0 && item.display && (item.display->levelColumn || item.display->textWidth > 0))
+    return proc_.continuousControlValue(item.controlId);
+  return frameIndexFor(item);
+}
+
+// An upright column, filled from the foot to the control's position, under
+// the label and the percentage: one line each at the top.
+void ConsoleView::paintLevelColumn(juce::Graphics& g, const Item& item) const {
+  const auto b = item.bounds;
+  const int line = juce::jmax(9, b.getHeight() / 5);
+  const int width = juce::jmax(8, b.getWidth() / 3);
+  const int top = 2 * line + 2;
+  const juce::Rectangle<int> column(b.getX() + (b.getWidth() - width) / 2, b.getY() + top, width,
+                                    juce::jmax(3, b.getHeight() - 3 - top));
+  const int value = juce::jlimit(0, 127, proc_.continuousControlValue(item.controlId));
+  g.setColour(juce::Colour(0xff181818));
+  g.fillRect(b);
+  g.setColour(juce::Colour(0xff404040));
+  g.fillRect(column);
+  auto inside = column.reduced(1);
+  g.setColour(juce::Colour(0xffe0a030));
+  g.fillRect(inside.removeFromBottom(inside.getHeight() * value / 127));
+  g.setColour(juce::Colour(0xff909090));
+  g.drawRect(column, 1);
+}
+
+void ConsoleView::paintPercent(juce::Graphics& g, const Item& item) const {
+  const auto& d = *item.display;
+  if (d.textWidth <= 0 || d.textHeight <= 0) return;
+  const int value = juce::jlimit(0, 127, proc_.continuousControlValue(item.controlId));
+  juce::String words = juce::String::fromUTF8(d.label.c_str());
+  if (words.isNotEmpty()) words << " ";
+  words << (value * 100 + 63) / 127 << "%";
+  const juce::String face = d.textFace.empty() ? juce::String("Arial") : juce::String::fromUTF8(d.textFace.c_str());
+  g.setFont(juce::Font(juce::FontOptions(installedFace(face), static_cast<float>(d.textSizePx), juce::Font::plain)));
+  g.setColour(juce::Colour(static_cast<juce::uint8>(d.textRed), static_cast<juce::uint8>(d.textGreen),
+                           static_cast<juce::uint8>(d.textBlue)));
+  g.drawFittedText(words,
+                   {item.bounds.getX() + d.textLeft, item.bounds.getY() + d.textTop, d.textWidth, d.textHeight},
+                   juce::Justification::centred, 2, 0.7f);
 }
 
 const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
@@ -1119,6 +1175,12 @@ void ConsoleView::paint(juce::Graphics& g) {
     const bool moved = item.switchId != 0 && item.ownPlace && item.loadedIndex >= 0 &&
                        frameIndexFor(item) != item.loadedIndex;
     if (moved != (pass == 1)) continue;
+    if (item.display && item.display->levelColumn) {
+      paintLevelColumn(g, item);
+      paintPercent(g, item);
+      ++drawn;
+      continue;
+    }
     const juce::Image* img = imageFor(item.imageSetId, frameIndexFor(item));
     if (img == nullptr) {
       ++missing;
@@ -1176,6 +1238,7 @@ void ConsoleView::paint(juce::Graphics& g) {
       else
         g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
     }
+    if (item.display) paintPercent(g, item);
     ++drawn;
   }
 
