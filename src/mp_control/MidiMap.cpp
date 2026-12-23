@@ -166,6 +166,9 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperForward10: return "stepper-forward-10";
     case MidiTargetKind::StepperBack10: return "stepper-back-10";
     case MidiTargetKind::StepperDigit: return "stepper-digit";
+    case MidiTargetKind::StepperHundred: return "stepper-hundred";
+    case MidiTargetKind::StepperForward100: return "stepper-forward-100";
+    case MidiTargetKind::StepperBack100: return "stepper-back-100";
     case MidiTargetKind::ConsoleNextPage: return "console-next-page";
     case MidiTargetKind::ConsolePrevPage: return "console-prev-page";
     case MidiTargetKind::ConsoleNextLayout: return "console-next-layout";
@@ -240,6 +243,9 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-forward-10") return MidiTargetKind::StepperForward10;
   if (s == "stepper-back-10") return MidiTargetKind::StepperBack10;
   if (s == "stepper-digit") return MidiTargetKind::StepperDigit;
+  if (s == "stepper-hundred") return MidiTargetKind::StepperHundred;
+  if (s == "stepper-forward-100") return MidiTargetKind::StepperForward100;
+  if (s == "stepper-back-100") return MidiTargetKind::StepperBack100;
   if (s == "console-next-page") return MidiTargetKind::ConsoleNextPage;
   if (s == "console-prev-page") return MidiTargetKind::ConsolePrevPage;
   if (s == "console-next-layout") return MidiTargetKind::ConsoleNextLayout;
@@ -862,6 +868,9 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::StepperForward10:
     case MidiTargetKind::StepperBack10:
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperHundred:
+    case MidiTargetKind::StepperForward100:
+    case MidiTargetKind::StepperBack100:
     case MidiTargetKind::StepperCurrent:
     case MidiTargetKind::CrescendoUp:
     case MidiTargetKind::CrescendoDown:
@@ -1383,6 +1392,7 @@ bool MidiMap::sendsOnOff(MidiTargetKind k) {
     // The sequencer's digit whose frame is shown, as GrandOrgue lights it:
     // 4 while frame 004, 014 or 024 is the current one (#1172).
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperHundred:
       return true;
     default:
       return false;

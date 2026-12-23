@@ -208,6 +208,27 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
       showMidiMenu(b, MidiTargetKind::StepperDigit, static_cast<Id>(digit), false);
     };
   }
+  addAndMakeVisible(framesLabel_);
+  styleHeading(framesLabel_, TRANS("Frames"));
+  for (auto* b : {&fewerFrames_, &moreFrames_}) addAndMakeVisible(*b);
+  fewerFrames_.setTooltip(TRANS("Show ten frames fewer"));
+  moreFrames_.setTooltip(TRANS("Show ten frames more"));
+  fewerFrames_.onClick = [this] {
+    proc_.setFrameButtons(proc_.frameButtons() - 10);
+    rebuild();
+  };
+  moreFrames_.onClick = [this] {
+    proc_.setFrameButtons(proc_.frameButtons() + 10);
+    rebuild();
+  };
+  addAndMakeVisible(stepBack100_);
+  stepBack100_.setTooltip(TRANS("A hundred frames back"));
+  stepBack100_.onClick = [this] { proc_.stepperJump(-100); };
+  stepBack100_.onRightClick = [this] { showMidiMenu(stepBack100_, MidiTargetKind::StepperBack100, 0, false); };
+  addAndMakeVisible(stepForward100_);
+  stepForward100_.setTooltip(TRANS("A hundred frames on"));
+  stepForward100_.onClick = [this] { proc_.stepperJump(100); };
+  stepForward100_.onRightClick = [this] { showMidiMenu(stepForward100_, MidiTargetKind::StepperForward100, 0, false); };
   addAndMakeVisible(frame_);
   frame_.setJustificationType(juce::Justification::centred);
   frame_.setColour(juce::Label::textColourId, kText);
@@ -448,6 +469,12 @@ void CombinationsPanel::applyView() {
   for (size_t i = 0; i < digits_.size(); ++i)
     digits_[i]->setVisible(sequencerShown() && static_cast<int>(i) < perLevel);
   level_.setVisible(levels_ && sequencerShown());
+  for (juce::Component* c :
+       std::initializer_list<juce::Component*>{&framesLabel_, &fewerFrames_, &moreFrames_, &stepBack100_, &stepForward100_})
+    c->setVisible(framesShown());
+  fewerFrames_.setEnabled(!hundred_.empty());
+  moreFrames_.setEnabled(hundred_.size() < 100);
+  for (auto& b : hundred_) b->setVisible(framesShown());
   // The generals in their own rows in both views, as before the levels came.
   const bool generals = combinationsShown();
   const bool generalsOpen = generals && !folded(kFoldGenerals);
@@ -536,6 +563,18 @@ void CombinationsPanel::rebuild() {
     generals_.push_back(std::move(b));
   }
 
+  hundred_.clear();
+  for (int n = 0; n < proc_.frameButtons(); ++n) {
+    const auto figures = juce::String::formatted("%02d", n);
+    auto b = std::make_unique<PistonButton>(figures);
+    b->setLookAndFeel(&pistonLook_);
+    b->setTooltip(TRANS("The frame ending in %1, among the hundred shown").replace("%1", figures));
+    b->onClick = [this, n] { proc_.stepperHundred(n); };
+    auto* raw = b.get();
+    b->onRightClick = [this, raw, n] { showMidiMenu(*raw, MidiTargetKind::StepperHundred, n, false); };
+    addAndMakeVisible(*b);
+    hundred_.push_back(std::move(b));
+  }
   reversibles_.clear();
   for (int n = 1; n <= pc.reversibleCount(); ++n) {
     auto b = std::make_unique<PistonButton>(juce::String(n));
@@ -663,6 +702,7 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
   const auto& pc = proc_.playerCombinations();
   int h = kMargin + kRow + kSection;
   if (sequencerShown()) h += kGap + kRow;
+  if (framesShown()) h += kGap + kHeading + frameRows() * (scaled(kRow) + kGap);
   if (combinationsShown()) {
     h += kHeading + kSection;
     if (!folded(kFoldGenerals)) h += kGap + generalRows(pc.generalCount()) * (generalH() + kGap);
@@ -689,7 +729,7 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
 int CombinationsPanel::preferredWidth() const {
   const auto& pc = proc_.playerCombinations();
   int w = levels_ ? 56 + kGap + 56 + 12 + 48 + 48 + 110 + 48 + 48
-                  : 56 + kGap + 56 + 12 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + kGap * 2 + 56 + 56;
+                  : 56 + kGap + 56 + 12 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + 56 + kGap * 2 + 56 + 56;
   if (!simple_) w += kGap * 2 + kStyleW;
   if (!simple_ && proc_.stepperLevels()) w += 26 + 26 + 70;
   w = std::max(w, kDivisionLabelW + std::min(pc.generalCount(), generalsPerRow()) * (generalW() + kGap));
@@ -752,6 +792,23 @@ void CombinationsPanel::resized() {
     const int cell = row.getWidth() / 10;
     for (int i = 0; i < perLevel && i < static_cast<int>(digits_.size()); ++i)
       digits_[static_cast<size_t>(i)]->setBounds(row.removeFromLeft(cell).reduced(1));
+  }
+  if (framesShown()) {
+    r.removeFromTop(kGap);
+    row = r.removeFromTop(kHeading);
+    framesLabel_.setBounds(row.removeFromLeft(kDivisionLabelW));
+    fewerFrames_.setBounds(row.removeFromLeft(26).reduced(1));
+    moreFrames_.setBounds(row.removeFromLeft(26).reduced(1));
+    row.removeFromLeft(kGap * 2);
+    stepBack100_.setBounds(row.removeFromLeft(56).reduced(1));
+    stepForward100_.setBounds(row.removeFromLeft(56).reduced(1));
+    // Under the digits, a column for each.
+    const int cell = r.getWidth() / 10, h = scaled(kRow);
+    for (size_t i = 0; i < hundred_.size(); ++i)
+      hundred_[i]->setBounds(juce::Rectangle<int>(r.getX() + static_cast<int>(i % 10) * cell,
+                                                  r.getY() + kGap + static_cast<int>(i / 10) * (h + kGap), cell, h)
+                                 .reduced(1));
+    r.removeFromTop(frameRows() * (h + kGap));
   }
   r.removeFromTop(kSection);
 
@@ -925,6 +982,7 @@ void CombinationsPanel::refreshState() {
   // Another organ, with or without a crescendo of its own.
   if (crescendoLabel_.isVisible() != crescendoShown()) applyView();
   if (static_cast<int>(generals_.size()) != pc.generalCount() ||
+      static_cast<int>(hundred_.size()) != proc_.frameButtons() ||
       static_cast<int>(reversibles_.size()) != pc.reversibleCount() ||
       static_cast<int>(scoped_.size()) != pc.scopedCount() ||
       divisions_.size() != pc.divisions().size() ||
@@ -1009,6 +1067,13 @@ void CombinationsPanel::refreshState() {
     paintPiston(*digits_[static_cast<size_t>(i)], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f),
                 pc.frameRecalled() && pc.frame() == f);
   }
+  const int hundredBase = PlayerCombinations::shownNumber(std::max(pc.frame(), 1)) / 100 * 100;
+  for (size_t i = 0; i < hundred_.size(); ++i) {
+    const int f = hundredBase + static_cast<int>(i) + 1;
+    paintPiston(*hundred_[i], f <= PlayerCombinations::kMaxFrames && pc.frameSet(f), pc.frameRecalled() && pc.frame() == f);
+  }
+  stepBack100_.setEnabled(pc.frame() > 1);
+  stepForward100_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
   // A divisional leaves the general's place as it is (#1655), unless the
   // divisionals have a level of their own.
   const bool divisionalLast = pc.lastDivisional() > 0 && pc.ownDivisionalLevels() &&

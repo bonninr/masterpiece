@@ -396,7 +396,8 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `scorepage` | `<kind> <channel> <next> <before>`. | **Score app** on the Console MIDI tab |
 | `midifeedback`, `midifeedbackvalues`, `midisendsholdecho` | The echo switch, its lit and unlit values, and the leave-out switch. | The MIDI tab |
 | `newkeyboardsignorevelocity`, `sharedpistoncounts` | Velocity for manuals mapped from now on (written only while off); the shared numbers of generals, divisionals and reversibles (written only while on). | The MIDI tab |
-| `combinationsfolded` | The folded sections of the Combinations window: 1 the generals, 2 the divisionals, 4 the reversibles, added together. Written when not 0. | The headings of the Combinations window |
+| `combinationsfolded` | The folded sections of the Combinations window: 1 the generals, 2 the divisionals, 4 the reversibles, 8 the scoped pistons, added together. Written when not 0. | The headings of the Combinations window |
+| `framebuttons` | The numbered frame buttons the Combinations window shows, 10 to 100 in tens. Written when not 0. | **Frames**, **-** and **+** in the Combinations window |
 | `learnalsosends` | `1`. Written only while on. | The learn option of an object's MIDI window |
 | `consolechannel` | A role (0 for the pedal, 1 onward for the manuals), a channel 1 to 16 and, when one is chosen, a device. | **Default channels** on the MIDI tab, and **Save for new organs** in Organ settings |
 | `eqpreset`, `eqpresetnext` | The player's EQ presets. | **Save as preset...** on the **Organ EQ** tab of Organ settings |

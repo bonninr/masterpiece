@@ -3088,6 +3088,15 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperDigit:
           stepperDigit(static_cast<int>(action.targetId));
           return true;
+        case MidiTargetKind::StepperHundred:
+          stepperHundred(static_cast<int>(action.targetId));
+          return true;
+        case MidiTargetKind::StepperForward100:
+          stepperJump(100);
+          return true;
+        case MidiTargetKind::StepperBack100:
+          stepperJump(-100);
+          return true;
         case MidiTargetKind::StepperCurrent:
           stepperGoto(std::max(player_.frame(), 1));
           return true;
@@ -5056,6 +5065,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsOnTop_) text << "combinationsontop 1\n";
   if (combinationsView_ != 0) text << "combinationsview " << combinationsView_ << "\n";
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
+  if (frameButtons_ != 0) text << "framebuttons " << frameButtons_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
   if (!tuneAtLoad_.load()) text << "tuneatload 0\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
@@ -5523,6 +5533,8 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       combinationsView_ = juce::jlimit(0, 2, val.getIntValue());
     } else if (key == "combinationsfolded") {
       combinationsFolded_ = val.getIntValue();
+    } else if (key == "framebuttons") {
+      frameButtons_ = juce::jlimit(0, 100, val.getIntValue()) / 10 * 10;
     } else if (key == "setoffafterstore") {
       setOffAfterStore_.store(val.getIntValue() != 0);
     } else if (key == "pistonsleavebass") {
@@ -10246,6 +10258,16 @@ bool MasterpieceProcessor::stepperDigit(int digit) {
   // GrandOrgue's setter does: with Set off it recalls the frame, so General
   // Cancel then 0 brings frame 000 back (#692); with Set on it stores into
   // it, which is how an inserted frame is filled.
+  return stepperGoto(to);
+}
+
+bool MasterpieceProcessor::stepperHundred(int number) {
+  if (number < 0 || number > 99) return false;
+  // As a digit among its ten: the frame of the hundred shown whose number
+  // ends in these two figures (#1795).
+  const int shown = PlayerCombinations::shownNumber(std::max(player_.frame(), 1));
+  const int to = shown - shown % 100 + number + 1;
+  if (to > PlayerCombinations::kMaxFrames) return false;
   return stepperGoto(to);
 }
 
@@ -15867,6 +15889,7 @@ bool MasterpieceProcessor::worksRegistration(int deviceId, const juce::MidiMessa
   switch (kind) {
     case MidiTargetKind::Switch:
     case MidiTargetKind::StepperDigit:
+    case MidiTargetKind::StepperHundred:
     case MidiTargetKind::StepperFrame:
     case MidiTargetKind::PlayerGeneral:
     case MidiTargetKind::PlayerGeneralCancel:
@@ -16311,6 +16334,8 @@ int MasterpieceProcessor::pistonLamp(MidiTargetKind kind, Id id) const {
     case MidiTargetKind::StepperDigit: {
       return player_.frameRecalled() && PlayerCombinations::shownNumber(player_.frame()) % levelStep() == static_cast<int>(id) ? 1 : 0;
     }
+    case MidiTargetKind::StepperHundred:
+      return player_.frameRecalled() && PlayerCombinations::shownNumber(player_.frame()) % 100 == static_cast<int>(id) ? 1 : 0;
     case MidiTargetKind::StepperFrame: return player_.frameRecalled() && player_.frame() == static_cast<int>(id) ? 1 : 0;
     default: return -1;
   }
@@ -16718,6 +16743,9 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::DivisionalLevelDown: stepDivisionalLevel(-1); break;
         case MidiTargetKind::StepperBack10: stepperJump(-10); break;
         case MidiTargetKind::StepperDigit: stepperDigit(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::StepperHundred: stepperHundred(static_cast<int>(k.targetId)); break;
+        case MidiTargetKind::StepperForward100: stepperJump(100); break;
+        case MidiTargetKind::StepperBack100: stepperJump(-100); break;
         case MidiTargetKind::StepperCurrent: stepperGoto(std::max(player_.frame(), 1)); break;
         case MidiTargetKind::StepperFrame: stepperGoto(static_cast<int>(k.targetId)); break;
         case MidiTargetKind::CrescendoUp: gotoCrescendoStep(playerCrescendoStep() + 1); break;
