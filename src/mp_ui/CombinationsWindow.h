@@ -215,6 +215,14 @@ private:
   // Frames 1 to 9 and 10 (the 0 key), in a row under the sequencer's own.
   std::array<std::unique_ptr<PistonButton>, 10> digits_;
   PistonButton stepForward10_{"+10"};
+  // The frames by two figures (#1795): 00 to 99 in rows of ten, none until the
+  // player asks, and a hundred frames back or on.
+  juce::Label framesLabel_;
+  juce::TextButton fewerFrames_{"-"}, moreFrames_{"+"};
+  PistonButton stepBack100_{"-100"}, stepForward100_{"+100"};
+  std::vector<std::unique_ptr<PistonButton>> hundred_;
+  bool framesShown() const { return sequencerShown() && !levels_; }
+  int frameRows() const { return (static_cast<int>(hundred_.size()) + 9) / 10; }
   FrameLabel frame_;
   // The level of ten generals in use, in the Simple view.
   juce::Label level_;

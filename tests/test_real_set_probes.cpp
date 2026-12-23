@@ -1217,6 +1217,37 @@ static RealSetBlowerProbe g_realSetBlower;
 // the console makes it, draws the stop and both knobs, and stays (#1438:
 // Alessandria's GrandOrgue console knobs lit without sound, its jamb's knobs
 // flashed on and off).
+// What chooses among the stops of a real set, and which of it a registration
+// holds (#1805); and the latching knobs a registration leaves out.
+//   MP_PROBE_ODFS=<a file with one definition a line> mp_tests --only probe.selectors
+class SelectorsProbe final : public mp::test::Test {
+public:
+  SelectorsProbe() : Test("probe.selectors", Category::Functional) {}
+  void run() override {
+    const char* list = std::getenv("MP_PROBE_ODFS");
+    if (list == nullptr) return;
+    juce::StringArray files;
+    juce::File(juce::String::fromUTF8(list)).readLines(files);
+    for (const auto& f : files) {
+      if (f.trim().isEmpty()) continue;
+      mp::MasterpieceProcessor proc;
+      const auto loaded = proc.loadOrgan(juce::File(f.trim()), 0, true);
+      const auto& m = proc.organModel();
+      std::printf("\n== %s %s stops %zu\n", f.trim().toRawUTF8(), loaded.ok ? "" : "NOT LOADED", m.stops.size());
+      std::unordered_set<mp::Id> held;
+      for (const auto& e : proc.playerCombinations().elements())
+        if (e.kind == mp::PlayerCombinations::ElementKind::Switch) held.insert(e.id);
+      const auto found = mp::PlayerCombinations::selectors(m, [&](mp::Id s) { return proc.midiSwitchFor(s); });
+      for (const auto& s : found)
+        std::printf("  %lld '%s' stops %d%s%s%s  e.g. '%s'\n", static_cast<long long>(s.switchId),
+                    m.switches.at(s.switchId).name.c_str(), s.stops, s.both ? " both" : "", s.stored ? " stored" : "",
+                    held.count(s.switchId) != 0 ? " held" : "", m.stops.at(s.stopId).name.c_str());
+      std::fflush(stdout);
+    }
+  }
+};
+static SelectorsProbe g_selectorsProbe;
+
 class RealSetMirrorStopsProbe final : public mp::test::Test {
 public:
   RealSetMirrorStopsProbe() : Test("probe.real-set.mirror-stops", Category::Functional) {}

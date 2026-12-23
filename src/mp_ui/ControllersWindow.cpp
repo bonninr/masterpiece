@@ -85,6 +85,23 @@ juce::String padTargetName(const MasterpieceProcessor& p, PadTarget t) {
     case MidiTargetKind::StepperNext: return TRANS("Next frame");
     case MidiTargetKind::StepperFirst: return TRANS("First frame");
     case MidiTargetKind::StepperLast: return TRANS("Last frame");
+    // A name of the player's own first, as the piston itself shows it.
+    case MidiTargetKind::PlayerReversible: {
+      const auto own = juce::String::fromUTF8(p.playerCombinations().reversibleName(static_cast<int>(t.id)).c_str());
+      return own.isNotEmpty() ? own : TRANS("Reversible %1").replace("%1", juce::String(t.id));
+    }
+    case MidiTargetKind::PlayerScoped: {
+      const auto own = juce::String::fromUTF8(p.playerCombinations().scopedName(static_cast<int>(t.id)).c_str());
+      return own.isNotEmpty() ? own : TRANS("Scoped piston %1").replace("%1", juce::String(t.id));
+    }
+    case MidiTargetKind::ScopeShow: return TRANS("Show scope");
+    case MidiTargetKind::ScopeSet: return TRANS("Set scope");
+    case MidiTargetKind::StepperBack10: return "-10";
+    case MidiTargetKind::StepperForward10: return "+10";
+    case MidiTargetKind::StepperBack100: return "-100";
+    case MidiTargetKind::StepperForward100: return "+100";
+    case MidiTargetKind::StepperHundred:
+      return TRANS("Frame %1").replace("%1", juce::String::formatted("%02d", static_cast<int>(t.id)));
     default: return MidiEventDialog::targetName(p, t.kind, t.id);
   }
 }
@@ -249,6 +266,17 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
     add(MidiTargetKind::StepperNext, 0, sequencer);
     add(MidiTargetKind::StepperFirst, 0, sequencer);
     add(MidiTargetKind::StepperLast, 0, sequencer);
+    for (const auto k : {MidiTargetKind::StepperBack10, MidiTargetKind::StepperForward10, MidiTargetKind::StepperBack100,
+                         MidiTargetKind::StepperForward100})
+      add(k, 0, sequencer);
+    for (int n = 0; n < proc_.frameButtons(); ++n) add(MidiTargetKind::StepperHundred, n, sequencer);
+    // As many as the combinations window shows (D#1721).
+    for (int n = 1; n <= pc.reversibleCount(); ++n) add(MidiTargetKind::PlayerReversible, n, general);
+    for (int n = 1; n <= pc.scopedCount(); ++n) add(MidiTargetKind::PlayerScoped, n, general);
+    if (pc.scopedCount() > 0) {
+      add(MidiTargetKind::ScopeShow, 0, cancel);
+      add(MidiTargetKind::ScopeSet, 0, juce::Colour(0xffe05050));
+    }
     for (const auto& d : pc.divisions()) {
       for (int n = 1; n <= pc.divisionalCount(); ++n)
         add(MidiTargetKind::PlayerDivisional, playerDivisionalTarget(d.divisionId, n), general);
@@ -277,7 +305,8 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
       styleSegment(*b, kTabGroup);
       if (g == Pistons) b->setTooltip(TRANS("The pistons in the sample set's own definition"));
       if (g == Program)
-        b->setTooltip(TRANS("The program's generals, divisionals, Set, General cancel and sequencer steps"));
+        b->setTooltip(TRANS("The program's generals, divisionals, reversibles, scoped pistons, Set, General cancel and "
+                              "sequencer steps"));
       b->setEnabled(std::any_of(items_.begin(), items_.end(), [g](const Item& it) { return it.group == g; }));
       b->setToggleState(g == 0, juce::dontSendNotification);
       b->onClick = [this, g] {
@@ -896,7 +925,9 @@ int ControllersPanel::lampForColour(const char* name) const {
 int ControllersPanel::lampForTarget(PadTarget t) const {
   switch (t.kind) {
     case MidiTargetKind::Switch: return lampForName(MidiEventDialog::targetName(proc_, t.kind, t.id));
-    case MidiTargetKind::Setter: return lampForColour("Red");
+    case MidiTargetKind::Setter:
+    case MidiTargetKind::ScopeSet: return lampForColour("Red");
+    case MidiTargetKind::ScopeShow:
     case MidiTargetKind::PlayerGeneralCancel:
     case MidiTargetKind::PlayerDivisionalCancel: return lampForColour("Orange");
     default: return lampForColour("Yellow");

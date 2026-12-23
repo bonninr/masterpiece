@@ -978,6 +978,8 @@ public:
   // capture is on; with capture on it stores, into the current frame too.
   // False when there is nowhere to go.
   bool stepperDigit(int digit);
+  // The frame of the hundred shown whose number ends in 00 to 99 (#1795).
+  bool stepperHundred(int number);
   // Copy the current frame into a new one after it, or take the current one
   // out; the frames after it move along. Set stores into the current frame.
   bool stepperInsertFrame();
@@ -1521,6 +1523,13 @@ public:
   int combinationsFolded() const { return combinationsFolded_; }
   void setCombinationsFolded(int bits) {
     combinationsFolded_ = bits;
+    writeGlobalFile();
+  }
+  // The numbered frame buttons the Combinations window shows, 0 to 100 in
+  // tens (#1795): one count for every organ, as the console's pistons are.
+  int frameButtons() const { return frameButtons_; }
+  void setFrameButtons(int n) {
+    frameButtons_ = juce::jlimit(0, 100, n) / 10 * 10;
     writeGlobalFile();
   }
   // Whether Set lets go once a piston has stored, so the next press recalls
@@ -4658,6 +4667,7 @@ private:
   bool combinationsOnTop_ = false;
   int combinationsView_ = 0;
   int combinationsFolded_ = 0;
+  int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
   std::atomic<bool> tuneAtLoad_{true};
   // The pipe each sample is retuned for: the first that plays it as its own.

@@ -93,12 +93,16 @@ ScoreOrganState captureScoreState(MasterpieceProcessor& proc) {
 
 void applyScoreState(MasterpieceProcessor& proc, const ScoreOrganState& state) {
   const std::set<std::string> drawn(state.drawn.begin(), state.drawn.end());
-  for (const auto& e : proc.playerCombinations().elements()) {
-    const bool on = drawn.count(PlayerCombinations::keyOf(e)) != 0;
-    if (on == engaged(proc, e)) continue;
-    if (e.kind == PlayerCombinations::ElementKind::Stop) proc.setStopEngaged(e.id, on);
-    else proc.setSwitchEngaged(e.id, on);
-  }
+  // What chooses a stop's pitch goes first (#1805): the 8' and the 16' of one
+  // knob are two stops, and putting the 16' in pushed the knob in for both.
+  for (const bool selects : {true, false})
+    for (const auto& e : proc.playerCombinations().elements()) {
+      if (e.selects != selects) continue;
+      const bool on = drawn.count(PlayerCombinations::keyOf(e)) != 0;
+      if (on == engaged(proc, e)) continue;
+      if (e.kind == PlayerCombinations::ElementKind::Stop) proc.setStopEngaged(e.id, on);
+      else proc.setSwitchEngaged(e.id, on);
+    }
   if (auto* p = proc.apvts().getParameter("masterGain")) {
     const float g = state.gainDb <= -40.0f ? 0.0f : juce::Decibels::decibelsToGain(state.gainDb);
     p->setValueNotifyingHost(p->convertTo0to1(g));

@@ -7672,6 +7672,76 @@ public:
       MP_CHECK(!registered, "on a coupler's switch the same rows are the coupler's click");
     }
 
+    // #1805, Hereford: the Clarinet's knob sounds the 8' or the 16' stop, as
+    // the "16" beside it says. That selector is registration, of the
+    // Clarinet's division; a switch that gates many stops one way, as a
+    // microphone does, is not.
+    {
+      mp::OrganModel c = m;
+      const auto knob = [&c](mp::Id id, const char* name) {
+        mp::Switch s;
+        s.switchId = id;
+        s.name = name;
+        s.dispInstanceId = id;
+        s.clickable = true;
+        s.latching = true;
+        c.switches[id] = s;
+      };
+      const auto stop = [&c](mp::Id id, mp::Id sw, const char* name) {
+        mp::Stop s;
+        s.stopId = id;
+        s.divisionId = 2;
+        s.name = name;
+        s.controllingSwitchId = sw;
+        c.stops[id] = s;
+        mp::Switch hidden;
+        hidden.switchId = sw;
+        c.switches[sw] = hidden;
+      };
+      const auto gate = [&c](mp::Id from, mp::Id to, mp::Id condition, bool on) {
+        mp::SwitchLinkage l;
+        l.sourceSwitchId = from;
+        l.destSwitchId = to;
+        l.conditionSwitchId = condition;
+        l.conditionWhenEngaged = on;
+        l.engageAction = 1;
+        l.disengageAction = 2;
+        c.switchLinkages.push_back(l);
+      };
+      knob(5000, "Clarinet");
+      knob(5001, "Clarinet 16 selector");
+      knob(5002, "Rear microphones");
+      stop(30, 5010, "Clarinet 8");
+      stop(31, 5011, "Clarinet 16");
+      gate(5000, 5010, 5001, false);
+      gate(5000, 5011, 5001, true);
+      for (int i = 0; i < 6; ++i) {
+        knob(5100 + i, "Rank");
+        stop(40 + i, 5200 + i, "Rear rank");
+        gate(5100 + i, 5200 + i, 5002, true);
+      }
+      const auto knobOf = [](mp::Id sw) {
+        if (sw == 5010 || sw == 5011) return mp::Id{5000};
+        return sw >= 5200 && sw < 5206 ? sw - 100 : sw;
+      };
+      const auto held = [&](mp::Id sw) {
+        for (const auto& e : PC::collect(c, knobOf))
+          if (e.kind == K::Switch && e.id == sw) return e.divisionId;
+        return mp::Id{0};
+      };
+      MP_CHECK(held(5001) == 2, "the pitch selector of a stop is registration, in the stop's division");
+      MP_CHECK(held(5002) == 0, "a microphone switch is not");
+      // The organ's own General 1 stores the switch: then it is.
+      mp::Combination general;
+      general.combinationId = 900;
+      general.type = 101;
+      mp::CombinationElement e;
+      e.controlledSwitchId = 5002;
+      general.elements.push_back(e);
+      c.combinations[900] = general;
+      MP_CHECK(held(5002) == 2, "unless the organ's own generals store it");
+    }
+
     // #591, Ashton: a unison off gates each key's wire into its division's
     // inputs, and waits on no key action.
     {
@@ -17799,6 +17869,44 @@ public:
     put("Lone.rar", rar4(0x0101, 0));
     MP_CHECK(why("Lone.rar").find("other volumes are not beside it") != std::string::npos,
              "a volume without its set says so: " + why("Lone.rar"));
+
+    // --- volumes known by their headers, under other names (D#1811) ---
+    const auto volumes = [&](const std::string& name) {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(a.discover((dir / name).string(), error) && a.inspect(error), name + ": " + error);
+      MP_CHECK(a.archives().size() == 1, name + ": one archive");
+      return a.archives().empty() ? std::vector<std::string>() : a.archives().front();
+    };
+    const std::pair<const char*, const char*> forms[] = {
+        {"Hall.part", ".CompPkg_Hauptwerk_rar"},
+        {"Dome.part", ".Organ.CompPkg.Hauptwerk.rar"},
+        {"Nave_part", ".rar"},
+        {"Apse-0", ".rar"},
+        {"", "_Crypt.CompPkg.Hauptwerk.rar"}};
+    for (const auto& [before, after] : forms) {
+      const auto name = [&, b = std::string(before), a = std::string(after)](int n) {
+        return b + (n < 10 ? "0" : "") + std::to_string(n) + a;
+      };
+      for (int n = 1; n <= 21; ++n) put(name(n).c_str(), rar5(1, n == 1 ? 0x1 : 0x3));
+      for (int chosen : {1, 12}) {
+        const auto v = volumes(name(chosen));
+        MP_CHECK(v.size() == 21, name(chosen) + ": 21 volumes, found " + std::to_string(v.size()));
+        MP_CHECK(v.size() == 21 && fs::path(v[0]).filename() == name(1) && fs::path(v[20]).filename() == name(21),
+                 name(chosen) + ": in order");
+      }
+      fs::remove(dir / name(7), ec);
+      MP_CHECK(why(name(1).c_str()).find("part 7") != std::string::npos,
+               "the missing one is named: " + why(name(1).c_str()));
+    }
+    put("01_Whole.rar", rar4(0, 0));
+    put("02_Whole.rar", rar4(0, 0));
+    {
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(a.discover((dir / "01_Whole.rar").string(), error) && a.archives().size() == 2,
+               "numbered packages that are no volumes stay packages of their own");
+    }
 
     // --- second downloads ---
     put("Twice.rar", rar4(0, 0));

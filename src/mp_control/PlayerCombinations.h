@@ -50,6 +50,9 @@ public:
     // A unison off: drawn, it silences its division's own keys (#1515). No
     // ready-made Tutti or crescendo step draws one.
     bool unisonOff = false;
+    // Chooses what other stops sound (#1805): a score mark sets it before
+    // them, and no ready-made registration draws it.
+    bool selects = false;
     // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
     int cancelState = 0;
   };
@@ -87,6 +90,21 @@ public:
   // Reversible pistons (#1329): enough for a Launchpad's 80 pads and a
   // console's toe studs.
   static constexpr int kMaxReversibles = 100;
+
+  // A knob that chooses what other stops sound (#1805): Hereford's Clarinet
+  // has a "16" beside it, and draws the 8' or the 16' ranks by it. It works no
+  // stop, coupler or tremulant of its own; the wires of a stop wait on it.
+  struct Selector {
+    Id switchId = 0;
+    Id stopId = 0;       // one of the stops it chooses among
+    int stops = 0;       // how many wait on it
+    bool both = false;   // some play while it is off and others while it is on
+    bool stored = false; // the organ's own generals store it
+  };
+  static constexpr int kMaxSelectedStops = 3;
+  // Every switch wired so, before collect() keeps those that choose for a few
+  // stops: a microphone or a compass switch gates most of an organ.
+  static std::vector<Selector> selectors(const OrganModel& model, const std::function<Id(Id)>& playerSwitch);
 
   // What the organ offers to register. `playerSwitch` maps an internal switch
   // to the one a player moves (identity when there is none).
