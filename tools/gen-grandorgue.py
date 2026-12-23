@@ -56,17 +56,22 @@ KNOB_STYLES = [
     ((70, 40, 22), (232, 138, 124), (120, 82, 50)),     # 3 red face
     ((70, 40, 22), (164, 204, 152), (120, 82, 50)),     # 4 green face (read-only)
     ((150, 118, 60), (236, 226, 200), (196, 164, 96)),  # 5 ivory on brass
-    ((62, 60, 58), (240, 234, 228), (172, 170, 168)),   # 6 pale face on steel
+    # A warm grey: a neutral one looks blue on the orange wood around it.
+    ((58, 50, 42), (244, 236, 216), (158, 146, 128)),   # 6 pale face on pewter
     ((70, 40, 22), (230, 190, 70), (120, 82, 50)),      # 7 gold face
 ]
+
+# Round the face of a stop drawn out.
+DRAWN_LIGHT = (255, 150, 0)
 
 
 def drawstop(n, on):
     # A drawknob seen from the front, lit from the top left: a wooden or
     # ebony collar with fine turning lines, a dark groove, and a flat face
     # with a fine bevel at its edge, close to the jamb with a soft contact
-    # shadow. Drawn out, it comes towards the player: a little larger and
-    # brighter.
+    # shadow. Drawn out, it comes towards the player, a little larger and
+    # brighter, and a ring of light shows round the face: the difference in
+    # brightness alone was hard to see on a pale jamb.
     import numpy as np
     w = h = 65
     s = SS
@@ -110,6 +115,10 @@ def drawstop(n, on):
 
     # Groove between collar and face.
     paint(edge(0.86, 0.89), np.array(rim, np.float32) * 0.45)
+    if on:
+        # The light: full at the face, fading across the collar.
+        glow = np.clip((0.99 - d) / 0.06, 0, 1) * np.clip((d - 0.84) * r, 0, 1)
+        paint(glow, np.array(DRAWN_LIGHT, np.float32))
 
     # Face: a flat disc with a narrow bevel at its edge. The flat part is lit
     # evenly with a slight fall-off away from the light; the bevel catches
