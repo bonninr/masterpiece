@@ -6,6 +6,7 @@
 
 #include "MpTest.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_ui/ScoreRegistration.h"
 
 #include <cmath>
 
@@ -203,6 +204,89 @@ public:
   }
 };
 static SetBehindCallTest g_setBehindCall;
+
+// A knob that chooses a stop's pitch is registration (#1805): Hereford's
+// Clarinet plays at 8' or, with the "16" beside it, at 16'. A general and a
+// mark in the score brought the Clarinet back at 8'.
+class PitchSelectorTest final : public mp::test::Test {
+public:
+  PitchSelectorTest() : Test("functional.combinations.pitch-selector", Category::Functional) {}
+  void run() override {
+    const juce::File root =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-pitch-selector");
+    const juce::File odf = writeOrgan(root);
+    // The Clairon's knob, 1116, draws stop 902 with the selector 1140 off and
+    // stop 904 with it on.
+    auto text = odf.loadFileAsString();
+    const auto edit = [&text](const juce::String& from, const juce::String& to) {
+      MP_CHECK(text.contains(from), "the organ's text has " + from.toStdString());
+      text = text.replaceFirstOccurrenceOf(from, to);
+    };
+    edit("<Stop><StopID>903</StopID>",
+         "<Stop><StopID>904</StopID><Name>Clairon 16</Name><DivisionID>801</DivisionID>"
+         "<ControllingSwitchID>1217</ControllingSwitchID></Stop><Stop><StopID>903</StopID>");
+    // A stop of no pipes cannot be drawn: the new one takes the same rank.
+    edit("<StopRank><StopID>902</StopID>",
+         "<StopRank><StopID>904</StopID><RankID>201</RankID>"
+         "<MIDINoteNumOfFirstMappedDivisionInputNode>36</MIDINoteNumOfFirstMappedDivisionInputNode>"
+         "<NumberOfMappedDivisionInputNodes>1</NumberOfMappedDivisionInputNodes></StopRank>"
+         "<StopRank><StopID>902</StopID>");
+    edit("<Switch><SwitchID>10001</SwitchID>",
+         "<Switch><SwitchID>1140</SwitchID><Name>16</Name><Latching>Y</Latching><Clickable>Y</Clickable>"
+         "<Disp_ImageSetInstanceID>1140</Disp_ImageSetInstanceID></Switch>"
+         "<Switch><SwitchID>1217</SwitchID><Name>Clairon at 16</Name><Latching>Y</Latching><Clickable>N</Clickable>"
+         "<AccessibleForInput>N</AccessibleForInput></Switch><Switch><SwitchID>10001</SwitchID>");
+    edit("<ConditionSwitchID>1131</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>",
+         "<ConditionSwitchID>1140</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>N</ConditionSwitchLinkIfEngaged>");
+    edit("<SwitchLinkage><SourceSwitchID>1125</SourceSwitchID>",
+         "<SwitchLinkage><SourceSwitchID>1116</SourceSwitchID><DestSwitchID>1217</DestSwitchID>"
+         "<ConditionSwitchID>1140</ConditionSwitchID><SourceSwitchLinkIfEngaged>Y</SourceSwitchLinkIfEngaged>"
+         "<ConditionSwitchLinkIfEngaged>Y</ConditionSwitchLinkIfEngaged>"
+         "<ReevaluateIfCondSwitchChangesState>Y</ReevaluateIfCondSwitchChangesState>"
+         "<EngageLinkActionCode>1</EngageLinkActionCode><DisengageLinkActionCode>2</DisengageLinkActionCode>"
+         "</SwitchLinkage><SwitchLinkage><SourceSwitchID>1125</SourceSwitchID>");
+    odf.replaceWithText(text);
+    {
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      const juce::File settings = proc.settingsFileFor(odf);
+      const juce::File combos = proc.combinationFileFor(odf);
+      MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
+      const auto plays = [&proc](bool at8, bool at16) {
+        return proc.stopEngaged(902) == at8 && proc.stopEngaged(904) == at16;
+      };
+      proc.setSwitchEngaged(1116, true);
+      MP_CHECK(plays(true, false), "the Clairon speaks at 8'");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(1);
+      proc.setCaptureMode(false);
+      const auto mark8 = mp::ui::captureScoreState(proc);
+      proc.setSwitchEngaged(1140, true);
+      MP_CHECK(plays(false, true), "with the selector on, at 16'");
+      proc.setCaptureMode(true);
+      proc.pressGeneral(2);
+      proc.setCaptureMode(false);
+      const auto mark16 = mp::ui::captureScoreState(proc);
+
+      proc.pressGeneral(1);
+      MP_CHECK(plays(true, false) && !proc.switchEngaged(1140), "General 1 brings it back at 8'");
+      proc.pressGeneral(2);
+      MP_CHECK(plays(false, true) && proc.switchEngaged(1140), "General 2 at 16'");
+      proc.pressGeneralCancel();
+      MP_CHECK(plays(false, false) && !proc.switchEngaged(1140), "a general cancel puts both knobs in");
+      mp::ui::applyScoreState(proc, mark16);
+      MP_CHECK(plays(false, true), "a mark in the score at 16'");
+      mp::ui::applyScoreState(proc, mark8);
+      MP_CHECK(plays(true, false), "and one at 8'");
+      settings.deleteFile();
+      combos.deleteFile();
+    }
+    root.deleteRecursively();
+  }
+};
+static PitchSelectorTest g_pitchSelector;
 
 }  // namespace
 
