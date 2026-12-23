@@ -6,10 +6,16 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "MpTest.h"
+#include "../src/mp_audio/DataFolder.h"
 #include "../src/mp_audio/MasterpieceProcessor.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -120,6 +126,183 @@ public:
   }
 };
 static OwnPitchTest g_ownPitch;
+
+// A GrandOrgue organ states no pitch; its samples do (#1801). Onderhorst, at
+// 411.6 Hz, was called 440, and 415 played it a semitone lower.
+class GrandOrgueOwnPitchTest final : public mp::test::Test {
+public:
+  GrandOrgueOwnPitchTest() : Test("functional.tuning.own-pitch-grandorgue", Category::Functional) {}
+
+  // Three octaves of pipes, each a tone at its note with A at `recordedA`, the files' notes saying so.
+  static juce::File write(const juce::File& root, double recordedA) {
+    root.deleteRecursively();
+    root.createDirectory();
+    const double off = 12.0 * std::log2(recordedA / 440.0);
+    juce::String pipes;
+    for (int i = 0; i < 37; ++i) {
+      const int key = 45 + i;
+      const double note = key + off, hz = 440.0 * std::pow(2.0, (note - 69.0) / 12.0);
+      juce::WavAudioFormat fmt;
+      std::unique_ptr<juce::FileOutputStream> os(root.getChildFile("p" + juce::String(key) + ".wav").createOutputStream());
+      juce::StringPairArray meta;
+      const int whole = static_cast<int>(std::floor(note));
+      meta.set("MidiUnityNote", juce::String(whole));
+      meta.set("MidiPitchFraction", juce::String(static_cast<int>(static_cast<juce::uint32>((note - whole) * 4294967295.0))));
+      meta.set("NumSampleLoops", "1");
+      meta.set("Loop0Start", "1000");
+      meta.set("Loop0End", "23000");
+      std::unique_ptr<juce::AudioFormatWriter> w(fmt.createWriterFor(os.release(), 48000.0, 1, 24, meta, 0));
+      juce::AudioBuffer<float> tone(1, 24000);
+      for (int n = 0; n < 24000; ++n)
+        tone.setSample(0, n, static_cast<float>(0.3 * std::sin(2.0 * 3.14159265358979 * hz * n / 48000.0)));
+      w->writeFromAudioSampleBuffer(tone, 0, 24000);
+      pipes << "Pipe" << juce::String(i + 1).paddedLeft('0', 3) << "=p" << key << ".wav\n";
+    }
+    const auto odf = root.getChildFile("own.organ");
+    odf.replaceWithText("[Organ]\nChurchName=Own pitch\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\n"
+                        "NumberOfPanels=0\nAmplitudeLevel=100\n[WindchestGroup001]\nName=Main\n"
+                        "[Manual001]\nName=Great\nNumberOfLogicalKeys=37\nFirstAccessibleKeyMIDINoteNumber=45\n"
+                        "FirstAccessibleKeyLogicalKeyNumber=1\nNumberOfAccessibleKeys=37\nNumberOfStops=1\nStop001=1\n"
+                        "[Stop001]\nName=Principal 8\nDisplayed=N\nDefaultToEngaged=Y\nNumberOfLogicalPipes=37\n"
+                        "NumberOfAccessiblePipes=37\nFirstAccessiblePipeLogicalKeyNumber=1\n"
+                        "FirstAccessiblePipeLogicalPipeNumber=1\nWindchestGroup=1\n" + pipes,
+                        false, false, "\n");
+    return odf;
+  }
+
+  // The pitch the A above middle C sounds at, from its zero crossings, before
+  // the first loop: the loop is no whole number of cycles.
+  static double sounds(mp::MasterpieceProcessor& proc) {
+    juce::AudioBuffer<float> buffer(proc.getTotalNumOutputChannels(), 256);
+    std::vector<float> out;
+    juce::MidiBuffer midi;
+    proc.pressKeyDirect(proc.organModel().keyboards.begin()->first, 69, true);
+    for (int b = 0; b < 80; ++b) {
+      proc.processBlock(buffer, midi);
+      if (b >= 10) out.insert(out.end(), buffer.getReadPointer(0), buffer.getReadPointer(0) + 256);
+    }
+    proc.pressKeyDirect(proc.organModel().keyboards.begin()->first, 69, false);
+    for (int b = 0; b < 300; ++b) proc.processBlock(buffer, midi);
+    double first = -1.0, last = -1.0;
+    int cycles = -1;
+    for (size_t i = 1; i < out.size(); ++i)
+      if (out[i - 1] < 0.0f && out[i] >= 0.0f) {
+        last = static_cast<double>(i - 1) + out[i - 1] / static_cast<double>(out[i - 1] - out[i]);
+        if (first < 0.0) first = last;
+        ++cycles;
+      }
+    return cycles > 0 ? 48000.0 * cycles / (last - first) : 0.0;
+  }
+
+  void run() override {
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-own-pitch-go");
+    for (const double recorded : {411.6, 392.0, 440.0}) {
+      const auto odf = write(root, recorded);
+      mp::MasterpieceProcessor proc;
+      proc.settingsFileFor(odf).deleteFile();
+      proc.prepareToPlay(48000.0, 256);
+      const auto loaded = proc.loadOrgan(odf, 0, false);
+      MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
+      const std::string at = " at " + std::to_string(recorded) + ": ";
+      MP_CHECK(std::abs(proc.nativePitchHz() - recorded) < 0.1, "its own pitch" + at + std::to_string(proc.nativePitchHz()));
+      const double own = sounds(proc);
+      MP_CHECK(std::abs(own - recorded) < 0.3, "it plays as recorded" + at + std::to_string(own));
+      proc.setMasterPitchHz(415.0);
+      const double chosen = sounds(proc);
+      MP_CHECK(std::abs(chosen - 415.0) < 0.3, "415 sounds at 415" + at + std::to_string(chosen));
+      proc.settingsFileFor(odf).deleteFile();
+    }
+    // The same from a package, whose samples are never files on disk.
+    {
+      write(root, 411.6);
+      juce::ZipFile::Builder zip;
+      const juce::String index = "[General]\nTitle=Own pitch\nPackageID=1801\nOrganCount=1\nDependencyCount=0\n"
+                                 "[Organ000]\nFilename=own.organ\nTitle=Own pitch\n";
+      zip.addEntry(new juce::MemoryInputStream(index.toRawUTF8(), index.getNumBytesAsUTF8(), true), 0,
+                   "organindex.ini", juce::Time::getCurrentTime());
+      for (const auto& f : root.findChildFiles(juce::File::findFiles, false))
+        zip.addFile(f, 0, f.getFileName());
+      const auto packs = root.getSiblingFile("mp-own-pitch-pack");
+      packs.deleteRecursively();
+      packs.createDirectory();
+      const auto package = packs.getChildFile("own.orgue");
+      {
+        juce::FileOutputStream os(package);
+        zip.writeToStream(os, nullptr);
+      }
+      root.deleteRecursively();
+      mp::MasterpieceProcessor proc;
+      proc.prepareToPlay(48000.0, 256);
+      juce::String error;
+      const auto odfs = proc.openPackagedOrgan(package, error);
+      MP_CHECK(odfs.size() == 1, "the package opens: " + error.toStdString());
+      proc.settingsFileFor(odfs[0]).deleteFile();
+      MP_CHECK(proc.loadOrgan(odfs[0], 0, false).ok, "its organ loads");
+      MP_CHECK(std::abs(proc.nativePitchHz() - 411.6) < 0.1, "its own pitch: " + std::to_string(proc.nativePitchHz()));
+      const double own = sounds(proc);
+      MP_CHECK(std::abs(own - 411.6) < 0.3, "and it plays as recorded: " + std::to_string(own));
+      proc.settingsFileFor(odfs[0]).deleteFile();
+      packs.deleteRecursively();
+    }
+    root.deleteRecursively();
+  }
+};
+static GrandOrgueOwnPitchTest g_grandOrgueOwnPitch;
+
+// A real set: its own A, and how near its A pipes sound to it.
+//   MP_PROBE_ODF=... mp_tests --only probe.own-pitch
+class OwnPitchProbe final : public mp::test::Test {
+public:
+  OwnPitchProbe() : Test("probe.own-pitch", Category::Functional) {}
+  void run() override {
+    const char* path = std::getenv("MP_PROBE_ODF");
+    if (path == nullptr) return;
+    const juce::File odf(juce::String::fromUTF8(path));
+    const auto data = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-own-pitch-data");
+    data.deleteRecursively();
+    data.createDirectory();
+    mp::setDataFolder(data);
+    std::set<mp::Id> others;
+    mp::Id rank = 0;
+    {
+      mp::MasterpieceProcessor pre;
+      pre.prepareToPlay(48000.0, 256);
+      MP_CHECK(pre.loadOrgan(odf, 0, true).ok, "the definition reads");
+      for (const auto& [id, r] : pre.organModel().ranks) {
+        others.insert(id);
+        if (r.isNoise || r.noiseEffect) continue;
+        for (const auto& p : r.pipes)
+          if (p.midiNote == 69 && p.basePitch64ftHarmonicNum == 8 && !p.layers.empty() &&
+              (rank == 0 || id < rank))
+            rank = id;
+      }
+    }
+    if (rank == 0) return;
+    others.erase(rank);
+    mp::MasterpieceProcessor proc;
+    proc.prepareToPlay(48000.0, 256);
+    proc.setExcludedRanks(others);
+    proc.overrideCacheMode(mp::SampleLibrary::CacheMode::Off);
+    MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "one rank loads");
+    std::printf("    %s: own A %.1f Hz\n", odf.getFileName().toRawUTF8(), proc.nativePitchHz());
+    const auto& r = proc.organModel().ranks.at(rank);
+    for (const auto& p : r.pipes) {
+      if (p.midiNote != 69 || p.layers.empty() || p.layers.front().attacks.empty()) continue;
+      const auto& s = p.layers.front().attacks.front().sample;
+      const double target = proc.nativePitchHz() * std::pow(2.0, p.baseTuningDeviationCents / 1200.0);
+      const double file = s.fileMidiNote >= 0.0 ? 440.0 * std::pow(2.0, (s.fileMidiNote - 69.0) / 12.0) : 0.0;
+      const double ratio = target / s.resolvedPitchHz;
+      std::printf("    rank %s A: file %.2f Hz, its tuning %+.1f cents; sounds %.2f Hz, and %.2f Hz with 415 chosen\n",
+                  r.name.c_str(), file, p.baseTuningDeviationCents, file * ratio, file * ratio * 415.0 / proc.nativePitchHz());
+      // A GrandOrgue set still plays as recorded, moved only by its own tuning.
+      if (proc.grandOrgueSet())
+        MP_CHECK(std::abs(1200.0 * std::log2(ratio) - p.baseTuningDeviationCents) < 0.01,
+                 "it plays as recorded: " + std::to_string(ratio));
+    }
+    data.deleteRecursively();
+  }
+};
+static OwnPitchProbe g_ownPitchProbe;
 
 }  // namespace
 
