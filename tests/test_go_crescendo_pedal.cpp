@@ -227,6 +227,54 @@ public:
         console.dragTo({at.x, at.y - 60});
         console.releaseAt({at.x, at.y - 60});
         MP_CHECK(proc.continuousControlValue(pedal) > 20, on + ": dragging up opens the crescendo");
+
+        // A click takes it there: the foot, the middle and the top of the
+        // travel drawn.
+        const int foot = page == 0 ? 128 : page == 1 ? 128 : 156, head = page == 0 ? 32 : page == 1 ? 12 : 73;
+        const auto click = [&](int y) {
+          console.pressAt({at.x, y}, true);
+          console.releaseAt({at.x, y});
+          return proc.continuousControlValue(pedal);
+        };
+        const int middle = click((foot + head) / 2);
+        MP_CHECK(middle > 58 && middle < 69, on + ": a click half way up, got " + std::to_string(middle));
+        MP_CHECK(click(head) == 127, on + ": a click at the top opens it");
+        MP_CHECK(click(foot) == 0, on + ": a click at the foot closes it");
+
+        // The wheel, a step a notch, and not elsewhere on the console.
+        MP_CHECK(console.wheelAt(at, 0.2f, false) && proc.playerCrescendoStep() == 1, on + ": a notch up");
+        MP_CHECK(console.wheelAt(at, 0.2f, false) && proc.playerCrescendoStep() == 2, on + ": another");
+        MP_CHECK(console.wheelAt(at, -0.2f, false) && proc.playerCrescendoStep() == 1, on + ": a notch down");
+        MP_CHECK(console.wheelAt(at, 0.06f, true) && proc.playerCrescendoStep() == 1 &&
+                     console.wheelAt(at, 0.06f, true) && proc.playerCrescendoStep() == 2,
+                 on + ": small moves of a touchpad add up");
+        MP_CHECK(!console.wheelAt({80, 200}, 0.2f, false) && proc.playerCrescendoStep() == 2,
+                 on + ": the wheel beside them is left alone");
+
+        // The swell shoe, 80 high on the first two consoles, the same way.
+        proc.setContinuousControl(shoe, 64);
+        MP_CHECK(console.wheelAt({20, 40}, 0.2f, false) && proc.continuousControlValue(shoe) == 68 &&
+                     console.wheelAt({20, 40}, -0.2f, false) && proc.continuousControlValue(shoe) == 64 &&
+                     proc.playerCrescendoStep() == 2,
+                 on + ": the wheel over the swell shoe moves it alone");
+        console.pressAt({20, 11}, true);
+        console.releaseAt({20, 11});
+        MP_CHECK(proc.continuousControlValue(shoe) == 127, on + ": a click at the top opens the swell shoe");
+        if (page < 2) {
+          console.pressAt({20, 89}, true);
+          console.releaseAt({20, 89});
+          MP_CHECK(proc.continuousControlValue(shoe) == 0, on + ": a click at its foot closes it");
+        }
+        if (page == 0) {
+          // A finger held on it opens its menu; one that lifts moves it.
+          proc.setContinuousControl(pedal, 0);
+          console.setTouchInput(true, false);
+          console.pressAt({at.x, head}, true);
+          MP_CHECK(proc.continuousControlValue(pedal) == 0, "a finger down leaves the crescendo");
+          console.releaseAt({at.x, head});
+          MP_CHECK(proc.continuousControlValue(pedal) == 127, "and moves it as it lifts");
+          console.setTouchInput(false);
+        }
       }
       if (const char* dir = std::getenv("MP_SHOTS")) {
         proc.setContinuousControl(pedal, 64);
