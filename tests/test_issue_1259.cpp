@@ -108,6 +108,30 @@ public:
       MP_CHECK(another != nullptr, "the Open window has its file dialog button");
       if (another != nullptr && another->onClick) another->onClick();
       MP_CHECK(!browsed, "the file dialog is not started inside the click");
+
+      // Settings, beside each organ: its settings before its samples (#1802).
+      MP_CHECK(proc.addCurrentOrganToFavourites() > 0, "the organ is a favourite");
+      const auto rowButton = [](juce::Component& in) {
+        juce::Button* found = nullptr;
+        const std::function<void(juce::Component&)> walk = [&](juce::Component& c) {
+          for (auto* child : c.getChildren()) {
+            if (auto* b = dynamic_cast<juce::Button*>(child); b != nullptr && b->isVisible() && b->getButtonText() == TRANS("Settings"))
+              found = b;
+            walk(*child);
+          }
+        };
+        walk(in);
+        return found;
+      };
+      juce::File opened, asked;
+      mp::ui::OpenPanel with(proc, [&opened](const juce::File& f) { opened = f; }, [] {},
+                             [&asked](const juce::File& f) { asked = f; });
+      auto* settingsButton = rowButton(with);
+      MP_CHECK(settingsButton != nullptr, "each organ has a Settings button");
+      if (settingsButton != nullptr) settingsButton->onClick();
+      MP_CHECK(asked == odf && opened == juce::File(), "it opens that organ's settings and does not load it");
+      mp::ui::OpenPanel without(proc, [](const juce::File&) {}, [] {});
+      MP_CHECK(rowButton(without) == nullptr, "a plugin, which has no such step, shows none");
     }
     {
       mp::MasterpieceProcessor proc;

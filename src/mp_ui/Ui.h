@@ -409,8 +409,9 @@ public:
 
   // Load an organ and refresh every panel from the new model. `graphicsOnly`
   // draws the console without reading any audio — see
-  // MasterpieceProcessor::loadOrgan.
-  void loadOrgan(const juce::File& odf, bool graphicsOnly = false);
+  // MasterpieceProcessor::loadOrgan. `settingsFirst` opens Organ settings
+  // before the samples are read, as an organ's first load does (#1802).
+  void loadOrgan(const juce::File& odf, bool graphicsOnly = false, bool settingsFirst = false);
   // "Masterpiece 0.8.1 is out", at the right of the status bar for 30 s.
   void showUpdateNotice(const juce::String& latest);
   // The load itself, past the first-time settings.
@@ -424,7 +425,7 @@ public:
 #if JUCE_IOS
   // A package that is one volume of a set: asks for the folder holding the
   // set, holds it, and opens the package again.
-  void askForFolderOf(const juce::File& package, bool graphicsOnly);
+  void askForFolderOf(const juce::File& package, bool graphicsOnly, bool settingsFirst);
 #endif
   // Show one of the organ's console pages, counting from 1. A set with jambs
   // on their own pages cannot be photographed from a script otherwise, and
@@ -582,8 +583,8 @@ public:
                             std::function<void(bool)> answered);
   // Several organs in one set of packages -- a perspective each, or full and
   // light: ask which, by name, the one opened last at the top.
-  void chooseDefinition(const juce::Array<juce::File>& definitions, bool graphicsOnly);
-  // Asked before an organ's first load, with the load to run afterwards.
+  void chooseDefinition(const juce::Array<juce::File>& definitions, bool graphicsOnly, bool settingsFirst);
+  // Asked before an organ's first load, or where the player asks for it, with the load to run afterwards.
   // Unset, the load simply starts.
   std::function<void(std::function<void()>)> onBeforeFirstLoad;
 

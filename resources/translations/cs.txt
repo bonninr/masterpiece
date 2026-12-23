@@ -1215,3 +1215,4 @@ countries: cz
 "%1 of its samples are stored in the compressed format of the program the set was made for, which Masterpiece cannot read. The pipes they belong to are silent. Samples installed as uncompressed WAV files play in Masterpiece." = "%1 jejich samplů je uloženo v komprimovaném formátu programu, pro který byla sada vytvořena, a Masterpiece je neumí přečíst. Píšťaly, ke kterým patří, mlčí. Samply nainstalované jako nekomprimované soubory WAV v Masterpiece hrají."
 "Start Masterpiece in full screen" = "Spustit Masterpiece na celou obrazovku"
 "Off by default. On, the window opens in full screen: a console that starts by itself comes up ready to play. F11 or Escape leaves full screen." = "Ve výchozím stavu vypnuto. Zapnuto se okno otevře na celou obrazovku: hrací stůl, který se spouští sám, je hned připraven ke hře. F11 nebo Escape celou obrazovku ukončí."
+"Choose what to load before the organ loads" = "Volba toho, co se načte, před načtením varhan"

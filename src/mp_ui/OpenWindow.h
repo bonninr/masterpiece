@@ -20,9 +20,11 @@ namespace mp::ui {
 class OpenPanel : public juce::Component, private juce::Timer {
 public:
   // `open` loads an organ as Open does; `browse` asks for one in the file
-  // dialog. Either closes the window.
+  // dialog; `settings` opens an organ's settings before its samples are read
+  // (#1802), and without it the rows have no Settings button. Each closes the
+  // window.
   OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::File&)> open,
-            std::function<void()> browse);
+            std::function<void()> browse, std::function<void(const juce::File&)> settings = {});
   // Out of line: the rows are a type of the .cpp file.
   ~OpenPanel() override;
   void resized() override;
@@ -31,13 +33,13 @@ public:
   // Show the window, or go straight to the file dialog when there is no
   // favourite to show and no organ loaded to add.
   static void show(MasterpieceProcessor& p, std::function<void(const juce::File&)> open,
-                   std::function<void()> browse);
+                   std::function<void()> browse, std::function<void(const juce::File&)> settings = {});
 
 private:
   class Row;
   void timerCallback() override;
   void refresh();
-  void openSlot(int slot);
+  void openSlot(int slot, bool settingsFirst = false);
   void move(int slot, int by);
   // A row dragged: it follows the mouse, and lands at the place it is let go.
   bool canDrag() const;
@@ -54,6 +56,7 @@ private:
   MasterpieceProcessor& proc_;
   std::function<void(const juce::File&)> open_;
   std::function<void()> browse_;
+  std::function<void(const juce::File&)> settings_;
   juce::TextEditor search_;
   juce::ComboBox sort_;
   juce::Viewport viewport_;

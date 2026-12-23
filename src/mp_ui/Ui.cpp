@@ -1333,7 +1333,7 @@ void TuningButton::paintButton(juce::Graphics& g, bool highlighted, bool down) {
 // The organ file dialog. Its own method rather than a lambda in the member
 // list, because the first-run wizard needs the same door.
 #if JUCE_IOS
-void MasterpieceEditor::askForFolderOf(const juce::File& package, bool graphicsOnly) {
+void MasterpieceEditor::askForFolderOf(const juce::File& package, bool graphicsOnly, bool settingsFirst) {
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   juce::AlertWindow::showOkCancelBox(
       juce::MessageBoxIconType::QuestionIcon, TRANS("The rest of %1").replace("%1", package.getFileName()),
@@ -1341,13 +1341,13 @@ void MasterpieceEditor::askForFolderOf(const juce::File& package, bool graphicsO
             "all of them, and Masterpiece reads the set from there.")
           .replace("%1", package.getFileName()),
       TRANS("Choose the folder"), TRANS("Cancel"), nullptr,
-      juce::ModalCallbackFunction::create([self, package, graphicsOnly](int ok) {
+      juce::ModalCallbackFunction::create([self, package, graphicsOnly, settingsFirst](int ok) {
         if (self == nullptr || ok == 0) return;
         self->chooser_ = std::make_unique<juce::FileChooser>(TRANS("Choose the folder that holds the set"),
                                                              package.getParentDirectory());
         self->chooser_->launchAsync(
             juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-            [self, package, graphicsOnly](const juce::FileChooser& fc) {
+            [self, package, graphicsOnly, settingsFirst](const juce::FileChooser& fc) {
               if (self == nullptr) return;
               const auto picked = fc.getURLResult();
               if (picked.isEmpty()) return;
@@ -1356,8 +1356,8 @@ void MasterpieceEditor::askForFolderOf(const juce::File& package, bool graphicsO
               // the one picked when the folder is the one that holds it.
               const auto inFolder = folder.getChildFile(package.getFileName());
               const auto target = inFolder.existsAsFile() ? inFolder : package;
-              juce::MessageManager::callAsync([self, target, graphicsOnly] {
-                if (self != nullptr) self->loadOrgan(target, graphicsOnly);
+              juce::MessageManager::callAsync([self, target, graphicsOnly, settingsFirst] {
+                if (self != nullptr) self->loadOrgan(target, graphicsOnly, settingsFirst);
               });
             });
       }));
@@ -1376,7 +1376,11 @@ void MasterpieceEditor::showOpenMenu() {
       },
       [safe] {
         if (safe != nullptr) safe->chooseAndLoadOrgan();
-      });
+      },
+      onBeforeFirstLoad ? std::function<void(const juce::File&)>([safe](const juce::File& f) {
+        if (safe != nullptr) safe->loadOrgan(f, false, true);
+      })
+                        : std::function<void(const juce::File&)>());
 }
 
 void MasterpieceEditor::chooseAndLoadOrgan(const juce::File& startIn) {
@@ -2030,7 +2034,7 @@ void MasterpieceEditor::toggleCombinations() {
   combinations_->showOrHide(!combinations_->isVisible());
 }
 
-void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly) {
+void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly, bool settingsFirst) {
   // The organ's files are not here -- its drive unplugged -- but a copy of its
   // definition was kept with its cache: open that (#90).
   juce::File odf = requested;
@@ -2051,10 +2055,10 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
     showLoadingDialog(odf);
     juce::Component::SafePointer<MasterpieceEditor> self(this);
     auto* processor = &proc_;
-    juce::Thread::launch([self, processor, odf, graphicsOnly] {
+    juce::Thread::launch([self, processor, odf, graphicsOnly, settingsFirst] {
       juce::String error;
       const auto definitions = processor->openPackagedOrgan(odf, error);
-      juce::MessageManager::callAsync([self, odf, graphicsOnly, definitions, error] {
+      juce::MessageManager::callAsync([self, odf, graphicsOnly, settingsFirst, definitions, error] {
         if (self == nullptr) return;
         self->loading_ = false;
         if (self->loadWindow_ != nullptr) {
@@ -2069,9 +2073,9 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
         if (!definitions.isEmpty() && error.isNotEmpty())
           showWithLog(TRANS("%1 is damaged").replace("%1", odf.getFileName()), error);
         if (definitions.size() == 1) {
-          self->loadOrgan(definitions.getFirst(), graphicsOnly);
+          self->loadOrgan(definitions.getFirst(), graphicsOnly, settingsFirst);
         } else if (definitions.size() > 1) {
-          self->chooseDefinition(definitions, graphicsOnly);
+          self->chooseDefinition(definitions, graphicsOnly, settingsFirst);
         } else {
           self->status_ = TRANS("Failed to open %1").replace("%1", odf.getFileName());
           self->top_.setStatus(self->status_);
@@ -2079,7 +2083,7 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
           // One volume of a set, lent on its own: the others are beside it but
           // out of reach until the folder holding them is lent too (#197).
           if (error.contains("multi-volume")) {
-            self->askForFolderOf(odf, graphicsOnly);
+            self->askForFolderOf(odf, graphicsOnly, settingsFirst);
             return;
           }
          #endif
@@ -2093,7 +2097,8 @@ void MasterpieceEditor::loadOrgan(const juce::File& requested, bool graphicsOnly
   // The first time an organ is loaded, the engine settings come first: they
   // decide how much memory it will take -- 16-bit samples, mono, streamed
   // releases -- and they only act at load time. Closing them starts the load.
-  if (!graphicsOnly && onBeforeFirstLoad && !proc_.settingsFileFor(odf).existsAsFile()) {
+  // The Settings button of the Open window asks for the same on any load.
+  if (!graphicsOnly && onBeforeFirstLoad && (settingsFirst || !proc_.settingsFileFor(odf).existsAsFile())) {
     // The organ is read first, without its audio: the console is up in
     // seconds, and Organ settings can then show this organ's own stops and
     // what each would cost. Closing them loads the audio.
@@ -2378,7 +2383,7 @@ void MasterpieceEditor::askForPackage(const juce::String& package, const juce::S
 // The message-thread half of a load: close the dialog, then either report the
 // failure or build the console from the model that is now in place.
 void MasterpieceEditor::chooseDefinition(const juce::Array<juce::File>& definitions,
-                                         bool graphicsOnly) {
+                                         bool graphicsOnly, bool settingsFirst) {
   top_.setStatus(TRANS("These packages hold several organs: choose one"));
   const juce::File last = MasterpieceProcessor::rememberedDefinition(definitions);
   juce::Array<juce::File> order;
@@ -2393,13 +2398,13 @@ void MasterpieceEditor::chooseDefinition(const juce::Array<juce::File>& definiti
                             (order[i] == last ? "  " + TRANS("(last opened)") : juce::String()));
   juce::Component::SafePointer<MasterpieceEditor> self(this);
   showMenu(menu, juce::PopupMenu::Options().withTargetComponent(&top_),
-                     [self, order, graphicsOnly](int choice) {
+                     [self, order, graphicsOnly, settingsFirst](int choice) {
                        if (self == nullptr) return;
                        if (choice < 1 || choice > order.size()) {
                          self->top_.setStatus(TRANS("No organ opened"));
                          return;
                        }
-                       self->loadOrgan(order[choice - 1], graphicsOnly);
+                       self->loadOrgan(order[choice - 1], graphicsOnly, settingsFirst);
                      });
 }
 

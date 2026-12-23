@@ -45,6 +45,10 @@ public:
     down_.setTooltip(TRANS("Move down the list"));
     up_.onClick = [this] { owner_.move(slot_, -1); };
     down_.onClick = [this] { owner_.move(slot_, +1); };
+    addChildComponent(settings_);
+    settings_.setVisible(owner_.settings_ != nullptr);
+    settings_.setTooltip(TRANS("Choose what to load before the organ loads"));
+    settings_.onClick = [this] { owner_.openSlot(slot_, true); };
     addAndMakeVisible(rename_);
     rename_.onClick = [this] { owner_.rename(slot_); };
     addAndMakeVisible(remove_);
@@ -83,12 +87,25 @@ public:
   void resized() override {
     auto r = getLocalBounds().reduced(6, 8);
     const int b = kMobile ? 40 : 30;
-    remove_.setBounds(r.removeFromRight(kMobile ? 86 : 74));
-    r.removeFromRight(4);
-    rename_.setBounds(r.removeFromRight(kMobile ? 86 : 74));
-    r.removeFromRight(8);
-    down_.setBounds(r.removeFromRight(b).reduced(4));
-    up_.setBounds(r.removeFromRight(b).reduced(4));
+    // A phone held upright leaves the arrows out: a row is dragged there.
+    const bool narrow = getWidth() < 460;
+    const int w = narrow ? 66 : kMobile ? 86 : 74;
+    if (slot_ >= 0) {
+      remove_.setBounds(r.removeFromRight(w));
+      r.removeFromRight(4);
+      rename_.setBounds(r.removeFromRight(w));
+      r.removeFromRight(4);
+    }
+    if (settings_.isVisible()) settings_.setBounds(r.removeFromRight(w));
+    if (slot_ >= 0) {
+      up_.setVisible(!narrow);
+      down_.setVisible(!narrow);
+      if (!narrow) {
+        r.removeFromRight(8);
+        down_.setBounds(r.removeFromRight(b).reduced(4));
+        up_.setBounds(r.removeFromRight(b).reduced(4));
+      }
+    }
     textRight_ = getWidth() - r.getRight();
   }
 
@@ -124,12 +141,12 @@ private:
   int textRight_ = 0;
   bool dragging_ = false;
   juce::ArrowButton up_{"Up", 0.75f, kDim}, down_{"Down", 0.25f, kDim};
-  juce::TextButton rename_{TRANS("Rename")}, remove_{TRANS("Remove")};
+  juce::TextButton settings_{TRANS("Settings")}, rename_{TRANS("Rename")}, remove_{TRANS("Remove")};
 };
 
 OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::File&)> open,
-                     std::function<void()> browse)
-    : proc_(p), open_(std::move(open)), browse_(std::move(browse)) {
+                     std::function<void()> browse, std::function<void(const juce::File&)> settings)
+    : proc_(p), open_(std::move(open)), browse_(std::move(browse)), settings_(std::move(settings)) {
   // The list as the program and every plugin left it (#1486).
   proc_.refreshFavourites();
   addAndMakeVisible(search_);
@@ -208,7 +225,7 @@ OpenPanel::OpenPanel(MasterpieceProcessor& p, std::function<void(const juce::Fil
     close();
     InstallPanel::showUninstall(proc, open);
   };
-  setSize(kMobile ? 640 : 600, 520);
+  setSize(kMobile ? 720 : 680, 520);
   // No favourite yet, and organs installed: the window opens on them.
   if (proc_.favourites().organs.used().empty() && !proc_.installedOrgans().isEmpty())
     sort_.setSelectedId(kInstalled, juce::dontSendNotification);
@@ -301,12 +318,12 @@ void OpenPanel::refresh() {
   resized();
 }
 
-void OpenPanel::openSlot(int slot) {
+void OpenPanel::openSlot(int slot, bool settingsFirst) {
   if (slot < 0) {
     const int i = -slot - 1;
     if (i >= installed_.size()) return;
     const juce::File f = installed_[i];
-    auto open = open_;
+    auto open = settingsFirst ? settings_ : open_;
     close();
     if (open) open(f);
     return;
@@ -317,7 +334,7 @@ void OpenPanel::openSlot(int slot) {
     status_.setText(TRANS("Not found: %1").replace("%1", f.getFullPathName()), juce::dontSendNotification);
     return;
   }
-  auto open = open_;
+  auto open = settingsFirst ? settings_ : open_;
   close();
   if (open) open(f);
 }
@@ -423,7 +440,7 @@ void OpenPanel::resized() {
 }
 
 void OpenPanel::show(MasterpieceProcessor& p, std::function<void(const juce::File&)> open,
-                     std::function<void()> browse) {
+                     std::function<void()> browse, std::function<void(const juce::File&)> settings) {
   // With an organ on the console the window opens even with no favourite,
   // for its "Add the organ now loaded" (#519).
   p.refreshFavourites();
@@ -433,7 +450,7 @@ void OpenPanel::show(MasterpieceProcessor& p, std::function<void(const juce::Fil
     return;
   }
   juce::DialogWindow::LaunchOptions o;
-  auto panel = std::make_unique<OpenPanel>(p, std::move(open), std::move(browse));
+  auto panel = std::make_unique<OpenPanel>(p, std::move(open), std::move(browse), std::move(settings));
   o.content.setOwned(panel.release());
   o.dialogTitle = TRANS("Open");
   o.dialogBackgroundColour = kBg;
