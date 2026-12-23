@@ -173,10 +173,16 @@ void ConsoleView::rebuild() {
   // And which continuous control owns which. An organ declares a control for
   // every level and every detuning parameter and draws only the handful it
   // means you to touch: Nancy has 1420 and draws 55.
-  std::unordered_map<Id, const ContinuousControl*> controlByInstance;
+  // A GrandOrgue set draws the same shoe on several consoles.
+  struct DrawnControl {
+    const ContinuousControl* control = nullptr;
+    const ContinuousControlDisplay* display = nullptr;
+  };
+  std::unordered_map<Id, DrawnControl> controlByInstance;
   for (const auto& [id, c] : model.continuousControls) {
     (void)id;
-    if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = &c;
+    if (c.imageSetInstanceId != 0) controlByInstance[c.imageSetInstanceId] = {&c, nullptr};
+    for (const auto& d : c.displays) controlByInstance[d.instanceId] = {&c, &d};
   }
 
   for (const auto& [pageId, page] : model.displayPages) {
@@ -269,9 +275,11 @@ void ConsoleView::rebuild() {
 
     if (const auto cit = controlByInstance.find(inst.instanceId);
         cit != controlByInstance.end()) {
-      item.controlId = cit->second->controlId;
-      item.clickable = cit->second->clickable;
-      item.controlHigherIsMore = cit->second->clickingHigherIncreasesValue;
+      const auto& [control, display] = cit->second;
+      item.controlId = control->controlId;
+      item.clickable = control->clickable;
+      item.controlHigherIsMore = control->clickingHigherIncreasesValue;
+      if (display != nullptr) item.display = *display;
     }
 
     // The set knows the frame size; the instance knows where it goes, and
@@ -314,6 +322,12 @@ void ConsoleView::rebuild() {
           left + set.clickLeftPx, top + set.clickTopPx,
           set.clickRightPx - set.clickLeftPx,
           set.clickBottomPx - set.clickTopPx);
+    }
+
+    if (item.display && item.display->levelColumn) {
+      item.bounds.setSize(item.display->widthPx, item.display->heightPx);
+      // Not the label and the percentage: a click there would open it whole.
+      item.hitBounds = item.bounds.withTop(levelColumn(item.bounds).getY());
     }
 
     extent_ = extent_.getUnion(item.bounds);
@@ -871,7 +885,7 @@ bool ConsoleView::lookForChanges() {
   // the player last set by hand rather than the one that is actually drawn.
   for (auto& item : items_) {
     if (item.switchId == 0 && item.controlId == 0) continue;
-    const int frame = frameIndexFor(item);
+    const int frame = shownStateFor(item);
     if (frame == item.shownIndex) continue;
     item.shownIndex = frame;
     mark(item.bounds);
@@ -978,6 +992,58 @@ int ConsoleView::frameIndexFor(const Item& item) const {
   // A set that names no frame for a state falls back to what the instance
   // declares, rather than drawing nothing.
   return chosen > 0 ? chosen : item.defaultIndex;
+}
+
+int ConsoleView::shownStateFor(const Item& item) const {
+  if (item.controlId != 0 && item.display && (item.display->levelColumn || item.display->textWidth > 0))
+    return proc_.continuousControlValue(item.controlId);
+  return frameIndexFor(item);
+}
+
+juce::Rectangle<int> ConsoleView::levelColumn(juce::Rectangle<int> b) {
+  const int line = juce::jmax(9, b.getHeight() / 5);
+  const int width = juce::jmax(8, b.getWidth() / 3);
+  const int top = 2 * line + 2;
+  return {b.getX() + (b.getWidth() - width) / 2, b.getY() + top, width, juce::jmax(3, b.getHeight() - 3 - top)};
+}
+
+juce::Rectangle<int> ConsoleView::travelOf(const Item& item) {
+  if (item.display && item.display->levelColumn) return levelColumn(item.bounds).reduced(0, 1);
+  // The set's clickable area is the column with its frame.
+  return item.hitBounds.reduced(0, juce::jmax(1, item.hitBounds.getHeight() / 50));
+}
+
+// An upright column, filled from the foot to the control's position, under
+// the label and the percentage: one line each at the top.
+void ConsoleView::paintLevelColumn(juce::Graphics& g, const Item& item) const {
+  const auto b = item.bounds;
+  const auto column = levelColumn(b);
+  const int value = juce::jlimit(0, 127, proc_.continuousControlValue(item.controlId));
+  g.setColour(juce::Colour(0xff181818));
+  g.fillRect(b);
+  g.setColour(juce::Colour(0xff404040));
+  g.fillRect(column);
+  auto inside = column.reduced(1);
+  g.setColour(juce::Colour(0xffe0a030));
+  g.fillRect(inside.removeFromBottom(inside.getHeight() * value / 127));
+  g.setColour(juce::Colour(0xff909090));
+  g.drawRect(column, 1);
+}
+
+void ConsoleView::paintPercent(juce::Graphics& g, const Item& item) const {
+  const auto& d = *item.display;
+  if (d.textWidth <= 0 || d.textHeight <= 0) return;
+  const int value = juce::jlimit(0, 127, proc_.continuousControlValue(item.controlId));
+  juce::String words = juce::String::fromUTF8(d.label.c_str());
+  if (words.isNotEmpty()) words << " ";
+  words << (value * 100 + 63) / 127 << "%";
+  const juce::String face = d.textFace.empty() ? juce::String("Arial") : juce::String::fromUTF8(d.textFace.c_str());
+  g.setFont(juce::Font(juce::FontOptions(installedFace(face), static_cast<float>(d.textSizePx), juce::Font::plain)));
+  g.setColour(juce::Colour(static_cast<juce::uint8>(d.textRed), static_cast<juce::uint8>(d.textGreen),
+                           static_cast<juce::uint8>(d.textBlue)));
+  g.drawFittedText(words,
+                   {item.bounds.getX() + d.textLeft, item.bounds.getY() + d.textTop, d.textWidth, d.textHeight},
+                   juce::Justification::centred, 2, 0.7f);
 }
 
 const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
@@ -1119,6 +1185,12 @@ void ConsoleView::paint(juce::Graphics& g) {
     const bool moved = item.switchId != 0 && item.ownPlace && item.loadedIndex >= 0 &&
                        frameIndexFor(item) != item.loadedIndex;
     if (moved != (pass == 1)) continue;
+    if (item.display && item.display->levelColumn) {
+      paintLevelColumn(g, item);
+      paintPercent(g, item);
+      ++drawn;
+      continue;
+    }
     const juce::Image* img = imageFor(item.imageSetId, frameIndexFor(item));
     if (img == nullptr) {
       ++missing;
@@ -1176,6 +1248,7 @@ void ConsoleView::paint(juce::Graphics& g) {
       else
         g.drawImageAt(*img, item.bounds.getX(), item.bounds.getY(), true);
     }
+    if (item.display) paintPercent(g, item);
     ++drawn;
   }
 
@@ -1312,6 +1385,11 @@ void ConsoleView::pressAt(juce::Point<int> where, bool keys) {
       heldControlStartY_ = where.getY();
       heldControlStartX_ = where.getX();
       heldControlStartValue_ = proc_.continuousControlValue(it->controlId);
+      // A GrandOrgue set's shoes and crescendo go where they are clicked, as
+      // GrandOrgue's do. A finger
+      // held still opens its menu, so it moves as the finger lifts or slides.
+      heldTravel_ = it->display ? travelOf(*it) : juce::Rectangle<int>();
+      if (!heldTravel_.isEmpty() && !touch_) setControlFromMouse(where);
       return;
     }
 
@@ -1538,6 +1616,15 @@ double ConsoleView::controlDragSteps(int dx, int dy, int width, int height) {
 void ConsoleView::setControlFromMouse(juce::Point<int> p) {
   if (heldControl_ == 0) return;
 
+  if (!heldTravel_.isEmpty()) {
+    const int up = heldTravel_.getBottom() - p.getY();
+    const int at = juce::jlimit(0, 127, juce::roundToInt(up * 127.0 / heldTravel_.getHeight()));
+    if (at == proc_.continuousControlValue(heldControl_)) return;
+    proc_.setContinuousControl(heldControl_, at);
+    repaint(heldControlBounds_);
+    return;
+  }
+
   // Vertical, always, and RELATIVE to where the value already was.
   //
   // Nancy prints the rule on its own settings page: "To change numeric value
@@ -1613,6 +1700,39 @@ void ConsoleView::dragTo(juce::Point<int> where) {
 
 void ConsoleView::mouseUp(const juce::MouseEvent& e) { releaseAt(e.getPosition()); }
 
+void ConsoleView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) {
+  // Up is up under the hand, whichever way the system scrolls a page.
+  const float up = wheel.isReversed ? -wheel.deltaY : wheel.deltaY;
+  if (!wheelAt(e.getPosition(), up, wheel.isSmooth)) juce::Component::mouseWheelMove(e, wheel);
+}
+
+bool ConsoleView::wheelAt(juce::Point<int> where, float deltaY, bool smooth) {
+  if (frozen_.isValid()) return false;
+  for (auto it = items_.rbegin(); it != items_.rend(); ++it) {
+    const auto& item = *it;
+    if (!item.display || !item.clickable || !item.bounds.contains(where)) continue;
+    int steps = deltaY > 0.0f ? 1 : deltaY < 0.0f ? -1 : 0;
+    if (smooth) {
+      // A touchpad sends many small moves: they add up to a step.
+      constexpr float kStep = 0.1f;
+      if (wheelRest_ * deltaY < 0.0f) wheelRest_ = 0.0f;
+      wheelRest_ += deltaY;
+      steps = static_cast<int>(wheelRest_ / kStep);
+      wheelRest_ -= static_cast<float>(steps) * kStep;
+    }
+    if (steps != 0 && item.controlId == proc_.playerCrescendoControl()) {
+      proc_.gotoCrescendoStep(proc_.playerCrescendoStep() + steps);
+    } else if (steps != 0) {
+      // As many notches from end to end as the crescendo has steps.
+      constexpr int kNotch = 4;
+      proc_.setContinuousControl(
+          item.controlId, juce::jlimit(0, 127, proc_.continuousControlValue(item.controlId) + steps * kNotch));
+    }
+    return true;
+  }
+  return false;
+}
+
 // A drawn manual's channel, or minus its keyboard when no channel reaches it
 // (a console without a pedal, #1319): its keys still play, directly.
 int ConsoleView::clickTarget(Id keyboard) const {
@@ -1637,6 +1757,8 @@ void ConsoleView::releaseAt(juce::Point<int> where) {
     if (!longPress_.held() && tappedStopBounds_.contains(where))
       toggleStop(stop, tappedStopBounds_);
   }
+  // A shoe under a finger; onLongPress has let go of one held.
+  if (touch_ && heldControl_ != 0 && !heldTravel_.isEmpty()) setControlFromMouse(where);
   heldControl_ = 0;
   dragStops_ = -1;
   dragStop_ = 0;
@@ -1653,6 +1775,7 @@ void ConsoleView::releaseAt(juce::Point<int> where) {
 
 void ConsoleView::cancelPress() {
   tappedStop_ = 0;
+  heldControl_ = 0;
   releaseAt({});
 }
 

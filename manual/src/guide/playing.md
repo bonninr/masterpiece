@@ -474,6 +474,11 @@ pedal like a shoe, with 32 steps.
 
 ![The Combinations window with its Crescendo row](../images/combinations.png)
 
+- **On the console:** a GrandOrgue panel that places GrandOrgue's crescendo pedal
+  (the setter element `Swell`) shows this one there, on every panel that has it,
+  with its position in per cent. It goes where you click or drag, and the mouse
+  wheel over it moves it a step at a time. One with no pictures of its own is
+  drawn as a level column.
 - **What a step does:** it adds its stops to what the hands drew. Going back
   retires only what the crescendo added; a stop drawn by hand stays.
 - **A step not set** adds what the nearest set step below it adds, so steps 1,

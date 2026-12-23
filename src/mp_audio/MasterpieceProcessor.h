@@ -2589,7 +2589,7 @@ public:
   // (PlayerCombinations::moveCrescendo). GrandOrgue sets count on
   // GrandOrgue's crescendo and declare none, so they get this one.
   // The pedal's control, or 0 when the organ has its own crescendo.
-  static constexpr Id kPlayerCrescendoId = 2140000001;
+  static constexpr Id kPlayerCrescendoId = kPlayerCrescendoControlId;
   Id playerCrescendoControl() const { return playerCrescendo_; }
   int playerCrescendoStep() const { return player_.crescendoStep(); }
   bool playerCrescendoStepSet(int step) const { return player_.crescendoSet(step); }

@@ -65,7 +65,7 @@ const std::unordered_set<std::string>& knownTables() {
     // Masterpiece's own, written by the GrandOrgue import
     "MasterpieceRankWindchest", "MasterpieceSwitchDisplay", "MasterpieceGrandOrgueObject",
     "MasterpieceGrandOrgueRank", "MasterpieceGrandOrgueVoicing",
-    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect",
+    "MasterpieceGeneralCancel", "MasterpieceNoiseEffect", "MasterpieceControlDisplay",
     // combinations
     "Combination", "CombinationElement",
     // physical modelling (parsed in M2/M3; recognised now so they don't warn)
@@ -1766,6 +1766,28 @@ bool OdfLoader::loadFromXmlString(const std::string& xml, const std::string& fil
       std::swap(c.minValue, c.maxValue);
     }
     outModel.continuousControls[c.controlId] = std::move(c);
+  });
+
+  // Where a GrandOrgue set's shoes are drawn, on each of its consoles.
+  forEachRow(odfRoot, "MasterpieceControlDisplay", [&](pugi::xml_node row) {
+    const auto it = outModel.continuousControls.find(fieldInt(row, "ControlID", nullptr, 0));
+    ContinuousControlDisplay d;
+    d.instanceId = fieldInt(row, "ImageSetInstanceID", nullptr, 0);
+    if (it == outModel.continuousControls.end() || d.instanceId == 0) return;
+    d.levelColumn = fieldBool(row, "LevelColumn", nullptr, false);
+    d.widthPx = fieldInt(row, "WidthPixels", nullptr, 0);
+    d.heightPx = fieldInt(row, "HeightPixels", nullptr, 0);
+    d.label = field(row, "Label");
+    d.textLeft = fieldInt(row, "TextLeftPixels", nullptr, 0);
+    d.textTop = fieldInt(row, "TextTopPixels", nullptr, 0);
+    d.textWidth = fieldInt(row, "TextWidthPixels", nullptr, 0);
+    d.textHeight = fieldInt(row, "TextHeightPixels", nullptr, 0);
+    d.textFace = field(row, "TextFace");
+    d.textSizePx = fieldInt(row, "TextSizePixels", nullptr, 9);
+    d.textRed = fieldInt(row, "TextRed", nullptr, 255);
+    d.textGreen = fieldInt(row, "TextGreen", nullptr, 255);
+    d.textBlue = fieldInt(row, "TextBlue", nullptr, 255);
+    it->second.displays.push_back(std::move(d));
   });
 
   // ---- How a drawn control SHOWS its position ----

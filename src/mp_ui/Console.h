@@ -20,6 +20,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -113,6 +114,11 @@ public:
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseDrag(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
+  void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
+  // The wheel over a GrandOrgue set's shoe or crescendo: a step for each
+  // notch, up opening it. False where there is none at the point, and the
+  // wheel is not taken.
+  bool wheelAt(juce::Point<int> where, float deltaY, bool smooth);
   // Touch: a finger held still opens what a right-click opens (LongPress),
   // and a stop is drawn as the finger lifts, so a held one opens its menu
   // and stays as it was. On where touchInput() says.
@@ -212,6 +218,8 @@ private:
     // exclusive with switchId in every set seen so far, but not assumed to be.
     Id controlId = 0;
     bool controlHigherIsMore = true;
+    // How the control is drawn here, when the organ says more than its picture.
+    std::optional<ContinuousControlDisplay> display;
     int defaultIndex = 1;
     int engagedIndex = 0;
     int disengagedIndex = 0;
@@ -313,6 +321,14 @@ private:
   // Image sets drawn with generated wood because their pictures are missing.
   std::set<Id> generatedWood_;
   int frameIndexFor(const Item& item) const;
+  // What the timer watches: the frame, or the position itself where every
+  // step of it shows.
+  int shownStateFor(const Item& item) const;
+  // The part of a shoe's picture its position goes through.
+  static juce::Rectangle<int> travelOf(const Item& item);
+  static juce::Rectangle<int> levelColumn(juce::Rectangle<int> box);
+  void paintLevelColumn(juce::Graphics& g, const Item& item) const;
+  void paintPercent(juce::Graphics& g, const Item& item) const;
   // Lay out every drawn manual on the current page.
   void buildKeyboards(const OrganModel& model, Id pageId);
   // Which key is under this point, or -1. Sharps win, being on top.
@@ -353,6 +369,10 @@ private:
   // kept here so a drag that wanders outside the image still moves the right
   // thing along the right axis.
   Id heldControl_ = 0;
+  // Set while a GrandOrgue set's shoe or crescendo is held: where its travel
+  // is drawn. It goes to the pointer rather than moving with it.
+  juce::Rectangle<int> heldTravel_;
+  float wheelRest_ = 0.0f;
   // A momentary button held down with the mouse: released with it.
   Id heldButton_ = 0;
   // A drag that began on a stop: every stop it passes over is set the way

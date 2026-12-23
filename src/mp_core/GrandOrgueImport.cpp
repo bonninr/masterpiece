@@ -1799,6 +1799,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       std::string name;
       int manual = -1;       // Kind::Manual
       int enclosure = 0;     // Kind::Enclosure
+      bool crescendo = false;  // Kind::Enclosure: the setter's crescendo pedal
     };
     auto isReadOnly = [&](const std::string& objectSec) { return switchInputCount(ini, objectSec) > 0; };
     auto button = [&](const std::string& sec, const std::string& objectSec, int sw, bool piston) {
@@ -1826,6 +1827,15 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     int drawn = 0;
     // The enclosures the main console draws: its swell shoes. See below.
     std::set<int> onMain;
+    // GrandOrgue's own crescendo pedal, which a panel places as the setter
+    // element "Swell": the player's pedal, one control on every console.
+    pugi::xml_node crescendoControl;
+    std::set<int> stagedSets;  // image sets whose bands are written
+    auto crescendoPedal = [&](const std::string& sec) {
+      Element el{Kind::Enclosure, sec};
+      el.crescendo = true;
+      return el;
+    };
     auto buildPanel = [&](int page, const std::string& group, const std::string& prefix,
                           bool isMain, const std::string& pageName) {
       std::vector<Element> els;
@@ -1917,14 +1927,16 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
             els.push_back(button(sec, "ReversiblePiston" + n3(r), kReversibleBase + r, true));
           } else if (type == "DivisionalCoupler") {
             note("divisional couplers are not imported yet");
+          } else if (type == "Swell") {
+            els.push_back(crescendoPedal(sec));
           } else if (const int sw = setterControl(type)) {
             Element e = button(sec, sec, sw, true);
             e.name = type;
             e.readOnly = false;
             els.push_back(e);
           }
-          // The setter's other buttons -- memory banks, crescendo, transpose
-          // and the like -- are GrandOrgue's own interface, not the organ's.
+          // The setter's other buttons -- memory banks, crescendo banks,
+          // transpose and the like -- are GrandOrgue's own interface, not the organ's.
         }
       } else if (!isMain) {
         for (int i = 1; i <= ini.num(group, "NumberOfEnclosures", 0); ++i) {
@@ -1976,7 +1988,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       if (!newFormat) {
         for (int i = 1; i <= ini.num(group, "NumberOfSetterElements", 0); ++i) {
           const std::string sec = prefix + "SetterElement" + n3(i);
-          if (const int sw = setterControl(ini.str(sec, "Type"))) {
+          if (ini.str(sec, "Type") == "Swell") {
+            els.push_back(crescendoPedal(sec));
+          } else if (const int sw = setterControl(ini.str(sec, "Type"))) {
             Element e = button(sec, sec, sw, true);
             e.name = ini.str(sec, "Type");
             e.readOnly = false;
@@ -2097,45 +2111,99 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
                tl, tt, tw, ini.num(sec, "TextRectHeight", h - tt));
           ++drawn;
         } else if (e.kind == Kind::Enclosure) {
-          if (!enclosureControls.count(e.enclosure)) continue;
+          if (!e.crescendo && !enclosureControls.count(e.enclosure)) continue;
           const std::string esec = "Enclosure" + n3(e.enclosure);
           const char style = static_cast<char>('A' + ini.num(sec, "EnclosureStyle", 1));
-          const int count = ini.num(sec, "BitmapCount", 16);
+          // As many as a control has positions, as GrandOrgue allows.
+          const int count = std::clamp(ini.num(sec, "BitmapCount", 16), 1, 128);
           std::vector<std::string> frames;
+          bool ownFrames = false;
           for (int f = 1; f <= count; ++f) {
             char stock[32];
             std::snprintf(stock, sizeof stock, "stock:enclosure%c%02d", style, f - 1);
-            frames.push_back(ini.str(sec, "Bitmap" + n3(f), stock));
+            const std::string file = ini.str(sec, "Bitmap" + n3(f));
+            ownFrames = ownFrames || !file.empty();
+            frames.push_back(file.empty() ? std::string(stock) : file);
           }
+          // A crescendo with no pictures of its own is a level column the
+          // console draws; the stock shoe gives it its size.
+          const bool column = e.crescendo && !ownFrames;
+          if (column) frames.resize(1);
           const auto wh = sizeOf(frames.front());
-          const int w = ini.num(sec, "Width", wh.first), h = ini.num(sec, "Height", wh.second);
+          const int w = ini.num(sec, "Width", column && wh.first <= 0 ? 46 : wh.first);
+          const int h = ini.num(sec, "Height", column && wh.second <= 0 ? 61 : wh.second);
           const int x = ini.num(sec, "PositionX", lay.enclosureX(shoeIndex[i]));
           const int y = ini.num(sec, "PositionY", lay.enclosureY);
           const int ml = ini.num(sec, "MouseRectLeft", 0), mt = ini.num(sec, "MouseRectTop", 0);
-          const int set = imageSet(frames, ml, mt, ini.num(sec, "MouseRectWidth", w - ml),
-                                   ini.num(sec, "MouseRectHeight", h - mt));
+          const int set = column ? imageSet(frames, 0, 0, w, h)
+                                 : imageSet(frames, ml, mt, ini.num(sec, "MouseRectWidth", w - ml),
+                                            ini.num(sec, "MouseRectHeight", h - mt));
           const int inst = instance(page, set, x, y, 2);
-          if (isMain) onMain.insert(e.enclosure);
-          auto cc = enclosureControls[e.enclosure];
+          if (isMain && !e.crescendo) onMain.insert(e.enclosure);
+          if (e.crescendo && !crescendoControl) {
+            crescendoControl = out.row("ContinuousControl");
+            Emitter::set(crescendoControl, "ControlID", kPlayerCrescendoControlId);
+            Emitter::set(crescendoControl, "Name", "Crescendo");
+            Emitter::set(crescendoControl, "DefaultValue", 0);
+          }
+          auto cc = e.crescendo ? crescendoControl : enclosureControls[e.enclosure];
           if (!cc.child("ImageSetInstanceID")) {
             Emitter::set(cc, "ImageSetInstanceID", inst);
             Emitter::yn(cc, "Clickable", true);
             Emitter::yn(cc, "ClickingHigherIncreasesValue", true);
+          }
+          // Each console has artwork of its own for the same shoe, so each
+          // set of pictures needs its own bands.
+          if (!column && stagedSets.insert(set).second)
             for (int f = 1; f <= count; ++f) {
               auto st = out.row("ContinuousControlImageSetStage");
               Emitter::set(st, "ImageSetID", set);
               Emitter::set(st, "HighestContinuousControlValue", (f * 128) / count - 1);
               Emitter::set(st, "ImageSetIndex", f);
             }
-          }
+          auto shown = out.row("MasterpieceControlDisplay");
+          Emitter::set(shown, "ControlID", cc.child("ControlID").text().as_int());
+          Emitter::set(shown, "ImageSetInstanceID", inst);
           int r = 0x80, g = 0, b = 0;
-          parseColour(ini.str(sec, "DispLabelColour", "Dark Red"), r, g, b);
-          int tl = ini.num(sec, "TextRectLeft", 0);
-          int tw = textWidth(sec, ini.num(sec, "TextRectWidth", w));
+          parseColour(ini.str(sec, "DispLabelColour", e.crescendo ? "White" : "Dark Red"), r, g, b);
+          const int px = fontPx(sec, "DispLabelFontSize", "normal");
+          const std::string face = ini.str(sec, "DispLabelFontName", m.controlFont);
+          const std::string label = ini.hasKey(sec, "DispLabelText") ? ini.str(sec, "DispLabelText")
+                                    : e.crescendo                    ? std::string("Crescendo")
+                                                                     : ini.str(esec, "Name");
+          int tl = column ? 0 : ini.num(sec, "TextRectLeft", 0);
+          int tw = textWidth(sec, column ? w : ini.num(sec, "TextRectWidth", e.crescendo ? w - tl : w));
+          int tt = column ? 1 : ini.num(sec, "TextRectTop", 0);
+          int th = column ? std::max(9, h / 5) : ini.num(sec, "TextRectHeight", e.crescendo ? h - tt : h);
+          const bool named = tw > 0;
           breakBox(sec, false, tl, tw);
-          text(page, inst, ini.str(sec, "DispLabelText", ini.str(esec, "Name")), r, g, b,
-               fontPx(sec, "DispLabelFontSize", "normal"), ini.str(sec, "DispLabelFontName", m.controlFont),
-               tl, ini.num(sec, "TextRectTop", 0), tw, ini.num(sec, "TextRectHeight", h));
+          if (!e.crescendo) {
+            text(page, inst, label, r, g, b, px, face, tl, tt, tw, th);
+          } else {
+            // The label on a line of its own above the column's percentage,
+            // or in one line with it over the set's own artwork.
+            if (column) {
+              if (named) text(page, inst, label, r, g, b, px, face, tl, tt, tw, th);
+              Emitter::yn(shown, "LevelColumn", true);
+              Emitter::set(shown, "WidthPixels", w);
+              Emitter::set(shown, "HeightPixels", h);
+              tl = 0;
+              tw = w;
+              tt = th;
+              r = 0xFF, g = 0xD7, b = 0x70;
+            } else {
+              Emitter::set(shown, "Label", label);
+            }
+            Emitter::set(shown, "TextLeftPixels", tl);
+            Emitter::set(shown, "TextTopPixels", tt);
+            Emitter::set(shown, "TextWidthPixels", tw);
+            Emitter::set(shown, "TextHeightPixels", th);
+            Emitter::set(shown, "TextFace", face);
+            Emitter::set(shown, "TextSizePixels", px);
+            Emitter::set(shown, "TextRed", r);
+            Emitter::set(shown, "TextGreen", g);
+            Emitter::set(shown, "TextBlue", b);
+          }
           ++drawn;
         } else if (e.kind == Kind::Manual) {
           const auto mi = manualInfo.find(e.manual);
