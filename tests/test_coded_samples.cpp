@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -130,6 +131,7 @@ struct Played {
   uint64_t decoded = 0;
   uint64_t vectorFrames = 0;  // rendered by the vector code
   int started = 0;
+  bool glances = true;  // the table beside the voices told the truth throughout
   double seconds = 0.0;  // the rendering, wall time
 };
 
@@ -198,7 +200,9 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
       for (int i = 0; i < voices; ++i) engine.noteOff(static_cast<uint64_t>(i + 1), mp::NoteRelease{});
     std::fill(left.begin(), left.end(), 0.0f);
     std::fill(right.begin(), right.end(), 0.0f);
+    result.glances = result.glances && engine.glancesTrue();
     engine.render(planes, 2, kBlock);
+    result.glances = result.glances && engine.glancesTrue();
     result.out.insert(result.out.end(), left.begin(), left.end());
     result.out.insert(result.out.end(), right.begin(), right.end());
   }
@@ -269,6 +273,7 @@ void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying
     const double off = worstDifference(a.out, play(packedPlaying, true, isa).out);
     MP_CHECK(same(off), label + ": packed adaptively it plays what plain plays (worst difference " +
                             std::to_string(off) + ")");
+    MP_CHECK(a.glances && b.glances, label + ": the table beside the voices says what they say");
     MP_CHECK(b.started == static_cast<int>(codedPlaying.ratios.size()),
              label + ": every coded voice starts");
     MP_CHECK(b.decoded > 0, label + ": the coded voices decode");
@@ -279,6 +284,109 @@ void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying
 }
 
 } // namespace
+
+// Notes struck and let go at random on a small pool, so voices are taken from
+// others, end and start again on several buses and threads: the table beside
+// the voices, which the audio thread's passes read, says what the voices say
+// after every step.
+class VoiceGlancesTest final : public mp::test::Test {
+public:
+  VoiceGlancesTest() : Test("functional.voice.glances", Category::Functional) {}
+
+  void run() override {
+    constexpr int kPipes = 48, kBuses = 3;
+    mp::SampleBuffer attack, release;
+    attack.numFrames = 6000;
+    release.numFrames = 2500;
+    for (auto* b : {&attack, &release}) {
+      b->numChannels = 2;
+      b->frames.resize(static_cast<size_t>(b->numFrames) * 2 + 16);
+      for (size_t k = 0; k < static_cast<size_t>(b->numFrames) * 2; ++k)
+        b->frames[k] = 0.1f * std::sin(static_cast<float>(k / 2) * 0.05f);
+    }
+    std::vector<mp::Pipe> pipes(kPipes);
+    for (int i = 0; i < kPipes; ++i) {
+      mp::Pipe& pipe = pipes[static_cast<size_t>(i)];
+      pipe.pipeId = 100 + i;
+      pipe.midiNote = 36 + i;
+      mp::PipeLayer layer;
+      layer.layerId = 1 + i;
+      mp::AttackSample a;
+      a.id = 11;
+      a.sample.sampleId = 1;
+      layer.attacks.push_back(a);
+      if (i % 3 != 0) {  // the others have no release of their own
+        mp::ReleaseSample r;
+        r.id = 21;
+        r.sample.sampleId = 2;
+        r.releaseCrossfadeMs = 15;
+        layer.releases.push_back(r);
+      }
+      pipe.layers.push_back(std::move(layer));
+    }
+    for (const int threads : {1, 4})
+      for (const bool dynamic : {false, true}) {
+        const std::string label = std::to_string(threads) + (dynamic ? " threads, chunks" : " threads");
+        mp::VoiceEngine engine;
+        engine.prepare(48000.0, 40, 2, kBlock);
+        engine.setBusCount(kBuses);
+        engine.setSampleProvider([&](mp::Id id) -> const mp::SampleBuffer* { return id == 1 ? &attack : &release; });
+        mp::VoiceEngine::ParallelTuning tuning = engine.parallelTuning();
+        tuning.dynamic = dynamic;
+        tuning.chunk = 4;
+        tuning.prefetch = 4;
+        engine.setParallelTuning(tuning);
+        engine.setRenderThreads(threads, 1);
+        std::vector<float> sound(static_cast<size_t>(kBuses * 2 * kBlock));
+        float* planes[kBuses][2];
+        float* const* buses[kBuses];
+        for (int b = 0; b < kBuses; ++b) {
+          for (int c = 0; c < 2; ++c) planes[b][c] = sound.data() + (b * 2 + c) * kBlock;
+          buses[b] = planes[b];
+        }
+        std::mt19937 rng(3);
+        uint64_t note = 0;
+        int wrong = 0, most = 0;
+        float demand[4];
+        for (int block = 0; block < 600; ++block) {
+          for (int n = static_cast<int>(rng() % 5); n > 0; --n) {
+            const auto p = static_cast<size_t>(rng() % kPipes);
+            mp::VoiceStart start;
+            start.pipe = &pipes[p];
+            start.layer = &pipes[p].layers[0];
+            start.gain = 0.1f;
+            start.ratio = 1.0;
+            start.busIndex = static_cast<int>(p % kBuses);
+            start.windIndex = static_cast<int>(p % 4);
+            start.windFlowKgPerSec = 1.0f;
+            start.oneShot = p % 7 == 0;
+            if (p % 2 == 0) {
+              start.loopStartOverride = 1000;
+              start.loopEndOverride = 5000;
+            }
+            engine.startVoice(start, ++note);
+          }
+          if (note > 0)
+            for (int n = static_cast<int>(rng() % 5); n > 0; --n) engine.noteOff(1 + rng() % note, mp::NoteRelease{});
+          wrong += engine.glancesTrue() ? 0 : 1;
+          engine.gatherWindDemand(demand, 4, 0.005);
+          float drawn = 0.0f;
+          for (const float d : demand) drawn += d;
+          const auto phases = engine.countPhases();
+          wrong += std::abs(drawn - static_cast<float>(phases.attack + phases.loop)) < 0.01f ? 0 : 1;
+          std::fill(sound.begin(), sound.end(), 0.0f);
+          engine.renderBuses(buses, kBuses, 2, kBlock);
+          wrong += engine.glancesTrue() ? 0 : 1;
+          most = std::max(most, engine.activeVoiceCount());
+        }
+        MP_CHECK(wrong == 0, label + ": the table and the wind's demand follow the voices, " + std::to_string(wrong) + " wrong");
+        MP_CHECK(most == 40, label + ": the pool was full, " + std::to_string(most) + " voices at most");
+        engine.reset();
+        MP_CHECK(engine.glancesTrue(), label + ": and after a reset");
+      }
+  }
+};
+static VoiceGlancesTest g_voiceGlances;
 
 // The coder keeps every count, at every width, and a 16-bit recording held at
 // 24 bits is coded at 16 with its scale taking the eight bits back.

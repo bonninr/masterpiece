@@ -155,4 +155,79 @@ public:
 };
 static SimdTwoOutputsTest g_simdTwoOutputs;
 
+// A step that moves in a straight line across the run, as under a tremulant:
+// every unit against the scalar path, which adds one step after another. The
+// same samples and the same cursor to the bit, for one to three outputs.
+class SimdSweepTest final : public mp::test::Test {
+public:
+  SimdSweepTest() : Test("functional.voice.simd-sweep", Category::Functional) {}
+
+  template <typename T>
+  static std::string sweep(mp::simd::Isa isa, int channels, int outputs, double cursor, double ratio, double grow) {
+    constexpr int kRun = 203;
+    static const std::vector<T> data[2] = {makeFrames<T>(1200, 1), makeFrames<T>(1200, 2)};
+    float envs[kRun];
+    for (int j = 0; j < kRun; ++j) envs[j] = 0.4f + 0.2f * std::cos(0.03f * static_cast<float>(j));
+    std::vector<float> a(static_cast<size_t>(outputs) * 256, 0.01f), b = a;
+    float *pa[3] = {}, *pb[3] = {};
+    for (int c = 0; c < outputs; ++c) {
+      pa[c] = a.data() + c * 256;
+      pb[c] = b.data() + c * 256;
+    }
+    const T* const d = data[channels - 1].data();
+    const double endScalar =
+        mp::simd::renderRunSweep(mp::simd::Isa::None, d, channels, cursor, ratio, grow, envs, pa, outputs, 5, kRun);
+    const double endUnit = mp::simd::renderRunSweep(isa, d, channels, cursor, ratio, grow, envs, pb, outputs, 5, kRun);
+    if (endScalar != mp::simd::sweepAt(cursor, ratio, grow, kRun)) return "the scalar path ends elsewhere than the sweep";
+    if (endUnit != endScalar) return "the cursor differs from the scalar path's";
+    if (std::memcmp(a.data(), b.data(), a.size() * sizeof(float)) != 0) return "the samples differ from the scalar path's";
+    return {};
+  }
+
+  void run() override {
+    struct Case {
+      double cursor, ratio, grow;
+    };
+    std::vector<Case> cases;
+    const double g = 1.0 / 1048576.0;
+    // The step passes the recorded pitch inside a group of eight: from a whole
+    // frame the second position stands on the first one's frame, and the
+    // eighth is seven frames on all the same.
+    for (int at = 0; at < 8; ++at) cases.push_back({20.0 + at, 1.0 - 3.0 * g, g});
+    cases.push_back({20.0, 1.0, 0.0});
+    cases.push_back({20.25, 1.0, 0.0});
+    uint32_t seed = 12345;
+    const auto random = [&seed] {
+      seed = seed * 1664525u + 1013904223u;
+      return static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    for (const double centre : {1.0, 0.99731, 0.5, 1.4142, 2.5})
+      for (int k = 0; k < 60; ++k) {
+        const double swing = k % 3 == 0 ? 0.00002 : k % 3 == 1 ? 0.002 : 0.06;
+        const double from = centre * (1.0 + swing * (2.0 * random() - 1.0));
+        const double to = centre * (1.0 + swing * (2.0 * random() - 1.0));
+        cases.push_back({mp::simd::onGrid(k % 4 == 0 ? std::floor(5.0 + 90.0 * random()) : 5.0 + 90.0 * random()),
+                         mp::simd::onGrid(from), mp::simd::growOnGrid((to - from) / 203.0)});
+      }
+    int done = 0;
+    for (const auto isa : mp::simd::available())
+      for (const Case& c : cases)
+        for (int channels = 1; channels <= 2; ++channels)
+          for (int outputs = 1; outputs <= 3; ++outputs) {
+            const std::string what = std::string(mp::simd::isaName(isa)) + " " + std::to_string(channels) + "ch to " +
+                                     std::to_string(outputs) + ", from " + std::to_string(c.cursor) + " at " +
+                                     std::to_string(c.ratio) + " growing " + std::to_string(c.grow * 1.0e6) + "e-6: ";
+            std::string f = sweep<float>(isa, channels, outputs, c.cursor, c.ratio, c.grow);
+            MP_CHECK(f.empty(), what + "float: " + f);
+            f = sweep<int16_t>(isa, channels, outputs, c.cursor, c.ratio, c.grow);
+            MP_CHECK(f.empty(), what + "16-bit: " + f);
+            f = sweep<mp::Pcm24>(isa, channels, outputs, c.cursor, c.ratio, c.grow);
+            MP_CHECK(f.empty(), what + "24-bit: " + f);
+            done += 3;
+          }
+    std::printf("        %d sweeps the same to the bit\n", done);
+  }
+};
+static SimdSweepTest g_simdSweep;
+
 }  // namespace

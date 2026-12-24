@@ -14920,7 +14920,8 @@ public:
     MP_CHECK(proc.voicePoolSize() == 4096, "a smaller choice limits the pool it has");
     // The largest choice: 65,536 voices, and nothing above it.
     proc.setPolyphonyLimit(mp::MasterpieceProcessor::maxPolyphonySetting() + 4096);
-    MP_CHECK(proc.polyphonyLimit() == 65536 && proc.voicePoolSize() == 65536,
+    // On ninety cores and more it is the default, which is kept as 0.
+    MP_CHECK((proc.polyphonyLimit() == 65536 || proc.polyphonyLimit() == 0) && proc.voicePoolSize() == 65536,
              "the largest pool is 65,536 voices, got " + std::to_string(proc.voicePoolSize()));
     proc.setPolyphonyLimit(saved);
   }

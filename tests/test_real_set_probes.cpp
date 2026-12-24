@@ -294,16 +294,14 @@ public:
       for (mp::Id id : chosen) on += r.proc.stopEngaged(id) ? 1 : 0;
       std::printf("    poly: %d machinery stops, %d of %d chosen stops drawn\n", machinery, on, (int)chosen.size());
     }
-    // MP_POLY_TREM=1: every tremulant on.
+    // MP_POLY_TREM=1: every tremulant on, by the switch that works it.
     if (mpEnvInt("MP_POLY_TREM", 0) != 0) {
       int on = 0;
-      for (const auto& e : r.proc.stopList()) {
-        const auto st = r.proc.organModel().stops.find(e.stopId);
-        if (st == r.proc.organModel().stops.end()) continue;
-        const auto sw = r.proc.organModel().switches.find(st->second.controllingSwitchId);
-        if (sw == r.proc.organModel().switches.end() || !sw->second.isTremulant) continue;
-        r.proc.setStopEngaged(e.stopId, true);
-        ++on;
+      for (const auto& [id, trem] : r.proc.organModel().tremulants) {
+        if (trem.controllingSwitchId == 0) continue;
+        r.proc.setSwitchEngaged(trem.controllingSwitchId, true);
+        r.blocks(2);
+        on += r.proc.switchEngaged(trem.controllingSwitchId) ? 1 : 0;
       }
       std::printf("    poly: %d tremulants on\n", on);
     }

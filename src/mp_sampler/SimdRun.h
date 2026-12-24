@@ -106,6 +106,24 @@ double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double curso
                        const float* envs, float* const* out, int numChannels, int start,
                        int frames, int64_t base = 0);
 
+// A run whose step moves in a straight line, for a voice a tremulant is moving:
+// frame j is at cursor + j * ratio + j * (j - 1) / 2 * grow, so the step after
+// frame j is ratio + j * grow. On the grid below every one of those numbers is
+// exact, and the run makes its positions all at once; the per-frame reader
+// reaches the same ones a step at a time. `grow` zero is renderRunLevels.
+double renderRunSweep(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base = 0);
+double renderRunSweep(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base = 0);
+double renderRunSweep(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base = 0);
+double renderRunSweep(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base = 0);
+
 // The grid a voice's step and position are kept on, 2^-28 of a frame: sums on
 // it are exact, which is what lets a run make its positions all at once
 // (SimdRun.cpp, exactRun). A step moves by under 4e-9 of itself, a hundred
@@ -113,6 +131,20 @@ double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double curso
 inline double onGrid(double x) {
   constexpr double kGrid = 268435456.0;
   return x > 0.0 && x < 16777216.0 ? static_cast<double>(static_cast<int64_t>(x * kGrid + 0.5)) / kGrid : x;
+}
+
+// The same for what a step grows by a frame, which has either sign.
+inline double growOnGrid(double x) {
+  constexpr double kGrid = 268435456.0;
+  return x > -16777216.0 && x < 16777216.0
+             ? static_cast<double>(static_cast<int64_t>(x * kGrid + (x < 0.0 ? -0.5 : 0.5))) / kGrid
+             : x;
+}
+
+// Where frame `m` of a sweep is (renderRunSweep).
+inline double sweepAt(double cursor, double ratio, double grow, int m) {
+  const double k = static_cast<double>(m);
+  return cursor + k * ratio + (0.5 * k * (k - 1.0)) * grow;
 }
 
 // Whether `frames` steps of `ratio` from `cursor` are exact: both on the
@@ -124,6 +156,13 @@ inline bool gridExact(double cursor, double ratio, int frames) {
   return ratio > 0.0 && cursor >= 0.0 && cursor < 16777216.0 && ratio < 16777216.0 && c == static_cast<double>(static_cast<int64_t>(c)) &&
          r == static_cast<double>(static_cast<int64_t>(r)) &&
          cursor + static_cast<double>(frames + 8) * ratio < 16777216.0;
+}
+
+// The same for a sweep.
+inline bool sweepExact(double cursor, double ratio, double grow, int frames) {
+  const double last = ratio + static_cast<double>(frames) * grow;
+  return gridExact(cursor, ratio > last ? ratio : last, frames) && gridExact(cursor, ratio > last ? last : ratio, frames) &&
+         growOnGrid(grow) == grow;
 }
 
 }  // namespace simd

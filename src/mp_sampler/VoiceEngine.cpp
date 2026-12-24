@@ -74,8 +74,6 @@ inline void fetchLine(const char* p) {
   (void)p;
 #endif
 }
-// Voices fetched ahead of the audio thread's own passes over the pool.
-constexpr size_t kScanAhead = 24;
 }  // namespace
 
 namespace {
@@ -243,6 +241,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
     speakingPrev_.assign(voices_.size(), -1);
   }
   heldSlots_.clear();
+  heldAir_.clear();
   heldSlots_.reserve(voices_.size());
   heldAt_.assign(voices_.size(), -1);
   heldPipeHead_.assign(speakingHead_.size(), -1);
@@ -250,6 +249,9 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   heldPipePrev_.assign(voices_.size(), -1);
   heldPipe_.assign(voices_.size(), 0);
   heldKey_.assign(voices_.size(), kHeldByAny);
+  glances_.assign(voices_.size(), Glance{});
+  heldAir_.reserve(voices_.size());
+  airWalk_.assign(voices_.size(), RandomWalkState{});
   heldPipeScratch_.clear();
   heldPipeScratch_.reserve(voices_.size());
   releasedQueue_.clear();
@@ -344,6 +346,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // system is written once here, so the audio thread's first use of it is no
   // page fault.
   touchReserved(heldSlots_);
+  touchReserved(heldAir_);
   touchReserved(heldPipeScratch_);
   touchReserved(releasedQueue_);
   touchReserved(jobList_);
@@ -930,9 +933,11 @@ void VoiceEngine::reset() {
   blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
+  std::fill(glances_.begin(), glances_.end(), Glance{});
   for (auto& s : speaking_) s = SpeakingPipe{};
   clearSpeakingIndex();
   heldSlots_.clear();
+  heldAir_.clear();
   std::fill(heldAt_.begin(), heldAt_.end(), -1);
   std::fill(heldPipeHead_.begin(), heldPipeHead_.end(), -1);
   std::fill(heldPipeNext_.begin(), heldPipeNext_.end(), -1);
@@ -1110,7 +1115,6 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.busIndex = start.busIndex;
   v.mixBus = start.mixBus;
   v.windIndex = start.windIndex;
-  v.windFlow = start.windFlowKgPerSec;
   v.windAmpDepth = start.windAmpDepth;
   v.windPitchDepth = start.windPitchDepth;
   v.releaseTailMs = start.releaseTailMs;
@@ -1123,10 +1127,11 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   }
   // The air draw's drift is stepped when the wind's demand is gathered, which
   // comes before the voice's first render.
-  if (start.windIndex >= 0 && start.windFlowRandom.active())
-    v.flowWalk.start(start.windFlowRandom, start.windRandomSeed);
-  else
-    v.flowWalk.stop();
+  HeldAir& air = heldAir_[static_cast<size_t>(heldAt_[static_cast<size_t>(slot)])];
+  air.windIndex = start.windIndex;
+  air.flow = start.windFlowKgPerSec;
+  air.drifts = start.windIndex >= 0 && start.windFlowRandom.active();
+  if (air.drifts) airWalk_[static_cast<size_t>(slot)].start(start.windFlowRandom, start.windRandomSeed);
   v.voicingGain = v.voicingTarget = start.voicingGain;
   v.startedAtBlock = blockCounter_;
   v.startedAtFrame = framesRendered_;
@@ -1177,6 +1182,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
     v.pending = Voice::kPendingStart;
   }
   if (start.layer->independentRelease) holdRelease(v, noteId);
+  noteGlance(static_cast<size_t>(slot));
   return slot;
 }
 
@@ -1353,6 +1359,7 @@ void VoiceEngine::startIndependentRelease(const Voice& started, const NoteReleas
   // No release to sound, or not resident: nothing plays.
   if (!r.releaseIsSample) {
     r.phase = VoicePhase::Idle;
+    noteGlance(s);
     disarmStream(s);
   }
 }
@@ -1642,6 +1649,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
     pendingChosen_[slot] = chosen;
     v.pending |= Voice::kPendingRelease;
   }
+  noteGlance(slot);
 }
 
 int VoiceEngine::chooseRelease(const Voice& v, const NoteRelease& release, bool independent) const {
@@ -2279,17 +2287,25 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   bool tremMoving = v.tremIndex >= 0 &&
                           (trem.ampStart != 0.0f || trem.ampStep != 0.0f ||
                            trem.pitchStart != 0.0 || trem.pitchStep != 0.0);
-  // The pitch the tremulant gives this pipe, as a ratio that is multiplied on
-  // from one frame to the next. Its swing is a straight line across the block
-  // in semitones, which is a geometric one in ratio: two pow() for the block
-  // give every frame's ratio exactly, where one pow() per frame gave it at an
-  // eighth of the engine's time with a tremulant running.
-  double tremRatio = 1.0;
-  double tremRatioStep = 1.0;
-  if (tremMoving) {
-    tremRatio = std::pow(2.0, v.tremPitchDepth * trem.pitchStart / 12.0);
-    tremRatioStep = std::pow(2.0, v.tremPitchDepth * trem.pitchStep / 12.0);
-  }
+  // The pitch the tremulant gives this pipe: the step of the block's first
+  // frame, and what the step grows by from one frame to the next. Both ends of
+  // the block are the tremulant's own; between them the step goes in a
+  // straight line, a ten-millionth of itself at most from the curve a line in
+  // semitones makes. On the grid the positions are kept on (SimdRun.h) such a
+  // line makes every position of a run exact, and all of them at once.
+  double sweep = windRatio;
+  double sweepGrow = 0.0;
+  const auto sweepTo = [&](double semitones0, double semitones1) {
+    if (semitones0 == 0.0 && semitones1 == 0.0) return;
+    const double from = windRatio * std::exp2(semitones0 / 12.0);
+    const double to = windRatio * std::exp2(semitones1 / 12.0);
+    sweep = simd::onGrid(from);
+    sweepGrow = simd::growOnGrid((to - from) / static_cast<double>(numFrames));
+  };
+  const bool drifting = tremMoving && v.tremWalk.on() && numFrames > 0;
+  if (tremMoving && !drifting && numFrames > 0)
+    sweepTo(v.tremPitchDepth * trem.pitchStart,
+            v.tremPitchDepth * (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames)));
   // The level the tremulant swings this pipe by, frame by frame: 1 + depth x
   // phase, the phase moving by a step a frame.
   // Read only under a tremulant in motion: it lies in the voice's cold lines,
@@ -2299,7 +2315,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
   // The drift of this pipe's share of the tremulant (#806). The depth moves
   // from one block to the next and is ramped across the block with the
   // swing, so the level and the pitch follow it without a step.
-  if (tremMoving && v.tremWalk.on() && numFrames > 0) {
+  if (drifting) {
     const double m0 = v.tremWalk.multiplier();
     const double m1 = v.tremWalk.step(static_cast<double>(numFrames) / sampleRate_);
     const float n = static_cast<float>(numFrames);
@@ -2308,11 +2324,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     ampDepth = 1.0f;
     tremPhase = d0;
     ampStep = (d1 - d0) / n;
-    const double p0 = v.tremPitchDepth * m0 * trem.pitchStart;
-    const double p1 = v.tremPitchDepth * m1 *
-                      (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames));
-    tremRatio = std::pow(2.0, p0 / 12.0);
-    tremRatioStep = std::pow(2.0, (p1 - p0) / static_cast<double>(numFrames) / 12.0);
+    sweepTo(v.tremPitchDepth * m0 * trem.pitchStart,
+            v.tremPitchDepth * m1 * (trem.pitchStart + trem.pitchStep * static_cast<double>(numFrames)));
   }
   // The attack's emphasis, while it lasts: folded into that same ramp, so
   // every path that follows a tremulant's level follows it too. Over the
@@ -2359,6 +2372,39 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       tremMoving = true;
     }
   }
+  // The step after frame m of the block, and the factor on the voice's level
+  // at it. Every path takes them from here, by the frame's own number, so a
+  // run and the per-frame path give a frame the same.
+  const auto stepAt = [&](int m) { return sweep + static_cast<double>(m) * sweepGrow; };
+  const auto swingAt = [&](int m) {
+    const float e = 1.0f + ampDepth * (tremPhase + static_cast<float>(m) * ampStep);
+    return e < 0.0f ? 0.0f : e;
+  };
+  // The level of n frames from the block's frame `first`, `base` at rest.
+  const auto fillLevels = [&](float base, int first, int n, float* to) {
+    const float depth = ampDepth, phase = tremPhase, step = ampStep;
+    for (int k = 0; k < n; ++k) {
+      const float e = 1.0f + depth * (phase + static_cast<float>(first + k) * step);
+      to[k] = base * (e < 0.0f ? 0.0f : e);
+    }
+  };
+  // How many frames of a sweep, up to `want`, read short of `limit`. The
+  // positions only rise: when the last is short of it, all are.
+  const auto framesShort = [](double cursor, double ratio, double grow, int want, double limit) {
+    if (want <= 0 || cursor >= limit) return 0;
+    if (simd::sweepAt(cursor, ratio, grow, want - 1) < limit) return want;
+    int in = 0, past = want - 1;
+    while (past - in > 1) {
+      const int mid = (in + past) / 2;
+      (simd::sweepAt(cursor, ratio, grow, mid) < limit ? in : past) = mid;
+    }
+    return past;
+  };
+  // The attack side of a release crossfade steps by its own ratio.
+  if (v.xfadeBuf != nullptr) v.xfadeOldCursor = simd::onGrid(v.xfadeOldCursor);
+  const double oldSweep = simd::onGrid(sweep * v.xfadeRatioScale);
+  const double oldGrow = simd::growOnGrid(sweepGrow * v.xfadeRatioScale);
+  const auto oldStepAt = [&](int m) { return oldSweep + static_cast<double>(m) * oldGrow; };
   // Folded in once rather than applied per tap. For Float32 this is 1.0f and
   // the multiply below is the one the gain needed anyway.
   // A release sample sounds at its own level, which is 1 unless a GrandOrgue
@@ -2546,11 +2592,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     else side.f32 = ob.frames.data();
     return true;
   };
-  const auto renderOld = [&](const SampleBuffer& ob, const OldSide& side, const double* ratios,
-                             const float* levels, int i, int n) {
+  const auto renderOld = [&](const SampleBuffer& ob, const OldSide& side, const float* levels, int i,
+                             int n) {
     const auto run = [&](const auto* data) {
-      return simd::renderRunPerFrame(isa_, data, ob.numChannels, v.xfadeOldCursor, ratios, levels, out,
-                                     numChannels, i, n, side.base);
+      return simd::renderRunSweep(isa_, data, ob.numChannels, v.xfadeOldCursor, oldStepAt(i), oldGrow,
+                                  levels, out, numChannels, i, n, side.base);
     };
     return side.i16 != nullptr   ? run(side.i16)
            : side.i24 != nullptr ? run(side.i24)
@@ -2654,7 +2700,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         v.releaseIsSample && v.xfadeBuf != nullptr && v.relXfadeLeft > 0 &&
         v.relXfadeLength > 0) {
       const SampleBuffer& ob = *v.xfadeBuf;
-      const double oldRatio = windRatio * v.xfadeRatioScale;
+      const double oldRatio = oldSweep;
       const bool oldLoops = v.xfadeOldLoopEnd > v.xfadeOldLoopStart && v.xfadeOldLoopStart >= 0;
       // Short of each side's own seam, which the per-frame path reads.
       const double newLimit =
@@ -2685,8 +2731,6 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           const float oldScale = storageScale(ob);
           const float length = static_cast<float>(v.relXfadeLength);
           const int left = v.relXfadeLeft;
-          double tailSteps[kXfadeChunk];
-          double attackSteps[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
           float ins[kXfadeChunk];
@@ -2695,12 +2739,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           for (int k = 0; k < n; ++k) {
             tailLevels[k] = (level * ins[k]) * storeScale;
             attackLevels[k] = level * oldScale * gones[k];
-            tailSteps[k] = windRatio;
-            attackSteps[k] = oldRatio;
           }
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, tailSteps,
-                                             tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor = renderOld(ob, old, attackSteps, attackLevels, i, n);
+          v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio,
+                                           tailLevels, out, numChannels, i, n, fbase);
+          v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2733,52 +2775,33 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
           v.xfadeOldCursor >= static_cast<double>(old.base) + 1.0 &&
           v.xfadeOldCursor < oldLimit) {
-        double ratios[kXfadeChunk];
-        double oldRatios[kXfadeChunk];
-        float levels[kXfadeChunk];
         const int want = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
-        const float base = v.gain * wind.ampMul;
-        double p = v.cursor;
-        double q = v.xfadeOldCursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
-        int n = 0;
         // Every frame of the run reads short of both limits.
-        for (; n < want && p < newLimit && q < oldLimit; ++n) {
-          float e = base;
-          e *= 1.0f + ampDepth * phase;
-          if (e < 0.0f) e = 0.0f;
-          levels[n] = e;
-          ratios[n] = windRatio * swing;
-          oldRatios[n] = ratios[n] * v.xfadeRatioScale;
-          p += ratios[n];
-          q += oldRatios[n];
-          phase += ampStep;
-          swing *= tremRatioStep;
-        }
+        const int n = framesShort(v.xfadeOldCursor, oldStepAt(i), oldGrow,
+                                  framesShort(v.cursor, stepAt(i), sweepGrow, want, newLimit), oldLimit);
         if (n >= kMinSimdRun) {
           // Straight into the output, as above, at the tremulant's level.
           const float oldScale = storageScale(ob);
           const float length = static_cast<float>(v.relXfadeLength);
           const int left = v.relXfadeLeft;
+          float levels[kXfadeChunk];
           float tailLevels[kXfadeChunk];
           float attackLevels[kXfadeChunk];
           float ins[kXfadeChunk];
           float gones[kXfadeChunk];
+          fillLevels(v.gain * wind.ampMul, i, n, levels);
           releaseXfadeRamp(v.relXfadeCurve, left, length, n, ins, gones);
           for (int k = 0; k < n; ++k) {
             tailLevels[k] = (levels[k] * ins[k]) * storeScale;
             attackLevels[k] = levels[k] * oldScale * gones[k];
           }
-          v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
-                                             tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor = renderOld(ob, old, oldRatios, attackLevels, i, n);
+          v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                          tailLevels, out, numChannels, i, n, fbase);
+          v.xfadeOldCursor = renderOld(ob, old, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
           if (v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
-          tremPhase = phase;
-          tremRatio = swing;
           simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
@@ -2836,40 +2859,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         if (release)
           limit = std::min(limit, static_cast<double>(total - kReleaseEndFadeFrames));
         if (v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < limit) {
-          double ratios[kTremChunk];
-          float envs[kTremChunk];
-          const int want = std::min(numFrames - i, kTremChunk);
-          const float base = v.gain * wind.ampMul;
-          double p = v.cursor;
-          float phase = tremPhase;
-          double swing = tremRatio;
-          int n = 0;
           // Every frame of the run reads short of the limit.
-          for (; n < want && p < limit; ++n) {
-            float e = base;
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-            envs[n] = e * storeScale;
-            ratios[n] = windRatio * swing;
-            p += ratios[n];
-            phase += ampStep;
-            swing *= tremRatioStep;
-          }
+          const int n = framesShort(v.cursor, stepAt(i), sweepGrow, std::min(numFrames - i, kTremChunk), limit);
           if (n >= kMinSimdRun) {
             if (release) {
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
             }
-            // The pitch at rest and only the level moving, as under the wind:
-            // one step for the run.
-            if (tremRatio == 1.0 && tremRatioStep == 1.0)
-              v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, envs,
-                                               out, numChannels, i, n, fbase);
-            else
-              v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                                 out, numChannels, i, n, fbase);
-            tremPhase = phase;
-            tremRatio = swing;
+            float envs[kTremChunk];
+            fillLevels(v.gain * wind.ampMul, i, n, envs);
+            for (int k = 0; k < n; ++k) envs[k] *= storeScale;
+            v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                            envs, out, numChannels, i, n, fbase);
             simdFramesHere += static_cast<uint64_t>(n);
             i += n - 1;
             continue;
@@ -2907,49 +2908,22 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
       }
       if (held && v.cursor < limit) {
-        double steps[kTremChunk];
         double left[kTremChunk];
         float levels[kTremChunk];
         float ownEnvs[kTremChunk];
         float earlierEnvs[kTremChunk];
-        const int want = std::min(numFrames - i, kTremChunk);
         const float base = v.gain * wind.ampMul;
         const double end = static_cast<double>(v.loopEnd);
         const double fade = static_cast<double>(v.loopFade);
-        double p = v.cursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
-        int n = 0;
-        // No tremulant moving and the positions exact (SimdRun.h): frame m
-        // is at cursor + m * step, so the run's length is counted and the
-        // fade's ramp made with no chain from one frame to the next, and both
-        // runs take one step for the run. The same numbers as the loop below.
-        const bool steady = !tremMoving && simd::gridExact(v.cursor, windRatio, want);
-        if (steady) {
-          n = std::min(want, static_cast<int>((limit - v.cursor) / windRatio) + 1);
-          while (n > 0 && v.cursor + static_cast<double>(n - 1) * windRatio >= limit) --n;
-          while (n < want && v.cursor + static_cast<double>(n) * windRatio < limit) ++n;
-          for (int m = 0; m < n; ++m) left[m] = end - (v.cursor + static_cast<double>(m) * windRatio);
-          for (int m = 0; m < n; ++m) levels[m] = base;
-          p = v.cursor + static_cast<double>(n) * windRatio;
-        }
-        // Every frame of the run reads short of the limit. The positions and
-        // the tremulant's levels go a frame after another; the fade's ramp,
-        // a division a frame, is worked out after them in a loop of its own,
-        // which the compiler puts in vector registers.
-        for (; !steady && n < want && p < limit; ++n) {
-          float e = base;
-          if (tremMoving) {
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-            phase += ampStep;
-          }
-          levels[n] = e;
-          left[n] = end - p;
-          steps[n] = tremMoving ? windRatio * swing : windRatio;
-          p += steps[n];
-          if (tremMoving) swing *= tremRatioStep;
-        }
+        // Every frame of the run reads short of the limit. The positions, the
+        // levels and the fade's ramp are each made in a loop of their own with
+        // no chain from one frame to the next, which the compiler puts in
+        // vector registers.
+        const double step = stepAt(i);
+        const int n = framesShort(v.cursor, step, sweepGrow, std::min(numFrames - i, kTremChunk), limit);
+        for (int m = 0; m < n; ++m) left[m] = end - simd::sweepAt(v.cursor, step, sweepGrow, m);
+        if (tremMoving) fillLevels(base, i, n, levels);
+        else for (int m = 0; m < n; ++m) levels[m] = base;
         for (int m = 0; m < n; ++m) {
           const float own = loopFadeOwn(static_cast<float>(left[m] / fade));
           ownEnvs[m] = (levels[m] * own) * storeScale;
@@ -2957,19 +2931,10 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
         if (n >= kMinSimdRun) {
           const double before = v.cursor - static_cast<double>(loopLen);
-          if (steady) {
-            v.cursor = simd::renderRunLevels(isa_, frames, bufChannels, v.cursor, windRatio, ownEnvs,
-                                             out, numChannels, i, n, fbase);
-            simd::renderRunLevels(isa_, earlier, bufChannels, before, windRatio, earlierEnvs, out,
-                                  numChannels, i, n, earlierBase);
-          } else {
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, steps, ownEnvs,
-                                               out, numChannels, i, n, fbase);
-            simd::renderRunPerFrame(isa_, earlier, bufChannels, before, steps, earlierEnvs, out,
-                                    numChannels, i, n, earlierBase);
-          }
-          tremPhase = phase;
-          tremRatio = swing;
+          v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, step, sweepGrow, ownEnvs,
+                                          out, numChannels, i, n, fbase);
+          simd::renderRunSweep(isa_, earlier, bufChannels, before, step, sweepGrow, earlierEnvs, out,
+                               numChannels, i, n, earlierBase);
           simdFramesHere += static_cast<uint64_t>(n);
           i += n - 1;
           continue;
@@ -3024,31 +2989,14 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
               continue;
             }
           } else {
-            double ratios[kTremChunk];
-            float envs[kTremChunk];
-            const int want = std::min(numFrames - i, kTremChunk);
-            const float level = v.gain * wind.ampMul;
-            double p = v.cursor;
-            float phase = tremPhase;
-            double swing = tremRatio;
-            int n = 0;
-            for (; n < want && p < limit; ++n) {
-              float e = level;
-              e *= 1.0f + ampDepth * phase;
-              if (e < 0.0f) e = 0.0f;
-              envs[n] = e;
-              ratios[n] = windRatio * swing;
-              p += ratios[n];
-              phase += ampStep;
-              swing *= tremRatioStep;
-            }
+            const int n = framesShort(v.cursor, stepAt(i), sweepGrow, std::min(numFrames - i, kTremChunk), limit);
             if (n >= kMinSimdRun) {
               v.releaseGain = 1.0f;
               v.relXfadeLeft = 0;
-              v.cursor = base + simd::renderRunPerFrame(isa_, ring, st.channels, v.cursor - base,
-                                                        ratios, envs, out, numChannels, i, n);
-              tremPhase = phase;
-              tremRatio = swing;
+              float envs[kTremChunk];
+              fillLevels(v.gain * wind.ampMul, i, n, envs);
+              v.cursor = base + simd::renderRunSweep(isa_, ring, st.channels, v.cursor - base, stepAt(i),
+                                                     sweepGrow, envs, out, numChannels, i, n);
               simdFramesHere += static_cast<uint64_t>(n);
               i += n - 1;
               continue;
@@ -3093,24 +3041,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
       if ((fading || ending) && v.cursor >= base + 1.0 && v.cursor < limit &&
           (!streaming || st != nullptr || v.cursor < static_cast<double>(runEnd))) {
-        double ratios[kTremChunk];
         float envs[kTremChunk];
         const int want = std::min(numFrames - i, kTremChunk);
         const float level = v.gain * wind.ampMul;
         // The ring is in real units; the resident sample in storage counts.
         const float scale = st != nullptr ? 1.0f : storeScale;
         double p = v.cursor;
-        float phase = tremPhase;
-        double swing = tremRatio;
         float gain = fading ? v.releaseGain : 1.0f;
         bool ends = false;
         int n = 0;
         for (; n < want && p < limit; ++n) {
           float e = level;
-          if (tremMoving) {
-            e *= 1.0f + ampDepth * phase;
-            if (e < 0.0f) e = 0.0f;
-          }
+          if (tremMoving) e *= swingAt(i + n);
           if (fading) {
             e *= gain;
             const float next = gain - static_cast<float>(fadeStep);
@@ -3127,24 +3069,18 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
                   std::max(0.0, framesLeft / static_cast<double>(kReleaseEndFadeFrames)));
           }
           envs[n] = e * scale;
-          ratios[n] = tremMoving ? windRatio * swing : windRatio;
-          p += ratios[n];
-          phase += ampStep;
-          swing *= tremRatioStep;
+          p += stepAt(i + n);
         }
         if (n >= kMinSimdRun || (ends && n > 0)) {
           if (st != nullptr)
-            v.cursor = base + simd::renderRunPerFrame(isa_, st->ring.data(), st->channels,
-                                                      v.cursor - base, ratios, envs, out,
-                                                      numChannels, i, n);
+            v.cursor = base + simd::renderRunSweep(isa_, st->ring.data(), st->channels, v.cursor - base,
+                                                   stepAt(i), sweepGrow, envs, out, numChannels, i, n);
           else
-            v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios, envs,
-                                               out, numChannels, i, n, fbase);
+            v.cursor = simd::renderRunSweep(isa_, frames, bufChannels, v.cursor, stepAt(i), sweepGrow,
+                                            envs, out, numChannels, i, n, fbase);
           if (fading) v.releaseGain = gain;
           else v.releaseGain = 1.0f;
           v.relXfadeLeft = 0;
-          tremPhase = phase;
-          tremRatio = swing;
           simdFramesHere += static_cast<uint64_t>(n);
           if (ends) {
             v.releaseGain -= static_cast<float>(fadeStep);
@@ -3195,10 +3131,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     // A tremulant swings the level and the pitch together, which is what makes
     // it sound like wind rather than like a volume pedal. Shared by both
     // sides of a release crossfade: the wind does not jump at note-off.
-    if (tremMoving) {
-      envReal *= 1.0f + ampDepth * tremPhase;
-      if (envReal < 0.0f) envReal = 0.0f;
-    }
+    if (tremMoving) envReal *= swingAt(i);
     // The attack side of a release crossfade sounds through this level while
     // the tail sounds through envReal below; the two meet in the middle.
     const float xfadeEnv = envReal;
@@ -3241,7 +3174,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       }
     }
     const float env = envReal * storeScale;
-    const double ratio = tremMoving ? windRatio * tremRatio : windRatio;
+    const double ratio = stepAt(i);
 
     // One range test for all four taps and every channel, instead of one per
     // tap per channel. The edges fall back to the checked reader.
@@ -3416,13 +3349,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
         }
         out[ch][i] += value * oldEnv;
       }
-      v.xfadeOldCursor += ratio * v.xfadeRatioScale;
+      v.xfadeOldCursor += oldStepAt(i);
       if (--v.relXfadeLeft <= 0) v.xfadeBuf = nullptr;
     }
 
     v.cursor += ratio;
-    tremPhase += ampStep;
-    tremRatio *= tremRatioStep;
   }
 }
 
@@ -3430,26 +3361,18 @@ void VoiceEngine::gatherWindDemand(float* out, int count, double dtSeconds) {
   if (out == nullptr || count <= 0) return;
   for (int i = 0; i < count; ++i) out[i] = 0.0f;
   for (size_t i = 0; i < heldSlots_.size();) {
-    // What this pass reads of a voice lies in its first line and in its cold
-    // lines (the air it draws): fetched ahead, voice after voice.
-    if (i + 8 < heldSlots_.size()) {
-      const char* q = reinterpret_cast<const char*>(&voices_[static_cast<size_t>(heldSlots_[i + 8])]);
-      fetchLine(q);
-      fetchLine(q + offsetof(Voice, windFlow));
-      fetchLine(q + offsetof(Voice, flowWalk));
-    }
+    // Read beside the voices, which lie in the render threads' caches.
     const size_t slot = static_cast<size_t>(heldSlots_[i]);
-    Voice& v = voices_[slot];
-    if (!v.active() || v.phase == VoicePhase::Release) {
+    if ((glances_[slot].flags & (Glance::kActive | Glance::kRelease)) != Glance::kActive) {
       dropHeldAt(i);
       continue;
     }
-    ++i;
-    if (v.windIndex < 0 || v.windIndex >= count) continue;
-    if (v.flowWalk.on())
-      out[v.windIndex] += v.windFlow * static_cast<float>(v.flowWalk.step(dtSeconds));
+    const HeldAir air = heldAir_[i++];
+    if (air.windIndex < 0 || air.windIndex >= count) continue;
+    if (air.drifts)
+      out[air.windIndex] += air.flow * static_cast<float>(airWalk_[slot].step(dtSeconds));
     else
-      out[v.windIndex] += v.windFlow;
+      out[air.windIndex] += air.flow;
   }
 }
 
@@ -3522,6 +3445,50 @@ void VoiceEngine::prefetchVoice(const Voice& v, int lines) const {
   for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
 }
 
+// The same in three steps, each reading only what the step before it fetched,
+// so none waits for memory: the voice, then what its sample says of itself,
+// then the sample's bytes, or the unpacked ones a coded voice reads.
+void VoiceEngine::prefetchState(uint32_t index) const {
+  constexpr size_t kLines = std::min<size_t>(sizeof(Voice), 384) / 64;
+  const char* v = reinterpret_cast<const char*>(&voices_[index]);
+  for (size_t l = 0; l < kLines; ++l) prefetchLine(v + 64 * l);
+}
+
+void VoiceEngine::prefetchSample(uint32_t index) const {
+  const Voice& v = voices_[index];
+  if (const SampleBuffer* b = v.buffer) {
+    prefetchLine(b);
+    prefetchLine(&b->pcm20);
+    prefetchLine(&b->numFrames);
+    prefetchLine(&b->coded);
+  }
+  if (!windows_.empty()) prefetchLine(&windows_[size_t{index} * 2 + v.window]);
+}
+
+void VoiceEngine::prefetchFrames(uint32_t index, int lines) const {
+  const Voice& v = voices_[index];
+  const SampleBuffer* b = v.buffer;
+  if (b == nullptr) return;
+  const auto frame = static_cast<int64_t>(v.cursor);
+  if (frame < 0 || frame >= b->numFrames) return;
+  const char* p = nullptr;
+  const auto channels = static_cast<size_t>(b->numChannels);
+  if (b->coded != nullptr) {
+    if (windows_.empty()) return;
+    const DecodedWindow& w = windows_[size_t{index} * 2 + v.window];
+    if (w.serial == 0 || frame < w.start || frame >= w.start + w.count) return;
+    p = reinterpret_cast<const char*>(w.data) + static_cast<size_t>(frame - w.start) * channels * valueBytes(w.form);
+  } else {
+    const size_t at = static_cast<size_t>(frame) * channels;
+    if (!b->pcm16.empty()) p = reinterpret_cast<const char*>(b->pcm16.data() + at);
+    else if (!b->pcm24.empty()) p = reinterpret_cast<const char*>(b->pcm24.data() + at);
+    else if (!b->pcm20.empty()) p = reinterpret_cast<const char*>(b->pcm20.data()) + ((at * 5) >> 1);
+    else if (!b->frames.empty()) p = reinterpret_cast<const char*>(b->frames.data() + at);
+    else return;
+  }
+  for (int l = 0; l < lines; ++l) prefetchLine(p + 64 * l);
+}
+
 void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* out,
                              int numChannels, int numFrames, int thread) {
   struct Flush {
@@ -3533,15 +3500,32 @@ void VoiceEngine::renderList(const uint32_t* list, size_t count, float* const* o
   } flush{simdFrames_};
   const auto ahead = static_cast<size_t>(tuning_.prefetch);
   if (ahead == 0) {
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < count; ++i) {
       renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+      noteGlance(list[i]);
+    }
     return;
   }
   const int lines = tuning_.prefetchLines;
+  if (stagedPrefetch_) {
+    const size_t second = ahead * 2, third = ahead * 3;
+    for (size_t i = 0; i < std::min(third, count); ++i) prefetchState(list[i]);
+    for (size_t i = 0; i < std::min(second, count); ++i) prefetchSample(list[i]);
+    for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchFrames(list[i], lines);
+    for (size_t i = 0; i < count; ++i) {
+      if (i + third < count) prefetchState(list[i + third]);
+      if (i + second < count) prefetchSample(list[i + second]);
+      if (i + ahead < count) prefetchFrames(list[i + ahead], lines);
+      renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+      noteGlance(list[i]);
+    }
+    return;
+  }
   for (size_t i = 0; i < std::min(ahead, count); ++i) prefetchVoice(voices_[list[i]], lines);
   for (size_t i = 0; i < count; ++i) {
     if (i + ahead < count) prefetchVoice(voices_[list[i + ahead]], lines);
     renderVoice(voices_[list[i]], out, numChannels, numFrames, thread);
+    noteGlance(list[i]);
   }
 }
 
@@ -3868,18 +3852,18 @@ void VoiceEngine::render(float* const* out, int numChannels, int numFrames,
   int crossfading = 0;
   jobList_.clear();
   for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
-    if (!v.active()) {
+    const Glance g = glances_[i];
+    if ((g.flags & Glance::kActive) == 0) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
     }
     ++active;
     // Two samples sound while an attack crossfades into its release.
-    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
+    if ((g.flags & Glance::kCrossfading) != 0) ++crossfading;
     lastActive = i + 1;
-    if (v.buffer == nullptr) continue;
-    if (busIndex >= 0 && v.busIndex != busIndex) continue;
-    if (mixBus >= 0 && v.mixBus != mixBus) continue;
+    if ((g.flags & Glance::kPlayable) == 0) continue;
+    if (busIndex >= 0 && g.bus != busIndex) continue;
+    if (mixBus >= 0 && g.mixBus != mixBus) continue;
     jobList_.push_back(static_cast<uint32_t>(i));
   }
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
@@ -4222,32 +4206,25 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   for (int b = 0; b < numBuses; ++b) busLists_[static_cast<size_t>(b)].clear();
   listsMade_ = true;
   for (size_t i = 0; i < scanEnd_; ++i) {
-    const Voice& v = voices_[i];
-    // Each voice's first lines were last written by the thread that rendered
-    // it: the ones ahead are fetched while this one is read.
-    if (i + kScanAhead < scanEnd_) {
-      const char* q = reinterpret_cast<const char*>(&voices_[i + kScanAhead]);
-      fetchLine(q);
-      fetchLine(q + 64);
-    }
-    if (!v.active()) {
+    const Glance g = glances_[i];
+    if ((g.flags & Glance::kActive) == 0) {
       if (firstFree == voices_.size()) firstFree = i;
       continue;
     }
     ++active;
     // Two samples sound while an attack crossfades into its release.
-    if (v.xfadeBuf != nullptr && v.relXfadeLeft > 0) ++crossfading;
+    if ((g.flags & Glance::kCrossfading) != 0) ++crossfading;
     lastActive = i + 1;
-    if (v.buffer == nullptr) continue;
+    if ((g.flags & Glance::kPlayable) == 0) continue;
     if (mixBuses > 0) {
       const int perPair = numBuses / mixBuses;
-      if (v.mixBus < 0 || v.mixBus >= mixBuses || v.busIndex < 0 || v.busIndex >= perPair) continue;
-      busLists_[static_cast<size_t>(v.mixBus * perPair + v.busIndex)].push_back(static_cast<uint32_t>(i));
+      if (g.mixBus < 0 || g.mixBus >= mixBuses || g.bus < 0 || g.bus >= perPair) continue;
+      busLists_[static_cast<size_t>(g.mixBus * perPair + g.bus)].push_back(static_cast<uint32_t>(i));
       continue;
     }
-    if (mixBus >= 0 && v.mixBus != mixBus) continue;
-    if (v.busIndex < 0 || v.busIndex >= numBuses) continue;
-    busLists_[static_cast<size_t>(v.busIndex)].push_back(static_cast<uint32_t>(i));
+    if (mixBus >= 0 && g.mixBus != mixBus) continue;
+    if (g.bus < 0 || g.bus >= numBuses) continue;
+    busLists_[static_cast<size_t>(g.bus)].push_back(static_cast<uint32_t>(i));
   }
   // Counted as Hauptwerk counts its polyphony: every sample sounding, one
   // stereo sample a voice, the release of a note-off as one more while it
@@ -4268,15 +4245,22 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     size_t total = 0;
     chunks_.clear();
     for (int b = 0; b < numBuses; ++b) total += busLists_[static_cast<size_t>(b)].size();
-    // About eight chunks a thread: enough for the threads to finish
-    // together, and a tenth of the chunk buffers the audio thread sums
-    // afterwards when thousands of voices sound.
-    const auto chunk = std::max(static_cast<size_t>(tuning_.chunk), total / (8 * (workers_.size() + 1)));
+    // Each chunk is a part of what is left, half a thread's share of it, down
+    // to the size set. The first are long, so the audio thread has few buffers
+    // to sum afterwards; the last are short, so the threads finish together
+    // even where some cores are slower than others: with chunks of one size
+    // the block waited on a slow core that took one of the last.
+    const auto smallest = static_cast<size_t>(tuning_.chunk);
+    const size_t parts = 2 * (workers_.size() + 1);
+    size_t left = total;
     for (int b = 0; b < numBuses; ++b) {
       const size_t count = busLists_[static_cast<size_t>(b)].size();
-      for (size_t from = 0; from < count; from += chunk)
-        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from),
-                           static_cast<uint32_t>(std::min(count, from + chunk))});
+      for (size_t from = 0; from < count;) {
+        const size_t take = std::min(count - from, std::max(smallest, left / parts));
+        chunks_.push_back({static_cast<uint32_t>(b), static_cast<uint32_t>(from), static_cast<uint32_t>(from + take)});
+        from += take;
+        left -= take;
+      }
     }
     if (threaded)
       helpers = std::min(workers_.size() + 1, threadsWorth(total));
@@ -4319,9 +4303,8 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
     for (int b = 0; b < numBuses; ++b) {
       const auto& list = busLists_[static_cast<size_t>(b)];
       for (size_t i = 0; i < list.size(); ++i) {
-        if (i + kScanAhead < list.size()) fetchLine(reinterpret_cast<const char*>(&voices_[list[i + kScanAhead]]));
         const uint32_t idx = list[i];
-        if (!voices_[idx].active()) {
+        if ((glances_[idx].flags & Glance::kActive) == 0) {
           if (liveCount_ > 0) --liveCount_;
           if (idx < freeHint_) freeHint_ = idx;
         }
@@ -4384,7 +4367,7 @@ void VoiceEngine::renderBuses(float* const* const* busOut, int numBuses, int num
   // as when each bus counted them out at its own pass.
   for (int b = 0; b < numBuses; ++b)
     for (const uint32_t idx : busLists_[static_cast<size_t>(b)])
-      if (!voices_[idx].active()) {
+      if ((glances_[idx].flags & Glance::kActive) == 0) {
         if (liveCount_ > 0) --liveCount_;
         if (idx < freeHint_) freeHint_ = idx;
       }
@@ -4409,6 +4392,14 @@ std::vector<int64_t> VoiceEngine::threadBusyNs() const {
   out.reserve(workers_.size());
   for (const auto& w : workers_) out.push_back(w->busyNs.load(std::memory_order_relaxed));
   return out;
+}
+
+bool VoiceEngine::glancesTrue() const {
+  for (size_t i = 0; i < voices_.size(); ++i) {
+    const Glance a = glances_[i], b = glanceOf(voices_[i]);
+    if (a.flags != b.flags || a.bus != b.bus || a.mixBus != b.mixBus) return false;
+  }
+  return true;
 }
 
 VoiceEngine::PhaseCount VoiceEngine::countPhases() const {

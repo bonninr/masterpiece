@@ -76,10 +76,12 @@ inline void scalarFrame(const Pcm20* data, int channels, int64_t k, float t, flo
 
 // A run whose pitch and level move from frame to frame -- a tremulant -- is
 // given as two arrays, one step and one level per frame; without them every
-// frame takes `ratio` and `env`.
+// frame takes `ratio` and `env`. A step that moves in a straight line needs no
+// array: it grows by `grow` a frame (renderRunSweep).
 struct PerFrame {
   const double* ratios = nullptr;
   const float* envs = nullptr;
+  double grow = 0.0;
 };
 
 // Every run takes `base`, the frame `data` starts at (SimdRun.h). The frame a
@@ -95,6 +97,7 @@ double runScalar(const T* data, int channels, double cursor, double ratio, float
     scalarFrame(data, channels, k - base, static_cast<float>(p - static_cast<double>(k)),
                 pf.envs != nullptr ? pf.envs[first + j] : env, out, numChannels, start + j);
     p += pf.ratios != nullptr ? pf.ratios[first + j] : ratio;
+    ratio += pf.grow;
   }
   return p;
 }
@@ -258,28 +261,45 @@ MP_AVX2 bool runAvx2Unity(const T* data, int64_t k, float env, const float* envs
 // A run whose positions are exact (exactRun): the eight of a group at once.
 // A group of consecutive frames, nearly every group of a voice near its
 // recorded pitch, reads its taps as four runs of eight frames.
-template <typename T, int Channels>
-MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float env,
+// With Sweep the step grows by `grow` a frame.
+template <typename T, int Channels, bool Sweep>
+MP_AVX2 double runAvx2Exact(const T* data, double cursor, double& ratio, double grow, float env,
                             const float* envs, float* const* out, int start, int frames,
                             int64_t origin, int& done) {
   const __m256 envv = _mm256_set1_ps(env);
   const __m256i step = _mm256_set1_epi32(Channels);
   float* const o0 = out[0] + start;
   float* const o1 = out[1] + start;
-  const __m256d r4 = _mm256_set1_pd(ratio);
-  const __m256d lanesLo = _mm256_mul_pd(_mm256_setr_pd(0.0, 1.0, 2.0, 3.0), r4);
-  const __m256d lanesHi = _mm256_mul_pd(_mm256_setr_pd(4.0, 5.0, 6.0, 7.0), r4);
+  const __m256d toLo = _mm256_setr_pd(0.0, 1.0, 2.0, 3.0), toHi = _mm256_setr_pd(4.0, 5.0, 6.0, 7.0);
+  __m256d lanesLo = _mm256_mul_pd(toLo, _mm256_set1_pd(ratio));
+  __m256d lanesHi = _mm256_mul_pd(toHi, _mm256_set1_pd(ratio));
+  // What the growing step adds to each frame of a group: l * (l - 1) / 2.
+  const __m256d grownLo = _mm256_mul_pd(_mm256_setr_pd(0.0, 0.0, 1.0, 3.0), _mm256_set1_pd(grow));
+  const __m256d grownHi = _mm256_mul_pd(_mm256_setr_pd(6.0, 10.0, 15.0, 21.0), _mm256_set1_pd(grow));
   constexpr bool whole = kHasFrames8<T>;
   double p = cursor;
   int j = 0;
   for (; j + 8 <= frames; j += 8) {
     const __m256d pv = _mm256_set1_pd(p);
+    if constexpr (Sweep) {
+      const __m256d now = _mm256_set1_pd(ratio);
+      lanesLo = _mm256_add_pd(_mm256_mul_pd(toLo, now), grownLo);
+      lanesHi = _mm256_add_pd(_mm256_mul_pd(toHi, now), grownHi);
+    }
     const __m256d plo = _mm256_add_pd(pv, lanesLo), phi = _mm256_add_pd(pv, lanesHi);
     const __m128i klo = _mm256_cvttpd_epi32(plo), khi = _mm256_cvttpd_epi32(phi);
     const __m256 t = _mm256_set_m128(_mm256_cvtpd_ps(_mm256_sub_pd(phi, _mm256_cvtepi32_pd(khi))),
                                      _mm256_cvtpd_ps(_mm256_sub_pd(plo, _mm256_cvtepi32_pd(klo))));
     const int64_t k0 = _mm_cvtsi128_si32(klo);
-    const bool slide = _mm_extract_epi32(khi, 3) == static_cast<int>(k0) + 7;
+    // At one step a group that spans seven frames is consecutive. A step that
+    // passes the recorded pitch inside the group can stand on a frame and
+    // jump the next: every frame is looked at.
+    bool slide = _mm_extract_epi32(khi, 3) == static_cast<int>(k0) + 7;
+    if constexpr (Sweep)
+      slide = slide && _mm256_movemask_epi8(_mm256_cmpeq_epi32(
+                           _mm256_set_m128i(khi, klo),
+                           _mm256_add_epi32(_mm256_set1_epi32(static_cast<int>(k0)),
+                                            _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7)))) == -1;
     const __m256 level = envs != nullptr ? _mm256_loadu_ps(envs + j) : envv;
     __m256 y[2];
     if (slide && whole) {
@@ -322,6 +342,10 @@ MP_AVX2 double runAvx2Exact(const T* data, double cursor, double ratio, float en
     _mm256_storeu_ps(o0 + j, _mm256_add_ps(_mm256_loadu_ps(o0 + j), y[0]));
     _mm256_storeu_ps(o1 + j, _mm256_add_ps(_mm256_loadu_ps(o1 + j), y[Channels - 1]));
     p += 8.0 * ratio;
+    if constexpr (Sweep) {
+      p += 28.0 * grow;
+      ratio += 8.0 * grow;
+    }
   }
   done = j;
   return p;
@@ -344,13 +368,16 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
   int j = 0;
   // One step for the whole run, on the exact grid: no interpolation at all at
   // the recorded pitch, and no chain of positions otherwise.
-  if (pf.ratios == nullptr && origin < (int64_t{1} << 24) && exactRun(cursor, ratio, frames)) {
+  if (pf.ratios == nullptr && origin < (int64_t{1} << 24) &&
+      (pf.grow == 0.0 ? exactRun(cursor, ratio, frames) : sweepExact(cursor, ratio, pf.grow, frames))) {
     const auto k = static_cast<int64_t>(cursor);
-    if (ratio == 1.0 && cursor == static_cast<double>(k) &&
+    if (pf.grow != 0.0) {
+      p = runAvx2Exact<T, Channels, true>(data, cursor, ratio, pf.grow, env, pf.envs, out, start, frames, origin, j);
+    } else if (ratio == 1.0 && cursor == static_cast<double>(k) &&
         runAvx2Unity<T, Channels>(data, k - origin, env, pf.envs, o0, o1, frames, j)) {
       p = cursor + static_cast<double>(j);
     } else {
-      p = runAvx2Exact<T, Channels>(data, cursor, ratio, env, pf.envs, out, start, frames, origin, j);
+      p = runAvx2Exact<T, Channels, false>(data, cursor, ratio, 0.0, env, pf.envs, out, start, frames, origin, j);
     }
     return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, origin);
   }
@@ -364,6 +391,7 @@ MP_AVX2 double runAvx2Two(const T* data, double cursor, double ratio, float env,
       frac[l] = static_cast<float>(p - static_cast<double>(k));
       base[l] = static_cast<int32_t>((k - 1 - origin) * Channels);
       p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      ratio += pf.grow;
     }
     const __m256 t = _mm256_load_ps(frac);
     const __m256 level = pf.envs != nullptr ? _mm256_loadu_ps(pf.envs + j) : envv;
@@ -428,6 +456,7 @@ MP_AVX2 double runAvx2(const T* data, int channels, double cursor, double ratio,
       frac[l] = static_cast<float>(p - static_cast<double>(k));
       base[l] = static_cast<int32_t>((k - 1 - origin) * channels);
       p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      ratio += pf.grow;
     }
     const __m256 t = _mm256_load_ps(frac);
     const __m256 level = pf.envs != nullptr ? _mm256_loadu_ps(pf.envs + j) : envv;
@@ -651,11 +680,13 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
   int j = 0;
   // One step for the run on the exact grid (SimdRun.h): frame l of a group
   // is at p + l * ratio, the number the chain of additions reaches.
-  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  const bool sweep = pf.grow != 0.0;
+  const bool exact = pf.ratios == nullptr &&
+                     (sweep ? sweepExact(cursor, ratio, pf.grow, frames) : gridExact(cursor, ratio, frames));
   // At the recorded pitch from a whole frame the fraction is zero and the
   // interpolation of four taps is the second of them: four frames read and
   // added at their level, the same values to the bit.
-  if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
+  if (exact && !sweep && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
     const int64_t k = static_cast<int64_t>(cursor) - base;
     if constexpr (std::is_same_v<T, Pcm24>) {
       if (ssse3Unity()) j = unity24Ssse3(data + k * Channels, Channels, env, pf.envs, o0, o1, frames);
@@ -672,7 +703,7 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
   }
   // Positions in 32 bits, which SSE2 converts two at a time: samples of up to
   // twelve hours at 48 kHz.
-  const bool wide = exact && cursor + (ratio + 1.0) * frames < 2147000000.0;
+  const bool wide = exact && cursor < 2000000000.0;
   const __m128d step01 = _mm_setr_pd(0.0, ratio), step2 = _mm_set1_pd(2.0 * ratio);
   for (; j + 4 <= frames; j += 4) {
     __m128 rows[4][2];
@@ -681,7 +712,15 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
     // one and read back as a vector wait for the writes to land. A tremulant's
     // steps come one after another, and there the plain way is the faster.
     __m128 t;
-    if (wide) {
+    if (wide && sweep) {
+      const double g = pf.grow;
+      const __m128d pv = _mm_set1_pd(p);
+      const __m128d p01 = _mm_add_pd(pv, _mm_setr_pd(0.0, ratio));
+      const __m128d p23 = _mm_add_pd(pv, _mm_setr_pd(2.0 * ratio + g, 3.0 * ratio + 3.0 * g));
+      t = splitPositions(p01, p23, ks);
+      p += 4.0 * ratio + 6.0 * g;
+      ratio += 4.0 * g;
+    } else if (wide) {
       const __m128d p01 = _mm_add_pd(_mm_set1_pd(p), step01), p23 = _mm_add_pd(p01, step2);
       t = splitPositions(p01, p23, ks);
       p += 4.0 * ratio;
@@ -691,6 +730,7 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
         ks[l] = static_cast<int64_t>(p);
         frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
         p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+        ratio += pf.grow;
       }
       t = _mm_load_ps(frac);
     }
@@ -742,6 +782,7 @@ double runSse2(const T* data, int channels, double cursor, double ratio, float e
       ks[l] = static_cast<int64_t>(p);
       frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
       p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      ratio += pf.grow;
     }
     // Consecutive positions: the first frame's taps and the last's hold all
     // the group reads (slideTaps).
@@ -897,7 +938,11 @@ double runNeonTwo(const T* data, double cursor, double ratio, float env, float* 
   float* const o1 = out[1] + start;
   double p = cursor;
   int j = 0;
-  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  const bool sweep = pf.grow != 0.0;
+  const bool exact = pf.ratios == nullptr && !sweep && gridExact(cursor, ratio, frames);
+#if defined(__aarch64__)
+  const bool swept = pf.ratios == nullptr && sweep && sweepExact(cursor, ratio, pf.grow, frames);
+#endif
   if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
     const int64_t k = static_cast<int64_t>(cursor) - base;
     for (; j + 4 <= frames; j += 4) {
@@ -923,8 +968,17 @@ double runNeonTwo(const T* data, double cursor, double ratio, float env, float* 
       p01 = vaddq_f64(vdupq_n_f64(p), step01);
       p23 = vaddq_f64(p01, step2);
       p += 4.0 * ratio;
+    } else if (swept) {
+      const double g = pf.grow;
+      const float64x2_t pv = vdupq_n_f64(p);
+      p01 = vaddq_f64(pv, vsetq_lane_f64(ratio, vdupq_n_f64(0.0), 1));
+      p23 = vaddq_f64(pv, vsetq_lane_f64(3.0 * ratio + 3.0 * g, vdupq_n_f64(2.0 * ratio + g), 1));
+      p += 4.0 * ratio + 6.0 * g;
+      ratio += 4.0 * g;
     } else {
-      const double* const r = pf.ratios != nullptr ? pf.ratios + j : even;
+      const double grown[4] = {ratio, ratio + pf.grow, ratio + 2.0 * pf.grow, ratio + 3.0 * pf.grow};
+      ratio += 4.0 * pf.grow;
+      const double* const r = pf.ratios != nullptr ? pf.ratios + j : sweep ? grown : even;
       const double p1 = p + r[0], p2 = p1 + r[1], p3 = p2 + r[2];
       p01 = vsetq_lane_f64(p1, vdupq_n_f64(p), 1);
       p23 = vsetq_lane_f64(p3, vdupq_n_f64(p2), 1);
@@ -938,6 +992,7 @@ double runNeonTwo(const T* data, double cursor, double ratio, float env, float* 
       ks[l] = static_cast<int64_t>(q);
       frac[l] = static_cast<float>(q - static_cast<double>(ks[l]));
       if (!exact) p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+      ratio += pf.grow;
     }
     if (exact) p += 4.0 * ratio;
     const float32x4_t t = vld1q_f32(frac);
@@ -992,7 +1047,7 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
   int j = 0;
   // One step for the run on the exact grid (SimdRun.h): frame l of a group
   // is at p + l * ratio, the number the chain of additions reaches.
-  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  const bool exact = pf.ratios == nullptr && pf.grow == 0.0 && gridExact(cursor, ratio, frames);
   // At the recorded pitch from a whole frame the fraction is zero and the
   // interpolation of four taps is the second of them: four frames read and
   // added at their level, the same values to the bit.
@@ -1034,6 +1089,7 @@ double runNeon(const T* data, int channels, double cursor, double ratio, float e
         ks[l] = static_cast<int64_t>(p);
         frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
         p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+        ratio += pf.grow;
       }
     }
     for (int l = 0; l < 4; ++l) taps(data, channels, ks[l] - base, rows[l]);
@@ -1100,7 +1156,8 @@ double runPcm20(Isa isa, const Pcm20* data, int channels, double cursor, double 
                 float env, float* const* out, int numChannels, int start, int frames,
                 PerFrame pf, int64_t base) {
   // How far the run reads: the cursor plus the steps it takes.
-  double span = std::abs(ratio) * static_cast<double>(frames);
+  double span = std::max(std::abs(ratio), std::abs(ratio + static_cast<double>(frames) * pf.grow)) *
+                static_cast<double>(frames);
   if (pf.ratios != nullptr) {
     double worst = 0.0;
     for (int j = 0; j < frames; ++j) worst = std::max(worst, std::abs(pf.ratios[j]));
@@ -1214,6 +1271,31 @@ double renderRunLevels(Isa isa, const Pcm20* data, int bufChannels, double curso
                        int frames, int64_t base) {
   return runPcm20(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
                   PerFrame{nullptr, envs}, base);
+}
+
+double renderRunSweep(Isa isa, const float* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base) {
+  return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
+             PerFrame{nullptr, envs, grow}, base);
+}
+double renderRunSweep(Isa isa, const int16_t* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base) {
+  return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
+             PerFrame{nullptr, envs, grow}, base);
+}
+double renderRunSweep(Isa isa, const Pcm24* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base) {
+  return run(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
+             PerFrame{nullptr, envs, grow}, base);
+}
+double renderRunSweep(Isa isa, const Pcm20* data, int bufChannels, double cursor, double ratio,
+                      double grow, const float* envs, float* const* out, int numChannels, int start,
+                      int frames, int64_t base) {
+  return runPcm20(isa, data, bufChannels, cursor, ratio, 0.0f, out, numChannels, start, frames,
+             PerFrame{nullptr, envs, grow}, base);
 }
 
 double renderRunPerFrame(Isa isa, const float* data, int bufChannels, double cursor,

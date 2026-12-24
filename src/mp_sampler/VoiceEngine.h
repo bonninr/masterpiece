@@ -14,6 +14,7 @@
 //   - Stealing is musical, never random: sounding releases go first, then the
 //     oldest quietest attack, and a note that just started is never stolen.
 #pragma once
+#include "../mp_core/Features.h"
 #include "../mp_core/OrganModel.h"
 #include "StreamingEngine.h" // NoteStrike / NoteRelease + the selection matrices
 #include "SimdRun.h"
@@ -507,18 +508,11 @@ struct Voice {
   // after a held one.
   int64_t startedAtFrame = 0;
   const PipeLayer* layer = nullptr;
-  // What this pipe draws from its chest while it is speaking, in kilograms per
-  // second. Carried on the voice because the engine is what knows which pipes
-  // are actually sounding, and the wind model is what knows what that costs.
-  float windFlow = 0.0f;
   float tremAmpDepth = 0.0f;   // linear gain swing, already out of decibels
   double tremPitchDepth = 0.0; // semitones
   // The slow drift of this pipe's share of the tremulant (#806), stepped
   // once a block; off for every pipe whose set states none.
   RandomWalkState tremWalk;
-  // The drift of the air it draws (#807), stepped once a block when the
-  // demand is gathered; off for every pipe whose set states none.
-  RandomWalkState flowWalk;
   int pitchFrom = 0;
   double pitchPerUnit = 0.0;
   double pitchFloor = 0.0;
@@ -583,7 +577,9 @@ struct VoiceStart {
   double loopCrossfadeMs = 0.0;
   // See Voice::releaseTailMs.
   int releaseTailMs = 0;
-  // Windchest index and air draw; see Voice::windIndex and Voice::windFlow.
+  // Windchest index, and the air it draws from the chest while it speaks, in
+  // kilograms per second: the engine knows which pipes sound, the wind model
+  // what that costs.
   int windIndex = -1;
   float windFlowKgPerSec = 0.0f;
   // This pipe's share of the wind's movement; see Voice::windAmpDepth.
@@ -913,6 +909,7 @@ private:
     }
     heldAt_[slot] = static_cast<int32_t>(heldSlots_.size());
     heldSlots_.push_back(static_cast<int32_t>(slot));
+    heldAir_.push_back(HeldAir{});
     linkHeldPipe(slot, pipeId);
   }
   void dropHeldAt(size_t i) {
@@ -921,9 +918,51 @@ private:
     heldSlots_[i] = last;
     heldAt_[static_cast<size_t>(last)] = static_cast<int32_t>(i);
     heldSlots_.pop_back();
+    heldAir_[i] = heldAir_.back();
+    heldAir_.pop_back();
     heldAt_[static_cast<size_t>(slot)] = -1;
   }
   std::vector<int32_t> heldPipeScratch_;
+  // What the passes over every voice read of it, eight bytes a slot beside
+  // the voices: whether it sounds, held or let go, and its buses. The render
+  // threads write the voices, so the audio thread's passes met each one's
+  // lines in another core's cache, before the threads had anything to do.
+  // Written with the voice: at its start, at its release and when the thread
+  // that rendered it is done with it.
+  struct Glance {
+    static constexpr uint8_t kActive = 1, kRelease = 2, kCrossfading = 4, kPlayable = 8;
+    uint8_t flags = 0;
+    int16_t bus = 0;
+    int16_t mixBus = 0;
+    bool operator==(const Glance&) const = default;
+  };
+  std::vector<Glance> glances_;
+  static Glance glanceOf(const Voice& v) {
+    Glance g;
+    if (!v.active()) return g;
+    g.flags = static_cast<uint8_t>(Glance::kActive | (v.phase == VoicePhase::Release ? Glance::kRelease : 0) |
+                                   (v.xfadeBuf != nullptr && v.relXfadeLeft > 0 ? Glance::kCrossfading : 0) |
+                                   (v.buffer != nullptr ? Glance::kPlayable : 0));
+    g.bus = static_cast<int16_t>(v.busIndex);
+    g.mixBus = static_cast<int16_t>(v.mixBus);
+    return g;
+  }
+  // Written only when it changes: a voice that goes on sounding leaves the line
+  // in the caches of all the threads.
+  void noteGlance(size_t slot) {
+    if (const Glance g = glanceOf(voices_[slot]); !(g == glances_[slot])) glances_[slot] = g;
+  }
+  // The air each held voice draws, in the order of heldSlots_, so the wind's
+  // demand reads one short list from end to end. The drift of a pipe whose set
+  // states one (#807) is kept by slot and steps once a block as the demand is
+  // gathered.
+  struct HeldAir {
+    float flow = 0.0f;  // kg/s
+    int32_t windIndex = -1;
+    bool drifts = false;
+  };
+  std::vector<HeldAir> heldAir_;
+  std::vector<RandomWalkState> airWalk_;
   // The key each held slot answers to, beside the slots: a key-up for a whole
   // note reads eight bytes a held voice and opens only its own (#1582). It
   // read every held voice, 2,800 of them for each of 16 keys let go at once.
@@ -1320,6 +1359,8 @@ public:
   };
   // The sounding voices by phase: on the audio thread, or between blocks.
   PhaseCount countPhases() const;
+  // Whether the table beside the voices says what the voices say. For tests.
+  bool glancesTrue() const;
 
   // How a block's voices are shared out among the render threads. Fixed
   // shares give each thread an equal slice of the list; dynamic chunks let
@@ -1515,6 +1556,11 @@ private:
                   int numFrames, int thread);
   // The voice's state and first sample lines fetched ahead (ParallelTuning::prefetch).
   void prefetchVoice(const Voice& v, int lines) const;
+  // The same in three steps, for the voices at three distances down the list.
+  void prefetchState(uint32_t index) const;
+  void prefetchSample(uint32_t index) const;
+  void prefetchFrames(uint32_t index, int lines) const;
+  bool stagedPrefetch_ = featureOn("staged-prefetch", true);
   void stopWorkers();
 
   std::vector<Voice> voices_;
