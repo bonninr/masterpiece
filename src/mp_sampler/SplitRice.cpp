@@ -23,6 +23,9 @@
 #define MP_SSE41 __attribute__((target("sse4.1")))
 #define MP_SR_AVX2 __attribute__((target("avx2")))
 #endif
+#elif defined(__aarch64__)
+#define MP_SR_NEON 1
+#include <arm_neon.h>
 #endif
 
 namespace mp {
@@ -938,6 +941,256 @@ struct Plain {
   }
 };
 
+#if defined(MP_SR_X86) || defined(MP_SR_NEON)
+// The eight values, each from what the values before the eight give and
+// the ones before it among the eight, written out so they stay in
+// registers. The tap on the value just before comes last: the rest is
+// summed while that value is still on its way.
+inline void lpcEight(const LpcRun& c, int b, const int32_t* pre, int32_t (&out)[8]) {
+  const int16_t* q = c.q;
+  const int32_t* r = c.r + b;
+  const int shift = c.shift;
+  auto put = [&](uint32_t sum, int j) {
+    return static_cast<int32_t>(static_cast<uint32_t>(r[j]) + static_cast<uint32_t>(static_cast<int32_t>(sum) >> shift));
+  };
+  auto tap = [&](int k, int32_t v) { return static_cast<uint32_t>(q[k - 1] * static_cast<int16_t>(v)); };
+  auto p = [&](int j) { return static_cast<uint32_t>(pre[j]); };
+  const int32_t v0 = put(p(0), 0);
+  const int32_t v1 = put(p(1) + tap(1, v0), 1);
+  const int32_t v2 = put(p(2) + tap(2, v0) + tap(1, v1), 2);
+  const int32_t v3 = put(p(3) + tap(3, v0) + tap(2, v1) + tap(1, v2), 3);
+  const int32_t v4 = put(p(4) + tap(4, v0) + tap(3, v1) + tap(2, v2) + tap(1, v3), 4);
+  const int32_t v5 = put(p(5) + tap(5, v0) + tap(4, v1) + tap(3, v2) + tap(2, v3) + tap(1, v4), 5);
+  const int32_t v6 = put(p(6) + tap(6, v0) + tap(5, v1) + tap(4, v2) + tap(3, v3) + tap(2, v4) + tap(1, v5), 6);
+  const int32_t v7 =
+      put(p(7) + tap(7, v0) + tap(6, v1) + tap(5, v2) + tap(4, v3) + tap(3, v4) + tap(2, v5) + tap(1, v6), 7);
+  out[0] = v0;
+  out[1] = v1;
+  out[2] = v2;
+  out[3] = v3;
+  out[4] = v4;
+  out[5] = v5;
+  out[6] = v6;
+  out[7] = v7;
+}
+#endif
+
+#if defined(MP_SR_NEON)
+// The kernels of 64-bit ARM: the same numbers, four values at a time.
+inline int32x4_t unzigzag(uint32x4_t z) {
+  return vreinterpretq_s32_u32(
+      veorq_u32(vshrq_n_u32(z, 1), vreinterpretq_u32_s32(vnegq_s32(vreinterpretq_s32_u32(vandq_u32(z, vdupq_n_u32(1)))))));
+}
+
+struct Vector {
+  static void marks(const uint8_t* unary, size_t words, int n, int32_t* marks) {
+    const Tables& T = tables();
+    uint32_t* p = reinterpret_cast<uint32_t*>(marks) + 1;
+    marks[0] = -1;
+    size_t count = 0;
+    // A byte at a time: the table gives the positions of its ones, eight
+    // stored whatever the count, and the count moves the output on.
+    for (size_t wi = 0; wi < words && count < static_cast<size_t>(n); ++wi) {
+      const uint8_t* bytes = unary + 8 * wi;
+      for (int j = 0; j < 8; ++j) {
+        const unsigned by = bytes[j];
+        const uint16x8_t v = vmovl_u8(vld1_u8(T.markPos[by]));
+        const uint32x4_t base = vdupq_n_u32(static_cast<uint32_t>(wi * 64 + static_cast<unsigned>(j) * 8));
+        vst1q_u32(p + count, vaddw_u16(base, vget_low_u16(v)));
+        vst1q_u32(p + count + 4, vaddw_high_u16(base, v));
+        count += T.markCount[by];
+      }
+    }
+    for (size_t i = count; i < static_cast<size_t>(n); ++i) p[i] = count ? p[count - 1] : 0;
+  }
+
+  // Four values of k bits from the bytes at `s`, each moved into place with a
+  // multiply and a shift, as the tables lay them out.
+  static uint32x4_t four(const Tables& T, const uint8_t* s, unsigned k, int j, uint32x4_t mask) {
+    const uint32x4_t v = vreinterpretq_u32_u8(vqtbl1q_u8(vld1q_u8(s + T.start[k][j]), vld1q_u8(T.shuffle[k][j])));
+    return vandq_u32(vshrq_n_u32(vmulq_u32(v, vld1q_u32(T.multiply[k][j])), 7), mask);
+  }
+
+  static void group(const uint8_t* low, unsigned k, const int32_t* marks, int32_t* r) {
+    if (k > static_cast<unsigned>(kVectorK)) {
+      Plain::group(low, k, marks, r);
+      return;
+    }
+    const Tables& T = tables();
+    const int32x4_t one = vdupq_n_s32(1), shift = vdupq_n_s32(static_cast<int>(k));
+    const uint32x4_t mask = vdupq_n_u32((1u << k) - 1);
+    for (int b = 0; b < kGroup / 4; b += 8) {
+      const uint8_t* blk = low + static_cast<size_t>(b >> 1) * k;  // 32 values: 4 * k bytes
+      for (int jj = 0; jj < 8; ++jj) {
+        const int j = b + jj;
+        const int32x4_t q = vsubq_s32(vsubq_s32(vld1q_s32(marks + 4 * j), vld1q_s32(marks + 4 * j - 1)), one);
+        const uint32x4_t v = vorrq_u32(vreinterpretq_u32_s32(vshlq_s32(q, shift)), four(T, blk, k, jj, mask));
+        vst1q_s32(r + 4 * j, unzigzag(v));
+      }
+    }
+  }
+
+  static void packed(const uint8_t* low, unsigned w, int32_t* r) {
+    if (w > static_cast<unsigned>(kVectorK)) {
+      Plain::packed(low, w, r);
+      return;
+    }
+    if (w == 0) {
+      std::memset(r, 0, sizeof(int32_t) * kRun);
+      return;
+    }
+    const Tables& T = tables();
+    const uint32x4_t mask = vdupq_n_u32((1u << w) - 1);
+    for (int b = 0; b < kRun / 4; b += 8) {
+      const uint8_t* blk = low + static_cast<size_t>(b >> 1) * w;  // 32 values: 4 * w bytes
+      for (int jj = 0; jj < 8; ++jj) vst1q_s32(r + 4 * (b + jj), unzigzag(four(T, blk, w, jj, mask)));
+    }
+  }
+
+  template <int P>
+  static void prefix(const int32_t* r, int32_t* x, int32_t* carry) {
+    if constexpr (P == 0) {
+      std::memcpy(x, r, sizeof(int32_t) * kGroup);
+    } else {
+      const int32x4_t zero = vdupq_n_s32(0);
+      int32x4_t c[P];
+      for (int m = 0; m < P; ++m) c[m] = vdupq_n_s32(carry[m]);
+      for (int i = 0; i < kGroup; i += 4) {
+        int32x4_t v = vld1q_s32(r + i);
+        for (int m = P - 1; m >= 0; --m) {
+          v = vaddq_s32(v, vextq_s32(zero, v, 3));
+          v = vaddq_s32(v, vextq_s32(zero, v, 2));
+          v = vaddq_s32(v, c[m]);
+          c[m] = vdupq_laneq_s32(v, 3);
+        }
+        vst1q_s32(x + i, v);
+      }
+      for (int m = 0; m < P; ++m) carry[m] = vgetq_lane_s32(c[m], 0);
+    }
+  }
+
+  // Four at a time: a lag of 8 or more means the four values one lag back
+  // are all done.
+  static void cycle(const int32_t* r, int32_t* e, int from, int count, int lag, int half, int g) {
+    int i = std::clamp(lag + half - from, 0, count);
+    std::memcpy(e + from, r, sizeof(int32_t) * static_cast<size_t>(i));
+    const int32x4_t shift = vdupq_n_s32(-(2 + half));
+    for (; i + 4 <= count; i += 4) {
+      const int at = from + i;
+      int32x4_t back = vld1q_s32(e + at - lag);
+      if (half) back = vaddq_s32(back, vld1q_s32(e + at - lag - 1));
+      vst1q_s32(e + at, vaddq_s32(vld1q_s32(r + i), vshlq_s32(vmulq_n_s32(back, g), shift)));
+    }
+    Plain::cycle(r + i, e, from + i, count - i, lag, half, g);
+  }
+
+  // What value J of a run of eight takes from the values before the run: the
+  // dot product with row J of `mats`, a1 the eight values just before the run
+  // and a2 the eight before those, from registers; older ones from memory.
+  template <int J>
+  static int32x4_t lpcRow(const LpcRun& c, int b, int16x8_t a1, int16x8_t a2) {
+    const int16_t* m = c.mats + J * kLpcMaxOrder;
+    const int last = c.taps - 8;
+    const auto add = [](int32x4_t sum, int16x8_t v, int16x8_t taps) {
+      return vmlal_high_s16(vmlal_s16(sum, vget_low_s16(v), vget_low_s16(taps)), v, taps);
+    };
+    int32x4_t a = add(vdupq_n_s32(0), vextq_s16(a1, vdupq_n_s16(0), J), vld1q_s16(m + last));
+    if (last > 0) {
+      a = add(a, vextq_s16(a2, a1, J), vld1q_s16(m + last - 8));
+      const int16_t* w = c.h + b + J - c.taps;
+      for (int t = 0; t < last - 8; t += 8) a = add(a, vld1q_s16(w + t), vld1q_s16(m + t));
+    }
+    return a;
+  }
+
+  static void lpcBefore(const LpcRun& c, int b, int16x8_t a1, int16x8_t a2, int32_t* pre) {
+    vst1q_s32(pre, vpaddq_s32(vpaddq_s32(lpcRow<0>(c, b, a1, a2), lpcRow<1>(c, b, a1, a2)),
+                              vpaddq_s32(lpcRow<2>(c, b, a1, a2), lpcRow<3>(c, b, a1, a2))));
+    vst1q_s32(pre + 4, vpaddq_s32(vpaddq_s32(lpcRow<4>(c, b, a1, a2), lpcRow<5>(c, b, a1, a2)),
+                                  vpaddq_s32(lpcRow<6>(c, b, a1, a2), lpcRow<7>(c, b, a1, a2))));
+  }
+
+  // The run's values out, and at 16 bits for the runs after it. Built in a
+  // register: a vector read of values just written singly waits for them.
+  static int16x8_t lpcStore(const LpcRun& c, int b, const int32_t (&v)[8]) {
+    int16x8_t h = vdupq_n_s16(static_cast<int16_t>(v[0]));
+    h = vsetq_lane_s16(static_cast<int16_t>(v[1]), h, 1);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[2]), h, 2);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[3]), h, 3);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[4]), h, 4);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[5]), h, 5);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[6]), h, 6);
+    h = vsetq_lane_s16(static_cast<int16_t>(v[7]), h, 7);
+    for (int j = 0; j < 8; ++j) c.x[b + j] = v[j];
+    vst1q_s16(c.h + b, h);
+    return h;
+  }
+
+  static void lpc(const LpcRun& c) {
+    int32_t pre[8], v[8];
+    int16x8_t a1 = vld1q_s16(c.h - 8), a2 = vld1q_s16(c.h - 16);
+    for (int b = 0; b < kGroup; b += 8) {
+      lpcBefore(c, b, a1, a2, pre);
+      lpcEight(c, b, pre, v);
+      a2 = a1;
+      a1 = lpcStore(c, b, v);
+    }
+  }
+
+  // Both channels in one pass: each value waits for the one before it, so
+  // the two chains run side by side.
+  static void lpc2(const LpcRun& a, const LpcRun& c) {
+    int32_t preA[8], preC[8], va[8], vc[8];
+    int16x8_t a1 = vld1q_s16(a.h - 8), a2 = vld1q_s16(a.h - 16);
+    int16x8_t c1 = vld1q_s16(c.h - 8), c2 = vld1q_s16(c.h - 16);
+    for (int b = 0; b < kGroup; b += 8) {
+      lpcBefore(a, b, a1, a2, preA);
+      lpcBefore(c, b, c1, c2, preC);
+      lpcEight(a, b, preA, va);
+      lpcEight(c, b, preC, vc);
+      a2 = a1;
+      a1 = lpcStore(a, b, va);
+      c2 = c1;
+      c1 = lpcStore(c, b, vc);
+    }
+  }
+
+  static void range(const int32_t* v, size_t count, int32_t& lo, int32_t& hi) {
+    int32x4_t l = vdupq_n_s32(lo), h = vdupq_n_s32(hi);
+    size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+      const int32x4_t x = vld1q_s32(v + i);
+      l = vminq_s32(l, x);
+      h = vmaxq_s32(h, x);
+    }
+    lo = vminvq_s32(l);
+    hi = vmaxvq_s32(h);
+    Plain::range(v + i, count - i, lo, hi);
+  }
+
+  // The two signals of a pair from the two that were stored.
+  static void joinPairs(int mode, int32x4_t& A, int32x4_t& B) {
+    if (mode == 1) {
+      B = vsubq_s32(A, B);
+    } else if (mode == 2) {
+      A = vaddq_s32(A, B);
+    } else if (mode == 3) {
+      const int32x4_t sum = vorrq_s32(vshlq_n_s32(A, 1), vandq_s32(B, vdupq_n_s32(1)));
+      A = vshrq_n_s32(vaddq_s32(sum, B), 1);
+      B = vshrq_n_s32(vsubq_s32(sum, B), 1);
+    }
+  }
+
+  static void stereo(int mode, const int32_t* a, const int32_t* b, int32_t* out) {
+    for (int i = 0; i < kGroup; i += 4) {
+      int32x4x2_t v = {{vld1q_s32(a + i), vld1q_s32(b + i)}};
+      joinPairs(mode, v.val[0], v.val[1]);
+      vst2q_s32(out + 2 * i, v);
+    }
+  }
+};
+#endif  // MP_SR_NEON
+
 #if defined(MP_SR_X86)
 // The SSE4.1 kernels: the same numbers, four values at a time.
 struct Vector {
@@ -1104,38 +1357,6 @@ struct Vector {
                                      static_cast<int16_t>(v[6]), static_cast<int16_t>(v[7]));
     _mm_storeu_si128(reinterpret_cast<__m128i*>(c.h + b), h);
     return h;
-  }
-
-  // The eight values, each from what the values before the eight give and
-  // the ones before it among the eight, written out so they stay in
-  // registers. The tap on the value just before comes last: the rest is
-  // summed while that value is still on its way.
-  static void lpcEight(const LpcRun& c, int b, const int32_t* pre, int32_t (&out)[8]) {
-    const int16_t* q = c.q;
-    const int32_t* r = c.r + b;
-    const int shift = c.shift;
-    auto put = [&](uint32_t sum, int j) {
-      return static_cast<int32_t>(static_cast<uint32_t>(r[j]) + static_cast<uint32_t>(static_cast<int32_t>(sum) >> shift));
-    };
-    auto tap = [&](int k, int32_t v) { return static_cast<uint32_t>(q[k - 1] * static_cast<int16_t>(v)); };
-    auto p = [&](int j) { return static_cast<uint32_t>(pre[j]); };
-    const int32_t v0 = put(p(0), 0);
-    const int32_t v1 = put(p(1) + tap(1, v0), 1);
-    const int32_t v2 = put(p(2) + tap(2, v0) + tap(1, v1), 2);
-    const int32_t v3 = put(p(3) + tap(3, v0) + tap(2, v1) + tap(1, v2), 3);
-    const int32_t v4 = put(p(4) + tap(4, v0) + tap(3, v1) + tap(2, v2) + tap(1, v3), 4);
-    const int32_t v5 = put(p(5) + tap(5, v0) + tap(4, v1) + tap(3, v2) + tap(2, v3) + tap(1, v4), 5);
-    const int32_t v6 = put(p(6) + tap(6, v0) + tap(5, v1) + tap(4, v2) + tap(3, v3) + tap(2, v4) + tap(1, v5), 6);
-    const int32_t v7 =
-        put(p(7) + tap(7, v0) + tap(6, v1) + tap(5, v2) + tap(4, v3) + tap(3, v4) + tap(2, v5) + tap(1, v6), 7);
-    out[0] = v0;
-    out[1] = v1;
-    out[2] = v2;
-    out[3] = v3;
-    out[4] = v4;
-    out[5] = v5;
-    out[6] = v6;
-    out[7] = v7;
   }
 
   MP_SSE41 static __m128i lpcLoad(const int16_t* h) {
@@ -1436,6 +1657,8 @@ bool machineHasVector() {
 #if defined(MP_SR_X86)
   static const bool present = sse41Present();
   return present;
+#elif defined(MP_SR_NEON)
+  return true;
 #else
   return false;
 #endif
@@ -1811,6 +2034,94 @@ MP_SSE41 CodecError decodeLanesSse41(const LanesBlock& b, int n, int bitDepth, i
 }
 #endif
 
+#if defined(MP_SR_NEON)
+// The same on 64-bit ARM, the eight lanes as two halves of four: the same
+// values, sums and stores as the plain loop, to the bit.
+CodecError decodeLanesNeon(const LanesBlock& b, int n, int bitDepth, int32_t* out, unsigned char* narrow) {
+  const Tables& T = tables();
+  const int32x4_t zero = vdupq_n_s32(0);
+  int32x4_t lmin = zero, hmax = zero;
+  const uint8_t* low = b.values;
+  const bool floats = narrow != nullptr;
+  for (int g = 0; g < b.groups; ++g) {
+    int32x4_t va = vreinterpretq_s32_u8(vld1q_u8(b.starts + 32 * g));
+    int32x4_t vb = vreinterpretq_s32_u8(vld1q_u8(b.starts + 32 * g + 16));
+    const bool whole = (g + 1) * kGroup <= n;
+    for (int r = 0; r < kLaneRunsPerGroup; ++r) {
+      const unsigned w = b.w[g * kLaneRunsPerGroup + r];
+      const bool table = w != 0 && w <= static_cast<unsigned>(kVectorK);
+      uint8x16_t pickA = vdupq_n_u8(0), pickB = pickA;
+      int32x4_t shiftA = zero, shiftB = zero;
+      uint32x4_t mask = vdupq_n_u32(0);
+      size_t high = 0;
+      if (table) {
+        pickA = vld1q_u8(T.packedShuffle[w]);
+        pickB = vld1q_u8(T.packedShuffle[w] + 16);
+        shiftA = vnegq_s32(vreinterpretq_s32_u32(vld1q_u32(T.packedShift[w])));
+        shiftB = vnegq_s32(vreinterpretq_s32_u32(vld1q_u32(T.packedShift[w] + 4)));
+        mask = vdupq_n_u32((1u << w) - 1);
+        high = T.packedHigh[w];
+      }
+      for (int s = 0; s < 8; ++s) {
+        if (table) {
+          const uint8_t* q = low + static_cast<size_t>(s) * w;
+          const uint32x4_t da = vreinterpretq_u32_u8(vqtbl1q_u8(vld1q_u8(q), pickA));
+          const uint32x4_t db = vreinterpretq_u32_u8(vqtbl1q_u8(vld1q_u8(q + high), pickB));
+          va = vaddq_s32(va, unzigzag(vandq_u32(vshlq_u32(da, shiftA), mask)));
+          vb = vaddq_s32(vb, unzigzag(vandq_u32(vshlq_u32(db, shiftB), mask)));
+        } else if (w != 0) {
+          va = vaddq_s32(va, unzigzag(vreinterpretq_u32_u8(vld1q_u8(low + 32 * s))));
+          vb = vaddq_s32(vb, unzigzag(vreinterpretq_u32_u8(vld1q_u8(low + 32 * s + 16))));
+        }
+        int32x4_t xl = va, xr = vb;
+        Vector::joinPairs(b.mode, xl, xr);
+        const int step = r * 8 + s;
+        if (!whole) {
+          // The last group of a short block: only the frames it has.
+          int32_t ls[4], rs[4];
+          vst1q_s32(ls, xl);
+          vst1q_s32(rs, xr);
+          for (int c = 0; c < 4; ++c) {
+            const int f = g * kGroup + c * kLaneChunk + step;
+            if (f >= n) continue;
+            lmin = vminq_s32(lmin, vdupq_n_s32(std::min(ls[c], rs[c])));
+            hmax = vmaxq_s32(hmax, vdupq_n_s32(std::max(ls[c], rs[c])));
+            if (floats) {
+              const float pair[2] = {static_cast<float>(ls[c]), static_cast<float>(rs[c])};
+              std::memcpy(narrow + static_cast<size_t>(f) * 8, pair, 8);
+            } else {
+              out[2 * f] = ls[c];
+              out[2 * f + 1] = rs[c];
+            }
+          }
+          continue;
+        }
+        lmin = vminq_s32(lmin, vminq_s32(xl, xr));
+        hmax = vmaxq_s32(hmax, vmaxq_s32(xl, xr));
+        // Frames of chunks 0 1 and 2 3: each a left and a right, side by side.
+        int32x4_t p01 = vzip1q_s32(xl, xr), p23 = vzip2q_s32(xl, xr);
+        if (floats) {
+          p01 = vreinterpretq_s32_f32(vcvtq_f32_s32(p01));
+          p23 = vreinterpretq_s32_f32(vcvtq_f32_s32(p23));
+        }
+        uint8_t* const d = (floats ? narrow : reinterpret_cast<unsigned char*>(out)) +
+                           (static_cast<size_t>(g) * kGroup + static_cast<size_t>(step)) * 8;
+        const uint8x16_t b01 = vreinterpretq_u8_s32(p01), b23 = vreinterpretq_u8_s32(p23);
+        vst1_u8(d, vget_low_u8(b01));
+        vst1_u8(d + kLaneChunk * 8, vget_high_u8(b01));
+        vst1_u8(d + 2 * kLaneChunk * 8, vget_low_u8(b23));
+        vst1_u8(d + 3 * kLaneChunk * 8, vget_high_u8(b23));
+      }
+      low += static_cast<size_t>(w) * (kRun / 8);
+    }
+  }
+  if (vminvq_s32(lmin) < static_cast<int32_t>(codecSampleMin(bitDepth)) ||
+      vmaxvq_s32(hmax) > static_cast<int32_t>(codecSampleMax(bitDepth)))
+    return CodecError::CodecFailed;
+  return CodecError::None;
+}
+#endif
+
 // ----------------------------------------------------------------- decoder
 
 struct Channel {
@@ -1855,6 +2166,10 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
       lanesWhy = decodeLanesAvx2(lanes, n, bitDepth, counts, floats);
     else if constexpr (std::is_same_v<K, Vector>)
       lanesWhy = decodeLanesSse41(lanes, n, bitDepth, counts, floats);
+    else
+#elif defined(MP_SR_NEON)
+    if constexpr (std::is_same_v<K, Vector>)
+      lanesWhy = decodeLanesNeon(lanes, n, bitDepth, counts, floats);
     else
 #endif
       lanesWhy = decodeLanesPlain(lanes, n, bitDepth, counts, floats);
@@ -2097,6 +2412,8 @@ CodecError decodeBlockRaw(const uint8_t* data, size_t dataBytes, const uint32_t*
 #if defined(MP_SR_X86)
     if (machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
       return decodeBlockWith<Avx2>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, form);
+#endif
+#if defined(MP_SR_X86) || defined(MP_SR_NEON)
     return decodeBlockWith<Vector>(data, begin, end, n, channels, bitDepth, out, scratch, narrow, form);
 #endif
   }
@@ -2521,6 +2838,10 @@ bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, V
   else if (vector)
     why = decodeLanesSse41(b, got, s.bitDepth, counts, floats);
   else
+#elif defined(MP_SR_NEON)
+  if (vectorWanted().load(std::memory_order_relaxed))
+    why = decodeLanesNeon(b, got, s.bitDepth, counts, floats);
+  else
 #endif
     why = decodeLanesPlain(b, got, s.bitDepth, counts, floats);
   if (why != CodecError::None) return false;
@@ -2592,11 +2913,29 @@ MP_SSE41 void storeValuesVector(const int32_t* v, size_t count, ValueForm form, 
   }
   storeValuesPlain(v, count, form, out, i);
 }
+#elif defined(MP_SR_NEON)
+void storeValuesVector(const int32_t* v, size_t count, ValueForm form, unsigned char* out) {
+  size_t i = 0;
+  if (form == ValueForm::I24) {
+    // Four counts to twelve bytes with one lookup. Each store writes four
+    // bytes past them, which the next store or the plain tail writes over:
+    // two values are always left for the tail.
+    static const uint8_t kPick[16] = {0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 255, 255, 255, 255};
+    const uint8x16_t pick = vld1q_u8(kPick);
+    for (; i + 6 <= count; i += 4) vst1q_u8(out + i * 3, vqtbl1q_u8(vreinterpretq_u8_s32(vld1q_s32(v + i)), pick));
+  } else if (form == ValueForm::F32) {
+    for (; i + 4 <= count; i += 4) vst1q_u8(out + i * 4, vreinterpretq_u8_f32(vcvtq_f32_s32(vld1q_s32(v + i))));
+  } else {
+    for (; i + 8 <= count; i += 8)
+      vst1q_u8(out + i * 2, vreinterpretq_u8_s16(vmovn_high_s32(vmovn_s32(vld1q_s32(v + i)), vld1q_s32(v + i + 4))));
+  }
+  storeValuesPlain(v, count, form, out, i);
+}
 #endif
 }  // namespace
 
 void storeSplitRiceValues(const int32_t* values, size_t count, ValueForm form, unsigned char* out) {
-#if defined(MP_SR_X86)
+#if defined(MP_SR_X86) || defined(MP_SR_NEON)
   if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) {
     storeValuesVector(values, count, form, out);
     return;

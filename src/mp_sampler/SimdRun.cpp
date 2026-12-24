@@ -630,6 +630,17 @@ MP_SSSE3 int unity24Ssse3(const Pcm24* p, int channels, float env, const float* 
   return j;
 }
 
+// Four positions to the whole frame of each and its fraction.
+inline __m128 splitPositions(__m128d p01, __m128d p23, int64_t* ks) {
+  const __m128i k01 = _mm_cvttpd_epi32(p01), k23 = _mm_cvttpd_epi32(p23);
+  ks[0] = _mm_cvtsi128_si32(k01);
+  ks[1] = _mm_cvtsi128_si32(_mm_shuffle_epi32(k01, 1));
+  ks[2] = _mm_cvtsi128_si32(k23);
+  ks[3] = _mm_cvtsi128_si32(_mm_shuffle_epi32(k23, 1));
+  return _mm_movelh_ps(_mm_cvtpd_ps(_mm_sub_pd(p01, _mm_cvtepi32_pd(k01))),
+                       _mm_cvtpd_ps(_mm_sub_pd(p23, _mm_cvtepi32_pd(k23))));
+}
+
 template <typename T, int Channels>
 double runSse2Two(const T* data, double cursor, double ratio, float env, float* const* out,
                   int start, int frames, PerFrame pf, int64_t base) {
@@ -659,23 +670,29 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
     p = cursor + static_cast<double>(j);
     return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, base);
   }
+  // Positions in 32 bits, which SSE2 converts two at a time: samples of up to
+  // twelve hours at 48 kHz.
+  const bool wide = exact && cursor + (ratio + 1.0) * frames < 2147000000.0;
+  const __m128d step01 = _mm_setr_pd(0.0, ratio), step2 = _mm_set1_pd(2.0 * ratio);
   for (; j + 4 <= frames; j += 4) {
     __m128 rows[4][2];
-    alignas(16) float frac[4];
     int64_t ks[4];
-    if (exact) {
-      for (int l = 0; l < 4; ++l) {
-        const double q = p + static_cast<double>(l) * ratio;
-        ks[l] = static_cast<int64_t>(q);
-        frac[l] = static_cast<float>(q - static_cast<double>(ks[l]));
-      }
+    // On the exact grid the fractions stay in one register: four written one by
+    // one and read back as a vector wait for the writes to land. A tremulant's
+    // steps come one after another, and there the plain way is the faster.
+    __m128 t;
+    if (wide) {
+      const __m128d p01 = _mm_add_pd(_mm_set1_pd(p), step01), p23 = _mm_add_pd(p01, step2);
+      t = splitPositions(p01, p23, ks);
       p += 4.0 * ratio;
     } else {
+      alignas(16) float frac[4];
       for (int l = 0; l < 4; ++l) {
         ks[l] = static_cast<int64_t>(p);
         frac[l] = static_cast<float>(p - static_cast<double>(ks[l]));
         p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
       }
+      t = _mm_load_ps(frac);
     }
     const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
     if (slide) {
@@ -684,7 +701,6 @@ double runSse2Two(const T* data, double cursor, double ratio, float env, float* 
     } else {
       for (int l = 0; l < 4; ++l) tapsSse(data, Channels, ks[l] - base, rows[l]);
     }
-    const __m128 t = _mm_load_ps(frac);
     const __m128 level = pf.envs != nullptr ? _mm_loadu_ps(pf.envs + j) : envv;
     __m128 y[2];
     for (int c = 0; c < Channels; ++c) {
@@ -821,12 +837,28 @@ inline void taps(const int16_t* data, int channels, int64_t k, float32x4_t* ch) 
     ch[1] = vcvtq_f32_s32(vmovl_s16(v.val[1]));
   }
 }
+// Four 24-bit counts from twelve bytes, sign-extended, from one 16-byte load:
+// each count goes to the top three bytes of its lane and is shifted down. The
+// load reads four bytes past the twelve; kRunMargin leaves at least two
+// frames there.
+inline int32x4_t widen24(const Pcm24* p) {
+  static const uint8_t kPick[16] = {255, 0, 1, 2, 255, 3, 4, 5, 255, 6, 7, 8, 255, 9, 10, 11};
+  const uint8x16_t v = vld1q_u8(reinterpret_cast<const uint8_t*>(p));
+#if defined(__aarch64__)
+  const uint8x16_t w = vqtbl1q_u8(v, vld1q_u8(kPick));
+#else
+  const uint8x8x2_t t = {{vget_low_u8(v), vget_high_u8(v)}};
+  const uint8x16_t w = vcombine_u8(vtbl2_u8(t, vld1_u8(kPick)), vtbl2_u8(t, vld1_u8(kPick + 8)));
+#endif
+  return vshrq_n_s32(vreinterpretq_s32_u8(w), 8);
+}
 inline void taps(const Pcm24* data, int channels, int64_t k, float32x4_t* ch) {
-  // Three-byte samples have no vector load; the arithmetic still runs wide.
-  for (int c = 0; c < channels; ++c) {
-    float f[4];
-    for (int m = 0; m < 4; ++m) f[m] = static_cast<float>(data[(k - 1 + m) * channels + c]);
-    ch[c] = vld1q_f32(f);
+  if (channels == 1) {
+    ch[0] = vcvtq_f32_s32(widen24(data + (k - 1)));
+  } else {
+    const int32x4x2_t v = vuzpq_s32(widen24(data + (k - 1) * 2), widen24(data + (k - 1) * 2 + 4));
+    ch[0] = vcvtq_f32_s32(v.val[0]);
+    ch[1] = vcvtq_f32_s32(v.val[1]);
   }
 }
 // Packed twenty-bit samples: each tap is decoded on its own.
@@ -840,10 +872,121 @@ inline void taps(const Pcm20* data, int channels, int64_t k, float32x4_t* ch) {
   }
 }
 
+// Where four frames are read: the whole frame of each and its fraction. In
+// registers on 64-bit ARM: four fractions written one by one and read back as
+// one vector wait for the writes to land.
+#if defined(__aarch64__)
+inline float32x4_t splitPositions(float64x2_t p01, float64x2_t p23, int64_t* ks) {
+  const int64x2_t k01 = vcvtq_s64_f64(p01), k23 = vcvtq_s64_f64(p23);
+  ks[0] = vgetq_lane_s64(k01, 0);
+  ks[1] = vgetq_lane_s64(k01, 1);
+  ks[2] = vgetq_lane_s64(k23, 0);
+  ks[3] = vgetq_lane_s64(k23, 1);
+  return vcvt_high_f32_f64(vcvt_f32_f64(vsubq_f64(p01, vcvtq_f64_s64(k01))), vsubq_f64(p23, vcvtq_f64_s64(k23)));
+}
+#endif
+
+// Two outputs, as nearly every player has, from a mono or a stereo sample:
+// the run below with the channel counts fixed, so each group's taps stay in
+// registers. The same arithmetic in the same order: the same to the bit.
+template <typename T, int Channels>
+double runNeonTwo(const T* data, double cursor, double ratio, float env, float* const* out, int start,
+                  int frames, PerFrame pf, int64_t base) {
+  const float32x4_t envv = vdupq_n_f32(env);
+  float* const o0 = out[0] + start;
+  float* const o1 = out[1] + start;
+  double p = cursor;
+  int j = 0;
+  const bool exact = pf.ratios == nullptr && gridExact(cursor, ratio, frames);
+  if (exact && ratio == 1.0 && cursor == static_cast<double>(static_cast<int64_t>(cursor))) {
+    const int64_t k = static_cast<int64_t>(cursor) - base;
+    for (; j + 4 <= frames; j += 4) {
+      float32x4_t row[2];
+      taps(data, Channels, k + j + 1, row);  // frames k+j .. k+j+3
+      const float32x4_t level = pf.envs != nullptr ? vld1q_f32(pf.envs + j) : envv;
+      vst1q_f32(o0 + j, vaddq_f32(vld1q_f32(o0 + j), vmulq_f32(row[0], level)));
+      vst1q_f32(o1 + j, vaddq_f32(vld1q_f32(o1 + j), vmulq_f32(row[Channels - 1], level)));
+    }
+    p = cursor + static_cast<double>(j);
+    return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, base);
+  }
+#if defined(__aarch64__)
+  const float64x2_t step01 = vsetq_lane_f64(ratio, vdupq_n_f64(0.0), 1), step2 = vdupq_n_f64(2.0 * ratio);
+  const double even[4] = {ratio, ratio, ratio, ratio};
+#endif
+  for (; j + 4 <= frames; j += 4) {
+    int64_t ks[4];
+#if defined(__aarch64__)
+    float64x2_t p01, p23;
+    if (exact) {
+      // Every sum here is exact, so the four are the numbers the chain reaches.
+      p01 = vaddq_f64(vdupq_n_f64(p), step01);
+      p23 = vaddq_f64(p01, step2);
+      p += 4.0 * ratio;
+    } else {
+      const double* const r = pf.ratios != nullptr ? pf.ratios + j : even;
+      const double p1 = p + r[0], p2 = p1 + r[1], p3 = p2 + r[2];
+      p01 = vsetq_lane_f64(p1, vdupq_n_f64(p), 1);
+      p23 = vsetq_lane_f64(p3, vdupq_n_f64(p2), 1);
+      p = p3 + r[3];
+    }
+    const float32x4_t t = splitPositions(p01, p23, ks);
+#else
+    float frac[4];
+    for (int l = 0; l < 4; ++l) {
+      const double q = exact ? p + static_cast<double>(l) * ratio : p;
+      ks[l] = static_cast<int64_t>(q);
+      frac[l] = static_cast<float>(q - static_cast<double>(ks[l]));
+      if (!exact) p += pf.ratios != nullptr ? pf.ratios[j + l] : ratio;
+    }
+    if (exact) p += 4.0 * ratio;
+    const float32x4_t t = vld1q_f32(frac);
+#endif
+    const float32x4_t level = pf.envs != nullptr ? vld1q_f32(pf.envs + j) : envv;
+    // Consecutive positions: the first frame's taps and the last's hold all
+    // seven the group reads.
+    const bool slide = ks[1] == ks[0] + 1 && ks[2] == ks[0] + 2 && ks[3] == ks[0] + 3;
+    float32x4_t rows[4][2];
+    taps(data, Channels, ks[0] - base, rows[0]);
+    taps(data, Channels, ks[3] - base, rows[3]);
+    if (!slide) {
+      taps(data, Channels, ks[1] - base, rows[1]);
+      taps(data, Channels, ks[2] - base, rows[2]);
+    }
+    float32x4_t y[2];
+    for (int c = 0; c < Channels; ++c) {
+      float32x4_t xm1, x0, x1, x2;
+      if (slide) {
+        const float32x4_t next = vextq_f32(rows[3][c], rows[3][c], 1);
+        xm1 = rows[0][c];
+        x0 = vextq_f32(rows[0][c], next, 1);
+        x1 = vextq_f32(rows[0][c], next, 2);
+        x2 = rows[3][c];
+      } else {
+        const float32x4x2_t t01 = vtrnq_f32(rows[0][c], rows[1][c]);
+        const float32x4x2_t t23 = vtrnq_f32(rows[2][c], rows[3][c]);
+        xm1 = vcombine_f32(vget_low_f32(t01.val[0]), vget_low_f32(t23.val[0]));
+        x0 = vcombine_f32(vget_low_f32(t01.val[1]), vget_low_f32(t23.val[1]));
+        x1 = vcombine_f32(vget_high_f32(t01.val[0]), vget_high_f32(t23.val[0]));
+        x2 = vcombine_f32(vget_high_f32(t01.val[1]), vget_high_f32(t23.val[1]));
+      }
+      y[c] = vmulq_f32(hermite4(xm1, x0, x1, x2, t), level);
+    }
+    // A mono sample sounds the same in both outputs.
+    vst1q_f32(o0 + j, vaddq_f32(vld1q_f32(o0 + j), y[0]));
+    vst1q_f32(o1 + j, vaddq_f32(vld1q_f32(o1 + j), y[Channels - 1]));
+  }
+  return runScalar(data, Channels, p, ratio, env, out, 2, start + j, frames - j, pf, j, base);
+}
+
 template <typename T>
 double runNeon(const T* data, int channels, double cursor, double ratio, float env,
                float* const* out, int numChannels, int start, int frames, PerFrame pf,
                int64_t base) {
+  if (numChannels == 2 && channels == 1)
+    return runNeonTwo<T, 1>(data, cursor, ratio, env, out, start, frames, pf, base);
+  if (numChannels == 2 && channels == 2)
+    return runNeonTwo<T, 2>(data, cursor, ratio, env, out, start, frames, pf, base);
   const float32x4_t envv = vdupq_n_f32(env);
   double p = cursor;
   int j = 0;

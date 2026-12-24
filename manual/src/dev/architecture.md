@@ -207,6 +207,19 @@ The setting **Faster audio engine** (`fasterEngine_`) is on for a program that h
 
 Resident audio is held as `Pcm24` (three bytes, little-endian), `Pcm20` (twenty bits a sample, packed so two samples take five bytes), `int16_t` with a per-file scale folded into the voice gain, or `float`. A 16-bit recording is held at 16 bits. `renderVoiceFrom<T>` is instantiated per type so the inner loop never tests which one it reads. `Pcm20` has no conversion operator, so any code that walks it as an array of samples does not compile until it is taught the decoder.
 
+### Fast code on ARM
+
+The Raspberry Pi 5 has Cortex-A76 cores with 128-bit NEON. These rules made the vector run faster there and apply to any new kernel:
+
+- **Widen samples with one table lookup.** `vqtbl1q_u8` turns twelve packed bytes into four 24-bit counts. One value at a time costs several times as much.
+- **Build vectors in registers.** Four floats written to memory one by one and read back as one vector wait until all four writes land. Positions and fractions stay in NEON registers from start to end (`splitPositions`).
+- **Fix the channel counts at compile time.** `runNeonTwo<T, Channels>` serves two outputs, the layout nearly every player has; the general loop serves the rest.
+- **Read each sample once.** Four consecutive frames share seven taps, which two loads hold.
+- **Keep the arithmetic of the plain path.** Same operations, same order, no fused multiply-add: the tests compare the outputs to the bit.
+- **Measure on a cool board.** The processor slows down from about 80 °C. `vcgencmd measure_temp` and `vcgencmd get_throttled` tell before and after a run.
+
+The split Rice decoder has NEON kernels on 64-bit ARM (`Vector` and `decodeLanesNeon` in `SplitRice.cpp`), beside its SSE4.1 and AVX2 ones. The 32-bit ARM build decodes with the plain kernels.
+
 ### Samples held compressed
 
 With samples held compressed, 16-bit and 24-bit samples are held split Rice coded (`SplitRice.h`) and decoded as they play. The coding is lossless. A sample is cut into blocks of 4,096 frames that each decode on their own, so a loop's jump back or a release's start decodes the block it lands in. Per block and channel the encoder picks the best fixed predictor of order 0 to 3, codes stereo as left and right or left and side, whichever is smaller, and stores the residuals in groups of 256 that share one Rice parameter, split into a packed stream of low bits and a unary stream, so the decoder has no branch per value.
