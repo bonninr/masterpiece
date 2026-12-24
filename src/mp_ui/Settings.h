@@ -683,6 +683,8 @@ private:
   juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  juce::TextButton fill_{TRANS("Fill between")};  // the pipes between the marked ones (#1821)
+  void fillPipes();
   std::unique_ptr<VoicingPipeDesk> desk_;
   juce::Viewport deskView_;
   VoicingField deskField() const;

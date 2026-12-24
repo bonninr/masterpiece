@@ -3781,6 +3781,27 @@ public:
   // order, takes its place on the straight line between the two values.
   std::function<void(int fromNote, float fromValue, int toNote, float toValue)> onStroke;
   std::function<void()> onSetEnd;  // the drag ended
+  std::function<void()> onMarks;   // the marked pipes changed
+
+  // The pipes set one at a time are marked: Fill between draws the others
+  // from them (#1821). A right-click marks a pipe or takes its mark away. The
+  // marks belong to one rank and one value, which `of` names.
+  void setMarksOf(const juce::String& of) {
+    if (of == marksOf_) return;
+    marksOf_ = of;
+    clearMarks();
+  }
+  void clearMarks() {
+    if (marks_.empty()) return;
+    marks_.clear();
+    marksChanged();
+  }
+  std::map<int, float> marked() const {
+    std::map<int, float> out;
+    for (size_t i = 0; i < notes_.size(); ++i)
+      if (marks_.count(notes_[i]) != 0) out[notes_[i]] = static_cast<float>(faders_[i]->getValue());
+    return out;
+  }
 
   void setTooltip(const juce::String& text) {
     tooltip_ = text;
@@ -3854,6 +3875,13 @@ public:
   void mouseDown(const juce::MouseEvent& e) override {
     const int i = indexAt(e.x);
     if (i < 0) return;
+    const int note = notes_[static_cast<size_t>(i)];
+    if (e.mods.isPopupMenu()) {
+      if (marks_.erase(note) == 0) marks_.insert(note);
+      marksChanged();
+      return;
+    }
+    crossed_ = false;
     if (onChoose) onChoose(notes_[static_cast<size_t>(i)]);
     lastIndex_ = i;
     lastValue_ = valueAt(i, e.y);
@@ -3863,11 +3891,13 @@ public:
     if (lastIndex_ < 0 || notes_.empty()) return;
     const int i = juce::jlimit(0, static_cast<int>(notes_.size()) - 1, indexAt(e.x, true));
     const float v = valueAt(i, e.y);
+    crossed_ = crossed_ || i != lastIndex_;
     stroke(lastIndex_, lastValue_, i, v);
     lastIndex_ = i;
     lastValue_ = v;
   }
   void mouseUp(const juce::MouseEvent&) override {
+    if (lastIndex_ >= 0 && !crossed_) mark(lastIndex_);
     if (lastIndex_ >= 0 && onSetEnd) onSetEnd();
     lastIndex_ = -1;
   }
@@ -3887,6 +3917,7 @@ public:
     const float v = juce::jlimit(-r, r, static_cast<float>(faders_[static_cast<size_t>(i)]->getValue()) +
                                             (wheel.deltaY > 0 ? step : -step));
     stroke(i, v, i, v);
+    mark(i);
     if (onSetEnd) onSetEnd();
   }
 
@@ -3917,8 +3948,24 @@ public:
                  juce::Justification::centred);
     }
   }
+  // A marked pipe has a dot at the foot of its fader.
+  void paintOverChildren(juce::Graphics& g) override {
+    g.setColour(tone(juce::Colour(0xffffd24a)));
+    for (size_t i = 0; i < notes_.size(); ++i)
+      if (marks_.count(notes_[i]) != 0) {
+        const auto b = faders_[i]->getBounds().toFloat();
+        g.fillEllipse(b.getCentreX() - 3.0f, b.getBottom() - 7.0f, 6.0f, 6.0f);
+      }
+  }
 
 private:
+  void mark(int i) {
+    if (marks_.insert(notes_[static_cast<size_t>(i)]).second) marksChanged();
+  }
+  void marksChanged() {
+    repaint();
+    if (onMarks) onMarks();
+  }
   void applyRange() {
     const double r = voicingRange(field_);
     const bool tuning = field_ == VoicingField::Tuning;
@@ -3958,6 +4005,9 @@ private:
   int chosen_ = -1;
   int lastIndex_ = -1;
   float lastValue_ = 0.0f;
+  bool crossed_ = false;  // the drag left the pipe it began on
+  std::set<int> marks_;   // notes
+  juce::String marksOf_;
   juce::String tooltip_;
 };
 
@@ -4226,6 +4276,13 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     loadCurrentIntoSliders();
   };
   desk_->onSetEnd = [this] { proc_.restartTestNote(); };
+  desk_->onMarks = [this] { fill_.setEnabled(desk_->marked().size() >= 2); };
+  addAndMakeVisible(fill_);
+  fill_.setTooltip(TRANS("Sets every other pipe from the marked ones: on a smooth curve through them, and "
+                         "level beyond the first and the last. A pipe set by itself is marked with a dot; a "
+                         "right-click marks it or takes the mark away."));
+  fill_.onClick = [this] { fillPipes(); };
+  fill_.setEnabled(false);
   deskView_.setViewedComponent(desk_.get(), false);
   deskView_.setScrollBarsShown(false, true);
   deskView_.setScrollBarThickness(CalloutGrip::kScrollBar);
@@ -4501,6 +4558,35 @@ VoicingField VoicingPanel::deskField() const {
   }
 }
 
+void VoicingPanel::fillPipes() {
+  VoicingTarget t = target();
+  const auto marked = desk_->marked();
+  if (t.ranks.empty() || marked.size() < 2) return;
+  t.scope = VoicingScope::Pipe;
+  const unsigned which = voicingValuesOf(deskField());
+  {
+    const MasterpieceProcessor::AudioLock audio(proc_);
+    // Each rank by its own notes: one may reach further than the first.
+    const auto ranks = t.ranks;
+    for (const Id rankId : ranks) {
+      const auto it = proc_.organModel().ranks.find(rankId);
+      if (it == proc_.organModel().ranks.end()) continue;
+      std::vector<int> notes;
+      for (const auto& pipe : it->second.pipes) notes.push_back(pipe.midiNote);
+      t.ranks = {rankId};
+      for (const auto& [note, value] : fillBetween(marked, notes)) {
+        PipeVoicing v;
+        setVoicingValue(v, deskField(), value);
+        t.note = note;
+        setVoicing(proc_.voicing().live(), proc_.organModel(), t, v, which);
+      }
+    }
+  }
+  proc_.voicingChanged();
+  loadCurrentIntoSliders();
+  proc_.restartTestNote();
+}
+
 void VoicingPanel::setDeskRange() {
   const double r = voicingRange(deskField());
   const bool tuning = deskField() == VoicingField::Tuning;
@@ -4526,6 +4612,9 @@ void VoicingPanel::refreshDesk() {
       for (const auto& pipe : it->second.pipes)
         if (pipeAt.emplace(pipe.midiNote, pipe.pipeId).second) notes.push_back(pipe.midiNote);
   std::sort(notes.begin(), notes.end());
+  juce::String of(static_cast<int>(field));
+  for (const Id id : t.ranks) of << " " << juce::String(static_cast<juce::int64>(id));
+  desk_->setMarksOf(of);
   desk_->setNotes(notes);
   desk_->setValues([&](int note) { return voicingValue(set.pipe(pipeAt.at(note)), field); });
   const float rankValue = t.ranks.empty() ? 0.0f : voicingValue(set.rank(t.ranks.front()), field);
@@ -4744,6 +4833,8 @@ void VoicingPanel::resized() {
   rankEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   row.removeFromLeft(kGap);
   pipeEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
+  row.removeFromLeft(kGap);
+  fill_.setBounds(row.removeFromLeft(130).reduced(0, 1));
   status_.setBounds(r.removeFromBottom(kRow));
   auto pipes = r.removeFromTop(std::min(r.getHeight(), 190));
   // The rank's track and the pipes' tracks level with each other: the
