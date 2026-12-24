@@ -1,0 +1,10 @@
+# Volume buttons and the glow on drawn stops
+"Volume buttons" = "Tlačítka hlasitosti"
+"What a press of Master volume + or - does, and where they stop" = "Co udělá stisk Hlavní hlasitost + nebo -, a kde se zastaví"
+"Step %1 dB" = "Krok %1 dB"
+"Lowest %1 dB" = "Nejníže %1 dB"
+"Highest %1 dB" = "Nejvýše %1 dB"
+"Master volume +" = "Hlavní hlasitost +"
+"Master volume -" = "Hlavní hlasitost -"
+"Glow on drawn stops" = "Záře kolem zapnutých rejstříků"
+"A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Jasný obrys kolem každého zapnutého rejstříku, spojky a tremulantu, ve tvaru jeho táhla nebo sklopky, pro hráče, kteří obrázky těžko rozlišují."

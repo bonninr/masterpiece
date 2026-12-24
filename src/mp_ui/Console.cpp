@@ -156,6 +156,7 @@ void ConsoleView::rebuild() {
   routingTick_ = kRoutingEvery;  // the new keys are routed on the next look
   pageIds_.clear();
   cache_.clear();
+  glows_.clear();
   hasArtwork_ = false;
   extent_ = {};
   organRoot_ = proc_.organRootDir();
@@ -265,6 +266,7 @@ void ConsoleView::rebuild() {
       item.engagedIndex = sit->second->dispIndexEngaged;
       item.disengagedIndex = sit->second->dispIndexDisengaged;
       item.clickable = sit->second->clickable;
+      item.glows = item.clickable && sit->second->latching;
     }
 
     if (const auto cit = controlByInstance.find(inst.instanceId);
@@ -326,7 +328,11 @@ void ConsoleView::rebuild() {
   std::stable_sort(items_.begin(), items_.end(),
                    [](const Item& a, const Item& b) { return a.layer < b.layer; });
   for (auto& item : items_)
-    if (item.switchId != 0) item.loadedIndex = frameIndexFor(item);
+    if (item.switchId != 0) {
+      item.loadedIndex = frameIndexFor(item);
+      if (item.tiled || item.bounds.getWidth() * 3 > extent_.getWidth() || item.bounds.getHeight() * 3 > extent_.getHeight())
+        item.glows = false;
+    }
 
   // Keys that came from drawn switches go in front of the assembled ones, and
   // the sharps in front of those, so a click lands on the narrowest thing
@@ -872,9 +878,11 @@ bool ConsoleView::lookForChanges() {
   for (auto& item : items_) {
     if (item.switchId == 0 && item.controlId == 0) continue;
     const int frame = frameIndexFor(item);
-    if (frame == item.shownIndex) continue;
+    const bool on = shownGlow_ && item.glows && switchedOn(item);
+    if (frame == item.shownIndex && on == item.shownOn) continue;
     item.shownIndex = frame;
-    mark(item.bounds);
+    item.shownOn = on;
+    mark(shownGlow_ && item.glows ? item.bounds.expanded(glowReach(item)) : item.bounds);
   }
 
   // The screen reader is told the state of the drawn controls as well: the
@@ -889,7 +897,8 @@ bool ConsoleView::lookForChanges() {
                                ? (static_cast<int64_t>(map.learningKind()) << 40) ^
                                      static_cast<int64_t>(map.learningTarget())
                                : -1;
-  const bool learningMoved = learning != shownLearning_;
+  const bool learningMoved = learning != shownLearning_ || shownGlow_ != proc_.stopGlow();
+  shownGlow_ = proc_.stopGlow();
   shownLearning_ = learning;
 
   // Many at once -- a general piston, a cancel, the first tick of a page --
@@ -978,6 +987,91 @@ int ConsoleView::frameIndexFor(const Item& item) const {
   // A set that names no frame for a state falls back to what the instance
   // declares, rather than drawing nothing.
   return chosen > 0 ? chosen : item.defaultIndex;
+}
+
+bool ConsoleView::switchedOn(const Item& item) const {
+  return item.switchId != 0 &&
+         proc_.shownSwitchEngaged(item.shownSwitchId != 0 ? item.shownSwitchId : item.switchId);
+}
+
+juce::Image ConsoleView::glowFor(const juce::Image& picture, juce::Rectangle<int> size, juce::Rectangle<int> area,
+                                 int reach) {
+  const int w = size.getWidth(), h = size.getHeight(), W = w + 2 * reach, H = h + 2 * reach;
+  // The shape, a byte a pixel.
+  std::vector<uint8_t> shape(static_cast<size_t>(W) * static_cast<size_t>(H), 0);
+  const auto at = [W](int x, int y) { return static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x); };
+  bool cut = false, any = false;
+  if (picture.isValid() && picture.hasAlphaChannel()) {
+    const juce::Image::BitmapData px(picture, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < juce::jmin(h, px.height); ++y)
+      for (int x = 0; x < juce::jmin(w, px.width); ++x) {
+        const bool in = px.getPixelColour(x, y).getAlpha() >= 128;
+        shape[at(x + reach, y + reach)] = in ? 1 : 0;
+        any = any || in;
+        cut = cut || !in;
+      }
+  }
+  if (!cut || !any) {
+    juce::Image mask(juce::Image::ARGB, W, H, true);
+    {
+      juce::Graphics g(mask);
+      g.setColour(juce::Colours::white);
+      const auto r = area.translated(reach, reach).toFloat();
+      g.fillRoundedRectangle(r, juce::jmin(r.getWidth(), r.getHeight()) * 0.15f);
+    }
+    const juce::Image::BitmapData px(mask, juce::Image::BitmapData::readOnly);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) shape[at(x, y)] = px.getPixelColour(x, y).getAlpha() >= 128 ? 1 : 0;
+  }
+  // How far each pixel is from the shape along its row, then over the rows.
+  const int far = reach + 1;
+  std::vector<int> along(shape.size(), far);
+  for (int y = 0; y < H; ++y) {
+    for (int x = 0, d = far; x < W; ++x) along[at(x, y)] = d = shape[at(x, y)] ? 0 : juce::jmin(far, d + 1);
+    for (int x = W - 1, d = far; x >= 0; --x) {
+      d = juce::jmin(along[at(x, y)], d + 1);
+      along[at(x, y)] = d;
+    }
+  }
+  juce::Image out(juce::Image::ARGB, W, H, true);
+  juce::Image::BitmapData to(out, juce::Image::BitmapData::writeOnly);
+  const juce::Colour bright(0xffffd400), dark(0xff000000);
+  const float rim = juce::jmax(1.0f, static_cast<float>(reach) * 0.25f);  // the dark edge
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      if (shape[at(x, y)]) {
+        to.setPixelColour(x, y, bright.withAlpha(0.18f));
+        continue;
+      }
+      int best = far * far;
+      for (int dy = -reach; dy <= reach; ++dy)
+        if (y + dy >= 0 && y + dy < H) {
+          const int dx = along[at(x, y + dy)];
+          best = juce::jmin(best, dx * dx + dy * dy);
+        }
+      const float d = std::sqrt(static_cast<float>(best)), left = static_cast<float>(reach) + 0.5f - d;
+      if (left <= 0.0f) continue;
+      to.setPixelColour(x, y, left > rim ? bright : dark.withAlpha(0.8f * juce::jmin(1.0f, left)));
+    }
+  return out;
+}
+
+void ConsoleView::paintGlows(juce::Graphics& g) {
+  for (const auto& item : items_) {
+    if (!item.glows || !switchedOn(item)) continue;
+    const int reach = glowReach(item);
+    if (!g.clipRegionIntersects(item.bounds.expanded(reach))) continue;
+    const int frame = frameIndexFor(item);
+    const auto area = item.hitBounds.translated(-item.bounds.getX(), -item.bounds.getY());
+    auto& glow = glows_[{static_cast<int64_t>(item.imageSetId), frame, item.bounds.getWidth(), item.bounds.getHeight(),
+                         area.getX(), area.getY(), (static_cast<int64_t>(area.getWidth()) << 32) | area.getHeight()}];
+    if (glow.isNull()) {
+      const juce::Image* img = imageFor(item.imageSetId, frame);
+      glow = glowFor(img != nullptr ? *img : juce::Image(), item.bounds.withZeroOrigin(), area, reach);
+    }
+    g.setOpacity(1.0f);
+    g.drawImageAt(glow, item.bounds.getX() - reach, item.bounds.getY() - reach);
+  }
 }
 
 const juce::Image* ConsoleView::imageFor(Id imageSetId, int index) {
@@ -1178,6 +1272,8 @@ void ConsoleView::paint(juce::Graphics& g) {
     }
     ++drawn;
   }
+
+  if (proc_.stopGlow()) paintGlows(g);
 
   // Engraved text sits on the furniture it labels, so it is drawn after the
   // artwork and before the manuals.

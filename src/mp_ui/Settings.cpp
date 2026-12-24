@@ -655,6 +655,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
             "comes up ready to play. F11 or Escape leaves full screen."));
   fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
+  addAndMakeVisible(stopGlow_);
+  stopGlow_.setToggleState(proc_.stopGlow(), juce::dontSendNotification);
+  stopGlow_.setTooltip(TRANS("A bright outline round every stop, coupler and tremulant that is on, in the shape of its "
+                             "knob or tab, for players who find the pictures hard to tell apart."));
+  stopGlow_.onClick = [this] { proc_.setStopGlow(stopGlow_.getToggleState()); };
   // The vector engine, on unless the player turns it off. It changes at
   // once, so the same chord can be heard both ways.
   addAndMakeVisible(faster_);
@@ -1448,12 +1453,12 @@ void EnginePanel::applyPart() {
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &loadTicks_, &cacheDirLabel_,
+  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
                      &cacheWhenLabel_, &cacheWhen_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &cacheLabel_, &cache_,
+  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
   displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
   const List& mine = part_ == Part::Loading ? loading
@@ -1624,6 +1629,7 @@ void EnginePanel::resized() {
   if (displayMode_.isVisible()) r.removeFromTop(kGap);
   line(reopen_);
   line(fullScreenStart_);
+  line(stopGlow_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});

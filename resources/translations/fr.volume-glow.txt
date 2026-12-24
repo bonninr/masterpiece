@@ -1,0 +1,10 @@
+# Volume buttons and the glow on drawn stops
+"Volume buttons" = "Boutons de volume"
+"What a press of Master volume + or - does, and where they stop" = "Ce que fait un appui sur Volume général + ou -, et où ils s'arrêtent"
+"Step %1 dB" = "Pas de %1 dB"
+"Lowest %1 dB" = "Minimum %1 dB"
+"Highest %1 dB" = "Maximum %1 dB"
+"Master volume +" = "Volume général +"
+"Master volume -" = "Volume général -"
+"Glow on drawn stops" = "Halo autour des jeux tirés"
+"A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Un contour lumineux autour de chaque jeu, accouplement et tremblant tiré, à la forme de son tirant ou de son domino, pour les organistes qui distinguent mal les images."

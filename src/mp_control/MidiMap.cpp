@@ -221,6 +221,8 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperFrame: return "stepper-frame";
     case MidiTargetKind::CrescendoUp: return "crescendo-up";
     case MidiTargetKind::CrescendoDown: return "crescendo-down";
+    case MidiTargetKind::VolumeUp: return "volume-up";
+    case MidiTargetKind::VolumeDown: return "volume-down";
     case MidiTargetKind::None: break;
   }
   return "none";
@@ -294,6 +296,8 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-frame") return MidiTargetKind::StepperFrame;
   if (s == "crescendo-up") return MidiTargetKind::CrescendoUp;
   if (s == "crescendo-down") return MidiTargetKind::CrescendoDown;
+  if (s == "volume-up") return MidiTargetKind::VolumeUp;
+  if (s == "volume-down") return MidiTargetKind::VolumeDown;
   return MidiTargetKind::None;
 }
 
@@ -898,6 +902,8 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::MetronomeBeats:
     case MidiTargetKind::PitchStep:
     case MidiTargetKind::Panic:
+    case MidiTargetKind::VolumeUp:
+    case MidiTargetKind::VolumeDown:
       // These fire on the press. Acting on the release too would move two
       // frames, or turn a page and turn it straight back -- exactly the
       // failure an organist would notice mid-piece and could not explain.

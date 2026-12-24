@@ -164,6 +164,9 @@ enum class MidiTargetKind {
   // Show scope and Set scope, held or toggled as the setter is.
   ScopeShow,
   ScopeSet,
+  // The master volume a step up or down on a button (#1810).
+  VolumeUp,
+  VolumeDown,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -657,6 +660,8 @@ public:
       case MidiTargetKind::MetronomeBeats:
       case MidiTargetKind::PitchStep:
       case MidiTargetKind::Panic:
+      case MidiTargetKind::VolumeUp:
+      case MidiTargetKind::VolumeDown:
       case MidiTargetKind::ConsoleDisplay:
         return true;
       default:

@@ -139,6 +139,10 @@ private:
   juce::ToggleButton mappedOnly_{TRANS("Mapped only")};
   // The numbers of combination buttons kept from organ to organ.
   juce::ToggleButton sameCounts_{TRANS("Same combination buttons on every organ")};
+  // The step of the master volume's buttons and the levels they stop at.
+  static int itemOf(float db) { return 1000 + juce::roundToInt(db * 10.0f); }
+  juce::Label volumeLabel_;
+  juce::ComboBox volumeStep_, volumeLow_, volumeHigh_;
   juce::ListBox list_;
   juce::Label state_;
   juce::TextButton learn_{TRANS("Learn")}, turn_{TRANS("Learn in turn")}, skip_{TRANS("Skip")},

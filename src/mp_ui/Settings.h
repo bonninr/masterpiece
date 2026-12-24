@@ -278,6 +278,7 @@ private:
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
   juce::ToggleButton fullScreenStart_{TRANS("Start Masterpiece in full screen")};
+  juce::ToggleButton stopGlow_{TRANS("Glow on drawn stops")};
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};

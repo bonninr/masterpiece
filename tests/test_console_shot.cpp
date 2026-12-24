@@ -39,6 +39,7 @@ struct ConsoleShotProbe final : mp::test::Test {
       juce::MidiBuffer none;
       proc.processBlock(buf, none);
     }
+    proc.setStopGlow(std::getenv("MP_SHOTS_GLOW") != nullptr);
     mp::ui::ConsoleView console(proc);
     const auto size = console.artworkBounds();
     console.setSize(juce::jmax(400, size.getRight()), juce::jmax(300, size.getBottom()));
