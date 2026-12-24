@@ -9,7 +9,7 @@
 "late" = "pozdě"
 "Late since opened" = "Pozdě od otevření"
 "%1 of %2 blocks (%3 ms each)" = "%1 z %2 bloků (po %3 ms)"
-"Render threads" = "Vlákna renderování"
+"Render threads" = "Vykreslovací vlákna"
 "Thread %1" = "Vlákno %1"
 "The audio thread renders alone" = "Zvukové vlákno renderuje samo"
 "Thread 1 is the audio thread: its share is the blocks above" = "Vlákno 1 je zvukové vlákno: jeho podíl jsou bloky výše"
