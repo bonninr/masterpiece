@@ -163,6 +163,7 @@ public:
   static int64_t estimateLeftMs(const std::vector<int64_t>& finishedMs, int64_t currentMs, int runsAfter);
   int runCount() const { return static_cast<int>(runs_.size() + plan_.size()) + (phase_ == Phase::Settle || phase_ == Phase::Level ? 1 : 0); }
   int chordNow() const { return keys_; }
+  int stopsNow() const { return stops_; }
 
   // The share of voices a setup must add over the player's own to count as
   // better: below it is the noise of one run against another.

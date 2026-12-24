@@ -61,6 +61,27 @@ std::unordered_set<mp::Id> registrationStops(const mp::MasterpieceProcessor& pro
 int mpEnvInt(const char* n, int d) { const char* v = std::getenv(n); return v != nullptr && *v != 0 ? std::atoi(v) : d; }
 int mpBlock() { return mpEnvInt("MP_POLY_BLOCK", 256); }
 double mpRate() { return mpEnvInt("MP_POLY_RATE", 48000); }
+// MP_POLY_PACED: each block no sooner than a sound card asks for it. Fed one
+// after the other with no pause, the real-time threads never rest, and the
+// system takes the processor from them for milliseconds at a time (MMCSS
+// leaves other programs a fifth of it, Linux a twentieth): late blocks no
+// player hears.
+class Pace {
+public:
+  explicit Pace(double blockMs)
+    : block_(std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double, std::milli>(blockMs))) {}
+  void wait() {
+    if (!on_) return;
+    while (Clock::now() < due_) std::this_thread::sleep_for(std::chrono::microseconds(50));
+    due_ = std::max(due_ + block_, Clock::now());
+  }
+
+private:
+  using Clock = std::chrono::steady_clock;
+  const bool on_ = std::getenv("MP_POLY_PACED") != nullptr;
+  const Clock::duration block_;
+  Clock::time_point due_ = Clock::now();
+};
 
 // The process's processor time, user and kernel, in seconds. clock() counts
 // wall time on Windows, and the load's "cores" read 1.0 there (#1595).
@@ -329,6 +350,7 @@ public:
       if (!any) break;
     }
     const double blockMs = mpBlock() * 1000.0 / mpRate();
+    Pace pace(blockMs);
     std::printf("    poly: retuned samples %d\n", (int)r.proc.retunedSamples());
     std::printf("    poly: manuals %d keys %d block %.3f ms\n", ch, (int)keys.size(), blockMs);
     int down = 0;
@@ -341,6 +363,7 @@ public:
       double total = 0.0, worst = 0.0;
       const int n = 400;
       for (int i = 0; i < n; ++i) {
+        pace.wait();
         const auto t0 = std::chrono::steady_clock::now();
         r.block();
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -377,6 +400,7 @@ public:
             m.addEvent(juce::MidiMessage::noteOff(keys[next].first, keys[next].second), 0);
             m.addEvent(juce::MidiMessage::noteOn(keys[next].first, keys[next].second, (juce::uint8)100), 1);
           }
+        pace.wait();
         const auto t0 = std::chrono::steady_clock::now();
         r.block(m);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -1674,6 +1698,9 @@ public:
     juce::MessageManager::getInstance();
     mp::MasterpieceProcessor proc;
     proc.licenceAsker = [](const std::string&, const std::string&) { return true; };
+    // The rate as a sound card tells it: without it a block has no time of
+    // its own, and none is ever counted late.
+    proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
     const auto res = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
     MP_CHECK(res.ok, "the set loads");
@@ -1689,13 +1716,35 @@ public:
     double now = 0.0;
     check.start(0, mp::ui::ProcessorPerfRig::available(true));
     const double blockMs = 256.0 * 1000.0 / 48000.0;
-    while (check.running()) {
+    using Clock = std::chrono::steady_clock;
+    const auto since = [](Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); };
+    // MP_POLY_FIRST: the player's own settings only, not every option.
+    const bool first = std::getenv("MP_POLY_FIRST") != nullptr;
+    Pace pace(blockMs);
+    int keys = -1, stops = 0, most = 0, blocks = 0;
+    double total = 0.0, worst = 0.0;
+    while (check.running() && !(first && check.runIndex() > 0)) {
+      pace.wait();
       buf.clear();
       juce::MidiBuffer none;
+      const auto t0 = Clock::now();
       proc.processBlock(buf, none);
+      const double ms = since(t0);
+      total += ms, worst = std::max(worst, ms), ++blocks;
+      most = std::max(most, proc.soundingVoices());
       now += blockMs;
       check.tick(static_cast<int64_t>(now));
+      // Each step of the chord, and each stop drawn: its voices and its load.
+      const int drawn = check.stopsNow();
+      if (check.chordNow() != keys || drawn != stops) {
+        if (keys > 0)
+          std::printf("    check: %3d keys %3d stops %6d voices load %5.1f%% slowest %5.1f%% late so far %lld\n", keys, stops, most,
+                      100.0 * total / blocks / blockMs, 100.0 * worst / blockMs, static_cast<long long>(proc.lateBlocksTotal()));
+        std::fflush(stdout);
+        keys = check.chordNow(), stops = drawn, most = blocks = 0, total = worst = 0.0;
+      }
     }
+    if (check.running()) check.cancel();
     std::printf("%s\n", mp::ui::perfCheckReport(proc, check).toRawUTF8());
     proc.releaseResources();
   }

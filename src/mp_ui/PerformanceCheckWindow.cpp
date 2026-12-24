@@ -623,7 +623,7 @@ public:
       : juce::Thread("performance bench"), bench_(bench), folder_(std::move(folder)), rate_(rate),
         cancelled_(cancelled), done_(std::move(done)) {}
   void run() override {
-    BenchOrganOptions o;
+    BenchOrganOptions o = benchOrganFor(juce::SystemStats::getNumCpus(), juce::SystemStats::getMemorySizeInMegabytes());
     o.sampleRate = rate_;
     const auto made = writeBenchOrgan(folder_.getFullPathName().toStdString(), o,
                                       [this](double) { return !cancelled_.load() && !threadShouldExit(); });
