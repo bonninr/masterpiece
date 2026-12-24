@@ -125,6 +125,14 @@ std::string stemOf(const std::string& fileName) {
   std::string s = lower(fileName);
   static const std::regex volume(R"(\.part\d+\.rar$|\.r\d\d$)");
   s = std::regex_replace(s, volume, "");
+  // "Name_Data.part01.CompPkg_Hauptwerk_rar" and "Name_Organ.CompPkg_Hauptwerk_rar":
+  // an organ's samples in volumes and its definition apart.
+  static const std::regex newer(R"((\.part\d+)?\.comppkg[._]hauptwerk_rar$)");
+  if (std::regex_search(s, newer)) {
+    s = std::regex_replace(s, newer, "");
+    static const std::regex half(R"([_ -](data|organ)$)");
+    s = std::regex_replace(s, half, "");
+  }
   if (endsWith(s, ".rar")) s.resize(s.size() - 4);
   static const std::regex suffix(R"(\.(custom)?organ\.comppkg[._]hauptwerk.*$|\.comppkg[._]hauptwerk.*$)");
   s = std::regex_replace(s, suffix, "");
@@ -150,10 +158,11 @@ std::string originalOf(const std::string& fileName) {
 }
 
 // The volume number of a multi-volume member, or -1. "Name.part3.rar" is 3;
-// the old scheme's "Name.rar" is 0 and "Name.r00" is 1.
+// the old scheme's "Name.rar" is 0 and "Name.r00" is 1. Hauptwerk's newer
+// packages put their own ending last: "Name.part03.CompPkg_Hauptwerk_rar".
 int volumeNumber(const std::string& fileName, std::string& setName) {
   // Up to six digits: a longer number is not a volume, and would not fit an int.
-  static const std::regex partN(R"(^(.*)\.part(\d{1,6})\.rar$)", std::regex::icase);
+  static const std::regex partN(R"(^(.*)\.part(\d{1,6})(?:\.CompPkg[._]Hauptwerk_rar|\.rar)$)", std::regex::icase);
   static const std::regex rNN(R"(^(.*)\.r(\d\d)$)", std::regex::icase);
   std::smatch m;
   if (std::regex_match(fileName, m, partN)) {
@@ -1336,7 +1345,7 @@ std::vector<std::string> OrganArchive::carryingIn(const std::vector<std::string>
       if (!isOrganArchive(name) || !originalOf(name).empty()) continue;
       // A later volume of a set: "Name.part2.rar", "Name.r00". "Name.part1.rar"
       // and the old scheme's "Name.rar" are first volumes.
-      static const std::regex partOne(R"(\.part0*1\.rar$)", std::regex::icase);
+      static const std::regex partOne(R"(\.part0*1(\.CompPkg[._]Hauptwerk_rar|\.rar)$)", std::regex::icase);
       std::string setName;
       const int volume = volumeNumber(name, setName);
       if (volume > 1 || (volume == 1 && !std::regex_search(name, partOne))) continue;
@@ -1407,9 +1416,14 @@ bool OrganArchive::discover(const std::string& path, std::string& error) {
       if (stemOf(original) == stem) renamed.push_back(name);
     }
     std::string setName;
-    const int vol = volumeNumber(name, setName);
+    int vol = volumeNumber(name, setName);
     if (vol < 0 && !isOrganArchive(name)) continue;
     if (stemOf(name) != stem) continue;
+    // Packages numbered this way that are whole archives each, not volumes.
+    if (vol >= 0 && endsWith(lower(name), "_hauptwerk_rar")) {
+      const ArchiveKind kind = inspectArchive(mp::utf8Of(e.path()));
+      if (kind.format != ArchiveKind::Format::Unknown && !kind.multiVolume) vol = -1;
+    }
     if (vol >= 0) volumeSets[setName][vol] = mp::utf8Of(e.path());
     else singles.push_back(mp::utf8Of(e.path()));
   }
