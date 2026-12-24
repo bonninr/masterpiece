@@ -276,7 +276,7 @@ private:
   void showPreload(int64_t frames);
   juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
   juce::ToggleButton compress_{TRANS("Compression in memory")};
-  // Full or light compression, beside the box.
+  // How hard the samples are compressed, beside the box.
   juce::ComboBox compressLevel_;
   // Greys out compression for the resident formats it does not code (#591),
   // and the level while compression is off.

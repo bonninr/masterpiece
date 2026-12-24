@@ -116,12 +116,13 @@ struct Organ {
 };
 
 // Until the streamer has read all it will: two of its passes in a row that
-// read nothing more. Up to two seconds: a busy machine keeps it waiting.
+// read nothing more, or no voice left to read for. Up to two seconds: a busy
+// machine keeps it waiting.
 void settle(const mp::VoiceEngine& eng) {
   int64_t pass = eng.streamerPasses();
   int64_t reads = eng.streamReads();
   int quiet = 0;
-  for (int i = 0; i < 2000 && quiet < 2; ++i) {
+  for (int i = 0; i < 2000 && quiet < 2 && eng.streamingVoices() > 0; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
     if (eng.streamerPasses() == pass) continue;
     pass = eng.streamerPasses();
