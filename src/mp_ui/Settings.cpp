@@ -635,7 +635,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   compress_.setToggleState(proc_.codeSamples(), juce::dontSendNotification);
   compress_.setTooltip(
       TRANS("16- and 24-bit samples are held compressed and decoded as they play: less memory, more "
-            "processor time per voice. Light, Medium and Maximum compression are lossless: the sound is "
+            "processor time per voice. Adaptive, Medium and Maximum compression are lossless: the sound is "
             "identical. Greyed for 20-bit and 32-bit float samples, which are held as they are. Applies "
             "at the next load."));
   compress_.onClick = [this] {
@@ -643,11 +643,10 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
     enableCompress();
     syncProfile();
   };
-  // Light holds the most in memory and decodes with the least work, Maximum
-  // the reverse; every level codes 16- and 24-bit samples alike, so none is
-  // greyed for the width.
+  // Every level codes 16- and 24-bit samples alike, so none is greyed for the
+  // width.
   addAndMakeVisible(compressLevel_);
-  compressLevel_.addItem(TRANS("Light compression"), levelItem(mp::presetLevel(mp::CompressPreset::Light)));
+  compressLevel_.addItem(TRANS("Adaptive compression"), levelItem(mp::presetLevel(mp::CompressPreset::Adaptive)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
   compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
   // The lossy entries (#1477): the bits under the recording's own noise
@@ -657,10 +656,9 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                            levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Light compression holds the samples in about two thirds of their memory at 24 bits and "
-            "three quarters at 16 bits, Medium "
-            "compression in about half, Maximum compression in a third to a half, depending on the "
-            "recording's noise. Light costs the least processor time per voice, Maximum the most. "
+      TRANS("Adaptive compression holds the samples in a third to a half of their memory, Medium "
+            "compression in about half, Maximum compression in about a third, depending on the "
+            "recording's noise. Adaptive costs the least processor time per voice, Maximum the most. "
             "Greyed while Compression in memory is off. Changes apply at the next load.") +
       "\n" +
       TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "

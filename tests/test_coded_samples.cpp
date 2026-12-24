@@ -844,7 +844,7 @@ static CodedPlaybackPerfTest g_codedPlaybackPerf;
 // The choices of the compression box side by side (#1343): for each, at 16
 // and 24 bits, how many times smaller the samples are held and what 256
 // voices cost to render against plain samples and against Medium compression,
-// the median of three playings each. Light and Medium have to stay lighter
+// the median of three playings each. Adaptive and Medium have to stay lighter
 // on the processor than the level above them, and each has to hold its size.
 class CompressPresetsPerfTest final : public mp::test::Test {
 public:
@@ -863,7 +863,7 @@ public:
       double leastSmaller16, leastSmaller24;
     };
     static constexpr Choice kChoices[] = {
-        {"Light compression", mp::SplitRiceLevel::UltraLight, mp::LossyLevel::None, 1.15, 1.05},
+        {"Adaptive compression", mp::SplitRiceLevel::Adaptive, mp::LossyLevel::None, 1.15, 1.05},
         {"Medium compression", mp::SplitRiceLevel::Light, mp::LossyLevel::None, 1.7, 1.3},
         {"Maximum compression", mp::SplitRiceLevel::Medium, mp::LossyLevel::None, 1.8, 1.35},
         {"Lossy light", mp::SplitRiceLevel::Medium, mp::LossyLevel::Light, 2.05, 2.7},
@@ -915,7 +915,7 @@ public:
       }
       // Each lighter level is there for the processor time it saves; 10 %
       // of slack for a busy machine.
-      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Light costs no more than Medium");
+      MP_CHECK(seconds[0] < 1.1 * seconds[1], std::string(widthName(width)) + ": Adaptive costs no more than Medium");
       MP_CHECK(seconds[1] < 1.1 * seconds[2], std::string(widthName(width)) + ": Medium costs no more than Maximum");
     }
   }

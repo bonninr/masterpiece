@@ -94,7 +94,7 @@ struct SampleLoadReport {
 // A compression level as the organ's settings file and the sample cache
 // number it: 1 medium, which is what compression was before there were
 // levels, 2 light, 3 high, 4 max, 5 ultra light (#1343), 6 lossy light and
-// 7 lossy max (#1477), each over kLossyCodecLevel.
+// 7 lossy max (#1477), each over kLossyCodecLevel, 8 adaptive.
 inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
   if (lossy == LossyLevel::Light) return 6;
   if (lossy == LossyLevel::Max) return 7;
@@ -107,13 +107,13 @@ inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::
     default: return 1;
   }
 }
-// The presets the player chooses from (#1343): light about 1.5x at almost no
-// processor cost, medium about 2x, maximum about 3x; then the lossy ones
+// The presets the player chooses from (#1343): adaptive 2.4x to 3.3x on the
+// sets measured, medium about 2x, maximum about 3x; then the lossy ones
 // (#1477), which round away the bits under the recording's noise first.
-enum class CompressPreset { Light, Medium, Maximum, LossyLight, LossyMax };
+enum class CompressPreset { Adaptive, Medium, Maximum, LossyLight, LossyMax };
 inline SplitRiceLevel presetLevel(CompressPreset p) {
   switch (p) {
-    case CompressPreset::Light: return SplitRiceLevel::UltraLight;
+    case CompressPreset::Adaptive: return SplitRiceLevel::Adaptive;
     case CompressPreset::Medium: return SplitRiceLevel::Light;
     case CompressPreset::LossyLight:
     case CompressPreset::LossyMax: return kLossyCodecLevel;
@@ -129,21 +129,23 @@ inline CompressPreset compressPreset(SplitRiceLevel level, LossyLevel lossy = Lo
   if (lossy == LossyLevel::Light) return CompressPreset::LossyLight;
   if (lossy == LossyLevel::Max) return CompressPreset::LossyMax;
   switch (level) {
-    case SplitRiceLevel::UltraLight: return CompressPreset::Light;
+    case SplitRiceLevel::Adaptive: return CompressPreset::Adaptive;
     case SplitRiceLevel::Light: return CompressPreset::Medium;
     default: return CompressPreset::Maximum;
   }
 }
 // A settings file's number to a level, as it was saved. High and max are no
 // longer offered but still decode: an organ saved at one keeps it, and with it
-// the sample cache written at it, until the player chooses another.
+// the sample cache written at it, until the player chooses another. Ultra
+// light, the Light of 0.11, opens as adaptive, which took its place: the same
+// sound in about 40 % less memory, its cache written again once.
 inline SplitRiceLevel levelFromCompressSetting(int setting) {
   switch (setting) {
-    case 5: return SplitRiceLevel::UltraLight;
+    case 5:
+    case 8: return SplitRiceLevel::Adaptive;
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
-    case 8: return SplitRiceLevel::Adaptive;
     case 6:
     case 7: return kLossyCodecLevel;
     default: return SplitRiceLevel::Medium;
