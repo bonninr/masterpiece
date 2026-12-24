@@ -2,17 +2,21 @@
 //
 // A dry organ recorded close-up needs a room. Hauptwerk sets often ship
 // several perspectives (close / far / rear) which ARE the room, but a set that
-// only offers a dry perspective — or a player using headphones — wants
-// convolution, and it is the one effect where writing our own would be
-// obviously worse than JUCE's: juce::dsp::Convolution is a partitioned
-// uniform/non-uniform engine that hand-rolling would take weeks to match.
+// only offers a dry perspective -- or a player using headphones -- wants
+// convolution. PartitionedConvolver does it; this class reads the room, sets
+// its level, and mixes it with the dry organ.
 //
-// Loading is deferred to a background thread by JUCE itself, so calling
-// loadImpulseResponse() does not stall the audio thread.
+// loadImpulseResponse() builds the room on the calling thread, never the
+// audio thread, which takes it at its next block and fades it in.
 #pragma once
 #include <juce_dsp/juce_dsp.h>
 
 #include <juce_core/juce_core.h>
+
+#include <atomic>
+#include <memory>
+
+#include "PartitionedConvolver.h"
 
 namespace mp {
 
@@ -22,21 +26,15 @@ public:
   void reset();
 
   // Load an IR from a WAV/AIFF file. Returns false only when the file cannot
-  // be seen at all; JUCE reports decode problems asynchronously, so a
-  // successful return means "accepted", not "already in effect".
+  // be read as a room.
   bool loadImpulseResponse(const juce::File& irFile);
   void clear();
 
   bool hasImpulseResponse() const { return loaded_; }
-  // The room is in effect. JUCE builds it on a background thread, posted
-  // from process(), and swaps it in on a later block; until then its
-  // placeholder engine, a one-sample impulse, passes the signal through.
-  // A live device gets there within a fraction of a second; an offline
-  // render, many times faster than real time, has to wait for it.
-  bool ready() const {
-    return loaded_ && fromLeft_.getCurrentIRSize() > 1 &&
-           (!trueStereo_ || fromRight_.getCurrentIRSize() > 1);
-  }
+  // The room is in effect: the audio thread has taken it and faded it in. A
+  // live device gets there in a few blocks; an offline render, many times
+  // faster than real time, has to wait for it (settleOffline).
+  bool ready() const { return loaded_ && settled_.load(std::memory_order_acquire); }
   juce::String impulseResponseName() const { return irName_; }
   // The file chosen, as the player picked it: saved with the organ.
   juce::File impulseResponseFile() const { return irFile_; }
@@ -64,19 +62,27 @@ public:
   static juce::File fileForRate(const juce::File& irFile, double rate);
 
 private:
-  // Non-uniform partitioning: a short head at the audio block size keeps the
-  // reverb at zero latency, and the long tail is done in large partitions.
-  // Uniform partitioning at an ASIO-sized block (32 or 64 samples) spent
-  // most of a core on a two-second room, and live that is a crackle --
-  // reported as "just scratching sound" in #29.
-  static constexpr int kHeadSize = 256;
-  // Two engines, for a true-stereo IR: one carries the left input to both
-  // outputs, the other the right. A two-channel IR uses only the first.
-  juce::dsp::Convolution fromLeft_{juce::dsp::Convolution::NonUniform{kHeadSize}};
-  juce::dsp::Convolution fromRight_{juce::dsp::Convolution::NonUniform{kHeadSize}};
-  bool trueStereo_ = false;
+  // The room as read, at the file's rate and its level: built again when the
+  // device's rate changes.
+  struct Source {
+    juce::AudioBuffer<float> taps;  // two channels, or four for true stereo
+    double rate = 0.0;
+  };
+  std::unique_ptr<PartitionedConvolver> build() const;
+  // The engines' output in place of `left` and `right`, a new room faded in
+  // over the one before it (or over the plain sound, for the first).
+  void processWet(float* left, float* right, int numSamples);
+
+  Source source_;
+  // Handed to the audio thread under `swap_`, which it only ever tries; the
+  // engine it replaces comes back in `retired_`, freed by the next load.
+  juce::SpinLock swap_;
+  std::unique_ptr<PartitionedConvolver> pending_, retired_;
+  std::unique_ptr<PartitionedConvolver> current_, previous_;  // the audio thread's
+  int fadeLeft_ = 0, fadeLength_ = 0;
+  std::atomic<bool> settled_{false};
   double sampleRate_ = 0.0;
-  juce::AudioBuffer<float> right_;
+  juce::AudioBuffer<float> fade_;
   juce::AudioBuffer<float> dry_;
   bool enabled_ = false;
   bool loaded_ = false;

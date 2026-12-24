@@ -32,6 +32,7 @@ add_library(mp_audio STATIC
   DataFolder.h DataFolder.cpp
   SystemMemory.h SystemMemory.cpp
   Convolver.h Convolver.cpp
+  PartitionedConvolver.h PartitionedConvolver.cpp
   RoomCorrection.h RoomCorrection.cpp
   EqCorrections.h EqCorrectionsBundle.cpp
   SpeakerCorrections.h SpeakerCorrections.cpp

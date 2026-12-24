@@ -40,24 +40,87 @@ double octavePower(const float* x, int n, double rate) {
   return bands > 0 ? sum / bands : 0.0;
 }
 
+// The silence before and after a room, below -80 dB in every channel, cut.
+juce::AudioBuffer<float> trimmed(const juce::AudioBuffer<float>& in) {
+  constexpr float kSilence = 1.0e-4f;
+  const int n = in.getNumSamples();
+  int first = n, last = -1;
+  for (int ch = 0; ch < in.getNumChannels(); ++ch) {
+    const float* x = in.getReadPointer(ch);
+    for (int i = 0; i < first; ++i)
+      if (std::abs(x[i]) >= kSilence) first = i;
+    for (int i = n - 1; i > last; --i)
+      if (std::abs(x[i]) >= kSilence) last = i;
+  }
+  juce::AudioBuffer<float> out(in.getNumChannels(), juce::jmax(1, last - first + 1));
+  out.clear();
+  if (last >= first)
+    for (int ch = 0; ch < in.getNumChannels(); ++ch) out.copyFrom(ch, 0, in, ch, first, last - first + 1);
+  return out;
+}
+
+// At another rate, with the level it had.
+juce::AudioBuffer<float> resampled(juce::AudioBuffer<float> in, double from, double to) {
+  if (juce::approximatelyEqual(from, to)) return in;
+  const double ratio = from / to;
+  juce::MemoryAudioSource memory(in, false);
+  juce::ResamplingAudioSource source(&memory, false, in.getNumChannels());
+  const int length = juce::roundToInt(juce::jmax(1.0, in.getNumSamples() / ratio));
+  source.setResamplingRatio(ratio);
+  source.prepareToPlay(length, from);
+  juce::AudioBuffer<float> out(in.getNumChannels(), length);
+  source.getNextAudioBlock({&out, 0, length});
+  out.applyGain(static_cast<float>(ratio));
+  return out;
+}
+
 } // namespace
 
 void Convolver::prepare(const juce::dsp::ProcessSpec& spec) {
-  fromLeft_.prepare(spec);
-  fromRight_.prepare(spec);
   sampleRate_ = spec.sampleRate;
   // The dry path has to be kept whole so the mix is a real crossfade rather
-  // than "wet plus whatever survived". The second buffer carries the right
-  // input through its own engine for a true-stereo IR.
+  // than "wet plus whatever survived". The other holds the room being faded
+  // out while a new one comes in.
   dry_.setSize(static_cast<int>(spec.numChannels),
                static_cast<int>(spec.maximumBlockSize), false, true, true);
-  right_.setSize(2, static_cast<int>(spec.maximumBlockSize), false, true, true);
+  fade_.setSize(2, static_cast<int>(spec.maximumBlockSize), false, true, true);
+  fadeLength_ = juce::jmax(1, juce::roundToInt(0.05 * sampleRate_));
+  // Nothing plays while this runs: the room goes straight in, at the rate.
+  pending_.reset();
+  retired_.reset();
+  previous_.reset();
+  current_ = build();
+  fadeLeft_ = 0;
+  settled_.store(current_ != nullptr);
   prepared_ = true;
 }
 
 void Convolver::reset() {
-  fromLeft_.reset();
-  fromRight_.reset();
+  if (current_ != nullptr) current_->reset();
+  previous_.reset();
+  if (fadeLeft_ > 0) {
+    fadeLeft_ = 0;
+    settled_.store(current_ != nullptr);
+  }
+}
+
+std::unique_ptr<PartitionedConvolver> Convolver::build() const {
+  const int channels = source_.taps.getNumChannels();
+  if (channels <= 0 || source_.taps.getNumSamples() <= 0 || sampleRate_ <= 0.0) return nullptr;
+  std::vector<PartitionedConvolver::Path> paths;
+  // An input's two paths: trimmed together, as they arrive together.
+  for (int in = 0; in * 2 < channels; ++in) {
+    juce::AudioBuffer<float> pair(2, source_.taps.getNumSamples());
+    for (int out = 0; out < 2; ++out) pair.copyFrom(out, 0, source_.taps, in * 2 + out, 0, pair.getNumSamples());
+    pair = resampled(trimmed(pair), source_.rate, sampleRate_);
+    for (int out = 0; out < 2; ++out) {
+      const float* x = pair.getReadPointer(out);
+      // True stereo sends each input to both sides; an ordinary room, each
+      // side to itself.
+      paths.push_back({channels >= 4 ? in : out, out, std::vector<float>(x, x + pair.getNumSamples())});
+    }
+  }
+  return std::make_unique<PartitionedConvolver>(paths);
 }
 
 juce::File Convolver::fileForRate(const juce::File& irFile, double rate) {
@@ -113,28 +176,22 @@ bool Convolver::loadImpulseResponse(const juce::File& chosen) {
     power = juce::jmax(power, octavePower(all.getReadPointer(ch), length, reader->sampleRate));
   const float gain = power > 0.0 ? static_cast<float>(1.0 / std::sqrt(power)) : 1.0f;
 
-  auto pair = [&](int a, int b) {
-    juce::AudioBuffer<float> ir(2, length);
-    ir.copyFrom(0, 0, all, juce::jmin(a, channels - 1), 0, length);
-    ir.copyFrom(1, 0, all, juce::jmin(b, channels - 1), 0, length);
-    ir.applyGain(gain);
-    return ir;
-  };
-
   // Four channels is true stereo, in Hauptwerk's order: left input to the
   // left and right outputs, then right input to the left and right outputs.
   // Two is an ordinary stereo IR; one is mono, used for both sides.
-  trueStereo_ = channels >= 4;
-  const double rate = reader->sampleRate;
-  using C = juce::dsp::Convolution;
-  if (trueStereo_) {
-    fromLeft_.loadImpulseResponse(pair(0, 1), rate, C::Stereo::yes, C::Trim::yes,
-                                  C::Normalise::no);
-    fromRight_.loadImpulseResponse(pair(2, 3), rate, C::Stereo::yes, C::Trim::yes,
-                                   C::Normalise::no);
-  } else {
-    fromLeft_.loadImpulseResponse(pair(0, channels > 1 ? 1 : 0), rate, C::Stereo::yes,
-                                  C::Trim::yes, C::Normalise::no);
+  source_.taps.setSize(channels >= 4 ? 4 : 2, length);
+  for (int ch = 0; ch < source_.taps.getNumChannels(); ++ch)
+    source_.taps.copyFrom(ch, 0, all, juce::jmin(ch, channels - 1), 0, length);
+  source_.taps.applyGain(gain);
+  source_.rate = reader->sampleRate;
+  auto next = build();
+  std::unique_ptr<PartitionedConvolver> gone, unused;
+  {
+    const juce::SpinLock::ScopedLockType lock(swap_);
+    settled_.store(false);
+    unused = std::move(pending_);
+    gone = std::move(retired_);
+    pending_ = std::move(next);
   }
 
   irName_ = chosen.getFileNameWithoutExtension();
@@ -144,35 +201,60 @@ bool Convolver::loadImpulseResponse(const juce::File& chosen) {
 }
 
 void Convolver::clear() {
-  fromLeft_.reset();
-  fromRight_.reset();
   loaded_ = false;
-  trueStereo_ = false;
+  source_ = {};
+  std::unique_ptr<PartitionedConvolver> gone, unused;
+  const juce::SpinLock::ScopedLockType lock(swap_);
+  settled_.store(false);
+  unused = std::move(pending_);
+  gone = std::move(retired_);
   irName_ = {};
   irFile_ = juce::File();
 }
 
+void Convolver::processWet(float* left, float* right, int numSamples) {
+  {
+    const juce::SpinLock::ScopedTryLockType lock(swap_);
+    // One room at a time: a third waits until the second is in and the first
+    // has been handed back.
+    if (lock.isLocked() && fadeLeft_ == 0) {
+      if (previous_ != nullptr && retired_ == nullptr) retired_ = std::move(previous_);
+      if (pending_ != nullptr && previous_ == nullptr) {
+        previous_ = std::move(current_);
+        current_ = std::move(pending_);
+        fadeLeft_ = fadeLength_;
+      }
+    }
+  }
+  if (current_ == nullptr) return;
+  if (fadeLeft_ <= 0) {
+    current_->process(left, right, numSamples);
+    return;
+  }
+  float* const out[2] = {left, right};
+  for (int ch = 0; ch < 2; ++ch) fade_.copyFrom(ch, 0, out[ch], numSamples);
+  if (previous_ != nullptr) previous_->process(fade_.getWritePointer(0), fade_.getWritePointer(1), numSamples);
+  current_->process(left, right, numSamples);
+  for (int i = 0; i < numSamples; ++i) {
+    const float old = static_cast<float>(fadeLeft_) / static_cast<float>(fadeLength_);
+    for (int ch = 0; ch < 2; ++ch) out[ch][i] += (fade_.getSample(ch, i) - out[ch][i]) * old;
+    if (fadeLeft_ > 0) --fadeLeft_;
+  }
+  if (fadeLeft_ > 0) return;
+  const juce::SpinLock::ScopedTryLockType lock(swap_);
+  if (lock.isLocked() && pending_ == nullptr) settled_.store(true, std::memory_order_release);
+}
+
 void Convolver::settleOffline(int numSamples, int maxMs) {
   if (!enabled_ || !loaded_ || !prepared_ || mix_ <= 0.0f || ready()) return;
-  numSamples = juce::jmin(numSamples, right_.getNumSamples());
+  numSamples = juce::jmin(numSamples, fade_.getNumSamples());
   if (numSamples <= 0) return;
-  const auto silence = [&](juce::dsp::Convolution& engine) {
-    right_.clear();
-    juce::dsp::AudioBlock<float> block(right_.getArrayOfWritePointers(), 2, static_cast<size_t>(numSamples));
-    engine.process(juce::dsp::ProcessContextReplacing<float>(block));
-  };
-  // JUCE fades a new engine in over 50 ms; twice that once it is in.
-  int after = -1;
+  std::vector<float> left(static_cast<size_t>(numSamples)), right(left.size());
   const auto until = juce::Time::getMillisecondCounterHiRes() + maxMs;
-  while (juce::Time::getMillisecondCounterHiRes() < until) {
-    silence(fromLeft_);
-    if (trueStereo_) silence(fromRight_);
-    if (ready()) {
-      if (after < 0) after = static_cast<int>(std::ceil(0.1 * sampleRate_ / numSamples));
-      if (--after <= 0) return;
-    } else {
-      juce::Thread::sleep(1);
-    }
+  while (!ready() && juce::Time::getMillisecondCounterHiRes() < until) {
+    std::fill(left.begin(), left.end(), 0.0f);
+    std::fill(right.begin(), right.end(), 0.0f);
+    processWet(left.data(), right.data(), numSamples);
   }
 }
 
@@ -188,30 +270,22 @@ void Convolver::process(juce::AudioBuffer<float>& buffer) {
   // handing us a larger block than it promised falls back to bypass rather
   // than allocating on the audio thread.
   if (dry_.getNumChannels() < numCh || dry_.getNumSamples() < numSamples ||
-      right_.getNumSamples() < numSamples)
+      fade_.getNumSamples() < numSamples)
     return;
   for (int ch = 0; ch < numCh; ++ch)
     dry_.copyFrom(ch, 0, buffer, ch, 0, numSamples);
 
-  if (trueStereo_ && numCh >= 2) {
-    // The right input, doubled, through its own engine gives right-to-left
-    // and right-to-right. The left input, doubled, through the other gives
-    // left-to-left and left-to-right. Their sum is the room.
-    right_.copyFrom(0, 0, buffer, 1, 0, numSamples);
-    right_.copyFrom(1, 0, buffer, 1, 0, numSamples);
-    buffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
-
-    juce::dsp::AudioBlock<float> leftBlock(buffer.getArrayOfWritePointers(), 2,
-                                           static_cast<size_t>(numSamples));
-    fromLeft_.process(juce::dsp::ProcessContextReplacing<float>(leftBlock));
-    juce::dsp::AudioBlock<float> rightBlock(right_.getArrayOfWritePointers(), 2,
-                                            static_cast<size_t>(numSamples));
-    fromRight_.process(juce::dsp::ProcessContextReplacing<float>(rightBlock));
-    buffer.addFrom(0, 0, right_, 0, 0, numSamples);
-    buffer.addFrom(1, 0, right_, 1, 0, numSamples);
+  if (numCh >= 2) {
+    processWet(buffer.getWritePointer(0), buffer.getWritePointer(1), numSamples);
   } else {
-    juce::dsp::AudioBlock<float> block(buffer);
-    fromLeft_.process(juce::dsp::ProcessContextReplacing<float>(block));
+    // One output: the left side, with nothing on the right. The right side
+    // of the fade buffer is the fade's own, so the silence is made here.
+    float silence[256];
+    for (int done = 0; done < numSamples; done += 256) {
+      const int n = juce::jmin(256, numSamples - done);
+      std::fill(silence, silence + n, 0.0f);
+      processWet(buffer.getWritePointer(0) + done, silence, n);
+    }
   }
 
   // Equal-power crossfade: the room arrives spread over seconds and adds in
