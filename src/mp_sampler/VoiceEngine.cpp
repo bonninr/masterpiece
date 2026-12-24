@@ -375,6 +375,8 @@ void VoiceEngine::makeDecodeScratch(size_t threads) {
     if (decodeScratch_[t] == nullptr) {
       decodeScratch_[t] = std::make_unique<DecodeScratch>();
       decodeScratch_[t]->cache = &blockCache_;
+      decodeScratch_[t]->shareWindows = featureOn("shared-windows", true);
+      decodeScratch_[t]->shareBlocks = featureOn("shared-blocks", true);
     }
 }
 
@@ -1977,6 +1979,7 @@ void VoiceEngine::renderVoice(Voice& v, float* const* out, int numChannels,
       thread >= 0 && static_cast<size_t>(thread) < decodeScratch_.size()
           ? decodeScratch_[static_cast<size_t>(thread)].get()
           : nullptr;
+  const SharedWindows lent(scratch);
   // The setup the audio thread left for this voice's first render.
   if (v.pending != 0) settleVoice(v, true);
   if (v.alignPending) {
@@ -2489,7 +2492,8 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           return false;
         // At the loop's last block, its first one decoded ahead for the wrap.
         constexpr auto kBlockFrames = static_cast<int64_t>(kSplitRiceBlockFrames);
-        if (scratch->cache != nullptr && v.phase != VoicePhase::Release && v.loops() &&
+        if (scratch->cache != nullptr && (scratch->shareBlocks || !splitRiceIsAdaptive(*coded)) &&
+            v.phase != VoicePhase::Release && v.loops() &&
             wins[v.window].block == (v.loopEnd - 1) / kBlockFrames)
           scratch->cache->want(*coded, v.loopStart / kBlockFrames);
       }

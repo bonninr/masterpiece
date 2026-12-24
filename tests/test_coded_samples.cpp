@@ -236,12 +236,39 @@ bool same(double worst) {
 
 // Compares the playing from plain counts with the same playing from coded
 // ones, on every vector unit.
+// A coded buffer's own counts, packed adaptively.
+mp::SampleBuffer recoded(const mp::SampleBuffer& coded) {
+  mp::SampleBuffer b = coded;
+  if (coded.coded == nullptr) return b;  // one side of the playing is held plain
+  const auto& from = *coded.coded;
+  std::vector<int32_t> v(static_cast<size_t>(from.numFrames) * static_cast<size_t>(from.channels));
+  auto to = std::make_shared<mp::SplitRiceStream>();
+  const bool ok = mp::decodeSplitRiceFrames(from, 0, from.numFrames, v.data()) &&
+                  mp::encodeSplitRice(v.data(), from.numFrames, from.channels, from.bitDepth, *to, nullptr,
+                                      mp::SplitRiceLevel::Adaptive);
+  MP_CHECK(ok && mp::splitRiceIsAdaptive(*to), "packs adaptively");
+  b.coded = std::move(to);
+  return b;
+}
+
 void compare(const std::string& what, Playing plainPlaying, Playing codedPlaying) {
   for (const auto isa : units()) {
     const std::string label = what + ", " + mp::simd::isaName(isa);
     const Played a = play(plainPlaying, false, isa);
     const Played b = play(codedPlaying, true, isa);
     const double worst = worstDifference(a.out, b.out);
+    // The same packed adaptively.
+    const auto packedAttack = recoded(*codedPlaying.attack);
+    Playing packedPlaying = codedPlaying;
+    packedPlaying.attack = &packedAttack;
+    mp::SampleBuffer packedRelease;
+    if (codedPlaying.release != nullptr) {
+      packedRelease = recoded(*codedPlaying.release);
+      packedPlaying.release = &packedRelease;
+    }
+    const double off = worstDifference(a.out, play(packedPlaying, true, isa).out);
+    MP_CHECK(same(off), label + ": packed adaptively it plays what plain plays (worst difference " +
+                            std::to_string(off) + ")");
     MP_CHECK(b.started == static_cast<int>(codedPlaying.ratios.size()),
              label + ": every coded voice starts");
     MP_CHECK(b.decoded > 0, label + ": the coded voices decode");
@@ -260,7 +287,8 @@ public:
   CodedBufferTest() : Test("functional.samples.coded-buffer", Category::Functional) {}
 
   void run() override {
-    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight})
+    for (const auto level : {mp::SplitRiceLevel::Medium, mp::SplitRiceLevel::Light, mp::SplitRiceLevel::UltraLight,
+                             mp::SplitRiceLevel::Adaptive})
     for (const Width width : {Width::Int16, Width::Int24, Width::Int16In24})
       for (const int channels : {1, 2}) {
         const std::string label = std::string(level == mp::SplitRiceLevel::Medium ? "" : mp::splitRiceLevelName(level)) +

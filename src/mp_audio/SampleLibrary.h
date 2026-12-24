@@ -103,6 +103,7 @@ inline int compressSetting(SplitRiceLevel level, LossyLevel lossy = LossyLevel::
     case SplitRiceLevel::High: return 3;
     case SplitRiceLevel::Max: return 4;
     case SplitRiceLevel::UltraLight: return 5;
+    case SplitRiceLevel::Adaptive: return 8;
     default: return 1;
   }
 }
@@ -142,6 +143,7 @@ inline SplitRiceLevel levelFromCompressSetting(int setting) {
     case 2: return SplitRiceLevel::Light;
     case 3: return SplitRiceLevel::High;
     case 4: return SplitRiceLevel::Max;
+    case 8: return SplitRiceLevel::Adaptive;
     case 6:
     case 7: return kLossyCodecLevel;
     default: return SplitRiceLevel::Medium;

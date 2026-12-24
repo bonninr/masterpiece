@@ -1,6 +1,8 @@
 // Masterpiece -- split Rice coding. See SplitRice.h.
 #include "SplitRice.h"
 
+#include "AdaptivePack.h"
+
 #include <algorithm>
 #include <type_traits>
 #include <atomic>
@@ -684,6 +686,9 @@ void writeAlignedBody(const Candidate& c, std::vector<uint8_t>& out) {
 //     each group's eight lane starts, 32 bits each
 //     the aligned runs: eight steps of eight lanes a run, eight runs a group
 constexpr int kLanesMode = 16;
+// Adaptive (AdaptivePack.h): a mode byte of its own, where each group starts
+// (u16, from the block's start), then the groups.
+constexpr int kAdaptiveMode = 32;
 constexpr int kLaneChunk = kGroup / 4;              // frames a lane takes of a group
 constexpr int kLaneRunsPerGroup = kLaneChunk / 8;   // runs of eight steps
 
@@ -2393,6 +2398,49 @@ CodecError decodeBlockWith(const uint8_t* data, size_t begin, size_t end, int n,
   return CodecError::None;
 }
 
+// Groups `first` to `first + count` of an adaptive block.
+CodecError decodeAdaptiveGroups(const uint8_t* data, size_t begin, size_t end, int n, int channels, int bitDepth,
+                                int first, int count, int32_t* out, unsigned char* narrow, ValueForm form) {
+  const int groups = (n + kGroup - 1) / kGroup;
+  const size_t head = 1 + 2 * static_cast<size_t>(groups);
+  if (first < 0 || count < 1 || first + count > groups || end - begin < head) return CodecError::BadHeader;
+  AdaptiveCode code = AdaptiveCode::Plain;
+#if defined(MP_SR_X86) || defined(MP_SR_NEON)
+  if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) code = AdaptiveCode::Vector;
+#endif
+#if defined(MP_SR_X86)
+  if (code == AdaptiveCode::Vector && machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
+    code = AdaptiveCode::Avx2;
+#endif
+  const int32_t low = static_cast<int32_t>(codecSampleMin(bitDepth)), high = static_cast<int32_t>(codecSampleMax(bitDepth));
+  int32_t v[2 * kGroup];
+  const size_t groupValues = static_cast<size_t>(kGroup * channels);
+  for (int g = first; g < first + count; ++g) {
+    const uint8_t* const h = data + begin + 1 + 2 * g;
+    const size_t at = static_cast<size_t>(h[0]) | static_cast<size_t>(h[1]) << 8;
+    if (at < head || at > end - begin) return CodecError::BadHeader;
+    const size_t values = static_cast<size_t>(std::min(kGroup, n - g * kGroup) * channels);
+    const size_t to = static_cast<size_t>(g - first) * groupValues;
+    // A whole group for a voice goes straight into its storage, which holds
+    // no count but one of its width.
+    const bool straight = narrow != nullptr && out == nullptr && form != ValueForm::F32 && values == groupValues;
+    unsigned char* const into = straight ? narrow + to * valueBytes(form) : reinterpret_cast<unsigned char*>(v);
+    if (adaptiveUnpack(data + begin + at, end - begin - at, channels, straight ? static_cast<int>(valueBytes(form)) : 4,
+                       into, code) == 0)
+      return CodecError::BadHeader;
+    if (straight) continue;
+    int32_t lowest = 0, highest = 0;
+    for (size_t i = 0; i < values; ++i) {
+      lowest = std::min(lowest, v[i]);
+      highest = std::max(highest, v[i]);
+    }
+    if (lowest < low || highest > high) return CodecError::BadWidth;
+    if (out != nullptr) std::memcpy(out + to, v, values * sizeof(int32_t));
+    if (narrow != nullptr) storeSplitRiceValues(v, values, form, narrow + to * valueBytes(form));
+  }
+  return CodecError::None;
+}
+
 CodecError decodeBlockRaw(const uint8_t* data, size_t dataBytes, const uint32_t* offsets,
                           size_t blocks, uint64_t frames, int channels, int bitDepth, size_t index,
                           int32_t* out, SplitRiceScratch& scratch, unsigned char* narrow = nullptr,
@@ -2408,6 +2456,8 @@ CodecError decodeBlockRaw(const uint8_t* data, size_t dataBytes, const uint32_t*
   const uint64_t first = static_cast<uint64_t>(index) * kBlock;
   if (first >= frames) return CodecError::BadRange;
   const int n = static_cast<int>(std::min<uint64_t>(kBlock, frames - first));
+  if (begin < end && data[begin] == kAdaptiveMode)
+    return decodeAdaptiveGroups(data, begin, end, n, channels, bitDepth, 0, (n + kGroup - 1) / kGroup, out, narrow, form);
   if (machineHasVector() && vectorWanted().load(std::memory_order_relaxed)) {
 #if defined(MP_SR_X86)
     if (machineHasAvx2() && avx2Wanted().load(std::memory_order_relaxed))
@@ -2525,7 +2575,7 @@ uint64_t newSplitRiceSerial() {
 }
 
 namespace {
-constexpr const char* kLevelNames[] = {"ultra-light", "light", "medium", "high", "max"};
+constexpr const char* kLevelNames[] = {"ultra-light", "light", "medium", "high", "max", "adaptive"};
 }  // namespace
 
 const char* splitRiceLevelName(SplitRiceLevel level) {
@@ -2543,6 +2593,43 @@ bool splitRiceLevelFromName(const char* name, SplitRiceLevel& level) {
   return false;
 }
 
+namespace {
+void encodeAdaptive(const int32_t* samples, uint64_t frames, int channels, int bitDepth, SplitRiceStream& out) {
+  out = SplitRiceStream{};
+  out.numFrames = frames;
+  out.channels = channels;
+  out.bitDepth = bitDepth;
+  out.data.reserve(static_cast<size_t>(frames) * static_cast<size_t>(channels) * 3 / 2 + 512 + kTail);
+  const size_t ch = static_cast<size_t>(channels);
+  int32_t v[2 * (kAdaptiveOrder + kGroup)];
+  for (uint64_t f0 = 0; f0 < frames; f0 += kBlock) {
+    const size_t begin = out.data.size();
+    out.blockOffsets.push_back(static_cast<uint32_t>(begin));
+    const int groups = static_cast<int>((std::min<uint64_t>(kBlock, frames - f0) + kGroup - 1) / kGroup);
+    out.data.push_back(static_cast<uint8_t>(kAdaptiveMode));
+    out.data.resize(begin + 1 + 2 * static_cast<size_t>(groups));
+    for (int g = 0; g < groups; ++g) {
+      const size_t at = out.data.size() - begin;
+      out.data[begin + 1 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at);
+      out.data[begin + 2 + 2 * static_cast<size_t>(g)] = static_cast<uint8_t>(at >> 8);
+      // The group's frames and the few before; zeros outside the sample.
+      std::fill(std::begin(v), std::end(v), 0);
+      const uint64_t from = f0 + static_cast<uint64_t>(g) * kGroup;
+      const uint64_t before = std::min<uint64_t>(from, kAdaptiveOrder);
+      const uint64_t to = std::min<uint64_t>(frames, from + kGroup);
+      std::copy(samples + (from - before) * ch, samples + to * ch, v + (kAdaptiveOrder - before) * ch);
+      // Past the sample's end its last value goes on, which costs nothing.
+      for (uint64_t f = to; f < from + kGroup; ++f)
+        for (size_t c = 0; c < ch; ++c) v[(kAdaptiveOrder + f - from) * ch + c] = samples[(to - 1) * ch + c];
+      adaptivePack(v + kAdaptiveOrder * channels, channels, out.data);
+    }
+  }
+  out.data.resize(out.data.size() + kTail, 0);
+  out.data.shrink_to_fit();
+  splitRiceMark(out);
+}
+}  // namespace
+
 bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int bitDepth,
                      SplitRiceStream& out, CodecError* error, SplitRiceLevel level) {
   auto fail = [&](CodecError why) {
@@ -2558,6 +2645,10 @@ bool encodeSplitRice(const int32_t* samples, uint64_t frames, int channels, int 
   for (size_t i = 0; i < total; ++i)
     if (samples[i] < low || samples[i] > high) return fail(CodecError::BadWidth);
 
+  if (level == SplitRiceLevel::Adaptive) {
+    encodeAdaptive(samples, frames, channels, bitDepth, out);
+    return true;
+  }
   // High and Max pack 16-bit samples. Above 16 bits, the recording's noise
   // floor leaves them little to find for their extra work, so those samples
   // are coded medium.
@@ -2767,8 +2858,15 @@ bool decodeSplitRiceBlockInto(const SplitRiceStream& stream, size_t index, Value
   return why == CodecError::None;
 }
 
+void splitRiceMark(SplitRiceStream& s) {
+  static_assert(kAdaptiveFrames == kGroup && kAdaptiveTail <= kTail);
+  s.adaptive = s.shifts.empty() && !s.blockOffsets.empty() && s.blockOffsets[0] < s.data.size() &&
+               s.data[s.blockOffsets[0]] == kAdaptiveMode;
+}
+
 bool splitRiceHasGroups(const SplitRiceStream& s) {
   static_assert(kSplitRiceGroupFrames == kGroup);
+  if (splitRiceIsAdaptive(s)) return true;
   if (s.channels != 2 || !s.shifts.empty() || s.blockOffsets.empty()) return false;
   const size_t at = s.blockOffsets[0];
   return at < s.data.size() && (s.data[at] & kLanesMode) != 0;
@@ -2778,7 +2876,7 @@ bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, V
                            unsigned char* out, SplitRiceScratch& scratch, SplitRiceGroupCursor& cur,
                            int* frames) {
   constexpr int kGroupsPerBlock = static_cast<int>(kSplitRiceBlockFrames) / kGroup;
-  if (group < 0 || count < 1 || out == nullptr || s.channels != 2 || !s.shifts.empty()) return false;
+  if (group < 0 || count < 1 || out == nullptr || !s.shifts.empty()) return false;
   const auto block = static_cast<size_t>(group / kGroupsPerBlock);
   const int first = static_cast<int>(group % kGroupsPerBlock);
   if (block >= s.blockOffsets.size() || s.data.size() < kTail) return false;
@@ -2788,9 +2886,17 @@ bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, V
   if (begin >= end || end > limit) return false;
   const uint8_t* const data = s.data.data();
   const int modeByte = data[begin];
-  constexpr int kWanted = kPackedMode | kAlignedMode | kLanesMode;
-  if ((modeByte & kWanted) != kWanted) return false;
   const int n = static_cast<int>(s.framesInBlock(block));
+  if (modeByte == kAdaptiveMode) {
+    if (s.channels < 1 || s.channels > kSplitRiceMaxChannels ||
+        decodeAdaptiveGroups(data, begin, end, n, s.channels, s.bitDepth, first, count, nullptr, out, form) !=
+            CodecError::None)
+      return false;
+    if (frames != nullptr) *frames = std::min(count * kGroup, n - first * kGroup);
+    return true;
+  }
+  constexpr int kWanted = kPackedMode | kAlignedMode | kLanesMode;
+  if (s.channels != 2 || (modeByte & kWanted) != kWanted) return false;
   const int groups = (n + kGroup - 1) / kGroup;
   if (first + count > groups) return false;
   const size_t startBytes = static_cast<size_t>(groups) * 32;
@@ -2851,6 +2957,19 @@ bool decodeSplitRiceGroups(const SplitRiceStream& s, int64_t group, int count, V
   cur.valuesAt = at + body;
   if (frames != nullptr) *frames = got;
   return true;
+}
+
+bool decodeSplitRiceGroup(const SplitRiceStream& s, int64_t group, int32_t* out) {
+  constexpr int64_t kGroups = kSplitRiceBlockFrames / kGroup;
+  const auto block = static_cast<size_t>(group / kGroups);
+  if (group < 0 || out == nullptr || block >= s.blockOffsets.size() || s.data.size() < kTail || s.channels < 1 ||
+      s.channels > kSplitRiceMaxChannels)
+    return false;
+  const size_t limit = s.data.size() - kTail, begin = s.blockOffsets[block];
+  const size_t end = block + 1 < s.blockOffsets.size() ? s.blockOffsets[block + 1] : limit;
+  if (begin >= end || end > limit || s.data[begin] != kAdaptiveMode) return false;
+  return decodeAdaptiveGroups(s.data.data(), begin, end, static_cast<int>(s.framesInBlock(block)), s.channels, s.bitDepth,
+                              static_cast<int>(group % kGroups), 1, out, nullptr, ValueForm::F32) == CodecError::None;
 }
 
 bool decodeSplitRiceFrames(const SplitRiceStream& stream, uint64_t firstFrame, uint64_t count,
