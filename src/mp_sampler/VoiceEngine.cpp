@@ -1959,16 +1959,30 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
   const size_t index = static_cast<size_t>(&v - voices_.data());
   DecodedWindow* const a = &windows_[index * 2];
   DecodedWindow* const b = &windows_[index * 2 + 1];
-  // The two periods the match reads of the tail, held in its window first:
-  // by groups, not the whole block.
-  if (rb->coded != nullptr && scratch.groupReads && scratch.groupTails && !alignTable_.load(std::memory_order_relaxed) &&
-      v.alignPeriod > 0.0 && v.alignPeriod < 1900.0 && v.cursor >= 0.0 && splitRiceHasGroups(*rb->coded)) {
-    const auto at = static_cast<int64_t>(v.cursor);
-    scratch.onceUnlessCached = true;
-    scratch.onceBefore = 0;
-    scratch.ahead = 0;
-    holdFrames(v.window == 0 ? *a : *b, *rb->coded, at,
-               std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod) + 2, rb->numFrames - 1), scratch);
+  // The two periods the match reads of each side, held in its window first:
+  // by groups, not the whole block. A key let go in the attack had a block of
+  // 4096 frames decoded for them, and a chord of a full registration as many
+  // blocks as it has pipes.
+  releasealign::Unpacked oldHeld, newHeld;
+  const bool table = alignTable_.load(std::memory_order_relaxed);
+  if (scratch.groupReads && scratch.groupTails && !table && v.alignPeriod > 0.0 && v.alignPeriod < 1900.0) {
+    const auto hold = [&](const SampleBuffer& buf, DecodedWindow& w, double cursor, double step, int64_t loopEnd) {
+      releasealign::Unpacked u;
+      if (buf.coded == nullptr || cursor < 0.0 || !splitRiceHasGroups(*buf.coded)) return u;
+      const auto at = static_cast<int64_t>(cursor);
+      auto last = std::min<int64_t>(at + static_cast<int64_t>(2.0 * v.alignPeriod * step) + 2, buf.numFrames - 1);
+      if (loopEnd > at) last = std::min(last, loopEnd - 1);
+      if (last - at >= kWindowFrames - 2 * kSplitRiceGroupFrames) return u;
+      scratch.onceUnlessCached = true;
+      scratch.onceBefore = 0;
+      scratch.ahead = 0;
+      if (holdFrames(w, *buf.coded, std::max<int64_t>(0, at - 1), last, scratch))
+        u = {w.data, w.form == ValueForm::I24, w.start, w.count};
+      return u;
+    };
+    const bool loops = v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart;
+    oldHeld = hold(*ob, v.window == 0 ? *b : *a, v.xfadeOldCursor, v.xfadeRatioScale, loops ? v.xfadeOldLoopEnd : 0);
+    newHeld = hold(*rb, v.window == 0 ? *a : *b, v.cursor, 1.0, 0);
   }
   // Each buffer answers as SampleBuffer::sample() does; a coded one from the
   // voice's windows and the thread's blocks.
@@ -1980,12 +1994,12 @@ void VoiceEngine::alignPendingRelease(Voice& v, DecodeScratch& scratch) {
     };
   };
   const ReleaseAlignment al =
-      alignTable_.load(std::memory_order_relaxed)
+      table
           ? alignReleaseTableWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                                   v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor)
           : alignReleaseWith(*ob, reader(*ob), v.xfadeOldCursor, v.xfadeOldLoopStart,
                              v.xfadeOldLoopEnd, v.xfadeRatioScale, *rb, reader(*rb), v.cursor,
-                             v.alignPeriod);
+                             v.alignPeriod, oldHeld, newHeld);
   if (al.aligned) v.cursor += std::round(al.offset);  // a whole frame, as above
 }
 

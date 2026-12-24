@@ -644,6 +644,23 @@ public:
         compare(std::string(widthName(width)) + ", " + std::to_string(channels) +
                     " ch, let go during the attack",
                 early, earlyCoded);
+        // The levels read by groups: only the groups the match reads are
+        // unpacked, wherever in the attack or the loop the key is let go.
+        for (const auto level : {mp::SplitRiceLevel::Adaptive, mp::SplitRiceLevel::UltraLight}) {
+          const auto attackGroups = codedCopy(attackPlain, level), releaseGroups = codedCopy(releasePlain, level);
+          for (const int hold : {1, 3, 16, 24, 70}) {
+            Playing by = early;
+            by.holdBlocks = hold;
+            by.totalBlocks = hold + 50;
+            Playing byGroups = by;
+            byGroups.attack = &attackGroups;
+            byGroups.release = &releaseGroups;
+            compare(std::string(widthName(width)) + ", " + std::to_string(channels) + " ch, " +
+                        (level == mp::SplitRiceLevel::Adaptive ? "adaptive" : "by groups") + ", let go at block " +
+                        std::to_string(hold),
+                    by, byGroups);
+          }
+        }
       }
   }
 };

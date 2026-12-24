@@ -120,11 +120,39 @@ inline void sumsOf(Value value, int channels, double scale, Path path, int n, fl
   }
 }
 
+// Frames of a coded sample a voice's window holds, `count` of them from frame
+// `start` on, as counts of two bytes or of three.
+struct Unpacked {
+  const unsigned char* data = nullptr;
+  bool wide = false;
+  int64_t start = 0, count = 0;
+};
+// Whether `u` holds every frame `n` reads along `path` need, none of them
+// past the end of the loop.
+inline bool holds(const Unpacked& u, const Path& path, int n) {
+  if (u.data == nullptr) return false;
+  const double last = path.pos + path.step * (n - 1);
+  if (path.loopLen > 0.0 && last >= path.loopEnd - 1.0) return false;
+  return path.pos >= static_cast<double>(u.start) && last + 1.0 < static_cast<double>(u.start + u.count);
+}
+
 // The same from a buffer, once for each way it may be held; false for a coded
-// one, which only a voice's windows can read. The caller has made sure that
+// one, unless `unpacked` holds what is read. The caller has made sure that
 // every frame read is there.
-inline bool sumsOf(const SampleBuffer& b, const Path& path, int n, float* out) {
-  if (b.coded != nullptr) return false;
+inline bool sumsOf(const SampleBuffer& b, const Unpacked& unpacked, const Path& path, int n, float* out) {
+  if (b.coded != nullptr) {
+    if (!holds(unpacked, path, n)) return false;
+    Path from = path;
+    from.pos -= static_cast<double>(unpacked.start);
+    from.loopLen = 0.0;
+    if (unpacked.wide)
+      sumsOf([p = reinterpret_cast<const Pcm24*>(unpacked.data)](size_t i) { return static_cast<float>(p[i]); },
+             b.numChannels, b.pcmScale, from, n, out);
+    else
+      sumsOf([p = reinterpret_cast<const int16_t*>(unpacked.data)](size_t i) { return p[i]; }, b.numChannels,
+             b.pcmScale, from, n, out);
+    return true;
+  }
   if (!b.pcm20.empty())
     sumsOf([p = b.pcm20.data()](size_t i) { return pcm20At(p, i); }, b.numChannels, b.pcmScale, path, n, out);
   else if (!b.pcm24.empty())
@@ -141,15 +169,17 @@ inline bool sumsOf(const SampleBuffer& b, const Path& path, int n, float* out) {
 // attackPos: where the attack is, in its own frames. attackStep: attack frames
 // per release frame. periodFrames: the pipe's period, in release frames.
 // readAttack and readRelease answer for each buffer as SampleBuffer::sample()
-// does, and are asked only for a sample held coded, read through the voice's
-// windows. Each side is read in a pass of its own, so a reader that decodes
+// does, and are asked only for a sample held coded whose frames `attackHeld`
+// or `releaseHeld` do not hold. Each side is read in a pass of its own, so a reader that decodes
 // reads one sample at a time, in order.
 template <class ReadAttack, class ReadRelease>
 inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&& readAttack,
                                          double attackPos, int64_t loopStart, int64_t loopEnd,
                                          double attackStep, const SampleBuffer& release,
                                          ReadRelease&& readRelease, double releaseStart,
-                                         double periodFrames) {
+                                         double periodFrames,
+                                         const releasealign::Unpacked& attackHeld = {},
+                                         const releasealign::Unpacked& releaseHeld = {}) {
   using namespace releasealign;
   ReleaseAlignment none;
   const double P = periodFrames;
@@ -174,8 +204,8 @@ inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&
     path.wrap();
     for (int k = 0; k < n; ++k, path.go()) out[k] = static_cast<float>(summed(channels, read, path.pos));
   };
-  if (!sumsOf(attack, pa, n, a)) through(attack.numChannels, readAttack, pa, a);
-  if (!sumsOf(release, pr, n, r)) through(release.numChannels, readRelease, pr, r);
+  if (!sumsOf(attack, attackHeld, pa, n, a)) through(attack.numChannels, readAttack, pa, a);
+  if (!sumsOf(release, releaseHeld, pr, n, r)) through(release.numChannels, readRelease, pr, r);
   Bins A, R;
   bins(a, r, n, 2.0 * 3.14159265358979323846 * stride / P, A, R);
   if (!(R.energy > 0.0) || A.energy < R.energy * kSilentAttack) return none;
