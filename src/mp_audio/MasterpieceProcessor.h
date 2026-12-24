@@ -1979,17 +1979,22 @@ public:
   void setPolyphonyLimit(int voices);
   // The performance check measures the computer, not the player's limit:
   // while it runs the pool is as large as the memory free allows (up to
-  // maxPolyphonySetting), with nothing written to the settings; lifted
+  // checkPolyphony), with nothing written to the settings; lifted
   // false puts the player's pool back and gives the memory back.
   void liftPolyphonyForCheck(bool lifted);
   bool polyphonyLifted() const { return polyphonyLifted_; }
   // What this computer is given when the player has chosen nothing: 725
   // voices a processor thread, at least 1,536; 1,536 when releases stream.
+  // Never above kMostVoicesUnasked: a larger pool is the player's choice.
   int defaultPolyphony() const;
-  // The largest pool. At 16,384 the performance check stopped at the pool's
-  // size on six- and eight-core processors: an 8-core desktop held that many
-  // voices at three quarters of its block time.
-  static int maxPolyphonySetting() { return 65536; }
+  static constexpr int kMostVoicesUnasked = 65536;
+  // The largest pool, 285 MB, for the player who chooses it. A 24-core
+  // desktop held 44,000 voices at a third of its block time.
+  static constexpr int maxPolyphonySetting() { return 262144; }
+  // The pool the performance check plays with: 8,192 voices a processor
+  // thread, so that it ends at a late block and not at the pool, and a small
+  // computer sets aside no more than the 65,536 it always did.
+  static int checkPolyphony();
   int voicePool() const { return polyphony_ > 0 ? polyphony_ : defaultPolyphony(); }
   // What a pool of this many voices holds in memory with the streaming
   // choice as it stands; part of the memory limit, with the samples. Rings

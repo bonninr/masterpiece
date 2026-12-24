@@ -478,11 +478,11 @@ Each sounding pipe, attack or release, uses one voice. The pool of voices is bui
 | Option | Voices |
 |---|---|
 | **Default: %1 voices (%2 MB)** | Chosen from the computer, see below. |
-| 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240 | That number, each with the memory of the pool in MB. |
-| A typed number | Any number typed over the list, kept between 64 and 16,384. |
-| A number from the file | Any value from 64 to 16,384 in `polyphony` of `settings.mpglobal`; one that matches none of the choices is shown as itself. |
+| 256, 512, 768, 1024, 2048, 3072, 4096, 6144, 8192, 10240, 16384, 32768, 65536, 131072, 262144 | That number, each with the memory of the pool in MB. |
+| A typed number | Any number typed over the list, kept between 64 and 262,144. |
+| A number from the file | Any value from 64 to 262,144 in `polyphony` of `settings.mpglobal`; one that matches none of the choices is shown as itself. |
 
-**Default:** 725 voices for each processor thread, at least 1,536 and at most 16,384; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 2,900. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
+**Default:** 725 voices for each processor thread, at least 1,536 and at most 65,536; 1,536 when release streaming is on. On a computer with 4 threads without streaming that is 2,900. A value equal to the default is stored as the default. **Takes effect:** at once. A smaller number limits the pool that exists. A larger number builds a new pool at once with the organ staying loaded; the voices sounding at that moment stop. The choice is stored in `settings.mpglobal`.
 
 The memory shown with each choice is the memory the voices take. With release streaming on it includes the rings described above, at the release buffer's length: 96,000 bytes a voice at 0.25 s and 768,000 bytes at 2 s, at 48 kHz, so a pool of 4,096 voices takes from about 0.4 GB to about 3 GB. With compression on, each voice adds its two decoding windows.
 

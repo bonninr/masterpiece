@@ -171,7 +171,7 @@ Real-time render threads are on by default wherever the system offers a way (`Re
 
 ### The voice pool
 
-The pool is allocated once in `prepare()`. The default size is 725 voices per usable core, at least 1,536 and at most 16,384 (`maxPolyphonySetting`); with release streaming on, 1,536. A polyphony limit the player sets is held to 64 to 16,384. With **Automatic limit** on, `AutoVoiceLimit` (`src/mp_audio/AutoVoiceLimit.h`) lowers the limit while blocks run late and raises it again as they recover; see [Memory, loading and streaming](../guide/memory.md#automatic-limit). A voice started when the pool is full takes the place of one dying away, then the quietest, and a note that just started is never stolen. Releasing voices are stolen longest-decayed first. A release tail ends once it has stayed below the cutoff level for a twentieth of a second.
+The pool is allocated once in `prepare()`. The default size is 725 voices per usable core, at least 1,536 and at most 65,536 (`kMostVoicesUnasked`); with release streaming on, 1,536. A polyphony limit the player sets is held to 64 to 262,144 (`maxPolyphonySetting`), about 1.1 KB a voice: 71 MB at 65,536, 285 MB at 262,144. With **Automatic limit** on, `AutoVoiceLimit` (`src/mp_audio/AutoVoiceLimit.h`) lowers the limit while blocks run late and raises it again as they recover; see [Memory, loading and streaming](../guide/memory.md#automatic-limit). A voice started when the pool is full takes the place of one dying away, then the quietest, and a note that just started is never stolen. Releasing voices are stolen longest-decayed first. A release tail ends once it has stayed below the cutoff level for a twentieth of a second.
 
 ### Release streaming
 

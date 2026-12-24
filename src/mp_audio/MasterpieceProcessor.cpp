@@ -85,7 +85,11 @@ int MasterpieceProcessor::defaultPolyphony() const {
   // pedal release on every note of a Widor toccata (#320). Streamed releases
   // hold a 2-second ring a voice, 768 KB, so they keep 1,536.
   if (samples_.streamReleases()) return 1536;
-  return std::min(maxPolyphonySetting(), std::max(1536, 725 * usableCores()));
+  return std::min(kMostVoicesUnasked, std::max(1536, 725 * usableCores()));
+}
+
+int MasterpieceProcessor::checkPolyphony() {
+  return std::min(maxPolyphonySetting(), std::max(kMostVoicesUnasked, 8192 * usableCores()));
 }
 
 static juce::AudioProcessorValueTreeState::ParameterLayout makeLayout() {
@@ -6195,7 +6199,7 @@ void MasterpieceProcessor::liftPolyphonyForCheck(bool lifted) {
   polyphonyLifted_ = lifted;
   if (lifted) {
     liftedFrom_ = polyphony_;
-    polyphony_ = maxPolyphonySetting();
+    polyphony_ = std::max(checkPolyphony(), voicePool());
   } else {
     polyphony_ = liftedFrom_;
   }
