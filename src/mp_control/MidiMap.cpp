@@ -160,6 +160,7 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperNext: return "stepper-next";
     case MidiTargetKind::StepperPrev: return "stepper-prev";
     case MidiTargetKind::StepperFirst: return "stepper-first";
+    case MidiTargetKind::StepperOff: return "stepper-off";
     case MidiTargetKind::StepperLast: return "stepper-last";
     case MidiTargetKind::DivisionalLevelUp: return "divisional-level-up";
     case MidiTargetKind::DivisionalLevelDown: return "divisional-level-down";
@@ -221,6 +222,8 @@ const char* targetName(MidiTargetKind k) {
     case MidiTargetKind::StepperFrame: return "stepper-frame";
     case MidiTargetKind::CrescendoUp: return "crescendo-up";
     case MidiTargetKind::CrescendoDown: return "crescendo-down";
+    case MidiTargetKind::VolumeUp: return "volume-up";
+    case MidiTargetKind::VolumeDown: return "volume-down";
     case MidiTargetKind::None: break;
   }
   return "none";
@@ -234,6 +237,7 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-next") return MidiTargetKind::StepperNext;
   if (s == "stepper-prev") return MidiTargetKind::StepperPrev;
   if (s == "stepper-first") return MidiTargetKind::StepperFirst;
+  if (s == "stepper-off") return MidiTargetKind::StepperOff;
   if (s == "stepper-last") return MidiTargetKind::StepperLast;
   if (s == "divisional-level-up") return MidiTargetKind::DivisionalLevelUp;
   if (s == "divisional-level-down") return MidiTargetKind::DivisionalLevelDown;
@@ -294,6 +298,8 @@ MidiTargetKind targetKindFrom(const std::string& s) {
   if (s == "stepper-frame") return MidiTargetKind::StepperFrame;
   if (s == "crescendo-up") return MidiTargetKind::CrescendoUp;
   if (s == "crescendo-down") return MidiTargetKind::CrescendoDown;
+  if (s == "volume-up") return MidiTargetKind::VolumeUp;
+  if (s == "volume-down") return MidiTargetKind::VolumeDown;
   return MidiTargetKind::None;
 }
 
@@ -856,6 +862,7 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::StepperNext:
     case MidiTargetKind::StepperPrev:
     case MidiTargetKind::StepperFirst:
+    case MidiTargetKind::StepperOff:
     case MidiTargetKind::StepperLast:
     case MidiTargetKind::DivisionalLevelUp:
     case MidiTargetKind::DivisionalLevelDown:
@@ -898,6 +905,8 @@ MidiAction MidiMap::bindingAction(const MidiSource& key, const MidiBinding& b, c
     case MidiTargetKind::MetronomeBeats:
     case MidiTargetKind::PitchStep:
     case MidiTargetKind::Panic:
+    case MidiTargetKind::VolumeUp:
+    case MidiTargetKind::VolumeDown:
       // These fire on the press. Acting on the release too would move two
       // frames, or turn a page and turn it straight back -- exactly the
       // failure an organist would notice mid-piece and could not explain.

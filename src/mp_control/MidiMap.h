@@ -164,6 +164,11 @@ enum class MidiTargetKind {
   // Show scope and Set scope, held or toggled as the setter is.
   ScopeShow,
   ScopeSet,
+  // The master volume a step up or down on a button (#1810).
+  VolumeUp,
+  VolumeDown,
+  // No frame: the place before the first, with every stop left as it is (#1818).
+  StepperOff,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -183,7 +188,7 @@ inline constexpr int kScoreCommandCount = 7;
 inline bool showsFrame(MidiTargetKind k) {
   return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
          k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
-         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent;
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent || k == MidiTargetKind::StepperOff;
 }
 
 // What a ConsoleDisplay shows.
@@ -608,6 +613,7 @@ public:
       case MidiTargetKind::StepperNext:
       case MidiTargetKind::StepperPrev:
       case MidiTargetKind::StepperFirst:
+      case MidiTargetKind::StepperOff:
       case MidiTargetKind::StepperLast:
       case MidiTargetKind::StepperForward10:
       case MidiTargetKind::StepperBack10:
@@ -657,6 +663,8 @@ public:
       case MidiTargetKind::MetronomeBeats:
       case MidiTargetKind::PitchStep:
       case MidiTargetKind::Panic:
+      case MidiTargetKind::VolumeUp:
+      case MidiTargetKind::VolumeDown:
       case MidiTargetKind::ConsoleDisplay:
         return true;
       default:
@@ -670,6 +678,7 @@ public:
       case MidiTargetKind::StepperNext:
       case MidiTargetKind::StepperPrev:
       case MidiTargetKind::StepperFirst:
+      case MidiTargetKind::StepperOff:
       case MidiTargetKind::StepperLast:
       case MidiTargetKind::StepperForward10:
       case MidiTargetKind::StepperBack10:
@@ -724,7 +733,8 @@ public:
            k == MidiTargetKind::PlayerDivisional || k == MidiTargetKind::PlayerDivisionalCancel ||
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
-           k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10;
+           k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10 ||
+           k == MidiTargetKind::StepperOff;
   }
   // A raw controller value through a binding's window and sense, 0..127.
   static int controlValue(const MidiBinding& b, int raw) {

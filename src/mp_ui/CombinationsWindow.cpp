@@ -171,6 +171,10 @@ CombinationsPanel::CombinationsPanel(MasterpieceProcessor& p) : proc_(p) {
   stepFirst_.onRightClick = [this] {
     showMidiMenu(stepFirst_, MidiTargetKind::StepperFirst, 0, false);
   };
+  addAndMakeVisible(stepOff_);
+  stepOff_.setTooltip(TRANS("No frame: the sequencer back before frame 000, with the stops left as they are"));
+  stepOff_.onClick = [this] { proc_.stepperOff(); };
+  stepOff_.onRightClick = [this] { showMidiMenu(stepOff_, MidiTargetKind::StepperOff, 0, false); };
   addAndMakeVisible(stepLast_);
   stepLast_.setTooltip(TRANS("The last frame that holds anything"));
   stepLast_.onClick = [this] { proc_.stepperLast(); };
@@ -440,7 +444,7 @@ void CombinationsPanel::applyView() {
   moreLevel_.setEnabled(proc_.levelSize() < MasterpieceProcessor::kMaxLevelSize);
   const bool frames = !levels_ && sequencerShown();
   for (juce::Component* c :
-       std::initializer_list<juce::Component*>{&stepFirst_, &stepLast_, &stepAgain_, &frame_, &insertFrame_, &deleteFrame_})
+       std::initializer_list<juce::Component*>{&stepFirst_, &stepOff_, &stepLast_, &stepAgain_, &frame_, &insertFrame_, &deleteFrame_})
     c->setVisible(frames);
   for (juce::Component* c :
        std::initializer_list<juce::Component*>{&stepPrev_, &stepNext_, &stepBack10_, &stepForward10_})
@@ -689,7 +693,7 @@ int CombinationsPanel::preferredHeight(int /*width*/) const {
 int CombinationsPanel::preferredWidth() const {
   const auto& pc = proc_.playerCombinations();
   int w = levels_ ? 56 + kGap + 56 + 12 + 48 + 48 + 110 + 48 + 48
-                  : 56 + kGap + 56 + 12 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + kGap * 2 + 56 + 56;
+                  : 56 + kGap + 56 + 12 + 40 + 34 + 40 + 34 + 110 + 34 + 40 + 34 + 56 + kGap * 2 + 56 + 56;
   if (!simple_) w += kGap * 2 + kStyleW;
   if (!simple_ && proc_.stepperLevels()) w += 26 + 26 + 70;
   w = std::max(w, kDivisionLabelW + std::min(pc.generalCount(), generalsPerRow()) * (generalW() + kGap));
@@ -732,6 +736,7 @@ void CombinationsPanel::resized() {
     stepNext_.setBounds(row.removeFromLeft(48).reduced(1));
     stepForward10_.setBounds(row.removeFromLeft(48).reduced(1));
   } else {
+    stepOff_.setBounds(row.removeFromLeft(40).reduced(1));
     stepFirst_.setBounds(row.removeFromLeft(34).reduced(1));
     stepBack10_.setBounds(row.removeFromLeft(40).reduced(1));
     stepPrev_.setBounds(row.removeFromLeft(34).reduced(1));
@@ -1025,6 +1030,7 @@ void CombinationsPanel::refreshState() {
   stepPrev_.setEnabled(pc.frame() > 1);
   stepNext_.setEnabled(pc.frame() < PlayerCombinations::kMaxFrames);
   stepFirst_.setEnabled(pc.frame() != 1 || !pc.frameRecalled());
+  stepOff_.setEnabled(pc.frame() > 0);
   stepBack10_.setEnabled(levels_ ? pc.frame() > perLevel : pc.frame() > 1);
   stepForward10_.setEnabled(levels_ ? (std::max(pc.frame(), 1) - 1) / perLevel * perLevel + perLevel < PlayerCombinations::kMaxFrames
                                     : pc.frame() < PlayerCombinations::kMaxFrames);

@@ -2059,7 +2059,7 @@ void MasterpieceProcessor::pushVoicingEq() {
     const VoicingSet& v = voicing_.live();
     for (size_t i = 0; i < rankEqRanks_.size(); ++i) {
       const PipeVoicing pv = v.rank(rankEqRanks_[i]);
-      ranks[i] = {v.rankEq(rankEqRanks_[i]), pv.balance, pv.width};
+      ranks[i] = {v.rankEq(rankEqRanks_[i]), pv.balance, pv.width, pv.spread};
     }
     for (size_t i = 0; i < rankEqDivisions_.size(); ++i) {
       const PipeVoicing pv = v.division(rankEqDivisions_[i]);
@@ -3074,6 +3074,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperFirst:
           stepperFirst();
           return true;
+        case MidiTargetKind::StepperOff:
+          stepperOff();
+          return true;
         case MidiTargetKind::StepperLast:
           stepperLast();
           return true;
@@ -3232,6 +3235,10 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         // even in dB over the lower 40.
         case MidiTargetKind::MasterVolume:
           if (action.value >= 0) setMasterVolumeFromMidi(action.value);
+          return true;
+        case MidiTargetKind::VolumeUp:
+        case MidiTargetKind::VolumeDown:
+          stepMasterVolume(action.kind == MidiTargetKind::VolumeUp ? 1 : -1);
           return true;
         // The metronome runs in this callback, so it is set here; its tempo
         // and beats are kept with the general settings.
@@ -4620,7 +4627,8 @@ bool MasterpieceProcessor::saveSettings() const {
              << juce::String(pv.balance, 3) << " "
              << juce::String(pv.bassDb, 3) << " "
              << juce::String(pv.width, 3);
-        if (pv.releaseMs > 0) text << " " << pv.releaseMs;
+        if (pv.releaseMs > 0 || pv.spread != 0.0f) text << " " << pv.releaseMs;
+        if (pv.spread != 0.0f) text << " " << juce::String(pv.spread, 3);
         text << "\n";
       };
       for (Id id : v.rankIds()) line("rank", id, v.rank(id));
@@ -4832,7 +4840,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       continue;
     }
     if (key == "voicingadj") {
-      // "voicingadj a|b rank|pipe <id> <gainDb> <cents> <brightness> <balance> [<bass> [<width>]]"
+      // "voicingadj a|b rank|pipe <id> <gainDb> <cents> <brightness> <balance> [<bass> [<width> [<release ms> [<spread>]]]]"
       //
       // NOT "voicing": settingsBody already writes `voicing 0|1` for the DSP
       // engine switch, and this handler runs BEFORE applySettingsLine. Sharing
@@ -4850,6 +4858,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       if (tok.size() >= 9) pv.width = tok[8].getFloatValue();
       if (tok.size() >= 10 && tok[9].getIntValue() > 0)
         pv.releaseMs = juce::jlimit(kReleaseTailMinMs, kReleaseTailMaxMs, tok[9].getIntValue());
+      if (tok.size() >= 11) pv.spread = juce::jlimit(-1.0f, 1.0f, tok[10].getFloatValue());
       VoicingSet& set = tok[0] == "b" ? voicing_.b : voicing_.a;
       const Id id = static_cast<Id>(tok[2].getLargeIntValue());
       if (tok[1] == "pipe") set.setPipe(id, pv);
@@ -5122,6 +5131,10 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "reopenlastorgan " << (reopenLastOrgan_ ? 1 : 0) << "\n";
   if (startFullScreen_) text << "startfullscreen 1\n";
   if (playersCrescendoAlways_) text << "playerscrescendo 1\n";
+  if (stopGlow_) text << "stopglow 1\n";
+  if (volumeStep() != 1.0f || volumeLow() != -40.0f || volumeHigh() != 24.0f)
+    text << "volumebuttons " << juce::String(volumeStep(), 1) << " " << juce::String(volumeLow(), 1) << " "
+         << juce::String(volumeHigh(), 1) << "\n";
   if (!mp::newKeyboardsIgnoreVelocity()) text << "newkeyboardsignorevelocity 0\n";
   if (sharedPistonCounts())
     text << "sharedpistoncounts " << sharedCounts_[0] << " " << sharedCounts_[1] << " " << sharedCounts_[2] << " "
@@ -5513,6 +5526,15 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       // reopen off and turns it on only by choosing to.
     } else if (key == "reopenlastorgan") {
       reopenLastOrgan_ = val.getIntValue() != 0;
+    } else if (key == "stopglow") {
+      stopGlow_ = val.getIntValue() != 0;
+    } else if (key == "volumebuttons") {
+      const auto parts = juce::StringArray::fromTokens(val, " ", "");
+      if (parts.size() >= 3) {
+        volumeStepDb_.store(juce::jlimit(0.1f, 12.0f, parts[0].getFloatValue()));
+        volumeLowDb_.store(juce::jlimit(-40.0f, 24.0f, parts[1].getFloatValue()));
+        volumeHighDb_.store(juce::jlimit(-40.0f, 24.0f, parts[2].getFloatValue()));
+      }
     } else if (key == "playerscrescendo") {
       playersCrescendoAlways_ = val.getIntValue() != 0;
     } else if (key == "startfullscreen") {
@@ -8638,7 +8660,8 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     }
     if (rankEq_.wanted() || pipeEq >= 0) {
       const auto eq = rankEqIndex_.find(rankId);
-      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
+      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq,
+                                   onCSide(pipe.midiNote) ? -1 : 1);
     }
     vs.mixBus = mixBus;
     vs.rankIndex = liveRankIndexOf(rankId);
@@ -10502,6 +10525,11 @@ bool MasterpieceProcessor::stepperGoto(int frame) {
     applyPlayerChanges();
   }
   return true;
+}
+
+bool MasterpieceProcessor::stepperOff() {
+  const AudioLock audio(*this);
+  return player_.leaveFrames();
 }
 
 bool MasterpieceProcessor::stepperInsertFrame() {
@@ -13337,8 +13365,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // so it costs nothing, and deliberately NOT gated behind the DSP switch — a
   // constant gain is not an effect, and a slow machine should still hear the
   // set at the level its producer intended.
-  buffer.applyGain(organTrimGain_ *
-                   *apvts_.getRawParameterValue("masterGain"));
+  masterGlide_.apply(buffer, organTrimGain_ * *apvts_.getRawParameterValue("masterGain"), getSampleRate());
 
   // The compressor, after the master fader and ahead of the limiter, so
   // its make-up gain is still held under the limiter's ceiling. Off by
@@ -16480,6 +16507,34 @@ void MasterpieceProcessor::sendMidiNow(const std::vector<uint8_t>& bytes, const 
   }
 }
 
+void MasterpieceProcessor::stepMasterVolume(int direction) {
+  const auto* g = apvts_.getRawParameterValue("masterGain");
+  auto* p = apvts_.getParameter("masterGain");
+  if (g == nullptr || p == nullptr) return;
+  const float low = volumeLowDb_.load(std::memory_order_relaxed), high = volumeHighDb_.load(std::memory_order_relaxed);
+  const float now = juce::jmax(-40.0f, juce::Decibels::gainToDecibels(g->load(std::memory_order_relaxed), -100.0f));
+  // A fader the player left past a limit is not pulled back by a press
+  // towards it.
+  if (direction > 0 ? now >= high : now <= low) return;
+  const float step = volumeStepDb_.load(std::memory_order_relaxed);
+  const float to = direction > 0 ? juce::jmin(high, now + step) : juce::jmax(low, now - step);
+  p->setValueNotifyingHost(p->convertTo0to1(juce::Decibels::decibelsToGain(to, -100.0f)));
+  markMasterGainDirty();
+}
+
+void MasterpieceProcessor::setVolumeButtons(float stepDb, float lowDb, float highDb) {
+  volumeStepDb_.store(juce::jlimit(0.1f, 12.0f, stepDb), std::memory_order_relaxed);
+  volumeLowDb_.store(juce::jlimit(-40.0f, 24.0f, lowDb), std::memory_order_relaxed);
+  volumeHighDb_.store(juce::jlimit(-40.0f, 24.0f, highDb), std::memory_order_relaxed);
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setStopGlow(bool on) {
+  if (stopGlow_ == on) return;
+  stopGlow_ = on;
+  writeGlobalFile();
+}
+
 void MasterpieceProcessor::setMasterVolumeFromMidi(int value) {
   const int v = juce::jlimit(0, 127, value);
   const float gain = v == 0 ? 0.0f : juce::Decibels::decibelsToGain(-40.0f * (1.0f - static_cast<float>(v) / 127.0f));
@@ -16961,6 +17016,7 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::StepperNext: stepperNext(); break;
         case MidiTargetKind::StepperPrev: stepperPrev(); break;
         case MidiTargetKind::StepperFirst: stepperFirst(); break;
+        case MidiTargetKind::StepperOff: stepperOff(); break;
         case MidiTargetKind::StepperLast: stepperLast(); break;
         case MidiTargetKind::StepperForward10: stepperJump(10); break;
         case MidiTargetKind::DivisionalLevelUp: stepDivisionalLevel(1); break;
@@ -16977,6 +17033,8 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::TemperamentPrev: stepTemperament(-1); break;
         // GrandOrgue's panel (#1012).
         case MidiTargetKind::MasterVolume: setMasterVolumeFromMidi(masterVolumeForMidi() + k.step); break;
+        case MidiTargetKind::VolumeUp: stepMasterVolume(1); break;
+        case MidiTargetKind::VolumeDown: stepMasterVolume(-1); break;
         case MidiTargetKind::MetronomeOn: metronome_.setEnabled(!metronome_.enabled()); break;
         case MidiTargetKind::MetronomeTempo:
           metronome_.setTempo(metronome_.tempo() + static_cast<double>(k.targetId));

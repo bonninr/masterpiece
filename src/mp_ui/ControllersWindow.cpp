@@ -84,6 +84,7 @@ juce::String padTargetName(const MasterpieceProcessor& p, PadTarget t) {
     case MidiTargetKind::StepperPrev: return TRANS("Previous frame");
     case MidiTargetKind::StepperNext: return TRANS("Next frame");
     case MidiTargetKind::StepperFirst: return TRANS("First frame");
+    case MidiTargetKind::StepperOff: return TRANS("No frame");
     case MidiTargetKind::StepperLast: return TRANS("Last frame");
     default: return MidiEventDialog::targetName(p, t.kind, t.id);
   }
@@ -249,6 +250,7 @@ ControlPicker::ControlPicker(MasterpieceProcessor& p, bool controls, juce::Strin
     add(MidiTargetKind::StepperNext, 0, sequencer);
     add(MidiTargetKind::StepperFirst, 0, sequencer);
     add(MidiTargetKind::StepperLast, 0, sequencer);
+    add(MidiTargetKind::StepperOff, 0, sequencer);
     for (const auto& d : pc.divisions()) {
       for (int n = 1; n <= pc.divisionalCount(); ++n)
         add(MidiTargetKind::PlayerDivisional, playerDivisionalTarget(d.divisionId, n), general);

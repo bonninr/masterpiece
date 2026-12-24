@@ -1,0 +1,3 @@
+# The C and C# sides apart, in Voicing
+"C / C#" = "Do / Do#"
+"The two sides of the chest apart: the C side to the left and the C# side to the right. Below 0, the other way round. Opens up a mono rank; heard from the next note." = "Separa los dos lados del secreto: el lado de do a la izquierda y el de do# a la derecha. Por debajo de 0, al revés. Abre una hilera mono; se oye desde la nota siguiente."

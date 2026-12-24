@@ -11,6 +11,7 @@
 #include "../mp_core/Temperament.h"
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace mp::ui {
@@ -189,6 +190,7 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::StepperPrev: return TRANS("Previous frame");
     case K::StepperNext: return TRANS("Next frame");
     case K::StepperFirst: return TRANS("First frame");
+    case K::StepperOff: return TRANS("No frame");
     case K::StepperLast: return TRANS("Last frame");
     case K::StepperBack10: return TRANS("Ten frames back");
     case K::StepperForward10: return TRANS("Ten frames on");
@@ -222,6 +224,8 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::RecorderPlay: return TRANS("Play");
     case K::PairLevel: return TRANS("Output %1").replace("%1", n) + ": " + TRANS("Level");
     case K::MasterVolume: return TRANS("Master volume");
+    case K::VolumeDown: return TRANS("Master volume -");
+    case K::VolumeUp: return TRANS("Master volume +");
     case K::ReverbWet: return TRANS("Reverb wet level");
     case K::VoicingLevelDown: return TRANS("Voicing level -");
     case K::VoicingLevelUp: return TRANS("Voicing level +");
@@ -251,6 +255,29 @@ MidiListPanel::MidiListPanel(MasterpieceProcessor& p, Of of) : proc_(p), of_(of)
                                "scoped pistons in Combinations stay as they are now, so a console's pistons are set up once. "
                                "A change on one organ is every organ's."));
   sameCounts_.onClick = [this] { proc_.setSharedPistonCounts(sameCounts_.getToggleState()); };
+  if (of_ == Of::ProgramButtons) {
+    addAndMakeVisible(volumeLabel_);
+    volumeLabel_.setText(TRANS("Volume buttons"), juce::dontSendNotification);
+    volumeLabel_.setTooltip(TRANS("What a press of Master volume + or - does, and where they stop"));
+    volumeLabel_.setColour(juce::Label::textColourId, kText);
+    const auto fill = [](juce::ComboBox& box, const juce::String& words, std::initializer_list<float> dbs, float now) {
+      std::set<float> all(dbs);
+      all.insert(now);  // one set in the file by hand
+      for (float db : all)
+        box.addItem(words.replace("%1", juce::String(db, db == std::floor(db) ? 0 : 1)), itemOf(db));
+      box.setSelectedId(itemOf(now), juce::dontSendNotification);
+    };
+    fill(volumeStep_, TRANS("Step %1 dB"), {0.5f, 1.0f, 2.0f, 3.0f, 6.0f}, proc_.volumeStep());
+    fill(volumeLow_, TRANS("Lowest %1 dB"), {-40.0f, -30.0f, -24.0f, -18.0f, -12.0f, -6.0f}, proc_.volumeLow());
+    fill(volumeHigh_, TRANS("Highest %1 dB"), {-6.0f, 0.0f, 6.0f, 12.0f, 24.0f}, proc_.volumeHigh());
+    for (auto* box : {&volumeStep_, &volumeLow_, &volumeHigh_}) {
+      addAndMakeVisible(*box);
+      box->onChange = [this] {
+        const auto db = [](const juce::ComboBox& b) { return static_cast<float>(b.getSelectedId() - 1000) / 10.0f; };
+        proc_.setVolumeButtons(db(volumeStep_), db(volumeLow_), db(volumeHigh_));
+      };
+    }
+  }
   addAndMakeVisible(list_);
   list_.setModel(this);
   list_.setRowHeight(24);
@@ -342,6 +369,8 @@ void MidiListPanel::fill() {
     add(K::ScorePageForward);
     section = TRANS("Levels");
     add(K::MasterVolume, 0, false, true);
+    add(K::VolumeDown);
+    add(K::VolumeUp);
     add(K::ReverbWet, 0, false, true);
     for (const auto& b : proc_.mixer().buses) add(K::PairLevel, b.id.value, false, true);
     section = TRANS("EQ");
@@ -362,7 +391,7 @@ void MidiListPanel::fill() {
     add(K::Setter, kSetterTarget, true);
     section = TRANS("Sequencer");
     for (K k : {K::StepperPrev, K::StepperNext, K::StepperFirst, K::StepperLast, K::StepperBack10,
-                K::StepperForward10, K::StepperCurrent})
+                K::StepperForward10, K::StepperCurrent, K::StepperOff})
       add(k);
     for (Id d = 0; d <= 9; ++d) add(K::StepperDigit, d);
     section = TRANS("Divisionals");
@@ -622,6 +651,13 @@ void MidiListPanel::resized() {
     line.removeFromLeft(6);
   }
   r.removeFromBottom(4);
+  if (volumeStep_.isVisible()) {
+    auto row = r.removeFromBottom(kRow);
+    const int w = juce::jmin(150, (row.getWidth() - 130) / 3);
+    volumeLabel_.setBounds(row.removeFromLeft(130));
+    for (auto* box : {&volumeStep_, &volumeLow_, &volumeHigh_}) box->setBounds(row.removeFromLeft(w).reduced(0, 1).withTrimmedRight(6));
+    r.removeFromBottom(4);
+  }
   state_.setBounds(r.removeFromBottom(kRow));
   list_.setBounds(r);
 }

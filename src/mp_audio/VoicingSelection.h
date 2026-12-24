@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <map>
+#include <cmath>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -65,6 +66,39 @@ inline std::vector<std::pair<Id, Id>> pipesOf(const OrganModel& model, const Voi
   return out;
 }
 
+// Every note's value from the few marked (#1821): a smooth curve through the
+// marked notes, by semitones, which never goes past the two it runs between;
+// outside them, the nearest one's. In tenths. Empty with no note marked.
+inline std::map<int, float> fillBetween(const std::map<int, float>& marked, const std::vector<int>& notes) {
+  std::map<int, float> out;
+  if (marked.empty()) return out;
+  const std::vector<std::pair<int, float>> p(marked.begin(), marked.end());
+  const auto rise = [&p](size_t i) { return (p[i + 1].second - p[i].second) / static_cast<float>(p[i + 1].first - p[i].first); };
+  // The slope at each marked note: the harmonic mean of the two beside it,
+  // level where the curve turns and at both ends, which keeps every stretch
+  // rising or falling the whole way.
+  std::vector<float> slope(p.size(), 0.0f);
+  for (size_t i = 1; i + 1 < p.size(); ++i) {
+    const float a = rise(i - 1), b = rise(i);
+    if (a * b > 0.0f) slope[i] = 2.0f * a * b / (a + b);
+  }
+  for (const int note : notes) {
+    float v;
+    if (note <= p.front().first) v = p.front().second;
+    else if (note >= p.back().first) v = p.back().second;
+    else {
+      size_t i = 0;
+      while (note >= p[i + 1].first) ++i;
+      const float h = static_cast<float>(p[i + 1].first - p[i].first);
+      const float t = static_cast<float>(note - p[i].first) / h, t2 = t * t, t3 = t2 * t;
+      v = (2.0f * t3 - 3.0f * t2 + 1.0f) * p[i].second + (t3 - 2.0f * t2 + t) * h * slope[i] +
+          (3.0f * t2 - 2.0f * t3) * p[i + 1].second + (t3 - t2) * h * slope[i + 1];
+    }
+    out[note] = std::round(v * 10.0f) / 10.0f;
+  }
+  return out;
+}
+
 // What the sliders show: the first rank's trim, or the first pipe's own.
 inline PipeVoicing shownVoicing(const VoicingSet& set, const OrganModel& model, const VoicingTarget& t) {
   if (t.scope == VoicingScope::Rank) return t.ranks.empty() ? PipeVoicing{} : set.rank(t.ranks.front());
@@ -82,6 +116,7 @@ enum VoicingValues : unsigned {
   kVoicingPan = 16,
   kVoicingWidth = 32,
   kVoicingRelease = 64,
+  kVoicingSpread = 128,
 };
 
 // The value of `which` that a field is.
@@ -97,7 +132,7 @@ inline unsigned voicingValuesOf(VoicingField f) {
 
 // The values named in `which`, taken from `v`, for every rank or pipe
 // reached. A pipe of its own takes a level, a tuning and its two shelves
-// (#1188); the pan, the width and the release are a rank's.
+// (#1188); the pan, the width, the spread and the release are a rank's.
 inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTarget& t, const PipeVoicing& v,
                        unsigned which) {
   const auto give = [&](PipeVoicing& pv, bool rank) {
@@ -109,6 +144,7 @@ inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTa
     if (which & kVoicingPan) pv.balance = v.balance;
     if (which & kVoicingWidth) pv.width = v.width;
     if (which & kVoicingRelease) pv.releaseMs = v.releaseMs;
+    if (which & kVoicingSpread) pv.spread = v.spread;
   };
   if (t.scope == VoicingScope::Rank) {
     for (const Id rankId : t.ranks) {

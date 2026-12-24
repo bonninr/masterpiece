@@ -278,6 +278,7 @@ private:
   juce::ToggleButton loadTicks_{TRANS("Click at each 10% while loading")};
   juce::ToggleButton reopen_{TRANS("Reopen the last organ when Masterpiece starts")};
   juce::ToggleButton fullScreenStart_{TRANS("Start Masterpiece in full screen")};
+  juce::ToggleButton stopGlow_{TRANS("Glow on drawn stops")};
   juce::ToggleButton faster_{TRANS("Faster audio engine")};
   juce::ToggleButton realtime_{TRANS("Real-time render threads")};
   juce::ToggleButton everyProcessor_{TRANS("Render on every logical processor")};
@@ -669,7 +670,9 @@ private:
   juce::Slider bass_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   // Where the rank stands: pan and stereo width, heard at once. A division's
   // EQ, pan and width are on the mixer (#1188).
-  juce::Label panLabel_, widthLabel_, releaseLabel_;
+  juce::Label panLabel_, spreadLabel_, widthLabel_, releaseLabel_;
+  // The C side to the left and the C# side to the right (#1820).
+  juce::Slider spread_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   ReleaseTailSlider release_;  // the longest release of the ranks chosen (#1784)
   juce::Slider pan_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
   juce::Slider width_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
@@ -682,6 +685,8 @@ private:
   juce::TextButton pipeEq_{TRANS("Pipe EQ...")};  // the chosen pipe's own EQ (#1453)
   juce::Label rankFaderLabel_;
   juce::Slider rankFader_{juce::Slider::LinearVertical, juce::Slider::TextBoxBelow};
+  juce::TextButton fill_{TRANS("Fill between")};  // the pipes between the marked ones (#1821)
+  void fillPipes();
   std::unique_ptr<VoicingPipeDesk> desk_;
   juce::Viewport deskView_;
   VoicingField deskField() const;

@@ -18,8 +18,10 @@
 #include "AccessibleToggle.h"
 #include "Mobile.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -198,6 +200,12 @@ public:
         .scaled(scale);
   }
 
+  // An outline `reach` wide round a shape, bright beside it and dark at its
+  // edge so that it shows on any wood, with a light wash over the shape. The
+  // shape is the picture's own; a picture with no transparent part, or none,
+  // glows round `area`.
+  static juce::Image glowFor(const juce::Image& picture, juce::Rectangle<int> size, juce::Rectangle<int> area, int reach);
+
 private:
   // One drawn thing: an instance, the switch that owns it (if any), and where.
   struct Item {
@@ -234,6 +242,10 @@ private:
     // The frame last seen by the timer, which repaints this item alone when
     // it differs; -1 before the first look.
     int shownIndex = -1;
+    // Whether it can glow while on: a stop, coupler or tremulant, not a
+    // button that springs back nor a picture of half the page.
+    bool glows = false;
+    bool shownOn = false;
     // Written on the plain button drawn when the control's picture is not
     // here: its stop's name, or its own. Empty when the set writes a text of
     // its own over the control.
@@ -313,6 +325,18 @@ private:
   // Image sets drawn with generated wood because their pictures are missing.
   std::set<Id> generatedWood_;
   int frameIndexFor(const Item& item) const;
+  // The glow round a control that is on (General > Glow on drawn stops): how
+  // far it reaches, and its picture, which starts that far up and left of the
+  // control's.
+  static int glowReach(const Item& item) {
+    return juce::jlimit(4, 12, juce::jmin(item.bounds.getWidth(), item.bounds.getHeight()) / 8);
+  }
+  bool switchedOn(const Item& item) const;
+  void paintGlows(juce::Graphics& g);
+  // By picture, frame, size and click area: the same knob is drawn at many
+  // places, and one without a picture of its own has only its area.
+  std::map<std::array<int64_t, 7>, juce::Image> glows_;
+  bool shownGlow_ = false;
   // Lay out every drawn manual on the current page.
   void buildKeyboards(const OrganModel& model, Id pageId);
   // Which key is under this point, or -1. Sharps win, being on top.

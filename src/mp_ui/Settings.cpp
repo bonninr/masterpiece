@@ -655,6 +655,11 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
       TRANS("Off by default. On, the window opens in full screen: a console that starts by itself "
             "comes up ready to play. F11 or Escape leaves full screen."));
   fullScreenStart_.onClick = [this] { proc_.setStartFullScreen(fullScreenStart_.getToggleState()); };
+  addAndMakeVisible(stopGlow_);
+  stopGlow_.setToggleState(proc_.stopGlow(), juce::dontSendNotification);
+  stopGlow_.setTooltip(TRANS("A bright outline round every stop, coupler and tremulant that is on, in the shape of its "
+                             "knob or tab, for players who find the pictures hard to tell apart."));
+  stopGlow_.onClick = [this] { proc_.setStopGlow(stopGlow_.getToggleState()); };
   // The vector engine, on unless the player turns it off. It changes at
   // once, so the same chord can be heard both ways.
   addAndMakeVisible(faster_);
@@ -1448,12 +1453,12 @@ void EnginePanel::applyPart() {
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
-  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &loadTicks_, &cacheDirLabel_,
+  const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
                      &cacheWhenLabel_, &cacheWhen_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
-  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &cacheLabel_, &cache_,
+  const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
   displayMode_.setSelectedId(simple ? 1 : 2, juce::dontSendNotification);
   const List& mine = part_ == Part::Loading ? loading
@@ -1624,6 +1629,7 @@ void EnginePanel::resized() {
   if (displayMode_.isVisible()) r.removeFromTop(kGap);
   line(reopen_);
   line(fullScreenStart_);
+  line(stopGlow_);
   line(loadTicks_);
   if (reopen_.isVisible()) r.removeFromTop(4);
   folder(cacheDirLabel_, cacheDirValue_, {{&cacheDirChoose_, 90}, {&cacheDirDefault_, 80}, {&cacheDelete_, 130}});
@@ -3775,6 +3781,27 @@ public:
   // order, takes its place on the straight line between the two values.
   std::function<void(int fromNote, float fromValue, int toNote, float toValue)> onStroke;
   std::function<void()> onSetEnd;  // the drag ended
+  std::function<void()> onMarks;   // the marked pipes changed
+
+  // The pipes set one at a time are marked: Fill between draws the others
+  // from them (#1821). A right-click marks a pipe or takes its mark away. The
+  // marks belong to one rank and one value, which `of` names.
+  void setMarksOf(const juce::String& of) {
+    if (of == marksOf_) return;
+    marksOf_ = of;
+    clearMarks();
+  }
+  void clearMarks() {
+    if (marks_.empty()) return;
+    marks_.clear();
+    marksChanged();
+  }
+  std::map<int, float> marked() const {
+    std::map<int, float> out;
+    for (size_t i = 0; i < notes_.size(); ++i)
+      if (marks_.count(notes_[i]) != 0) out[notes_[i]] = static_cast<float>(faders_[i]->getValue());
+    return out;
+  }
 
   void setTooltip(const juce::String& text) {
     tooltip_ = text;
@@ -3848,6 +3875,13 @@ public:
   void mouseDown(const juce::MouseEvent& e) override {
     const int i = indexAt(e.x);
     if (i < 0) return;
+    const int note = notes_[static_cast<size_t>(i)];
+    if (e.mods.isPopupMenu()) {
+      if (marks_.erase(note) == 0) marks_.insert(note);
+      marksChanged();
+      return;
+    }
+    crossed_ = false;
     if (onChoose) onChoose(notes_[static_cast<size_t>(i)]);
     lastIndex_ = i;
     lastValue_ = valueAt(i, e.y);
@@ -3857,11 +3891,13 @@ public:
     if (lastIndex_ < 0 || notes_.empty()) return;
     const int i = juce::jlimit(0, static_cast<int>(notes_.size()) - 1, indexAt(e.x, true));
     const float v = valueAt(i, e.y);
+    crossed_ = crossed_ || i != lastIndex_;
     stroke(lastIndex_, lastValue_, i, v);
     lastIndex_ = i;
     lastValue_ = v;
   }
   void mouseUp(const juce::MouseEvent&) override {
+    if (lastIndex_ >= 0 && !crossed_) mark(lastIndex_);
     if (lastIndex_ >= 0 && onSetEnd) onSetEnd();
     lastIndex_ = -1;
   }
@@ -3881,6 +3917,7 @@ public:
     const float v = juce::jlimit(-r, r, static_cast<float>(faders_[static_cast<size_t>(i)]->getValue()) +
                                             (wheel.deltaY > 0 ? step : -step));
     stroke(i, v, i, v);
+    mark(i);
     if (onSetEnd) onSetEnd();
   }
 
@@ -3911,8 +3948,24 @@ public:
                  juce::Justification::centred);
     }
   }
+  // A marked pipe has a dot at the foot of its fader.
+  void paintOverChildren(juce::Graphics& g) override {
+    g.setColour(tone(juce::Colour(0xffffd24a)));
+    for (size_t i = 0; i < notes_.size(); ++i)
+      if (marks_.count(notes_[i]) != 0) {
+        const auto b = faders_[i]->getBounds().toFloat();
+        g.fillEllipse(b.getCentreX() - 3.0f, b.getBottom() - 7.0f, 6.0f, 6.0f);
+      }
+  }
 
 private:
+  void mark(int i) {
+    if (marks_.insert(notes_[static_cast<size_t>(i)]).second) marksChanged();
+  }
+  void marksChanged() {
+    repaint();
+    if (onMarks) onMarks();
+  }
   void applyRange() {
     const double r = voicingRange(field_);
     const bool tuning = field_ == VoicingField::Tuning;
@@ -3952,6 +4005,9 @@ private:
   int chosen_ = -1;
   int lastIndex_ = -1;
   float lastValue_ = 0.0f;
+  bool crossed_ = false;  // the drag left the pipe it began on
+  std::set<int> marks_;   // notes
+  juce::String marksOf_;
   juce::String tooltip_;
 };
 
@@ -4073,7 +4129,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   bright_.onValueChange = [this] { pushCurrent(kVoicingBrightness); };
   bass_.onValueChange = [this] { pushCurrent(kVoicingBass); };
   // Pan from full left to full right, width from mono to twice as wide.
-  for (auto* s : {&pan_}) {
+  for (auto* s : {&pan_, &spread_}) {
     addAndMakeVisible(*s);
     s->setRange(-100.0, 100.0, 1.0);
     s->setValue(0.0, juce::dontSendNotification);
@@ -4093,6 +4149,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   pan_.setTooltip(TRANS("Where the rank stands, from full left to full right: heard at once"));
   width_.setTooltip(TRANS("The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide"));
   pan_.onValueChange = [this] { pushCurrent(kVoicingPan); };
+  addAndMakeVisible(spreadLabel_);
+  styleLabel(spreadLabel_, TRANS("C / C#"));
+  spread_.setTooltip(TRANS("The two sides of the chest apart: the C side to the left and the C# side to the right. "
+                           "Below 0, the other way round. Opens up a mono rank; heard from the next note."));
+  spread_.onValueChange = [this] { pushCurrent(kVoicingSpread); };
   width_.onValueChange = [this] { pushCurrent(kVoicingWidth); };
   addAndMakeVisible(release_);
   release_.setSliderStyle(juce::Slider::LinearVertical);
@@ -4105,10 +4166,10 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
                             "organ's own Release tail counts. Max leaves the organ's."));
   release_.onValueChange = [this] { pushCurrent(kVoicingRelease); };
   // Upright, the value under each fader and the name over it.
-  for (juce::Slider* s : std::initializer_list<juce::Slider*>{&gain_, &tune_, &bright_, &bass_, &pan_, &width_, &release_,
+  for (juce::Slider* s : std::initializer_list<juce::Slider*>{&gain_, &tune_, &bright_, &bass_, &pan_, &spread_, &width_, &release_,
                                                            &rankFader_})
     s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, kVoicingFaderW - 4, 20);
-  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &widthLabel_, &releaseLabel_, &rankFaderLabel_})
+  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &spreadLabel_, &widthLabel_, &releaseLabel_, &rankFaderLabel_})
     l->setJustificationType(juce::Justification::centred);
   // A screen reader names each fader as its label does.
   gain_.setTitle(gainLabel_.getText());
@@ -4116,6 +4177,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   bright_.setTitle(brightLabel_.getText());
   bass_.setTitle(bassLabel_.getText());
   pan_.setTitle(panLabel_.getText());
+  spread_.setTitle(spreadLabel_.getText());
   width_.setTitle(widthLabel_.getText());
   release_.setTitle(releaseLabel_.getText());
 
@@ -4220,6 +4282,13 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     loadCurrentIntoSliders();
   };
   desk_->onSetEnd = [this] { proc_.restartTestNote(); };
+  desk_->onMarks = [this] { fill_.setEnabled(desk_->marked().size() >= 2); };
+  addAndMakeVisible(fill_);
+  fill_.setTooltip(TRANS("Sets every other pipe from the marked ones: on a smooth curve through them, and "
+                         "level beyond the first and the last. A pipe set by itself is marked with a dot; a "
+                         "right-click marks it or takes the mark away."));
+  fill_.onClick = [this] { fillPipes(); };
+  fill_.setEnabled(false);
   deskView_.setViewedComponent(desk_.get(), false);
   deskView_.setScrollBarsShown(false, true);
   deskView_.setScrollBarThickness(CalloutGrip::kScrollBar);
@@ -4248,11 +4317,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
       const MasterpieceProcessor::AudioLock audio(proc_);
       for (const Id id : t.ranks) proc_.voicing().live().setRankEq(id, VoicingSet::toneEqAsComes());
     }
-    for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_}) s->setValue(0.0, juce::dontSendNotification);
+    for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_, &spread_}) s->setValue(0.0, juce::dontSendNotification);
     width_.setValue(100.0, juce::dontSendNotification);
     release_.setMs(0);
     pushCurrent(kVoicingLevel | kVoicingTuning | kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth |
-                kVoicingRelease);
+                kVoicingRelease | kVoicingSpread);
   };
   addAndMakeVisible(resetAll_);
   resetAll_.onClick = [this] {
@@ -4440,9 +4509,11 @@ void VoicingPanel::loadCurrentIntoSliders() {
   bass_.setTooltip(rankScope ? TRANS("The rank's bass, below 200 Hz: heard at once, on the pipes sounding too")
                              : TRANS("The pipe's own bass, below 200 Hz, on top of its rank's: heard from its next note"));
   pan_.setValue(rankScope ? pv.balance * 100.0 : 0.0, juce::dontSendNotification);
+  spread_.setValue(rankScope ? pv.spread * 100.0 : 0.0, juce::dontSendNotification);
   width_.setValue(rankScope ? pv.width * 100.0 : 100.0, juce::dontSendNotification);
   release_.setMs(rankScope ? pv.releaseMs : 0);
-  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &width_, &release_, &panLabel_, &widthLabel_, &releaseLabel_})
+  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &spread_, &width_, &release_, &panLabel_, &spreadLabel_,
+                                                           &widthLabel_, &releaseLabel_})
     c->setEnabled(rankScope);
   refreshDesk();
   updateStatus();
@@ -4464,13 +4535,14 @@ void VoicingPanel::pushCurrent(unsigned which) {
   v.brightnessDb = static_cast<float>(bright_.getValue());
   v.bassDb = static_cast<float>(bass_.getValue());
   v.balance = static_cast<float>(pan_.getValue() / 100.0);
+  v.spread = static_cast<float>(spread_.getValue() / 100.0);
   v.width = static_cast<float>(width_.getValue() / 100.0);
   v.releaseMs = release_.ms();
   {
     const MasterpieceProcessor::AudioLock audio(proc_);
     setVoicing(proc_.voicing().live(), model, t, v, which);
   }
-  if (t.scope == VoicingScope::Rank && (which & (kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth)))
+  if (t.scope == VoicingScope::Rank && (which & (kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth | kVoicingSpread)))
     proc_.applyVoicingEq();
   proc_.voicingChanged();
   if (!juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc_.restartTestNote();
@@ -4493,6 +4565,35 @@ VoicingField VoicingPanel::deskField() const {
     case 4: return VoicingField::Bass;
     default: return VoicingField::Level;
   }
+}
+
+void VoicingPanel::fillPipes() {
+  VoicingTarget t = target();
+  const auto marked = desk_->marked();
+  if (t.ranks.empty() || marked.size() < 2) return;
+  t.scope = VoicingScope::Pipe;
+  const unsigned which = voicingValuesOf(deskField());
+  {
+    const MasterpieceProcessor::AudioLock audio(proc_);
+    // Each rank by its own notes: one may reach further than the first.
+    const auto ranks = t.ranks;
+    for (const Id rankId : ranks) {
+      const auto it = proc_.organModel().ranks.find(rankId);
+      if (it == proc_.organModel().ranks.end()) continue;
+      std::vector<int> notes;
+      for (const auto& pipe : it->second.pipes) notes.push_back(pipe.midiNote);
+      t.ranks = {rankId};
+      for (const auto& [note, value] : fillBetween(marked, notes)) {
+        PipeVoicing v;
+        setVoicingValue(v, deskField(), value);
+        t.note = note;
+        setVoicing(proc_.voicing().live(), proc_.organModel(), t, v, which);
+      }
+    }
+  }
+  proc_.voicingChanged();
+  loadCurrentIntoSliders();
+  proc_.restartTestNote();
 }
 
 void VoicingPanel::setDeskRange() {
@@ -4520,6 +4621,9 @@ void VoicingPanel::refreshDesk() {
       for (const auto& pipe : it->second.pipes)
         if (pipeAt.emplace(pipe.midiNote, pipe.pipeId).second) notes.push_back(pipe.midiNote);
   std::sort(notes.begin(), notes.end());
+  juce::String of(static_cast<int>(field));
+  for (const Id id : t.ranks) of << " " << juce::String(static_cast<juce::int64>(id));
+  desk_->setMarksOf(of);
   desk_->setNotes(notes);
   desk_->setValues([&](int note) { return voicingValue(set.pipe(pipeAt.at(note)), field); });
   const float rankValue = t.ranks.empty() ? 0.0f : voicingValue(set.rank(t.ranks.front()), field);
@@ -4710,11 +4814,11 @@ void VoicingPanel::resized() {
     s.setBounds(col.reduced(4, 0));
   };
   {
-    auto group = desk.removeFromLeft(fw * 7);
+    auto group = desk.removeFromLeft(fw * 8);
     group.removeFromTop(kRow);
     for (auto [label, s] : std::initializer_list<std::pair<juce::Label*, juce::Slider*>>{
              {&gainLabel_, &gain_}, {&tuneLabel_, &tune_}, {&brightLabel_, &bright_},
-             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&widthLabel_, &width_},
+             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&spreadLabel_, &spread_}, {&widthLabel_, &width_},
              {&releaseLabel_, &release_}})
       place(group, *label, *s);
   }
@@ -4738,6 +4842,8 @@ void VoicingPanel::resized() {
   rankEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   row.removeFromLeft(kGap);
   pipeEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
+  row.removeFromLeft(kGap);
+  fill_.setBounds(row.removeFromLeft(130).reduced(0, 1));
   status_.setBounds(r.removeFromBottom(kRow));
   auto pipes = r.removeFromTop(std::min(r.getHeight(), 190));
   // The rank's track and the pipes' tracks level with each other: the
