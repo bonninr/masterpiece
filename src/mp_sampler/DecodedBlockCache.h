@@ -47,6 +47,10 @@ struct CachedBlock {
   std::atomic<int32_t> pins{0};
   std::atomic<bool> ready{false};
   bool used = false;     // read since the clock last passed
+  // Read by a voice in its loop: when, on the cache's clock, and in how many
+  // frames that voice comes round to it again. 0 for a block played once.
+  std::atomic<int64_t> readAt{0};
+  std::atomic<int64_t> again{0};
   unsigned char* data = nullptr;
 };
 
@@ -73,13 +77,27 @@ public:
   }
 
   // The watchdog: a chunk more when refaults since the last call pass a
-  // quarter of the decodes. Off the audio thread; true when it grew.
-  bool watch();
+  // quarter of the decodes. Off the audio thread; true when it grew. Given a
+  // scratch, it goes on decoding what is asked ahead while the chunk is made:
+  // the cache grows as the loops of a chord come round, which is when the
+  // voices ask for the most, and clearing a chunk takes several audio blocks.
+  bool watch(DecodeScratch* sc = nullptr);
 
   // Hits, decodes and refaults since the last reset, for the benchmarks.
   uint64_t hits() const { return hits_.load(std::memory_order_relaxed); }
   uint64_t fills() const { return fills_.load(std::memory_order_relaxed); }
   uint64_t refaults() const { return refaults_.load(std::memory_order_relaxed); }
+
+  // The cache's clock, in frames played: moved on by the engine each audio
+  // block. A voice in its loop says when it comes back to a block it reads,
+  // and a block given up before then is one the held note decodes again. The
+  // cache grows on the first few of those, a round of the loop before the voices
+  // would wait for them.
+  void advance(int64_t frames) { clock_.fetch_add(frames, std::memory_order_relaxed); }
+  void readInLoop(CachedBlock& b, int64_t loopFrames) const {
+    b.readAt.store(clock_.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    b.again.store(loopFrames, std::memory_order_relaxed);
+  }
 
   // Decoding ahead: a voice playing block b asks for b + 1, and the streamer
   // thread decodes it before the voice gets there, so the audio thread finds
@@ -103,7 +121,7 @@ public:
 private:
   using Lock = WaitLock::Scoped;
   struct Chunk {
-    std::vector<unsigned char> bytes;
+    std::unique_ptr<unsigned char[]> bytes;
     std::unique_ptr<CachedBlock[]> blocks;
   };
   static uint64_t keyOf(uint64_t serial, int64_t block) {
@@ -116,7 +134,9 @@ private:
   // A pinned, ready block of `s` under the lock; nullptr when there is none.
   CachedBlock* lookup(uint64_t serial, int64_t block);
   // One chunk more; false at the ceiling.
-  bool grow();
+  bool grow(DecodeScratch* sc = nullptr);
+  // The oldest block asked ahead, decoded; false when none waits.
+  bool decodeOneAhead(DecodeScratch& sc);
 
   std::unique_ptr<std::unique_ptr<Chunk>[]> chunks_;
   size_t maxChunks_ = 0;
@@ -142,8 +162,11 @@ private:
   static constexpr size_t kWants = 4096;
   Want wants_[kWants];
   std::atomic<size_t> wantHead_{0};  // written under the lock
-  size_t wantTail_ = 0;              // the decoding thread's
+  std::atomic<size_t> wantTail_{0};              // the decoding thread's
   uint64_t lastFills_ = 0, lastRefaults_ = 0;
+  std::atomic<int64_t> clock_{0};
+  std::atomic<uint64_t> early_{0};  // blocks given up before their loop came round
+  uint64_t lastEarly_ = 0;
 };
 
 }  // namespace mp

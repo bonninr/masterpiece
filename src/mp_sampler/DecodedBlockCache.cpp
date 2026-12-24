@@ -17,7 +17,7 @@ constexpr size_t kGhosts = 1u << 15;
 void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   count_.store(0, std::memory_order_release);
   generation_.fetch_add(1, std::memory_order_acq_rel);
-  wantTail_ = wantHead_.load(std::memory_order_acquire);
+  wantTail_.store(wantHead_.load(std::memory_order_acquire), std::memory_order_release);
   chunks_.reset();
   chunks_made_ = 0;
   table_.clear();
@@ -27,7 +27,8 @@ void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
   hits_.store(0, std::memory_order_relaxed);
   fills_.store(0, std::memory_order_relaxed);
   refaults_.store(0, std::memory_order_relaxed);
-  lastFills_ = lastRefaults_ = 0;
+  lastFills_ = lastRefaults_ = lastEarly_ = 0;
+  early_.store(0, std::memory_order_relaxed);
   perChunk_ = kChunkBytes / kWindowBytes;
   maxChunks_ = std::max(bytes, maxBytes) / kChunkBytes;
   if (bytes == 0 || maxChunks_ == 0 || perChunk_ == 0) {
@@ -47,28 +48,48 @@ void DecodedBlockCache::reset(size_t bytes, size_t maxBytes) {
 
 size_t DecodedBlockCache::bytes() const { return blockCount() * kWindowBytes; }
 
-bool DecodedBlockCache::grow() {
+bool DecodedBlockCache::grow(DecodeScratch* sc) {
   if (chunks_made_ >= maxChunks_) return false;
   auto chunk = std::make_unique<Chunk>();
-  chunk->bytes.assign(perChunk_ * kWindowBytes, 0);
+  // Written once here, so no thread that plays meets a page not yet given.
+  // A piece at a time, with what the voices ask for decoded in between.
+  constexpr size_t kPiece = size_t{1} << 20;
+  constexpr int kDecodesPerPiece = 16;
+  const size_t size = perChunk_ * kWindowBytes;
+  chunk->bytes.reset(new unsigned char[size]);
+  for (size_t at = 0; at < size; at += kPiece) {
+    std::memset(chunk->bytes.get() + at, 0, std::min(kPiece, size - at));
+    for (int n = 0; sc != nullptr && n < kDecodesPerPiece && decodeOneAhead(*sc); ++n) {}
+  }
   chunk->blocks = std::make_unique<CachedBlock[]>(perChunk_);
-  for (size_t i = 0; i < perChunk_; ++i) chunk->blocks[i].data = chunk->bytes.data() + i * kWindowBytes;
+  for (size_t i = 0; i < perChunk_; ++i) chunk->blocks[i].data = chunk->bytes.get() + i * kWindowBytes;
   const Lock lock(lock_);
   chunks_[chunks_made_++] = std::move(chunk);
   count_.store(chunks_made_ * perChunk_, std::memory_order_release);
   return true;
 }
 
-bool DecodedBlockCache::watch() {
+bool DecodedBlockCache::watch(DecodeScratch* sc) {
   if (maxChunks_ == 0) return false;
   const uint64_t fills = fills_.load(std::memory_order_relaxed);
   const uint64_t refaults = refaults_.load(std::memory_order_relaxed);
   const uint64_t f = fills - lastFills_, r = refaults - lastRefaults_;
+  // Loops being given up before they come round: grown at once.
+  constexpr uint64_t kEarly = 16;
+  const uint64_t early = early_.load(std::memory_order_relaxed);
+  if (early - lastEarly_ >= kEarly) {
+    lastFills_ = fills;
+    lastRefaults_ = refaults;
+    const bool grew = grow(sc);
+    // Those given up while the chunk was made say nothing of its room.
+    lastEarly_ = early_.load(std::memory_order_relaxed);
+    return grew;
+  }
   // Too few decodes to judge: a quiet moment, or a few new notes.
   if (f < 256) return false;
   lastFills_ = fills;
   lastRefaults_ = refaults;
-  return r * 4 > f && grow();
+  return r * 4 > f && grow(sc);
 }
 
 size_t DecodedBlockCache::find(uint64_t serial, int64_t block) {
@@ -129,26 +150,30 @@ void DecodedBlockCache::want(const SplitRiceStream& s, int64_t block) {
   if (wake && onWant != nullptr) onWant(onWantArg);
 }
 
+bool DecodedBlockCache::decodeOneAhead(DecodeScratch& sc) {
+  // One block at a time under the lock: dropWants() gets in between two,
+  // and a sample freed after it is read by nothing here.
+  const std::lock_guard<std::mutex> hold(aheadLock_);
+  const size_t tail = wantTail_.load(std::memory_order_relaxed);
+  if (tail == wantHead_.load(std::memory_order_acquire)) return false;
+  const Want w = wants_[tail & (kWants - 1)];
+  wantTail_.store(tail + 1, std::memory_order_release);
+  if (w.stream != nullptr && w.stream->serial == w.serial) release(acquire(*w.stream, w.block, sc));
+  return true;
+}
+
 size_t DecodedBlockCache::decodeAhead(DecodeScratch& sc) {
+  // What waits now and no more: the caller has voices to top up as well.
   size_t done = 0;
-  const size_t head = wantHead_.load(std::memory_order_acquire);
-  for (;;) {
-    // One block at a time under the lock: dropWants() gets in between two,
-    // and a sample freed after it is read by nothing here.
-    const std::lock_guard<std::mutex> hold(aheadLock_);
-    if (wantTail_ == head) break;
-    const Want w = wants_[wantTail_ & (kWants - 1)];
-    ++wantTail_;
-    if (w.stream == nullptr || w.stream->serial != w.serial) continue;
-    release(acquire(*w.stream, w.block, sc));
+  for (size_t n = wantHead_.load(std::memory_order_acquire) - wantTail_.load(std::memory_order_relaxed);
+       n > 0 && decodeOneAhead(sc); --n)
     ++done;
-  }
   return done;
 }
 
 void DecodedBlockCache::dropWants() {
   const std::lock_guard<std::mutex> hold(aheadLock_);
-  wantTail_ = wantHead_.load(std::memory_order_acquire);
+  wantTail_.store(wantHead_.load(std::memory_order_acquire), std::memory_order_release);
 }
 
 CachedBlock* DecodedBlockCache::acquireReady(const SplitRiceStream& s, int64_t block) {
@@ -192,6 +217,9 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
     if (victim == count) return nullptr;
     b = &at(victim);
     if (b->serial != 0) {
+      const int64_t again = b->again.load(std::memory_order_relaxed);
+      if (again > 0 && clock_.load(std::memory_order_relaxed) - b->readAt.load(std::memory_order_relaxed) < again)
+        early_.fetch_add(1, std::memory_order_relaxed);
       const uint64_t gone = keyOf(b->serial, b->block) | 1u;
       ghosts_[gone & (kGhosts - 1)] = gone;
       erase(find(b->serial, b->block));
@@ -201,6 +229,7 @@ CachedBlock* DecodedBlockCache::acquire(const SplitRiceStream& s, int64_t block,
     b->serial = s.serial;
     b->block = block;
     b->used = true;
+    b->again.store(0, std::memory_order_relaxed);
     table_[find(s.serial, block)] = static_cast<int32_t>(victim);
   }
 

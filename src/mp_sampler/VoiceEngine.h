@@ -971,6 +971,7 @@ public:
     callerCountsBlocks_ = true;
     ++blockCounter_;
     framesRendered_ += numFrames;
+    blockCache_.advance(numFrames);
   }
 
   // Milliseconds since a pipe last let go -- its voice went into release --

@@ -141,6 +141,7 @@ bool holdFrames(DecodedWindow& w, const SplitRiceStream& s, int64_t first, int64
         // The next one decoded ahead, off this thread, when the window first
         // moves into this block.
         if (w.pinned != c) sc.cache->want(s, c->block + 1);
+        if (sc.loopFrames > 0 && c->block * kBlock >= sc.onceBefore) sc.cache->readInLoop(*c, sc.loopFrames);
         readCached(w, s, c);
         return true;
       }

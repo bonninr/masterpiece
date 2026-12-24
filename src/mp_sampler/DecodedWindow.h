@@ -122,6 +122,7 @@ struct DecodeScratch {
   bool groupReads = true;
   bool groupTails = true;  // and the tails so, or whole from the cache
   int64_t onceBefore = 0;  // frames before this one are played once by the voice rendered
+  int64_t loopFrames = 0;  // the frames from one read of a loop's block to the next; 0 for a voice in no loop
   bool onceUnlessCached = false;  // a tail: from the cache when its block is there, else by groups
   int64_t ahead = 0;       // frames the voice rendered plays in this audio block
   // The blocks every voice shares, when the engine keeps them (#1343).

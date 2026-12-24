@@ -816,7 +816,7 @@ void VoiceEngine::streamerLoop() {
     // The decoded blocks' watchdog: a chunk more when the cache is too small
     // for what plays. Every pass, streaming or not: an organ loaded whole
     // streams nothing, and its coded samples need the cache all the same.
-    blockCache_.watch();
+    blockCache_.watch(&aheadScratch_);
     blockCache_.decodeAhead(aheadScratch_);
     // Cleared before the pass looks at the voices: one armed from here on
     // sets it again and is seen by the next pass.
@@ -2374,6 +2374,9 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           tail ? 0
                : v.loops() ? std::max<int64_t>(0, v.loopStart - v.loopFade - 2) / kBlockFrames * kBlockFrames
                            : static_cast<int64_t>(coded->numFrames);
+      // In frames of the output, which is what the cache's clock counts.
+      scratch->loopFrames =
+          !tail && v.loops() && windRatio > 0.0 ? static_cast<int64_t>(static_cast<double>(v.loopEnd - v.loopStart) / windRatio) : 0;
       scratch->ahead = static_cast<int64_t>(windRatio * static_cast<double>(numFrames) * 1.02) + 2 * kHoldAhead;
     }
   }
