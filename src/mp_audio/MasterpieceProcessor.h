@@ -6,6 +6,7 @@
 #include <functional>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_utils/juce_audio_utils.h>
+#include "../mp_core/FlatIdSet.h"
 #include "../mp_core/OrganModel.h"
 #include "../mp_control/Control.h"
 #include "../mp_control/DeviceProfile.h"
@@ -3877,6 +3878,16 @@ private:
   std::unordered_set<Id> shownStops_;
   std::unordered_set<Id> shownSwitches_;
   bool shownStale_ = true;
+  bool shownStopsStale_ = true;
+  // The switches moved since the window's copy was made; shownAllSwitches_
+  // when they no longer say it all.
+  std::vector<Id> shownMoved_;
+  bool shownAllSwitches_ = true;
+  // engagedSwitches_ follows the network's: only what moved, since a key is
+  // a switch too and an organ has thousands engaged.
+  void followEngaged();
+  static constexpr size_t kMovesKept = 1024;
+  std::vector<Id> engagedMoved_;
   void publishShown();
   std::atomic<bool> logMidi_{false};
   int64_t loggedUnderruns_ = 0;
@@ -3926,6 +3937,7 @@ private:
     MasterpieceProcessor* owner = nullptr;
     void switchMoved(Id switchId, bool engaged, double time) override;
     void pipeComing(const Pipe* pipe, int ahead) override;
+    void pipeGoing(Id rankId, Id pipeId, int ahead) override;
     void pipeMoved(Id rankId, Id pipeId, bool on, double time, const Pipe* pipe) override;
     // A division's note played or let go: its key action noises, the
     // StopRank rows that sound on the key's edges (#998), as the legacy key
@@ -3952,7 +3964,7 @@ private:
   int pendingOffset_ = 0;
   int pendingVelocity_ = 0;
   void flushKeys();
-  std::unordered_set<uint64_t> eventSounding_;
+  FlatIdSet eventSounding_;  // the note ids of the network's pipes that sound
   std::unordered_map<uint64_t, std::pair<Id, std::vector<std::pair<Id, int>>>> heldOrphans_;
   void keyMoved(Id keyboard, int note, bool down);
   void releaseHeldOrphans(bool all);

@@ -1,5 +1,6 @@
 #include <iterator>
 #include "EventNetwork.h"
+#include "../mp_core/Prefetch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -340,18 +341,14 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   rankSlot_.clear();
   for (size_t i = 0; i < ranks.size(); ++i) rankSlot_.emplace(ranks[i], static_cast<int32_t>(i));
   rankPipeAt_.assign(ranks.size() * kNotes, -1);
-  pipeRank_.clear();
-  pipeId_.clear();
-  pipePtr_.clear();
+  pipes_.clear();
   pipeHasPallet_.clear();
   std::vector<std::pair<int32_t, int32_t>> byPallet;
   for (size_t r = 0; r < ranks.size(); ++r) {
     for (const Pipe& p : model.ranks.at(ranks[r]).pipes) {
-      const auto pi = static_cast<int32_t>(pipeId_.size());
-      pipeRank_.push_back(ranks[r]);
-      pipeId_.push_back(p.pipeId);
-      pipePtr_.push_back(&p);
+      const auto pi = static_cast<int32_t>(pipes_.size());
       const int32_t pallet = p.palletSwitchId != 0 ? switchSlot(p.palletSwitchId) : -1;
+      pipes_.push_back(PipeName{&p, ranks[r], p.pipeId});
       pipeHasPallet_.push_back(p.palletSwitchId != 0 ? 1 : 0);
       if (pallet >= 0) {
         byPallet.emplace_back(pallet, pi);
@@ -367,12 +364,12 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   palletSwitches_.clear();
   for (int32_t s = 0; s < static_cast<int32_t>(n); ++s)
     if (pipesByPallet_.begin(s) != pipesByPallet_.end(s)) palletSwitches_.push_back(s);
-  pipeOn_.assign(pipeId_.size(), 0);
+  pipeOn_.assign(pipes_.size(), 0);
+  pipeNext_.assign(pipes_.size(), 0);
   onList_.clear();
-  onList_.reserve(pipeId_.size());
+  onList_.reserve(pipes_.size());
   nextList_.clear();
-  nextList_.reserve(pipeId_.size());
-  pipeNext_.assign(pipeId_.size(), 0);
+  nextList_.reserve(pipes_.size());
 
   // Stops: each StopRank row the keys hold, under the stop's switch.
   stopRanks_.clear();
@@ -409,6 +406,9 @@ void EventNetwork::resetSwitches(const OrganModel& model) {
   queueCap_ = std::max<size_t>(65536, 8 * (wires_.size() + model.controlLinkages.size()));
   queue_.reserve(queueCap_);
   engagedSet_.reserve(n);
+  moved_.clear();
+  moved_.reserve(1024);
+  allMoved_ = true;
   changes_.reserve(4096);
 
   // The organ's defaults, then (NetworkRules::loadSettle) every wire judged
@@ -506,6 +506,8 @@ void EventNetwork::applySwitch(int32_t s, bool on) {
   on_[i] = on ? 1 : 0;
   if (on) engagedSet_.insert(switchId_[i]);
   else engagedSet_.erase(switchId_[i]);
+  if (moved_.size() < moved_.capacity()) moved_.push_back(s);
+  else allMoved_ = true;
   if (recording_) changes_.emplace_back(switchId_[i], on);
   if (listener_ != nullptr) listener_->switchMoved(switchId_[i], on, now_);
 
@@ -525,6 +527,15 @@ void EventNetwork::applySwitch(int32_t s, bool on) {
     soundDirty_ = true;
   }
   if (soundSwitch_[i] != 0) soundDirty_ = true;
+}
+
+bool EventNetwork::takeMoved(std::vector<Id>& moved) {
+  const bool told = !allMoved_ && moved.capacity() - moved.size() >= moved_.size();
+  if (told)
+    for (const int32_t s : moved_) moved.push_back(switchId_[static_cast<size_t>(s)]);
+  moved_.clear();
+  allMoved_ = false;
+  return told;
 }
 
 void EventNetwork::set(Id switchId, bool engaged) {
@@ -1153,22 +1164,39 @@ void EventNetwork::settleSounding() {
   for (int32_t s : palletSwitches_)
     if (on_[static_cast<size_t>(s)] != 0)
       for (const int32_t* p = pipesByPallet_.begin(s); p != pipesByPallet_.end(s); ++p) reach(*p);
-  for (int32_t p : onList_)
-    if (pipeNext_[static_cast<size_t>(p)] == 0) {
-      pipeOn_[static_cast<size_t>(p)] = 0;
-      if (listener_ != nullptr) listener_->pipeMoved(pipeRank_[p], pipeId_[p], false, now_, pipePtr_[p]);
-    }
-  const auto coming = [this](size_t at, int ahead) {
-    if (at + static_cast<size_t>(ahead) >= nextList_.size()) return;
-    const auto p = static_cast<size_t>(nextList_[at + static_cast<size_t>(ahead)]);
-    if (pipeOn_[p] == 0) listener_->pipeComing(pipePtr_[p], ahead);
+  // Those that stop, then those that start; what each will read is fetched
+  // while the ones before it are seen to.
+  constexpr int kAhead[] = {NetworkListener::kPipeAhead, NetworkListener::kPipeAhead / 2, NetworkListener::kPipeAhead / 4};
+  const auto nameAhead = [this](const std::vector<int32_t>& list, size_t k) {
+    if (k + 2 * NetworkListener::kPipeAhead < list.size())
+      prefetchLines(&pipes_[static_cast<size_t>(list[k + 2 * NetworkListener::kPipeAhead])], sizeof(PipeName));
   };
+  for (size_t k = 0; k < onList_.size(); ++k) {
+    if (listener_ != nullptr) {
+      nameAhead(onList_, k);
+      for (const int ahead : kAhead) {
+        if (k + static_cast<size_t>(ahead) >= onList_.size()) continue;
+        const auto p = static_cast<size_t>(onList_[k + static_cast<size_t>(ahead)]);
+        if (pipeNext_[p] == 0) listener_->pipeGoing(pipes_[p].rank, pipes_[p].id, ahead);
+      }
+    }
+    const auto i = static_cast<size_t>(onList_[k]);
+    if (pipeNext_[i] != 0) continue;
+    pipeOn_[i] = 0;
+    if (listener_ != nullptr) listener_->pipeMoved(pipes_[i].rank, pipes_[i].id, false, now_, pipes_[i].pipe);
+  }
   for (size_t k = 0; k < nextList_.size(); ++k) {
+    if (listener_ != nullptr) {
+      nameAhead(nextList_, k);
+      for (const int ahead : kAhead) {
+        if (k + static_cast<size_t>(ahead) >= nextList_.size()) continue;
+        const auto p = static_cast<size_t>(nextList_[k + static_cast<size_t>(ahead)]);
+        if (pipeOn_[p] == 0) listener_->pipeComing(pipes_[p].pipe, ahead);
+      }
+    }
     const auto i = static_cast<size_t>(nextList_[k]);
-    if (listener_ != nullptr)
-      for (const int ahead : {NetworkListener::kPipeAhead, NetworkListener::kPipeAhead / 2, NetworkListener::kPipeAhead / 4})
-        coming(k, ahead);
-    if (pipeOn_[i] == 0 && listener_ != nullptr) listener_->pipeMoved(pipeRank_[i], pipeId_[i], true, now_, pipePtr_[i]);
+    if (pipeOn_[i] == 0 && listener_ != nullptr)
+      listener_->pipeMoved(pipes_[i].rank, pipes_[i].id, true, now_, pipes_[i].pipe);
     pipeOn_[i] = pipeNext_[i];
     pipeNext_[i] = 0;
   }
@@ -1186,8 +1214,8 @@ void EventNetwork::releaseAllKeys() {
 
 void EventNetwork::replaySounding() {
   if (listener_ == nullptr) return;
-  for (size_t p = 0; p < pipeOn_.size(); ++p)
-    if (pipeOn_[p] != 0) listener_->pipeMoved(pipeRank_[p], pipeId_[p], true, now_, pipePtr_[p]);
+  for (size_t p = 0; p < pipes_.size(); ++p)
+    if (pipeOn_[p] != 0) listener_->pipeMoved(pipes_[p].rank, pipes_[p].id, true, now_, pipes_[p].pipe);
 }
 
 size_t EventNetwork::soundingPipes() const {

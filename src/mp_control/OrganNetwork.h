@@ -44,6 +44,8 @@ public:
   // it, a quarter): what its start reads can be fetched meanwhile.
   static constexpr int kPipeAhead = 8;
   virtual void pipeComing(const Pipe* /*pipe*/, int /*ahead*/) {}
+  // And one about to stop.
+  virtual void pipeGoing(Id /*rankId*/, Id /*pipeId*/, int /*ahead*/) {}
 };
 
 // General rules on top of the literal object model: behaviour sample sets by
@@ -143,6 +145,13 @@ public:
   virtual void holdOff(std::unordered_set<Id> switches) = 0;
   virtual bool engaged(Id switchId) const = 0;
   virtual const std::unordered_set<Id>& engagedSwitches() const = 0;
+  // Adds the switches moved since it was last asked to `moved`, within the
+  // room it has, and says whether that is all of them: false when a copy of
+  // engagedSwitches() has to be made anew.
+  virtual bool takeMoved(std::vector<Id>& moved) {
+    (void)moved;
+    return false;
+  }
   virtual const std::vector<std::pair<Id, bool>>& lastChanges() const = 0;
   virtual size_t linkageCount() const = 0;
   virtual bool lastChangeRanAway() const = 0;

@@ -26,6 +26,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -1966,8 +1967,7 @@ void MasterpieceProcessor::advanceWind(int numFrames) {
     }
     for (size_t i = 0; i < n; ++i) wind_.relaySwitchMirrored(i);
     if (mirrored) {
-      engagedSwitches_ = net().engagedSwitches();
-      shownStale_ = true;
+      followEngaged();
     }
   }
 
@@ -8290,6 +8290,11 @@ void MasterpieceProcessor::NetworkSink::pipeComing(const Pipe* pipe, int ahead) 
   }
 }
 
+void MasterpieceProcessor::NetworkSink::pipeGoing(Id rankId, Id pipeId, int ahead) {
+  if (ahead == kPipeAhead) owner->eventSounding_.prefetch(networkNoteId(rankId, pipeId));
+  owner->voices_.prefetchStop(pipeId, ahead == kPipeAhead ? 0 : ahead == kPipeAhead / 2 ? 1 : 2);
+}
+
 // One pipe, every layer of it, under `noteId`. Shared by the key path, which
 // reaches pipes through the stops, and the pallet path, which reaches them
 // through the organ's own switch wiring: a pipe sounds the same whichever way
@@ -8815,7 +8820,7 @@ void MasterpieceProcessor::setStopEngaged(Id stopId, bool engaged) {
   }
   if (engaged) engagedStops_.insert(stopId);
   else engagedStops_.erase(stopId);
-  shownStale_ = true;
+  shownStale_ = shownStopsStale_ = true;
   stopsChanged_.store(true, std::memory_order_release);
 
   // Drawing a stop is a physical act on a real console, and sample sets record
@@ -8837,13 +8842,44 @@ bool MasterpieceProcessor::switchEngaged(Id switchId) const {
   return engagedSwitches_.count(switchId) != 0;
 }
 
+namespace {
+// The switches in `moved` as `from` has them, into `to`.
+void copyMoved(const std::vector<Id>& moved, const std::unordered_set<Id>& from, std::unordered_set<Id>& to) {
+  for (const Id id : moved)
+    if (from.count(id) != 0) to.insert(id);
+    else to.erase(id);
+}
+}  // namespace
+
 void MasterpieceProcessor::publishShown() {
   if (!shownStale_) return;
   const std::unique_lock<std::mutex> lock(shownMutex_, std::try_to_lock);
   if (!lock.owns_lock()) return;  // the window is reading: the next block tries again
-  shownStops_ = engagedStops_;
-  shownSwitches_ = engagedSwitches_;
-  shownStale_ = false;
+  if (shownStopsStale_) shownStops_ = engagedStops_;
+  if (shownAllSwitches_) shownSwitches_ = engagedSwitches_;
+  else copyMoved(shownMoved_, engagedSwitches_, shownSwitches_);
+  assert(shownSwitches_ == engagedSwitches_ && shownStops_ == engagedStops_);
+  shownMoved_.clear();
+  shownStale_ = shownStopsStale_ = shownAllSwitches_ = false;
+}
+
+void MasterpieceProcessor::followEngaged() {
+  shownStale_ = true;
+  engagedMoved_.clear();
+  engagedMoved_.reserve(kMovesKept);
+  shownMoved_.reserve(kMovesKept);
+  const auto& now = net().engagedSwitches();
+  if (!net().takeMoved(engagedMoved_)) {
+    engagedSwitches_ = now;
+    shownAllSwitches_ = true;
+    return;
+  }
+  copyMoved(engagedMoved_, now, engagedSwitches_);
+  assert(engagedSwitches_ == now);
+  if (shownMoved_.capacity() - shownMoved_.size() >= engagedMoved_.size())
+    shownMoved_.insert(shownMoved_.end(), engagedMoved_.begin(), engagedMoved_.end());
+  else
+    shownAllSwitches_ = true;
 }
 
 // ------------------------------------------------------ load estimates
@@ -10885,8 +10921,7 @@ void MasterpieceProcessor::setSwitchEngaged(Id switchId, bool engaged) {
   if (swapsRanks) previousSwitches_ = engagedSwitches_;
   const bool keysHeld = !soundingNotes_.empty();
   if (keysHeld) heldFlowBefore_ = engagedSwitches_;
-  engagedSwitches_ = net().engagedSwitches();
-  shownStale_ = true;
+  followEngaged();
   // A coupler drawn or pushed in while keys are down reaches, or stops
   // reaching, the divisions it couples at once, as on a console with
   // electric action (#131). Only what the switch changed moves. Unless the
@@ -10964,7 +10999,7 @@ void MasterpieceProcessor::followSwitch(Id movedId, bool nowEngaged) {
   auto follow = [this](Id stopId) {
     if (stopSourcesEngaged(stopId)) engagedStops_.insert(stopId);
     else engagedStops_.erase(stopId);
-    shownStale_ = true;
+    shownStale_ = shownStopsStale_ = true;
   };
   if (const auto stopIt = stopBySwitch_.find(movedId); stopIt != stopBySwitch_.end()) {
     for (Id stopId : stopIt->second) follow(stopId);
@@ -10999,8 +11034,7 @@ void MasterpieceProcessor::followSwitch(Id movedId, bool nowEngaged) {
 // reached through the wiring included.
 void MasterpieceProcessor::drainNetworkMoves() {
   if (networkMoves_.empty()) return;
-  engagedSwitches_ = net().engagedSwitches();
-  shownStale_ = true;
+  followEngaged();
   for (size_t i = 0; i < networkMoves_.size(); ++i) {
     const auto [movedId, nowEngaged] = networkMoves_[i];
     followSwitch(movedId, nowEngaged);
@@ -11008,7 +11042,7 @@ void MasterpieceProcessor::drainNetworkMoves() {
       if (!firePiston(movedId)) fireConsoleFunction(movedId);
   }
   networkMoves_.clear();
-  engagedSwitches_ = net().engagedSwitches();
+  followEngaged();
 }
 
 void MasterpieceProcessor::NetworkSink::switchMoved(Id switchId, bool engaged, double) {
@@ -11028,7 +11062,7 @@ void MasterpieceProcessor::NetworkSink::pipeMoved(Id rankId, Id pipeId, bool on,
   // switch sounds -- follows its switch as ever.
   if (!owner->keyMoves_ && !owner->keysPending_ && pipe->palletSwitchId == 0 && owner->stopsLeaveHeldNotes() &&
       !owner->eventKeys_.empty()) {
-    if (!on && owner->eventSounding_.count(noteId) != 0 && owner->heldOrphans_.count(noteId) == 0) {
+    if (!on && owner->eventSounding_.contains(noteId) && owner->heldOrphans_.count(noteId) == 0) {
       std::vector<std::pair<Id, int>> held;
       for (const auto& [key, k] : owner->eventKeys_)
         if (std::find(held.begin(), held.end(), k) == held.end()) held.push_back(k);
@@ -11043,7 +11077,7 @@ void MasterpieceProcessor::NetworkSink::pipeMoved(Id rankId, Id pipeId, bool on,
     owner->startPipeLayers(*pipe, rankId, pipe->midiNote, owner->palletVelocity_, noteId);
   } else {
     if (owner->heldOrphans_.count(noteId) != 0) return;
-    if (owner->eventSounding_.erase(noteId) == 0) return;
+    if (!owner->eventSounding_.erase(noteId)) return;
     NoteRelease rel;
     rel.velocity = owner->palletVelocity_;
     owner->voices_.noteOffPipe(noteId, pipeId, rel);
@@ -13680,6 +13714,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     eventKeyOrigin_.clear();
     eventKeys_.reserve(256);
     eventSounding_.clear();
+    size_t pipes = 0;
+    for (const auto& [rankId, rank] : model_.ranks) pipes += rank.pipes.size();
+    eventSounding_.reserve(pipes);
     heldOrphans_.clear();
   }
   net().resetSwitches(model_);
@@ -13725,9 +13762,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   for (Id id : snapshotStops_)
     if (const auto st = model_.stops.find(id); st != model_.stops.end() && st->second.controllingSwitchId == 0)
       engagedStops_.insert(id);
-  engagedSwitches_ = net().engagedSwitches();
+  followEngaged();
   networkMoves_.clear();
-  shownStale_ = true;
+  shownStale_ = shownStopsStale_ = true;
   buildPalletIndex();
 
   // Continuous controls. This was never reset, so the bank held no model and
@@ -14382,7 +14419,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   engagedStops_.clear();
   for (const auto& [stopId, sources] : stopSources_)
     if (stopSourcesEngaged(stopId)) engagedStops_.insert(stopId);
-  shownStale_ = true;
+  shownStale_ = shownStopsStale_ = true;
   // A new organ starts a new registration, so what the audio thread believes
   // is drawn has to be replaced rather than compared with the last organ's.
   stopsChanged_.store(true, std::memory_order_release);
@@ -14954,8 +14991,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         hold(it->second.controllingSwitchId);
     net().holdOff(std::move(held));
     for (Id stopId : lockedStops_) engagedStops_.erase(stopId);
-    engagedSwitches_ = net().engagedSwitches();
-    shownStale_ = true;
+    followEngaged();
+    shownStale_ = shownStopsStale_ = true;
     stopsChanged_.store(true, std::memory_order_release);
   }
   loadProgress_.beginStep(LoadProgress::Step::Combinations);

@@ -265,7 +265,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   // The setup a voice's first render finishes: a slot's start and release.
   pendingStart_.assign(voices_.size(), PendingStart{});
   pendingRelease_.assign(voices_.size(), NoteRelease{});
-  pendingChosen_.assign(voices_.size(), -1);
+  pendingChosen_.assign(voices_.size(), kChooseHere);
   lateCrossfades_.store(0, std::memory_order_relaxed);
   jobList_.clear();
   jobList_.reserve(voices_.size());
@@ -294,6 +294,7 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
       static_cast<size_t>(std::max(1.0, streamSeconds_ * sampleRate_));
   streams_.clear();
   streams_.reserve(voices_.size());
+  ringsMade_ = streamRings_;
   for (size_t i = 0; i < voices_.size(); ++i) {
     auto st = std::make_unique<VoiceStream>();
     // Stereo worst case; a mono sample simply uses half of it.
@@ -680,11 +681,10 @@ int64_t VoiceEngine::poolBytes(int voices, double sampleRate, double streamSecon
 
 void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
                             int64_t fromFrame) {
-  if (voiceIndex >= streams_.size()) return;
-  VoiceStream& st = *streams_[voiceIndex];
   // A pool prepared without rings has nowhere to put a tail: the voice plays
   // what is resident and goes quiet at its end.
-  if (st.ring.empty()) return;
+  if (!ringsMade_ || voiceIndex >= streams_.size()) return;
+  VoiceStream& st = *streams_[voiceIndex];
   // Disarm, then a new generation, and only then change the slot. A fill
   // still in flight for the previous voice fails to publish. A streamer that
   // reads the new generation also reads the slot disarmed until it is armed
@@ -710,7 +710,7 @@ void VoiceEngine::armStream(size_t voiceIndex, const SampleBuffer& buf,
 }
 
 void VoiceEngine::disarmStream(size_t voiceIndex) {
-  if (voiceIndex >= streams_.size()) return;
+  if (!ringsMade_ || voiceIndex >= streams_.size()) return;  // none was ever armed
   VoiceStream& st = *streams_[voiceIndex];
   if (!st.armed.exchange(false, std::memory_order_acq_rel)) return;
   st.nextGeneration();
@@ -975,6 +975,12 @@ int VoiceEngine::allocateVoice() {
       freeHint_ = i + 1 < n ? i + 1 : 0;
       ++liveCount_;
       if (i + 1 > scanEnd_) scanEnd_ = i + 1;
+      // The free slots mostly lie in a row, and a start writes all of one: the
+      // slot after the next is on its way while this one is written.
+      if (const size_t ahead = i + 2; ahead < n) {
+        prefetchLines(&voices_[ahead], sizeof(Voice));
+        if (ahead < pendingStart_.size()) prefetchLines(&pendingStart_[ahead], sizeof(PendingStart));
+      }
       return static_cast<int>(i);
     }
   }
@@ -1112,6 +1118,7 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   v.attackVelocity = start.velocity;
   v.gain = start.gain;
   v.layer = start.layer;
+  v.releaseAsksControl = start.layer->releaseSelectControlId != 0;
   v.busIndex = start.busIndex;
   v.mixBus = start.mixBus;
   v.windIndex = start.windIndex;
@@ -1627,8 +1634,7 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
         static_cast<double>(framesRendered_ - v.startedAtFrame) * 1000.0 / sampleRate_);
   rel.holdTimeMs = heldMs;
   // A control moves between the note-off and the render: read it now.
-  if (v.layer != nullptr && (independent || !v.layer->percussive) &&
-      v.layer->releaseSelectControlId != 0 && controlReader_)
+  if (v.releaseAsksControl && (independent || !v.layer->percussive) && controlReader_)
     rel.ctsValue = controlReader_(v.layer->releaseSelectControlId);
 
   v.phase = VoicePhase::Release;
@@ -1637,16 +1643,21 @@ void VoiceEngine::releaseVoice(Voice& v, const NoteRelease& release, bool indepe
   if (now) {
     finishRelease(v, rel, independent, true);
   } else {
-    // The release sample is chosen now and its tail's stream armed, so the
-    // streamer's lead starts at the note-off, as an eager release gives it;
-    // the swap, alignment and crossfade wait for the first render.
-    const int chosen = chooseRelease(v, rel, independent);
-    if (const SampleBuffer* relBuf = releaseBufferFor(v, chosen); relBuf != nullptr && relBuf->numFrames > 0) {
-      if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
-      else disarmStream(slot);
+    // Which release, the swap, alignment and crossfade wait for the voice's
+    // first render, in this same block, on the thread that has it: a chord
+    // let go is thousands of them. Where releases can stream, the choice is
+    // made now and its tail's stream armed, so the streamer's lead starts at
+    // the note-off.
+    int chosen = kChooseHere;
+    if (ringsMade_) {
+      chosen = chooseRelease(v, rel, independent);
+      if (const SampleBuffer* relBuf = releaseBufferFor(v, chosen); relBuf != nullptr && relBuf->numFrames > 0) {
+        if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
+        else disarmStream(slot);
+      }
     }
-    pendingRelease_[slot] = rel;
     pendingChosen_[slot] = chosen;
+    pendingRelease_[slot] = rel;
     v.pending |= Voice::kPendingRelease;
   }
   noteGlance(slot);
@@ -1676,10 +1687,8 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
   // Pick the release sample that matches the attack this voice actually
   // played — that pairing is what makes a release sound like the same pipe.
   const int64_t heldMs = release.holdTimeMs;
-  // Chosen at the note-off, with the stream armed there, when the release
-  // waited for its first render.
-  const bool armHere = preChosen == kChooseHere;
-  const int chosen = armHere ? chooseRelease(v, release, independent) : preChosen;
+  const bool chooseHere = preChosen == kChooseHere;
+  const int chosen = chooseHere ? chooseRelease(v, release, independent) : preChosen;
 
   const SampleBuffer* relBuf = releaseBufferFor(v, chosen);
   Id relSampleId = 0;
@@ -1874,7 +1883,7 @@ void VoiceEngine::finishRelease(Voice& v, const NoteRelease& release, bool indep
     // Releases are the samples worth streaming: several seconds each, played
     // once, straight through, and never looped.
     const size_t slot = static_cast<size_t>(&v - voices_.data());
-    if (armHere) {
+    if (chooseHere) {
       if (relBuf->streams()) armStream(slot, *relBuf, relBuf->numFrames);
       else disarmStream(slot);
     }
@@ -4058,6 +4067,36 @@ void VoiceEngine::prefetchStart(Id pipeId) const {
                   sizeof(PipeClosed));
 }
 
+void VoiceEngine::prefetchStop(Id pipeId, int stage) const {
+  if (heldPipeHead_.empty()) return;
+  const int32_t& head = heldPipeHead_[speakingBucket(pipeId)];
+  if (stage == 0) {
+    prefetchLines(&head, 1);
+    return;
+  }
+  if (head < 0) return;
+  const auto slot = static_cast<size_t>(head);
+  const Voice& v = voices_[slot];
+  if (stage == 1) {
+    // What a note-off reads and writes of the voice, wherever it lies in it.
+    for (const void* p : {static_cast<const void*>(&v.phase), static_cast<const void*>(&v.busIndex),
+                          static_cast<const void*>(&v.pending), static_cast<const void*>(&v.holderCount),
+                          static_cast<const void*>(&v.relXfadeLength), static_cast<const void*>(&v.layer)})
+      prefetchLines(p, 1);
+    prefetchLines(&heldPipeNext_[slot], 1);
+    prefetchLines(&speaking_[slot], 1);
+    prefetchLines(&heldAt_[slot], 1);
+    if (slot < pendingRelease_.size()) prefetchLines(&pendingRelease_[slot], sizeof(NoteRelease));
+    return;
+  }
+  prefetchLines(&glances_[slot], 1);
+  prefetchLines(&heldKey_[slot], 1);
+  if (slot < releasedTag_.size()) prefetchLines(&releasedTag_[slot], 1);
+  if (pipeClosedAt_.size() == kClosedPlaces)
+    prefetchLines(&pipeClosedAt_[static_cast<size_t>(((static_cast<uint64_t>(pipeId) + 1) * 0x9E3779B97F4A7C15ull) >> 48)],
+                  sizeof(PipeClosed));
+}
+
 void VoiceEngine::wakeForStarts(int spinUs) {
   if (workers_.empty()) return;
   ++startWakes_;
@@ -4404,8 +4443,8 @@ bool VoiceEngine::glancesTrue() const {
 
 VoiceEngine::PhaseCount VoiceEngine::countPhases() const {
   PhaseCount c;
-  // Up to the last one sounding: every slot of the largest pool is 48 MB to
-  // read, a millisecond of the audio thread at every block.
+  // Up to the last one sounding: every slot of a 65,536-voice pool is 48 MB
+  // to read, a millisecond of the audio thread at every block.
   for (size_t i = 0; i < scanEnd_; ++i) {
     const Voice& v = voices_[i];
     if (v.phase == VoicePhase::Attack) ++c.attack;

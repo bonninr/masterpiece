@@ -59,14 +59,91 @@ constexpr double kMinHarmonicShare = 0.05;
 // An attack this far below the release (in energy) holds no phase to meet.
 constexpr double kSilentAttack = 1e-6;
 
+// The most reads of two periods: a stride of one up to 128 frames a period.
+constexpr int kMostReads = 2 * 2 * kPerPeriod;
+
+// One side in the pitch's own terms: a DFT bin for each harmonic, and the
+// energy of what was read.
+struct Bins {
+  double re[kHarmonics] = {}, im[kHarmonics] = {};
+  double energy = 0.0;
+};
+// The bins of `n` reads of each side, `step` radians of the fundamental apart.
+void bins(const float* attack, const float* release, int n, double step, Bins& a, Bins& r);
+// The share of a period, 0 to 1, by which the release's start best meets the
+// attack: the largest sum over the harmonics of |A||R| cos(arg A - arg R - h t).
+double bestStart(const Bins& a, const Bins& r);
+
+// Where the reads of one side go: from `pos` on by `step`, round the loop
+// that ends at `loopEnd` when `loopLen` is not 0.
+struct Path {
+  double pos = 0.0, step = 1.0;
+  double loopEnd = 0.0, loopLen = 0.0;
+  // To the next read.
+  void go() {
+    pos += step;
+    wrap();
+  }
+  void wrap() {
+    if (loopLen > 0.0)
+      while (pos >= loopEnd - 1.0) pos -= loopLen;
+  }
+};
+
+// `n` reads along `path`, the channels summed, from the frames as they are
+// held: `value(i)` is the i-th number of the buffer.
+template <class Value>
+inline void sumsOf(Value value, int channels, double scale, Path path, int n, float* out) {
+  const auto gain = static_cast<float>(scale);
+  // Whole frames, as every release is read: nothing lies between them.
+  if (path.loopLen == 0.0 && path.pos == std::floor(path.pos) && path.step == std::floor(path.step)) {
+    auto at = static_cast<size_t>(path.pos) * static_cast<size_t>(channels);
+    const auto by = static_cast<size_t>(path.step) * static_cast<size_t>(channels);
+    for (int k = 0; k < n; ++k, at += by) {
+      float a = 0.0f;
+      for (int ch = 0; ch < channels; ++ch) a += static_cast<float>(value(at + static_cast<size_t>(ch)));
+      out[k] = a * gain;
+    }
+    return;
+  }
+  path.wrap();
+  for (int k = 0; k < n; ++k, path.go()) {
+    const auto i = static_cast<int64_t>(path.pos);
+    const auto t = static_cast<float>(path.pos - static_cast<double>(i));
+    const auto at = static_cast<size_t>(i * channels);
+    float a = 0.0f, b = 0.0f;
+    for (int ch = 0; ch < channels; ++ch) {
+      a += static_cast<float>(value(at + static_cast<size_t>(ch)));
+      b += static_cast<float>(value(at + static_cast<size_t>(channels + ch)));
+    }
+    out[k] = (a + (b - a) * t) * gain;
+  }
+}
+
+// The same from a buffer, once for each way it may be held; false for a coded
+// one, which only a voice's windows can read. The caller has made sure that
+// every frame read is there.
+inline bool sumsOf(const SampleBuffer& b, const Path& path, int n, float* out) {
+  if (b.coded != nullptr) return false;
+  if (!b.pcm20.empty())
+    sumsOf([p = b.pcm20.data()](size_t i) { return pcm20At(p, i); }, b.numChannels, b.pcmScale, path, n, out);
+  else if (!b.pcm24.empty())
+    sumsOf([p = b.pcm24.data()](size_t i) { return static_cast<float>(p[i]); }, b.numChannels, b.pcmScale, path, n, out);
+  else if (!b.pcm16.empty())
+    sumsOf([p = b.pcm16.data()](size_t i) { return p[i]; }, b.numChannels, b.pcmScale, path, n, out);
+  else
+    sumsOf([p = b.frames.data()](size_t i) { return p[i]; }, b.numChannels, 1.0, path, n, out);
+  return true;
+}
+
 }  // namespace releasealign
 
 // attackPos: where the attack is, in its own frames. attackStep: attack frames
 // per release frame. periodFrames: the pipe's period, in release frames.
 // readAttack and readRelease answer for each buffer as SampleBuffer::sample()
-// does; a sample held coded is read through the voice's windows. Each side is
-// read in a pass of its own, so a reader that decodes reads one sample at a
-// time, in order.
+// does, and are asked only for a sample held coded, read through the voice's
+// windows. Each side is read in a pass of its own, so a reader that decodes
+// reads one sample at a time, in order.
 template <class ReadAttack, class ReadRelease>
 inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&& readAttack,
                                          double attackPos, int64_t loopStart, int64_t loopEnd,
@@ -79,96 +156,40 @@ inline ReleaseAlignment alignReleaseWith(const SampleBuffer& attack, ReadAttack&
   if (!(P >= 4.0) || P > 16384.0 || !(attackStep > 0.0) || !std::isfinite(attackStep))
     return none;
   const int stride = std::max(1, static_cast<int>(P / kPerPeriod));
-  const int n = static_cast<int>(2.0 * P / stride);
+  const int n = std::min(kMostReads, static_cast<int>(2.0 * P / stride));
   if (n < 8) return none;
   // The release's two periods plus the one period the start may move by.
   if (releaseStart < 0.0 || releaseStart + 3.0 * P + 2.0 > static_cast<double>(release.numFrames))
     return none;
   const bool loops = loopStart >= 0 && loopEnd > loopStart + 1 && loopEnd <= attack.numFrames;
-  const double loopLen = static_cast<double>(loopEnd - loopStart);
-  if (!loops && attackPos + 2.0 * P * attackStep + 2.0 > static_cast<double>(attack.numFrames))
+  if (!(attackPos >= 0.0) ||
+      (!loops && attackPos + 2.0 * P * attackStep + 2.0 > static_cast<double>(attack.numFrames)))
     return none;
 
-  // One DFT bin per harmonic on each side, the phasors turned step by step.
-  double aRe[kHarmonics] = {}, aIm[kHarmonics] = {};
-  double rRe[kHarmonics] = {}, rIm[kHarmonics] = {};
-  double aEnergy = 0.0, rEnergy = 0.0;
-  const double step = 2.0 * 3.14159265358979323846 * stride / P;
-  const double cs = std::cos(step), sn = std::sin(step);
-  // One side's reads into its bins. The two sides' sums do not meet, so one
-  // pass each gives the same numbers as one pass over both.
-  const auto bins = [&](auto position, auto& read, int channels, double* re, double* im,
-                        double& energy) {
-    double c1 = 1.0, s1 = 0.0; // the fundamental's phasor at this read
-    for (int k = 0; k < n; ++k) {
-      const double x = summed(channels, read, position(k));
-      energy += x * x;
-      double ch = c1, sh = s1; // harmonic h's phasor, as a power of the fundamental's
-      for (int h = 0; h < kHarmonics; ++h) {
-        re[h] += x * ch;
-        im[h] -= x * sh;
-        const double nc = ch * c1 - sh * s1;
-        sh = ch * s1 + sh * c1;
-        ch = nc;
-      }
-      const double nc = c1 * cs - s1 * sn;
-      s1 = c1 * sn + s1 * cs;
-      c1 = nc;
-    }
-  };
-  double pa = attackPos;
-  const double paStep = attackStep * stride;
   // The attack's reads step on from where it is, round its loop.
-  bins(
-      [&](int k) {
-        if (k > 0) pa += paStep;
-        if (loops)
-          while (pa >= static_cast<double>(loopEnd) - 1.0) pa -= loopLen;
-        return pa;
-      },
-      readAttack, attack.numChannels, aRe, aIm, aEnergy);
-  bins([&](int k) { return releaseStart + static_cast<double>(k) * stride; }, readRelease,
-       release.numChannels, rRe, rIm, rEnergy);
-  if (!(rEnergy > 0.0) || aEnergy < rEnergy * kSilentAttack) return none;
+  Path pa{attackPos, attackStep * stride, static_cast<double>(loopEnd), loops ? static_cast<double>(loopEnd - loopStart) : 0.0};
+  Path pr{releaseStart, static_cast<double>(stride)};
+  float a[kMostReads], r[kMostReads];
+  const auto through = [n](int channels, auto& read, Path path, float* out) {
+    path.wrap();
+    for (int k = 0; k < n; ++k, path.go()) out[k] = static_cast<float>(summed(channels, read, path.pos));
+  };
+  if (!sumsOf(attack, pa, n, a)) through(attack.numChannels, readAttack, pa, a);
+  if (!sumsOf(release, pr, n, r)) through(release.numChannels, readRelease, pr, r);
+  Bins A, R;
+  bins(a, r, n, 2.0 * 3.14159265358979323846 * stride / P, A, R);
+  if (!(R.energy > 0.0) || A.energy < R.energy * kSilentAttack) return none;
   double aHarm = 0.0, rHarm = 0.0;
   for (int h = 0; h < kHarmonics; ++h) {
-    aHarm += aRe[h] * aRe[h] + aIm[h] * aIm[h];
-    rHarm += rRe[h] * rRe[h] + rIm[h] * rIm[h];
+    aHarm += A.re[h] * A.re[h] + A.im[h] * A.im[h];
+    rHarm += R.re[h] * R.re[h] + R.im[h] * R.im[h];
   }
   // A pure tone at the bin puts all its energy there: |X|^2 = E * n / 2.
   const double half = static_cast<double>(n) / 2.0;
-  if (aHarm < kMinHarmonicShare * aEnergy * half || rHarm < kMinHarmonicShare * rEnergy * half)
+  if (aHarm < kMinHarmonicShare * A.energy * half || rHarm < kMinHarmonicShare * R.energy * half)
     return none;
-
   // Starting the release s frames later turns its harmonic h by h * w * s.
-  // The match is the sum over the harmonics of |A||R| cos(arg A - arg R - h w s),
-  // found on a grid over one period, then refined around the best point.
-  double mag[kHarmonics], diff[kHarmonics];
-  for (int h = 0; h < kHarmonics; ++h) {
-    mag[h] = std::hypot(aRe[h], aIm[h]) * std::hypot(rRe[h], rIm[h]);
-    diff[h] = std::atan2(aIm[h], aRe[h]) - std::atan2(rIm[h], rRe[h]);
-  }
-  const double w = 2.0 * 3.14159265358979323846 / P;
-  auto score = [&](double s) {
-    double v = 0.0;
-    for (int h = 0; h < kHarmonics; ++h) v += mag[h] * std::cos(diff[h] - (h + 1) * w * s);
-    return v;
-  };
-  constexpr int kGrid = 48;
-  double best = -1e300, bestS = 0.0;
-  for (int g = 0; g < kGrid; ++g) {
-    const double s = P * g / kGrid;
-    const double v = score(s);
-    if (v > best) best = v, bestS = s;
-  }
-  const double cell = P / kGrid;
-  for (int g = -8; g <= 8; ++g) {
-    const double s = bestS + cell * g / 8.0;
-    const double v = score(s);
-    if (v > best) best = v, bestS = s;
-  }
-  bestS = std::fmod(bestS + P, P);
-  return {bestS, true};
+  return {bestStart(A, R) * P, true};
 }
 
 // GrandOrgue's way (GOSoundReleaseAlignTable): the attack's last two frames

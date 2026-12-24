@@ -462,6 +462,8 @@ struct Voice {
   // What the voice's first render still has to do (kPendingStart,
   // kPendingRelease): the setup of its start and of its release, run on the
   // thread that renders it (VoiceEngine::setLazyStarts).
+  // The layer chooses its release by a control (releaseSelectControlId).
+  bool releaseAsksControl = false;
   static constexpr uint8_t kPendingStart = 1;
   static constexpr uint8_t kPendingRelease = 2;
   uint8_t pending = 0;
@@ -825,7 +827,7 @@ private:
   // render finishes.
   std::vector<PendingStart> pendingStart_;
   std::vector<NoteRelease> pendingRelease_;
-  std::vector<int32_t> pendingChosen_;  // the release chosen at the note-off
+  std::vector<int32_t> pendingChosen_;  // the release chosen at the note-off, or kChooseHere
   // Crossfades begun by settleVoice since the block's count was taken.
   std::atomic<int> lateCrossfades_{0};
   // At the end of a render: the crossfades settleVoice began join the count.
@@ -1405,6 +1407,9 @@ public:
   void wakeForStarts(int spinUs);
   // What starting this pipe reads of the engine's own tables, fetched ahead.
   void prefetchStart(Id pipeId) const;
+  // And what its note-off reads: in stage 0 the list it is found by, in 1 and
+  // 2 the voice found there.
+  void prefetchStop(Id pipeId, int stage) const;
   // Samples coded in groups read group by group where a voice plays them
   // once (DecodeScratch::groupReads). Left alone, on from kGroupReadThreads
   // render threads up: that many wait for memory when a chord's blocks are
@@ -1709,6 +1714,7 @@ private:
   DecodeScratch aheadScratch_;
   double streamSeconds_ = 2.0;
   bool streamRings_ = true;
+  bool ringsMade_ = false;  // what the pool was prepared with
   bool ringRunReads_ = true;
   // Samples held coded: two windows a voice, their bytes in one block, and a
   // scratch for each render thread. All empty unless setCodedWindows().
