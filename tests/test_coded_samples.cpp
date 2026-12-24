@@ -128,6 +128,7 @@ struct Playing {
 struct Played {
   std::vector<float> out;  // left then right, a block at a time
   uint64_t decoded = 0;
+  uint64_t vectorFrames = 0;  // rendered by the vector code
   int started = 0;
   double seconds = 0.0;  // the rendering, wall time
 };
@@ -203,6 +204,7 @@ Played play(const Playing& p, bool windows, mp::simd::Isa isa) {
   }
   result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
   result.decoded = engine.blocksDecoded();
+  result.vectorFrames = engine.simdFrames();
   return result;
 }
 
@@ -553,6 +555,22 @@ public:
           MP_CHECK(worst < 1e-4, label + ": the crossfade plays as with both at 24 bits, worst " +
                                      std::to_string(worst));
           MP_CHECK(rms(a.out) > 0.01, label + ": and it sounds");
+          // The crossfade goes to the vector code whatever each side is held at.
+          MP_CHECK(a.vectorFrames == b.vectorFrames,
+                   label + ": as much of it in vector code as with both at 24 bits, " +
+                       std::to_string(a.vectorFrames) + " frames against " + std::to_string(b.vectorFrames));
+          // And with one side coded, or both, it plays the same.
+          const auto attackCoded = codedCopy(*mixed.attack);
+          const auto releaseCoded = codedCopy(*mixed.release);
+          for (const int coded : {1, 2, 3}) {
+            Playing c = mixed;
+            if ((coded & 1) != 0) c.attack = &attackCoded;
+            if ((coded & 2) != 0) c.release = &releaseCoded;
+            const Played d = play(c, true, isa);
+            const double off = worstDifference(a.out, d.out);
+            const std::string which = coded == 1 ? "attack coded" : coded == 2 ? "release coded" : "both coded";
+            MP_CHECK(same(off), label + ", " + which + ": plays what plain plays, worst " + std::to_string(off));
+          }
         }
       }
   }

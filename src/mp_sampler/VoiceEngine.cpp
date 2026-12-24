@@ -2505,28 +2505,53 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
     }
     return true;
   };
-  // The attack under a release crossfade, for the vector code: its frames,
-  // the frame they start at, and its limit, short of the window's end for a
-  // coded attack. False when it is not held as the release is.
-  const auto oldRun = [&](const SampleBuffer& ob, const T*& data, int64_t& base,
-                          double& limit) -> bool {
-    if ((ob.coded != nullptr) != Coded) return false;
-    if constexpr (Coded) {
-      if (valueFormFor(ob.coded->bitDepth) != valueFormFor(coded->bitDepth)) return false;
+  // The attack under a release crossfade, for the vector code: its frames as
+  // they are held, the frame they start at, and its limit, short of the
+  // window's end for a coded attack. The two sides are rendered one after the
+  // other, so the attack may be held at another width than the release, or
+  // coded beside one that is not: an organ with some samples retuned at load
+  // has 16-bit attacks beside 24-bit releases, and those fades went a frame
+  // at a time. False when its frames cannot be had.
+  struct OldSide {
+    const float* f32 = nullptr;
+    const int16_t* i16 = nullptr;
+    const Pcm24* i24 = nullptr;
+    const Pcm20* i20 = nullptr;
+    int64_t base = 0;
+  };
+  const auto oldRun = [&](const SampleBuffer& ob, OldSide& side, double& limit) -> bool {
+    if (ob.coded != nullptr) {
+      if (windows_.empty() || scratch == nullptr) return false;
       const auto o = static_cast<int64_t>(v.xfadeOldCursor);
       int64_t last = o + kHoldAhead;
       if (v.xfadeOldLoopStart >= 0 && v.xfadeOldLoopEnd > v.xfadeOldLoopStart)
         last = std::min(last, v.xfadeOldLoopEnd - 1);
-      DecodedWindow& w = wins[v.window ^ 1u];
+      DecodedWindow& w = windows_[voiceIndex * 2 + (v.window ^ 1u)];
       if (!holdFrames(w, *ob.coded, o - 1, last, *scratch)) return false;
-      data = reinterpret_cast<const T*>(w.data);
-      base = w.start;
+      if (valueFormFor(ob.coded->bitDepth) == ValueForm::I16)
+        side.i16 = reinterpret_cast<const int16_t*>(w.data);
+      else
+        side.i24 = reinterpret_cast<const Pcm24*>(w.data);
+      side.base = w.start;
       limit = std::min(limit, static_cast<double>(w.start + w.count - simd::kRunMargin));
-    } else {
-      data = storageOf<T>(ob);
-      base = 0;
+      return true;
     }
+    if (ob.packed20()) side.i20 = ob.pcm20.data();
+    else if (ob.wide()) side.i24 = ob.pcm24.data();
+    else if (ob.compact()) side.i16 = ob.pcm16.data();
+    else side.f32 = ob.frames.data();
     return true;
+  };
+  const auto renderOld = [&](const SampleBuffer& ob, const OldSide& side, const double* ratios,
+                             const float* levels, int i, int n) {
+    const auto run = [&](const auto* data) {
+      return simd::renderRunPerFrame(isa_, data, ob.numChannels, v.xfadeOldCursor, ratios, levels, out,
+                                     numChannels, i, n, side.base);
+    };
+    return side.i16 != nullptr   ? run(side.i16)
+           : side.i24 != nullptr ? run(side.i24)
+           : side.i20 != nullptr ? run(side.i20)
+                                 : run(side.f32);
   };
 
   // A streamed voice's ring, for the frames the per-frame path reads from
@@ -2634,13 +2659,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
                                           v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
-      const T* oldFrames = nullptr;
-      int64_t oldBase = 0;
-      if (ob.wide() == buf.wide() && ob.compact() == buf.compact() &&
-          ob.packed20() == buf.packed20() && oldRun(ob, oldFrames, oldBase, oldLimit) &&
+      OldSide old;
+      if (oldRun(ob, old, oldLimit) &&
           oldRatio > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
           v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(oldBase) + 1.0 &&
+          v.xfadeOldCursor >= static_cast<double>(old.base) + 1.0 &&
           v.xfadeOldCursor < oldLimit) {
         int n = std::min({numFrames - i, v.relXfadeLeft, kXfadeChunk});
         const double newRoom = (newLimit - v.cursor) / windRatio;
@@ -2673,9 +2696,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, tailSteps,
                                              tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor =
-              simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      attackSteps, attackLevels, out, numChannels, i, n, oldBase);
+          v.xfadeOldCursor = renderOld(ob, old, attackSteps, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
@@ -2702,13 +2723,11 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
       if (oldLoops)
         oldLimit = std::min(oldLimit, static_cast<double>(
                                           v.xfadeOldLoopEnd - std::max<int64_t>(3, v.xfadeOldLoopFade)));
-      const T* oldFrames = nullptr;
-      int64_t oldBase = 0;
-      if (ob.wide() == buf.wide() && ob.compact() == buf.compact() &&
-          ob.packed20() == buf.packed20() && oldRun(ob, oldFrames, oldBase, oldLimit) &&
+      OldSide old;
+      if (oldRun(ob, old, oldLimit) &&
           v.xfadeRatioScale > 0.0 && simd::runSupports(isa_, ob.numChannels) &&
           v.cursor >= static_cast<double>(fbase) + 1.0 && v.cursor < newLimit &&
-          v.xfadeOldCursor >= static_cast<double>(oldBase) + 1.0 &&
+          v.xfadeOldCursor >= static_cast<double>(old.base) + 1.0 &&
           v.xfadeOldCursor < oldLimit) {
         double ratios[kXfadeChunk];
         double oldRatios[kXfadeChunk];
@@ -2749,9 +2768,7 @@ void VoiceEngine::renderVoiceFrom(Voice& v, size_t voiceIndex,
           }
           v.cursor = simd::renderRunPerFrame(isa_, frames, bufChannels, v.cursor, ratios,
                                              tailLevels, out, numChannels, i, n, fbase);
-          v.xfadeOldCursor =
-              simd::renderRunPerFrame(isa_, oldFrames, ob.numChannels, v.xfadeOldCursor,
-                                      oldRatios, attackLevels, out, numChannels, i, n, oldBase);
+          v.xfadeOldCursor = renderOld(ob, old, oldRatios, attackLevels, i, n);
           // The last frame's gain, worked out with the run's.
           v.releaseGain = ins[n - 1];
           v.relXfadeLeft = left - n;
