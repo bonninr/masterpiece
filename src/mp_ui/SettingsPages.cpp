@@ -190,6 +190,7 @@ juce::String programButtonName(const MasterpieceProcessor& p, MidiTargetKind kin
     case K::StepperPrev: return TRANS("Previous frame");
     case K::StepperNext: return TRANS("Next frame");
     case K::StepperFirst: return TRANS("First frame");
+    case K::StepperOff: return TRANS("No frame");
     case K::StepperLast: return TRANS("Last frame");
     case K::StepperBack10: return TRANS("Ten frames back");
     case K::StepperForward10: return TRANS("Ten frames on");
@@ -390,7 +391,7 @@ void MidiListPanel::fill() {
     add(K::Setter, kSetterTarget, true);
     section = TRANS("Sequencer");
     for (K k : {K::StepperPrev, K::StepperNext, K::StepperFirst, K::StepperLast, K::StepperBack10,
-                K::StepperForward10, K::StepperCurrent})
+                K::StepperForward10, K::StepperCurrent, K::StepperOff})
       add(k);
     for (Id d = 0; d <= 9; ++d) add(K::StepperDigit, d);
     section = TRANS("Divisionals");

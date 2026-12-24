@@ -198,7 +198,7 @@ struct ManualShotsProbe final : mp::test::Test {
       };
       {
         mp::ui::CombinationsPanel c(proc);
-        panel(c, 820, 512, "combinations.png");
+        panel(c, 860, 512, "combinations.png");
       }
       {
         mp::ui::CouplersPanel c(proc);

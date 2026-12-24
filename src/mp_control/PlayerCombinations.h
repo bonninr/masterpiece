@@ -244,6 +244,13 @@ public:
   bool frameRecalled() const { return frame_ >= 1 && !levelOnly_; }
   int lastUsedFrame() const;
   bool frameSet(int oneBased) const;
+  // Back to before the first frame; no stop moves (#1818). False when there.
+  bool leaveFrames() {
+    if (frame_ == 0) return false;
+    frame_ = 0;
+    levelOnly_ = false;
+    return true;
+  }
   bool stepNext(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
   bool stepPrev(bool capturing, const Reader& isEngaged, std::vector<Change>& out);
   bool gotoFrame(int oneBased, bool capturing, const Reader& isEngaged,

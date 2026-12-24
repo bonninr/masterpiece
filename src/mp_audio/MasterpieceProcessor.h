@@ -954,6 +954,9 @@ public:
   bool stepperNext();
   bool stepperPrev();
   bool stepperGoto(int frame);
+  // To before the first frame, with every stop left as it is (#1818): the
+  // next step on recalls frame 000.
+  bool stepperOff();
   // The longer moves (#298). First and last are the ends of the frames that
   // hold anything. A jump of several frames stops at those ends, as stepping
   // does; with the setter on it may run past the last one, as stepping may.

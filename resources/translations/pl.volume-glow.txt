@@ -8,3 +8,5 @@
 "Master volume -" = "Głośność główna -"
 "Glow on drawn stops" = "Poświata włączonych głosów"
 "A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Jasny obrys wokół każdego włączonego głosu, połączenia i tremolo, w kształcie jego manubrium lub klapki, dla grających, którym trudno odróżnić obrazy."
+"No frame" = "Brak kroku"
+"No frame: the sequencer back before frame 000, with the stops left as they are" = "Brak kroku: sekwencer wraca przed krok 000, a głosy pozostają bez zmian"

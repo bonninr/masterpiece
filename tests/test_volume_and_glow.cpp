@@ -109,6 +109,85 @@ public:
 };
 VolumeButtonsTest g_volumeButtons;
 
+// One windchest and three knobs, no pipes.
+juce::File knobOrgan(const juce::File& dir) {
+  const auto file = dir.getChildFile("glow.organ");
+  juce::String text =
+      "[Organ]\nChurchName=Glow\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\nNumberOfSwitches=3\n"
+      "DispScreenSizeHoriz=Small\nDispScreenSizeVert=Small\nDispDrawstopCols=2\nDispDrawstopRows=4\n"
+      "[WindchestGroup001]\nName=Main\n"
+      "[Manual001]\nName=Great\nNumberOfLogicalKeys=61\nFirstAccessibleKeyMIDINoteNumber=36\n"
+      "NumberOfAccessibleKeys=61\nDisplayed=Y\nNumberOfStops=0\n";
+  for (int i = 1; i <= 3; ++i)
+    text << "[Switch00" << i << "]\nName=Stop " << i << "\nDisplayed=Y\nDefaultToEngaged=N\nDispDrawstopCol="
+         << (i == 3 ? 2 : 1) << "\nDispDrawstopRow=" << i << "\n";
+  file.replaceWithText(text);
+  return file;
+}
+
+std::vector<mp::Id> knobsOf(const mp::MasterpieceProcessor& proc) {
+  std::vector<mp::Id> out;
+  for (const auto& [id, s] : proc.organModel().switches)
+    if (juce::String(s.name).startsWith("Stop ")) out.push_back(id);
+  return out;
+}
+
+// The sequencer back to before frame 000 with no stop moved (#1818).
+class FrameOffTest final : public mp::test::Test {
+public:
+  FrameOffTest() : Test("functional.combinations.frame-off", Category::Functional) {}
+  void run() override {
+    juce::MessageManager::getInstance();
+    Folder box("mp-frame-off");
+    mp::MasterpieceProcessor proc;
+    const auto loaded = proc.loadOrgan(knobOrgan(box.dir), 0, true);
+    MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
+    const auto knobs = knobsOf(proc);
+    MP_CHECK(knobs.size() == 3, "three knobs: " + std::to_string(knobs.size()));
+    if (knobs.size() != 3) return;
+    const auto frame = [&] { return proc.playerCombinations().frame(); };
+    proc.setSwitchEngaged(knobs[0], true);
+    proc.setCaptureMode(true);
+    proc.stepperGoto(1);
+    proc.setCaptureMode(false);
+    proc.stepperGoto(5);
+    proc.setSwitchEngaged(knobs[0], false);
+    proc.setSwitchEngaged(knobs[1], true);
+    MP_CHECK(proc.stepperOff() && frame() == 0, "no frame: " + std::to_string(frame()));
+    MP_CHECK(!proc.switchEngaged(knobs[0]) && proc.switchEngaged(knobs[1]), "and the stops stay as they are");
+    MP_CHECK(!proc.stepperOff(), "a second press does nothing");
+    proc.stepperNext();
+    MP_CHECK(frame() == 1, "the next step is frame 000: " + std::to_string(frame()));
+
+    // And it recalls what the frame holds.
+    using PC = mp::PlayerCombinations;
+    std::vector<PC::Element> stops(2);
+    for (size_t i = 0; i < stops.size(); ++i) {
+      stops[i].id = static_cast<mp::Id>(i + 1);
+      stops[i].divisionId = 1;
+      stops[i].name = "Stop " + std::to_string(i + 1);
+    }
+    PC pc;
+    pc.reset(stops, {{1, "Great"}});
+    mp::Id drawn = 1;
+    const auto read = [&](const PC::Element& e) { return e.id == drawn; };
+    std::vector<PC::Change> changes;
+    pc.gotoFrame(1, true, read, changes);
+    pc.gotoFrame(5, false, read, changes);
+    drawn = 2;
+    changes.clear();
+    MP_CHECK(pc.leaveFrames() && pc.frame() == 0 && !pc.frameRecalled(), "before the first frame");
+    MP_CHECK(pc.stepNext(false, read, changes) && pc.frame() == 1, "on to frame 000");
+    bool first = false, second = true;
+    for (const auto& c : changes) (c.id == 1 ? first : second) = c.engage;
+    MP_CHECK(first && !second, "stop 1 drawn and stop 2 retired: " + std::to_string(changes.size()) + " changes");
+    MP_CHECK(mp::MidiMap::isCombinationTarget(mp::MidiTargetKind::StepperOff) &&
+                 mp::MidiMap::isConsoleTarget(mp::MidiTargetKind::StepperOff),
+             "a button learned for it is kept with the combination buttons");
+  }
+};
+FrameOffTest g_frameOff;
+
 class StopGlowTest final : public mp::test::Test {
 public:
   StopGlowTest() : Test("functional.ui.stop-glow", Category::Functional) {}
@@ -145,23 +224,11 @@ public:
     MP_CHECK(square.getPixelAt(6 + 40, 6 + 2).getAlpha() == 0, "and not round the wood in the picture");
 
     Folder box("mp-stop-glow");
-    const auto file = box.dir.getChildFile("glow.organ");
-    juce::String text =
-        "[Organ]\nChurchName=Glow\nHasPedals=N\nNumberOfManuals=1\nNumberOfWindchestGroups=1\nNumberOfSwitches=3\n"
-        "DispScreenSizeHoriz=Small\nDispScreenSizeVert=Small\nDispDrawstopCols=2\nDispDrawstopRows=4\n"
-        "[WindchestGroup001]\nName=Main\n"
-        "[Manual001]\nName=Great\nNumberOfLogicalKeys=61\nFirstAccessibleKeyMIDINoteNumber=36\n"
-        "NumberOfAccessibleKeys=61\nDisplayed=Y\nNumberOfStops=0\n";
-    for (int i = 1; i <= 3; ++i)
-      text << "[Switch00" << i << "]\nName=Stop " << i << "\nDisplayed=Y\nDefaultToEngaged=N\nDispDrawstopCol="
-           << (i == 3 ? 2 : 1) << "\nDispDrawstopRow=" << i << "\n";
-    file.replaceWithText(text);
+    const auto file = knobOrgan(box.dir);
     mp::MasterpieceProcessor proc;
     const auto loaded = proc.loadOrgan(file, 0, true);
     MP_CHECK(loaded.ok, "the organ loads: " + loaded.error);
-    std::vector<mp::Id> knobs;
-    for (const auto& [id, s] : proc.organModel().switches)
-      if (juce::String(s.name).startsWith("Stop ")) knobs.push_back(id);
+    const auto knobs = knobsOf(proc);
     MP_CHECK(knobs.size() == 3, "three knobs: " + std::to_string(knobs.size()));
     if (knobs.size() != 3) return;
     mp::ui::ConsoleView console(proc);

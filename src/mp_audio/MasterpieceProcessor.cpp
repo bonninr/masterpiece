@@ -3074,6 +3074,9 @@ void MasterpieceProcessor::handleMidi(const juce::MidiBuffer& midi) {
         case MidiTargetKind::StepperFirst:
           stepperFirst();
           return true;
+        case MidiTargetKind::StepperOff:
+          stepperOff();
+          return true;
         case MidiTargetKind::StepperLast:
           stepperLast();
           return true;
@@ -10521,6 +10524,11 @@ bool MasterpieceProcessor::stepperGoto(int frame) {
   return true;
 }
 
+bool MasterpieceProcessor::stepperOff() {
+  const AudioLock audio(*this);
+  return player_.leaveFrames();
+}
+
 bool MasterpieceProcessor::stepperInsertFrame() {
   const AudioLock audio(*this);
   if (!player_.insertFrame()) return false;
@@ -17005,6 +17013,7 @@ bool MasterpieceProcessor::applyKeyShortcut(const std::string& key) {
         case MidiTargetKind::StepperNext: stepperNext(); break;
         case MidiTargetKind::StepperPrev: stepperPrev(); break;
         case MidiTargetKind::StepperFirst: stepperFirst(); break;
+        case MidiTargetKind::StepperOff: stepperOff(); break;
         case MidiTargetKind::StepperLast: stepperLast(); break;
         case MidiTargetKind::StepperForward10: stepperJump(10); break;
         case MidiTargetKind::DivisionalLevelUp: stepDivisionalLevel(1); break;

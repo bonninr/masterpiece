@@ -8,3 +8,5 @@
 "Master volume -" = "Volume général -"
 "Glow on drawn stops" = "Halo autour des jeux tirés"
 "A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Un contour lumineux autour de chaque jeu, accouplement et tremblant tiré, à la forme de son tirant ou de son domino, pour les organistes qui distinguent mal les images."
+"No frame" = "Aucun pas"
+"No frame: the sequencer back before frame 000, with the stops left as they are" = "Aucun pas : le séquenceur revient avant le pas 000 et les jeux restent tels quels"

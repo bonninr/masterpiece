@@ -8,3 +8,5 @@
 "Master volume -" = "Hoofdvolume -"
 "Glow on drawn stops" = "Gloed om getrokken registers"
 "A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Een heldere omtrek om elk register, elke koppel en elke tremulant die aan staat, in de vorm van de knop of tuimelaar, voor spelers die de afbeeldingen moeilijk uit elkaar houden."
+"No frame" = "Geen stap"
+"No frame: the sequencer back before frame 000, with the stops left as they are" = "Geen stap: de sequencer terug vóór stap 000, de registers blijven zoals ze zijn"

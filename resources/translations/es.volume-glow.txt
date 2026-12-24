@@ -8,3 +8,5 @@
 "Master volume -" = "Volumen general -"
 "Glow on drawn stops" = "Resplandor en los registros puestos"
 "A bright outline round every stop, coupler and tremulant that is on, in the shape of its knob or tab, for players who find the pictures hard to tell apart." = "Un contorno brillante alrededor de cada registro, acoplamiento y trémolo puesto, con la forma de su tirador o tablilla, para quien distingue mal las imágenes."
+"No frame" = "Ningún paso"
+"No frame: the sequencer back before frame 000, with the stops left as they are" = "Ningún paso: el secuenciador vuelve antes del paso 000 y los registros quedan como están"
