@@ -24,7 +24,7 @@ using mp::test::Category;
 namespace {
 
 // Every language the program speaks, English first.
-const char* const kLanguages[] = {"en", "cs", "de", "es", "fr", "it", "nl", "pl"};
+const char* const kLanguages[] = {"en", "cs", "de", "es", "fr", "hu", "it", "nl", "pl"};
 
 std::string plain(const juce::String& s) { return s.toStdString(); }
 

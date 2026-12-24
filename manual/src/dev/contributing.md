@@ -64,7 +64,7 @@ The additional permission in `COPYING` covers combining a modified version with 
 
 ## Translating
 
-The program's own text is translated with one plain-text file per language in `resources/translations/`, named by the two-letter language code. The languages shipped are Czech (`cs`), German (`de`), Spanish (`es`), French (`fr`), Italian (`it`), Dutch (`nl`) and Polish (`pl`). Names of organs, stops and pages come from the organ and are never translated. English is the text in the code and has no file.
+The program's own text is translated with one plain-text file per language in `resources/translations/`, named by the two-letter language code. The languages shipped are Czech (`cs`), German (`de`), Spanish (`es`), French (`fr`), Hungarian (`hu`), Italian (`it`), Dutch (`nl`) and Polish (`pl`). Names of organs, stops and pages come from the organ and are never translated. English is the text in the code and has no file.
 
 To add a language:
 
