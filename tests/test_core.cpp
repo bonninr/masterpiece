@@ -17867,6 +17867,48 @@ public:
                "all eight volumes are one set, and the copies are not a second: " + error);
     }
 
+    // --- Hauptwerk's newer names (D#1811): the samples in volumes that end in
+    // the package's own suffix, and the definition in a package apart. Any of
+    // them opens the whole organ.
+    {
+      const fs::path set = dir / "matyas";
+      fs::create_directories(set);
+      const auto add = [&](const std::string& name, const std::string& bytes) {
+        std::ofstream(set / name, std::ios::binary) << bytes;
+      };
+      const std::string base = "Matyas_II_Professional_HW7_";
+      const auto part = [&](int n) {
+        return base + "Data.part" + (n < 10 ? "0" : "") + std::to_string(n) + ".CompPkg_Hauptwerk_rar";
+      };
+      for (int n = 1; n <= 21; ++n)
+        if (n != 7) add(part(n), rar4(n == 1 ? 0x0101 : 0x0001, 0));
+      add(base + "Organ.CompPkg_Hauptwerk_rar", rar4(0, 0));
+      add(base + "Organ.md5", "x");
+      mp::OrganArchive a;
+      std::string error;
+      MP_CHECK(!a.discover((set / part(1)).string(), error) && error.find("part 7") != std::string::npos,
+               "the missing volume is named: " + error);
+      add(part(7), rar4(0x0001, 0));
+      for (const std::string& chosen : {part(1), part(12), base + "Organ.CompPkg_Hauptwerk_rar"}) {
+        mp::OrganArchive whole;
+        error.clear();
+        MP_CHECK(whole.discover((set / chosen).string(), error) && whole.inspect(error), chosen + ": " + error);
+        size_t volumes = 0;
+        for (const auto& group : whole.archives()) volumes = std::max(volumes, group.size());
+        MP_CHECK(whole.archives().size() == 2 && volumes == 21,
+                 chosen + ": the samples' 21 volumes and the definition's package, " +
+                     std::to_string(whole.archives().size()) + " archives, " + std::to_string(volumes) + " volumes");
+      }
+      // Numbered the same way, but each a whole archive: not a set.
+      add("Twin.part1.CompPkg_Hauptwerk_rar", rar4(0, 0));
+      add("Twin.part2.CompPkg_Hauptwerk_rar", rar4(0, 0));
+      mp::OrganArchive twin;
+      error.clear();
+      MP_CHECK(twin.discover((set / "Twin.part1.CompPkg_Hauptwerk_rar").string(), error) &&
+                   twin.inspect(error) && twin.archives().size() == 2,
+               "two whole packages stay two: " + error);
+    }
+
     // --- a download still running ---
     put("Coming.rar", rar4(0, 0));
     put("Coming.rar.part", "x");
