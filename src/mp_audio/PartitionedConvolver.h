@@ -94,6 +94,12 @@ private:
   std::vector<float> scratch_, time_, sumRe_, sumIm_;
   int at_ = 0;       // into the segment
   int segment_ = 0;  // into the tail partition
+  // Silence long enough that nothing of the room is left: nothing is worked
+  // out until a sound comes, and that starts a tail partition. Where in one a
+  // sound begins changes the last bit of the sums, so without the rest an
+  // offline take differed from the live one.
+  int quietFrames_ = 0;
+  bool resting_ = true;
 };
 
 }  // namespace mp

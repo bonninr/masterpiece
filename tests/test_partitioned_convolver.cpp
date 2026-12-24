@@ -83,6 +83,53 @@ public:
 };
 static PartitionedConvolverTest g_partitionedConvolver;
 
+// A room gives the same sound to the bit wherever in its partitions a note
+// begins: after silence it starts afresh, as an offline take does.
+class RoomRestTest final : public mp::test::Test {
+public:
+  RoomRestTest() : Test("functional.dsp.room-rest", Category::Functional) {}
+  void run() override {
+    const auto paths = rooms(2, 20000, 5);
+    constexpr int kBlocks = 300;
+    // A burst after `idle` blocks of silence and, when asked, a burst before
+    // them: what the room makes of the second.
+    const auto take = [&](int idle, bool before) {
+      mp::PartitionedConvolver room(paths);
+      std::vector<float> l(256), r(256), out;
+      const auto blocks = [&](int count, bool sound, bool keep) {
+        for (int b = 0; b < count; ++b) {
+          for (int i = 0; i < 256; ++i) {
+            const float x = sound && b < 20 ? std::sin(0.07f * static_cast<float>(b * 256 + i)) : 0.0f;
+            l[static_cast<size_t>(i)] = x;
+            r[static_cast<size_t>(i)] = -0.5f * x;
+          }
+          room.process(l.data(), r.data(), 256);
+          if (!keep) continue;
+          out.insert(out.end(), l.begin(), l.end());
+          out.insert(out.end(), r.begin(), r.end());
+        }
+      };
+      if (before) blocks(23, true, false);
+      blocks(idle, false, false);
+      blocks(kBlocks, true, true);
+      return out;
+    };
+    const auto first = take(0, false);
+    float peak = 0.0f;
+    for (const float x : first) peak = std::max(peak, std::fabs(x));
+    MP_CHECK(peak > 0.1f, "the room sounds");
+    for (const int idle : {1, 3, 100, 205}) MP_CHECK(take(idle, false) == first, "alike after " + std::to_string(idle) + " silent blocks");
+    // 20,000 frames of room are over in 150 blocks.
+    for (const int idle : {200, 203}) MP_CHECK(take(idle, true) == first, "and after another sound and " + std::to_string(idle));
+    // Before its end nothing is cut short.
+    const auto close = take(40, true);
+    double rest = 0.0;
+    for (size_t i = 0; i < 256; ++i) rest += std::fabs(static_cast<double>(close[i]) - first[i]);
+    MP_CHECK(rest > 1.0e-6, "a tail still sounding sounds on");
+  }
+};
+static RoomRestTest g_roomRest;
+
 // Against the engine used before, on a room file: the same room, the same
 // level, sample by sample, and the same again after a change of rate.
 class RoomAsBeforeTest final : public mp::test::Test {

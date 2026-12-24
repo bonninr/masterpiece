@@ -230,7 +230,8 @@ void PartitionedConvolver::reset() {
   }
   for (int c = 0; c < 2; ++c)
     for (auto* v : {&window_[c], &tailIn_[c], &tailJob_[c], &tailOut_[c], &tailNext_[c]}) clear(*v);
-  at_ = segment_ = 0;
+  at_ = segment_ = quietFrames_ = 0;
+  resting_ = true;
 }
 
 // Partitions `from` to `to` of a room over the inputs they meet: partition i
@@ -278,6 +279,18 @@ void PartitionedConvolver::tailStep(int step) {
 
 void PartitionedConvolver::process(float* left, float* right, int numFrames) {
   float* const io[2] = {left, right};
+  const auto silent = [numFrames](const float* x) { return std::all_of(x, x + numFrames, [](float v) { return v == 0.0f; }); };
+  if (!silent(left) || !silent(right)) {
+    if (resting_) at_ = segment_ = 0;
+    resting_ = false;
+    quietFrames_ = 0;
+  } else if (resting_) {
+    return;
+  } else {
+    quietFrames_ += numFrames;
+    // Every past spectrum and every tail partition under way is silence by then.
+    resting_ = quietFrames_ >= (head_.count + 1) * kHead + (tail_.count + 4) * kTail;
+  }
   for (int done = 0; done < numFrames;) {
     if (at_ == 0) startSegment();
     const int n = std::min(numFrames - done, kHead - at_);
