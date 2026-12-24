@@ -216,7 +216,33 @@ public:
     if (std::getenv("MP_POLY_STREAM") != nullptr) r.proc.setStreamReleases(true);
     // The sound realism step, before the load: Fastest retunes at load.
     if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
+    // MP_POLY_COMPRESS: the compression level's name; plain without it.
+    if (const char* level = std::getenv("MP_POLY_COMPRESS")) {
+      mp::SplitRiceLevel l = mp::SplitRiceLevel::Medium;
+      MP_CHECK(mp::splitRiceLevelFromName(level, l), std::string("a compression level: ") + level);
+      r.proc.setCodeSamples(true);
+      r.proc.setCodeLevel(l);
+    }
     MP_CHECK(r.load(path), std::string("the set loads: ") + path);
+    // MP_POLY_REVERB: seconds of a decaying noise as the main output's reverb.
+    if (const int seconds = mpEnvInt("MP_POLY_REVERB", 0); seconds > 0) {
+      const auto ir = data.getChildFile("reverb.wav");
+      const int frames = static_cast<int>(mpRate()) * seconds;
+      juce::AudioBuffer<float> hall(2, frames);
+      juce::Random random(1);
+      for (int c = 0; c < 2; ++c)
+        for (int i = 0; i < frames; ++i)
+          hall.setSample(c, i, 0.2f * (random.nextFloat() * 2.0f - 1.0f) *
+                                   std::exp(-6.9f * static_cast<float>(i) / static_cast<float>(frames)));
+      {
+        juce::WavAudioFormat format;
+        std::unique_ptr<juce::AudioFormatWriter> writer(
+            format.createWriterFor(new juce::FileOutputStream(ir), mpRate(), 2, 24, {}, 0));
+        MP_CHECK(writer != nullptr, "the reverb's file opens");
+        writer->writeFromAudioSampleBuffer(hall, 0, frames);
+      }
+      r.proc.setBusReverb(1, ir.getFullPathName().toStdString(), 0.3f, true);
+    }
     r.proc.setPolyphonyLimit(16384);
     if (std::getenv("MP_POLY_NOWIND") != nullptr) r.proc.setWindDepth(0.0);
     if (const char* pf = std::getenv("MP_POLY_PREFETCH")) r.proc.setPrefetchVoices(std::atoi(pf));
@@ -267,6 +293,19 @@ public:
       int on = 0;
       for (mp::Id id : chosen) on += r.proc.stopEngaged(id) ? 1 : 0;
       std::printf("    poly: %d machinery stops, %d of %d chosen stops drawn\n", machinery, on, (int)chosen.size());
+    }
+    // MP_POLY_TREM=1: every tremulant on.
+    if (mpEnvInt("MP_POLY_TREM", 0) != 0) {
+      int on = 0;
+      for (const auto& e : r.proc.stopList()) {
+        const auto st = r.proc.organModel().stops.find(e.stopId);
+        if (st == r.proc.organModel().stops.end()) continue;
+        const auto sw = r.proc.organModel().switches.find(st->second.controllingSwitchId);
+        if (sw == r.proc.organModel().switches.end() || !sw->second.isTremulant) continue;
+        r.proc.setStopEngaged(e.stopId, true);
+        ++on;
+      }
+      std::printf("    poly: %d tremulants on\n", on);
     }
     r.blocks(40);
     const auto& model = r.proc.organModel();
@@ -804,7 +843,8 @@ public:
     // The width plain samples are held at: 24 bits unless a run asks for
     // another, to see how much of plain's cost is reading memory.
     mp::SampleStorage plainStorage = mp::SampleStorage::Int24;
-    const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res) {
+    const auto measure = [&](bool coded, mp::SplitRiceLevel level, Result& res,
+                             mp::LossyLevel lossy = mp::LossyLevel::None) {
       Rig r;
       // A run on packages keeps each setting's samples in a cache, so only
       // the first load reads the archive.
@@ -817,6 +857,7 @@ public:
       if (!coded) r.proc.setSampleStorage(plainStorage);
       r.proc.setCodeSamples(coded);
       r.proc.setCodeLevel(level);
+      r.proc.setCodeLossy(lossy);
       // Disk streaming, on request: release tails and every sample past a
       // fifth of a second read from disk while they play.
       if (std::getenv("MP_PROBE_STREAM") != nullptr) {
@@ -951,6 +992,26 @@ public:
       if (res.out.size() != plain.out.size() || differ != 0)
         differs += std::string(differs.empty() ? "" : ", ") + mp::splitRiceLevelName(level);
     }
+    // The two lossy levels on request: their size and time beside the lossless
+    // ones, and how far below the sound their error lies.
+    if (std::getenv("MP_PROBE_LOSSY") != nullptr)
+      for (const auto lossy : {mp::LossyLevel::Light, mp::LossyLevel::Max}) {
+        Result res;
+        MP_CHECK(measure(true, mp::kLossyCodecLevel, res, lossy), "the set loads at a lossy level");
+        double signal = 0, noise = 0;
+        for (size_t i = 0; i < std::min(res.out.size(), plain.out.size()); ++i) {
+          const double e = static_cast<double>(res.out[i]) - plain.out[i];
+          signal += static_cast<double>(plain.out[i]) * plain.out[i];
+          noise += e * e;
+        }
+        std::printf("  %s: %.0f MB (%.2fx smaller), load %.1f s, render %.3f s first (%.2fx plain), %.3f s fastest"
+                    " (%.2fx plain), cpu %.3f s (%.2fx plain); error %.1f dB below the sound\n",
+                    mp::lossyLevelName(lossy), static_cast<double>(res.bytes) / 1e6,
+                    static_cast<double>(plain.bytes) / static_cast<double>(std::max<int64_t>(res.bytes, 1)),
+                    res.loadSeconds, res.firstSeconds, res.firstSeconds / plain.firstSeconds, res.renderSeconds,
+                    res.renderSeconds / plain.renderSeconds, res.cpuSeconds, res.cpuSeconds / plain.cpuSeconds,
+                    noise > 0 ? 10.0 * std::log10(signal / noise) : 999.0);
+      }
     MP_CHECK(differs.empty(), "every level renders what plain renders, to the bit; differ: " + differs);
   }
 };
