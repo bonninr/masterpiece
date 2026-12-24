@@ -1,0 +1,3 @@
+# The C and C# sides apart, in Voicing
+"C / C#" = "C / Cis"
+"The two sides of the chest apart: the C side to the left and the C# side to the right. Below 0, the other way round. Opens up a mono rank; heard from the next note." = "Die beiden Seiten der Lade auseinander: die C-Seite nach links, die Cis-Seite nach rechts. Unter 0 umgekehrt. Öffnet eine Monoreihe; hörbar ab dem nächsten Ton."

@@ -2059,7 +2059,7 @@ void MasterpieceProcessor::pushVoicingEq() {
     const VoicingSet& v = voicing_.live();
     for (size_t i = 0; i < rankEqRanks_.size(); ++i) {
       const PipeVoicing pv = v.rank(rankEqRanks_[i]);
-      ranks[i] = {v.rankEq(rankEqRanks_[i]), pv.balance, pv.width};
+      ranks[i] = {v.rankEq(rankEqRanks_[i]), pv.balance, pv.width, pv.spread};
     }
     for (size_t i = 0; i < rankEqDivisions_.size(); ++i) {
       const PipeVoicing pv = v.division(rankEqDivisions_[i]);
@@ -4627,7 +4627,8 @@ bool MasterpieceProcessor::saveSettings() const {
              << juce::String(pv.balance, 3) << " "
              << juce::String(pv.bassDb, 3) << " "
              << juce::String(pv.width, 3);
-        if (pv.releaseMs > 0) text << " " << pv.releaseMs;
+        if (pv.releaseMs > 0 || pv.spread != 0.0f) text << " " << pv.releaseMs;
+        if (pv.spread != 0.0f) text << " " << juce::String(pv.spread, 3);
         text << "\n";
       };
       for (Id id : v.rankIds()) line("rank", id, v.rank(id));
@@ -4839,7 +4840,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       continue;
     }
     if (key == "voicingadj") {
-      // "voicingadj a|b rank|pipe <id> <gainDb> <cents> <brightness> <balance> [<bass> [<width>]]"
+      // "voicingadj a|b rank|pipe <id> <gainDb> <cents> <brightness> <balance> [<bass> [<width> [<release ms> [<spread>]]]]"
       //
       // NOT "voicing": settingsBody already writes `voicing 0|1` for the DSP
       // engine switch, and this handler runs BEFORE applySettingsLine. Sharing
@@ -4857,6 +4858,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       if (tok.size() >= 9) pv.width = tok[8].getFloatValue();
       if (tok.size() >= 10 && tok[9].getIntValue() > 0)
         pv.releaseMs = juce::jlimit(kReleaseTailMinMs, kReleaseTailMaxMs, tok[9].getIntValue());
+      if (tok.size() >= 11) pv.spread = juce::jlimit(-1.0f, 1.0f, tok[10].getFloatValue());
       VoicingSet& set = tok[0] == "b" ? voicing_.b : voicing_.a;
       const Id id = static_cast<Id>(tok[2].getLargeIntValue());
       if (tok[1] == "pipe") set.setPipe(id, pv);
@@ -8658,7 +8660,8 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     }
     if (rankEq_.wanted() || pipeEq >= 0) {
       const auto eq = rankEqIndex_.find(rankId);
-      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq);
+      vs.busIndex = rankEq_.busFor(eq != rankEqIndex_.end() ? eq->second : -1, vs.busIndex, pipeEq,
+                                   onCSide(pipe.midiNote) ? -1 : 1);
     }
     vs.mixBus = mixBus;
     vs.rankIndex = liveRankIndexOf(rankId);

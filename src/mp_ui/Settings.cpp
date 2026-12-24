@@ -4129,7 +4129,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   bright_.onValueChange = [this] { pushCurrent(kVoicingBrightness); };
   bass_.onValueChange = [this] { pushCurrent(kVoicingBass); };
   // Pan from full left to full right, width from mono to twice as wide.
-  for (auto* s : {&pan_}) {
+  for (auto* s : {&pan_, &spread_}) {
     addAndMakeVisible(*s);
     s->setRange(-100.0, 100.0, 1.0);
     s->setValue(0.0, juce::dontSendNotification);
@@ -4149,6 +4149,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   pan_.setTooltip(TRANS("Where the rank stands, from full left to full right: heard at once"));
   width_.setTooltip(TRANS("The rank's stereo width: 0% mono, 100% as recorded, 200% twice as wide"));
   pan_.onValueChange = [this] { pushCurrent(kVoicingPan); };
+  addAndMakeVisible(spreadLabel_);
+  styleLabel(spreadLabel_, TRANS("C / C#"));
+  spread_.setTooltip(TRANS("The two sides of the chest apart: the C side to the left and the C# side to the right. "
+                           "Below 0, the other way round. Opens up a mono rank; heard from the next note."));
+  spread_.onValueChange = [this] { pushCurrent(kVoicingSpread); };
   width_.onValueChange = [this] { pushCurrent(kVoicingWidth); };
   addAndMakeVisible(release_);
   release_.setSliderStyle(juce::Slider::LinearVertical);
@@ -4161,10 +4166,10 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
                             "organ's own Release tail counts. Max leaves the organ's."));
   release_.onValueChange = [this] { pushCurrent(kVoicingRelease); };
   // Upright, the value under each fader and the name over it.
-  for (juce::Slider* s : std::initializer_list<juce::Slider*>{&gain_, &tune_, &bright_, &bass_, &pan_, &width_, &release_,
+  for (juce::Slider* s : std::initializer_list<juce::Slider*>{&gain_, &tune_, &bright_, &bass_, &pan_, &spread_, &width_, &release_,
                                                            &rankFader_})
     s->setTextBoxStyle(juce::Slider::TextBoxBelow, false, kVoicingFaderW - 4, 20);
-  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &widthLabel_, &releaseLabel_, &rankFaderLabel_})
+  for (auto* l : {&gainLabel_, &tuneLabel_, &brightLabel_, &bassLabel_, &panLabel_, &spreadLabel_, &widthLabel_, &releaseLabel_, &rankFaderLabel_})
     l->setJustificationType(juce::Justification::centred);
   // A screen reader names each fader as its label does.
   gain_.setTitle(gainLabel_.getText());
@@ -4172,6 +4177,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   bright_.setTitle(brightLabel_.getText());
   bass_.setTitle(bassLabel_.getText());
   pan_.setTitle(panLabel_.getText());
+  spread_.setTitle(spreadLabel_.getText());
   width_.setTitle(widthLabel_.getText());
   release_.setTitle(releaseLabel_.getText());
 
@@ -4311,11 +4317,11 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
       const MasterpieceProcessor::AudioLock audio(proc_);
       for (const Id id : t.ranks) proc_.voicing().live().setRankEq(id, VoicingSet::toneEqAsComes());
     }
-    for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_}) s->setValue(0.0, juce::dontSendNotification);
+    for (auto* s : {&gain_, &tune_, &bright_, &bass_, &pan_, &spread_}) s->setValue(0.0, juce::dontSendNotification);
     width_.setValue(100.0, juce::dontSendNotification);
     release_.setMs(0);
     pushCurrent(kVoicingLevel | kVoicingTuning | kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth |
-                kVoicingRelease);
+                kVoicingRelease | kVoicingSpread);
   };
   addAndMakeVisible(resetAll_);
   resetAll_.onClick = [this] {
@@ -4503,9 +4509,11 @@ void VoicingPanel::loadCurrentIntoSliders() {
   bass_.setTooltip(rankScope ? TRANS("The rank's bass, below 200 Hz: heard at once, on the pipes sounding too")
                              : TRANS("The pipe's own bass, below 200 Hz, on top of its rank's: heard from its next note"));
   pan_.setValue(rankScope ? pv.balance * 100.0 : 0.0, juce::dontSendNotification);
+  spread_.setValue(rankScope ? pv.spread * 100.0 : 0.0, juce::dontSendNotification);
   width_.setValue(rankScope ? pv.width * 100.0 : 100.0, juce::dontSendNotification);
   release_.setMs(rankScope ? pv.releaseMs : 0);
-  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &width_, &release_, &panLabel_, &widthLabel_, &releaseLabel_})
+  for (auto* c : std::initializer_list<juce::Component*>{&pan_, &spread_, &width_, &release_, &panLabel_, &spreadLabel_,
+                                                           &widthLabel_, &releaseLabel_})
     c->setEnabled(rankScope);
   refreshDesk();
   updateStatus();
@@ -4527,13 +4535,14 @@ void VoicingPanel::pushCurrent(unsigned which) {
   v.brightnessDb = static_cast<float>(bright_.getValue());
   v.bassDb = static_cast<float>(bass_.getValue());
   v.balance = static_cast<float>(pan_.getValue() / 100.0);
+  v.spread = static_cast<float>(spread_.getValue() / 100.0);
   v.width = static_cast<float>(width_.getValue() / 100.0);
   v.releaseMs = release_.ms();
   {
     const MasterpieceProcessor::AudioLock audio(proc_);
     setVoicing(proc_.voicing().live(), model, t, v, which);
   }
-  if (t.scope == VoicingScope::Rank && (which & (kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth)))
+  if (t.scope == VoicingScope::Rank && (which & (kVoicingBrightness | kVoicingBass | kVoicingPan | kVoicingWidth | kVoicingSpread)))
     proc_.applyVoicingEq();
   proc_.voicingChanged();
   if (!juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc_.restartTestNote();
@@ -4805,11 +4814,11 @@ void VoicingPanel::resized() {
     s.setBounds(col.reduced(4, 0));
   };
   {
-    auto group = desk.removeFromLeft(fw * 7);
+    auto group = desk.removeFromLeft(fw * 8);
     group.removeFromTop(kRow);
     for (auto [label, s] : std::initializer_list<std::pair<juce::Label*, juce::Slider*>>{
              {&gainLabel_, &gain_}, {&tuneLabel_, &tune_}, {&brightLabel_, &bright_},
-             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&widthLabel_, &width_},
+             {&bassLabel_, &bass_}, {&panLabel_, &pan_}, {&spreadLabel_, &spread_}, {&widthLabel_, &width_},
              {&releaseLabel_, &release_}})
       place(group, *label, *s);
   }

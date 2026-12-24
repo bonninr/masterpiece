@@ -390,6 +390,36 @@ public:
                "pans add and stop at full left, widths multiply to mono");
     }
 
+    // A rank's two sides apart (#1820): a group for each, the C side left.
+    {
+      mp::RankEq f;
+      f.configure({-1, -1}, 0, 1, 48000.0);
+      mp::ShelfEq apart;
+      apart.spread = 1.0f;
+      f.setParams({apart, mp::ShelfEq::tone(0.0f, 0.0f, 0.5f, 1.0f)}, {});
+      const int c = f.busFor(0, 0, -1, -1), sharp = f.busFor(0, 0, -1, 1);
+      MP_CHECK(c > 0 && sharp > 0 && c != sharp && f.busFor(0, 0, -1, -1) == c, "a group for each side");
+      MP_CHECK(f.busFor(1, 0, -1, -1) == f.busFor(1, 0, -1, 1), "one for a rank without a spread");
+      const auto heard = [&f](int bus) {
+        std::vector<float> l(64, 0.5f), r(64, 0.5f);
+        float* planes[2] = {l.data(), r.data()};
+        f.process(bus - 1, 0, planes, 2, 64);
+        return std::pair<float, float>{l.back(), r.back()};
+      };
+      MP_CHECK(heard(c) == std::make_pair(0.5f, 0.0f), "the C side full left");
+      MP_CHECK(heard(sharp) == std::make_pair(0.0f, 0.5f), "the C# side full right");
+      apart.spread = -1.0f;
+      f.setParams({apart}, {});
+      MP_CHECK(heard(c) == std::make_pair(0.0f, 0.5f), "and the other way round below 0, on the pipes sounding");
+      // Every group taken: a side without one shares the other's.
+      mp::RankEq full;
+      full.configure(std::vector<int>(40, -1), 0, 1, 48000.0);
+      full.setParams(std::vector<mp::ShelfEq>(40, apart), {});
+      for (int i = 0; i < mp::RankEq::kMaxGroups - 1; ++i) full.busFor(i, 0, -1, -1);
+      const int last = full.busFor(35, 0, -1, -1);
+      MP_CHECK(last > 0 && full.busFor(35, 0, -1, 1) == last, "with every group taken, the other side's");
+    }
+
     // On the organ: rank A panned full left, division S full right.
     const juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("mp-pan-width");
     const juce::File odf = writeOrgan(root);
@@ -440,8 +470,19 @@ public:
     {
       Rig r(odf);
       mp::PipeVoicing pv;
+      pv.spread = 1.0f;
+      r.proc.voicing().live().setRank(201, pv);
+      r.proc.applyVoicingEq();
+      r.play(1, 30, 0);  // key 36, a C
+      const auto [l, rr] = channels(r, 20);
+      MP_CHECK(l > 0.0 && 20.0 * std::log10(rr / l + 1e-12) < -60.0, "rank A's sides apart: its C on the left");
+    }
+    {
+      Rig r(odf);
+      mp::PipeVoicing pv;
       pv.balance = -0.25f;
       pv.width = 0.5f;
+      pv.spread = 0.4f;
       r.proc.voicing().live().setRank(202, pv);
       mp::PipeVoicing d;
       d.balance = 0.5f;
@@ -451,7 +492,8 @@ public:
       Rig back(odf);
       const auto rank = back.proc.voicing().live().rank(202);
       const auto div = back.proc.voicing().live().division(801);
-      MP_CHECK(rank.balance == -0.25f && rank.width == 0.5f, "a rank's pan and width read back");
+      MP_CHECK(rank.balance == -0.25f && rank.width == 0.5f && rank.spread == 0.4f && rank.releaseMs == 0,
+               "a rank's pan, width and spread read back");
       MP_CHECK(div.balance == 0.5f && div.width == 1.5f, "a division's read back");
 #if MP_ENABLE_API
       mp::api::ControlModel model(back.proc);

@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <map>
 #include <cmath>
-#include <map>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -117,6 +116,7 @@ enum VoicingValues : unsigned {
   kVoicingPan = 16,
   kVoicingWidth = 32,
   kVoicingRelease = 64,
+  kVoicingSpread = 128,
 };
 
 // The value of `which` that a field is.
@@ -132,7 +132,7 @@ inline unsigned voicingValuesOf(VoicingField f) {
 
 // The values named in `which`, taken from `v`, for every rank or pipe
 // reached. A pipe of its own takes a level, a tuning and its two shelves
-// (#1188); the pan, the width and the release are a rank's.
+// (#1188); the pan, the width, the spread and the release are a rank's.
 inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTarget& t, const PipeVoicing& v,
                        unsigned which) {
   const auto give = [&](PipeVoicing& pv, bool rank) {
@@ -144,6 +144,7 @@ inline void setVoicing(VoicingSet& set, const OrganModel& model, const VoicingTa
     if (which & kVoicingPan) pv.balance = v.balance;
     if (which & kVoicingWidth) pv.width = v.width;
     if (which & kVoicingRelease) pv.releaseMs = v.releaseMs;
+    if (which & kVoicingSpread) pv.spread = v.spread;
   };
   if (t.scope == VoicingScope::Rank) {
     for (const Id rankId : t.ranks) {
