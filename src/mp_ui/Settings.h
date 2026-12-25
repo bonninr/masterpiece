@@ -157,7 +157,7 @@ private:
   bool openStream_ = false;
   int openStreamPercent_ = 0;
   double openReleaseBuffer_ = 0.0;
-  bool openMono_ = false;
+  bool openMono_ = false, openMonoPedal_ = false, openShortReleases_ = false;
   bool openCompress_ = false;
   mp::SplitRiceLevel openLevel_ = mp::SplitRiceLevel::Medium;
   mp::LossyLevel openLossy_ = mp::LossyLevel::None;
@@ -256,9 +256,13 @@ private:
   void showOrganRoot();
   juce::Label profileLabel_;
   juce::ComboBox profile_;
+  // Stereo or mono: the whole organ, or its pedal and noises alone.
+  juce::Label soundLabel_;
+  juce::ComboBox sound_;
+  juce::ToggleButton shortReleases_{TRANS("Short releases")};
   juce::Label performanceLabel_;
   juce::ComboBox performance_;
-  juce::ToggleButton stream_{TRANS("Stream releases from disk")};
+  juce::ToggleButton stream_{TRANS("Releases from disk")};
   juce::ComboBox streamHead_;
   void showStreamPercent(int percent);
   // How far ahead of each streamed release its voice reads.
@@ -268,7 +272,7 @@ private:
   // Greys out the controls that only mean something while releases stream.
   void enableStreamControls(bool on);
   void showPreload(int64_t frames);
-  juce::ToggleButton mono_{TRANS("Load in mono (halves memory, gives up the stereo image)")};
+  void showSound();
   juce::ToggleButton compress_{TRANS("Compression in memory")};
   // How hard the samples are compressed, beside the box.
   juce::ComboBox compressLevel_;

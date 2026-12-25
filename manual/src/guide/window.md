@@ -451,7 +451,7 @@ The strip along the bottom edge shows, from left to right and separated by
    free voice), `no audio N` (starts whose samples were not in memory),
    `late blocks N` (audio blocks that took longer than the audio they produced)
    and, with streamed release tails, `streamed releases fell behind Nx: turn
-   off "Stream releases from disk" in Organ settings`.
+   off "Releases from disk" in Sample loading`.
 
 **Reset**, at the left end of the line, clears the highest voice count, the late
 blocks, the dropped notes and the automatic voice limit, so the effect of a

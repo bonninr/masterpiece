@@ -318,7 +318,7 @@ A late block is an audio block that took longer to compute than the audio in it 
 | `no audio N` | Status line | Note starts whose samples were not resident |
 | `late blocks N` | Status line | Blocks that took longer than their audio since the program started, the organ loaded, or **Reset** |
 | `limit N, N held in time` | Status line | **Automatic limit** has lowered the polyphony limit to N |
-| `streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings` | Status line | The disk did not deliver a streamed release in time; the release went quiet partway |
+| `streamed releases fell behind Nx: turn off "Releases from disk" in Sample loading` | Status line | The disk did not deliver a streamed release in time; the release went quiet partway |
 | `Resident samples: ...` | **Organ > Loading > Load...**, under the controls | Memory held, with `N streamed, M MB left on disk` and `DISK TOO SLOW: N underrun(s)` when the disk fell behind |
 | `Voice pool: N voices, M MB` | Same readout | The size of the voice pool and its memory |
 | `audio: N late block(s) of M; the slowest took P% of its time` | The log, at most once every five seconds; once a second with **Log audio blocks: late ones and the slowest, once a second** on the **Diagnostics** tab | A figure of 100% or more is a late block |
@@ -336,8 +336,8 @@ While an organ loads, the engine answers with silence and drops notes that arriv
 | Polyphony | `voices` high on full organ, `late blocks` rising, or `dropped` above 0 | A lower **Performance** preset in **Settings > Performance**, **Polyphony limit** there, or **Automatic limit**, which lowers the limit while blocks run late and raises it again as they recover. The default is 1,450 voices per logical processor and at least 1,536 (1,536 when release streaming is on), at most 65,536; the box offers 256 to 262,144 voices, and a number from 64 to 262,144 can be typed. A lower value keeps a small computer from falling behind; a higher value raises CPU use. Past the limit a new pipe takes the place of one that is dying away, or of the quietest. Each choice shows the memory its voices take; the limit applies at once. |
 | Processor | Late blocks on every busy passage | Turn on **Faster audio engine**. Turn off the room, or switch **Bypass all effects** on to find out whether the effects are the cause. Use **Tail cutoff** (default -90 dB; at -80 dB the last decay of a full chord can end audibly early), **Releases** and **Release length** to end sounding tails sooner. |
 | Convolution | Dropouts after the room is switched on | A shorter IR, or **Clear**; the room is the costliest stage |
-| Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Stream releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
-| Memory | Dropouts together with heavy disk use | A smaller **Quality** preset in **Settings > Sample loading...**, such as **Compact** or **Small**, or a smaller set of ranks; see [Small, medium and large organs](sizing.md) |
+| Disk streaming | `DISK TOO SLOW` or the status line message about streamed releases | Raise the share each release holds in memory (**First 25%** to **First 75%**), or a longer **Release buffer**, or turn off **Releases from disk** and load the organ again; see [Memory, loading and streaming](memory.md) |
+| Memory | Dropouts together with heavy disk use | **Full compression** or **Mono pedal** in **Settings > Sample loading...**, or a smaller set of ranks; see [Small, medium and large organs](sizing.md) |
 | Other work on the computer | Late blocks while other programs run | The **Steady** preset in **Settings > Performance**, which leaves one processor free |
 | Other programs | Irregular late blocks | A native low-latency driver, and the larger buffer |
 

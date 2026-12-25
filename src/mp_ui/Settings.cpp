@@ -35,6 +35,8 @@ namespace {
 
 // A compression level's item in the list: light, medium, maximum, lossy
 // light, lossy max.
+// The memory box's item for settings that match none of its presets.
+constexpr int kCustomMemory = 5;
 int levelItem(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) { return static_cast<int>(compressPreset(level, lossy)) + 1; }
 
 // The sample cache's files in a folder: one per organ or a single one, and
@@ -175,21 +177,18 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   // because someone who knows their machine should not have to accept a
   // profile to get at them.
   addAndMakeVisible(profileLabel_);
-  styleLabel(profileLabel_, TRANS("Quality"));
+  styleLabel(profileLabel_, TRANS("Memory"));
   addAndMakeVisible(profile_);
-  // Named for what they do, not for a machine they suit. The figures that
-  // actually decide whether one fits are in the readout below the controls,
-  // measured on the organ in front of you rather than assumed.
-  profile_.addItem(TRANS("Best"), 1);
-  profile_.addItem(TRANS("High"), 2);
-  profile_.addItem(TRANS("Recommended"), 3);
-  profile_.addItem(TRANS("Compact"), 4);
-  profile_.addItem(TRANS("Small"), 5);
-  profile_.addItem(TRANS("Smallest"), 6);
-  profile_.addItem(TRANS("Custom"), 7);
+  // From the most memory to the least. The first three hold every sample as
+  // it was recorded; what else shapes the size has a choice of its own below.
+  profile_.addItem(TRANS("Uncompressed"), 1);
+  profile_.addItem(TRANS("Adaptive compression"), 2);
+  profile_.addItem(TRANS("Full compression"), 3);
+  profile_.addItem(TRANS("Lossy compression"), 4);
+  profile_.addItem(TRANS("Custom"), kCustomMemory);
   profile_.onChange = [this] {
     if (applyingProfile_) return;
-    if (profile_.getSelectedId() != 7) applyProfile(profile_.getSelectedId());
+    if (profile_.getSelectedId() != kCustomMemory) applyProfile(profile_.getSelectedId());
   };
 
   addAndMakeVisible(preloadLabel_);
@@ -579,11 +578,28 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   };
   enableStreamControls(proc_.streamReleases());
 
-  addAndMakeVisible(mono_);
-  mono_.setToggleState(proc_.loadMono(), juce::dontSendNotification);
-  mono_.onClick = [this] {
-    proc_.setLoadMono(mono_.getToggleState());
-    syncProfile();
+  addAndMakeVisible(shortReleases_);
+  shortReleases_.setToggleState(proc_.shortReleases(), juce::dontSendNotification);
+  shortReleases_.setTooltip(TRANS("Each pipe keeps one release, the one for the shortest key press, cut where it has "
+                                  "died away and 2 s at most. For a dry room, or an organ that does not fit in memory. "
+                                  "Applies at the next load."));
+  shortReleases_.onClick = [this] {
+    proc_.setShortReleases(shortReleases_.getToggleState());
+    enableStreamControls(stream_.getToggleState());
+  };
+  addAndMakeVisible(soundLabel_);
+  styleLabel(soundLabel_, TRANS("Sound"));
+  addAndMakeVisible(sound_);
+  sound_.addItem(TRANS("Full stereo"), 1);
+  sound_.addItem(TRANS("Mono pedal"), 2);
+  sound_.addItem(TRANS("All mono"), 3);
+  showSound();
+  sound_.setTooltip(TRANS("Mono halves the memory of a stereo sample. Mono pedal: the pedal and the noises in mono, the "
+                          "manuals in stereo. Single ranks in mono: Organ settings, Stops and ranks. Applies at the "
+                          "next load."));
+  sound_.onChange = [this] {
+    proc_.setLoadMono(sound_.getSelectedId() == 3);
+    proc_.setMonoPedal(sound_.getSelectedId() == 2);
   };
 
   // Compression of the resident samples (#447): less memory, more work per
@@ -593,7 +609,7 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   compress_.setToggleState(proc_.codeSamples(), juce::dontSendNotification);
   compress_.setTooltip(
       TRANS("16- and 24-bit samples are held compressed and decoded as they play: less memory, more "
-            "processor time per voice. Adaptive, Medium and Maximum compression are lossless: the sound is "
+            "processor time per voice. Adaptive, Medium and Full compression are lossless: the sound is "
             "identical. Greyed for 20-bit and 32-bit float samples, which are held as they are. Applies "
             "at the next load."));
   compress_.onClick = [this] {
@@ -606,22 +622,16 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   addAndMakeVisible(compressLevel_);
   compressLevel_.addItem(TRANS("Adaptive compression"), levelItem(mp::presetLevel(mp::CompressPreset::Adaptive)));
   compressLevel_.addItem(TRANS("Medium compression"), levelItem(mp::presetLevel(mp::CompressPreset::Medium)));
-  compressLevel_.addItem(TRANS("Maximum compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
-  // The lossy entries (#1477): the bits under the recording's own noise
-  // rounded away, then coded as maximum is.
-  for (const auto preset : {mp::CompressPreset::LossyLight, mp::CompressPreset::LossyMax})
-    compressLevel_.addItem(preset == mp::CompressPreset::LossyLight ? TRANS("Lossy light") : TRANS("Lossy max"),
-                           levelItem(mp::presetLevel(preset), mp::presetLossy(preset)));
+  compressLevel_.addItem(TRANS("Full compression"), levelItem(mp::presetLevel(mp::CompressPreset::Maximum)));
+  // The lossy level (#1477): the bits under the recording's own noise rounded
+  // away, then coded as full compression is.
+  compressLevel_.addItem(TRANS("Lossy compression"),
+                         levelItem(mp::presetLevel(mp::CompressPreset::LossyLight), mp::presetLossy(mp::CompressPreset::LossyLight)));
   compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
   compressLevel_.setTooltip(
-      TRANS("Adaptive compression holds the samples in a third to a half of their memory, Medium "
-            "compression in about half, Maximum compression in about a third, depending on the "
-            "recording's noise. Adaptive costs the least processor time per voice, Maximum the most. "
-            "Greyed while Compression in memory is off. Changes apply at the next load.") +
-      "\n" +
-      TRANS("Lossy light and Lossy max are experimental: they round away the low bits under the "
-            "recording's own noise floor before compression, for less memory still. Lossy light keeps "
-            "the added noise 6 dB under that floor, Lossy max at it."));
+      TRANS("Adaptive compression holds the samples in a third to a half of their memory, Medium in about half, Full "
+            "in about a third, Lossy in less still. The first three are lossless. Lossy removes detail under the "
+            "recording's own noise. Applies at the next load."));
   compressLevel_.onChange = [this] {
     const auto preset = static_cast<mp::CompressPreset>(compressLevel_.getSelectedId() - 1);
     proc_.setCodeLevel(mp::presetLevel(preset));
@@ -889,9 +899,9 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                             "scaled by its own peak first."));
   preload_.setTooltip(TRANS("\"First loop\" keeps each attack to the end of its sustain loop, all a held "
                             "note plays."));
-  profile_.setTooltip(TRANS("Sets the format, stereo or mono, compression and streaming together. Takes "
-                            "effect on the next organ load."));
-  profile_.setTooltip(profile_.getTooltip() + "\n\n" + TRANS("Best: as recorded, all in memory. High: as recorded, compressed, releases streamed. Recommended: 16-bit, releases streamed. Compact: 16-bit, compressed, releases streamed. Small: 16-bit mono, compressed, releases streamed. Smallest: as Small, short releases only."));
+  profile_.setTooltip(TRANS("How the samples are held in memory. Uncompressed, Light and Full compression play the "
+                            "original sound. Lossy compression removes detail under the recording's own noise. "
+                            "Applies at the next load."));
   applyPart();
   startTimerHz(2);
 }
@@ -904,6 +914,8 @@ void EnginePanel::capture() {
   openStreamPercent_ = proc_.streamHeadPercent();
   openReleaseBuffer_ = proc_.releaseBufferSeconds();
   openMono_ = proc_.loadMono();
+  openMonoPedal_ = proc_.monoPedal();
+  openShortReleases_ = proc_.shortReleases();
   openCompress_ = proc_.codeSamples();
   openLevel_ = proc_.codeLevel();
   openLossy_ = proc_.codeLossy();
@@ -1019,7 +1031,10 @@ void EnginePanel::revert() {
   proc_.setStreamHeadPercent(openStreamPercent_);
   proc_.setReleaseBufferSeconds(openReleaseBuffer_);
   proc_.setLoadMono(openMono_);
-  mono_.setToggleState(openMono_, juce::dontSendNotification);
+  proc_.setMonoPedal(openMonoPedal_);
+  showSound();
+  proc_.setShortReleases(openShortReleases_);
+  shortReleases_.setToggleState(openShortReleases_, juce::dontSendNotification);
   proc_.setCodeSamples(openCompress_);
   compress_.setToggleState(openCompress_, juce::dontSendNotification);
   proc_.setCodeLevel(openLevel_);
@@ -1137,7 +1152,8 @@ bool EnginePanel::loadingChanged() const {
          proc_.sparseEvery() != openSparse_ ||
          proc_.streamHeadPercent() != openStreamPercent_ ||
          proc_.releaseBufferSeconds() != openReleaseBuffer_ ||
-         proc_.loadMono() != openMono_ || proc_.loadSampleRate() != openRate_ ||
+         proc_.loadMono() != openMono_ || proc_.monoPedal() != openMonoPedal_ ||
+         proc_.shortReleases() != openShortReleases_ || proc_.loadSampleRate() != openRate_ ||
          proc_.codeSamples() != openCompress_ || proc_.codeLevel() != openLevel_ ||
          proc_.codeLossy() != openLossy_ ||
          proc_.programCouplers() != openProgramCouplers_ ||
@@ -1195,7 +1211,9 @@ void EnginePanel::timerCallback() {
                           .replace("%1", juce::String(bytes / (1024 * 1024)))
                           .replace("%2", juce::String(proc_.sampleLibrary().residentCount()))
                           .replace("%3", format)
-                          .replace("%4", proc_.loadMono() ? TRANS("mono") : TRANS("stereo"))
+                          .replace("%4", proc_.loadMono()    ? TRANS("mono")
+                                         : proc_.monoPedal() ? TRANS("mono pedal")
+                                                             : TRANS("stereo"))
                           .replace("%5", proc_.loadSampleRate() > 0.0
                                              ? ", " + juce::String(proc_.loadSampleRate() / 1000.0, 1) + " kHz"
                                              : juce::String());
@@ -1221,19 +1239,16 @@ void EnginePanel::paint(juce::Graphics& g) { g.fillAll(tone(juce::Colour(0xff1b1
 // independent questions. Measured on a 44-stop, 17 GB set these span 21.6 GB
 // down to 2.3 GB; the individual controls below can still reach anything.
 namespace {
-// The quality presets, in the order the box lists them.
-struct QualityPreset {
-  SampleStorage storage;
-  bool mono, stream, compress;
-  SampleLibrary::ReleaseChoice releases;
+// The memory presets, in the order the box lists them.
+struct MemoryPreset {
+  bool compress;
+  CompressPreset level;
 };
-constexpr QualityPreset kQuality[] = {
-    {SampleStorage::Int24, false, false, false, SampleLibrary::ReleaseChoice::All},
-    {SampleStorage::Int24, false, true, true, SampleLibrary::ReleaseChoice::All},
-    {SampleStorage::Int16, false, true, false, SampleLibrary::ReleaseChoice::All},
-    {SampleStorage::Int16, false, true, true, SampleLibrary::ReleaseChoice::All},
-    {SampleStorage::Int16, true, true, true, SampleLibrary::ReleaseChoice::All},
-    {SampleStorage::Int16, true, true, true, SampleLibrary::ReleaseChoice::Shortest},
+constexpr MemoryPreset kMemory[] = {
+    {false, CompressPreset::Maximum},
+    {true, CompressPreset::Adaptive},
+    {true, CompressPreset::Maximum},
+    {true, CompressPreset::LossyLight},
 };
 
 // The performance presets: from the most the computer can give to what a
@@ -1254,25 +1269,27 @@ constexpr PerformancePreset kPerformance[] = {
 }  // namespace
 
 void EnginePanel::applyProfile(int id) {
-  if (id < 1 || id > static_cast<int>(std::size(kQuality))) return;
+  if (id < 1 || id > static_cast<int>(std::size(kMemory))) return;
   applyingProfile_ = true;
-  const auto& p = kQuality[id - 1];
-  proc_.setSampleStorage(p.storage);
-  proc_.setLoadMono(p.mono);
-  proc_.setStreamReleases(p.stream);
+  const auto& p = kMemory[id - 1];
+  proc_.setSampleStorage(SampleStorage::Int24);
   proc_.setCodeSamples(p.compress);
-  proc_.setReleaseChoice(p.releases);
+  if (p.compress) {
+    proc_.setCodeLevel(presetLevel(p.level));
+    proc_.setCodeLossy(presetLossy(p.level));
+    compressLevel_.setSelectedId(levelItem(proc_.codeLevel(), proc_.codeLossy()), juce::dontSendNotification);
+  }
   proc_.setPreloadHeadFrames(0);
 
-  storage_.setSelectedId(storageItemId(p.storage), juce::dontSendNotification);
-  enableCompress();
-  mono_.setToggleState(p.mono, juce::dontSendNotification);
-  stream_.setToggleState(p.stream, juce::dontSendNotification);
+  storage_.setSelectedId(storageItemId(SampleStorage::Int24), juce::dontSendNotification);
   compress_.setToggleState(p.compress, juce::dontSendNotification);
-  releases_.setSelectedId(static_cast<int>(p.releases) + 1, juce::dontSendNotification);
-  enableStreamControls(p.stream);
+  enableCompress();
   preload_.setSelectedId(1, juce::dontSendNotification);
   applyingProfile_ = false;
+}
+
+void EnginePanel::showSound() {
+  sound_.setSelectedId(proc_.loadMono() ? 3 : proc_.monoPedal() ? 2 : 1, juce::dontSendNotification);
 }
 
 void EnginePanel::applyPerformance(int id) {
@@ -1321,13 +1338,12 @@ void EnginePanel::enableCompress() {
 }
 
 void EnginePanel::syncProfile() {
-  int id = static_cast<int>(std::size(kQuality)) + 1;  // Custom, until the settings match a preset
-  if (proc_.preloadHeadFrames() == 0)
-    for (size_t i = 0; i < std::size(kQuality); ++i) {
-      const auto& p = kQuality[i];
-      if (proc_.sampleStorage() == p.storage && proc_.loadMono() == p.mono &&
-          proc_.streamReleases() == p.stream && proc_.codeSamples() == p.compress &&
-          proc_.releaseChoice() == p.releases) {
+  int id = kCustomMemory;  // until the settings match a preset
+  if (proc_.preloadHeadFrames() == 0 && proc_.sampleStorage() == SampleStorage::Int24)
+    for (size_t i = 0; i < std::size(kMemory); ++i) {
+      const auto& p = kMemory[i];
+      if (proc_.codeSamples() == p.compress &&
+          (!p.compress || compressPreset(proc_.codeLevel(), proc_.codeLossy()) == p.level)) {
         id = static_cast<int>(i) + 1;
         break;
       }
@@ -1429,6 +1445,7 @@ void EnginePanel::showReleaseBuffer(double seconds) {
 }
 
 void EnginePanel::enableStreamControls(bool on) {
+  releases_.setEnabled(!proc_.shortReleases());  // short releases choose for themselves
   streamHead_.setEnabled(on);
   releaseBuffer_.setEnabled(on);
   releaseBufferLabel_.setEnabled(on);
@@ -1456,8 +1473,8 @@ void EnginePanel::applyPart() {
                      &releaseLengthLabel_, &releaseLength_, &releaseShortLabel_, &releaseShort_, &releaseXfadeLabel_,
                      &releaseXfade_, &releaseCurveLabel_, &releaseCurve_, &releaseCutoffLabel_, &releaseCutoff_,
                      &releaseTailLabel_, &releaseTail_, &stream_, &streamHead_, &releaseBufferLabel_, &releaseBuffer_,
-                     &mono_, &compress_, &compressLevel_, &appliesNote_};
-  const List loadingSimple{&profileLabel_, &profile_, &appliesNote_};
+                     &soundLabel_, &sound_, &shortReleases_, &compress_, &compressLevel_, &appliesNote_};
+  const List loadingSimple{&profileLabel_, &profile_, &soundLabel_, &sound_, &stream_, &shortReleases_, &appliesNote_};
   const List organ{&sampleLoading_, &sampleLoadingNow_, &sparseLabel_, &sparse_, &programCouplers_, &portable_,
                    &organCacheLabel_, &organCache_, &organCacheDelete_, &organRootLabel_, &organRootValue_,
                    &organRootChoose_, &organRootDefault_, &memory_};
@@ -1495,7 +1512,7 @@ void EnginePanel::applyPart() {
   }
   // Simple mode hides the controls that Custom stands for, so there Custom
   // names settings that match no preset and cannot be chosen.
-  profile_.setItemEnabled(7, !simple);
+  profile_.setItemEnabled(kCustomMemory, !simple);
   performance_.setItemEnabled(6, !simple);
 }
 
@@ -1569,15 +1586,14 @@ void EnginePanel::resized() {
   if (simpleWav_.isVisible()) r.removeFromTop(kGap);
   pair(profileLabel_, profile_, 380);
   if (profile_.isVisible()) r.removeFromTop(4);
-  // What the quality preset sets, under it.
+  // What the memory preset sets, under it.
   pair(preloadLabel_, preload_, 260, kIndent);
   pair(storageLabel_, storage_, 260, kIndent);
-  pair(releasesLabel_, releases_, 300, kIndent);
   // A box and its choices side by side, the choices just past the box's
   // text: at the far right of a wide window they sat out of sight (#1580).
-  const auto boxWithChoices = [&r](juce::ToggleButton& box, juce::ComboBox& choices) {
+  const auto boxWithChoices = [&r](juce::ToggleButton& box, juce::ComboBox& choices, int indent = 0) {
     if (!box.isVisible()) return;
-    auto row = r.removeFromTop(kRow).withTrimmedLeft(kIndent);
+    auto row = r.removeFromTop(kRow).withTrimmedLeft(indent);
     // The tick and the text as the look and feel draws them.
     const float fontSize = juce::jmin(15.0f, static_cast<float>(kRow) * 0.75f);
     const int text = juce::roundToInt(fontSize * 1.1f) + 10 + 2 +
@@ -1587,10 +1603,13 @@ void EnginePanel::resized() {
     choices.setBounds(row.removeFromLeft(230).reduced(0, 2));
     r.removeFromTop(2);
   };
+  boxWithChoices(compress_, compressLevel_, kIndent);
+  if (compress_.isVisible()) r.removeFromTop(4);
+  pair(soundLabel_, sound_, 380);
   boxWithChoices(stream_, streamHead_);
-  boxWithChoices(compress_, compressLevel_);
-  line(mono_, kIndent);
+  line(shortReleases_);
   if (profile_.isVisible()) r.removeFromTop(kGap);
+  pair(releasesLabel_, releases_, 300);
   pair(rateLabel_, rate_, 260);
   pair(sparseLabel_, sparse_, 300);
   pair(releaseLengthLabel_, releaseLength_, 300);

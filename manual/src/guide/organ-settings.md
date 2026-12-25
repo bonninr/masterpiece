@@ -341,8 +341,10 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `ownloading` | `1` while the organ keeps its own copy of the Sample loading settings, the lines from here to `originalpitch` | **Save for this organ** on **Sample loading** |
 | `owncombinationbuttons` | `1` while the organ keeps its own copy of the combination buttons, in its `.mpmidi` file | **Save for this organ** on **Combination buttons** |
 | `storage` | `16`, `20`, `24` or `32` (32 is float) | **Bits per sample** |
-| `mono` | `1` or `0` | **Load in mono** |
-| `compress` | `0` off; `5` light, `2` medium, `1` maximum, `6` lossy light, `7` lossy max; `3` and `4`, from before 0.11, load as maximum | **Compression in memory** and its box |
+| `mono` | `1` or `0` | **Sound**: **All mono** |
+| `monopedal` | `1` or `0` | **Sound**: **Mono pedal** |
+| `shortreleases` | `1` or `0` | **Short releases** |
+| `compress` | `0` off; `5` light, `2` medium, `1` full, `6` lossy; `3`, `4` and `7`, from earlier versions, load at their own level | **Compression in memory** and its box |
 | `releases` | `0` all, `1` longest, `2` shortest, `3` none | **Releases** |
 | `releaselength` | Milliseconds, `0` for whole | **Release length** |
 | `releasecutoff` | dB, `0` for never | **Tail cutoff** |
@@ -351,7 +353,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `reverb` | `<on> <wet> <path>` | The **Reverb** page |
 | `rate` | Hz, `0` as recorded | **Sample rate** |
 | `sparse` | `2` every second note, `3` every third note, `4` half by the sides; absent means every note | **Notes loaded** |
-| `stream` | `1` or `0` | **Stream releases from disk** |
+| `stream` | `1` or `0` | **Releases from disk** |
 | `streamhead` | Frames of a release held when streaming | Set by Masterpiece |
 | `streamheadpct` | `0`, `25`, `50` or `75` | The stream box |
 | `preload` | `0` whole, `1` up to the loop, or a frame count from an earlier version | **Preload** |

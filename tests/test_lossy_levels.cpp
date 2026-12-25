@@ -151,8 +151,10 @@ public:
                  static_cast<int>(mp::CompressPreset::LossyMax) == 4,
              "the presets keep their order");
     for (const auto p : {mp::CompressPreset::Adaptive, mp::CompressPreset::Medium, mp::CompressPreset::Maximum,
-                         mp::CompressPreset::LossyLight, mp::CompressPreset::LossyMax})
+                         mp::CompressPreset::LossyLight})
       MP_CHECK(mp::compressPreset(mp::presetLevel(p), mp::presetLossy(p)) == p, "every preset comes back");
+    MP_CHECK(mp::compressPreset(mp::kLossyCodecLevel, mp::LossyLevel::Max) == mp::CompressPreset::LossyLight,
+             "an organ saved at lossy max shows as lossy");
   }
 };
 static LossyNoneBitExactTest g_lossyNone;

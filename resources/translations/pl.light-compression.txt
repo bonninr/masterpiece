@@ -1,3 +1,2 @@
 "Adaptive compression" = "Kompresja adaptacyjna"
 "Medium compression" = "Średnia kompresja"
-"Maximum compression" = "Maksymalna kompresja"

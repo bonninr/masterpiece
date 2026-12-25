@@ -156,15 +156,15 @@ The limit is measured against the device's total memory. On iPhone and iPad an o
 
 The code gives no per-device figure. The measured sizes of a large organ are in [Memory, loading and streaming](memory.md); Friesach, a 44-stop set of 17 GB on disk, takes these amounts of sample memory:
 
-| **Quality** (on **Settings > Sample loading...**) | Samples in memory |
+| Settings (on **Settings > Sample loading...**) | Samples in memory |
 |---|---|
-| **Best** (24-bit) | 16.2 GB |
-| **Recommended** | 4.65 GB |
+| **Uncompressed**, 24-bit | 16.2 GB |
+| 16-bit stereo, releases streamed | 4.65 GB |
 | 16-bit mono, releases streamed | 2.33 GB |
 
-**Small** adds lossless compression to the last row, and **Smallest** keeps the short releases alone. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB under **Small** and 3.30 GB under **Compact**, measured with Masterpiece 0.9.0.
+**Full compression** takes less still. Opened straight from its RAR package, where every release is held whole, Friesach takes 1.66 GB at 16-bit mono and 3.30 GB at 16-bit stereo, both compressed, measured with Masterpiece 0.9.0.
 
-On a phone or tablet, start from **Small**, choose **Fewest voices** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
+On a phone or tablet, start from **Full compression** with **All mono** and **Releases from disk**, choose **Fewest voices** under **Performance** on **Settings > Performance...**, and leave out the stops and perspectives that the repertoire leaves unused (**Stops, ranks and perspectives**). See [Small, medium and large organs](sizing.md).
 
 The voice pool counts against the limit. With streamed release tails each voice holds a ring as long as the **Release buffer**: on **Automatic**, the default, a quarter of a second on a solid-state drive (96 KB at 48 kHz) and up to 2 seconds on a slower disk (768 KB). The default pool is 1,536 voices, about 150 MB of rings at a quarter of a second and 1.1 GB at 2 seconds. With streaming off, the default pool is 1,450 voices per processor thread, at least 1,536. **Polyphony limit** on the same tab lists the memory of each pool size in its choices (256, 512, 768, 1,024 voices and more up to 10,240) and takes any number typed into it; it applies at once. A smaller pool leaves more of the limit to the samples, and thins a full registration. The code sets no separate pool default for phones.
 

@@ -31,7 +31,7 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 
 ### Display mode
 
-**Display mode** on the **General** page chooses how much the window shows. **Simple** shows the main settings, with the **Quality** and **Performance** presets; **Advanced** shows every setting. The tables below mark the rows that only **Advanced** shows. In **Simple**, **Custom** is greyed in both preset boxes: a preset is chosen whole, and the settings under it are set one by one in **Advanced**.
+**Display mode** on the **General** page chooses how much the window shows. **Simple** shows the main settings, with the **Memory**, **Sound** and **Performance** lists; **Advanced** shows every setting. The tables below mark the rows that only **Advanced** shows. In **Simple**, **Custom** is greyed in both preset boxes: a preset is chosen whole, and the settings under it are set one by one in **Advanced**.
 
 ## General
 
@@ -358,7 +358,7 @@ The pad controllers, such as a Launchpad: the device, and what each pad does. Th
 
 How samples are held in memory and what they play through. The settings are every organ's, or a copy of the organ loaded: the label at the top says which are shown, and the three buttons choose who keeps them (see [What a setting reaches](organ-settings.md#what-a-setting-reaches)). When other organs have copies of their own, **Save for all organs** asks: **Keep copies** changes nothing in them; **Delete copies** makes them follow the settings for all organs, and leaves the rest of each organ's settings as it is.
 
-The engine switches act at once. The others take effect the next time an organ is loaded; **Load the organ** is on the organ's [Loading](organ-settings.md#loading) page. In **Simple** the page shows **Quality** alone. **Revert changes** returns every control to its state when the page opened. Changes left without a **Save** are kept as the copy of the organ loaded, or for all organs with none loaded.
+The engine switches act at once. The others take effect the next time an organ is loaded; **Load the organ** is on the organ's [Loading](organ-settings.md#loading) page. In **Simple** the page shows **Memory**, **Sound**, **Releases from disk** and **Short releases**. **Revert changes** returns every control to its state when the page opened. Changes left without a **Save** are kept as the copy of the organ loaded, or for all organs with none loaded.
 
 ### Engine switches
 
@@ -374,21 +374,30 @@ Shown in **Advanced**.
 | **Voicing** | Applies the level and tuning of the [Voicing](organ-settings.md#voicing) page. With the box off the organ plays as recorded; the adjustments stay in the voicing sets and apply again when the box is ticked. | On | On, off | At once, for the notes that start afterwards |
 | **Play at the original organ's pitch** | Plays each pipe at the pitch it had on the original instrument; with the box off, each pipe takes a tempered pitch derived from the keyboard. Pipes without that data always use the tempered pitch. | Off | On, off | At once, for the notes that start afterwards |
 
-### Quality
+### Memory and sound
 
-**Quality** moves the settings indented under it together: **Bits per sample**, **Load in mono**, **Stream releases from disk**, **Compression in memory** and **Releases**. Each preset also sets **Preload** to whole samples. The box shows **Custom** whenever the settings match no preset. Shown in both modes; in **Simple**, **Custom** is greyed. It takes effect at the next organ load.
+Two lists and two switches, shown in both modes. Each takes effect at the next organ load, and any mix of them works.
 
-| Preset | Bits per sample | Mono | Streaming | Compression | Releases |
-|---|---|---|---|---|---|
-| **Best** (default) | As recorded | Off | Off | Off | Organ default |
-| **High** | As recorded | Off | On | On | Organ default |
-| **Recommended** | 16-bit | Off | On | Off | Organ default |
-| **Compact** | 16-bit | Off | On | On | Organ default |
-| **Small** | 16-bit | On | On | On | Organ default |
-| **Smallest** | 16-bit | On | On | On | The shortest only |
-| **Custom** | As set | As set | As set | As set | As set |
+**Memory** says how the samples are held, from the most memory to the least.
 
-### Memory
+| Memory | What it holds | Sound |
+|---|---|---|
+| **Uncompressed** (default) | Every sample as recorded | Original |
+| **Adaptive compression** | A third to a half of that | Original, to the bit |
+| **Full compression** | A third to a half | Original, to the bit |
+| **Lossy compression** | Less still, most of all on noisy recordings | Detail under the recording's own noise is removed |
+| **Custom** | Shown when **Bits per sample**, **Preload** or **Compression in memory** are set another way; greyed in **Simple** | As set |
+
+**Sound** is **Full stereo** (default), **Mono pedal** or **All mono**. Mono halves the memory of a stereo sample. **Mono pedal** holds the pedal and the key and stop noises in mono and leaves the manuals in stereo; a rank that a manual plays too stays in stereo.
+
+| Switch | What it does | Default |
+|---|---|---|
+| **Releases from disk** | Keeps the start of each release in memory and reads the rest while it plays. Needs a fast disk. | Off |
+| **Short releases** | Each pipe keeps one release, the one for the shortest key press, cut where it has died away and 2 s at most. | Off |
+
+The two lists and the switches are explained in [Memory, loading and streaming](memory.md#memory-and-sound).
+
+### Memory details
 
 Shown in **Advanced**.
 
@@ -397,11 +406,10 @@ Shown in **Advanced**.
 | **Preload** | How much of each sample is held in memory. An attack is always held to the end of its sustain loop, which in an organ sample lies close to the end of the file. | **Whole samples** | **Whole samples**, **First loop**. A file written by an earlier version may show **Loop + 1 s (earlier choice)** or **Loop + 2 s (earlier choice)**, which stay as they are. A sample whose release is in the same file is always held whole. | Next load |
 | **Bits per sample** | What a held frame costs in memory. **As recorded** keeps each file's 16 or 24 bits. **20-bit** holds a 16-bit file at its own sixteen bits. **16-bit** scales each sample by its own peak first, so a quiet stop keeps the full sixteen bits. | **As recorded** | **As recorded**, **20-bit**, **16-bit**, **32-bit float** | Next load |
 | **Releases** | Which of each pipe's releases are loaded. Many organs record a short and a long release per pipe; keeping one uses less memory and loads faster. | **Organ default** | **Organ default**, **Longest only**, **Shortest only**, **None** | Next load |
-| **Stream releases from disk** | Holds only the start of each release in memory and reads the rest from disk while it plays. Releases are the only samples worth streaming: they run several seconds and play once from the start, straight through. Needs a disk that keeps up. | Off | On, off | Next load |
+| **Releases from disk** | Holds only the start of each release in memory and reads the rest from disk while it plays. Releases are the only samples worth streaming: they run several seconds and play once from the start, straight through. Needs a disk that keeps up. | Off | On, off | Next load |
 | Stream box (beside the tick) | How much of each release stays in memory when streaming is on. A larger share gives a slow disk longer to catch up. Greyed out while streaming is off. | **First second** | **First second**, **First 25%**, **First 50%**, **First 75%** | Next load |
-| **Load in mono (halves memory, gives up the stereo image)** | Folds each stereo sample to one channel. | Off | On, off | Next load |
 | **Compression in memory** | Holds 16- and 24-bit samples in a lossless compressed form and decodes them as they play. The sound is identical; memory use is lower. Greyed for **20-bit** and **32-bit float**. | Off | On, off | Next load |
-| Compression box (beside the tick) | How hard the samples are compressed. **Adaptive compression**: a third to a half of their memory, with the least processor time per voice. **Medium compression**: about half. **Maximum compression**: about a third, for more processor time per voice. **Lossy light** and **Lossy max** (experimental): the low bits under each sample's own noise floor rounded away, then coded as **Maximum compression**; see [Lossy levels](memory.md#lossy-levels). | **Maximum compression** | **Adaptive compression**, **Medium compression**, **Maximum compression**, **Lossy light**, **Lossy max** | Next load |
+| Compression box (beside the tick) | How hard the samples are compressed. **Adaptive compression**: a third to a half of their memory, with the least processor time per voice. **Medium compression**: about half. **Full compression**: about a third, for more processor time per voice. **Lossy compression**: the low bits under each sample's own noise floor rounded away, then coded as **Full compression**; see [Lossy compression](memory.md#lossy-compression). | **Full compression** | **Adaptive compression**, **Medium compression**, **Full compression**, **Lossy compression** | Next load |
 | **Sample rate** | Converts samples to this rate while loading. A 96 kHz set on a 48 kHz device is held at twice the size it needs otherwise. Only the two lower rates are offered. | **As recorded** | **As recorded**, **48 kHz**, **44.1 kHz** | Next load |
 
 A change to a setting that decides what the sample cache holds (resident format, mono, compression, streaming, preload, sample rate, releases, release length) rebuilds the cache at the next load. While such a change is pending the page shows **The cache is rebuilt when this window closes. It can take several minutes.** The cache itself is set on the [General](#general) page.

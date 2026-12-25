@@ -4005,9 +4005,10 @@ juce::String MasterpieceProcessor::settingsBody() const {
                                                         : 32)
        << "\n";
   text << "mono " << (samples_.loadMono() ? 1 : 0) << "\n";
+  text << "monopedal " << (monoPedal_ ? 1 : 0) << "\n";
   // 1 medium, 2 light, 3 high, 4 max: 1 is what compression was before
   // there were levels.
-  text << "compress " << (!samples_.codeSamples() ? 0 : compressSetting(samples_.codeLevel())) << "\n";
+  text << "compress " << (!samples_.codeSamples() ? 0 : compressSetting(samples_.codeLevel(), samples_.codeLossy())) << "\n";
   text << "programcouplers " << (programCouplers_ ? 1 : 0) << "\n";
   text << "basscouplers " << (bassCouplers_ ? 1 : 0) << "\n";
   if (bassTop_.load() > 0) text << "bassrange " << bassTop_.load() << "\n";
@@ -4017,6 +4018,7 @@ juce::String MasterpieceProcessor::settingsBody() const {
          << divisionLinks_[static_cast<size_t>(i)].second << "\n";
   text << "releases " << static_cast<int>(samples_.releaseChoice()) << "\n";
   text << "releaselength " << samples_.releaseMaxMs() << "\n";
+  text << "shortreleases " << (samples_.shortReleases() ? 1 : 0) << "\n";
   text << "releasecutoff " << releaseCutoffDb_ << "\n";
   if (releaseShortGain_) text << "releaseshortgain 1\n";
   if (releaseTailMs() > 0) text << "releasetail " << releaseTailMs() << "\n";
@@ -4180,6 +4182,8 @@ void MasterpieceProcessor::applySettingsLine(const juce::String& key,
                         : val.getIntValue() == 32 ? SampleStorage::Float32
                                                   : SampleStorage::Int24);
   else if (key == "mono") samples_.setLoadMono(on);
+  else if (key == "monopedal") monoPedal_ = on;
+  else if (key == "shortreleases") samples_.setShortReleases(on);
   else if (key == "compress") {
     samples_.setCodeSamples(on);
     samples_.setCodeLevel(levelFromCompressSetting(val.getIntValue()));
@@ -4461,7 +4465,7 @@ namespace {
 // folder, the volume.
 bool isLoadingKey(const juce::String& key) {
   static const juce::StringArray keys{
-      "storage", "mono", "compress", "releases", "releaselength", "releasecutoff",
+      "storage", "mono", "monopedal", "shortreleases", "compress", "releases", "releaselength", "releasecutoff",
       "releaseshortgain", "releasetail", "releasexfademin", "releasecurve", "rate", "stream", "streamhead",
       "streamheadpct", "releasebuffer", "preload", "simple", "wind", "bellows", "tremulant", "enclosure",
       "voicing", "originalpitch"};
@@ -9915,7 +9919,7 @@ void MasterpieceProcessor::setReleaseLogging(bool on) {
 
 std::string MasterpieceProcessor::cacheChoices() const {
   return std::to_string(static_cast<int>(samples_.storage())) + "/" +
-         (samples_.loadMono() ? "m" : "s") + "/" + (samples_.streamReleases() ? "t" : "n") + "/" +
+         (samples_.loadMono() ? "m" : monoPedal_ ? "p" : "s") + (samples_.shortReleases() ? "r" : "") + "/" + (samples_.streamReleases() ? "t" : "n") + "/" +
          std::to_string(samples_.streamHeadPercent()) + "/" +
          std::to_string(samples_.streamHeadFrames()) + "/" + std::to_string(preloadHead_) + "/" +
          std::to_string(static_cast<int64_t>(samples_.loadSampleRate())) + "/" +
@@ -9926,12 +9930,36 @@ std::string MasterpieceProcessor::cacheChoices() const {
          (!samples_.codeSamples() ? "" : "/z" + std::to_string(compressSetting(samples_.codeLevel(), samples_.codeLossy())));
 }
 
+std::set<Id> MasterpieceProcessor::pedalAndNoiseRanks(const OrganModel& model) {
+  // The ranks each stop plays, by whether its division is the pedal. One
+  // that a manual's stop plays as well, on a unit organ, stays stereo.
+  std::set<Id> pedals, pedal, manuals;
+  for (const auto& [id, d] : model.divisions) {
+    bool is = pedal_coupling::namedPedal(d.name);
+    for (const auto& [kid, kb] : model.keyboards)
+      if (kb.primaryDivisionHint == id || std::find(d.keyboardIds.begin(), d.keyboardIds.end(), kid) != d.keyboardIds.end())
+        is = is || kb.assignmentCode == 1 || pedal_coupling::namedPedal(kb.name);
+    if (is) pedals.insert(id);
+  }
+  for (const auto& [stopId, stop] : model.stops) {
+    (void)stopId;
+    const bool isPedal = pedals.count(stop.divisionId) != 0;
+    for (const auto& e : stop.ranks) (isPedal ? pedal : manuals).insert(e.rankId);
+  }
+  for (const auto& [rankId, rank] : model.ranks)
+    if (rank.noiseEffect || rank.isNoise) pedal.insert(rankId);
+  for (const Id id : manuals) pedal.erase(id);
+  return pedal;
+}
+
 void MasterpieceProcessor::keepLoadingChoiceForSession() {
   if (loadedOdf_ == juce::File()) return;
   LoadingChoice c;
   c.organ = loadedOdf_;
   c.storage = samples_.storage();
   c.mono = samples_.loadMono();
+  c.monoPedal = monoPedal_;
+  c.shortReleases = samples_.shortReleases();
   c.code = samples_.codeSamples();
   c.level = samples_.codeLevel();
   c.lossy = samples_.codeLossy();
@@ -14162,6 +14190,8 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     samples_.setCodeSamples(c.code);
     samples_.setCodeLevel(c.level);
     samples_.setCodeLossy(c.lossy);
+    monoPedal_ = c.monoPedal;
+    samples_.setShortReleases(c.shortReleases);
     samples_.setStreamReleases(c.stream);
     samples_.setStreamHeadFrames(c.streamHead);
     samples_.setStreamHeadPercent(c.streamHeadPercent);
@@ -14261,11 +14291,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // are new: the old ones belong to the organ being left.
   buildPipeIndex();
   // The releases the player chose to load, before anything reads them.
-  if (samples_.releaseChoice() != SampleLibrary::ReleaseChoice::All) {
-    SampleLibrary::pruneReleases(model_, samples_.releaseChoice());
+  if (samples_.releasesLoaded() != SampleLibrary::ReleaseChoice::All) {
+    SampleLibrary::pruneReleases(model_, samples_.releasesLoaded());
     juce::Logger::writeToLog(juce::String("load: releases: ") +
-                             (samples_.releaseChoice() == SampleLibrary::ReleaseChoice::Longest  ? "the longest only"
-                              : samples_.releaseChoice() == SampleLibrary::ReleaseChoice::Shortest ? "the shortest only"
+                             (samples_.releasesLoaded() == SampleLibrary::ReleaseChoice::Longest  ? "the longest only"
+                              : samples_.releasesLoaded() == SampleLibrary::ReleaseChoice::Shortest ? "the shortest only"
                                                                                                     : "none"));
   }
   if (samples_.releaseMaxMs() > 0)
@@ -15276,6 +15306,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
       }
     }
     samples_.setMonoRanks(monoRanks_);
+    samples_.setMoreMonoRanks(monoPedal_ ? pedalAndNoiseRanks(model_) : std::set<Id>{});
     if (!result.encryptedRefused)
       result.samples = samples_.loadAll(model_, opts.organRootDir, head,
                                         LoopSelection::Longest, &loadProgress_,

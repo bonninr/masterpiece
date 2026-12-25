@@ -3206,6 +3206,13 @@ public:
   int releaseMaxMs() const { return samples_.releaseMaxMs(); }
   void setReleaseMaxMs(int ms) { samples_.setReleaseMaxMs(ms); }
   bool loadMono() const { return samples_.loadMono(); }
+  // The pedal and the noises in mono, the manuals in stereo: at the next load.
+  void setMonoPedal(bool on) { monoPedal_ = on; }
+  bool monoPedal() const { return monoPedal_; }
+  static std::set<Id> pedalAndNoiseRanks(const OrganModel& model);
+  // The shortest release of each pipe, cut where it has died away.
+  void setShortReleases(bool on) { samples_.setShortReleases(on); }
+  bool shortReleases() const { return samples_.shortReleases(); }
   // Hold the samples compressed, losslessly: about half the memory, decoded
   // as they play. Applies to the next load.
   void setCodeSamples(bool on) { samples_.setCodeSamples(on); }
@@ -5039,8 +5046,10 @@ private:
     double rate = 0.0;
     SampleLibrary::ReleaseChoice releases{};
     int releaseMs = 0, releaseCutoffDb = 0;
+    bool monoPedal = false, shortReleases = false;
   };
   std::optional<LoadingChoice> sessionLoading_;
+  bool monoPedal_ = false;
   // Noise ranks keyed by the switch that fires them, built once at
   // prepareToPlay so a switch flip never walks every rank on the audio thread.
   std::unordered_map<Id, std::vector<Id>> noiseRanksBySwitch_;

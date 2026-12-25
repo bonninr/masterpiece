@@ -89,7 +89,7 @@ public:
   void run() override {
     juce::MessageManager::getInstance();
     mp::MasterpieceProcessor proc;
-    // Simple mode first: the Quality presets, and none of the checkboxes.
+    // Simple mode first: the Memory and Sound lists, and two switches.
     proc.setSimpleMode(true, false);
     {
       mp::ui::EnginePanel simple(proc);
@@ -99,11 +99,11 @@ public:
       for (auto* child : simple.getChildren()) {
         if (!child->isVisible()) continue;
         if (dynamic_cast<juce::ToggleButton*>(child) != nullptr) ++ticks;
-        if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->getText() == "Quality")
+        if (auto* label = dynamic_cast<juce::Label*>(child); label != nullptr && label->getText() == "Memory")
           quality = true;
       }
-      MP_CHECK(quality, "Simple mode shows the Quality presets");
-      MP_CHECK(ticks == 0, "and no checkbox: " + std::to_string(ticks) + " shown");
+      MP_CHECK(quality, "Simple mode shows the Memory presets");
+      MP_CHECK(ticks == 2, "and Releases from disk and Short releases: " + std::to_string(ticks) + " shown");
       // Custom stands for the controls Simple mode hides: there it is shown
       // but cannot be chosen (#636).
       mp::ui::EnginePanel performance(proc, mp::ui::EnginePanel::Part::Performance);
@@ -113,7 +113,7 @@ public:
     proc.setSimpleMode(false, false);
     {
       mp::ui::EnginePanel organ(proc), performance(proc, mp::ui::EnginePanel::Part::Performance);
-      MP_CHECK(customState(organ) == 1, "Advanced mode: Quality's Custom can be chosen");
+      MP_CHECK(customState(organ) == 1, "Advanced mode: Memory's Custom can be chosen");
       MP_CHECK(customState(performance) == 1, "Advanced mode: Performance's Custom can be chosen");
     }
     mp::ui::EnginePanel panel(proc);
@@ -161,16 +161,16 @@ public:
       }
 
     // A wide window: the choices of streaming and of compression sit just
-    // past their box's text, in sight, and Load in mono under both (#1580).
+    // past their box's text, in sight, and Short releases under both (#1580).
     panel.setSize(1600, 1350);
     {
-      int monoY = -1, lastChoicesY = -1;
+      int shortY = -1, lastChoicesY = -1;
       for (auto* child : panel.getChildren()) {
         auto* box = dynamic_cast<juce::ToggleButton*>(child);
         if (box == nullptr || !box->isVisible()) continue;
         const std::string text = box->getButtonText().toStdString();
-        if (text.rfind("Load in mono", 0) == 0) monoY = box->getY();
-        if (text != "Stream releases from disk" && text != "Compression in memory") continue;
+        if (text == "Short releases") shortY = box->getY();
+        if (text != "Releases from disk" && text != "Compression in memory") continue;
         juce::Component* choices = nullptr;
         for (auto* other : panel.getChildren())
           if (dynamic_cast<juce::ComboBox*>(other) != nullptr && other->isVisible() &&
@@ -185,7 +185,7 @@ public:
         MP_CHECK(choices->getRight() < 700, "\"" + text + "\": its choices sit in the window's left half, at " +
                                                 std::to_string(choices->getRight()));
       }
-      MP_CHECK(monoY > lastChoicesY, "Load in mono sits under the streaming and compression rows");
+      MP_CHECK(shortY > lastChoicesY, "Short releases sits under the streaming and compression rows");
     }
     panel.setSize(770, 1350);
 

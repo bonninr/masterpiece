@@ -94,9 +94,9 @@ Masterpiece counts blocks that took longer to render than the audio they make. T
 | Too many voices for the processor | Choose a lower **Performance** preset, lower **Polyphony limit**, or turn on **Automatic limit**, in **Settings > Performance...**; **Automatic setup** on the **Device** page finds the settings that give the most voices. A new pipe takes the place of a dying one past the limit. |
 | The engine setting | **Faster audio engine** is on by default and renders several samples at a time on AVX2 or NEON processors. Switch it off to test whether it is the cause. |
 | Convolution reverb | **Impulse-response reverb** (**Organ > Reverb...**) is the most expensive stage of the audio callback. Switch it off, or tick **Bypass all effects** in **Settings > Sample loading...**. |
-| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Stream release tails" in Organ settings**. The box is **Stream releases from disk** in **Settings > Sample loading...**. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
+| Release tails read from a slow disk | The status line shows **streamed releases fell behind Nx: turn off "Releases from disk" in Sample loading**. The box is **Releases from disk** in **Settings > Sample loading...**. Switch it off, choose a longer **Release buffer**, choose **First 50%** or **First 75%**, or move the samples to an SSD. Streaming needs SSD-class storage. |
 | The cache is written while playing | With **Cache saving** set to **During silences**, the write waits for silence. **Before playing** moves it before playing. |
-| Memory exhausted and the system swaps | Use a smaller **Quality** preset: 16-bit, compressed, streamed releases. See [Memory, loading and streaming](memory.md). |
+| Memory exhausted and the system swaps | Choose **Full compression** and **Releases from disk** in **Settings > Sample loading...**. See [Memory, loading and streaming](memory.md). |
 | Windows shared audio mode | Shared mode adds delay. Use WASAPI exclusive or ASIO for low latency. |
 | Linux drivers | The list holds ALSA and, when a JACK library is installed, JACK (including PipeWire's JACK). Try another type under **Audio**. |
 
@@ -184,8 +184,7 @@ The dialog shows the phase (**Opening the archive**, **Reading the archive**, **
 | Settings changed since the cache was written | Any change to the stored samples (storage, compression, mono, rate, releases, streaming, notes loaded, the ranks) rebuilds the cache. The dialog **Rebuild the sample cache?** appears when you close **Organ settings** after such a change. |
 | First open of a package | Indexing and unpacking the archives takes minutes for a large set (**This may take a few minutes**). The result stays in `Packaged`, so the next open skips it. |
 | Samples on a hard disk or a network drive | Move the set, and the cache folder, to an SSD. |
-| Large release tails | **Stream releases from disk** skips reading the tails, which were 56% of the sample data on the measured set. |
-| Quality preset | **Recommended** and the presets below it stream the releases, which shortens loads. |
+| Large release tails | **Releases from disk** skips reading the tails, which were 56% of the sample data on the measured set. |
 | Cache write after loading | **Cache saving** set to **During silences** opens the organ first. |
 
 Follow the progress by ear with **Click at each 10% while loading**, on the **General** tab of the settings window.
@@ -203,18 +202,18 @@ After a load, the voice pool is built in the memory left. When fewer voices fit 
 
 Remedies, in the order of their effect:
 
-1. **Stream releases from disk** (needs an SSD).
+1. **Releases from disk** (needs an SSD).
 2. **Compression in memory** (24-bit and 16-bit).
 3. **Bits per sample**: 16-bit.
 4. **Notes loaded**: **Every 2nd** or **Every 3rd**.
-5. **Load in mono (halves memory, gives up the stereo image)**.
+5. **All mono**.
 6. **Sample rate**: 48 kHz or 44.1 kHz for sets recorded at 96 kHz.
 7. **Preload**: **First loop**.
 8. Leave out perspectives, stops or ranks on the **Stops, ranks and perspectives** tab of Organ settings. The tab shows the memory each choice takes.
 9. **Releases** and **Release length**: keep one release, or shorter ones.
 10. Raise **Memory limit** (50% to 90% of memory), in **Settings > Performance...**, only when the computer has the memory to spare.
 
-The **Quality** presets apply the first steps in order. Settings take effect at the next load; **Load the organ to apply** loads at once. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md). Plugin instances each hold their own copy; see [Plugins in a DAW](plugins.md).
+Settings take effect at the next load; **Load the organ to apply** loads at once. See [Memory, loading and streaming](memory.md) and [Small, medium and large organs](sizing.md). Plugin instances each hold their own copy; see [Plugins in a DAW](plugins.md).
 
 ## A MIDI input is held by another program
 

@@ -4643,7 +4643,7 @@ void MasterpieceEditor::timerCallback() {
   // sight, and whether a machine can stream is only known by playing (#120).
   if (proc_.streamReleases())
     if (const auto under = proc_.streamUnderruns(); under > 0)
-      live += ", " + TRANS("streamed releases fell behind %1x: turn off \"Stream releases from disk\" in Organ settings")
+      live += ", " + TRANS("streamed releases fell behind %1x: turn off \"Releases from disk\" in Sample loading")
                          .replace("%1", juce::String(under));
   const auto now = juce::Time::getMillisecondCounter();
   // A device's note that reached no manual, for eight seconds after the last

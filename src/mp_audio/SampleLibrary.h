@@ -126,8 +126,8 @@ inline LossyLevel presetLossy(CompressPreset p) {
                                          : LossyLevel::None;
 }
 inline CompressPreset compressPreset(SplitRiceLevel level, LossyLevel lossy = LossyLevel::None) {
-  if (lossy == LossyLevel::Light) return CompressPreset::LossyLight;
-  if (lossy == LossyLevel::Max) return CompressPreset::LossyMax;
+  // Lossy max is no longer offered: an organ saved at it keeps it, shown as lossy.
+  if (lossy != LossyLevel::None) return CompressPreset::LossyLight;
   switch (level) {
     case SplitRiceLevel::Adaptive: return CompressPreset::Adaptive;
     case SplitRiceLevel::Light: return CompressPreset::Medium;
@@ -211,6 +211,9 @@ public:
   // loses its stereo to another's choice. Takes effect at the next load.
   void setMonoRanks(std::set<Id> ranks) { monoRanks_ = std::move(ranks); }
   const std::set<Id>& monoRanks() const { return monoRanks_; }
+  // Ranks held in mono on top of those: the pedal's and the noises', when the
+  // sound choice asks for them. Kept apart, so the player's own list stays.
+  void setMoreMonoRanks(std::set<Id> ranks) { moreMonoRanks_ = std::move(ranks); }
   // The samples those ranks hold in mono.
   static std::unordered_set<Id> monoSamplesOf(const OrganModel& model, const std::set<Id>& ranks);
 
@@ -228,6 +231,21 @@ public:
   // a shortened release is held in memory, never streamed.
   void setReleaseMaxMs(int ms) { releaseMaxMs_ = std::max(0, ms); }
   int releaseMaxMs() const { return releaseMaxMs_; }
+  // Short releases: of each pipe's releases the one for the shortest key
+  // press, cut where it has fallen far below its start (shortReleaseEnd) and
+  // held in memory. A noise keeps its own.
+  static constexpr int kShortReleaseMs = 2000;
+  void setShortReleases(bool on) { shortReleases_ = on; }
+  bool shortReleases() const { return shortReleases_; }
+  // The releases loaded: what the player chose, unless short ones are asked for.
+  ReleaseChoice releasesLoaded() const {
+    return shortReleases_ && releaseChoice_ != ReleaseChoice::None ? ReleaseChoice::Shortest : releaseChoice_;
+  }
+  // Where a release, `frames` long from its start, has fallen 40 dB below the
+  // loudest of its first 200 ms and stays there; `frames` when it never does.
+  static int64_t shortReleaseEnd(const juce::AudioBuffer<float>& audio, int64_t start, int64_t frames, double rate);
+  // The samples with a release that short releases cut: not a noise's.
+  static std::unordered_set<Id> shortReleaseSamplesOf(const OrganModel& model);
 
   // Convert sample data to this rate as it is read. 0 keeps whatever rate
   // each file already has, which is what every set did before this existed.
@@ -642,7 +660,7 @@ private:
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
-                       const Bake* bake = nullptr);
+                       const Bake* bake = nullptr, bool shortRelease = false);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -705,6 +723,9 @@ private:
   int sparseEvery_ = 1;
   ReleaseChoice releaseChoice_ = ReleaseChoice::All;
   int releaseMaxMs_ = 0;
+  bool shortReleases_ = false;
+  std::unordered_set<Id> shortSamples_;  // this load's, empty when it is off
+  std::set<Id> moreMonoRanks_;
   double loadRate_ = 0.0;   // 0 = keep each file's own rate
   double bakeRate_ = 0.0;
   bool bakeHalfRate_ = false;

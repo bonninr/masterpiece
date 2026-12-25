@@ -541,11 +541,48 @@ void SampleLibrary::retireOldGenerations() {
 #endif
 }
 
+int64_t SampleLibrary::shortReleaseEnd(const juce::AudioBuffer<float>& audio, int64_t start, int64_t frames,
+                                       double rate) {
+  const auto window = std::max<int64_t>(1, static_cast<int64_t>(rate * 0.02));
+  std::vector<float> levels;
+  for (int64_t at = 0; at < frames; at += window) {
+    const int n = static_cast<int>(std::min(window, frames - at));
+    float loudest = 0.0f;
+    for (int c = 0; c < audio.getNumChannels(); ++c)
+      loudest = std::max(loudest, audio.getRMSLevel(c, static_cast<int>(start + at), n));
+    levels.push_back(loudest);
+  }
+  float from = 0.0f;
+  for (size_t i = 0; i < levels.size() && i < 10; ++i) from = std::max(from, levels[i]);
+  size_t last = levels.size();
+  while (last > 0 && levels[last - 1] < from * 0.01f) --last;
+  // Room for the closing fade after the last window still heard, and never
+  // less than a fifth of a second: the splice from the note needs that.
+  const int64_t end = static_cast<int64_t>(last) * window + static_cast<int64_t>(rate * 0.1);
+  return std::min(frames, std::max(end, static_cast<int64_t>(rate * 0.2)));
+}
+
+std::unordered_set<Id> SampleLibrary::shortReleaseSamplesOf(const OrganModel& model) {
+  std::unordered_set<Id> cut, whole;
+  for (const auto& [rankId, rank] : model.ranks) {
+    (void)rankId;
+    auto& into = rank.noiseEffect || rank.isNoise ? whole : cut;
+    for (const auto& pipe : rank.pipes)
+      for (const auto& layer : pipe.layers) {
+        // An attack too: its file may carry the release after the loop.
+        for (const auto& a : layer.attacks) into.insert(a.sample.sampleId);
+        for (const auto& r : layer.releases) into.insert(r.sample.sampleId);
+      }
+  }
+  for (const Id id : whole) cut.erase(id);
+  return cut;
+}
+
 bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
                              double targetRate, bool releaseOnly, int releaseMaxMs,
-                             bool grandOrgueLoops, const Bake* bake) {
+                             bool grandOrgueLoops, const Bake* bake, bool shortRelease) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -603,14 +640,17 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   // marker.
   int64_t fadeFrom = -1;
   const double fileRate = reader.sampleRate > 0.0 ? reader.sampleRate : 48000.0;
+  if (shortRelease) releaseMaxMs = releaseMaxMs > 0 ? std::min(releaseMaxMs, kShortReleaseMs) : kShortReleaseMs;
   const auto releaseMax = static_cast<int64_t>(releaseMaxMs * fileRate / 1000.0);
+  int64_t shortFrom = -1;
   if (releaseMax > 0 && (releaseOnly || cueInFile > 0)) {
     const int64_t start = cueInFile > 0 ? cueInFile : 0;
     const int64_t end = std::min(total, start + releaseMax);
     if (end < total && end > start) {
       want = end;
-      fadeFrom = start;
+      if (!shortRelease) fadeFrom = start;
     }
+    if (shortRelease && end > start) shortFrom = start;
   }
   const int fileChannels = std::max(1, static_cast<int>(reader.numChannels));
 
@@ -640,7 +680,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   const bool wholeCounts =
       (formatName == "WAV file" || formatName == "AIFF file") && !reader.usesFloatingPointData &&
       (reader.bitsPerSample == 24 || reader.bitsPerSample == 16) && fileChannels <= 2 &&
-      fadeFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
+      fadeFrom < 0 && shortFrom < 0 && !(loadMono && fileChannels > 1) && asked <= 0.0 && !rateMoves &&
       (storage == SampleStorage::Int24 ||
        (storage == SampleStorage::Int20 && reader.bitsPerSample == 16));
 
@@ -649,6 +689,20 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     scratch.setSize(fileChannels, static_cast<int>(want));
     if (!reader.read(&scratch, 0, static_cast<int>(want), 0, true, fileChannels > 1))
       return false;
+  }
+  // A short release plays at its own level to where it has died away, and
+  // fades out over the last tenth of a second.
+  if (shortFrom >= 0) {
+    const int64_t end = shortFrom + shortReleaseEnd(scratch, shortFrom, want - shortFrom, fileRate);
+    if (end < total) {
+      want = end;
+      const int64_t n = std::min(want - shortFrom, static_cast<int64_t>(fileRate * 0.1));
+      for (int c = 0; c < fileChannels; ++c) {
+        float* d = scratch.getWritePointer(c) + (want - n);
+        for (int64_t i = 0; i < n; ++i)
+          d[i] *= static_cast<float>(1.0 - static_cast<double>(i + 1) / static_cast<double>(n));
+      }
+    }
   }
   if (fadeFrom >= 0) {
     const int64_t n = want - fadeFrom;
@@ -1436,9 +1490,10 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape, bool mono) const 
   if (shape.frames <= 0 || shape.channels <= 0) return 0;
   // A release the release choice leaves out is never read (#591).
   if (shape.releaseOnly && (shape.keptBy & kKeptAlways) == 0) {
-    if (releaseChoice_ == ReleaseChoice::None) return 0;
-    if (releaseChoice_ == ReleaseChoice::Longest && (shape.keptBy & kKeptByLongest) == 0) return 0;
-    if (releaseChoice_ == ReleaseChoice::Shortest && (shape.keptBy & kKeptByShortest) == 0) return 0;
+    const ReleaseChoice kept = releasesLoaded();
+    if (kept == ReleaseChoice::None) return 0;
+    if (kept == ReleaseChoice::Longest && (shape.keptBy & kKeptByLongest) == 0) return 0;
+    if (kept == ReleaseChoice::Shortest && (shape.keptBy & kKeptByShortest) == 0) return 0;
   }
   // Twenty bits is two and a half bytes a sample, so the count is not a whole
   // number of bytes.
@@ -1466,9 +1521,11 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape, bool mono) const 
   int64_t frames = shape.frames;
   if (loadRate_ > 0.0 && shape.rate > 0.0)
     frames = static_cast<int64_t>(static_cast<double>(frames) * loadRate_ / shape.rate);
-  if (shape.releaseOnly && releaseMaxMs_ > 0) {
+  const bool shortOnes = shortReleases_ && (shape.keptBy & kKeptAlways) == 0;
+  if (shape.releaseOnly && (releaseMaxMs_ > 0 || shortOnes)) {
     const double rate = loadRate_ > 0.0 ? loadRate_ : shape.rate > 0.0 ? shape.rate : 48000.0;
-    frames = std::min(frames, static_cast<int64_t>(releaseMaxMs_ * rate / 1000.0));
+    const int most = !shortOnes ? releaseMaxMs_ : releaseMaxMs_ > 0 ? std::min(releaseMaxMs_, kShortReleaseMs) : kShortReleaseMs;
+    frames = std::min(frames, static_cast<int64_t>(most * rate / 1000.0));
   } else if (shape.releaseOnly && streamReleases_ && !shape.fromPackage) {
     frames = std::min(frames, streamHeadFor(frames));
   }
@@ -1695,7 +1752,12 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // An organ defined in GrandOrgue's format: the import writes where it
   // finds each rank, and nothing else does.
   grandOrgueLoops_ = !model.grandOrgueRanks.empty();
-  monoSamples_ = loadMono_ ? std::unordered_set<Id>{} : monoSamplesOf(model, monoRanks_);
+  {
+    std::set<Id> ranks = monoRanks_;
+    ranks.insert(moreMonoRanks_.begin(), moreMonoRanks_.end());
+    monoSamples_ = loadMono_ ? std::unordered_set<Id>{} : monoSamplesOf(model, ranks);
+  }
+  shortSamples_ = shortReleases_ ? shortReleaseSamplesOf(model) : std::unordered_set<Id>{};
   // The previous load's cache, if it is still being written, is stopped and
   // left unwritten: a write while playing runs only in silence and at the
   // lowest priority, so waiting for it held this load for minutes, or for
@@ -2006,14 +2068,15 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
       // (#120: Nancy's separate release files, with "Loop + 1 s"). Streaming
       // is the way to hold less of a release.
       const bool releaseOnly = releaseIds.count(refIt->first) != 0;
-      const bool stream = streamReleases_ && releaseOnly && releaseMaxMs_ == 0;
+      const bool shortOne = shortSamples_.count(refIt->first) != 0;
+      const bool stream = streamReleases_ && releaseOnly && releaseMaxMs_ == 0 && !shortOne;
       const int64_t head = stream ? streamHeadFor(reader != nullptr ? static_cast<int64_t>(reader->lengthInSamples) : 0) : releaseOnly ? 0 : maxFramesPerSample;
       Bake bakeOne;
       const bool ok =
           reader != nullptr &&
           readInto(*reader, *buffer, head, loopSelection, storage_, heldMono(refIt->first),
                    loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_,
-                   bakeFor(refIt->first, bakeOne));
+                   bakeFor(refIt->first, bakeOne), shortOne);
       if (ok && stream) {
         // Both sides of this comparison have to be in the same units. The
         // file's length is in ITS frames; the resident head may have been
@@ -2206,7 +2269,7 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    heldMono(id), loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
-                                   grandOrgueLoops_, bakeFor(id, bakeOne));
+                                   grandOrgueLoops_, bakeFor(id, bakeOne), shortSamples_.count(id) != 0);
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
@@ -2887,6 +2950,8 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   s += "|tp" + std::to_string(streamHeadPercent_);
   s += "|rc" + std::to_string(static_cast<int>(releaseChoice_));
   s += "|rl" + std::to_string(releaseMaxMs_);
+  // Only when they are asked for: a cache written before keeps its fingerprint.
+  if (shortReleases_) s += "|sr1";
   // How many notes are loaded. A sparse load reads fewer samples than a full
   // one, so the two caches hold different things and must never be mistaken
   // for each other.

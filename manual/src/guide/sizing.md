@@ -1,6 +1,6 @@
 # Small, medium and large organs
 
-This page gives recommended loading settings for three sizes of organ on computers from 8 GB of RAM to 64 GB, on the Raspberry Pi 4 and 5, and on phones and tablets. The settings are the **Quality** preset and the settings it chooses (resident format, compression, mono folding, release streaming), the notes loaded, the sample cache, the polyphony limit and the audio buffer. The figures come from the mechanisms and measurements on [Memory, loading and streaming](memory.md); read that page for what each setting does. The recommendations are advice, and the page marks where a figure is derived and where a choice is a judgement.
+This page gives recommended loading settings for three sizes of organ on computers from 8 GB of RAM to 64 GB, on the Raspberry Pi 4 and 5, and on phones and tablets. The settings are how the samples are held (resident format, compression, mono, release streaming), the notes loaded, the sample cache, the polyphony limit and the audio buffer. The figures come from the mechanisms and measurements on [Memory, loading and streaming](memory.md); read that page for what each setting does. The recommendations are advice, and the page marks where a figure is derived and where a choice is a judgement.
 
 ## How the sizes are defined
 
@@ -74,14 +74,14 @@ The operating system reports somewhat less than the nominal RAM (the Friesach te
 
 ## Recommended settings
 
-Each cell gives the resident format, mono folding and release streaming. They are advice for the example sizes. The label in bold is the **Quality** preset that matches, where one does; in Simple mode the preset is the one loading setting shown. The figures are without compression; the presets with compression take less.
+Each cell gives the resident format, mono folding and release streaming. They are advice for the example sizes. The label in bold is the choice in the **Memory** list. The other cells name settings of Advanced mode. The figures are without compression; **Full compression** takes a third to a half of them, with the original sound.
 
 | Computer | Small (3 GB) | Medium (12 GB) | Large (30 GB) |
 |---|---|---|---|
-| 8 GB | 24-bit, stereo, resident (**Best**) | 16-bit, stereo, streamed (**Recommended**): 3.4 GB | 16-bit, mono, streamed: 4.3 GB, less with compression (**Small**); leave out perspectives or ranks if the Stops, ranks and perspectives tab shows a total near the limit |
-| 16 GB | 24-bit, stereo, resident (**Best**) | 24-bit, stereo, streamed: 5.2 GB, less with compression (**High**); or 16-bit, stereo, resident (8.0 GB) when the disk is slow | 16-bit, stereo, streamed (**Recommended**): 8.6 GB |
-| 32 GB | 24-bit, stereo, resident (**Best**) | 24-bit, stereo, resident (**Best**): 12 GB | 24-bit, stereo, streamed: 12.9 GB, less with compression (**High**); or 16-bit, stereo, resident (20 GB) when the disk is slow |
-| 64 GB or more | 24-bit, stereo, resident (**Best**) | 24-bit, stereo, resident (**Best**) | 24-bit, stereo, resident (**Best**): 30 GB |
+| 8 GB | 24-bit, stereo, resident (**Uncompressed**) | 16-bit, stereo, streamed: 3.4 GB | 16-bit, mono, streamed: 4.3 GB, less with compression; leave out perspectives or ranks if the Stops, ranks and perspectives tab shows a total near the limit |
+| 16 GB | 24-bit, stereo, resident (**Uncompressed**) | 24-bit, stereo, streamed: 5.2 GB, less with **Full compression**; or 16-bit, stereo, resident (8.0 GB) when the disk is slow | 16-bit, stereo, streamed: 8.6 GB |
+| 32 GB | 24-bit, stereo, resident (**Uncompressed**) | 24-bit, stereo, resident (**Uncompressed**): 12 GB | 24-bit, stereo, streamed: 12.9 GB, less with **Full compression**; or 16-bit, stereo, resident (20 GB) when the disk is slow |
+| 64 GB or more | 24-bit, stereo, resident (**Uncompressed**) | 24-bit, stereo, resident (**Uncompressed**) | 24-bit, stereo, resident (**Uncompressed**): 30 GB |
 | Raspberry Pi 4 or 5, 4 GB | 16-bit, mono, resident: 1.0 GB | 16-bit, mono, streamed: 1.7 GB, on a solid-state drive, at 512 voices | Does not fit. Leave out perspectives and ranks until the total is under 2 GB, with 16-bit mono streamed |
 | Raspberry Pi 4 or 5, 8 GB | 24-bit, stereo, resident | 16-bit, stereo, streamed: 3.4 GB, on a solid-state drive | 16-bit, mono, streamed: 4.3 GB, on a solid-state drive, with perspectives left out when the total nears 5 GB |
 | Phone or tablet | 16-bit, stereo, resident (2.0 GB), or mono (1.0 GB) when the device has 4 GB | 16-bit, mono, streamed: 1.7 GB | Load a part: leave out perspectives and ranks until the total fits, with 16-bit mono streamed |

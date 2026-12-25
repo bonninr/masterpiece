@@ -110,6 +110,8 @@ private:
   void applyMono();
   // The samples the ticks hold in mono, worked out as a tick changes.
   std::unordered_set<Id> monoSamples_;
+  void findMonoSamples(std::set<Id> ranks);
+  bool estimatedPedal_ = false;  // the pedal counted in mono, as the sound choice has it
   void refreshFigures();
   void startEstimate();
   // The Loading tab changes the figures (16-bit, mono, streaming) without a

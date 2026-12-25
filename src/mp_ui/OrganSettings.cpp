@@ -296,7 +296,7 @@ void StopsLoadPanel::build() {
     list_.addAndMakeVisible(*row.size);
     ranks_.push_back(std::move(row));
   }
-  monoSamples_ = SampleLibrary::monoSamplesOf(model, monoNow);
+  findMonoSamples(monoNow);
   applyFilter();
   refreshFigures();
 }
@@ -367,9 +367,15 @@ std::set<Id> StopsLoadPanel::ranksMono() const {
   return mono;
 }
 
+void StopsLoadPanel::findMonoSamples(std::set<Id> ranks) {
+  estimatedPedal_ = proc_.monoPedal();
+  if (estimatedPedal_) ranks.merge(MasterpieceProcessor::pedalAndNoiseRanks(proc_.organModel()));
+  monoSamples_ = SampleLibrary::monoSamplesOf(proc_.organModel(), ranks);
+}
+
 void StopsLoadPanel::applyMono() {
   auto ranks = ranksMono();
-  monoSamples_ = SampleLibrary::monoSamplesOf(proc_.organModel(), ranks);
+  findMonoSamples(ranks);
   proc_.setMonoRanks(std::move(ranks));
   refreshFigures();
 }
@@ -509,6 +515,7 @@ void StopsLoadPanel::timerCallback() {
     shapes_.clear();
     startEstimate();
   }
+  if (proc_.monoPedal() != estimatedPedal_) findMonoSamples(proc_.monoRanks());
   refreshFigures();
 }
 
