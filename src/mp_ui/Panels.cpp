@@ -700,7 +700,7 @@ public:
   bool engaged() const {
     auto& p = owner_.proc_;
     switch (e_.kind) {
-      case PanelElement::Kind::Stop: return p.shownStopEngaged(e_.id);
+      case PanelElement::Kind::Stop: return p.shownStopOut(e_.id);
       case PanelElement::Kind::Switch: return p.shownSwitchEngaged(e_.id);
       case PanelElement::Kind::Piston: return pressed_;
       case PanelElement::Kind::Control: return false;
@@ -860,7 +860,7 @@ public:
 private:
   void toggle() {
     auto& p = owner_.proc_;
-    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopEngaged(e_.id));
+    if (e_.kind == PanelElement::Kind::Stop) p.setStopEngaged(e_.id, !p.shownStopOut(e_.id));
     if (e_.kind == PanelElement::Kind::Switch) p.setSwitchEngaged(e_.id, !p.shownSwitchEngaged(e_.id));
     repaint();
   }

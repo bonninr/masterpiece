@@ -369,7 +369,7 @@ void HostParameters::applyDirty() {
     switch (s.kind) {
       case Kind::Switch:
         if (s.stop) {
-          if (proc_.stopEngaged(s.id) != on) proc_.setStopEngaged(s.id, on);
+          if (proc_.stopOut(s.id) != on) proc_.setStopEngaged(s.id, on);
         } else if (proc_.switchEngaged(s.id) != on) {
           proc_.setSwitchEngaged(s.id, on);
         }
@@ -412,7 +412,7 @@ void HostParameters::applyDirty() {
 
 std::optional<float> HostParameters::organValue(const Slot& s) const {
   switch (s.kind) {
-    case Kind::Switch: return (s.stop ? proc_.stopEngaged(s.id) : proc_.switchEngaged(s.id)) ? 1.0f : 0.0f;
+    case Kind::Switch: return (s.stop ? proc_.stopOut(s.id) : proc_.switchEngaged(s.id)) ? 1.0f : 0.0f;
     case Kind::Swell:
     case Kind::Crescendo:
       return juce::jlimit(0.0f, 1.0f, static_cast<float>(proc_.continuousControlValue(s.id) - s.low) /

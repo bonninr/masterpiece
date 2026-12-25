@@ -768,6 +768,10 @@ many columns as fit, with a slim scroll bar. A drawn stop is ivory with dark
 lettering; a pushed-in stop is dark. The list follows the engine, so a stop
 drawn by a piston, a combination or MIDI shows drawn here too.
 
+Some organs have a reed call, such as an *appel d'anches*. A reed drawn while
+its call is in shows drawn here and stays silent, as on the console. It speaks
+once you draw the call.
+
 A stop that was left out of the load is dimmed and carries the tooltip **Not
 loaded: chosen in Organ settings, Stops**. A stop whose ranks ship no pipes is
 disabled and carries the tooltip **This stop's ranks ship no pipes in this

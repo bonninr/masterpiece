@@ -1426,7 +1426,7 @@ public:
                       r.proc.stopEngaged(e.stopId) ? "drawn" : "not drawn");
       }
     }
-    int checked = 0, flashed = 0, locked = 0;
+    int checked = 0, flashed = 0, locked = 0, waiting = 0;
     for (const auto& e : list) {
       if (e.control) continue;
       if (!e.playable || r.proc.stopLocked(e.stopId)) {
@@ -1443,9 +1443,15 @@ public:
       r.proc.setStopEngaged(e.stopId, true);
       r.blocks(8);
       for (int b = 8; b < settle && !(r.proc.stopEngaged(e.stopId) && r.proc.shownStopEngaged(e.stopId)); ++b) r.block();
-      const bool drawn = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopEngaged(e.stopId);
-      bool second = false;
-      if ((!drawn || !shown) && flashed < 4) {
+      // A stop its call keeps silent is drawn, as its knob is, and a second
+      // click in the list leaves it silent.
+      const bool speaks = r.proc.stopEngaged(e.stopId), shown = r.proc.shownStopOut(e.stopId);
+      r.proc.setStopEngaged(e.stopId, true);
+      r.blocks(8);
+      const bool second = r.proc.stopEngaged(e.stopId);
+      const bool wrong = !shown || second != speaks;
+      if (shown && !speaks) ++waiting;
+      if (wrong && flashed < 4) {
         // Which switches the click moved, and where they stand now.
         const auto st = m.stops.find(e.stopId);
         const mp::Id ctl = st != m.stops.end() ? st->second.controllingSwitchId : 0;
@@ -1466,20 +1472,15 @@ public:
                         (long long)l.destSwitchId, l.engageAction, l.disengageAction, (long long)l.conditionSwitchId,
                         nm(l.sourceSwitchId).c_str(), nm(l.destSwitchId).c_str());
       }
-      if (!drawn || !shown) {
-        r.proc.setStopEngaged(e.stopId, true);
-        r.blocks(8);
-        second = r.proc.stopEngaged(e.stopId);
-        if (++flashed <= 12)
-          std::printf("    %s (%lld): one click leaves it %s, shown %s; a second click %s\n", e.name.c_str(),
-                      static_cast<long long>(e.stopId), drawn ? "drawn" : "not drawn", shown ? "on" : "off",
-                      second ? "draws it" : "does not either");
-      }
+      if (wrong && ++flashed <= 12)
+        std::printf("    %s (%lld): one click leaves it %s, shown %s; a second click %s\n", e.name.c_str(),
+                    static_cast<long long>(e.stopId), speaks ? "speaking" : "silent", shown ? "on" : "off",
+                    second ? "makes it speak" : "does not either");
       r.proc.setStopEngaged(e.stopId, false);
       r.blocks(8);
     }
-    std::printf("  stop-list-clicks: %zu stops, %d lit at load, %d lit but not drawn, %d checked, %d locked, %d wrong\n",
-                list.size(), litAtLoad, litSilent, checked, locked, flashed);
+    std::printf("  stop-list-clicks: %zu stops, %d lit at load, %d lit but not drawn, %d checked, %d locked, %d waiting for a call, %d wrong\n",
+                list.size(), litAtLoad, litSilent, checked, locked, waiting, flashed);
     MP_CHECK(litSilent == 0, std::to_string(litSilent) + " stops show drawn at load and are not");
     MP_CHECK(flashed == 0, std::to_string(flashed) + " of " + std::to_string(checked) + " stops do not stay drawn on a click");
   }

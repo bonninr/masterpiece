@@ -185,6 +185,8 @@ public:
       MP_CHECK(proc.loadOrgan(odf, 0, false).ok, "the organ loads");
       proc.setSwitchEngaged(1379, false);
       proc.setSwitchEngaged(1368, false);
+      proc.setSwitchEngaged(1314, true);
+      MP_CHECK(!proc.stopEngaged(14), "the Trompette waits for its call");
       mp::ui::ProcessorPerfRig rig(proc);
       mp::PerformanceCheck::Timing t;
       t.settleMs = 50;
@@ -196,6 +198,8 @@ public:
       MP_CHECK(proc.stopEngaged(2) && proc.stopEngaged(14), "the Montre and the Trompette speak");
       check.cancel();
       MP_CHECK(!proc.switchEngaged(1379) && !proc.switchEngaged(1368), "both calls in again after the check");
+      MP_CHECK(proc.switchEngaged(1314) && !proc.stopEngaged(14), "the Trompette waits again, its knob out");
+      MP_CHECK(!proc.switchEngaged(1302) && !proc.stopEngaged(2), "the Montre is in again");
       proc.settingsFileFor(odf).deleteFile();
       proc.combinationFileFor(odf).deleteFile();
     }

@@ -177,7 +177,7 @@ void CouplersPanel::timerCallback() { refresh(); }
 
 void CouplersPanel::refresh() {
   for (auto& e : buttons_) {
-    const bool on = e.element.kind == PanelElement::Kind::Stop ? proc_.shownStopEngaged(e.element.id)
+    const bool on = e.element.kind == PanelElement::Kind::Stop ? proc_.shownStopOut(e.element.id)
                                                                 : proc_.shownSwitchEngaged(e.element.id);
     if (e.button->getToggleState() != on) e.button->setToggleState(on, juce::dontSendNotification);
   }

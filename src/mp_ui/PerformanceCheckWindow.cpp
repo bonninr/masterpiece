@@ -118,7 +118,7 @@ PerfSetup ProcessorPerfRig::save() {
     const juce::ScopedLock lock(proc_.getCallbackLock());
     std::map<Id, std::vector<Id>> byDivision;
     for (const auto& e : proc_.stopList()) {
-      stops_.emplace_back(e.stopId, proc_.stopEngaged(e.stopId));
+      stops_.push_back({e.stopId, proc_.stopOut(e.stopId), proc_.stopEngaged(e.stopId)});
       if (e.playable && !e.control) byDivision[e.divisionId].push_back(e.stopId);
     }
     order_.clear();
@@ -208,8 +208,8 @@ void ProcessorPerfRig::fullOrgan() {
   if (autoVoices_) proc_.setAutoVoiceLimit(false);
   // The computer's limit is what is measured, not the player's.
   proc_.liftPolyphonyForCheck(true);
-  for (const auto& [id, on] : stops_)
-    if (!on) proc_.setStopEngaged(id, true);
+  for (const auto& s : stops_)
+    if (!s.speaking) proc_.setStopEngaged(s.id, true);
   for (const auto& [id, on] : switches_)
     if (!on) proc_.setSwitchEngaged(id, true);
 }
@@ -218,7 +218,7 @@ void ProcessorPerfRig::drawStops(int n) {
   n = std::clamp(n, 0, stopCount());
   for (int i = 0; i < stopCount(); ++i) {
     const Id id = order_[static_cast<size_t>(i)];
-    if (proc_.stopEngaged(id) != (i < n)) proc_.setStopEngaged(id, i < n);
+    if (proc_.stopEngaged(id) != (i < n)) proc_.setStopEngaged(id, i < n, true);
   }
 }
 
@@ -256,8 +256,11 @@ void ProcessorPerfRig::restore() {
   const juce::ScopedLock lock(proc_.getCallbackLock());
   for (const auto& [id, on] : switches_)
     if (proc_.switchEngaged(id) != on) proc_.setSwitchEngaged(id, on);
-  for (const auto& [id, on] : stops_)
-    if (proc_.stopEngaged(id) != on) proc_.setStopEngaged(id, on);
+  for (const auto& s : stops_) {
+    // A stop that waited for its call waits again: in, and out once more.
+    if (s.out && !s.speaking) proc_.setStopEngaged(s.id, false);
+    if (proc_.stopOut(s.id) != s.out) proc_.setStopEngaged(s.id, s.out);
+  }
   saved_ = false;
 }
 

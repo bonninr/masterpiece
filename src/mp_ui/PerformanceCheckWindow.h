@@ -63,7 +63,10 @@ private:
   PerfSetup setup_;
   EngineSwitch engine_;
   bool autoVoices_ = false;
-  std::vector<std::pair<Id, bool>> stops_, switches_;
+  // Each stop as the player left it: its knob out, and whether it spoke.
+  struct StopThen { Id id = 0; bool out = false; bool speaking = false; };
+  std::vector<StopThen> stops_;
+  std::vector<std::pair<Id, bool>> switches_;
   // The stops drawStops() draws, a division's at a time in turn: the first
   // few stops sound on every manual, as the chord does.
   std::vector<Id> order_;

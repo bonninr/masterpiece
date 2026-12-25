@@ -544,6 +544,11 @@ public:
     const std::lock_guard<std::mutex> lock(shownMutex_);
     return shownSwitches_.count(switchId) != 0;
   }
+  // Out, as the player's hand left it: a stop that speaks, or one whose knob is
+  // out while its call keeps it silent, as a reed waits for its division's
+  // Appel d'anches. The second is for the window, from its own thread.
+  bool stopOut(Id stopId) const;
+  bool shownStopOut(Id stopId) const;
 
   // Draw every stop the organ has. Blunt, but it is what a "does this make
   // sound at all" check wants, and it is how the renderer gets a full organ.
@@ -659,7 +664,9 @@ public:
 
   // Draw or retire a stop. Which stops are engaged decides which pipes a key
   // press sounds, so this is the other half of the console.
-  void setStopEngaged(Id stopId, bool engaged);
+  // withoutCall: a stop whose knob is out sounds though its call is in, for the
+  // performance check, which measures every pipe.
+  void setStopEngaged(Id stopId, bool engaged, bool withoutCall = false);
 
   // Flip a switch (drawstop, coupler, tremulant, blower). Switches with noise
   // ranks attached fire them: that mechanical sound is most of what makes a
@@ -3767,6 +3774,7 @@ private:
   void resetPlayerCombinations();
   void applyPlayerChanges();
   bool playerElementEngaged(const PlayerCombinations::Element& e) const;
+  Id waitingKnobFor(Id stopId) const;
   std::string combinationFileText() const;
   // The wind system. Advanced once per block on the audio thread, so its
   // tables are sized at load and it never allocates here.

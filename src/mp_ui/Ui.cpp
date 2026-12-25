@@ -226,7 +226,7 @@ void StopJamb::rebuild() {
     e.division = divisionLabel(proc_, s.divisionId);
     e.button = std::make_unique<StopButton>(juce::String(s.name));
     e.button->setClickingTogglesState(true);
-    e.button->setToggleState(proc_.shownStopEngaged(s.stopId),
+    e.button->setToggleState(proc_.shownStopOut(s.stopId),
                              juce::dontSendNotification);
     // What a screen reader reads: the stop and the division it is in.
     e.button->setStopName(e.name, e.division);
@@ -326,7 +326,7 @@ void StopJamb::rebuild() {
 void StopJamb::refresh() {
   for (auto& e : entries_) {
     const bool on = e.switchId != 0 ? proc_.shownSwitchEngaged(e.switchId)
-                                    : proc_.shownStopEngaged(e.stopId);
+                                    : proc_.shownStopOut(e.stopId);
     if (e.button->getToggleState() == on) continue;
     e.button->setToggleState(on, juce::dontSendNotification);
     // A stop changed by a piston, a combination or MIDI: the screen reader

@@ -9415,9 +9415,12 @@ void MasterpieceProcessor::applyStopChangeToHeldNotes() {
   appliedStops_ = engagedStops_;
 }
 
-void MasterpieceProcessor::setStopEngaged(Id stopId, bool engaged) {
+void MasterpieceProcessor::setStopEngaged(Id stopId, bool engaged, bool withoutCall) {
   const AudioLock audio(*this);
   if (engaged && lockedStops_.count(stopId) != 0) return;  // held in: holdOff
+  // Its knob is out already and its call keeps it silent. Drawn once more, no
+  // switch moved below, and the stop spoke without its call.
+  if (engaged && !withoutCall && !stopEngaged(stopId) && stopOut(stopId)) return;
   if (!applyingPistons_) {
     const auto own = registrationStops_.find(stopId);
     player_.registrationMoved(own != registrationStops_.end() ? own->second
@@ -10235,15 +10238,10 @@ void MasterpieceProcessor::advanceSway(int numFrames) {
 bool MasterpieceProcessor::playerElementEngaged(
     const PlayerCombinations::Element& e) const {
   if (e.kind != PlayerCombinations::ElementKind::Stop) return switchEngaged(e.id);
-  if (stopEngaged(e.id)) return true;
   // A stop silent behind a call while its knob is drawn -- a reed with its
   // division's Appel d'anches in -- is drawn as its knob is: Set stores what
   // the hands drew, and the call decides whether it speaks (Caen, #1366).
-  if (const Id knob = stopKnobFor(e.id); knob != 0 && knobTwins_.find(e.id) == knobTwins_.end()) {
-    const auto s = model_.stops.find(e.id);
-    if (s != model_.stops.end() && s->second.controllingSwitchId != 0 && s->second.controllingSwitchId != knob)
-      return switchEngaged(knob);
-  }
+  if (stopOut(e.id)) return true;
   // A twin silent while its knob is in (the tremmed copy with the tremulant
   // off) is drawn as its knob is. Read as off, the crescendo took the knob
   // the hands drew for its own and pushed it in on the way back, with both
@@ -11507,6 +11505,28 @@ Id MasterpieceProcessor::stopKnobFor(Id stopId) const {
   const auto s = model_.stops.find(stopId);
   if (s == model_.stops.end() || s->second.controllingSwitchId == 0) return 0;
   return playerSwitchFor(s->second.controllingSwitchId);
+}
+
+// The knob that shows a stop drawn while its call keeps it silent. 0 for a stop
+// its own switch draws, and for one of two takes on the same knob: of those,
+// the take that speaks is the drawn one.
+Id MasterpieceProcessor::waitingKnobFor(Id stopId) const {
+  const auto s = model_.stops.find(stopId);
+  if (s == model_.stops.end() || s->second.controllingSwitchId == 0 || knobTwins_.count(stopId) != 0) return 0;
+  const Id knob = stopKnobFor(stopId);
+  return knob == s->second.controllingSwitchId ? 0 : knob;
+}
+
+bool MasterpieceProcessor::stopOut(Id stopId) const {
+  if (stopEngaged(stopId)) return true;
+  const Id knob = waitingKnobFor(stopId);
+  return knob != 0 && switchEngaged(knob);
+}
+
+bool MasterpieceProcessor::shownStopOut(Id stopId) const {
+  if (shownStopEngaged(stopId)) return true;
+  const Id knob = waitingKnobFor(stopId);
+  return knob != 0 && shownSwitchEngaged(knob);
 }
 
 bool MasterpieceProcessor::firePiston(Id switchId) {
