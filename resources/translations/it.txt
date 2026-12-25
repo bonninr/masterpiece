@@ -56,6 +56,8 @@ countries: it ch sm va
 "Learn" = "Impara"
 "MIDI window..." = "Finestra MIDI..."
 "Clear mapping" = "Cancella associazione"
+"Keep on" = "Mantieni inserito"
+"Drawn at every load. Pistons, cancels and the crescendo leave it alone; a click, a key or a MIDI message still moves it." = "Inserito a ogni caricamento. I pistoncini, gli annullatori e il crescendo lo lasciano com'è; un clic, un tasto o un messaggio MIDI lo muove ancora."
 "Combinations" = "Combinazioni"
 "Combinations and sequencer" = "Combinazioni e sequencer"
 "Combinations only" = "Solo combinazioni"

@@ -687,6 +687,19 @@ public:
   // 0 for a stop with no controlling switch.
   Id stopKnobFor(Id stopId) const;
 
+  // --- controls kept on (#1832) -----------------------------------------
+  // A control the player wants in for good, such as a Barker machine, a
+  // ventil or a coupler: drawn at every load, and moved by no piston, cancel,
+  // sequencer or crescendo step, the organ's own or the program's, and by no
+  // score mark. A click, a key or a MIDI message still moves it. Saved with
+  // the organ. Any copy of a control on another page stands for it.
+  bool keptOn(Id switchId) const { return keptOn_.count(midiSwitchFor(switchId)) != 0; }
+  // Whether it can be: a button springs back, and a switch the organ computes
+  // follows its inputs. Message thread.
+  bool canKeepOn(Id switchId) const;
+  // Kept on, it is drawn at once. Message thread.
+  void setKeptOn(Id switchId, bool on);
+
   // --- pistons ----------------------------------------------------------
   // Combinations are the player's own, not the organ builder's, so they are
   // saved beside the MIDI map in the user's data and never written back into
@@ -4636,6 +4649,13 @@ private:
   std::vector<std::pair<Id, bool>> snapshotStates_;
   // The stops drawn when the state was saved ("stopon" lines).
   std::vector<Id> snapshotStops_;
+  // The controls the player keeps on ("keepon" lines), and every switch that
+  // stands for one of them, for the pistons that move an inner switch. Both
+  // are written under the audio lock, away from the audio thread.
+  std::set<Id> keptOn_;
+  std::unordered_set<Id> keptSwitches_;
+  bool keptSwitch(Id switchId) const { return !keptSwitches_.empty() && keptSwitches_.count(switchId) != 0; }
+  void followKeptOn();
   // Whether this organ remembers anything at all; most do not, and they never
   // pay for a write.
   bool hasRememberedState_ = false;

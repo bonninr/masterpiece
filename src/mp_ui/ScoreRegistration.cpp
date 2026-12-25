@@ -97,7 +97,7 @@ void applyScoreState(MasterpieceProcessor& proc, const ScoreOrganState& state) {
   // knob are two stops, and putting the 16' in pushed the knob in for both.
   for (const bool selects : {true, false})
     for (const auto& e : proc.playerCombinations().elements()) {
-      if (e.selects != selects) continue;
+      if (e.selects != selects || e.keptOn) continue;
       const bool on = drawn.count(PlayerCombinations::keyOf(e)) != 0;
       if (on == engaged(proc, e)) continue;
       if (e.kind == PlayerCombinations::ElementKind::Stop) proc.setStopEngaged(e.id, on);

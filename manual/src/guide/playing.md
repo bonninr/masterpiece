@@ -274,6 +274,23 @@ as a stop a divisional of the organ draws behind the console. Each division's
 **0** pushes in the elements of that division. A cancel leaves the blower,
 noises and page switches alone.
 
+### Keep on {#keep-on}
+
+A Barker machine, a ventil or a coupler can stay on while the registration
+changes. Right-click the control and tick **Keep on**. The control's MIDI window
+has the same box.
+
+- The control is on after every load of the organ.
+- No piston, cancel, sequencer step, crescendo step or score mark moves it. This
+  holds for the program's own and for the organ's.
+- A click, a key or a MIDI message still moves it. The pistons then leave it where
+  the player put it.
+- A piston stores where the control stands and recalls that once the tick is gone.
+
+Every control that stays where it is put has the item, such as a stop, a coupler,
+a tremulant or the blower. A piston has none. The choice belongs to the
+organ (`keepon` lines in its settings file).
+
 ### Reversibles
 
 A reversible piston of the player's own works one group of stops, couplers and
@@ -1022,6 +1039,7 @@ identity, so a set moved to another drive or renamed keeps its settings.
 |---|---|---|---|
 | Stops, couplers and tremulants drawn | Only through **Save starting stops** (below) | `organs/<organ>.mporgan` | When it is chosen |
 | Levels, noise and audio-group balance, and switches such as a blower that starts on load, which the organ marks to be remembered | Yes, each organ's own marked ones, and only where they differ from the organ's default | `organs/<organ>.mporgan`, `control` and `switch` lines | One second after the last change, and at once on closing or before another organ loads |
+| Controls ticked **Keep on** | Yes, per organ | `organs/<organ>.mporgan`, `keepon` lines | When changed |
 | Swell shoes and the crescendo | No; shoes start open | | |
 | Master volume | Yes, per organ; an organ opened for the first time starts at the volume in force, at most 0 dB | `organs/<organ>.mporgan` | While the fader is dragged |
 | Temperament, pitch, transposition, unevenness, **Sound realism** | Yes, per organ | `organs/<organ>.mporgan` | Within a quarter of a second of the change |

@@ -56,6 +56,8 @@ countries: de at ch li lu
 "Learn" = "Lernen"
 "MIDI window..." = "MIDI-Fenster..."
 "Clear mapping" = "Zuordnung löschen"
+"Keep on" = "Eingeschaltet lassen"
+"Drawn at every load. Pistons, cancels and the crescendo leave it alone; a click, a key or a MIDI message still moves it." = "Nach jedem Laden gezogen. Setzerknöpfe, Auslöser und Crescendo lassen es stehen; ein Klick, eine Taste oder eine MIDI-Nachricht bewegt es weiterhin."
 "Combinations" = "Kombinationen"
 "Combinations and sequencer" = "Kombinationen und Sequenzer"
 "Combinations only" = "Nur Kombinationen"

@@ -55,6 +55,9 @@ public:
     bool selects = false;
     // What a cancel does to it, from its switch: 0 off, 1 drawn, -1 left.
     int cancelState = 0;
+    // The player keeps it on (#1832): no piston, cancel, sequencer step or
+    // crescendo step here moves it. Set with setKeptOn.
+    bool keptOn = false;
   };
   struct Division {
     Id divisionId = 0;
@@ -142,6 +145,9 @@ public:
   // to the player's hands. The cancels still push them in. Off by default.
   void setLeaveBassAndMelody(bool on) { leaveBassAndMelody_ = on; }
   bool leaveBassAndMelody() const { return leaveBassAndMelody_; }
+  // Which elements the player keeps on (#1832), such as a Barker machine: a
+  // piston stores where they stand, and nothing here moves them.
+  void setKeptOn(const std::function<bool(const Element&)>& kept);
 
   int generalCount() const { return generalCount_; }
   int divisionalCount() const { return divisionalCount_; }
@@ -440,7 +446,10 @@ private:
   bool leaveBassAndMelody_ = false;
   bool keepLit_ = false;
   void unlightDivisions(Id divisionId);
-  bool left(const Element& e) const { return leaveBassAndMelody_ && e.bassOrMelody; }
+  // Not stored: a piston holds nothing for it.
+  bool unstored(const Element& e) const { return leaveBassAndMelody_ && e.bassOrMelody; }
+  // Not moved by a piston, a step or the crescendo.
+  bool left(const Element& e) const { return e.keptOn || unstored(e); }
 
   int divisionIndex(Id divisionId) const;
   Registration* divisional(Id divisionId, int n);

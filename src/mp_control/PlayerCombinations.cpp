@@ -716,13 +716,24 @@ const PlayerCombinations::Registration* PlayerCombinations::divisional(Id divisi
   return const_cast<PlayerCombinations*>(this)->divisional(divisionId, n);
 }
 
+void PlayerCombinations::setKeptOn(const std::function<bool(const Element&)>& kept) {
+  for (size_t i = 0; i < elements_.size(); ++i) {
+    elements_[i].keptOn = kept && kept(elements_[i]);
+    if (!elements_[i].keptOn) continue;
+    // The player's own from here on: no step and no reversible takes it back.
+    crescendoDrew_[i] = 0;
+    for (auto& drew : reversibleDrew_)
+      if (i < drew.size()) drew[i] = 0;
+  }
+}
+
 void PlayerCombinations::captureInto(Registration& r, Id divisionScope, bool all,
                                      const Reader& isEngaged) const {
   r.set = true;
   for (size_t i = 0; i < elements_.size(); ++i) {
     const Element& e = elements_[i];
     const bool inScope = all || e.divisionId == divisionScope;
-    r.drawn[i] = inScope && !left(e) && isEngaged && isEngaged(e) ? 1 : 0;
+    r.drawn[i] = inScope && !unstored(e) && isEngaged && isEngaged(e) ? 1 : 0;
   }
 }
 
@@ -792,15 +803,16 @@ void PlayerCombinations::recallDivisional(Id divisionId, int n,
 
 // A cancel puts every element off, draws those whose switch says so and
 // leaves alone those whose switch says leave it: a GrandOrgue set's GCState.
+// It leaves what the player keeps on as well.
 void PlayerCombinations::generalCancel(std::vector<Change>& out) const {
   for (const auto& e : elements_)
-    if (e.cancelState >= 0) out.push_back({e.kind, e.id, e.cancelState == 1});
+    if (e.cancelState >= 0 && !e.keptOn) out.push_back({e.kind, e.id, e.cancelState == 1});
 }
 
 void PlayerCombinations::divisionalCancel(Id divisionId,
                                           std::vector<Change>& out) const {
   for (const auto& e : elements_)
-    if (e.divisionId == divisionId && e.cancelState >= 0)
+    if (e.divisionId == divisionId && e.cancelState >= 0 && !e.keptOn)
       out.push_back({e.kind, e.id, e.cancelState == 1});
 }
 
@@ -821,14 +833,14 @@ void PlayerCombinations::fireReversible(int n, const Reader& isEngaged, std::vec
   size_t scope = 0;
   bool allOn = true;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
+    if (!r.drawn[i] || elements_[i].keptOn) continue;
     ++scope;
     if (!isEngaged(elements_[i])) allOn = false;
   }
   if (scope == 0) return;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
     const Element& e = elements_[i];
+    if (!r.drawn[i] || e.keptOn) continue;
     if (!allOn) {
       // Draw what is off, and remember it as the piston's.
       if (!isEngaged(e)) {
@@ -848,7 +860,7 @@ bool PlayerCombinations::reversibleLit(int n, const Reader& isEngaged) const {
   const Registration& r = reversibles_[static_cast<size_t>(n)];
   bool any = false;
   for (size_t i = 0; i < elements_.size(); ++i) {
-    if (!r.drawn[i]) continue;
+    if (!r.drawn[i] || elements_[i].keptOn) continue;
     if (!isEngaged(elements_[i])) return false;
     any = true;
   }
@@ -901,7 +913,7 @@ bool PlayerCombinations::captureScoped(int n, const Reader& isEngaged) {
   Registration& r = scoped_[static_cast<size_t>(n)];
   r.set = true;
   for (size_t i = 0; i < elements_.size(); ++i)
-    r.drawn[i] = inScope(n, i) && !left(elements_[i]) && isEngaged(elements_[i]) ? 1 : 0;
+    r.drawn[i] = inScope(n, i) && !unstored(elements_[i]) && isEngaged(elements_[i]) ? 1 : 0;
   lightScoped(n);
   return true;
 }
@@ -924,7 +936,7 @@ void PlayerCombinations::recallScoped(int n, std::vector<Change>& out) const {
 void PlayerCombinations::drawScope(int n, std::vector<Change>& out) const {
   if (!scopeSet(n)) return;
   for (size_t i = 0; i < elements_.size(); ++i)
-    out.push_back({elements_[i].kind, elements_[i].id, inScope(n, i)});
+    if (!elements_[i].keptOn) out.push_back({elements_[i].kind, elements_[i].id, inScope(n, i)});
 }
 
 void PlayerCombinations::clearScoped(int n) {
@@ -1116,7 +1128,7 @@ bool PlayerCombinations::captureCrescendo(int step, const Reader& isEngaged) {
   if (!storeCrescendo(step, isEngaged)) return false;
   const Registration& r = crescendo_[static_cast<size_t>(step)];
   for (size_t i = 0; i < elements_.size(); ++i)
-    if (r.drawn[i] != 0) crescendoDrew_[i] = 1;
+    if (r.drawn[i] != 0 && !elements_[i].keptOn) crescendoDrew_[i] = 1;
   crescendoStep_ = step;
   return true;
 }

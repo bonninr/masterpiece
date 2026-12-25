@@ -56,6 +56,8 @@ countries: es ar bo cl co cr cu do ec gt hn mx ni pa pe pr py sv uy ve
 "Learn" = "Aprender"
 "MIDI window..." = "Ventana MIDI..."
 "Clear mapping" = "Borrar asignación"
+"Keep on" = "Mantener puesto"
+"Drawn at every load. Pistons, cancels and the crescendo leave it alone; a click, a key or a MIDI message still moves it." = "Puesto en cada carga. Los pistones, las anulaciones y el crescendo lo dejan como está; un clic, una tecla o un mensaje MIDI lo sigue moviendo."
 "Combinations" = "Combinaciones"
 "Combinations and sequencer" = "Combinaciones y secuenciador"
 "Combinations only" = "Solo combinaciones"

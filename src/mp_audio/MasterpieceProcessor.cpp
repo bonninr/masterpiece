@@ -4612,6 +4612,7 @@ bool MasterpieceProcessor::saveSettings() const {
   for (const auto& [id, on] : snapshotStates_)
     text << "state " << juce::String(id) << " " << (on ? 1 : 0) << "\n";
   for (Id id : snapshotStops_) text << "stopon " << juce::String(id) << "\n";
+  for (Id id : keptOn_) text << "keepon " << juce::String(id) << "\n";
 
   // Where each rank speaks. Per organ because a rank id means nothing
   // elsewhere, and only the ranks the player actually routed: the rest fall
@@ -4767,6 +4768,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   pendingSwitchStates_.clear();
   snapshotStates_.clear();
   snapshotStops_.clear();
+  keptOn_.clear();
   // Routes and voicing belong to the organ being left, not the one arriving.
   // Keeping either would point this organ's rank ids at the previous organ's
   // mix, or worse, at its tuning.
@@ -4864,6 +4866,10 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
     }
     if (key == "stopon") {
       snapshotStops_.push_back(static_cast<Id>(val.getLargeIntValue()));
+      continue;
+    }
+    if (key == "keepon") {
+      keptOn_.insert(static_cast<Id>(val.getLargeIntValue()));
       continue;
     }
     if (key == "owncombinationbuttons") {
@@ -10423,7 +10429,7 @@ void MasterpieceProcessor::setShowScope(bool on) {
   if (scopeKept_.size() != elements.size()) return;
   playerScratch_.clear();
   for (size_t i = 0; i < elements.size(); ++i)
-    playerScratch_.push_back({elements[i].kind, elements[i].id, scopeKept_[i] != 0});
+    if (!elements[i].keptOn) playerScratch_.push_back({elements[i].kind, elements[i].id, scopeKept_[i] != 0});
   applyPlayerChanges();
 }
 
@@ -10722,6 +10728,7 @@ void MasterpieceProcessor::pressGeneralCancel() {
       const auto sw = model_.switches.find(el.controlledSwitchId);
       if (sw == model_.switches.end() || !net().engaged(sw->first)) continue;
       if (sw->second.clickable || sw->second.accessibleForInput || sw->second.dispInstanceId != 0) continue;
+      if (keptSwitch(sw->first)) continue;
       playerScratch_.push_back({PlayerCombinations::ElementKind::Switch, sw->first, false});
     }
   }
@@ -11170,7 +11177,7 @@ void MasterpieceProcessor::fireCombination(Id comboId) {
   recallScratch_.clear();
   combinations_.recall(comboId, recallScratch_);
   for (const auto& change : recallScratch_)
-    setSwitchEngaged(change.switchId, change.engage);
+    if (!keptSwitch(change.switchId)) setSwitchEngaged(change.switchId, change.engage);
 }
 
 void MasterpieceProcessor::setControlValue(Id controlId, int value) {
@@ -11505,6 +11512,45 @@ Id MasterpieceProcessor::stopKnobFor(Id stopId) const {
   const auto s = model_.stops.find(stopId);
   if (s == model_.stops.end() || s->second.controllingSwitchId == 0) return 0;
   return playerSwitchFor(s->second.controllingSwitchId);
+}
+
+bool MasterpieceProcessor::canKeepOn(Id switchId) const {
+  const auto it = model_.switches.find(midiSwitchFor(switchId));
+  return it != model_.switches.end() && it->second.latching && !it->second.computed && it->first != setterSwitchId_ &&
+         combinations_.combinationForSwitch(it->first) == 0 && consoleFunctions_.count(it->first) == 0;
+}
+
+void MasterpieceProcessor::setKeptOn(Id switchId, bool on) {
+  const Id id = midiSwitchFor(switchId);
+  if (on == (keptOn_.count(id) != 0) || (on && !canKeepOn(id))) return;
+  if (on) keptOn_.insert(id);
+  else keptOn_.erase(id);
+  followKeptOn();
+  if (on) setSwitchEngaged(id, true);
+  markSettingsDirty();
+}
+
+// Which switches the pistons leave alone: the kept controls, their copies on
+// other pages and the inner switches they work. Worked out before the lock.
+void MasterpieceProcessor::followKeptOn() {
+  std::unordered_set<Id> kept;
+  if (!keptOn_.empty()) {
+    for (const auto& [id, sw] : model_.switches) {
+      (void)sw;
+      if (keptOn_.count(midiSwitchFor(playerSwitchFor(id))) != 0) kept.insert(id);
+    }
+    // A stop matched to its knob by name has a chain of its own (Friesach).
+    for (const auto& [stopId, knob] : stopKnob_)
+      if (keptOn_.count(midiSwitchFor(knob)) != 0)
+        if (const auto s = model_.stops.find(stopId); s != model_.stops.end() && s->second.controllingSwitchId != 0)
+          kept.insert(s->second.controllingSwitchId);
+  }
+  const AudioLock audio(*this);
+  keptSwitches_.swap(kept);
+  player_.setKeptOn([this](const PlayerCombinations::Element& e) {
+    if (keptSwitches_.empty()) return false;
+    return keptSwitches_.count(e.kind == PlayerCombinations::ElementKind::Stop ? stopKnobFor(e.id) : e.id) != 0;
+  });
 }
 
 // The knob that shows a stop drawn while its call keeps it silent. 0 for a stop
@@ -14454,6 +14500,11 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     const auto it = model_.switches.find(id);
     if (it != model_.switches.end() && it->second.latching && !it->second.computed) net().set(id, on);
   }
+  // What the player keeps on is in from the start, whatever was saved (#1832).
+  for (Id id : keptOn_) {
+    const auto it = model_.switches.find(id);
+    if (it != model_.switches.end() && it->second.latching && !it->second.computed) net().set(id, true);
+  }
   // A saved stop that a switch draws follows its switch, restored above: on
   // its own it would sound with its knob in, and no cancel could take it off
   // (#1491, Alessandria's GrandOrgue stops, each drawn by a knob and the
@@ -15716,6 +15767,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   }
   loadProgress_.beginStep(LoadProgress::Step::Combinations);
   resetPlayerCombinations();
+  followKeptOn();
   loadCombinations();
 
   phases.mark("prepare");

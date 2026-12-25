@@ -381,6 +381,7 @@ The organ file is `organs/<organ key>.mporgan` in the data folder (see [Settings
 | `temperament`, `pitchhz`, `pitchnote`, `transpose` | The tuning chosen for this organ | The tuning controls |
 | `combwindow`, `pagewindow` | The place of the combinations window and of console pages in windows of their own | The windows themselves |
 | `control`, `switch`, `state`, `stopon` | Controls and switches the organ asks to remember, and the registration saved as the starting state | The console |
+| `keepon` | One control pistons and cancels leave on, by its id | **Keep on** in the control's right-click menu |
 | `organname`, `definition` | The organ's name and its definition file, for the player reading the file | Every write |
 
 The outputs (`buses`, `busir`, `groups` and the other output keys) are kept in the [global file](general-settings.md#the-global-file). The key `cache` of an earlier version is ignored: the sample cache is a program setting. When the volume slider moves, only the `gain` line is rewritten, so the slider writes no other unsaved change to disk.

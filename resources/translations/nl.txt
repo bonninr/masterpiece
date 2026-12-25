@@ -56,6 +56,8 @@ countries: nl be sr
 "Learn" = "Leren"
 "MIDI window..." = "MIDI-venster..."
 "Clear mapping" = "Koppeling wissen"
+"Keep on" = "Aan laten"
+"Drawn at every load. Pistons, cancels and the crescendo leave it alone; a click, a key or a MIDI message still moves it." = "Getrokken bij elke keer laden. Drukknoppen, annuleringen en het crescendo laten het staan; een klik, een toets of een MIDI-bericht bedient het nog steeds."
 "Combinations" = "Combinaties"
 "Combinations and sequencer" = "Combinaties en sequencer"
 "Combinations only" = "Alleen combinaties"

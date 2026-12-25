@@ -41,6 +41,8 @@ void showControlMidiMenu(MasterpieceProcessor& proc, Id controlId,
 // coordinates; `after` runs once a choice is made, for the caller to repaint.
 void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
                         juce::Rectangle<int> area, std::function<void()> after);
+// What that menu holds now, on its own.
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId);
 
 // One drawn control, with an invisible component over it. The console paints
 // its controls and takes their clicks as it always did; this is there for the

@@ -219,6 +219,7 @@ Right-click a drawn stop, coupler, tremulant or piston on the console. The same 
 |---|---|
 | **Learn** | Arms a learn; the next message from a console is mapped. For a latching switch (a stop or coupler) it learns **Toggle**. For a switch the organ declares as a momentary button (a piston) it learns **While held**, and the item reads **Learn (while held)**. |
 | **MIDI window...** | Opens the [MIDI window](#the-midi-window-for-one-object): several messages, what the console is sent, a key. |
+| **Keep on** | Holds a stop, a coupler or a machine on through pistons, cancels and the next load. See [Keep on](playing.md#keep-on). A piston has no such item. |
 | **Clear mapping** | Removes every mapping of the object and saves. |
 
 ### One message for several controls
@@ -360,7 +361,7 @@ A console's shoe seldom sends the whole 0 to 127, so set the two ends to the val
 
 ## The MIDI window for one object
 
-**MIDI window...** opens a window titled `<object> - MIDI` with the tabs **Receive**, **Send** and **Shortcut**. Every edit takes effect at once and is saved with the organ; the program's own buttons are saved in the console file (see [The MIDI map files](#the-midi-map-files)).
+**MIDI window...** opens a window titled `<object> - MIDI` with the tabs **Receive**, **Send** and **Shortcut**. Every edit takes effect at once and is saved with the organ; the program's own buttons are saved in the console file (see [The MIDI map files](#the-midi-map-files)). Under the tabs of a stop, a coupler or another control that latches is the box **Keep on** (see [Keep on](playing.md#keep-on)).
 
 ### Receive tab
 

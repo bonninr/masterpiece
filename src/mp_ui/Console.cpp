@@ -1538,8 +1538,15 @@ void ConsoleView::showMidiMenu(Id switchId, juce::Rectangle<int> bounds) {
                      });
 }
 
-void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
-                        juce::Rectangle<int> area, std::function<void()> after) {
+namespace {
+// Whether a switch latches, as the organ means it: a stop does, a piston doesn't.
+bool latches(const MasterpieceProcessor& proc, Id switchId) {
+  const auto sw = proc.organModel().switches.find(switchId);
+  return sw == proc.organModel().switches.end() || sw->second.latching;
+}
+}  // namespace
+
+juce::PopupMenu switchMidiMenu(MasterpieceProcessor& proc, Id switchId) {
   // Right-click a drawstop to map it. One message that flips it is what most
   // consoles send, and a piston is held rather than latched, which the organ
   // itself says -- so Learn follows the organ. Plenty of consoles send a
@@ -1579,21 +1586,27 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
   // One Learn, as the organ means the switch: a drawstop or coupler latches,
   // a piston or Set button is held (#53). A tab's two messages and the other
   // behaviours live in the MIDI window's Listen and What it does (#1651).
-  const auto sw = proc.organModel().switches.find(switchId);
-  const bool latching = sw == proc.organModel().switches.end() || sw->second.latching;
-  menu.addItem(6, latching ? TRANS("Learn") : TRANS("Learn (while held)"));
+  menu.addItem(6, latches(proc, switchId) ? TRANS("Learn") : TRANS("Learn (while held)"));
   menu.addSeparator();
   // Everything at once: several messages, what the console is sent, a key.
   menu.addItem(7, TRANS("MIDI window..."));
   // The stop's level, treble and bass, without Organ settings (#1391).
   const bool sounds = !ranksOfSwitch(proc.organModel(), switchId).empty();
   if (sounds) menu.addItem(9, TRANS("Voicing..."));
+  // A Barker machine or a ventil no piston and no cancel should move (#1832).
+  if (proc.canKeepOn(switchId)) menu.addItem(10, TRANS("Keep on"), true, proc.keptOn(switchId));
   menu.addSeparator();
   menu.addItem(5, TRANS("Clear mapping"), mapped);
+  return menu;
+}
 
+void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
+                        juce::Rectangle<int> area, std::function<void()> after) {
+  switchId = proc.midiSwitchFor(switchId);
+  auto menu = switchMidiMenu(proc, switchId);
   showMenu(menu,
       juce::PopupMenu::Options().withTargetScreenArea(area),
-      [&proc, switchId, latching, area, after = std::move(after)](int choice) {
+      [&proc, switchId, latching = latches(proc, switchId), area, after = std::move(after)](int choice) {
         if (choice == 6) choice = latching ? 1 : 2;
         if (choice == 7) {
           MidiEventDialog::show(proc, MidiTargetKind::Switch, switchId);
@@ -1613,6 +1626,9 @@ void showSwitchMidiMenu(MasterpieceProcessor& proc, Id switchId,
             break;
           case 5:
             proc.clearObjectMapping(MidiTargetKind::Switch, switchId);
+            break;
+          case 10:
+            proc.setKeptOn(switchId, !proc.keptOn(switchId));
             break;
           default:
             return;

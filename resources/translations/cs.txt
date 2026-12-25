@@ -56,6 +56,8 @@ countries: cz
 "Learn" = "Učit"
 "MIDI window..." = "Okno MIDI..."
 "Clear mapping" = "Smazat přiřazení"
+"Keep on" = "Nechat zapnuté"
+"Drawn at every load. Pistons, cancels and the crescendo leave it alone; a click, a key or a MIDI message still moves it." = "Zapnuto po každém načtení. Tlačítka, vypínače a crescendo ho nechají být; kliknutí, klávesa nebo zpráva MIDI ho dál přepne."
 "Combinations" = "Kombinace"
 "Combinations and sequencer" = "Kombinace a sekvencer"
 "Combinations only" = "Pouze kombinace"
