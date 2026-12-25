@@ -157,7 +157,9 @@ It helps when another program gets in the way of the organ. A registration too l
 
 A settings file from before **Render threads** and **Bind render threads to processors** plays as it did: the automatic count, the threads placed by the system.
 
-**Full processor speed** (on by default, under Linux on Intel and AMD processors) keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed while each core rests between two audio blocks, and full organ then runs late on a computer with plenty in reserve. Once a block takes 45% of its time, threads of idle priority keep the processor busy, until ten seconds after the heavy playing. The computer uses more power meanwhile. Other programs keep about 97% of their speed. It is written to `settings.mpglobal` as `fullclock`.
+**Full processor speed** (on by default; Linux on Intel and AMD processors, Android 13 and later) keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed while each core rests between two audio blocks, and full organ then runs late on a computer with plenty in reserve. Once a block takes 45% of its time, threads of idle priority keep the processor busy, until ten seconds after the heavy playing. The computer uses more power meanwhile. Other programs keep about 97% of their speed. It is written to `settings.mpglobal` as `fullclock`.
+
+Under Android the same setting tells the system how long each audio block takes. The system then runs the render threads at a higher speed, or on faster cores, while a block takes more than 45% of its time. How much a phone does with it depends on its maker.
 
 **Polyphony limit** is the most pipes that sound at once, applied as soon as it is chosen; a number can also be typed in the box. [Audio dropouts](#causes-and-remedies) gives its default and range.
 

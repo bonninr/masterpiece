@@ -157,6 +157,7 @@ A stop on a switch that is on at load, driven by nothing and reachable by no pla
 | Audio thread | `processBlock`: merges MIDI, resolves notes, advances controls and wind, renders the voices, applies the room, the fader, the recorder, the metronome and the meter |
 | Render workers | Optional extra threads that start a chord's pipes and render the voices of each block with the audio thread |
 | Clock keeper | Linux on Intel and AMD processors: one thread that looks at the blocks' times, and one of idle priority for each processor while its clock has to go up |
+| Block hints | Android 13 and later: opens the performance hint session, and sleeps until the threads or the length of a block change |
 | Streaming thread | One thread in `VoiceEngine` that refills the ring buffer of every voice playing a streamed release tail |
 | Loading threads | `loadOrganAsync` thread, `SampleLibrary` decoder pool and archive producers, the cache writer |
 | MIDI threads | One per input device, owned by JUCE or the driver; they tag and enqueue only |
@@ -177,6 +178,8 @@ The engine renders release tails ahead of their blocks (`TailsAhead.h`). Nothing
 A worker looks for its next job for 40 µs before it sleeps, and for a block's time when a chord is struck, because the jobs of a block follow each other more closely than a thread can be woken. Under Linux it lets another worker on its processor go first between two looks.
 
 `ClockKeeper` raises a low processor clock under Linux on Intel and AMD processors. Ten times a second it compares the longest block with its time and the clock of the audio thread's processor with the highest one. From 45% of the time and below 60% of the clock, a thread of the idle class (`SCHED_IDLE`) on every processor keeps it busy, and steps aside every four microseconds. The threads rest after ten seconds with few voices, or after half a second where the clock stays low. The log has a line at each change. **Full processor speed** and `MP_FEAT_FULL_CLOCK=0` turn the keeper off.
+
+`BlockHints` does the same work under Android 13 and later through the system's performance hints. It opens a session with the render threads and the audio thread and a target of 45% of a block, and reports the time of every block. A thread of its own opens the sessions, because the system answers in its own time. New threads or another block length bring a new session. The calls are looked up as the program runs, since older Androids lack them.
 
 Real-time render threads are on by default wherever the system offers a way (`RealtimeThread.h`): MMCSS "Pro Audio" on Windows, `SCHED_FIFO` or rtkit on Linux, the Mach time-constraint policy on macOS and iOS, where the workers also join the audio device's workgroup. Android gives an app none; its audio callback is real-time already. On Linux the ALSA audio thread is made real-time with the workers unless JACK has done so. Where the system refuses, the log and the settings say so and the workers run at normal priority.
 

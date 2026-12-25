@@ -1,2 +1,3 @@
 "Full processor speed" = "Volle processorsnelheid"
 "Keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed between two audio blocks. Uses more power during heavy playing." = "Houdt de processor op volle snelheid zolang het orgel er veel van nodig heeft. Linux laat veel Intel-processors tussen twee audioblokken op hun laagste snelheid. Verbruikt meer stroom bij zwaar spel."
+"Tells Android how long each audio block takes, so the processor goes faster while the organ needs it. Uses more battery during heavy playing." = "Vertelt Android hoelang elk audioblok duurt, zodat de processor sneller werkt zolang het orgel dat nodig heeft. Gebruikt meer batterij bij zwaar spel."

@@ -755,9 +755,14 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   else
     addChildComponent(fullClock_);
   fullClock_.setToggleState(proc_.fullClock(), juce::dontSendNotification);
+#if JUCE_ANDROID
+  fullClock_.setTooltip(TRANS("Tells Android how long each audio block takes, so the processor goes faster while the "
+                              "organ needs it. Uses more battery during heavy playing."));
+#else
   fullClock_.setTooltip(TRANS("Keeps the processor at full speed while the organ needs much of it. Linux leaves many "
                               "Intel processors at their lowest speed between two audio blocks. Uses more power "
                               "during heavy playing."));
+#endif
   fullClock_.onClick = [this] { proc_.setFullClock(fullClock_.getToggleState()); };
   addAndMakeVisible(renderThreadsLabel_);
   styleLabel(renderThreadsLabel_, TRANS("Render threads"));

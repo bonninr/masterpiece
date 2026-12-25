@@ -132,6 +132,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
   clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
+  blockHints_.log = clockKeeper_.log;
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
   // The divisionals share the generals' levels: one level for the console.
   player_.setEmptyCancels([this] { return emptyCombinationsClear_.load(); });
@@ -402,10 +403,18 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // again, and the audio thread with them.
   blockSeconds_.store(juce::jmax(1, blockFrames) / sampleRate_);
   realtimeGeneration_.fetch_add(1);
+  blockHints_.setBlockTime(blockSeconds_.load());
+  blockHints_.forgetThreads();
   // Always: a render thread keeps its full speed whatever the choices.
   voices_.setWorkerHook([this] { realtimeHere(); });
   if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
-  clockKeeper_.setOn(fullClock_.load() && featureOn("full-clock", true));
+  applyFullClock();
+}
+
+void MasterpieceProcessor::applyFullClock() {
+  const bool on = fullClock_.load() && featureOn("full-clock", true);
+  clockKeeper_.setOn(on);
+  blockHints_.setOn(on);
 }
 
 // For the log: how the switch works here, or that the system will not let it.
@@ -445,6 +454,7 @@ int MasterpieceProcessor::boundWorkers() { return boundWorkersNow.load(); }
 int MasterpieceProcessor::fullSpeedWorkers() { return fullSpeedWorkersNow.load(); }
 
 void MasterpieceProcessor::realtimeHere() {
+  blockHints_.threadHere();
   // The thread's own: the workgroup token is left on the thread that joined,
   // and everything is undone when the thread ends.
   struct State {
@@ -559,7 +569,7 @@ void MasterpieceProcessor::setQuickSleep(bool on) {
 
 void MasterpieceProcessor::setFullClock(bool on) {
   if (fullClock_.exchange(on) == on) return;
-  clockKeeper_.setOn(on);
+  applyFullClock();
   writeGlobalFile();
 }
 
@@ -5591,7 +5601,7 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       }
     } else if (key == "fullclock") {
       const bool full = val.getIntValue() != 0;
-      if (fullClock_.exchange(full) != full) clockKeeper_.setOn(full);
+      if (fullClock_.exchange(full) != full) applyFullClock();
     } else if (key == "rendersharing" || key == "prefetchahead" ||
                (key == "prefetchvoices" && val.getIntValue() > 0)) {
       const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
@@ -13460,7 +13470,10 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 }
 
 void MasterpieceProcessor::followBlockLoad(int permille) {
-  if (!isNonRealtime()) clockKeeper_.block(permille, voices_.stats().activeVoices);
+  if (!isNonRealtime()) {
+    clockKeeper_.block(permille, voices_.stats().activeVoices);
+    blockHints_.block(permille);
+  }
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
   autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();

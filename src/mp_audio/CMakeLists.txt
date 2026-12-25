@@ -13,6 +13,7 @@ add_library(mp_audio STATIC
   ProfileSession.h ProfileSession.cpp
   SampleLibrary.h SampleLibrary.cpp
   RealtimeThread.h RealtimeThread.cpp
+  BlockHints.h BlockHints.cpp
   ClockKeeper.h ClockKeeper.cpp
   WavPackFormat.h WavPackFormat.cpp
   InstallStorage.h InstallStorage.cpp

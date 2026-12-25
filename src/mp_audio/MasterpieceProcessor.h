@@ -36,6 +36,7 @@
 #include "OutputDynamicsPresets.h"
 #include "OutputLimiter.h"
 #include "AutoVoiceLimit.h"
+#include "BlockHints.h"
 #include "ClockKeeper.h"
 #include "SpectrumTap.h"
 #include "LiveStats.h"
@@ -1691,13 +1692,15 @@ public:
   // effect at once.
   bool quickSleep() const { return quickSleep_.load(); }
   void setQuickSleep(bool on);
-  // Full processor speed: while blocks take long and the processor stays at a
-  // low clock, idle-priority threads keep it busy (ClockKeeper.h). Linux on
-  // x86. On by default, for every organ. Takes effect at once.
-  static bool fullClockSupported() { return ClockKeeper::supported(); }
+  // Full processor speed. Linux on x86: while blocks take long and the
+  // processor stays at a low clock, idle-priority threads keep it busy
+  // (ClockKeeper.h). Android 13 and later: the system hears how long each
+  // block takes and gives the render threads what they need (BlockHints.h).
+  // On by default, for every organ. Takes effect at once.
+  static bool fullClockSupported() { return ClockKeeper::supported() || BlockHints::supported(); }
   bool fullClock() const { return fullClock_.load(); }
   void setFullClock(bool on);
-  bool keepingClock() const { return clockKeeper_.keeping(); }
+  bool keepingClock() const { return clockKeeper_.keeping() || blockHints_.open(); }
   // How the voices are shared among the render threads (#1422): 0 chunks of
   // 16 voices taken in turn (the engine's default), 1 fixed shares, 2 chunks
   // of 32. Which wins depends on the computer and the block size (perf-os
@@ -3814,6 +3817,7 @@ private:
   // thread, never written there.
   std::unordered_map<Id, std::vector<Id>> stopsBySwitch_;
   // The continuous controls live in the network (network_ below).
+  BlockHints blockHints_;  // before the voices, whose render threads name themselves to it
   VoiceEngine voices_;
   SampleLibrary samples_;
   std::vector<Id> preloadStops_;
@@ -4773,6 +4777,7 @@ private:
   // The voice limit that follows the computer (#1388): the controller is the
   // audio thread's; the rest is read by the window.
   void followBlockLoad(int permille);
+  void applyFullClock();
   AutoVoiceLimit autoVoices_;
   std::atomic<bool> autoVoicesOn_{false}, autoVoicesReset_{false}, blockRendered_{false};
   std::atomic<int> autoVoiceCap_{0}, voicesInTime_{0};
