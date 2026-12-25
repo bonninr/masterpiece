@@ -155,7 +155,8 @@ A stop on a switch that is on at load, driven by nothing and reachable by no pla
 | Thread | Work |
 |---|---|
 | Audio thread | `processBlock`: merges MIDI, resolves notes, advances controls and wind, renders the voices, applies the room, the fader, the recorder, the metronome and the meter |
-| Render workers | Optional extra threads that render a share of the voices each block |
+| Render workers | Optional extra threads that start a chord's pipes and render the voices of each block with the audio thread |
+| Clock keeper | Linux on Intel and AMD processors: one thread that looks at the blocks' times, and one of idle priority for each processor while its clock has to go up |
 | Streaming thread | One thread in `VoiceEngine` that refills the ring buffer of every voice playing a streamed release tail |
 | Loading threads | `loadOrganAsync` thread, `SampleLibrary` decoder pool and archive producers, the cache writer |
 | MIDI threads | One per input device, owned by JUCE or the driver; they tag and enqueue only |
@@ -165,7 +166,17 @@ A stop on a switch that is on at load, driven by nothing and reachable by no pla
 
 ### Render workers
 
-`VoiceEngine::setRenderThreads` starts the workers when the voice pool is built (`buildVoicePool`), never inside `render()`. The audio thread renders one share itself and waits on the rest. Below `minVoicesPerThread * threads` active voices (default 32 per thread) rendering stays inline. By default the program renders on every logical processor it may run on (found with `sched_getaffinity` on Linux): the audio thread and a worker on each of the others, with no ceiling. With **Render on every logical processor** off, the count is the usable processors minus one, at most 8. The log names the count at each start. Shares are fixed and summed in a fixed order on the audio thread, so the result is repeatable but not bit-identical to inline rendering, because the float additions group differently. Workers wait on a ticket for a few microseconds before they sleep on a condition variable, because the renders of consecutive blocks follow each other more closely than a thread can be woken.
+`VoiceEngine::setRenderThreads` starts the workers when the voice pool is built (`buildVoicePool`), never inside `render()`. By default the program renders on every logical processor it may run on (found with `sched_getaffinity` on Linux): the audio thread and a worker on each of the others, with no ceiling. With **Render on every logical processor** off, the count is the usable processors minus one, at most 8. The log names the count at each start.
+
+A block's voices make a row of chunks, the long ones first. Each thread takes the next chunk until the row ends. The audio thread takes chunks too, then waits for those still in work. A worker the system wakes late takes none, and the block ends without it. Every chunk has planes of its own, and the same threads add them up in the chunks' order, 32 frames of every bus at a time. Few voices stay on the audio thread. The two ways agree within rounding, because the float additions group differently.
+
+A chord takes the same threads before the voices. `EventNetwork` hands over the pipes that one instant moves, those that stop in one list and those that start in another. The threads choose each pipe's recording and write the voices, sixteen pipes at a time. In between, the audio thread gives out the voice slots in the pipes' order. A chord below 24 pipes stays on the audio thread. `MP_FEAT_CHORDS_TOGETHER=0` keeps every chord there.
+
+The engine renders release tails ahead of their blocks (`TailsAhead.h`). Nothing the player does reaches the tail of a pipe let go, so one visit renders it for up to 1,792 frames, in the blocks that have time for it, into a stretch of its bus. The swell shades act on the stretch as it plays. Tails under a moving tremulant or read from the disk go block by block, and so do renders to a file. `MP_FEAT_TAILS_AHEAD=0` turns the stretches off.
+
+A worker looks for its next job for 40 µs before it sleeps, and for a block's time when a chord is struck, because the jobs of a block follow each other more closely than a thread can be woken. Under Linux it lets another worker on its processor go first between two looks.
+
+`ClockKeeper` raises a low processor clock under Linux on Intel and AMD processors. Ten times a second it compares the longest block with its time and the clock of the audio thread's processor with the highest one. From 45% of the time and below 60% of the clock, a thread of the idle class (`SCHED_IDLE`) on every processor keeps it busy, and steps aside every four microseconds. The threads rest after ten seconds with few voices, or after half a second where the clock stays low. The log has a line at each change. **Full processor speed** and `MP_FEAT_FULL_CLOCK=0` turn the keeper off.
 
 Real-time render threads are on by default wherever the system offers a way (`RealtimeThread.h`): MMCSS "Pro Audio" on Windows, `SCHED_FIFO` or rtkit on Linux, the Mach time-constraint policy on macOS and iOS, where the workers also join the audio device's workgroup. Android gives an app none; its audio callback is real-time already. On Linux the ALSA audio thread is made real-time with the workers unless JACK has done so. Where the system refuses, the log and the settings say so and the workers run at normal priority.
 
