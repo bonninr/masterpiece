@@ -806,6 +806,13 @@ public:
   static constexpr float kMaxPipeFlow = 5.0f;
   void setPipeFlow(float share);
   float pipeFlow() const { return pipeFlow_.load(std::memory_order_relaxed); }
+  // How far the wind moves the pipes' upper harmonics, as a share of what the
+  // organ's definition gives: 1 is the definition, 0 to 5. More of it softens
+  // the high ranks while a full chord sags the wind. Heard where the sound
+  // realism moves the harmonics at all, at 3.
+  static constexpr float kMaxWindDarkening = 5.0f;
+  void setWindDarkening(float share);
+  float windDarkening() const { return windDarkening_.load(std::memory_order_relaxed); }
   // How far the wind of a pipe's chest moves it (#1322): 1 its level, 2 its
   // level and pitch, 3 also its harmonics, darker while the chest sags and
   // brighter while it rises. 1 unless the player chooses: the wizard offers
@@ -3958,6 +3965,7 @@ private:
   std::atomic<float> windSwayCents_{0.0f};
   std::atomic<float> pipeDriftCents_{0.0f};
   std::atomic<float> pipeFlow_{1.0f};
+  std::atomic<float> windDarkening_{1.0f};
   std::atomic<int> windRealism_{1};
   // The sound realism of an organ with no choice of its own: the one saved
   // as the default (#1774).

@@ -78,6 +78,11 @@ private:
   juce::Label flowLabel_;
   juce::Slider flow_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
   juce::TextButton flowReset_;
+
+  // Wind darkening: how far the wind moves the harmonics, 0 to 500%.
+  juce::Label darkLabel_;
+  juce::Slider dark_{juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight};
+  juce::TextButton darkReset_;
   juce::Label note_;
 };
 

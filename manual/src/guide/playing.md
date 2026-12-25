@@ -686,6 +686,26 @@ At **Most realistic**, each pipe follows the wind curve its definition gives
 for the upper harmonics: the level they lose when its air flow drops to a
 stated share of its reference.
 
+### Wind darkening
+
+A full chord sags the wind, and pipes on sagging wind lose some of their upper
+harmonics. **Wind darkening** in the tuning panel sets how much, as a share of
+the organ's own figures. A larger share softens the high stops and the reeds at
+full organ and leaves a single stop as it was.
+
+1. Set **Sound realism** to **Most realistic**. The slider is greyed on the
+   other two.
+2. Hold a full chord with the bright stops drawn.
+3. Raise **Wind darkening** until the top is as soft as you like it.
+
+| Control | What it does | Default | Range |
+|---|---|---|---|
+| **Wind darkening** | The share of the organ's own figures. A double click returns to 100%. | 100% | 0 to 500% in steps of 5% |
+| **Reset** | Returns to 100%, the organ's own figures. | | |
+
+The setting applies at once. Masterpiece saves it per organ as `winddarkening`
+in `organs/<organ>.mporgan` when it differs from 100%.
+
 ### Harmonics knobs
 
 Some Hauptwerk-format sets give each stop a **Harmonics** knob, such as the

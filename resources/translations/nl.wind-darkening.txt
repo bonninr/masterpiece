@@ -1,0 +1,2 @@
+"Wind darkening" = "Donkerder door wind"
+"How much darker the pipes sound while their wind sags, as a share of the organ's own figures. A larger share softens the high stops at full organ. Works with Sound realism at Most realistic. Saved for this organ." = "Hoeveel donkerder de pijpen klinken terwijl hun wind zakt, als deel van de eigen waarden van het orgel. Een groter deel verzacht de hoge registers bij het volle werk. Werkt met Klankrealisme op Meest realistisch. Opgeslagen voor dit orgel."

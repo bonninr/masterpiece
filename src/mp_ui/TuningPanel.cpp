@@ -25,7 +25,7 @@ void styleHeading(juce::Label& l, const juce::String& text) {
   l.setColour(juce::Label::textColourId, juce::Colours::orange);
 }
 
-constexpr int kWideWidth = 580, kPanelHeight = 424, kRowHeight = 28;
+constexpr int kWideWidth = 580, kPanelHeight = 452, kRowHeight = 28;
 
 // The panel's width: a phone held upright is narrower than the wide layout,
 // and the call-out draws its border, 20 a side, around the panel.
@@ -244,6 +244,23 @@ TuningPanel::TuningPanel(MasterpieceProcessor& p) : proc_(p) {
   flowReset_.setButtonText(TRANS("Reset"));
   flowReset_.setTooltip(TRANS("Back to 100%, the organ's own figures."));
   flowReset_.onClick = [this] { proc_.setPipeFlow(1.0f); };
+  addAndMakeVisible(darkLabel_);
+  darkLabel_.setColour(juce::Label::textColourId, kText);
+  darkLabel_.setText(TRANS("Wind darkening"), juce::dontSendNotification);
+  addAndMakeVisible(dark_);
+  dark_.setRange(0.0, 100.0 * MasterpieceProcessor::kMaxWindDarkening, 5.0);
+  dark_.setDoubleClickReturnValue(true, 100.0);
+  styleFader(dark_, fader::evenTicks(0.0, 100.0 * MasterpieceProcessor::kMaxWindDarkening), 100.0);
+  dark_.textFromValueFunction = flow_.textFromValueFunction;
+  dark_.valueFromTextFunction = flow_.valueFromTextFunction;
+  dark_.setTooltip(TRANS("How much darker the pipes sound while their wind sags, as a share of the organ's own "
+                         "figures. A larger share softens the high stops at full organ. Works with Sound "
+                         "realism at Most realistic. Saved for this organ."));
+  dark_.onValueChange = [this] { proc_.setWindDarkening(static_cast<float>(dark_.getValue() / 100.0)); };
+  addAndMakeVisible(darkReset_);
+  darkReset_.setButtonText(TRANS("Reset"));
+  darkReset_.setTooltip(TRANS("Back to 100%, the organ's own figures."));
+  darkReset_.onClick = [this] { proc_.setWindDarkening(1.0f); };
 
   addAndMakeVisible(note_);
   note_.setColour(juce::Label::textColourId, kTextDim);
@@ -334,6 +351,11 @@ void TuningPanel::refresh() {
   if (!flow_.isMouseButtonDown())
     flow_.setValue(100.0 * proc_.pipeFlow(), juce::dontSendNotification);
   flowReset_.setEnabled(proc_.pipeFlow() != 1.0f);
+  if (!dark_.isMouseButtonDown())
+    dark_.setValue(100.0 * proc_.windDarkening(), juce::dontSendNotification);
+  const bool harmonics = proc_.windRealism() >= 3;
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&darkLabel_, &dark_}) c->setEnabled(harmonics);
+  darkReset_.setEnabled(harmonics && proc_.windDarkening() != 1.0f);
   down_.setEnabled(proc_.transpose() > -12);
   up_.setEnabled(proc_.transpose() < 12);
 }
@@ -400,7 +422,7 @@ void TuningPanel::showRows() {
   }
   for (juce::Component* c : std::initializer_list<juce::Component*>{
            &unevennessLabel_, &detuneLabel_, &detune_, &swayLabel_, &sway_, &driftLabel_, &drift_, &windLabel_, &wind_,
-           &flowLabel_, &flow_, &flowReset_})
+           &flowLabel_, &flow_, &flowReset_, &darkLabel_, &dark_, &darkReset_})
     c->setVisible(!editing_);
   resized();
 }
@@ -614,11 +636,15 @@ void TuningPanel::resized() {
   row = r.removeFromTop(kRow);
   windLabel_.setBounds(row.removeFromLeft(kLabel));
   wind_.setBounds(row.reduced(0, 2));
-  row = r.removeFromTop(kRow);
-  flowLabel_.setBounds(row.removeFromLeft(kLabel));
-  flowReset_.setBounds(row.removeFromRight(64).reduced(0, 2));
-  row.removeFromRight(8);
-  flow_.setBounds(row.reduced(0, 2));
+  const auto withReset = [&](juce::Label& label, juce::Slider& slider, juce::TextButton& reset) {
+    row = r.removeFromTop(kRow);
+    label.setBounds(row.removeFromLeft(kLabel));
+    reset.setBounds(row.removeFromRight(64).reduced(0, 2));
+    row.removeFromRight(8);
+    slider.setBounds(row.reduced(0, 2));
+  };
+  withReset(darkLabel_, dark_, darkReset_);
+  withReset(flowLabel_, flow_, flowReset_);
   r.removeFromTop(kGap);
 
   note_.setBounds(r);

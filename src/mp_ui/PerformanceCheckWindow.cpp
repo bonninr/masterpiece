@@ -409,6 +409,8 @@ juce::String perfCheckReport(const MasterpieceProcessor& p, const PerformanceChe
   out << juce::String("Sound realism") << ": " << soundRealismName(p.windRealism()) << "\n";
   if (std::abs(p.pipeFlow() - 1.0f) > 0.001f)
     out << juce::String("Pipe wind flow") << ": " << juce::roundToInt(100.0f * p.pipeFlow()) << "%\n";
+  if (std::abs(p.windDarkening() - 1.0f) > 0.001f)
+    out << juce::String("Wind darkening") << ": " << juce::roundToInt(100.0f * p.windDarkening()) << "%\n";
   if (p.pipeDetuneCents() > 0.0f || p.windSwayCents() > 0.0f || p.pipeDriftCents() > 0.0f)
     out << juce::String("Unevenness") << ": detune " << juce::String(p.pipeDetuneCents(), 1) << ", sway "
         << juce::String(p.windSwayCents(), 1) << ", drift " << juce::String(p.pipeDriftCents(), 1) << " cents\n";

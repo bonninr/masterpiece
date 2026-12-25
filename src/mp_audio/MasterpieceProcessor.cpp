@@ -4741,6 +4741,7 @@ bool MasterpieceProcessor::saveSettings() const {
     if (windSwayCents() > 0.0f) text << "windsway " << juce::String(windSwayCents(), 1) << "\n";
     if (pipeDriftCents() > 0.0f) text << "pipedrift " << juce::String(pipeDriftCents(), 1) << "\n";
     if (pipeFlow() != 1.0f) text << "pipeflow " << juce::String(pipeFlow(), 2) << "\n";
+    if (windDarkening() != 1.0f) text << "winddarkening " << juce::String(windDarkening(), 2) << "\n";
     if (!virtualPanels_.empty()) {
       text << "virtualpanels";
       for (int id : virtualPanels_) text << " " << id;
@@ -4812,6 +4813,7 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
   windSwayCents_.store(0.0f, std::memory_order_relaxed);
   pipeDriftCents_.store(0.0f, std::memory_order_relaxed);
   pipeFlow_.store(1.0f, std::memory_order_relaxed);
+  windDarkening_.store(1.0f, std::memory_order_relaxed);
   virtualPanels_.clear();
   // An organ without a choice of its own plays at the one saved as the
   // default, the wizard's among them (#1774).
@@ -5016,6 +5018,11 @@ bool MasterpieceProcessor::loadSettingsFor(const juce::File& odf) {
       for (const auto& part : juce::StringArray::fromTokens(val, " ", ""))
         if (part.containsOnly("0123456789") && part.isNotEmpty())
           virtualPanels_.push_back(juce::jlimit(0, 16383, part.getIntValue()));
+      continue;
+    }
+    if (key == "winddarkening") {
+      windDarkening_.store(juce::jlimit(0.0f, kMaxWindDarkening, val.getFloatValue()), std::memory_order_relaxed);
+      applyWindRealism(windRealism());
       continue;
     }
     if (key == "pipeflow") {
@@ -10147,7 +10154,7 @@ void MasterpieceProcessor::setPipeDetuneCents(float cents) {
 void MasterpieceProcessor::applyWindRealism(int tier) {
   tier = std::clamp(tier, 1, 3);
   windRealism_.store(tier, std::memory_order_relaxed);
-  voices_.setWindBrightness(tier >= 3 ? VoiceEngine::kWindBrightnessOn : 0.0f);
+  voices_.setWindBrightness(tier >= 3 ? VoiceEngine::kWindBrightnessOn * windDarkening() : 0.0f);
   voices_.setEightTaps(tier >= 2);
 }
 
@@ -10163,6 +10170,12 @@ void MasterpieceProcessor::setPipeDriftCents(float cents) {
 
 void MasterpieceProcessor::setPipeFlow(float share) {
   pipeFlow_.store(juce::jlimit(0.0f, kMaxPipeFlow, share), std::memory_order_relaxed);
+  markSettingsDirty();
+}
+
+void MasterpieceProcessor::setWindDarkening(float share) {
+  windDarkening_.store(juce::jlimit(0.0f, kMaxWindDarkening, share), std::memory_order_relaxed);
+  applyWindRealism(windRealism());
   markSettingsDirty();
 }
 
