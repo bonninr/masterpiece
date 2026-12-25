@@ -1,3 +1,5 @@
-"Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once" = "Wybierz jeden rząd albo naraz wszystkie rzędy głosu, sekcji, wiatrownicy lub perspektywy"
+"Choose one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once" = "Wybierz jeden rząd albo naraz wszystkie rzędy głosu, sekcji, wiatrownicy, perspektywy lub całych organów"
+"All ranks" = "Wszystkie szeregi"
+"Whole organ" = "Całe organy"
 "By perspective" = "Według perspektywy"
 "The longest these ranks sound after the key is let go. The shorter of this and the organ's own Release tail counts. Max leaves the organ's." = "Najdłuższy czas brzmienia tych rzędów po puszczeniu klawisza. Liczy się krótszy z tego i wybrzmienia organów. Maks. pozostawia czas organów."

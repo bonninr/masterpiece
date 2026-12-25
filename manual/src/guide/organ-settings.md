@@ -233,7 +233,7 @@ The player's adjustments of level, tuning and tone, for a whole rank or for sing
 
 | Control | What it does | Default | Range or options | Takes effect |
 |---|---|---|---|---|
-| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest or a perspective at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest** | At once |
+| **Choose by** | Whether the next box picks one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once. A change reaches each rank chosen; with **One pipe** it reaches the pipe at that note in each. **By windchest** is offered on an organ with two windchests or more, and **By perspective** on a set recorded from several places. | **One rank** | **One rank**, **By stop**, **By division**, **By windchest**, **By perspective**, **All ranks** | At once |
 | Rank box | The rank, stop, division, windchest or perspective, with the ranks it reaches. Ranks left out of the load are not offered. | The first | The items of the loaded organ | At once |
 | **Test note** | A key plays what is chosen here alone; another key moves it there, and the same key again stops it. | Off | On, off | At once |
 | **Keys choose the note** | A key played chooses its pipe, with the test note or without it. Off, the pipe chosen stays, and the test note plays its neighbours beside it. Cleared when **Applies to** leaves **One pipe**. | Off | On, off | At once |

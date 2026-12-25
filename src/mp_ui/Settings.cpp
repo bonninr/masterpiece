@@ -4062,7 +4062,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addAndMakeVisible(chooseBy_);
   chooseBy_.setTitle(TRANS("Choose by"));
   // What a group does, said plainly (#1055).
-  chooseBy_.setTooltip(TRANS("Choose one rank, or every rank of a stop, a division, a windchest or a perspective at once") + ". " +
+  chooseBy_.setTooltip(TRANS("Choose one rank, or every rank of a stop, a division, a windchest, a perspective or the whole organ at once") + ". " +
                        TRANS("A change reaches each rank chosen. With One pipe it reaches the pipe at that note in "
                              "each, so the perspectives of a stop are voiced together."));
   chooseBy_.onChange = [this] {
@@ -4410,6 +4410,7 @@ void VoicingPanel::refresh() {
   // The microphone positions, on a set recorded from several.
   const bool perspectives = !perspectivesOf(proc_.organModel()).empty() && !groupedByWindchest(proc_.organModel());
   if (perspectives) chooseBy_.addItem(TRANS("By perspective"), 5);
+  chooseBy_.addItem(TRANS("All ranks"), 6);
   chooseBy_.setSelectedId(chooseBy_.indexOfItemId(by) >= 0 ? by : 1, juce::dontSendNotification);
   tremulants_.setVisible(!proc_.modelledTremulants().empty());
   fillChoices();
@@ -4461,6 +4462,9 @@ void VoicingPanel::fillChoices() {
       break;
     case 5:
       for (auto& [name, ranks] : perspectivesOf(m)) add(juce::String(name), ranks);
+      break;
+    case 6:
+      add(TRANS("Whole organ"), rankIds_);
       break;
     default:
       for (const Id id : rankIds_) add(rankTitle(m, id), {id});
