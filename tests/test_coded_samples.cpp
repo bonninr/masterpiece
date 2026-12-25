@@ -23,6 +23,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <future>
 #include <memory>
 #include <random>
 #include <string>
@@ -242,8 +244,6 @@ bool same(double worst) {
 #endif
 }
 
-// Compares the playing from plain counts with the same playing from coded
-// ones, on every vector unit.
 // A coded buffer's own counts, packed adaptively.
 mp::SampleBuffer recoded(const mp::SampleBuffer& coded) {
   mp::SampleBuffer b = coded;
@@ -259,23 +259,33 @@ mp::SampleBuffer recoded(const mp::SampleBuffer& coded) {
   return b;
 }
 
+// Compares the playing from plain counts with the same playing from coded
+// ones, as they are and packed adaptively, on every vector unit. All of them
+// play side by side, each on an engine of its own: setting up its decoded
+// blocks is most of the time. A streamed sample needs the disk thread in time,
+// so there they take turns.
 void compareAs(const std::string& what, const Playing& plainPlaying, const Playing& codedPlaying,
                const std::vector<mp::simd::Isa>& on) {
-  for (const auto isa : on) {
-    const std::string label = what + ", " + mp::simd::isaName(isa) + (g_eightTaps ? ", eight taps" : "");
-    const Played a = play(plainPlaying, false, isa);
-    const Played b = play(codedPlaying, true, isa);
+  const auto packedAttack = recoded(*codedPlaying.attack);
+  mp::SampleBuffer packedRelease;
+  Playing packedPlaying = codedPlaying;
+  packedPlaying.attack = &packedAttack;
+  if (codedPlaying.release != nullptr) {
+    packedRelease = recoded(*codedPlaying.release);
+    packedPlaying.release = &packedRelease;
+  }
+  struct Three { std::future<Played> plain, coded, packed; };
+  std::vector<Three> runs;
+  const auto how = codedPlaying.settleMs > 0 ? std::launch::deferred : std::launch::async;
+  for (const auto isa : on)
+    runs.push_back({std::async(how, play, std::cref(plainPlaying), false, isa),
+                    std::async(how, play, std::cref(codedPlaying), true, isa),
+                    std::async(how, play, std::cref(packedPlaying), true, isa)});
+  for (size_t i = 0; i < on.size(); ++i) {
+    const std::string label = what + ", " + mp::simd::isaName(on[i]) + (g_eightTaps ? ", eight taps" : "");
+    const Played a = runs[i].plain.get(), b = runs[i].coded.get();
     const double worst = worstDifference(a.out, b.out);
-    // The same packed adaptively.
-    const auto packedAttack = recoded(*codedPlaying.attack);
-    Playing packedPlaying = codedPlaying;
-    packedPlaying.attack = &packedAttack;
-    mp::SampleBuffer packedRelease;
-    if (codedPlaying.release != nullptr) {
-      packedRelease = recoded(*codedPlaying.release);
-      packedPlaying.release = &packedRelease;
-    }
-    const double off = worstDifference(a.out, play(packedPlaying, true, isa).out);
+    const double off = worstDifference(a.out, runs[i].packed.get().out);
     MP_CHECK(same(off), label + ": packed adaptively it plays what plain plays (worst difference " +
                             std::to_string(off) + ")");
     MP_CHECK(a.glances && b.glances, label + ": the table beside the voices says what they say");
