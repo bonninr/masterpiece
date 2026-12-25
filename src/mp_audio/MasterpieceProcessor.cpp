@@ -14918,7 +14918,19 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // The switches the condition walk passes over: the ones a stop with a knob
   // of its own waits on, filled in before that walk.
   std::unordered_set<Id> sharedConditions;
+  // A reversible piston turns one stop on and off through the stop's own
+  // switch, beside the knob, and springs back. With the piston for a knob, the
+  // stop list and General cancel could not put Clarendon's Bourdon 32 and
+  // Contra Posaune 32 in. It is the knob of a stop that has no other.
+  std::set<std::pair<Id, Id>> turnsOver;
+  for (const auto& l : model_.switchLinkages)
+    if (l.engageAction == 3) turnsOver.emplace(l.sourceSwitchId, l.destSwitchId);
+  auto isReversible = [&](Id from, Id to) {
+    const auto it = model_.switches.find(from);
+    return it != model_.switches.end() && !it->second.latching && turnsOver.count({from, to}) != 0;
+  };
   auto walk = [&](Id id, bool withConditions) {
+    Id reversible = 0;
     queue.clear();
     seen.clear();
     queue.push_back(id);
@@ -14932,12 +14944,16 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
           if (!seen.insert(up).second) continue;
           if (isAid(up)) continue;
           if (edges == &conditions && sharedConditions.count(up) != 0) continue;
-          if (isKnob(up)) return up;
+          if (isKnob(up)) {
+            if (!isReversible(up, queue[head])) return up;
+            if (reversible == 0) reversible = up;
+            continue;
+          }
           queue.push_back(up);
         }
       }
     }
-    return id;
+    return reversible != 0 ? reversible : id;
   };
   for (const auto& [id, sw] : model_.switches) {
     (void)sw;
