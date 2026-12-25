@@ -236,7 +236,11 @@ public:
     if (std::getenv("MP_POLY_TUNE") != nullptr) r.proc.setTuneAtLoad(true);
     if (std::getenv("MP_POLY_STREAM") != nullptr) r.proc.setStreamReleases(true);
     // The sound realism step, before the load: Fastest retunes at load.
-    if (std::getenv("MP_POLY_REALISM") != nullptr) r.proc.setWindRealism(mpEnvInt("MP_POLY_REALISM", 2));
+    // As every organ's default: a load puts back the default, not the value in force.
+    if (const char* tier = std::getenv("MP_POLY_REALISM")) {
+      data.getChildFile("settings.mpglobal").replaceWithText(juce::String("windrealism ") + tier + "\n");
+      r.proc.loadGlobalDefaults();
+    }
     // MP_POLY_COMPRESS: the compression level's name; plain without it.
     if (const char* level = std::getenv("MP_POLY_COMPRESS")) {
       mp::SplitRiceLevel l = mp::SplitRiceLevel::Medium;
@@ -1542,10 +1546,15 @@ public:
       return best;
     };
     const auto registered = registrationStops(r.proc);
+    // A Tuba stop the organ keeps drawn (DefaultToEngaged) stays so: its
+    // couplers play it.
+    std::set<mp::Id> kept;
+    for (const auto& k : knobs)
+      if (r.proc.switchEngaged(k.first)) kept.insert(k.first);
     const auto allIn = [&] {
       for (const auto& s : stops)
         if (registered.count(s.stopId) != 0) r.proc.setStopEngaged(s.stopId, false);
-      for (const auto& k : knobs) r.proc.setSwitchEngaged(k.first, false);
+      for (const auto& k : knobs) r.proc.setSwitchEngaged(k.first, kept.count(k.first) != 0);
     };
     // What a plain stop sounds, to know what this machine can hear of it.
     for (const auto& s : stops)
