@@ -6,15 +6,21 @@
 #ifdef MP_TEST_HAS_AUDIO
 
 #include "../src/mp_audio/MasterpieceProcessor.h"
+#include "../src/mp_audio/Translations.h"
+#include "../src/mp_ui/TextRoom.h"
 #include "../src/mp_ui/Wizard.h"
+
+#include <vector>
 
 using mp::test::Category;
 
 namespace {
 juce::TextButton* findButton(juce::Component& root, const juce::String& text) {
-  for (auto* c : root.getChildren())
+  for (auto* c : root.getChildren()) {
     if (auto* b = dynamic_cast<juce::TextButton*>(c); b != nullptr && b->getButtonText() == text)
       return b;
+    if (auto* inside = findButton(*c, text)) return inside;
+  }
   return nullptr;
 }
 
@@ -74,6 +80,72 @@ public:
   }
 };
 static WizardOrganTest g_wizardOrgan;
+
+// A phone gives the wizard its whole screen, on its side or upright. Every
+// choice of every step stays in reach there, in each language: the step
+// scrolls, and its texts have the height of their lines.
+class WizardSmallScreenTest final : public mp::test::Test {
+public:
+  WizardSmallScreenTest() : Test("functional.ui.wizard-small-screen", Category::Functional) {}
+
+  void run() override {
+    juce::MessageManager::getInstance();
+    struct EnglishAgain {
+      ~EnglishAgain() { mp::applyLanguage("en"); }
+    } backToEnglish;
+    std::vector<juce::String> codes{"en"};
+    for (const auto& l : mp::availableLanguages()) codes.push_back(l.code);
+    juce::StringArray wrong;
+    for (const auto& code : codes) {
+      mp::applyLanguage(code);
+      mp::MasterpieceProcessor proc;
+      juce::AudioDeviceManager devices;
+      mp::ui::WizardPanel wizard(proc, devices);
+      juce::Viewport* view = nullptr;
+      for (auto* c : wizard.getChildren())
+        if (auto* v = dynamic_cast<juce::Viewport*>(c)) view = v;
+      MP_CHECK(view != nullptr && view->getViewedComponent() != nullptr, "the steps are on a page that scrolls");
+      if (view == nullptr || view->getViewedComponent() == nullptr) return;
+      auto& page = *view->getViewedComponent();
+      auto* next = findButton(wizard, TRANS("Next"));
+      auto* back = findButton(wizard, TRANS("Back"));
+      auto* skip = findButton(wizard, TRANS("Skip setup"));
+      MP_CHECK(next != nullptr && back != nullptr && skip != nullptr, "the wizard has its three buttons");
+      if (next == nullptr || back == nullptr || skip == nullptr) return;
+      for (int step = 1; step <= 6; ++step) {
+        for (const auto& [width, height] : {std::pair<int, int>{780, 300}, {640, 280}, {390, 700}, {340, 560}}) {
+          wizard.setSize(width, height);
+          const auto say = [&](const juce::String& what) {
+            wrong.add(code + ", step " + juce::String(step) + ", " + juce::String(width) + " x " + juce::String(height) + ": " + what);
+          };
+          if (page.getWidth() > view->getMaximumVisibleWidth()) say("the page is wider than its view");
+          std::vector<juce::Component*> shown;
+          for (auto* c : page.getChildren())
+            if (c->isVisible()) shown.push_back(c);
+          for (size_t i = 0; i < shown.size(); ++i) {
+            const auto place = shown[i]->getBounds();
+            if (place.isEmpty() || !page.getLocalBounds().contains(place)) say(place.toString() + " is outside the page");
+            for (size_t j = i + 1; j < shown.size(); ++j)
+              if (place.intersects(shown[j]->getBounds())) say(place.toString() + " covers " + shown[j]->getBounds().toString());
+            if (auto* text = dynamic_cast<juce::Label*>(shown[i]);
+                text != nullptr && text->getText().length() > 40 && mp::ui::linesHeight(*text, place.getWidth()) > place.getHeight())
+              say("no room for the lines of \"" + text->getText().substring(0, 40) + "\"");
+          }
+          for (auto* b : {next, back, skip})
+            if (!wizard.getLocalBounds().contains(b->getBounds()) || b->getWidth() < 60)
+              say("the button \"" + b->getButtonText() + "\" has " + b->getBounds().toString());
+        }
+        // At its usual size a step fits without scrolling, whatever the
+        // language; the list of MIDI inputs is as long as the computer's.
+        wizard.setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
+        if (step != 4 && page.getHeight() > view->getHeight()) wrong.add(code + ", step " + juce::String(step) + " scrolls at the usual size");
+        if (step < 6) next->onClick();
+      }
+    }
+    MP_CHECK(wrong.isEmpty(), "on a small screen:\n         " + wrong.joinIntoString("\n         ").toStdString());
+  }
+};
+static WizardSmallScreenTest g_wizardSmallScreen;
 
 // Channels set in the wizard play the organ loaded before it opened, from the
 // command line, at once: they reached it only at the next start.

@@ -82,6 +82,20 @@ private:
 
   int step_ = 0;
   juce::Label title_;
+  // What a step shows under its title. It scrolls in a window too low for it,
+  // a phone on its side.
+  struct StepPage final : juce::Component {
+    std::function<void()> onChildSized;
+    void childBoundsChanged(juce::Component*) override {
+      if (onChildSized) onChildSized();
+    }
+  };
+  StepPage page_;
+  juce::Viewport view_;
+  bool laying_ = false;
+  // Lays the step out at this width and gives the height it takes. `close`
+  // leaves no spare room around its texts.
+  int layStep(int width, bool close);
   juce::Label body_;
   // Step 0: Simple or Advanced.
   juce::ToggleButton simple_{TRANS("Simple")};

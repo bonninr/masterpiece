@@ -53,6 +53,15 @@ inline int columnFor(std::initializer_list<const juce::Label*> names, int least,
   return juce::jmin(w, most);
 }
 
+// The height a label takes for its text at this width, in letters of full size.
+inline int linesHeight(const juce::Label& l, int width) {
+  juce::AttributedString text(l.getText());
+  text.setFont(l.getFont());
+  juce::TextLayout lines;
+  lines.createLayout(text, static_cast<float>(width - l.getBorderSize().getLeftAndRight()));
+  return static_cast<int>(std::ceil(lines.getHeight())) + 1 + l.getBorderSize().getTopAndBottom();
+}
+
 // Lays controls from the left with `gap` between them, each at its width; all
 // of them narrower by the same share in a row too short for them.
 inline void layAcross(juce::Rectangle<int> row, int gap,

@@ -94,9 +94,12 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     l.setFont(juce::Font(juce::FontOptions(size)));
     l.setJustificationType(juce::Justification::topLeft);
   };
+  addAndMakeVisible(view_);
+  view_.setViewedComponent(&page_, false);
+  view_.setScrollBarsShown(true, false);
   addAndMakeVisible(title_);
   style(title_, 20.0f, juce::Colours::white);
-  addAndMakeVisible(body_);
+  page_.addAndMakeVisible(body_);
   style(body_, 13.0f, juce::Colours::lightgrey);
   addAndMakeVisible(progress_);
   style(progress_, 12.0f, juce::Colours::grey);
@@ -107,23 +110,23 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       devices_, 0, 0, 1, MasterpieceProcessor::kMaxOutputChannels, /*showMidiInputOptions*/ false,
       /*showMidiOutputSelector*/ false, /*showChannelsAsStereoPairs*/ true,
       /*hideAdvancedOptions*/ false);
-  addChildComponent(*audio_);
+  page_.addChildComponent(*audio_);
 
   // The display mode comes first: it decides what every later screen and
   // menu shows.
   for (auto* b : {&simple_, &advanced_}) {
     b->setRadioGroupId(1);
-    addChildComponent(*b);
+    page_.addChildComponent(*b);
   }
   (proc_.simpleMode() ? simple_ : advanced_).setToggleState(true, juce::dontSendNotification);
   simple_.onClick = [this] { if (simple_.getToggleState()) proc_.setSimpleMode(true); };
   advanced_.onClick = [this] { if (advanced_.getToggleState()) proc_.setSimpleMode(false); };
 
-  addChildComponent(midiHeading_);
+  page_.addChildComponent(midiHeading_);
   style(midiHeading_, 13.0f, juce::Colours::lightgrey);
   midiHeading_.setText(TRANS("MIDI inputs"),
                        juce::dontSendNotification);
-  addChildComponent(midiNone_);
+  page_.addChildComponent(midiNone_);
   style(midiNone_, 13.0f, juce::Colours::grey);
   midiNone_.setMinimumHorizontalScale(1.0f);
   midiNone_.setText(
@@ -131,7 +134,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
             "on-screen keyboard, and plug a console in later."),
       juce::dontSendNotification);
 
-  addChildComponent(channelsHeading_);
+  page_.addChildComponent(channelsHeading_);
   style(channelsHeading_, 13.0f, juce::Colours::lightgrey);
   channelsHeading_.setText(TRANS("Default channels"), juce::dontSendNotification);
   const auto& def = proc_.defaultConsole();
@@ -142,7 +145,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     label.setText(role == 0 ? TRANS("Pedal") : TRANS("Manual %1").replace("%1", juce::String(role)),
                   juce::dontSendNotification);
     label.setJustificationType(juce::Justification::centredRight);
-    addChildComponent(label);
+    page_.addChildComponent(label);
     box.addItem("-", 1);
     for (int c = 1; c <= 16; ++c) box.addItem(juce::String(c), c + 1);
     const auto it = def.find(role);
@@ -153,14 +156,14 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       proc_.setDefaultConsoleChannel(role, box.getSelectedId() - 1);
       showRoleDevices();
     };
-    addChildComponent(box);
+    page_.addChildComponent(box);
     auto& device = roleDevices_[static_cast<size_t>(role)];
     device.setTooltip(TRANS("The MIDI device this keyboard comes from. Any device: every device sending on "
                             "the channel plays it."));
     device.onChange = [this, role, &device] {
       proc_.setDefaultConsoleDevice(role, ManualDialog::deviceInBox(device, proc_));
     };
-    addChildComponent(device);
+    page_.addChildComponent(device);
   }
   showRoleDevices();
 
@@ -177,7 +180,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       devices_.setMidiInputDeviceEnabled(id, raw->getToggleState());
       proc_.setMidiInputEnabled(name, raw->getToggleState());
     };
-    addChildComponent(*b);
+    page_.addChildComponent(*b);
     midiInputs_.push_back(std::move(b));
   }
 
@@ -197,16 +200,16 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       b.onClick = [this, i] {
         if (sounds_[static_cast<size_t>(i)].getToggleState()) proc_.setWindRealism(i + 1);
       };
-      addChildComponent(b);
+      page_.addChildComponent(b);
       auto& n = soundNotes_[static_cast<size_t>(i)];
       style(n, 13.0f, juce::Colours::grey);
       n.setMinimumHorizontalScale(1.0f);
       n.setText(notes[i], juce::dontSendNotification);
-      addChildComponent(n);
+      page_.addChildComponent(n);
     }
   }
 
-  addChildComponent(openOrgan_);
+  page_.addChildComponent(openOrgan_);
   // Choosing an organ is the wizard's last question: the wizard closes and the
   // organ chooser opens, so the console is in view while the organ loads (#591).
   openOrgan_.onClick = [this] {
@@ -214,18 +217,18 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     finish(false);
     if (open) open();
   };
-  addChildComponent(organStatus_);
+  page_.addChildComponent(organStatus_);
   style(organStatus_, 12.0f, juce::Colours::grey);
-  addChildComponent(testSound_);
+  page_.addChildComponent(testSound_);
   testSound_.setToggleState(kMobile, juce::dontSendNotification);
-  addChildComponent(testSoundNote_);
+  page_.addChildComponent(testSoundNote_);
   style(testSoundNote_, 13.0f, juce::Colours::grey);
   testSoundNote_.setMinimumHorizontalScale(1.0f);
   testSoundNote_.setText(TRANS("A small organ generated on this device in a few seconds, to check the audio and "
                                "MIDI setup before a sample set is installed. One manual, one stop and a swell "
                                "pedal, in a large stone room. Created and loaded on Finish."),
                          juce::dontSendNotification);
-  addChildComponent(checkPerfNote_);
+  page_.addChildComponent(checkPerfNote_);
   style(checkPerfNote_, 13.0f, juce::Colours::grey);
   checkPerfNote_.setMinimumHorizontalScale(1.0f);
   checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
@@ -236,9 +239,9 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   addAndMakeVisible(back_);
   // The style step (#1751): every choice applies at once, so the setup
   // window itself shows it.
-  addChildComponent(presetHeading_);
+  page_.addChildComponent(presetHeading_);
   presetHeading_.setText(TRANS("Style"), juce::dontSendNotification);
-  addChildComponent(shapeHeading_);
+  page_.addChildComponent(shapeHeading_);
   shapeHeading_.setText(TRANS("Buttons"), juce::dontSendNotification);
   const auto choice = [this](std::vector<std::unique_ptr<juce::TextButton>>& out, const juce::String& name,
                              int group, std::function<void()> click) {
@@ -247,7 +250,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     b->setClickingTogglesState(true);
     // The chosen one clear in every style; lightStyleChoices sets its face.
     b->onClick = std::move(click);
-    addChildComponent(*b);
+    page_.addChildComponent(*b);
     out.push_back(std::move(b));
   };
   const auto presets = stylePresets();
@@ -261,7 +264,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     samplePistons_[i].setButtonText(juce::String(static_cast<int>(i) + 1));
     samplePistons_[i].setLookAndFeel(&pistonLook_);
     samplePistons_[i].setTooltip(TRANS("General pistons in this style"));
-    addChildComponent(samplePistons_[i]);
+    page_.addChildComponent(samplePistons_[i]);
   }
 
   back_.onClick = [this] { showStep(step_ - 1); };
@@ -282,6 +285,10 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
     skip_.setButtonText(TRANS("Not now"));
   }
 
+  // The audio device's list grows with the type and the device chosen.
+  page_.onChildSized = [this] {
+    if (!laying_ && step_ == kAudioStep) resized();
+  };
   showStep(keyboardsOnly_ ? kMidiStep : 0);
 }
 
@@ -383,6 +390,7 @@ void WizardPanel::showStep(int step) {
             juce::dontSendNotification);
         next_.setButtonText(TRANS("Done"));
         resized();
+        view_.setViewPosition(0, 0);
         return;
       }
       title_.setText(TRANS("MIDI configuration"), juce::dontSendNotification);
@@ -419,6 +427,7 @@ void WizardPanel::showStep(int step) {
                         .replace("%2", juce::String(kSteps)),
                     juce::dontSendNotification);
   resized();
+  view_.setViewPosition(0, 0);
 }
 
 void WizardPanel::showRoleDevices() {
@@ -466,23 +475,52 @@ void WizardPanel::paint(juce::Graphics& g) {
 void WizardPanel::lookAndFeelChanged() { repaint(); }
 
 void WizardPanel::resized() {
+  const juce::ScopedValueSetter<bool> laying(laying_, true);
   auto r = getLocalBounds().reduced(16);
 
   auto footer = r.removeFromBottom(kRow + 8);
-  progress_.setBounds(footer.removeFromLeft(110));
-  next_.setBounds(footer.removeFromRight(110).reduced(2, 2));
-  back_.setBounds(footer.removeFromRight(110).reduced(2, 2));
-  skip_.setBounds(footer.removeFromRight(roomFor(skip_, 116, kRow + 4) + 4).reduced(2, 2));
+  const int skip = roomFor(skip_, 116, kRow + 4) + 4;
+  if (!keyboardsOnly_ && footer.getWidth() < 3 * 110 + skip) {
+    // A phone held upright: all of them narrower by the same share.
+    layAcross(footer.reduced(0, 2), 4, {{&progress_, 110}, {&skip_, skip}, {&back_, 110}, {&next_, 110}});
+  } else {
+    progress_.setBounds(footer.removeFromLeft(110));
+    next_.setBounds(footer.removeFromRight(110).reduced(2, 2));
+    back_.setBounds(footer.removeFromRight(110).reduced(2, 2));
+    skip_.setBounds(footer.removeFromRight(skip).reduced(2, 2));
+  }
 
   title_.setBounds(r.removeFromTop(32));
-  body_.setBounds(r.removeFromTop(96));
+  view_.setBounds(r);
+  // In a low window the step closes up first, and scrolls where that is still
+  // too much.
+  int width = r.getWidth();
+  int height = layStep(width, false);
+  if (height > r.getHeight()) height = layStep(width, true);
+  if (height > r.getHeight()) {
+    width -= view_.getScrollBarThickness();
+    height = layStep(width, true);
+  }
+  page_.setSize(width, juce::jmax(height, r.getHeight()));
+}
+
+int WizardPanel::layStep(int width, bool close) {
+  juce::Rectangle<int> r(0, 0, width, 100000);
+  const bool narrow = width < 480;  // a phone held upright
+  // A text at its usual height, or more where its lines need it.
+  const auto text = [&](juce::Label& l, int usual, int indent) {
+    const int lines = linesHeight(l, width - indent);
+    l.setBounds(r.removeFromTop(close ? lines : juce::jmax(usual, lines)).withTrimmedLeft(indent));
+  };
+  const auto upTo = [](int w, juce::Rectangle<int> row) { return row.withWidth(juce::jmin(w, row.getWidth())); };
+  text(body_, 96, 0);
   r.removeFromTop(8);
 
   if (step_ == 0) {
-    simple_.setBounds(r.removeFromTop(kRow).withTrimmedLeft(12).withWidth(300));
+    simple_.setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
     r.removeFromTop(4);
-    advanced_.setBounds(r.removeFromTop(kRow).withTrimmedLeft(12).withWidth(300));
-    return;
+    advanced_.setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
+    return r.getY();
   }
   if (step_ == kStyleStep) {
     // Two grids of choices, and pistons to show the round styles.
@@ -499,25 +537,26 @@ void WizardPanel::resized() {
     for (auto it = samplePistons_.rbegin(); it != samplePistons_.rend(); ++it)
       it->setBounds(head.removeFromRight(kRow + 4).reduced(2));
     presetHeading_.setBounds(head);
-    grid(presetChoices_, 5);
+    grid(presetChoices_, narrow ? 3 : 5);
     r.removeFromTop(6);
     shapeHeading_.setBounds(r.removeFromTop(kRow));
-    grid(shapeChoices_, 4);
-    return;
+    grid(shapeChoices_, narrow ? 3 : 4);
+    return r.getY();
   }
   if (step_ == kAudioStep) {
-    audio_->setBounds(r);
-    return;
+    // It takes the height it needs by itself.
+    audio_->setBounds(r.withHeight(audio_->getHeight()));
+    return audio_->getBottom();
   }
   if (step_ == kMidiStep) {
     // The channels first, two to a row with their devices, then the inputs,
     // which can be many.
     channelsHeading_.setBounds(r.removeFromTop(kRow));
-    const int half = (r.getWidth() - 12) / 2;
-    for (int role = 0; role < kRoles; role += 2) {
+    const int across = narrow ? 1 : 2, each = (r.getWidth() - 12) / across;
+    for (int role = 0; role < kRoles; role += across) {
       auto line = r.removeFromTop(kRow).withTrimmedLeft(12);
-      for (int k = role; k < role + 2 && k < kRoles; ++k) {
-        auto cell = line.removeFromLeft(half);
+      for (int k = role; k < role + across && k < kRoles; ++k) {
+        auto cell = line.removeFromLeft(each);
         roleLabels_[static_cast<size_t>(k)].setBounds(cell.removeFromLeft(72));
         cell.removeFromLeft(4);
         roleChannels_[static_cast<size_t>(k)].setBounds(cell.removeFromLeft(56).reduced(0, 1));
@@ -528,32 +567,33 @@ void WizardPanel::resized() {
     }
     r.removeFromTop(8);
     if (midiInputs_.empty()) {
-      midiNone_.setBounds(r.removeFromTop(60));
-      return;
+      text(midiNone_, 60, 0);
+      return r.getY();
     }
     midiHeading_.setBounds(r.removeFromTop(kRow));
     for (auto& b : midiInputs_) {
       b->setBounds(r.removeFromTop(kRow).withTrimmedLeft(12));
       r.removeFromTop(2);
     }
-    return;
+    return r.getY();
   }
   if (step_ == kSoundStep) {
     for (int i = 0; i < kSounds; ++i) {
-      sounds_[static_cast<size_t>(i)].setBounds(r.removeFromTop(kRow).withTrimmedLeft(12).withWidth(300));
-      soundNotes_[static_cast<size_t>(i)].setBounds(r.removeFromTop(40).withTrimmedLeft(36));
+      sounds_[static_cast<size_t>(i)].setBounds(upTo(300, r.removeFromTop(kRow).withTrimmedLeft(12)));
+      text(soundNotes_[static_cast<size_t>(i)], 40, 36);
       r.removeFromTop(6);
     }
-    return;
+    return r.getY();
   }
-  openOrgan_.setBounds(r.removeFromTop(kRow + 4).withWidth(200));
+  openOrgan_.setBounds(upTo(200, r.removeFromTop(kRow + 4)));
   r.removeFromTop(8);
   organStatus_.setBounds(r.removeFromTop(kRow));
-  r.removeFromTop(16);
-  testSound_.setBounds(r.removeFromTop(kRow).withWidth(320));
-  testSoundNote_.setBounds(r.removeFromTop(72).withTrimmedLeft(24));
+  r.removeFromTop(close ? 4 : 16);
+  testSound_.setBounds(upTo(320, r.removeFromTop(kRow)));
+  text(testSoundNote_, 72, 24);
   r.removeFromTop(8);
-  checkPerfNote_.setBounds(r.removeFromTop(56));
+  text(checkPerfNote_, 56, 0);
+  return r.getY();
 }
 
 }  // namespace mp::ui
