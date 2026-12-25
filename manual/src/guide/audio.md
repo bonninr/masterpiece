@@ -157,6 +157,8 @@ It helps when another program gets in the way of the organ. A registration too l
 
 A settings file from before **Render threads** and **Bind render threads to processors** plays as it did: the automatic count, the threads placed by the system.
 
+**Full processor speed** (on by default, under Linux on Intel and AMD processors) keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed while each core rests between two audio blocks, and full organ then runs late on a computer with plenty in reserve. Once a block takes 45% of its time, threads of idle priority keep the processor busy, until ten seconds after the heavy playing. The computer uses more power meanwhile. Other programs keep about 97% of their speed. It is written to `settings.mpglobal` as `fullclock`.
+
 **Polyphony limit** is the most pipes that sound at once, applied as soon as it is chosen; a number can also be typed in the box. [Audio dropouts](#causes-and-remedies) gives its default and range.
 
 **Real-time rights on Linux.** The label reads **no real-time rights on this system** when the user may not have SCHED_FIFO and no rtkit answers. `ulimit -r` in a terminal prints the user's limit; 0 means none. Most audio distributions give the `audio` group a limit in `/etc/security/limits.d/audio.conf`:

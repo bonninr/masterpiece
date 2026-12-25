@@ -750,6 +750,15 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
   quickSleep_.setTooltip(TRANS("Render threads with no work left sleep at once and wake on a signal. Gives far more "
                                "voices on some Macs. The performance check tries it."));
   quickSleep_.onClick = [this] { proc_.setQuickSleep(quickSleep_.getToggleState()); };
+  if (MasterpieceProcessor::fullClockSupported())
+    addAndMakeVisible(fullClock_);
+  else
+    addChildComponent(fullClock_);
+  fullClock_.setToggleState(proc_.fullClock(), juce::dontSendNotification);
+  fullClock_.setTooltip(TRANS("Keeps the processor at full speed while the organ needs much of it. Linux leaves many "
+                              "Intel processors at their lowest speed between two audio blocks. Uses more power "
+                              "during heavy playing."));
+  fullClock_.onClick = [this] { proc_.setFullClock(fullClock_.getToggleState()); };
   addAndMakeVisible(renderThreadsLabel_);
   styleLabel(renderThreadsLabel_, TRANS("Render threads"));
   addAndMakeVisible(renderThreads_);
@@ -1509,7 +1518,7 @@ void EnginePanel::applyPart() {
                    &organRootDefault_, &memory_};
   const List organSimple{&profileLabel_, &profile_, &memory_};
   const List performance{&performanceLabel_, &performance_, &faster_, &realtime_, &everyProcessor_,
-                         &bindThreads_, &quickSleep_, &renderThreadsLabel_, &renderThreads_,
+                         &bindThreads_, &quickSleep_, &fullClock_, &renderThreadsLabel_, &renderThreads_,
                          &memLimitLabel_, &memLimit_, &memReserveLabel_, &memReserve_, &polyphonyLabel_,
                          &polyphony_, &autoVoices_};
   const List performanceSimple{&performanceLabel_, &performance_};
@@ -1533,6 +1542,7 @@ void EnginePanel::applyPart() {
     if (c == &realtime_) show = show && MasterpieceProcessor::realtimeThreadsSupported();
     if (c == &bindThreads_) show = show && MasterpieceProcessor::bindThreadsSupported();
     if (c == &goTremulantPitch_ || c == &goSwellFilter_) show = show && proc_.grandOrgueSet();
+    if (c == &fullClock_) show = show && MasterpieceProcessor::fullClockSupported();
     c->setVisible(show);
   }
   // Simple mode hides the controls that Custom stands for, so there Custom
@@ -1664,6 +1674,7 @@ void EnginePanel::resized() {
   line(everyProcessor_, kIndent);
   line(bindThreads_, kIndent);
   line(quickSleep_, kIndent);
+  line(fullClock_, kIndent);
   if (faster_.isVisible()) r.removeFromTop(4);
   pair(renderThreadsLabel_, renderThreads_, 300, kIndent);
   pair(polyphonyLabel_, polyphony_, 300, kIndent);
@@ -7617,7 +7628,9 @@ juce::String diagnosticsReport(MasterpieceProcessor& p) {
     const auto onOff = [](bool on) { return juce::String(on ? "on" : "off"); };
     out.add("Render threads " + juce::String(p.renderThreadCount()) + ", faster engine " + onOff(p.fasterEngine()) +
             ", real-time threads " + onOff(p.realtimeThreads()) + ", every processor " + onOff(p.everyProcessor()) +
-            ", quick sleep " + onOff(p.quickSleep()) + ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
+            ", quick sleep " + onOff(p.quickSleep()) +
+            (MasterpieceProcessor::fullClockSupported() ? ", full processor speed " + onOff(p.fullClock()) : juce::String()) +
+            ", bound " + onOff(p.bindThreads()) + ", audio thread " + p.audioThreadState());
     const juce::String check = p.lastPerformanceCheck();
     out.add("Performance check: " + (check.isEmpty() ? juce::String("none since start") : "best " + check));
   }

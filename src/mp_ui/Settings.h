@@ -290,6 +290,7 @@ private:
   // Bound to processors or placed by the system, and how many (#1483).
   juce::ToggleButton bindThreads_{TRANS("Bind render threads to processors")};
   juce::ToggleButton quickSleep_{TRANS("Quick sleep")};
+  juce::ToggleButton fullClock_{TRANS("Full processor speed")};
   juce::Label renderThreadsLabel_;
   juce::ComboBox renderThreads_;
   void fillRenderThreads();

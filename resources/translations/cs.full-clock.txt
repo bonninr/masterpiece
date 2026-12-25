@@ -1,0 +1,2 @@
+"Full processor speed" = "Plná rychlost procesoru"
+"Keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed between two audio blocks. Uses more power during heavy playing." = "Udržuje procesor na plné rychlosti, dokud ho varhany hodně potřebují. Linux nechává mnoho procesorů Intel mezi dvěma zvukovými bloky na nejnižší rychlosti. Při náročném hraní spotřebuje více energie."

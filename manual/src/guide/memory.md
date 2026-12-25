@@ -12,7 +12,7 @@ The settings on this page are in three places.
 |---|---|
 | **Loading** tab of Organ settings (**Organ > Loading...**, available while an organ is loaded) | **Quality**, **Preload**, **Bits per sample**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, **Tail cutoff**, **Stream releases from disk** and its hold, **Release buffer**, **Load in mono (halves memory, gives up the stereo image)**, **Compression in memory**, **Keep a portable copy of this organ** and **Organ folder**. Saved per organ. |
 | **Stops, ranks and perspectives** tab of the same window | Which stops, perspectives and ranks are loaded, with a memory estimate per entry. Saved per organ. |
-| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
+| **Performance** tab of the settings window (**Settings > Performance...**) | **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Full processor speed**, **Memory limit**, **Polyphony limit** and **Automatic limit**. The same for every organ. |
 | **General** tab of the settings window (**Settings > General...**) | **Sample cache**, **Cache saving**, **Cache folder** with **Delete the cache**, and **Click at each 10% while loading**. The same for every organ. |
 
 The **Diagnostics** tab of the settings window (also **Help > Diagnostics...**) reports the cache folder and the cache files.
@@ -27,7 +27,7 @@ The choices take effect in four ways.
 |---|---|
 | **Quality**, **Bits per sample**, **Preload**, **Sample rate**, **Notes loaded**, **Releases**, **Release length**, release streaming, its hold and **Release buffer**, **Load in mono**, **Compression in memory**, stops, perspectives and ranks left out | At the next organ load. The button **Load the organ to apply** on the Loading tab loads the organ at once; it reads **Load the organ** while nothing is waiting. |
 | **Tail cutoff** | At once, and saved with the organ. |
-| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Polyphony limit**, **Automatic limit** | At once. Written to `settings.mpglobal`. |
+| **Performance**, **Faster audio engine**, **Real-time render threads**, **Render on every logical processor**, **Bind render threads to processors**, **Render threads**, **Quick sleep**, **Full processor speed**, **Polyphony limit**, **Automatic limit** | At once. Written to `settings.mpglobal`. |
 | **Memory limit**, **Sample cache**, **Cache saving**, **Cache folder** | Written at once to `settings.mpglobal`; used at the next load. |
 
 A change on the Loading tab stays live for the session. **Revert changes** puts back the values the window opened with. **Keep changes** closes the window. **Save for this organ** writes the choices to the organ's settings file (`organs/<organ>.mporgan` in the settings folder). **Save for new organs** writes them to `settings.mpglobal`, where an organ without settings of its own starts. An organ that has settings of its own keeps them, unless **Use defaults** is chosen in the question that follows.

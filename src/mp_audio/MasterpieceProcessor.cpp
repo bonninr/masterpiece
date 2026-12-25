@@ -131,6 +131,7 @@ MasterpieceProcessor::MasterpieceProcessor()
   (void)tails;
   // A cache written while the organ plays waits for silence.
   samples_.setCacheBusy([this] { return soundingVoices_.load(std::memory_order_relaxed) > 0; });
+  clockKeeper_.log = [](const std::string& line) { juce::Logger::writeToLog(juce::String(line)); };
   voices_.setControlReader([this](Id controlId) { return selectionValue(controlId); });
   // The divisionals share the generals' levels: one level for the console.
   player_.setEmptyCancels([this] { return emptyCombinationsClear_.load(); });
@@ -404,6 +405,7 @@ void MasterpieceProcessor::startRenderThreads(int blockFrames) {
   // Always: a render thread keeps its full speed whatever the choices.
   voices_.setWorkerHook([this] { realtimeHere(); });
   if (realtimeThreads_.load()) juce::Logger::writeToLog("real-time render threads: " + realtimeState(true));
+  clockKeeper_.setOn(fullClock_.load() && featureOn("full-clock", true));
 }
 
 // For the log: how the switch works here, or that the system will not let it.
@@ -552,6 +554,12 @@ void MasterpieceProcessor::setQuickSleep(bool on) {
     const AudioLock lock(*this);
     startRenderThreads(maxBlock_);
   }
+  writeGlobalFile();
+}
+
+void MasterpieceProcessor::setFullClock(bool on) {
+  if (fullClock_.exchange(on) == on) return;
+  clockKeeper_.setOn(on);
   writeGlobalFile();
 }
 
@@ -5090,6 +5098,7 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   text << "realtimethreads " << (realtimeThreads_.load() ? 1 : 0) << "\n";
   text << "everyprocessor " << (everyProcessor_.load() ? 1 : 0) << "\n";
   text << "quicksleep " << (quickSleep_.load() ? 1 : 0) << "\n";
+  text << "fullclock " << (fullClock_.load() ? 1 : 0) << "\n";
   text << "rendersharing " << renderSharing_.load() << "\n";
   // "prefetchahead" since prefetch became the default: the older key wrote
   // its 0 for every player, and reads only when a check turned it on.
@@ -5580,6 +5589,9 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
         const AudioLock lock(*this);
         startRenderThreads(maxBlock_);
       }
+    } else if (key == "fullclock") {
+      const bool full = val.getIntValue() != 0;
+      if (fullClock_.exchange(full) != full) clockKeeper_.setOn(full);
     } else if (key == "rendersharing" || key == "prefetchahead" ||
                (key == "prefetchvoices" && val.getIntValue() > 0)) {
       const int v = key == "rendersharing" ? std::clamp(val.getIntValue(), 0, 2) : std::clamp(val.getIntValue(), 0, 16);
@@ -13448,6 +13460,7 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
 }
 
 void MasterpieceProcessor::followBlockLoad(int permille) {
+  if (!isNonRealtime()) clockKeeper_.block(permille, voices_.stats().activeVoices);
   const int player = playerVoiceLimit_.load(std::memory_order_relaxed);
   autoVoices_.setOn(autoVoicesOn_.load(std::memory_order_relaxed));
   const int before = autoVoices_.cap();

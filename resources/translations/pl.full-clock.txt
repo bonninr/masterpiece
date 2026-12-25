@@ -1,0 +1,2 @@
+"Full processor speed" = "Pełna szybkość procesora"
+"Keeps the processor at full speed while the organ needs much of it. Linux leaves many Intel processors at their lowest speed between two audio blocks. Uses more power during heavy playing." = "Utrzymuje pełną szybkość procesora, dopóki organy mocno z niego korzystają. Linux pozostawia wiele procesorów Intel na najniższej szybkości między dwoma blokami dźwięku. Zużywa więcej energii przy wymagającej grze."

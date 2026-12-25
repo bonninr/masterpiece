@@ -36,6 +36,7 @@
 #include "OutputDynamicsPresets.h"
 #include "OutputLimiter.h"
 #include "AutoVoiceLimit.h"
+#include "ClockKeeper.h"
 #include "SpectrumTap.h"
 #include "LiveStats.h"
 #include "AudioRecorder.h"
@@ -1690,6 +1691,13 @@ public:
   // effect at once.
   bool quickSleep() const { return quickSleep_.load(); }
   void setQuickSleep(bool on);
+  // Full processor speed: while blocks take long and the processor stays at a
+  // low clock, idle-priority threads keep it busy (ClockKeeper.h). Linux on
+  // x86. On by default, for every organ. Takes effect at once.
+  static bool fullClockSupported() { return ClockKeeper::supported(); }
+  bool fullClock() const { return fullClock_.load(); }
+  void setFullClock(bool on);
+  bool keepingClock() const { return clockKeeper_.keeping(); }
   // How the voices are shared among the render threads (#1422): 0 chunks of
   // 16 voices taken in turn (the engine's default), 1 fixed shares, 2 chunks
   // of 32. Which wins depends on the computer and the block size (perf-os
@@ -4796,6 +4804,8 @@ private:
   std::atomic<bool> realtimeThreads_{realtimeThreadsSupported()};
   std::atomic<bool> everyProcessor_{true};
   std::atomic<bool> quickSleep_{false};
+  std::atomic<bool> fullClock_{true};
+  ClockKeeper clockKeeper_;
   std::atomic<bool> benchThroughCard_{true};
   std::atomic<int> renderSharing_{0};
   std::atomic<int> prefetchVoices_{4};
