@@ -691,7 +691,8 @@ stated share of its reference.
 A full chord sags the wind, and pipes on sagging wind lose some of their upper
 harmonics. **Wind darkening** in the tuning panel sets how much, as a share of
 the organ's own figures. A larger share softens the high stops and the reeds at
-full organ and leaves a single stop as it was.
+full organ and leaves a single stop as it was. On wind above its usual pressure
+the pipes gain upper harmonics by the same share.
 
 1. Set **Sound realism** to **Most realistic**. The slider is greyed on the
    other two.

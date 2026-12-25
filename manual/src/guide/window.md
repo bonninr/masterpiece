@@ -807,7 +807,8 @@ listening.
 
 **View > Expression pedals** shows a strip 120 px wide at the right of the window
 with one vertical fader for each swell shoe of the organ. The item is present
-when the organ has at least one shoe. The strip is off at every start.
+when the organ has at least one shoe. The program remembers the strip from one
+start to the next.
 
 - Each fader runs from 0 (closed) to 127 (open) in steps of 1. Every fader
   starts open, at 127, when an organ is loaded.
