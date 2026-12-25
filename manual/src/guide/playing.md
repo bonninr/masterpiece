@@ -152,8 +152,12 @@ same setter as the organ's pistons, and are saved per organ in the player's data
 
 ### What a registration holds
 
-A registration holds the drawn state of stops, couplers and tremulants and
-nothing else. The blower, noises, action sounds and page switches are left out
+A registration holds the drawn state of stops, couplers and tremulants, and of
+the knobs that choose a stop's pitch or ranks, such as a **16** beside a
+Clarinet that plays at 8′ or 16′. A knob counts as one when up to three stops
+play by it, some with it on and others with it off, or when the organ's own
+generals store it. A combination or a score mark stored before 0.12 has that knob
+off; store it again to keep it on. The blower, noises, action sounds and page switches are left out
 of it, so a general cancel never stops the blower. A stop whose name contains
 `noise` or `blower`, a stop in a division with `noise` in its name, a stop that
 sounds only noise ranks and a stop worked from a switch named `blower` are left
@@ -198,6 +202,8 @@ shown, so they match the settings in force.
 | **Again** | Recalls the current frame: its registration comes back after a change by hand. Disabled while no frame is current. A right-click maps it to a console button. |
 | **Insert**, **Delete** | **Insert** copies the current frame into a new one after it, and the frames after it move up one. **Delete** takes the current frame out, and the frames after it move down one. |
 | Digits **0** to **9** | Go to the frame, among the ten the current frame belongs to, whose number ends in that digit: from frame 012, **5** goes to frame 015. |
+| **Frames** with **-** and **+** | Buttons **00** to **99**, ten to a row. Each goes to the frame, among the hundred the current frame belongs to, whose number ends in those two figures: from frame 212, **37** goes to frame 237. **-** and **+** show ten fewer or ten more (**Show ten frames fewer**, **Show ten frames more**). Shown with the sequencer, hidden while it walks levels. |
+| **-100**, **+100** | A hundred frames back and a hundred frames on, beside the **Frames** heading. |
 | Sequencer box | **Sequencer**: frames 000 to 998. **Levels from 1** or **Levels from 0**: the stepper walks levels of generals. See [Levels of generals](#levels-of-generals). Hidden in the **Simple** display mode, which always shows levels. |
 | **Generals** with **-** and **+** | One button per general, 10 to a row. **-** and **+** show one fewer or one more up to 10 generals, then ten fewer or ten more. Hidden in the **Simple** display mode. |
 | **Ready-made...** | Fills the generals not yet set with PP, P, MF, F, Plein jeu and Tutti, built from the organ's stop names, each named. After the question **Ready-made registrations**, **Fill** stores them; generals already set stay as they are. |
@@ -213,6 +219,7 @@ shown, so they match the settings in force.
 | Divisionals per division | 5 | 1 to 20 |
 | Reversibles | 0 | 0 to 100 in steps of 10 |
 | Frames of the sequencer | none stored | 000 to 998 |
+| Numbered frame buttons | 0 | 0 to 100 in steps of 10; the same on every organ, kept in `settings.mpglobal` as `framebuttons` |
 
 The headings **Generals**, **Divisionals** and **Reversibles** fold their
 section on a click (**Click to fold or open**); an arrow before the heading

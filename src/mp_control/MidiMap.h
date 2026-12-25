@@ -169,6 +169,12 @@ enum class MidiTargetKind {
   VolumeDown,
   // No frame: the place before the first, with every stop left as it is (#1818).
   StepperOff,
+  // Two digits of a frame on one button (#1795): id = 0 to 99, the frame of
+  // the hundred shown whose number ends in them; and a hundred frames on or
+  // back.
+  StepperHundred,
+  StepperForward100,
+  StepperBack100,
 };
 
 // What a ScoreCommand target does, by its id.
@@ -188,7 +194,8 @@ inline constexpr int kScoreCommandCount = 7;
 inline bool showsFrame(MidiTargetKind k) {
   return k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev || k == MidiTargetKind::StepperFirst ||
          k == MidiTargetKind::StepperLast || k == MidiTargetKind::StepperForward10 ||
-         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent || k == MidiTargetKind::StepperOff;
+         k == MidiTargetKind::StepperBack10 || k == MidiTargetKind::StepperCurrent || k == MidiTargetKind::StepperOff ||
+         k == MidiTargetKind::StepperForward100 || k == MidiTargetKind::StepperBack100;
 }
 
 // What a ConsoleDisplay shows.
@@ -618,6 +625,9 @@ public:
       case MidiTargetKind::StepperForward10:
       case MidiTargetKind::StepperBack10:
       case MidiTargetKind::StepperDigit:
+      case MidiTargetKind::StepperHundred:
+      case MidiTargetKind::StepperForward100:
+      case MidiTargetKind::StepperBack100:
       case MidiTargetKind::StepperCurrent:
       case MidiTargetKind::StepperFrame:
       case MidiTargetKind::DivisionalLevelUp:
@@ -675,6 +685,9 @@ public:
   // organ can have a copy of its own of.
   static bool isCombinationTarget(MidiTargetKind k) {
     switch (k) {
+      case MidiTargetKind::StepperHundred:
+      case MidiTargetKind::StepperForward100:
+      case MidiTargetKind::StepperBack100:
       case MidiTargetKind::StepperNext:
       case MidiTargetKind::StepperPrev:
       case MidiTargetKind::StepperFirst:
@@ -734,7 +747,8 @@ public:
            k == MidiTargetKind::StepperNext || k == MidiTargetKind::StepperPrev ||
            k == MidiTargetKind::StepperFirst || k == MidiTargetKind::StepperLast ||
            k == MidiTargetKind::StepperForward10 || k == MidiTargetKind::StepperBack10 ||
-           k == MidiTargetKind::StepperOff;
+           k == MidiTargetKind::StepperOff || k == MidiTargetKind::StepperForward100 ||
+           k == MidiTargetKind::StepperBack100;
   }
   // A raw controller value through a binding's window and sense, 0..127.
   static int controlValue(const MidiBinding& b, int raw) {

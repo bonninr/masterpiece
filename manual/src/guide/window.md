@@ -324,7 +324,7 @@ Click a pad, a button or a fader to select it. Ctrl+click adds a pad to the sele
 
 A right-click on a pad gives the same commands.
 
-The picker lists the organ's stops, couplers, tremulants and pistons on four tabs, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. For a fader, the picker lists the organ's continuous controls.
+The picker lists the organ's stops, couplers, tremulants and pistons on four tabs, with a chip for each division and a filter box: type a few letters of a stop's name and press Enter. The pad gets the stop, in the colour of its family, and the picker moves on to the next pad, so a whole row goes in one pass. A stop clicked on the console while the picker is open goes to the pad too. The program's own buttons are on the same tabs: the generals, divisionals, reversibles and scoped pistons shown in the Combinations window, **Show scope**, **Set scope**, **Set**, **General cancel** and the sequencer's steps. For a fader, the picker lists the organ's continuous controls.
 
 **Automatic layout** gives every stop a pad at once. **PADS** puts one division on each row or fills the pads in order. **COLOURS** colours the pads by family (principals blue, flutes green, strings yellow, reeds red, woodwinds such as oboes and bassoons orange, mixtures and mutations violet), by division or in one colour. **Assign every stop** applies the choice.
 

@@ -294,6 +294,9 @@ public:
     panel.setSize(900, 500);
     const size_t all = panel.rows().size();
     MP_CHECK(all > 20, "the combination buttons are listed: " + std::to_string(all));
+    for (const auto k : {mp::MidiTargetKind::StepperHundred, mp::MidiTargetKind::StepperForward100,
+                         mp::MidiTargetKind::StepperBack100})
+      MP_CHECK(mp::MidiMap::isCombinationTarget(k), "a hundred-frame button is a combination button");
     for (const auto& r : panel.rows()) MP_CHECK(r.name.isNotEmpty(), "every row has a name");
 
     const auto send = [&](int note) {
