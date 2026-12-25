@@ -3,6 +3,7 @@
 #include "OrganSettings.h"
 #include "MidiEventDialog.h"
 #include "MixerStrip.h"
+#include "TextRoom.h"
 #include "../mp_core/LoadPlan.h"
 
 #include <algorithm>
@@ -674,9 +675,9 @@ void StopsLoadPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBackground)); }
 void StopsLoadPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   auto top = r.removeFromTop(28);
-  all_.setBounds(top.removeFromLeft(90).reduced(0, 2));
+  all_.setBounds(top.removeFromLeft(roomFor(all_, 90, 24)).reduced(0, 2));
   top.removeFromLeft(6);
-  none_.setBounds(top.removeFromLeft(90).reduced(0, 2));
+  none_.setBounds(top.removeFromLeft(roomFor(none_, 90, 24)).reduced(0, 2));
   top.removeFromLeft(6);
   drawn_.setBounds(top.removeFromLeft(210).reduced(0, 2));
   stereoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
@@ -684,11 +685,10 @@ void StopsLoadPanel::resized() {
   monoShown_.setBounds(top.removeFromRight(170).reduced(0, 2));
   r.removeFromTop(6);
   auto find = r.removeFromTop(28);
-  leaveShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
-  find.removeFromRight(6);
-  loadShown_.setBounds(find.removeFromRight(140).reduced(0, 2));
-  find.removeFromRight(6);
-  onlyShown_.setBounds(find.removeFromRight(170).reduced(0, 2));
+  const int only = roomFor(onlyShown_, 170, 24), load = roomFor(loadShown_, 140, 24), leave = roomFor(leaveShown_, 170, 24);
+  // The box to filter with keeps 160 px.
+  layAcross(find.removeFromRight(juce::jmin(only + load + leave + 12, find.getWidth() - 166)).reduced(0, 2), 6,
+            {{&onlyShown_, only}, {&loadShown_, load}, {&leaveShown_, leave}});
   find.removeFromRight(6);
   filter_.setBounds(find.reduced(0, 2));
   r.removeFromTop(8);
@@ -1150,19 +1150,26 @@ void VoicingEqPanel::presetMidiMenu() {
 void VoicingEqPanel::resized() {
   auto r = getLocalBounds().reduced(12);
   auto top = r.removeFromTop(28);
-  on_.setBounds(top.removeFromLeft(70));
-  reset_.setBounds(top.removeFromRight(70).reduced(2, 0));
+  on_.setBounds(top.removeFromLeft(roomFor(on_, 70, 28)));
+  reset_.setBounds(top.removeFromRight(roomFor(reset_, 66, 28) + 4).reduced(2, 0));
   r.removeFromTop(4);
   auto row = r.removeFromTop(28);
-  presetLabel_.setBounds(row.removeFromLeft(60));
   if (!forAll_) {
-    midiPreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
-    deletePreset_.setBounds(row.removeFromRight(70).reduced(2, 0));
-    renamePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
-    duplicatePreset_.setBounds(row.removeFromRight(90).reduced(2, 0));
-    updatePreset_.setBounds(row.removeFromRight(80).reduced(2, 0));
-    savePreset_.setBounds(row.removeFromRight(130).reduced(2, 0));
+    const std::pair<juce::TextButton*, int> buttons[] = {{&midiPreset_, 66},      {&deletePreset_, 66}, {&renamePreset_, 86},
+                                                         {&duplicatePreset_, 86}, {&updatePreset_, 76}, {&savePreset_, 126}};
+    int wanted = 0;
+    for (const auto& [b, least] : buttons) wanted += roomFor(*b, least, 28) + 4;
+    // Longer words than the list leaves room for: the buttons on a row of their own.
+    auto& at = wanted > row.getWidth() - 340 ? top : row;
+    if (&at == &top) {
+      top = r.removeFromTop(4 + 28);
+      top.removeFromTop(4);
+    }
+    const double share = juce::jmin(1.0, static_cast<double>(at.getWidth()) / wanted);
+    for (const auto& [b, least] : buttons)
+      b->setBounds(at.removeFromRight(static_cast<int>((roomFor(*b, least, 28) + 4) * share)).reduced(2, 0));
   }
+  presetLabel_.setBounds(row.removeFromLeft(roomFor(presetLabel_, 60)));
   search_.setBounds(row.removeFromLeft(juce::jmin(180, row.getWidth() / 2)).reduced(2, 0));
   presets_.setBounds(row.reduced(2, 0));
   curveArea_ = r.removeFromTop(130).reduced(0, 4);
@@ -1170,9 +1177,9 @@ void VoicingEqPanel::resized() {
   if (!forAll_) {
     auto attackRow = r.removeFromBottom(28);
     r.removeFromBottom(6);
-    attackName_.setBounds(attackRow.removeFromLeft(60));
+    attackName_.setBounds(attackRow.removeFromLeft(roomFor(attackName_, 60)));
     attack_.setBounds(attackRow.removeFromLeft(attackRow.getWidth() / 2).reduced(2, 2));
-    attackOver_.setBounds(attackRow.removeFromLeft(44));
+    attackOver_.setBounds(attackRow.removeFromLeft(roomFor(attackOver_, 44)));
     attackMs_.setBounds(attackRow.reduced(2, 2));
   }
   // The bands' columns, then the gain's.

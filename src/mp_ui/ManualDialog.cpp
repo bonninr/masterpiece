@@ -2,6 +2,7 @@
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 namespace {
@@ -418,9 +419,11 @@ void ManualDialog::resized() {
   learn_.setBounds(buttons.removeFromLeft(180));
   r.removeFromTop(10);
 
-  const auto field = [&](juce::Label& l, juce::Component& c, int labelW = 90) {
+  const int names = columnFor({&deviceLabel_, &channelLabel_, &rangeLabel_, &transposeLabel_, &velocityLabel_, &debounceLabel_},
+                              90, 160);
+  const auto field = [&](juce::Label& l, juce::Component& c) {
     auto row = r.removeFromTop(kRow);
-    l.setBounds(row.removeFromLeft(labelW));
+    l.setBounds(row.removeFromLeft(names));
     c.setBounds(row);
     r.removeFromTop(4);
   };
@@ -428,7 +431,7 @@ void ManualDialog::resized() {
   field(channelLabel_, channel_);
 
   auto keysRow = r.removeFromTop(kRow);
-  rangeLabel_.setBounds(keysRow.removeFromLeft(90));
+  rangeLabel_.setBounds(keysRow.removeFromLeft(names));
   lowKey_.setBounds(keysRow.removeFromLeft(keysRow.getWidth() / 2));
   highKey_.setBounds(keysRow);
   r.removeFromTop(4);
@@ -436,7 +439,7 @@ void ManualDialog::resized() {
   field(transposeLabel_, transpose_);
 
   auto velRow = r.removeFromTop(kRow);
-  velocityLabel_.setBounds(velRow.removeFromLeft(90));
+  velocityLabel_.setBounds(velRow.removeFromLeft(names));
   lowVel_.setBounds(velRow.removeFromLeft(velRow.getWidth() / 2));
   highVel_.setBounds(velRow);
   r.removeFromTop(4);

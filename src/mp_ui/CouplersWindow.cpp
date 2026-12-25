@@ -4,6 +4,7 @@
 #include "Console.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 #include "Ui.h"
 
 namespace mp::ui {
@@ -136,8 +137,8 @@ int CouplersPanel::layOut(int width, bool place) {
   y += 24 + kGap;
   if (place) {
     auto row = juce::Rectangle<int>(kMargin, y, juce::jmax(0, width - 2 * kMargin), 24);
-    bassTop_.setBounds(row.removeFromRight(juce::jmin(130, row.getWidth() / 3)));
-    bassTopLabel_.setBounds(row.removeFromRight(juce::jmin(90, row.getWidth() / 3)));
+    bassTop_.setBounds(row.removeFromRight(juce::jmin(roomFor(bassTop_, 130, 24), row.getWidth() / 3)));
+    bassTopLabel_.setBounds(row.removeFromRight(juce::jmin(roomFor(bassTopLabel_, 90), row.getWidth() / 3)));
     bass_.setBounds(row);
   }
   y += 24 + kGap;

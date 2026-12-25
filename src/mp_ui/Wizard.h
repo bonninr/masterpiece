@@ -41,6 +41,8 @@ public:
   // filled in as the organs numbered them up to 0.9, the pedal on 1 and the
   // first manual on 2, and saved on Done.
   WizardPanel(MasterpieceProcessor& proc, juce::AudioDeviceManager& devices, bool keyboardsOnly = false);
+  // The size the program opens it at, wide enough for its lists in every language.
+  static constexpr int kWidth = 680, kHeight = 520;
 
   void resized() override;
   void paint(juce::Graphics& g) override;

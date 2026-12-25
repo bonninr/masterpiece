@@ -5,6 +5,7 @@
 
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 
@@ -21,6 +22,10 @@ constexpr int kTop = 44;
 constexpr int kPanelW = 300;
 constexpr int kPanelH = 96;
 constexpr int kColumns = 2;
+constexpr float kNameSize = 13.0f;
+
+// The word above each panel; the panel's number stands after it.
+int nameWidth() { return juce::jmax(68, textWidth(juce::Font(juce::FontOptions(kNameSize)), TRANS("Display"))); }
 
 }  // namespace
 
@@ -145,11 +150,13 @@ void VirtualDisplaysPanel::renumber(size_t index, int id) {
 }
 
 void VirtualDisplaysPanel::resized() {
-  add_.setBounds(kPad, 10, 110, 24);
-  hint_.setBounds(kPad + 120, 10, getWidth() - kPad * 2 - 120, 24);
+  const int add = roomFor(add_, 110, 24);
+  add_.setBounds(kPad, 10, add, 24);
+  hint_.setBounds(kPad + add + 10, 10, getWidth() - kPad * 2 - add - 10, 24);
+  const int name = nameWidth();
   for (size_t i = 0; i < numbers_.size(); ++i) {
     const auto r = panelBounds(i);
-    numbers_[i]->setBounds(r.getX() + 70, r.getY(), 80, 20);
+    numbers_[i]->setBounds(r.getX() + name + 2, r.getY(), 80, 20);
     removes_[i]->setBounds(r.getRight() - 22, r.getY(), 22, 20);
   }
 }
@@ -157,11 +164,12 @@ void VirtualDisplaysPanel::resized() {
 void VirtualDisplaysPanel::paint(juce::Graphics& g) {
   g.fillAll(tone(kBackground));
   const juce::Font mono(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(), 22.0f, juce::Font::plain));
+  const int name = nameWidth();
   for (size_t i = 0; i < ids_.size(); ++i) {
     auto r = panelBounds(i);
     g.setColour(tone(kDim));
-    g.setFont(juce::FontOptions(13.0f));
-    g.drawText(TRANS("Display"), r.removeFromTop(20).withWidth(68), juce::Justification::centredLeft);
+    g.setFont(juce::FontOptions(kNameSize));
+    g.drawText(TRANS("Display"), r.removeFromTop(20).withWidth(name), juce::Justification::centredLeft);
     const auto bezel = r.toFloat();
     g.setColour(kBezel);
     g.fillRoundedRectangle(bezel, 6.0f);

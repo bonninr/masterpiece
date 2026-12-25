@@ -1438,7 +1438,7 @@ private:
 
     void showWizard(mp::MasterpieceProcessor& proc, bool keyboardsOnly = false) {
       auto panel = std::make_unique<mp::ui::WizardPanel>(proc, devices_, keyboardsOnly);
-      panel->setSize(560, 520);
+      panel->setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
       // Opening the organ is the application's business: the file dialog and
       // what happens after a load both live out here.
       panel->onOpenOrgan = [this] { editor_->chooseAndLoadOrgan(); };

@@ -3,6 +3,7 @@
 
 #include "ManualDialog.h"
 #include "Mobile.h"
+#include "TextRoom.h"
 
 #include "../mp_audio/DataFolder.h"
 #include "../mp_core/TestSound.h"
@@ -124,6 +125,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
                        juce::dontSendNotification);
   addChildComponent(midiNone_);
   style(midiNone_, 13.0f, juce::Colours::grey);
+  midiNone_.setMinimumHorizontalScale(1.0f);
   midiNone_.setText(
       TRANS("No MIDI inputs found. You can still play with the mouse on the "
             "on-screen keyboard, and plug a console in later."),
@@ -198,6 +200,7 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
       addChildComponent(b);
       auto& n = soundNotes_[static_cast<size_t>(i)];
       style(n, 13.0f, juce::Colours::grey);
+      n.setMinimumHorizontalScale(1.0f);
       n.setText(notes[i], juce::dontSendNotification);
       addChildComponent(n);
     }
@@ -217,12 +220,14 @@ WizardPanel::WizardPanel(MasterpieceProcessor& proc,
   testSound_.setToggleState(kMobile, juce::dontSendNotification);
   addChildComponent(testSoundNote_);
   style(testSoundNote_, 13.0f, juce::Colours::grey);
+  testSoundNote_.setMinimumHorizontalScale(1.0f);
   testSoundNote_.setText(TRANS("A small organ generated on this device in a few seconds, to check the audio and "
                                "MIDI setup before a sample set is installed. One manual, one stop and a swell "
                                "pedal, in a large stone room. Created and loaded on Finish."),
                          juce::dontSendNotification);
   addChildComponent(checkPerfNote_);
   style(checkPerfNote_, 13.0f, juce::Colours::grey);
+  checkPerfNote_.setMinimumHorizontalScale(1.0f);
   checkPerfNote_.setText(TRANS("Once the first organ loads, Masterpiece measures this computer on a generated "
                                "organ, silently, for one or two minutes, and sets the engine settings that give the "
                                "most voices. Your audio settings stay as they are. Also in Settings > Audio > Device."),
@@ -467,7 +472,7 @@ void WizardPanel::resized() {
   progress_.setBounds(footer.removeFromLeft(110));
   next_.setBounds(footer.removeFromRight(110).reduced(2, 2));
   back_.setBounds(footer.removeFromRight(110).reduced(2, 2));
-  skip_.setBounds(footer.removeFromRight(120).reduced(2, 2));
+  skip_.setBounds(footer.removeFromRight(roomFor(skip_, 116, kRow + 4) + 4).reduced(2, 2));
 
   title_.setBounds(r.removeFromTop(32));
   body_.setBounds(r.removeFromTop(96));

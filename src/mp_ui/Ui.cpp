@@ -16,6 +16,7 @@
 #include "InstallWindow.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 #include "PerformanceCheckWindow.h"
 #include "Announce.h"
 
@@ -1126,21 +1127,24 @@ void AudioSettingsPanel::resized() {
   auto keep = r.removeFromTop(40).reduced(12, 6);
   keepAwake_.setBounds(keep.removeFromLeft(240));
   level_.setBounds(keep);
+  const int names = columnFor({&startVolumeLabel_, &presetLabel_, &threshold_.label, &ratio_.label, &attack_.label,
+                               &compressorRelease_.label, &makeup_.label, &highPassLabel_, &ceilingLabel_, &releaseLabel_},
+                              110, juce::jmax(110, r.getWidth() / 4));
   auto start = r.removeFromTop(34).reduced(12, 4);
-  startVolumeLabel_.setBounds(start.removeFromLeft(110));
+  startVolumeLabel_.setBounds(start.removeFromLeft(names));
   start.removeFromLeft(6);
   startVolume_.setBounds(start.removeFromLeft(240));
 
   // The preset, then the compressor: its switch with the reduction beside
   // it, a row per setting, and the detector's high-pass.
   auto top = r.removeFromTop(34).reduced(12, 4);
-  presetLabel_.setBounds(top.removeFromLeft(110));
+  presetLabel_.setBounds(top.removeFromLeft(names));
   top.removeFromLeft(6);
   preset_.setBounds(top.removeFromLeft(240));
   auto comp = r.removeFromTop(kCompressorHeight).reduced(12, 0);
   // The curve to the right of the rows, square, where the window has room.
   {
-    auto side = comp.withTrimmedLeft(110 + 6 + 240 + 16).withTrimmedTop(6 + 26 + 4);
+    auto side = comp.withTrimmedLeft(names + 6 + 240 + 16).withTrimmedTop(6 + 26 + 4);
     const int size = std::min(side.getWidth(), side.getHeight());
     curve_->setVisible(size >= 100);
     curve_->setBounds(side.withSize(size, size));
@@ -1152,13 +1156,13 @@ void AudioSettingsPanel::resized() {
   for (auto* row : {&threshold_, &ratio_, &attack_, &compressorRelease_, &makeup_}) {
     comp.removeFromTop(4);
     auto line = comp.removeFromTop(26);
-    row->label.setBounds(line.removeFromLeft(110));
+    row->label.setBounds(line.removeFromLeft(names));
     line.removeFromLeft(6);
     row->slider.setBounds(line.removeFromLeft(240));
   }
   comp.removeFromTop(4);
   auto line = comp.removeFromTop(26);
-  highPassLabel_.setBounds(line.removeFromLeft(110));
+  highPassLabel_.setBounds(line.removeFromLeft(names));
   line.removeFromLeft(6);
   highPass_.setBounds(line.removeFromLeft(240));
   r.removeFromTop(10);
@@ -1168,11 +1172,11 @@ void AudioSettingsPanel::resized() {
   limiterOn_.setBounds(block.removeFromTop(26));
   block.removeFromTop(6);
   auto row = block.removeFromTop(26);
-  ceilingLabel_.setBounds(row.removeFromLeft(110));
+  ceilingLabel_.setBounds(row.removeFromLeft(names));
   row.removeFromLeft(6);
   ceiling_.setBounds(row.removeFromLeft(240));
   row = block.removeFromTop(26);
-  releaseLabel_.setBounds(row.removeFromLeft(110));
+  releaseLabel_.setBounds(row.removeFromLeft(names));
   row.removeFromLeft(6);
   release_.setBounds(row.removeFromLeft(240));
 }

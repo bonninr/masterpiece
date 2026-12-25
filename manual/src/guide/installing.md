@@ -289,7 +289,7 @@ At the start every MIDI input is opened, except those switched off earlier. A co
 
 ### The first-run wizard
 
-On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 560 x 520 pixels. It has six steps, shown as **Step 1 of 6** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
+On a first start the window opens with a dialog titled **Welcome to Masterpiece**, 680 x 520 pixels. It has six steps, shown as **Step 1 of 6** and so on. **Back** and **Next** move between steps, **Next** becomes **Finish** on the last one, and **Skip setup** ends the wizard at any step. **Finish** and **Skip setup** both write `settings.mpglobal` with the current choices, which ends the first-run state.
 
 ![The wizard, step 1: Display mode](../images/wizard-display-mode.png)
 

@@ -163,6 +163,8 @@ public:
   // The width every row needs to be seen whole: the steps, ten generals a
   // line, a division's pistons and its cancel.
   int preferredWidth() const;
+  // The column of the names, as wide as the longest heading.
+  int nameW() const;
   // After the rows change, a count or the view: the window widens to them.
   std::function<void()> onWidthChanged;
   // What the processor holds now, and the display mode: on the panel's timer.

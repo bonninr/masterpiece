@@ -9,6 +9,7 @@
 #include "MidiEventDialog.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 namespace mp::ui {
 
@@ -871,20 +872,18 @@ juce::Rectangle<float> ControllersPanel::faderBounds(size_t index) const {
 void ControllersPanel::resized() {
   auto r = getLocalBounds().reduced(kEdge);
   auto top = r.removeFromTop(kRow);
-  deviceName_.setBounds(top.removeFromLeft(60));
+  deviceName_.setBounds(top.removeFromLeft(roomFor(deviceName_, 60)));
   device_.setBounds(top.removeFromLeft(280));
   top.removeFromLeft(12);
-  outputName_.setBounds(top.removeFromLeft(70));
+  outputName_.setBounds(top.removeFromLeft(roomFor(outputName_, 70)));
   output_.setBounds(top.removeFromLeft(280));
   r.removeFromTop(6);
   auto second = r.removeFromTop(kRow);
-  setUp_.setBounds(second.removeFromLeft(150));
-  second.removeFromLeft(8);
-  faders_.setBounds(second.removeFromLeft(90));
-  second.removeFromLeft(8);
-  open_.setBounds(second.removeFromLeft(170));
-  second.removeFromLeft(8);
-  undo_.setBounds(second.removeFromLeft(90));
+  layAcross(second, 8,
+            {{&setUp_, roomFor(setUp_, 150, kRow)},
+             {&faders_, roomFor(faders_, 90, kRow)},
+             {&open_, roomFor(open_, 170, kRow)},
+             {&undo_, roomFor(undo_, 90, kRow)}});
   hint_.setBounds(getLocalBounds().removeFromBottom(30).reduced(kEdge, 4));
 
   const int sx = getWidth() - kSide - kEdge, w = kSide - 28, half = w / 2 - 4, third = w / 3;

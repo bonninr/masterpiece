@@ -6,6 +6,7 @@
 #include "OrganSettings.h"
 #include "Panels.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 #include "../mp_control/ConsolePedals.h"
 #include "../mp_core/Temperament.h"
@@ -657,9 +658,11 @@ void MidiListPanel::resized() {
   r.removeFromBottom(4);
   if (volumeStep_.isVisible()) {
     auto row = r.removeFromBottom(kRow);
-    const int w = juce::jmin(150, (row.getWidth() - 130) / 3);
-    volumeLabel_.setBounds(row.removeFromLeft(130));
-    for (auto* box : {&volumeStep_, &volumeLow_, &volumeHigh_}) box->setBounds(row.removeFromLeft(w).reduced(0, 1).withTrimmedRight(6));
+    volumeLabel_.setBounds(row.removeFromLeft(roomFor(volumeLabel_, 130)));
+    layAcross(row.reduced(0, 1), 6,
+              {{&volumeStep_, roomFor(volumeStep_, 144, kRow - 2)},
+               {&volumeLow_, roomFor(volumeLow_, 144, kRow - 2)},
+               {&volumeHigh_, roomFor(volumeHigh_, 144, kRow - 2)}});
     r.removeFromBottom(4);
   }
   state_.setBounds(r.removeFromBottom(kRow));

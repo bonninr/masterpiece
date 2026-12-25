@@ -38,7 +38,7 @@ public:
 
     juce::AudioDeviceManager devices;
     mp::ui::WizardPanel panel(proc, devices);
-    panel.setSize(560, 520);
+    panel.setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
     HidingDialog window;
     window.setContentNonOwned(&panel, true);
     window.setVisible(true);
@@ -107,7 +107,7 @@ public:
     {
       juce::AudioDeviceManager devices;
       mp::ui::WizardPanel panel(proc, devices);
-      panel.setSize(560, 520);
+      panel.setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
       HidingDialog window;
       window.setContentNonOwned(&panel, true);
       window.setVisible(true);
@@ -162,7 +162,7 @@ struct RealismShotsProbe final : mp::test::Test {
     {
       juce::AudioDeviceManager devices;
       mp::ui::WizardPanel panel(proc, devices);
-      panel.setSize(560, 520);
+      panel.setSize(mp::ui::WizardPanel::kWidth, mp::ui::WizardPanel::kHeight);
       HidingDialog window;
       window.setContentNonOwned(&panel, true);
       window.setVisible(true);

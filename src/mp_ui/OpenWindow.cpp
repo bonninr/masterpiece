@@ -4,6 +4,7 @@
 #include "InstallWindow.h"
 #include "Mobile.h"
 #include "Styles.h"
+#include "TextRoom.h"
 
 #include <algorithm>
 #include <map>
@@ -418,7 +419,7 @@ void OpenPanel::paint(juce::Graphics& g) { g.fillAll(tone(kBg)); }
 void OpenPanel::resized() {
   auto r = getLocalBounds().reduced(14);
   auto top = r.removeFromTop(kMobile ? 44 : 34);
-  sort_.setBounds(top.removeFromRight(130));
+  sort_.setBounds(top.removeFromRight(roomFor(sort_, 130, top.getHeight())));
   top.removeFromRight(8);
   search_.setBounds(top);
   r.removeFromTop(10);

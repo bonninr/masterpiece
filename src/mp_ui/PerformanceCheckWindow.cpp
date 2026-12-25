@@ -13,6 +13,7 @@
 #include "Mobile.h"
 #include "Panels.h"
 #include "Styles.h"
+#include "TextRoom.h"
 #include "UpdateCheck.h"
 
 namespace mp::ui {
@@ -590,11 +591,7 @@ void PerformanceCheckPanel::resized() {
   intro_.setBounds(r.removeFromTop(70));
   r.removeFromTop(6);
   auto row = r.removeFromTop(28);
-  start_.setBounds(row.removeFromLeft(100));
-  row.removeFromLeft(8);
-  apply_.setBounds(row.removeFromLeft(190));
-  row.removeFromLeft(8);
-  copy_.setBounds(row.removeFromLeft(120));
+  layAcross(row, 8, {{&start_, roomFor(start_, 100, 28)}, {&apply_, roomFor(apply_, 190, 28)}, {&copy_, roomFor(copy_, 120, 28)}});
   r.removeFromTop(6);
   status_.setBounds(r.removeFromTop(24));
   r.removeFromTop(6);

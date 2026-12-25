@@ -132,7 +132,7 @@ void TunerPanel::paint(juce::Graphics& g) {
   } else {
     g.setColour(tone(kDim));
     g.setFont(juce::FontOptions(18.0f));
-    g.drawText(TRANS("Hold a key to measure its pitch."), head, juce::Justification::centred);
+    g.drawFittedText(TRANS("Hold a key to measure its pitch."), head, juce::Justification::centred, 2);
   }
 
   // The scale: half a semitone flat to half a semitone sharp.

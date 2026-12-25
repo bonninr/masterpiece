@@ -38,6 +38,8 @@ private:
   void centrePitchOn(double hz);
   void setPitch(double hz);
   void typePitch(const juce::String& text);
+  int nameWidth(int width) const;
+  bool buttonsBelow(int width) const;
 
   MasterpieceProcessor& proc_;
   juce::Label temperamentLabel_, pitchLabel_, transposeLabel_;

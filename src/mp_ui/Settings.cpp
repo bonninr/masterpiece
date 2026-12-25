@@ -26,6 +26,7 @@
 #include "Ui.h"
 #include "UpdateCheck.h"
 #include "Mobile.h"
+#include "TextRoom.h"
 #include "../mp_audio/Translations.h"
 #include "../mp_audio/EqText.h"
 #include "../mp_audio/SpeakerCorrections.h"
@@ -1548,12 +1549,12 @@ void EnginePanel::resized() {
     r.removeFromTop(6);
   };
   const auto folder = [&r](juce::Label& label, juce::Label& value,
-                           std::initializer_list<std::pair<juce::Component*, int>> buttons) {
+                           std::initializer_list<std::pair<juce::TextButton*, int>> buttons) {
     if (!value.isVisible()) return;
     auto row = r.removeFromTop(kRow);
     label.setBounds(row.removeFromLeft(180));
     for (const auto& [b, w] : buttons) {
-      b->setBounds(row.removeFromRight(w).reduced(0, 2));
+      b->setBounds(row.removeFromRight(roomFor(*b, w, kRow - 4)).reduced(0, 2));
       row.removeFromRight(6);
     }
     value.setBounds(row);
@@ -1626,7 +1627,7 @@ void EnginePanel::resized() {
     organCacheLabel_.setBounds(row.removeFromLeft(180));
     organCache_.setBounds(row.removeFromLeft(200));
     row.removeFromLeft(8);
-    organCacheDelete_.setBounds(row.removeFromLeft(200));
+    organCacheDelete_.setBounds(row.removeFromLeft(roomFor(organCacheDelete_, 200, kRow)));
     r.removeFromTop(6);
   }
   folder(organRootLabel_, organRootValue_, {{&organRootChoose_, 90}, {&organRootDefault_, 80}});
@@ -1891,12 +1892,12 @@ void ReverbPanel::resized() {
   // As wide as its words, in any language.
   load_.setBounds(row.removeFromLeft(juce::jmax(110, load_.getBestWidthForHeight(kRow))));
   row.removeFromLeft(kGap);
-  clear_.setBounds(row.removeFromLeft(80));
+  clear_.setBounds(row.removeFromLeft(roomFor(clear_, 80, kRow)));
   row.removeFromLeft(kGap);
   irName_.setBounds(row);
   r.removeFromTop(kGap);
   row = r.removeFromTop(kRow);
-  mixLabel_.setBounds(row.removeFromLeft(60));
+  mixLabel_.setBounds(row.removeFromLeft(roomFor(mixLabel_, 60)));
   mix_.setBounds(row.removeFromLeft(320));
   row.removeFromLeft(kGap);
   midi_.setBounds(row.removeFromLeft(70));
@@ -2165,6 +2166,7 @@ RecorderPanel::RecorderPanel(MasterpieceProcessor& p) : proc_(p) {
                   "the metronome, so the click stays out of the file. Written on a "
                   "background thread at 24-bit; the audio callback only hands over "
                   "the block it has already finished."));
+  audioNote_.setMinimumHorizontalScale(1.0f);
 
   audioRecord_.onClick = [this] {
     audioFailed_ = proc_.startAudioRecording() == juce::File();
@@ -3458,7 +3460,7 @@ void MidiPanel::resized() {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
       keyboardsHeading_.setBounds(row.removeFromLeft(120));
-      learnManuals_.setBounds(row.removeFromLeft(190).reduced(2, 0));
+      learnManuals_.setBounds(row.removeFromLeft(roomFor(learnManuals_, 186, kRow) + 4).reduced(2, 0));
       for (auto& l : pistonLines_) l->setBounds(r.removeFromTop(kRow).reduced(12, 0));
       if (pistonLines_.empty()) noPistons_.setBounds(r.removeFromTop(kRow).reduced(12, 0));
     }
@@ -3467,10 +3469,10 @@ void MidiPanel::resized() {
   if (part_ == Part::Console) {
     r.removeFromTop(kGap);
     row = r.removeFromTop(kRow);
-    feedback_.setBounds(row.removeFromLeft(320));
-    echoLitLabel_.setBounds(row.removeFromLeft(44));
+    feedback_.setBounds(row.removeFromLeft(roomFor(feedback_, 320, kRow)));
+    echoLitLabel_.setBounds(row.removeFromLeft(roomFor(echoLitLabel_, 44)));
     echoLit_.setBounds(row.removeFromLeft(70).reduced(2, 1));
-    echoDarkLabel_.setBounds(row.removeFromLeft(54));
+    echoDarkLabel_.setBounds(row.removeFromLeft(roomFor(echoDarkLabel_, 54)));
     echoDark_.setBounds(row.removeFromLeft(100).reduced(2, 1));
     holdEcho_.setBounds(r.removeFromTop(kRow));
     sustain_.setBounds(r.removeFromTop(kRow));
@@ -3479,27 +3481,34 @@ void MidiPanel::resized() {
     cancelResets_.setBounds(r.removeFromTop(kRow));
     leaveHeld_.setBounds(r.removeFromTop(kRow));
     noiseFilter_.setBounds(r.removeFromTop(kRow));
-    row = r.removeFromTop(kRow);
-    archive_.setBounds(row.removeFromLeft(200));
-    archiveSilence_.setBounds(row.removeFromLeft(200).reduced(2, 1));
-    archiveSize_.setBounds(row.removeFromLeft(110).reduced(2, 1));
-    archiveAge_.setBounds(row.removeFromLeft(120).reduced(2, 1));
+    layAcross(r.removeFromTop(kRow).reduced(0, 1), 4,
+              {{&archive_, roomFor(archive_, 198, kRow)},
+               {&archiveSilence_, roomFor(archiveSilence_, 196, kRow - 2)},
+               {&archiveSize_, roomFor(archiveSize_, 106, kRow - 2)},
+               {&archiveAge_, roomFor(archiveAge_, 116, kRow - 2)}});
   }
   if (part_ == Part::Events) {
+    const int names = columnFor({&powerHeading_, &lampLabel_, &loadMessageLabel_, &unloadMessageLabel_, &consoleHeading_,
+                                 &scoreHeading_, &scoreSendsLabel_},
+                                120, juce::jmax(120, r.getWidth() - 640));
+    // The buttons that learn stand in columns, three to a row.
+    int column = 146;
+    for (const auto& l : learnButtons_) column = roomFor(*l.button, column, kRow);
+    column = juce::jmin(column + 4, juce::jmax(150, (r.getWidth() - names - 2 * 6) / 3));
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    powerHeading_.setBounds(row.removeFromLeft(120));
-    learnQuit_.setBounds(row.removeFromLeft(150).reduced(2, 0));
+    powerHeading_.setBounds(row.removeFromLeft(names));
+    learnQuit_.setBounds(row.removeFromLeft(column).reduced(2, 0));
     row.removeFromLeft(6);
-    learnPowerOff_.setBounds(row.removeFromLeft(150).reduced(2, 0));
+    learnPowerOff_.setBounds(row.removeFromLeft(column).reduced(2, 0));
     if (powerOffNeeds_.isVisible()) {
       row = r.removeFromTop(kRow);
-      row.removeFromLeft(120);
+      row.removeFromLeft(names);
       powerOffNeeds_.setBounds(row);
     }
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    lampLabel_.setBounds(row.removeFromLeft(120));
+    lampLabel_.setBounds(row.removeFromLeft(names));
     lampKind_.setBounds(row.removeFromLeft(150).reduced(2, 0));
     row.removeFromLeft(6);
     lampChannel_.setBounds(row.removeFromLeft(150).reduced(2, 0));
@@ -3507,19 +3516,19 @@ void MidiPanel::resized() {
     lampNumber_.setBounds(row.removeFromLeft(90).reduced(2, 0));
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    row.removeFromLeft(120);
+    row.removeFromLeft(names);
     lampLit_.setBounds(row.removeFromLeft(228).reduced(2, 2));
     row.removeFromLeft(6);
     lampDark_.setBounds(row.removeFromLeft(228).reduced(2, 2));
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    loadMessageLabel_.setBounds(row.removeFromLeft(120));
+    loadMessageLabel_.setBounds(row.removeFromLeft(names));
     loadMessage_.setBounds(row.removeFromLeft(306).reduced(2, 2));
     row.removeFromLeft(6);
     sendLoadMessage_.setBounds(row.removeFromLeft(150).reduced(2, 0));
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    unloadMessageLabel_.setBounds(row.removeFromLeft(120));
+    unloadMessageLabel_.setBounds(row.removeFromLeft(names));
     unloadMessage_.setBounds(row.removeFromLeft(306).reduced(2, 2));
     row.removeFromLeft(6);
     sendUnloadMessage_.setBounds(row.removeFromLeft(150).reduced(2, 0));
@@ -3530,34 +3539,34 @@ void MidiPanel::resized() {
     if (!shownSimple_) {
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
-      consoleHeading_.setBounds(row.removeFromLeft(120));
+      consoleHeading_.setBounds(row.removeFromLeft(names));
       for (auto* b : {&learnPagePrev_, &learnPageNext_, &learnLayout_}) {
-        b->setBounds(row.removeFromLeft(150).reduced(2, 0));
+        b->setBounds(row.removeFromLeft(column).reduced(2, 0));
         row.removeFromLeft(6);
       }
       r.removeFromTop(4);
       row = r.removeFromTop(kRow);
-      row.removeFromLeft(120);
+      row.removeFromLeft(names);
       for (auto* b : {&learnStopList_, &learnKeyboard_, &learnCombinations_}) {
-        b->setBounds(row.removeFromLeft(150).reduced(2, 0));
+        b->setBounds(row.removeFromLeft(column).reduced(2, 0));
         row.removeFromLeft(6);
       }
     }
 
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    scoreHeading_.setBounds(row.removeFromLeft(120));
+    scoreHeading_.setBounds(row.removeFromLeft(names));
     for (auto* b : {&learnScoreBack_, &learnScoreForward_}) {
-      b->setBounds(row.removeFromLeft(150).reduced(2, 0));
+      b->setBounds(row.removeFromLeft(column).reduced(2, 0));
       row.removeFromLeft(6);
     }
     // The message sent, on a row of its own, as the ready lamp's.
     r.removeFromTop(4);
     row = r.removeFromTop(kRow);
-    scoreSendsLabel_.setBounds(row.removeFromLeft(120));
-    scoreKind_.setBounds(row.removeFromLeft(150).reduced(2, 0));
+    scoreSendsLabel_.setBounds(row.removeFromLeft(names));
+    scoreKind_.setBounds(row.removeFromLeft(column).reduced(2, 0));
     row.removeFromLeft(6);
-    scoreChannel_.setBounds(row.removeFromLeft(150).reduced(2, 0));
+    scoreChannel_.setBounds(row.removeFromLeft(column).reduced(2, 0));
     row.removeFromLeft(6);
     scoreForward_.setBounds(row.removeFromLeft(60).reduced(2, 2));
     row.removeFromLeft(6);
@@ -3567,11 +3576,11 @@ void MidiPanel::resized() {
   r.removeFromTop(kGap);
   row = r.removeFromTop(kRow);
   if (clearMap_.isVisible()) {
-    clearMap_.setBounds(row.removeFromLeft(150));
+    clearMap_.setBounds(row.removeFromLeft(roomFor(clearMap_, 150, kRow)));
     row.removeFromLeft(kGap);
   }
   if (part_ == Part::Organ) {
-    fromGrandOrgue_.setBounds(row.removeFromLeft(150));
+    fromGrandOrgue_.setBounds(row.removeFromLeft(roomFor(fromGrandOrgue_, 150, kRow)));
     row.removeFromLeft(kGap);
   }
   mapStatus_.setBounds(row);
@@ -3646,9 +3655,9 @@ public:
   void resized() override {
     auto r = getLocalBounds().reduced(12);
     auto top = r.removeFromTop(kRow);
-    heading_.setBounds(top.removeFromLeft(160));
-    on_.setBounds(top.removeFromLeft(70));
-    flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    heading_.setBounds(top.removeFromLeft(roomFor(heading_, 160)));
+    on_.setBounds(top.removeFromLeft(roomFor(on_, 70, kRow)));
+    flat_.setBounds(top.removeFromRight(roomFor(flat_, 80, kRow - 2)).reduced(0, 1));
     r.removeFromTop(kGap);
     curveArea_ = r.removeFromTop(110);
     r.removeFromTop(kGap);
@@ -4832,7 +4841,7 @@ void VoicingPanel::resized() {
   scopeLabel_.setBounds(row.removeFromLeft(labelW));
   scope_.setBounds(row.removeFromLeft(180).reduced(0, 1));
   row.removeFromLeft(kGap);
-  noteLabel_.setBounds(row.removeFromLeft(80));
+  noteLabel_.setBounds(row.removeFromLeft(roomFor(noteLabel_, 80)));
   note_.setBounds(row.removeFromLeft(110).reduced(0, 1));
   row.removeFromLeft(kGap);
   keysChoose_.setBounds(row.removeFromLeft(190));
@@ -4870,15 +4879,13 @@ void VoicingPanel::resized() {
   // Every pipe: the rank's fader, then the pipes, scrolled when they outgrow
   // the width.
   row = r.removeFromTop(kRow);
-  pipesLabel_.setBounds(row.removeFromLeft(220));
-  deskFieldLabel_.setBounds(row.removeFromLeft(56));
-  deskField_.setBounds(row.removeFromLeft(120).reduced(0, 1));
-  row.removeFromLeft(kGap);
-  rankEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
-  row.removeFromLeft(kGap);
-  pipeEq_.setBounds(row.removeFromLeft(110).reduced(0, 1));
-  row.removeFromLeft(kGap);
-  fill_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  layAcross(row.reduced(0, 1), kGap,
+            {{&pipesLabel_, 212},
+             {&deskFieldLabel_, roomFor(deskFieldLabel_, 48)},
+             {&deskField_, 120},
+             {&rankEq_, roomFor(rankEq_, 110, kRow - 2)},
+             {&pipeEq_, roomFor(pipeEq_, 110, kRow - 2)},
+             {&fill_, roomFor(fill_, 130, kRow - 2)}});
   status_.setBounds(r.removeFromBottom(kRow));
   auto pipes = r.removeFromTop(std::min(r.getHeight(), 190));
   // The rank's track and the pipes' tracks level with each other: the
@@ -4957,7 +4964,7 @@ public:
       if (withPipes.count(proc_.liveDivisionIndexOf(id)) != 0) ids.push_back(id);
     std::sort(ids.begin(), ids.end());
     for (Id id : ids) addRow(id);
-    setSize(kName + 4 * (kSlider + kGap) + kEqButton + 24,
+    setSize(kName + 4 * (kSlider + kGap) + eqButton() + 24,
             12 + 2 * kRow + kGap + static_cast<int>(rows_.size()) * (kRow + 4) + 12);
   }
 
@@ -4979,12 +4986,13 @@ public:
         s->setBounds(line.removeFromLeft(kSlider));
         line.removeFromLeft(kGap);
       }
-      row->eq.setBounds(line.removeFromLeft(kEqButton).reduced(0, 1));
+      row->eq.setBounds(line.removeFromLeft(eqButton()).reduced(0, 1));
     }
   }
 
 private:
-  static constexpr int kName = 130, kSlider = 150, kEqButton = 60;
+  static constexpr int kName = 130, kSlider = 150;
+  int eqButton() const { return rows_.empty() ? 60 : roomFor(rows_.front()->eq, 60, kRow - 2); }
   struct Row {
     Id id = 0;
     juce::Label name;
@@ -5209,41 +5217,42 @@ public:
   void resized() override {
     auto r = getLocalBounds().reduced(12);
     auto top = r.removeFromTop(kRow);
-    heading_.setBounds(top.removeFromLeft(100));
+    const int names = columnFor({&heading_, &profileName_, &speakerName_}, 100, juce::jmax(100, r.getWidth() / 4));
+    heading_.setBounds(top.removeFromLeft(names));
     output_.setBounds(top.removeFromLeft(200).reduced(0, 1));
     top.removeFromLeft(kGap);
-    on_.setBounds(top.removeFromLeft(70));
-    flat_.setBounds(top.removeFromRight(80).reduced(0, 1));
+    on_.setBounds(top.removeFromLeft(roomFor(on_, 70, kRow)));
+    flat_.setBounds(top.removeFromRight(roomFor(flat_, 80, kRow - 2)).reduced(0, 1));
     top.removeFromRight(kGap);
-    export_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    export_.setBounds(top.removeFromRight(roomFor(export_, 90, kRow - 2)).reduced(0, 1));
     top.removeFromRight(kGap);
-    import_.setBounds(top.removeFromRight(90).reduced(0, 1));
+    import_.setBounds(top.removeFromRight(roomFor(import_, 90, kRow - 2)).reduced(0, 1));
     r.removeFromTop(kGap);
     auto prof = r.removeFromTop(kRow);
-    profileName_.setBounds(prof.removeFromLeft(100));
+    profileName_.setBounds(prof.removeFromLeft(names));
     profile_.setBounds(prof.removeFromLeft(200).reduced(0, 1));
     prof.removeFromLeft(kGap);
-    saveProfile_.setBounds(prof.removeFromLeft(140).reduced(0, 1));
+    saveProfile_.setBounds(prof.removeFromLeft(roomFor(saveProfile_, 140, kRow - 2)).reduced(0, 1));
     prof.removeFromLeft(kGap);
-    deleteProfile_.setBounds(prof.removeFromLeft(120).reduced(0, 1));
+    deleteProfile_.setBounds(prof.removeFromLeft(roomFor(deleteProfile_, 120, kRow - 2)).reduced(0, 1));
     r.removeFromTop(kGap);
     auto spk = r.removeFromTop(kRow);
-    speakerName_.setBounds(spk.removeFromLeft(100));
+    speakerName_.setBounds(spk.removeFromLeft(names));
     speakerSearch_.setBounds(spk.removeFromLeft(260).reduced(0, 1));
     spk.removeFromLeft(kGap);
     credit_.setBounds(spk);
     auto corr = r.removeFromBottom(kRow);
     r.removeFromBottom(kGap);
-    corrName_.setBounds(corr.removeFromLeft(120));
-    corrLoad_.setBounds(corr.removeFromLeft(80).reduced(0, 1));
+    corrName_.setBounds(corr.removeFromLeft(roomFor(corrName_, 120)));
+    corrLoad_.setBounds(corr.removeFromLeft(roomFor(corrLoad_, 80, kRow - 2)).reduced(0, 1));
     corr.removeFromLeft(kGap);
     corrHelp_.setBounds(corr.removeFromRight(kRow).reduced(3));
     corr.removeFromRight(kGap);
-    corrClear_.setBounds(corr.removeFromRight(70).reduced(0, 1));
+    corrClear_.setBounds(corr.removeFromRight(roomFor(corrClear_, 70, kRow - 2)).reduced(0, 1));
     corr.removeFromRight(kGap);
     corrLevel_.setBounds(corr.removeFromRight(170).reduced(0, 3));
     corr.removeFromRight(kGap);
-    corrOn_.setBounds(corr.removeFromRight(60));
+    corrOn_.setBounds(corr.removeFromRight(roomFor(corrOn_, 60, kRow)));
     corr.removeFromRight(kGap);
     corrFile_.setBounds(corr);
     r.removeFromTop(kGap);
@@ -6120,7 +6129,8 @@ public:
     for (auto& row : rows_) {
       auto line = juce::Rectangle<int>(0, y, w, kRow);
       row.pick->setBounds(line.removeFromLeft(100));
-      row.name->setBounds(line.removeFromLeft(190).reduced(0, 1));
+      const int example = textWidth(row.name->getFont(), row.name->getTextToShowWhenEmpty()) + 12;
+      row.name->setBounds(line.removeFromLeft(juce::jlimit(190, juce::jmax(190, w * 2 / 5), example)).reduced(0, 1));
       line.removeFromLeft(kGap);
       row.mode->setBounds(line.removeFromLeft(90).reduced(0, 1));
       line.removeFromLeft(kGap);
@@ -6420,9 +6430,9 @@ public:
     mixTo_.setBounds(boxes.reduced(0, 1));
     r.removeFromBottom(4);
     auto buttons = r.removeFromBottom(kRow);
-    tickShown_.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+    tickShown_.setBounds(buttons.removeFromLeft(roomFor(tickShown_, 170, kRow - 2)).reduced(0, 1));
     buttons.removeFromLeft(6);
-    untick_.setBounds(buttons.removeFromLeft(110).reduced(0, 1));
+    untick_.setBounds(buttons.removeFromLeft(roomFor(untick_, 110, kRow - 2)).reduced(0, 1));
     r.removeFromBottom(kGap);
     viewport_.setBounds(r);
     int count = 0;
@@ -7965,11 +7975,11 @@ void LogPanel::resized() {
   auto buttons = r.removeFromTop(kMobile ? 40 : 30);
   if (open_.isVisible()) open_.setBounds(buttons.removeFromLeft(180).reduced(0, 1));
   buttons.removeFromLeft(open_.isVisible() ? 8 : 0);
-  check_.setBounds(buttons.removeFromLeft(130).reduced(0, 1));
+  check_.setBounds(buttons.removeFromLeft(roomFor(check_, 130, buttons.getHeight() - 2)).reduced(0, 1));
   buttons.removeFromLeft(8);
-  copy_.setBounds(buttons.removeFromLeft(140).reduced(0, 1));
+  copy_.setBounds(buttons.removeFromLeft(roomFor(copy_, 140, buttons.getHeight() - 2)).reduced(0, 1));
   buttons.removeFromLeft(8);
-  export_.setBounds(buttons.removeFromLeft(170).reduced(0, 1));
+  export_.setBounds(buttons.removeFromLeft(roomFor(export_, 170, buttons.getHeight() - 2)).reduced(0, 1));
   buttons.removeFromLeft(8);
   if (send_.isVisible()) send_.setBounds(buttons.removeFromLeft(220).reduced(0, 1));
   if (silentCheck_.isVisible()) silentCheck_.setBounds(buttons.removeFromLeft(190).reduced(0, 1));
@@ -8527,7 +8537,10 @@ void LanguagePanel::resized() {
   heading_.setBounds(r.removeFromTop(kRow));
   language_.setBounds(r.removeFromTop(kRow).removeFromLeft(260).reduced(0, 1));
   r.removeFromTop(kGap);
-  constexpr int labelW = 130;
+  // The four parts' names stand 16 px in.
+  const int labelW =
+      juce::jmax(columnFor({&sizeLabel_, &fontLabel_, &presetLabel_}, 130, 226),
+                 columnFor({&coloursLabel_, &controlsLabel_, &shapeLabel_, &buttonColoursLabel_}, 114, 210) + 16);
   auto row = r.removeFromTop(kRow);
   sizeLabel_.setBounds(row.removeFromLeft(labelW));
   size_.setBounds(row.removeFromLeft(160).reduced(0, 1));
@@ -8540,9 +8553,9 @@ void LanguagePanel::resized() {
   presetLabel_.setBounds(row.removeFromLeft(labelW));
   preset_.setBounds(row.removeFromLeft(260).reduced(0, 1));
   row.removeFromLeft(8);
-  saveStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  saveStyle_.setBounds(row.removeFromLeft(roomFor(saveStyle_, 130, kRow - 2)).reduced(0, 1));
   row.removeFromLeft(4);
-  deleteStyle_.setBounds(row.removeFromLeft(130).reduced(0, 1));
+  deleteStyle_.setBounds(row.removeFromLeft(roomFor(deleteStyle_, 130, kRow - 2)).reduced(0, 1));
   // The parts, under the style they change.
   for (auto [label, box] : {std::pair{&coloursLabel_, &colours_}, std::pair{&controlsLabel_, &controls_},
                             std::pair{&shapeLabel_, &shape_}, std::pair{&buttonColoursLabel_, &buttonColours_}}) {
