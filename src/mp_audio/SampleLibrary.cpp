@@ -396,8 +396,7 @@ std::filesystem::path standardNoiseFor(const std::string& fileName, const juce::
   return mp::pathOf(out.getFullPathName().toStdString());
 }
 
-// Whether every sample is a whole 16-bit count, as a 16-bit file decodes:
-// mixed to mono, converted in rate or faded, it usually is not.
+// Whether every sample is a whole 16-bit count, as a 16-bit file decodes.
 bool holdsSixteenBits(const juce::AudioBuffer<float>& b, int channels, int64_t frames) {
   for (int c = 0; c < channels; ++c) {
     const float* d = b.getReadPointer(c);
@@ -1005,10 +1004,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   if (asked > 0.0) {
     bakePitch = asked;
     if (!(bakePitch > 0.5 && bakePitch < 2.0)) bakePitch = 1.0;
-    if (bakeTo <= 0.0 && bake->rate > 0.0)
-      bakeTo = !bake->keepHalfRate || out.sampleRate > 0.5 * bake->rate + 1.0 ? bake->rate
-               : std::abs(bake->rate - 2.0 * out.sampleRate) <= 2.0          ? out.sampleRate
-                                                                             : 0.5 * bake->rate;
+    if (bakeTo <= 0.0 && bake->rate > 0.0) bakeTo = retunedRate(out.sampleRate, bake->rate, bake->keepHalfRate);
     const bool bakeRateMoves = bakeTo > 0.0 && std::abs(bakeTo - out.sampleRate) > 1.0;
     if (bakePitch != 1.0 || bakeRateMoves) {
       const double step = bakePitch * (bakeRateMoves ? out.sampleRate / bakeTo : 1.0);
@@ -1075,20 +1071,6 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
       }
       out.loopFadeBaked = fade;
     }
-    // A 16-bit file retuned or faded here goes back to whole 16-bit counts,
-    // so it is held in two bytes a sample as the file is (holdsSixteenBits);
-    // between counts it took three. The rounding sits at the file's own
-    // 16-bit floor.
-    if ((out.bakedRatio != 1.0 || out.loopFadeBaked > 0 || out.shelfBaked) && reader.bitsPerSample > 0 &&
-        reader.bitsPerSample <= 16 && channels == static_cast<int>(reader.numChannels)) {
-      for (int c = 0; c < channels; ++c) {
-        float* d = scratch.getWritePointer(c);
-        for (int64_t i = 0; i < want; ++i) {
-          const float r = std::round(d[i] * 32768.0f);
-          d[i] = (std::isfinite(r) ? std::clamp(r, -32768.0f, 32767.0f) : 0.0f) / 32768.0f;
-        }
-      }
-    }
   }
   if (targetRate > 0.0 && std::abs(targetRate - out.sampleRate) > 1.0) {
     const double ratio = out.sampleRate / targetRate;   // source frames per output frame
@@ -1127,6 +1109,19 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     out.numFrames = newFrames;
     out.sampleRate = targetRate;
   }
+
+  // A 16-bit file changed above goes back to whole 16-bit counts: mixed to
+  // mono, shortened with a fade, retuned, filtered or converted in rate. It is
+  // then held in two bytes a sample as the file is (holdsSixteenBits,
+  // narrowSampleBuffer). Between counts it took three, and its low byte, which
+  // holds nothing the file had, does not compress. The rounding sits at the
+  // file's own 16-bit floor.
+  if (!wholeCounts && (storage == SampleStorage::Int24 || storage == SampleStorage::Int20) &&
+      !reader.usesFloatingPointData && reader.bitsPerSample > 0 && reader.bitsPerSample <= 16)
+    for (int c = 0; c < channels; ++c) {
+      float* d = scratch.getWritePointer(c);
+      for (int64_t i = 0; i < want; ++i) d[i] = wholeSixteenBits(d[i]);
+    }
 
   const auto count = static_cast<size_t>(want) * static_cast<size_t>(channels);
 
@@ -1718,12 +1713,9 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape, bool mono) const 
                       : storage_ == SampleStorage::Int20 ? 2.5
                                                          : 4.0;
   // A 16-bit file read at 24 or 20 bits is held at 16 (narrowSampleBuffer,
-  // holdsSixteenBits). Mixed down to mono, or converted in rate, it usually
-  // is not: those keep the wider size.
+  // holdsSixteenBits), in mono and at another rate too.
   if ((storage_ == SampleStorage::Int24 || storage_ == SampleStorage::Int20) &&
-      shape.bits > 0 && shape.bits <= 16 &&
-      (!mono || shape.channels == 1) &&
-      (loadRate_ <= 0.0 || shape.rate <= 0.0 || std::abs(loadRate_ - shape.rate) <= 1.0))
+      shape.bits > 0 && shape.bits <= 16)
     storeBytes = 2.0;
   // Coded, a sample takes a third to a half of its plain size, light a
   // little more, high and max less: the upper end is the estimate, so a set
@@ -1735,14 +1727,21 @@ int64_t SampleLibrary::residentBytes(const SampleShape& shape, bool mono) const 
                   : codeLevel_ == mp::SplitRiceLevel::Light      ? 0.6
                                                                  : 0.5;
   int64_t frames = shape.frames;
-  if (loadRate_ > 0.0 && shape.rate > 0.0)
-    frames = static_cast<int64_t>(static_cast<double>(frames) * loadRate_ / shape.rate);
   const bool shortOnes = shortReleases_ && (shape.keptBy & kKeptAlways) == 0;
-  if (shape.releaseOnly && (releaseMaxMs_ > 0 || shortOnes)) {
-    const double rate = loadRate_ > 0.0 ? loadRate_ : shape.rate > 0.0 ? shape.rate : 48000.0;
+  // The rate it is held at. Retuned at load, a file held whole takes the
+  // device's, so a 96 kHz organ on a 48 kHz device takes half its frames. A
+  // release streamed from its file keeps the file's.
+  const bool cut = shape.releaseOnly && (releaseMaxMs_ > 0 || shortOnes);
+  const bool streamed = !cut && shape.releaseOnly && streamReleases_ && !shape.fromPackage;
+  double rate = shape.rate > 0.0 ? shape.rate : 48000.0;
+  if (loadRate_ > 0.0) rate = loadRate_;
+  else if (shape.rate > 0.0 && !streamed && bakes() && bakeRate_ > 0.0)
+    rate = retunedRate(shape.rate, bakeRate_, bakeHalfRate_);
+  if (shape.rate > 0.0) frames = static_cast<int64_t>(static_cast<double>(frames) * rate / shape.rate);
+  if (cut) {
     const int most = !shortOnes ? releaseMaxMs_ : releaseMaxMs_ > 0 ? std::min(releaseMaxMs_, kShortReleaseMs) : kShortReleaseMs;
     frames = std::min(frames, static_cast<int64_t>(most * rate / 1000.0));
-  } else if (shape.releaseOnly && streamReleases_ && !shape.fromPackage) {
+  } else if (streamed) {
     frames = std::min(frames, streamHeadFor(frames));
   }
   const int channels = mono ? 1 : shape.channels;
@@ -3201,6 +3200,12 @@ std::string SampleLibrary::cacheFingerprint(const std::unordered_set<Id>* onlyRa
   // A lossy level has a number of its own, so a change of it writes the
   // cache again.
   if (codeSamples_) s += "|z" + std::to_string(compressSetting(codeLevel_, codeLossy_));
+  // A 16-bit file stays at 16 bits in mono, shortened and at another rate
+  // (readInto). A cache written before holds it wider: passed over once. Any
+  // other load keeps the fingerprint it had.
+  if ((storage_ == SampleStorage::Int24 || storage_ == SampleStorage::Int20) &&
+      (loadMono_ || releaseMaxMs_ > 0 || loadRate_ > 0.0 || !monoSamples_.empty() || shortReleases_))
+    s += "|x16";
   // A partial load holds a different set of samples from a full one, and the
   // two must never be mistaken for each other: a cache written by
   // --preload-drawn would otherwise come back as a whole organ with most of

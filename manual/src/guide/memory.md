@@ -53,7 +53,7 @@ The **Bits per sample** box chooses what one held frame costs.
 
 | Option | Bytes per sample | What it holds |
 |---|---|---|
-| **As recorded** | 3 for a 24-bit file, 2 for a 16-bit file | The integers of the file unchanged, at the file's own width. The audio in memory is bit-for-bit what the file holds. A 16-bit file is held at 2 bytes whenever its samples still fit 16 bits after reading; folded to mono or converted in rate, it usually takes 3. |
+| **As recorded** | 3 for a 24-bit file, 2 for a 16-bit file | The width of the file. A sample that needs no retuning at load is bit-for-bit what the file holds. A 16-bit file takes 2 bytes, in mono and at another sample rate too. |
 | **20-bit** | 2.5 for a 24-bit file, 2 for a 16-bit file | Each sample requantised to 20 bits against its own file's peak, packed so two samples take five bytes. A 16-bit file is held at its own sixteen bits, bit-for-bit. |
 | **16-bit** | 2 | Each sample requantised to 16 bits against its own file's peak, so a stop recorded 20 dB down keeps all sixteen bits. The scale folds into the voice gain and costs nothing while playing. |
 | **32-bit float** | 4 | The decoder's floating-point result. |
@@ -158,7 +158,7 @@ The **Sample rate** box converts every sample to one rate as it is read, with a 
 
 | Option | Effect |
 |---|---|
-| **As recorded** | Each file keeps its own rate. |
+| **As recorded** | Each sample takes the rate of the sound card as the program retunes it at load. |
 | **48 kHz** | Every file is converted to 48,000 Hz. |
 | **44.1 kHz** | Every file is converted to 44,100 Hz. |
 
@@ -242,9 +242,10 @@ The **Stops, ranks and perspectives** tab estimates what the organ will take bef
 
 For each sample the estimate takes the frame count, the bit depth, the channels and the rate from the file header, and applies the current settings:
 
-- the resident format: 2, 2.5, 3 or 4 bytes per sample, and 2 for a 16-bit file at **As recorded** that is neither folded to mono nor converted in rate;
+- the resident format: 2, 2.5, 3 or 4 bytes per sample, and 2 for a 16-bit file at **As recorded** or **20-bit**;
 - compression: half the plain size, the larger end of what the codec reaches, so a set that fits by the estimate fits;
-- mono, the load rate and **Notes loaded**;
+- mono and **Notes loaded**;
+- the rate of the samples in memory: the one chosen in **Sample rate**, or the rate of the sound card at **As recorded**, so a 96 kHz set takes half on a 48 kHz sound card. A release streamed from the disk counts at the rate of its file;
 - **Releases**: a release the choice leaves out counts nothing;
 - **Release length**, and, for a release played only as a release, the streamed head. A release inside a package is held whole and counted whole.
 

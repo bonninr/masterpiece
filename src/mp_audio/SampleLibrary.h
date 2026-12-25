@@ -292,6 +292,13 @@ public:
   // retuned at load, and one recorded lower is brought to that rate, so the voices can render at the samples' rate and the
   // processor raise each bus once (#1591). The pitch is baked as before.
   void setBakeKeepsHalfRate(bool on) { bakeHalfRate_ = on; }
+  // The rate a file is held at when it is retuned at load: the device's, or
+  // half of it for a file no higher (setBakeKeepsHalfRate).
+  static double retunedRate(double fileRate, double deviceRate, bool keepHalfRate) {
+    return !keepHalfRate || fileRate > 0.5 * deviceRate + 1.0 ? deviceRate
+           : std::abs(deviceRate - 2.0 * fileRate) <= 2.0     ? fileRate
+                                                              : 0.5 * deviceRate;
+  }
   // The rate the samples held have, the rate the voices can render at. A few
   // at a lower rate, up to one in ten, do not count: many sets have noises at
   // 44.1 kHz among thousands of files at 48, and the voices read those
