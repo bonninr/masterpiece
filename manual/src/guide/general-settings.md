@@ -49,6 +49,8 @@ Each page has a **Save** button at its top. Most settings act and are saved as t
 | **Package folder** | Where the player keeps packages. A composite organ looks here, and in the folders directly in it, for the organs it plays. | **None** | **Choose...** opens a folder chooser; **Clear** removes it | At the next load | Advanced |
 | **Sample cache** | Whether organs keep a cache of their decoded samples on disk, so the next load of the same organ is a read. **On**: each organ keeps one cache, rebuilt in place when its loading settings change. An organ's own setting, **Organ cache** on [Organ settings > Loading](organ-settings.md#loading), can turn its cache on or off. | **On** | **On**, **Off** | At the next load | Both |
 | **Cache saving** | When the cache of a new load is written. **Before playing**: the first load takes longer and nothing competes with the sound. **During silences**: the organ plays at once and the samples are saved whenever nothing sounds; until they are, the next load reads them again. | **Before playing** | **Before playing**, **During silences** | At the next load | Both |
+| **Play while loading** | Whether an organ with a sample cache opens after its first pipes, with the others coming in while it plays. See [Sample loading and memory](memory.md). | On | On, off | At the next load | Advanced |
+| **Load first** | Which pipes come first. These are the pipes of the last session, the most played ones, the main manual and the pedal, or whole ranks. **Forget** deletes the record of the pipes played. | **Last session** | **Last session**, **Most played**, **Main manual**, **Whole ranks** | At the next load | Advanced |
 
 Under them, the language and the look of the text:
 
@@ -584,6 +586,8 @@ The global file is `settings.mpglobal` in the data folder. It holds what belongs
 | `archive`, `archivesilence`, `archivemb`, `archivedays` | The archive switch, and its silence in seconds, size in MB and age in days, each written when it differs from the default. | **Archive everything played** |
 | `combinationsontop`, `combinationsview` | `1` while on top; the view, `1` combinations only, `2` sequencer only. Written only when not the default. | **Always on top** and the view box in the combinations window |
 | `cachewhileplaying` | `1`. Written only while on. | **Cache saving** set to **During silences** |
+| `playwhileloading` | `0`. Written only while off. | **Play while loading** |
+| `loadfirst` | `2` most played, `3` main manual, `4` whole ranks. Written only for a choice other than **Last session**. | **Load first** |
 | `samplecache` | `0` off; on otherwise. Always written. | **Sample cache** on the General page |
 | `setoffafterstore` | `1`. Written only while on. | **Set turns off after storing** in the combinations window |
 | `pistonsleavebass` | `1`. Written only while on. | **Pistons leave the bass coupler** in the combinations window |

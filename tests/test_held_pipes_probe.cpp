@@ -75,6 +75,7 @@ public:
       proc.setCodeLevel(l);
     }
     const auto loaded = proc.loadOrgan(odf, 0, false);
+    proc.finishLoadingSamples();  // the probe plays faster than the clock
     MP_CHECK(loaded.ok && !loaded.incomplete, "the whole organ loads: " + std::to_string(loaded.samples.loaded) + " of " +
                                                   std::to_string(loaded.samples.wanted) + " samples");
     if (!loaded.ok || loaded.incomplete) return;

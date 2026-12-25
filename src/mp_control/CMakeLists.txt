@@ -8,6 +8,7 @@ add_library(mp_control STATIC Control.h Control.cpp MidiMap.h MidiMap.cpp Device
                               Combinations.h Combinations.cpp
                               StageSwitches.h StageSwitches.cpp
                               PlayerCombinations.h PlayerCombinations.cpp
+                              PedalCoupling.h LoadingOrder.h LoadingOrder.cpp
                               LcdPanel.h LcdPanel.cpp
                               WindSolver.h WindSolver.cpp
                               ConsoleProfile.h ConsoleProfile.cpp)

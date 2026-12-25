@@ -718,7 +718,7 @@ void MasterpieceProcessor::prepareEngine(double sampleRate, int samplesPerBlock)
   enclosureFilters_.clear();
   enclosureBusIndex_.clear();
   pipeStackBus_.clear();
-  pipeStarts_.clear();
+  clearPipeStarts();
   // Stable bus order: enclosure ids ascending, so a reload of the same organ
   // produces the same layout and a saved registration still lines up.
   std::vector<Id> boxes;
@@ -5283,6 +5283,8 @@ bool MasterpieceProcessor::writeGlobalFile() const {
   if (combinationsFolded_ != 0) text << "combinationsfolded " << combinationsFolded_ << "\n";
   if (frameButtons_ != 0) text << "framebuttons " << frameButtons_ << "\n";
   if (cacheWhilePlaying_.load()) text << "cachewhileplaying 1\n";
+  if (!playWhileLoading_.load()) text << "playwhileloading 0\n";
+  if (loadFirst() != LoadFirst::LastSession) text << "loadfirst " << loadFirst_.load() << "\n";
   if (!tuneAtLoad_.load()) text << "tuneatload 0\n";
   text << "samplecache " << static_cast<int>(cacheMode_) << "\n";
   if (setOffAfterStore_.load()) text << "setoffafterstore 1\n";
@@ -5739,6 +5741,10 @@ bool MasterpieceProcessor::loadGlobalDefaults() {
       archiveDays_ = juce::jmax(1, val.getIntValue());
     } else if (key == "cachewhileplaying") {
       cacheWhilePlaying_.store(val.getIntValue() != 0);
+    } else if (key == "playwhileloading") {
+      playWhileLoading_.store(val.getIntValue() != 0);
+    } else if (key == "loadfirst") {
+      loadFirst_.store(juce::jlimit(1, 4, val.getIntValue()));
     } else if (key == "tuneatload") {
       tuneAtLoad_.store(val.getIntValue() != 0);
     } else if (key == "samplecache" || key == "cache") {
@@ -6853,6 +6859,7 @@ void MasterpieceProcessor::applySavedLiveLevels() {
 }
 
 bool MasterpieceProcessor::saveSettingsIfDirty() {
+  savePlayedPipes(false);
   // A fader moved since the last flush, from the mixer, MIDI or the API.
   if (livePairsDirty_.exchange(false, std::memory_order_acq_rel)) mixerDirty_.store(true, std::memory_order_release);
   if (liveLevelsDirty_.exchange(false, std::memory_order_acq_rel)) settingsDirty_.store(true, std::memory_order_release);
@@ -7431,7 +7438,6 @@ void MasterpieceProcessor::resolveSamplePitches() {
   // pipework's copies that a sounding note reads. Resolving only the registry
   // would look entirely correct in a debugger and change nothing anybody can
   // hear.
-  const auto provider = samples_.provider();
   std::unordered_map<Id, std::pair<double, double>> resolved; // id -> {fileNote, hz}
   std::array<int, 8> tally{};
   // Samples decided to be noise placeholders without a pipe to judge by: a
@@ -7452,7 +7458,7 @@ void MasterpieceProcessor::resolveSamplePitches() {
     in.rankBasePitch64ftHarmonicNum = ref.rankBasePitch64ftHarmonicNum;
     in.fileName = ref.fileName;
     in.pipeNominalHz = pipeHz;
-    if (const SampleBuffer* buf = provider(ref.sampleId))
+    if (const SampleBuffer* buf = samples_.describe(ref.sampleId))
       in.fileMidiNote = buf->fileMidiNote;
 
     const SamplePitchResult r =
@@ -7617,7 +7623,7 @@ void MasterpieceProcessor::findOwnPitchBeforeLoad(const std::string& organRootDi
 }
 
 void MasterpieceProcessor::loadTremulantShapes(const std::string& organRootDir) {
-  pipeStarts_.clear();
+  clearPipeStarts();
   tremShapes_.clear();
   tremWaveSlots_.clear();
   tremWaveSlotOf_.clear();
@@ -8624,8 +8630,66 @@ MasterpieceProcessor::PipeStart MasterpieceProcessor::findPipeStart(const Pipe& 
 // starts two thousand pipes in one block, and each of these lookups waited on
 // memory no cache held. Whatever rebuilds one of the tables clears the list,
 // and a start looks in the tables themselves until it is made again.
-void MasterpieceProcessor::buildPipeStarts() {
+// The strikes counted in the table are kept as it goes.
+void MasterpieceProcessor::clearPipeStarts() {
+  for (const PipeStart& at : pipeStarts_)
+    if (const uint32_t n = at.struck.n.load(std::memory_order_relaxed); n > 0) struckBefore_[at.pipeId] += n;
   pipeStarts_.clear();
+}
+
+std::unordered_map<Id, uint32_t> MasterpieceProcessor::struckPipes() const {
+  auto struck = struckBefore_;
+  for (const PipeStart& at : pipeStarts_)
+    if (const uint32_t n = at.struck.n.load(std::memory_order_relaxed); n > 0) struck[at.pipeId] += n;
+  return struck;
+}
+
+void MasterpieceProcessor::readPlayedPipes() {
+  played_.clear();
+  struckBefore_.clear();
+  playedSaved_ = 0;
+  const auto f = organFile(loadedOdf_, "played", ".mpplayed");
+  if (!f.existsAsFile()) return;
+  std::istringstream is(f.loadFileAsString().toStdString());
+  if (!played_.read(is)) juce::Logger::writeToLog("load: the record of played pipes could not be read: " + f.getFullPathName());
+}
+
+void MasterpieceProcessor::savePlayedPipes(bool now) {
+  if (savesHeld() || loadedOdf_ == juce::File() || (organLoading() && !now)) return;
+  const double ms = juce::Time::getMillisecondCounterHiRes();
+  if (!now && playedSavedMs_ > 0.0 && ms - playedSavedMs_ < 60000.0) return;
+  playedSavedMs_ = ms;
+  const auto struck = struckPipes();
+  uint32_t strikes = 0;
+  for (const auto& [id, n] : struck) {
+    (void)id;
+    strikes += n;
+  }
+  if (strikes == playedSaved_) return;
+  // From the record as it was at the load, so a session counts once however
+  // often it is saved.
+  PlayedPipes record = played_;
+  record.endSession(struck);
+  std::ostringstream os;
+  record.write(os);
+  const auto f = organFileForSaving("played", ".mpplayed");
+  if (f.getFullPathName().isEmpty()) return;
+  f.getParentDirectory().createDirectory();
+  if (f.replaceWithText(juce::String(os.str()), false, false, "\n")) playedSaved_ = strikes;
+}
+
+void MasterpieceProcessor::forgetPlayedPipes() {
+  for (const auto& f : mp::dataFolder().getChildFile("played").findChildFiles(juce::File::findFiles, false, "*.mpplayed"))
+    f.deleteFile();
+  played_.clear();
+  // This session's strikes so far count as saved: from here on it is new.
+  struckBefore_.clear();
+  for (PipeStart& at : pipeStarts_) at.struck.n.store(0, std::memory_order_relaxed);
+  playedSaved_ = 0;
+}
+
+void MasterpieceProcessor::buildPipeStarts() {
+  clearPipeStarts();
   if (!featureOn("pipe-starts", true)) return;
   size_t pipes = 0;
   for (const auto& [rankId, rank] : model_.ranks) pipes += rank.pipes.size();
@@ -8634,6 +8698,7 @@ void MasterpieceProcessor::buildPipeStarts() {
     for (Pipe& pipe : rank.pipes) {
       pipe.startIndex = static_cast<int32_t>(pipeStarts_.size());
       pipeStarts_.push_back(findPipeStart(pipe));
+      pipeStarts_.back().pipeId = pipe.pipeId;
     }
 }
 
@@ -8657,6 +8722,10 @@ bool MasterpieceProcessor::startPipeLayers(const Pipe& pipe, Id rankId,
     describeStart(vs, pipe, layer, rankId, attackIndex, velocity, at, busForStart(pipe, rankId, at.busIndex), mixBus,
                   drawSeeds(seedsWanted(pipe, at)), once);
     if (voices_.startVoice(vs, noteId) >= 0) anyStarted = true;
+  }
+  if (anyStarted && !once && static_cast<size_t>(pipe.startIndex) < pipeStarts_.size()) {
+    auto& n = pipeStarts_[static_cast<size_t>(pipe.startIndex)].struck.n;
+    n.store(n.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);  // counted on this thread alone
   }
   return anyStarted;
 }
@@ -13503,6 +13572,15 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // and the block's time no measure of the computer keeping up.
   const bool offline = isNonRealtime();
   voices_.setWaitForStreams(offline);
+  // Samples still coming in: a bounce waits for all of them, and once the
+  // last is in and no key waits for one, a start asks nothing more.
+  if (!loading && samplesComing_.load(std::memory_order_relaxed)) {
+    if (offline) samples_.finishFill(false);
+    if (samples_.filling().samples == 0 && voices_.awaitedCount() == 0) {
+      samplesComing_.store(false, std::memory_order_relaxed);
+      voices_.setFilling(false);
+    }
+  }
   hostParams_->onBlock();
   readPluginBuses();
 
@@ -14393,6 +14471,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
     }
   }
 
+  // The organ being left: what was played on it, while its name is known.
+  savePlayedPipes(true);
+  pipeStarts_.clear();
   model_ = std::move(loaded);
   // The pipes by id, for the sparse loading. Rebuilt here because the pipes
   // are new: the old ones belong to the organ being left.
@@ -14413,6 +14494,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // last whole load found them.
   if (graphicsOnly) findConsoleImages(organRootDir_, root.getFullPathName().toStdString(), {});
   loadedOdf_ = effectiveOdf;
+  readPlayedPipes();
   favourites_.organs.markUsed(loadedOdf_.getFullPathName().toStdString(), juce::Time::currentTimeMillis() / 1000);
 
   // Console click -> stop. Without this a drawstop would move on screen and
@@ -14585,7 +14667,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   windOrder_.clear();
   windIndexOf_.clear();
   pipeWindIndex_.clear();
-  pipeStarts_.clear();
+  clearPipeStarts();
   for (const auto& [id, wc] : model_.wind) {
     if (wc.infiniteVolume) continue;
     windOrder_.push_back(id);
@@ -15227,7 +15309,7 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // into it.
   voices_.reset();
   samples_.clear();
-  pipeStarts_.clear();
+  clearPipeStarts();
   tremShapes_.clear();
   tremWaveSlots_.clear();
   tremWaveSlotOf_.clear();
@@ -15433,6 +15515,9 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
         }
       }
     }
+    // The order the samples come in, and are written to a new cache in.
+    if (!graphicsOnly)
+      samples_.setLoadOrder({playWhileLoading_.load(), loadingTiers(model_, loadFirst(), played_), 1});
     samples_.setMonoRanks(monoRanks_);
     samples_.setMoreMonoRanks(monoPedal_ ? pedalAndNoiseRanks(model_) : std::set<Id>{});
     if (!result.encryptedRefused)
@@ -15558,6 +15643,12 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
                              " samples held compressed, " +
                              juce::String(samples_.residentBytes() / (1024 * 1024)) + " MB");
   voices_.setSampleProvider(samples_.provider());
+  voices_.setSampleArriving([this](Id id) {
+    const SampleBuffer* buf = samples_.describe(id);
+    return buf != nullptr && !buf->here() && samples_.filling().samples > 0;
+  });
+  samplesComing_.store(samples_.filling().samples > 0);
+  voices_.setFilling(samplesComing_.load());
   if (!graphicsOnly) phases.mark("voices");
   loadProgress_.beginStep(LoadProgress::Step::Releases);
   // A release to be read from its file's marker, in a file with no marker
@@ -15566,14 +15657,13 @@ MasterpieceProcessor::LoadResult MasterpieceProcessor::loadOrganUnguarded(
   // file's head, it replayed the whole attack at full level as the "release"
   // and every note sounded on for the length of its recording.
   {
-    const auto provide = samples_.provider();
     int empties = 0;
     for (auto& [rankId, rank] : model_.ranks)
       for (auto& pipe : rank.pipes)
         for (auto& layer : pipe.layers)
           for (auto& rel : layer.releases) {
             if (rel.loadStartValue <= 0 && rel.loadStartType <= 0) continue;
-            const SampleBuffer* buf = provide ? provide(rel.sample.sampleId) : nullptr;
+            const SampleBuffer* buf = samples_.describe(rel.sample.sampleId);
             if (buf == nullptr) continue;
             rel.empty = buf->releaseHoldsNothing();
             empties += rel.empty ? 1 : 0;

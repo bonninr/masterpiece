@@ -202,6 +202,23 @@ struct alignas(64) SampleBuffer {
   // The pipe's own voicing shelf and harmonic level, filtered into the frames
   // at load: a voice on this buffer runs neither, only the player's shelves.
   bool shelfBaked = false;
+  // Whether the frames are in memory. A sample on its way in while the organ
+  // can already be played says all of the above and has no frames yet: they
+  // are put in place first, and this is set after (SampleLibrary::Fill).
+  struct Arrival {
+    std::atomic<bool> here{true};
+    Arrival() = default;
+    Arrival(const Arrival& o) : here(o.here.load(std::memory_order_acquire)) {}
+    Arrival& operator=(const Arrival& o) {
+      here.store(o.here.load(std::memory_order_acquire), std::memory_order_release);
+      return *this;
+    }
+  };
+  Arrival arrival;
+  bool here() const { return arrival.here.load(std::memory_order_acquire); }
+  uint32_t coming = 0;       // its place among the samples on their way in
+  int64_t comingBytes = 0;   // what its frames will take
+  bool comingCoded = false;  // and whether they are coded
   // Where the release begins inside THIS file, in frames; -1 when the file
   // holds no such marker. Some sets ship one recording per pipe holding the
   // attack, the sustain loop AND the release, and mark the release with a cue
@@ -258,6 +275,10 @@ struct alignas(64) SampleBuffer {
   // cannot answer this any more: it is true of both integer widths. Twenty
   // bits is two and a half bytes, so the answer is not a whole number.
   double bytesPerSampleExact() const {
+    if (!here())
+      return numFrames > 0 && numChannels > 0
+                 ? static_cast<double>(comingBytes) / static_cast<double>(numFrames * numChannels)
+                 : 0.0;
     if (coded != nullptr)
       return numFrames > 0 && numChannels > 0
                  ? static_cast<double>(coded->bytes()) /
@@ -267,6 +288,7 @@ struct alignas(64) SampleBuffer {
     return wide() ? 3.0 : compact() ? 2.0 : 4.0;
   }
   int64_t residentBytes() const {
+    if (!here()) return comingBytes;
     return static_cast<int64_t>(frames.size() * sizeof(float) +
                                 pcm16.size() * sizeof(int16_t) +
                                 pcm24.size() * sizeof(Pcm24) +
@@ -323,6 +345,10 @@ bool narrowSampleBuffer(SampleBuffer& buf);
 // (still streaming in, or missing on disk) — the voice then stays silent
 // rather than the engine blocking or faulting.
 using SampleProvider = std::function<const SampleBuffer*(Id sampleId)>;
+
+// Whether a sample the provider has none of yet is on its way in, with the
+// organ already playable.
+using SampleArriving = std::function<bool(Id sampleId)>;
 
 // What a continuous control reads now: a layer can choose its release by one,
 // and only the engine knows which layers a note reached.
@@ -689,6 +715,9 @@ public:
   // (no free voice and nothing stealable, or the audio is not resident).
   // With VoiceStart::joinSpeaking, a pipe already speaking this layer is not
   // started again: the key press joins that voice, and its index is returned.
+  // A pipe whose sample is on its way in returns kAwaited, no voice's index:
+  // it starts by itself in the block after the sample arrives, unless its
+  // key is let go first.
   int startVoice(const VoiceStart& start, uint64_t noteId);
   // A chord's pipes started, or let go, together: a full registration moves
   // two thousand of them in one block, and what each one reads and writes of
@@ -730,6 +759,12 @@ public:
   // or the audio thread for all.
   static constexpr int kReleaseLists = 4;
   void takeRelease(Id pipeId, const int32_t* slots, int count, int list);
+  static constexpr int kAwaited = 1 << 30;
+  void setSampleArriving(SampleArriving arriving) { arriving_ = std::move(arriving); }
+  // On while samples are on their way in; any thread. Off, a start asks
+  // nothing more than it always did.
+  void setFilling(bool on) { filling_.store(on, std::memory_order_relaxed); }
+  int awaitedCount() const { return static_cast<int>(awaited_.size()); }
 
   // The vector unit the straight runs use, found when the engine is prepared
   // (see SimdRun.h). Off renders every frame on the per-frame path, which is
@@ -828,6 +863,9 @@ public:
   // motor noise, which would otherwise stay silent until the switch moved.
   template <class Keep>
   void releaseAll(Keep keep) {
+    for (size_t i = 0; i < awaited_.size();)
+      if (keep(awaited_[i].noteId)) ++i;
+      else dropAwaited(i);
     // A pipe whose release is independent and that no kept key holds lets go
     // in silence: Panic sounds no key noises.
     for (size_t e = 0; e < heldReleaseCount_;) {
@@ -1127,6 +1165,7 @@ public:
     ++blockCounter_;
     framesRendered_ += numFrames;
     blockCache_.advance(numFrames);
+    if (!awaited_.empty()) startAwaited();
   }
 
   // Milliseconds since a pipe last let go -- its voice went into release --
@@ -1937,6 +1976,24 @@ private:
   int stealStage_ = 0;
   uint64_t stealBlock_ = 0;
   SampleProvider provider_;
+  SampleArriving arriving_;
+  std::atomic<bool> filling_{false};
+  // The held keys whose pipe's sample is on its way in. The audio thread's
+  // own; room made in prepare().
+  struct Awaited {
+    VoiceStart start;
+    uint64_t noteId = 0;
+  };
+  static constexpr size_t kMaxAwaited = 2048;
+  std::vector<Awaited> awaited_;
+  void dropAwaited(size_t i) {
+    awaited_[i] = awaited_.back();
+    awaited_.pop_back();
+  }
+  // Those whose sample is in start here, at the head of the block.
+  void startAwaited();
+  // Asks for the releases a pipe may end on, while samples are on their way.
+  void askReleases(const PipeLayer& layer) const;
   ControlReader controlReader_;
   double sampleRate_ = 48000.0;
   int numChannels_ = 2;

@@ -4629,6 +4629,13 @@ void MasterpieceEditor::timerCallback() {
     live += ", " + TRANS("limit %1, %2 held in time")
                        .replace("%1", juce::String(cap))
                        .replace("%2", juce::String(proc_.voicesHeldInTime()));
+  // The organ plays while the rest of its samples come in.
+  if (const auto coming = proc_.samplesFilling(); coming.samples > 0)
+    live += "  |  " + TRANS("loading: %1%").replace(
+                          "%1", juce::String(100 - juce::roundToInt(100.0 * static_cast<double>(coming.bytes) /
+                                                                   static_cast<double>(std::max<int64_t>(1, coming.bytesTotal)))));
+  else if (proc_.samplesFillFailed())
+    live += "  |  " + TRANS("some samples could not be read; load the organ again");
   // The organ plays while its samples are saved for next time (#120).
   // How far along, and how long is left once a few seconds give a rate to
   // go by: on a large organ this is minutes, and a bare "saving..." for that

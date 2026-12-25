@@ -190,6 +190,10 @@ private:
   juce::ComboBox cache_;
   juce::Label cacheWhenLabel_;
   juce::ComboBox cacheWhen_;
+  juce::ToggleButton playWhileLoading_{TRANS("Play while loading")};
+  juce::Label loadFirstLabel_;
+  juce::ComboBox loadFirst_;
+  juce::TextButton forgetPlayed_{TRANS("Forget")};
   juce::Label rebuildNote_;
 public:
   // Whether closing now should rebuild the loaded organ's cache: a setting
@@ -203,6 +207,7 @@ private:
   juce::TextButton cacheDelete_{TRANS("Delete all caches")};
   std::unique_ptr<juce::FileChooser> cacheDirChooser_;
   void showCacheDir();
+  void showLoadFirst();
   juce::Label packageDirLabel_;
   juce::Label packageDirValue_;
   juce::TextButton packageDirChoose_{TRANS("Choose...")};

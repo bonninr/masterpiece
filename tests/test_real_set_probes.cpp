@@ -140,6 +140,7 @@ struct Rig {
     const auto loadStart = std::chrono::steady_clock::now();
     const double loadCpu = mpProcessSeconds();
     last = proc.loadOrgan(odf, cap != nullptr ? std::atoll(cap) : 0, false);
+    proc.finishLoadingSamples();  // the probe plays faster than the clock
     {
       const double wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - loadStart).count();
       const double cpu = mpProcessSeconds() - loadCpu;
@@ -419,8 +420,14 @@ public:
         most = std::max(most, r.proc.soundingVoices());
         if (n == 64) {
           const double mean = total / n;
-          std::printf("    poly: restrike %6d voices load %5.1f%% worst %5.1f%% late %d/64 run %d late2 %d late3 %d\n", most,
-                      100.0 * mean / blockMs, 100.0 * worst / blockMs, late, longest, late2, late3);
+          // The voices whose pitch the wind holds away from the recorded one:
+          // more than a twentieth of a cent, which the engine interpolates.
+          int off = 0;
+          for (int i = 0; i < r.proc.voiceEngine().poolSize(); ++i)
+            if (const auto& v = r.proc.voiceEngine().voice(i); v.phase != mp::VoicePhase::Idle)
+              off += std::fabs(v.heldWindPitch - 1.0) > 2.9e-5 ? 1 : 0;
+          std::printf("    poly: restrike %6d voices load %5.1f%% worst %5.1f%% late %d/64 run %d late2 %d late3 %d off pitch %d\n",
+                      most, 100.0 * mean / blockMs, 100.0 * worst / blockMs, late, longest, late2, late3, off);
           late = longest = late2 = late3 = 0;
           std::fflush(stdout);
           if (mean > blockMs && std::getenv("MP_POLY_NOBREAK") == nullptr) break;
@@ -1086,6 +1093,7 @@ public:
         const auto t0 = std::chrono::steady_clock::now();
         r.proc.prepareToPlay(48000.0, 256);
         const auto last = r.proc.loadOrgan(odf, 0, false);
+        r.proc.finishLoadingSamples();  // the probe plays faster than the clock
         seconds[pass] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         MP_CHECK(last.ok, std::string("the set loads: ") + path);
         while (r.proc.cacheWriting()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -1744,6 +1752,7 @@ public:
     proc.setRateAndBufferSizeDetails(48000.0, 256);
     proc.prepareToPlay(48000.0, 256);
     const auto res = proc.loadOrgan(juce::File(juce::String::fromUTF8(path)), 0, false);
+    proc.finishLoadingSamples();  // the probe plays faster than the clock
     MP_CHECK(res.ok, "the set loads");
     if (res.incomplete)
       std::printf("    load stopped early: samples %lld MB, free %lld MB, reserve %lld MB\n",

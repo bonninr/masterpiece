@@ -486,7 +486,10 @@ SampleLibrary::SampleLibrary() {
   publish(std::make_shared<const Store>()); // start with an empty generation
 }
 
-SampleLibrary::~SampleLibrary() { finishCacheWrite(true); }
+SampleLibrary::~SampleLibrary() {
+  finishFill(true);
+  finishCacheWrite(true);
+}
 
 void SampleLibrary::finishCacheWrite(bool abandon) {
   if (abandon) cacheStop_.store(true);
@@ -518,6 +521,11 @@ void SampleLibrary::retireOldGenerations() {
                        }),
         generations_.end());
     dropped = before - generations_.size();
+    // The requests of the samples dropped, theirs no longer.
+    Fill* const now = fill_.load(std::memory_order_acquire);
+    fills_.erase(std::remove_if(fills_.begin(), fills_.end(),
+                                [now](const std::shared_ptr<Fill>& f) { return f.get() != now; }),
+                 fills_.end());
   }
   // An organ's samples freed on Linux stayed with the program: the C library
   // keeps freed blocks for the next allocation, and blocks the loader threads
@@ -1978,6 +1986,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
   // lowest priority, so waiting for it held this load for minutes, or for
   // ever on an organ whose noises sound throughout, and Cancel could not
   // end the wait (#1139). That organ's next load writes it again.
+  finishFill(true);
+  fill_.store(nullptr, std::memory_order_release);
   finishCacheWrite(true);
   cacheRead_ = 0;
   cacheWritten_ = 0;
@@ -3046,6 +3056,269 @@ uint8_t widthCode(const mp::SampleBuffer& b) {
   return 0;
 }
 
+// What a cache says of a sample ahead of its frames, its length first. The
+// index at the end of the file says the same again (putIndex).
+void putFacts(std::ostream& os, const mp::SampleBuffer& buf, uint32_t version) {
+  putPod<int64_t>(os, buf.numFrames);
+  putPod<int32_t>(os, buf.numChannels);
+  putPod<double>(os, buf.sampleRate);
+  putPod<int64_t>(os, buf.loopStart);
+  putPod<int64_t>(os, buf.loopEnd);
+  putPod<uint32_t>(os, static_cast<uint32_t>(buf.allLoops.size()));
+  for (const mp::SampleBuffer::LoopSpan& loop : buf.allLoops) {
+    putPod<int64_t>(os, loop.start);
+    putPod<int64_t>(os, loop.end);
+  }
+  putPod<int64_t>(os, buf.releaseCue);
+  putPod<double>(os, buf.fileMidiNote);
+  if (version != kCacheVersion) {
+    putPod<double>(os, buf.bakedRatio);
+    putPod<int64_t>(os, buf.loopFadeBaked);
+    if (version == kCacheVersionShelves) putPod<uint8_t>(os, buf.shelfBaked ? 1 : 0);
+  }
+  putPod<float>(os, buf.pcmScale);
+  putPod<uint8_t>(os, widthCode(buf));
+}
+// The same back, the length already read. False for what no sample can be.
+bool getFacts(std::istream& is, mp::SampleBuffer& buf, uint32_t version, uint8_t& width) {
+  int32_t channels = 0;
+  if (!getPod(is, channels) ||
+      !getPod(is, buf.sampleRate) || !getPod(is, buf.loopStart) ||
+      !getPod(is, buf.loopEnd))
+    return false;
+  uint32_t loopCount = 0;
+  if (!getPod(is, loopCount) || loopCount > 64) return false;
+  for (uint32_t k = 0; k < loopCount; ++k) {
+    mp::SampleBuffer::LoopSpan loop{};
+    if (!getPod(is, loop.start) || !getPod(is, loop.end)) return false;
+    if (loop.start < 0 || loop.end <= loop.start || loop.end > buf.numFrames) return false;
+    buf.allLoops.push_back(loop);
+  }
+  if (!getPod(is, buf.releaseCue) || !getPod(is, buf.fileMidiNote)) return false;
+  if ((version == kCacheVersionBaked || version == kCacheVersionShelves) &&
+      (!getPod(is, buf.bakedRatio) || !(buf.bakedRatio > 0.5 && buf.bakedRatio < 2.0) ||
+       !getPod(is, buf.loopFadeBaked) || buf.loopFadeBaked < 0 || buf.loopFadeBaked > buf.numFrames))
+    return false;
+  if (version == kCacheVersionShelves) {
+    uint8_t shelf = 0;
+    if (!getPod(is, shelf) || shelf > 1) return false;
+    buf.shelfBaked = shelf != 0;
+  }
+  if (!getPod(is, buf.pcmScale) || !getPod(is, width)) return false;
+  buf.numChannels = channels;
+  return true;
+}
+
+// A streamed sample keeps only its head in the cache. What its tail needs to
+// be rebuilt is recorded, so the file is not opened until a note asks.
+void putTail(std::ostream& os, const mp::SampleBuffer& buf) {
+  const bool streams = buf.streams();
+  putPod<uint8_t>(os, streams ? 1u : 0u);
+  if (!streams) return;
+  putPod<int64_t>(os, buf.tail->totalFrames);
+  putStr(os, buf.tailPath);
+  putPod<double>(os, buf.tailSrcRate);
+  putPod<double>(os, buf.tailDstRate);
+}
+struct TailFacts {
+  int64_t totalFrames = 0;
+  std::string path;
+  double srcRate = 0.0, dstRate = 0.0;
+  bool streams = false;
+};
+bool getTail(std::istream& is, TailFacts& t) {
+  uint8_t streams = 0;
+  if (!getPod(is, streams)) return false;
+  t.streams = streams != 0;
+  return !t.streams || (getPod(is, t.totalFrames) && getStr(is, t.path, 4096u) && getPod(is, t.srcRate) &&
+                        getPod(is, t.dstRate));
+}
+
+// One sample of a cache as it is read back: its description, and where its
+// frames were read to.
+struct CacheRecord {
+  mp::Id id = 0;
+  std::shared_ptr<mp::SampleBuffer> buf;  // none for a sample sharing another's
+  mp::Id sharedWith = 0;
+  std::shared_ptr<mp::SplitRiceStream> coded;
+  uint8_t width = 0;
+  uint64_t bytes = 0, stored = 0;
+  const char* frames = nullptr;
+  TailFacts tail;
+};
+// The memory a sample's frames are kept in; none for a size no sample has.
+char* frameRoom(CacheRecord& r) {
+  mp::SampleBuffer& buf = *r.buf;
+  if (r.coded != nullptr) {
+    r.coded->data.resize(static_cast<size_t>(r.bytes));
+    return reinterpret_cast<char*>(r.coded->data.data());
+  }
+  if (r.width == 1) {
+    buf.pcm24.resize(static_cast<size_t>(r.bytes / sizeof(mp::Pcm24)));
+    return reinterpret_cast<char*>(buf.pcm24.data());
+  }
+  if (r.width == 2) {
+    buf.pcm16.resize(static_cast<size_t>(r.bytes / sizeof(int16_t)));
+    return reinterpret_cast<char*>(buf.pcm16.data());
+  }
+  if (r.width == 3) {
+    buf.pcm20.resize(static_cast<size_t>(r.bytes));
+    return reinterpret_cast<char*>(buf.pcm20.data());
+  }
+  buf.frames.resize(static_cast<size_t>(r.bytes / sizeof(float)));
+  return reinterpret_cast<char*>(buf.frames.data());
+}
+// Frames up to this many bytes are read into a buffer the thread uses again
+// and again; longer ones straight to where they stay, so the threads'
+// buffers stay small beside the organ on a computer short of memory.
+constexpr uint64_t kSharedFrames = uint64_t{8} << 20;
+// Reads the sample the file stands at. `fileBytes` is the cache's own size, 0
+// when unknown: nothing in it is larger. `room` is asked for the memory
+// before it is taken. False for a damaged file, or with no room.
+template <typename Room>
+bool readRecord(std::istream& is, uint32_t version, uint64_t fileBytes, CacheRecord& r,
+                std::unique_ptr<char[]>& shared, const Room& room) {
+  uint32_t id = 0;
+  auto buf = std::make_shared<mp::SampleBuffer>();
+  if (!getPod(is, id) || !getPod(is, buf->numFrames)) return false;
+  r = CacheRecord{};
+  r.id = static_cast<mp::Id>(id);
+  // A sample sharing a buffer written before it.
+  if (buf->numFrames == -1) {
+    uint32_t sharedWith = 0;
+    if (!getPod(is, sharedWith)) return false;
+    r.sharedWith = static_cast<mp::Id>(sharedWith);
+    return true;
+  }
+  if (!getFacts(is, *buf, version, r.width)) return false;
+  // A coded sample: its width and its block offsets come before its data.
+  if (r.width == 4 || r.width == 5) {
+    uint8_t depth = 0;
+    uint64_t blocks = 0;
+    if (!getPod(is, depth) || !getPod(is, blocks)) return false;
+    if (fileBytes > 0 && blocks > fileBytes / sizeof(uint32_t)) return false;
+    const uint64_t frames = static_cast<uint64_t>(std::max<int64_t>(0, buf->numFrames));
+    if ((depth != 16 && depth != 24) || buf->numChannels < 1 || buf->numChannels > mp::kSplitRiceMaxChannels ||
+        blocks != (frames + mp::kSplitRiceBlockFrames - 1) / mp::kSplitRiceBlockFrames)
+      return false;
+    r.coded = std::make_shared<mp::SplitRiceStream>();
+    r.coded->numFrames = frames;
+    r.coded->channels = buf->numChannels;
+    r.coded->bitDepth = depth;
+    r.coded->blockOffsets.resize(static_cast<size_t>(blocks));
+    is.read(reinterpret_cast<char*>(r.coded->blockOffsets.data()), static_cast<std::streamsize>(blocks * sizeof(uint32_t)));
+    if (!is) return false;
+    if (r.width == 5) {
+      uint64_t shiftCount = 0;
+      if (!getPod(is, shiftCount) || shiftCount != (frames + mp::kSplitRiceShiftFrames - 1) / mp::kSplitRiceShiftFrames)
+        return false;
+      r.coded->shifts.resize(static_cast<size_t>(shiftCount));
+      is.read(reinterpret_cast<char*>(r.coded->shifts.data()), static_cast<std::streamsize>(shiftCount));
+      if (!is) return false;
+      for (const uint8_t sh : r.coded->shifts)
+        if (sh > depth - 2) return false;
+    }
+  }
+  if (!getPod(is, r.bytes)) return false;
+  if (r.bytes > (uint64_t)1 << 34) return false;   // 16 GB for one sample: corrupt
+  // Nor can one sample hold more than the whole file: a damaged length is
+  // refused before it is allocated.
+  if (fileBytes > 0 && r.bytes > fileBytes) return false;
+  // The twenty-bit buffer carries its own padding, so its size follows from
+  // the frame count: a file that says otherwise is damaged.
+  if (r.width == 3 && r.bytes != static_cast<uint64_t>(mp::pcm20Bytes(
+                                     static_cast<size_t>(std::max<int64_t>(0, buf->numFrames)) *
+                                     static_cast<size_t>(std::max(1, buf->numChannels)))))
+    return false;
+  // Whole values, or the frames would be read past their memory.
+  if ((r.width == 1 && r.bytes % sizeof(mp::Pcm24) != 0) || (r.width == 2 && r.bytes % sizeof(int16_t) != 0) ||
+      (r.width == 0 && r.bytes % sizeof(float) != 0) || r.width > 5)
+    return false;
+  // Each block starts inside the data, after the one before.
+  if (r.coded != nullptr)
+    for (size_t b = 0; b < r.coded->blockOffsets.size(); ++b)
+      if (r.coded->blockOffsets[b] >= r.bytes || (b > 0 && r.coded->blockOffsets[b] <= r.coded->blockOffsets[b - 1]))
+        return false;
+  if (!room(static_cast<int64_t>(r.bytes))) return false;
+
+  r.buf = std::move(buf);
+  char* into = nullptr;
+  if (r.bytes <= kSharedFrames) {
+    if (shared == nullptr) shared.reset(new char[static_cast<size_t>(kSharedFrames)]);
+    into = shared.get();
+  } else {
+    into = frameRoom(r);
+  }
+  if (r.bytes) is.read(into, static_cast<std::streamsize>(r.bytes));
+  r.frames = into;
+  return is && getPod(is, r.stored) && getTail(is, r.tail);
+}
+// The rest of the work on a sample, away from the file: its frames checked
+// and put where they stay. Its tail is the caller's to attach.
+bool keepRecord(CacheRecord& r) {
+  if (r.stored != cacheChecksum(r.frames, r.bytes)) return false;
+  if (r.bytes <= kSharedFrames && r.bytes > 0) std::memcpy(frameRoom(r), r.frames, static_cast<size_t>(r.bytes));
+  if (r.coded != nullptr) {
+    mp::splitRiceMark(*r.coded);
+    r.buf->coded = std::move(r.coded);
+  }
+  // A cache written before #676 holds 16-bit files at 24 bits.
+  mp::narrowSampleBuffer(*r.buf);
+  return true;
+}
+
+// The index, after the last sample: where each one is in the file and its
+// description again, all in one place, so an organ can be opened and played
+// while the frames still come. A reader that knows nothing of it stops at
+// the last sample, as before. The block, its checksum, its size, "MPIX".
+constexpr char kIndexMagic[4] = {'M', 'P', 'I', 'X'};
+constexpr uint32_t kIndexVersion = 1;
+struct IndexEntry {
+  mp::Id id = 0;
+  int64_t at = -1;          // where its record starts, or -1
+  mp::Id sharedWith = 0;    // when at is -1: the sample whose frames it plays
+  uint64_t bytes = 0;       // its frames, as the file holds them
+  const mp::SampleBuffer* buf = nullptr;
+};
+void putIndex(std::ostream& os, const std::vector<IndexEntry>& entries, uint32_t version) {
+  std::ostringstream b(std::ios::binary);
+  putPod<uint32_t>(b, kIndexVersion);
+  putPod<uint64_t>(b, static_cast<uint64_t>(entries.size()));
+  for (const IndexEntry& e : entries) {
+    putPod<uint32_t>(b, static_cast<uint32_t>(e.id));
+    putPod<int64_t>(b, e.at);
+    if (e.at < 0) {
+      putPod<uint32_t>(b, static_cast<uint32_t>(e.sharedWith));
+      continue;
+    }
+    putFacts(b, *e.buf, version);
+    putPod<uint8_t>(b, static_cast<uint8_t>(e.buf->coded != nullptr ? e.buf->coded->bitDepth : 0));
+    putPod<uint64_t>(b, e.bytes);
+    putTail(b, *e.buf);
+  }
+  const std::string block = b.str();
+  os.write(block.data(), static_cast<std::streamsize>(block.size()));
+  putPod<uint64_t>(os, cacheChecksum(block.data(), block.size()));
+  putPod<uint64_t>(os, static_cast<uint64_t>(block.size()));
+  os.write(kIndexMagic, 4);
+}
+// The index block of a cache, or nothing: an older cache has none.
+std::string indexBlock(std::istream& is, uint64_t fileBytes) {
+  constexpr uint64_t kEnd = 8 + 8 + 4;
+  if (fileBytes <= kEnd) return {};
+  uint64_t sum = 0, size = 0;
+  char magic[4] = {};
+  is.seekg(static_cast<std::streamoff>(fileBytes - kEnd));
+  if (!getPod(is, sum) || !getPod(is, size)) return {};
+  is.read(magic, 4);
+  if (!is || std::memcmp(magic, kIndexMagic, 4) != 0 || size > fileBytes - kEnd) return {};
+  std::string block(static_cast<size_t>(size), '\0');
+  is.seekg(static_cast<std::streamoff>(fileBytes - kEnd - size));
+  is.read(block.data(), static_cast<std::streamsize>(size));
+  if (!is || cacheChecksum(block.data(), size) != sum) return {};
+  return block;
+}
+
 } // namespace
 
 // Every folder the organ reads samples from, named from the organ's own
@@ -3438,7 +3711,22 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     // each as its id, -1 for its length, and the id it shares with (#639).
     std::unordered_map<const SampleBuffer*, Id> writtenAs;
     std::vector<std::pair<Id, Id>> sharing;
-    for (const auto& [id, buf] : store) {
+    std::vector<IndexEntry> index;
+    index.reserve(store.size());
+    // In the order a load wants them, so a disk reads straight on.
+    std::vector<const Store::value_type*> inOrder;
+    inOrder.reserve(store.size());
+    {
+      std::unordered_set<Id> placed;
+      for (const auto& tier : loadOrder_.tiers)
+        for (const Id id : tier)
+          if (const auto it = store.find(id); it != store.end() && placed.insert(id).second) inOrder.push_back(&*it);
+      for (const auto& held : store)
+        if (placed.count(held.first) == 0) inOrder.push_back(&held);
+    }
+    for (const auto* held : inOrder) {
+      const Id id = held->first;
+      const auto& buf = held->second;
       if (buf == nullptr) continue;
       if (const auto [first, isNew] = writtenAs.emplace(buf.get(), id); !isNew) {
         sharing.emplace_back(id, first->second);
@@ -3449,26 +3737,9 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       while (cacheWhilePlaying_ && cacheBusy_ && cacheBusy_() && !cacheStop_.load())
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
       if (cacheStop_.load()) break;
+      const int64_t at = static_cast<int64_t>(os.tellp());
       putPod<uint32_t>(os, static_cast<uint32_t>(id));
-      putPod<int64_t>(os, buf->numFrames);
-      putPod<int32_t>(os, buf->numChannels);
-      putPod<double>(os, buf->sampleRate);
-      putPod<int64_t>(os, buf->loopStart);
-      putPod<int64_t>(os, buf->loopEnd);
-      putPod<uint32_t>(os, static_cast<uint32_t>(buf->allLoops.size()));
-      for (const SampleBuffer::LoopSpan& loop : buf->allLoops) {
-        putPod<int64_t>(os, loop.start);
-        putPod<int64_t>(os, loop.end);
-      }
-      putPod<int64_t>(os, buf->releaseCue);
-      putPod<double>(os, buf->fileMidiNote);
-      if (version != kCacheVersion) {
-        putPod<double>(os, buf->bakedRatio);
-        putPod<int64_t>(os, buf->loopFadeBaked);
-        if (version == kCacheVersionShelves) putPod<uint8_t>(os, buf->shelfBaked ? 1 : 0);
-      }
-      putPod<float>(os, buf->pcmScale);
-      putPod<uint8_t>(os, widthCode(*buf));
+      putFacts(os, *buf, version);
 
       const char* data = nullptr;
       uint64_t bytes = 0;
@@ -3505,16 +3776,8 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       done += static_cast<int64_t>(bytes);
       cacheDone_ = done;
 
-      // A streamed sample keeps only its head here. What the tail needs to be
-      // rebuilt is recorded so the file is not opened until a note asks.
-      const bool streams = buf->streams();
-      putPod<uint8_t>(os, streams ? 1u : 0u);
-      if (streams) {
-        putPod<int64_t>(os, buf->tail->totalFrames);
-        putStr(os, buf->tailPath);
-        putPod<double>(os, buf->tailSrcRate);
-        putPod<double>(os, buf->tailDstRate);
-      }
+      putTail(os, *buf);
+      index.push_back({id, at, 0, bytes, buf.get()});
       if (!os) break;
     }
     for (const auto& [id, sharedWith] : sharing) {
@@ -3522,7 +3785,9 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
       putPod<uint32_t>(os, static_cast<uint32_t>(id));
       putPod<int64_t>(os, -1);
       putPod<uint32_t>(os, static_cast<uint32_t>(sharedWith));
+      index.push_back({id, -1, sharedWith, 0, nullptr});
     }
+    if (!cacheStop_.load() && os) putIndex(os, index, version);
     // The last bytes leave the stream's buffer here: a disk that fills on
     // them fails the write as surely as one that fills halfway.
     bool written = !cacheStop_.load() && static_cast<bool>(os);
@@ -3542,7 +3807,7 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
 
 bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
                               LoadProgress* progress, std::string* why,
-                              const std::function<std::string()>& earlier) const {
+                              const std::function<std::string()>& earlier) {
   const auto passedOver = [why](std::string reason) {
     if (why != nullptr) *why = std::move(reason);
     return false;
@@ -3594,6 +3859,22 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   uint64_t count = 0;
   if (!getPod(is, count) || count > 4000000ull) return false;
 
+  bool indexed = false;
+  if (!sizeError) {
+    const auto first = is.tellg();
+    const std::string block = indexBlock(is, static_cast<uint64_t>(cacheBytes));
+    indexed = !block.empty();
+    if (indexed && loadOrder_.playWhileLoading &&
+        openFill(out, block, count, version, path, static_cast<uint64_t>(cacheBytes), progress)) {
+      cacheRead_ = static_cast<int64_t>(cacheBytes);
+      return true;
+    }
+    if (progress != nullptr && progress->isCancelled()) return false;
+    out.clear();
+    is.clear();
+    is.seekg(first);
+  }
+
   // From here the cache is read back, sample by sample, and the loading
   // window counts them.
   if (progress != nullptr)
@@ -3602,172 +3883,20 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   // wants it. What a sample costs beside the disk is most of the time a load
   // takes -- its memory made, its frames copied and checked -- and runs on
   // every thread at once.
-  struct Record {
-    Id id = 0;
-    std::shared_ptr<SampleBuffer> buf;  // none for a sample sharing another's
-    Id sharedWith = 0;
-    std::shared_ptr<SplitRiceStream> coded;
-    uint8_t width = 0;
-    uint64_t bytes = 0, stored = 0;
-    const char* frames = nullptr;  // where they were read to
-    bool streams = false;
-    int64_t tailFrames = 0;
-    std::string tailPath;
-    double tailRate = 0.0, tailTo = 0.0;
-  };
-  // The memory a sample's frames are kept in; none for a size no sample has.
-  const auto room = [](Record& r) -> char* {
-    SampleBuffer& buf = *r.buf;
-    if (r.coded != nullptr) {
-      r.coded->data.resize(static_cast<size_t>(r.bytes));
-      return reinterpret_cast<char*>(r.coded->data.data());
-    }
-    if (r.width == 1) {
-      buf.pcm24.resize(static_cast<size_t>(r.bytes / sizeof(Pcm24)));
-      return reinterpret_cast<char*>(buf.pcm24.data());
-    }
-    if (r.width == 2) {
-      buf.pcm16.resize(static_cast<size_t>(r.bytes / sizeof(int16_t)));
-      return reinterpret_cast<char*>(buf.pcm16.data());
-    }
-    if (r.width == 3) {
-      buf.pcm20.resize(static_cast<size_t>(r.bytes));
-      return reinterpret_cast<char*>(buf.pcm20.data());
-    }
-    buf.frames.resize(static_cast<size_t>(r.bytes / sizeof(float)));
-    return reinterpret_cast<char*>(buf.frames.data());
-  };
-  // Frames up to this many bytes are read into a buffer the thread uses again
-  // and again; longer ones straight to where they stay, so the threads'
-  // buffers stay small beside the organ on a computer short of memory.
-  constexpr uint64_t kShared = uint64_t{8} << 20;
-  const auto read = [&](Record& r, std::unique_ptr<char[]>& shared) {
-    uint32_t id = 0;
-    int32_t channels = 0;
-    auto buf = std::make_shared<SampleBuffer>();
-    if (!getPod(is, id) || !getPod(is, buf->numFrames)) return false;
-    r = Record{};
-    r.id = static_cast<Id>(id);
-    // A sample sharing a buffer written before it.
-    if (buf->numFrames == -1) {
-      uint32_t sharedWith = 0;
-      if (!getPod(is, sharedWith)) return false;
-      r.sharedWith = static_cast<Id>(sharedWith);
-      return true;
-    }
-    if (!getPod(is, channels) ||
-        !getPod(is, buf->sampleRate) || !getPod(is, buf->loopStart) ||
-        !getPod(is, buf->loopEnd))
-      return false;
-    uint32_t loopCount = 0;
-    if (!getPod(is, loopCount) || loopCount > 64) return false;
-    for (uint32_t k = 0; k < loopCount; ++k) {
-      SampleBuffer::LoopSpan loop{};
-      if (!getPod(is, loop.start) || !getPod(is, loop.end)) return false;
-      if (loop.start < 0 || loop.end <= loop.start || loop.end > buf->numFrames) return false;
-      buf->allLoops.push_back(loop);
-    }
-    if (!getPod(is, buf->releaseCue) || !getPod(is, buf->fileMidiNote)) return false;
-    if ((version == kCacheVersionBaked || version == kCacheVersionShelves) &&
-        (!getPod(is, buf->bakedRatio) || !(buf->bakedRatio > 0.5 && buf->bakedRatio < 2.0) ||
-         !getPod(is, buf->loopFadeBaked) || buf->loopFadeBaked < 0 || buf->loopFadeBaked > buf->numFrames))
-      return false;
-    if (version == kCacheVersionShelves) {
-      uint8_t shelf = 0;
-      if (!getPod(is, shelf) || shelf > 1) return false;
-      buf->shelfBaked = shelf != 0;
-    }
-    if (!getPod(is, buf->pcmScale) || !getPod(is, r.width)) return false;
-    buf->numChannels = channels;
-    // A coded sample: its width and its block offsets come before its data.
-    if (r.width == 4 || r.width == 5) {
-      uint8_t depth = 0;
-      uint64_t blocks = 0;
-      if (!getPod(is, depth) || !getPod(is, blocks)) return false;
-      if (!sizeError && blocks > static_cast<uint64_t>(cacheBytes) / sizeof(uint32_t)) return false;
-      const uint64_t frames = static_cast<uint64_t>(std::max<int64_t>(0, buf->numFrames));
-      if ((depth != 16 && depth != 24) || channels < 1 || channels > kSplitRiceMaxChannels ||
-          blocks != (frames + kSplitRiceBlockFrames - 1) / kSplitRiceBlockFrames)
-        return false;
-      r.coded = std::make_shared<SplitRiceStream>();
-      r.coded->numFrames = frames;
-      r.coded->channels = channels;
-      r.coded->bitDepth = depth;
-      r.coded->blockOffsets.resize(static_cast<size_t>(blocks));
-      is.read(reinterpret_cast<char*>(r.coded->blockOffsets.data()),
-              static_cast<std::streamsize>(blocks * sizeof(uint32_t)));
-      if (!is) return false;
-      if (r.width == 5) {
-        uint64_t shiftCount = 0;
-        if (!getPod(is, shiftCount) ||
-            shiftCount != (frames + kSplitRiceShiftFrames - 1) / kSplitRiceShiftFrames)
-          return false;
-        r.coded->shifts.resize(static_cast<size_t>(shiftCount));
-        is.read(reinterpret_cast<char*>(r.coded->shifts.data()), static_cast<std::streamsize>(shiftCount));
-        if (!is) return false;
-        for (const uint8_t sh : r.coded->shifts)
-          if (sh > depth - 2) return false;
-      }
-    }
-    if (!getPod(is, r.bytes)) return false;
-    if (r.bytes > (uint64_t)1 << 34) return false;   // 16 GB for one sample: corrupt
-    // Nor can one sample hold more than the whole file: a damaged length is
-    // refused before it is allocated.
-    if (!sizeError && r.bytes > static_cast<uint64_t>(cacheBytes)) return false;
-    // The twenty-bit buffer carries its own padding, so its size follows from
-    // the frame count: a file that says otherwise is damaged.
-    if (r.width == 3 && r.bytes != static_cast<uint64_t>(pcm20Bytes(
-                                       static_cast<size_t>(std::max<int64_t>(0, buf->numFrames)) *
-                                       static_cast<size_t>(std::max(1, channels)))))
-      return false;
-    // Whole values, or the frames would be read past their memory.
-    if ((r.width == 1 && r.bytes % sizeof(Pcm24) != 0) || (r.width == 2 && r.bytes % sizeof(int16_t) != 0) ||
-        (r.width == 0 && r.bytes % sizeof(float) != 0) || r.width > 5)
-      return false;
-    // Each block starts inside the data, after the one before.
-    if (r.coded != nullptr)
-      for (size_t b = 0; b < r.coded->blockOffsets.size(); ++b)
-        if (r.coded->blockOffsets[b] >= r.bytes ||
-            (b > 0 && r.coded->blockOffsets[b] <= r.coded->blockOffsets[b - 1]))
-          return false;
-    // The system's figure, asked as the cache comes in: the rest of the
-    // computer may take memory meanwhile.
-    if (progress != nullptr && !progress->watch(static_cast<int64_t>(r.bytes))) return false;
-
-    r.buf = std::move(buf);
-    char* into = nullptr;
-    if (r.bytes <= kShared) {
-      if (shared == nullptr) shared.reset(new char[static_cast<size_t>(kShared)]);
-      into = shared.get();
-    } else {
-      into = room(r);
-    }
-    if (r.bytes) is.read(into, static_cast<std::streamsize>(r.bytes));
-    r.frames = into;
-    uint8_t streams = 0;
-    if (!is || !getPod(is, r.stored) || !getPod(is, streams)) return false;
-    r.streams = streams != 0;
-    return !r.streams || (getPod(is, r.tailFrames) && getStr(is, r.tailPath, 4096u) &&
-                          getPod(is, r.tailRate) && getPod(is, r.tailTo));
-  };
-  // The rest of the work on a sample, away from the file.
-  const auto keep = [&](Record& r) {
-    if (r.stored != cacheChecksum(r.frames, r.bytes)) {
+  const uint64_t fileBytes = sizeError ? 0 : static_cast<uint64_t>(cacheBytes);
+  // The system's figure, asked as the cache comes in: the rest of the
+  // computer may take memory meanwhile.
+  const auto room = [progress](int64_t bytes) { return progress == nullptr || progress->watch(bytes); };
+  const auto keep = [&](CacheRecord& r) {
+    if (!keepRecord(r)) {
       juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(r.id)) +
                                " is damaged on the disk; the samples are read instead "
                                "and the cache written again");
       return false;
     }
-    if (r.bytes <= kShared && r.bytes > 0) std::memcpy(room(r), r.frames, static_cast<size_t>(r.bytes));
-    if (r.coded != nullptr) {
-      splitRiceMark(*r.coded);
-      r.buf->coded = std::move(r.coded);
-    }
-    // A cache written before #676 holds 16-bit files at 24 bits.
-    narrowSampleBuffer(*r.buf);
     // Rebuilt rather than stored: the tail is a reader and a lambda, and
     // the only durable parts of it are the path and the two rates.
-    if (r.streams) attachTail(*r.buf, r.tailPath, r.tailFrames, r.tailRate, r.tailTo, heldMono(r.id));
+    if (r.tail.streams) attachTail(*r.buf, r.tail.path, r.tail.totalFrames, r.tail.srcRate, r.tail.dstRate, heldMono(r.id));
     return true;
   };
 
@@ -3778,9 +3907,11 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   Store loaded;              // `file` held
   loaded.reserve(static_cast<size_t>(count));
   std::vector<std::pair<Id, Id>> sharing;  // `file` held
+  std::vector<IndexEntry> index;  // `file` held; of a file that has none yet
+  if (!indexed) index.reserve(static_cast<size_t>(count));
   const auto work = [&] {
     std::unique_ptr<char[]> shared;
-    Record r;
+    CacheRecord r;
     try {
       for (;;) {
         {
@@ -3796,10 +3927,12 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
             }
           }
           ++next;
-          if (!read(r, shared)) {
+          const int64_t at = indexed ? 0 : static_cast<int64_t>(is.tellg());
+          if (!readRecord(is, version, fileBytes, r, shared, room)) {
             stop.store(true, std::memory_order_relaxed);
             return;
           }
+          if (!indexed) index.push_back({r.id, r.buf == nullptr ? -1 : at, r.sharedWith, r.bytes, nullptr});
           if (r.buf == nullptr) {
             sharing.emplace_back(r.id, r.sharedWith);
             continue;
@@ -3838,8 +3971,304 @@ bool SampleLibrary::readCache(Store& out, const std::string& fingerprint,
   cacheRead_ = static_cast<int64_t>(is.tellg());
   out = std::move(loaded);
   is.close();
+  // Written by a version that made no index: it gets one now, and the next
+  // load can be played from its first seconds.
+  if (!indexed) {
+    for (IndexEntry& e : index)
+      if (e.at >= 0) e.buf = out.at(e.id).get();
+    std::ofstream os(mp::pathOf(path), std::ios::binary | std::ios::app);
+    if (os) putIndex(os, index, version);
+  }
   dropFromFileCache(path);
   return true;
+}
+
+// ------------------------------------------- playing while the rest loads
+//
+// The organ opened by its cache's index: every sample described, its frames
+// not read yet. A few threads bring the frames in, the most wanted first,
+// one of them at the file at a time; each sample's frames are put in place
+// and then said to be there, and from then on it is like any other. A key
+// that finds its pipe's sample on the way asks for it, and the next thread
+// at the file reads that one first.
+constexpr std::chrono::seconds kLongestBeforePlaying{4};
+
+struct SampleLibrary::Fill {
+  struct Slot {
+    Id id = 0;
+    int64_t at = 0;
+    int64_t bytes = 0;
+    std::shared_ptr<SampleBuffer> buf;
+    bool taken = false;  // `file` held
+  };
+  std::vector<Slot> slots;
+  std::vector<uint32_t> order;  // the slots as they are read
+  size_t next = 0;              // `file` held
+  size_t first = 0;             // how many come in before the organ is played
+
+  // The samples keys asked for: each once at most, so the list has a place
+  // for every one and never fills. 0 is a place not written yet.
+  std::unique_ptr<std::atomic<bool>[]> wanted;
+  std::unique_ptr<std::atomic<uint32_t>[]> asked;
+  std::atomic<size_t> askedCount{0};
+  size_t askedTaken = 0;  // `file` held
+  // Any thread, the audio's own: no lock, no memory.
+  void ask(uint32_t slot) {
+    if (slot >= slots.size() || wanted[slot].exchange(true, std::memory_order_relaxed)) return;
+    asked[askedCount.fetch_add(1, std::memory_order_relaxed)].store(slot + 1, std::memory_order_release);
+  }
+
+  std::mutex file;
+  std::ifstream is;
+  std::string path;
+  uint32_t version = 0;
+  uint64_t fileBytes = 0;
+  std::atomic<bool> stop{false};
+  std::atomic<bool> held{false};  // the first samples, with the load itself
+  std::atomic<size_t> left{0};
+  std::atomic<int64_t> bytesLeft{0};
+  int64_t bytesTotal = 0;
+  std::atomic<size_t> firstLeft{0};
+  std::atomic<int> damaged{0};
+  std::atomic<bool> memoryOut{false};
+  std::vector<std::thread> threads;
+  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+
+  // The slot to read next, or -1 when each has a thread. `file` held.
+  int64_t take(bool firstOnly) {
+    while (!firstOnly && askedTaken < askedCount.load(std::memory_order_acquire)) {
+      const uint32_t s = asked[askedTaken].load(std::memory_order_acquire);
+      if (s == 0) break;  // being written this moment
+      ++askedTaken;
+      if (!slots[s - 1].taken) return s - 1;
+    }
+    const size_t end = firstOnly ? first : order.size();
+    for (; next < end; ++next)
+      if (!slots[order[next]].taken) return order[next++];
+    return -1;
+  }
+};
+
+bool SampleLibrary::openFill(Store& out, const std::string& index, uint64_t count, uint32_t version,
+                             const std::string& path, uint64_t fileBytes, LoadProgress* progress) {
+  std::istringstream is(index, std::ios::binary);
+  uint32_t indexVersion = 0;
+  uint64_t entries = 0;
+  if (!getPod(is, indexVersion) || indexVersion != kIndexVersion || !getPod(is, entries) || entries != count)
+    return false;
+  const auto fill = std::make_shared<Fill>();
+  fill->path = path;
+  fill->version = version;
+  fill->fileBytes = fileBytes;
+  fill->slots.reserve(static_cast<size_t>(count));
+  std::vector<std::pair<Id, Id>> sharing;
+  out.reserve(static_cast<size_t>(count));
+  for (uint64_t i = 0; i < count; ++i) {
+    uint32_t id = 0;
+    int64_t at = 0;
+    if (!getPod(is, id) || !getPod(is, at)) return false;
+    if (at < 0) {
+      uint32_t sharedWith = 0;
+      if (!getPod(is, sharedWith)) return false;
+      sharing.emplace_back(static_cast<Id>(id), static_cast<Id>(sharedWith));
+      continue;
+    }
+    auto buf = std::make_shared<SampleBuffer>();
+    uint8_t width = 0, depth = 0;
+    uint64_t bytes = 0;
+    TailFacts tail;
+    if (!getPod(is, buf->numFrames) || !getFacts(is, *buf, version, width) || !getPod(is, depth) ||
+        !getPod(is, bytes) || !getTail(is, tail))
+      return false;
+    if (static_cast<uint64_t>(at) >= fileBytes || bytes > fileBytes || buf->numFrames < 0) return false;
+    if (tail.streams) attachTail(*buf, tail.path, tail.totalFrames, tail.srcRate, tail.dstRate, heldMono(static_cast<Id>(id)));
+    buf->coming = static_cast<uint32_t>(fill->slots.size());
+    buf->comingBytes = static_cast<int64_t>(bytes);
+    buf->comingCoded = width == 4 || width == 5;
+    buf->arrival.here.store(false, std::memory_order_relaxed);
+    fill->bytesTotal += buf->comingBytes;
+    fill->slots.push_back({static_cast<Id>(id), at, buf->comingBytes, buf});
+    out.emplace(static_cast<Id>(id), std::move(buf));
+  }
+  for (const auto& [id, sharedWith] : sharing) {
+    const auto it = out.find(sharedWith);
+    if (it == out.end()) return false;
+    auto buf = it->second;
+    out.emplace(id, std::move(buf));
+  }
+
+  // The order: by tier, and within one as the file has them.
+  const size_t slots = fill->slots.size();
+  constexpr uint32_t kUnnamed = std::numeric_limits<uint32_t>::max();
+  std::vector<uint32_t> tierOf(slots, kUnnamed);
+  for (size_t t = 0; t < loadOrder_.tiers.size(); ++t)
+    for (const Id id : loadOrder_.tiers[t])
+      if (const auto it = out.find(id); it != out.end())
+        tierOf[it->second->coming] = std::min(tierOf[it->second->coming], static_cast<uint32_t>(t));
+  fill->order.resize(slots);
+  for (size_t i = 0; i < slots; ++i) fill->order[i] = static_cast<uint32_t>(i);
+  std::sort(fill->order.begin(), fill->order.end(), [&](uint32_t a, uint32_t b) {
+    return tierOf[a] != tierOf[b] ? tierOf[a] < tierOf[b] : fill->slots[a].at < fill->slots[b].at;
+  });
+  const auto firstTiers = static_cast<uint32_t>(std::min<size_t>(loadOrder_.beforePlaying, kUnnamed));
+  while (fill->first < slots && tierOf[fill->order[fill->first]] < firstTiers) ++fill->first;
+
+  fill->wanted = std::make_unique<std::atomic<bool>[]>(slots);
+  fill->asked = std::make_unique<std::atomic<uint32_t>[]>(slots);
+  for (size_t i = 0; i < slots; ++i) {
+    fill->wanted[i].store(false, std::memory_order_relaxed);
+    fill->asked[i].store(0, std::memory_order_relaxed);
+  }
+  fill->left.store(slots);
+  fill->bytesLeft.store(fill->bytesTotal);
+  fill->firstLeft.store(fill->first);
+  fill->is.open(mp::pathOf(path), std::ios::binary);
+  if (!fill->is) return false;
+
+  if (progress != nullptr) progress->beginPhase(LoadProgress::Phase::ReadingCache, static_cast<int>(fill->first));
+  const int cores = static_cast<int>(std::thread::hardware_concurrency());
+  {
+    std::vector<std::thread> pool;
+    std::exception_ptr threw;
+    std::mutex threwMutex;
+    const auto work = [&] {
+      try {
+        runFill(*fill, true);
+      } catch (...) {
+        const std::lock_guard<std::mutex> lock(threwMutex);
+        if (threw == nullptr) threw = std::current_exception();
+        fill->stop.store(true);
+      }
+    };
+    const int threads = loadThreads_ > 0 ? std::min(loadThreads_, 8) : std::clamp(cores, 1, 8);
+    for (int t = 0; t < threads; ++t) pool.emplace_back(work);
+    // The window counts them, and Cancel is heard, from here.
+    while (fill->firstLeft.load() > 0 && !fill->stop.load()) {
+      if (progress != nullptr) {
+        progress->done.store(static_cast<int>(fill->first - fill->firstLeft.load()), std::memory_order_relaxed);
+        fill->held.store(progress->held.load());
+        if (progress->isCancelled()) fill->stop.store(true);
+      }
+      // However much the first tiers hold, the organ opens after a few
+      // seconds: what is left of them follows, still ahead of the rest.
+      if (std::chrono::steady_clock::now() - fill->began > kLongestBeforePlaying) {
+        const std::lock_guard<std::mutex> lock(fill->file);
+        if (fill->next < fill->first) {
+          fill->firstLeft.fetch_sub(fill->first - fill->next);
+          fill->first = fill->next;
+        }
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    for (auto& t : pool) t.join();
+    if (threw != nullptr) std::rethrow_exception(threw);
+  }
+  if (fill->stop.load() || fill->damaged.load() > 0) return false;
+
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fill->began).count();
+  juce::Logger::writeToLog("cache: " + juce::String(static_cast<int>(fill->first)) + " of " +
+                           juce::String(static_cast<int>(slots)) + " samples in after " + juce::String(seconds, 2) +
+                           " s; the rest follow while the organ plays");
+  fillFailed_.store(false);
+  fills_.push_back(fill);
+  fill_.store(fill.get(), std::memory_order_release);
+  // Two threads: one at the file while the other checks and copies. More of
+  // them would take the processor from the voices.
+  if (fill->left.load() > 0)
+    for (int t = 0; t < (cores > 2 ? 2 : 1); ++t)
+      fill->threads.emplace_back([this, f = fill.get()] {
+        try {
+          runFill(*f, false);
+        } catch (...) {
+          // Memory refused, most of all. What is in stays, and is played.
+          f->memoryOut.store(true);
+          f->stop.store(true);
+        }
+        if (f->memoryOut.load() || f->damaged.load() > 0) fillFailed_.store(true);
+      });
+  return true;
+}
+
+void SampleLibrary::runFill(Fill& fill, bool firstOnly) {
+  std::unique_ptr<char[]> shared;
+  CacheRecord r;
+  const auto room = [](int64_t) { return true; };  // the whole cache was asked for before it was opened
+  for (;;) {
+    while ((firstOnly ? fill.held.load() : fillHeld_.load()) && !fill.stop.load())
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    if (fill.stop.load()) return;
+    int64_t slot = -1;
+    bool read = false;
+    {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      slot = fill.take(firstOnly);
+      if (slot < 0) return;
+      Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
+      s.taken = true;
+      fill.is.clear();
+      if (static_cast<int64_t>(fill.is.tellg()) != s.at) fill.is.seekg(static_cast<std::streamoff>(s.at));
+      read = readRecord(fill.is, fill.version, fill.fileBytes, r, shared, room) && r.id == s.id && r.buf != nullptr;
+    }
+    Fill::Slot& s = fill.slots[static_cast<size_t>(slot)];
+    SampleBuffer& into = *s.buf;
+    if (read && keepRecord(r) && r.buf->numFrames == into.numFrames && r.buf->numChannels == into.numChannels &&
+        r.buf->pcmScale == into.pcmScale) {
+      into.pcm16 = std::move(r.buf->pcm16);
+      into.pcm24 = std::move(r.buf->pcm24);
+      into.pcm20 = std::move(r.buf->pcm20);
+      into.frames = std::move(r.buf->frames);
+      into.coded = std::move(r.buf->coded);
+      into.arrival.here.store(true, std::memory_order_release);
+    } else {
+      fill.damaged.fetch_add(1);
+      juce::Logger::writeToLog("cache: sample " + juce::String(static_cast<int>(s.id)) + " is damaged on the disk");
+      if (firstOnly) {
+        fill.stop.store(true);
+        return;
+      }
+    }
+    if (firstOnly) fill.firstLeft.fetch_sub(1);
+    fill.bytesLeft.fetch_sub(s.bytes);
+    if (fill.left.fetch_sub(1) != 1) continue;
+    // The last one: the file is done with. A damaged one goes, and the next
+    // load reads the samples and writes it again.
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - fill.began).count();
+    {
+      const std::lock_guard<std::mutex> lock(fill.file);
+      fill.is.close();
+    }
+    dropFromFileCache(fill.path);
+    if (const int damaged = fill.damaged.load(); damaged > 0) {
+      std::error_code ec;
+      std::filesystem::remove(mp::pathOf(fill.path), ec);
+      noteCacheEvent("removed: " + std::to_string(damaged) + " samples damaged on the disk", fill.path);
+      juce::Logger::writeToLog("cache: removed, with " + juce::String(damaged) +
+                               " damaged samples; the next load reads the samples again");
+    } else {
+      juce::Logger::writeToLog("cache: all " + juce::String(static_cast<int>(fill.slots.size())) + " samples in after " +
+                               juce::String(seconds, 1) + " s, " + juce::String(fill.bytesTotal / 1048576) + " MB");
+    }
+    return;
+  }
+}
+
+SampleLibrary::Filling SampleLibrary::filling() const {
+  Filling now;
+  const Fill* const fill = fill_.load(std::memory_order_acquire);
+  if (fill == nullptr || fill->stop.load()) return now;
+  now.samples = static_cast<int>(fill->left.load());
+  now.samplesTotal = static_cast<int>(fill->slots.size());
+  now.bytes = fill->bytesLeft.load();
+  now.bytesTotal = fill->bytesTotal;
+  return now;
+}
+
+void SampleLibrary::finishFill(bool abandon) {
+  Fill* const fill = fill_.load(std::memory_order_acquire);
+  if (fill == nullptr) return;
+  if (abandon) fill->stop.store(true);
+  for (auto& t : fill->threads)
+    if (t.joinable()) t.join();
 }
 
 size_t SampleLibrary::codedCount() const {
@@ -3848,7 +4277,7 @@ size_t SampleLibrary::codedCount() const {
   size_t n = 0;
   for (const auto& [id, buf] : *store) {
     (void)id;
-    if (buf->coded != nullptr) ++n;
+    if (buf->here() ? buf->coded != nullptr : buf->comingCoded) ++n;
   }
   return n;
 }
@@ -3925,8 +4354,20 @@ SampleProvider SampleLibrary::provider() const {
     const Store* store = live_.load(std::memory_order_acquire);
     if (store == nullptr) return nullptr;
     const auto it = store->find(sampleId);
-    return it == store->end() ? nullptr : it->second.get();
+    if (it == store->end()) return nullptr;
+    const SampleBuffer* const buf = it->second.get();
+    if (buf->here()) return buf;
+    // Still on its way in: asked for, ahead of the others.
+    if (Fill* const fill = fill_.load(std::memory_order_acquire); fill != nullptr) fill->ask(buf->coming);
+    return nullptr;
   };
+}
+
+const SampleBuffer* SampleLibrary::describe(Id sampleId) const {
+  const Store* store = live_.load(std::memory_order_acquire);
+  if (store == nullptr) return nullptr;
+  const auto it = store->find(sampleId);
+  return it == store->end() ? nullptr : it->second.get();
 }
 
 size_t SampleLibrary::residentCount() const {
@@ -3967,6 +4408,8 @@ int64_t SampleLibrary::residentBytes() const {
 }
 
 void SampleLibrary::clear() {
+  finishFill(true);
+  fill_.store(nullptr, std::memory_order_release);
   publish(std::make_shared<const Store>());
   retireOldGenerations();
 }

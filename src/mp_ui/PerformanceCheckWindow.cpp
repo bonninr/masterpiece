@@ -101,6 +101,8 @@ std::vector<PerformanceCheck::Option> ProcessorPerfRig::available(bool firstStar
 }
 
 PerfSetup ProcessorPerfRig::save() {
+  // Every pipe in memory first: a check of an organ half loaded measures the disk.
+  proc_.finishLoadingSamples();
   setup_.faster = proc_.fasterEngine();
   setup_.realtime = proc_.realtimeThreads();
   setup_.everyProcessor = proc_.everyProcessor();

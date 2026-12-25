@@ -404,6 +404,21 @@ The cache settings are on the **General** tab of the settings window, the same f
 
 **Default:** **Before playing**. **Takes effect:** at the next load. Stored as `cachewhileplaying` in `settings.mpglobal`.
 
+**Play while loading** opens an organ after its first pipes, and the others come in while it plays. It works when the organ has a sample cache. The status line shows **loading: N%** until every pipe is in. A pipe played before its turn comes in ahead of the others. Its key sounds a moment late the first time, and at once from then on. With the box off, the organ opens with every pipe loaded.
+
+**Load first** chooses the pipes that come first.
+
+| Option | What comes first |
+|---|---|
+| **Last session** | The pipes played the last time this organ was open, then those played in the sessions before, then the rest of their ranks. |
+| **Most played** | The pipes played most over the last sessions, then the rest of their ranks. |
+| **Main manual** | The main manual and the pedal, from the middle of the keyboard outwards. Then the second manual, the third and the others, and the noises last. |
+| **Whole ranks** | One rank after another, in the same order of manuals. A mechanical disk loads soonest this way. |
+
+After **Last session** and **Most played**, the remaining pipes come in the order of **Main manual**, and so does an organ played for the first time. Masterpiece keeps the count of played pipes in one small file for each organ, in the `played` folder of its data folder. **Forget** deletes these files for every organ.
+
+**Default:** on, **Last session**. **Takes effect:** at the next load. `settings.mpglobal` holds them as `playwhileloading` and `loadfirst`.
+
 **Cache folder** shows the folder that holds the cache files. **Default** (the button) returns to the usual place, shown in the box as **Default (&lt;path&gt;)**. **Choose...** opens a folder chooser titled **Where should the sample cache be written?**. The choice is written at once to `settings.mpglobal` as `cachedir`. **Delete the cache** removes every cache file in the folder; its tooltip gives their size, and each organ reads its samples again on its next load. The button is greyed out while a cache is being written and while the folder holds none.
 
 The usual place is the `cache` folder inside the `Masterpiece` folder of the user's application data: `%APPDATA%\Masterpiece\cache` on Windows. On the other systems the parent is the system's user application data folder. The **Diagnostics** tab of the settings window shows the folder in use, whether it can be written, the free space, and the number of cache files in it with their total size.

@@ -245,6 +245,8 @@ void VoiceEngine::prepare(double sampleRate, int maxVoices, int numChannels,
   }
   heldSlots_.clear();
   heldAir_.clear();
+  awaited_.clear();
+  awaited_.reserve(kMaxAwaited);
   heldSlots_.reserve(voices_.size());
   heldAt_.assign(voices_.size(), -1);
   heldPipeHead_.assign(speakingHead_.size(), -1);
@@ -972,6 +974,7 @@ void VoiceEngine::reset() {
   blockCache_.dropWants();
   for (size_t i = 0; i < voices_.size(); ++i) disarmStream(i);
   for (auto& v : voices_) v = Voice{};
+  awaited_.clear();
   std::fill(glances_.begin(), glances_.end(), Glance{});
   forgetTails();
   for (auto& s : speaking_) s = SpeakingPipe{};
@@ -1120,6 +1123,27 @@ void VoiceEngine::queueReleased(size_t slot) {
   releasedQueue_.push_back(ReleasedSlot{static_cast<uint32_t>(slot), releasedSerial_});
 }
 
+void VoiceEngine::askReleases(const PipeLayer& layer) const {
+  for (const ReleaseSample& r : layer.releases) (void)provider_(r.sample.sampleId);
+}
+
+void VoiceEngine::startAwaited() {
+  for (size_t i = 0; i < awaited_.size();) {
+    const VoiceStart& s = awaited_[i].start;
+    const Id sample = s.layer->attacks[static_cast<size_t>(s.attackIndex)].sample.sampleId;
+    if (provider_(sample) == nullptr) {
+      // Still on its way, or its file was damaged and it never comes.
+      if (filling_.load(std::memory_order_relaxed) && arriving_ && arriving_(sample)) ++i;
+      else dropAwaited(i);
+      continue;
+    }
+    Awaited now = awaited_[i];
+    dropAwaited(i);
+    now.start.startOffset = 0;
+    startVoice(now.start, now.noteId);
+  }
+}
+
 int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
   if (start.pipe == nullptr || start.layer == nullptr) return -1;
   if (start.attackIndex < 0 ||
@@ -1146,11 +1170,21 @@ int VoiceEngine::startVoice(const VoiceStart& start, uint64_t noteId) {
 
   const SampleBuffer* buf =
       provider_ ? provider_(attack.sample.sampleId) : nullptr;
+  const bool filling = filling_.load(std::memory_order_relaxed);
   if (buf == nullptr || buf->numFrames <= 0) {
+    // On its way in: the key waits for it. A noise does not, it would sound
+    // apart from what made it.
+    if (buf == nullptr && filling && !start.oneShot && arriving_ && arriving_(attack.sample.sampleId) &&
+        awaited_.size() < awaited_.capacity()) {
+      awaited_.push_back({start, noteId});
+      askReleases(*start.layer);
+      return kAwaited;
+    }
     // Not resident: stay silent rather than block the audio thread on disk.
     ++stats_.samplesMissing;
     return -1;
   }
+  if (filling) askReleases(*start.layer);
   // Held coded, and the pool was made without the windows to read it through.
   if (buf->coded != nullptr && windows_.empty()) {
     ++stats_.samplesMissing;
@@ -1714,6 +1748,9 @@ void VoiceEngine::noteOff(uint64_t noteId, const NoteRelease& release) {
 void VoiceEngine::releaseVoices(uint64_t noteId, Id pipeId,
                                 const NoteRelease& release) {
   if (heldReleaseCount_ > 0) letGoReleases(noteId, pipeId, release);
+  for (size_t i = 0; i < awaited_.size();)
+    if (awaited_[i].noteId == noteId && (pipeId == 0 || awaited_[i].start.pipe->pipeId == pipeId)) dropAwaited(i);
+    else ++i;
   if (pipeId != 0 && !heldPipeHead_.empty()) {
     // One pipe: its chain. Gathered first, since releasing drops slots from it.
     heldPipeScratch_.clear();

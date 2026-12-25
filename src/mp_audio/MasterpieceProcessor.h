@@ -18,6 +18,7 @@
 #include "../mp_control/StageSwitches.h"
 #include "../mp_control/PlayerCombinations.h"
 #include "../mp_control/PedalCoupling.h"
+#include "../mp_control/LoadingOrder.h"
 #include "../mp_control/LcdPanel.h"
 #include "../mp_control/WindSolver.h"
 #include "../mp_control/EventNetwork.h"
@@ -131,6 +132,7 @@ public:
     voices_.quiesce();
     serviceArchive(true);  // quitting saves the archive's take in progress
     alive_->store(false);
+    savePlayedPipes(true);
     writeBlockLog();
   }
 
@@ -463,6 +465,7 @@ public:
   // that keeps a processor busy in the background (#650), so the program
   // holds the load there and lets it go on in front again.
   void holdLoad(bool hold) {
+    samples_.holdFill(hold);
     if (loadProgress_.held.exchange(hold, std::memory_order_acq_rel) == hold) return;
     juce::Logger::writeToLog(hold ? "load: held while in the background" : "load: free to run, in front again");
   }
@@ -3308,6 +3311,30 @@ public:
     cacheWhilePlaying_.store(on);
     writeGlobalFile();
   }
+  // The organ played while its samples load from the cache (LoadingOrder.h):
+  // which pipes come in first, and how far the rest has got. Off, the organ
+  // opens with every sample in memory.
+  bool playWhileLoading() const { return playWhileLoading_.load(); }
+  void setPlayWhileLoading(bool on) {
+    playWhileLoading_.store(on);
+    writeGlobalFile();
+  }
+  LoadFirst loadFirst() const { return static_cast<LoadFirst>(loadFirst_.load()); }
+  void setLoadFirst(LoadFirst first) {
+    loadFirst_.store(static_cast<int>(first));
+    writeGlobalFile();
+  }
+  SampleLibrary::Filling samplesFilling() const { return samples_.filling(); }
+  bool samplesFillFailed() const { return samples_.fillFailed(); }
+  void finishLoadingSamples() { samples_.finishFill(false); }
+  // What is still to come waits while `on`, for a test.
+  void holdSampleFill(bool on) { samples_.holdFill(on); }
+  // The record of the pipes played, one file an organ: written as the program
+  // goes, at most once a minute unless `now`.
+  void savePlayedPipes(bool now);
+  // The records of every organ, this session's strikes included, deleted.
+  void forgetPlayedPipes();
+  int playedPipesKnown() const { return static_cast<int>(played_.pipes().size()); }
   // Samples retuned at load (BakeResampler.h): each sample is resampled once,
   // with a long filter, to the pitch its pipe plays at -- the temperament,
   // the organ's pitch, the pipe's own tuning -- and to the device's rate, and
@@ -3816,8 +3843,21 @@ private:
     int tremIndex = -1;
     double tremAmpDepthDb = 0.0;
     double tremPitchDepthPct = 0.0;
+    Id pipeId = 0;
+    // How often it was struck, for the order of the next load. Counted by
+    // the audio thread, read by the message thread.
+    struct Struck {
+      std::atomic<uint32_t> n{0};
+      Struck() = default;
+      Struck(const Struck& o) : n(o.n.load(std::memory_order_relaxed)) {}
+      Struck& operator=(const Struck& o) {
+        n.store(o.n.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        return *this;
+      }
+    } struck;
   };
   std::vector<PipeStart> pipeStarts_;
+  void clearPipeStarts();
   PipeStart findPipeStart(const Pipe& pipe) const;
   void buildPipeStarts();
   // The pipes by id, resolved at load like the wind chests: a pipe that plays
@@ -4846,6 +4886,17 @@ private:
   int combinationsFolded_ = 0;
   int frameButtons_ = 0;
   std::atomic<bool> cacheWhilePlaying_{false};
+  std::atomic<bool> playWhileLoading_{true};
+  std::atomic<int> loadFirst_{static_cast<int>(LoadFirst::LastSession)};
+  PlayedPipes played_;  // this organ's record as it was read at the load
+  uint32_t playedSaved_ = 0;  // this session's strikes at the last save
+  double playedSavedMs_ = 0.0;
+  // This session's strikes of the pipes whose table was made again since.
+  std::unordered_map<Id, uint32_t> struckBefore_;
+  std::unordered_map<Id, uint32_t> struckPipes() const;
+  void readPlayedPipes();
+  // Samples still on their way in at the last block: the audio thread's own.
+  std::atomic<bool> samplesComing_{false};
   std::atomic<bool> tuneAtLoad_{true};
   // The pipe each sample is retuned for: the first that plays it as its own.
   struct BakeOwner {

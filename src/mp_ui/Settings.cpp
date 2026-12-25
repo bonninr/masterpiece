@@ -421,6 +421,34 @@ EnginePanel::EnginePanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(p
                               "next load reads them again."));
   cacheWhen_.onChange = [this] { proc_.setCacheWhilePlaying(cacheWhen_.getSelectedId() == 2); };
 
+  // The organ played while its samples come in from the cache, and which of
+  // them come first.
+  addAndMakeVisible(playWhileLoading_);
+  playWhileLoading_.setToggleState(proc_.playWhileLoading(), juce::dontSendNotification);
+  playWhileLoading_.setTooltip(TRANS("On: an organ with a sample cache opens after its first pipes, and the others "
+                                     "come in while it plays. A pipe played before its turn comes in at once. Off: "
+                                     "the organ opens with every pipe loaded."));
+  playWhileLoading_.onClick = [this] {
+    proc_.setPlayWhileLoading(playWhileLoading_.getToggleState());
+    showLoadFirst();
+  };
+  addAndMakeVisible(loadFirstLabel_);
+  styleLabel(loadFirstLabel_, TRANS("Load first"));
+  addAndMakeVisible(loadFirst_);
+  loadFirst_.addItem(TRANS("Last session"), static_cast<int>(LoadFirst::LastSession));
+  loadFirst_.addItem(TRANS("Most played"), static_cast<int>(LoadFirst::MostPlayed));
+  loadFirst_.addItem(TRANS("Main manual"), static_cast<int>(LoadFirst::MainManual));
+  loadFirst_.addItem(TRANS("Whole ranks"), static_cast<int>(LoadFirst::WholeRanks));
+  loadFirst_.setSelectedId(static_cast<int>(proc_.loadFirst()), juce::dontSendNotification);
+  loadFirst_.setTooltip(TRANS("Last session: the pipes played the last time. Most played: the pipes played most "
+                              "over the last sessions. Main manual: the main manual and the pedal, then the other "
+                              "manuals. Whole ranks: one rank after another, for a mechanical disk."));
+  loadFirst_.onChange = [this] { proc_.setLoadFirst(static_cast<LoadFirst>(loadFirst_.getSelectedId())); };
+  addAndMakeVisible(forgetPlayed_);
+  forgetPlayed_.setTooltip(TRANS("Deletes the record of the pipes played, for every organ"));
+  forgetPlayed_.onClick = [this] { proc_.forgetPlayedPipes(); };
+  showLoadFirst();
+
   // Said beside the choices while one of them will rebuild the cache: the
   // question comes when the window closes, and the wait after it.
   addChildComponent(rebuildNote_);
@@ -1488,7 +1516,7 @@ void EnginePanel::applyPart() {
   const List general{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &loadTicks_, &cacheDirLabel_,
                      &cacheDirValue_, &cacheDirChoose_, &cacheDirDefault_, &cacheDelete_, &packageDirLabel_,
                      &packageDirValue_, &packageDirChoose_, &packageDirClear_, &cacheLabel_, &cache_,
-                     &cacheWhenLabel_, &cacheWhen_};
+                     &cacheWhenLabel_, &cacheWhen_, &playWhileLoading_, &loadFirstLabel_, &loadFirst_, &forgetPlayed_};
   // The cache's choices too: the first load of a large organ waits on it (#565).
   const List generalSimple{&displayModeLabel_, &displayMode_, &reopen_, &fullScreenStart_, &stopGlow_, &cacheLabel_, &cache_,
                            &cacheWhenLabel_, &cacheWhen_};
@@ -1672,6 +1700,22 @@ void EnginePanel::resized() {
   folder(packageDirLabel_, packageDirValue_, {{&packageDirChoose_, 90}, {&packageDirClear_, 80}});
   pair(cacheLabel_, cache_, 300);
   pair(cacheWhenLabel_, cacheWhen_, 300);
+  if (playWhileLoading_.isVisible()) r.removeFromTop(4);
+  line(playWhileLoading_);
+  if (loadFirst_.isVisible()) {
+    auto row = r.removeFromTop(kRow);
+    loadFirstLabel_.setBounds(row.removeFromLeft(180));
+    loadFirst_.setBounds(row.removeFromLeft(juce::jmin(200, row.getWidth() - 98)));
+    row.removeFromLeft(8);
+    forgetPlayed_.setBounds(row.removeFromLeft(90).reduced(0, 1));
+  }
+}
+
+void EnginePanel::showLoadFirst() {
+  const bool on = playWhileLoading_.getToggleState();
+  loadFirst_.setEnabled(on);
+  loadFirstLabel_.setEnabled(on);
+  forgetPlayed_.setEnabled(on);
 }
 
 // ---------------------------------------------------------------- reverb

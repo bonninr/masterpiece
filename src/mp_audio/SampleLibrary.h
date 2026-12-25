@@ -452,6 +452,34 @@ public:
   // load starting); the old cache, if any, is then left as it was.
   void finishCacheWrite(bool abandon);
 
+  // The organ played while its samples load (from a cache): which come in
+  // first. `tiers` names samples, the most wanted first; those in none come
+  // last. The load returns once the first `beforePlaying` tiers are in, and
+  // the rest follow while the organ plays. A sample a key asks for before
+  // its turn goes ahead of them all. The tiers also order a cache as it is
+  // written, so the next load reads its file straight on.
+  struct LoadOrder {
+    bool playWhileLoading = false;
+    std::vector<std::vector<Id>> tiers;
+    size_t beforePlaying = 1;
+  };
+  void setLoadOrder(LoadOrder order) { loadOrder_ = std::move(order); }
+  // The samples still on their way in, and their bytes; none once all are in.
+  struct Filling {
+    int samples = 0, samplesTotal = 0;
+    int64_t bytes = 0, bytesTotal = 0;
+  };
+  Filling filling() const;
+  // How the last such load ended: false when a sample was damaged on the
+  // disk, or the memory ran out. The pipes of those samples stay silent.
+  bool fillFailed() const { return fillFailed_.load(); }
+  // Waits for the samples on their way in, or with `abandon` stops them
+  // where they are, for another load or at quit.
+  void finishFill(bool abandon);
+  // Nothing more is read while `on`: the program is in the background on a
+  // phone that ends an app busy there.
+  void holdFill(bool on) { fillHeld_.store(on); }
+
   // The archives an organ is played from, when it is not unpacked. A sample
   // that is not on disk under the organ's root is read from them instead:
   // decompressed into memory in one pass per archive, never written out.
@@ -576,8 +604,11 @@ public:
                                                          const OrganArchive::Stopped& stopped = {}) const;
 
   // A provider to hand VoiceEngine::setSampleProvider. Lock-free and
-  // allocation-free: safe to call from the audio thread.
+  // allocation-free: safe to call from the audio thread. Null for a sample
+  // still on its way in, which it asks for.
   SampleProvider provider() const;
+  // What a sample is, its frames in memory or still on their way.
+  const SampleBuffer* describe(Id sampleId) const;
 
   // How many worker threads decode in parallel. Loading is I/O bound, so more
   // threads than cores still helps; 0 picks a sensible default.
@@ -631,7 +662,19 @@ private:
   // the same load, asked only when the cache holds another one.
   bool readCache(Store& out, const std::string& fingerprint,
                  LoadProgress* progress = nullptr, std::string* why = nullptr,
-                 const std::function<std::string()>& earlier = {}) const;
+                 const std::function<std::string()>& earlier = {});
+  // The samples read while the organ plays (SampleLibrary.cpp). Opens the
+  // cache by its index: every sample described, the first ones read.
+  struct Fill;
+  bool openFill(Store& out, const std::string& index, uint64_t count, uint32_t version, const std::string& path,
+                uint64_t fileBytes, LoadProgress* progress);
+  void runFill(Fill& fill, bool first);
+  LoadOrder loadOrder_;
+  // Held as the generations are, for the audio thread's requests.
+  std::vector<std::shared_ptr<Fill>> fills_;
+  std::atomic<Fill*> fill_{nullptr};
+  std::atomic<bool> fillFailed_{false};
+  std::atomic<bool> fillHeld_{false};
 
   std::shared_ptr<const OrganArchive> archive_;
   std::string archivePrefix_;
