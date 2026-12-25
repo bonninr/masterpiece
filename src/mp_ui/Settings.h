@@ -10,6 +10,7 @@
 #include "../mp_audio/MasterpieceProcessor.h"
 #include "MixerStrip.h"
 #include "Scopes.h"
+#include "ScrollHost.h"
 #include "SettingsPages.h"
 #include "ReleaseTailSlider.h"
 #include "StyleParts.h"
@@ -23,43 +24,6 @@
 #include <vector>
 
 namespace mp::ui {
-
-// Engine: DSP switches and how much of each sample is preloaded.
-// A tab that scrolls when the window is too short for its contents. The
-// Engine tab has more in it than fits a small window -- reported on macOS,
-// where the default window left the last rows off the bottom with no way to
-// reach them but resizing.
-class ScrollHost : public juce::Viewport {
-public:
-  // contentHeight, when given, is the height the contents need, for a tab
-  // whose height changes with the organ (the MIDI tab has a row per keyboard).
-  explicit ScrollHost(juce::Component& c, int minHeight, std::function<int()> contentHeight = {})
-      : minHeight_(minHeight), contentHeight_(std::move(contentHeight)) {
-    setViewedComponent(&c, false);
-    setScrollBarsShown(true, false);
-  }
-  void resized() override {
-    juce::Viewport::resized();
-    fit();
-  }
-  // Sizes the contents to the window, or taller where they need it, leaving
-  // room for the scroll bar when there is one.
-  void fit() {
-    auto* c = getViewedComponent();
-    if (c == nullptr) return;
-    // Twice: the contents lay their rows out when they are sized, and only
-    // then is the height they need known.
-    for (int pass = 0; pass < 2; ++pass) {
-      const int needed = juce::jmax(minHeight_, contentHeight_ ? contentHeight_() : 0);
-      const bool scrolls = needed > getHeight();
-      c->setSize(getWidth() - (scrolls ? getScrollBarThickness() : 0), juce::jmax(needed, getHeight()));
-    }
-  }
-
-private:
-  int minHeight_;
-  std::function<int()> contentHeight_;
-};
 
 // A scrolling tab with a row of buttons pinned under it, always in sight
 // (#1394): Revert, Keep and Load stayed at the end of a long page.
@@ -82,6 +46,7 @@ private:
   int footerHeight_;
 };
 
+// Engine: DSP switches and how much of each sample is preloaded.
 class EnginePanel : public juce::Component, private juce::Timer {
 public:
   // Which rows the panel shows. Loading: how samples are held and what they
@@ -624,10 +589,12 @@ public:
   explicit VoicingPanel(MasterpieceProcessor& p);
   ~VoicingPanel() override;
   void resized() override;
-  void visibilityChanged() override;
+  // Under this the pipes' faders grow too short to set: the page scrolls.
+  static constexpr int kLeastHeight = 500;
   void refresh();
 
 private:
+  void shownChanged();
   // The values named, as kVoicingLevel etc. (VoicingSelection.h), from the
   // sliders to every rank or pipe chosen.
   void pushCurrent(unsigned which);
@@ -707,6 +674,7 @@ private:
   juce::Label status_;
   juce::Label note2_;
   std::vector<Id> rankIds_;
+  ShownWatcher shown_{*this, [this] { shownChanged(); }};
 };
 
 // The mixer: the player's outputs, where the ranks play, and a strip for each
@@ -884,10 +852,13 @@ class LogPanel : public juce::Component, private juce::Timer {
 public:
   LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices);
   void resized() override;
+  // The height its rows and the report need.
+  int contentHeight() const;
 
 private:
+  static constexpr int kReportHeight = 200;
   void timerCallback() override;
-  void visibilityChanged() override;
+  void shownChanged();
   // Disk streaming and latency, as streamLatencyReport() gives them (#1455).
   juce::String streamLatency() const;
   // The report, the logs, the settings and the counters in one .zip.
@@ -915,6 +886,7 @@ private:
   juce::ToggleButton releases_{TRANS("Log every key release: the release played, its length and start")};
   std::vector<std::unique_ptr<juce::ToggleButton>> logTypes_;  // one per log type but MIDI (#1423)
   juce::ToggleButton updates_{TRANS("Check for updates daily")};
+  ShownWatcher shown_{*this, [this] { shownChanged(); }};
 };
 
 // The control API and the web console it serves (src/mp_api): on or off, the
@@ -923,6 +895,7 @@ class RemotePanel : public juce::Component, private juce::Timer {
 public:
   explicit RemotePanel(MasterpieceProcessor& p);
   void resized() override;
+  int contentHeight() const;
 
 private:
   void apply();
@@ -945,6 +918,7 @@ public:
   explicit DisplayPanel(MasterpieceProcessor& p);
   ~DisplayPanel() override;
   void resized() override;
+  int contentHeight() const;
 
 private:
   void timerCallback() override;
@@ -1135,6 +1109,7 @@ private:
   ScrollHost outputsScroll_{outputs_, 0, [this] { return outputs_.contentHeight(); }};
   RebuiltPage speakerGroups_, outputEq_, crossover_;
   std::unique_ptr<juce::Component> defaultEq_;
+  std::unique_ptr<ScrollHost> defaultEqScroll_;  // after defaultEq_: it goes first
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first
   std::unique_ptr<MidiPanel> pedals_;
@@ -1152,8 +1127,11 @@ private:
   ScrollHost generalScroll_{generalTab_, 0, [this] { return generalTab_.contentHeight(); }};
   SampleLoadingPage loading_;
   DisplayPanel display_;
+  ScrollHost displayScroll_{display_, 0, [this] { return display_.contentHeight(); }};
   LogPanel log_;
+  ScrollHost logScroll_{log_, 0, [this] { return log_.contentHeight(); }};
   std::unique_ptr<RemotePanel> remote_;
+  std::unique_ptr<ScrollHost> remoteScroll_;  // after remote_: it goes first
   std::vector<std::unique_ptr<ScopedTab>> scoped_;
   SectionTabs tabs_{juce::Colour(0xff1b1e24)};  // after its pages: it goes first
   std::unique_ptr<TabHelpButton> help_;  // last: it points at tabs_

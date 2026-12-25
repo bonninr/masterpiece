@@ -94,8 +94,8 @@ juce::StringArray SectionTabs::pages() const {
 // ------------------------------------------------------------- RebuiltPage
 
 RebuiltPage::RebuiltPage(std::function<std::unique_ptr<juce::Component>()> make,
-                         std::function<juce::String()> signature, int least)
-    : make_(std::move(make)), signature_(std::move(signature)), least_(least) {
+                         std::function<juce::String()> signature, int least, bool keepWidth)
+    : make_(std::move(make)), signature_(std::move(signature)), least_(least), keepWidth_(keepWidth) {
   addAndMakeVisible(view_);
   view_.setScrollBarsShown(true, true);
   startTimerHz(2);
@@ -119,6 +119,7 @@ void RebuiltPage::build() {
   view_.setViewedComponent(nullptr, false);
   content_ = make_();
   natural_ = least_ > 0 ? least_ : content_->getHeight();
+  naturalWidth_ = keepWidth_ ? content_->getWidth() : 0;
   content_->getProperties().set(CalloutGrip::kPage, true);
   view_.setViewedComponent(content_.get(), false);
   resized();
@@ -130,7 +131,8 @@ void RebuiltPage::resized() {
   view_.setBounds(getLocalBounds());
   if (content_ == nullptr) return;
   const bool scrolls = natural_ > getHeight();
-  content_->setSize(getWidth() - (scrolls ? view_.getScrollBarThickness() : 0), juce::jmax(natural_, getHeight()));
+  content_->setSize(juce::jmax(naturalWidth_, getWidth() - (scrolls ? view_.getScrollBarThickness() : 0)),
+                    juce::jmax(natural_, getHeight()));
 }
 
 juce::String organSignature(const MasterpieceProcessor& p) {

@@ -152,6 +152,12 @@ public:
     const ScopedTone t(e, {juce::TextEditor::outlineColourId, juce::TextEditor::focusedOutlineColourId});
     Base::drawTextEditorOutline(g, w, h, e);
   }
+  // Asked for each slider as it is laid out. On a page that scrolls, JUCE moves
+  // the page with a finger: a fader stood still under it.
+  juce::Slider::SliderLayout getSliderLayout(juce::Slider& s) override {
+    s.setViewportIgnoreDragFlag(true);
+    return Base::getSliderLayout(s);
+  }
   void drawLinearSlider(juce::Graphics& g, int x, int y, int w, int h, float pos, float minPos, float maxPos,
                         juce::Slider::SliderStyle style, juce::Slider& s) override {
     const ScopedTone t(s, {juce::Slider::backgroundColourId, juce::Slider::thumbColourId,

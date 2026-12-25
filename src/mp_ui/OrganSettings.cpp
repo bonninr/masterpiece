@@ -1349,9 +1349,9 @@ OrganSettingsWindow::OrganSettingsWindow(MasterpieceProcessor& p, std::function<
   tabs_.addPage(loading, TRANS("Stops, ranks and perspectives"), saved(stops_));
   tabs_.addPage(audio, TRANS("Levels"), saved(levels_));
   tabs_.addPage(audio, TRANS("Rank routing"), saved(routing_));
-  tabs_.addPage(audio, TRANS("Organ EQ"), saved(eq_, [this] { return proc_.saveVoicingEqForOrgan(); }));
+  tabs_.addPage(audio, TRANS("Organ EQ"), saved(eqScroll_, [this] { return proc_.saveVoicingEqForOrgan(); }));
   tabs_.addPage(audio, TRANS("Division EQ"), saved(divisionEq_));
-  tabs_.addPage(audio, TRANS("Voicing"), saved(voicing_));
+  tabs_.addPage(audio, TRANS("Voicing"), saved(voicingScroll_));
   if (devices != nullptr) {
     midi_ = std::make_unique<MidiPanel>(p, *devices, MidiPanel::Part::Organ);
     midiScroll_ = std::make_unique<ScrollHost>(*midi_, 0, [this] { return midi_->contentHeight(); });

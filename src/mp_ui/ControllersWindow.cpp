@@ -8,6 +8,7 @@
 #include "../mp_audio/DataFolder.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "ScrollHost.h"
 #include "Styles.h"
 #include "TextRoom.h"
 
@@ -1438,7 +1439,14 @@ void ControllersPanel::openProfile() {
 ControllersWindow::ControllersWindow(MasterpieceProcessor& p)
     : juce::DocumentWindow(TRANS("Controllers"), kBackground, juce::DocumentWindow::closeButton) {
   setUsingNativeTitleBar(true);
-  setContentOwned(new ControllersPanel(p), true);
+  // On a small screen the pads narrow, down to 700, and the page scrolls to the
+  // last of its buttons, 640 down. The title bar takes up to 40.
+  auto panel = std::make_unique<ControllersPanel>(p);
+  const auto screen = screenArea().withTrimmedTop(40);
+  const int w = juce::jmin(panel->getWidth(), screen.getWidth()), h = juce::jmin(panel->getHeight(), screen.getHeight());
+  auto page = std::make_unique<ScrollHost>(std::move(panel), 700, 640);
+  page->setSize(w, h);
+  setContentOwned(page.release(), true);
   setResizable(false, false);
   fitToScreen(*this);
 }

@@ -46,6 +46,8 @@ The top bar is one row while the volume fader keeps at least 174 pixels beside t
 
 Every panel and dialog opens inside the main window, in a layer over the console. One window is on screen at a time, filling the screen, with a 48-pixel title bar and a close button within reach. Dialogs have a fixed size, and a dialog keeps no remembered size. The windows that float over the console on a desktop (**Recorder**, **Combinations**, **Split keyboard**, and a page opened in its own window) open the same way, as full-screen panels.
 
+Drag a page beside its controls to reach the rows below the screen. A finger on a slider moves the slider alone.
+
 The pop-out button of a panel is hidden, and panels cannot be detached into windows of their own.
 
 Menus and alerts keep windows of their own. On Android, the back button closes the front panel as Escape does on a desktop. The load progress dialog stays open; back does nothing while it shows.

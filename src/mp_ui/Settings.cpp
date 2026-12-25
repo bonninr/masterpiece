@@ -4081,7 +4081,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   addChildComponent(tremulants_);
   tremulants_.setTooltip(TRANS("The rate of each tremulant Masterpiece makes itself, saved with the organ"));
   tremulants_.onClick = [this] {
-    juce::CallOutBox::launchAsynchronously(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds(), nullptr);
+    popUp(std::make_unique<TremulantRatePanel>(proc_), tremulants_.getScreenBounds());
   };
 
   addAndMakeVisible(scopeLabel_);
@@ -4243,14 +4243,13 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     const VoicingTarget t = target();
     if (t.ranks.empty()) return;
     juce::Component::SafePointer<VoicingPanel> self(this);
-    juce::CallOutBox::launchAsynchronously(
-        std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Ranks, t.ranks,
-                                      [self] {
-                                        if (self == nullptr) return;
-                                        self->loadCurrentIntoSliders();
-                                        self->updateStatus();
-                                      }),
-        rankEq_.getScreenBounds(), nullptr);
+    popUp(std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Ranks, t.ranks,
+                                        [self] {
+                                          if (self == nullptr) return;
+                                          self->loadCurrentIntoSliders();
+                                          self->updateStatus();
+                                        }),
+          rankEq_.getScreenBounds());
   };
   addAndMakeVisible(pipeEq_);
   pipeEq_.setTooltip(TRANS("A parametric EQ of the chosen pipe's own"));
@@ -4258,7 +4257,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
     VoicingTarget t = target();
     if (t.ranks.empty()) return;
     if (t.scope == VoicingScope::Rank) t.scope = VoicingScope::Pipe, t.note = static_cast<int>(note_.getValue());
-    juce::CallOutBox::launchAsynchronously(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds(), nullptr);
+    popUp(std::make_unique<PipeEqPanel>(proc_, t), pipeEq_.getScreenBounds());
   };
   deskField_.onChange = [this] {
     setDeskRange();
@@ -4336,6 +4335,7 @@ VoicingPanel::VoicingPanel(MasterpieceProcessor& p) : proc_(p), desk_(std::make_
   deskView_.setViewedComponent(desk_.get(), false);
   deskView_.setScrollBarsShown(false, true);
   deskView_.setScrollBarThickness(CalloutGrip::kScrollBar);
+  deskView_.setViewportIgnoreDragFlag(true);  // a finger on a pipe's fader leaves the page still
   addAndMakeVisible(deskView_);
   setDeskRange();
 
@@ -4756,7 +4756,7 @@ void VoicingPanel::timerCallback() {
   }
 }
 
-void VoicingPanel::visibilityChanged() {
+void VoicingPanel::shownChanged() {
   if (isShowing()) {
     shownSteps_ = proc_.voicingSteps();
     return;
@@ -4901,6 +4901,7 @@ void VoicingPanel::resized() {
   desk_->setSize(desk_->widthNeeded(), std::max(60, deskView_.getHeight() - scrollBar));
   r.removeFromTop(kGap);
   note2_.setBounds(r);
+  note2_.setVisible(!r.isEmpty());
 }
 
 // ----------------------------------------------------------------- mixer
@@ -5046,15 +5047,14 @@ private:
     r->eq.setTooltip(TRANS("The division's whole EQ. Its two shelves are the Brightness and the Bass of this row."));
     r->eq.onClick = [this, r] {
       juce::Component::SafePointer<DivisionEqPanel> self(this);
-      juce::CallOutBox::launchAsynchronously(
-          std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Division, std::vector<Id>{r->id},
-                                        [self, r] {
-                                          if (self == nullptr) return;
-                                          const PipeVoicing pv = self->proc_.voicing().live().division(r->id);
-                                          r->bright.setValue(pv.brightnessDb, juce::dontSendNotification);
-                                          r->bass.setValue(pv.bassDb, juce::dontSendNotification);
-                                        }),
-          r->eq.getScreenBounds(), nullptr);
+      popUp(std::make_unique<PipeEqPanel>(proc_, PipeEqPanel::Of::Division, std::vector<Id>{r->id},
+                                          [self, r] {
+                                            if (self == nullptr) return;
+                                            const PipeVoicing pv = self->proc_.voicing().live().division(r->id);
+                                            r->bright.setValue(pv.brightnessDb, juce::dontSendNotification);
+                                            r->bass.setValue(pv.bassDb, juce::dontSendNotification);
+                                          }),
+            r->eq.getScreenBounds());
     };
     addAndMakeVisible(r->eq);
     addAndMakeVisible(r->name);
@@ -6971,7 +6971,7 @@ MixerPanel::MixerPanel(MasterpieceProcessor& p, Part part) : proc_(p), part_(par
   styleLabel(outputs_, "");
   addAndMakeVisible(busViewport_);
   busViewport_.setViewedComponent(&busHolder_, false);
-  busViewport_.setScrollBarsShown(false, true);
+  busViewport_.setScrollBarsShown(true, true);  // down too, where the page is shorter than a strip
 
   for (juce::Component* c : std::initializer_list<juce::Component*>{&busesLabel_, &busCount_, &defaultLabel_, &defaultDest_,
                                                                     &status_, &outputs_})
@@ -7888,7 +7888,11 @@ LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) :
   addAndMakeVisible(export_);
   const juce::File file = logFile();
   check_.setTooltip(TRANS("The folders Masterpiece writes to, the audio, the organ and its files"));
-  check_.onClick = [this] { runChecks(); };
+  check_.onClick = [this] {
+    runChecks();
+    // Under the logs and the figures: the page goes to it.
+    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->setViewPosition(0, report_.getY() - 8);
+  };
   addAndMakeVisible(check_);
   copy_.setTooltip(TRANS("The checks and the last 200 lines of the log, to paste into a bug report"));
   copy_.onClick = [this] { juce::SystemClipboard::copyTextToClipboard(reportWithLog()); };
@@ -7969,8 +7973,11 @@ LogPanel::LogPanel(MasterpieceProcessor& p, juce::AudioDeviceManager* devices) :
   addAndMakeVisible(updates_);
 }
 
+int LogPanel::contentHeight() const { return report_.getY() + kReportHeight + 16; }
+
 void LogPanel::resized() {
   auto r = getLocalBounds().reduced(16);
+  r.setHeight(1 << 20);  // each row whole: the page scrolls to the last ones
   about_.setBounds(r.removeFromTop(80));
   auto buttons = r.removeFromTop(kMobile ? 40 : 30);
   if (open_.isVisible()) open_.setBounds(buttons.removeFromLeft(180).reduced(0, 1));
@@ -7991,7 +7998,7 @@ void LogPanel::resized() {
   r.removeFromTop(8);
   live_.setBounds(r.removeFromTop(13 * 16));
   r.removeFromTop(8);
-  report_.setBounds(r);
+  report_.setBounds(r.withBottom(juce::jmax(r.getY() + kReportHeight, getHeight() - 16)));
 }
 
 juce::String LogPanel::streamLatency() const {
@@ -8003,7 +8010,7 @@ juce::String LogPanel::streamLatency() const {
 
 void LogPanel::timerCallback() { live_.setText(streamLatency(), juce::dontSendNotification); }
 
-void LogPanel::visibilityChanged() {
+void LogPanel::shownChanged() {
   if (isShowing()) {
     timerCallback();
     startTimer(500);
@@ -8138,8 +8145,13 @@ void RemotePanel::apply() {
 void RemotePanel::timerCallback() {
   status_.setText(proc_.remoteStatus ? proc_.remoteStatus() : juce::String(), juce::dontSendNotification);
   open_.setEnabled(proc_.remoteSettings().enabled);
-  if (proc_.simpleMode() != shownSimple_) resized();
+  if (proc_.simpleMode() != shownSimple_) {
+    resized();
+    if (auto* page = findParentComponentOfClass<ScrollHost>()) page->fit();
+  }
 }
+
+int RemotePanel::contentHeight() const { return open_.getBottom() + 16; }
 
 void RemotePanel::resized() {
   // Simple mode keeps the web console in the browser; MIDI and OSC are for
@@ -8150,6 +8162,7 @@ void RemotePanel::resized() {
                                                                      &oscPortLabel_})
     c->setVisible(!shownSimple_);
   auto r = getLocalBounds().reduced(16);
+  r.setHeight(1 << 20);
   heading_.setBounds(r.removeFromTop(28));
   r.removeFromTop(6);
   enable_.setBounds(r.removeFromTop(28));
@@ -8311,8 +8324,11 @@ void DisplayPanel::timerCallback() {
   preview_.setText(text, juce::dontSendNotification);
 }
 
+int DisplayPanel::contentHeight() const { return preview_.getBottom() + 12; }
+
 void DisplayPanel::resized() {
   auto r = getLocalBounds().reduced(12);
+  r.setHeight(1 << 20);
   const int labelW = 170;
 
   heading_.setBounds(r.removeFromTop(kRow));
@@ -8785,7 +8801,7 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
                        return s;
                      }),
       outputEq_([&p] { return makeOutputEqPanel(p, 1); }, [&p] { return outputsSignature(p); }),
-      crossover_([&p] { return makeCrossoverPanel(p); }, [&p] { return outputsSignature(p); }),
+      crossover_([&p] { return makeCrossoverPanel(p); }, [&p] { return outputsSignature(p); }, 0, true),
       programButtons_(p, MidiListPanel::Of::ProgramButtons),
       combinationButtons_(p, MidiListPanel::Of::CombinationButtons),
       sharedButtons_(p.sharedCombinationButtons()),
@@ -8832,7 +8848,8 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
   tabs_.addPage(audio, TRANS("Output EQ"), saved(outputEq_));
   tabs_.addPage(audio, TRANS("Crossovers"), saved(crossover_));
   defaultEq_ = makeEqForAllOrgans(p);
-  tabs_.addPage(audio, TRANS("EQ for all organs"), saved(*defaultEq_));
+  defaultEqScroll_ = std::make_unique<ScrollHost>(*defaultEq_, VoicingEqPanel::kLeastHeightForAll);
+  tabs_.addPage(audio, TRANS("EQ for all organs"), saved(*defaultEqScroll_));
   tabs_.addPage(TRANS("Performance"), saved(performanceScroll_));
   // Then MIDI: what the console has, then what each part of it does.
   const auto midi = TRANS("MIDI");
@@ -8874,7 +8891,7 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
     eventsScroll_ = std::make_unique<ScrollHost>(*events_, 0, [this] { return events_->contentHeight(); });
     tabs_.addPage(midi, TRANS("Console MIDI"), saved(*eventsScroll_));
   }
-  tabs_.addPage(midi, TRANS("Console display"), saved(display_));
+  tabs_.addPage(midi, TRANS("Console display"), saved(displayScroll_));
   {
     // A pad works this organ's stops as well as the program's buttons.
     scoped_.push_back(std::make_unique<ScopedTab>(
@@ -8889,9 +8906,10 @@ SettingsWindow::SettingsWindow(MasterpieceProcessor& p, juce::AudioDeviceManager
   // remoteStatus; a plugin does not.
   if (p.remoteStatus) {
     remote_ = std::make_unique<RemotePanel>(p);
-    tabs_.addPage(TRANS("Remote control"), saved(*remote_));
+    remoteScroll_ = std::make_unique<ScrollHost>(*remote_, 0, [this] { return remote_->contentHeight(); });
+    tabs_.addPage(TRANS("Remote control"), saved(*remoteScroll_));
   }
-  tabs_.addPage(TRANS("Diagnostics"), saved(log_));
+  tabs_.addPage(TRANS("Diagnostics"), saved(logScroll_));
   const juce::String page = "guide/general-settings.html#";
   help_ = std::make_unique<TabHelpButton>(
       tabs_,

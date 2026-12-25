@@ -40,6 +40,23 @@ private:
   std::vector<std::unique_ptr<juce::TabbedComponent>> sections_;
 };
 
+// Tells a page that it came into sight or left it, whatever holds it: a tab
+// inside a tab, a frame, a view that scrolls. JUCE's visibilityChanged() tells
+// only the part that a tab holds directly.
+class ShownWatcher final : private juce::ComponentMovementWatcher {
+public:
+  ShownWatcher(juce::Component& page, std::function<void()> changed)
+      : juce::ComponentMovementWatcher(&page), changed_(std::move(changed)) {}
+
+private:
+  using juce::ComponentMovementWatcher::componentMovedOrResized;
+  using juce::ComponentMovementWatcher::componentVisibilityChanged;
+  void componentMovedOrResized(bool, bool) override {}
+  void componentPeerChanged() override {}
+  void componentVisibilityChanged() override { changed_(); }
+  std::function<void()> changed_;
+};
+
 // A page made when it is first seen, and made again when `signature` reads
 // otherwise than when it was made: an output added on another page, another
 // organ loaded. It scrolls when the window is shorter than it.
@@ -47,8 +64,10 @@ class RebuiltPage : public juce::Component, private juce::Timer {
 public:
   // `least`, for contents with a list that scrolls by itself: they take the
   // page's height down to this one, in place of the height they come with.
+  // `keepWidth`, for contents in fixed columns: a page narrower than they come
+  // scrolls to the last column.
   RebuiltPage(std::function<std::unique_ptr<juce::Component>()> make, std::function<juce::String()> signature,
-              int least = 0);
+              int least = 0, bool keepWidth = false);
   ~RebuiltPage() override;
   void resized() override;
   void parentHierarchyChanged() override { check(); }
@@ -68,7 +87,8 @@ private:
   std::function<juce::String()> signature_;
   juce::String made_;
   int least_ = 0;
-  int natural_ = 0;
+  bool keepWidth_ = false;
+  int natural_ = 0, naturalWidth_ = 0;
   std::unique_ptr<juce::Component> content_;
   juce::Viewport view_;
 };

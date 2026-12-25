@@ -1,6 +1,7 @@
 #include "ManualDialog.h"
 #include "MidiEventDialog.h"
 #include "Mobile.h"
+#include "ScrollHost.h"
 #include "Styles.h"
 #include "TextRoom.h"
 
@@ -663,7 +664,8 @@ public:
       : tabs_(juce::TabbedButtonBar::TabsAtTop) {
     addAndMakeVisible(tabs_);
     const auto bg = juce::Colour(0xff1b1e24);
-    addStyledTab(tabs_, TRANS("Keys"), bg, new ManualDialog(p, keyboardId), true);
+    // Its rows and the note under them take 500.
+    addStyledTab(tabs_, TRANS("Keys"), bg, new ScrollHost(std::make_unique<ManualDialog>(p, keyboardId), 0, 500), true);
     addStyledTab(tabs_, TRANS("Controls"), bg, new ManualPistonsPanel(p, keyboardId), true);
     addStyledTab(tabs_, TRANS("Send"), bg,
                  MidiEventDialog::makeSendPanel(p, MidiTargetKind::Keyboard, keyboardId).release(),

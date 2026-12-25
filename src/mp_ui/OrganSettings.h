@@ -164,6 +164,8 @@ public:
   explicit VoicingEqPanel(MasterpieceProcessor& p, bool forAll = false);
   ~VoicingEqPanel() override;
   void resized() override;
+  // Under these the bands' faders grow too short to set: the page scrolls.
+  static constexpr int kLeastHeight = 500, kLeastHeightForAll = 440;
   void paint(juce::Graphics& g) override;
 
 private:
@@ -285,8 +287,10 @@ private:
   MixerPanel levels_;
   RebuiltPage routing_;
   VoicingEqPanel eq_;
+  ScrollHost eqScroll_{eq_, VoicingEqPanel::kLeastHeight};
   RebuiltPage divisionEq_;
   VoicingPanel voicing_;
+  ScrollHost voicingScroll_{voicing_, VoicingPanel::kLeastHeight};
   // Which channel plays which of this organ's manuals (#90).
   std::unique_ptr<MidiPanel> midi_;
   std::unique_ptr<ScrollHost> midiScroll_;  // after midi_: it goes first

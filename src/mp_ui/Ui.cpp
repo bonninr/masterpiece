@@ -1845,7 +1845,7 @@ MasterpieceEditor::MasterpieceEditor(MasterpieceProcessor& p)
     // Opened from the Organ menu while the bar does not hold the button: by
     // the menu itself.
     const auto& from = tuningButton_.getBounds().isEmpty() ? organMenu_ : static_cast<juce::Button&>(tuningButton_);
-    juce::CallOutBox::launchAsynchronously(std::make_unique<TuningPanel>(proc_), from.getScreenBounds(), nullptr);
+    popUp(std::make_unique<TuningPanel>(proc_), from.getScreenBounds());
   };
 
 
