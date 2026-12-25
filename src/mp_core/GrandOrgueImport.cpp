@@ -1821,6 +1821,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
       Element(Kind k, std::string s) : kind(k), sec(std::move(s)) {}
       Kind kind;
       std::string sec;       // where its own settings are
+      std::string object;    // Kind::Button: the section of the control it shows
       int switchId = 0;
       bool piston = false;
       bool readOnly = false;
@@ -1831,6 +1832,7 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
     auto isReadOnly = [&](const std::string& objectSec) { return switchInputCount(ini, objectSec) > 0; };
     auto button = [&](const std::string& sec, const std::string& objectSec, int sw, bool piston) {
       Element e{Kind::Button, sec};
+      e.object = objectSec;
       e.switchId = sw;
       e.piston = piston;
       e.readOnly = isReadOnly(objectSec);
@@ -2089,7 +2091,9 @@ GrandOrgueImportReport convertGrandOrgueText(const std::string& rawText, const s
           const int image = ini.num(sec, "DispImageNum", piston ? (e.readOnly ? 3 : 1) : (e.readOnly ? 4 : 1));
           std::string on = ini.str(sec, "ImageOn", stockName(piston ? "piston%02d_on" : "drawstop%02d_on", image));
           std::string off = ini.str(sec, "ImageOff", stockName(piston ? "piston%02d_off" : "drawstop%02d_off", image));
-          if (ini.yes(sec, "DisplayInInvertedState", false)) std::swap(on, off);
+          // The control's own section says it, wherever a panel shows the
+          // control, as in GrandOrgue (D#1721).
+          if (ini.yes(e.object, "DisplayInInvertedState", false)) std::swap(on, off);
           // A reversible piston shows its drawstop the way that drawstop is
           // displayed, inverted when it is.
           if (const auto rev = reversibleObject.find(e.switchId);
