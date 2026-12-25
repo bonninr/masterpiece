@@ -579,11 +579,220 @@ std::unordered_set<Id> SampleLibrary::shortReleaseSamplesOf(const OrganModel& mo
   return cut;
 }
 
+namespace {
+
+// How far the level falls while a loop's end fades into the frames before its
+// start, in dB and never above 0: the blend a voice makes there (loopFadeOwn
+// in VoiceEngine.cpp) against the quieter of its two sides, over windows of an
+// eighth of the fade and at least 5 ms.
+double loopDipDb(const juce::AudioBuffer<float>& audio, int channels, double rate, int64_t start,
+                 int64_t end, int64_t fade) {
+  const int64_t window = std::min(fade, std::max<int64_t>(static_cast<int64_t>(0.005 * rate), fade / 8));
+  const int64_t hop = std::max<int64_t>(1, window / 2);
+  double worst = 1.0, before[3] = {0.0, 0.0, 0.0};
+  for (int64_t at = 0; at + hop <= fade; at += hop) {
+    double now[3] = {0.0, 0.0, 0.0};  // the blend, the loop's end, the frames before its start
+    for (int c = 0; c < channels; ++c) {
+      const float* own = audio.getReadPointer(c) + (end - fade);
+      const float* next = audio.getReadPointer(c) + (start - fade);
+      for (int64_t i = at; i < at + hop; ++i) {
+        const float left = static_cast<float>(fade - i) / static_cast<float>(fade);
+        const float share = left * left * (3.0f - 2.0f * left);
+        const float blend = own[i] * share + next[i] * (1.0f - share);
+        now[0] += static_cast<double>(blend * blend);
+        now[1] += static_cast<double>(own[i] * own[i]);
+        now[2] += static_cast<double>(next[i] * next[i]);
+      }
+    }
+    const double quieter = std::min(before[1] + now[1], before[2] + now[2]);
+    // Silence has no level to lose: under -90 dBFS nothing is judged.
+    if (at > 0 && quieter > 1.0e-9 * static_cast<double>(2 * hop * channels))
+      worst = std::min(worst, (before[0] + now[0]) / quieter);
+    std::copy(now, now + 3, before);
+  }
+  return 10.0 * std::log10(std::max(worst, 1.0e-6));
+}
+
+// How a loop joins its own start: where it starts, how long the fade there is,
+// in frames, and how far the level falls in it.
+struct LoopJoin {
+  int64_t start = 0;
+  int64_t fade = 0;
+  double dip = 0.0;
+};
+
+// The place near a loop's start whose frames are most like the loop's own end,
+// for a fade of this length: never further than 16 ms or a twentieth of the
+// loop. The middle of the fade, where both sides sound at half, is what has to
+// agree. The start stays unless the new one holds the level better by 0.5 dB.
+LoopJoin alignedJoin(const juce::AudioBuffer<float>& audio, int channels, double rate,
+                     int64_t start, int64_t end, int64_t fade) {
+  LoopJoin join{start, fade, loopDipDb(audio, channels, rate, start, end, fade)};
+  const int64_t span = std::clamp<int64_t>(fade / 2, 16, 4096);
+  const int64_t from = (fade - span) / 2;
+  const int64_t reach = std::min({static_cast<int64_t>(0.016 * rate), (end - start) / 20, start - fade - 1});
+  if (reach < 1) return join;
+  std::vector<double> likeness;
+  likeness.reserve(static_cast<size_t>(2 * reach + 1));
+  double energy = 0.0;
+  for (int c = 0; c < channels; ++c) {
+    const float* w = audio.getReadPointer(c) + (start - reach - fade + from);
+    for (int64_t i = 0; i < span; ++i) energy += static_cast<double>(w[i]) * w[i];
+  }
+  for (int64_t shift = -reach; shift <= reach; ++shift) {
+    double like = 0.0, gained = 0.0;
+    for (int c = 0; c < channels; ++c) {
+      const float* own = audio.getReadPointer(c) + (end - fade + from);
+      const float* next = audio.getReadPointer(c) + (start + shift - fade + from);
+      float sum = 0.0f;
+      for (int64_t i = 0; i < span; ++i) sum += own[i] * next[i];
+      like += static_cast<double>(sum);
+      gained += static_cast<double>(next[span]) * next[span] - static_cast<double>(next[0]) * next[0];
+    }
+    likeness.push_back(like / std::sqrt(std::max(energy, 1.0e-12)));
+    energy += gained;  // of the next place's frames
+  }
+  // A steady tone is in step once a period: of the places as good as the best,
+  // the nearest.
+  const double good = 0.999 * *std::max_element(likeness.begin(), likeness.end());
+  int64_t found = start;
+  for (int64_t away = 0; away <= reach && good > 0.0; ++away) {
+    if (likeness[static_cast<size_t>(reach - away)] >= good) found = start - away;
+    else if (likeness[static_cast<size_t>(reach + away)] >= good) found = start + away;
+    else continue;
+    break;
+  }
+  const int64_t room = std::min(fade, end - found - 1);
+  if (found == start || room < 32) return join;
+  const double dip = loopDipDb(audio, channels, rate, found, end, room);
+  return dip > join.dip + 0.5 ? LoopJoin{found, room, dip} : join;
+}
+
+// The loops of a sample just read, `audio` in the file's own frames, set so
+// that a held note keeps its level. A loop whose two ends are half a period
+// apart cancels itself in the fade the voice makes at its wrap, and the note
+// drops out for a moment each time round: by up to 15 dB in published sets.
+//  - A loop that loses no more than 1 dB stays where its file has it.
+//  - Another gets its start moved into step (alignedJoin), its fade as long as
+//    the organ states it.
+//  - One that still loses more is left out when the file has a loop that
+//    holds: a pipe whose pitch drifts from one end of the fade to the other.
+//  - With none that holds, the best one is kept, with the longest shorter fade
+//    that holds written into the frames (SampleBuffer::loopFadeBaked).
+// `whole` for a 16-bit file: the frames written are whole 16-bit counts.
+void alignLoops(juce::AudioBuffer<float>& audio, int channels, SampleBuffer& out, double fadeMs, bool whole) {
+  constexpr double kHolds = -1.0;
+  if (out.loopStart < 0 || out.loopEnd <= out.loopStart || out.loopEnd > audio.getNumSamples()) return;
+  const double rate = out.sampleRate;
+  const auto wanted = static_cast<int64_t>(fadeMs * 0.001 * rate);
+  std::vector<SampleBuffer::LoopSpan> loops = out.allLoops;
+  if (loops.empty()) loops.push_back({out.loopStart, out.loopEnd});
+  std::vector<SampleBuffer::LoopSpan> hold;
+  int64_t chosen = -1;  // the loop the first pass plays, by its place in `hold`
+  bool moved = false;
+  for (const SampleBuffer::LoopSpan& loop : loops) {
+    LoopJoin join{loop.start, std::min({wanted, loop.start - 1, loop.end - loop.start - 1}), 0.0};
+    if (join.fade >= 32 && loopDipDb(audio, channels, rate, loop.start, loop.end, join.fade) < kHolds) {
+      join = alignedJoin(audio, channels, rate, loop.start, loop.end, join.fade);
+      moved = true;
+    }
+    if (join.dip < kHolds) continue;
+    if (loop.start == out.loopStart && loop.end == out.loopEnd) chosen = static_cast<int64_t>(hold.size());
+    hold.push_back({join.start, loop.end});
+  }
+  if (!moved) return;
+  if (!hold.empty()) {
+    if (chosen < 0)
+      chosen = std::max_element(hold.begin(), hold.end(), [](const auto& a, const auto& b) {
+                 return a.end - a.start < b.end - b.start;
+               }) - hold.begin();
+    out.loopStart = hold[static_cast<size_t>(chosen)].start;
+    out.loopEnd = hold[static_cast<size_t>(chosen)].end;
+    if (hold.size() < 2) hold.clear();
+    out.allLoops = std::move(hold);
+    return;
+  }
+  LoopJoin best;
+  int64_t end = -1;
+  for (const SampleBuffer::LoopSpan& loop : loops)
+    for (int64_t fade = std::min({wanted, loop.start - 1, loop.end - loop.start - 1});
+         fade >= std::max<int64_t>(32, static_cast<int64_t>(0.004 * rate)); fade /= 2) {
+      const LoopJoin join = alignedJoin(audio, channels, rate, loop.start, loop.end, fade);
+      if (end < 0 || join.dip > best.dip) {
+        best = join;
+        end = loop.end;
+      }
+      if (join.dip > -0.5) break;
+    }
+  if (end < 0) return;
+  const int64_t length = end - best.start;
+  for (int c = 0; c < channels; ++c) {
+    float* d = audio.getWritePointer(c);
+    for (int64_t i = 0; i < best.fade; ++i) {
+      const int64_t p = end - best.fade + i;
+      const float left = static_cast<float>(best.fade - i) / static_cast<float>(best.fade);
+      const float own = left * left * (3.0f - 2.0f * left);
+      const float v = d[p] * own + d[p - length] * (1.0f - own);
+      d[p] = whole ? std::round(v * 32768.0f) / 32768.0f : v;
+    }
+  }
+  out.loopStart = best.start;
+  out.loopEnd = end;
+  out.loopFadeBaked = best.fade;
+  out.allLoops.clear();
+}
+
+// The same for a sample already held as whole counts (readWholeCounts). Only
+// the frames around each loop's two ends are made floats and looked at, and
+// only a fade written there goes back.
+void alignLoopsInCounts(SampleBuffer& out, double fadeMs) {
+  if (out.loopStart < 0 || out.loopEnd <= out.loopStart || out.loopEnd > out.numFrames) return;
+  const int channels = out.numChannels;
+  const bool to24 = !out.pcm24.empty();
+  juce::AudioBuffer<float> audio(channels, static_cast<int>(out.numFrames));  // its pages untouched until filled
+  const auto fill = [&](int64_t from, int64_t to) {
+    from = std::max<int64_t>(from, 0);
+    to = std::min(to, out.numFrames);
+    for (int c = 0; c < channels; ++c) {
+      float* d = audio.getWritePointer(c);
+      for (int64_t f = from; f < to; ++f) {
+        const size_t i = static_cast<size_t>(f) * static_cast<size_t>(channels) + static_cast<size_t>(c);
+        d[f] = (to24 ? static_cast<float>(out.pcm24[i]) : static_cast<float>(out.pcm16[i])) * out.pcmScale;
+      }
+    }
+  };
+  const auto fade = static_cast<int64_t>(fadeMs * 0.001 * out.sampleRate);
+  const auto reach = static_cast<int64_t>(0.016 * out.sampleRate) + 1;
+  const auto around = [&](int64_t start, int64_t end) {
+    fill(start - fade - reach, start + reach);
+    fill(end - fade, end);
+  };
+  if (out.allLoops.empty()) around(out.loopStart, out.loopEnd);
+  for (const SampleBuffer::LoopSpan& loop : out.allLoops) around(loop.start, loop.end);
+  alignLoops(audio, channels, out, fadeMs, !to24);
+  const float full = to24 ? 8388608.0f : 32768.0f;
+  for (int c = 0; c < channels && out.loopFadeBaked > 0; ++c) {
+    const float* s = audio.getReadPointer(c);
+    for (int64_t f = out.loopEnd - out.loopFadeBaked; f < out.loopEnd; ++f) {
+      const size_t i = static_cast<size_t>(f) * static_cast<size_t>(channels) + static_cast<size_t>(c);
+      const int v = static_cast<int>(std::lround(std::clamp(s[f] * full, -full, full - 1.0f)));
+      if (to24)
+        out.pcm24[i] = Pcm24{{static_cast<unsigned char>(v & 0xFF), static_cast<unsigned char>((v >> 8) & 0xFF),
+                              static_cast<unsigned char>((v >> 16) & 0xFF)}};
+      else
+        out.pcm16[i] = static_cast<int16_t>(v);
+    }
+  }
+}
+
+}  // namespace
+
 bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
                              int64_t maxFrames, LoopSelection selection,
                              SampleStorage storage, bool loadMono,
                              double targetRate, bool releaseOnly, int releaseMaxMs,
-                             bool grandOrgueLoops, const Bake* bake, bool shortRelease) {
+                             bool grandOrgueLoops, const Bake* bake, bool shortRelease,
+                             double loopFadeMs) {
   int64_t total = static_cast<int64_t>(reader.lengthInSamples);
   // A damaged header can claim more audio than its file holds, gigabytes
   // from a file of kilobytes, and all of it would be allocated before a frame
@@ -737,6 +946,10 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
   out.loopEnd = -1;
   out.releaseCue = cueInFile;
   readLoopPoints(reader, out, selection, grandOrgueLoops);
+  if (loopFadeMs > 0.0 && !wholeCounts)
+    alignLoops(scratch, channels, out, loopFadeMs,
+                reader.bitsPerSample > 0 && reader.bitsPerSample <= 16 &&
+                    channels == static_cast<int>(reader.numChannels));
   // Read from the same metadata, and deliberately NOT adjusted by the rate
   // conversion below: converting the rate resamples the audio and plays it
   // back at the new rate, so what the recording sounds at does not move.
@@ -845,7 +1058,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     // and the voice wraps with nothing to fade. A file with one loop only:
     // where a voice moves between several, the end of one lies inside
     // another.
-    if (bake->loopFadeMs > 0.0 && out.allLoops.empty() && out.loopStart > 0 &&
+    if (bake->loopFadeMs > 0.0 && out.loopFadeBaked == 0 && out.allLoops.empty() && out.loopStart > 0 &&
         out.loopEnd > out.loopStart && out.loopEnd <= want) {
       const int64_t len = out.loopEnd - out.loopStart;
       const int64_t fade = std::max<int64_t>(
@@ -923,6 +1136,7 @@ bool SampleLibrary::readInto(juce::AudioFormatReader& reader, SampleBuffer& out,
     const bool to24 = storage == SampleStorage::Int24;
     out.pcmScale = to24 ? 1.0f / 8388608.0f : 1.0f / 32768.0f;
     if (!readWholeCounts(reader, out, want, channels, to24)) return false;
+    if (loopFadeMs > 0.0) alignLoopsInCounts(out, loopFadeMs);
   } else if (storage == SampleStorage::Int24) {
     // No peak normalisation here, on purpose. JUCE decodes a 24-bit sample by
     // dividing by 8388608, so multiplying back recovers the original integer
@@ -2078,7 +2292,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           reader != nullptr &&
           readInto(*reader, *buffer, head, loopSelection, storage_, heldMono(refIt->first),
                    loadRate_, releaseOnly, releaseMaxMs_, grandOrgueLoops_,
-                   bakeFor(refIt->first, bakeOne), shortOne);
+                   bakeFor(refIt->first, bakeOne), shortOne,
+                   loopFadeMs_ ? loopFadeMs_(refIt->first) : 0.0);
       if (ok && stream) {
         // Both sides of this comparison have to be in the same units. The
         // file's length is in ITS frames; the resident head may have been
@@ -2271,7 +2486,8 @@ SampleLoadReport SampleLibrary::loadAll(const OrganModel& model,
           const bool ok = reader != nullptr &&
                           readInto(*reader, *buffer, maxFramesPerSample, loopSelection, storage_,
                                    heldMono(id), loadRate_, releaseIds.count(id) != 0, releaseMaxMs_,
-                                   grandOrgueLoops_, bakeFor(id, bakeOne), shortSamples_.count(id) != 0);
+                                   grandOrgueLoops_, bakeFor(id, bakeOne), shortSamples_.count(id) != 0,
+                                   loopFadeMs_ ? loopFadeMs_(id) : 0.0);
           if (ok) narrowSampleBuffer(*buffer);
           if (ok && codeSamples_) codeSampleBuffer(*buffer, codingLevel(), codeLossy_);
           if (ok && progress != nullptr && !progress->charge(buffer->residentBytes())) {
@@ -3200,9 +3416,13 @@ bool SampleLibrary::writeCache(const Store& store, const std::string& fingerprin
     os.write(kCacheMagic, 4);
     // A library that retunes nothing writes the layout it always wrote, so
     // the caches there are stay good; one that does adds each sample's ratio.
-    bool shelves = false;
-    for (const auto& [id, buf] : store) shelves = shelves || (buf != nullptr && buf->shelfBaked);
-    const uint32_t version = shelves ? kCacheVersionShelves : bakes() ? kCacheVersionBaked : kCacheVersion;
+    // So does one with a loop's fade in some sample's frames (alignLoops).
+    bool shelves = false, faded = false;
+    for (const auto& [id, buf] : store) {
+      shelves = shelves || (buf != nullptr && buf->shelfBaked);
+      faded = faded || (buf != nullptr && buf->loopFadeBaked > 0);
+    }
+    const uint32_t version = shelves ? kCacheVersionShelves : bakes() || faded ? kCacheVersionBaked : kCacheVersion;
     putPod(os, version);
     putStr(os, fingerprint);
     putPod<uint64_t>(os, static_cast<uint64_t>(store.size()));

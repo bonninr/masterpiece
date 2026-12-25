@@ -7721,6 +7721,7 @@ void MasterpieceProcessor::armBake() {
   bakeOwners_.clear();
   bakeShelves_.clear();
   if (graph_.engineSwitch.simpleWavOnly) {
+    samples_.setLoopFade({});
     samples_.setBakeShelves({}, {});
     samples_.setBake(0.0, {}, {});
     return;
@@ -7837,16 +7838,18 @@ void MasterpieceProcessor::armBake() {
     samples_.setBakeShelves([this](Id id, double note) { return bakeShelvesFor(id, note); },
         juce::String::toHexString(static_cast<juce::int64>(sh)).toStdString());
   }
+  // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
+  // struck, which plays through its file's loop.
+  const auto fadeOf = [this](Id id) {
+    const auto it = bakeOwners_.find(id);
+    return it == bakeOwners_.end() || it->second.layer->percussive ? 0.0 : it->second.layer->loopCrossfadeMs;
+  };
+  samples_.setLoopFade(fadeOf);
   if (!retune) {
     samples_.setBake(0.0, {}, {});
     return;
   }
-  // The loop's fade its pipe's layer asks of a voice; none for a pipe that is
-  // struck, which plays through its file's loop.
-  samples_.setBakeLoopFade([this](Id id) {
-    const auto it = bakeOwners_.find(id);
-    return it == bakeOwners_.end() || it->second.layer->percussive ? 0.0 : it->second.layer->loopCrossfadeMs;
-  });
+  samples_.setBakeLoopFade(fadeOf);
   samples_.setBake(sampleRate_ > 0.0 ? sampleRate_ : 0.0,
                    [this](Id id, double note) { return bakeRatioFor(id, note); },
                    juce::String::toHexString(static_cast<juce::int64>(hash)).toStdString());

@@ -104,6 +104,8 @@ Two more status-line items mark lost sound. **dropped N** counts note-ons that f
 
 A rattle in loud registrations only, with no late blocks, is the output going over full scale, where the sound card cuts it. The last lamp of the level meter on the top bar lights for two seconds each time. Lower the master volume, or switch on the [output limiter](audio.md#output-compressor-and-limiter).
 
+A held note repeats a loop of its recording, with a fade from the end of the loop into its start. In some recordings the two ends are half a wave apart. They cancel each other in the fade, so the note drops out for a moment each time round. Masterpiece moves the start of such a loop by up to 16 ms as it reads the file, which keeps the note at its level. A sample cache from an earlier version still holds the old loops. **Delete all caches** on the **General** tab of the settings window brings in the new ones at the next load.
+
 A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Tail cutoff** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
 
 ## A stop that does not sound

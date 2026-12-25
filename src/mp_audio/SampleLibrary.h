@@ -272,6 +272,10 @@ public:
   // milliseconds, from its id: what its pipe's layer asks of a voice, so the
   // voice has none to render. 0 keeps the loop as recorded.
   void setBakeLoopFade(std::function<double(Id)> ms) { bakeFadeMs_ = std::move(ms); }
+  // The fade a voice makes at the wrap of each sample's loop, in
+  // milliseconds, from its id: what a loop is judged by as its file is read
+  // (alignLoops in SampleLibrary.cpp). 0 leaves the loop where the file has it.
+  void setLoopFade(std::function<double(Id)> ms) { loopFadeMs_ = std::move(ms); }
   // The shelves each retuned sample's pipe layer runs, from its id and its
   // file's note, to filter into its frames at load (SampleBuffer::shelfBaked).
   // None keeps the frames unfiltered and leaves the shelves to the voices.
@@ -663,7 +667,8 @@ private:
                        SampleStorage storage, bool loadMono,
                        double targetRate, bool releaseOnly = false,
                        int releaseMaxMs = 0, bool grandOrgueLoops = false,
-                       const Bake* bake = nullptr, bool shortRelease = false);
+                       const Bake* bake = nullptr, bool shortRelease = false,
+                       double loopFadeMs = 0.0);
   // Attach a tail that reads the rest of `path` on demand. The reader is
   // opened lazily, on the streaming thread, and kept for the buffer's life.
   // `totalFrames` counts RESIDENT frames, not frames of the file: when the
@@ -734,6 +739,7 @@ private:
   bool bakeHalfRate_ = false;
   std::function<double(Id, double)> bakeRatio_;
   std::function<double(Id)> bakeFadeMs_;
+  std::function<double(Id)> loopFadeMs_;
   std::function<std::vector<std::array<double, 3>>(Id, double)> bakeShelves_;
   std::string shelfStamp_;
   // One sample's request, in `one`; null while nothing is retuned.
