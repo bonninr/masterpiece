@@ -261,11 +261,15 @@ private:
 // rather than a continuous bar because the eye reads a count at a glance and
 // has to measure a length; on an instrument whose loud registrations sit
 // pinned near the top, "how many lamps" is the useful question.
-class LevelMeter : public juce::Component, private juce::Timer {
+class LevelMeter : public juce::Component, public juce::SettableTooltipClient, private juce::Timer {
 public:
   explicit LevelMeter(MasterpieceProcessor& p);
   ~LevelMeter() override;
   void paint(juce::Graphics& g) override;
+  // One look at the levels, as its timer takes ten times a second.
+  void look();
+  // The last lamp of a channel: over full scale in the last two seconds.
+  bool over(int channel) const { return overTicks_[channel & 1] > 0; }
 
 private:
   void timerCallback() override;
@@ -273,6 +277,8 @@ private:
   // What was last painted, so a still meter does not repaint 30 times a
   // second behind a console that is doing real work.
   int lit_[2] = {-1, -1};
+  uint32_t oversSeen_[2] = {0, 0};
+  int overTicks_[2] = {0, 0};  // looks left with the last lamp lit
   int darkTicks_ = 0;
 };
 

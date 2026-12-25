@@ -102,6 +102,8 @@ Masterpiece counts blocks that took longer to render than the audio they make. T
 
 Two more status-line items mark lost sound. **dropped N** counts note-ons that found no free voice. **no audio N** counts note starts whose audio was not in memory.
 
+A rattle in loud registrations only, with no late blocks, is the output going over full scale, where the sound card cuts it. The last lamp of the level meter on the top bar lights for two seconds each time. Lower the master volume, or switch on the [output limiter](audio.md#output-compressor-and-limiter).
+
 A click or noise when keys are released can come from the release samples. Start with `--log-releases` or switch on the release log, then play the passage; the log describes each release. **Tail cutoff** (default **-90 dB**) ends a tail when it has stayed under that level for a twentieth of a second. A value of **-80 dB** can end the last decay of a large chord early.
 
 ## A stop that does not sound

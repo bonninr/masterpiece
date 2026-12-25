@@ -1,0 +1,1 @@
+"Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter." = "Uitgangsniveau. Het laatste lampje brandt als het geluid boven de volle schaal komt en wordt afgekapt, hoorbaar als gerammel: zet het volume lager of zet de uitgangslimiter aan."

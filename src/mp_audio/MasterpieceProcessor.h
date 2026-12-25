@@ -641,6 +641,11 @@ public:
   float outputPeak(int channel) const {
     return outPeak_[channel & 1].load(std::memory_order_relaxed);
   }
+  // How many blocks left some output over full scale since the start: 0 for
+  // the left channels, 1 for the right ones.
+  uint32_t outputOvers(int channel) const {
+    return outOvers_[channel & 1].load(std::memory_order_relaxed);
+  }
 
   // Console input: move a swell shoe / crescendo wheel. Safe to call from the
   // message thread; the audio thread reads the resulting positions per block.
@@ -4495,6 +4500,7 @@ private:
   std::atomic<bool> pendingPanic_{false};
   juce::File lastButtonSave_;
   std::atomic<float> outPeak_[2]{{0.0f}, {0.0f}};
+  std::atomic<uint32_t> outOvers_[2]{{0}, {0}};
   float peakHeld_[2] = {0.0f, 0.0f};
   // The strips' meters: ranks, then divisions, groups and pairs, one table.
   // Sized at a load; the levels are the copy the UI reads, the sums and the

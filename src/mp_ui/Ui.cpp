@@ -552,20 +552,38 @@ constexpr int kMeterSegments = 14;
 constexpr float kMeterFloorDb = -48.0f;
 constexpr int kFirstAmber = 9;
 constexpr int kFirstRed = 12;
+// The last lamp says one thing: the sound went over full scale. It stays lit
+// for two seconds, 20 looks.
+constexpr int kOverLamp = kMeterSegments - 1;
+constexpr int kOverTicks = 20;
 } // namespace
 
 // Ten looks a second: the peak it reads already falls slowly, and a lamp that
 // moves repaints the bar it sits in.
-LevelMeter::LevelMeter(MasterpieceProcessor& p) : proc_(p) { startTimerHz(10); }
+LevelMeter::LevelMeter(MasterpieceProcessor& p) : proc_(p) {
+  for (int c = 0; c < 2; ++c) oversSeen_[c] = proc_.outputOvers(c);
+  setTooltip(TRANS("Output level. The last lamp lights when the sound goes over full scale and is cut, which is heard as a rattle: lower the volume, or turn on the output limiter."));
+  startTimerHz(10);
+}
 LevelMeter::~LevelMeter() { stopTimer(); }
 
-void LevelMeter::timerCallback() {
+void LevelMeter::timerCallback() { look(); }
+
+void LevelMeter::look() {
   bool changed = false;
   for (int c = 0; c < 2; ++c) {
+    const bool was = over(c);
+    if (const uint32_t n = proc_.outputOvers(c); n != oversSeen_[c]) {
+      oversSeen_[c] = n;
+      overTicks_[c] = kOverTicks;
+    } else if (overTicks_[c] > 0) {
+      --overTicks_[c];
+    }
+    changed = changed || was != over(c);
     const float db =
         juce::Decibels::gainToDecibels(proc_.outputPeak(c), kMeterFloorDb);
     const int lit = juce::jlimit(
-        0, kMeterSegments,
+        0, kOverLamp,
         juce::roundToInt((db - kMeterFloorDb) / -kMeterFloorDb * kMeterSegments));
     if (lit != lit_[c]) {
       lit_[c] = lit;
@@ -577,7 +595,7 @@ void LevelMeter::timerCallback() {
   if (changed) repaint();
 
   // Dark for two seconds, it looks four times a second; a lamp lit, ten.
-  if (lit_[0] > 0 || lit_[1] > 0) {
+  if (lit_[0] > 0 || lit_[1] > 0 || over(0) || over(1)) {
     darkTicks_ = 0;
     if (getTimerInterval() != 100) startTimer(100);
   } else if (getTimerInterval() != 250 && ++darkTicks_ >= 20) {
@@ -593,8 +611,9 @@ void LevelMeter::paint(juce::Graphics& g) {
   for (int c = 0; c < 2; ++c) {
     const int y = r.getY() + c * rowH;
     for (int s = 0; s < kMeterSegments; ++s) {
-      const bool on = s < lit_[c];
-      juce::Colour col = s >= kFirstRed     ? juce::Colour(0xffe05555)
+      const bool on = s == kOverLamp ? over(c) : s < lit_[c];
+      juce::Colour col = s == kOverLamp     ? juce::Colour(0xffff2020)
+                         : s >= kFirstRed   ? juce::Colour(0xffe05555)
                          : s >= kFirstAmber ? juce::Colour(0xffe0b155)
                                             : juce::Colour(0xff5fd07a);
       // Unlit lamps stay visible but dark, so the meter reads as a scale

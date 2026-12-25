@@ -257,7 +257,7 @@ The **Voicing** box among the switches of **Settings > Sample loading...** is sa
 |---|---|---|---|---|
 | Master volume slider | Top bar of the main window | -40 dB to +24 dB in steps of 0.1 dB; -40 dB is silence | The starting volume in **Settings > Audio > Device...**, 0 dB unless set; an organ opened for the first time starts at the volume in force, at most the starting volume | Per organ, as `gain`; written on its own, apart from the other settings |
 | Organ trim | Not adjustable | The organ definition's own output trim, limited to -24 dB to +24 dB | The definition's value | Not stored |
-| Level meter | Top bar | 14 lamps per channel, from -48 dB; lamps 10 to 12 amber, 13 and 14 red | | |
+| Level meter | Top bar | 14 lamps per channel, from -48 dB; lamps 10 to 12 amber, 13 red. The 14th lights for two seconds when an output goes over 0 dBFS | | |
 
 The organ trim is the producer's calibration, which brings sets recorded at different levels to comparable loudness. It is applied under **Bypass all effects** as well. The meter shows the finished output, metronome included; it rises instantly and falls with a time constant of 0.3 s.
 

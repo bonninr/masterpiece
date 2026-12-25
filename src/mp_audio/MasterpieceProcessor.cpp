@@ -13835,10 +13835,17 @@ void MasterpieceProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::
   // after the audio is finished and only reads it.
   const int chans = juce::jmin(2, buffer.getNumChannels());
   const float fall = meterFall_;
+  float lastBlock[2] = {0.0f, 0.0f};
   for (int c = 0; c < chans; ++c) {
-    const float block = buffer.getMagnitude(c, 0, buffer.getNumSamples());
+    const float block = lastBlock[c] = buffer.getMagnitude(c, 0, buffer.getNumSamples());
     peakHeld_[c] = juce::jmax(block, peakHeld_[c] * fall);
     outPeak_[c].store(peakHeld_[c], std::memory_order_relaxed);
+  }
+  // Any output over full scale, which the sound card cuts: counted, so a
+  // reader that looks ten times a second misses none.
+  for (int c = 0; c < buffer.getNumChannels(); ++c) {
+    const float block = c < 2 ? lastBlock[c] : buffer.getMagnitude(c, 0, buffer.getNumSamples());
+    if (block > 1.0f) outOvers_[c & 1].fetch_add(1, std::memory_order_relaxed);
   }
   // A mono device must not leave the right lamp lit at whatever it last was.
   for (int c = chans; c < 2; ++c) outPeak_[c].store(0.0f, std::memory_order_relaxed);
